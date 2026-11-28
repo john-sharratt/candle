@@ -39,8 +39,8 @@ use std::time::Instant;
 use candle_conversation::files::names::chunk_name;
 use candle_conversation::files::{files_owner, FileRecord, FileUnit, FilesPin, SectionKey};
 use candle_conversation::projection::{
-    Conversation, DecodePriority, OptionalState, SelectionState, TimelineId, NO_THINK_SELECTOR,
-    TOOLS_ENABLED_SELECTOR,
+    Conversation, DecodePriority, OptionalState, ReprojectionMode, SelectionState, TimelineId,
+    NO_THINK_SELECTOR, TOOLS_ENABLED_SELECTOR,
 };
 use candle_conversation::stencil::{TriggerRegistry, TurnGrammar};
 use candle_conversation::substrate::Substrate;
@@ -147,18 +147,34 @@ const CALIBRATE_PARALLELISM: usize = 3 * LAYER_PARALLELISM;
 /// enough to keep the card full, and few enough that no thinking turn stands
 /// queued for admission long enough to be given up.
 ///
-/// **Past both of the scheduler's widths, because a thinking turn spends most
-/// of its life decoding.** Its prefill is the shared system prompt and one
-/// question; its decode is the thinking budget. Gated at the prefill width
-/// alone (24), the places were held by turns decoding while the prefill sat
-/// half empty — 11.8 prefill and 13.3 decode rows in flight on BlackWorld
-/// (2026-11-15), and a unit's thinking took up to 337 s. At 128, the
-/// scheduler's prefill and decode ([`MAX_PREFILL_WIDTH`] + [`MAX_DECODE_WIDTH`]
-/// = 88) are both kept full with a short queue behind them, far below the
-/// ~550 that, asked all at once, stood long enough to trip the stall limit.
-const THINKING_WIDTH: usize = 128;
-const _: () = assert!(THINKING_WIDTH >= MAX_PREFILL_WIDTH + MAX_DECODE_WIDTH);
+/// **The scheduler's decode width, because a thinking turn spends most of its
+/// life decoding.** Its prefill is the shared system prompt and one question;
+/// its decode is the thinking budget. Gated at the prefill width alone (24),
+/// the places were held by turns decoding while the prefill sat half empty —
+/// 11.8 prefill and 13.3 decode rows in flight on BlackWorld (2026-11-15), and
+/// a unit's thinking took up to 337 s. Past the decode width they are not
+/// decoded any sooner, and each one stands on the card with its K/V: at 128,
+/// with the drafts and seals beside them, the waves held 60–106 slots, the KV
+/// side took ground from the expert zone until it had conceded a quarter of it
+/// (21,609 slots to 15,692), the expert hit rate fell from 99.5% to 94.7% and a
+/// decode step went from 76 ms to 212 ms (2026-11-28). At [`MAX_DECODE_WIDTH`]
+/// the decode is kept full and the prefill is fed by the drafts.
+const THINKING_WIDTH: usize = MAX_DECODE_WIDTH;
+const _: () = assert!(THINKING_WIDTH > MAX_PREFILL_WIDTH);
 static THINKING: Permits = Permits::new(THINKING_WIDTH);
+
+/// The places questions share while they think, and how many are held — what
+/// `GET /v1/calibration/thinking` reports.
+pub fn thinking() -> (usize, usize) {
+    (THINKING.width(), THINKING.held())
+}
+
+/// Let `width` questions think at once from now on, for this process:
+/// `PUT /v1/calibration/thinking`, to watch the waves at another width while a
+/// sweep runs. Narrowing takes no place a question holds ([`Permits`]).
+pub fn set_thinking_width(width: usize) {
+    THINKING.set_width(width);
+}
 
 /// What one layer's pass did.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -486,12 +502,19 @@ pub(crate) fn calibration_meta(unit: TimelineId, subject: &str) -> BTreeMap<Stri
 
 /// The selection a draft is asked under: no reasoning, no tool block, and
 /// the seed dial off, so no mandatory file joins the pinned one (§12 D11).
+///
+/// **Projected at its opening only.** A draft's frame is the one file it is
+/// pinned to, so a decode reprojection selects what the opening did and
+/// keeps the parent — a scan and a projection every boundary for nothing. With
+/// forty to sixty drafts in flight that was 28 s of every minute of the wave
+/// thread, more than three times the forward's (2026-11-28).
 pub(super) fn draft_selection() -> SelectionState {
     let mut selection = SelectionState::new();
     selection.select("thinking_effort", "off");
     selection.set_optional(NO_THINK_SELECTOR, OptionalState::Present);
     selection.set_optional(TOOLS_ENABLED_SELECTOR, OptionalState::Absent);
     selection.set_seeds(false);
+    selection.set_reprojection_mode(ReprojectionMode::Opening);
     selection
 }
 
@@ -1154,20 +1177,22 @@ mod tests {
 
     /// A question's thinking is decoded as a live dialogue turn is — no dial
     /// but the seed set, so thinking stays on at the dialogue's default effort
-    /// — with the seed dial off.
+    /// and reprojects as a dialogue does — with the seed dial off.
     #[test]
     fn a_question_is_thought_about_as_a_live_turn_is_without_the_seed() {
         let s = frame_selection();
+        assert_eq!(s.reprojection_mode(), None);
         assert_eq!(s.get("thinking_effort"), None);
         assert_eq!(s.optional(NO_THINK_SELECTOR), None);
         assert_eq!(s.optional(SEED_SELECTOR), Some(OptionalState::Absent));
     }
 
     /// A draft is asked without reasoning, without a tool block and without
-    /// the seed.
+    /// the seed, and is projected at its opening only.
     #[test]
     fn a_draft_neither_reasons_nor_sees_tools_nor_the_seed() {
         let s = draft_selection();
+        assert_eq!(s.reprojection_mode(), Some(ReprojectionMode::Opening));
         assert_eq!(s.get("thinking_effort"), Some("off"));
         assert_eq!(s.optional(NO_THINK_SELECTOR), Some(OptionalState::Present));
         assert_eq!(

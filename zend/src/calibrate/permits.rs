@@ -1,15 +1,26 @@
-//! A counting gate: at most `n` holders at once, the rest waiting.
+//! A counting gate: at most its width of holders at once, the rest waiting.
 //!
 //! A calibration's draft forks from its unit's whole reading, so drafts are
 //! held to the width the layer reads at; its thinking and prefill carry only
 //! the system prompt and a question, so more units are in flight than drafts,
 //! and a unit thinking does not hold a draft's place.
+//!
+//! The width can be changed while the gate is in use ([`Permits::set_width`]):
+//! a wider gate lets waiting holders in at once, and a narrower one takes no
+//! place from anyone — holders past the new width keep theirs until they hand
+//! them back, and none is let in until the count is under it.
 
 use std::sync::{Condvar, Mutex};
 
-/// At most `n` holders at once.
+/// How many may hold, and how many do.
+struct Gate {
+    width: usize,
+    held: usize,
+}
+
+/// At most its width of holders at once.
 pub struct Permits {
-    free: Mutex<usize>,
+    gate: Mutex<Gate>,
     freed: Condvar,
 }
 
@@ -19,20 +30,32 @@ pub struct Permit<'a> {
 }
 
 impl Permits {
-    pub const fn new(n: usize) -> Self {
+    pub const fn new(width: usize) -> Self {
         Permits {
-            free: Mutex::new(n),
+            gate: Mutex::new(Gate { width, held: 0 }),
             freed: Condvar::new(),
         }
     }
 
+    /// The width the gate admits to.
+    pub fn width(&self) -> usize {
+        self.gate.lock().unwrap().width
+    }
+
+    /// Admit at most `width` holders from now on — at least one, so the gate
+    /// never closes on work already queued behind it.
+    pub fn set_width(&self, width: usize) {
+        self.gate.lock().unwrap().width = width.max(1);
+        self.freed.notify_all();
+    }
+
     /// Wait for a permit and hold it.
     pub fn acquire(&self) -> Permit<'_> {
-        let mut free = self.free.lock().unwrap();
-        while *free == 0 {
-            free = self.freed.wait(free).unwrap();
+        let mut gate = self.gate.lock().unwrap();
+        while gate.held >= gate.width {
+            gate = self.freed.wait(gate).unwrap();
         }
-        *free -= 1;
+        gate.held += 1;
         Permit { of: self }
     }
 
@@ -47,23 +70,29 @@ impl Permits {
         if held == 0 {
             return Some(self.acquire());
         }
-        let mut free = self.free.lock().unwrap();
-        if *free == 0 {
+        let mut gate = self.gate.lock().unwrap();
+        if gate.held >= gate.width {
             return None;
         }
-        *free -= 1;
+        gate.held += 1;
         Some(Permit { of: self })
     }
 
     /// Permits not held now.
     pub fn available(&self) -> usize {
-        *self.free.lock().unwrap()
+        let gate = self.gate.lock().unwrap();
+        gate.width.saturating_sub(gate.held)
+    }
+
+    /// Permits held now.
+    pub fn held(&self) -> usize {
+        self.gate.lock().unwrap().held
     }
 }
 
 impl Drop for Permit<'_> {
     fn drop(&mut self) {
-        *self.of.free.lock().unwrap() += 1;
+        self.of.gate.lock().unwrap().held -= 1;
         self.of.freed.notify_one();
     }
 }
@@ -85,6 +114,51 @@ mod tests {
         assert_eq!(p.available(), 1);
         drop(b);
         assert_eq!(p.available(), 2);
+    }
+
+    /// **A narrower gate takes no place from anyone**: the holders past the
+    /// new width keep theirs, and no one is let in until the count is under it.
+    #[test]
+    fn a_narrower_gate_takes_no_place_and_admits_none_until_under_it() {
+        let p = Permits::new(3);
+        let held: Vec<_> = (0..3).map(|_| p.acquire()).collect();
+        p.set_width(1);
+        assert_eq!((p.width(), p.held(), p.available()), (1, 3, 0));
+        assert!(p.next_place(1).is_none(), "over the width: none");
+        let mut held = held;
+        held.truncate(1);
+        assert_eq!(p.held(), 1);
+        assert!(p.next_place(1).is_none(), "at the width: none");
+        held.clear();
+        assert!(p.next_place(1).is_some(), "under it: one");
+    }
+
+    /// **A wider gate lets a waiting holder in at once.**
+    #[test]
+    fn a_wider_gate_lets_a_waiter_in() {
+        let p = Permits::new(1);
+        let _first = p.acquire();
+        std::thread::scope(|s| {
+            let waiter = s.spawn(|| {
+                let _second = p.acquire();
+                p.held()
+            });
+            while !waiter.is_finished() {
+                p.set_width(2);
+                std::thread::yield_now();
+            }
+            assert_eq!(waiter.join().unwrap(), 2);
+        });
+        assert_eq!(p.width(), 2);
+    }
+
+    /// **The width is never set to nothing**: a gate of none would close on
+    /// the work queued behind it.
+    #[test]
+    fn the_width_is_never_none() {
+        let p = Permits::new(4);
+        p.set_width(0);
+        assert_eq!(p.width(), 1);
     }
 
     /// **A holder with places never waits for another**, and one with none
