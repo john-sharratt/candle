@@ -29,13 +29,18 @@
 //! decode-only steps after it ([`debt_ratio`]); when `R < 1` nothing is owed
 //! and the slice is `d / R` ([`slice_steps`]). Either way decode holds
 //! `R / (1 + R)` of the device — and never less than a token every
-//! [`STREAM_GAP`].
+//! [`stream_gap`].
 
 use std::time::Duration;
 
-/// The widest the split may go either way. Past it one side's backlog is noise
-/// beside the other's, and the far side still advances once in this many.
-const MAX_RATIO: f64 = 64.0;
+use crate::tuning::forward::{MAX_RATIO, STREAM_GAP_MS};
+
+/// The widest the split may go either way ([`MAX_RATIO`]). Past it one side's
+/// backlog is noise beside the other's, and the far side still advances once
+/// in this many.
+fn max_ratio() -> f64 {
+    MAX_RATIO.get().max(1.0)
+}
 
 /// Decode's airtime for each second of the creep's: the prompts' backlog —
 /// `prompt_rows` at `creep_rows_per_s` of the creep's own airtime — over the
@@ -80,11 +85,12 @@ pub(super) fn high_airtime_ratio(
         })
         .fold(1.0f64, f64::min);
     let ratio = prompt_s / decode_s;
-    Some((ratio.clamp(1.0 / MAX_RATIO, MAX_RATIO) * due).max(1.0 / MAX_RATIO))
+    let widest = max_ratio();
+    Some((ratio.clamp(1.0 / widest, widest) * due).max(1.0 / widest))
 }
 
-/// `R` on a card that **streams** its experts: never below `floor`, decode's
-/// share beside one live prompt (`HIGH_BESIDE_HIGH_RATIO`). Elsewhere `ratio`
+/// `R` on a card that **streams** its experts: never below `floor`
+/// (`forward.streaming_floor`). Elsewhere `ratio`
 /// as the backlogs set it.
 ///
 /// **There a co-batched step costs decode more than its airtime.** Each prompt
@@ -121,18 +127,21 @@ pub(super) fn debt_ratio(ratio: f64) -> f64 {
 }
 
 /// The longest a `High` decode may go between tokens and still read as a live
-/// stream: about four tokens a second. A co-batched step is the decode rows'
-/// step and the creep's slice together, so this bounds the slice, and with it
-/// how far below 1 the split may push decode's share — whatever the backlogs
-/// say, a chat beside a heavy read keeps streaming.
-const STREAM_GAP: Duration = Duration::from_millis(250);
+/// stream ([`STREAM_GAP_MS`]): about four tokens a second at its default. A
+/// co-batched step is the decode rows' step and the creep's slice together, so
+/// this bounds the slice, and with it how far below 1 the split may push
+/// decode's share — whatever the backlogs say, a chat beside a heavy read keeps
+/// streaming.
+fn stream_gap() -> Duration {
+    Duration::from_secs_f64(STREAM_GAP_MS.get().max(1.0) / 1000.0)
+}
 
 /// How long a slice of the creep may run beside the decode rows, as a multiple
 /// of a decode-only step `decode_step`: one when decode is owed at least the
 /// creep's time, and `1 / R` when it is owed less — a co-batched step then
 /// carries the creep's share in the step itself, since the debt cannot go below
 /// the steps the creep rides — but never so long that the step outlasts
-/// [`STREAM_GAP`]. That cap floors decode's share at `d / STREAM_GAP`; a step
+/// [`stream_gap`]. That cap floors decode's share at `d / stream_gap`; a step
 /// already past half the gap keeps the one step of slice it always had, since
 /// less would leave the creep nothing to ride.
 pub(super) fn slice_steps(ratio: f64, decode_step: Duration) -> f64 {
@@ -140,12 +149,13 @@ pub(super) fn slice_steps(ratio: f64, decode_step: Duration) -> f64 {
         return 1.0;
     }
     let d = decode_step.as_secs_f64();
+    let widest = max_ratio();
     let streaming = if d > 0.0 {
-        ((STREAM_GAP.as_secs_f64() - d) / d).max(1.0)
+        ((stream_gap().as_secs_f64() - d) / d).max(1.0)
     } else {
-        MAX_RATIO
+        widest
     };
-    (1.0 / ratio.max(1.0 / MAX_RATIO)).min(streaming)
+    (1.0 / ratio.max(1.0 / widest)).min(streaming)
 }
 
 /// A rate per second of airtime, decayed by the airtime itself: rows the creep
@@ -258,7 +268,7 @@ mod tests {
             }
             assert_eq!(
                 last,
-                1.0 / MAX_RATIO,
+                1.0 / max_ratio(),
                 "due at its own time beside {seg}-token runs"
             );
         }
@@ -281,12 +291,12 @@ mod tests {
         with_old.push(old);
         let total_with: usize = with_old.iter().map(|p| p.0).sum();
         let r = high_airtime_ratio(seg, step, total_with, rate, &with_old).unwrap();
-        assert_eq!(r, 1.0 / MAX_RATIO, "the overdue prompt holds the front");
+        assert_eq!(r, 1.0 / max_ratio(), "the overdue prompt holds the front");
         let total: usize = fresh.iter().map(|p| p.0).sum();
         let r = high_airtime_ratio(seg, step, total, rate, &fresh).unwrap();
         let base = (total as f64 / rate) / (seg * step.as_secs_f64());
         assert!(
-            r > 1.0 / MAX_RATIO,
+            r > 1.0 / max_ratio(),
             "the split pinned once the old prompt left: {r}"
         );
         // The most-due fresh prompt has waited 0.9 s of its own 2 s.
@@ -299,7 +309,7 @@ mod tests {
             .collect();
         let r = high_airtime_ratio(seg, step, total, rate, &aged).unwrap();
         assert!(
-            r > 1.0 / MAX_RATIO,
+            r > 1.0 / max_ratio(),
             "1.5 s waits on 2 s prompts are not overdue: {r}"
         );
     }
@@ -312,21 +322,21 @@ mod tests {
     fn neither_side_stops_at_the_split_s_widest() {
         let d = Duration::from_millis(50);
         // Toward decode: one step of slice, owed 63 decode-only steps.
-        let slice = slice_steps(MAX_RATIO, d);
-        let owed = debt_ratio(MAX_RATIO) * slice;
+        let slice = slice_steps(max_ratio(), d);
+        let owed = debt_ratio(max_ratio()) * slice;
         assert_eq!(slice, 1.0);
         assert!(owed.is_finite() && owed > 0.0);
         let creep_share = slice / (1.0 + owed + slice);
         assert!(
-            creep_share >= 1.0 / (MAX_RATIO + 2.0),
+            creep_share >= 1.0 / (max_ratio() + 2.0),
             "the creep's share {creep_share}"
         );
         // Toward the prompt: no debt, and a co-batched step inside the gap.
-        let r = 1.0 / MAX_RATIO;
+        let r = 1.0 / max_ratio();
         assert_eq!(debt_ratio(r), 0.0);
         let step = d.as_secs_f64() * (1.0 + slice_steps(r, d));
         assert!(
-            step <= STREAM_GAP.as_secs_f64() + 1e-9,
+            step <= stream_gap().as_secs_f64() + 1e-9,
             "co-batched step {step} s"
         );
     }
@@ -354,16 +364,16 @@ mod tests {
     fn a_decode_beside_a_deep_backlog_keeps_streaming() {
         for d_ms in [10u64, 50, 120, 125] {
             let d = Duration::from_millis(d_ms);
-            let step = d.as_secs_f64() * (1.0 + slice_steps(1.0 / MAX_RATIO, d));
+            let step = d.as_secs_f64() * (1.0 + slice_steps(1.0 / max_ratio(), d));
             assert!(
-                step <= STREAM_GAP.as_secs_f64() + 1e-9,
+                step <= stream_gap().as_secs_f64() + 1e-9,
                 "a {d_ms} ms decode step ran {step} s co-batched"
             );
         }
         // A step past half the gap keeps the slice it always had: one step.
         let slow = Duration::from_millis(200);
         assert_eq!(
-            slice_steps(1.0 / MAX_RATIO, slow),
+            slice_steps(1.0 / max_ratio(), slow),
             1.0,
             "past half the gap: one step of slice"
         );
@@ -382,7 +392,7 @@ mod tests {
         let prompts = [(25usize, Duration::from_millis(500)); 7];
         let r =
             high_airtime_ratio(35.0, Duration::from_millis(100), 7 * 25, 140.0, &prompts).unwrap();
-        assert_eq!(r, 1.0 / MAX_RATIO, "every short prompt is overdue");
+        assert_eq!(r, 1.0 / max_ratio(), "every short prompt is overdue");
         assert_eq!(debt_ratio(r), 0.0, "decode is owed nothing");
 
         let streaming = on_streaming_card(r, true, 2.0);
@@ -413,11 +423,11 @@ mod tests {
         let step = Duration::from_millis(50);
         let toward_decode = high_airtime_ratio(1.0, step, 10_000_000, 100.0, NOW).unwrap();
         let toward_prompt = high_airtime_ratio(1e9, step, 1, 1e9, NOW).unwrap();
-        assert_eq!(toward_decode, MAX_RATIO);
-        assert_eq!(toward_prompt, 1.0 / MAX_RATIO);
+        assert_eq!(toward_decode, max_ratio());
+        assert_eq!(toward_prompt, 1.0 / max_ratio());
         assert_eq!(
             slice_steps(toward_prompt, Duration::from_micros(1)),
-            MAX_RATIO
+            max_ratio()
         );
     }
 

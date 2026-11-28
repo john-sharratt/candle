@@ -11,6 +11,7 @@
 //! waits for the cohort to drain, up to a bound.
 
 use super::*;
+use crate::tuning::forward::DECODE_ONLY_WEIGHT;
 
 /// Whether finished turns are cleaned up after this decode step: at once when one
 /// of them is `urgent` (it wrote a tool call), once nothing is left decoding, or
@@ -43,7 +44,7 @@ pub(super) fn cleanup_due(
 ///
 /// **And the debt is paid in decode steps, not in quanta.** Paying it by letting
 /// the creep ride only a quantum's first step held a prefill to one advance per
-/// [`WAVE_SLICE`] whenever anything decoded: an 8K chunk that runs in 120 ms
+/// [`wave_slice`] whenever anything decoded: an 8K chunk that runs in 120 ms
 /// went once every 2 s, and a turn's tool result waited out the rest of another
 /// conversation's slice before its prefill moved — 2 s of nothing between the
 /// turns of a live dialogue, and an ingest of 30 workers finishing 0.7 folders a
@@ -86,14 +87,20 @@ pub(super) fn next_creep_owed(
 }
 
 /// What a decode-only step takes now, after one more of length `step`: an
-/// exponential average weighting the newest by [`DECODE_ONLY_WEIGHT`], so it
+/// exponential average weighting the newest by [`decode_only_weight`], so it
 /// follows the decode width and depth within a few steps.
 pub(super) fn next_decode_only(avg: Option<Duration>, step: Duration) -> Duration {
     match avg {
         None => step,
-        Some(a) => a.mul_f64(1.0 - DECODE_ONLY_WEIGHT) + step.mul_f64(DECODE_ONLY_WEIGHT),
+        Some(a) => {
+            let w = decode_only_weight();
+            a.mul_f64(1.0 - w) + step.mul_f64(w)
+        }
     }
 }
 
-/// The newest decode-only step's weight in [`next_decode_only`].
-pub(super) const DECODE_ONLY_WEIGHT: f64 = 0.25;
+/// The newest decode-only step's weight in [`next_decode_only`]
+/// ([`DECODE_ONLY_WEIGHT`]).
+pub(super) fn decode_only_weight() -> f64 {
+    DECODE_ONLY_WEIGHT.get().clamp(0.0, 1.0)
+}

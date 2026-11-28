@@ -11,6 +11,7 @@
 //! last such decode finishes.
 
 use super::*;
+use crate::tuning::forward::HIGH_BESIDE_HIGH;
 
 /// The decode-to-prefill airtime ratio `R` that work of priority `work` yields
 /// to, given the priorities of the decodes running beside it: the highest ratio
@@ -18,7 +19,7 @@ use super::*;
 /// `High` decodes too — or 1 when there are none.
 ///
 /// **A `High` decode protects itself from `High` work — at
-/// [`HIGH_BESIDE_HIGH_RATIO`], not its own ratio.** Two live conversations are
+/// [`high_beside_high_ratio`], not its own ratio.** Two live conversations are
 /// equals: one decoding, the other waiting on its prompt — a tool result, the
 /// next question — to reach its first token. A slice of creep can no longer
 /// stall the decode (`creep_slice` bounds it to a decode step's worth), so the
@@ -44,7 +45,7 @@ pub(super) fn throttle_ratio(
             if rank(d) > rank(work) {
                 Some(d.ratio())
             } else if d == work && work.is_live() {
-                Some(HIGH_BESIDE_HIGH_RATIO)
+                Some(high_beside_high_ratio())
             } else {
                 None
             }
@@ -77,8 +78,11 @@ pub(super) const STALLED_PROMPT: Duration = Duration::from_secs(30);
 /// A compaction sweep this long is logged by holder (`compaction sweep split`).
 pub(super) const SLOW_SWEEP: Duration = Duration::from_millis(50);
 
-/// `R` for a `High` creep beside a `High` decode — see [`throttle_ratio`].
-pub(super) const HIGH_BESIDE_HIGH_RATIO: u32 = 2;
+/// `R` for a `High` creep beside a `High` decode — see [`throttle_ratio`]
+/// ([`HIGH_BESIDE_HIGH`]).
+pub(super) fn high_beside_high_ratio() -> u32 {
+    (HIGH_BESIDE_HIGH.count() as u32).max(1)
+}
 
 /// Consecutive failures of one mid-sweep creep window that are retried in place
 /// before its members fail. A refusal is usually ground the next step finds —
@@ -136,7 +140,7 @@ impl Scheduler {
     /// it.
     ///
     /// Every creep step is bounded in time — by the decode cadence, or by
-    /// [`DECODE_LESS_SLICE`] with nothing decoding — so a group takes many
+    /// [`decode_less_slice`] with nothing decoding — so a group takes many
     /// steps to reach its sweep boundary whether it is throttled or not, and
     /// work of a higher band waiting for that boundary waits the whole sweep.
     /// Measured on `.5` (2026-10-24): a dialogue's journal entry, 38 rows,

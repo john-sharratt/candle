@@ -9,7 +9,7 @@
 //! 80–110 ms at three or four rows, and the dialogue at 15–20 tokens a second.
 //!
 //! So while an `Urgent` turn — a person waiting on it right now — decodes or
-//! prefills, `Low` rows ride only one step in [`LOW_RIDES_EVERY`]. The others
+//! prefills, `Low` rows ride only one step in [`low_rides_every`]. The others
 //! carry the dialogue and the bands between. The prefill counts because a
 //! dialogue's tool results are its next wait: on BlackWorld (2026-10-30) each
 //! tool round spent ~9 s prefilling beside 8–9 rows, with steps of 143–191 ms,
@@ -24,19 +24,22 @@
 //! - **`Low` only.** The bands between still ride every step.
 //! - **Decode rows only, and only while the `Urgent` turn is in flight.** A
 //!   `Low` prefill stays the throttle's, and there is no tail after the turn.
-//! - **Bounded.** A held row still rides one step in [`LOW_RIDES_EVERY`], so
+//! - **Bounded.** A held row still rides one step in [`low_rides_every`], so
 //!   the background never stops.
 
 use crate::projection::DecodePriority;
+use crate::tuning::forward;
 
 /// While an `Urgent` turn is in flight, a `Low` row rides one decode step in
-/// this many.
+/// this many ([`forward::LOW_RIDES_EVERY`]).
 ///
-/// Four keeps three steps in four at the dialogue's own width — on the
-/// BlackWorld figures above, ~90 ms against ~220 ms — so the dialogue's
-/// average step roughly halves, while the ingest still advances a step in
-/// four rather than stopping.
-pub const LOW_RIDES_EVERY: u32 = 4;
+/// Four, the default, keeps three steps in four at the dialogue's own width —
+/// on the BlackWorld figures above, ~90 ms against ~220 ms — so the dialogue's
+/// average step roughly halves, while the ingest still advances a step in four
+/// rather than stopping.
+pub fn low_rides_every() -> u32 {
+    (forward::LOW_RIDES_EVERY.count() as u32).max(1)
+}
 
 /// Which `Low` rows ride this step, counted over the steps an `Urgent` turn has
 /// been in flight.
@@ -61,7 +64,7 @@ impl UrgentHold {
     pub fn rides(&self, seq: usize, band: DecodePriority) -> bool {
         match self.step {
             Some(step) if band == DecodePriority::Low => {
-                (seq as u64 + step).is_multiple_of(u64::from(LOW_RIDES_EVERY))
+                (seq as u64 + step).is_multiple_of(u64::from(low_rides_every()))
             }
             _ => true,
         }

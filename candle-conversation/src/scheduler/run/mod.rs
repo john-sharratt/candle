@@ -24,6 +24,7 @@ use super::settle::{resettle_owed, SettledGround};
 use super::wave_retry::{Next, WaveRetry};
 use super::*;
 use crate::substrate::residence::{drain_reclaimed, own_device_frees};
+use crate::tuning::forward;
 use candle::wave_provenance::{publish_wave_declines, DeclineSnapshot};
 use candle::DeviceLocation;
 use candle_nn::kv_cache::{
@@ -87,14 +88,17 @@ pub(super) fn take_housekeeping_split() -> (u64, u64, u64, u64) {
     )
 }
 
-/// Wall-clock ceiling for one decode quantum ("wave"). The quantum is CLIPPED to
-/// this whether or not decode has finished — unfinished sequences persist in
-/// `active_decodes` and resume in the next quantum, so clipping just passes the
-/// remaining work forward. Time-slicing (rather than the old fixed 32-step
-/// budget) guarantees the loop returns to the top every ~2 s to re-form the creep
-/// cohort with work admitted mid-wave, run admission + relief, and aggregate
-/// telemetry — regardless of how fast or slow the individual steps run.
-const WAVE_SLICE: Duration = Duration::from_millis(2000);
+/// Wall-clock ceiling for one decode quantum ("wave") ([`forward::WAVE_SLICE_MS`]).
+/// The quantum is CLIPPED to this whether or not decode has finished —
+/// unfinished sequences persist in `active_decodes` and resume in the next
+/// quantum, so clipping just passes the remaining work forward. Time-slicing
+/// guarantees the loop returns to the top every slice (~2 s at the default) to
+/// re-form the creep cohort with work admitted mid-wave, run admission + relief,
+/// and aggregate telemetry — regardless of how fast or slow the individual
+/// steps run.
+fn wave_slice() -> Duration {
+    Duration::from_secs_f64(forward::WAVE_SLICE_MS.get().max(1.0) / 1000.0)
+}
 
 /// How long a loop that could admit nothing waits on its channel before it
 /// looks again on its own. What reopens admission — a submission, the
@@ -103,11 +107,14 @@ const WAVE_SLICE: Duration = Duration::from_millis(2000);
 const UNADMITTED_RECHECK: Duration = Duration::from_millis(100);
 
 /// Hard safety cap on decode steps within one quantum, independent of the wall
-/// clock. At the ~74 ms/step WDDM launch floor a 2 s slice is ~27 steps, far
-/// under this; the cap only engages if decode ever runs far faster (TCC mode /
-/// CUDA graphs), bounding per-quantum KV growth so the loop-top relief can't be
-/// outrun before the deadline check fires.
-const MAX_DECODE_STEPS: usize = 256;
+/// clock ([`forward::MAX_DECODE_STEPS`]). At the ~74 ms/step WDDM launch floor a
+/// 2 s slice is ~27 steps, far under the default; the cap only engages if
+/// decode ever runs far faster (TCC mode / CUDA graphs), bounding per-quantum KV
+/// growth so the loop-top relief can't be outrun before the deadline check
+/// fires.
+fn max_decode_steps() -> usize {
+    forward::MAX_DECODE_STEPS.count().max(1)
+}
 
 /// Longest a finished turn waits for its seal while other turns are still decoding.
 ///

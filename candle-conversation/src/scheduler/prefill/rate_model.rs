@@ -14,6 +14,7 @@ use super::super::admit_ground::prefill_min_advance;
 use super::*;
 use crate::provenance::gallery_arena::eviction::keep_within;
 use crate::provenance::gallery_arena::keep_price::WeightTallies;
+use crate::tuning::forward::DECODE_LESS_SLICE_MS;
 
 /// How often the learned rates are logged — and, with no reader registered
 /// (`phase_ring::rates_read_every`), how often they are priced at all.
@@ -34,12 +35,14 @@ pub(super) fn fitted_rows(rows: usize, need: usize, ground: usize) -> Option<usi
     Some(scaled.clamp(CHUNK_SIZE, rows - 1))
 }
 
-/// The longest a decode-less creep step runs: what a prompt arriving while
-/// nothing decodes waits, at most, before the creep yields to it at the step's
-/// end. Short against a whole 8K-row sweep at depth (~2.6 s), long against the
-/// step's fixed cost, so the sweep runs in a handful of windows, not dozens.
-pub(in super::super) const DECODE_LESS_SLICE: std::time::Duration =
-    std::time::Duration::from_millis(250);
+/// The longest a decode-less creep step runs ([`DECODE_LESS_SLICE_MS`]): what a
+/// prompt arriving while nothing decodes waits, at most, before the creep
+/// yields to it at the step's end. Short against a whole 8K-row sweep at depth
+/// (~2.6 s), long against the step's fixed cost, so the sweep runs in a handful
+/// of windows, not dozens.
+pub(in super::super) fn decode_less_slice() -> Duration {
+    Duration::from_secs_f64(DECODE_LESS_SLICE_MS.get().max(1.0) / 1000.0)
+}
 
 /// Layers a creep advances per wave, out of `n`, at airtime ratio `ratio`:
 /// `ceil(n / ratio)`, never zero.

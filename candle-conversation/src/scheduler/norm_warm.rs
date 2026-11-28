@@ -11,7 +11,7 @@
 //!
 //! The replay is background work, so it is paced by the loop rather than by the
 //! decode step: one probe per loop iteration, which a decode quantum bounds to
-//! one per `WAVE_SLICE`. A live turn waits on at most one probe a quantum while
+//! one per `wave_slice`. A live turn waits on at most one probe a quantum while
 //! a warm-up drains, and the warm-up drains whatever else is running.
 //!
 //! The ingest layers' per-file warm-up ([`crate::IngestWarmer`]) arrives here

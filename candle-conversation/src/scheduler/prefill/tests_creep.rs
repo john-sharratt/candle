@@ -184,18 +184,18 @@ pub(super) mod creep_member_drop_tests {
 
 #[cfg(test)]
 pub(super) mod creep_throttle_tests {
-    use super::{creep_layer_budget, throttle_ratio, DECODE_LESS_SLICE, HIGH_BESIDE_HIGH_RATIO};
+    use super::{creep_layer_budget, decode_less_slice, high_beside_high_ratio, throttle_ratio};
     use crate::projection::DecodePriority::{High, Low, Normal};
     use std::time::Duration;
 
     /// Work yields to a decode that outranks it at that decode's ratio, and
-    /// `High` work to a `High` decode at [`HIGH_BESIDE_HIGH_RATIO`] — two
+    /// `High` work to a `High` decode at [`high_beside_high_ratio`] — two
     /// conversations share the device, the decoding one keeping two-thirds; it
     /// runs whole beside none.
     #[test]
     fn work_yields_to_an_outranking_decode_and_high_to_high() {
         assert_eq!(throttle_ratio(High, []), 1, "nothing decoding");
-        assert_eq!(HIGH_BESIDE_HIGH_RATIO, 2);
+        assert_eq!(high_beside_high_ratio(), 2);
         assert_eq!(
             throttle_ratio(High, [High]),
             2,
@@ -226,7 +226,7 @@ pub(super) mod creep_throttle_tests {
     #[test]
     fn urgent_paces_as_high_and_outranks_it() {
         use crate::projection::DecodePriority::Urgent;
-        assert_eq!(throttle_ratio(Urgent, [Urgent]), HIGH_BESIDE_HIGH_RATIO);
+        assert_eq!(throttle_ratio(Urgent, [Urgent]), high_beside_high_ratio());
         assert_eq!(throttle_ratio(High, [Urgent]), 64);
         assert_eq!(throttle_ratio(Urgent, [High, Normal, Low]), 1);
         assert_eq!(throttle_ratio(Low, [Urgent]), 64);
@@ -269,7 +269,7 @@ pub(super) mod creep_throttle_tests {
 
     /// **A decode-less step is a slice, not the sweep.** The measured case: an
     /// 8,190-row cohort at ~6.6 µs a layer-row (2.6 s over 48 layers) runs a
-    /// handful of layers a step within `DECODE_LESS_SLICE`, so a prompt arriving
+    /// handful of layers a step within `decode_less_slice`, so a prompt arriving
     /// between two of a chat's turns waits ~a quarter second, not 2.6 s; a
     /// small cohort still finishes its sweep in one step; unmeasured, one layer.
     #[test]
@@ -281,15 +281,16 @@ pub(super) mod creep_throttle_tests {
             8_190,
             Some(per_layer_row),
             None,
-            Some(DECODE_LESS_SLICE),
+            Some(decode_less_slice()),
         );
         assert_eq!(layers, 4, "250 ms / (8,190 × 6.6 µs) = 4.6 → 4 layers");
         let step = per_layer_row.mul_f64((8_190 * layers) as f64);
-        assert!(step <= DECODE_LESS_SLICE, "a step of {step:?}");
-        let small = time_bounded_layers(48, 19, Some(per_layer_row), None, Some(DECODE_LESS_SLICE));
+        assert!(step <= decode_less_slice(), "a step of {step:?}");
+        let small =
+            time_bounded_layers(48, 19, Some(per_layer_row), None, Some(decode_less_slice()));
         assert_eq!(small, 48, "a 19-row prompt sweeps whole");
         assert_eq!(
-            time_bounded_layers(48, 8_190, None, None, Some(DECODE_LESS_SLICE)),
+            time_bounded_layers(48, 8_190, None, None, Some(decode_less_slice())),
             1,
             "unmeasured, one layer"
         );

@@ -20,7 +20,10 @@ pub struct Lever {
 /// The levers a resident card's throughput is tuned by, in the order a
 /// rotation visits them. Left out: `rate.seed_fraction`, read once when the
 /// rate model is built; `admit.streaming_share`, which decides the mode itself;
-/// and `calibrate.files_in_flight`, read once when a pass starts its workers.
+/// `calibrate.files_in_flight`, read once when a pass starts its workers; and
+/// the forward's band ratios, stream gap, `low_rides_every` and streaming floor,
+/// which set how a live dialogue shares the card with background work — a
+/// latency the throughput of a background sweep says nothing about.
 pub fn levers() -> Vec<Lever> {
     use Grain::*;
     vec![
@@ -67,6 +70,26 @@ pub fn levers() -> Vec<Lever> {
         Lever {
             name: "admit.level_cut_cooldown_ms",
             grain: Multiple(100.0),
+        },
+        Lever {
+            name: "forward.wave_slice_ms",
+            grain: Multiple(100.0),
+        },
+        Lever {
+            name: "forward.max_decode_steps",
+            grain: Multiple(1.0),
+        },
+        Lever {
+            name: "forward.decode_less_slice_ms",
+            grain: Multiple(10.0),
+        },
+        Lever {
+            name: "forward.creep_cost_weight",
+            grain: Real,
+        },
+        Lever {
+            name: "forward.decode_only_weight",
+            grain: Real,
         },
     ]
 }

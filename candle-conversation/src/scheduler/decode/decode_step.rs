@@ -127,7 +127,7 @@ impl Scheduler {
 
         // ── A person waiting holds the background back ───────────────────────
         // Beside an `Urgent` decode or prefill, `Low` rows ride one step in
-        // `LOW_RIDES_EVERY` (`urgent_hold`): a step bound by its rows' contexts
+        // `low_rides_every` (`urgent_hold`): a step bound by its rows' contexts
         // is the dialogue's latency, row for row. A held row is not dropped —
         // it waits, as an adapter's does, and its static run stays pending.
         let urgent = seq_ids

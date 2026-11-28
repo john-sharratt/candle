@@ -16,7 +16,7 @@ use super::*;
 impl Scheduler {
     /// Main scheduler loop. Runs on the scheduler thread until shutdown.
     ///
-    /// Each iteration runs the unified wave step: decode (clipped to `WAVE_SLICE`)
+    /// Each iteration runs the unified wave step: decode (clipped to `wave_slice`)
     /// co-batches the creeping prefill/section cohort and deferred glue into its
     /// sweep, and when no decode is active the same step advances the creep on its
     /// own. The wider phase is dispatched first so freshly-arrived prefills don't

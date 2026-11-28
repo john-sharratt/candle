@@ -7,7 +7,7 @@
 use super::*;
 use crate::guest::Guests;
 use crate::projection::DecodePriority;
-use crate::scheduler::urgent_hold::LOW_RIDES_EVERY;
+use crate::scheduler::urgent_hold::low_rides_every;
 use candle::{Device, Result};
 use candle_nn::kv_cache::ModelGeometry;
 use candle_transformers::models::batched_inference::WaveStep;
@@ -148,13 +148,13 @@ fn low_rows_ride_one_step_in_four_beside_an_urgent_decode() {
     let (high, _h) = decoding(&mut scheduler, DecodePriority::High, 100);
     let (low, _l) = decoding(&mut scheduler, DecodePriority::Low, 200);
 
-    for _ in 0..2 * LOW_RIDES_EVERY {
+    for _ in 0..2 * low_rides_every() {
         scheduler.batch_decode_step();
     }
     let carried = carried.lock().unwrap().clone();
     assert_eq!(
         carried.len(),
-        2 * LOW_RIDES_EVERY as usize,
+        2 * low_rides_every() as usize,
         "one forward a step"
     );
     for (step, rows) in carried.iter().enumerate() {
@@ -221,11 +221,11 @@ fn without_an_urgent_decode_every_row_rides_every_step() {
     let (high, _h) = decoding(&mut scheduler, DecodePriority::High, 100);
     let (low, _l) = decoding(&mut scheduler, DecodePriority::Low, 200);
 
-    for _ in 0..LOW_RIDES_EVERY {
+    for _ in 0..low_rides_every() {
         scheduler.batch_decode_step();
     }
     let carried = carried.lock().unwrap().clone();
-    assert_eq!(carried.len(), LOW_RIDES_EVERY as usize);
+    assert_eq!(carried.len(), low_rides_every() as usize);
     for rows in &carried {
         assert!(rows.contains(&high.0) && rows.contains(&low.0), "{rows:?}");
     }

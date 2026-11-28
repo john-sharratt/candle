@@ -6,9 +6,14 @@
 //!   mode.
 //! - `scheduler`: the scheduler's width ceilings, rate dials, and the
 //!   admission gate's and budget's throttles.
+//! - `forward`: how a step's airtime is split between prefill and decode, and
+//!   how long a decode quantum runs.
 
+pub mod forward;
 mod scheduler;
 mod tunable;
+
+pub use forward::FORWARD;
 
 pub use scheduler::{
     ADMIT_QUANTUM_MIB, DECODE_WIDTH, DECODE_WIDTH_DEFAULT, EVICTION_MARGIN_MIB,

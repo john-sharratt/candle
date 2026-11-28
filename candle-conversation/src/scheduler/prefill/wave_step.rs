@@ -12,6 +12,7 @@
 //! row, so logits come back in a fixed order.
 
 use super::*;
+use crate::tuning::forward::STREAMING_FLOOR;
 
 impl Scheduler {
     /// The unified continuous-fair-wave step (`docs/continuous_fair_waves.md`): ONE
@@ -329,7 +330,7 @@ impl Scheduler {
         // share beside one live prompt, so prompt rows run in bursts and decode
         // runs between them on a warm cache (`turn_airtime::on_streaming_card`).
         let streams = self.card_streams_experts();
-        let derived = (work.is_live() && band == HIGH_BESIDE_HIGH_RATIO)
+        let derived = (work.is_live() && band == high_beside_high_ratio())
             .then(|| {
                 super::super::turn_airtime::high_airtime_ratio(
                     self.segment_mean.tokens()?,
@@ -341,11 +342,7 @@ impl Scheduler {
             })
             .flatten()
             .map(|r| {
-                super::super::turn_airtime::on_streaming_card(
-                    r,
-                    streams,
-                    f64::from(HIGH_BESIDE_HIGH_RATIO),
-                )
+                super::super::turn_airtime::on_streaming_card(r, streams, STREAMING_FLOOR.get())
             });
         if derived.is_some() {
             self.high_airtime = derived;
@@ -398,7 +395,7 @@ impl Scheduler {
                     band > 1 || derived.is_some(),
                     self.decode_only_step,
                     self.wave_step_slice,
-                    DECODE_LESS_SLICE,
+                    decode_less_slice(),
                 ),
             )
         } else {
@@ -415,7 +412,7 @@ impl Scheduler {
                 creep_rows,
                 self.creep_layer_row_cost,
                 self.creep_layer_cost,
-                Some(DECODE_LESS_SLICE),
+                Some(decode_less_slice()),
             )
         };
         let (win_end, head_run) = window_end(cursor.min(n), budget, n, head);

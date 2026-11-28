@@ -121,7 +121,7 @@ impl Scheduler {
                     tracing::info!(failures, "decode-less wave step ran after failing");
                 }
                 // What a layer-row of creep costs with nothing beside it, so
-                // the next decode-less step fits `DECODE_LESS_SLICE`. A short
+                // the next decode-less step fits `decode_less_slice`. A short
                 // creep swept whole prices nothing the slice is cut by.
                 if !self.wave_step_short_sweep {
                     self.creep_layer_row_cost = next_layer_row_cost(

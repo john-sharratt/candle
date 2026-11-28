@@ -79,7 +79,7 @@ impl Scheduler {
             .map(|(&id, _)| id)
     }
 
-    /// Run decode steps until the `WAVE_SLICE` deadline or decode is empty.
+    /// Run decode steps until the `wave_slice` deadline or decode is empty.
     ///
     /// The quantum is clipped by wall-clock, not step count — an unfinished
     /// generation is passed forward via `active_decodes` to the next quantum. We
@@ -127,7 +127,7 @@ impl Scheduler {
         );
         self.wave_stats
             .add_phase(WavePhase::Reproject, t_reproj0.elapsed().as_millis() as u64);
-        let deadline = Instant::now() + WAVE_SLICE;
+        let deadline = Instant::now() + wave_slice();
         let mut steps = 0usize;
         // When this quantum first saw a finished turn it has not yet cleaned up —
         // the clock `CLEANUP_DEFER` runs on.
@@ -363,10 +363,10 @@ impl Scheduler {
             // Clip to the time slice regardless of remaining decode work; the
             // remaining sequences persist in `active_decodes` and resume next
             // quantum. The step cap is only a backstop if steps ever run far
-            // under the WDDM floor (see `MAX_DECODE_STEPS`). A finished turn whose
+            // under the WDDM floor (see `max_decode_steps`). A finished turn whose
             // cleanup was deferred is cleaned up on the way out, so the deferral
             // never outlives the quantum.
-            if Instant::now() >= deadline || steps >= MAX_DECODE_STEPS {
+            if Instant::now() >= deadline || steps >= max_decode_steps() {
                 if first_finished.is_some() {
                     let _g = profile::span("loop:decode:cleanup");
                     self.timed_cleanup();

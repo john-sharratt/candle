@@ -28,10 +28,12 @@
 //! co-batched steps of 115 ms against 72 ms decode-only ones, so the creep held
 //! 43 ms of every ~190 — under a quarter of the device — and prefilled at
 //! 0.5–2.6k tok/s on a card measured at 6.7k. The slice a decode-less creep
-//! takes ([`super::prefill::DECODE_LESS_SLICE`]) still bounds what a prompt of
+//! takes ([`super::prefill::decode_less_slice`]) still bounds what a prompt of
 //! a higher band waits at the step's end.
 
 use std::time::Duration;
+
+use crate::tuning::forward::CREEP_COST_WEIGHT;
 
 /// How long a creep slice may run beside decode rows: one decode-only step's
 /// worth (`slice_steps` of them) while the creep yields to a decode beside it
@@ -127,8 +129,10 @@ pub(super) fn short_piece(span: Option<usize>, left: usize) -> Option<usize> {
     span.filter(|&s| s > 0 && left <= s.saturating_mul(SHORT_PIECES))
 }
 
-/// The newest step's weight in [`next_layer_row_cost`].
-const COST_WEIGHT: f64 = 0.25;
+/// The newest step's weight in [`next_layer_row_cost`] ([`CREEP_COST_WEIGHT`]).
+fn cost_weight() -> f64 {
+    CREEP_COST_WEIGHT.get().clamp(0.0, 1.0)
+}
 
 /// Layers a creep of `rows` rows advances beside decode rows: at most `cap`
 /// (`ceil(N / R)`, and what is left of the sweep), at least one, and no more
@@ -186,7 +190,10 @@ pub(super) fn next_layer_row_cost(
     let sample = excess.div_f64(layer_rows as f64);
     Some(match avg {
         None => sample,
-        Some(a) => a.mul_f64(1.0 - COST_WEIGHT) + sample.mul_f64(COST_WEIGHT),
+        Some(a) => {
+            let w = cost_weight();
+            a.mul_f64(1.0 - w) + sample.mul_f64(w)
+        }
     })
 }
 

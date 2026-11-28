@@ -1,6 +1,7 @@
 //! `/v1/tuning` — the values that pace this member's work, read and set while
 //! it runs: the scheduler's width ceilings, its rate model's dials, its
-//! admission gate's and budget's throttles, and the calibration sweep's widths.
+//! admission gate's and budget's throttles, the forward's prefill/decode split,
+//! and the calibration sweep's widths.
 //!
 //! Each is a [`Tunable`]: read lock-free on every use, with one value for a
 //! card that holds its experts and one for a card that streams them, the card
@@ -11,7 +12,7 @@
 
 use axum::http::StatusCode;
 use axum::Json;
-use candle_conversation::tuning::{mode, Mode, Tunable, SCHEDULER};
+use candle_conversation::tuning::{mode, Mode, Tunable, FORWARD, SCHEDULER};
 use serde::{Deserialize, Serialize};
 
 use crate::calibrate::tuning::CALIBRATE;
@@ -48,7 +49,11 @@ pub struct Set {
 }
 
 fn every() -> impl Iterator<Item = &'static Tunable> {
-    SCHEDULER.iter().chain(CALIBRATE.iter()).copied()
+    SCHEDULER
+        .iter()
+        .chain(FORWARD.iter())
+        .chain(CALIBRATE.iter())
+        .copied()
 }
 
 fn shown(t: &Tunable) -> Shown {

@@ -17,7 +17,7 @@ pub(super) mod priority_admission_tests {
     use super::super::super::tests::{boundary_state, make_test_scheduler};
     use super::super::super::*;
     use super::wave_chunk_tests::dialogue_prefill;
-    use super::{throttle_ratio, HIGH_BESIDE_HIGH_RATIO};
+    use super::{high_beside_high_ratio, throttle_ratio};
     use crate::projection::{Conversation, DecodePriority};
     use crate::tenant_rank::TenantRank;
 
@@ -132,7 +132,7 @@ layers:
     }
 
     /// **A second conversation's prompt creeps beside the first's decode** at
-    /// `HIGH_BESIDE_HIGH_RATIO`, while an ingest prompt takes the dialogue's own
+    /// `high_beside_high_ratio`, while an ingest prompt takes the dialogue's own
     /// ratio — and both run every layer in one wave again once that decode is
     /// gone.
     #[test]
@@ -154,7 +154,7 @@ layers:
         }];
         let work = sched.creep_priority(&creep);
         assert_eq!(work, DecodePriority::High);
-        assert_eq!(sched.airtime_ratio_over(work), HIGH_BESIDE_HIGH_RATIO);
+        assert_eq!(sched.airtime_ratio_over(work), high_beside_high_ratio());
 
         let ingest_creep = [WaveMember::Prefill {
             seq_id: ingest.0,
@@ -398,7 +398,7 @@ layers:
         assert_eq!(sched.section_batch_band(), Some(DecodePriority::High));
         assert_eq!(
             throttle_ratio(DecodePriority::High, [DecodePriority::High]),
-            HIGH_BESIDE_HIGH_RATIO
+            high_beside_high_ratio()
         );
         assert_eq!(
             throttle_ratio(DecodePriority::Low, [DecodePriority::High]),

@@ -30,6 +30,7 @@ mod score;
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
+use std::future::Future;
 use std::io::Write;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -128,6 +129,40 @@ fn reading_json(r: &Reading) -> Value {
     })
 }
 
+/// How long a call that found the member down waits before it asks again, and
+/// how many times — a restart takes a minute or two, and the run waits it out
+/// rather than ending.
+const RETRY_WAIT: Duration = Duration::from_secs(30);
+const RETRIES: usize = 20;
+
+/// `call`, asked again while it fails, up to [`RETRIES`] times.
+async fn retrying<T, F, Fut>(mut call: F) -> anyhow::Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = anyhow::Result<T>>,
+{
+    let mut tries = 0;
+    loop {
+        match call().await {
+            Ok(v) => return Ok(v),
+            Err(e) if tries < RETRIES => {
+                tries += 1;
+                eprintln!("member not answering ({e:#}); asking again in {RETRY_WAIT:?}");
+                tokio::time::sleep(RETRY_WAIT).await;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Set every lever to the value the run holds for it.
+async fn apply_all(z: &Zend, levers: &[Held]) -> anyhow::Result<()> {
+    for h in levers {
+        retrying(|| z.set_resident(h.lever.name, h.value)).await?;
+    }
+    Ok(())
+}
+
 /// The levers as the member holds them now.
 async fn held(z: &Zend, cli: &Cli) -> anyhow::Result<Vec<Held>> {
     let listed = z.tunables().await?;
@@ -182,22 +217,28 @@ async fn main() -> anyhow::Result<()> {
 
     for round in 0..cli.rounds {
         let mut moved = false;
-        for h in levers.iter_mut() {
-            if h.step < cli.min_step {
+        for i in 0..levers.len() {
+            if levers[i].step < cli.min_step {
                 continue;
             }
-            let base = measure(&z, &cli).await?;
+            // Every value held, set again: a restart of the member puts each
+            // tunable back to its default, and a baseline read then would
+            // measure the defaults under the held values' names.
+            apply_all(&z, &levers).await?;
+            let base = retrying(|| measure(&z, &cli)).await?;
+            let h = &levers[i];
             log.line(
                 json!({"round": round, "lever": h.lever.name, "baseline": h.value,
                             "reading": reading_json(&base)}),
             )?;
             let mut kept = None;
             for up in [true, false] {
+                let h = &levers[i];
                 let Some(next) = propose(h.value, up, h.step, h.lever.grain, h.min, h.max) else {
                     continue;
                 };
-                z.set_resident(h.lever.name, next).await?;
-                let trial = measure(&z, &cli).await?;
+                retrying(|| z.set_resident(h.lever.name, next)).await?;
+                let trial = retrying(|| measure(&z, &cli)).await?;
                 let won = beats(trial.tok_s, base.tok_s, cli.margin);
                 log.line(json!({"round": round, "lever": h.lever.name, "trial": next,
                                 "step": h.step, "reading": reading_json(&trial), "kept": won}))?;
@@ -205,8 +246,9 @@ async fn main() -> anyhow::Result<()> {
                     kept = Some(next);
                     break;
                 }
-                z.set_resident(h.lever.name, h.value).await?;
+                retrying(|| z.set_resident(h.lever.name, h.value)).await?;
             }
+            let h = &mut levers[i];
             match kept {
                 Some(v) => {
                     h.value = v;

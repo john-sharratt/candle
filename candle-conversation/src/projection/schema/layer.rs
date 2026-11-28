@@ -12,6 +12,7 @@
 //! unrecoverable turn drops its whole conversation or only itself.
 
 use super::*;
+use crate::tuning::forward;
 
 /// How a layer's turns are scoped into gather (provenance) trees.
 ///
@@ -230,13 +231,15 @@ impl DecodePriority {
     }
 
     /// The decode-to-prefill airtime ratio `R`: how many decode tokens are
-    /// produced for each prefill forward that completes. Always `>= 1`.
+    /// produced for each prefill forward that completes. Always `>= 1`. The
+    /// band's tunable ([`forward::RATIO_LOW`] and its siblings).
     pub fn ratio(self) -> u32 {
-        match self {
-            DecodePriority::Low => 1,
-            DecodePriority::Normal => 16,
-            DecodePriority::High | DecodePriority::Urgent => 64,
-        }
+        let tunable = match self {
+            DecodePriority::Low => &forward::RATIO_LOW,
+            DecodePriority::Normal => &forward::RATIO_NORMAL,
+            DecodePriority::High | DecodePriority::Urgent => &forward::RATIO_HIGH,
+        };
+        (tunable.count() as u32).max(1)
     }
 }
 
