@@ -49,6 +49,14 @@ pub struct Message {
     pub account: Option<String>,
 }
 
+impl Message {
+    /// Whether it was written in Discord channel `channel`: the one channel
+    /// it is never posted to, so nothing echoes (`docs/npcd_discord.md` §3.6).
+    pub fn written_in(&self, channel: u64) -> bool {
+        matches!(self.origin, Some(Origin::Discord { channel: c, .. }) if c == channel)
+    }
+}
+
 /// What a line is before the thread names it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Said {
@@ -80,6 +88,30 @@ pub(crate) fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A line was written in the one channel its origin names**; a line
+    /// of the world was written in none.
+    #[test]
+    fn a_line_was_written_in_the_channel_its_origin_names() {
+        let mut m = Message {
+            from: "u_john".into(),
+            text: "hi".into(),
+            intent: None,
+            seq: 1,
+            at_ms: 0,
+            origin: None,
+            to: None,
+            requests: None,
+            account: None,
+        };
+        assert!(!m.written_in(12));
+        m.origin = Some(Origin::Discord {
+            message: 11,
+            channel: 12,
+        });
+        assert!(m.written_in(12));
+        assert!(!m.written_in(13));
+    }
 
     /// **A line round-trips exactly as its record holds it**, its optional
     /// parts left out when absent.

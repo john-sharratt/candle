@@ -1740,10 +1740,10 @@ returns the whole agency layer.
 prefix was superseded: the command desk closes a mission against `Sim.ledger`, which is a
 different store and a different concern from the projected-agency verbs — so `namespace_of`
 mounts the order-table's acts at `command/<id>` (`npcd/src/effector/namespace.rs`). `command`
-is otherwise a plain generic station namespace like any other (§9), carrying seven verbs:
+is otherwise a plain generic station namespace like any other (§9), carrying six verbs:
 `report_done`, `report_stuck`, `report_rejected` (the mission acts of `engine/mission_acts.rs`,
-`report_done` taking `found`), `order_post`, `order_results`, `mission_write`, and
-`orders_report_done` (the station act, taking `what`).
+`report_done` taking `found`), `order_post`, `order_results`, and `orders_report_done` (the
+station act, taking `what`).
 
 | Route | Method | Condition | Body schema | Store | From |
 |---|---|---|---|---|---|

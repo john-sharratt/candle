@@ -801,6 +801,36 @@ mod tests {
         assert_eq!(MapSet::split_ref("bare"), None);
     }
 
+    /// **A building of one room is a map**: one level holding one room, no
+    /// spine, no lift, no portal — the moon's work hall — loads, and every way
+    /// in, the world's, the building's and the level's, arrives in that room.
+    #[test]
+    fn a_building_of_one_room_loads_and_arrives_there() {
+        let file = |name: &str, yaml: &str| (name.to_string(), yaml.to_string());
+        let areas = [
+            file(
+                "moon.yaml",
+                "id: moon\nkind: world\nname: Moon\nsummary: s\ncharacter: c\ncontains: [the-moon]\n",
+            ),
+            file(
+                "the-moon.yaml",
+                "id: the-moon\nkind: building\nname: the moon\nwithin: moon\n\
+                 arrival: moon-hall/hall\nsummary: s\ncharacter: c\ncontains: [moon-hall]\n",
+            ),
+            file(
+                "moon-hall.yaml",
+                "id: moon-hall\nkind: level\nwithin: the-moon\nordinal: 1\nname: the work hall\n\
+                 arrival: moon-hall/hall\nsummary: s\ncharacter: c\nnodes:\n\
+                 \x20 - id: hall\n    kind: work\n    name: the work hall\n",
+            ),
+        ];
+        let set = MapSet::load_texts(&areas, &[]).unwrap();
+        let hall = Where::new("moon-hall", "hall");
+        assert_eq!(set.arrival(), Some(hall.clone()));
+        assert_eq!(set.arrival_in("the-moon"), Some(hall.clone()));
+        assert_eq!(set.arrival_in("moon-hall"), Some(hall));
+    }
+
     #[test]
     fn a_body_arrives_where_the_map_says_it_does() {
         let set = MapSet::load_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/maps")).unwrap();

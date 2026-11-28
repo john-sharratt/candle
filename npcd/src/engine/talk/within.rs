@@ -51,6 +51,28 @@ pub const TALKING_ACTS: &[&str] = &["reply", "message_someone_else"];
 /// Drone's, it posts there.
 pub const POSTING: &str = "order_post";
 
+/// Whether what the party said — `said`, their lines — asks for a Drone: names
+/// the Drones, or one of `takers`, those who take the character's orders, as a
+/// whole word in any case.
+///
+/// **The phone posts work only when it is asked to give it to a Drone.** Asked
+/// which lights were on, Zen's conversation posted "check the status of all
+/// the lights" to Wick, whose research task answered "use the Home Assistant
+/// app"; its mind waited on it and never connected to the lights. Asked to
+/// have a Drone do something, the phone posts it, so the order is on the table
+/// before the call ends.
+pub fn asks_for_a_drone(said: &[&str], takers: &[String]) -> bool {
+    said.iter().any(|line| {
+        line.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .any(|w| {
+                w.eq_ignore_ascii_case("drone")
+                    || w.eq_ignore_ascii_case("drones")
+                    || takers.iter().any(|t| t.eq_ignore_ascii_case(w))
+            })
+    })
+}
+
 /// The conversation a turn belongs to, as the turn's catalog needs it.
 #[derive(Clone, Debug)]
 pub struct OnThread<'a> {
@@ -64,8 +86,9 @@ pub struct OnThread<'a> {
     /// authorizer, outside the thrash cooldown (§7.2).
     pub may_change_mission: bool,
     /// Whether the party may have the character post work on the order table:
-    /// its owner or an authorizer. Offered only where the character posts
-    /// there at all.
+    /// its owner or an authorizer, who has asked for a Drone
+    /// ([`asks_for_a_drone`]). Offered only where the character posts there at
+    /// all.
     pub may_post: bool,
     /// The brief of the mission a character that takes orders carries — what
     /// its ordered mission acts name (`engine::agenda::ordered`). `None` for
@@ -270,6 +293,28 @@ mod tests {
         let mut nowhere = zen.clone();
         nowhere.invokable.clear();
         assert!(!offers_invoke(&nowhere.on_thread(&owner)));
+    }
+
+    /// **Work is asked for a Drone in so many words**: the Drones, or one by
+    /// name, as a whole word; the house's own questions ask for none.
+    #[test]
+    fn a_drone_is_asked_for_by_name() {
+        let takers = ["Wick".to_string(), "Umbra".to_string()];
+        for said in [
+            "Have a Drone look into the candle repository.",
+            "get the drones to write it",
+            "ask wick to fix the sensor",
+        ] {
+            assert!(asks_for_a_drone(&[said], &takers), "{said}");
+        }
+        for said in [
+            "which lights are on right now?",
+            "how is the cluster doing?",
+            "the wicked witch",
+        ] {
+            assert!(!asks_for_a_drone(&[said], &takers), "{said}");
+        }
+        assert!(asks_for_a_drone(&["hi", "and Umbra too"], &takers));
     }
 
     #[test]

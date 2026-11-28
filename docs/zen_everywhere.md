@@ -192,17 +192,13 @@ The terminals, each by the name `terminal_connect` takes
 | **`the lights`** — one, over every WiZ bulb the house network has shown | `effector-bridge`'s WiZ profile, through an in-network agent | `wiz_status`, `wiz_on`, `wiz_off`, `wiz_dim`, `wiz_white`, `wiz_colour` — on one bulb by its name, or on every one at once as `all the lights`, asked together and answered in one report |
 | **a device, by the name it goes by** — each Sonos player, AV receiver, Cast device and television; never a bulb | its profile, through an agent | that kind's acts. A television: `tv_status`, `tv_on`, `tv_off`, `tv_volume`, `tv_louder`, `tv_quieter`, `tv_mute`, `tv_unmute`, `tv_play`, `tv_pause`, `tv_stop`, `tv_launch`, `tv_youtube`, `tv_input`, `tv_button`, `tv_show` — an LG all of them, a Google television the ones its remote has a button for. One not yet paired offers `pair_device` / `pair_code` and nothing else |
 | **`the house network`** | this member's own survey of it; an agent for the wake | `wake_device`, `device_rename {device, called}`, `presence_watch {device, who}`, `presence_forget {device}`; and `survey_network`, which is offered and works whatever the mind is connected to, or connected to nothing — it and `terminal_connect` are in every turn's tools |
-| **`the cluster`** — on a member of one | zend's `/v1/mcp` as `service:zen`, the channel `zen_task` uses; each act one named tool (`terminal::cluster_call`) | how it stands: `cluster_status`, `cluster_services` (`service_status`), `cluster_member {node}` (`member_status`), `cluster_memory {node}` (`member_memory`), `cluster_audit`; its logs: `cluster_logs {grep, level, since}` (`log_grep`), `cluster_log {source}` (`log_read`); its jobs, started and seen through: `cluster_jobs` (`job_list`), `cluster_job {job}` (`job_status`), `cluster_job_read {job, page}` (`job_read`), `cluster_job_stop {job}` (`job_cancel`), `cluster_job_start {repo, program, args}` (`repo_job_start` on `main`, one program, never a shell line). Nothing that decides for the cluster — a rollout, a restart, a deploy — and nothing that writes code, which is a Drone's task |
+| **`the cluster`** — on a member of one | zend's `/v1/mcp` as `service:zen`, the channel `zen_task` uses; each act one named tool (`terminal::cluster_call`) | how it stands: `cluster_status`, `cluster_services` (`service_status`), `cluster_member {node}` (`member_status`), `cluster_memory {node}` (`member_memory`), `cluster_audit`; its logs: `cluster_logs {grep, level, since}` (`log_grep`), `cluster_log {source}` (`log_read`); what it is busy with: `cluster_jobs` (`job_list`), `cluster_job {job}` (`job_status`). Nothing that decides for the cluster — a rollout, a restart, a deploy — and nothing that builds, tests or writes code, which is a Drone's mission's task (`docs/drone_hall.md` §8) |
 | **a machine, by its host name** — each machine an agent runs on: BlackWorld and WhiteWorld | that machine's own agent | `machine_check {check, args}` — the checks below |
 
-**A job on the cluster is started only for somebody who asked for one.** A
-build or a test takes a machine's memory from whatever else it is doing — on
-BlackWorld, the ingest of a substrate. `cluster_job_start` is refused where it
-is performed (`authority::terminals`, `terminal::asked_job`) unless what a
-person asked, and has not yet been told the outcome of, asks for a job in so
-many words — build, test, compile, cargo, bench, clippy, fmt. Told so in its
-personality, Zen still started `cargo test` on both machines on idle turns
-and while answering the time in Hanoi.
+**Zen starts no job on the cluster.** A build or a test is part of a coder
+task, run on a Drone's mission (`docs/drone_hall.md` §8): given the act, Zen
+started `cargo test` on both machines on idle turns and while answering the
+time in Hanoi.
 
 **A device belongs to the house, not to a room.** The devices a room's parts
 stand for are that room's and are worked from it by a body, as before. A

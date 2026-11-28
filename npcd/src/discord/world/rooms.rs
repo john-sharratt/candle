@@ -174,6 +174,7 @@ mod tests {
             kind: 0,
             name: name.into(),
             topic: topic.map(str::to_string),
+            parent_id: None,
         }
     }
 

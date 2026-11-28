@@ -15,7 +15,7 @@ use npc_map::MapSet;
 use crate::engine::build::BUILD_ACTS;
 use crate::engine::mission::{Mission, Origin, Todo};
 use crate::engine::mission_gen::world::Step;
-use crate::engine::zen_task::TASK_ACTS;
+use crate::engine::zen_task::{role, TASK_ACTS};
 use crate::mind::files::MindFiles;
 use crate::sim::missions::Missions;
 
@@ -56,6 +56,9 @@ pub struct Standing {
     /// Its steps, each plain or flagged `critical` — a step that waits on an
     /// authorizer (`docs/mission_templates.md` §6), as a template's does.
     pub steps: Vec<Step>,
+    /// The role of the task it runs, as a routine's `task:` names one
+    /// (`docs/drone_hall.md` §4): an upkeep mission's work is a keeper's task.
+    pub task: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -69,6 +72,8 @@ struct File {
     #[serde(default)]
     grants: Vec<String>,
     steps: Vec<Step>,
+    #[serde(default)]
+    task: Option<String>,
 }
 
 /// Whether `act` is one a standing mission may grant: a building act, or a
@@ -134,6 +139,12 @@ impl Standing {
         if let Some(g) = f.grants.iter().find(|g| !grantable(g)) {
             return Err(format!("{file}: `{g}` is no act a mission can grant"));
         }
+        if let Some(task) = f.task.as_deref().filter(|t| !role::is_role(t)) {
+            return Err(format!(
+                "{file}: its task runs as `{task}`, which is none of {}",
+                role::ROLES.join(", ")
+            ));
+        }
         Ok(Standing {
             id: f.id,
             brief: f.brief.trim().to_string(),
@@ -141,6 +152,7 @@ impl Standing {
             every,
             grants: f.grants,
             steps: f.steps,
+            task: f.task,
         })
     }
 
@@ -183,7 +195,7 @@ impl Standing {
             Some(t) => format!("go back to the table in {t} and report it"),
             None => "go back to the table and report it".to_string(),
         }));
-        Mission::new(
+        let m = Mission::new(
             fill(&self.brief),
             todo,
             Origin::Standing {
@@ -191,7 +203,11 @@ impl Standing {
                 room: room.to_string(),
             },
         )
-        .granting(self.grants.clone())
+        .granting(self.grants.clone());
+        match self.task.as_deref() {
+            Some(role) => m.running(role),
+            None => m,
+        }
     }
 }
 
@@ -372,24 +388,30 @@ mod tests {
         }
     }
 
-    /// **A maintenance mission grants the task acts and may flag a step
-    /// critical**: its mission carries the grants and a critical todo, and an
-    /// act no mission can grant is still refused.
+    /// **An upkeep mission runs a keeper's task and may flag a step
+    /// critical**: its mission runs the task, carries the acts that direct it
+    /// and a critical todo; a role nobody defined, and an act no mission can
+    /// grant, are refused.
     #[test]
     fn a_standing_mission_drives_a_task_and_flags_a_critical_step() {
-        let yaml = "id: journal-maintenance\nbrief: Keep the journals true.\n\
-                    where: [vault-casting/green-room]\nevery: 1d\n\
-                    grants: [task_start, task_reply, task_nudge]\nsteps:\n\
-                    \x20 - start the journal maintenance task\n  - see the task through\n\
+        let yaml = "id: journal-upkeep\nbrief: Keep the journals true.\n\
+                    where: [vault-casting/green-room]\nevery: 1d\ntask: journal-keeper\nsteps:\n\
+                    \x20 - see the task through\n\
                     \x20 - text: land the held branch\n    critical: true\n";
-        let s = Standing::parse("standing/moon/journal-maintenance.yaml", yaml).unwrap();
+        let s = Standing::parse("standing/moon/journal-upkeep.yaml", yaml).unwrap();
         assert_eq!(s.every, Every::Period(86_400_000));
         let m = s.mission(
             &Where::new("vault-casting", "green-room"),
             "the green room",
             Some("the command room"),
         );
-        assert_eq!(m.grants, ["task_start", "task_reply", "task_nudge"]);
+        assert_eq!(m.runs.as_deref(), Some("journal-keeper"));
+        assert_eq!(m.grants, ["task_reply", "task_nudge", "research"]);
+        assert!(
+            Standing::parse("f", &yaml.replace("journal-keeper", "admin"))
+                .unwrap_err()
+                .contains("runs as `admin`")
+        );
         let steps: Vec<(&str, bool)> = m
             .todo
             .iter()
@@ -398,7 +420,6 @@ mod tests {
         assert_eq!(
             steps,
             [
-                ("start the journal maintenance task", false),
                 ("see the task through", false),
                 ("land the held branch", true),
                 (
@@ -407,7 +428,8 @@ mod tests {
                 ),
             ]
         );
-        let e = Standing::parse("f", &yaml.replace("task_nudge", "task_delete")).unwrap_err();
+        let granting = yaml.replace("task: journal-keeper\n", "grants: [task_delete]\n");
+        let e = Standing::parse("f", &granting).unwrap_err();
         assert!(e.contains("`task_delete` is no act"), "{e}");
     }
 

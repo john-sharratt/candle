@@ -1,9 +1,11 @@
 //! A world mirrored into its own Discord server (`docs/npcd_discord.md`
-//! §3.1, §4.4, §5), against the fake gateway and REST API: `#the-channel`
-//! made and its webhook, what the world says posted by the speaker's own bot
+//! §3.1, §3.6, §4.4, §5), against the fake gateway and REST API: the layout's
+//! categories and `#home` made under Home, and its webhook, what the world says posted by the speaker's own bot
 //! or the webhook under the speaker's name, a Creator's post on Discord heard
 //! on the channel and not posted back, everyone else's dropped, and the
 //! records the world keeps of it.
+
+use std::slice;
 
 use serde_json::{json, Value};
 
@@ -11,17 +13,21 @@ use super::*;
 use crate::accounts::public_id;
 use crate::discord::fake::{FIRST_CHANNEL, HOOK_OFFSET, HOOK_TOKEN};
 use crate::discord::trace::note::Direction;
-use crate::discord::world::channels::CHANNEL_NAME;
+use crate::discord::world::layout::{CHARACTERS, HOME, HOME_CHANNEL as CHANNEL_NAME, MISSIONS};
 use crate::discord::world::record::{hook_name, Guild, Kind};
 use crate::engine::speaking_as;
 use crate::npcs::npc_id_wire;
 use crate::sim::phone::{direct_id, CHANNEL as THE_CHANNEL};
 
-/// The world's server, a channel it already has, and the channel the
-/// listener makes for the world's open channel.
+/// The world's server, a channel it already has, the layout's categories the
+/// listener makes first, and the channel it makes for the world's open
+/// channel under Home.
 const GUILD: u64 = 600;
 const GENERAL: u64 = 610;
-const MADE: u64 = FIRST_CHANNEL;
+const CHARACTERS_MADE: u64 = FIRST_CHANNEL;
+const HOME_MADE: u64 = FIRST_CHANNEL + 1;
+const MISSIONS_MADE: u64 = FIRST_CHANNEL + 2;
+const MADE: u64 = FIRST_CHANNEL + 3;
 /// The Creator's Discord user, and somebody linked to nothing.
 const ADA: u64 = 99;
 const KIT: u64 = 88;
@@ -155,10 +161,11 @@ impl Daemon {
     }
 }
 
-/// **The listener makes `#the-channel` when the server has none, and a
-/// webhook on it**, records the channel with its cursor at the thread's end
-/// — what the world said before is not posted — and keeps the webhook's
-/// token only sealed among the world's records.
+/// **The listener lays the server out, makes `#home` under Home when the
+/// server has none, and a webhook on it**, records the layout and the channel
+/// with its cursor at the thread's end — what the world said before is not
+/// posted — and keeps the webhook's token only sealed among the world's
+/// records.
 #[tokio::test]
 async fn the_listener_makes_the_channel_and_its_webhook() {
     let d = daemon(vec![Script::Serve]).await;
@@ -181,13 +188,23 @@ async fn the_listener_makes_the_channel_and_its_webhook() {
         .into_iter()
         .filter(|s| !s.path.contains("/messages"))
         .collect();
+    let category = |name: &str| {
+        token(
+            "POST /guilds/600/channels",
+            json!({ "name": name, "type": 4 }),
+        )
+    };
     assert_eq!(
-        calls[..4],
+        calls[..8],
         [
+            token("GET /guilds/600/channels", Value::Null),
+            category(CHARACTERS),
+            category(HOME),
+            category(MISSIONS),
             token("GET /guilds/600/channels", Value::Null),
             token(
                 "POST /guilds/600/channels",
-                json!({ "name": CHANNEL_NAME, "type": 0 })
+                json!({ "name": CHANNEL_NAME, "type": 0, "parent_id": HOME_MADE.to_string() })
             ),
             token(
                 &format!("POST /channels/{MADE}/webhooks"),
@@ -195,6 +212,12 @@ async fn the_listener_makes_the_channel_and_its_webhook() {
             ),
             token("GET /guilds/600/channels", Value::Null),
         ]
+    );
+    assert_eq!(
+        d.hosted
+            .mirror(|m| m.layout())
+            .map(|l| (l.characters, l.home, l.missions)),
+        Some((CHARACTERS_MADE, HOME_MADE, MISSIONS_MADE))
     );
     let thread = d.the_channel();
     let mirrored = d.hosted.mirror(|m| m.thread(&thread)).expect("recorded");
@@ -234,6 +257,65 @@ async fn the_listener_makes_the_channel_and_its_webhook() {
     );
 }
 
+/// **The layout places what it keeps and deletes the rest, once**: a
+/// character's channel the server had is found by name and moved under
+/// Characters, `#alerts` is made under Home, `#general` is kept, and every
+/// other text channel is deleted. A channel a person makes afterwards stays.
+#[tokio::test]
+async fn the_layout_deletes_what_it_has_no_place_for_once() {
+    const BACKSTAGE: u64 = 620;
+    const ZEN_CHANNEL: u64 = 630;
+    const LATER: u64 = 640;
+    let d = daemon(vec![Script::Serve]).await;
+    d.serve_world();
+    d.discord.channels(&[
+        (GENERAL, 0, "general"),
+        (BACKSTAGE, 0, "backstage"),
+        (ZEN_CHANNEL, 0, "zen"),
+    ]);
+    d.online().await;
+    d.until("swept", |d| {
+        d.hosted.mirror(|m| m.layout()).is_some_and(|l| l.swept)
+    })
+    .await;
+    let deleted = |d: &Daemon| -> Vec<String> {
+        d.discord
+            .seen()
+            .into_iter()
+            .filter(|s| s.method == "DELETE" && !s.path.contains("/permissions/"))
+            .map(|s| s.path)
+            .collect()
+    };
+    assert_eq!(deleted(&d), [format!("/channels/{BACKSTAGE}")]);
+    assert_eq!(
+        d.hosted.mirror(|m| m.own(d.zen)).map(|o| o.channel_id),
+        Some(ZEN_CHANNEL),
+        "#zen was not found by name"
+    );
+    let moved = d.discord.seen().into_iter().any(|s| {
+        s.method == "PATCH"
+            && s.path == format!("/channels/{ZEN_CHANNEL}")
+            && s.body["parent_id"] == json!(CHARACTERS_MADE.to_string())
+    });
+    assert!(moved, "#zen was not moved under Characters");
+    let alerts = d.discord.seen().into_iter().any(|s| {
+        s.method == "POST"
+            && s.path == "/guilds/600/channels"
+            && s.body["name"] == "alerts"
+            && s.body["parent_id"] == json!(HOME_MADE.to_string())
+    });
+    assert!(alerts, "#alerts was not made under Home");
+
+    d.discord.made_by_hand(LATER, "later", None);
+    d.reconcile_now().await;
+    d.settle().await;
+    assert_eq!(
+        deleted(&d),
+        [format!("/channels/{BACKSTAGE}")],
+        "the sweep ran again"
+    );
+}
+
 /// **A channel the server already has is used, not made again.**
 #[tokio::test]
 async fn a_channel_the_server_has_is_found_not_made() {
@@ -247,10 +329,9 @@ async fn a_channel_the_server_has_is_found_not_made() {
     })
     .await;
     assert!(
-        !d.discord
-            .seen()
-            .iter()
-            .any(|s| s.method == "POST" && s.path == "/guilds/600/channels"),
+        !d.discord.seen().iter().any(|s| s.method == "POST"
+            && s.path == "/guilds/600/channels"
+            && s.body["name"] == CHANNEL_NAME),
         "a channel was made beside the one the server has"
     );
 }
@@ -415,8 +496,8 @@ async fn a_bot_that_is_not_the_listener_drops_the_worlds_server() {
     assert_eq!(d.hosted.servers(|s| s.channels_of(d.zen)), []);
 }
 
-/// The members-only channel a group gets: the first the fake makes after
-/// `#the-channel`.
+/// The members-only channel a mission's group gets: the first the fake makes
+/// after `#home`, the reconcile opening groups before characters' channels.
 const GROUP: u64 = MADE + 1;
 
 /// A message in channel or thread `channel` of the world's server.
@@ -426,36 +507,56 @@ fn posted_in(channel: u64, id: u64, author: u64, content: &str) -> Value {
     m
 }
 
-/// **A group is a channel only its members see**: `@everyone` denied it,
-/// the listener let in to mirror it, and each member on Discord — a linked
-/// person — let see, read and write; a character without a bot is posted by
-/// the webhook. A member's post on Discord is heard on the group's thread,
-/// and anyone else's is dropped. A member who leaves is taken out, and a
-/// group nobody remains on is archived — read-only, and posted to no more.
+/// **A posted mission's group is a channel only its members see**, under
+/// Missions: `@everyone` denied it, the listener let in to mirror it, and
+/// each member on Discord — a linked person — let see, read and write; its
+/// carrier, a character without a bot, is posted by the webhook. A member's
+/// post on Discord is heard on the group's thread, and anyone else's is
+/// dropped. A member who leaves is taken out, and the group of a mission
+/// called off is archived — read-only, and posted to no more. A group a
+/// character opened for itself is not mirrored.
 #[tokio::test]
-async fn a_group_is_a_channel_only_its_members_see() {
+async fn a_missions_group_is_a_channel_only_its_members_see() {
     use crate::discord::world::members::{HISTORY, LISTENER, MEMBER, SEND, VIEW};
+    use crate::engine::mission::{Mission, Origin as Lodged, Todo};
 
     let d = daemon(vec![Script::Serve]).await;
     d.link(OWNER, WREN).await;
     d.link(CREATOR, ADA).await;
     d.wick();
     let wren = d.wren();
+    let zen = Who::new("zen", "Zen");
+    let name_of = |body: &str| match body {
+        "wick" => "Wick".to_string(),
+        other => other.to_string(),
+    };
+    let own = d.hosted.with_sim(|s| {
+        s.threads
+            .open_group("Just us", &[zen.clone(), Who::new("wick", "Wick")])
+    });
     let sweep = d.hosted.with_sim(|s| {
-        s.threads.open_group(
-            "The Eastern Sweep",
-            &[
-                Who::new("zen", "Zen"),
-                Who::new("wick", "Wick"),
-                wren.clone(),
-            ],
-        )
+        let brief = Mission::new(
+            "Sweep the eastern ward.",
+            vec![Todo::new("walk it end to end")],
+            Lodged::Lodged {
+                by: wren.id.clone(),
+            },
+        );
+        s.missions.post(brief, Some("wick"));
+        let taken = s.missions.take_lodged("wick").unwrap();
+        s.missions.assign("wick", taken);
+        s.keep_mission_threads(&[zen.clone(), wren.clone()], name_of);
+        s.missions.posted_open()[0].thread.clone().unwrap()
     });
     d.mirroring().await;
     d.until("the group opened", |d| {
         d.hosted.mirror(|m| m.thread(&sweep)).is_some()
     })
     .await;
+    assert!(
+        d.hosted.mirror(|m| m.thread(&own)).is_none(),
+        "a character's own group was mirrored"
+    );
 
     let made = d
         .discord
@@ -464,10 +565,11 @@ async fn a_group_is_a_channel_only_its_members_see() {
         .find(|s| {
             s.method == "POST"
                 && s.path == "/guilds/600/channels"
-                && s.body["name"] == "the-eastern-sweep"
+                && s.body["name"] == "1-sweep-the-eastern-ward"
         })
         .expect("the group's channel was made");
     assert_eq!(made.body["type"], json!(0));
+    assert_eq!(made.body["parent_id"], json!(MISSIONS_MADE.to_string()));
     assert_eq!(
         d.discord.overwrites_of(GROUP),
         [
@@ -506,28 +608,28 @@ async fn a_group_is_a_channel_only_its_members_see() {
         ]
     );
 
-    // Wren leaves: taken out of the channel.
+    // Wren is no longer among those every mission's group stands with:
+    // taken out of the channel.
     d.hosted
-        .with_sim(|s| s.threads.leave(&wren.id, "The Eastern Sweep").unwrap());
+        .with_sim(|s| s.keep_mission_threads(slice::from_ref(&zen), name_of));
     d.reconcile_now().await;
     assert_eq!(
         d.discord.overwrites_of(GROUP),
         [(BOT_USER, 1, LISTENER, 0), (GUILD, 0, 0, VIEW)]
     );
 
-    // Wren is let back in, and then everybody goes: archived, read-only.
-    d.hosted.with_sim(|s| {
-        s.threads.invite("zen", "The Eastern Sweep", &wren).unwrap();
-    });
+    // Wren is let back in, and then the mission is called off: archived,
+    // read-only.
+    d.hosted
+        .with_sim(|s| s.keep_mission_threads(&[zen.clone(), wren.clone()], name_of));
     d.reconcile_now().await;
     assert!(d
         .discord
         .overwrites_of(GROUP)
         .contains(&(WREN, 1, MEMBER, 0)));
     d.hosted.with_sim(|s| {
-        for who in ["zen", "wick", wren.id.as_str()] {
-            let _ = s.threads.leave(who, "The Eastern Sweep");
-        }
+        s.missions.cancel("wick");
+        s.keep_mission_threads(&[zen.clone(), wren.clone()], name_of);
     });
     d.reconcile_now().await;
     assert!(d.hosted.mirror(|m| m.thread(&sweep)).unwrap().archived);
@@ -538,8 +640,8 @@ async fn a_group_is_a_channel_only_its_members_see() {
 }
 
 /// **A character without a bot has a channel of its own that anyone may
-/// talk to it in**: `#wick`, made with everyone let see, read and write in
-/// it. A person's DM with it is posted there — the character's lines
+/// talk to it in**: `#wick`, made under Characters with everyone let see,
+/// read and write in it. A person's DM with it is posted there — the character's lines
 /// through the channel's webhook, naming whom they answer — and a post
 /// there is a message to the character from whoever wrote it: on their DM
 /// with it, opened by the post when they had none.
@@ -574,8 +676,9 @@ async fn a_character_without_a_bot_is_talked_to_in_its_own_channel() {
         .map(|s| s.body)
         .collect();
     assert!(
-        made.iter().any(|b| b["name"] == "wick"),
-        "#wick was not made: {made:?}"
+        made.iter()
+            .any(|b| b["name"] == "wick" && b["parent_id"] == json!(CHARACTERS_MADE.to_string())),
+        "#wick was not made under Characters: {made:?}"
     );
     let overwrites = d.discord.overwrites_of(own.channel_id);
     assert!(

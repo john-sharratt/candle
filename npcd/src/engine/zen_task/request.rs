@@ -1,8 +1,11 @@
-//! What a drone's task act asks of zend, and what zend's answer means
-//! (`docs/mission_templates.md` §7): each act is one `tools/call` to zend's
-//! `/v1/mcp`, made as Zen (`service:zen`), on the thread named for the mission.
+//! What a mission's task and a drone's task acts ask of zend, and what zend's
+//! answer means (`docs/mission_templates.md` §7, `docs/drone_hall.md` §4):
+//! each is one `tools/call` to zend's `/v1/mcp`, made as Zen (`service:zen`),
+//! on the thread named for the mission.
 
 use serde_json::{json, Map, Value};
+
+use super::role::RESEARCHER;
 
 /// The client a drone's calls name.
 pub const CLIENT: &str = "npcd";
@@ -16,9 +19,41 @@ pub fn thread_for(npc: u64, chapter: u64) -> String {
     format!("mission-{npc}-{chapter}")
 }
 
-/// The zend tool a task act calls, and its arguments: `task_start` on the
-/// mission's `thread`; `task_reply` and `task_nudge` to the task already
-/// started, `handle`.
+/// The effort every task npcd starts runs at: `balanced`, the least zend
+/// offers. A mission's task shares the cluster with the work the house runs
+/// there — an ingest, a person's own conversation — and is kept short so it
+/// holds a machine for as little as it can.
+pub const EFFORT: &str = "balanced";
+
+/// The start of a task named `name` on `thread`, as `role`, doing `prompt`,
+/// at [`EFFORT`]: what the engine calls as a mission that runs a task is
+/// taken, and what `research` calls for each question.
+pub fn start_call(thread: &str, name: &str, prompt: &str, role: &str) -> (&'static str, Value) {
+    (
+        "repo_task_start",
+        json!({
+            "thread": thread,
+            "name": name,
+            "prompt": prompt,
+            "role": role,
+            "effort": EFFORT,
+            "driven": "attended",
+            "wait_s": 0,
+        }),
+    )
+}
+
+/// What a research task is told after its question: it answers from evidence,
+/// briefly, and asks nothing back, since the one who asked waits on its answer
+/// alone.
+pub const RESEARCH_TAIL: &str = "Answer briefly, from evidence, saying where you found each \
+                                 thing: read only what the answer needs, and stop when you have \
+                                 it. Ask nothing back: answer with what you can find, and say \
+                                 plainly what you could not.";
+
+/// The zend tool a task act calls, and its arguments: `research` starts a
+/// researcher on the mission's `thread`; `task_reply` and `task_nudge` go to
+/// the mission's own task, `handle`.
 pub fn zend_call(
     act: &str,
     args: &Map<String, Value>,
@@ -34,25 +69,22 @@ pub fn zend_call(
             .ok_or(format!("Say the `{key}`."))
     };
     let started = || {
-        handle
-            .ok_or_else(|| "Your mission has no task yet: start it with `task_start`.".to_string())
+        handle.ok_or_else(|| {
+            "Your mission's task has not started yet: its news comes to your handset when it has."
+                .to_string()
+        })
     };
     match act {
-        "task_start" => {
-            if handle.is_some() {
-                return Err("Your mission's task is started already: answer or steer it.".into());
-            }
-            let mut call = json!({
-                "thread": thread,
-                "name": slug(&text("title")?).ok_or("Say the `title` in words.")?,
-                "prompt": text("prompt")?,
-                "driven": "attended",
-                "wait_s": 0,
-            });
-            if let Ok(role) = text("role") {
-                call["role"] = json!(role);
-            }
-            Ok(("repo_task_start", call))
+        "research" => {
+            let question = text("question")?;
+            let name =
+                slug(&format!("research {question}")).ok_or("Say the `question` in words.")?;
+            Ok(start_call(
+                thread,
+                &name,
+                &format!("{question}\n\n{RESEARCH_TAIL}"),
+                RESEARCHER,
+            ))
         }
         "task_reply" => Ok((
             "repo_task_reply",
@@ -346,24 +378,35 @@ mod tests {
     }
 
     /// **Each act is one zend tool, on the mission's thread**, with its
-    /// arguments exactly; a reply or nudge before the task, or a second
-    /// start, is refused.
+    /// arguments exactly: research a researcher's start with the question and
+    /// its tail, a reply and a nudge to the mission's own task; a reply or
+    /// nudge before the task is refused.
     #[test]
     fn each_act_is_one_zend_call() {
         let t = thread_for(7, 3);
         assert_eq!(t, "mission-7-3");
         assert_eq!(
+            start_call(&t, "fix-door", "Fix the door.", "coder"),
+            (
+                "repo_task_start",
+                json!({"thread": "mission-7-3", "name": "fix-door", "prompt": "Fix the door.",
+                       "role": "coder", "effort": "balanced", "driven": "attended", "wait_s": 0})
+            )
+        );
+        assert_eq!(
             zend_call(
-                "task_start",
-                &args(json!({"title": "fix-door", "prompt": "Fix the door.", "role": "coder"})),
+                "research",
+                &args(json!({"question": "Which Sonos API version?"})),
                 &t,
                 None
             )
             .unwrap(),
             (
                 "repo_task_start",
-                json!({"thread": "mission-7-3", "name": "fix-door", "prompt": "Fix the door.",
-                       "driven": "attended", "wait_s": 0, "role": "coder"})
+                json!({"thread": "mission-7-3", "name": "research-which-sonos-api-version",
+                       "prompt": format!("Which Sonos API version?\n\n{RESEARCH_TAIL}"),
+                       "role": "researcher", "effort": "balanced", "driven": "attended",
+                       "wait_s": 0})
             )
         );
         let h = Some("task:mission-7-3/fix-door");
@@ -390,20 +433,13 @@ mod tests {
         assert!(
             zend_call("task_reply", &args(json!({"answer": "x"})), &t, None)
                 .unwrap_err()
-                .contains("no task yet")
+                .contains("has not started yet")
         );
-        assert!(zend_call(
-            "task_start",
-            &args(json!({"title": "a", "prompt": "b"})),
-            &t,
-            h
-        )
-        .unwrap_err()
-        .contains("started already"));
         assert_eq!(
-            zend_call("task_start", &args(json!({"title": "a"})), &t, None).unwrap_err(),
-            "Say the `prompt`."
+            zend_call("research", &args(json!({})), &t, h).unwrap_err(),
+            "Say the `question`."
         );
+        assert!(zend_call("task_start", &args(json!({})), &t, None).is_err());
     }
 
     /// **The call names npcd and the mission's thread as its session.**
@@ -539,27 +575,6 @@ mod tests {
         );
         assert_eq!(slug("x".repeat(50).as_str()).map(|s| s.len()), Some(40));
         assert_eq!(slug("!!!"), None);
-        assert_eq!(
-            zend_call(
-                "task_start",
-                &args(json!({"title": "Fix the Door", "prompt": "p"})),
-                "t",
-                None
-            )
-            .unwrap()
-            .1["name"],
-            "fix-the-door"
-        );
-        assert_eq!(
-            zend_call(
-                "task_start",
-                &args(json!({"title": "…", "prompt": "p"})),
-                "t",
-                None
-            )
-            .unwrap_err(),
-            "Say the `title` in words."
-        );
     }
 
     #[test]

@@ -412,6 +412,60 @@ none.
   character's choice and the name can only be one of that kind, so the stencil guides
   it to a real conversation without a list in which the two collide.
 
+### 3.6 The server's layout
+
+**The server is laid out by the bridge, in three categories, and nothing else stands
+in it but `#general`.** Each category is a Discord category channel (type 4) the
+listener makes, found by name, and every channel the bridge keeps is placed under its
+own (`parent_id`). The reconcile (§5.3) keeps the layout: it makes what is missing,
+moves what is misplaced, and — once — deletes what the layout has no place for.
+
+| Category | Channels | Who sees and writes | What a post there is |
+|---|---|---|---|
+| **Characters** | `#<name>`, one for **every** character of the world, bot or none | everyone in the server | a message to the character from its author, on their DM with it (§3.1) |
+| **Home** | `#home`, `#alerts` | everyone in the server | `#home`: the house's conversation, a standing channel with the whole cast and every person on it. `#alerts`: the same, kept for what must not be missed — a machine down, the cluster unwell, a device that stopped answering, somebody home or gone |
+| **Missions** | `#<mission>`, one for every mission posted on the order table and not yet finished | every person; the character carrying it, while it carries it; and every character that takes no orders (Zen) | a message on the mission's thread, which its carrier and Zen read as any group's |
+| *(none)* | `#general` | everyone | a room (§3), as before |
+
+- **A character's channel is its DMs, for a character with a bot too.** Every linked
+  person's DM with the character is posted in it — a bot character posts there as its
+  bot, the rest through the channel's webhook (§3.1). A line is posted to every channel
+  a thread is mirrored into **but the one it came from** (`Origin::Discord.channel`): a
+  person's DM to Zen's bot is posted in `#zen` under the person's name, and a line
+  written in `#zen` is posted to the person's DM with the bot as a quoted line
+  (`> John (#zen): …`). A thread is never posted back to the channel its line was
+  written in, so nothing echoes.
+- **`#home` is the world's own channel**, the one its whole cast and every enrolled
+  person are on (§3), mirrored under Home in place of `#the-channel`. **`#alerts`** is
+  made by the listener under Home and taken in by the rooms reconcile as a room (§3) —
+  the whole cast on it, its description what it is for. A message on either that
+  names, mentions or answers a character is said to it, urgently (§3.4); the rest is
+  noticed. Zen asks the house for what only a person can give — a television's pairing
+  code — on `#home`, and says on `#alerts` what its watch raises.
+- **Only a mission's group is mirrored.** A group a character opens for itself stays
+  in the world: the layout has no place for it.
+- **A mission's channel follows its carrier.** A mission posted on the order table is
+  given an id (`Mission::id`, from the table's own counter), and its thread,
+  `mission:<id>`, is a group named for its brief. Its members are every person, every
+  character that takes no orders, and the character that carries it now: lodged or
+  pooled it has no carrier; taken, its carrier is let in; handed back or passed on, the
+  last carrier is taken out and the next let in. Finished — reported, rejected or called
+  off — the thread is closed and its channel archived (read-only, kept), as a closed
+  group's is (§3). A line written there that mentions, answers or names nobody is said
+  to the mission's carrier, so the one waiting on an answer there is woken by it.
+- **A mission on an agenda has a channel too.** A character that takes no orders keeps
+  its own missions on its agenda (`docs/zen_moon_mind.md` §17); each is numbered with
+  the table's posts, its group named for its title, and its carrier the agenda's
+  keeper. Zen onboarding a television is one: it asks the household for the code the
+  screen shows on the mission's channel, and finishes when somebody answers there.
+- **What the layout has no place for is deleted, once.** On the first reconcile after
+  the layout, every text channel of the server that is not one of the layout's, not
+  `#general`, and not a category the bridge made, is deleted (`DELETE /channels/{id}`),
+  and the mirror forgets it. A room's thread is closed and kept in the world, so nothing
+  said there is lost there; a character's own group stays open in the world, unmirrored.
+  A channel a person makes afterwards is a room (§3), as before,
+  and is never deleted. The layout's record (`discord/layout`) says it was done.
+
 ---
 
 ## 4. Changes to messaging

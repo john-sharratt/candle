@@ -95,8 +95,10 @@ impl Missions {
     /// Post `mission` on the table: for the body `to`, or, with none, for
     /// whoever takes it next. Whoever it is for is told
     /// ([`Self::take_notices`]).
-    pub fn post(&mut self, mission: Mission, to: Option<&str>) {
+    pub fn post(&mut self, mut mission: Mission, to: Option<&str>) {
         self.orders.posted(to, &mission.prompt);
+        self.posts += 1;
+        mission.posted = self.posts;
         match to {
             Some(body) => self.lodge(body, mission),
             None => self.pool.push(mission),

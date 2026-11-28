@@ -128,6 +128,7 @@ pub fn post(hosted: &Hosted, body: &str, args: &Map<String, Value>) -> Outcome {
                     .collect(),
                 grants: Vec::new(),
                 work: None,
+                task: None,
             }
         }
     };

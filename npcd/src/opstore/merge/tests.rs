@@ -182,9 +182,7 @@ fn a_store_lands_on_the_record_and_the_mind_follows() {
 
 /// **A mission template publishes like any other document.** A `missions/…yaml`
 /// path lands on the record unchanged — nothing in the store scopes a commit to
-/// `layers/` — so the built-in `write-template` workflow's publish step can
-/// carry an authored template into the world's repo (`docs/mission_templates.md`
-/// §6, `engine::mission_gen::write_template`).
+/// `layers/`.
 #[test]
 fn a_mission_template_path_lands_on_the_record() {
     let r = record();

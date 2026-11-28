@@ -162,6 +162,18 @@ impl Threads {
         Ok(Kind::Group)
     }
 
+    /// Take member `who` off group `id`: what they said stays. `false` when
+    /// they are not on it, there is no such group, or it is a direct thread.
+    pub fn take_off(&mut self, id: &str, who: &str) -> bool {
+        match self.threads.get_mut(id) {
+            Some(t) if t.kind() == Kind::Group && t.members.iter().any(|m| m.id == who) => {
+                t.members.retain(|m| m.id != who);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Leave one of `who`'s groups. A direct thread is never left: `sign_off`
     /// ends the conversation, and the thread stays the pair's.
     pub fn leave(&mut self, who: &str, named: &str) -> Result<(), String> {

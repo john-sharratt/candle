@@ -21,16 +21,13 @@ pub(super) fn mission(hosted: &Hosted, body: &str, act: &Act) -> Outcome {
     match act.tool {
         // The table's orders are given by a character that takes none; the
         // table does not offer them to anybody else, and refuses them if asked.
-        "order_post" | "order_results" | "mission_write"
-            if !hosted.sim(|s| s.missions.is_unordered(body)) =>
-        {
+        "order_post" | "order_results" if !hosted.sim(|s| s.missions.is_unordered(body)) => {
             Outcome::Refused(
                 "The table's orders are not yours to give: you take your work from it.".into(),
             )
         }
         "order_post" => order_table::post(hosted, body, a),
         "order_results" => order_table::results(hosted, body),
-        "mission_write" => write_template::write(hosted, body, a),
         "report_done" => {
             let Some(account) = text(a, "found") else {
                 return Outcome::Refused(

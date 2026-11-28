@@ -676,6 +676,7 @@ pub(super) mod tests {
     /// and is woken the moment the task asks it something.
     #[tokio::test]
     async fn a_drone_waits_on_its_running_task_at_rest() {
+        use crate::api::now_ms;
         use crate::engine::event::{EventKind, Salience};
         use crate::engine::mission::{Mission, Origin, Todo};
         use crate::engine::mission_gen::world::Draw;
@@ -706,6 +707,7 @@ pub(super) mod tests {
                     handle: "task:mission-1-0/find-why".into(),
                     heard: 0,
                     running: true,
+                    since_ms: now_ms(),
                 },
             )
         });
@@ -728,6 +730,59 @@ pub(super) mod tests {
         hosted.with_sim(|s| s.missions.task_running("m1", false));
         rt.settle_rest(1);
         assert!(!rt.scheduler.is_resting(1), "the task asks it something");
+    }
+
+    /// **A wait gone on too long wakes its drone with what to do next**
+    /// (`docs/drone_hall.md` §5): a coder's task quiet for an hour, the drone
+    /// told once to ask after it, and up until the wait changes.
+    #[tokio::test]
+    async fn a_wait_gone_on_too_long_wakes_its_drone() {
+        use crate::api::now_ms;
+        use crate::engine::mission::directed::TASK_QUIET;
+        use crate::engine::mission::{Mission, Origin, Todo};
+        use crate::engine::mission_gen::world::Draw;
+        use crate::engine::zen_task::{Task, TASK_STEP};
+        let rt = vaulted();
+        let hosted = rt.hosted.get(WORLD).unwrap();
+        hosted.with_sim(|s| s.missions.set_routines(Vec::new(), Draw::None));
+        embody(&rt, 1, "m1", "green-room");
+        waiting(&rt, 1);
+        let quiet_since = now_ms() - TASK_QUIET - 1;
+        hosted.with_sim(|s| {
+            let m = Mission::new(
+                "Fix the door sensor.",
+                vec![Todo::new(TASK_STEP)],
+                Origin::Lodged { by: "op".into() },
+            )
+            .running("coder");
+            s.missions.assign("m1", m);
+            s.missions.set_task(
+                "m1",
+                Task {
+                    handle: "task:mission-1-0/fix".into(),
+                    heard: 0,
+                    running: true,
+                    since_ms: quiet_since,
+                },
+            );
+        });
+        rt.spawn_character(1);
+        rt.settle_rest(1);
+        assert!(rt.scheduler.is_resting(1), "the task runs");
+
+        rt.tell_the_overdue(&hosted);
+        assert_eq!(
+            hosted.sim(|s| s.missions.active("m1").map(|m| m.overdue_told)),
+            Some(quiet_since)
+        );
+        rt.settle_rest(1);
+        assert!(!rt.scheduler.is_resting(1), "told, it is up");
+        rt.tell_the_overdue(&hosted);
+        assert_eq!(
+            hosted.sim(|s| s.missions.active("m1").map(|m| m.overdue_told)),
+            Some(quiet_since),
+            "told once"
+        );
     }
 
     /// **Work for a suspended drone waits for it.** It is no hand: a mission

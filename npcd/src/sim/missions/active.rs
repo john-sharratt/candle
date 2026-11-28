@@ -227,13 +227,25 @@ impl Missions {
         }
     }
 
-    /// Whether the body's mission waits on its task: started, and running
-    /// with nothing asked of the body — so the body rests until it changes.
-    pub fn waits_on_task(&self, body: &str) -> bool {
-        self.active
-            .get(body)
-            .and_then(|m| m.task.as_ref())
-            .is_some_and(|t| t.running)
+    /// `f` over the mission the body carries, when it carries one.
+    pub fn with_active<R>(&mut self, body: &str, f: impl FnOnce(&mut Mission) -> R) -> Option<R> {
+        self.active.get_mut(body).map(f)
+    }
+
+    /// Note that the body was told the wait that began at `since` went on too
+    /// long (`docs/drone_hall.md` §5).
+    pub fn told_overdue(&mut self, body: &str, since: u64) {
+        if let Some(m) = self.active.get_mut(body) {
+            m.overdue_told = since;
+        }
+    }
+
+    /// The body acted on its mission's work at `now` — see
+    /// [`Mission::directed`].
+    pub fn directed(&mut self, body: &str, now: u64) {
+        if let Some(m) = self.active.get_mut(body) {
+            m.directed(now);
+        }
     }
 
     /// Whether what `digest` names is news from the body's mission's task:

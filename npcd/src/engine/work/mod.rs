@@ -32,7 +32,7 @@ use crate::engine::mission_gen::config::{
 };
 use crate::engine::mission_gen::copied::{self, BRIEF_COPIED};
 use crate::engine::mission_gen::world::Routine;
-use crate::engine::mission_gen::{gates, leakage, rejection, write_template};
+use crate::engine::mission_gen::{gates, leakage, rejection};
 use crate::engine::order_table;
 use crate::engine::passage;
 use crate::engine::people;

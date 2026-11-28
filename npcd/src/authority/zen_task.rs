@@ -1,13 +1,19 @@
 //! The task acts and their tending, where the world runs
-//! (`docs/mission_templates.md` §7): a drone's `task_start`, `task_reply` and
-//! `task_nudge` become `repo_task_start`, `repo_task_reply` and
-//! `repo_task_nudge` on zend's `/v1/mcp`, sent through a gateway to zend's
-//! group as Zen — the identity `service:zen` (`docs/mcp_file_tools.md` §4), which the
-//! member states and the gateway believes from a member's socket, as zend's own
-//! calls to npcd are made. Every [`POLL_EVERY`], each carried mission's task is
-//! asked how it stands (`job_status`, `wait_s: 0`), off the decode path; what
-//! changed is posted on its carrier's handset from [`FROM`], and a task that
-//! reports done signs its mission's task step off.
+//! (`docs/mission_templates.md` §7, `docs/drone_hall.md` §4): a drone's
+//! `research`, `task_reply` and `task_nudge` become `repo_task_start` (as a
+//! researcher), `repo_task_reply` and `repo_task_nudge` on zend's `/v1/mcp`,
+//! sent through a gateway to zend's group as Zen — the identity `service:zen`
+//! (`docs/mcp_file_tools.md` §4), which the member states and the gateway
+//! believes from a member's socket, as zend's own calls to npcd are made.
+//!
+//! Every [`POLL_EVERY`], off the decode path: each carried mission that runs a
+//! task and has none has it started, its brief word for word as the prompt
+//! and its routine's role as the role; then each carried mission's task and
+//! each research task its carrier started is asked how it stands
+//! (`job_status`, `wait_s: 0`). What changed is posted on the carrier's
+//! handset from [`FROM`]; a task that reports done signs its mission's task
+//! step off, and a mission that runs its task is handed in with the task's
+//! answer.
 //!
 //! **A suspended carrier is held still here too**: its acts are refused, and
 //! its task is neither asked after nor posted to until it is let go.
@@ -27,11 +33,13 @@ use tokio::time::{interval, MissedTickBehavior};
 use web::auth::forwarded::{PROVIDER, USER};
 use web::cluster::service_key::{subject, SERVICE_PROVIDER};
 
+use crate::api::now_ms;
 use crate::engine::act::Act;
+use crate::engine::mission::Outcome as Verdict;
 use crate::engine::runtime::{Recorded, Runtime, LANDED, REFUSED};
 use crate::engine::zen_task::request::{
-    answer_of, digest, done_seen, handle_in, news, news_of, rpc, standing_of, status_call,
-    task_answer, thread_for, zend_call, Standing, ZEND_MCP,
+    answer_of, digest, done_seen, handle_in, news, news_of, rpc, slug, standing_of, start_call,
+    status_call, task_answer, thread_for, zend_call, Standing, ZEND_MCP,
 };
 use crate::engine::zen_task::{task_grants, Task};
 use crate::sim::phone::{Kind as ThreadKind, Said, Who};
@@ -203,25 +211,114 @@ impl Runtime {
             Ok(text) => text,
             Err(why) => return recorded(act, false, format!("Zen refused it: {why}")),
         };
-        if act.tool == "task_start" {
+        let now = now_ms();
+        if act.tool == "research" {
             let Some(handle) = handle_in(&text, &thread) else {
                 return recorded(act, false, format!("Zen did not start it: {text}"));
             };
             hosted.with_sim(|s| {
-                // Started is running: nothing is asked of its carrier yet.
-                s.missions.set_task(
-                    &body,
-                    Task {
-                        handle,
-                        heard: 0,
-                        running: true,
-                    },
-                );
+                s.missions.with_active(&body, |m| {
+                    // Started is running: its carrier rests on it until it
+                    // answers.
+                    m.research.push(started(handle, now));
+                });
             });
         }
         let line = text.lines().next().unwrap_or_default().to_string();
-        hosted.with_sim(|s| s.missions.observe(&body, &line));
+        hosted.with_sim(|s| {
+            s.missions.directed(&body, now);
+            s.missions.observe(&body, &line);
+        });
         recorded(act, true, text)
+    }
+
+    /// Start the task of every carried mission that runs one and has none
+    /// yet, in the worlds this member writes (`docs/drone_hall.md` §4): its
+    /// brief, word for word, as the prompt, as the role its routine names.
+    pub async fn start_run_tasks(&self, member: &AppMember) {
+        for run in self.unstarted_tasks() {
+            let (tool, args) = start_call(&run.thread, &run.name, &run.prompt, &run.role);
+            let answer = call_zend(member, tool, &args, &run.thread).await;
+            let Some(hosted) = self.hosted.get(&run.world) else {
+                continue;
+            };
+            if !self.standing.writes(&run.world) {
+                continue;
+            }
+            let started_as = match answer {
+                Ok(text) => handle_in(&text, &run.thread).ok_or(text),
+                Err(why) => Err(why),
+            };
+            match started_as {
+                Ok(handle) => {
+                    tracing::info!(npc = run.npc, %handle, role = %run.role, "a mission's task started");
+                    hosted.with_sim(|s| {
+                        s.missions.set_task(&run.body, started(handle, now_ms()));
+                    });
+                }
+                Err(why) => {
+                    tracing::warn!(npc = run.npc, "a mission's task was not started: {why}");
+                    hosted.with_sim(|s| {
+                        s.missions.with_active(&run.body, |m| {
+                            m.start_refused = Some(why.clone());
+                        });
+                        s.missions.observe(
+                            &run.body,
+                            format!(
+                                "the mission's task could not be started: {why}. Report it \
+                                 stuck with that."
+                            ),
+                        );
+                    });
+                }
+            }
+        }
+    }
+
+    /// Every carried mission in a world this member writes that runs a task
+    /// and has none started, nor been refused one.
+    fn unstarted_tasks(&self) -> Vec<Unstarted> {
+        let mut runs = Vec::new();
+        for world in self.hosted.ids() {
+            if !self.standing.writes(&world) {
+                continue;
+            }
+            let Some(hosted) = self.hosted.get(&world) else {
+                continue;
+            };
+            for (npc, body) in self.bodies.in_world(&world) {
+                if self.scheduler.is_suspended(npc) {
+                    continue;
+                }
+                let found = hosted.sim(|s| {
+                    let m = s.missions.active(&body)?;
+                    let role = m.runs.clone()?;
+                    (m.task.is_none() && m.start_refused.is_none()).then(|| {
+                        (
+                            role,
+                            m.prompt.clone(),
+                            m.agendum.as_ref().map(|a| a.title.clone()),
+                            s.missions.chapter(&body),
+                        )
+                    })
+                });
+                let Some((role, prompt, title, chapter)) = found else {
+                    continue;
+                };
+                let name = slug(title.as_deref().unwrap_or(&prompt))
+                    .unwrap_or_else(|| "mission".to_string());
+                runs.push(Unstarted {
+                    world: world.clone(),
+                    npc,
+                    body,
+                    thread: thread_for(npc, chapter),
+                    name,
+                    prompt,
+                    role,
+                });
+            }
+        }
+        runs
     }
 
     /// Ask after every carried mission's task in the worlds this member
@@ -256,7 +353,8 @@ impl Runtime {
         .await;
     }
 
-    /// Every task carried in a world this member writes, by a carrier let go.
+    /// Every task carried in a world this member writes, by a carrier let go:
+    /// each mission's own, and the research its carrier started for it.
     fn carried_tasks(&self) -> Vec<Carried> {
         let mut asks = Vec::new();
         for world in self.hosted.ids() {
@@ -270,20 +368,31 @@ impl Runtime {
                 if self.scheduler.is_suspended(npc) {
                     continue;
                 }
-                let carried = hosted.sim(|s| {
-                    s.missions.active(&body).and_then(|m| {
-                        m.task
-                            .as_ref()
-                            .map(|t| (t.handle.clone(), s.missions.chapter(&body)))
-                    })
+                let carried: Vec<(String, Of, u64)> = hosted.sim(|s| {
+                    let chapter = s.missions.chapter(&body);
+                    s.missions
+                        .active(&body)
+                        .map(|m| {
+                            let own = m.task.iter().map(|t| (t.handle.clone(), Of::Mission));
+                            let research = m
+                                .research
+                                .iter()
+                                .filter(|t| t.running)
+                                .map(|t| (t.handle.clone(), Of::Research));
+                            own.chain(research)
+                                .map(|(h, of)| (h, of, chapter))
+                                .collect()
+                        })
+                        .unwrap_or_default()
                 });
-                if let Some((handle, chapter)) = carried {
+                for (handle, of, chapter) in carried {
                     asks.push(Carried {
                         world: world.clone(),
                         npc,
-                        body,
+                        body: body.clone(),
                         thread: thread_for(npc, chapter),
                         handle,
+                        of,
                     });
                 }
             }
@@ -300,12 +409,32 @@ impl Runtime {
         let Some(hosted) = self.hosted.get(&ask.world) else {
             return;
         };
-        hosted.with_sim(|s| post_news(s, &ask.body, ask.npc, &ask.handle, text));
+        hosted.with_sim(|s| match ask.of {
+            Of::Mission => post_news(s, &ask.body, ask.npc, &ask.handle, text),
+            Of::Research => post_research(s, &ask.body, ask.npc, &ask.handle, text),
+        });
     }
 }
 
 /// How many carried tasks are asked after at once.
 const AT_ONCE: usize = 4;
+
+/// A task just started at `now`: running, with no news heard yet.
+fn started(handle: String, now: u64) -> Task {
+    Task {
+        handle,
+        heard: 0,
+        running: true,
+        since_ms: now,
+    }
+}
+
+/// Whose a tended task is: the mission's own, or research its carrier started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Of {
+    Mission,
+    Research,
+}
 
 /// A task carried by a mission, to be asked after.
 struct Carried {
@@ -314,6 +443,18 @@ struct Carried {
     body: String,
     thread: String,
     handle: String,
+    of: Of,
+}
+
+/// A mission's task to start: where, its name, its prompt and its role.
+struct Unstarted {
+    world: String,
+    npc: u64,
+    body: String,
+    thread: String,
+    name: String,
+    prompt: String,
+    role: String,
 }
 
 /// Ask after each of `asks` through `call`, at most `at_once` in flight, and
@@ -348,33 +489,41 @@ fn post_news(s: &mut Sim, body: &str, npc: u64, handle: &str, text: &str) {
     // by the look that finds it asking, stuck, failed or done.
     s.missions.task_running(body, standing == Standing::Running);
     if standing == Standing::Done && s.missions.task_done(body) {
-        s.missions.observe(
-            body,
-            done_seen(handle, task_answer(text, handle).as_deref()),
-        );
+        let answer = task_answer(text, handle);
+        s.missions
+            .observe(body, done_seen(handle, answer.as_deref()));
+        // **A mission that runs its task is handed in with the task's own
+        // answer** (`docs/drone_hall.md` §4): its carrier does not summarise
+        // a worker's findings for whoever posted it.
+        if s.missions.active(body).is_some_and(|m| m.runs.is_some()) {
+            let answer = answer
+                .filter(|a| !a.trim().is_empty())
+                .unwrap_or_else(|| format!("{handle} finished and answered nothing."));
+            if s.missions
+                .report(body, Verdict::Pass, &answer, Some(answer.clone()))
+                .is_some()
+            {
+                tracing::info!(npc, %handle, "a mission handed in with its task's answer");
+            }
+            return;
+        }
     }
     if !s.missions.is_news(body, said_digest) {
         return;
     }
-    // On a standing thread of the carrier's own, named for the service: news
-    // the carrier's mind loop reads and answers with `task_reply`, never a
-    // direct thread, which would be a conversation with a party that is no
-    // one to talk to.
-    let id = match s.threads.by_kind_for(body, ThreadKind::Group, FROM) {
-        Some(t) => t.id.clone(),
-        None => {
-            let me = Who::new(body, s.roster_name(body).unwrap_or(body));
-            s.threads
-                .open_standing(FROM, &[me, Who::new(FROM_ID, FROM)])
-        }
-    };
     // Noted as heard only once it is posted: a post that fails is tried again
     // on the next look.
-    if let Err(why) = s.threads.send_on(&id, FROM_ID, Said::words(&news(&said))) {
+    if let Err(why) = to_handset(s, body, &news(&said)) {
         tracing::warn!(npc, "a task's news could not be posted: {why}");
         return;
     }
     s.missions.heard(body, said_digest);
+    let now = now_ms();
+    s.missions.with_active(body, |m| {
+        if let Some(t) = m.task.as_mut() {
+            t.since_ms = now;
+        }
+    });
     match standing {
         Standing::Failed => {
             s.missions.observe(body, format!("{handle} failed"));
@@ -391,6 +540,60 @@ fn post_news(s: &mut Sim, body: &str, npc: u64, handle: &str, text: &str) {
     }
 }
 
+/// Post `text` on the carrier `body`'s handset from [`FROM`]: on a standing
+/// thread of its own, named for the service — news the carrier's mind loop
+/// reads and answers, never a direct thread, which would be a conversation
+/// with a party that is no one to talk to.
+fn to_handset(s: &mut Sim, body: &str, text: &str) -> Result<(), String> {
+    let id = match s.threads.by_kind_for(body, ThreadKind::Group, FROM) {
+        Some(t) => t.id.clone(),
+        None => {
+            let me = Who::new(body, s.roster_name(body).unwrap_or(body));
+            s.threads
+                .open_standing(FROM, &[me, Who::new(FROM_ID, FROM)])
+        }
+    };
+    s.threads
+        .send_on(&id, FROM_ID, Said::words(text))
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+/// What research `handle`'s `text` says, taken into `s` for its carrier
+/// `body`: nothing while it runs; once it settles — answered, stuck, failed —
+/// what it said posted on the carrier's handset, the research no longer
+/// running, and the carrier woken to give it on (`docs/drone_hall.md` §4).
+fn post_research(s: &mut Sim, body: &str, npc: u64, handle: &str, text: &str) {
+    let standing = standing_of(text, handle);
+    if standing == Standing::Running {
+        return;
+    }
+    let said = match (standing, task_answer(text, handle)) {
+        (Standing::Done, Some(answer)) if !answer.trim().is_empty() => format!(
+            "Research {handle} answered:\n{}\nGive your task what it needs of this with \
+             `task_reply`.",
+            news(&answer)
+        ),
+        (Standing::Done, _) => {
+            format!("Research {handle} finished and found nothing it could report.")
+        }
+        _ => format!(
+            "Research {handle} did not answer:\n{}",
+            news(&news_of(text, handle))
+        ),
+    };
+    if let Err(why) = to_handset(s, body, &said) {
+        tracing::warn!(npc, "research's answer could not be posted: {why}");
+        return;
+    }
+    s.missions.with_active(body, |m| {
+        if let Some(t) = m.research.iter_mut().find(|t| t.handle == handle) {
+            t.running = false;
+        }
+        m.answered = true;
+    });
+}
+
 /// Tend the carried missions' tasks for `member` until the process stops.
 pub async fn run(rt: Arc<Runtime>, member: Arc<AppMember>) {
     let mut tick = interval(POLL_EVERY);
@@ -400,6 +603,7 @@ pub async fn run(rt: Arc<Runtime>, member: Arc<AppMember>) {
         if rt.stopping() {
             return;
         }
+        rt.start_run_tasks(&member).await;
         rt.tend_zen_tasks(&member).await;
     }
 }
@@ -473,13 +677,13 @@ mod tests {
     fn coding() -> Mission {
         Mission::new(
             "Fix the door sensor's build.",
-            vec![Todo::new("start the task"), Todo::new(TASK_STEP)],
+            vec![Todo::new(TASK_STEP)],
             Origin::Standing {
                 id: "fix-door".into(),
                 room: "vault-casting/band-one".into(),
             },
         )
-        .granting(vec!["task_start".into(), "task_reply".into()])
+        .running("coder")
     }
 
     /// A daemon hosting the vault, its drone carrying a task.
@@ -493,14 +697,7 @@ mod tests {
         });
         hosted.with_sim(|s| {
             s.missions.assign("drone", coding());
-            s.missions.set_task(
-                "drone",
-                Task {
-                    handle: HANDLE.into(),
-                    heard: 0,
-                    running: true,
-                },
-            );
+            s.missions.set_task("drone", started(HANDLE.into(), 1));
         });
         (dir, rt)
     }
@@ -512,7 +709,86 @@ mod tests {
             body: "drone".into(),
             thread: "t".into(),
             handle: HANDLE.into(),
+            of: Of::Mission,
         }
+    }
+
+    /// **A mission that runs its task is handed in with the task's answer**,
+    /// word for word, the moment the task is seen done: its carrier carries
+    /// nothing more, and the report is the worker's.
+    #[tokio::test]
+    async fn a_running_mission_is_handed_in_with_its_tasks_answer() {
+        let (_dir, rt) = carrying();
+        let done = format!(
+            "{HANDLE}: done\n{HANDLE} — done. Its answer:\nThe sensor's build pinned an old \
+             toolchain; it is pinned to the current one now, and its tests pass.\n\nJournal \
+             entries:\n\nT:x#1"
+        );
+        rt.take_news(&ask(), &done);
+        let hosted = rt.hosted.get(WORLD).unwrap();
+        let (carried, answer) = hosted.sim(|s| {
+            (
+                s.missions.active("drone").is_some(),
+                s.missions.done("drone").and_then(|m| m.answer.clone()),
+            )
+        });
+        assert!(!carried, "handed in");
+        assert_eq!(
+            answer.as_deref(),
+            Some(
+                "The sensor's build pinned an old toolchain; it is pinned to the current one \
+                 now, and its tests pass."
+            )
+        );
+    }
+
+    /// **Research's answer reaches its carrier and wakes it**: posted on its
+    /// handset once it settles, the research no longer running, and the
+    /// mission waiting on the carrier to give it on — nothing while it runs.
+    #[tokio::test]
+    async fn researchs_answer_reaches_its_carrier_and_wakes_it() {
+        const RESEARCH: &str = "task:t/research-which-api";
+        let (_dir, rt) = carrying();
+        let hosted = rt.hosted.get(WORLD).unwrap();
+        hosted.with_sim(|s| {
+            s.missions.task_running("drone", false);
+            s.missions.with_active("drone", |m| {
+                m.research.push(started(RESEARCH.into(), 1));
+            });
+        });
+        assert!(hosted.sim(|s| s.rests_on_work("drone")), "research is out");
+        let research = Carried {
+            handle: RESEARCH.into(),
+            of: Of::Research,
+            ..ask()
+        };
+        rt.take_news(&research, &format!("{RESEARCH}: running — 10s"));
+        assert_eq!(posted(&rt), 0, "nothing while it runs");
+
+        rt.take_news(
+            &research,
+            &format!("{RESEARCH}: done\n{RESEARCH} — done. Its answer:\nVersion 2, in sonos.rs"),
+        );
+        assert_eq!(posted(&rt), 1);
+        let said = hosted.sim(|s| {
+            s.threads
+                .of("drone")
+                .iter()
+                .flat_map(|t| t.messages.iter())
+                .find(|m| m.from == FROM_ID)
+                .map(|m| m.text.clone())
+        });
+        assert_eq!(
+            said.as_deref(),
+            Some(
+                "Research task:t/research-which-api answered:\nVersion 2, in sonos.rs\nGive your \
+                 task what it needs of this with `task_reply`."
+            )
+        );
+        assert!(
+            !hosted.sim(|s| s.rests_on_work("drone")),
+            "woken to give it on"
+        );
     }
 
     /// The lines on the carrier's thread from Zen Code.

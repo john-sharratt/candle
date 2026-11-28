@@ -1,14 +1,17 @@
-//! The channel of each character that has no bot of its own, and the DMs
-//! posted in it (`docs/npcd_discord.md` §3, §3.1).
+//! The channel of every character, and the DMs posted in it
+//! (`docs/npcd_discord.md` §3, §3.1, §3.6).
 //!
-//! A webhook cannot DM, so a character without a bot is talked to in a
-//! channel of the world's server named for it, `#<name>`, that everyone may
-//! read and write in. Every linked person's DM with the character is posted
-//! there — the character's lines through the channel's webhook, each naming
-//! whom it answers, and a person's as their own — and a post there is a
-//! message to the character (`WorldOp::Message`), as a DM to a bot is, from
-//! whoever wrote it. In the world each person's DM stays their own: its own
-//! thread, conversation and journal.
+//! Every character is talked to in a channel of the world's server named for
+//! it, `#<name>`, under the layout's Characters, that everyone may read and
+//! write in. Every linked person's DM with the character is posted there —
+//! the character's lines by its bot when it has one, through the channel's
+//! webhook when it has none, each naming whom it answers, and a person's as
+//! their own — and a post there is a message to the character
+//! (`WorldOp::Message`), as a DM to a bot is, from whoever wrote it. A
+//! character with a bot is DMed on Discord as well: a line is posted to every
+//! channel its thread is mirrored into but the one it was written in. In the
+//! world each person's DM stays their own: its own thread, conversation and
+//! journal.
 //!
 //! **One channel for a character, not one per person.** A private thread per
 //! DM, under a `#dms` channel, left the server a list of "Wick & Johnathan"
@@ -24,7 +27,6 @@ use super::record::{Guild, Kind, Mirrored, Own};
 use crate::api::{now_ms, Authored};
 use crate::discord::message::snowflake_at;
 use crate::discord::online::Online;
-use crate::discord::store;
 use crate::discord::trace::note::{Direction, Note};
 use crate::discord::trace::{failed, note};
 use crate::sim::phone::{Kind as ThreadKind, Member};
@@ -48,17 +50,15 @@ pub fn channel_name(name: &str) -> String {
     out.trim_end_matches('-').chars().take(NAME_MAX).collect()
 }
 
-/// The characters of `hosted` without a bot of their own, by character, with
-/// their names.
-fn botless(a: &Authored, hosted: &Hosted) -> Vec<(u64, String)> {
+/// The characters of `hosted`, by character, with their names.
+fn characters(a: &Authored, hosted: &Hosted) -> Vec<(u64, String)> {
     let Some(rt) = a.runtime.as_ref() else {
         return Vec::new();
     };
-    let shared = a.npcs.substrate();
     rt.bodies
         .in_world(hosted.id())
         .into_iter()
-        .filter(|(npc, body)| !body.starts_with("visitor:") && store::get(&shared, *npc).is_none())
+        .filter(|(_, body)| !body.starts_with("visitor:"))
         .filter_map(|(npc, body)| {
             let name = hosted.read(|w| w.actor(&body).map(|x| x.name.clone()))?;
             Some((npc, name))
@@ -67,7 +67,7 @@ fn botless(a: &Authored, hosted: &Hosted) -> Vec<(u64, String)> {
 }
 
 /// The world's direct threads between a linked person, of `people` (by
-/// handle), and a character without a bot: `(thread, character)`.
+/// handle), and a character: `(thread, character)`.
 fn dms(a: &Authored, hosted: &Hosted, people: &BTreeMap<String, u64>) -> Vec<(String, u64)> {
     let pairs: Vec<(String, Vec<Member>)> = hosted.sim(|s| {
         s.threads
@@ -76,29 +76,28 @@ fn dms(a: &Authored, hosted: &Hosted, people: &BTreeMap<String, u64>) -> Vec<(St
             .map(|t| (t.id.clone(), t.members.clone()))
             .collect()
     });
-    let shared = a.npcs.substrate();
     pairs
         .into_iter()
         .filter_map(|(thread, members)| {
             let who = members.iter().find(|m| people.contains_key(&m.id))?;
             let other = members.iter().find(|m| m.id != who.id)?;
-            let npc = character(a, hosted, &other.id)?;
-            store::get(&shared, npc).is_none().then_some((thread, npc))
+            Some((thread, character(a, hosted, &other.id)?))
         })
         .collect()
 }
 
-/// Every character of `hosted` without a bot has its channel, and every DM
-/// with one is posted in it; `bot` the listener and `people` every linked
-/// person.
+/// Every character of `hosted` has its channel under the layout's Characters
+/// (`characters`), and every DM with one is posted in it; `bot` the listener
+/// and `people` every linked person.
 pub async fn reconcile(
     a: &Authored,
     bot: &Online,
     hosted: &Hosted,
     guild: &Guild,
+    under: u64,
     people: &BTreeMap<String, u64>,
 ) {
-    for (npc, name) in botless(a, hosted) {
+    for (npc, name) in characters(a, hosted) {
         if hosted.mirror(|m| m.own(npc)).is_some() {
             continue;
         }
@@ -106,24 +105,32 @@ pub async fn reconcile(
             everyone(guild.guild_id, MEMBER, 0),
             member(bot.user_id, LISTENER, 0),
         ];
-        let channel_id =
-            match find_or_make_with(a, bot, guild, &channel_name(&name), &overwrites).await {
-                Ok(id) => id,
-                Err(e) => {
-                    failed(
-                        a,
-                        bot.npc,
-                        Note::new(
-                            now_ms(),
-                            Direction::Out,
-                            "mirror",
-                            &format!("character channel not made: {e}"),
-                        )
-                        .guild(guild.guild_id),
-                    );
-                    continue;
-                }
-            };
+        let channel_id = match find_or_make_with(
+            a,
+            bot,
+            guild,
+            &channel_name(&name),
+            Some(under),
+            &overwrites,
+        )
+        .await
+        {
+            Ok(id) => id,
+            Err(e) => {
+                failed(
+                    a,
+                    bot.npc,
+                    Note::new(
+                        now_ms(),
+                        Direction::Out,
+                        "mirror",
+                        &format!("character channel not made: {e}"),
+                    )
+                    .guild(guild.guild_id),
+                );
+                continue;
+            }
+        };
         let own = Own {
             channel_id,
             last_seen_discord: snowflake_at(now_ms()),

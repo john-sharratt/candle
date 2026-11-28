@@ -30,7 +30,6 @@ use crate::bridge::{discover, PAIRING_AGENT};
 use crate::engine::act::Act;
 use crate::engine::event::{EventKind, Salience};
 use crate::engine::runtime::{still_asked, Recorded, Runtime, LANDED, REFUSED};
-use crate::engine::terminal::asked_job::{self, asks_for_a_job};
 use crate::engine::terminal::{
     self, check_args, tv_action, watch, welcome, Kind, Machine, Terminal, ALL_LIGHTS, CLUSTER,
     NETWORK,
@@ -224,16 +223,6 @@ impl Runtime {
                     true => (true, RESTED.into()),
                     false => (false, REST_REFUSED.into()),
                 },
-            },
-            // A build or a test only for somebody who asked for one.
-            "cluster_job_start" => match self.scheduler.asked(npc, self.world_ms(npc)) {
-                Some((_, request)) if asks_for_a_job(&request) => {
-                    self.on_connection(&hosted, &body, act).await
-                }
-                asked => (
-                    false,
-                    asked_job::refused(asked.as_ref().map(|(p, r)| (p.as_str(), r.as_str()))),
-                ),
             },
             _ => self.on_connection(&hosted, &body, act).await,
         };
@@ -526,7 +515,10 @@ impl Runtime {
                     return (
                         false,
                         format!(
-                            "The {} is not paired yet: begin with `pair_device`.",
+                            "The {} is not paired yet, so it answers nothing. Onboarding it is \
+                             a mission of your own, as the `tv-pairing` guide says: put it on \
+                             your agenda, begin with `pair_device`, ask the house on the \
+                             mission's group for what the screen shows, then do this again.",
                             d.name
                         ),
                     );
@@ -663,8 +655,10 @@ impl Runtime {
             hosted.with_sim(|s| s.terminals.keep_creds(&key, &set, &[]));
             return (
                 true,
-                "The television is showing a six-digit code. Ask somebody there to read it back, \
-                 then finish with `pair_code`."
+                "The television is showing a six-digit code, and only somebody in the room can \
+                 read it. Ask the house for it on your onboarding mission's group (`message`, via \
+                 `channel`), then `rest`; when somebody answers with it, finish with `pair_code` \
+                 and then do what the television was wanted for."
                     .into(),
             );
         }

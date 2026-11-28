@@ -3,10 +3,11 @@
 //!
 //! Each beat of the bots, for each DM of a bot: every message of the
 //! character's direct thread with the person past the DM's
-//! `mirrored_through` that came from no outside origin is posted, in order —
-//! the character's as the text it is, the person's own from the console as a
-//! quoted line (`> Wren (console): …`), since a bot cannot post as a person —
-//! each cut to Discord's 2,000 characters. The cursor moves past a message
+//! `mirrored_through` not written in that DM is posted, in order — the
+//! character's as the text it is, the person's own as a quoted line with
+//! where they wrote it (`> Wren (console): …`, `> Wren (#zen): …` for a line
+//! written in the character's channel, `docs/npcd_discord.md` §3.6), since a
+//! bot cannot post as a person — each cut to Discord's 2,000 characters. The cursor moves past a message
 //! only once all of it was posted. A `429` waits `retry_after` and tries
 //! again; anything else leaves the cursor where it is, so a gap is retried,
 //! never skipped — after a hold that doubles with each refusal in a row
@@ -34,8 +35,9 @@ use crate::discord::post::{post as send, posted, Post, Target};
 use crate::discord::rejected::Rejected;
 use crate::discord::trace::note;
 use crate::discord::trace::note::{Direction, Note};
+use crate::discord::world::dms::channel_name;
 use crate::discord::world::hold::{FAILED_FOR, REFUSED_FOR};
-use crate::sim::phone::Message;
+use crate::sim::phone::{Message, Origin};
 use crate::world::Hosted;
 
 /// For each linked person with no DM yet, the last seq of the character's
@@ -131,7 +133,7 @@ struct Waiting {
 }
 
 /// The messages of `person`'s direct thread with the character's `body` past
-/// seq `through` that came from the world, oldest first.
+/// seq `through`, oldest first.
 fn waiting(hosted: &Hosted, person: &str, body: &str, through: u64) -> Waiting {
     hosted.sim(|s| {
         s.threads
@@ -141,7 +143,7 @@ fn waiting(hosted: &Hosted, person: &str, body: &str, through: u64) -> Waiting {
                 messages: t
                     .messages
                     .iter()
-                    .filter(|m| m.seq > through && m.origin.is_none())
+                    .filter(|m| m.seq > through)
                     .map(|m| {
                         let by = t.member(&m.from).map_or(m.from.clone(), |w| w.name.clone());
                         (m.clone(), by)
@@ -153,6 +155,15 @@ fn waiting(hosted: &Hosted, person: &str, body: &str, through: u64) -> Waiting {
                 messages: Vec::new(),
             })
     })
+}
+
+/// Person `by`'s line `m` as a bot posts it to their DM: quoted, with where
+/// it was written — the console, or the character's channel `#own`.
+fn quoted(by: &str, m: &Message, own: &str) -> String {
+    match m.origin {
+        Some(Origin::Discord { .. }) => format!("> {by} (#{own}): {}", m.text),
+        None => format!("> {by} (console): {}", m.text),
+    }
 }
 
 /// Post `waiting` to `dm`'s channel in order, moving its cursor past each
@@ -173,12 +184,22 @@ async fn deliver(
     if a.bots.mirror_held(&held) {
         return Ok(());
     }
+    let own = hosted
+        .read(|w| w.actor(body).map(|x| channel_name(&x.name)))
+        .unwrap_or_default();
     for (m, by) in waiting.messages {
-        // The character's line as it was said; the person's own from the
-        // console quoted, since a bot cannot post as a person.
+        // Written in this DM: it stands here already.
+        if m.written_in(dm.channel_id) {
+            dm.mirrored_through = m.seq;
+            dm.mirrored_part = 0;
+            hosted.with_dms(|d| d.put(bot.npc, account, dm));
+            continue;
+        }
+        // The character's line as it was said; the person's own quoted with
+        // where they wrote it, since a bot cannot post as a person.
         let text = match m.from == body {
             true => m.text.clone(),
-            false => format!("> {by} (console): {}", m.text),
+            false => quoted(&by, &m, &own),
         };
         let parts = split(&text, LIMIT);
         let mut last = 0;
@@ -222,4 +243,41 @@ async fn deliver(
         a.bots.mirror_cleared(&held);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(origin: Option<Origin>) -> Message {
+        Message {
+            from: "u_john".into(),
+            text: "Turn the lights on.".into(),
+            intent: None,
+            seq: 4,
+            at_ms: 0,
+            origin,
+            to: None,
+            requests: None,
+            account: None,
+        }
+    }
+
+    /// **A person's line is quoted with where they wrote it**: the console,
+    /// or the character's own channel.
+    #[test]
+    fn a_persons_line_is_quoted_with_where_it_was_written() {
+        assert_eq!(
+            quoted("John", &line(None), "zen"),
+            "> John (console): Turn the lights on."
+        );
+        let in_channel = Some(Origin::Discord {
+            message: 9,
+            channel: 77,
+        });
+        assert_eq!(
+            quoted("John", &line(in_channel), "zen"),
+            "> John (#zen): Turn the lights on."
+        );
+    }
 }

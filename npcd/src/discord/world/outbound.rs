@@ -2,7 +2,9 @@
 //! server (`docs/npcd_discord.md` §5.1).
 //!
 //! Each beat, for each mirrored thread not archived: every message past its
-//! `mirrored_through` that came from no outside origin is posted, in order,
+//! `mirrored_through` not written in that channel (§3.6) — said in the
+//! world, or written somewhere else, a person's DM to a character's bot — is
+//! posted, in order,
 //! by its speaker ([`speaker`]) — a character's own bot, or the channel's
 //! webhook under the speaker's name — each cut to Discord's 2,000
 //! characters. A DM shares its character's channel with the character's
@@ -58,7 +60,9 @@ pub async fn post(
                 .map(|t| {
                     t.messages
                         .iter()
-                        .filter(|m| m.seq > mirrored.mirrored_through && m.origin.is_none())
+                        .filter(|m| {
+                            m.seq > mirrored.mirrored_through && !m.written_in(mirrored.channel_id)
+                        })
                         .map(|m| {
                             let by = t.member(&m.from).map_or(m.from.clone(), |w| w.name.clone());
                             let answers = match mirrored.kind {

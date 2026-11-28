@@ -314,10 +314,10 @@ steps:
   is the table's, not Zen's; its report is filed for every body there that gives orders all the
   same, and each is told, so Zen knows what the world did (`Origin::Standing { id, room }`).
 - **Its grants.** The world-building acts (§14) a carrier may use while it carries it, and only
-  in its room; and the task acts (`task_start`, `task_reply`, `task_nudge`,
-  `docs/mission_templates.md` §7), offered wherever it is carried — the nightly
-  `journal-maintenance` and `guide-maintenance` drive a task of Zen's
-  (`docs/zen_memory_and_guides.md` Phase 7).
+  in its room. One that names its task's role (`task:`) runs its work as that task, and its
+  carrier directs it with `research`, `task_reply` and `task_nudge`, offered wherever it is
+  carried — the daily `journal-upkeep` and `guide-upkeep` are a keeper's task each
+  (`docs/drone_hall.md` §4, `docs/zen_memory_and_guides.md` Phase 7).
 - **Steps the engine signs off.** A `go to …` step is signed off by the journey; a step that
   begins `survey` by `survey_network` landing; a step that begins `put each device found` once
   the room has been surveyed and no device the survey found is without a part; `see the task

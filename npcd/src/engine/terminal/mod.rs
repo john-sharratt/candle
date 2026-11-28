@@ -17,12 +17,12 @@
 //! | a machine, by its host name | that machine's agent | its checks ([`agent::checks`]) |
 //!
 //! The cluster and a machine are **read-only**: deploying, restarting and
-//! rolling out stay with people.
+//! rolling out stay with people, and a build or a test is a coder task's
+//! (`docs/drone_hall.md` §8).
 //!
 //! | Module | |
 //! |---|---|
 //! | [`acts`] | the catalogue's entries |
-//! | [`asked_job`] | whether a job on the cluster was asked for |
 //!
 //! This module is the reading: which terminals there are, what a connection
 //! puts in a mind's grammar, and what each verb asks of the thing behind it.
@@ -30,7 +30,6 @@
 //! (`crate::authority::terminals`).
 
 pub mod acts;
-pub mod asked_job;
 pub mod watch;
 
 use std::collections::BTreeMap;
@@ -419,8 +418,10 @@ pub fn welcome(terminal: &Terminal, sim: &Sim) -> String {
             (WEBOS | ANDROIDTV, true) => lines.push(
                 "It is a television the house has never paired with, so it answers nothing \
                  yet. Begin with `pair_device`: an LG shows a box on its screen for somebody \
-                 there to accept; a Google television shows a code, which somebody must read \
-                 back to you to finish with `pair_code`."
+                 there to accept; a Google television shows a code, which only somebody in the \
+                 room can read. Onboarding it is a mission of your own (the `tv-pairing` \
+                 guide): ask the house for the code on the mission's group, and finish with \
+                 `pair_code` when they answer."
                     .to_string(),
             ),
             (profile @ (WEBOS | ANDROIDTV), false) => lines.push(format!(
@@ -591,49 +592,6 @@ pub fn cluster_call(
             "job_status",
             json!({"jobs": [need("job", "which job, by its handle")?], "wait_s": 0}),
         ),
-        "cluster_job_read" => {
-            let page = match text("page") {
-                None => 1,
-                Some(p) => p
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|n| *n >= 1)
-                    .ok_or_else(|| format!("{p} is not a page: pages are numbered from 1."))?,
-            };
-            (
-                "job_read",
-                json!({"job": need("job", "which job, by its handle")?, "page": page, "wait_s": 0}),
-            )
-        }
-        "cluster_job_stop" => (
-            "job_cancel",
-            json!({"job": need("job", "which job, by its handle")?}),
-        ),
-        "cluster_job_start" => {
-            let given = need("args", "the program's arguments")?;
-            // One program and its arguments, never a line for a shell: what a
-            // shell would join, pipe or redirect is refused here, where the
-            // refusal can say so.
-            if let Some(bad) = given
-                .split_whitespace()
-                .find(|w| matches!(*w, "&&" | "||" | "|" | ";" | ">" | ">>" | "<"))
-            {
-                return Err(format!(
-                    "`{bad}` is a shell's: a job runs one program with its arguments, and \
-                     nothing joins two."
-                ));
-            }
-            let words: Vec<&str> = given.split_whitespace().collect();
-            (
-                "repo_job_start",
-                json!({
-                    "repo": need("repo", "which repository")?,
-                    "branch": "main",
-                    "program": need("program", "which program to run")?,
-                    "args": words,
-                }),
-            )
-        }
         other => return Err(format!("The cluster has no `{other}`.")),
     })
 }
@@ -680,41 +638,17 @@ mod tests {
             ))
         );
         assert_eq!(
-            call(
-                "cluster_job_read",
-                json!({"job": "cluster:76c3a0f4d39bd9db:4"})
-            ),
-            Ok((
-                "job_read",
-                json!({"job": "cluster:76c3a0f4d39bd9db:4", "page": 1, "wait_s": 0})
-            ))
-        );
-        assert_eq!(
-            call(
-                "cluster_job_start",
-                json!({"repo": "candle", "program": "cargo", "args": "test -p web  --lib"})
-            ),
-            Ok((
-                "repo_job_start",
-                json!({
-                    "repo": "candle",
-                    "branch": "main",
-                    "program": "cargo",
-                    "args": ["test", "-p", "web", "--lib"],
-                })
-            ))
-        );
-        assert!(call(
-            "cluster_job_start",
-            json!({"repo": "candle", "program": "cargo", "args": "test && rm -rf ."})
-        )
-        .unwrap_err()
-        .contains("`&&` is a shell's"));
-        assert_eq!(
             call("cluster_member", json!({})),
             Err("Say which member, by its node id.".to_string())
         );
-        assert!(call("cluster_job_read", json!({"job": "x", "page": "0"})).is_err());
+        // A build or a test is a coder task's (`docs/drone_hall.md` §8): the
+        // terminal starts, stops and pages no job.
+        for gone in ["cluster_job_start", "cluster_job_stop", "cluster_job_read"] {
+            assert!(
+                call(gone, json!({})).unwrap_err().contains("has no"),
+                "{gone}"
+            );
+        }
         // Every act the terminal offers has a call, and nothing else does.
         for act in acts::CLUSTER_ACTS {
             let got = call(act, json!({}));

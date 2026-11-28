@@ -108,13 +108,13 @@ impl Runtime {
     /// Why `body` is a drone at rest in `hosted`, or `None` when it is not
     /// (`docs/zen_everywhere.md` §3): the table gives it its work, and it
     /// carries nothing with nothing on the table that it may take — or its
-    /// mission waits on its task (`Missions::waits_on_task`).
+    /// mission's work is out (`Sim::rests_on_work`, `docs/drone_hall.md` §5).
     pub(super) fn rest_of(&self, hosted: &Hosted, body: &str) -> Option<Rest> {
         // The mission state first: it is a map lookup, and asked of every body
         // every moment.
         let rest = hosted.sim(|s| match s.missions.at_rest(body) {
             true => Some(Rest::Unburdened),
-            false => s.missions.waits_on_task(body).then_some(Rest::OnItsTask),
+            false => s.rests_on_work(body).then_some(Rest::OnItsTask),
         })?;
         self.table_gives_to(hosted, body).then_some(rest)
     }
@@ -498,6 +498,12 @@ impl Runtime {
             // Work is handed out before the notices, so a report and the next
             // mission reach their readers in one moment.
             self.assign_work(hosted);
+            // Each posted mission's group follows its carrier as the table
+            // has just left it.
+            self.keep_mission_groups(hosted);
+            // A wait gone on too long is told before rest is settled, so the
+            // carrier told is woken this moment.
+            self.tell_the_overdue(hosted);
             for notice in hosted.with_sim(|s| s.missions.take_notices()) {
                 self.give_notice(hosted, notice);
             }

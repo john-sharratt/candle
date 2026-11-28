@@ -6,6 +6,9 @@
 //!
 //! - `discord/guild` — the world's server, its name and the listener (the
 //!   character whose bot reads it);
+//! - `discord/layout` — the categories its channels stand under, and whether
+//!   what the layout has no place for was deleted (`docs/npcd_discord.md`
+//!   §3.6);
 //! - `discord/thread/<thid>` — a thread of the world mirrored into the server:
 //!   the Discord channel it is, what kind of conversation it is, how far it has
 //!   been posted there (`mirrored_through`, a
@@ -33,6 +36,23 @@ use crate::world_state::Records;
 
 /// The world's server's record.
 pub const GUILD: &str = "discord/guild";
+
+/// The server's layout's record (`docs/npcd_discord.md` §3.6).
+pub const LAYOUT: &str = "discord/layout";
+
+/// The server's layout: the categories the bridge keeps its channels under,
+/// and whether what the layout has no place for has been deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Layout {
+    pub characters: u64,
+    pub home: u64,
+    pub missions: u64,
+    /// Whether the server's channels the layout has no place for were
+    /// deleted — once, as the layout was first kept.
+    #[serde(default)]
+    pub swept: bool,
+}
 
 /// Where the mirrored threads are among a world's records.
 pub const THREAD_PREFIX: &str = "discord/thread/";
@@ -137,6 +157,7 @@ pub struct Hook {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Mirror {
     guild: Option<Guild>,
+    layout: Option<Layout>,
     threads: BTreeMap<String, Mirrored>,
     hooks: BTreeMap<u64, Hook>,
     own: BTreeMap<u64, Own>,
@@ -185,11 +206,22 @@ impl Mirror {
             (Some(was), Some(now)) if was.guild_id == now.guild_id
         );
         if !same {
+            self.layout = None;
             self.threads.clear();
             self.hooks.clear();
             self.own.clear();
         }
         self.guild = guild;
+    }
+
+    /// The server's layout, once it has one.
+    pub fn layout(&self) -> Option<Layout> {
+        self.layout
+    }
+
+    /// Write the server's layout.
+    pub fn set_layout(&mut self, layout: Layout) {
+        self.layout = Some(layout);
     }
 
     /// Character `npc`'s own channel.
@@ -276,6 +308,12 @@ impl Mirror {
                 serde_json::to_value(g).expect("a guild serialises"),
             )
         });
+        let layout = self.layout.iter().map(|l| {
+            (
+                LAYOUT.to_string(),
+                serde_json::to_value(l).expect("a layout serialises"),
+            )
+        });
         let threads = self.threads.iter().map(|(id, m)| {
             (
                 thread_name(id),
@@ -294,7 +332,12 @@ impl Mirror {
                 serde_json::to_value(o).expect("a character's channel serialises"),
             )
         });
-        guild.chain(threads).chain(hooks).chain(own).collect()
+        guild
+            .chain(layout)
+            .chain(threads)
+            .chain(hooks)
+            .chain(own)
+            .collect()
     }
 
     /// The server, threads and webhooks `records` hold, in place of these:
@@ -307,6 +350,16 @@ impl Mirror {
                     Ok(g) => Some(g),
                     Err(e) => {
                         tracing::error!("discord: the record {GUILD} would not decode: {e}");
+                        None
+                    }
+                });
+        self.layout =
+            records
+                .get(LAYOUT)
+                .and_then(|v| match serde_json::from_value::<Layout>(v.clone()) {
+                    Ok(l) => Some(l),
+                    Err(e) => {
+                        tracing::error!("discord: the record {LAYOUT} would not decode: {e}");
                         None
                     }
                 });
@@ -508,6 +561,29 @@ mod tests {
         back.put_thread("stale", mirrored(1));
         back.take_in(&records);
         assert_eq!(back, m);
+    }
+
+    /// **The layout is `discord/layout`, in exactly this shape**, read back
+    /// as written, and another server forgets it.
+    #[test]
+    fn the_layout_is_its_own_record() {
+        let mut m = Mirror::default();
+        m.set_guild(Some(guild(600)));
+        m.set_layout(Layout {
+            characters: 7001,
+            home: 7002,
+            missions: 7003,
+            swept: true,
+        });
+        assert_eq!(
+            m.records().get(LAYOUT),
+            Some(&json!({ "characters": 7001, "home": 7002, "missions": 7003, "swept": true }))
+        );
+        let mut back = Mirror::default();
+        back.take_in(&m.records());
+        assert_eq!(back, m);
+        m.set_guild(Some(guild(601)));
+        assert_eq!(m.layout(), None);
     }
 
     /// **Another server forgets the last one's channels**, and the same one

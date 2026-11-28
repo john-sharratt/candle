@@ -41,8 +41,8 @@ use crate::engine::talk::orders::posts_work;
 use crate::engine::talk::runner::{Inputs, Key};
 use crate::engine::talk::state::TalkState;
 use crate::engine::talk::templates::Destination;
-use crate::engine::talk::within::OnThread;
-use crate::sim::phone::other_of;
+use crate::engine::talk::within::{asks_for_a_drone, OnThread};
+use crate::sim::phone::{other_of, Message};
 
 /// How often the runner looks for a conversation whose turn is due.
 pub const TICK: Duration = Duration::from_millis(250);
@@ -52,7 +52,8 @@ struct OnTheThread {
     thread: String,
     party_name: String,
     me: String,
-    /// The character's own last lines on it, newest last.
+    /// The character's own lines since the party last said anything, newest
+    /// last: what a repeat is measured against.
     own_last: Vec<String>,
     last_said_ms: Option<u64>,
     /// How many of the character's own lines end the thread since the party
@@ -213,13 +214,8 @@ impl Runtime {
         let seen = hosted
             .sim(|s| {
                 let t = s.threads.direct_between(&body, member)?;
-                let since = t.since_joined(&body);
-                let own_last: Vec<String> = since
-                    .iter()
-                    .filter(|m| m.from == body)
-                    .map(|m| m.text.clone())
-                    .collect();
-                let unanswered = since.iter().rev().take_while(|m| m.from == body).count();
+                let own_last = since_they_spoke(t.since_joined(&body), &body);
+                let unanswered = own_last.len();
                 Some(OnTheThread {
                     thread: t.id.clone(),
                     party_name: t.as_named_to(&body),
@@ -317,7 +313,9 @@ impl Runtime {
             )
         });
         let standing = authority::standing(&party, owner.as_deref(), &authorizers);
-        let within = self.within(npc).on_thread(&OnThread {
+        let whole = self.within(npc);
+        let said: Vec<&str> = lines.iter().map(|l| l.text.as_str()).collect();
+        let within = whole.on_thread(&OnThread {
             party: &party,
             name: &seen.party_name,
             owed,
@@ -326,7 +324,7 @@ impl Runtime {
                 self.talk_changes.last(npc),
                 world_ms,
             ),
-            may_post: standing != Standing::Nobody,
+            may_post: standing != Standing::Nobody && asks_for_a_drone(&said, &whole.takers),
             carried,
             capped: guard::capped(&party, state.activation),
             cooling: guard::cooling(&party, seen.last_said_ms, now_ms()),
@@ -846,6 +844,22 @@ const ANSWERING: &str = "On the phone you only talk. Whatever they ask you to do
                          is done, posted or sent: nothing is, until you have done it away from \
                          the phone.";
 
+/// What `body` has said on a thread since anybody else last spoke, oldest
+/// first: what a repeat is measured against, and how many of its lines stand
+/// unanswered.
+///
+/// **Only what was said since the party last spoke can be said again.**
+/// Measured against every line, John asking the same question twice got
+/// silence: the second "I will check" matched the first, went to the journal,
+/// and nothing was done.
+fn since_they_spoke(lines: &[Message], body: &str) -> Vec<String> {
+    let mine = lines.iter().rev().take_while(|m| m.from == body).count();
+    lines[lines.len() - mine..]
+        .iter()
+        .map(|m| m.text.clone())
+        .collect()
+}
+
 /// What a turn answering somebody is told of a mind with no body: the house
 /// and the machines are its own to read and work, through its terminals.
 ///
@@ -915,7 +929,8 @@ fn talk_band(party: &Party) -> DecodePriority {
 #[cfg(test)]
 mod tests {
     use super::{
-        held_for_the_mind, refused_post, said_for_the_mind, talk_band, DecodePriority, Party,
+        held_for_the_mind, refused_post, said_for_the_mind, talk_band, DecodePriority, Message,
+        Party,
     };
 
     /// **A refused post is told to the mind in the table's own words**, with
@@ -932,6 +947,39 @@ mod tests {
              Nothing is posted. It is yours to post now, as the table says, and to tell John \
              when it is done."
         );
+    }
+
+    /// **A repeat is measured against what was said since the party last
+    /// spoke**: their question asked again leaves nothing before it to repeat.
+    #[test]
+    fn only_what_was_said_since_they_spoke_can_be_said_again() {
+        let line = |from: &str, text: &str| Message {
+            from: from.into(),
+            text: text.into(),
+            intent: None,
+            seq: 0,
+            at_ms: 0,
+            origin: None,
+            to: None,
+            requests: None,
+            account: None,
+        };
+        let thread = [
+            line("u_john", "which lights are on?"),
+            line("zen", "I will check the lights."),
+            line("zen", "The lights are all off."),
+        ];
+        assert_eq!(
+            super::since_they_spoke(&thread, "zen"),
+            ["I will check the lights.", "The lights are all off."]
+        );
+        let asked_again = [
+            line("u_john", "which lights are on?"),
+            line("zen", "I will check the lights."),
+            line("u_john", "which lights are on?"),
+        ];
+        assert!(super::since_they_spoke(&asked_again, "zen").is_empty());
+        assert!(super::since_they_spoke(&[], "zen").is_empty());
     }
 
     /// **A held telling is said to be held, why, and what to do instead.**

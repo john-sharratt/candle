@@ -258,7 +258,10 @@ async fn speak(
         Kind::Group | Kind::Room => WorldOp::Mirrored {
             thread: thread.to_string(),
             from: from.clone(),
-            to: said_to(a, hosted, &members, m),
+            // On a mission's group, a line to nobody in particular is for
+            // whoever carries the mission (`docs/npcd_discord.md` §3.6).
+            to: said_to(a, hosted, &members, m)
+                .or_else(|| hosted.sim(|s| s.missions.carrier_on(thread))),
             text,
             origin,
         },

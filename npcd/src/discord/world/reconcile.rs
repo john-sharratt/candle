@@ -1,14 +1,15 @@
 //! The reconcile (`docs/npcd_discord.md` §5.3): every five minutes, and on
 //! the first beat after a member takes the world, on its authority.
 //!
-//! - **Channels.** Every named group has its channel and every channel's
-//!   overwrites are its thread's members; a group nobody remains on is
-//!   archived ([`super::groups`]). Every character without a bot has its
-//!   own channel, and every person's DM with it is posted there
-//!   ([`super::dms`]). Every channel a
-//!   person made in the server is a channel of the world, described as
-//!   Discord describes it, and every mirrored channel's description is its
-//!   thread's ([`super::rooms`]).
+//! - **Channels.** Every posted mission's group has its channel under
+//!   Missions and every channel's overwrites are its thread's members; a
+//!   group nobody remains on is archived ([`super::groups`]). Every
+//!   character has its own channel under Characters, and every person's DM
+//!   with it is posted there ([`super::dms`]). Every kept channel stands
+//!   under its category, and what the layout has no place for is deleted,
+//!   once ([`super::layout`]). Every channel a person made in the server
+//!   since is a channel of the world, described as Discord describes it, and
+//!   every mirrored channel's description is its thread's ([`super::rooms`]).
 //! - **Gaps.** Every mirrored channel is read after its `last_seen_discord`
 //!   ([`super::gap`]) — what arrived while no member held the world.
 //! - **Bots.** Every character of the world with a bot online here is named
@@ -20,7 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::record::Guild;
-use super::{dms, gap, groups, members, rooms};
+use super::{dms, gap, groups, layout, members, rooms};
 use crate::api::{now_ms, Authored};
 use crate::discord::online::Online;
 use crate::discord::profile;
@@ -43,8 +44,14 @@ pub async fn run(
     online: &HashMap<u64, &Online>,
 ) {
     let people = members::linked_people(a);
-    groups::reconcile(a, bot, hosted, guild, &people).await;
-    dms::reconcile(a, bot, hosted, guild, &people).await;
+    // The beat's `channels::ensure` recorded the layout before the reconcile
+    // was due; the sweep runs before the rooms are taken in, so what it
+    // deletes is never taken in as a room first.
+    if let Some(layout) = hosted.mirror(|m| m.layout()) {
+        groups::reconcile(a, bot, hosted, guild, layout.missions, &people).await;
+        dms::reconcile(a, bot, hosted, guild, layout.characters, &people).await;
+        layout::arrange(a, bot, hosted, guild, layout).await;
+    }
     rooms::reconcile(a, bot, hosted, guild).await;
     if let Err(e) = gap::fetch(a, bot).await {
         tracing::warn!(

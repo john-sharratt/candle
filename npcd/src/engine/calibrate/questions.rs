@@ -230,47 +230,6 @@ pub const ASKED: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "cluster_job_read",
-        &[
-            "show me the build's output",
-            "read the page the failure is on",
-            "what did the test print when it failed",
-            "read the next page of that job's log",
-            "what does the deploy's trial say",
-            "show the task's entries",
-            "read the job's log from the start",
-            "what is on page two",
-        ],
-    ),
-    (
-        "cluster_job_stop",
-        &[
-            "stop that test run",
-            "cancel the build you started",
-            "kill that job, it is the wrong one",
-            "that run is holding the machine, end it",
-            "abort the job",
-            "you started the wrong tests",
-            "stop the job before it finishes",
-            "free the machine up",
-        ],
-    ),
-    (
-        "cluster_job_start",
-        &[
-            "do the web crate's tests still pass on main",
-            "run the npcd tests",
-            "does candle build at the moment",
-            "run clippy over the workspace",
-            "check that main compiles",
-            "kick off a release build",
-            "run the latency gate",
-            "is the formatting clean on main",
-            "start a test run for zend",
-            "find out whether the last commit broke the build",
-        ],
-    ),
-    (
         "machine_check",
         &[
             "is anything listening on that machine that was not yesterday",

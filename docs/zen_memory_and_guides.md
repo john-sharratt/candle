@@ -396,11 +396,12 @@ is `npcd/src/engine/zen_task/` (acts, zend calls, the task step) and
   (`people/zen`). zend's `/mcp` accepts it as that person (`zen_tasks.rs:114-118`
   then has a person). `high_risk` holds apply to Zen's tasks as to anyone's, and
   Zen grants nothing.
-- **Acts (BlackWorld).** A routine's `grants` lend `task_start {title, prompt,
-  role}`, `task_reply {answer}` and `task_nudge {message}` wherever its mission
-  is carried; npcd maps them onto `repo_task_start`, `repo_task_reply` and
-  `repo_task_nudge` on the thread named for the mission
-  (`mission-<npc>-<chapter>`).
+- **Acts (BlackWorld).** A routine that names its task's role (`task:`) has the
+  engine start that task as its mission is taken, and lends `research
+  {question}`, `task_reply {answer}` and `task_nudge {message}` wherever its
+  mission is carried; npcd maps them onto `repo_task_start` (a researcher),
+  `repo_task_reply` and `repo_task_nudge` on the thread named for the mission
+  (`mission-<npc>-<chapter>`, `docs/drone_hall.md` §4).
 - **The task as a correspondent.** npcd's tending loop (every 15 s, off the
   decode path) calls `job_status` with `wait_s: 0` for each carried mission's
   task, and posts what changed — progress, a question, the final answer — once
@@ -419,12 +420,12 @@ is `npcd/src/engine/zen_task/` (acts, zend calls, the task step) and
 
 ### Phase 7 — Maintenance templates and the cleanup pass
 
-- **Where they live:** `journal-maintenance` and `guide-maintenance` are
-  standing missions of the world Zen lives in, `battle-mind:standing/moon/`
+- **Where they live:** `journal-upkeep` and `guide-upkeep` are standing
+  missions of the world Zen lives in, `battle-mind:standing/moon/`
   (`npcd/src/engine/mission_gen/standing.rs`), put up by the table once a day
-  (`every: 1d`) in the watch room. A standing mission grants the task acts
-  (`task_start`, `task_reply`, `task_nudge`) beside the building acts, and its
-  steps may be flagged `critical` as a template's are. The gated landing is a
+  (`every: 1d`) in the work hall. Each runs its work as a keeper's task
+  (`task: journal-keeper`, `task: guide-keeper`, `docs/drone_hall.md` §4, §7),
+  and its steps may be flagged `critical` as a template's are. The gated landing is a
   template, `battle-mind:missions/moon/maintenance/land-journal-maintenance.yaml`
   (`branch`, `why`), whose first step — landing the branch — is critical; Zen
   issues it when a night's report names a held branch.

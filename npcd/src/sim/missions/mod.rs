@@ -15,6 +15,7 @@
 //! - `draw`: hands a body its next mission from its lodged, table or routine sources.
 //! - `ledger`: records the targets the generator found and settles them.
 //! - `operation_flow`: moves operations through their workflows and settles their targets.
+//! - `posted`: the missions posted on the table, by number, with their carrier and thread.
 //! - `tests_missions`: tests for chapters, draws and reports.
 
 use std::cmp::Reverse;
@@ -130,10 +131,6 @@ pub struct Missions {
     /// account — the mind's, read afresh like the routines.
     #[serde(skip)]
     authorizers: Vec<Authorizer>,
-    /// Whether the world's order-giver may author new templates — the mind's,
-    /// read afresh like the routines.
-    #[serde(skip)]
-    authoring: bool,
     /// The missions on each agenda set aside behind the one worked, by body
     /// (`docs/zen_moon_mind.md` §17.1): the worked one is the body's
     /// [`Self::active`].
@@ -143,6 +140,14 @@ pub struct Missions {
     /// one priority, oldest first.
     #[serde(default)]
     agenda_count: u64,
+    /// How many missions have been posted on the table — what numbers the
+    /// next ([`Mission::posted`]).
+    #[serde(default)]
+    posts: u64,
+    /// Every thread a posted mission was given, open or closed — what tells a
+    /// mission's group from any other ([`posted`]).
+    #[serde(default)]
+    mission_threads: BTreeSet<String>,
     /// The bodies whose characters are suspended — hands the table cannot
     /// give work to. The cast's, told by the world's authority as it gives
     /// work out ([`Self::set_suspended`]), never saved.
@@ -174,6 +179,7 @@ mod close;
 mod draw;
 mod ledger;
 mod operation_flow;
+pub mod posted;
 #[cfg(test)]
 mod tests_missions;
 

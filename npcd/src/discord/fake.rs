@@ -165,6 +165,28 @@ fn ok_permissions(held: &Held, method: &Method, path: &str, body: &Value) -> Opt
             .into_response(),
         ),
         (Method::POST, "typing") => Some(empty()),
+        // A rename or a move under a category, kept as
+        // `GET /guilds/{id}/channels` answers.
+        (Method::PATCH, "") => {
+            let mut all = held.channels.lock().unwrap();
+            let found = all
+                .iter_mut()
+                .find(|c| c["id"] == json!(channel.to_string()))?;
+            for field in ["name", "parent_id", "topic"] {
+                if !body[field].is_null() {
+                    found[field] = body[field].clone();
+                }
+            }
+            Some(Json(found.clone()).into_response())
+        }
+        // A delete, gone from the server's channels from now.
+        (Method::DELETE, "") => {
+            let mut all = held.channels.lock().unwrap();
+            let at = all
+                .iter()
+                .position(|c| c["id"] == json!(channel.to_string()))?;
+            Some(Json(all.remove(at)).into_response())
+        }
         (method, t) if t.starts_with("permissions/") => {
             let target = t.trim_start_matches("permissions/").to_string();
             let mut all = held.overwrites.lock().unwrap();
@@ -294,6 +316,7 @@ fn ok_server(held: &Held, method: &Method, path: &str, body: &Value) -> Option<R
                     "type": body["type"],
                     "name": body["name"],
                     "guild_id": guild.to_string(),
+                    "parent_id": body["parent_id"],
                 });
                 held.channels.lock().unwrap().push(channel.clone());
                 Json(channel).into_response()

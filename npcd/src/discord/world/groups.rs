@@ -1,8 +1,8 @@
-//! A world's named groups as channels of its server (`docs/npcd_discord.md`
-//! §3, §5.3).
+//! A world's posted missions' groups as channels of its server
+//! (`docs/npcd_discord.md` §3, §3.6, §5.3).
 //!
-//! Each group thread — a group a character opened, or a DM that gained a
-//! third member — is a text channel of its own, named for the group, whose
+//! Each posted mission's group (`sim::mission_threads`) is a text channel of
+//! its own under the layout's Missions, named for the group, whose
 //! permission overwrites admit exactly its members: `@everyone` is denied
 //! the channel, the listener is let in to mirror it, and each member on
 //! Discord — a character's bot, a linked person — is let see, read and
@@ -10,7 +10,8 @@
 //! member is let in, one who left is taken out. A group nobody remains on —
 //! closed, or gone from the world — is **archived**: its members keep
 //! seeing it and may no longer write, and nothing more is posted there. It
-//! is never deleted.
+//! is never deleted. A group a character opened for itself is not mirrored:
+//! the layout has no place for it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -56,13 +57,13 @@ pub fn channel_name(name: &str) -> String {
     }
 }
 
-/// The world's group threads, open or not, and each mirrored one gone from
-/// the world, as one that is closed.
+/// The world's posted missions' groups, open or not, and each mirrored group
+/// gone from the world, as one that is closed.
 fn groups(hosted: &Hosted) -> Vec<Group> {
     let mut found: Vec<Group> = hosted.sim(|s| {
         s.threads
             .iter()
-            .filter(|t| t.kind() == ThreadKind::Group && !t.permanent)
+            .filter(|t| t.kind() == ThreadKind::Group && s.missions.is_mission_thread(&t.id))
             .map(|t| Group {
                 id: t.id.clone(),
                 name: t.name.clone(),
@@ -85,13 +86,15 @@ fn groups(hosted: &Hosted) -> Vec<Group> {
     found
 }
 
-/// Every group of `hosted` as a channel of `guild`, with its overwrites the
-/// thread's members, `bot` the listener and `people` every linked person.
+/// Every posted mission's group of `hosted` as a channel of `guild` under
+/// category `under`, with its overwrites the thread's members, `bot` the
+/// listener and `people` every linked person.
 pub async fn reconcile(
     a: &Authored,
     bot: &Online,
     hosted: &Hosted,
     guild: &Guild,
+    under: u64,
     people: &BTreeMap<String, u64>,
 ) {
     for g in groups(hosted) {
@@ -100,7 +103,7 @@ pub async fn reconcile(
             .filter(|u| *u != bot.user_id)
             .collect();
         match hosted.mirror(|m| m.thread(&g.id)) {
-            None if g.open => open(a, bot, hosted, guild, &g, &users).await,
+            None if g.open => open(a, bot, hosted, guild, under, &g, &users).await,
             None => {}
             Some(m) if m.archived => {}
             Some(m) if !g.open => archive(a, bot, hosted, &g.id, m).await,
@@ -109,12 +112,13 @@ pub async fn reconcile(
     }
 }
 
-/// Open group `g` as a channel only its members see.
+/// Open group `g` as a channel only its members see, under category `under`.
 async fn open(
     a: &Authored,
     bot: &Online,
     hosted: &Hosted,
     guild: &Guild,
+    under: u64,
     g: &Group,
     users: &BTreeSet<u64>,
 ) {
@@ -131,6 +135,7 @@ async fn open(
             &bot.token,
             guild.guild_id,
             &channel_name(&g.name),
+            Some(under),
             &overwrites,
         )
         .await;

@@ -25,7 +25,7 @@ use serde_json::{json, Map, Value};
 use crate::discord::error::DiscordError;
 use crate::discord::gateway::guild::TEXT_TYPES;
 use crate::discord::limit::InvalidRequests;
-use crate::discord::message::{snowflake, DiscordMessage};
+use crate::discord::message::{maybe_snowflake, snowflake, DiscordMessage};
 
 /// Discord's API, at the version this client speaks.
 pub const PRODUCTION: &str = "https://discord.com/api/v10";
@@ -88,13 +88,24 @@ pub struct GuildChannel {
     /// for one with no description.
     #[serde(default)]
     pub topic: Option<String>,
+    /// The category it stands under: `null` or absent for none.
+    #[serde(default, deserialize_with = "maybe_snowflake")]
+    pub parent_id: Option<u64>,
 }
+
+/// Discord's type for a category, which channels stand under.
+pub const CATEGORY: u8 = 4;
 
 impl GuildChannel {
     /// Whether it is a channel people write in: a text or an announcement
     /// channel.
     pub fn is_text(&self) -> bool {
         TEXT_TYPES.contains(&self.kind)
+    }
+
+    /// Whether it is a category.
+    pub fn is_category(&self) -> bool {
+        self.kind == CATEGORY
     }
 }
 
@@ -327,16 +338,45 @@ impl Client {
         .await
     }
 
-    /// Make a text channel called `name` in server `guild_id`, with
-    /// `overwrites` when there are any; its id.
+    /// Make a text channel called `name` in server `guild_id`, under category
+    /// `parent` when it has one, with `overwrites` when there are any; its id.
     pub async fn create_channel(
         &self,
         token: &str,
         guild_id: u64,
         name: &str,
+        parent: Option<u64>,
         overwrites: &[Overwrite],
     ) -> Result<u64, DiscordError> {
-        let mut body = json!({ "name": name, "type": 0 });
+        self.make_channel(token, guild_id, name, 0, parent, overwrites)
+            .await
+    }
+
+    /// Make a category called `name` in server `guild_id`; its id.
+    pub async fn create_category(
+        &self,
+        token: &str,
+        guild_id: u64,
+        name: &str,
+    ) -> Result<u64, DiscordError> {
+        self.make_channel(token, guild_id, name, CATEGORY, None, &[])
+            .await
+    }
+
+    /// Make a channel of `kind` called `name` in server `guild_id`; its id.
+    async fn make_channel(
+        &self,
+        token: &str,
+        guild_id: u64,
+        name: &str,
+        kind: u8,
+        parent: Option<u64>,
+        overwrites: &[Overwrite],
+    ) -> Result<u64, DiscordError> {
+        let mut body = json!({ "name": name, "type": kind });
+        if let Some(parent) = parent {
+            body["parent_id"] = json!(parent.to_string());
+        }
         if !overwrites.is_empty() {
             body["permission_overwrites"] = overwrites.iter().map(Overwrite::wire).collect();
         }
@@ -349,6 +389,67 @@ impl Client {
             )
             .await?;
         Ok(made.id)
+    }
+
+    /// Call channel `channel_id` `name`, and stand it under category
+    /// `parent`, each when given, keeping its permissions as they are.
+    pub async fn edit_channel(
+        &self,
+        token: &str,
+        channel_id: u64,
+        name: Option<&str>,
+        parent: Option<u64>,
+    ) -> Result<(), DiscordError> {
+        let mut body = Map::new();
+        if let Some(name) = name {
+            body.insert("name".into(), json!(name));
+        }
+        if let Some(parent) = parent {
+            body.insert("parent_id".into(), json!(parent.to_string()));
+            body.insert("lock_permissions".into(), json!(false));
+        }
+        let _: Value = self
+            .call(
+                Method::PATCH,
+                &format!("/channels/{channel_id}"),
+                token,
+                Some(Value::Object(body)),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Describe channel `channel_id` as `topic`: what its server says it is
+    /// for.
+    pub async fn describe_channel(
+        &self,
+        token: &str,
+        channel_id: u64,
+        topic: &str,
+    ) -> Result<(), DiscordError> {
+        let _: Value = self
+            .call(
+                Method::PATCH,
+                &format!("/channels/{channel_id}"),
+                token,
+                Some(json!({ "topic": topic })),
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Delete channel `channel_id`, and everything posted in it, from its
+    /// server.
+    pub async fn delete_channel(&self, token: &str, channel_id: u64) -> Result<(), DiscordError> {
+        let _: Value = self
+            .call(
+                Method::DELETE,
+                &format!("/channels/{channel_id}"),
+                token,
+                None,
+            )
+            .await?;
+        Ok(())
     }
 
     /// Channel `channel_id`'s permission overwrites.
@@ -770,10 +871,13 @@ mod tests {
                 kind: 0,
                 name: "general".into(),
                 topic: None,
+                parent_id: None,
             }])
         );
         assert_eq!(
-            client.create_channel(TOKEN, 600, "the-channel", &[]).await,
+            client
+                .create_channel(TOKEN, 600, "the-channel", None, &[])
+                .await,
             Ok(fake::FIRST_CHANNEL)
         );
         let hook = client
@@ -834,6 +938,61 @@ mod tests {
                 })),
             ]
         );
+    }
+
+    /// **A category, a channel made under one, a move and a delete are the
+    /// documented requests** — the parent and the ids as strings.
+    #[tokio::test]
+    async fn the_layout_calls_are_the_documented_requests() {
+        let discord = fake::start(Mode::Ok).await;
+        let client = Client::at(&discord.url);
+        let category = client
+            .create_category(TOKEN, 600, "Missions")
+            .await
+            .unwrap();
+        assert_eq!(category, fake::FIRST_CHANNEL);
+        let under = client
+            .create_channel(TOKEN, 600, "wick", Some(category), &[])
+            .await
+            .unwrap();
+        client
+            .edit_channel(TOKEN, under, None, Some(9001))
+            .await
+            .unwrap();
+        client
+            .edit_channel(TOKEN, under, Some("home"), None)
+            .await
+            .unwrap();
+        client.delete_channel(TOKEN, under).await.unwrap();
+        assert_eq!(
+            discord.seen(),
+            [
+                seen(
+                    "POST",
+                    "/guilds/600/channels",
+                    json!({ "name": "Missions", "type": 4 })
+                ),
+                seen(
+                    "POST",
+                    "/guilds/600/channels",
+                    json!({ "name": "wick", "type": 0, "parent_id": category.to_string() })
+                ),
+                seen(
+                    "PATCH",
+                    &format!("/channels/{under}"),
+                    json!({ "parent_id": "9001", "lock_permissions": false })
+                ),
+                seen(
+                    "PATCH",
+                    &format!("/channels/{under}"),
+                    json!({ "name": "home" })
+                ),
+                seen("DELETE", &format!("/channels/{under}"), Value::Null),
+            ]
+        );
+        let left = client.guild_channels(TOKEN, 600).await.unwrap();
+        assert_eq!(left.len(), 1, "the channel is gone");
+        assert!(left[0].is_category());
     }
 
     #[tokio::test]

@@ -23,17 +23,6 @@ impl Missions {
         self.authorizers = authorizers;
     }
 
-    /// Set whether the world's order-giver may author new templates.
-    pub fn set_authoring(&mut self, authoring: bool) {
-        self.authoring = authoring;
-    }
-
-    /// Whether the world's order-giver may author new templates
-    /// (`mission_write`).
-    pub fn authoring(&self) -> bool {
-        self.authoring
-    }
-
     /// Who may approve a critical step here (`docs/mission_templates.md` §6).
     pub fn authorizers(&self) -> &[Authorizer] {
         &self.authorizers
@@ -47,25 +36,16 @@ impl Missions {
         self.routines = std::mem::take(&mut from.routines);
         self.draw = from.draw;
         self.authorizers = std::mem::take(&mut from.authorizers);
-        self.authoring = from.authoring;
     }
 
     /// Call off every operation not yet over, for `why` — what a world that
     /// has come to run on its own missions does with the record's work opened
     /// before it did. Returns the ids called off.
     pub fn call_off_operations(&mut self, why: &str) -> Vec<u64> {
-        self.call_off_operations_but(None, why)
-    }
-
-    /// [`Self::call_off_operations`], all but those on workflow `keep` — the
-    /// one a world with its own missions runs (`docs/mission_templates.md`
-    /// §6).
-    pub fn call_off_operations_but(&mut self, keep: Option<&str>, why: &str) -> Vec<u64> {
         let open: Vec<u64> = self
             .operations
             .all()
             .filter(|o| !o.settled())
-            .filter(|o| keep.is_none_or(|k| o.run.workflow != k))
             .map(|o| o.id)
             .collect();
         open.into_iter()

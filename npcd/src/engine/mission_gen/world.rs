@@ -34,6 +34,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::authorize::Authorizer;
 use crate::engine::mission::{Mission, Origin, Todo, Work};
+use crate::engine::zen_task::role;
 use crate::mind::files::MindFiles;
 
 /// The folder a world's own missions stand in.
@@ -76,6 +77,12 @@ pub struct Routine {
     /// template.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub work: Option<RoutineWork>,
+    /// The role of the task its mission runs (`docs/drone_hall.md` §4): the
+    /// engine starts it with the filled brief as its prompt as the mission is
+    /// taken, and hands the mission in with its answer. One of
+    /// [`role::ROLES`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
 }
 
 /// One step of a routine: a plain instruction, or one flagged `critical` — an
@@ -181,6 +188,8 @@ pub struct Filled {
     pub steps: Vec<FilledStep>,
     pub grants: Vec<String>,
     pub work: Option<Work>,
+    /// The role its task runs as, when the routine names one.
+    pub task: Option<String>,
 }
 
 /// Whether a character collecting at the table with nothing set for it draws
@@ -219,12 +228,6 @@ pub struct WorldMissions {
     /// held, never approved.
     #[serde(default)]
     pub authorizers: Vec<Authorizer>,
-    /// Whether the world's order-giver may author new templates
-    /// (`mission_write`). A world that does not say so has the templates its
-    /// mind was given and no others: what may be posted there is the world's
-    /// to state, and a character asked not to write more wrote them anyway.
-    #[serde(default)]
-    pub authoring: bool,
 }
 
 /// The world-level config a `missions/<world>/world.yaml` carries.
@@ -235,8 +238,6 @@ struct WorldConfig {
     draw: Draw,
     #[serde(default)]
     authorizers: Vec<Authorizer>,
-    #[serde(default)]
-    authoring: bool,
 }
 
 /// Whether an argument's value is a stand-in for one — empty, or a word that
@@ -318,6 +319,7 @@ impl Routine {
                 .collect::<Result<_, String>>()?,
             grants: self.grants.clone(),
             work: self.work.as_ref().map(|w| w.fill(args)).transpose()?,
+            task: self.task.clone(),
         })
     }
 }
@@ -343,7 +345,6 @@ impl WorldMissions {
         let mut routines: Vec<Routine> = Vec::new();
         let mut draw = Draw::default();
         let mut authorizers: Vec<Authorizer> = Vec::new();
-        let mut authoring = false;
         let mut found = false;
 
         let file = path(world);
@@ -353,7 +354,6 @@ impl WorldMissions {
                 routines.extend(m.routines);
                 draw = m.draw;
                 authorizers.extend(m.authorizers);
-                authoring = m.authoring;
                 found = true;
             }
             None if mind.is_file(&file) => return Err(format!("{file} is not UTF-8")),
@@ -376,7 +376,6 @@ impl WorldMissions {
                     serde_yaml::from_str(&text).map_err(|e| format!("{rel}: {e}"))?;
                 draw = c.draw;
                 authorizers.extend(c.authorizers);
-                authoring |= c.authoring;
             } else {
                 routines.push(Routine::parse(&rel, &text)?);
             }
@@ -391,7 +390,6 @@ impl WorldMissions {
             routines,
             draw,
             authorizers,
-            authoring,
         }))
     }
 }
@@ -408,6 +406,13 @@ fn check_routine(file: &str, r: &Routine) -> Result<(), String> {
     }
     if r.brief.trim().is_empty() {
         return Err(format!("{file}: routine `{}` has no brief", r.id));
+    }
+    if let Some(task) = r.task.as_deref().filter(|t| !role::is_role(t)) {
+        return Err(format!(
+            "{file}: routine `{}` runs its task as `{task}`, which is none of {}",
+            r.id,
+            role::ROLES.join(", ")
+        ));
     }
     if r.steps.is_empty() || r.steps.iter().any(|s| s.text().trim().is_empty()) {
         return Err(format!(
@@ -579,6 +584,9 @@ pub fn mission_of(filled: Filled, origin: Origin, table: Option<&str>) -> Missio
     if let Some(work) = filled.work {
         m = m.with_work(work);
     }
+    if let Some(role) = filled.task.as_deref() {
+        m = m.running(role);
+    }
     m
 }
 
@@ -694,6 +702,35 @@ routines:
             ["go to the front room", "put Dune on the living room TV"]
         );
         assert!(filled.steps.iter().all(|s| !s.critical));
+    }
+
+    /// **A routine's task runs as one of the roles**: its mission runs it and
+    /// is lent the acts that direct it, and a role nobody defined refuses the
+    /// file.
+    #[test]
+    fn a_routines_task_runs_as_one_of_the_roles() {
+        let r = Routine::parse(
+            "research.yaml",
+            "id: research\nbrief: '{question}'\nsteps: [see the task through]\nparams: [question]\ntask: researcher\n",
+        )
+        .unwrap();
+        let filled = r
+            .fill(&args(&[("question", "Which TV is in the den?")]))
+            .unwrap();
+        assert_eq!(filled.task.as_deref(), Some("researcher"));
+        let m = mission_of(filled, Origin::Lodged { by: "zen".into() }, None);
+        assert_eq!(m.runs.as_deref(), Some("researcher"));
+        assert_eq!(m.prompt, "Which TV is in the den?");
+        assert_eq!(m.grants, ["task_reply", "task_nudge", "research"]);
+        assert_eq!(
+            Routine::parse(
+                "x.yaml",
+                "id: x\nbrief: b\nsteps: [see the task through]\ntask: admin\n"
+            )
+            .unwrap_err(),
+            "x.yaml: routine `x` runs its task as `admin`, which is none of researcher, coder, \
+             guide-keeper, journal-keeper"
+        );
     }
 
     /// **A parameter the world names in full takes one of its names**: any

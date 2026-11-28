@@ -286,6 +286,35 @@ pub struct Mission {
     /// (`docs/mission_templates.md` §7).
     #[serde(default)]
     pub task: Option<Task>,
+    /// The role its task runs as, when the routine it was made from names one
+    /// (`docs/drone_hall.md` §4): the engine starts that task as the mission is
+    /// taken, and hands the mission in with its answer when it is done.
+    #[serde(default)]
+    pub runs: Option<String>,
+    /// Why the engine could not start its task, once it tried and was refused:
+    /// the carrier is woken to report it stuck.
+    #[serde(default)]
+    pub start_refused: Option<String>,
+    /// The research tasks its carrier started for it, to answer what its task
+    /// asked (`docs/drone_hall.md` §4).
+    #[serde(default)]
+    pub research: Vec<Task>,
+    /// Whether research came back to the carrier and it has not acted since:
+    /// it is woken to give the answer on.
+    #[serde(default)]
+    pub answered: bool,
+    /// The start of the wait its carrier was last told had run too long, so a
+    /// wait is told once (`docs/drone_hall.md` §5).
+    #[serde(default)]
+    pub overdue_told: u64,
+    /// Its number on the order table, given as it is posted there; `0` for a
+    /// mission never posted (`docs/npcd_discord.md` §3.6).
+    #[serde(default)]
+    pub posted: u64,
+    /// The group its carrier, the overseers and the household talk about it
+    /// on, once it has one (`docs/npcd_discord.md` §3.6).
+    #[serde(default)]
+    pub thread: Option<String>,
 }
 
 /// A bank of routine missions — the ones a character is given when nothing has
@@ -569,6 +598,7 @@ pub mod bank {
 }
 
 mod compass;
+pub mod directed;
 mod lifecycle;
 mod step_reading;
 #[cfg(test)]

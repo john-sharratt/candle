@@ -31,6 +31,13 @@ impl Mission {
             grants: Vec::new(),
             agendum: None,
             task: None,
+            runs: None,
+            start_refused: None,
+            research: Vec::new(),
+            answered: false,
+            overdue_told: 0,
+            posted: 0,
+            thread: None,
         }
     }
 

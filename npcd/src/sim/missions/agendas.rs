@@ -75,10 +75,12 @@ impl Missions {
             ));
         }
         let agendum = self.agendum(title, priority);
-        self.held
-            .entry(body.to_string())
-            .or_default()
-            .push(mission.on_agenda(agendum));
+        // Numbered as a post to the table is: its group is talked about in a
+        // mission's channel, with the household (`docs/npcd_discord.md` §3.6).
+        self.posts += 1;
+        let mut mission = mission.on_agenda(agendum);
+        mission.posted = self.posts;
+        self.held.entry(body.to_string()).or_default().push(mission);
         self.agenda_rank(body);
         Ok(())
     }

@@ -1,9 +1,10 @@
 //! The channels a world is mirrored into, found or made, and their persona
 //! webhooks (`docs/npcd_discord.md` §3, §3.1).
 //!
-//! The world's open channel is `#the-channel`. The listener finds it among
-//! the server's channels by name, or makes it, and records it as the
-//! channel's mirror — with its cursor at the thread's end, so what the world
+//! The world's open channel is `#home`, under the layout's Home
+//! (`docs/npcd_discord.md` §3.6). The listener finds it among the server's
+//! channels by name, or makes it, and records it as the channel's mirror —
+//! with its cursor at the thread's end, so what the world
 //! said before the server was set is not posted, and its `last_seen_discord`
 //! the lowest snowflake of that moment, so what the channel held before is
 //! not read back into the world. Each mirrored channel has a webhook, made by
@@ -17,6 +18,7 @@
 
 use std::sync::Arc;
 
+use super::layout::{self, HOME_CHANNEL};
 use super::record::{hook_name, Guild, Hook, Kind, Mirrored};
 use crate::api::{now_ms, Authored};
 use crate::discord::client::{Overwrite, Webhook};
@@ -27,9 +29,6 @@ use crate::discord::trace::note::{Direction, Note};
 use crate::discord::trace::{failed, note};
 use crate::sim::phone::CHANNEL;
 use crate::world::Hosted;
-
-/// What `#the-channel` is called on Discord.
-pub const CHANNEL_NAME: &str = "the-channel";
 
 /// Discord's type for a text channel.
 const TEXT: u8 = 0;
@@ -63,13 +62,15 @@ pub async fn ensure(
     hosted: &Hosted,
     guild: &Guild,
 ) -> Result<(), DiscordError> {
+    let layout = layout::ensure(a, bot, hosted, guild).await?;
     let Some(thread) = channel_thread(hosted) else {
         return Ok(());
     };
     let channel_id = match hosted.mirror(|m| m.thread(&thread)) {
         Some(mirrored) => mirrored.channel_id,
         None => {
-            let channel_id = find_or_make_with(a, bot, guild, CHANNEL_NAME, &[]).await?;
+            let channel_id =
+                find_or_make_with(a, bot, guild, HOME_CHANNEL, Some(layout.home), &[]).await?;
             let mirrored = Mirrored::new(
                 channel_id,
                 Kind::Channel,
@@ -158,13 +159,16 @@ pub async fn hook(
     Ok(made)
 }
 
-/// The id of `guild`'s text channel called `name`, made with `overwrites`
-/// when it has none; what Discord answered instead when it did neither.
+/// The id of `guild`'s text channel called `name`, made under category
+/// `parent` with `overwrites` when it has none; what Discord answered instead
+/// when it did neither. One found elsewhere is placed by the layout
+/// ([`layout::arrange`]).
 pub async fn find_or_make_with(
     a: &Authored,
     bot: &Online,
     guild: &Guild,
     name: &str,
+    parent: Option<u64>,
     overwrites: &[Overwrite],
 ) -> Result<u64, DiscordError> {
     let fail = |what: &str, e: &DiscordError| {
@@ -184,7 +188,7 @@ pub async fn find_or_make_with(
         return Ok(found.id);
     }
     a.discord
-        .create_channel(&bot.token, guild.guild_id, name, overwrites)
+        .create_channel(&bot.token, guild.guild_id, name, parent, overwrites)
         .await
         .inspect_err(|e| fail("channel not made", e))
 }

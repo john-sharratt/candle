@@ -4,14 +4,15 @@
 //! A world may have a server, set in the console by a Creator
 //! ([`routes`]). Its **listener** — a character of the world with a bot of its
 //! own — reads the server; the world's conversations are posted there. The
-//! world's open channel is `#the-channel`, made by the listener when the server
-//! has none ([`channels`]).
+//! world's open channel is `#home`, made by the listener when the server has
+//! none ([`channels`]), and the server is laid out in categories
+//! ([`layout`]).
 //!
 //! Each beat of the bots, on the world's authority, while the listener is
 //! online ([`tick`]):
 //!
 //! - **out** ([`outbound`]): every message of a mirrored thread past its
-//!   cursor that came from no outside origin is posted — by the speaker's own
+//!   cursor not written in its channel is posted — by the speaker's own
 //!   bot when it has one online, and otherwise through the channel's persona
 //!   webhook, under the speaker's name and with its portrait;
 //! - **in** ([`inbound`]): what the listener's shard heard in a mirrored
@@ -22,11 +23,12 @@
 //!
 //! Every five minutes, and on the first beat after a member takes the world,
 //! the reconcile ([`reconcile`]) opens what the world has that the server
-//! does not — a group's channel ([`groups`]), the own channel of each
-//! character without a bot ([`dms`]) — keeps each group's members in step,
-//! posts each DM in its character's channel, archives a group nobody
-//! remains on, reads what the channels missed, and names and pictures the
-//! bots. It also takes in what the server has that the world does not: each
+//! does not — a posted mission's channel ([`groups`]), the own channel of
+//! every character ([`dms`]) — keeps each group's members in step, posts
+//! each DM in its character's channel, archives a group nobody remains on,
+//! places every kept channel under its category and once deletes what has
+//! no place ([`layout`]), reads what the channels missed, and names and
+//! pictures the bots. It also takes in what the server has that the world does not: each
 //! channel a person made there is a channel of the world, with the
 //! description Discord gives it ([`rooms`]) — read again on the beat after
 //! Discord says a channel was made, changed or deleted.
@@ -43,8 +45,9 @@
 //! | [`channels`] | the mirrored channels, found or made, and their webhooks |
 //! | [`hold`] | how long the mirror holds off after Discord refused it |
 //! | [`members`] | who a thread's members are on Discord, and what a channel lets them do |
-//! | [`groups`] | the named groups as channels only their members see |
-//! | [`dms`] | each character without a bot's own channel, and the DMs posted in it |
+//! | [`layout`] | the server's categories, every kept channel placed under its own, and what has no place deleted |
+//! | [`groups`] | the posted missions' groups as channels only their members see |
+//! | [`dms`] | each character's own channel, and the DMs posted in it |
 //! | [`rooms`] | the channels people made in the server, as channels of the world |
 //! | [`reconcile`] | the five-minute pass: channels, members, gaps, bots |
 //! | [`speaker`] | who posts a message, and as whom |
@@ -60,6 +63,7 @@ pub mod gap;
 pub mod groups;
 pub mod hold;
 pub mod inbound;
+pub mod layout;
 pub mod members;
 pub mod outbound;
 pub mod reconcile;

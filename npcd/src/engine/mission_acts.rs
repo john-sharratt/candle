@@ -192,60 +192,6 @@ pub const ORDER_RESULTS: Tool = desk!(
      what you do next."
 );
 
-/// Write a new mission template the world can hand out, as the order-giver
-/// authors one (`docs/mission_templates.md` §6).
-pub const MISSION_WRITE: Tool = Tool {
-    name: "mission_write",
-    at: COMMAND_DESK,
-    category: "Command",
-    plane: Plane::World,
-    availability: Availability::AtPart,
-    description: "Write a new kind of mission the world can hand out — a template a Drone \
-                  carries, filled with arguments each time it is issued. A Drone drafts and \
-                  publishes it; then you `order_post` it by name. Put `{name}` where the brief \
-                  or a step takes one of its parameters.",
-    params: &[
-        Param {
-            name: "id",
-            ty: "string",
-            required: true,
-            description: "The template's name, kebab-case — `play-a-film`.",
-        },
-        Param {
-            name: "group",
-            ty: "string",
-            required: true,
-            description: "The folder it belongs in, kebab-case — `devices`, `family`, `ops`.",
-        },
-        Param {
-            name: "brief",
-            ty: "string",
-            required: true,
-            description: "What the carrier is asked, a paragraph. Use `{name}` for a parameter.",
-        },
-        Param {
-            name: "steps",
-            ty: "string",
-            required: true,
-            description: "The steps, one to a line, each something the carrier can be seen to \
-                          do; `{name}` for a parameter.",
-        },
-        Param {
-            name: "params",
-            ty: "string",
-            required: false,
-            description: "The parameter names it takes, comma-separated or one to a line.",
-        },
-    ],
-    examples: &[Example {
-        situation: "The family keeps asking for a film on the television, and there is no \
-                    standing job for it.",
-        call: r#"{"id":"play-a-film","group":"devices","brief":"Put {title} on {device} for the family.","steps":"go to the front room\nput {title} on {device}","params":"title, device"}"#,
-        because: "A kind of work written down once is work the world can do again on a word; \
-                  left unwritten it is done from scratch each time, or not at all.",
-    }],
-};
-
 /// Every mission act, for the catalog. All at the command table: a mission is
 /// answered for there, and carried out in the world.
 pub const MISSION_ACTS: &[Tool] = &[
@@ -254,7 +200,6 @@ pub const MISSION_ACTS: &[Tool] = &[
     REPORT_REJECTED,
     ORDER_POST,
     ORDER_RESULTS,
-    MISSION_WRITE,
 ];
 
 /// What a body at the table is carrying, as far as the table's acts care.
@@ -284,9 +229,9 @@ pub struct Carrying {
     /// That mission's document is given whole in its brief, to be written as
     /// given with `file_write` — see [`crate::engine::mission::Mission::writes_given`].
     pub given: bool,
-    /// The world lets its order-giver author new templates — see
-    /// [`crate::sim::missions::Missions::authoring`].
-    pub authoring: bool,
+    /// That mission runs its work as a task, which the engine hands in with
+    /// the task's own answer (`docs/drone_hall.md` §4).
+    pub runs: bool,
 }
 
 /// What `body` is carrying in `s`.
@@ -304,7 +249,7 @@ pub fn carrying(s: &Sim, body: &str) -> Carrying {
         unread: s.missions.unread_for(body),
         own: mission.is_some_and(|m| matches!(m.origin, Origin::Own)),
         given: mission.is_some_and(|m| m.writes_given()),
-        authoring: s.missions.authoring(),
+        runs: mission.is_some_and(|m| m.runs.is_some()),
     }
 }
 
@@ -344,15 +289,16 @@ pub fn offered(tool: &str, c: Carrying) -> bool {
         // once: the reading is offered only while something new waits in it.
         t if t == ORDER_POST.name => c.unordered,
         t if t == ORDER_RESULTS.name => c.unordered && c.unread,
-        // Authoring a template is the order-giver's, in a world that lets it:
-        // what may be posted is the world's to state. Asked in its prompt not
-        // to, Zen wrote new templates for work no Drone could do.
-        t if t == MISSION_WRITE.name => c.unordered && c.authoring,
         // **A mission of one's own is not reported.** Offered the report, Zen
         // filed its round's `watch-earth` done with "post work on the order
         // table" never done — the step that is the Drones' work — and the
         // round moved on with nothing set.
-        t if t == REPORT_DONE.name || t == REPORT_STUCK.name => c.mission && !c.own,
+        //
+        // **A mission that runs its task is handed in by the engine**, with
+        // the task's own answer (`docs/drone_hall.md` §4): its carrier may
+        // report it stuck, never done in its own words.
+        t if t == REPORT_DONE.name => c.mission && !c.own && !c.runs,
+        t if t == REPORT_STUCK.name => c.mission && !c.own,
         t if t == REPORT_REJECTED.name => c.mission && c.review,
         "orders_report_done" => c.order,
         // **A mission's piece is written sitting down.** Written whole as one
@@ -390,35 +336,21 @@ mod tests {
             unread: false,
             own: false,
             given: false,
-            authoring: false,
+            runs: false,
         }
     }
 
-    /// **A template is authored only by an order-giver, and only in a world
-    /// that lets it**: what may be posted is the world's to state.
+    /// **A mission that runs its task is reported stuck by its carrier, never
+    /// done**: the engine hands it in with the task's answer.
     #[test]
-    fn a_template_is_authored_only_where_the_world_lets_it() {
-        let giver = Carrying {
-            unordered: true,
-            ..carrying(false, false, false)
+    fn a_mission_that_runs_its_task_is_not_reported_done_by_its_carrier() {
+        let runs = Carrying {
+            runs: true,
+            ..carrying(true, false, false)
         };
-        assert!(!offered("mission_write", giver), "the world did not say so");
-        assert!(offered("order_post", giver), "posting is still its own");
-        let authoring = Carrying {
-            authoring: true,
-            ..giver
-        };
-        assert!(offered("mission_write", authoring));
-        assert!(
-            !offered(
-                "mission_write",
-                Carrying {
-                    unordered: false,
-                    ..authoring
-                }
-            ),
-            "never one that takes orders"
-        );
+        assert!(!offered("report_done", runs));
+        assert!(offered("report_stuck", runs));
+        assert!(offered("report_done", carrying(true, false, false)));
     }
 
     #[test]

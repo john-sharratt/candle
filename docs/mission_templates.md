@@ -190,19 +190,12 @@ versioning, replication and edit-via-thread for free.
 
 ## 6. Authoring, and the `critical` gate
 
-**Authoring.** Zen writes a template with a new order-giver act, `mission_write`,
-offered where `order_post` is. It renders what Zen gives — `id`, `group`, `brief`,
-`steps`, `params` — to a `Routine` YAML and opens an operation on the built-in
-**`write-template`** workflow: a Drone writes the file at a bench (the reused
-`map-table` kind — a world shapes its own capabilities as it shapes its map) and
-publishes it at the `merge-table` into the world's repo
-(`missions/<world>/<group>/<id>.yaml`), a `routine-parses` check refusing a
-template that would not load. The loader reads it next cycle, and it is then
-`order_post`-able by name. **A world with its own missions runs no authored
-workflows — only this one built-in**: an own-missions world otherwise clears the
-record's workflows, so without it `mission_write` would have no pipeline to carry
-a template onto the record. The Creator or Yen can also author and edit templates
-by editing the repo directly; the same files, the same history.
+**Authoring.** A template is a file in the world's repo
+(`missions/<world>/<group>/<id>.yaml`), and writing one is code: a `coder` task on
+a Drone's `coding-task` mission, or the Creator or Yen editing the repo directly
+— the same files, the same history. The loader reads it next cycle, and it is
+then `order_post`-able by name. **A world with its own missions runs no
+workflows** (`docs/drone_hall.md` §8): npcd writes no repository itself.
 
 **Autonomy is the default.** A drone carries a mission to completion on its own
 and asks no one — plays the film, patches the machines, deploys the release. The
@@ -232,29 +225,31 @@ of the cluster's "Decide commands need approval" split. A deploy is reversible
 
 ## 7. Coding and deploy — driving zend over a thread
 
-A coding or deploy mission does not build anything itself. The drone **drives a
-zend task as a correspondent**: it starts the task (the feature, the fix, the
-release), the task's news arrives on its handset, and the drone answers its
-questions and nudges it across as many ticks as it takes, until it reports done.
-The mission's terminal step is gated on that — the engine signs it off when the
-task completes, not on the drone's word, the same shape as the doc-commit and
-publish gates in `npcd/src/engine/mission/`.
+A coding or deploy mission does not build anything itself. Its routine names its
+task's role (`task: coder`), and **the engine starts the task** as the mission is
+taken — the filled brief, word for word, as the prompt (`docs/drone_hall.md` §4).
+The drone **directs it as a correspondent**: the task's news arrives on its
+handset, and the drone answers its questions — with research, with what a person
+said on the mission's group, or by telling it to decide — and nudges it across as
+many ticks as it takes, until it reports done. The engine then hands the mission
+in with the task's own answer, not on the drone's word, the same shape as the
+doc-commit and publish gates in `npcd/src/engine/mission/`.
 
-**The acts.** A template grants any of `task_start { title, prompt, role? }` (the task's name; `name` is the act
-line's own field — made the kebab-case slug of at most 40 characters zend names a task with, cut on a word,
-`request::slug`),
+**The acts.** A mission that runs a task lends `research { question }`,
 `task_reply { answer }` and `task_nudge { message }`
-(`npcd/src/engine/zen_task/acts.rs`). Unlike the building acts, which are lent
-in the mission's room, these are granted **wherever the mission is carried**: a
-task is work in the house's repositories, not in a room
-(`Within::with_task_grants`). Each act becomes `repo_task_start`,
-`repo_task_reply` or `repo_task_nudge` on zend's `/v1/mcp`, sent up the member's
-cluster socket as Zen — `x-tokera-user: service:zen` from the service-key
-provider, no email (`docs/zen_memory_and_guides.md` D8) — on the thread
-`mission-<npc>-<chapter>`, so one mission's task never shares a thread with
-another's (`npcd/src/authority/zen_task.rs`). The handle `task_start` answers
-with is kept on the mission (`Mission::task`); a reply or nudge before it is
-refused.
+(`npcd/src/engine/zen_task/acts.rs`, `role::RUN_GRANTS`). Unlike the building
+acts, which are lent in the mission's room, these are granted **wherever the
+mission is carried**: a task is work in the house's repositories, not in a room
+(`Within::with_task_grants`). The start becomes `repo_task_start` (named the
+kebab-case slug of at most 40 characters zend names a task with, `request::slug`);
+each act becomes `repo_task_start` as a researcher, `repo_task_reply` or
+`repo_task_nudge` on zend's `/v1/mcp`, sent up the member's cluster socket as Zen
+— `x-tokera-user: service:zen` from the service-key provider, no email
+(`docs/zen_memory_and_guides.md` D8) — on the thread `mission-<npc>-<chapter>`,
+so one mission's task never shares a thread with another's
+(`npcd/src/authority/zen_task.rs`). The start's handle is kept on the mission
+(`Mission::task`), each research task's beside it (`Mission::research`); a reply
+or nudge before the start is refused.
 
 **The tending.** Every 15 s, off the decode path, the world's authority asks
 each carried mission's task how it stands (`job_status`, `wait_s: 0`), read from
@@ -276,8 +271,9 @@ its task is neither asked after nor posted to until it is let go.
 
 **A carrier rests while its task runs.** A task started is running
 (`Task::running`), and every look sets it from the standing, news or none. A
-drone whose mission waits on its task is held at rest as a drone with nothing
-to carry is (`Missions::waits_on_task`, `Runtime::rest_of` → `Rest::OnItsTask`):
+drone whose mission waits on its work is held at rest as a drone with nothing
+to carry is (`Sim::rests_on_work`, `Runtime::rest_of` → `Rest::OnItsTask`,
+`docs/drone_hall.md` §5):
 no turn, nothing resident on the card, and no "come to rest" told to anyone.
 The look that finds the task asking, stuck, failed or done clears it, and the
 next moment wakes the drone with the news on its handset. Awake through the
@@ -298,9 +294,8 @@ with no GPU and no live devices, fully unit-testable.
    parameter, and refusal of a malformed file.
 2. **Issue.** `order_post { job, <its parameters> }` — substitute and post; refuse a bad
    argument at the table.
-3. **Authoring.** The built-in `write-template` workflow + a `routine-parses`
-   check, and the `mission_write` act that renders the template and opens an
-   operation on it (a world's own-missions path runs this one workflow).
+3. **Authoring.** A template written by a `coder` task on a `coding-task`
+   mission, or by hand in the repo (§6).
 4. **The `critical` gate.** Step flag, the authorizer list, the Discord reach-out,
    the fail-safe hold.
 5. **Coding/deploy — built.** The task acts, their zend calls as Zen, the

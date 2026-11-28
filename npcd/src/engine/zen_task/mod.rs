@@ -1,30 +1,38 @@
 //! A drone driving a task of Zen's (`docs/mission_templates.md` §7): a coding
-//! or maintenance mission lends its carrier [`acts`] that start, answer and
-//! steer one zend task on the thread named for the mission, made as Zen
-//! (`service:zen`, `docs/zen_memory_and_guides.md` D8); the task's news comes
-//! back on the carrier's handset, and the mission's [`step`] is signed off when
-//! the task reports done.
+//! or maintenance mission lends its carrier [`acts`] that answer and steer one
+//! zend task on the thread named for the mission, made as Zen (`service:zen`,
+//! `docs/zen_memory_and_guides.md` D8); the task's news comes back on the
+//! carrier's handset, and the mission's [`step`] is signed off when the task
+//! reports done.
 //!
 //! **Granted wherever it is carried.** A task is work in the house's
 //! repositories, not in a room, so — unlike the acts that build the world —
 //! these are offered while the mission granting them is carried, wherever its
 //! carrier stands ([`task_grants`]).
 //!
+//! A mission made from a routine that names a `task:` role **runs** its task
+//! (`docs/drone_hall.md` §4): the engine starts it as the mission is taken, its
+//! carrier directs it — `research` for what it asks, a person on the mission's
+//! group for what only a person can decide — and the engine hands the mission
+//! in with the task's own answer when it is done.
+//!
 //! | Module | |
 //! |---|---|
-//! | [`acts`] | `task_start`, `task_reply`, `task_nudge` |
+//! | [`acts`] | `task_start`, `task_reply`, `task_nudge`, `research` |
 //! | [`request`] | the zend call each act makes, and reading zend's answer |
+//! | [`role`] | the roles a routine's task runs as, and what running one grants |
 //! | [`step`] | the step the task's completion signs off |
 
 pub mod acts;
 pub mod request;
+pub mod role;
 pub mod step;
 
 use serde::{Deserialize, Serialize};
 
 use crate::engine::tools::Within;
 use crate::world::Hosted;
-pub use acts::{is_mine, TASK_ACTS};
+pub use acts::{is_mine, RESEARCH, TASK_ACTS};
 pub use step::{is_task_step, TASK_STEP};
 
 /// The task a carried mission drives, once started: its handle, a digest of
@@ -43,6 +51,10 @@ pub struct Task {
     /// times with a cause it had made up — once to "commit the finding".
     #[serde(default)]
     pub running: bool,
+    /// When it last had news, in real milliseconds — what its deadline counts
+    /// from (`docs/drone_hall.md` §5). Set as it starts.
+    #[serde(default)]
+    pub since_ms: u64,
 }
 
 impl Within {
@@ -102,7 +114,7 @@ mod tests {
             },
         )
         .granting(vec![
-            "task_start".into(),
+            "research".into(),
             "task_reply".into(),
             "onboard_part".into(),
         ])
@@ -115,11 +127,11 @@ mod tests {
         let h = vault();
         assert!(task_grants(&h, "drone").is_empty());
         h.with_sim(|s| s.missions.assign("drone", coding()));
-        assert_eq!(task_grants(&h, "drone"), ["task_start", "task_reply"]);
+        assert_eq!(task_grants(&h, "drone"), ["research", "task_reply"]);
         let within = Within::default().with_task_grants(&h, "drone");
         assert_eq!(
             within.grants,
-            ["task_start", "task_reply"],
+            ["research", "task_reply"],
             "not its room, still granted"
         );
     }
@@ -138,6 +150,7 @@ mod tests {
                     handle: "task:mission-1-0/fix-door".into(),
                     heard: 0,
                     running: true,
+                    since_ms: 0,
                 }
             ));
             assert!(s.missions.heard("drone", 42), "first news");
