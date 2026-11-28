@@ -581,8 +581,12 @@ impl Runtime {
             }
         }
         // A mind tells the one who asked only once something it did has come
-        // back toward it (`engine::talk::told_first`).
-        if let Some(why) = self.told_before_looking(npc, act, source) {
+        // back toward it (`engine::talk::told_first`), and posts on a channel
+        // only while something asks it to (`engine::talk::unasked_post`).
+        let refused = self
+            .told_before_looking(npc, act, source)
+            .or_else(|| self.posted_unasked(npc, act, source));
+        if let Some(why) = refused {
             return Performed {
                 recorded: Recorded {
                     feed: format!("{} {REFUSED} {why}", act.summary()),

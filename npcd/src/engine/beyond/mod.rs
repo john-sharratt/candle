@@ -6,6 +6,7 @@
 //! | Module | |
 //! |---|---|
 //! | [`acts`] | the acts, built from their tools' definitions |
+//! | [`asked`] | the web's acts, refused when nobody asked for them |
 //! | [`carry`] | how a parameter travels through the grammar, and back |
 //! | [`call`] | where each act runs, and with what arguments |
 //! | [`answer`] | a tool's answer as the mind reads it |
@@ -17,6 +18,7 @@
 
 pub mod acts;
 pub mod answer;
+pub mod asked;
 pub mod call;
 pub mod carry;
 pub mod notes;

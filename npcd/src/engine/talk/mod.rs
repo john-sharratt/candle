@@ -17,6 +17,7 @@
 //! | [`state`] | what a conversation keeps between turns |
 //! | [`templates`] | the response templates a turn's words are shaped by |
 //! | [`told_first`] | telling the one who asked before anything was looked at, refused |
+//! | [`unasked_post`] | a channel post by a mind nothing asked, refused |
 //! | [`turn`] | one turn, end to end |
 //! | [`voice`] | a channel post's words, decoded before the act is sent |
 //! | [`within`] | what a conversation's turn can do |
@@ -37,5 +38,6 @@ pub mod state;
 pub mod templates;
 pub mod told_first;
 pub mod turn;
+pub mod unasked_post;
 pub mod voice;
 pub mod within;

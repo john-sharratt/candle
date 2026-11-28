@@ -25,6 +25,7 @@ use super::zen_task::call_as_zen;
 use crate::api::now_ms;
 use crate::engine::act::Act;
 use crate::engine::beyond::answer::{answer_of, cut};
+use crate::engine::beyond::asked::{unasked, UNASKED};
 use crate::engine::beyond::call::{call_of, Call, ToolCall};
 use crate::engine::beyond::{notes, reached};
 use crate::engine::journal::shelf::{lines_of, Own, Shelf};
@@ -172,9 +173,14 @@ impl Runtime {
                 "You are held still: nothing you do reaches anyone.".into(),
             );
         }
-        let Some((hosted, _)) = self.body_of(npc) else {
+        let Some((hosted, body)) = self.body_of(npc) else {
             return recorded(act, false, "You have no body here to do that with.".into());
         };
+        let asked = self.scheduler.asked(npc, self.world_ms(npc)).is_some();
+        let on_mission = hosted.sim(|s| s.missions.is_on_mission(&body));
+        if unasked(act.tool, asked, on_mission) {
+            return recorded(act, false, UNASKED.into());
+        }
         if !reached(&self.reaches_of(npc), act.tool) {
             return recorded(
                 act,
