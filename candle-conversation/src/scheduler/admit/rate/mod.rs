@@ -33,6 +33,8 @@
 use candle::cuda_backend::link_probe;
 use candle::Device;
 
+use crate::tuning::{Tunable, RATE_ALPHA, RATE_MIN_GAIN, RATE_SEED_FRACTION};
+
 /// One candidate for the wave.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Admission {
@@ -109,10 +111,12 @@ pub struct WaveRate {
     /// The positions a decode row attends, on average over the recent steps —
     /// the depth a decode the rates price is put at.
     decode_context: f64,
-    /// Dampening: the fraction of each observation an estimate moves by.
-    alpha: f64,
-    /// Relative rate gain below which an admission is refused as saturated.
-    min_gain: f64,
+    /// Dampening: the fraction of each observation an estimate moves by —
+    /// [`RATE_ALPHA`] in production, read on every observation.
+    alpha: &'static Tunable,
+    /// Relative rate gain below which an admission is refused as saturated —
+    /// [`RATE_MIN_GAIN`] in production, read on every judgement.
+    min_gain: &'static Tunable,
     /// The trades judged since the summary last read them — see
     /// [`TradeWindow`].
     trades: TradeWindow,

@@ -1,0 +1,229 @@
+//! `throughput_tuner` — tune a running member's resident-mode tunables for the
+//! most aggregate throughput, against the work it is doing.
+//!
+//! The pace the engine runs at is set by many values that act on each other,
+//! so they are not swept one at a time to the end of each range. The tuner
+//! rotates through the levers ([`lever::levers`]), and at each one tries a
+//! small step up and a small step down from where it stands, each against a
+//! baseline measured just before it, keeping a step only when it beats that
+//! baseline by `--margin`. A lever whose steps both fail has its step halved;
+//! the tuner stops when every step is at `--min-step`, or after `--rounds`.
+//! Each trial lets the card settle for `--settle-s` after the set and then
+//! scores the next `--window-s` of telemetry: tokens a second, every session
+//! together ([`score`]).
+//!
+//! Every reading — baselines, trials and what each kept — is one JSON line in
+//! `--log`. The tuner sets resident-mode values only (`mode: resident`), so a
+//! card that streams its experts keeps its defaults, and leaves every lever at
+//! the best values it found when it ends.
+//!
+//! ```sh
+//! cargo run -p zend --release --example throughput_tuner -- \
+//!   --zend http://192.168.1.2:8081 --node 5a001edcba750e15 \
+//!   --user <admin sub> --provider google --email <admin email> \
+//!   --log docs/results/tuning/calibration.jsonl
+//! ```
+
+mod client;
+mod lever;
+mod score;
+
+use std::collections::HashMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use anyhow::Context;
+use clap::Parser;
+use serde_json::{json, Value};
+
+use client::{Identity, Zend};
+use lever::{levers, propose, Lever};
+use score::{beats, reading, Reading};
+
+#[derive(Parser)]
+#[command(about = "Tune a running member's resident-mode tunables for throughput")]
+struct Cli {
+    /// The member's HTTP base, e.g. `http://192.168.1.2:8081`, reached from
+    /// the member's own machine.
+    #[arg(long)]
+    zend: String,
+    /// The member's node, 16 hex digits.
+    #[arg(long)]
+    node: String,
+    /// The admin identity the tuning API is called as.
+    #[arg(long)]
+    user: String,
+    #[arg(long)]
+    provider: String,
+    #[arg(long)]
+    email: Option<String>,
+    /// Where every reading is written, one JSON line each.
+    #[arg(long)]
+    log: PathBuf,
+    /// Seconds after a set before its window starts.
+    #[arg(long, default_value_t = 30)]
+    settle_s: u64,
+    /// Seconds a reading spans.
+    #[arg(long, default_value_t = 120)]
+    window_s: u64,
+    /// The fraction a trial must beat its baseline by to be kept.
+    #[arg(long, default_value_t = 0.02)]
+    margin: f64,
+    /// The first step, as a fraction of a lever's value.
+    #[arg(long, default_value_t = 0.25)]
+    step: f64,
+    /// The step a lever stops at.
+    #[arg(long, default_value_t = 0.03)]
+    min_step: f64,
+    /// The most rotations through the levers.
+    #[arg(long, default_value_t = 12)]
+    rounds: usize,
+}
+
+/// A lever's value now, its range and its step.
+struct Held {
+    lever: Lever,
+    value: f64,
+    min: f64,
+    max: f64,
+    step: f64,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+/// The card's reading over the next window, after it settles.
+async fn measure(z: &Zend, cli: &Cli) -> anyhow::Result<Reading> {
+    tokio::time::sleep(Duration::from_secs(cli.settle_s)).await;
+    let since = now_ms();
+    tokio::time::sleep(Duration::from_secs(cli.window_s)).await;
+    let t = z.telemetry(cli.window_s + 10).await?;
+    Ok(reading(&t, since, cli.window_s as f64))
+}
+
+struct Log {
+    file: File,
+}
+
+impl Log {
+    fn line(&mut self, mut v: Value) -> anyhow::Result<()> {
+        v["t_ms"] = json!(now_ms());
+        writeln!(self.file, "{v}")?;
+        self.file.flush()?;
+        println!("{v}");
+        Ok(())
+    }
+}
+
+fn reading_json(r: &Reading) -> Value {
+    json!({
+        "tok_s": r.tok_s, "slots": r.slots, "dec": r.dec, "pre": r.pre,
+        "sessions": r.sessions, "experts_mib": r.experts_mib, "reproj_ms": r.reproj_ms,
+    })
+}
+
+/// The levers as the member holds them now.
+async fn held(z: &Zend, cli: &Cli) -> anyhow::Result<Vec<Held>> {
+    let listed = z.tunables().await?;
+    let by_name: HashMap<&str, &Value> = listed["tunables"]
+        .as_array()
+        .context("GET /v1/tuning: no tunables")?
+        .iter()
+        .filter_map(|t| Some((t["name"].as_str()?, t)))
+        .collect();
+    levers()
+        .into_iter()
+        .map(|lever| {
+            let t = by_name
+                .get(lever.name)
+                .with_context(|| format!("the member has no tunable {}", lever.name))?;
+            Ok(Held {
+                value: t["resident"].as_f64().context("no resident value")?,
+                min: t["min"].as_f64().context("no min")?,
+                max: t["max"].as_f64().context("no max")?,
+                step: cli.step,
+                lever,
+            })
+        })
+        .collect()
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+    let z = Zend::new(
+        &cli.zend,
+        &cli.node,
+        Identity {
+            user: cli.user.clone(),
+            provider: cli.provider.clone(),
+            email: cli.email.clone(),
+        },
+    );
+    if let Some(dir) = cli.log.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut log = Log {
+        file: OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&cli.log)?,
+    };
+    let mut levers = held(&z, &cli).await?;
+    log.line(
+        json!({"start": levers.iter().map(|h| (h.lever.name, h.value)).collect::<HashMap<_, _>>()}),
+    )?;
+
+    for round in 0..cli.rounds {
+        let mut moved = false;
+        for h in levers.iter_mut() {
+            if h.step < cli.min_step {
+                continue;
+            }
+            let base = measure(&z, &cli).await?;
+            log.line(
+                json!({"round": round, "lever": h.lever.name, "baseline": h.value,
+                            "reading": reading_json(&base)}),
+            )?;
+            let mut kept = None;
+            for up in [true, false] {
+                let Some(next) = propose(h.value, up, h.step, h.lever.grain, h.min, h.max) else {
+                    continue;
+                };
+                z.set_resident(h.lever.name, next).await?;
+                let trial = measure(&z, &cli).await?;
+                let won = beats(trial.tok_s, base.tok_s, cli.margin);
+                log.line(json!({"round": round, "lever": h.lever.name, "trial": next,
+                                "step": h.step, "reading": reading_json(&trial), "kept": won}))?;
+                if won {
+                    kept = Some(next);
+                    break;
+                }
+                z.set_resident(h.lever.name, h.value).await?;
+            }
+            match kept {
+                Some(v) => {
+                    h.value = v;
+                    moved = true;
+                }
+                None => h.step /= 2.0,
+            }
+        }
+        log.line(json!({"round_done": round,
+                        "values": levers.iter().map(|h| (h.lever.name, h.value)).collect::<HashMap<_, _>>(),
+                        "steps": levers.iter().map(|h| (h.lever.name, h.step)).collect::<HashMap<_, _>>()}))?;
+        if !moved && levers.iter().all(|h| h.step < cli.min_step) {
+            break;
+        }
+    }
+    log.line(
+        json!({"best": levers.iter().map(|h| (h.lever.name, h.value)).collect::<HashMap<_, _>>()}),
+    )?;
+    Ok(())
+}

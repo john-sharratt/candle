@@ -126,7 +126,7 @@ pub(super) mod tests {
         p.observe_prefill(rows, RESIDENT_RUN15, secs)
             .expect("a wide enough forward");
         assert!(approx(p.effective_bytes_per_s(), bw, 1e-9));
-        p.with_alpha(WaveRate::DEFAULT_ALPHA)
+        p.with_alpha(RATE_ALPHA.default_value())
     }
 
     /// The same planner with the layer time learned to `layer_secs` exactly:
@@ -137,7 +137,7 @@ pub(super) mod tests {
         assert!(p.decode_copy_secs(8, RESIDENT_RUN15) < layer_secs);
         p.observe_decode(1, 0, RESIDENT_RUN15, layer_secs * LAYERS);
         assert!(approx(p.layer_secs(), layer_secs, 1e-9));
-        p.with_alpha(WaveRate::DEFAULT_ALPHA)
+        p.with_alpha(RATE_ALPHA.default_value())
     }
 
     pub(in super::super) fn approx(a: f64, b: f64, rel: f64) -> bool {

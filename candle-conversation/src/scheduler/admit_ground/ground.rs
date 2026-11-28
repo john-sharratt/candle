@@ -116,7 +116,7 @@ impl Ground for AdmitPass<'_> {
         // moves no row (`Scheduler::running_members`).
         // A prompt of a band the running members yield to is not held behind
         // them: they are why the width is spent (`Ground::outranks_active`).
-        if self.sched.running_members() >= MAX_PREFILL_WIDTH
+        if self.sched.running_members() >= PREFILL_WIDTH.count()
             && !(kind == Kind::Prefill && self.sched.lower_band_active(prio))
         {
             self.unoffered.width |= !self.sched.prefill_queue.is_empty()

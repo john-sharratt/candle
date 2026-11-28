@@ -38,7 +38,7 @@ impl Scheduler {
     /// setpoint to the floor in as many waves as it takes to halve: measured at
     /// 6144→256 MiB in **two seconds**, against a host-RAM condition that only
     /// moves on the scale of a drain pass. Rate-limiting to one cut per
-    /// [`admission::LEVEL_CUT_COOLDOWN`] lets each cut's effect reach the signal before the
+    /// [`admission::level_cut_cooldown`] lets each cut's effect reach the signal before the
     /// next is decided.
     ///
     /// Device-OOM and relief-that-failed are EVENTS — they name a forward that
@@ -46,7 +46,7 @@ impl Scheduler {
     pub(super) fn cut_admit_budget_leveled(&mut self, reason: admission::ThrottleReason) {
         let due = self
             .last_level_cut
-            .is_none_or(|t| t.elapsed() >= admission::LEVEL_CUT_COOLDOWN);
+            .is_none_or(|t| t.elapsed() >= admission::level_cut_cooldown());
         if !due {
             return;
         }
@@ -54,12 +54,12 @@ impl Scheduler {
         self.cut_admit_budget(reason);
     }
 
-    /// The setpoint's static upper bound — [`MAX_PREFILL_WIDTH`] quanta.
-    /// A pure constant, so the reopen paths can cheaply ask "is there anything to
+    /// The setpoint's upper bound — [`PREFILL_WIDTH`] quanta. A relaxed load
+    /// and a product, so the reopen paths can cheaply ask "is there anything to
     /// reopen?" before paying for the live ceiling, which costs a device query
     /// (`QueryVideoMemoryInfo`) and a walk of the registered relievers.
     pub(super) fn max_admit_budget() -> u64 {
-        MAX_PREFILL_WIDTH as u64 * admission::admit_quantum()
+        PREFILL_WIDTH.count() as u64 * admission::admit_quantum()
     }
 
     /// Additive-increase the admission budget by one quantum, toward the live

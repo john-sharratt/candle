@@ -263,7 +263,7 @@ impl Scheduler {
             compression_jobs: HashMap::new(),
             pending_compression_seals: HashMap::new(),
             next_compression_job_id: 0,
-            admit_budget: MAX_PREFILL_WIDTH as u64 * admission::admit_quantum(),
+            admit_budget: PREFILL_WIDTH.count() as u64 * admission::admit_quantum(),
             host_ram_probe: None,
             admit_grow_streak: 0,
             admit_ok_tokens_seen: 0,

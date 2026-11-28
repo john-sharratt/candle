@@ -61,27 +61,25 @@
 //! the *ingest* regulator moves, and the pass budget bounding one forward's
 //! width.
 
+use std::time::Duration;
+
 use candle_nn::kv_cache::KvFormat;
 use candle_nn::kv_cache::CHUNK_SIZE;
 
-/// Admission-budget quantum: the byte step the setpoint grows by, and the floor
-/// it can never be cut below. 256 MiB is roughly 1300 tokens of unsealed KV on a
-/// 30B-class model — coarse enough that the controller is not chasing individual
-/// turns, fine enough that a card has many notches between the floor and its
-/// ceiling.
-const ADMIT_QUANTUM_MB: u64 = 256;
+use crate::tuning::{ADMIT_QUANTUM_MIB, EVIDENCE_GROW_TICKS, LEVEL_CUT_COOLDOWN_MS};
 
-/// The admission-budget quantum in bytes.
+/// The admission-budget quantum in bytes: the step the setpoint grows by, and
+/// the floor it is never cut below ([`ADMIT_QUANTUM_MIB`]).
 pub(super) fn admit_quantum() -> u64 {
-    ADMIT_QUANTUM_MB * 1024 * 1024
+    ADMIT_QUANTUM_MIB.mib_bytes()
 }
 
 /// Minimum wall-clock between budget cuts driven by a STANDING CONDITION —
-/// [`ThrottleReason::WarmOverBudget`] — as opposed to a discrete failure. Sized to a drain pass: a cut lowers the seal rate, which
-/// takes about this long to show up in the signal that caused it, so cutting
-/// faster is deciding against stale evidence. See
-/// `Scheduler::cut_admit_budget_leveled`.
-pub(super) const LEVEL_CUT_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(5);
+/// [`ThrottleReason::WarmOverBudget`] — as opposed to a discrete failure
+/// ([`LEVEL_CUT_COOLDOWN_MS`]). See `Scheduler::cut_admit_budget_leveled`.
+pub(super) fn level_cut_cooldown() -> Duration {
+    Duration::from_millis(LEVEL_CUT_COOLDOWN_MS.get().max(0.0) as u64)
+}
 
 /// Why the admission budget moved. Carried on every throttle event so a log
 /// sweep can attribute a collapsed budget to the signal that collapsed it —
@@ -196,14 +194,8 @@ pub(super) fn evidence_admit_grow(
     }
 }
 
-/// Consecutive evidence ticks (one per ~2 s regulator cadence) required before
-/// [`evidence_admit_grow`] reopens the budget by one quantum at the floor: ~6 s
-/// of proven out-of-memory-free throughput, so a wedged budget walks back up in
-/// minutes while a transient spike still cuts it instantly.
-pub(super) const EVIDENCE_GROW_TICKS: usize = 3;
-
 /// Evidence ticks required to grow a budget already holding `notches` quanta —
-/// the base cost multiplied by what is already held.
+/// the base cost ([`EVIDENCE_GROW_TICKS`]) multiplied by what is already held.
 ///
 /// A FLAT cost per quantum makes the controller charge the cliff at constant
 /// speed: growing the first quantum is as cheap as the fifteenth, so under
@@ -218,7 +210,10 @@ pub(super) const EVIDENCE_GROW_TICKS: usize = 3;
 /// wedge-escape property the evidence path exists for is preserved — at the
 /// floor it is still the base cost.
 pub(super) fn evidence_ticks_for(notches: usize) -> usize {
-    EVIDENCE_GROW_TICKS.saturating_mul(notches.max(1))
+    EVIDENCE_GROW_TICKS
+        .count()
+        .max(1)
+        .saturating_mul(notches.max(1))
 }
 
 /// How many of `lens`, taken in order, one forward carries within `budget` tokens.
@@ -482,14 +477,15 @@ mod tests {
 
     #[test]
     fn evidence_cost_rises_with_the_budget_already_held() {
+        let base = EVIDENCE_GROW_TICKS.count();
         // Escaping the floor stays cheap — this is the wedge escape hatch.
-        assert_eq!(evidence_ticks_for(1), EVIDENCE_GROW_TICKS);
+        assert_eq!(evidence_ticks_for(1), base);
         // …and every further quantum costs proportionally more proof.
         assert!(evidence_ticks_for(8) > evidence_ticks_for(4));
         assert!(evidence_ticks_for(16) > evidence_ticks_for(8));
-        assert_eq!(evidence_ticks_for(15), EVIDENCE_GROW_TICKS * 15);
+        assert_eq!(evidence_ticks_for(15), base * 15);
         // An empty budget never demands zero evidence (it would grow every tick).
-        assert_eq!(evidence_ticks_for(0), EVIDENCE_GROW_TICKS);
+        assert_eq!(evidence_ticks_for(0), base);
     }
 
     /// Cumulative cost of climbing grows superlinearly, so the approach to a

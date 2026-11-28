@@ -182,7 +182,7 @@ impl<'a> AdmitPass<'a> {
         }
         // Chunk-aligned rows, bisected: the tier and the residual both grow
         // with the rows, so the rows that fit are a prefix.
-        let least = PREFILL_MIN_ADVANCE.min(rows).div_ceil(CHUNK_SIZE);
+        let least = prefill_min_advance().min(rows).div_ceil(CHUNK_SIZE);
         let (mut lo, mut hi) = (least, rows.div_ceil(CHUNK_SIZE) - 1);
         let mut fit = None;
         while lo <= hi {
@@ -297,7 +297,7 @@ impl<'a> AdmitPass<'a> {
         };
         sched
             .composed_tier(&at(usize::MAX))
-            .saturating_sub(sched.composed_tier(&at(PREFILL_MIN_ADVANCE)))
+            .saturating_sub(sched.composed_tier(&at(prefill_min_advance())))
     }
 
     /// An admission credited `credit` of hole ground, and its carve has since

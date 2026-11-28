@@ -42,28 +42,7 @@
 mod admission;
 mod admission_split;
 
-/// Static backstop on the ragged prefill forward's width — how many in-flight
-/// prefills may coalesce into one `forward_batched`, regardless of what the
-/// byte budget would allow.
-///
-/// The admission budget's setpoint (`Scheduler::admit_budget`) is the real
-/// throttle; this is the dumb ceiling beneath it. It exists so an error in the
-/// cost model (`admission::per_block_kv_bytes` and friends) costs throughput
-/// rather than the daemon: a cost underestimate can only ever admit this many
-/// sequences before it is capped, whatever it believes they are worth. It is
-/// also what a caller that queues many turns at once sizes its window by, so
-/// it never queues more than the scheduler can run.
-pub const MAX_PREFILL_WIDTH: usize = 24;
-
-/// The decode counterpart of [`MAX_PREFILL_WIDTH`], and a backstop of exactly
-/// the same kind: the rate model is the real throttle, and this is the dumb
-/// ceiling beneath it so an error in the cost model costs throughput rather
-/// than the daemon.
-///
-/// Sixty-four, which is the width the aggregate benchmark runs at — the engine
-/// is known to carry that many sessions, so a cap below it would refuse work
-/// the hardware has already been shown to do.
-pub const MAX_DECODE_WIDTH: usize = 64;
+use crate::tuning::PREFILL_WIDTH;
 
 /// Rate-based wave budgeting — **compiled and tested, not yet wired.**
 ///

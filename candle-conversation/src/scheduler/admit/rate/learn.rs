@@ -43,7 +43,7 @@ impl WaveRate {
         if !secs.is_finite() || secs <= 0.0 {
             return;
         }
-        self.model.overhead_secs += self.alpha * (secs - self.model.overhead_secs);
+        self.model.overhead_secs += self.alpha.get() * (secs - self.model.overhead_secs);
     }
 
     /// Prefill forwards the copy rate has learned from.
@@ -134,7 +134,7 @@ impl WaveRate {
         let bytes = self.non_resident_bytes(resident_bytes);
         // The depth the learned-from rows attended, for callers that name none.
         let context = pairs / tokens.max(1) as f64;
-        self.context_per_row += self.alpha * (context - self.context_per_row);
+        self.context_per_row += self.alpha.get() * (context - self.context_per_row);
         // **Every unknown comes out of the same forwards.** A forward is
         // `T = f + X/bw + W·c` with `X` the non-resident bytes, so one observation
         // is one equation in three unknowns and a *set* of them at different
@@ -153,8 +153,13 @@ impl WaveRate {
         // saturated. The copy rate keeps its prior in that regime (`FitSolution::bw` comes
         // back `None`), and the two terms width actually trades against — the fixed cost
         // and the per-token compute — are exactly what these forwards determine.
-        self.fit
-            .observe(bytes as f64, tokens as f64, pairs, forward_secs, self.alpha);
+        self.fit.observe(
+            bytes as f64,
+            tokens as f64,
+            pairs,
+            forward_secs,
+            self.alpha.get(),
+        );
         if let Some(sol) = self.fit.solve(self.link_bytes_per_s) {
             self.model.compute_secs_per_token = sol.compute_secs_per_token;
             // Zero when the forwards were all at one depth: their attention is in
@@ -188,13 +193,13 @@ impl WaveRate {
             // permanent truth — and it can only ever ratchet upward, since
             // nothing below the ceiling moves it back. Moving by `alpha` means
             // sustained evidence raises it and a lone outlier barely does.
-            self.link_bytes_per_s += self.alpha * (raw - self.link_bytes_per_s);
+            self.link_bytes_per_s += self.alpha.get() * (raw - self.link_bytes_per_s);
         }
         let observed = raw.min(self.link_bytes_per_s);
         if observed < self.link_bytes_per_s * Self::MIN_LINK_FRACTION {
             return None;
         }
-        self.bw_bytes_per_s += self.alpha * (observed - self.bw_bytes_per_s);
+        self.bw_bytes_per_s += self.alpha.get() * (observed - self.bw_bytes_per_s);
         self.samples += 1;
         Some(observed)
     }
@@ -224,7 +229,7 @@ impl WaveRate {
             return None;
         }
         let observed = hit.ln() / fraction.ln();
-        self.decode.hit_exponent += self.alpha * (observed - self.decode.hit_exponent);
+        self.decode.hit_exponent += self.alpha.get() * (observed - self.decode.hit_exponent);
         self.hit_samples += 1;
         Some(observed)
     }

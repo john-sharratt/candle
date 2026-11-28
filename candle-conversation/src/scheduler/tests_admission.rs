@@ -545,11 +545,12 @@ pub(super) mod tests {
     #[test]
     fn sections_are_bounded_by_the_width_backstop() {
         let mut sched = admission_scheduler();
-        for _ in 0..MAX_PREFILL_WIDTH + 3 {
+        let width = PREFILL_WIDTH.count();
+        for _ in 0..width + 3 {
             ingest_section(&mut sched, 64);
         }
         sched.promote_new_prefills();
-        assert_eq!(sched.active_section_ingests.len(), MAX_PREFILL_WIDTH);
+        assert_eq!(sched.active_section_ingests.len(), width);
         assert_eq!(sched.section_queue.len(), 3);
     }
 

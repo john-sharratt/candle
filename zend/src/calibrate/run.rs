@@ -44,10 +44,7 @@ use candle_conversation::projection::{
 };
 use candle_conversation::stencil::{TriggerRegistry, TurnGrammar};
 use candle_conversation::substrate::Substrate;
-use candle_conversation::{
-    ConversationEngine, FinishOrder, Sequence, SequenceConfig, TurnOptions, MAX_DECODE_WIDTH,
-    MAX_PREFILL_WIDTH,
-};
+use candle_conversation::{ConversationEngine, FinishOrder, Sequence, SequenceConfig, TurnOptions};
 
 use super::ask::{Ask, AskScope};
 use super::draft_sight::members_held;
@@ -61,12 +58,13 @@ use super::seal::seal_framed;
 use super::sections::{compose, grammar, split};
 use super::spec::CalibrateSpec;
 use super::thinking::{exemplar, thinking_of};
+use super::tuning::{DRAFT_WIDTH, FILES_IN_FLIGHT, THINKING_WIDTH};
 use crate::files::records;
 use crate::ingest_backlog::{self, Work};
 use crate::ingest_holdoff;
 use crate::ingest_lease::{self, Share};
 use crate::layers::keys::SUBJECT_KEY;
-use crate::layers::run::{answer_of, LAYER_PARALLELISM};
+use crate::layers::run::answer_of;
 
 /// The calibration marker a calibration carries ([`CalibrateSpec::marker`]).
 pub const MARKER_KEY: &str = "calibration";
@@ -136,45 +134,9 @@ fn failures_of(recorded: Option<&str>, marker: &str) -> u32 {
         .unwrap_or(0)
 }
 
-/// Files calibrated at once. A draft holds its whole file, so drafts are held
-/// to the width the layers read at (`LAYER_PARALLELISM`); a file's thinking
-/// and seal carry at most its file and a question, so three times as many
-/// files are in flight, and one thinking does not hold a draft's place. The
-/// scheduler's waves pace the decode.
-const CALIBRATE_PARALLELISM: usize = 3 * LAYER_PARALLELISM;
-
-/// The places every file's questions share while they think ([`thoughts`]):
-/// enough to keep the card full, and few enough that no thinking turn stands
-/// queued for admission long enough to be given up.
-///
-/// **The scheduler's decode width, because a thinking turn spends most of its
-/// life decoding.** Its prefill is the shared system prompt and one question;
-/// its decode is the thinking budget. Gated at the prefill width alone (24),
-/// the places were held by turns decoding while the prefill sat half empty —
-/// 11.8 prefill and 13.3 decode rows in flight on BlackWorld (2026-11-15), and
-/// a unit's thinking took up to 337 s. Past the decode width they are not
-/// decoded any sooner, and each one stands on the card with its K/V: at 128,
-/// with the drafts and seals beside them, the waves held 60–106 slots, the KV
-/// side took ground from the expert zone until it had conceded a quarter of it
-/// (21,609 slots to 15,692), the expert hit rate fell from 99.5% to 94.7% and a
-/// decode step went from 76 ms to 212 ms (2026-11-28). At [`MAX_DECODE_WIDTH`]
-/// the decode is kept full and the prefill is fed by the drafts.
-const THINKING_WIDTH: usize = MAX_DECODE_WIDTH;
-const _: () = assert!(THINKING_WIDTH > MAX_PREFILL_WIDTH);
-static THINKING: Permits = Permits::new(THINKING_WIDTH);
-
-/// The places questions share while they think, and how many are held — what
-/// `GET /v1/calibration/thinking` reports.
-pub fn thinking() -> (usize, usize) {
-    (THINKING.width(), THINKING.held())
-}
-
-/// Let `width` questions think at once from now on, for this process:
-/// `PUT /v1/calibration/thinking`, to watch the waves at another width while a
-/// sweep runs. Narrowing takes no place a question holds ([`Permits`]).
-pub fn set_thinking_width(width: usize) {
-    THINKING.set_width(width);
-}
+/// The places every file's questions share while they think ([`thoughts`]),
+/// at [`THINKING_WIDTH`].
+static THINKING: Permits = Permits::new(&THINKING_WIDTH);
 
 /// What one layer's pass did.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -285,14 +247,14 @@ pub fn calibrate_layer(
     let failed = AtomicUsize::new(0);
     let cancelled = AtomicUsize::new(0);
     let elsewhere = AtomicUsize::new(0);
-    let drafts = Permits::new(LAYER_PARALLELISM);
+    let drafts = Permits::new(&DRAFT_WIDTH);
     let done = |subject: &str| {
         finished.fetch_add(1, Ordering::Relaxed);
         ingest_backlog::item_done(Work::Calibrating, &format!("{subject} (calibrated)"));
     };
     let conversation = engine.conversation();
     std::thread::scope(|s| {
-        for _ in 0..CALIBRATE_PARALLELISM.min(files.len()).max(1) {
+        for _ in 0..FILES_IN_FLIGHT.count().min(files.len()).max(1) {
             // Only a shutdown stops it.
             s.spawn(|| loop {
                 if crate::ingest_cancel::cancelled() {
@@ -520,10 +482,16 @@ pub(super) fn draft_selection() -> SelectionState {
 
 /// The selection a question's thinking, and its calibration's prefill, run
 /// under: a live dialogue turn's, every dial at its default but the seed's,
-/// which is off.
+/// which is off, and the tools', which are absent.
+///
+/// **No tool catalog.** A calibration answers what a file's section says; no
+/// tool is called in it and none is ever placed, so the tools collection was
+/// scanned for every question's projection for nothing — every 0.5–1 s of a
+/// sweep, all 4,405 windows (2026-11-28).
 pub(super) fn frame_selection() -> SelectionState {
     let mut selection = SelectionState::new();
     selection.set_seeds(false);
+    selection.set_optional(TOOLS_ENABLED_SELECTOR, OptionalState::Absent);
     selection
 }
 
@@ -1175,13 +1143,17 @@ mod tests {
         );
     }
 
-    /// A question's thinking is decoded as a live dialogue turn is — no dial
-    /// but the seed set, so thinking stays on at the dialogue's default effort
-    /// and reprojects as a dialogue does — with the seed dial off.
+    /// A question's thinking is decoded as a live dialogue turn is — thinking
+    /// stays on at the dialogue's default effort and reprojects as a dialogue
+    /// does — with the seed dial off and no tool catalog.
     #[test]
     fn a_question_is_thought_about_as_a_live_turn_is_without_the_seed() {
         let s = frame_selection();
         assert_eq!(s.reprojection_mode(), None);
+        assert_eq!(
+            s.optional(TOOLS_ENABLED_SELECTOR),
+            Some(OptionalState::Absent)
+        );
         assert_eq!(s.get("thinking_effort"), None);
         assert_eq!(s.optional(NO_THINK_SELECTOR), None);
         assert_eq!(s.optional(SEED_SELECTOR), Some(OptionalState::Absent));

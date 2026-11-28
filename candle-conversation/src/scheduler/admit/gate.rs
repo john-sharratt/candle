@@ -17,6 +17,8 @@
 //! (`docs/wave_feeder.md` §4.5–§4.11). The rate model asks it directly; these
 //! two rules are the ones no answer to it may override.
 
+use crate::tuning::{EVICTION_MARGIN_MIB, STREAMING_SHARE};
+
 /// The device as the gate needs to see it, measured **after** the wave's
 /// eviction pass so every figure is settled rather than forecast.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -46,7 +48,7 @@ pub(crate) struct Headroom {
 }
 
 /// Ground kept clear above the floor, so the expert cache always has something
-/// it can evict for the forward it is about to run.
+/// it can evict for the forward it is about to run — [`EVICTION_MARGIN_MIB`].
 ///
 /// **The floor alone is not a safe stopping point.** Reaching it does not
 /// merely shrink the cache — it leaves every remaining expert slot pinned by
@@ -54,7 +56,9 @@ pub(crate) struct Headroom {
 /// degrading: `Expert cache full, cannot evict (all pinned)`, 125 times on run
 /// BT. Admission stops a slot cache's worth short of the floor so there is
 /// always something to give.
-const EVICTION_MARGIN: u64 = 512 << 20;
+fn eviction_margin() -> u64 {
+    EVICTION_MARGIN_MIB.mib_bytes()
+}
 
 impl Headroom {
     /// Halfway between the floor and the achievable residency.
@@ -68,7 +72,7 @@ impl Headroom {
     /// The floor admission actually stops at: the hold plus the margin the
     /// cache needs to stay evictable.
     pub(crate) fn floor(&self) -> u64 {
-        self.zone_min.saturating_add(EVICTION_MARGIN)
+        self.zone_min.saturating_add(eviction_margin())
     }
 
     /// The floor a prefill stops at: the expert cache's own minimum.
@@ -84,16 +88,6 @@ impl Headroom {
         self.zone_min_prefill
     }
 }
-
-/// The share of the model's expert set the weight zone must be unable to hold,
-/// at the most it could reach, before a card counts as streaming its experts.
-///
-/// A card that holds nearly every expert still streams a handful — the
-/// long tail the zone never quite reaches — and a prefill's residency costs its
-/// decodes next to nothing there; the hold would only refuse prefills for
-/// ground decode does not miss. Past this share a decode misses on a
-/// significant part of every layer, and each byte a prefill takes adds to it.
-pub(crate) const STREAMING_SHARE: f64 = 0.30;
 
 /// Whether the weight zone, at the most it could reach (`achievable`), leaves
 /// more than [`STREAMING_SHARE`] of the model's expert set (`set`) unheld: a
@@ -111,9 +105,15 @@ pub(crate) const STREAMING_SHARE: f64 = 0.30;
 /// decode next to nothing to a prefill's residency, so there the prefill keeps
 /// the cache-minimum floor and the rate model's trade alone.
 ///
+/// A card that holds nearly every expert still streams a handful — the long
+/// tail the zone never quite reaches — and a prefill's residency costs its
+/// decodes next to nothing there; the hold would only refuse prefills for
+/// ground decode does not miss. Past the share a decode misses on a significant
+/// part of every layer, and each byte a prefill takes adds to it.
+///
 /// A dense stack has no expert set (`set == 0`) and streams nothing.
 pub(crate) fn streams_experts(achievable: u64, set: u64) -> bool {
-    set > 0 && (achievable as f64) < (set as f64) * (1.0 - STREAMING_SHARE)
+    set > 0 && (achievable as f64) < (set as f64) * (1.0 - STREAMING_SHARE.get())
 }
 
 /// Whether a wave carrying no decode at all may start one.
@@ -185,7 +185,7 @@ mod tests {
     fn the_floor_keeps_a_margin_above_the_hold() {
         let h = room(0);
         assert!(h.floor() > h.zone_min, "the floor must clear the hold");
-        assert_eq!(h.floor(), (4 << 30) + EVICTION_MARGIN);
+        assert_eq!(h.floor(), (4 << 30) + eviction_margin());
         assert!(
             h.floor() < h.zone_max,
             "and still leave a range to admit into",

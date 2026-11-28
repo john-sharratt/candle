@@ -10,6 +10,7 @@
 //! Figures are priced only when a reader takes them, since pricing on every
 //! step cost more than the steps it measured.
 
+use super::super::admit_ground::prefill_min_advance;
 use super::*;
 use crate::provenance::gallery_arena::eviction::keep_within;
 use crate::provenance::gallery_arena::keep_price::WeightTallies;
@@ -316,7 +317,7 @@ impl Scheduler {
                     self.decode_width(),
                     more,
                     full,
-                    super::super::admit_ground::PREFILL_MIN_ADVANCE,
+                    prefill_min_advance(),
                     CHUNK_SIZE,
                     q_lens.len() as f64,
                     &weights_at,
@@ -391,7 +392,7 @@ impl Scheduler {
                 r.placed_prefill_near(
                     hint,
                     rows,
-                    super::super::admit_ground::PREFILL_MIN_ADVANCE,
+                    prefill_min_advance(),
                     CHUNK_SIZE,
                     q_lens.len() as f64,
                     self.decode_width() + more,
@@ -640,7 +641,7 @@ impl Scheduler {
         let weights_at = |rows| self.weights_at_width(q_lens, offsets, seqs, zone, rows);
         let width = rate.traded_width(
             full,
-            super::super::admit_ground::PREFILL_MIN_ADVANCE,
+            prefill_min_advance(),
             CHUNK_SIZE,
             q_lens.len() as f64,
             decodes,

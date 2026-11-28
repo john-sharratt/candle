@@ -114,7 +114,7 @@ impl WaveRate {
         }
         let per_row = positions / decodes as f64;
         self.decode_context = if self.decode_context > 0.0 {
-            self.decode_context + self.alpha * (per_row - self.decode_context)
+            self.decode_context + self.alpha.get() * (per_row - self.decode_context)
         } else {
             per_row
         };
@@ -317,7 +317,7 @@ impl WaveRate {
         if per_layer <= self.decode_copy_secs(routed, resident_bytes) {
             return None;
         }
-        self.layer_secs += self.alpha * (per_layer - self.layer_secs);
+        self.layer_secs += self.alpha.get() * (per_layer - self.layer_secs);
         self.decode_samples += 1;
         Some(per_layer)
     }

@@ -25,13 +25,16 @@ use super::admit::{Budget, Cost, FillPart, Ground, Headroom, Kind};
 use super::band::rank;
 use super::interleave;
 use super::{Scheduler, SequenceId, WaveMember};
-use super::{MAX_DECODE_WIDTH, MAX_PREFILL_WIDTH};
 use crate::projection::DecodePriority;
+use crate::tuning::{note_streaming, DECODE_WIDTH, PREFILL_MIN_ADVANCE, PREFILL_WIDTH};
 use candle_nn::kv_cache::CHUNK_SIZE;
 
 /// The least advance the engine hands a sequence, and so the width a forward
-/// worth running is priced at. 128 rows.
-pub(super) const PREFILL_MIN_ADVANCE: usize = 128;
+/// worth running is priced at ([`PREFILL_MIN_ADVANCE`]): whole chunks, at least
+/// one.
+pub(super) fn prefill_min_advance() -> usize {
+    (PREFILL_MIN_ADVANCE.count() / CHUNK_SIZE).max(1) * CHUNK_SIZE
+}
 
 /// The prefill cohort a pass is composing: the held creep group, whose
 /// advances are fixed, then every member that will join it — admitted on an
@@ -166,7 +169,7 @@ pub(super) struct Unoffered {
     /// takes every row the pass budget allows, and a turn joining it would
     /// advance by nothing.
     pub rows: bool,
-    /// The [`MAX_PREFILL_WIDTH`] backstop was reached.
+    /// The [`PREFILL_WIDTH`] backstop was reached.
     pub width: bool,
 }
 

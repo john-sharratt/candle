@@ -31,7 +31,6 @@ use crate::session::ZendSession;
 
 pub mod agents;
 pub mod approvals;
-pub mod calibration;
 pub mod chat;
 mod chat_frames;
 mod compressed;
@@ -56,6 +55,7 @@ pub mod scan;
 pub mod sealed_fresh;
 pub mod sealed_fresh_sweep;
 pub mod substrate;
+pub mod tuning;
 pub mod worker_continue;
 
 /// zend's routes, graded by `roles`, on `session` — every one behind the
@@ -269,18 +269,8 @@ fn table(roles: Roles) -> Api<Arc<ZendSession>> {
             each(),
             post(substrate::toggle_layer),
         )
-        .route(
-            "/v1/calibration/thinking",
-            Role::Admin,
-            Dispatch::Any,
-            get(calibration::get_thinking),
-        )
-        .route(
-            "/v1/calibration/thinking",
-            Role::Admin,
-            each(),
-            put(calibration::put_thinking),
-        )
+        .route("/v1/tuning", Role::Admin, Dispatch::Any, get(tuning::list))
+        .route("/v1/tuning", Role::Admin, each(), put(tuning::set))
         .route(
             "/v1/substrate/zend/timeline/:tl",
             Role::Admin,
@@ -594,8 +584,8 @@ mod tests {
                 ("/v1/substrate/zend/layer/:name/path", "admin"),
                 ("/v1/substrate/zend/layer/:name/unit", "admin"),
                 ("/v1/substrate/zend/layer/:name/toggle", "admin"),
-                ("/v1/calibration/thinking", "admin"),
-                ("/v1/calibration/thinking", "admin"),
+                ("/v1/tuning", "admin"),
+                ("/v1/tuning", "admin"),
                 ("/v1/substrate/zend/timeline/:tl", "admin"),
                 ("/v1/substrate/zend/timeline/:tl", "admin"),
                 ("/v1/substrate/zend/timeline/:tl/selection", "admin"),

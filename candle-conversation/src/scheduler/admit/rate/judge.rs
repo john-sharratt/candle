@@ -68,7 +68,7 @@ impl WaveRate {
         // keeps.
         if self.decodes > 0 {
             let current = self.decode_rate(self.decodes, self.routed_per_layer, resident_before);
-            Self::judge_gain(current, projected, self.min_gain)?;
+            Self::judge_gain(current, projected, self.min_gain.get())?;
         }
         Ok(projected)
     }
@@ -197,7 +197,7 @@ impl WaveRate {
     /// is refused whatever it costs.
     pub(super) fn prefill_min_gain(&self, before: u64, after: u64) -> f64 {
         if self.non_resident_bytes(after) > self.non_resident_bytes(before) {
-            self.min_gain
+            self.min_gain.get()
         } else {
             0.0
         }
@@ -234,7 +234,7 @@ impl WaveRate {
         let projected = self.decode_rate(decodes_after, routed_after, after);
         if self.decodes > 0 {
             let current = self.decode_rate(self.decodes, self.routed_per_layer, before);
-            Self::judge_gain(current, projected, self.min_gain)?;
+            Self::judge_gain(current, projected, self.min_gain.get())?;
         }
         self.decodes = decodes_after;
         self.routed_per_layer = routed_after;

@@ -13,20 +13,8 @@
 use super::*;
 
 impl WaveRate {
-    /// The estimator's seed as a fraction of the measured link: conservative,
-    /// so the first waves are composed for a slower bus than the card has and
-    /// the model learns upward from evidence rather than down from optimism.
-    pub const SEED_FRACTION: f64 = 0.8;
-
-    /// Default dampening. This machine's throughput has a ~2× run-to-run band,
-    /// so one forward moves an estimate by a sixth of the way at most.
-    pub const DEFAULT_ALPHA: f64 = 0.15;
-
-    /// Default minimum relative gain an admission must buy.
-    pub const DEFAULT_MIN_GAIN: f64 = 0.01;
-
     /// Build the planner against a device, seeding the estimate at
-    /// [`Self::SEED_FRACTION`] of the device's host→device link rate.
+    /// [`RATE_SEED_FRACTION`] of the device's host→device link rate.
     ///
     /// The rate is `link_probe`'s: pinned host memory onto the device's stream,
     /// the path the expert cache streams through, measured before the model
@@ -71,13 +59,13 @@ impl WaveRate {
             model,
             decode,
             link_bytes_per_s,
-            bw_bytes_per_s: link_bytes_per_s * Self::SEED_FRACTION,
+            bw_bytes_per_s: link_bytes_per_s * RATE_SEED_FRACTION.get(),
             layer_secs: 1.0 / (decode.initial_tok_per_s * geometry.moe_layers as f64),
             decode_fit: DecodeFit::default(),
             decode_fit_at: None,
             decode_context: 0.0,
-            alpha: Self::DEFAULT_ALPHA,
-            min_gain: Self::DEFAULT_MIN_GAIN,
+            alpha: &RATE_ALPHA,
+            min_gain: &RATE_MIN_GAIN,
             trades: TradeWindow::default(),
             samples: 0,
             decode_samples: 0,
@@ -100,24 +88,29 @@ impl WaveRate {
     /// Change the dampening. `alpha` in `(0, 1]`; 1 believes every observation
     /// outright.
     ///
-    /// A test dial: production runs [`Self::DEFAULT_ALPHA`], sized to this
-    /// machine's ~2x run-to-run band.
+    /// A test's own value, held apart from the process's [`RATE_ALPHA`] so a
+    /// test never moves another's.
     #[cfg(test)]
     pub fn with_alpha(mut self, alpha: f64) -> Self {
         assert!(alpha > 0.0 && alpha <= 1.0, "alpha must be in (0, 1]");
-        self.alpha = alpha;
+        self.alpha = Box::leak(Box::new(Tunable::new("test.alpha", "", alpha, 0.0, 1.0)));
         self
     }
 
     /// Change the minimum relative gain an admission must buy. Zero admits
     /// anything that does not make the rate worse.
     ///
-    /// A test dial, like [`Self::with_alpha`]: production runs
-    /// [`Self::DEFAULT_MIN_GAIN`].
+    /// A test's own value, like [`Self::with_alpha`].
     #[cfg(test)]
     pub fn with_min_gain(mut self, min_gain: f64) -> Self {
         assert!(min_gain >= 0.0, "a minimum gain cannot be negative");
-        self.min_gain = min_gain;
+        self.min_gain = Box::leak(Box::new(Tunable::new(
+            "test.min_gain",
+            "",
+            min_gain,
+            0.0,
+            f64::MAX,
+        )));
         self
     }
 

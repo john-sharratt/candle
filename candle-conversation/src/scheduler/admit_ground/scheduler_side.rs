@@ -93,7 +93,7 @@ impl Scheduler {
         // pre-stages for, so it stages nothing.
         self.model
             .wave_tier_bytes(
-                PREFILL_MIN_ADVANCE,
+                prefill_min_advance(),
                 1,
                 &[],
                 &[],
@@ -303,6 +303,10 @@ impl Scheduler {
         room: &Headroom,
         chunk_rows: usize,
     ) -> Budget {
+        // Judged before any tunable is read, so the wave is composed under the
+        // values of the mode it runs in.
+        let streams = streams_experts(room.zone_max, self.expert_set_bytes());
+        note_streaming(streams);
         Budget {
             // One currency for the rate, the dislodge and the floor alike — see
             // [`residency_now`]. Reading any of the three in a different one is
@@ -314,8 +318,8 @@ impl Scheduler {
             prefill_floor: room.prefill_floor().saturating_add(room.forward_reserve),
             decode_floor: room.floor().saturating_add(room.forward_reserve),
             max_rows: chunk_rows,
-            max_decodes: MAX_DECODE_WIDTH,
-            streams_experts: streams_experts(room.zone_max, self.expert_set_bytes()),
+            max_decodes: DECODE_WIDTH.count(),
+            streams_experts: streams,
         }
     }
 
@@ -333,12 +337,15 @@ impl Scheduler {
     }
 
     /// Whether this card streams its experts now ([`streams_experts`]): the
-    /// weight zone it can reach, against every expert image of the model.
+    /// weight zone it can reach, against every expert image of the model. Noted
+    /// for the tunables, which read their value by it ([`note_streaming`]).
     pub(in super::super) fn card_streams_experts(&self) -> bool {
-        streams_experts(
+        let streams = streams_experts(
             interleave::achievable_weight_now().unwrap_or(u64::MAX),
             self.expert_set_bytes(),
-        )
+        );
+        note_streaming(streams);
+        streams
     }
 
     /// The recurrent store **one** new sequence needs, or zero on a stack that

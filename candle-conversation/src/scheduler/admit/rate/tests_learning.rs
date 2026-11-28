@@ -37,7 +37,7 @@ pub(super) mod tests {
             .observe_prefill(474, RESIDENT_RUN15, secs)
             .expect("an observation");
         assert!(approx(observed, BW_RUN15, 1e-6));
-        let expected = before + WaveRate::DEFAULT_ALPHA * (BW_RUN15 - before);
+        let expected = before + RATE_ALPHA.default_value() * (BW_RUN15 - before);
         assert!(
             approx(p.effective_bytes_per_s(), expected, 1e-9),
             "one dampened step"
@@ -66,7 +66,7 @@ pub(super) mod tests {
         assert!(
             approx(
                 before - after,
-                WaveRate::DEFAULT_ALPHA * (before - observed),
+                RATE_ALPHA.default_value() * (before - observed),
                 1e-9
             ),
             "moved by alpha of the way, no more"
@@ -118,7 +118,7 @@ pub(super) mod tests {
         // A forward implying 60 GB/s — five times the measured link.
         p.observe_prefill(rows, RESIDENT_RUN15, bytes as f64 / 60.0e9 + compute);
         let after_one = p.link_bytes_per_s();
-        let expected = 12.0e9 + WaveRate::DEFAULT_ALPHA * (60.0e9 - 12.0e9);
+        let expected = 12.0e9 + RATE_ALPHA.default_value() * (60.0e9 - 12.0e9);
         assert!(approx(after_one, expected, 1e-9), "{after_one}");
         assert!(after_one < 20.0e9, "one outlier stays near the measurement");
         // Sustained, it does get there.
@@ -223,7 +223,7 @@ pub(super) mod tests {
             .observe_decode(8, 2, RESIDENT_RUN15, true_layer * LAYERS)
             .expect("an observation");
         assert!(approx(observed, true_layer, 1e-9));
-        let expected = seed + WaveRate::DEFAULT_ALPHA * (true_layer - seed);
+        let expected = seed + RATE_ALPHA.default_value() * (true_layer - seed);
         assert!(approx(p.layer_secs(), expected, 1e-9));
         for _ in 0..30 {
             p.observe_decode(8, 2, RESIDENT_RUN15, true_layer * LAYERS);
@@ -314,7 +314,7 @@ pub(super) mod tests {
     fn the_seed_is_eighty_percent_of_the_link() {
         let p = planner(LINK_3090);
         assert_eq!(p.link_bytes_per_s(), LINK_3090);
-        assert!(approx(p.link_fraction(), WaveRate::SEED_FRACTION, 1e-12));
+        assert!(approx(p.link_fraction(), RATE_SEED_FRACTION.get(), 1e-12));
         assert!(approx(p.effective_bytes_per_s(), 9.6e9, 1e-9));
     }
 

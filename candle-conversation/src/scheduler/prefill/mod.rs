@@ -53,7 +53,6 @@ use super::paused_creep::{drop_rows, PausedCreep};
 use super::phase_split::{cobatched_decode_rows, full_sweep_us, window_tokens};
 use super::section_pack;
 use super::wave_logits::WaveLogits;
-use super::MAX_PREFILL_WIDTH;
 use super::*;
 use crate::projection::DecodePriority;
 use crate::recorded_reply::replayed_step;
@@ -62,6 +61,7 @@ use crate::stats::streams_committed;
 use crate::substrate::residence::{drain_reclaimed, rewrite_reclaimed};
 use crate::substrate::EvictionReport;
 use crate::token_buffer::TokenBuffer;
+use crate::tuning::PREFILL_WIDTH;
 use candle_nn::kv_cache::{
     end_wave_transient, is_device_oom, is_span_full, quiesce_wait_ns, tier_refusal_shortfall,
     FreeRegionTarget,
