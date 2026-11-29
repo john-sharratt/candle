@@ -25,8 +25,8 @@ mod resume;
 #[cfg(test)]
 mod tests;
 
-use phase::Phase;
 pub(in crate::scheduler) use phase::{is_background, PhaseClock};
+use phase::{phase_checkpoints, Phase};
 
 /// A turn checkpointed at its prefill's end, waiting for the decode floor.
 pub(in crate::scheduler) struct ParkedTurn {

@@ -15,7 +15,7 @@
 //! the turn.
 
 use super::*;
-use crate::tuning::handoff::{LARGE_TOKENS, PARK_CHANCE};
+use crate::tuning::handoff::{timed_periods, LARGE_TOKENS, PARK_CHANCE};
 
 /// A turn the handoff did not checkpoint, handed back to go on to decode.
 pub(in crate::scheduler::prefill) type NotParked = Box<(FinishedPrefill, FirstSampled)>;
@@ -44,9 +44,12 @@ impl Scheduler {
         if !is_background(self.decode_priority_or_high(view_id)) {
             return Err(Box::new((finished, sampled)));
         }
-        // A prefill phase checkpoints every background turn: its backlog is
-        // what the decode phase runs. Otherwise the turn is judged.
-        let judged = self.background_phase.phase == Phase::Prefill
+        // A backlog's prefill phase checkpoints every background turn: its
+        // backlog is what the decode phase runs. A timed prefill period does
+        // not — the turn goes on to decode, where its rows are held out of the
+        // steps like every background decode until the decode period
+        // (`holds_background_decodes`). Otherwise the turn is judged.
+        let judged = phase_checkpoints(self.background_phase.phase, timed_periods().is_some())
             || parks(
                 finished.work.tokens.len(),
                 LARGE_TOKENS.count(),
