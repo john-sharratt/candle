@@ -316,6 +316,7 @@ impl WaveStats {
         self.seal_flush_us = 0;
         self.seal_count = 0;
         self.reproject_batches.take();
+        self.opening_batches.take();
         self.evict_bytes = 0;
         self.evict_count = 0;
         self.evict_ms = 0;
@@ -524,6 +525,20 @@ impl WaveStats {
                 bytes: 0,
                 seqs: batches.largest as u32,
                 count: batches.batches as u32,
+            });
+        }
+        // The opening projections the drains batched: the batches, what they
+        // projected and the largest. Their time is the projection band's, so
+        // the row holds none of its own.
+        let openings = self.opening_batches;
+        if openings.batches > 0 {
+            phases.push(PhaseMeasure {
+                kind: PhaseKind::Opening,
+                dur_ms: 0,
+                tokens: openings.openings,
+                bytes: 0,
+                seqs: openings.largest as u32,
+                count: openings.batches as u32,
             });
         }
         if batches.launches_asked > 0 {

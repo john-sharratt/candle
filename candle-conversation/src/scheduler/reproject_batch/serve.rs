@@ -41,6 +41,12 @@ where
     R: Send,
 {
     let n = jobs.len();
+    // One job with no launches to serve has no one to run beside: it runs
+    // here, on the caller's thread. With an arena its launches are served and
+    // counted like any batch's.
+    if n == 1 && arena.is_none() {
+        return (vec![work(&jobs[0], None)], Served::default());
+    }
     let workers = thread::available_parallelism()
         .map_or(4, |p| p.get())
         .min(n)

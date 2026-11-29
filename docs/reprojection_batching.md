@@ -81,10 +81,17 @@ the scheduler's, which writes the per-minute `reprojection census scan` line.
 ## 3. The cool-off
 
 A batch is only as wide as the turns due when it runs. After a batch, the next
-waits **`projection.cooloff_pct` of the last batch's time** after it ended
-(`reproject_batch::cooloff`), so the turns that come due meanwhile ride it
-together. A longer batch is one more worth sharing, so the wait grows with the
-work. At 0 every step's reprojections run as they come due.
+waits **the longer of `projection.cooloff_min_ms` and `projection.cooloff_pct`
+of the last batch's time** after it ended (`reproject_batch::cooloff`), so the
+turns that come due meanwhile ride it together.
+
+The share grows the wait with the work — a longer batch is one more worth
+sharing. The floor is what lets a batch gather at all: turns come due a decode
+step at a time, one or two a step, and a step ran ~250 ms on BlackWorld under
+calibration (2026-11-29). With the share alone, 0.25 of a ~150 ms batch waited
+~40 ms — shorter than a step — and the batches stayed 1.4–1.6 reprojections
+wide, 6–8% of their launches merged. The floor's default, 500 ms, spans two
+steps. At both 0 every step's reprojections run as they come due.
 
 None of these waits, whatever the cool-off says:
 
@@ -99,16 +106,46 @@ None of these waits, whatever the cool-off says:
 The window's `projection` phase row (`/v1/phases`) carries the batching:
 `n` batches, `tok` reprojections they carried, `seq` the largest. The `scan`
 row carries the launches: `tok` asked for by the scans, `n` run by the arena —
-fewer by the merges.
+fewer by the merges. The `opening` row carries the submitted turns' openings
+(§5): `n` batches, `tok` openings, `seq` the largest. Neither the `scan` nor
+the `opening` row holds time of its own; theirs is the projection band's.
 
-## 5. Tunables
+## 5. Opening projections
+
+The other half of the projection band is the submitted turns' openings: a
+`SubmitTurn` handler projects its turn's opening — the scored read of its
+conversation, the projection and the composition its opening event carries —
+before anything of it reaches the device (lifting and applying wait for
+admission). That reads nothing of the scheduler's, and handled one request
+after another every turn a drain took projected alone.
+
+So a drain takes every request waiting at once and projects side by side the
+openings of **the unbroken run of background submits it starts with**
+(`opening_batch::project_openings`), then handles the requests in order, each
+submit taking the opening made for it — the projection, its event, its segment
+walk and a staged prefill's composition, all from the one read it was
+projected against, so the handler reads the substrate no second time.
+
+Only the head of the drain, because nothing is handled before it: no request
+that writes the conversation — an ingest into it, a retirement, a restore,
+which name no slot or another of its slots — can have moved what the run
+projects against, and no submit a person waits on (`High`, `Urgent`) is held
+behind it; the run ends at the first request that is neither. Within the run a
+submit is projected ahead only where its handler projects it, on a parent with
+no turn in flight (which its handler would wind down or refuse the turn over)
+that no other submit of the run names. Any other projects as it is handled,
+through the same `project_opening`. Submissions gather in the request channel
+while a forward runs, so the drain needs no cool-off of its own.
+
+## 6. Tunables
 
 | Name | Default | Range | What it sets |
 |---|---|---|---|
 | `projection.cooloff_pct` | 0.5 | 0 – 20 | The share of the last reprojection batch's time the next waits. |
+| `projection.cooloff_min_ms` | 500 | 0 – 10000 | The least a reprojection batch waits after the last, ms. |
 | `ingest.read_workers` | 16 | 1 – 256 | Files, layer units or folders a reading pass reads at once, read when the pass starts — the width of the queue behind the batches. |
 
-## 6. Tests
+## 7. Tests
 
 - `reproject_batch/tests.rs`: launches over the same segments run as one and
   each sender gets its own rows; a merged launch's failure is every sender's;
@@ -117,4 +154,6 @@ fewer by the merges.
   keyed launches with and without segments, rows cut back by sender.
 - `remote_arena.rs`: a keyed scan builds its segments only on a miss.
 - `reproject_batch/cooloff.rs`, `tally.rs`, `projection/scan_census.rs`: the
-  gate, the window's tally, a census merged across threads.
+  gate and its floor, the window's tally, a census merged across threads.
+- `opening_batch/tests.rs`, `opening_batch/tally.rs`: which submits are
+  projected ahead, and the window's opening tally.

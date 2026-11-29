@@ -261,7 +261,7 @@ pub use self::settle::SettleReport;
 use self::settle::SettledGround;
 use self::turn_group::{GroupCaseId, TurnGroup};
 use candle::engine_events::note;
-use flume::{Receiver, Sender, TryRecvError};
+use flume::{Receiver, Sender};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::mem::take;
 use std::ops::Range;
@@ -554,6 +554,10 @@ pub(crate) struct Scheduler {
     /// When the last reprojection batch ran, for the next to wait its share
     /// of it (`reproject_batch::cooloff`).
     reprojection_cooloff: reproject_batch::CoolOff,
+
+    /// The openings a drain projected ahead for the turns submitted in it,
+    /// each taken by its turn's handler (`opening_batch`).
+    openings: HashMap<SequenceId, opening_batch::Opening>,
 
     /// Views whose knowledge-base range a step changed, laid out again at the
     /// same drain without a scan (`section_relayout`); a view also pending a
@@ -1113,6 +1117,7 @@ mod requests;
 use recurrent::*;
 mod decode_state;
 mod in_flight;
+mod opening_batch;
 mod projection_turns;
 mod reproject_batch;
 use reproject_batch::{Observed, Projected, ReprojectFront, Scored};

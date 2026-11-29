@@ -966,25 +966,36 @@ impl Scheduler {
         // last one finished must not start ahead of the forks waiting on that gap.
         self.drain_parked_forks();
         loop {
-            match self.rx.try_recv() {
-                Ok(req) => {
-                    // Timed for the same reason as the idle-path handler in
-                    // `run.rs`: this is the hot drain during active work, so an
-                    // ingest opening thousands of conversations spends real
-                    // scheduler time here and it must not read as Blocked.
-                    let t_req = Instant::now();
-                    let req_span = profile::span(req.span_name());
-                    let keep_going = self.handle_request(req);
-                    req_span.end();
-                    self.wave_stats
-                        .add_requests(t_req.elapsed().as_micros() as u64);
-                    if !keep_going {
-                        return false;
-                    }
-                }
-                Err(TryRecvError::Empty) => return true,
-                Err(TryRecvError::Disconnected) => return false,
+            // **Every request waiting, taken at once**, so the turns submitted
+            // among them have their openings projected side by side before
+            // any is handled (`opening_batch`).
+            let requests: Vec<SchedulerRequest> = self.rx.try_iter().collect();
+            if requests.is_empty() {
+                return !self.rx.is_disconnected();
             }
+            let t_open = Instant::now();
+            self.project_openings(&requests);
+            self.wave_stats
+                .add_requests(t_open.elapsed().as_micros() as u64);
+            for req in requests {
+                // Timed for the same reason as the idle-path handler in
+                // `run.rs`: this is the hot drain during active work, so an
+                // ingest opening thousands of conversations spends real
+                // scheduler time here and it must not read as Blocked.
+                let t_req = Instant::now();
+                let req_span = profile::span(req.span_name());
+                let keep_going = self.handle_request(req);
+                req_span.end();
+                self.wave_stats
+                    .add_requests(t_req.elapsed().as_micros() as u64);
+                if !keep_going {
+                    self.openings.clear();
+                    return false;
+                }
+            }
+            // An opening whose request was dropped before its handler took it
+            // is the drain's to let go of.
+            self.openings.clear();
         }
     }
 

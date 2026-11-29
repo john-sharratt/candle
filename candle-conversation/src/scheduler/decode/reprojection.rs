@@ -16,7 +16,7 @@ use std::time::Instant;
 use super::*;
 use crate::scheduler::prefill::is_background;
 use crate::scheduler::{ReprojectFront, ReprojectInFlight};
-use crate::tuning::projection::COOLOFF_PCT;
+use crate::tuning::projection::{cooloff_floor, COOLOFF_PCT};
 
 impl Scheduler {
     /// Log the expert-pipeline cost of one gap-fill wave as a before/after
@@ -110,22 +110,23 @@ impl Scheduler {
     /// to the scheduler — never visible to the caller).  Failures mark
     /// the view as finished with an error event.
     ///
-    /// **The queue waits out the cool-off** — `projection.cooloff_pct` of the
-    /// last batch's time after it ended — so the turns that come due
-    /// meanwhile share one batch; a turn a person waits on (`High`, `Urgent`)
-    /// does not wait.
+    /// **The queue waits out the cool-off** — the longer of
+    /// `projection.cooloff_min_ms` and `projection.cooloff_pct` of the last
+    /// batch's time, after it ended — so the turns that come due meanwhile
+    /// share one batch; a turn that may not wait (`Self::may_wait`) does not.
     pub(in super::super) fn drain_pending_reprojections(&mut self) {
         if self.pending_reprojections.is_empty() && self.pending_relayouts.is_empty() {
             return;
         }
-        let waits = !self
-            .reprojection_cooloff
-            .due(Instant::now(), COOLOFF_PCT.get())
-            && self
-                .pending_reprojections
-                .iter()
-                .chain(&self.pending_relayouts)
-                .all(|&v| self.may_wait(v));
+        let waits =
+            !self
+                .reprojection_cooloff
+                .due(Instant::now(), COOLOFF_PCT.get(), cooloff_floor())
+                && self
+                    .pending_reprojections
+                    .iter()
+                    .chain(&self.pending_relayouts)
+                    .all(|&v| self.may_wait(v));
         if waits {
             return;
         }
@@ -186,9 +187,13 @@ impl Scheduler {
             }
         }
         // The batch: every front's scan side by side, then each one's selection.
-        let t_batch = Instant::now();
-        prepared.extend(self.prepare_fronts(fronts));
-        self.reprojection_cooloff.ran(t_batch, Instant::now());
+        // A drain that prepared nothing — every view finished, read first or
+        // laid out alone — was no batch, and starts no cool-off.
+        if !fronts.is_empty() {
+            let t_batch = Instant::now();
+            prepared.extend(self.prepare_fronts(fronts));
+            self.reprojection_cooloff.ran(t_batch, Instant::now());
+        }
         for (view_id, prepared) in prepared {
             match prepared {
                 Ok(Some(inflight)) => inflights.push(inflight),

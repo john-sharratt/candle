@@ -1,11 +1,14 @@
-//! When the next reprojection batch may run: a share of the last batch's
-//! time after it ended, so the turns that come due meanwhile gather into one.
+//! When the next projection batch may run: long enough after the last that
+//! the turns coming due meanwhile gather into one.
 //!
-//! The share is `projection.cooloff_pct`. At 0 every step's reprojections run
-//! as they come due; at 0.5 a batch that took 300 ms leaves the next to wait
-//! 150 ms, and grows as the work does — a longer batch is one more worth
-//! sharing. A turn a person is waiting on never waits it out (the caller's
-//! decision, not this gate's).
+//! The wait is the longer of a floor, `projection.cooloff_min_ms`, and a share
+//! of the last batch's time, `projection.cooloff_pct`. The share grows the
+//! wait with the work — a longer batch is one more worth sharing — and the
+//! floor is what lets a batch gather at all when the batches are short: a
+//! share of a 150 ms batch is a wait too short for a second turn to come due
+//! in. At both 0 every step's projections run as they come due. A turn a
+//! person is waiting on never waits it out (the caller's decision, not this
+//! gate's).
 
 use std::time::{Duration, Instant};
 
@@ -19,12 +22,12 @@ pub(in crate::scheduler) struct CoolOff {
 }
 
 impl CoolOff {
-    /// Whether a batch may run at `now`, `share` of the last one's time after
-    /// it ended.
-    pub(in crate::scheduler) fn due(&self, now: Instant, share: f64) -> bool {
+    /// Whether a batch may run at `now`: `floor`, or `share` of the last
+    /// batch's time if longer, after it ended.
+    pub(in crate::scheduler) fn due(&self, now: Instant, share: f64, floor: Duration) -> bool {
         match self.last_end {
             None => true,
-            Some(end) => now >= end + self.last_took.mul_f64(share.max(0.0)),
+            Some(end) => now >= end + floor.max(self.last_took.mul_f64(share.max(0.0))),
         }
     }
 
@@ -39,10 +42,12 @@ impl CoolOff {
 mod tests {
     use super::*;
 
+    const NONE: Duration = Duration::ZERO;
+
     /// **Before any batch, one may run at once.**
     #[test]
     fn the_first_batch_runs_at_once() {
-        assert!(CoolOff::default().due(Instant::now(), 0.5));
+        assert!(CoolOff::default().due(Instant::now(), 0.5, Duration::from_secs(1)));
     }
 
     /// **After a batch, the next waits its share of the last one's time**:
@@ -53,17 +58,30 @@ mod tests {
         let end = start + Duration::from_millis(300);
         let mut gate = CoolOff::default();
         gate.ran(start, end);
-        assert!(!gate.due(end + Duration::from_millis(149), 0.5));
-        assert!(gate.due(end + Duration::from_millis(150), 0.5));
+        assert!(!gate.due(end + Duration::from_millis(149), 0.5, NONE));
+        assert!(gate.due(end + Duration::from_millis(150), 0.5, NONE));
     }
 
-    /// **At a share of 0 nothing waits.**
+    /// **A short batch waits the floor**: half of a 40 ms batch is 20 ms, and
+    /// a 100 ms floor holds the next for 100.
     #[test]
-    fn a_share_of_zero_never_waits() {
+    fn a_short_batch_waits_the_floor() {
+        let start = Instant::now();
+        let end = start + Duration::from_millis(40);
+        let mut gate = CoolOff::default();
+        gate.ran(start, end);
+        let floor = Duration::from_millis(100);
+        assert!(!gate.due(end + Duration::from_millis(99), 0.5, floor));
+        assert!(gate.due(end + Duration::from_millis(100), 0.5, floor));
+    }
+
+    /// **At a share and a floor of 0 nothing waits.**
+    #[test]
+    fn nothing_waits_at_zero() {
         let start = Instant::now();
         let end = start + Duration::from_millis(300);
         let mut gate = CoolOff::default();
         gate.ran(start, end);
-        assert!(gate.due(end, 0.0));
+        assert!(gate.due(end, 0.0, NONE));
     }
 }

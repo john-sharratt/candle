@@ -243,6 +243,7 @@ impl Scheduler {
             guests,
             pending_reprojections: Vec::new(),
             reprojection_cooloff: reproject_batch::CoolOff::default(),
+            openings: HashMap::new(),
             pending_relayouts: Vec::new(),
             first_readings: HashMap::new(),
             slot_tokens: HashMap::new(),

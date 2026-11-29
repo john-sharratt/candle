@@ -172,6 +172,11 @@ pub enum PhaseKind {
     /// the merges (`reproject_batch`). Holds no time of its own: the scans'
     /// time is the projection band's.
     Scan,
+    /// The opening projections the window's request drains made side by side
+    /// for the turns submitted in them (`opening_batch`): `count` batches,
+    /// `tokens` openings, `seqs` the largest. Holds no time of its own: it is
+    /// the projection band's.
+    Opening,
 }
 
 impl PhaseKind {
@@ -193,6 +198,7 @@ impl PhaseKind {
             PhaseKind::Telemetry => "telemetry",
             PhaseKind::Warm => "warm",
             PhaseKind::Scan => "scan",
+            PhaseKind::Opening => "opening",
         }
     }
 }
@@ -943,6 +949,7 @@ mod tests {
         assert_eq!(PhaseKind::Compaction.as_str(), "compaction");
         assert_eq!(PhaseKind::Warm.as_str(), "warm");
         assert_eq!(PhaseKind::Scan.as_str(), "scan");
+        assert_eq!(PhaseKind::Opening.as_str(), "opening");
         assert_eq!(PhaseKind::Telemetry.as_str(), "telemetry");
     }
 
