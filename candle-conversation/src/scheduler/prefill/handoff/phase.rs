@@ -31,7 +31,7 @@ use super::auto::{contends, decode_period, disengages};
 use super::*;
 use crate::tuning::handoff::{
     auto_periods, timed_periods, AUTO_PREFILL_MS, BACKLOG_TURNS, DRAIN_DECODES, ENGAGE_MS,
-    FLIP_SHARE, MAX_PHASE_MS,
+    MAX_PHASE_MS, PREFILL_SHARE,
 };
 
 /// Which half of background work the engine is running.
@@ -219,21 +219,11 @@ impl Scheduler {
         match (phase, next) {
             (Phase::Prefill, Phase::Decode) => {
                 let auto = &mut self.auto_periods;
-                let checkpointed = auto.checkpointed;
-                let turns = auto.close_prefill();
-                auto.decode_ms = decode_period(
-                    turns,
-                    auto.round_trip_ms(),
-                    FLIP_SHARE.get(),
-                    i.held_ms,
-                    i.max_ms,
-                );
+                auto.decode_ms = decode_period(i.held_ms, PREFILL_SHARE.get(), i.max_ms);
                 tracing::debug!(
                     target: "candle_conversation::scheduler::handoff",
                     prefill_ms = i.held_ms,
-                    checkpointed,
-                    cycle_turns = turns,
-                    round_trip_ms = auto.round_trip_ms(),
+                    parked = i.parked,
                     decode_ms = auto.decode_ms,
                     "auto periods: the decode period"
                 );

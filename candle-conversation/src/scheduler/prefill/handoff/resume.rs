@@ -9,7 +9,6 @@ use crate::scheduler::counters::warm_lift_ring;
 use crate::tuning::DECODE_WIDTH;
 use candle::Device;
 use candle_nn::kv_cache::{is_device_oom, is_span_full, lift_warm_to_gpu};
-use std::time::Instant;
 
 /// What became of a checkpointed turn asked to resume.
 enum Resumed {
@@ -101,7 +100,6 @@ impl Scheduler {
 
     /// Put `parked` back on its parent, carve its view and hand it to decode.
     fn resume_parked(&mut self, parked: ParkedTurn) -> Resumed {
-        let started = Instant::now();
         let parent_id = parked.parent();
         self.coverage_at("resume: parent", parent_id);
         // The K/V first: the one step the card can refuse for want of ground,
@@ -242,8 +240,6 @@ impl Scheduler {
         });
         finished.work.sequence_id = view_id;
         self.finish_first_sample(finished, sampled.first, sampled.token);
-        // The other half of the round trip the automatic cycle is sized from.
-        self.auto_periods.resume_cost(started.elapsed());
         Resumed::Done
     }
 

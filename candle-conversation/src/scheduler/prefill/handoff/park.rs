@@ -17,7 +17,6 @@
 use super::*;
 use crate::tuning::handoff::{LARGE_TOKENS, PARK_CHANCE};
 use candle::Device;
-use std::time::Instant;
 
 /// A turn the handoff did not checkpoint, handed back to go on to decode.
 pub(in crate::scheduler::prefill) type NotParked = Box<(FinishedPrefill, FirstSampled)>;
@@ -73,7 +72,6 @@ impl Scheduler {
         sampled: FirstSampled,
         view: ViewState,
     ) -> Result<(), NotParked> {
-        let started = Instant::now();
         let view_id = finished.work.sequence_id;
         let parent_id = view.parent_id;
         self.coverage_at("checkpoint: view", view_id);
@@ -182,9 +180,6 @@ impl Scheduler {
             recurrent,
             bytes,
         });
-        // Half the round trip the automatic cycle is sized from.
-        self.auto_periods.checkpoint_cost(started.elapsed());
-        self.auto_periods.checkpointed += 1;
         Ok(())
     }
 

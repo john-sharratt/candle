@@ -105,16 +105,17 @@ pub static AUTO_PREFILL_MS: Tunable = Tunable::new(
     600_000.0,
 );
 
-/// The share of a cycle the flips may cost: an automatic cycle lasts the
-/// flips' cost — every turn checkpointed and resumed — over this share. At
-/// 0.015, calibration's ~8 turns a cycle at ~33 ms a round trip make a ~17.6 s
-/// cycle, the 2 s / 15 s that scored best on BlackWorld (2026-11-29).
-pub static FLIP_SHARE: Tunable = Tunable::new(
-    "handoff.flip_share",
-    "share of an automatic cycle its checkpoints and resumes may cost; sets the cycle's length",
-    0.015,
-    0.005,
-    0.5,
+/// The share of an automatic cycle its prefill period takes — the share of
+/// the time a background decode is held for prompts. The decode period is the
+/// prefill period's `(1 − share) / share`: at 2/15, calibration's ~2 s prefill
+/// periods take 13 s of decode, the 2 s / 13–15 s that scored best on
+/// BlackWorld (2026-11-29).
+pub static PREFILL_SHARE: Tunable = Tunable::new(
+    "handoff.prefill_share",
+    "share of an automatic cycle its prefill period takes; the decode period is the rest",
+    0.1333,
+    0.01,
+    0.9,
 );
 
 /// How long background prompts and decodes must contend while blending
@@ -150,6 +151,6 @@ pub static HANDOFF: [&Tunable; 11] = [
     &DECODE_PERIOD_MS,
     &AUTO,
     &AUTO_PREFILL_MS,
-    &FLIP_SHARE,
+    &PREFILL_SHARE,
     &ENGAGE_MS,
 ];
