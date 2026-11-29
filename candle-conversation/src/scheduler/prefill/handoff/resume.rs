@@ -99,6 +99,7 @@ impl Scheduler {
     /// Put `parked` back on its parent, carve its view and hand it to decode.
     fn resume_parked(&mut self, parked: ParkedTurn) -> Resumed {
         let parent_id = parked.parent();
+        self.coverage_at("resume: parent", parent_id);
         // The K/V first: the one step the card can refuse for want of ground,
         // and nothing has changed if it does.
         let hot = match self.session.sealed_to_gpu(&parked.warm) {
@@ -125,6 +126,7 @@ impl Scheduler {
                 return Resumed::Done;
             }
         }
+        self.coverage_at("resume: parent staged", parent_id);
         // The turn's own content starts where the parent's does now — the
         // checkpoint cut it back there, and nothing runs on a parent whose turn
         // is checkpointed.
@@ -171,6 +173,7 @@ impl Scheduler {
             );
             return Resumed::Done;
         }
+        self.coverage_at("resume: parent's K/V back", parent_id);
         // The turn's index rows never left the parent; its K/V is back to meet
         // them. A gap here is the last point it is attributable to the
         // checkpoint.
@@ -196,6 +199,7 @@ impl Scheduler {
                     return Resumed::Done;
                 }
             };
+        self.coverage_at("resume: view carved", view_id);
         // Moved, not copied: the parent holds nothing while its turn runs, and
         // the turn's seal — or a discard — moves it back.
         if let Err(e) = self.model.move_recurrent(parent_id.0, view_id.0) {
@@ -208,6 +212,7 @@ impl Scheduler {
             self.end_parked(finished, ConversationError::Model(e));
             return Resumed::Done;
         }
+        self.coverage_at("resume: view took the parent's state", view_id);
         self.slot_tokens.remove(&view_id);
         // The first sample carries the turn's own sampling state; the one the
         // carve seeded from the parent gives way to it.

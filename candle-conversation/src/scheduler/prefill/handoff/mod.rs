@@ -25,8 +25,8 @@ mod resume;
 #[cfg(test)]
 mod tests;
 
+use phase::Phase;
 pub(in crate::scheduler) use phase::{is_background, PhaseClock};
-use phase::{phase_checkpoints, Phase};
 
 /// A turn checkpointed at its prefill's end, waiting for the decode floor.
 pub(in crate::scheduler) struct ParkedTurn {
@@ -80,5 +80,22 @@ impl Scheduler {
     /// Whether a turn on `parent` is checkpointed at its handoff.
     pub(in crate::scheduler) fn parked_on(&self, parent: SequenceId) -> bool {
         self.parked_turns.iter().any(|p| p.parent() == parent)
+    }
+
+    /// Log `seq`'s per-position coverage — the tokens its QSA index can
+    /// select over — against the K/V it holds, at `step` of a checkpoint or a
+    /// resume: a step that leaves the two apart is the step that lost the
+    /// index (`docs/prefill_decode_handoff.md` §6.3).
+    fn coverage_at(&self, step: &'static str, seq: SequenceId) {
+        let held = self.session.sequence_position(seq.0).unwrap_or(0);
+        let coverage = self.model.positional_coverage(seq.0);
+        tracing::info!(
+            target: "candle_conversation::scheduler::handoff",
+            step,
+            seq = seq.0,
+            held,
+            coverage = ?coverage,
+            "prefill handoff coverage"
+        );
     }
 }

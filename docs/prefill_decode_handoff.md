@@ -157,21 +157,18 @@ background prompt is queued, waiting or prefilling, a decode period once
 nothing is checkpointed or decoding. Each period runs one half of background
 work only:
 
-- **A prefill period is prefill only.** It checkpoints nothing
-  (`phase_checkpoints`): a background turn that finishes goes on to decode,
-  and every background decode row is held out of every step while a
-  background prompt prefills (`Scheduler::holds_background_decodes`),
-  so the steps run as prefill waves — the rowless wave
-  `decode_step` drives when no row rides — and a background debt
-  (`creep_owed`) is cleared rather than holding the creep back for decode. With
-  no background prompt prefilling the rows ride, so a step is never left empty.
+- **A prefill period is prefill only.** Every background turn that finishes
+  is checkpointed (§2), so its K/V and recurrent store leave the card for the
+  prompts the period runs. The background decodes still on the card are held
+  out of every step while a background prompt prefills
+  (`Scheduler::holds_background_decodes`), so the steps run as prefill waves —
+  the rowless wave `decode_step` drives when no row rides — and a background
+  debt (`creep_owed`) is cleared rather than holding the creep back for
+  decode. With no background prompt prefilling the rows ride, so a step is
+  never left empty.
 - **A decode period is decode only** as far as admission reaches: no new
-  background prompt is admitted, and the held decodes ride every step. A
+  background prompt is admitted, and the backlog resumes into decode (§3). A
   prompt already prefilling when the period began finishes.
-
-The turns a prefill period finishes wait on the card as decodes, not in warm
-memory: the periods trade their K/V's ground for not resuming through §3,
-whose resume of a Qwen4Exp turn is open (§6.3).
 
 ### 6.3 Open: a resumed turn's index
 
@@ -183,9 +180,9 @@ with every turn riding it. The resume carves its view with `fork_recurrent`,
 which copies the parent's index, so the parent held none by then: something
 between the checkpoint (`move_recurrent` view → parent, export, cut back to
 the turn's start, `park_recurrent`) and the resume drops or empties it. The
-handoff's tests run on a model with no index and cannot see it. Until it is
-found, checkpointing is reached only through `handoff.park_chance` and
-`handoff.backlog_turns`, both 0 by default.
+handoff's tests run on a model with no index and cannot see it. Each
+checkpoint and resume logs the turn's index coverage against its K/V at every
+step (`prefill handoff coverage`), which names the step that loses it.
 
 A checkpointed turn is work to the scheduler loop: it does not block waiting
 for a request while one waits, since it resumes only from a pass and
@@ -246,5 +243,3 @@ default, blends, and the tuner moves it like any other.
   sooner only with nothing left to run in them.
 - Only a timed prefill period with a background prompt prefilling holds
   background decode rows out.
-- Only a backlog's prefill phase checkpoints by phase; a timed prefill period
-  does not.

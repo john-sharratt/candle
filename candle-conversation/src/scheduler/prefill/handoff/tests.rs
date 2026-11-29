@@ -321,20 +321,6 @@ fn timed_periods_flip_on_the_clock() {
     );
 }
 
-/// **Only a backlog's prefill phase checkpoints every finished turn**: a timed
-/// prefill period holds the turn's decode rows out instead, and neither a
-/// decode phase nor blending checkpoints by phase.
-#[test]
-fn only_a_backlog_prefill_phase_checkpoints_by_phase() {
-    use phase::phase_checkpoints;
-    assert!(phase_checkpoints(Phase::Prefill, false));
-    assert!(!phase_checkpoints(Phase::Prefill, true));
-    for timed in [false, true] {
-        assert!(!phase_checkpoints(Phase::Decode, timed));
-        assert!(!phase_checkpoints(Phase::Blend, timed));
-    }
-}
-
 /// **Only a timed prefill period with a prompt prefilling holds background
 /// decode rows out**: not a backlog-driven prefill phase, not a decode phase or
 /// blending, and not while nothing prefills.

@@ -15,7 +15,7 @@
 //! the turn.
 
 use super::*;
-use crate::tuning::handoff::{timed_periods, LARGE_TOKENS, PARK_CHANCE};
+use crate::tuning::handoff::{LARGE_TOKENS, PARK_CHANCE};
 
 /// A turn the handoff did not checkpoint, handed back to go on to decode.
 pub(in crate::scheduler::prefill) type NotParked = Box<(FinishedPrefill, FirstSampled)>;
@@ -44,12 +44,11 @@ impl Scheduler {
         if !is_background(self.decode_priority_or_high(view_id)) {
             return Err(Box::new((finished, sampled)));
         }
-        // A backlog's prefill phase checkpoints every background turn: its
-        // backlog is what the decode phase runs. A timed prefill period does
-        // not — the turn goes on to decode, where its rows are held out of the
-        // steps like every background decode until the decode period
-        // (`holds_background_decodes`). Otherwise the turn is judged.
-        let judged = phase_checkpoints(self.background_phase.phase, timed_periods().is_some())
+        // A prefill phase — a backlog's or a timed period's — checkpoints every
+        // background turn: its K/V and recurrent store leave the card for the
+        // prompts it runs, and the backlog is what the decode phase resumes.
+        // Otherwise the turn is judged.
+        let judged = self.background_phase.phase == Phase::Prefill
             || parks(
                 finished.work.tokens.len(),
                 LARGE_TOKENS.count(),
@@ -74,6 +73,8 @@ impl Scheduler {
     ) -> Result<(), NotParked> {
         let view_id = finished.work.sequence_id;
         let parent_id = view.parent_id;
+        self.coverage_at("checkpoint: view", view_id);
+        self.coverage_at("checkpoint: parent", parent_id);
 
         // ── nothing has changed yet: a failure goes on to decode ──
         //
@@ -102,6 +103,7 @@ impl Scheduler {
             );
             return Err(Box::new((finished, sampled)));
         }
+        self.coverage_at("checkpoint: parent took the view's state", parent_id);
         let exported = match self.model.export_recurrent(parent_id.0) {
             Ok(exported) => exported,
             Err(e) => {
@@ -127,6 +129,7 @@ impl Scheduler {
         }
         self.slot_tokens.remove(&view_id);
         self.purge_freed_slot_scheduling_state(view_id);
+        self.coverage_at("checkpoint: parent after the view freed", parent_id);
         if let Err(e) = self
             .session
             .truncate_sequence_to_blocks(parent_id.0, view.turn_start_parent_blocks)
@@ -139,6 +142,7 @@ impl Scheduler {
                 .send(TurnEvent::Error(ConversationError::Model(e)));
             return Ok(());
         }
+        self.coverage_at("checkpoint: parent cut back", parent_id);
         // Parked only once exported: a store the model keeps is a store resume
         // finds where it was.
         let recurrent = match exported {
@@ -155,6 +159,7 @@ impl Scheduler {
             },
             None => None,
         };
+        self.coverage_at("checkpoint: parent parked", parent_id);
         note("prefill handoff checkpoint", || {
             format!(
                 "view={} parent={} prompt_tokens={} kv_bytes={bytes} recurrent={}",

@@ -15,10 +15,10 @@
 //! **Timed periods** (`handoff.prefill_period_ms`, `handoff.decode_period_ms`,
 //! both above 0) flip the phases on the clock, whatever the backlog — sooner
 //! only when the period has nothing left to run. A
-//! timed prefill period is prefill only and checkpoints nothing: while a
-//! background prompt prefills, background decode rows — those its finished
-//! turns joined among them — are held out of the steps, which then run as
-//! prefill waves (`holds_background_decodes`).
+//! timed prefill period is prefill only: it checkpoints every background turn
+//! that finishes, and while a background prompt prefills the background decode
+//! rows still on the card are held out of the steps, which then run as prefill
+//! waves (`holds_background_decodes`).
 //!
 //! **Neither phase touches `High` or `Urgent` work.** Its prompts are admitted
 //! in every phase, its decodes ride every forward, and none of its turns is ever
@@ -90,14 +90,6 @@ pub(super) fn next_phase(phase: Phase, i: PhaseInputs) -> Phase {
         }
         held => held,
     }
-}
-
-/// Whether `phase` checkpoints every background turn that finishes its
-/// prefill: a backlog's prefill phase does, building the backlog its decode
-/// phase runs; a timed prefill period does not, holding the turn's decode rows
-/// out of the steps instead.
-pub(super) fn phase_checkpoints(phase: Phase, timed: bool) -> bool {
-    phase == Phase::Prefill && !timed
 }
 
 /// Whether a step holds background decode rows out, in `phase`: only in a
