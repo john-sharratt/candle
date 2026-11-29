@@ -255,6 +255,9 @@ impl Runtime {
                 if repeated {
                     answers.push(opening::repeated(&name));
                 }
+                // A reply that did not reach them is read like a refused call:
+                // the request is not answered until one does.
+                let mut unsent = 0usize;
                 for act in parsed.acts.iter().filter(|_| !repeated) {
                     let answer = match act.tool {
                         "reply" => {
@@ -262,8 +265,9 @@ impl Runtime {
                             let answer = self
                                 .fork_reply(npc, &name, &words, &source, &world, &body, &about)
                                 .await;
-                            if answer.0 {
-                                worked.told.push(words);
+                            match answer.0 {
+                                true => worked.told.push(words),
+                                false => unsent += 1,
                             }
                             answer.1
                         }
@@ -282,7 +286,7 @@ impl Runtime {
                     };
                     answers.push(answer);
                 }
-                match ending::after(&names, refused, false, turns, started.elapsed()) {
+                match ending::after(&names, refused + unsent, false, turns, started.elapsed()) {
                     After::Goes => {}
                     After::Done => return Ok(()),
                     After::Bounded => {
@@ -376,9 +380,11 @@ impl Runtime {
         if words.trim().is_empty() {
             return (false, "Nothing was sent: the reply had no words.".into());
         }
+        // The words are what is meant as well as what is said: the world's
+        // `reply` refuses one that means nothing.
         let mut args = Map::new();
         args.insert("to".into(), Value::from(name));
-        args.insert("intent".into(), Value::from(""));
+        args.insert("intent".into(), Value::from(words.trim()));
         let act = Act {
             tool: "reply",
             args,

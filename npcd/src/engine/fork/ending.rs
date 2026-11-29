@@ -33,7 +33,8 @@ pub enum After {
 }
 
 /// How a fork's turn left its request: `acts` the names of what it called,
-/// `refused` how many of its calls could not be read, `repeated` whether its
+/// `refused` how many of its calls could not be read or, as a reply that did
+/// not reach the one who asked, did not land, `repeated` whether its
 /// calls were an earlier turn's, arguments and all, made again right after the
 /// fork was told it had repeated itself, `turns` how many turns it
 /// has taken, this one included, and `worked` how long it has worked.
