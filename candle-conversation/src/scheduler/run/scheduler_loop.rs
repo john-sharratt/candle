@@ -356,13 +356,14 @@ impl Scheduler {
                 // The handling itself is Requests, not Idle — it is work, and
                 // leaving it untimed put it in the Blocked remainder.
                 let t_req = Instant::now();
+                let kind = req.span_name();
                 let keep_going = self.handle_request(req);
                 self.step_census.spend(
                     super::super::step_census::Activity::Requests,
                     t_req.elapsed(),
                 );
                 self.wave_stats
-                    .add_requests(t_req.elapsed().as_micros() as u64);
+                    .add_requests(kind, t_req.elapsed().as_micros() as u64);
                 if !keep_going {
                     break;
                 }
@@ -390,13 +391,14 @@ impl Scheduler {
                         self.wave_stats
                             .add_idle(t_wait.elapsed().as_millis() as u64);
                         let t_req = Instant::now();
+                        let kind = req.span_name();
                         let keep_going = self.handle_request(req);
                         self.step_census.spend(
                             super::super::step_census::Activity::Requests,
                             t_req.elapsed(),
                         );
                         self.wave_stats
-                            .add_requests(t_req.elapsed().as_micros() as u64);
+                            .add_requests(kind, t_req.elapsed().as_micros() as u64);
                         if !keep_going {
                             break;
                         }
@@ -811,13 +813,14 @@ impl Scheduler {
                         self.wave_stats
                             .add_idle(t_wait.elapsed().as_millis() as u64);
                         let t_req = Instant::now();
+                        let kind = req.span_name();
                         let keep_going = self.handle_request(req);
                         self.step_census.spend(
                             super::super::step_census::Activity::Requests,
                             t_req.elapsed(),
                         );
                         self.wave_stats
-                            .add_requests(t_req.elapsed().as_micros() as u64);
+                            .add_requests(kind, t_req.elapsed().as_micros() as u64);
                         if !keep_going {
                             break;
                         }

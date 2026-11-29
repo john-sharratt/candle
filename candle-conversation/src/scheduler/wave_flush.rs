@@ -315,6 +315,16 @@ impl WaveStats {
         self.seal_sig_us = 0;
         self.seal_flush_us = 0;
         self.seal_count = 0;
+        // What the request band was made of, by kind.
+        let requests = self.request_tally.take();
+        if !requests.is_empty() {
+            tracing::debug!(
+                target: "candle_conversation::scheduler::requests",
+                window_ms = elapsed.as_millis() as u64,
+                "request band: {}",
+                requests.summary()
+            );
+        }
         self.reproject_batches.take();
         self.opening_batches.take();
         self.evict_bytes = 0;

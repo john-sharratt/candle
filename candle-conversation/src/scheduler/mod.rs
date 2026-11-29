@@ -1126,6 +1126,7 @@ mod reproject_batch;
 use reproject_batch::{Observed, Projected, ReprojectFront, Scored};
 mod reproject_prepare;
 mod reprojection;
+mod request_tally;
 mod telemetry;
 mod wave_flush;
 #[cfg(test)]

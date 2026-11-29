@@ -65,6 +65,9 @@ pub(super) struct WaveStats {
     /// How batched the window's opening projections were
     /// (`opening_batch::tally`).
     pub(super) opening_batches: opening_batch::OpeningTally,
+    /// What the window's request band is made of, by kind
+    /// (`request_tally`).
+    pub(super) request_tally: request_tally::RequestTally,
     /// Eviction phase this window: resident KV bytes freed by the relief ladder
     /// (cold-tail evict + ingest demote + footprint reclaim), the residence count,
     /// and the wall-clock spent doing it. Fed the GUI's phase timeline.
@@ -181,6 +184,7 @@ impl WaveStats {
             seal_count: 0,
             reproject_batches: reproject_batch::BatchTally::default(),
             opening_batches: opening_batch::OpeningTally::default(),
+            request_tally: request_tally::RequestTally::default(),
             evict_bytes: 0,
             evict_count: 0,
             evict_ms: 0,
@@ -276,8 +280,16 @@ impl WaveStats {
     /// so millisecond spans truncated to 0 and thousands of them summed to
     /// nothing — the band stayed empty and its time kept reading as `Blocked`,
     /// which is the exact defect it was added to fix.
-    pub(super) fn add_requests(&mut self, us: u64) {
+    pub(super) fn add_requests(&mut self, kind: &'static str, us: u64) {
         self.requests_us += us;
+        self.request_tally.note(kind, us);
+    }
+
+    /// Accumulate a drain's opening projections into the request band, in
+    /// MICROSECONDS (`opening_batch::project_openings`).
+    pub(super) fn add_openings(&mut self, us: u64) {
+        self.requests_us += us;
+        self.request_tally.note_openings(us);
     }
 
     /// Accumulate one per-wave housekeeping span, in MICROSECONDS — same

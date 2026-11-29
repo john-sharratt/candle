@@ -976,18 +976,19 @@ impl Scheduler {
             let t_open = Instant::now();
             self.project_openings(&requests);
             self.wave_stats
-                .add_requests(t_open.elapsed().as_micros() as u64);
+                .add_openings(t_open.elapsed().as_micros() as u64);
             for req in requests {
                 // Timed for the same reason as the idle-path handler in
                 // `run.rs`: this is the hot drain during active work, so an
                 // ingest opening thousands of conversations spends real
                 // scheduler time here and it must not read as Blocked.
                 let t_req = Instant::now();
-                let req_span = profile::span(req.span_name());
+                let kind = req.span_name();
+                let req_span = profile::span(kind);
                 let keep_going = self.handle_request(req);
                 req_span.end();
                 self.wave_stats
-                    .add_requests(t_req.elapsed().as_micros() as u64);
+                    .add_requests(kind, t_req.elapsed().as_micros() as u64);
                 if !keep_going {
                     self.openings.clear();
                     return false;
