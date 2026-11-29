@@ -488,17 +488,30 @@ pub(super) fn draft_selection() -> SelectionState {
 }
 
 /// The selection a question's thinking, and its calibration's prefill, run
-/// under: a live dialogue turn's, every dial at its default but the seed's,
-/// which is off, and the tools', which are absent.
+/// under: a live dialogue turn's opening, every dial at its default but the
+/// seed's, which is off, the tools', which are absent, and the reprojection's,
+/// which selects at the opening only.
 ///
 /// **No tool catalog.** A calibration answers what a file's section says; no
 /// tool is called in it and none is ever placed, so the tools collection was
 /// scanned for every question's projection for nothing — every 0.5–1 s of a
 /// sweep, all 4,405 windows (2026-11-28).
+///
+/// **A fixed frame: projected at the opening only.** The frame is the empty
+/// knowledge base a live query opens on before it has found the section
+/// (`docs/provenance_system_collection.md` §12 D11), and its thinking is
+/// reasoned in that frame; what is sealed is the question and the thinking
+/// prefilled behind it. A decode reprojection re-selected that frame at every
+/// boundary of every question's thinking — a scan and a projection each, the
+/// reprojection band 18–28% of the wall clock on BlackWorld (2026-11-29) —
+/// and changed only the reasoning, never the frame the calibration is sealed
+/// behind. The opening is the production opening, so the frame a calibration
+/// is read against is still the one a live query opens on.
 pub(super) fn frame_selection() -> SelectionState {
     let mut selection = SelectionState::new();
     selection.set_seeds(false);
     selection.set_optional(TOOLS_ENABLED_SELECTOR, OptionalState::Absent);
+    selection.set_reprojection_mode(ReprojectionMode::Opening);
     selection
 }
 
@@ -1150,13 +1163,13 @@ mod tests {
         );
     }
 
-    /// A question's thinking is decoded as a live dialogue turn is — thinking
-    /// stays on at the dialogue's default effort and reprojects as a dialogue
-    /// does — with the seed dial off and no tool catalog.
+    /// A question's thinking opens as a live dialogue turn does — thinking
+    /// stays on at the dialogue's default effort — with the seed dial off, no
+    /// tool catalog, and its frame fixed at the opening.
     #[test]
-    fn a_question_is_thought_about_as_a_live_turn_is_without_the_seed() {
+    fn a_question_is_thought_about_in_a_fixed_frame_without_the_seed() {
         let s = frame_selection();
-        assert_eq!(s.reprojection_mode(), None);
+        assert_eq!(s.reprojection_mode(), Some(ReprojectionMode::Opening));
         assert_eq!(
             s.optional(TOOLS_ENABLED_SELECTOR),
             Some(OptionalState::Absent)
