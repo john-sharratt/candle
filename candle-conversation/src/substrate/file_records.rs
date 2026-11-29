@@ -152,7 +152,7 @@ mod tests {
     }
 
     /// Every live record under the prefix, decoded from a copy of every
-    /// object — the read every projection made before the records were held.
+    /// object: the reference the held records are checked against.
     fn copied(sub: &Substrate) -> Vec<FileRecord> {
         sub.custom_objects_under(FILES_PREFIX)
             .into_iter()
@@ -387,8 +387,8 @@ mod tests {
 
     /// `cargo test --release -p candle-conversation --lib file_records_bench
     /// -- --ignored --nocapture`: the knowledge base's records as held, against
-    /// every object copied and each blob copied again to decode it — the read
-    /// every projection made before. 9,000 files, BlackWorld's ~8,900.
+    /// every object copied and each blob copied again to decode it. 9,000
+    /// files, BlackWorld's ~8,900.
     #[test]
     #[ignore = "a timing, not a check"]
     fn file_records_bench() {

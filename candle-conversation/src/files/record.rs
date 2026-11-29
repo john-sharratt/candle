@@ -194,8 +194,8 @@ mod tests {
         );
     }
 
-    /// What reading a record from a copy of its blob gave — the read before
-    /// it was made in place — for a live object under the prefix.
+    /// A record read from a copy of its blob, for a live object under the
+    /// prefix: the reference the in-place read is checked against.
     fn read_from_a_copy(obj: &CustomObjectPayload) -> Option<FileRecord> {
         if obj.ceased || !obj.key.starts_with(FILES_PREFIX) {
             return None;

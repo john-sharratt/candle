@@ -264,8 +264,8 @@ mod tests {
         assert!(owned.release_all(a).is_empty());
     }
 
-    /// The registry as one `Vec` per owner: what an owner's sections were held
-    /// as, and the reference every read here is checked against.
+    /// The registry as one `Vec` per owner, scanned and copied whole: the
+    /// reference every read here is checked against.
     #[derive(Default, Clone)]
     struct Model(Vec<(TimelineId, Vec<OwnedSection>)>);
 

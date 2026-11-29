@@ -538,7 +538,7 @@ pub struct Substrate {
     /// The knowledge base's file records, decoded once as their objects are
     /// taken, by object key: every live object under `files/` whose
     /// blob is a record ([`Self::file_records`]). Every projection reads them
-    /// all, and each reading decoded every blob again.
+    /// all, so each is decoded once, when its object is taken.
     file_records: POrdMap<String, Arc<FileRecord>>,
     /// Every section of [`Self::file_records`], by its key: the records
     /// holding it, by object key, each with the section's place in it
