@@ -3,6 +3,8 @@
 //! projected for a drain's batch of submits. The phase timeline carries the
 //! band's total (`requests`); this says what it is made of.
 
+use std::cmp::Reverse;
+
 /// The window's tally.
 #[derive(Debug, Default, Clone)]
 pub(super) struct RequestTally {
@@ -41,7 +43,7 @@ impl RequestTally {
     /// most first — `kind=total_ms/count (mean_ms)`.
     pub(super) fn summary(&self) -> String {
         let mut kinds = self.kinds.clone();
-        kinds.sort_by_key(|&(_, us, _)| std::cmp::Reverse(us));
+        kinds.sort_by_key(|&(_, us, _)| Reverse(us));
         let mut parts = vec![entry("openings", self.openings_us, self.openings)];
         parts.extend(kinds.iter().map(|&(k, us, n)| entry(k, us, n)));
         parts.join(" ")

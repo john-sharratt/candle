@@ -11,6 +11,10 @@
 //! returns the state they produce, outside the section batcher, because it needs
 //! the state and none of the K/V.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::time::Instant;
+
 use super::*;
 use crate::substrate::Substrate;
 
@@ -343,7 +347,7 @@ impl Scheduler {
         if runs_are_empty(runs) {
             return Ok(None);
         }
-        let began = std::time::Instant::now();
+        let began = Instant::now();
         let seq = self
             .session
             .create_sequence()
@@ -360,8 +364,7 @@ impl Scheduler {
         // A fingerprint of what was run, so two passes over the same runs
         // read as the same in the log.
         let fingerprint = {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::collections::hash_map::DefaultHasher::new();
+            let mut h = DefaultHasher::new();
             for run in runs {
                 run.hole.hash(&mut h);
                 run.tokens.hash(&mut h);
