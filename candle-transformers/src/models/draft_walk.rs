@@ -150,6 +150,13 @@ pub fn draft_walk(
     };
     device.record_launches()?;
 
+    // Each sequence's live slot-state buffer as the last step's headers named
+    // it. Every step launches against the live pointer and the walk never
+    // synchronises, so a buffer that moves between two steps leaves the earlier
+    // step's launch reading a slot another sequence can claim — the walk's
+    // own precondition, checked where it is cheapest: an address compare.
+    let mut slots: Vec<(u64, usize)> = Vec::new();
+    let mut moved_told = false;
     let drafted = (|| -> Result<()> {
         for j in 0..max_len {
             let at: Vec<usize> = base.iter().map(|&b| b + j).collect();
@@ -180,6 +187,35 @@ pub fn draft_walk(
                      kernel would dereference a null table"
                 ))
             })?;
+            if let Some(backing) = session.backing(kv_layer) {
+                let now: Vec<(u64, usize)> = seqs
+                    .iter()
+                    .map(|&s| backing.decode_slot(s))
+                    .collect::<Result<_>>()?;
+                if j > 0 && !moved_told {
+                    let moved = slots
+                        .iter()
+                        .zip(&now)
+                        .position(|(&(was, _), &(is, _))| was != is);
+                    if let Some(i) = moved {
+                        moved_told = true;
+                        tracing::warn!(
+                            seq = seqs[i],
+                            step = j,
+                            depth = max_len,
+                            base = base[i],
+                            cohort = n,
+                            was = format!("{:#x}", slots[i].0).as_str(),
+                            is = format!("{:#x}", now[i].0).as_str(),
+                            was_chunks = slots[i].1,
+                            chunks = now[i].1,
+                            "draft walk: a sequence's slot-state buffer moved mid-walk, under \
+                             an earlier step's launch that may still read it"
+                        );
+                    }
+                }
+                slots = now;
+            }
 
             let (h_next, logits) = {
                 let mut data = session.caches_for_sequences_mut(seqs);
@@ -236,6 +272,18 @@ pub fn draft_walk(
         (Ok(()), Some(capture)) => capture.finish(),
         (drafted, _) => drafted,
     };
+    // A failed walk names itself: an asynchronous fault surfaces at whatever
+    // call synchronises next, so the cohort, its offsets and its depth are what
+    // locate the launch that made it.
+    if let Err(e) = &drafted {
+        tracing::warn!(
+            seqs = ?seqs,
+            base = ?base,
+            depth = max_len,
+            kv_layer,
+            "draft walk failed: {e}"
+        );
+    }
 
     // Roll the walk's positions away, error or not — see the module docs.
     let mut rolled_back = Ok(());

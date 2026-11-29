@@ -360,6 +360,9 @@ impl Scheduler {
             Err(e) => {
                 tracing::error!(
                     sequences = seq_ids.len(),
+                    seqs = ?seq_ids_raw,
+                    depths = ?depths,
+                    budget,
                     "decode draft failed, so the step runs without one: {e}"
                 );
                 vec![Vec::new(); seq_ids.len()]

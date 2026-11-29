@@ -485,6 +485,21 @@ impl ChunkedKvBacking {
         Ok((results, pins, stats))
     }
 
+    /// Where `seq_idx`'s live decode slot-state buffer stands and how many
+    /// entries it holds — `(0, 0)` for a sequence with none. What a caller that
+    /// launches against the live pointer across several metadata builds reads
+    /// to see whether the buffer moved under it (`draft_walk`).
+    pub fn decode_slot(&self, seq_idx: usize) -> candle::Result<(u64, usize)> {
+        let state = self
+            .state
+            .read()
+            .map_err(|_| candle::Error::Msg("chunked state lock poisoned".into()))?;
+        Ok(match state.sequences.get(seq_idx) {
+            Some(Some(seq)) => seq.gpu_chunk_slot(),
+            _ => (0, 0),
+        })
+    }
+
     /// Like [`Self::sync_decode_gpu_chunks`], but each returned `slices_ptr` is
     /// an immutable copy of that sequence's slot-state placed in the pinned
     /// stager `generation` (device pointer stable for the whole forward),
