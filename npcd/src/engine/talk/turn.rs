@@ -62,8 +62,10 @@ struct OnTheThread {
 }
 
 impl Runtime {
-    /// A `Talk` or `Purpose` event for `npc_id`: its conversation's, not its
-    /// mind's.
+    /// A `Talk` or `Purpose` event for `npc_id`: a request for a fork of its
+    /// trunk, when it works its requests on forks
+    /// ([`Runtime::forks_requests`]), and otherwise its conversation's — never
+    /// its mind's.
     pub fn talk_arrived(&self, npc_id: u64, kind: EventKind) {
         let now = now_ms();
         match kind {
@@ -73,8 +75,12 @@ impl Runtime {
                 let Some((_, body)) = self.body_of(npc_id) else {
                     return;
                 };
-                if let Some(member) = other_of(&thread, &body) {
-                    self.talks.lines(npc_id, &member, &thread, lines, now);
+                let Some(member) = other_of(&thread, &body) else {
+                    return;
+                };
+                match self.forks_requests(npc_id) {
+                    true => self.request_arrived(npc_id, &member, &thread, lines),
+                    false => self.talks.lines(npc_id, &member, &thread, lines, now),
                 }
             }
             EventKind::Purpose { party, intent } => {
@@ -115,8 +121,14 @@ impl Runtime {
 
     /// Rescan `npc_id`'s pair threads for lines its conversations have not
     /// answered: a `Told` pulse is not persisted, so a character started or
-    /// woken here picks up what waited for it (§9).
+    /// woken here picks up what waited for it (§9). A character that works its
+    /// requests on forks rescans for those instead
+    /// ([`Runtime::rescan_requests`]).
     pub fn rescan_talks(&self, npc_id: u64) {
+        if self.forks_requests(npc_id) {
+            self.rescan_requests(npc_id);
+            return;
+        }
         let Some((hosted, body)) = self.body_of(npc_id) else {
             return;
         };
@@ -868,7 +880,7 @@ fn since_they_spoke(lines: &[Message], body: &str) -> Vec<String> {
 /// for "the lights", found a fault in a light ring there, and searched the web
 /// for "home automation system status"; the mind waited on it, and the house's
 /// own lights terminal was never connected to.
-const THROUGH_YOUR_TERMINALS: &str = "The house — its lights, its devices, its network — the \
+pub(crate) const THROUGH_YOUR_TERMINALS: &str = "The house — its lights, its devices, its network — the \
      machines and the cluster are yours alone to read and work, through your terminals: nobody \
      else can reach them, so never put them to anyone else.";
 
@@ -919,7 +931,7 @@ fn refused_post(party: &str, why: &str) -> String {
 /// message to Zen shared the card with the Makers' composing, which runs at
 /// `High` by design, and each answer took three to four minutes to come back.
 /// Another character is not waiting on anyone, and talks in the background.
-fn talk_band(party: &Party) -> DecodePriority {
+pub(crate) fn talk_band(party: &Party) -> DecodePriority {
     match party.is_person() {
         true => DecodePriority::Urgent,
         false => DecodePriority::Low,

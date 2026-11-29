@@ -413,17 +413,12 @@ impl Runtime {
         })
     }
 
-    /// The chapter this character's turn is taken in — how many missions it has
-    /// closed — closing the last one in its journal first when a mission has
-    /// been handed in since its last turn. `0` for a character with no body.
-    ///
-    /// **The work, carried across.** The turn after a hand-in opens a new
-    /// conversation (`Minds::think`); the journal is what crosses with it, so the
-    /// mission just closed is written into it — by the engine, from the
-    /// mission's record — before the turn's persona reads it.
-    pub fn turn_chapter(&self, npc_id: u64, world_ms: u64) -> u64 {
+    /// Close the chapter of this character's journal its last mission ended,
+    /// when a mission has been handed in since its last turn — written by the
+    /// engine, from the mission's record, before the turn's persona reads it.
+    pub fn close_chapter(&self, npc_id: u64, world_ms: u64) {
         let Some((hosted, body)) = self.body_of(npc_id) else {
-            return 0;
+            return;
         };
         let (chapter, closed) = hosted.sim(|s| {
             (
@@ -442,7 +437,6 @@ impl Runtime {
                 tracing::info!(npc_id, chapter, "journal: a mission's chapter closed");
             }
         }
-        chapter
     }
 
     /// The mission compass, when it says something this character has not

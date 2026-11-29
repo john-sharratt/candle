@@ -209,7 +209,7 @@ pub(super) fn bounded(answer: &str) -> String {
     }
 }
 
-pub(super) fn compose_narrated(answers: &[String], narration: &str) -> String {
+pub fn compose_narrated(answers: &[String], narration: &str) -> String {
     let mut s = String::new();
     for a in answers {
         // The block is newline-delimited inside the tags because an outcome is

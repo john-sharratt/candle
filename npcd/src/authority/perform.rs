@@ -144,11 +144,12 @@ impl Runtime {
                 };
                 let act = act_of(&call, &catalog).map_err(|why| anyhow::anyhow!("{why}"))?;
                 let decided = decided.and_then(|d| Some((Where::parse(&d.at)?, d.company)));
-                // A conversation's act was decided on a thread, not in the room:
-                // it restores no decision, and reads none of the body's.
+                // A conversation's or a fork's act was decided away from the
+                // mind's own turn: it restores no decision, and reads none of
+                // the body's.
                 let body = match source {
                     ActSource::Mind => self.body_of(npc),
-                    ActSource::Talk { .. } => None,
+                    ActSource::Talk { .. } | ActSource::Fork { .. } => None,
                 };
                 if let (Some((hosted, body)), Some((at, company))) = (&body, decided) {
                     hosted.restore_decision(body, at, company);
@@ -401,7 +402,7 @@ impl Runtime {
                         company,
                     })
             }
-            ActSource::Talk { .. } => None,
+            ActSource::Talk { .. } | ActSource::Fork { .. } => None,
         };
         let op = WorldOp::Act {
             npc,
@@ -562,9 +563,10 @@ impl Runtime {
         said: Option<&Voiced>,
         source: &ActSource,
     ) -> Performed {
-        // A conversation's post is checked again where it lands, as its
-        // mission acts are (`engine::talk::orders`).
-        if let ActSource::Talk { party } = source {
+        // A post made for somebody — by a conversation, or by a fork working
+        // their request — is checked against their standing where it lands, as
+        // a conversation's mission acts are (`engine::talk::orders`).
+        if let Some(party) = source.party() {
             if let Some(why) = posts_work(act)
                 .then(|| self.talk_post_refused(npc, party))
                 .flatten()
@@ -610,18 +612,15 @@ impl Runtime {
         // own acts, and the house's device acts on what it is connected to.
         let through_a_terminal =
             terminal::is_mine(act.tool) || (bridge::is_mine(act.tool) && self.is_bodiless(npc));
-        // A conversation's post, its standing checked above, names the party it
-        // was made with, so the report comes back to them.
-        let asked = match source {
-            ActSource::Talk { party } if posts_work(act) => Some(party.as_str()),
-            _ => None,
-        };
+        // A post made for somebody, their standing checked above, names them,
+        // so the report comes back to them.
+        let asked = source.party().filter(|_| posts_work(act));
         let recorded = if body::is_device(act.tool) {
             self.enact_device(npc, act, pinned, asked).await
         } else if body::composes(act.tool) {
             self.compose(npc, act).await
         } else if through_a_terminal {
-            self.terminal_act(npc, act).await
+            self.terminal_act(npc, act, source).await
         } else if bridge::is_mine(act.tool) {
             self.bridge_act(npc, act).await
         } else if house::is_mine(act.tool) {

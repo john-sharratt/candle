@@ -23,6 +23,13 @@ impl Runtime {
     /// Empty for a character with no body, which is the honest answer: nobody
     /// is standing next to somebody who is nowhere.
     pub fn within(&self, npc_id: u64) -> tools::Within {
+        self.within_for(npc_id, &ActSource::Mind)
+    }
+
+    /// [`Self::within`], for a turn whose acts are `source`'s: a fork's turn
+    /// is offered what the terminal connection it holds brings, never the
+    /// mind's (`docs/fork_and_merge.md` §11.4).
+    pub fn within_for(&self, npc_id: u64, source: &ActSource) -> tools::Within {
         let Some((hosted, body)) = self.body_of(npc_id) else {
             return tools::Within::nowhere();
         };
@@ -185,7 +192,8 @@ impl Runtime {
         // (`docs/zen_everywhere.md` §5).
         let machines = self.machines();
         let on_cluster = self.standing.member().is_some();
-        hosted.sim(|sim| within.at_terminals(sim, &machines, on_cluster, &body))
+        let holder = source.holder(&body);
+        hosted.sim(|sim| within.at_terminals(sim, &machines, on_cluster, &holder))
     }
 
     /// The verb-paths an `invoke` may act on from where `body` stands, for the

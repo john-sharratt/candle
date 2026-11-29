@@ -1,17 +1,23 @@
-//! Opens, rejoins and retires a character's one conversation per day, so a
-//! restart continues the day rather than abandoning it.
+//! Opens and rejoins a character's trunk — the one conversation it lives in
+//! (`docs/fork_and_merge.md` §11.3) — so a restart continues its life rather
+//! than abandoning it.
 //!
-//! A character's conversation is named for its id and the day, and tagged with
-//! a fingerprint of the frame it was opened under. A restart rejoins the live
-//! conversation only when both match, because a history written under a
-//! different prompt or act catalogue is one the character could no longer
-//! produce. Retirement tombstones a conversation rather than deleting it, so
-//! its turns become reclaimable and stop being selected by default. A
-//! conversation whose resume fails is retired with the rest, instead of failing
-//! again on every restart. A conversation missing either tag is never rejoined,
-//! which costs continuity and not correctness.
+//! A trunk is named for the character and its generation, and tagged with a
+//! fingerprint of the frame it was opened under. A restart rejoins the newest
+//! generation when it was written under the frame the process now runs; under
+//! another frame, the next generation is opened, continuing the last by lineage
+//! from its last sealed turn ([`trunk`]). Every generation is kept, since each
+//! carries the history the next continues; the conversations a character held
+//! per day and chapter before it had a trunk are retired once one continues
+//! them. Retirement tombstones a conversation rather than deleting it. Forks a
+//! restart left unmerged (`docs/fork_and_merge.md` §3) are merged into the
+//! trunk they continue before it takes another turn.
 
+use super::trunk::{self, Held, HeldKind, Opening};
 use super::*;
+use crate::engine::mind::fork::META_REQUEST;
+use candle_conversation::substrate::Substrate;
+use candle_conversation::ForkSource;
 
 /// How many completed exchanges the GPU sequence carries per turn.
 ///
@@ -26,13 +32,12 @@ pub const CONTEXT_WINDOW_TURNS: usize = 32;
 /// the other even in a build nobody runs the tests for.
 const _: () = assert!(CONTEXT_WINDOW_TURNS * 2 <= crate::engine::window::DEFAULT_TURNS);
 
-/// The metadata key carrying a conversation's `npc-<id>-day-<n>` name.
+/// The metadata key carrying a conversation's name.
 ///
 /// The same string as its `conv_id`, deliberately duplicated into the free-form
 /// bag: `conv_id` is a display name and answering "which timeline is this?" from
 /// it means walking every conversation the workspace knows, where the metadata
-/// side is an indexed lookup that already excludes tombstones. Resume runs on
-/// every character's first tick, so which of those it is matters.
+/// side is an indexed lookup that already excludes tombstones.
 pub(super) const META_CONVERSATION: &str = "npc_conversation";
 
 /// The metadata key carrying the fingerprint of the frame a conversation was
@@ -45,9 +50,7 @@ impl Minds {
     ///
     /// **Before the character has thought this process**, which is the only
     /// place it is called: the conversation it holds in memory is opened on its
-    /// first turn, so at startup there is none to strand. The same retirement
-    /// [`Self::open_conversation`] runs on everything it did not rejoin — with
-    /// nothing kept — so there is one way a conversation is retired, not two.
+    /// first turn, so at startup there is none to strand.
     ///
     /// Tombstoned, not deleted: the turns become reclaimable and compaction
     /// takes them. The character's memory, beliefs and relationships are
@@ -55,85 +58,76 @@ impl Minds {
     ///
     /// Returns how many conversations it retired.
     pub fn forget_conversations(&self, npc_id: u64) -> usize {
-        retire_superseded(&self.engine, npc_id, None)
+        let every: Vec<(TimelineId, String)> = [
+            trunk::trunks_of(npc_id),
+            trunk::days_of(npc_id),
+            narrators_of(npc_id),
+        ]
+        .iter()
+        .flat_map(|prefix| self.engine.conversations_with_conv_id_prefix(prefix))
+        .collect();
+        retire_all(&self.engine, &every)
     }
 
-    /// Rejoin this character's conversation, or open it a new one.
-    ///
-    /// # Rejoin before mint
-    ///
-    /// A character's conversation is named for `(npc_id, day)` and tagged with a
-    /// fingerprint of the frame it was opened under. So the question a restart
-    /// asks is answerable from the log alone: *is there a live conversation with
-    /// this name, written under this frame?* If there is, the character carries
-    /// on inside it — its turns, its recurrent state and its carried selection
-    /// belief all come back — and if there is not, one is minted and tagged so
-    /// the next restart can ask the same question.
-    ///
-    /// Before this, the answer was always no, because nothing was ever asked: a
-    /// conversation open always minted a fresh timeline, so the one a previous
-    /// process was using was abandoned the moment this one started, and a
-    /// character that had lived all morning woke with no memory of it beyond
-    /// what the gather happened to retrieve. Measured: 128 timelines for three
-    /// characters on one day — roughly forty abandoned generations, each a full
-    /// conversation's K/V left live and unreachable, which was the bulk of a
-    /// 132 GB log.
+    /// Every conversation of this character's that the log holds live: its
+    /// trunk's generations, and the day conversations it held before them.
+    fn held(&self, npc_id: u64) -> Vec<Held> {
+        let engine = &self.engine;
+        let trunks = engine
+            .conversations_with_conv_id_prefix(&trunk::trunks_of(npc_id))
+            .into_iter()
+            .filter_map(|(tl, id)| Some((tl, HeldKind::Trunk(trunk::generation_of(npc_id, &id)?))));
+        let days = engine
+            .conversations_with_conv_id_prefix(&trunk::days_of(npc_id))
+            .into_iter()
+            .filter_map(|(tl, id)| {
+                let (day, chapter) = trunk::day_of(npc_id, &id)?;
+                Some((tl, HeldKind::Day { day, chapter }))
+            });
+        trunks
+            .chain(days)
+            .map(|(timeline, kind)| Held {
+                timeline,
+                kind,
+                frame: engine.conversation_metadata_value(timeline, META_FRAME),
+            })
+            .collect()
+    }
+
+    /// Rejoin this character's trunk, or open its next generation.
     ///
     /// # Why the frame is checked and not just the name
     ///
     /// A conversation is only worth continuing under the frame that wrote it.
     /// Change the prompt, the act catalog or the call syntax and the history on
-    /// disk is a history *this* character would never have produced — the model
-    /// reads its own past making calls in a shape it can no longer make, which
-    /// is worse than reading nothing. So a name match with a frame mismatch is
-    /// superseded rather than rejoined, and says so. This is the same discipline
-    /// zend's ingest cache runs on its `content_sha256` tag.
+    /// disk is a history *this* character would never have produced. So a
+    /// generation written under another frame is not rejoined: the next one is
+    /// opened, and continues it by lineage — its turns are the new
+    /// generation's history, read as they were written, and every turn from
+    /// here on is written under the frame the character now has.
     ///
     /// # Order
     ///
-    /// The rejoin is attempted **before** anything is retired, so what gets
-    /// superseded is decided by the conversation we are actually holding rather
-    /// than the one we hoped to hold. A resume that fails is therefore retired
-    /// along with the rest, instead of being left live to fail again on every
-    /// restart forever.
+    /// The rejoin is attempted before anything is retired, so what gets
+    /// retired is decided by the conversation actually held. A generation whose
+    /// resume fails is tombstoned and the next is opened with nothing to
+    /// continue, rather than failing again on every restart.
     pub(super) fn open_conversation(
         &self,
         npc_id: u64,
-        day: u64,
-        chapter: u64,
         persona: &Persona<'_>,
         mode: Mode,
     ) -> anyhow::Result<Live> {
-        let id = conversation_id(npc_id, day, chapter);
         let mut cfg = self.base_config.clone();
         cfg.context_window_turns = CONTEXT_WINDOW_TURNS;
-        // **The mind's own schema, when there is one.**
-        //
-        // This was a rendered copy for a long time, and the comment here said
-        // why: under the schema the checkpoint opened `<think>` and never closed
-        // it, so a turn ran to `max_response_tokens` and was discarded whole as
-        // reasoning — a decode that reasons forever is a successful decode, so
-        // every tick produced no acts and logged no error. Three suppressions
-        // were tried and none held: the `no_think` glue, `thinking_effort: off`,
-        // and the `ThinkMode::Off` close budget in the sampling config.
-        //
-        // **None of those three is the mechanism that works.** All are requests —
-        // a marker this family does not honour, a selector, and a budget that
-        // caps a runaway rather than preventing one. What holds is a steering
-        // stencil bound to the decoded `<think>` token, which makes the block
-        // unrepresentable rather than discouraged; `compile_act_loop` carries it
-        // and [`Self::grammar_for`] has been putting it on every turn since.
-        // The rendered prompt was working around a fault that had already been
-        // fixed underneath it.
-        //
-        // Falling back to the rendered copy when there is no mind is not a dual
-        // path kept alive for safety — a daemon with no `projection.yaml` has no
-        // schema to open against, and the copy is the only prompt there is.
+        // The mind's own schema when there is one; a daemon with no
+        // `projection.yaml` has no schema to open against, and the rendered
+        // copy is the only prompt there is. The same envelope
+        // `compile_act_loop` compiles, so what the prompt shows a character is
+        // what the grammar will hold it to.
         let under = self.projected();
         let (system, projected) = match under.as_ref() {
             Some(p) => (p.prompt.clone(), Some(p)),
-            // The same envelope `compile_act_loop` compiles, so what the prompt
-            // shows a character is what the grammar will hold it to.
             None => (
                 prompt::build(
                     persona,
@@ -148,208 +142,226 @@ impl Minds {
             Some(p) => p.frame.clone(),
             None => frame_fingerprint(&system),
         };
+        // Resumed against the same schema it is held under: a conversation
+        // minted on the projection and rejoined on the synthetic one would
+        // carry a different prompt under the same fingerprint.
+        let resume = |timeline: TimelineId| match projected {
+            Some(p) => self.engine.resume_conversation_with_projection(
+                timeline,
+                &system,
+                self.scoped_for(&p.builder, npc_id),
+                cfg.clone(),
+            ),
+            None => self
+                .engine
+                .resume_conversation(timeline, &system, cfg.clone()),
+        };
 
-        let rejoined = resumable(&self.engine, &id, &frame).and_then(|timeline| {
-            let engine = &self.engine;
-            // Resumed against the same schema it was opened under. A conversation
-            // minted on the projection and rejoined on the synthetic one would
-            // carry a different prompt under the same fingerprint, which is the
-            // one thing the fingerprint exists to make impossible.
-            let resumed = match projected {
-                Some(p) => engine.resume_conversation_with_projection(
-                    timeline,
-                    &system,
-                    self.scoped_for(&p.builder, npc_id),
-                    cfg.clone(),
-                ),
-                None => engine.resume_conversation(timeline, &system, cfg.clone()),
-            };
-            match resumed {
+        let held = self.held(npc_id);
+        let plan = trunk::opening(&held, &frame);
+        let left: Vec<(TimelineId, String)> = trunk::left_behind(&held, &plan)
+            .into_iter()
+            .map(|tl| (tl, format!("npc {npc_id}'s day conversation {tl}")))
+            .chain(
+                self.engine
+                    .conversations_with_conv_id_prefix(&narrators_of(npc_id)),
+            )
+            .collect();
+
+        // Whether the trunk is new: a rejoined one already holds the sections
+        // its last turns carried, and reconciles against them.
+        let (mut sequence, fresh) = match plan {
+            Opening::Rejoin {
+                timeline,
+                generation,
+            } => match resume(timeline) {
                 Ok(sequence) => {
-                    let depth = engine.timeline_turn_count(timeline);
-                    let watermark = retention::resume_watermark(engine, timeline, depth);
                     tracing::info!(
-                        depth,
-                        watermark,
-                        "conversation {id} rejoined — the character carries on from where it \
-                         stopped rather than starting over beside its own history"
+                        depth = self.engine.timeline_turn_count(timeline),
+                        "npc {npc_id}: trunk generation {generation} rejoined — the character \
+                         carries on from where it stopped"
                     );
-                    Some((sequence, watermark))
+                    (sequence, false)
                 }
                 Err(e) => {
                     tracing::warn!(
-                        "conversation {id} could not be rejoined: {e:?} — it is superseded below \
-                         and a fresh one is opened in its place"
+                        "npc {npc_id}: trunk generation {generation} could not be rejoined: {e:?} \
+                         — it is retired, and the next generation starts with nothing to continue"
                     );
-                    None
+                    retire_all(
+                        &self.engine,
+                        &[(timeline, trunk::trunk_id(npc_id, generation))],
+                    );
+                    let sequence = self.mint(&system, projected, npc_id, cfg.clone())?;
+                    self.tag(npc_id, &sequence, generation + 1, &frame);
+                    (sequence, true)
                 }
-            }
-        });
-
-        // **Retire everything else this character left behind.**
-        //
-        // Its conversations are all named `npc-<id>-day-<n>`, so its whole
-        // history in the log is exactly the timelines carrying that prefix —
-        // yesterday's, and every generation a previous process abandoned. None
-        // of them will be read again now that today's is in hand.
-        //
-        // The same move zend makes when it re-ingests a file and supersedes the
-        // old conversation (`code_read`): tombstone it, and compaction drops its
-        // records wholesale.
-        retire_superseded(
-            &self.engine,
-            npc_id,
-            rejoined.as_ref().map(|(s, _)| s.timeline_id()),
-        );
-
-        if let Some((sequence, watermark)) = rejoined {
-            return Ok(Live {
-                sequence,
-                mission: Carried::new(false),
-                journal: Carried::new(false),
-                channels: Carried::new(false),
-                journal_record: String::new(),
-                day,
-                chapter,
-                id,
-                // Not zero: a conversation this deep has already retired its
-                // tail, and re-walking it from the bottom would cost the first
-                // few hundred turns of the restart. See
-                // [`retention::resume_watermark`].
-                retired_through: watermark,
-                pending: Vec::new(),
-            });
-        }
-
-        let sequence = {
-            let engine = &self.engine;
-            match projected {
-                // Its own dreams and nobody else's, a few lines deep — a turn
-                // in the room is reminded of one when something resonates.
-                Some(p) => engine.new_conversation_with_projection(
-                    &system,
-                    self.scoped_for(&p.builder, npc_id),
-                    p.layer,
-                    p.group,
-                    cfg,
-                )?,
-                None => engine.new_conversation(&system, cfg)?,
+            },
+            Opening::Mint {
+                generation,
+                continues,
+            } => {
+                let continued = continues.and_then(|parent| {
+                    let continued =
+                        resume(parent)
+                            .map_err(anyhow::Error::from)
+                            .and_then(|mut p| {
+                                self.settle_forks(npc_id, &mut p);
+                                Ok(p.fork_source().continuation()?)
+                            });
+                    match continued {
+                        Ok(sequence) => {
+                            tracing::info!(
+                                "npc {npc_id}: trunk generation {generation} opened under a new \
+                                 frame, continuing {parent} from its last sealed turn"
+                            );
+                            Some(sequence)
+                        }
+                        Err(e) => {
+                            tracing::warn!(
+                                "npc {npc_id}: {parent} could not be continued: {e:#} — trunk \
+                                 generation {generation} starts with nothing behind it"
+                            );
+                            None
+                        }
+                    }
+                });
+                let sequence = match continued {
+                    Some(sequence) => sequence,
+                    None => self.mint(&system, projected, npc_id, cfg.clone())?,
+                };
+                self.tag(npc_id, &sequence, generation, &frame);
+                (sequence, true)
             }
         };
-        let timeline = sequence.timeline_id();
-        {
-            let engine = &self.engine;
-            // **The derived id, given to the substrate.** Minting it and keeping
-            // it in this struct made it a log label and nothing else: the
-            // timeline went into the redo log anonymous, so nothing downstream
-            // could attribute a day's turns to the character that lived them.
-            if let Err(e) = engine.set_conversation_conv_id(timeline, &id) {
-                tracing::warn!(
-                    "conversation {id} could not be named in the log: {e:?} — its turns will not \
-                     be attributable to this character"
-                );
-            }
-            // **What makes the next restart able to find this again.**
-            //
-            // The fingerprint is the shape and the name is what is searched on,
-            // and they are written in that order deliberately: the name is the
-            // commit marker, so a conversation `resumable` can find is one whose
-            // fingerprint is already down. Written the other way, a crash
-            // between the two writes would leave a conversation findable by name
-            // with nothing to check it against — which is the one state that
-            // would have to be guessed about rather than decided.
-            //
-            // A conversation missing either tag is simply never rejoined, which
-            // is the behaviour there was before this. A failed tag therefore
-            // costs continuity, not correctness.
-            for (key, value) in [
-                (META_FRAME, frame.as_str()),
-                (META_CONVERSATION, id.as_str()),
-            ] {
-                if let Err(e) = engine.set_conversation_metadata(timeline, key, value) {
-                    tracing::warn!(
-                        "conversation {id} could not be tagged {key}: {e:?} — a restart will open \
-                         a new conversation rather than rejoining this one"
-                    );
-                }
-            }
-        }
+        retire_all(&self.engine, &left);
+        self.settle_forks(npc_id, &mut sequence);
         Ok(Live {
             sequence,
-            mission: Carried::new(true),
-            journal: Carried::new(true),
-            channels: Carried::new(true),
+            mission: Carried::new(fresh),
+            journal: Carried::new(fresh),
+            channels: Carried::new(fresh),
             journal_record: String::new(),
-            day,
-            chapter,
-            id,
-            retired_through: 0,
             pending: Vec::new(),
         })
     }
 
-    /// This character's conversation for `(day, chapter)`, and the day it rolled
-    /// over from when it did: the one it holds when it belongs to them, and
-    /// otherwise one opened in its place, the one it held retired first.
+    /// A conversation with nothing behind it, on the schema it is held under.
+    fn mint(
+        &self,
+        system: &str,
+        projected: Option<&Arc<Projected>>,
+        npc_id: u64,
+        cfg: SequenceConfig,
+    ) -> anyhow::Result<Sequence> {
+        Ok(match projected {
+            // Its own dreams and nobody else's, a few lines deep — a turn in
+            // the room is reminded of one when something resonates.
+            Some(p) => self.engine.new_conversation_with_projection(
+                system,
+                self.scoped_for(&p.builder, npc_id),
+                p.layer,
+                p.group,
+                cfg,
+            )?,
+            None => self.engine.new_conversation(system, cfg)?,
+        })
+    }
+
+    /// Name a new trunk generation in the log, and tag it so the next restart
+    /// can find it.
     ///
-    /// **The day boundary is checked here rather than on a timer**, because a
-    /// timer fires on host-elapsed time and would be wrong the moment the
-    /// narrative clock is paused, jumped or re-paced — all of which the console
-    /// can do at any moment. **And the mission boundary.** A mission handed in
-    /// closes a chapter — the table's routines excepted, see `Missions::close`:
-    /// the next starts in a conversation of its own, the journal carrying the
-    /// work across, so a stretch that went badly — Makers once spent hours
-    /// telling each other there was nothing left to do — ends with the work it
-    /// went badly on.
+    /// The fingerprint is the shape and the name is what is searched on, and
+    /// they are written in that order deliberately: the name is the commit
+    /// marker, so a generation [`Self::held`] finds is one whose fingerprint is
+    /// already down. A failed tag costs continuity, not correctness — the
+    /// generation is simply continued by the next rather than rejoined.
+    fn tag(&self, npc_id: u64, sequence: &Sequence, generation: u32, frame: &str) {
+        let timeline = sequence.timeline_id();
+        let id = trunk::trunk_id(npc_id, generation);
+        if let Err(e) = self.engine.set_conversation_conv_id(timeline, &id) {
+            tracing::warn!("{id} could not be named in the log: {e:?}");
+        }
+        for (key, value) in [(META_FRAME, frame), (META_CONVERSATION, id.as_str())] {
+            if let Err(e) = self.engine.set_conversation_metadata(timeline, key, value) {
+                tracing::warn!(
+                    "{id} could not be tagged {key}: {e:?} — a restart will continue it with the \
+                     next generation rather than rejoining it"
+                );
+            }
+        }
+    }
+
+    /// Merge into `trunk` what a restart left of its forks: the merge it had
+    /// recorded and not finished, then every fork of it that a request was
+    /// being worked on, with what it sealed. Their requests are not taken up on
+    /// them again: a request still unanswered on its thread is a fresh fork's,
+    /// which finds this one's work right behind the head
+    /// (`docs/fork_and_merge.md` §3).
+    pub(super) fn settle_forks(&self, npc_id: u64, trunk: &mut Sequence) {
+        match trunk.finish_pending_merge() {
+            Ok(Some(merged)) => tracing::info!(
+                "npc {npc_id}: an unfinished merge of {} was finished",
+                merged.fork
+            ),
+            Ok(None) => {}
+            Err(e) => tracing::warn!(
+                "npc {npc_id}: an unfinished merge could not be finished: {e:#} — the forks it \
+                 would have placed wait for the next restart"
+            ),
+        }
+        let forks: Vec<TimelineId> = self
+            .engine
+            .find_conversations_by_metadata(
+                Substrate::FORKED_FROM_KEY,
+                &trunk.timeline_id().raw().to_string(),
+            )
+            .into_iter()
+            .filter(|tl| {
+                self.engine
+                    .conversation_metadata_value(*tl, META_REQUEST)
+                    .is_some()
+                    && !self.is_working(*tl)
+            })
+            .collect();
+        for fork in forks {
+            match trunk.merge_fork(fork) {
+                Ok(merged) => tracing::info!(
+                    "npc {npc_id}: request fork {fork} left by a restart was merged, turns {:?}",
+                    merged.fork_turns
+                ),
+                Err(e) => tracing::warn!(
+                    "npc {npc_id}: request fork {fork} left by a restart could not be merged: \
+                     {e:#}"
+                ),
+            }
+        }
+    }
+
+    /// This character's trunk, opened on its first turn here.
     ///
-    /// **One opening a character at a time.** The character's own turn and a
-    /// trial put to it both open its conversation here, so a trial on a
-    /// character that is resumed as it opens never adopts a second conversation
-    /// over the first's slot. Only the opening is held; each character opens on
-    /// its own.
+    /// **One opening a character at a time.** The character's own turn, a
+    /// trial put to it and a request forked from it all open its trunk here,
+    /// so two of them arriving together never adopt a second conversation over
+    /// the first's slot. Only the opening is held; each character opens on its
+    /// own.
     pub(super) async fn resident_for(
         &self,
         npc_id: u64,
-        day: u64,
-        chapter: u64,
         persona: &Persona<'_>,
         mode: Mode,
-    ) -> anyhow::Result<(Arc<Resident>, Option<(u64, u64)>)> {
+    ) -> anyhow::Result<Arc<Resident>> {
         let lock = Arc::clone(
             self.openings
                 .pin()
                 .get_or_insert_with(npc_id, || Arc::new(ConversationLock::new(()))),
         );
         let _opening = lock.lock().await;
-        let Some(current) = self.resident_of(npc_id) else {
-            let live = self.open_conversation(npc_id, day, chapter, persona, mode)?;
-            return Ok((self.adopt(npc_id, live), None));
-        };
-        let (from, from_chapter) = {
-            let l = current.conversation.lock().await;
-            (l.day, l.chapter)
-        };
-        if from == day && from_chapter == chapter {
-            return Ok((current, None));
+        if let Some(current) = self.resident_of(npc_id) {
+            return Ok(current);
         }
-        if from_chapter != chapter {
-            tracing::info!(
-                npc_id,
-                from = from_chapter,
-                to = chapter,
-                "a mission was handed in — a new conversation for the next"
-            );
-        }
-        // Tombstone, not delete. The turns stay in the redo log; what changes is
-        // that they stop being selected by default.
-        if let Some(l) = self.release(npc_id) {
-            retire(&self.engine, &*l.conversation.lock().await);
-        }
-        let live = self.open_conversation(npc_id, day, chapter, persona, mode)?;
-        Ok((
-            self.adopt(npc_id, live),
-            (from != day).then_some((from, day)),
-        ))
+        let live = self.open_conversation(npc_id, persona, mode)?;
+        Ok(self.adopt(npc_id, live))
     }
 
     /// Let a character's conversation go without retiring it, because the
@@ -369,7 +381,7 @@ impl Minds {
         self.release(npc_id).is_some()
     }
 
-    /// Retire a character's conversation, because the character is gone.
+    /// Retire a character's conversations, because the character is gone.
     ///
     /// **On delete only, and deliberately not on shutdown.** A tombstone is the
     /// record that a conversation is finished, and a daemon stopping is not that
@@ -377,20 +389,31 @@ impl Minds {
     /// would make [`Minds::open_conversation`]'s rejoin unreachable, since the
     /// lookup it runs on excludes tombstoned timelines by design.
     ///
-    /// Returns how many conversations with a party it retired.
+    /// Returns how many conversations it retired.
     pub async fn retire_npc(&self, npc_id: u64) -> usize {
         // Taken out of the map first, then locked: a character mid-decode is
         // awaited rather than tombstoned underneath.
-        let gone = self.release(npc_id);
-        if let Some(l) = gone {
-            retire(&self.engine, &*l.conversation.lock().await);
+        if let Some(l) = self.release(npc_id) {
+            drop(l.conversation.lock().await);
         }
         // What it was opened and tried under goes with it.
         self.openings.pin().remove(&npc_id);
         self.trial_selections.pin().remove(&npc_id);
-        // Its conversations too, of every party and generation (§4.1).
-        self.retire_talks(npc_id)
+        self.forget_conversations(npc_id) + self.retire_talks(npc_id)
     }
+
+    /// What this character's trunk is forked from, as of its last sealed turn
+    /// — without waiting on a turn in progress (`docs/fork_and_merge.md` §4).
+    pub(super) fn fork_source_of(&self, resident: &Resident) -> Arc<ForkSource> {
+        resident.forker.load_full()
+    }
+}
+
+/// The prefix a character's narrator threads are named under. A narrator
+/// thread is never rejoined — its prose is derived and cheaply rebuilt — so
+/// every one a previous process left is retired when the trunk opens.
+fn narrators_of(npc_id: u64) -> String {
+    format!("narrator-{npc_id}-day-")
 }
 
 /// A fingerprint of the frame a character thinks under.
@@ -399,7 +422,7 @@ impl Minds {
 /// decides what a turn in it looks like: who the character is, which acts
 /// exist, what a call to one is spelled as. Change any of them and a history
 /// written before the change is a history the character can no longer produce —
-/// see [`Minds::open_conversation`] for why that is a reason not to rejoin it.
+/// see [`Minds::open_conversation`] for what is done about that.
 ///
 /// `frame` is the rendered prompt for a daemon with no mind, and
 /// [`crate::engine::schema::frame`] under the projection.
@@ -413,144 +436,29 @@ pub fn frame_fingerprint(frame: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-/// The live conversation named `id` and written under `frame`, if there is one.
-///
-/// The lookup is indexed and already excludes tombstoned timelines, so "a
-/// conversation that was retired" and "no conversation" are the same answer
-/// here — which is what makes retiring one the way to refuse a resume.
-///
-/// A name match under a *different* frame is passed over and logged, because
-/// that is the case an operator needs to see: it looks identical from outside to
-/// a character that simply had no history, and the reason it had none is
-/// something they just changed.
-///
-/// More than one candidate should not happen — the name is derived from
-/// `(npc_id, day)` and every open supersedes the rest — so the deepest is taken
-/// rather than the first, which makes the choice deterministic instead of
-/// dependent on lookup order. The others are retired by
-/// [`retire_superseded`] on the way past.
-pub(super) fn resumable(
-    engine: &Arc<ConversationEngine>,
-    id: &str,
-    frame: &str,
-) -> Option<TimelineId> {
-    let mut best: Option<(u64, TimelineId)> = None;
-    for timeline in engine.find_conversations_by_metadata(META_CONVERSATION, id) {
-        match engine.conversation_metadata_value(timeline, META_FRAME) {
-            Some(under) if under == frame => {}
-            Some(_) => {
-                tracing::info!(
-                    "conversation {id} was written under a different frame — superseded rather \
-                     than rejoined, because a history this character could no longer produce \
-                     reads worse than no history at all"
-                );
-                continue;
-            }
-            // Named but never fingerprinted, which the tag order makes
-            // unreachable: the name is written second precisely so that finding
-            // one means the fingerprint is already down. Reported rather than
-            // folded in with a mismatch, because the two mean different things —
-            // a mismatch is a prompt that changed, this is a write that tore.
-            None => {
-                tracing::warn!(
-                    "conversation {id} carries a name but no frame fingerprint — superseded, \
-                     since there is nothing to decide against"
-                );
-                continue;
-            }
-        }
-        let depth = engine.timeline_turn_count(timeline);
-        if best.is_none_or(|(deepest, _)| depth > deepest) {
-            best = Some((depth, timeline));
-        }
-    }
-    best.map(|(_, timeline)| timeline)
-}
-
-/// Retire every conversation this character has left behind, except `keep`.
-///
-/// **A character's conversations are named `npc-<id>-day-<n>`** by
-/// [`conversation_id`], so its whole history in the log is exactly the
-/// timelines carrying that prefix. Opening today's supersedes all of them —
-/// yesterday's, and every generation a previous process abandoned.
-///
-/// `keep` is the one this process just rejoined, and is the only conversation
-/// that survives. It is passed as the timeline rather than looked up by name
-/// because the two can disagree: a resume that *failed* has a matching name and
-/// must still be retired, or it stays live and fails again on every restart.
-///
-/// The prefix, rather than the metadata tag [`resumable`] searches on: every
-/// conversation ever opened has a `conv_id`, where only those opened since the
-/// tag existed carry the tag. Sweeping on the name is what lets this retire a
-/// backlog it did not write.
-///
-/// The lookup is prefix-scoped in the substrate rather than a filter over
-/// [`ConversationEngine::known_conversations`], which materialises every
-/// conversation the workspace has ever held — tombstoned included, since that
-/// call feeds a sidebar. Retirement bounds the live set, not the registry, so
-/// that list only grows; this one is the size of one character's history.
-///
-/// Already-tombstoned timelines are excluded by the lookup, which is what makes
-/// this affordable to run on every conversation open rather than once at boot:
-/// a character woken for the first time today retires the whole backlog, and
-/// every wake after that finds nothing to do.
+/// Tombstone each of `timelines`, named for the log by the second of each pair.
 ///
 /// Failure is logged, never propagated — a tombstone that did not land leaves
 /// bulk on disk, and refusing to let a character think over its bookkeeping
 /// would be far worse.
 ///
 /// Returns how many it retired.
-pub(super) fn retire_superseded(
-    engine: &Arc<ConversationEngine>,
-    npc_id: u64,
-    keep: Option<TimelineId>,
-) -> usize {
-    // Both the action conversations and their narrator threads, by their two
-    // conv-id namespaces. The narrator thread is never rejoined — its prose is
-    // derived and cheaply rebuilt — so every stale narrator generation goes,
-    // and only the just-rejoined action timeline (`keep`) is spared.
-    let stale: Vec<(TimelineId, String)> = [
-        format!("npc-{npc_id}-day-"),
-        format!("narrator-{npc_id}-day-"),
-    ]
-    .iter()
-    .flat_map(|prefix| engine.conversations_with_conv_id_prefix(prefix))
-    .filter(|(tl, _)| Some(*tl) != keep)
-    .collect();
-    if stale.is_empty() {
-        return 0;
-    }
+fn retire_all(engine: &Arc<ConversationEngine>, timelines: &[(TimelineId, String)]) -> usize {
     let mut retired = 0;
-    for (tl, conv) in &stale {
+    for (tl, conv) in timelines {
         match engine.tombstone_timeline(*tl) {
             Ok(()) => retired += 1,
             Err(e) => tracing::warn!(
-                "superseded conversation {conv} could not be retired: {e:?} — its turns stay \
-                 live in the log and nothing will ever read them"
+                "{conv} could not be retired: {e:?} — its turns stay live in the log and nothing \
+                 will read them"
             ),
         }
     }
     if retired > 0 {
         tracing::info!(
             retired,
-            "retired conversations this character had left behind; their turns are now \
-             reclaimable"
+            "conversations retired; their turns are now reclaimable"
         );
     }
     retired
-}
-
-/// Tombstone a conversation's timeline.
-///
-/// Failure is logged, never propagated. A tombstone that did not land leaves
-/// yesterday's turns selectable — untidy, and strictly better than refusing to
-/// open today's conversation over it.
-pub(super) fn retire(engine: &Arc<ConversationEngine>, l: &Live) {
-    match engine.tombstone_timeline(l.sequence.timeline_id()) {
-        Ok(()) => tracing::info!("conversation {} retired (tombstoned)", l.id),
-        Err(e) => tracing::warn!(
-            "conversation {} could not be tombstoned: {e:?} — yesterday stays selectable",
-            l.id
-        ),
-    }
 }

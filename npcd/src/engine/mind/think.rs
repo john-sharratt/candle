@@ -1,15 +1,14 @@
 //! Runs one thinking step for a character: its reads in, its acts out.
 //!
 //! A tick brings the character's mission and journal sections in line, chooses
-//! what its turn may reach from where it stands, and decodes one turn under its
-//! own lock, with the answers to its last acts at the head. Errors are returned
-//! rather than swallowed, because a failed decode and a character that chose to
-//! do nothing both yield no acts, and the caller must be able to tell them
-//! apart. A day or mission boundary starts a new conversation. Turns that fall
-//! below the horizon are tombstoned after the conversation's lock is released,
-//! so a failed write catches up on a later turn instead of stranding turns.
-//! The outcomes of the acts are held for the next turn, so they are never
-//! delivered into a conversation that did not ask the questions.
+//! what its turn may reach from where it stands, and decodes one turn of its
+//! trunk under its own lock, with the answers to its last acts at the head.
+//! Errors are returned rather than swallowed, because a failed decode and a
+//! character that chose to do nothing both yield no acts, and the caller must
+//! be able to tell them apart. Once the turn has sealed, what the trunk is
+//! forked from is taken again, so a request arriving during its next turn forks
+//! from this one. The outcomes of the acts are held for the next turn, so they
+//! are never delivered into a conversation that did not ask the questions.
 
 use super::*;
 
@@ -21,15 +20,6 @@ pub(super) const SEAL_WAIT: Duration = Duration::from_secs(20);
 #[derive(Debug, Default)]
 pub struct Thought {
     pub parsed: Parsed,
-    /// Set when this tick opened a new day's conversation.
-    pub rolled_over: Option<(u64, u64)>,
-    /// How many turns this tick retired from the log.
-    ///
-    /// Reported rather than silent so an operator watching the pulse can see
-    /// retention working — a log that quietly stops growing looks identical to
-    /// one that quietly stopped being written. Ordinarily one; more than one
-    /// means a gap was being closed.
-    pub retired: u32,
     /// The curated third-person prose the character actually read this tick — the
     /// narrator's rendering of the events, or empty on a quiet tick with nothing
     /// to narrate. Reported so the pulse view shows what went to the model rather
@@ -44,30 +34,20 @@ impl Minds {
     /// character that chose to do nothing produce the same empty act list, and
     /// the caller has to be able to tell them apart — Pulse renders them
     /// differently, and it should.
-    // Each is a different axis of one turn: who, as what, in what mode, on what
-    // day, given what arrived, and from what the room offers. Bundling them into
-    // a struct would name the bundle rather than the axes and hide that every
-    // caller must supply all of them — which is the property that matters.
-    #[allow(clippy::too_many_arguments)]
     pub async fn think(
         &self,
         npc_id: u64,
         persona: &Persona<'_>,
         mode: Mode,
-        day: u64,
-        chapter: u64,
         events: &[Event],
         within: &tools::Within,
     ) -> anyhow::Result<Thought> {
         let mut thought = Thought::default();
 
-        // This character's conversation for the day and chapter: the one it
-        // holds, or one opened in its place — see `Minds::resident_for`, which a
-        // trial opens through too.
-        let (resident, rolled_over) = self
-            .resident_for(npc_id, day, chapter, persona, mode)
-            .await?;
-        thought.rolled_over = rolled_over;
+        // This character's trunk: the one it holds, or opened on its first turn
+        // here — see `Minds::resident_for`, which a trial and a fork open
+        // through too.
+        let resident = self.resident_for(npc_id, persona, mode).await?;
 
         // **The answers to last turn's acts, then everything that has happened
         // since — one message.**
@@ -119,7 +99,7 @@ impl Minds {
             tags: vec![dreams::tag(npc_id)],
             ..Default::default()
         };
-        let (response, timeline, watermark) = {
+        let response = {
             // The async guard is DESIGNED to live across this await (module
             // *Locking* note): it is what makes one turn at a time per
             // character true while the rest of the cast decodes concurrently.
@@ -167,6 +147,8 @@ impl Minds {
                 .sequence
                 .send_turn_with_options_async(&perception, options)
                 .await?;
+            // Sealed: a request from here on forks from this turn.
+            resident.forker.store(Arc::new(live.sequence.fork_source()));
             // **Whether a dream reached this turn**, said in the log whenever
             // one did. A dream is only worth having if it comes back, and it
             // comes back by winning the gather rather than by being pasted in —
@@ -237,43 +219,8 @@ impl Minds {
                     );
                 }
             }
-            (response, live.sequence.timeline_id(), live.retired_through)
+            response
         };
-        // **Retire whatever now sits below the horizon.**
-        //
-        // On the insert rather than on a timer: a turn is the only thing that
-        // pushes another one out, so the moment one lands is exactly when the
-        // question has a new answer. The sweep looks *back* rather than
-        // assuming one turn fell out since last time, which is what makes a
-        // failed write or a restarted daemon catch up instead of stranding
-        // those turns below the horizon for good.
-        //
-        // The conversation's own lock is released first: retiring writes the
-        // substrate, and holding the conversation across it would put this
-        // character's next turn behind its own bookkeeping.
-        if let Some(keep) = self.keep_turns {
-            let settled = {
-                let engine = &self.engine;
-                // **The substrate's count, not the sequence's.**
-                //
-                // `Sequence::turn_count` counts a user and an assistant message
-                // separately and starts from zero whenever a process opens a
-                // fresh sequence; turn *indices* advance once per exchange. A
-                // horizon from that counter therefore runs at twice the rate of
-                // the turns it indexes — measured live, `turn_count=65` gave
-                // `horizon=0` and by 65 exchanges the horizon had passed the
-                // last real turn, retiring the whole conversation. `keep_turns:
-                // 64` came to mean keep nothing.
-                let depth = engine.timeline_turn_count(timeline);
-                Some(retention::retire_expired(
-                    engine, timeline, depth, keep, watermark,
-                ))
-            };
-            if let Some((through, retired)) = settled {
-                resident.conversation.lock().await.retired_through = through;
-                thought.retired = retired;
-            }
-        }
         thought.parsed = act::parse(&response.text, &act_specs(Catalog::ROOM, within));
         Ok(thought)
     }

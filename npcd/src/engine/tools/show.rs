@@ -324,19 +324,28 @@ pub fn show_none(selection: &mut SelectionState) {
     selection.select_all(COLLECTION, Vec::<String>::new());
 }
 
-/// The act `t` is for a character standing *here*: an ordered body's
-/// mission acts in place of the agenda's of the same names
-/// ([`agenda::ordered`]), and every other act as it is.
+/// The act `t` is for a character standing *here*: a fork's acts in place of
+/// the catalog's of the same names on a fork's turn ([`fork_acts`]), an
+/// ordered body's mission acts in place of the agenda's ([`agenda::ordered`]),
+/// and every other act as it is.
 pub fn variant(t: &'static Tool, within: &Within) -> &'static Tool {
+    if within.fork {
+        if let Some(own) = fork_acts::counterpart(t.name) {
+            return own;
+        }
+    }
     match within.orders && agenda::is_mine(t.name) {
         true => ordered::counterpart(t.name).unwrap_or(t),
         false => t,
     }
 }
 
-/// The prompt member `t` is installed under: its name, or for an ordered
-/// mission act, a member of its own beside the agenda's.
+/// The prompt member `t` is installed under: its name, or for a fork's act or
+/// an ordered mission act, a member of its own beside the catalog's.
 pub fn member_of(t: &Tool) -> String {
+    if fork_acts::is_fork_act(t) {
+        return format!("{COLLECTION}/{}", fork_acts::member(t.name));
+    }
     match ordered::is_ordered(t) {
         true => format!("{COLLECTION}/{}", ordered::member(t.name)),
         false => member(t.name),

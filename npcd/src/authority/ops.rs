@@ -19,9 +19,11 @@ use crate::discord::world::record::Guild;
 use crate::engine::mission::{Mission, StepOutcome};
 use crate::engine::runtime::MessageSent;
 use crate::sim::phone::{Origin, Who};
+use crate::sim::terminals::fork_holder;
 
 /// Where an act came from (`docs/npc_conversations.md` §7.1): the
-/// character's mind loop, or one of its conversations, with the party.
+/// character's mind loop, one of its conversations, or a fork of its trunk
+/// working somebody's request — each but the mind's with the party.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "from", rename_all = "snake_case")]
 pub enum ActSource {
@@ -29,6 +31,30 @@ pub enum ActSource {
     Mind,
     /// A conversation with `party`: a body id or an account handle.
     Talk { party: String },
+    /// A fork of the character's trunk working `party`'s request
+    /// (`docs/fork_and_merge.md` §3): `fork` is its timeline, which holds a
+    /// terminal connection of its own (§11.4).
+    Fork { party: String, fork: u64 },
+}
+
+impl ActSource {
+    /// Whose request the act was made for: the party of a conversation or a
+    /// fork, and nobody's for the mind's own loop.
+    pub fn party(&self) -> Option<&str> {
+        match self {
+            ActSource::Mind => None,
+            ActSource::Talk { party } | ActSource::Fork { party, .. } => Some(party),
+        }
+    }
+
+    /// Who holds the terminal connection an act of `body`'s mind works: the
+    /// fork that made it, or the body itself.
+    pub fn holder(&self, body: &str) -> String {
+        match self {
+            ActSource::Fork { fork, .. } => fork_holder(body, *fork),
+            ActSource::Mind | ActSource::Talk { .. } => body.to_string(),
+        }
+    }
 }
 
 /// The line the lease holder voiced for a phone act

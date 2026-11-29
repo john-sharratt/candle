@@ -150,46 +150,6 @@ fn talk_target(builder: &Builder) -> Option<(LayerId, GroupId)> {
     Some((layer.id, group.id))
 }
 
-/// How many turns the mind's schema asks to keep verbatim in the redo log.
-///
-/// `None` when the mind declares no `turn_retention`, which keeps every turn —
-/// the behaviour every deployment had before this existed, and the right default
-/// for a conversation that ends.
-///
-/// Read straight from the YAML rather than through [`Builder`], because this is
-/// a property of the *daemon's* storage rather than of the projection: the
-/// schema decides what a turn is composed from, and this decides how long the
-/// log carries one. Threading it through the builder would put a storage policy
-/// in the vocabulary of prompt composition, where nothing else in the schema
-/// would ever read it.
-///
-/// A malformed value is a warning and a `None`, on the same reasoning as
-/// [`build`]: a typo should cost retention, not the daemon.
-pub fn turn_retention(mind: Option<&MindFiles>) -> Option<u64> {
-    let yaml = mind?.read("projection.yaml")?;
-    let doc: serde_yaml::Value = serde_yaml::from_str(&yaml).ok()?;
-    let block = doc.get("turn_retention")?;
-    match block.get("keep_turns").and_then(|v| v.as_u64()) {
-        Some(n) if n > 0 => Some(n),
-        Some(_) => {
-            tracing::warn!(
-                "turn_retention.keep_turns is 0 in {} — a conversation that keeps no turns \
-                 would retire what it just said, so retention is off",
-                "projection.yaml"
-            );
-            None
-        }
-        None => {
-            tracing::warn!(
-                "turn_retention in {} has no numeric `keep_turns` — retention is off and the \
-                 log will grow without bound",
-                "projection.yaml"
-            );
-            None
-        }
-    }
-}
-
 /// The user turns a reflection sends, as the mind authors them.
 ///
 /// **Content, not code.** The exact wording of these decides what a character
@@ -257,10 +217,9 @@ const QUESTION_TWO_SLOTS: [&str; 2] = [DOMAIN_SLOT, AXES_SLOT];
 /// something built in, because a built-in copy is the divergence
 /// [`ReflectionTurns`] exists to have removed. The route says so.
 ///
-/// Read straight from the YAML rather than through [`Builder`] for the same
-/// reason as [`turn_retention`]: these are user turns the engine sends, not
-/// system-prompt composition, and nothing in the schema's own vocabulary would
-/// ever read them.
+/// Read straight from the YAML rather than through [`Builder`]: these are user
+/// turns the engine sends, not system-prompt composition, and nothing in the
+/// schema's own vocabulary would ever read them.
 pub fn reflection(mind: Option<&MindFiles>) -> Option<ReflectionTurns> {
     let yaml = mind?.read("projection.yaml")?;
     let doc: serde_yaml::Value = serde_yaml::from_str(&yaml).ok()?;

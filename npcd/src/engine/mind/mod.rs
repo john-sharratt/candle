@@ -1,23 +1,26 @@
 //! A character's live conversation, and the decode that turns its perception
 //! into acts.
 //!
-//! Each character holds one conversation per day, named from its id and the day
-//! and recorded on the substrate. A restart rejoins that conversation when it
-//! was written under the frame the process now runs, so its turns and carried
-//! state come back. A day's rollover tombstones the conversation, which leaves
-//! its turns reachable by the gather but no longer selected by default. Each
-//! conversation sits behind its own async lock, held across a decode, so one
-//! turn per character runs at a time while the rest of the cast decodes beside
-//! it. The sequence is windowed to a bounded tail of turns, because the
-//! substrate holds the rest and the gather decides what is relevant.
+//! Each character lives in one conversation, its **trunk**, named from its id
+//! and recorded on the substrate (`docs/fork_and_merge.md` §11.3). A restart
+//! rejoins it when it was written under the frame the process now runs, so its
+//! turns and carried state come back; it does not roll with the day, and keeps
+//! every turn. Each trunk sits behind its own async lock, held across a decode,
+//! so one turn per character runs at a time while the rest of the cast decodes
+//! beside it. The sequence is windowed to a bounded tail of turns, because the
+//! substrate holds the rest and the gather decides what is relevant. A request
+//! is worked on a **fork** of the trunk, made without that lock and merged back
+//! behind the trunk's head.
 //!
-//! - `conversation`: the day's conversation, its rejoin and its retirement.
+//! - `conversation`: the trunk, its rejoin, and the forks a restart left.
+//! - `fork`: a request's fork — opened, turned and merged.
 //! - `journaling`: writing, folding and restoring the journal.
 //! - `mind_schema`: the frame a turn is held under and its act grammar.
 //! - `perception`: what a turn reads back, answers first.
 //! - `reflecting`: reflections and dreams, each in its own conversation.
 //! - `think`: one thinking step, perception in and acts out.
-//! - `tests_identity`: the fingerprint and the day's conversation name.
+//! - `trunk`: a trunk's generations, by name, and which one opens.
+//! - `tests_identity`: the frame's fingerprint.
 //! - `tests_perception`: the order and bounds of what a turn reads.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,7 +28,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use arc_swap::ArcSwapOption;
+use arc_swap::{ArcSwap, ArcSwapOption};
 use papaya::HashMap as LockFreeMap;
 use tokio::sync::Mutex as ConversationLock;
 
@@ -39,8 +42,8 @@ use candle_conversation::stencil::{
 };
 use candle_conversation::throwaway::Throwaway;
 use candle_conversation::{
-    Carried, Changes, ConversationEngine, Linking, PromptDump, SamplingConfig, Sequence,
-    SequenceConfig, Sharing, TurnOptions, UnsealedAsker, Want,
+    Carried, Changes, ConversationEngine, ForkSource, Linking, PromptDump, SamplingConfig,
+    Sequence, SequenceConfig, Sharing, TurnOptions, UnsealedAsker, Want,
 };
 use journal_core::folding::{self, Folded};
 use journal_core::journal::Holds;
@@ -66,9 +69,7 @@ use crate::engine::narrator;
 use crate::engine::prompt::{self, Persona};
 use crate::engine::reflect;
 use crate::engine::rendered;
-use crate::engine::retention;
 use crate::engine::schema::ReflectionTurns;
-use crate::engine::sleep::conversation_id;
 use crate::engine::talk::templates;
 use crate::engine::tick::Due;
 use crate::engine::tools::{self, for_mode, Catalog, Mode};
@@ -98,22 +99,6 @@ struct Live {
     /// The journal record last written to this conversation's metadata, so an
     /// unchanged journal is not written again.
     journal_record: String,
-    /// The day this conversation belongs to. A mismatch against the world's day
-    /// is what triggers the roll-over.
-    day: u64,
-    /// The chapter — missions closed — it belongs to. A mission handed in rolls
-    /// it over the same way.
-    chapter: u64,
-    id: String,
-    /// The first turn retention has **not** yet retired.
-    ///
-    /// Zero for a conversation just minted, and [`retention::resume_watermark`]
-    /// for one rejoined — the first turn that conversation has not already
-    /// retired. Zero would still be *safe* there, since an already-tombstoned
-    /// turn costs a lookup and no write, but a conversation that never ends gets
-    /// deep enough that walking up from the bottom is the whole first minute of
-    /// a restart. See [`retention::retire_expired`].
-    retired_through: u32,
     /// What became of the acts this conversation's **last** decode called for,
     /// waiting to be handed back on the next turn.
     ///
@@ -125,9 +110,9 @@ struct Live {
     ///
     /// These are answers to calls made in *this conversation's* previous
     /// assistant turn, so they are only meaningful against that history. Held
-    /// beside the sequence, they die with it: a day roll-over replaces the
-    /// `Live` and yesterday's answers go with it rather than being delivered
-    /// into a conversation that never asked the questions.
+    /// beside the sequence, they die with it: a trunk released to another
+    /// member takes none of them into a conversation that never asked the
+    /// questions, and a fork's are its own.
     ///
     /// See [`Minds::deliver_outcomes`] and [`compose`].
     pending: Vec<String>,
@@ -202,14 +187,6 @@ pub struct Minds {
     /// from that turn's projection. Held apart from the conversation so reading
     /// it never waits on a decode.
     system_prompts: LockFreeMap<u64, rendered::Rendered>,
-    /// How many turns stay verbatim in the redo log, or `None` to keep them all.
-    ///
-    /// **Off unless the projection asks for it**, because most conversations are
-    /// finite and their transcript is the product. A character's is neither: it
-    /// never ends, so nothing else would ever make one of its turns dead, and a
-    /// log with no dead records is a log compaction cannot reclaim. See
-    /// [`crate::engine::retention`] for what that cost in practice.
-    keep_turns: Option<u64>,
     /// The two user turns a reflection sends, as the mind authors them.
     ///
     /// `None` for a mind that declares no `reflection` block, and reflection is
@@ -222,17 +199,26 @@ pub struct Minds {
     openings: LockFreeMap<u64, Arc<ConversationLock<()>>>,
     /// The trials in flight on each character — see [`Minds::trial_own`].
     trials_in_flight: LockFreeMap<u64, Arc<AtomicUsize>>,
+    /// The forks this process is working, by timeline: a trunk opened while
+    /// one works — after being let go to another member and taken back —
+    /// leaves it to its own merge.
+    forks_working: Arc<LockFreeMap<u64, ()>>,
     /// The selection a character's trials read, with the timeline of the
     /// conversation it was prepared on.
     trial_selections: LockFreeMap<u64, (TimelineId, SelectionState)>,
 }
 
-/// A character's live conversation, and the handle that can put it a question
-/// without its lock, so asking never waits for the character's turn — see
-/// [`Minds::ask_under`]. One entry, so the two are replaced together.
+/// A character's live conversation, and the handles that reach it without its
+/// lock: one puts it a question, so asking never waits for the character's
+/// turn — see [`Minds::ask_under`] — and one forks it, so a request never
+/// does (`docs/fork_and_merge.md` §4). One entry, so they are replaced
+/// together.
 struct Resident {
     conversation: ConversationLock<Live>,
     asker: UnsealedAsker,
+    /// What the trunk is forked from, as of its last sealed turn: taken when
+    /// it opens and again after each of its turns and merges, under its lock.
+    forker: ArcSwap<ForkSource>,
 }
 
 impl Minds {
@@ -342,31 +328,12 @@ impl Minds {
             scopes: ArcSwapOption::empty(),
             live: LockFreeMap::new(),
             system_prompts: LockFreeMap::new(),
-            keep_turns: None,
             reflection: None,
             openings: LockFreeMap::new(),
             trials_in_flight: LockFreeMap::new(),
             trial_selections: LockFreeMap::new(),
+            forks_working: Arc::new(LockFreeMap::new()),
         }
-    }
-
-    /// Bound how much of every character's conversation stays verbatim on disk.
-    ///
-    /// Set from the projection's `turn_retention`, so a deployment that wants
-    /// whole transcripts simply omits it. See [`crate::engine::retention`].
-    pub fn keeping_turns(mut self, keep: Option<u64>) -> Self {
-        match keep {
-            Some(n) => tracing::info!(
-                "conversations keep {n} turns verbatim; older turns are retired from the log so \
-                 compaction can reclaim them"
-            ),
-            None => tracing::info!(
-                "conversations keep every turn — the log grows without bound unless something \
-                 else retires them"
-            ),
-        }
-        self.keep_turns = keep;
-        self
     }
 
     /// This character's live conversation, if it has one — cloned out of the
@@ -434,6 +401,7 @@ impl Minds {
     fn adopt(&self, npc_id: u64, live: Live) -> Arc<Resident> {
         let opened = Arc::new(Resident {
             asker: live.sequence.unsealed_asker(),
+            forker: ArcSwap::from_pointee(live.sequence.fork_source()),
             conversation: ConversationLock::new(live),
         });
         let slot = ArcSwapOption::from(Some(Arc::clone(&opened)));
@@ -445,6 +413,7 @@ impl Minds {
 }
 
 mod conversation;
+pub mod fork;
 mod journaling;
 mod mind_schema;
 mod perception;
@@ -455,8 +424,10 @@ mod tests_identity;
 mod tests_perception;
 mod think;
 mod trial;
+pub mod trunk;
 
 pub use conversation::*;
+pub use fork::{Fork, ForkTurn};
 use journaling::*;
 pub use mind_schema::*;
 pub use perception::*;

@@ -21,6 +21,16 @@ use crate::bridge::finding::{Finding, WIZ};
 /// have left: one missed survey is a phone asleep, not a person gone out.
 pub const MISSES_TO_LEAVE: u32 = 2;
 
+/// What joins a body to the fork a connection is held by.
+const FORK_MARK: &str = "~fork-";
+
+/// The key a fork of `body`'s mind holds its terminal connection under
+/// (`docs/fork_and_merge.md` §11.4): each fork works a request with a
+/// connection of its own, so two never share one, and none is the mind's.
+pub fn fork_holder(body: &str, fork: u64) -> String {
+    format!("{body}{FORK_MARK}{fork}")
+}
+
 /// One device the house network has shown.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Device {
@@ -255,20 +265,32 @@ impl Terminals {
             .map(|(k, _)| k.clone())
     }
 
-    /// Connect `body` to `terminal`, in place of whatever it was connected to.
-    pub fn connect(&mut self, body: &str, terminal: &str) {
+    /// Connect `holder` — a mind's body, or one of its forks
+    /// ([`fork_holder`]) — to `terminal`, in place of whatever it was connected
+    /// to.
+    pub fn connect(&mut self, holder: &str, terminal: &str) {
         self.connected
-            .insert(body.to_string(), terminal.to_string());
+            .insert(holder.to_string(), terminal.to_string());
     }
 
-    /// Let `body`'s connection go. Returns what it was connected to.
-    pub fn disconnect(&mut self, body: &str) -> Option<String> {
-        self.connected.remove(body)
+    /// Let `holder`'s connection go. Returns what it was connected to.
+    pub fn disconnect(&mut self, holder: &str) -> Option<String> {
+        self.connected.remove(holder)
     }
 
-    /// What `body` is connected to.
-    pub fn connected(&self, body: &str) -> Option<&str> {
-        self.connected.get(body).map(String::as_str)
+    /// What `holder` is connected to.
+    pub fn connected(&self, holder: &str) -> Option<&str> {
+        self.connected.get(holder).map(String::as_str)
+    }
+
+    /// Let every connection `body`'s forks hold go: forks a restart ended
+    /// before they could let go themselves. Returns how many there were.
+    pub fn disconnect_forks_of(&mut self, body: &str) -> usize {
+        let prefix = format!("{body}{FORK_MARK}");
+        let before = self.connected.len();
+        self.connected
+            .retain(|holder, _| !holder.starts_with(prefix.as_str()));
+        before - self.connected.len()
     }
 
     /// The terminals that can be reached now, by name, as last noted.
@@ -421,5 +443,24 @@ mod tests {
         assert_eq!(t.connected("zen"), Some("SonosZP"));
         assert_eq!(t.disconnect("zen").as_deref(), Some("SonosZP"));
         assert_eq!(t.disconnect("zen"), None);
+    }
+
+    /// **Each fork holds a connection of its own** (`docs/fork_and_merge.md`
+    /// §11.4): two forks and the mind are connected apart, and the forks' are
+    /// let go together without touching the mind's.
+    #[test]
+    fn a_fork_holds_its_own_connection() {
+        let mut t = Terminals::default();
+        assert_eq!(fork_holder("zen", 41), "zen~fork-41");
+        t.connect("zen", "cluster");
+        t.connect(&fork_holder("zen", 41), "lights");
+        t.connect(&fork_holder("zen", 42), "SonosZP");
+        t.connect(&fork_holder("zenith", 7), "lights");
+        assert_eq!(t.connected("zen"), Some("cluster"));
+        assert_eq!(t.connected(&fork_holder("zen", 41)), Some("lights"));
+        assert_eq!(t.disconnect_forks_of("zen"), 2);
+        assert_eq!(t.connected(&fork_holder("zen", 42)), None);
+        assert_eq!(t.connected("zen"), Some("cluster"));
+        assert_eq!(t.connected(&fork_holder("zenith", 7)), Some("lights"));
     }
 }

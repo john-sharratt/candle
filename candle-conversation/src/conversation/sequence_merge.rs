@@ -22,20 +22,11 @@
 //! moves, finished from the trunk alone by [`Sequence::finish_pending_merge`]
 //! after a restart, cleared once the memory's snapshot is queued.
 
-use std::collections::BTreeMap;
 use std::ops::Range;
-use std::thread;
-use std::time::{Duration, Instant};
 
 use super::merge_record::{MergeRecord, MERGING_KEY};
 use super::*;
 use crate::substrate::Substrate;
-
-/// How long a fork waits for its base turn's snapshot to be durable.
-const SNAPSHOT_WAIT: Duration = Duration::from_secs(5);
-
-/// How often the wait looks.
-const SNAPSHOT_POLL: Duration = Duration::from_millis(2);
 
 /// What a merge placed on its trunk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,7 +51,7 @@ fn live_turns(view: &Substrate, timeline: TimelineId, range: Range<u32>) -> Vec<
 
 /// `timeline`'s newest turn that holds content: the last sealed turn a fork
 /// continues from.
-fn last_sealed(view: &Substrate, timeline: TimelineId) -> Option<TurnIndex> {
+pub(super) fn last_sealed(view: &Substrate, timeline: TimelineId) -> Option<TurnIndex> {
     live_turns(view, timeline, 0..view.turn_count(timeline))
         .last()
         .copied()
@@ -74,74 +65,10 @@ fn moved_to(record: &MergeRecord, fork_len: u32, k: u32) -> u32 {
 
 impl Sequence {
     /// Fork this conversation at its last sealed turn onto a fresh timeline
-    /// that continues it (`docs/fork_and_merge.md` §4, §11.1).
-    ///
-    /// The fork's history is this conversation's turns up to that turn, and its
-    /// memory the snapshot this conversation sealed with it. A turn in flight
-    /// here is no obstacle: nothing of it is sealed, so nothing of it is the
-    /// fork's. The fork is durable — it seals, persists and resumes like any
-    /// conversation — and keeps its turns' hot copies until it is merged
-    /// ([`Self::merge_fork`]) or tombstoned, so the merge finds them resident.
-    ///
-    /// A conversation that has sealed nothing has nothing to continue: its fork
-    /// starts from the system prompt, as [`Self::fork`]'s does, and merges onto
-    /// it the same way.
+    /// that continues it — [`ForkSource::fork_continuing`], from this
+    /// conversation as it stands.
     pub fn fork_continuing(&self) -> crate::Result<Sequence> {
-        let trunk = self.target.timeline;
-        let fork_timeline = self
-            .substrate
-            .mint_timeline(self.target.layer, self.target.group);
-        self.substrate.mark_timeline_splice_source(fork_timeline);
-        let base = last_sealed(&self.substrate.read(), trunk);
-        if let Some(base) = base {
-            self.await_snapshot_of(base);
-            // Both halves of the lineage in one record: a fork whose parent is
-            // known and whose fork point is not would inherit the whole trunk,
-            // later turns included.
-            let lineage = BTreeMap::from([
-                (
-                    Substrate::FORKED_FROM_KEY.to_string(),
-                    trunk.raw().to_string(),
-                ),
-                (Substrate::FORKED_AT_KEY.to_string(), base.0.to_string()),
-            ]);
-            self.substrate
-                .set_conversation_metadata_many(fork_timeline, &lineage)
-                .map_err(ConversationError::Model)?;
-        }
-        // The lineage is recorded before the slot is made, so the slot's own
-        // creation seeds its memory from the trunk's snapshot through it; only
-        // a fork of a trunk with nothing sealed takes the prompt branch.
-        self.fork_onto(fork_timeline, base.is_none())
-    }
-
-    /// Wait, at most [`SNAPSHOT_WAIT`], for the snapshot this conversation's
-    /// turn `base` sealed to be durable — the record a fork's memory is seeded
-    /// from.
-    ///
-    /// A seal enqueues its snapshot and returns, so a fork made right after a
-    /// turn seals would read the turn before's and continue from that turn,
-    /// one turn short (`fork_point_matches`). The record lands within a group
-    /// commit; past the wait the fork goes ahead and continues from whichever
-    /// turn's snapshot it finds, its K/V and memory still agreeing.
-    fn await_snapshot_of(&self, base: TurnIndex) {
-        if !self.model_core.carries_recurrent_state {
-            return;
-        }
-        let trunk = self.target.timeline;
-        let until = Instant::now() + SNAPSHOT_WAIT;
-        while !self.substrate.snapshot_durable(trunk, base.0) {
-            if Instant::now() >= until {
-                tracing::warn!(
-                    "fork of {trunk}: turn {}'s snapshot was not durable within \
-                     {SNAPSHOT_WAIT:?} — the fork continues from the newest turn whose \
-                     snapshot is",
-                    base.0
-                );
-                return;
-            }
-            thread::sleep(SNAPSHOT_POLL);
-        }
+        self.fork_source().fork_continuing()
     }
 
     /// The merge this conversation recorded and has not finished, if any.
@@ -204,12 +131,17 @@ impl Sequence {
             }
             let start = view.turn_count(trunk);
             let tail_from = view.fork_point(fork).map_or(0, |at| at.0 + 1).min(start);
-            let fork_len = live_turns(&view, fork, 0..view.turn_count(fork)).len();
+            // A fork already merged is tombstoned, and its turns are the
+            // trunk's: a merge asked for again places nothing twice.
+            let fork_len = match view.is_tombstoned(fork) {
+                true => 0,
+                false => live_turns(&view, fork, 0..view.turn_count(fork)).len(),
+            };
             let tail_len = live_turns(&view, trunk, tail_from..start).len();
             if fork_len == 0 {
                 // A fork that sealed nothing — its request failed before its
-                // first turn — has nothing to merge, and the trunk keeps its
-                // order.
+                // first turn — or that is already merged has nothing to merge,
+                // and the trunk keeps its order.
                 drop(view);
                 self.substrate
                     .tombstone_timeline(fork)

@@ -24,6 +24,7 @@ use futures::future::join_all;
 use serde_json::{Map, Value};
 use tokio::time::{interval, MissedTickBehavior};
 
+use super::ops::ActSource;
 use super::zen_task::call_zend;
 use crate::bridge::finding::{ANDROIDTV, WEBOS};
 use crate::bridge::{discover, PAIRING_AGENT};
@@ -165,18 +166,20 @@ impl Runtime {
         self.set_machines(machines);
     }
 
-    /// The terminal `body` is connected to in `hosted`, if it still stands.
-    fn connection(&self, hosted: &Hosted, body: &str) -> Option<Terminal> {
+    /// The terminal `holder` is connected to in `hosted`, if it still stands.
+    fn connection(&self, hosted: &Hosted, holder: &str) -> Option<Terminal> {
         let machines = self.machines();
         let on_cluster = self.standing.member().is_some();
-        hosted.sim(|s| terminal::connected(s, &machines, on_cluster, body))
+        hosted.sim(|s| terminal::connected(s, &machines, on_cluster, holder))
     }
 
     /// An act made through a terminal for `npc`: one of the terminal acts, or
     /// `rest` — which lands as [`RESTED`] and, earning no turn to read an
     /// answer in, leaves the mind unscheduled until something reaches it — or
-    /// one of the house's device acts on what it is connected to.
-    pub(crate) async fn terminal_act(&self, npc: u64, act: &Act) -> Recorded {
+    /// one of the house's device acts on what it is connected to. A fork's
+    /// acts work the connection the fork holds, never the mind's
+    /// (`docs/fork_and_merge.md` §11.4).
+    pub(crate) async fn terminal_act(&self, npc: u64, act: &Act, source: &ActSource) -> Recorded {
         if self.scheduler.is_suspended(npc) {
             return recorded(
                 act,
@@ -200,10 +203,11 @@ impl Runtime {
                     .into(),
             );
         }
+        let holder = source.holder(&body);
         let (landed, answer) = match act.tool {
             "terminal_list" => self.list_terminals(&hosted).await,
-            "terminal_connect" => self.connect(&hosted, &body, &act.args).await,
-            "terminal_disconnect" => match hosted.with_sim(|s| s.terminals.disconnect(&body)) {
+            "terminal_connect" => self.connect(&hosted, &holder, &act.args).await,
+            "terminal_disconnect" => match hosted.with_sim(|s| s.terminals.disconnect(&holder)) {
                 Some(was) => (true, format!("You let go of {was}.")),
                 None => (false, "You are connected to nothing.".into()),
             },
@@ -224,7 +228,7 @@ impl Runtime {
                     false => (false, REST_REFUSED.into()),
                 },
             },
-            _ => self.on_connection(&hosted, &body, act).await,
+            _ => self.on_connection(&hosted, &body, &holder, act).await,
         };
         if landed {
             hosted.with_sim(|s| {
@@ -235,9 +239,16 @@ impl Runtime {
         recorded(act, landed, answer)
     }
 
-    /// `act` worked on the terminal `body` is connected to.
-    async fn on_connection(&self, hosted: &Hosted, body: &str, act: &Act) -> (bool, String) {
-        match self.connection(hosted, body) {
+    /// `act` worked on the terminal `holder` — `body`, or one of its forks —
+    /// is connected to.
+    async fn on_connection(
+        &self,
+        hosted: &Hosted,
+        body: &str,
+        holder: &str,
+        act: &Act,
+    ) -> (bool, String) {
+        match self.connection(hosted, holder) {
             None => (
                 false,
                 "You are connected to nothing: `terminal_list` says what there is, and \

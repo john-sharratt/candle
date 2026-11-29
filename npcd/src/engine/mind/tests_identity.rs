@@ -1,13 +1,10 @@
-//! Tests the frame fingerprint and the day's conversation name that a restart
-//! depends on.
+//! Tests the frame fingerprint a restart depends on.
 //!
-//! A restart rejoins a conversation only when its fingerprint matches, so the
-//! same frame must fingerprint the same way in a process that never saw the
-//! one that wrote it, and every difference that changes a character, its acts
-//! or its prompt must change the answer. A fingerprint built from a pointer, an
-//! ordering or a timestamp would fail by quietly never resuming. The day's
-//! conversation name must also survive a restart, so a second timeline opened
-//! mid-day still belongs to the same character.
+//! A restart rejoins a trunk only when its fingerprint matches, so the same
+//! frame must fingerprint the same way in a process that never saw the one that
+//! wrote it, and every difference that changes a character, its acts or its
+//! prompt must change the answer. A fingerprint built from a pointer, an
+//! ordering or a timestamp would fail by quietly never resuming.
 
 use super::*;
 
@@ -51,18 +48,5 @@ pub(super) mod tests {
                 "{changed:?} fingerprinted the same as the frame it differs from"
             );
         }
-    }
-
-    /// A restart mid-day opens a second timeline, and it must carry the same
-    /// day's name so both halves stay attributable to the character.
-    #[test]
-    fn a_days_conversation_id_is_stable_across_a_restart() {
-        assert_eq!(conversation_id(4, 9, 1), conversation_id(4, 9, 1));
-        assert_ne!(conversation_id(4, 9, 1), conversation_id(4, 10, 1));
-        assert_ne!(
-            conversation_id(4, 9, 1),
-            conversation_id(4, 9, 2),
-            "a mission handed in starts the next"
-        );
     }
 }

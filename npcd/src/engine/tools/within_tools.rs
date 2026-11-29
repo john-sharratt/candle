@@ -188,6 +188,10 @@ pub struct Within {
     /// ones ([`agenda::ordered`]), and [`Self::agenda`] holds the brief of
     /// the mission it carries.
     pub orders: bool,
+    /// Whether this is a fork's turn, working one request
+    /// (`docs/fork_and_merge.md` §3.1): its acts are the fork's where it has
+    /// its own ([`fork_acts`]) — `reply` takes the words themselves.
+    pub fork: bool,
     /// The subset of [`Self::threads`] it is able to leave — see
     /// [`Choices::Leavable`].
     pub leavable: Vec<String>,

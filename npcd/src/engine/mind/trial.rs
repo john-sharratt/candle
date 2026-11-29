@@ -93,26 +93,19 @@ impl Minds {
             .map_err(|e| TrialRefused::BadTools(format!("{e:#}")))
     }
 
-    /// Decode `trial` on a fork of `npc_id`'s conversation for `(day, chapter)`,
-    /// opening it — or rolling it over, as the character's own turn would —
-    /// first when the character does not hold it.
-    // Who, as what, in what mode, on what day, from where, asked what: every
-    // trial on the own frame supplies all of them, as a turn does.
-    #[allow(clippy::too_many_arguments)]
+    /// Decode `trial` on a fork of `npc_id`'s trunk, opening it first when the
+    /// character does not hold it.
     pub async fn trial_own(
         &self,
         npc_id: u64,
         persona: &Persona<'_>,
         mode: Mode,
-        (day, chapter): (u64, u64),
         within: &Within,
         trial: &Trial,
     ) -> Result<TrialDecode, TrialRefused> {
         let tree = self.trial_grammar(trial)?;
         let _in_flight = InFlight::begin(self, npc_id);
-        let (resident, _) = self
-            .resident_for(npc_id, day, chapter, persona, mode)
-            .await?;
+        let resident = self.resident_for(npc_id, persona, mode).await?;
         let selection = {
             let mut live = resident.conversation.lock().await;
             let timeline = live.sequence.timeline_id();

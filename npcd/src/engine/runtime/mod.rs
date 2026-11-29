@@ -82,6 +82,7 @@ use crate::effector::station;
 use crate::effector::token::Tokens;
 use crate::engine::act::Act;
 use crate::engine::agenda::{self, ordered::ORDERED_ACTS};
+use crate::engine::fork::acts::FORK_ACTS;
 use crate::engine::authoring;
 use crate::engine::authorize::{self, critical_compass};
 use crate::engine::bearings;
@@ -127,6 +128,7 @@ use crate::engine::reflect;
 use crate::engine::schema;
 use crate::engine::talk::authority::Changes;
 use crate::engine::talk::key::VISITOR;
+use crate::engine::fork::registry::Forks;
 use crate::engine::talk::runner::Talks;
 use crate::engine::talk::templates;
 use crate::engine::talk::voice::Post;
@@ -220,6 +222,9 @@ pub struct Runtime {
     pub journals: Arc<Journals>,
     /// The conversations of the characters held here (§9).
     pub talks: Arc<Talks>,
+    /// The requests worked on forks of the trunks of the characters held here
+    /// (`docs/fork_and_merge.md` §3).
+    pub forks: Arc<Forks>,
     /// When each character's mission last changed through a conversation.
     pub talk_changes: Changes,
     /// The day each world this member writes was last seen in, so its
@@ -345,8 +350,8 @@ pub struct Runtime {
     /// [`Runtime::mission_compass`] — so it is told again only when it changes.
     compass_told: Mutex<HashMap<u64, String>>,
     /// The chapter — missions closed — each character's last turn was taken
-    /// in, so the turn after a hand-in closes the chapter in its journal before
-    /// its new conversation opens. See [`Runtime::turn_chapter`].
+    /// in, so the turn after a hand-in closes the chapter in its journal. See
+    /// [`Runtime::close_chapter`].
     chapters: Mutex<HashMap<u64, u64>>,
     /// The characters with a dream being written — from the moment their
     /// reflection's first question is answered to the moment the dream is kept.

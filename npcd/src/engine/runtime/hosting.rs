@@ -34,6 +34,7 @@ impl Runtime {
             mind_handle,
             journals: Journals::new(),
             talks: Arc::new(Talks::new()),
+            forks: Arc::new(Forks::new()),
             talk_changes: Changes::new(),
             days: Days::new(),
             mind_repos: OnceLock::new(),
@@ -85,8 +86,10 @@ impl Runtime {
                 .upgrade()
                 .is_some_and(|rt| rt.standing.role(world) == Role::Disconnected)
         }));
-        // A conversation's lines and purposes go to its runner, never to the
-        // mind's inbox (`docs/npc_conversations.md` §9).
+        // A private thread's lines go to a fork of the trunk, or to the
+        // character's conversation, and its purposes to the conversation —
+        // never to the mind's inbox (`docs/fork_and_merge.md` §3,
+        // `docs/npc_conversations.md` §9).
         let talking = Arc::downgrade(&rt);
         rt.scheduler.set_talk(Box::new(move |npc, kind| {
             if let Some(rt) = talking.upgrade() {
@@ -94,6 +97,7 @@ impl Runtime {
             }
         }));
         rt.start_talking();
+        rt.start_forking();
         Ok(rt)
     }
 

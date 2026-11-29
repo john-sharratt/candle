@@ -206,18 +206,13 @@ pub(super) fn load(
     // than a refusal.
     let engine: SharedEngine = Arc::new(engine);
     let minds_over = |files: Option<&MindFiles>| {
-        // Retention is read from the mind's own schema, so a deployment that
-        // wants whole transcripts omits the block and nothing changes for it.
-        let keep_turns = crate::engine::schema::turn_retention(files);
         // The reflection's two user turns, from the same schema. Read here
         // rather than per request: they are authored content and a reflection
         // sends them verbatim, so re-reading the file mid-run would let two
         // reflections in the same minute be asked different questions.
         let reflection = crate::engine::schema::reflection(files);
         Arc::new(
-            Minds::new(Arc::clone(&engine), conv_config.clone())
-                .keeping_turns(keep_turns)
-                .asking(reflection),
+            Minds::new(Arc::clone(&engine), conv_config.clone()).asking(reflection),
         )
     };
     // Published now unless the mind is still to be pulled, when they wait for
@@ -415,6 +410,7 @@ pub(super) fn load(
     let acts: Vec<&Tool> = tools::CATALOG
         .iter()
         .chain(ORDERED_ACTS)
+        .chain(FORK_ACTS)
         .chain(reflect::ASKED)
         .collect();
     let total = acts.len() as u64;
@@ -442,6 +438,7 @@ pub(super) fn load(
         let acts: Vec<&Tool> = tools::CATALOG
             .iter()
             .chain(ORDERED_ACTS)
+            .chain(FORK_ACTS)
             .chain(reflect::ASKED)
             .collect();
         let defs = calibrate::defs(&acts, &conv_config.dialect);

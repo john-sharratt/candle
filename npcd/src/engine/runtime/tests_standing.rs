@@ -484,6 +484,7 @@ pub(super) mod tests {
             args: v.as_object().unwrap().clone(),
         };
         let none = serde_json::json!({});
+        let mind = ActSource::Mind;
 
         // Disconnected: the terminal acts, and no terminal's verbs.
         let free = rt.within(1);
@@ -491,7 +492,7 @@ pub(super) mod tests {
         assert!(free.grants.iter().any(|g| g == "terminal_connect"));
         assert!(free.lights.is_empty() && free.sonos.is_empty());
         let listed = rt
-            .terminal_act(1, &act("terminal_list", none.clone()))
+            .terminal_act(1, &act("terminal_list", none.clone()), &mind)
             .await;
         assert!(listed.landed, "{}", listed.answer);
         assert!(
@@ -508,6 +509,7 @@ pub(super) mod tests {
                     "device_rename",
                     serde_json::json!({"device": "x", "called": "y"}),
                 ),
+                &mind,
             )
             .await;
         assert!(!early.landed && early.answer.starts_with("You are connected to nothing"));
@@ -517,6 +519,7 @@ pub(super) mod tests {
             .terminal_act(
                 1,
                 &act("terminal_connect", serde_json::json!({"terminal": LIGHTS})),
+                &mind,
             )
             .await;
         assert!(
@@ -533,6 +536,7 @@ pub(super) mod tests {
             .terminal_act(
                 1,
                 &act("sonos_play", serde_json::json!({"device": "SonosZP"})),
+                &mind,
             )
             .await;
         assert!(!stray.landed && stray.answer.contains("has no `sonos_play`"));
@@ -541,6 +545,7 @@ pub(super) mod tests {
             .terminal_act(
                 1,
                 &act("wiz_off", serde_json::json!({"device": ALL_LIGHTS})),
+                &mind,
             )
             .await;
         assert!(!dark.landed && dark.answer.starts_with("0 of 2 lights took it."));
@@ -550,6 +555,7 @@ pub(super) mod tests {
             .terminal_act(
                 1,
                 &act("terminal_connect", serde_json::json!({"terminal": NETWORK})),
+                &mind,
             )
             .await;
         assert!(net.landed, "{}", net.answer);
@@ -561,6 +567,7 @@ pub(super) mod tests {
                     "device_rename",
                     serde_json::json!({"device": "wiz_d8a011", "called": "kitchen light"}),
                 ),
+                &mind,
             )
             .await;
         assert_eq!(
@@ -574,6 +581,7 @@ pub(super) mod tests {
                     "presence_watch",
                     serde_json::json!({"device": "Pixel-8", "who": "Kate"}),
                 ),
+                &mind,
             )
             .await;
         assert!(watched.landed, "{}", watched.answer);
@@ -589,19 +597,52 @@ pub(super) mod tests {
         );
         assert!(waiting(&rt, 2).is_empty());
 
+        // **A fork works a connection of its own** (`docs/fork_and_merge.md`
+        // §11.4): connected to the lights while the mind stays on the network,
+        // its turn is offered the lights and the mind's is not, and letting
+        // the fork's go leaves the mind's standing.
+        let fork = ActSource::Fork {
+            party: "u_john".into(),
+            fork: 77,
+        };
+        let forked = rt
+            .terminal_act(
+                1,
+                &act("terminal_connect", serde_json::json!({"terminal": LIGHTS})),
+                &fork,
+            )
+            .await;
+        assert!(forked.landed, "{}", forked.answer);
+        assert_eq!(
+            rt.within_for(1, &fork).lights,
+            [ALL_LIGHTS, "hall light", "kitchen light"]
+        );
+        assert!(
+            rt.within(1).lights.is_empty(),
+            "the mind's turn got the fork's lights"
+        );
+        assert!(
+            !rt.within(1).devices.is_empty(),
+            "the mind left the network"
+        );
+        let released = rt
+            .terminal_act(1, &act("terminal_disconnect", none.clone()), &fork)
+            .await;
+        assert_eq!(released.answer, "You let go of the lights.");
+
         // Let go, it is connected to nothing; and a body has no terminals.
         let gone = rt
-            .terminal_act(1, &act("terminal_disconnect", none.clone()))
+            .terminal_act(1, &act("terminal_disconnect", none.clone()), &mind)
             .await;
         assert_eq!(gone.answer, "You let go of the house network.");
         assert!(
-            !rt.terminal_act(1, &act("terminal_disconnect", none.clone()))
+            !rt.terminal_act(1, &act("terminal_disconnect", none.clone()), &mind)
                 .await
                 .landed
         );
         assert!(rt.within(2).terminals.is_empty());
         assert!(!rt.within(2).grants.iter().any(|g| g == "terminal_list"));
-        let body = rt.terminal_act(2, &act("terminal_list", none)).await;
+        let body = rt.terminal_act(2, &act("terminal_list", none), &mind).await;
         assert!(!body.landed && body.answer.starts_with("Terminals are not yours"));
     }
 

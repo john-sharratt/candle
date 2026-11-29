@@ -94,9 +94,9 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             // different worlds are at different instants, and one of
             // those worlds may be paused.
             let world_ms = rt.world_ms(id);
-            // The day boundary is checked before the tick, so a
-            // character that has crossed midnight wakes into its new
-            // conversation rather than acting once more in yesterday's.
+            // The day boundary is checked before the tick, so a character
+            // that has crossed midnight reads that it is a new day before it
+            // acts again. Its trunk goes on (`docs/fork_and_merge.md` §11.3).
             //
             // The turns the roll clears are kept by the journal state —
             // `roll_day` took them before it cleared the window — and the
@@ -104,7 +104,7 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             // last stretch is not lost with it.
             if let Some(rolled) = rt.scheduler.roll_day(id, world_ms) {
                 let (from, to) = (rolled.from, rolled.to);
-                tracing::info!("npc {id}: day {from} → {to}, conversation rolled over");
+                tracing::info!("npc {id}: day {from} → {to}");
                 rt.scheduler
                     .deliver(id, world_ms, Salience::NORMAL, EventKind::Wake { day: to });
             }
@@ -113,7 +113,7 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             let minds = rt.minds.read().unwrap().clone();
             // Before the persona, which reads the journal a closed chapter
             // has just been written into.
-            let chapter = rt.turn_chapter(id, world_ms);
+            rt.close_chapter(id, world_ms);
             let persona = rt.persona_of_async(id).await;
             // **No engine yet, or no persona: wait for them, and take nothing.**
             // Ticking anyway drained the inbox into a turn that could not run —
@@ -141,7 +141,6 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
                 continue;
             }
             let _turning = Turning(&rt.standing, id);
-            let day = crate::clock::day_of(world_ms);
             // What the grammar is built from this turn: the acts that
             // are reachable from where this character stands, and the
             // names it may address. Read here, once, before the decode —
@@ -254,15 +253,7 @@ pub(super) async fn character_loop(rt: Arc<Runtime>, id: u64) {
             let mut retry: Option<Vec<Event>> = None;
             let done = {
                 match minds
-                    .think(
-                        id,
-                        &p.as_persona(),
-                        p.mode,
-                        day,
-                        chapter,
-                        &start.events,
-                        &within,
-                    )
+                    .think(id, &p.as_persona(), p.mode, &start.events, &within)
                     .await
                 {
                     Ok(t) => {

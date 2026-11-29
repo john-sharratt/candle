@@ -415,114 +415,16 @@ impl Sequence {
                     .into(),
             ));
         }
-
-        let fork_target = ProjectionTarget {
-            layer: self.target.layer,
-            group: self.target.group,
-            timeline: fork_timeline,
+        // The live parent, so the child's memory comes across device-to-device
+        // instead of via the last seal's record — but only when the child is
+        // actually continuing the parent's history. A fresh timeline holds none
+        // of it.
+        let parent = match inherits {
+            InheritsHistory::Yes => Some(self.id),
+            InheritsHistory::No => None,
         };
-
-        // Allocate a fresh slot bound to the same workspace handle and
-        // the fork's target.
-        let (tx, rx) = flume::bounded(1);
-        self.scheduler_tx
-            .send(SchedulerRequest::NewSequence {
-                conversation: self.substrate.clone(),
-                target: Some(fork_target),
-                // The live parent, so the child's memory comes across
-                // device-to-device instead of via the last seal's record — but
-                // only when the child is actually continuing the parent's
-                // history. A fresh timeline holds none of it.
-                parent: match inherits {
-                    InheritsHistory::Yes => Some(self.id),
-                    InheritsHistory::No => None,
-                },
-                response_tx: tx,
-            })
-            .map_err(|_| ConversationError::SchedulerGone)?;
-
-        let new_seq_id = replied(&rx).map_err(|_| ConversationError::SchedulerGone)??;
-
-        let fork_conv = Sequence {
-            submitter: self.submitter.clone(),
-            ask_state: Arc::new(Mutex::new(AskState {
-                projection: Arc::clone(&self.base_projection),
-                selection: self.selection.clone(),
-            })),
-            id: new_seq_id,
-            tree: self.tree.clone(),
-            selection: self.selection.clone(),
-            pending_user: None,
-            turn_counter: self.turn_counter,
-            turn_in_flight: false,
-            freed: false,
-            current_blocks: self.current_blocks,
-            chunk_size: self.chunk_size,
-            model_core: self.model_core,
-            vision: self.vision,
-            // A fork starts from the schema its parent was given: the parent's
-            // submitted sections belong to the parent and go when it does.
-            base_projection: Arc::clone(&self.base_projection),
-            projection: Arc::clone(&self.base_projection),
-            submitted: SubmittedSections::default(),
-            // Forks share the same substrate (Arc clone) so cross-fork
-            // history aggregation continues to work.
-            substrate: self.substrate.clone(),
-            target: fork_target,
-            birth_prefix: Arc::clone(&self.birth_prefix),
-            birth_ranges: self.birth_ranges.clone(),
-            // A fork of a slot that holds K/V borrows it and never reads this;
-            // one of an empty slot (an ingest base that never ran a turn) is
-            // framed as its parent would have been.
-            frame: self.frame.clone(),
-            frame_window: None,
-            branch_spans: self.branch_spans.clone(),
-            // A fork's state is real — the parent's live state or the
-            // timeline's snapshot, never exactly the prompt checkpoint — so
-            // the branch-swap window is closed.
-            state_is_prompt_only: false,
-            installed_branch: None,
-            // Forks start with a fresh scanner state — scoring will refresh
-            // on the next provenance scan.  No need to clone the parent's scores.
-        };
-
-        // Give a fork onto a genuinely fresh timeline the same recurrent head
-        // start a schema-built conversation gets: the branch checkpoint
-        // computed once for this exact system-prompt content (§4.6), copied
-        // device-to-device into the fork's own recurrent state. Never a share
-        // of the parent's live memory — `state_is_prompt_only: false` above
-        // already says this fork's state is real and starts diverging from
-        // the first token it decodes. See [`fork_wants_branch_checkpoint`]
-        // for why the timeline/recurrence conditions are required, and
-        // `fork_scope`'s call site for why `seed_recurrent_from_branch` exists.
-        //
-        // The two cheap checks gate the substrate lock + timeline lookup
-        // below, rather than the other way round: every fork of every plain
-        // transformer, and every same-timeline fork, would otherwise pay that
-        // read for a predicate that was always going to be `false` anyway.
-        if seed_recurrent_from_branch
-            && matches!(inherits, InheritsHistory::No)
-            && fork_conv.model_core.carries_recurrent_state
-        {
-            let turn_count = fork_conv.substrate.read().turn_count(fork_timeline);
-            if fork_wants_branch_checkpoint(
-                inherits,
-                fork_conv.model_core.carries_recurrent_state,
-                turn_count,
-            ) {
-                let (prefix, _tokens) =
-                    fork_conv.prompt_branch(&fork_conv.birth_prefix, &fork_conv.branch_spans);
-                if let Err(e) = fork_conv.restore_branch_checkpoint(prefix, None) {
-                    tracing::warn!(
-                        "fork onto a fresh timeline: branch checkpoint install failed ({e}) — \
-                         the fork starts with zero recurrent state, exactly as it did before \
-                         this existed"
-                    );
-                }
-            }
-        }
-
-        Ok(fork_conv)
+        self.fork_source()
+            .onto(fork_timeline, parent, inherits, seed_recurrent_from_branch)
     }
 
     /// Lay `turns` down in place of the inherited chain when this append-only

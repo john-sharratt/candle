@@ -335,6 +335,69 @@ fn a_fork_that_sealed_nothing_leaves_the_trunk_untouched() {
     assert_eq!(trunk.pending_merge(), None);
 }
 
+/// **A merge asked for again places nothing twice**: the fork is tombstoned
+/// once its turns are the trunk's, as a restart finds a fork it already merged.
+#[test]
+fn a_fork_merged_twice_lands_once() {
+    let (engine, _workspace) = engine();
+    let mut trunk = trunk(&engine);
+    let trunk_tl = trunk.timeline_id();
+    let mut fork = trunk.fork_continuing().expect("the fork");
+    fork.insert_turn(LIGHTS, "Done.").expect("the fork's turn");
+    let fork_tl = fork.timeline_id();
+    drop(fork);
+    assert_eq!(
+        trunk.merge_fork(fork_tl).expect("the merge").fork_turns,
+        2..3
+    );
+    let once = user_halves(&trunk, trunk_tl);
+    let again = trunk.merge_fork(fork_tl).expect("the merge asked again");
+    assert!(again.fork_turns.is_empty() && again.moved.is_empty());
+    assert_eq!(user_halves(&trunk, trunk_tl), once);
+}
+
+/// **A request forks without waiting on the trunk**: what the trunk is forked
+/// from, taken between its turns, forks on another thread while the trunk
+/// decodes, and continues the trunk's last sealed turn.
+#[test]
+fn a_fork_source_forks_while_the_trunk_decodes() {
+    let (engine, _workspace) = engine();
+    let mut trunk = trunk(&engine);
+    let trunk_tl = trunk.timeline_id();
+    let source = trunk.fork_source();
+    assert_eq!(source.timeline(), trunk_tl);
+
+    let running = trunk.submit_turn(SHIP).expect("the trunk's turn starts");
+    let forked = std::thread::spawn(move || source.fork_continuing())
+        .join()
+        .expect("the forking thread")
+        .expect("a fork while the trunk decodes");
+    assert_eq!(trunk_turns_framed(&forked, trunk_tl), vec![0, 1]);
+    let response = running.wait().expect("the trunk's turn completes");
+    trunk
+        .finish_turn(running, &response)
+        .expect("the trunk's turn seals");
+    let later = trunk.fork_source().fork_continuing().expect("a later fork");
+    assert_eq!(trunk_turns_framed(&later, trunk_tl), vec![0, 1, 2]);
+}
+
+/// **A conversation's next generation continues it**: the new conversation's
+/// history is the old one's up to its last sealed turn, and the facts sealed
+/// there are recalled from it.
+#[test]
+fn a_continuation_reads_the_conversation_it_continues() {
+    let (engine, _workspace) = engine();
+    let trunk = trunk(&engine);
+    let trunk_tl = trunk.timeline_id();
+    let mut next = trunk
+        .fork_source()
+        .continuation()
+        .expect("the next generation");
+    assert_ne!(next.timeline_id(), trunk_tl);
+    assert_eq!(trunk_turns_framed(&next, trunk_tl), vec![0, 1]);
+    answers(&mut next, ASK_VAULT, "4817");
+}
+
 /// **A merge recorded and not carried out is finished from the record**: the
 /// state a crash leaves between writing the record and placing the first
 /// turn. Its turns land where the record says, once.

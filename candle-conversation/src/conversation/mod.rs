@@ -276,6 +276,7 @@ impl Drop for Sequence {
     }
 }
 
+mod fork_source;
 mod merge_record;
 mod sequence_construction;
 mod sequence_fork;
@@ -298,6 +299,7 @@ mod tests_turn_assembly;
 #[cfg(test)]
 mod tests_windowing;
 
+pub use fork_source::ForkSource;
 pub use merge_record::{MergeRecord, MERGING_KEY};
 pub use probe_assembly::*;
 pub(crate) use sequence_construction::*;

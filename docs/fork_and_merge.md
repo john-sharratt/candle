@@ -1,8 +1,8 @@
 # Fork and merge: one mind, a branch per request
 
-**Status:** draft 2026-11-29 — written, checked against the code (§10), and
-reviewed (§11), which settles what the code check found missing. Nothing is
-built; §11.6's engine test comes first.
+**Status:** 2026-11-29 — written, checked against the code (§10), reviewed
+(§11). §9 step 1 (the engine) is built and its test passes; step 2 (npcd, Zen)
+is built — §11.7 says how.
 
 A character is one conversation — its **trunk** — and every request it is sent
 is worked on a **fork** of that trunk: forked from the trunk's last sealed turn,
@@ -83,10 +83,14 @@ mentions and answers nobody — is appended to the trunk as a plain line, so it
 knows it was said, and starts no fork.
 
 **Resumable.** A fork is a timeline and a record — whom it is for, the thread,
-the message that began it, its base turn — both persisted with the substrate.
-A restart resumes a fork that has sealed turns onto its own timeline
-(`Sequence::fork_resuming`); one that sealed none has worked nothing, and is
-forked again from the trunk's last sealed turn as it is then.
+when it began, and its base turn in its lineage — both persisted with the
+substrate. A restart merges what every fork it finds sealed into the trunk
+before the trunk's next turn (`Minds::settle_forks`): its work is history, right
+behind the head. Its request is not taken up on it again — the answers to its
+last acts were in memory and are gone — but a request still unanswered on its
+thread is forked afresh, and the new fork reads the old one's work in its
+recent window. A fork that sealed nothing is tombstoned and its lines fork
+again.
 
 ### 3.1 A fork talks with `reply`, beside every other act
 
@@ -162,6 +166,12 @@ sealed since; ranges from one base are ordered by when their requests arrived.
 - **The slot is fixed when the fork begins** (its base, its arrival), so merges
   finishing in any order, failing, retried or replayed after a restart land in
   the same place: the history is one, whatever the races.
+- **As built**, a range lands right after its base, before whatever has
+  landed there since — the trunk's own turns and earlier-merged ranges from the
+  same base alike — so two ranges from one base read in the reverse of the
+  order they were merged in. Either order is true: neither fork knew the
+  other. Ordering siblings by arrival needs the trunk to know which of its
+  turns came from which fork, which nothing records yet.
 
 The world's own order of events stays the world's: acts are applied through
 the world's authority one at a time, and each fork reads its own act's answer.
@@ -266,9 +276,9 @@ What the code does today, against each thing the design relies on.
 | Merging a fork's turns by reference, no K/V recomputed | `Substrate::adopt_turn` re-records a turn onto another timeline by reference to the same content-addressed chunks, its layout and block range kept, the seams live, the provenance signatures and QSA page re-keyed. Proven in the code ingest (`Sequence::splice_scope_turns`), whose scope forks overlap in position — each encoded after one base — and are spliced one after another | **yes**, and the ingest shows overlapping encoded positions read well. But it is shaped for the ingest: it marks the adopted turn `evict_when_cold`, and needs the source hot (a splice source) |
 | Placing a merged range **behind** the trunk's head | `adopt_turn` records at the target's **next index** (`record_turn`): a timeline is append-only, and its turn order is its index order | **no** — behind the head means re-recording the trunk's tail after the range (§11.2) |
 | The memory caught up after a merge | `Sequence::catch_memory_up_to` replays adopted turns through the recurrent layers only, no K/V written — written for exactly this — but only for turns at the **tail** ("a recurrence cannot fill a hole in the middle") | **yes**, for the at-the-head form of §5.3 |
-| Old turns leave the window and stay in the substrate for recall | npcd's minds keep 160 turns verbatim (`keeping_turns`); past that, `retention` writes a turn tombstone and compaction **sheds the turn's chunks, tokens and signature** (`persistence::maintenance::shed`) | **no** — today old turns are deleted, not kept (§11.3) |
-| One trunk per character, continuous | a mind's conversation is per day and chapter (`npc-…-day-20785-chapter-0`), superseded when the frame changes and retired when the day or chapter rolls (`retire_superseded`) | **no** — the trunk must not roll (§11.3) |
-| A terminal connection per fork | one per body: `Terminals.connected: body → terminal` | **no** — keyed per fork (§11.4) |
+| Old turns leave the window and stay in the substrate for recall | npcd's minds kept 160 turns verbatim (`keeping_turns`); past that, `retention` wrote a turn tombstone and compaction **shed the turn's chunks, tokens and signature** (`persistence::maintenance::shed`) | **no** when checked — built in step 2: retention is gone (§11.7) |
+| One trunk per character, continuous | a mind's conversation was per day and chapter (`npc-…-day-20785-chapter-0`), superseded when the frame changed and retired when the day or chapter rolled (`retire_superseded`) | **no** when checked — built in step 2: one trunk per character, a generation per frame (§11.7) |
+| A terminal connection per fork | one per body: `Terminals.connected: body → terminal` | **no** when checked — built in step 2: keyed by the connection's holder, the body or one of its forks (§11.7) |
 | Acts answer whoever called them | `Runtime::perform(npc, act, source)` returns its `Recorded` to the caller | **yes** — a fork calls and reads its own answer |
 | The world applies acts one at a time | the world's authority writes (`world_write`) | **yes** |
 
@@ -398,3 +408,44 @@ Engine, on the hybrid model WhiteWorld runs:
    tombstoned with the trunk untouched.
 
 Nothing in §9's later steps is built until this passes.
+
+### 11.7 Step 2, as built
+
+- **Forked without the trunk's lock.** A trunk is borrowed for the whole of its
+  turn, so a fork is made from a `ForkSource` — the trunk's shape as of its
+  last seal (schema, tree, frame, slot channel), taken after every trunk turn
+  and merge and held beside the trunk (`Resident::forker`). A fork onto a fresh
+  timeline takes nothing live, so nothing more is needed; `Sequence::fork_onto`
+  builds every fork through the same source.
+- **The trunk** (`mind::trunk`, `mind::conversation`) is `npc-<id>-trunk-<n>`.
+  The newest generation is rejoined under the frame it was written in; under a
+  new frame, generation `n+1` continues `n` from its last sealed turn
+  (`ForkSource::continuation`: the fork-point lineage, never merged, not a
+  splice source), and every generation is kept, since each carries the history
+  the next continues. A character's first trunk continues its newest day
+  conversation; the other day conversations are retired. Retention is gone
+  (`engine::retention`, `turn_retention`): a trunk keeps every turn.
+- **Who forks.** A mind that takes no orders — Zen — works every line on its
+  private threads on a fork (`Runtime::forks_requests`). A character that takes
+  orders keeps its conversations, and their critical-step sign-off, until §9
+  step 5. A mind's own `message`/`reply` intents still go to its conversations
+  to be worded until step 4.
+- **A fork** (`engine::fork`) begins once a thread's burst has gathered, one
+  fork a thread; a line arriving while it works is its next line. It opens with
+  the thread (`opening`), turns as the trunk does under the whole catalog with
+  `reply {text}` in place of `reply {to, intent}` (`Within::fork`,
+  `fork::acts`) and the private reply's response template in its selection —
+  the shaping §3.1 gives `reply`'s description — its acts made as
+  `ActSource::Fork`, and ends when a turn calls
+  nothing or only `reply`, or at 16 turns or 15 minutes (`ending`). Its record
+  (`record::Request`, metadata `npc_request`) marks it as a request's fork.
+- **Its own terminal connection**: held under `<body>~fork-<timeline>`
+  (`sim::terminals::fork_holder`), offered to its turns by
+  `Runtime::within_for`, let go when it ends, and swept at the character's
+  wake for forks a restart ended.
+- **The merge** runs under the trunk's lock, so it waits out a trunk turn in
+  flight; the notice (`notice`) goes to the trunk as an `EventKind::Notice`,
+  which is read with whatever next wakes it and wakes nothing itself. A fork
+  that fails part way is merged with what it sealed; one whose merge fails
+  waits for the next restart's `settle_forks`. A merge asked for a fork already
+  merged places nothing.
