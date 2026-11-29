@@ -74,6 +74,14 @@ premise rather than its cost.
 6. **The trunk goes on with its own loop** — its mission, its agenda — with
    the request in its history. If that changes what it is doing, it changes.
 
+**A fork reaches what its character reaches, from where it stands.** Each of
+its turns applies the character's bearing (`engine::bearings`) to the fork's
+own timeline before it sends (`Minds::fork_turn`), as the trunk's turn does for
+the trunk: a scoped shared group offers nothing to a timeline no bearing has
+opened it to, so a fork that skipped it read none of the world, the guides or
+the household's memories (`docs/memories.md` §5). Its log line says what it
+recalled from beneath (`a fork recalled from beneath at <bearing>`).
+
 **A second message on a thread whose fork is still working** is delivered into
 that fork as its next line: the same conversation, one fork, one merge. A
 fork of the trunk would not know the first.

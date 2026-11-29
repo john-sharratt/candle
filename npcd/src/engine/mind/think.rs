@@ -176,7 +176,6 @@ impl Minds {
                         Some(layers.iter().find(|l| l.id == p.layer)?.name.clone())
                     })
                     .unwrap_or_default();
-                let shared = recalled_by_layer(&ev.selection.turns, &own);
                 tracing::info!(
                     "npc {npc_id}: recalled from beneath{} — {}",
                     format!(
@@ -187,20 +186,7 @@ impl Minds {
                             .unwrap_or_default(),
                         within.year.map(|y| format!(" in {y}")).unwrap_or_default()
                     ),
-                    match shared.is_empty() {
-                        true => "nothing".to_string(),
-                        false => shared
-                            .iter()
-                            .map(|(layer, r)| {
-                                let top = r
-                                    .top
-                                    .and_then(|t| scopes.as_ref()?.address(t))
-                                    .unwrap_or("?");
-                                format!("{layer} {} (best {:.0} {top})", r.count, r.best)
-                            })
-                            .collect::<Vec<_>>()
-                            .join(", "),
-                    }
+                    recalled_said(&ev.selection.turns, &own, scopes.as_deref())
                 );
                 if !recalled.is_empty() {
                     let from: BTreeSet<u64> = recalled.iter().map(|(tl, _)| *tl).collect();

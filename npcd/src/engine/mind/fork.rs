@@ -116,11 +116,45 @@ impl Minds {
             selection,
             ..Default::default()
         };
+        // **What the fork may reach for is its character's**, from where it
+        // stands: the bearing applied to the fork's own timeline before the
+        // send, as the trunk's turn applies it to the trunk's. A scoped shared
+        // group offers nothing to a timeline no bearing opened it to, so
+        // without this a request's fork read none of the world, the guides or
+        // the household — asked which dehumidifier was bought, Zen's fork
+        // searched the web for it while the answer sat in its household layer.
+        let scopes = self.scopes.load_full();
+        let bearing = scopes.as_ref().map(|s| {
+            s.apply(
+                &self.engine,
+                fork.timeline(),
+                persona.personality,
+                &turn.within.parts,
+                turn.within.year,
+            )
+        });
         let response = fork
             .live
             .sequence
             .send_turn_with_options_async(turn.text, options)
             .await?;
+        if let Some(ev) = fork.live.sequence.projection_event(&response.stats) {
+            let own = self
+                .projected()
+                .and_then(|p| {
+                    let layers = &p.builder.schema().layers;
+                    Some(layers.iter().find(|l| l.id == p.layer)?.name.clone())
+                })
+                .unwrap_or_default();
+            tracing::info!(
+                "npc {npc_id}: a fork recalled from beneath{} — {}",
+                bearing
+                    .as_deref()
+                    .map(|b| format!(" at {b}"))
+                    .unwrap_or_default(),
+                recalled_said(&ev.selection.turns, &own, scopes.as_deref())
+            );
+        }
         Ok(act::parse(
             &response.text,
             &act_specs(Catalog::ROOM, turn.within),

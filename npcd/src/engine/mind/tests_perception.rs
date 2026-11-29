@@ -49,6 +49,13 @@ pub(super) mod tests {
                 ("world".to_string(), recalled(1, 300.0, 3))
             ]
         );
+        // As the log says it — a trunk's turn and a fork's alike: the count,
+        // the best score and its document, `?` where no shelf names it.
+        assert_eq!(
+            recalled_said(&turns, "interaction", None),
+            "eras 2 (best 910 ?), world 1 (best 300 ?)"
+        );
+        assert_eq!(recalled_said(&turns[3..], "interaction", None), "nothing");
     }
 
     /// **An act is answered, and the answer comes first**, then the narration.

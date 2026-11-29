@@ -176,6 +176,24 @@ pub(super) fn recalled_by_layer(turns: &[SelectedTurn], own: &str) -> BTreeMap<S
     out
 }
 
+/// What a turn's projection brought in from the layers beneath `own`, as the
+/// log says it: each layer's count, its best score and that turn's document
+/// address (`scopes` names them), or `nothing`.
+pub(super) fn recalled_said(turns: &[SelectedTurn], own: &str, scopes: Option<&Scopes>) -> String {
+    let shared = recalled_by_layer(turns, own);
+    if shared.is_empty() {
+        return "nothing".to_string();
+    }
+    shared
+        .iter()
+        .map(|(layer, r)| {
+            let top = r.top.and_then(|t| scopes?.address(t)).unwrap_or("?");
+            format!("{layer} {} (best {:.0} {top})", r.count, r.best)
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// What one layer brought into a turn — see [`recalled_by_layer`].
 #[derive(Debug, PartialEq)]
 pub(super) struct Recalled {
