@@ -88,6 +88,40 @@ A restart resumes a fork that has sealed turns onto its own timeline
 (`Sequence::fork_resuming`); one that sealed none has worked nothing, and is
 forked again from the trunk's last sealed turn as it is then.
 
+### 3.1 A fork talks with `reply`, beside every other act
+
+A fork's turns are the trunk's kind — reasoning, then calls — and speaking is
+one of the calls: **`reply`**, offered in every turn of the fork beside every
+other act the character has, as it is offered to the mind today
+(`engine::acts::conversation_acts::REPLY`, bound to the conversations where
+somebody else spoke last, answered where the question was asked).
+
+- **It carries the words, not a meaning.** Today's `reply` takes an `intent` —
+  "what you mean to get across… the wording follows" — which a second decode
+  writes into words: the step that turned "I am turning on the lights" into "I
+  have turned on the lights". In a fork, `reply` takes `text`, posted exactly as
+  written on the request's thread, by the context that has just read the acts'
+  answers. The voicing decode goes.
+- **It has an answer, like any act** — "posted to #home as message 1576…" —
+  so the fork's record, and the merge's notice (§5.2), say what was sent and
+  where.
+- **How to speak is the tool's to say.** `reply`'s description carries the
+  character's `voice:` and the shaping for where it goes — what the phone's
+  response templates (`engine::talk::templates`) do today: a DM short and
+  warm, `#home` for the household.
+- **When to speak.** Once, when there is an answer; a first line ("Turning
+  them on now") only when the work will take a while. A fork's request ends
+  once it has replied and has nothing more to do.
+
+**The conversation comes with the request.** The trunk's history is mostly
+calls and their answers; it holds what the character did, not the thread it
+is now answering. The request's opening turn is written by the engine from the
+world's own thread: where it is (a DM, `#home`, a mission's group), its recent
+lines oldest first with who said each, and the new message last. Earlier
+requests from the same person are in the trunk as merged ranges — their
+replies word for word — and recall finds them. Nothing is summarised for the
+fork.
+
 ## 4. The fork point is the last sealed turn
 
 Never the running turn.
@@ -192,7 +226,8 @@ guard that exists to make up for information the split lost goes (§8).
 ## 8. What goes and what stays
 
 **Goes:** the phone persona and its conversations (`engine::talk`), the
-decision fork and the voicing decode, hand-offs and purposes, the talk journal
+decision fork and the voicing decode, `reply`'s `intent` (§3.1), hand-offs and
+purposes, the talk journal
 as the mind's wake, `Scheduler::asked` and the request bookkeeping, idle
 nudges (`nudge_for`, "Nothing calls for you…") and the trunk's empty turns,
 and the guards: `told_first`, `holds_purpose`, `unasked_post`, `beyond::asked`.
@@ -324,7 +359,9 @@ Engine, on the hybrid model WhiteWorld runs:
 4. Ask the trunk about what the fork did and about its own S+1 — both answered
    from what was said, not from the system prompt (the codeword shape of
    `tests_fork.rs`).
-5. The failures: the trunk's turn aborting while a fork works; a crash between
+5. A trunk whose recent turns are all calls, forked for a DM: the fork answers
+   with a `reply` whose `text` answers the message (§3.1).
+6. The failures: the trunk's turn aborting while a fork works; a crash between
    the merge record and its completion, then a restart; a fork failing and
    tombstoned with the trunk untouched.
 
