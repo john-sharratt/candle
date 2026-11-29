@@ -42,6 +42,7 @@ mod dominance;
 mod ended_sections;
 mod faces;
 mod file_gallery;
+mod file_records;
 mod files_sets;
 pub mod gauge;
 mod group_epoch;

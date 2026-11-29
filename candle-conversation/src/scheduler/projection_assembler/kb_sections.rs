@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::files::names::chunk_name;
-use crate::files::{files_owner, FileKey, FileRecord, LineSpan, SectionKey, FILES_PREFIX};
+use crate::files::{files_owner, FileKey, LineSpan, SectionKey};
 use crate::projection::{ProjectionTarget, SectionId};
 use crate::substrate::Substrate;
 
@@ -29,10 +29,7 @@ pub(in super::super) fn held_sections(
     if wanted.is_empty() {
         return out;
     }
-    for (obj, _) in conv.custom_objects_under(FILES_PREFIX) {
-        let Some(record) = FileRecord::from_object(&obj) else {
-            continue;
-        };
+    for record in conv.file_records() {
         for (i, c) in record.chunks.iter().enumerate() {
             let key = record.section_key(i);
             if !wanted.contains(&key) {

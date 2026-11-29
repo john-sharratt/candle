@@ -8,7 +8,7 @@
 //! belief scan scores, so a rule ranks the unit provenance voted on.
 
 use super::*;
-use crate::files::{files_owner, FileRecord, FilesSet, FILES_PREFIX};
+use crate::files::{files_owner, FileRecord, FilesSet};
 
 // ── TargetedRead ──────────────────────────────────────────────────────────────
 
@@ -323,11 +323,7 @@ impl<'a> ContentResolver for TargetedRead<'a> {
     }
 
     fn files_records(&self) -> Vec<FileRecord> {
-        self.read
-            .custom_objects_under(FILES_PREFIX)
-            .into_iter()
-            .filter_map(|(obj, _)| FileRecord::from_object(&obj))
-            .collect()
+        self.read.file_records()
     }
 
     fn files_mandatory(&self) -> Vec<String> {

@@ -92,12 +92,14 @@ impl FileRecord {
     }
 
     /// The record a custom object stores, or `None` for one that is not a
-    /// live file record.
+    /// live file record. Read from the stored blob in place: every projection
+    /// reads every record of the knowledge base, and copying each blob first
+    /// copied the whole knowledge base's JSON per read.
     pub fn from_object(obj: &CustomObjectPayload) -> Option<FileRecord> {
         if obj.ceased || !obj.key.starts_with(FILES_PREFIX) {
             return None;
         }
-        serde_json::from_value(obj.blob.clone()).ok()
+        FileRecord::deserialize(&obj.blob).ok()
     }
 
     /// The tokens every section of the record holds.
@@ -190,6 +192,78 @@ mod tests {
                 SectionKey::of("v1:candle/a.rs@ab12", r.chunks[1].lines),
             ]
         );
+    }
+
+    /// What reading a record from a copy of its blob gave — the read before
+    /// it was made in place — for a live object under the prefix.
+    fn read_from_a_copy(obj: &CustomObjectPayload) -> Option<FileRecord> {
+        if obj.ceased || !obj.key.starts_with(FILES_PREFIX) {
+            return None;
+        }
+        serde_json::from_value(obj.blob.clone()).ok()
+    }
+
+    /// **Read in place, a blob gives what a copy of it gave**: a record, one
+    /// with a field it does not know, and blobs that are no record — a field
+    /// missing, one of the wrong type, a null, an array.
+    #[test]
+    fn read_in_place_gives_what_a_copy_gave() {
+        let r = record();
+        let mut extra = r.to_object();
+        extra
+            .blob
+            .as_object_mut()
+            .unwrap()
+            .insert("unknown".into(), serde_json::json!(7));
+        let mut missing = r.to_object();
+        missing.blob.as_object_mut().unwrap().remove("lang");
+        let mut wrong = r.to_object();
+        wrong.blob["lines"] = serde_json::json!("many");
+        let mut null = r.to_object();
+        null.blob = serde_json::Value::Null;
+        let mut array = r.to_object();
+        array.blob = serde_json::json!([1, 2]);
+        for obj in [r.to_object(), extra, missing, wrong, null, array] {
+            assert_eq!(
+                FileRecord::from_object(&obj),
+                read_from_a_copy(&obj),
+                "{:?}",
+                obj.blob
+            );
+        }
+        assert_eq!(FileRecord::from_object(&r.to_object()), Some(r));
+    }
+
+    /// The knowledge base's size on BlackWorld (2026-11-29): ~8,900 files.
+    const BENCH_RECORDS: usize = 9_000;
+
+    /// `cargo test --release -p candle-conversation --lib read_in_place_bench
+    /// -- --ignored --nocapture`: every record read in place against read
+    /// from a copy, as every projection reads them.
+    #[test]
+    #[ignore = "a timing, not a check"]
+    fn read_in_place_bench() {
+        use std::time::Instant;
+        let objects: Vec<CustomObjectPayload> = (0..BENCH_RECORDS)
+            .map(|i| {
+                let mut r = record();
+                r.path = format!("candle/crate{}/src/file{i}.rs", i % 40);
+                r.content_key = format!("v1:{}@ab{i}", r.path);
+                r.to_object()
+            })
+            .collect();
+        let time = |f: &dyn Fn(&CustomObjectPayload) -> Option<FileRecord>| {
+            let t = Instant::now();
+            let mut n = 0;
+            for _ in 0..5 {
+                n += objects.iter().filter_map(f).count();
+            }
+            assert_eq!(n, 5 * BENCH_RECORDS);
+            t.elapsed().as_secs_f64() * 1000.0 / 5.0
+        };
+        let copy = time(&read_from_a_copy);
+        let in_place = time(&FileRecord::from_object);
+        println!("{BENCH_RECORDS} records: from a copy {copy:.2} ms, in place {in_place:.2} ms");
     }
 
     /// A tombstone, or another prefix's object, is no record.

@@ -14,18 +14,13 @@
 use super::super::belief_members::{assemble_member_scans, section_of};
 use super::super::files_kinds::kind_records;
 use super::*;
-use crate::files::{FileKey, FileRecord, FreshSection, SectionKey, FILES_PREFIX};
+use crate::files::{FileKey, FileRecord, FreshSection, SectionKey};
 use crate::persistence::content_hash::section_stream_id;
 
 impl Conversation {
     /// Every live file record of the knowledge base.
     pub fn files_records(&self) -> Vec<FileRecord> {
-        self.inner
-            .read()
-            .custom_objects_under(FILES_PREFIX)
-            .into_iter()
-            .filter_map(|(obj, _)| FileRecord::from_object(&obj))
-            .collect()
+        self.inner.read().file_records()
     }
 
     /// Score every section of each of `kinds` against `probe` — and
