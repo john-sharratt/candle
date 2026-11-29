@@ -16,6 +16,7 @@
 
 use super::*;
 use crate::tuning::handoff::{LARGE_TOKENS, PARK_CHANCE};
+use candle::Device;
 
 /// A turn the handoff did not checkpoint, handed back to go on to decode.
 pub(in crate::scheduler::prefill) type NotParked = Box<(FinishedPrefill, FirstSampled)>;
@@ -193,6 +194,30 @@ impl Scheduler {
         // layer's snapshot covers the same blocks.
         self.session.reconcile_block_counts(view.0)?;
         let tail = self.session.snapshot_sequence_tail(view.0, from_block)?;
-        self.session.sealed_to_cpu(&tail)
+        // On the card, each layer's tail goes down as one gather and one copy
+        // through the scheduler's pinned scratch (the hot→warm path), not as
+        // a locked copy per chunk band: across every layer a turn's tail is
+        // ~a thousand bands, which one at a time cost ~0.45 s a turn on
+        // BlackWorld (2026-11-29).
+        let device = self.session.device().clone();
+        let Device::Cuda(cuda) = &device else {
+            return self.session.sealed_to_cpu(&tail);
+        };
+        let stream = cuda.cuda_stream();
+        self.session
+            .backings()
+            .iter()
+            .zip(&tail)
+            .map(|(backing, layer)| {
+                backing
+                    .migrate_sealed_to_cpu_batch_async(
+                        &device,
+                        &stream,
+                        &mut self.quantize_pinned_scratch,
+                        &[layer],
+                    )
+                    .map(|mut warm| warm.remove(0))
+            })
+            .collect()
     }
 }

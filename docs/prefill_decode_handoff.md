@@ -50,8 +50,12 @@ rebuild:
    reconciled.
 2. The turn's own blocks — from `turn_start_parent_blocks` on — are
    snapshotted off the view and **copied to warm memory**
-   (`snapshot_sequence_tail`, `sealed_to_cpu`). Nothing has changed yet, so a
-   failure here hands the turn to decode as if it had never been judged.
+   (`snapshot_sequence_tail`, then per layer the hot→warm path's
+   `migrate_sealed_to_cpu_batch_async`: one gather and one copy through the
+   scheduler's pinned scratch). Nothing has changed yet, so a failure here
+   hands the turn to decode as if it had never been judged. Migrated one chunk
+   band at a time — about a thousand bands a turn across the layers — this step
+   cost ~0.45 s a turn on BlackWorld (2026-11-29).
 3. The view's model state moves to the parent (`move_recurrent`): the
    recurrent store as the prefill left it, and the turn's index rows. The
    parent's store is then exported (`export_recurrent`). A failed export moves
@@ -82,7 +86,10 @@ Resuming is the reprojection's complete half (`reproject_view_complete`)
 without the rebuild, because the parent still holds the prefix the turn was
 prefilled against:
 
-1. The warm K/V goes back to the card (`sealed_to_gpu`). The card may refuse it
+1. The warm K/V goes back to the card through the warm lift
+   (`lift_warm_to_gpu`, `docs/warm_lift.md`): one plan over every layer and one
+   scatter a ring slot, rebuilding the resident records as an elevate does —
+   not a band at a time, which cost 0.6–1.2 s a turn. The card may refuse it
    for want of ground; then the turn waits as it was.
 2. The exported store is staged back onto the parent (`stage_recurrent`).
 3. The K/V is injected at the parent's tail (`inject_sealed_at_tail`). Its index

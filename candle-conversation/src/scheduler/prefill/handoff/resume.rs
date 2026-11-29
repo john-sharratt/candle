@@ -5,8 +5,10 @@
 //! over the whole parent, and the parent's state moves onto it.
 
 use super::*;
+use crate::scheduler::counters::warm_lift_ring;
 use crate::tuning::DECODE_WIDTH;
-use candle_nn::kv_cache::{is_device_oom, is_span_full};
+use candle::Device;
+use candle_nn::kv_cache::{is_device_oom, is_span_full, lift_warm_to_gpu};
 
 /// What became of a checkpointed turn asked to resume.
 enum Resumed {
@@ -102,7 +104,7 @@ impl Scheduler {
         self.coverage_at("resume: parent", parent_id);
         // The K/V first: the one step the card can refuse for want of ground,
         // and nothing has changed if it does.
-        let hot = match self.session.sealed_to_gpu(&parked.warm) {
+        let hot = match self.lift_checkpoint(&parked.warm) {
             Ok(hot) => hot,
             Err(e) if is_span_full(&e) || is_device_oom(&e) => {
                 return Resumed::Waits(Box::new(parked));
@@ -239,6 +241,27 @@ impl Scheduler {
         finished.work.sequence_id = view_id;
         self.finish_first_sample(finished, sampled.first, sampled.token);
         Resumed::Done
+    }
+
+    /// A checkpoint's warm K/V, every layer's, back on the card: on a CUDA
+    /// device through the warm lift (`lift_warm_to_gpu`) — one plan over every
+    /// layer and one scatter a ring slot, on the device's stream, rebuilding
+    /// the resident records as an elevate does. One chunk band at a time it
+    /// cost 0.6–1.2 s a turn on BlackWorld (2026-11-29).
+    fn lift_checkpoint(&mut self, warm: &[SealedSequence]) -> candle::Result<Vec<SealedSequence>> {
+        let device = self.session.device().clone();
+        if !matches!(device, Device::Cuda(_)) {
+            return self.session.sealed_to_gpu(warm);
+        }
+        let layers: Vec<Vec<&SealedSequence>> = warm.iter().map(|layer| vec![layer]).collect();
+        let backings = self.session.backings();
+        let ring = warm_lift_ring(&mut self.warm_lift_ring)?;
+        let lifted = lift_warm_to_gpu(backings, ring, &device, &layers)?;
+        Ok(lifted
+            .layers
+            .into_iter()
+            .map(|mut layer| layer.remove(0))
+            .collect())
     }
 
     /// End a checkpointed turn that cannot resume: its caller gets `error`.
