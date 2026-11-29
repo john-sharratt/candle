@@ -8,7 +8,7 @@
 //! extensions became one line each (`files::listing_shown`), the files of a
 //! crowded folder stayed sealed behind the listing that named every one of
 //! their siblings — ~45,000 tokens for `journals/imports/claude-ai/`. The
-//! listing that now carries a run line is exactly the one that was crowded,
+//! listing that now carries a summary line is exactly the one that was crowded,
 //! so it names them: every file directly inside a folder whose listing shows
 //! one, and every file of a repository whose root listing shows one.
 //!
@@ -28,32 +28,43 @@ use super::lead::listing_paths;
 use super::records;
 
 /// Whether `line` of the listing of `folder` — repository-relative, ending in
-/// `/`, empty for the repository's root — is a run line: `{folder}*.{ext} {n}
-/// files`, as `listing_shown::Shown::Files` writes it.
-pub fn is_run_line(folder: &str, line: &str) -> bool {
-    let Some(rest) = line.strip_prefix(folder).and_then(|r| r.strip_prefix("*.")) else {
+/// `/`, empty for the repository's root — is a summary line as
+/// `listing_shown::Shown` writes one: `{folder}*.{ext} {n} files`,
+/// `{folder}*/ {n} folders` or `{folder}* {n} other files`.
+pub fn is_summary_line(folder: &str, line: &str) -> bool {
+    let Some(rest) = line.strip_prefix(folder).and_then(|r| r.strip_prefix('*')) else {
         return false;
     };
-    let Some((extension, count)) = rest.split_once(' ') else {
+    let is_count = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    if let Some(count) = rest
+        .strip_prefix("/ ")
+        .and_then(|r| r.strip_suffix(" folders"))
+    {
+        return is_count(count);
+    }
+    if let Some(count) = rest
+        .strip_prefix(' ')
+        .and_then(|r| r.strip_suffix(" other files"))
+    {
+        return is_count(count);
+    }
+    let Some((extension, count)) = rest.strip_prefix('.').and_then(|r| r.split_once(' ')) else {
         return false;
     };
     let Some(count) = count.strip_suffix(" files") else {
         return false;
     };
-    !extension.is_empty()
-        && !extension.contains('/')
-        && !count.is_empty()
-        && count.bytes().all(|b| b.is_ascii_digit())
+    !extension.is_empty() && !extension.contains('/') && is_count(count)
 }
 
 /// Whether the folder listing at the workspace path `dir` (`journals/imports/
-/// claude-ai/`), whose sealed sections read `texts`, shows a run line.
+/// claude-ai/`), whose sealed sections read `texts`, shows a summary line.
 pub fn listing_is_crowded(dir: &str, texts: &[String]) -> bool {
     let inner = dir.split_once('/').map_or("", |(_, rest)| rest);
     texts
         .iter()
         .flat_map(|t| t.lines())
-        .any(|line| is_run_line(inner, line))
+        .any(|line| is_summary_line(inner, line))
 }
 
 /// Of `records`, the files a listing in `crowded` leads — their root's or
@@ -95,32 +106,38 @@ mod tests {
 
     use super::*;
 
-    /// **A run line is exactly what `listing_shown` writes for the folder**:
-    /// its folder, `*.`, an extension, a count and `files`.
+    /// **A summary line is exactly one `listing_shown` writes for the
+    /// folder**: a run of an extension's files, of its subfolders, or its
+    /// other files — the folder, `*`, and a count.
     #[test]
-    fn a_run_line_is_the_one_listing_shown_writes() {
-        assert!(is_run_line(
+    fn a_summary_line_is_one_listing_shown_writes() {
+        assert!(is_summary_line(
             "imports/claude-ai/",
             "imports/claude-ai/*.md 1313 files"
         ));
-        assert!(is_run_line("", "*.md 98 files"));
-        assert!(!is_run_line(
+        assert!(is_summary_line("", "*.md 98 files"));
+        assert!(is_summary_line("f/", "f/*/ 120 folders"));
+        assert!(is_summary_line("f/", "f/* 4 other files"));
+        assert!(is_summary_line("", "* 30 other files"));
+        assert!(!is_summary_line(
             "imports/claude-ai/",
             "imports/claude-ai/a.md 1167"
         ));
-        assert!(!is_run_line(
+        assert!(!is_summary_line(
             "imports/claude-ai/",
             "imports/other/*.md 3 files"
         ));
-        assert!(!is_run_line("f/", "f/*. 3 files"));
-        assert!(!is_run_line("f/", "f/*.md files"));
-        assert!(!is_run_line("f/", "f/*.md 3x files"));
-        assert!(!is_run_line("f/", "f/*.a/b 3 files"));
-        assert!(!is_run_line("f/", "f/sub/"));
+        assert!(!is_summary_line("f/", "f/*. 3 files"));
+        assert!(!is_summary_line("f/", "f/*.md files"));
+        assert!(!is_summary_line("f/", "f/*.md 3x files"));
+        assert!(!is_summary_line("f/", "f/*.a/b 3 files"));
+        assert!(!is_summary_line("f/", "f/*/ folders"));
+        assert!(!is_summary_line("f/", "f/* other files"));
+        assert!(!is_summary_line("f/", "f/sub/"));
     }
 
-    /// **A listing is crowded when a section of it shows a run line**, read
-    /// inside its fence; a listing of every child is not.
+    /// **A listing is crowded when a section of it shows a summary line**,
+    /// read inside its fence; a listing of every child is not.
     #[test]
     fn a_listing_is_crowded_when_it_shows_a_run_line() {
         let crowded = "## The content from journals/imports/claude-ai/:\n\n```\n\

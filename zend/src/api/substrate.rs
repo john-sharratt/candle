@@ -249,7 +249,7 @@ pub async fn retire_system_prompt(
 }
 
 /// What `/v1/substrate/zend/files/crowded` found: the folder listings that
-/// show a run line (`files::listing_shown`), the files they lead, and on a
+/// show a summary line (`files::listing_shown`), the files they lead, and on a
 /// `DELETE` the member streams retired with them.
 #[derive(Debug, Serialize)]
 pub struct CrowdedListings {

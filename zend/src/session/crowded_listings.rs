@@ -13,7 +13,7 @@ use crate::files::crowded_reseal::{led_by_crowded, listing_is_crowded, retire_fo
 use crate::files::{records, unit_sections};
 
 impl ZendSession {
-    /// The folder listings that show a run line, and the files they lead;
+    /// The folder listings that show a summary line, and the files they lead;
     /// with `retire`, each such file's members and record retired. `None`
     /// while the model is not loaded.
     pub fn crowded_listings(&self, retire: bool) -> Option<anyhow::Result<CrowdedListings>> {

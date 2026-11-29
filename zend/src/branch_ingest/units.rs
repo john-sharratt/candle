@@ -246,7 +246,7 @@ mod tests {
         assert_ne!(after[0].key, before[0].key);
     }
 
-    /// **A crowded folder is keyed by its run lines**: one more file of a
+    /// **A crowded folder is keyed by its summary lines**: one more file of a
     /// crowded extension moves the run's count, and so the key.
     #[test]
     fn a_crowded_folder_is_keyed_by_its_run_lines() {
