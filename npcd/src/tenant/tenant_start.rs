@@ -316,8 +316,8 @@ pub(super) async fn start(t: NpcdTenant, ctx: TenantContext) -> anyhow::Result<R
     };
     let house_memories = args
         .journals_dir
-        .clone()
-        .map(|dir| HouseMemories { dir, keepers });
+        .is_some()
+        .then_some(HouseMemories { keepers });
     let identities = identities(&authored).await;
     start_engine(
         runtime.clone(),

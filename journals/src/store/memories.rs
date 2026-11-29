@@ -21,6 +21,17 @@ impl Store {
         Shelf::of(memory_files(&self.files))
     }
 
+    /// The files beside the journals that `kept` names, as the service's head
+    /// holds them — never a working tree, which the service does not move:
+    /// what npcd's keepers ingest (`docs/memories.md` §5).
+    pub fn files_beside(&self, kept: impl Fn(&str) -> bool) -> BTreeMap<String, Vec<u8>> {
+        self.files
+            .iter()
+            .filter(|(path, _)| kept(path))
+            .map(|(path, bytes)| (path.clone(), bytes.clone()))
+            .collect()
+    }
+
     /// Write `changes` — every one a memory's file — as one commit onto the
     /// service's head, which the next sync pushes. The tree is unchanged: it
     /// never reads `memories/`.

@@ -94,9 +94,9 @@ pub struct LoadPlan {
     /// A world's biographies exist whether or not anyone has cast them.
     pub characters: Vec<String>,
     /// The household's memories, which each personality reaching `memories`
-    /// holds in its `memory` layer (`docs/memories.md` §5): this member's
-    /// journals checkout and those personalities. `None` for a member that
-    /// keeps no checkout, whose keepers hold none.
+    /// holds in its `memory` layer (`docs/memories.md` §5): those
+    /// personalities, read from this member's journals checkout. `None` for a
+    /// member that keeps no checkout, whose keepers hold none.
     pub memories: Option<HouseMemories>,
     /// Who each personality, character and world *is*, for the projection's
     /// identity collections. Read in the tenant's start, where the registries

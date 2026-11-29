@@ -131,6 +131,24 @@ impl Journals {
         self.live.tree()
     }
 
+    /// The files beside the journals that `kept` names, as origin holds them:
+    /// the checkout waited for while it opens, up to `within`, and brought in
+    /// step with origin first. Why not, when the checkout cannot be read.
+    pub fn beside(
+        &self,
+        within: Duration,
+        kept: impl Fn(&str) -> bool,
+    ) -> Result<BTreeMap<String, Vec<u8>>, String> {
+        if !self.live.opened_within(within) {
+            return Err(self
+                .live
+                .unavailable()
+                .unwrap_or_else(|| "the journals checkout did not open".into()));
+        }
+        self.live.sync_now()?;
+        self.live.files_beside(kept)
+    }
+
     /// `body`'s journal in `world`'s group: `bots/<body>`.
     pub fn bot(&self, world: &str, body: &str) -> Option<JournalPath> {
         bot_in(&self.group_of(world)?, body)

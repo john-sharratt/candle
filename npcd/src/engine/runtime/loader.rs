@@ -668,6 +668,7 @@ pub(super) fn load(
                 house_memories::ingest_house_memories(
                     &engine,
                     &rt.ledger,
+                    &rt.journals,
                     plan.memories.as_ref(),
                     &conv_config,
                     projection.as_ref(),

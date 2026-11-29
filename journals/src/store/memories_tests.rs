@@ -5,6 +5,7 @@
 use super::diff::Changes;
 use super::tests::{git, note, Repos};
 use super::Store;
+use crate::imports::is_import;
 use crate::memories::{Address, Category, STATED};
 use crate::ops::fixture::{now, yen};
 
@@ -43,6 +44,30 @@ fn a_memory_is_one_commit_the_tree_never_reads() {
     let reopened = Store::open(&r.clone("b")).unwrap();
     assert!(reopened.memories().read(&ben()).is_ok());
     assert!(reopened.tree().problems.is_empty());
+}
+
+/// **What another writer pushes beside the journals is read from the
+/// service's head after a sync**, never from a working tree: an import
+/// committed and pushed by hand reaches a store opened before it.
+#[test]
+fn files_beside_are_the_heads_after_a_sync() {
+    let r = Repos::new();
+    let mut a = Store::open(&r.clone("a")).unwrap();
+    assert!(a.files_beside(is_import).is_empty());
+    let hand = r.clone("hand");
+    let path = "imports/claude-ai/2026-05-04-1037-pump.md";
+    std::fs::create_dir_all(hand.join("imports/claude-ai")).unwrap();
+    std::fs::write(hand.join(path), b"---\ncue: the pump\n---\n").unwrap();
+    git(&hand, &["add", path]);
+    git(&hand, &["commit", "-q", "-m", "an import"]);
+    git(&hand, &["push", "-q", "origin", "HEAD:main"]);
+    a.sync().unwrap();
+    let beside = a.files_beside(is_import);
+    assert_eq!(
+        beside.into_iter().collect::<Vec<_>>(),
+        [(path.to_string(), b"---\ncue: the pump\n---\n".to_vec())]
+    );
+    assert!(a.tree().problems.is_empty(), "{:?}", a.tree().problems);
 }
 
 /// **A memory written while origin moved is replayed onto it**, beside the

@@ -13,6 +13,7 @@
 //! the push and the fetch, never across them ([`sync`]), so no write waits on
 //! the network.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
@@ -198,6 +199,23 @@ impl Live {
         }
     }
 
+    /// Bring the checkout in step with origin now, as the next sync would:
+    /// for a reader that must see what origin holds before it reads.
+    pub fn sync_now(&self) -> Result<(), String> {
+        if let Some(why) = self.unavailable() {
+            return Err(why);
+        }
+        let synced = sync(&self.store)
+            .ok_or(self.absent)?
+            .map_err(|e| e.to_string())?;
+        if synced.fetched || synced.replayed > 0 {
+            if let Some(store) = held(&self.store).as_ref() {
+                self.publish(store.shared());
+            }
+        }
+        Ok(())
+    }
+
     fn publish(&self, tree: Arc<Tree>) {
         *self.tree.write().unwrap_or_else(|e| e.into_inner()) = tree;
     }
@@ -327,6 +345,20 @@ impl Live {
         let guard = held(&self.store);
         let store = guard.as_ref().ok_or(self.absent)?;
         Ok(store.memories())
+    }
+
+    /// The files beside the journals that `kept` names, as the checkout's
+    /// head holds them now (`Store::files_beside`).
+    pub fn files_beside(
+        &self,
+        kept: impl Fn(&str) -> bool,
+    ) -> Result<BTreeMap<String, Vec<u8>>, String> {
+        if let Some(why) = self.unavailable() {
+            return Err(why);
+        }
+        let guard = held(&self.store);
+        let store = guard.as_ref().ok_or(self.absent)?;
+        Ok(store.files_beside(kept))
     }
 
     /// Change the memories as `change` works out from them, and write the

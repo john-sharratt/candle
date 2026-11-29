@@ -127,7 +127,10 @@ personality whose `reaches:` names `memories` — Zen — is a **keeper**:
 - **Its `memory` layer holds every memory file and every imported journal**
   (§6), one document a file, written at each start after the mind's own
   layers by the same windowed ingest (`engine::memories`,
-  `runtime::house_memories`), tagged `memory`, `memory:<keeper>` as the
+  `runtime::house_memories`). They are read from the journals store as origin
+  holds them — the checkout synced first (`Live::sync_now`,
+  `Live::files_beside`), never its working tree, which the service does not
+  move; a checkout that cannot be read retires nothing. Each is tagged `memory`, `memory:<keeper>` as the
   keeper's own memories are, so no other character recalls them. A document
   is known by its address, `memory/<keeper>/memories/people/ben`.
 - **Recorded under keys of their own**, `journals/<keeper>/<file>`, in the
