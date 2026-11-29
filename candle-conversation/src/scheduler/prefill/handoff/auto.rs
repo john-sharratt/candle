@@ -1,9 +1,12 @@
 //! Automatic periods (`docs/prefill_decode_handoff.md` §6.3): when background
 //! work cycles between prefill and decode, and how long each half holds.
 //!
-//! - **Start** once the decode floor has failed for `handoff.engage_ms` while
-//!   blending: the card cannot hold every background turn, so checkpointing
-//!   the ones a prefill period finishes buys it ground.
+//! - **Start** once background prompts and background decodes have both been
+//!   in hand for `handoff.engage_ms` while blending: the two halves contend for
+//!   the same waves, a prompt's prefill riding every decode step. Under
+//!   calibration on BlackWorld (2026-11-29) that held with the decode floor
+//!   holding throughout — the contention, not the ground, is what the cycle
+//!   removes.
 //! - **Prefill** at most `handoff.auto_prefill_ms` — the longest a background
 //!   decode is held for prompts. The period ends sooner once nothing is left
 //!   to prefill, so the queue's drain time sizes it.
@@ -12,9 +15,8 @@
 //!   checkpointed and resumed once a cycle, so a cycle long enough for those
 //!   round trips to be a small share of it keeps the flips cheap, and more
 //!   turns in flight make it longer.
-//! - **Stop** at a decode period's end that leaves nothing checkpointed,
-//!   nothing waiting to prefill and the floor holding: everything fits, and
-//!   blending wastes nothing.
+//! - **Stop** at a decode period's end that leaves nothing checkpointed and
+//!   nothing waiting to prefill: the halves no longer contend.
 
 use std::time::{Duration, Instant};
 
@@ -30,8 +32,9 @@ const ROUND_TRIP_WEIGHT: f64 = 0.2;
 pub(in crate::scheduler) struct AutoPeriods {
     /// Whether background work is cycling.
     pub(super) engaged: bool,
-    /// Since when the decode floor has failed while blending.
-    floor_failed_since: Option<Instant>,
+    /// Since when background prefill and decode have contended while
+    /// blending.
+    contended_since: Option<Instant>,
     /// A turn's checkpoint-and-resume round trip, ms, as a running mean.
     round_trip_ms: f64,
     /// Turns checkpointed in the prefill period now running.
@@ -44,7 +47,7 @@ impl AutoPeriods {
     pub(in crate::scheduler) fn new() -> Self {
         Self {
             engaged: false,
-            floor_failed_since: None,
+            contended_since: None,
             round_trip_ms: SEED_ROUND_TRIP_MS,
             checkpointed: 0,
             decode_ms: 0,
@@ -62,21 +65,22 @@ impl AutoPeriods {
         self.round_trip_ms
     }
 
-    /// Whether, blending, the floor has now failed for `engage` — `failing`
-    /// read at `now`. A floor that holds starts the count over.
-    pub(super) fn engages(&mut self, failing: bool, now: Instant, engage: Duration) -> bool {
-        if !failing {
-            self.floor_failed_since = None;
+    /// Whether, blending, the halves have now contended for `engage` —
+    /// `contending` read at `now`. A moment without contention starts the
+    /// count over.
+    pub(super) fn engages(&mut self, contending: bool, now: Instant, engage: Duration) -> bool {
+        if !contending {
+            self.contended_since = None;
             return false;
         }
-        let since = *self.floor_failed_since.get_or_insert(now);
+        let since = *self.contended_since.get_or_insert(now);
         now.saturating_duration_since(since) >= engage
     }
 
     /// Start cycling.
     pub(super) fn engage(&mut self) {
         self.engaged = true;
-        self.floor_failed_since = None;
+        self.contended_since = None;
         self.checkpointed = 0;
     }
 
@@ -103,10 +107,16 @@ pub(super) fn decode_period(
     decode.clamp(prefill_ms.min(max_ms), max_ms)
 }
 
+/// Whether background prefill and decode contend: prompts to prefill beside
+/// turns decoding.
+pub(super) fn contends(prefill_work: bool, decodes: usize) -> bool {
+    prefill_work && decodes > 0
+}
+
 /// Whether a decode period's end stops the cycling: nothing is left
-/// checkpointed, nothing waits to prefill, and the floor holds.
-pub(super) fn disengages(parked: usize, prefill_work: bool, floor_holds: bool) -> bool {
-    parked == 0 && !prefill_work && floor_holds
+/// checkpointed and nothing waits to prefill.
+pub(super) fn disengages(parked: usize, prefill_work: bool) -> bool {
+    parked == 0 && !prefill_work
 }
 
 #[cfg(test)]
@@ -140,10 +150,10 @@ mod tests {
         );
     }
 
-    /// **The floor must fail for the whole engage time**, and a hold starts
-    /// the count over.
+    /// **The halves must contend for the whole engage time**, and a moment
+    /// without contention starts the count over.
     #[test]
-    fn the_floor_must_fail_for_the_engage_time() {
+    fn the_halves_must_contend_for_the_engage_time() {
         let mut a = AutoPeriods::new();
         let t0 = Instant::now();
         let engage = Duration::from_millis(2_000);
@@ -157,14 +167,22 @@ mod tests {
         );
     }
 
-    /// **Cycling stops only once everything fits**: nothing checkpointed,
-    /// nothing to prefill, the floor holding.
+    /// **The halves contend only with prompts beside decodes**: prompts alone
+    /// — an ingest — or decodes alone blend.
     #[test]
-    fn cycling_stops_only_once_everything_fits() {
-        assert!(disengages(0, false, true));
-        assert!(!disengages(1, false, true));
-        assert!(!disengages(0, true, true));
-        assert!(!disengages(0, false, false));
+    fn the_halves_contend_only_with_prompts_beside_decodes() {
+        assert!(contends(true, 3));
+        assert!(!contends(true, 0));
+        assert!(!contends(false, 3));
+    }
+
+    /// **Cycling stops once the halves no longer contend**: nothing
+    /// checkpointed and nothing to prefill.
+    #[test]
+    fn cycling_stops_once_the_halves_no_longer_contend() {
+        assert!(disengages(0, false));
+        assert!(!disengages(1, false));
+        assert!(!disengages(0, true));
     }
 
     /// **The round trip follows what checkpoints and resumes cost**: a

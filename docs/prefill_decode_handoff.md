@@ -216,10 +216,12 @@ stream's tokens, 138 ms against 205–425 ms.
 With `handoff.auto` at 1, the default, the engine starts, sizes and stops the
 periods itself (`prefill/handoff/auto.rs`):
 
-- **Start** once the decode floor has failed for `handoff.engage_ms` while
-  blending with background work in hand — the card cannot hold every
-  background turn, and checkpointing the ones a prefill period finishes buys
-  it ground.
+- **Start** once background prompts and background decodes have both been in
+  hand for `handoff.engage_ms` while blending: the two halves contend for the
+  same waves, a prompt's prefill riding every decode step. Under calibration
+  on BlackWorld (2026-11-29) the decode floor held throughout, so a start on
+  the floor failing never came — the contention, not the ground, is what the
+  cycle removes.
 - **Prefill** at most `handoff.auto_prefill_ms`, the longest a background
   decode is held for prompts. The period ends sooner once nothing is left to
   prefill, so the queue's drain time sizes it.
@@ -231,9 +233,9 @@ periods itself (`prefill/handoff/auto.rs`):
   so the flips stay the same small share of it. Calibration's ~24 turns at a
   ~29 ms round trip over 0.04 make 17.4 s: 2 s of prefill and 15.4 s of decode,
   the grid's best.
-- **Stop** at a decode period's end that leaves nothing checkpointed, nothing
-  waiting to prefill and the floor holding: everything fits, and blending
-  wastes nothing.
+- **Stop** at a decode period's end that leaves nothing checkpointed and
+  nothing waiting to prefill: the halves no longer contend. An ingest alone
+  (prompts, no decodes) or decodes alone never start it.
 
 Each decode period chosen is logged (`auto periods: the decode period`, debug)
 with the prefill period, the turns and the round trip it was sized from.
@@ -264,7 +266,7 @@ default, blends, and the tuner moves it like any other.
 | `handoff.auto` | 1 | 0 – 1 | 1: the engine starts, sizes and stops the periods (§6.3); 0: the fixed periods or the backlog do. |
 | `handoff.auto_prefill_ms` | 2000 | 100 – 600000 | The longest an automatic prefill period holds background decodes for prompts. |
 | `handoff.flip_share` | 0.04 | 0.005 – 0.5 | The share of an automatic cycle its checkpoints and resumes may cost; sets the cycle's length. |
-| `handoff.engage_ms` | 2000 | 0 – 600000 | How long the decode floor must fail while blending before automatic periods start. |
+| `handoff.engage_ms` | 2000 | 0 – 600000 | How long background prompts and decodes must contend while blending before automatic periods start. |
 
 ## 9. Tests
 
@@ -294,8 +296,9 @@ default, blends, and the tuner moves it like any other.
 
 `prefill/handoff/auto.rs`: calibration's load chooses 15.4 s of decode; the
 decode period follows the flips' cost between the prefill period and the cap;
-the floor must fail for the whole engage time; cycling stops only once
-everything fits; the round trip follows the measured cost.
+the halves must contend for the whole engage time, and contend only with
+prompts beside decodes; cycling stops once they no longer contend; the round
+trip follows the measured cost.
 - Only a timed prefill period with a background prompt prefilling holds
   background decode rows out.
 

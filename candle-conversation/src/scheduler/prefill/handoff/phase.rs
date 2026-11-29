@@ -27,7 +27,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::auto::{decode_period, disengages};
+use super::auto::{contends, decode_period, disengages};
 use super::*;
 use crate::tuning::handoff::{
     auto_periods, timed_periods, AUTO_PREFILL_MS, BACKLOG_TURNS, DRAIN_DECODES, ENGAGE_MS,
@@ -142,20 +142,24 @@ impl Scheduler {
         if !auto && self.auto_periods.engaged {
             self.auto_periods.disengage();
         }
-        // Automatic periods start once the floor has failed for the engage
-        // time while blending with background work in hand.
+        // Automatic periods start once background prompts and decodes have
+        // contended for the engage time while blending.
         if auto
             && !urgent
             && !self.auto_periods.engaged
             && self.background_phase.phase == Phase::Blend
         {
-            let failing = (prefill_work || decodes > 0) && !self.decode_floor_holds_after(0);
             let engage = Duration::from_secs_f64(ENGAGE_MS.get().max(0.0) / 1000.0);
-            if self.auto_periods.engages(failing, Instant::now(), engage) {
+            if self
+                .auto_periods
+                .engages(contends(prefill_work, decodes), Instant::now(), engage)
+            {
                 self.auto_periods.engage();
-                note("auto periods", || {
-                    "start: the decode floor failed".to_string()
-                });
+                tracing::debug!(
+                    target: "candle_conversation::scheduler::handoff",
+                    decodes,
+                    "auto periods: start, background prompts beside background decodes"
+                );
             }
         }
         let inputs = PhaseInputs {
@@ -233,11 +237,12 @@ impl Scheduler {
                 auto.checkpointed = 0;
                 next
             }
-            (Phase::Decode, Phase::Prefill)
-                if disengages(i.parked, i.prefill_work, self.decode_floor_holds_after(0)) =>
-            {
+            (Phase::Decode, Phase::Prefill) if disengages(i.parked, i.prefill_work) => {
                 self.auto_periods.disengage();
-                note("auto periods", || "stop: everything fits".to_string());
+                tracing::debug!(
+                    target: "candle_conversation::scheduler::handoff",
+                    "auto periods: stop, nothing checkpointed and nothing to prefill"
+                );
                 Phase::Blend
             }
             _ => next,

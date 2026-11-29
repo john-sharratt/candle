@@ -82,8 +82,9 @@ pub static DECODE_PERIOD_MS: Tunable = Tunable::new(
 );
 
 /// Whether the periods are chosen by the engine (`docs/prefill_decode_handoff.md`
-/// §6.3): at 1 the default, they start when the decode floor fails, are sized
-/// to the load and stop when everything fits; at 0 [`PREFILL_PERIOD_MS`] and
+/// §6.3): at 1 the default, they start when background prompts and decodes
+/// contend, are sized to the load and stop when they no longer do; at 0
+/// [`PREFILL_PERIOD_MS`] and
 /// [`DECODE_PERIOD_MS`] set them, or the backlog does.
 pub static AUTO: Tunable = Tunable::new(
     "handoff.auto",
@@ -116,11 +117,11 @@ pub static FLIP_SHARE: Tunable = Tunable::new(
     0.5,
 );
 
-/// How long the decode floor must fail while blending before automatic
-/// periods start, ms.
+/// How long background prompts and decodes must contend while blending
+/// before automatic periods start, ms.
 pub static ENGAGE_MS: Tunable = Tunable::new(
     "handoff.engage_ms",
-    "ms the decode floor must fail while blending before automatic periods start",
+    "ms background prompts and decodes must contend while blending before automatic periods start",
     2_000.0,
     0.0,
     600_000.0,
