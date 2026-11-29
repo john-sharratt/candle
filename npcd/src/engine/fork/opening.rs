@@ -76,9 +76,9 @@ pub fn more(party: &str, new: &[Line]) -> String {
 /// are not made twice, their answers stand, and what is left to do.
 pub fn repeated(party: &str) -> String {
     format!(
-        "You made these same calls a moment ago, and the answers you read then are what they \
-         came back with: they were not made again. If those answers say what {party} needs, \
-         answer them with `reply`; if not, do something else that finds it out."
+        "You made these same calls earlier in this request, and the answers you read then are \
+         what they came back with: they were not made again. If those answers say what {party} \
+         needs, answer them with `reply`; if not, do something else that finds it out."
     )
 }
 
@@ -141,9 +141,9 @@ mod tests {
     fn a_repeat_is_told_with_what_to_do_instead() {
         assert_eq!(
             repeated("John"),
-            "You made these same calls a moment ago, and the answers you read then are what they \
-             came back with: they were not made again. If those answers say what John needs, \
-             answer them with `reply`; if not, do something else that finds it out."
+            "You made these same calls earlier in this request, and the answers you read then \
+             are what they came back with: they were not made again. If those answers say what \
+             John needs, answer them with `reply`; if not, do something else that finds it out."
         );
     }
 

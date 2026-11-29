@@ -151,17 +151,13 @@ impl Runtime {
                     // body are its grammar's only through the rendered prompt's
                     // gate, which the projection does not use: offered `act`,
                     // Zen — asked to check the lights terminal — did it "to
-                    // itself", and read back that it had.
+                    // itself", and read back that it had. The house's device
+                    // acts stay: a body works them where it stands, and a mind
+                    // with none through the terminal it is connected to.
                     cooling.extend(
                         tools::CATALOG
                             .iter()
-                            .filter(|t| {
-                                matches!(
-                                    t.availability,
-                                    tools::Availability::PhysicalOnly
-                                        | tools::Availability::Embodied
-                                )
-                            })
+                            .filter(|t| t.availability == tools::Availability::PhysicalOnly)
                             .map(|t| t.name.to_string()),
                     );
                 }

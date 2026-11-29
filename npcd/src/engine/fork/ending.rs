@@ -34,7 +34,8 @@ pub enum After {
 
 /// How a fork's turn left its request: `acts` the names of what it called,
 /// `refused` how many of its calls could not be read, `repeated` whether its
-/// calls were the turn before's, arguments and all, `turns` how many turns it
+/// calls were an earlier turn's, arguments and all, made again right after the
+/// fork was told it had repeated itself, `turns` how many turns it
 /// has taken, this one included, and `worked` how long it has worked.
 pub fn after(acts: &[&str], refused: usize, repeated: bool, turns: u32, worked: Duration) -> After {
     if acts.is_empty() && refused == 0 {

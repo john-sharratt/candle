@@ -205,7 +205,9 @@ impl Runtime {
             self.is_bodiless(npc).then_some(THROUGH_YOUR_TERMINALS),
         );
         let mut turns = 0u32;
-        let mut last: Vec<String> = Vec::new();
+        // Every turn's calls so far: a turn making again what any of them
+        // made — the last, or a cycle back to an earlier one — is a repeat.
+        let mut made: Vec<Vec<String>> = Vec::new();
         let mut told_repeat = false;
         let ran: anyhow::Result<()> = async {
             loop {
@@ -231,10 +233,12 @@ impl Runtime {
                 let names: Vec<&str> = parsed.acts.iter().map(|a| a.tool).collect();
                 let calls: Vec<String> = parsed.acts.iter().map(|a| a.summary()).collect();
                 let refused = parsed.rejected.len();
-                // Calls the turn before made, made again, are not made twice:
+                // Calls an earlier turn made, made again, are not made twice:
                 // they were answered. The fork is told so, with what to do
-                // instead, and a second repeat in a row ends its request.
-                let repeated = !calls.is_empty() && calls == last;
+                // instead, and a second repeat in a row ends its request. A
+                // fork on WhiteWorld connected to the lights and let go of
+                // them in turn, sixteen times.
+                let repeated = !calls.is_empty() && made.contains(&calls);
                 if repeated
                     && told_repeat
                     && ending::after(&names, refused, true, turns, started.elapsed()) == After::Done
@@ -301,7 +305,7 @@ impl Runtime {
                 // The answers to its acts at the head, as a trunk's turn
                 // reads them, and what arrived since after them.
                 text = compose_narrated(&answers, &arrived);
-                last = calls;
+                made.push(calls);
             }
         }
         .await;

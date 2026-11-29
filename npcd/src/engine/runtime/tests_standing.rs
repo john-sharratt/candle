@@ -624,6 +624,18 @@ pub(super) mod tests {
             rt.within_for(1, &fork).lights,
             [ALL_LIGHTS, "hall light", "kitchen light"]
         );
+        let mut forked_within = rt.within_for(1, &fork);
+        forked_within.fork = true;
+        let forked_acts: Vec<String> =
+            crate::engine::tools::specs_within(Mode::Physical, &forked_within)
+                .into_iter()
+                .map(|s| s.name)
+                .collect();
+        assert!(
+            forked_acts.iter().any(|a| a == "wiz_status"),
+            "a fork connected to the lights cannot read them: {forked_acts:?}"
+        );
+        assert!(!forked_acts.iter().any(|a| a == "act"), "{forked_acts:?}");
         assert!(
             rt.within(1).lights.is_empty(),
             "the mind's turn got the fork's lights"
