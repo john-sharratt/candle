@@ -343,6 +343,7 @@ impl Scheduler {
         if runs_are_empty(runs) {
             return Ok(None);
         }
+        let began = std::time::Instant::now();
         let seq = self
             .session
             .create_sequence()
@@ -356,6 +357,15 @@ impl Scheduler {
             .and_then(|()| self.export_state_of(seq));
         let _ = self.model.release_sequence(seq);
         let _ = self.session.free_sequence(seq);
+        tracing::debug!(
+            target: "candle_conversation::scheduler::recurrent",
+            runs = runs.len(),
+            tokens = runs.iter().map(|r| r.tokens.len()).sum::<usize>(),
+            holes = runs.iter().map(|r| r.hole).sum::<usize>(),
+            from_state = start.is_some(),
+            took_ms = began.elapsed().as_millis() as u64,
+            "branch checkpoint pass"
+        );
         result
     }
 
