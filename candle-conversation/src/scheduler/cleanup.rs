@@ -118,6 +118,9 @@ impl Scheduler {
         // views are discarded, or each discard would carve the next case's
         // view over the parent being torn down.
         self.abandon_turn_groups_of(parent_id);
+        // A turn checkpointed at its handoff comes back as a view first, so it
+        // is discarded below exactly as every other view is.
+        self.resume_parked_of(parent_id);
         let views: Vec<SequenceId> = self
             .turn_views
             .iter()

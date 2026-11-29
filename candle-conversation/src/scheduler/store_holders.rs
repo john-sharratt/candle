@@ -113,6 +113,9 @@ impl Scheduler {
         if self.turn_views.values().any(|v| v.parent_id == slot) {
             doing.push("parent of a turn's view");
         }
+        if self.parked_on(slot) {
+            doing.push("a turn checkpointed at its prefill's handoff");
+        }
         if self.active_decodes.contains_key(&slot) {
             doing.push("decoding");
         }

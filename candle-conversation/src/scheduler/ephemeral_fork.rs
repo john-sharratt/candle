@@ -38,9 +38,11 @@ pub(super) struct ParkedFork {
 }
 
 impl Scheduler {
-    /// Whether a turn is in flight on `parent`: a view carved from it is alive.
+    /// Whether a turn is in flight on `parent`: a view carved from it is alive,
+    /// or its turn is checkpointed at its prefill's handoff.
     fn turn_in_flight(&self, parent: SequenceId) -> bool {
         self.turn_views.values().any(|v| v.parent_id == parent)
+            || self.parked_on(parent)
             || self.pending_submits.iter().any(|p| p.parent() == parent)
     }
 

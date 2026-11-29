@@ -28,15 +28,19 @@ pub fn levers() -> Vec<Lever> {
     use Grain::*;
     vec![
         Lever {
+            name: "scheduler.prefill_width",
+            grain: Multiple(1.0),
+        },
+        Lever {
+            name: "handoff.park_chance",
+            grain: Real,
+        },
+        Lever {
             name: "calibrate.thinking_width",
             grain: Multiple(1.0),
         },
         Lever {
             name: "scheduler.decode_width",
-            grain: Multiple(1.0),
-        },
-        Lever {
-            name: "scheduler.prefill_width",
             grain: Multiple(1.0),
         },
         Lever {
@@ -90,6 +94,10 @@ pub fn levers() -> Vec<Lever> {
         Lever {
             name: "forward.decode_only_weight",
             grain: Real,
+        },
+        Lever {
+            name: "handoff.large_tokens",
+            grain: Multiple(512.0),
         },
     ]
 }

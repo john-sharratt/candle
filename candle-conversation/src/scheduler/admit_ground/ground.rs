@@ -64,8 +64,10 @@ impl Ground for AdmitPass<'_> {
         self.sched.decode_width()
     }
 
+    /// Settled, and no turn checkpointed at its handoff waits: a prompt already
+    /// paid for is finished before another is begun (`prefill::handoff`).
     fn settled(&self) -> bool {
-        self.sched.settled_since_admit
+        self.sched.settled_since_admit && self.sched.parked_turns.is_empty()
     }
 
     fn headroom(&self) -> Headroom {

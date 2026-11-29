@@ -38,6 +38,9 @@ impl Scheduler {
         // a flag raised whenever a prefill is in flight would run a whole
         // admission pass a step for nothing that finished; the loop top re-reads
         // prefills still advancing once a quantum (`Scheduler::run`).
+        // Turns checkpointed at an earlier handoff go first: the ground this
+        // pass finds is theirs before it is anyone's this pass hands over.
+        self.resume_parked_turns();
         let in_flight = self.active_prefills.len();
         // Turns whose prefill finished cleanly, with the first token the wave
         // that finished them sampled (`sample_first_rows`).
@@ -142,7 +145,12 @@ impl Scheduler {
         if !ready.is_empty() {
             let t_fin = std::time::Instant::now();
             for (f, s) in ready {
-                self.finish_first_sample(f, s.first, s.token);
+                // A large turn the decode floor cannot carry may be
+                // checkpointed instead (`handoff`).
+                if let Err(not_parked) = self.park_at_handoff(f, s) {
+                    let (f, s) = *not_parked;
+                    self.finish_first_sample(f, s.first, s.token);
+                }
             }
             crate::scheduler::run::note_promote_split(
                 crate::scheduler::run::PromoteStep::Finalise,

@@ -66,11 +66,14 @@ struct Cli {
     /// Seconds after a set before its window starts.
     #[arg(long, default_value_t = 30)]
     settle_s: u64,
-    /// Seconds a reading spans.
-    #[arg(long, default_value_t = 120)]
+    /// Seconds a reading spans. Calibration's resident and decode counts swing
+    /// against each other on a 60–90 s period, so a reading spans several
+    /// swings or its phase decides the score.
+    #[arg(long, default_value_t = 300)]
     window_s: u64,
-    /// The fraction a trial must beat its baseline by to be kept.
-    #[arg(long, default_value_t = 0.02)]
+    /// The fraction a trial must beat its baseline by to be kept: above the
+    /// ±6% two readings of one setting were measured to differ by.
+    #[arg(long, default_value_t = 0.04)]
     margin: f64,
     /// The first step, as a fraction of a lever's value.
     #[arg(long, default_value_t = 0.25)]

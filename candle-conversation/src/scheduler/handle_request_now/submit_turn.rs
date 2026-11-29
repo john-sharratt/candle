@@ -176,6 +176,10 @@ impl Scheduler {
                 // second decode onto the slot would interleave their KV),
                 // and a turn still in prefill (there is no finished-path to
                 // run for it; the caller retries once it drains).
+                //
+                // A turn checkpointed at its handoff is resumed into a decode
+                // first, so it is wound down or refused as a decode is.
+                self.resume_parked_of(parent_id);
                 let in_flight_views: Vec<SequenceId> = self
                     .turn_views
                     .iter()

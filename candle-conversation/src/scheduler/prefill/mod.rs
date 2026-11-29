@@ -12,6 +12,8 @@
 //! - `admitting`: admission of queued prefills, priced by the rate model.
 //! - `decode_priority`: airtime shares between decodes and prompts by band.
 //! - `first_samples`: first-token sampling and promotion into decode.
+//! - `handoff`: checkpointing a finished prefill the decode floor cannot carry,
+//!   and resuming it when it can.
 //! - `ingest_pressure`: shedding cold ingest KV to the warm tier.
 //! - `pack_pools`: compaction of KV pools and span tenants.
 //! - `prefill_runs`: forwarding a span cut at reasoning and turn boundaries.
@@ -77,6 +79,7 @@ use std::slice;
 mod admitting;
 mod decode_priority;
 mod first_samples;
+mod handoff;
 mod ingest_pressure;
 mod pack_pools;
 mod prefill_runs;
@@ -99,6 +102,7 @@ mod wave_run;
 mod wave_step;
 
 use decode_priority::*;
+pub(super) use handoff::ParkedTurn;
 pub(super) use ingest_pressure::*;
 pub(super) use pack_pools::*;
 use prefill_runs::*;

@@ -287,6 +287,7 @@ impl Scheduler {
             urgent_hold: urgent_hold::UrgentHold::default(),
             step_rows: 0,
             parked_forks: Vec::new(),
+            parked_turns: VecDeque::new(),
             sealed_snapshots: HashMap::new(),
             parked_at: HashMap::new(),
             wave_prefill_residual: None,

@@ -1,0 +1,242 @@
+//! The handoff's judgment: which finished prefills are checkpointed, and when
+//! a checkpointed turn resumes.
+
+use std::time::Instant;
+
+use super::super::tests_wave_admission::wave_chunk_tests::dialogue_prefill;
+use super::*;
+use crate::scheduler::tests_fixtures::tests::make_test_scheduler_recurrent;
+
+/// Prefill `tokens` on `slot` as a prefill unit does, and write their K/V into
+/// every layer's backing — the toy model advances the recurrent state but
+/// writes no K/V of its own.
+fn prefill(s: &mut Scheduler, slot: usize, tokens: &[u32]) {
+    let from = s.session.sequence_offset(slot).unwrap();
+    s.session.ensure_capacity(&[slot], tokens.len()).unwrap();
+    let input = Tensor::new(tokens, &s.device)
+        .unwrap()
+        .unsqueeze(0)
+        .unwrap();
+    let nl = s.model.num_layers().max(1);
+    s.model
+        .forward_wave(
+            &mut s.session,
+            &[],
+            &[],
+            &[slot],
+            &[input],
+            &[],
+            &[],
+            0,
+            nl,
+            None,
+        )
+        .unwrap();
+    let n = tokens.len();
+    let data: Vec<f32> = (0..n * 16)
+        .map(|i| ((from * 16 + i) as f32) * 0.001)
+        .collect();
+    let kv = Tensor::from_vec(data, (1, 1, n, 16), &Device::Cpu).unwrap();
+    for backing in s.session.backings() {
+        backing.write_contiguous(slot, from, &kv, &kv).unwrap();
+        backing.set_len(slot, from + n);
+    }
+    s.session.advance_sequence(slot, n).unwrap();
+}
+
+/// A turn view carved over all of `parent`, its state forked from the parent's,
+/// as an admitted turn's is.
+fn turn_view(s: &mut Scheduler, parent: SequenceId) -> (SequenceId, ViewState) {
+    let (view, borrowed) = s.carve_view(parent, &[]).expect("carve");
+    s.model.fork_recurrent(parent.0, view.0).expect("fork");
+    let state = ViewState {
+        parent_id: parent,
+        original_borrowed: borrowed,
+        turn_start_parent_blocks: borrowed.0,
+        question_tokens: 0,
+        applied_identity: None,
+        state_forked: true,
+        holds_parent_state: false,
+    };
+    s.turn_views.insert(view, state);
+    (view, state)
+}
+
+/// The turn on `view` as its prefill finished it, its first token drawn.
+fn finished_turn(
+    s: &mut Scheduler,
+    view: SequenceId,
+    tokens: Vec<u32>,
+) -> (FinishedPrefill, FirstSampled, flume::Receiver<TurnEvent>) {
+    let mut work = dialogue_prefill(view, tokens).work;
+    let (event_tx, event_rx) = flume::unbounded();
+    work.event_tx = event_tx;
+    work.seal_action = SealAction::Turn;
+    work.max_decode_tokens = 4;
+    work.sampling = SamplingConfig::default();
+    let sampling_state = s
+        .sampling_states
+        .remove(&view)
+        .expect("the carve seeded one");
+    let finished = FinishedPrefill {
+        work,
+        prefill_ms: 0.0,
+        turn_start: Instant::now(),
+    };
+    let sampled = FirstSampled {
+        first: FirstSample {
+            context_depth: s.session.sequence_offset(view.0).unwrap_or(0),
+            sampling_state,
+            sampling: SamplingConfig::default(),
+            turn_driver: None,
+        },
+        token: Ok(7),
+    };
+    (finished, sampled, event_rx)
+}
+
+/// **A checkpointed turn gives its view and K/V up, and comes back whole.**
+/// Parked, the view is gone, the parent is cut back to where the turn began
+/// and its recurrent store is parked; resumed, a new view carries the turn at
+/// the depth it was prefilled to, holding the parent's state as the turn's
+/// prefill left it, and the turn decodes from its first token.
+#[test]
+fn a_checkpointed_turn_resumes_with_its_kv_and_state() {
+    let (mut s, _tx, probe) = make_test_scheduler_recurrent();
+    let parent = SequenceId(s.session.create_sequence().unwrap());
+    prefill(&mut s, parent.0, &(1..=40).collect::<Vec<u32>>());
+    let parent_depth = s.session.sequence_offset(parent.0).unwrap();
+    let (view, state) = turn_view(&mut s, parent);
+    prefill(&mut s, view.0, &[5; 70]);
+    let depth = s.session.sequence_offset(view.0).unwrap();
+    let prefilled = probe
+        .get(view.0)
+        .expect("the view carries the turn's state");
+    let (finished, sampled, events) = finished_turn(&mut s, view, vec![5; 70]);
+
+    assert!(
+        s.checkpoint_turn(finished, sampled, state).is_ok(),
+        "the turn is checkpointed"
+    );
+    assert!(s.parked_on(parent), "the turn waits on its parent");
+    assert!(
+        !s.turn_views.contains_key(&view),
+        "its view is unregistered"
+    );
+    assert!(
+        s.session.sequence_offset(view.0).is_none(),
+        "its view's slot is freed"
+    );
+    assert_eq!(
+        s.session.sequence_offset(parent.0),
+        Some(parent_depth),
+        "the parent is cut back to where the turn began"
+    );
+    assert!(
+        s.model.recurrent_parked(parent.0),
+        "the parent's store is parked"
+    );
+    assert!(
+        !s.slot_doing(parent).is_empty(),
+        "a parent whose turn is checkpointed is not idle"
+    );
+
+    // Nothing decodes, so the oldest resumes whatever the floor says.
+    s.resume_parked_turns();
+    assert!(s.parked_turns.is_empty(), "the turn resumed");
+    let (&resumed, resumed_state) = s
+        .turn_views
+        .iter()
+        .find(|(_, v)| v.parent_id == parent)
+        .expect("a view carries the turn again");
+    assert!(resumed_state.holds_parent_state);
+    assert_eq!(
+        s.session.sequence_offset(resumed.0),
+        Some(depth),
+        "the turn stands at the depth it was prefilled to"
+    );
+    assert_eq!(
+        probe.get(resumed.0),
+        Some(prefilled),
+        "the view holds the state the turn's prefill left"
+    );
+    assert!(
+        s.active_decodes.contains_key(&resumed),
+        "the turn decodes from its first token"
+    );
+    assert!(
+        matches!(events.try_recv(), Ok(TurnEvent::Token(7))),
+        "its first token reaches the caller"
+    );
+}
+
+/// **A parent wound down resumes its checkpointed turn into a decode first**,
+/// so it is refused or wound down as a decode is rather than lost.
+#[test]
+fn a_parent_wound_down_resumes_its_checkpoint_first() {
+    let (mut s, _tx, _probe) = make_test_scheduler_recurrent();
+    let parent = SequenceId(s.session.create_sequence().unwrap());
+    prefill(&mut s, parent.0, &[1; 40]);
+    let (view, state) = turn_view(&mut s, parent);
+    prefill(&mut s, view.0, &[5; 70]);
+    let (finished, sampled, _events) = finished_turn(&mut s, view, vec![5; 70]);
+    assert!(s.checkpoint_turn(finished, sampled, state).is_ok());
+
+    s.resume_parked_of(parent);
+    assert!(!s.parked_on(parent));
+    assert!(
+        s.turn_views.values().any(|v| v.parent_id == parent),
+        "the turn is a view again, for the wind-down to find"
+    );
+}
+
+/// **A large prefill the floor cannot carry is checkpointed when the draw
+/// falls under the chance.**
+#[test]
+fn a_large_prefill_below_the_floor_parks_under_the_chance() {
+    assert!(parks(8192, 4096, 0.5, false, 0.25));
+    assert!(
+        !parks(8192, 4096, 0.5, false, 0.75),
+        "the draw is over the chance"
+    );
+}
+
+/// **At chance 0 nothing parks** — the default, every turn straight to decode.
+#[test]
+fn chance_zero_never_parks() {
+    assert!(!parks(1 << 20, 32, 0.0, false, 0.0));
+}
+
+/// **At chance 1 every judged turn parks**, the draw being below 1 always.
+#[test]
+fn chance_one_always_parks_a_judged_turn() {
+    assert!(parks(4096, 4096, 1.0, false, 0.999_999));
+}
+
+/// **A small prefill is never checkpointed**: its tail frees too little.
+#[test]
+fn a_small_prefill_never_parks() {
+    assert!(!parks(4095, 4096, 1.0, false, 0.0));
+}
+
+/// **A turn the floor carries goes straight to decode.**
+#[test]
+fn a_turn_the_floor_carries_never_parks() {
+    assert!(!parks(1 << 20, 32, 1.0, true, 0.0));
+}
+
+/// **A checkpointed turn resumes once the floor holds with its bytes back and
+/// the decode set has room.**
+#[test]
+fn resumes_when_the_floor_holds_and_decode_has_room() {
+    assert!(resumes(true, 10, 64));
+    assert!(!resumes(false, 10, 64), "the floor does not hold");
+    assert!(!resumes(true, 64, 64), "the decode set is full");
+}
+
+/// **With nothing decoding, the oldest resumes whatever the floor says** —
+/// nothing else is left to free the ground it waits for.
+#[test]
+fn with_nothing_decoding_it_resumes_regardless() {
+    assert!(resumes(false, 0, 64));
+}

@@ -852,6 +852,10 @@ pub(crate) struct Scheduler {
     /// Ephemeral-fork requests whose parent had a turn in flight when they
     /// arrived, answered at the turn boundary. See [`ephemeral_fork`].
     parked_forks: Vec<ephemeral_fork::ParkedFork>,
+    /// Turns checkpointed at their prefill's handoff to decode, oldest first,
+    /// waiting for the decode floor to carry them (`prefill::handoff`). While
+    /// any waits, admission begins nothing new.
+    parked_turns: VecDeque<prefill::ParkedTurn>,
     /// Each slot's last sealed snapshot, `(timeline, turn)`, until the
     /// persistence layer reports it durable and the slot's store is parked
     /// (`recurrent_park`).

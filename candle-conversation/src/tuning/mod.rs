@@ -8,12 +8,16 @@
 //!   admission gate's and budget's throttles.
 //! - `forward`: how a step's airtime is split between prefill and decode, and
 //!   how long a decode quantum runs.
+//! - `handoff`: which finished prefills are checkpointed at the handoff to
+//!   decode when the decode floor cannot carry them.
 
 pub mod forward;
+pub mod handoff;
 mod scheduler;
 mod tunable;
 
 pub use forward::FORWARD;
+pub use handoff::HANDOFF;
 
 pub use scheduler::{
     ADMIT_QUANTUM_MIB, DECODE_WIDTH, DECODE_WIDTH_DEFAULT, EVICTION_MARGIN_MIB,
