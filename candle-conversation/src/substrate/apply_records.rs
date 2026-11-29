@@ -740,6 +740,7 @@ impl Substrate {
                 self.custom_object_keys.insert(obj.key.clone(), key);
             }
             self.install_chunk_exclusion(&obj);
+            self.index_file_record(&obj);
             self.custom_objects.insert(key, Arc::new(obj));
             self.custom_objects_version += 1;
         }

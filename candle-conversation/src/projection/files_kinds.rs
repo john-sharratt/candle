@@ -9,6 +9,8 @@
 //! they draw from the rest: a file is placed through one kind or the other,
 //! never both.
 
+use std::borrow::Borrow;
+
 use super::schema::{GroupSchema, SelectionRule, WorkingSetShare};
 use crate::files::{FileRecord, FileUnit};
 
@@ -22,14 +24,15 @@ pub(crate) fn kind_share(group: &GroupSchema) -> Option<WorkingSetShare> {
 
 /// The records of `records` that `kind` holds, `siblings` the other kinds of
 /// its layer (any that draw from it take their files out of it).
-pub(crate) fn kind_records<'a>(
+pub(crate) fn kind_records<'a, R: Borrow<FileRecord>>(
     kind: &GroupSchema,
     siblings: &[&GroupSchema],
-    records: &'a [FileRecord],
+    records: &'a [R],
 ) -> Vec<&'a FileRecord> {
     let folders = kind_share(kind) == Some(WorkingSetShare::Folders);
     records
         .iter()
+        .map(Borrow::<FileRecord>::borrow)
         .filter(|r| (r.unit == FileUnit::Folder) == folders)
         .filter(|r| match &kind.draws {
             Some(draws) => draws.takes(&r.path),

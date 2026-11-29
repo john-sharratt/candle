@@ -32,6 +32,7 @@
 #![allow(clippy::wrong_self_convention)]
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use super::builder::{Builder, PLAIN_PROMPT_GROUP};
 use super::error::ConstructionError;
@@ -245,8 +246,8 @@ impl ContentResolver for MockResolver {
         self.files.as_ref()
     }
 
-    fn files_records(&self) -> Vec<FileRecord> {
-        self.file_records.clone()
+    fn files_records(&self) -> Vec<Arc<FileRecord>> {
+        self.file_records.iter().cloned().map(Arc::new).collect()
     }
 
     fn files_mandatory(&self) -> Vec<String> {

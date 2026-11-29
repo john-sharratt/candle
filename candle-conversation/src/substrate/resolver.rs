@@ -287,7 +287,7 @@ pub trait ContentResolver {
     }
 
     /// Every live file record of the knowledge base. Default none.
-    fn files_records(&self) -> Vec<FileRecord> {
+    fn files_records(&self) -> Vec<Arc<FileRecord>> {
         Vec::new()
     }
 

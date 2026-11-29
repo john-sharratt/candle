@@ -91,7 +91,7 @@ pub(crate) fn files_splice<R: ContentResolver>(
     // Every section of every record: its record and its place in it.
     let index: HashMap<SectionKey, (&FileRecord, usize)> = all
         .iter()
-        .flat_map(|r| (0..r.chunks.len()).map(move |i| (r.section_key(i), (r, i))))
+        .flat_map(|r| (0..r.chunks.len()).map(move |i| (r.section_key(i), (&**r, i))))
         .collect();
     let member = |key: SectionKey| -> Option<SectionId> {
         let &(record, i) = index.get(&key)?;

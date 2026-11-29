@@ -7,20 +7,29 @@
 //! the version most branches hold, ties to the lower content key, so every
 //! projection picks the same one.
 
+use std::borrow::Borrow;
+
 use super::record::FileRecord;
 
 /// The record placed for each of `paths` that `records` holds one of, in
 /// `paths`' order.
-pub fn mandatory_records<'a>(records: &'a [FileRecord], paths: &[String]) -> Vec<&'a FileRecord> {
+pub fn mandatory_records<'a, R: Borrow<FileRecord>>(
+    records: &'a [R],
+    paths: &[String],
+) -> Vec<&'a FileRecord> {
     paths
         .iter()
         .filter_map(|path| {
-            records.iter().filter(|r| &r.path == path).min_by(|a, b| {
-                b.branches
-                    .len()
-                    .cmp(&a.branches.len())
-                    .then_with(|| a.content_key.cmp(&b.content_key))
-            })
+            records
+                .iter()
+                .map(Borrow::<FileRecord>::borrow)
+                .filter(|r| &r.path == path)
+                .min_by(|a, b| {
+                    b.branches
+                        .len()
+                        .cmp(&a.branches.len())
+                        .then_with(|| a.content_key.cmp(&b.content_key))
+                })
         })
         .collect()
 }

@@ -322,7 +322,7 @@ impl<'a> ContentResolver for TargetedRead<'a> {
         self.read.files_set_of(self.target.timeline)
     }
 
-    fn files_records(&self) -> Vec<FileRecord> {
+    fn files_records(&self) -> Vec<Arc<FileRecord>> {
         self.read.file_records()
     }
 

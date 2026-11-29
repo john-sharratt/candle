@@ -76,7 +76,7 @@ use std::sync::Arc;
 use crate::conversation::{
     is_shared_stream_name, window_sealed_tokens, SHARED_SECTION_NAME_PREFIX,
 };
-use crate::files::FilesSet;
+use crate::files::{FileRecord, FilesSet};
 use crate::index_pages::{self, StoredPages};
 use crate::normalization::Phase;
 use crate::persistence::blob::{retired_blob, BlobKey};
@@ -535,6 +535,11 @@ pub struct Substrate {
     /// prefix is read as a range of it ([`Self::custom_objects_under`]), never
     /// by walking every object.
     custom_object_keys: POrdMap<String, u64>,
+    /// The knowledge base's file records, decoded once as their objects are
+    /// taken, by object key: every live object under `files/` whose
+    /// blob is a record ([`Self::file_records`]). Every projection reads them
+    /// all, and each reading decoded every blob again.
+    file_records: POrdMap<String, Arc<FileRecord>>,
     /// Moves whenever a custom object is taken or dropped
     /// ([`Self::custom_objects_version`]).
     custom_objects_version: u64,

@@ -19,7 +19,7 @@ use crate::persistence::content_hash::section_stream_id;
 
 impl Conversation {
     /// Every live file record of the knowledge base.
-    pub fn files_records(&self) -> Vec<FileRecord> {
+    pub fn files_records(&self) -> Vec<Arc<FileRecord>> {
         self.inner.read().file_records()
     }
 
