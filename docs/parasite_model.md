@@ -535,6 +535,30 @@ substrate skip the tower entirely, as today (`vision/store.rs:173-200`).
 
 A cooldown ends early when rung c takes the mount's ground (§10).
 
+### 9.5 The voice parasite, resident and realtime
+
+Discord voice's front end and transcriber (`docs/npcd_discord_voice.md` §6) are a mount
+of a fourth kind. They run on BlackWorld only.
+
+- **Resident.**
+  - It mounts once, through `open` and `mount(Ground)` (§6), with quantized, twinned
+    weights.
+  - It holds its ground whether or not a call is live: weights, graphs, rings, and a
+    fixed number of call slots.
+  - No cooldown unmounts it, and no ordinary rung takes it. Rung h may, between calls
+    only.
+  - So the card alternates between a call and the primary's inference by time, with no
+    weight moved either way.
+- **Realtime.**
+  - It steps every 80 ms during a call, on its own thread and its own CUDA stream at the
+    device's highest priority, one CUDA graph per step.
+  - It is the one mount that does not forward in the driver's pass (§7). A wave can be
+    longer than a frame, and a late step is a stutter.
+  - The card's one stream (§1) remains the ordering of the models' work. The parasite's
+    step is ordered only against itself, and it touches nothing of theirs.
+  - It never holds the card in §8's sense. It takes a few milliseconds of every frame
+    while a call is live, and nothing otherwise.
+
 ## 10. The shedding ladder
 
 This is the ladder a mount walks to its footprint, cheapest first. It is the
