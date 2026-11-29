@@ -630,7 +630,7 @@ impl Runtime {
         } else if zen_task::is_mine(act.tool) {
             self.zen_task_act(npc, act).await
         } else if beyond::is_mine(act.tool) {
-            self.beyond_act(npc, act).await
+            self.beyond_act(npc, act, source).await
         } else {
             self.record_act_said(npc, act, said, source)
         };

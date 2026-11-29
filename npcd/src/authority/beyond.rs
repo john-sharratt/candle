@@ -21,6 +21,7 @@ use zend_tools::state::{Secrets, SessionRegistry};
 use zend_tools::tools::journal::JournalShelf;
 use zend_tools::{run, Capability, Grants, ToolContext};
 
+use super::ops::ActSource;
 use super::zen_task::call_as_zen;
 use crate::api::now_ms;
 use crate::engine::act::Act;
@@ -164,8 +165,9 @@ impl Runtime {
     }
 
     /// An act beyond the world made for `npc`: the call it stands for, where
-    /// that call runs, if its personality reaches it.
-    pub(crate) async fn beyond_act(&self, npc: u64, act: &Act) -> Recorded {
+    /// that call runs, if its personality reaches it. An act `source` made for
+    /// somebody — a fork working their request — is asked for by them.
+    pub(crate) async fn beyond_act(&self, npc: u64, act: &Act, source: &ActSource) -> Recorded {
         if self.scheduler.is_suspended(npc) {
             return recorded(
                 act,
@@ -176,7 +178,8 @@ impl Runtime {
         let Some((hosted, body)) = self.body_of(npc) else {
             return recorded(act, false, "You have no body here to do that with.".into());
         };
-        let asked = self.scheduler.asked(npc, self.world_ms(npc)).is_some();
+        let asked =
+            source.party().is_some() || self.scheduler.asked(npc, self.world_ms(npc)).is_some();
         let on_mission = hosted.sim(|s| s.missions.is_on_mission(&body));
         if unasked(act.tool, asked, on_mission) {
             return recorded(act, false, UNASKED.into());

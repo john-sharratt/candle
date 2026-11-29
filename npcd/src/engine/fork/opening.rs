@@ -16,7 +16,12 @@ pub struct Line {
 }
 
 /// How many of a thread's earlier lines an opening shows.
-pub const EARLIER_LINES: usize = 12;
+///
+/// **Enough to place the new message, not a backlog to work through.** At
+/// twelve, a thread's older unanswered questions sat above the new one, and a
+/// fork asked which lights were on searched the web for a race asked about
+/// three messages before. What is older is in the trunk, and recalled from it.
+pub const EARLIER_LINES: usize = 6;
 
 /// The opening of a fork working `party`'s request on a private thread:
 /// `earlier` is what was said before, oldest first, of which the newest
@@ -49,7 +54,8 @@ pub fn opening(
     parts.push(now.join("\n"));
     parts.push(format!(
         "Nothing has been done about it yet, whatever was said before. Everything you can do is \
-         to hand. Work it, then answer {party} with `reply`, saying what your acts' answers say."
+         to hand. Work what {party} has just written, then answer them with `reply`, saying what \
+         your acts' answers say."
     ));
     parts.extend(through_terminals.map(str::to_string));
     parts.join("\n\n")
@@ -102,8 +108,8 @@ mod tests {
              What John has just written:\n\
              John: turn the lounge lights on\n\n\
              Nothing has been done about it yet, whatever was said before. Everything you can do \
-             is to hand. Work it, then answer John with `reply`, saying what your acts' answers \
-             say.\n\n\
+             is to hand. Work what John has just written, then answer them with `reply`, saying \
+             what your acts' answers say.\n\n\
              The house is yours to work, through your terminals."
         );
     }
@@ -116,8 +122,8 @@ mod tests {
         assert!(!first.contains("before this"), "{first}");
         let many: Vec<Line> = (0..20).map(|i| john(&format!("line {i}"))).collect();
         let long = opening("John", &many, &[john("now")], None);
-        assert!(!long.contains("John: line 7\n"), "{long}");
-        assert!(long.contains("John: line 8\n"), "{long}");
+        assert!(!long.contains("John: line 13\n"), "{long}");
+        assert!(long.contains("John: line 14\n"), "{long}");
         assert!(long.contains("John: line 19\n"), "{long}");
     }
 
