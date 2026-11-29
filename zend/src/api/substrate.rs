@@ -7,6 +7,8 @@
 //! (`host::substrate_views`):
 //!
 //! - `GET /v1/substrate/zend/system-prompt`       — the target layer's framing.
+//! - `GET|DELETE /v1/substrate/zend/files/crowded` — the files sealed behind a
+//!   crowded listing; a `DELETE` retires them for the ingest to seal again.
 //! - `GET /v1/substrate/zend/layer/{name}`        — the conversations in one layer.
 //! - `GET /v1/substrate/zend/layer/{name}/path?at=` — one folder of a layer's
 //!   knowledge-base records (`repo_map`, `code_reading`), as the page opens it.
@@ -240,6 +242,52 @@ pub async fn retire_system_prompt(
         Some(Ok(retired)) => Ok(Json(retired)),
         Some(Err(e)) => {
             tracing::warn!("retire_system_prompt failed: {e}");
+            Err(StatusCode::INTERNAL_SERVER_ERROR)
+        }
+        None => Err(StatusCode::SERVICE_UNAVAILABLE),
+    }
+}
+
+/// What `/v1/substrate/zend/files/crowded` found: the folder listings that
+/// show a run line (`files::listing_shown`), the files they lead, and on a
+/// `DELETE` the member streams retired with them.
+#[derive(Debug, Serialize)]
+pub struct CrowdedListings {
+    /// The crowded listings' workspace paths, in path order.
+    pub folders: Vec<String>,
+    /// The files those listings lead — sealed behind them while they named
+    /// every child.
+    pub files: usize,
+    /// Member streams whose persisted generation was ended: 0 for a `GET`.
+    pub retired_streams: usize,
+}
+
+/// `GET /v1/substrate/zend/files/crowded` — the crowded listings and how many
+/// files they lead, retiring nothing.
+pub async fn crowded_listings(
+    State(session): State<Arc<ZendSession>>,
+) -> Result<Json<CrowdedListings>, StatusCode> {
+    crowded(session, false).await
+}
+
+/// `DELETE /v1/substrate/zend/files/crowded` — retire every file a crowded
+/// listing leads, its members' persisted generations and its record, so the
+/// ingest's next pass seals it again behind the listing as it now reads.
+/// Resident copies serve until then.
+pub async fn retire_crowded_listings(
+    State(session): State<Arc<ZendSession>>,
+) -> Result<Json<CrowdedListings>, StatusCode> {
+    crowded(session, true).await
+}
+
+async fn crowded(
+    session: Arc<ZendSession>,
+    retire: bool,
+) -> Result<Json<CrowdedListings>, StatusCode> {
+    match off_runtime(move || session.crowded_listings(retire)).await? {
+        Some(Ok(found)) => Ok(Json(found)),
+        Some(Err(e)) => {
+            tracing::warn!("crowded_listings failed: {e:#}");
             Err(StatusCode::INTERNAL_SERVER_ERROR)
         }
         None => Err(StatusCode::SERVICE_UNAVAILABLE),

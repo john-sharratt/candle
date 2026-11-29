@@ -1,6 +1,8 @@
 //! The knowledge base's zend side (`docs/provenance_system_collection.md`):
 //! what the daemon renders into it from the workspace.
 //!
+//! - [`crowded_reseal`] — the files sealed behind a crowded listing, retired
+//!   so the ingest seals them again behind the listing as it now reads;
 //! - [`ingest`] — a file cut, sealed as members and recorded;
 //! - [`layer_tree`] — `repo_map`'s and `code_reading`'s records by path, for
 //!   the substrate inspector;
@@ -16,6 +18,7 @@
 //! - [`unit_sections`] — one unit's sealed sections, decoded, for the
 //!   substrate inspector.
 
+pub mod crowded_reseal;
 pub mod ingest;
 pub mod layer_tree;
 pub mod lead;

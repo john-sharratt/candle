@@ -246,6 +246,18 @@ fn table(roles: Roles) -> Api<Arc<ZendSession>> {
             delete(substrate::retire_system_prompt),
         )
         .route(
+            "/v1/substrate/zend/files/crowded",
+            Role::Admin,
+            Dispatch::Any,
+            get(substrate::crowded_listings),
+        )
+        .route(
+            "/v1/substrate/zend/files/crowded",
+            Role::Admin,
+            Dispatch::Best,
+            delete(substrate::retire_crowded_listings),
+        )
+        .route(
             "/v1/substrate/zend/layer/:name",
             Role::Admin,
             Dispatch::Any,
@@ -580,6 +592,8 @@ mod tests {
                 ("/v1/kv/census", "user"),
                 ("/v1/substrate/zend/system-prompt", "admin"),
                 ("/v1/substrate/zend/system-prompt", "admin"),
+                ("/v1/substrate/zend/files/crowded", "admin"),
+                ("/v1/substrate/zend/files/crowded", "admin"),
                 ("/v1/substrate/zend/layer/:name", "admin"),
                 ("/v1/substrate/zend/layer/:name/path", "admin"),
                 ("/v1/substrate/zend/layer/:name/unit", "admin"),
@@ -719,6 +733,8 @@ mod tests {
             ),
             ("GET", "/v1/substrate/zend/system-prompt", Dispatch::Any),
             ("DELETE", "/v1/substrate/zend/system-prompt", Dispatch::Best),
+            ("GET", "/v1/substrate/zend/files/crowded", Dispatch::Any),
+            ("DELETE", "/v1/substrate/zend/files/crowded", Dispatch::Best),
             (
                 "GET",
                 "/v1/substrate/zend/timeline/7/selection",
