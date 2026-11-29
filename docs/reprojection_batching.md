@@ -93,13 +93,18 @@ calibration (2026-11-29). With the share alone, 0.25 of a ~150 ms batch waited
 wide, 6–8% of their launches merged. The floor's default, 500 ms, spans two
 steps. At both 0 every step's reprojections run as they come due.
 
-None of these waits, whatever the cool-off says:
+Each pending turn waits at most its own patience, and the queue runs once its
+most impatient turn's is up:
 
-- a `High` or `Urgent` turn — a person is waiting on it;
-- a turn's first reprojection — its first reasoning token must be sampled
-  after it, not against the query-blind opening projection;
-- an opening stopped at a boundary — it makes no progress while it waits;
-- a played-back turn — its reprojections fall where its recording's did.
+- none for a `High` or `Urgent` turn — a person is waiting on it — or a
+  played-back turn, whose reprojections fall where its recording's did;
+- at most **`projection.cooloff_first_ms`** for a turn's first reprojection —
+  its reasoning decodes on the query-blind opening projection until it lands —
+  and for an opening stopped at a boundary, which makes no progress while it
+  waits. A short thinking turn's reprojections are nearly all of these, so
+  this is the value that decides whether a calibration's reprojections batch
+  at all;
+- the whole wait for any other background reprojection.
 
 ## 4. Telemetry
 
@@ -143,6 +148,7 @@ while a forward runs, so the drain needs no cool-off of its own.
 |---|---|---|---|
 | `projection.cooloff_pct` | 0.5 | 0 – 20 | The share of the last reprojection batch's time the next waits. |
 | `projection.cooloff_min_ms` | 500 | 0 – 10000 | The least a reprojection batch waits after the last, ms. |
+| `projection.cooloff_first_ms` | 0 | 0 – 10000 | The most a turn's first reprojection, or an opening held at a boundary, waits for a batch, ms. |
 | `ingest.read_workers` | 16 | 1 – 256 | Files, layer units or folders a reading pass reads at once, read when the pass starts — the width of the queue behind the batches. |
 
 ## 7. Tests

@@ -30,10 +30,31 @@ pub static COOLOFF_MIN_MS: Tunable = Tunable::new(
     10_000.0,
 );
 
+/// The most a turn's first reprojection, or an opening stopped at a boundary,
+/// waits for a batch, ms. Its reasoning decodes on the opening projection
+/// until the first lands, and a held opening makes no progress while it
+/// waits, so they wait less than the rest — at 0, not at all.
+pub static COOLOFF_FIRST_MS: Tunable = Tunable::new(
+    "projection.cooloff_first_ms",
+    "most ms a turn's first reprojection or a held opening waits for a batch",
+    0.0,
+    0.0,
+    10_000.0,
+);
+
 /// The cool-off's floor as a duration.
 pub fn cooloff_floor() -> Duration {
-    Duration::from_secs_f64(COOLOFF_MIN_MS.get().max(0.0) / 1000.0)
+    ms(&COOLOFF_MIN_MS)
+}
+
+/// The most a first reprojection or held opening waits, as a duration.
+pub fn cooloff_first() -> Duration {
+    ms(&COOLOFF_FIRST_MS)
+}
+
+fn ms(t: &Tunable) -> Duration {
+    Duration::from_secs_f64(t.get().max(0.0) / 1000.0)
 }
 
 /// Every projection tunable, for the tuning API's listing.
-pub static PROJECTION: [&Tunable; 2] = [&COOLOFF_PCT, &COOLOFF_MIN_MS];
+pub static PROJECTION: [&Tunable; 3] = [&COOLOFF_PCT, &COOLOFF_MIN_MS, &COOLOFF_FIRST_MS];

@@ -11,12 +11,12 @@
 //! on, since failing a live turn over a full span is worse than a slightly stale
 //! view.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::scheduler::prefill::is_background;
 use crate::scheduler::{ReprojectFront, ReprojectInFlight};
-use crate::tuning::projection::{cooloff_floor, COOLOFF_PCT};
+use crate::tuning::projection::{cooloff_first, cooloff_floor, COOLOFF_PCT};
 
 impl Scheduler {
     /// Log the expert-pipeline cost of one gap-fill wave as a before/after
@@ -86,20 +86,30 @@ impl Scheduler {
         }
     }
 
-    /// Whether `view`'s reprojection may wait out the cool-off: background
-    /// work, past its turn's first reprojection — which the first reasoning
-    /// token must be sampled after — and neither an opening stopped at a
-    /// boundary, which makes no progress while it waits, nor a played-back
-    /// turn, whose reprojections fall where its recording's did.
-    fn may_wait(&self, view: SequenceId) -> bool {
-        if !is_background(self.decode_priority_or_high(view))
-            || self.awaiting_opening(view).is_some()
-        {
-            return false;
+    /// How long `view`'s reprojection may wait for a batch, `full` the
+    /// cool-off's whole wait:
+    ///
+    /// - none for a turn a person waits on (`High`, `Urgent`), or a played-back
+    ///   one, whose reprojections fall where its recording's did;
+    /// - at most `projection.cooloff_first_ms` for a turn's first
+    ///   reprojection — its reasoning decodes on the opening projection until
+    ///   it lands — and for an opening stopped at a boundary, which makes no
+    ///   progress while it waits;
+    /// - the whole wait for any other background reprojection.
+    fn patience(&self, view: SequenceId, full: Duration) -> Duration {
+        if !is_background(self.decode_priority_or_high(view)) {
+            return Duration::ZERO;
         }
-        self.active_decodes
-            .get(&view)
-            .is_some_and(|d| d.last_projection_end != 0 && d.recorded_reply.is_none())
+        let first = cooloff_first().min(full);
+        if self.awaiting_opening(view).is_some() {
+            return first;
+        }
+        match self.active_decodes.get(&view) {
+            Some(d) if d.recorded_reply.is_some() => Duration::ZERO,
+            Some(d) if d.last_projection_end == 0 => first,
+            Some(_) => full,
+            None => Duration::ZERO,
+        }
     }
 
     /// Drain the queue of views whose decoded count crossed an
@@ -113,21 +123,23 @@ impl Scheduler {
     /// **The queue waits out the cool-off** — the longer of
     /// `projection.cooloff_min_ms` and `projection.cooloff_pct` of the last
     /// batch's time, after it ended — so the turns that come due meanwhile
-    /// share one batch; a turn that may not wait (`Self::may_wait`) does not.
+    /// share one batch. It runs once its most impatient turn's wait is up
+    /// (`Self::patience`).
     pub(in super::super) fn drain_pending_reprojections(&mut self) {
         if self.pending_reprojections.is_empty() && self.pending_relayouts.is_empty() {
             return;
         }
-        let waits =
-            !self
-                .reprojection_cooloff
-                .due(Instant::now(), COOLOFF_PCT.get(), cooloff_floor())
-                && self
-                    .pending_reprojections
-                    .iter()
-                    .chain(&self.pending_relayouts)
-                    .all(|&v| self.may_wait(v));
-        if waits {
+        let full = self
+            .reprojection_cooloff
+            .wait(COOLOFF_PCT.get(), cooloff_floor());
+        let wait = self
+            .pending_reprojections
+            .iter()
+            .chain(&self.pending_relayouts)
+            .map(|&v| self.patience(v, full))
+            .min()
+            .unwrap_or(Duration::ZERO);
+        if !self.reprojection_cooloff.due(Instant::now(), wait) {
             return;
         }
         let _t_drain = super::super::PhaseTimer::new("drain_reprojections");
