@@ -81,6 +81,7 @@ impl Scheduler {
         // The outstanding gap's rows go in place first, so the snapshot carries
         // them converted — as the reprojection's does.
         self.catch_up_outstanding_gap();
+        self.coverage_at("checkpoint: view's gap caught up", view_id);
         let warm = match self.checkpoint_tail(view_id, view.turn_start_parent_blocks) {
             Ok(warm) => warm,
             Err(e) => {
@@ -93,6 +94,7 @@ impl Scheduler {
             }
         };
         let bytes = sealed_total_bytes(&warm);
+        self.coverage_at("checkpoint: view's K/V in warm memory", view_id);
         // The view's state — the turn's prefill in its recurrent store and its
         // index rows — goes to the parent, which keeps it while the turn waits.
         if let Err(e) = self.model.move_recurrent(view_id.0, parent_id.0) {

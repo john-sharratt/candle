@@ -112,6 +112,7 @@ impl Scheduler {
                 return Resumed::Done;
             }
         };
+        self.coverage_at("resume: parent's K/V on the card", parent_id);
         let ParkedTurn {
             mut finished,
             sampled,
