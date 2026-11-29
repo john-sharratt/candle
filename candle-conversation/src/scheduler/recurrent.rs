@@ -357,8 +357,20 @@ impl Scheduler {
             .and_then(|()| self.export_state_of(seq));
         let _ = self.model.release_sequence(seq);
         let _ = self.session.free_sequence(seq);
+        // A fingerprint of what was run, so two passes over the same runs
+        // read as the same in the log.
+        let fingerprint = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            for run in runs {
+                run.hole.hash(&mut h);
+                run.tokens.hash(&mut h);
+            }
+            h.finish()
+        };
         tracing::debug!(
             target: "candle_conversation::scheduler::recurrent",
+            fingerprint = format!("{fingerprint:016x}").as_str(),
             runs = runs.len(),
             tokens = runs.iter().map(|r| r.tokens.len()).sum::<usize>(),
             holes = runs.iter().map(|r| r.hole).sum::<usize>(),
