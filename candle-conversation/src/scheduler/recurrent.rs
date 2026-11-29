@@ -378,6 +378,7 @@ impl Scheduler {
             tokens = runs.iter().map(|r| r.tokens.len()).sum::<usize>(),
             holes = runs.iter().map(|r| r.hole).sum::<usize>(),
             from_state = start.is_some(),
+            pass_budget = self.prefill_pass_budget(),
             took_ms = began.elapsed().as_millis() as u64,
             "branch checkpoint pass"
         );
