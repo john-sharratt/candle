@@ -235,6 +235,7 @@ mod tests {
     #[test]
     #[ignore = "a timing, not a check"]
     fn section_key_bench() {
+        use std::hint::black_box;
         use std::time::Instant;
         let keys: Vec<String> = (0..9_000)
             .map(|i| {
@@ -256,7 +257,7 @@ mod tests {
                     }
                 }
             }
-            std::hint::black_box(acc);
+            black_box(acc);
             t.elapsed().as_secs_f64() * 1000.0 / 10.0
         };
         let before = time(&|k, l| FileKey::of(&format!("{k}#{}-{}", l.first, l.last)).0);

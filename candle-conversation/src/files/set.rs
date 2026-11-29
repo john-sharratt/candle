@@ -661,6 +661,7 @@ mod tests {
     #[test]
     #[ignore = "a timing, not a check"]
     fn files_set_clone_bench() {
+        use std::hint::black_box;
         use std::time::Instant;
         let mut set = FilesSet::default();
         let fresh: Vec<FreshSection> = (0..9_000u64)
@@ -675,7 +676,7 @@ mod tests {
         let t = Instant::now();
         let mut held = 0;
         for _ in 0..100 {
-            held += std::hint::black_box(set.clone()).members.len();
+            held += black_box(set.clone()).members.len();
         }
         let us = t.elapsed().as_secs_f64() * 1e6 / 100.0;
         assert_eq!(held, 900_000);

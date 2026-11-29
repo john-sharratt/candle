@@ -391,6 +391,7 @@ mod tests {
     #[test]
     #[ignore = "a timing, not a check"]
     fn owned_sections_bench() {
+        use std::sync::Arc;
         use std::time::Instant;
         let owner = timeline(7);
         let names: Vec<String> = (0..20_000)
@@ -400,11 +401,11 @@ mod tests {
         let sections: Vec<SectionId> = names.iter().map(|_| ids.allocate().unwrap()).collect();
 
         let t = Instant::now();
-        let mut model = std::sync::Arc::new(Model::default());
+        let mut model = Arc::new(Model::default());
         let mut held = Vec::new();
         for (name, &s) in names.iter().zip(&sections) {
-            held.push(std::sync::Arc::clone(&model));
-            std::sync::Arc::make_mut(&mut model).register(owner, name, s);
+            held.push(Arc::clone(&model));
+            Arc::make_mut(&mut model).register(owner, name, s);
             if held.len() > 4 {
                 held.remove(0);
             }
