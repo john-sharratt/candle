@@ -232,6 +232,11 @@ impl Minds {
         self.scopes.store(Some(Arc::new(scopes)));
     }
 
+    /// Whether the shared layers are drawn on by bearing.
+    pub fn has_scopes(&self) -> bool {
+        self.scopes.load().is_some()
+    }
+
     pub fn set_projection(&self, projected: Projected) {
         tracing::info!(
             "minds: characters think under the mind's own projection — {} bytes of shared frame, \

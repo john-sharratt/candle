@@ -9,7 +9,6 @@
 //! every document is gathered against the prompt a character will think under.
 
 use super::*;
-use crate::engine::memories::HouseMemories;
 
 /// Tokens one prefill forward carries when the model can take them — the
 /// scheduler's per-forward *target*.
@@ -93,11 +92,6 @@ pub struct LoadPlan {
     /// is a personality (`layers/memory/zen/`), not an instantiated character.
     /// A world's biographies exist whether or not anyone has cast them.
     pub characters: Vec<String>,
-    /// The household's memories, which each personality reaching `memories`
-    /// holds in its `memory` layer (`docs/memories.md` §5): those
-    /// personalities, read from this member's journals checkout. `None` for a
-    /// member that keeps no checkout, whose keepers hold none.
-    pub memories: Option<HouseMemories>,
     /// Who each personality, character and world *is*, for the projection's
     /// identity collections. Read in the tenant's start, where the registries
     /// live, and installed on the loader thread — see

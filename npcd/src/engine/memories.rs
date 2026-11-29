@@ -1,101 +1,82 @@
-//! The household's memories in a keeper's `memory` layer (`docs/memories.md`
+//! The household's memories as a shared layer of the mind (`docs/memories.md`
 //! §5): every memory file of npcd's journals checkout (`memories/<category>/
 //! <name>.md`) and every journal imported beside them (`imports/<source>/
-//! <name>.md`), one document a file, ingested for each personality whose
-//! `reaches:` names `memories` — Zen — as its own memories are, tagged as its
-//! own, so no other character recalls them.
+//! <name>.md`), one document a file, written to the `household` layer's own
+//! group.
 //!
-//! **Recorded under a key of their own, never a mind path.** A keeper's copy
-//! of `memories/people/ben.md` is `journals/zen/memories/people/ben.md` in the
-//! ingest ledger and on its conversations. The mind's own retirement judges
-//! mind paths against the mind and passes these by; [`missing`] judges them
-//! against the checkout, so a file removed there, or a personality that no
-//! longer keeps them, retires its conversations at the next start. One key per
-//! keeper, so two keepers each hold their own copy.
+//! **Shared, and drawn only where a bearing says so.** The group is one of the
+//! bearings' shelves (`engine::bearings`): a personality whose bearing names
+//! `household` — Zen — is offered its documents, and every other is offered
+//! none. A mind that declares no bearings leaves it closed, never open.
+//!
+//! **Recorded under keys of their own, never a mind path.** `memories/people/
+//! ben.md` is `journals/memories/people/ben.md` in the ingest ledger and on its
+//! conversation. The mind's own retirement judges mind paths against the mind
+//! and passes these by; [`missing`] judges them against the checkout, so a file
+//! removed there retires its conversation at the next start.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use journals::imports::is_import;
 use journals::memories::Address;
-use serde_json::Value;
 
-use crate::engine::beyond::{declared, Group};
 use crate::engine::ingest::{address, LayerReport, LayerSource, Pending};
 use crate::engine::watcher::{Ledger, Reconcile};
 
-/// The layer a keeper holds them in.
-pub const LAYER: &str = "memory";
+/// The layer they are written to, by its `name:` in the mind's schema.
+pub const LAYER: &str = "household";
 
 /// What the loading screen counts them as.
-pub const UNIT: &str = "memories";
+pub const UNIT: &str = "documents";
 
-/// The root of every keeper's record key: `journals/<keeper>/<file>`.
+/// The root of every record key: `journals/<file>`.
 const KEY_ROOT: &str = "journals";
 
-/// The files a keeper holds, as the journals checkout's head has them: each
+/// The files the layer holds, as the journals checkout's head has them: each
 /// path of the repository and its bytes.
 pub type Held = BTreeMap<String, Vec<u8>>;
 
-/// The household's memories as this member holds them: the personalities
-/// that keep them, on a member with a journals checkout.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HouseMemories {
-    /// The personalities whose `reaches:` names `memories`.
-    pub keepers: Vec<String>,
-}
-
-/// The personalities among `personalities` — each an id and its record —
-/// whose `reaches:` names `memories`, in order.
-pub fn keepers<'a>(personalities: impl IntoIterator<Item = (&'a str, &'a Value)>) -> Vec<String> {
-    personalities
-        .into_iter()
-        .filter(|(_, body)| declared(body).0.contains(&Group::Memories))
-        .map(|(id, _)| id.to_string())
-        .collect()
-}
-
-/// Whether `file`, a path of the checkout, is one a keeper holds: a memory,
+/// Whether `file`, a path of the checkout, is one the layer holds: a memory,
 /// or an imported journal.
 pub fn held(file: &str) -> bool {
     Address::of_path(file).is_some() || is_import(file)
 }
 
-/// Whether `key` is a keeper's record of a held file, not a mind path.
+/// Whether `key` is a record of a checkout's file, not a mind path.
 pub fn is_ledger_key(key: &Path) -> bool {
     key.to_string_lossy()
         .replace('\\', "/")
         .starts_with(&format!("{KEY_ROOT}/"))
 }
 
-/// `keeper`'s record key for the held file `file`.
-fn key(keeper: &str, file: &str) -> PathBuf {
-    PathBuf::from(format!("{KEY_ROOT}/{keeper}/{file}"))
+/// The record key for the checkout's file `file`.
+fn key(file: &str) -> PathBuf {
+    PathBuf::from(format!("{KEY_ROOT}/{file}"))
 }
 
-/// The keeper and the file of the checkout a record key names.
-fn file_of(key: &Path) -> Option<(String, String)> {
+/// The checkout's file a record key names.
+fn file_of(key: &Path) -> Option<String> {
     let text = key.to_string_lossy().replace('\\', "/");
-    let rest = text.strip_prefix(&format!("{KEY_ROOT}/"))?;
-    let (keeper, file) = rest.split_once('/')?;
-    Some((keeper.to_string(), file.to_string()))
+    text.strip_prefix(&format!("{KEY_ROOT}/"))
+        .map(str::to_string)
 }
 
-/// The source `keeper`'s memories are written as: its own `memory` layer.
-pub fn source(keeper: &str) -> LayerSource {
+/// The source the layer's documents are written as: shared ground, its own.
+pub fn source() -> LayerSource {
     LayerSource {
         name: LAYER.to_string(),
-        dir: PathBuf::from(format!("{KEY_ROOT}/{keeper}")),
+        dir: PathBuf::from(KEY_ROOT),
         unit: UNIT.to_string(),
-        owner: Some(keeper.to_string()),
+        owner: None,
     }
 }
 
-/// What `keeper` still owes the substrate of `files`, as the ledger has it:
-/// each held file new or moved since it was written, known by its address
-/// (`memory/zen/memories/people/ben`). A file that is not UTF-8 is counted
-/// failed.
-pub fn pending(files: &Held, keeper: &str, ledger: &Ledger) -> (Vec<Pending>, LayerReport) {
+/// What the substrate is still owed of `files`, as the ledger has it: each
+/// held file new or moved since it was written, known by its address
+/// (`household/memories/people/ben`), whose topic — `memories` or `imports` —
+/// is what a bearing may draw by. A file that is not UTF-8 is counted failed.
+pub fn pending(files: &Held, ledger: &Ledger) -> (Vec<Pending>, LayerReport) {
     let mut out = Vec::new();
     let mut report = LayerReport {
         layer: LAYER.to_string(),
@@ -106,11 +87,11 @@ pub fn pending(files: &Held, keeper: &str, ledger: &Ledger) -> (Vec<Pending>, La
             report.failed += 1;
             continue;
         };
-        let path = key(keeper, file);
+        let path = key(file);
         match ledger.inspect(&path, Some(&content)) {
             Reconcile::Added | Reconcile::Changed => {
                 out.push(Pending {
-                    addr: address(LAYER, Some(keeper), Path::new(""), Path::new(file)),
+                    addr: address(LAYER, None, Path::new(""), Path::new(file)),
                     body: content,
                     path,
                 });
@@ -122,28 +103,24 @@ pub fn pending(files: &Held, keeper: &str, ledger: &Ledger) -> (Vec<Pending>, La
     (out, report)
 }
 
-/// Every keeper's file the ledger records that is no longer held: gone from
-/// `files`, or its personality no longer among `keepers`.
-pub fn missing(ledger: &Ledger, files: &Held, keepers: &[String]) -> Vec<PathBuf> {
+/// Every record of a checkout's file the ledger keeps that is no longer
+/// held: gone from `files`, or no file the layer holds.
+pub fn missing(ledger: &Ledger, files: &Held) -> Vec<PathBuf> {
     ledger.missing_where(|p| {
-        is_ledger_key(p)
-            && !file_of(p).is_some_and(|(keeper, file)| {
-                keepers.contains(&keeper) && held(&file) && files.contains_key(&file)
-            })
+        is_ledger_key(p) && !file_of(p).is_some_and(|f| held(&f) && files.contains_key(&f))
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
+    use crate::engine::bearings::topic;
     use crate::mind::files::MindFiles;
 
     const BEN: &str = "---\nname: ben\ndescription: Ben\n---\n\n- [stated] Ben is six.\n";
     const TALK: &str = "---\ncue: the paludarium pump\n---\n\nChose a 12 V pump.\n";
 
-    /// A checkout's head: what a keeper holds, and what it does not.
+    /// A checkout's head: what the layer holds, and what it does not.
     fn checkout() -> Held {
         [
             ("memories/people/ben.md", BEN.as_bytes()),
@@ -159,81 +136,58 @@ mod tests {
         .collect()
     }
 
-    /// **The keepers are the personalities that reach `memories`**, and no
-    /// other.
+    /// **Each memory and each imported journal is owed once**, under its own
+    /// key and an address whose topic a bearing draws by; the READMEs, a
+    /// folder that is no category and the journals themselves left out, a
+    /// file that is not text counted failed; and nothing again once the
+    /// ledger has it.
     #[test]
-    fn the_keepers_reach_memories() {
-        let zen = json!({"reaches": ["outside", "memories"]});
-        let keeper = json!({"reaches": ["memory"]});
-        assert_eq!(
-            keepers([("zen-moon", &zen), ("keeper", &keeper)]),
-            ["zen-moon"]
-        );
-    }
-
-    /// **A keeper owes each memory and each imported journal once, as its
-    /// own**: under its own key and its own address, the READMEs, a folder
-    /// that is no category and the journals themselves left out, a file that
-    /// is not text counted failed; and nothing again once the ledger has it.
-    #[test]
-    fn a_keeper_owes_each_file_once() {
+    fn each_file_is_owed_once() {
         let files = checkout();
         let ledger = Ledger::new();
-        let (owed, report) = pending(&files, "zen-moon", &ledger);
+        let (owed, report) = pending(&files, &ledger);
         let addrs: Vec<&str> = owed.iter().map(|p| p.addr.as_str()).collect();
         assert_eq!(
             addrs,
             [
-                "memory/zen-moon/imports/claude-ai/2026-05-04-1037-pump",
-                "memory/zen-moon/memories/people/ben"
+                "household/imports/claude-ai/2026-05-04-1037-pump",
+                "household/memories/people/ben"
             ]
         );
+        let topics: Vec<Option<&str>> = addrs.iter().map(|a| topic(a)).collect();
+        assert_eq!(topics, [Some("imports"), Some("memories")]);
         assert_eq!(owed[1].body, BEN);
         assert_eq!(
             owed[1].path,
-            PathBuf::from("journals/zen-moon/memories/people/ben.md")
+            PathBuf::from("journals/memories/people/ben.md")
         );
         assert_eq!((report.written, report.failed), (2, 1));
         assert!(owed.iter().all(|p| is_ledger_key(&p.path)));
-        assert_eq!(
-            source("zen-moon").tags(),
-            ["memory".to_string(), "memory:zen-moon".to_string()]
-        );
+        assert_eq!(source().tags(), ["household".to_string()]);
 
         for p in &owed {
             ledger.reconcile(&p.path, Some(&p.body));
         }
-        assert!(pending(&files, "zen-moon", &ledger).0.is_empty());
-        assert_eq!(
-            pending(&files, "other", &ledger).0.len(),
-            2,
-            "a keeper of its own"
-        );
+        assert!(pending(&files, &ledger).0.is_empty());
     }
 
-    /// **A file no longer held is missing**: gone from the checkout, its
-    /// keeper no longer keeping, or no checkout — and the mind's own check
-    /// passes every one by.
+    /// **A record no longer held is missing**: its file gone from the
+    /// checkout, or a key that names no file the layer holds — what an older
+    /// per-character copy was recorded under — and the mind's own check passes
+    /// every one by.
     #[test]
-    fn a_file_no_longer_held_is_missing() {
+    fn a_record_no_longer_held_is_missing() {
         let files = checkout();
         let mind = tempfile::tempdir().unwrap();
         let ledger = Ledger::new();
-        let ben = key("zen-moon", "memories/people/ben.md");
-        let gone = key("zen-moon", "memories/people/ann.md");
-        ledger.reconcile(&ben, Some(BEN));
-        ledger.reconcile(&gone, Some("ann"));
-        let keepers = ["zen-moon".to_string()];
-        assert_eq!(
-            missing(&ledger, &files, &keepers),
-            std::slice::from_ref(&gone)
-        );
-        assert_eq!(
-            missing(&ledger, &files, &[]),
-            [gone.clone(), ben.clone()],
-            "in order"
-        );
-        assert_eq!(missing(&ledger, &Held::new(), &keepers), [gone, ben]);
+        let ben = key("memories/people/ben.md");
+        let gone = key("memories/people/ann.md");
+        let older = PathBuf::from("journals/zen-moon/memories/people/ben.md");
+        for (k, text) in [(&ben, BEN), (&gone, "ann"), (&older, BEN)] {
+            ledger.reconcile(k, Some(text));
+        }
+        assert_eq!(missing(&ledger, &files), [gone.clone(), older.clone()]);
+        assert_eq!(missing(&ledger, &Held::new()), [gone, ben, older]);
         assert!(
             ledger.missing(&MindFiles::folder(mind.path())).is_empty(),
             "no mind path"

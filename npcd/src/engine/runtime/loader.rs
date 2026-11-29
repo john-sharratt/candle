@@ -11,6 +11,7 @@
 //! is built from a mind that was not yet there.
 
 use super::*;
+use crate::engine::memories;
 
 pub(super) fn load(
     rt: &Arc<Runtime>,
@@ -662,18 +663,25 @@ pub(super) fn load(
 
             // ── the household's memories ───────────────────────────────────
             //
-            // In each keeper's own `memory` layer, after the mind's layers, as
-            // its own memories come last (`docs/memories.md` §5).
-            if plan.ingest {
-                house_memories::ingest_house_memories(
+            // The `household` layer, after the mind's layers (`docs/memories.md`
+            // §5): shared ground whose group the bearings scope, so only a
+            // personality whose bearing draws it reaches it.
+            let household = match plan.ingest {
+                true => house_memories::ingest_house_memories(
                     &engine,
                     &rt.ledger,
                     &rt.journals,
-                    plan.memories.as_ref(),
                     &conv_config,
                     projection.as_ref(),
                     p,
-                )?;
+                )?,
+                false => projection
+                    .as_ref()
+                    .and_then(|p| shared_target(p, &memories::source()))
+                    .map(|(_, group)| (memories::LAYER.to_string(), group)),
+            };
+            if let Some(shelf) = household.clone() {
+                shared_groups.push(shelf);
             }
 
             // The shared layers are not warmed by self-match. Every document is
@@ -799,6 +807,24 @@ pub(super) fn load(
                      everywhere",
                     bearings::FILE
                 ),
+            }
+            // **The household's memories are never everybody's.** With no
+            // bearing to open it to the personality that draws it, the group
+            // is closed: scoped, and offering nothing to any turn.
+            if let Some((_, group)) = household {
+                let scoped = rt
+                    .minds
+                    .read()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|m| m.has_scopes());
+                if !scoped {
+                    engine.mark_group_scoped(group);
+                    tracing::info!(
+                        "memories: no bearings open the household layer — it offers nothing to \
+                         any turn"
+                    );
+                }
             }
         }
         None => tracing::info!("mind: none — nothing to ingest"),

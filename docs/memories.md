@@ -119,25 +119,35 @@ journal lies, so a memory is placed through one group only.
 
 ## 5. npcd
 
-npcd's journals clone (`npcd.journals_dir`) holds the same files. A
-personality whose `reaches:` names `memories` — Zen — is a **keeper**:
+npcd's journals clone (`npcd.journals_dir`) holds the same files.
 
-- **Its acts include the memory tools** (`engine::beyond`, group
-  `memories`), each run on zend as Zen (`Call::Zend`).
-- **Its `memory` layer holds every memory file and every imported journal**
-  (§6), one document a file, written at each start after the mind's own
-  layers by the same windowed ingest (`engine::memories`,
+- **A personality whose `reaches:` names `memories` — Zen — has the memory
+  tools as acts** (`engine::beyond`, group `memories`), each run on zend as
+  Zen (`Call::Zend`).
+- **The mind's `household` layer holds every memory file and every imported
+  journal** (§6), one document a file, written at each start after the mind's
+  own layers by the same windowed ingest (`engine::memories`,
   `runtime::house_memories`). They are read from the journals store as origin
   holds them — the checkout synced first (`Live::sync_now`,
   `Live::files_beside`), never its working tree, which the service does not
-  move; a checkout that cannot be read retires nothing. Each is tagged `memory`, `memory:<keeper>` as the
-  keeper's own memories are, so no other character recalls them. A document
-  is known by its address, `memory/<keeper>/memories/people/ben`.
-- **Recorded under keys of their own**, `journals/<keeper>/<file>`, in the
-  ingest ledger and on their conversations — never a mind path, so the mind's
+  move; a checkout that cannot be read retires nothing. A document is known
+  by its address, `household/memories/people/ben` or
+  `household/imports/claude-ai/<name>`, whose topic (`memories`, `imports`) a
+  bearing may draw by.
+- **Shared ground, drawn only where a bearing says so.** The layer's group is
+  one of the bearings' shelves: `bearings.yaml` names it for `zen-moon`
+  (`household: all`) and for nobody else, so no character of the game knows
+  the family. A mind with no bearings leaves the group closed. It is ranked
+  beneath the talk layers, so a conversation's turn reaches it.
+  > It is not the `memory` layer, though the first build wrote there: that
+  > layer's documents go to the live group, which is closed, and it ranks
+  > above the talk layers, so a conversation's turn sees neither — the
+  > memories reached no turn.
+- **Recorded under keys of their own**, `journals/<file>`, in the ingest
+  ledger and on their conversations — never a mind path, so the mind's
   retirement passes them by. A file whose content moved is written again and
-  its old conversation retired; one gone from the checkout, or a personality
-  that no longer keeps them, is retired at the next start.
+  its old conversation retired; a record whose file is gone, or that names no
+  file the layer holds, is retired at the next start.
 
 ## 6. Imports
 
@@ -147,5 +157,5 @@ sets a journal out: `imports/claude-ai/` is claude.ai's export of 2026-11-29,
 1313 conversations, the sensitive ones left out. The tree never reads them
 (`journals::imports`); they wait for the markdown migration
 (`docs/journal_markdown.md` §6), which places each in its group's
-`conversations/`. Until then npcd's keepers hold them in their memory layer
-(§5), so Zen recalls what those conversations established.
+`conversations/`. Until then npcd's `household` layer holds them (§5), so Zen
+recalls what those conversations established.
