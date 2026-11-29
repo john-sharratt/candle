@@ -19,11 +19,13 @@
 
 use std::time::{Duration, Instant};
 
-use super::prefix_state::chain_of;
+use super::prefix_state::chain_on;
 use super::{MembersPrefix, Sequence};
 use crate::error::ConversationError;
 use crate::files::files_owner;
-use crate::persistence::content_hash::{hash_tokens, section_stream_id, shared_section_prefix};
+use crate::persistence::content_hash::{
+    hash_tokens, section_stream_id, shared_section_prefix, ContentChain,
+};
 use crate::persistence::resume::decode_token_ids;
 use crate::persistence::streams::{ContentAddress, StreamId};
 use crate::projection::SectionId;
@@ -77,6 +79,8 @@ impl Sequence {
                 alive: true,
             })
             .collect();
+        // Every member's address chains the same prompt first: chained once.
+        let prompt = chain_on(&self.substrate, ContentChain::new(), &prefix.prefix);
         let depth = chains.iter().map(|c| c.members.len()).max().unwrap_or(0);
         // Where the restore's time goes: checking each member against its
         // record here, and installing them on the scheduler.
@@ -89,7 +93,7 @@ impl Sequence {
                     continue;
                 };
                 let t_check = Instant::now();
-                let restorable = self.restorable(&prefix, walk, member);
+                let restorable = self.restorable(&prefix, &prompt, walk, member);
                 check += t_check.elapsed();
                 let Some((stream_id, tokens)) = restorable else {
                     walk.alive = false;
@@ -174,15 +178,19 @@ impl Sequence {
 
     /// The stream and tokens of `member`, the next of `walk`'s chain, when it
     /// is persisted at the address the current prompt gives it and its stream
-    /// holds the tokens that address names.
+    /// holds the tokens that address names. `prompt` is the chain of
+    /// `prefix`'s prompt, which every member's address starts with.
     fn restorable(
         &self,
         prefix: &MembersPrefix,
+        prompt: &ContentChain,
         walk: &Walk,
         member: &RecordedMember,
     ) -> Option<(StreamId, TokenBuffer)> {
         let through = walk.through + member.tokens;
-        let chain = chain_of(&self.substrate, &prefix.addressed(through, &walk.installed)).0;
+        let addressed = prefix.addressed(through, &walk.installed);
+        let past_prompt = &addressed[prefix.prefix.len()..];
+        let chain = chain_on(&self.substrate, prompt.clone(), past_prompt).prefix();
         if shared_section_prefix(chain) != member.address.prefix_hash {
             return None;
         }

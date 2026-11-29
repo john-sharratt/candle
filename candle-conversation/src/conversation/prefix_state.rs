@@ -143,6 +143,30 @@ pub(crate) fn chain_of(
     (chain.prefix(), runs)
 }
 
+/// `chain` carried on over `items`, as [`chain_of`] chains them: a prefix's
+/// chain is its first part's carried on over the rest, so a part many chains
+/// share is chained once.
+pub(crate) fn chain_on(
+    substrate: &Conversation,
+    mut chain: ContentChain,
+    items: &[PrefixItem],
+) -> ContentChain {
+    let view = substrate.read();
+    for &item in items {
+        match item {
+            PrefixItem::Section(id) => {
+                let section = view.section_tokens_of(id);
+                if !section.is_empty() {
+                    chain.push_section(&section);
+                }
+            }
+            PrefixItem::Hole(0) => {}
+            PrefixItem::Hole(positions) => chain.push_hole(positions),
+        }
+    }
+    chain
+}
+
 /// How many states [`state_after`] holds decoded in this process. One per
 /// collection prefix a seal asks after — a handful per prompt — each the size
 /// of a checkpoint.
@@ -260,6 +284,8 @@ pub(crate) fn continue_state(
 mod tests {
     use super::*;
     use crate::persistence::content_hash::hash_bytes;
+    use crate::persistence::streams::StreamId;
+    use crate::projection::SectionId;
 
     fn payload(prefix: ContentHash, fill: u8) -> BranchCheckpointPayload {
         BranchCheckpointPayload {
@@ -314,6 +340,54 @@ mod tests {
         assert_eq!(second.layers[0].state, vec![2u8; 4]);
         let again = shared_held(&first_engine, p, &payload(p, 9));
         assert!(Arc::ptr_eq(&first.layers, &again.layers));
+    }
+
+    /// **A prefix's chain is its first part's carried on over the rest**,
+    /// wherever it is cut: sections with tokens, an empty section, a hole of
+    /// none, holes side by side, an unknown section.
+    #[test]
+    fn a_chain_carried_on_is_the_whole_prefixs_chain() {
+        let conversation = Conversation::new();
+        let tokens: [&[u32]; 4] = [&[1, 2, 3], &[], &[9, 8, 7, 6, 5, 4, 3, 2, 1], &[42]];
+        let ids: Vec<SectionId> = (0..tokens.len() as u32)
+            .map(|i| SectionId::new(100 + i))
+            .collect();
+        for (&id, t) in ids.iter().zip(tokens) {
+            conversation.update(|s| {
+                s.restore_section(
+                    id,
+                    StreamId(u64::from(id.raw())),
+                    t.len(),
+                    Vec::new(),
+                    Vec::new(),
+                    Arc::new(t.to_vec()),
+                )
+            });
+        }
+        let prefix = vec![
+            PrefixItem::Section(ids[0]),
+            PrefixItem::Hole(0),
+            PrefixItem::Section(ids[1]),
+            PrefixItem::Hole(7),
+            PrefixItem::Hole(3),
+            PrefixItem::Section(ids[2]),
+            PrefixItem::Section(SectionId::new(999)),
+            PrefixItem::Hole(64),
+            PrefixItem::Section(ids[3]),
+            PrefixItem::Section(ids[0]),
+        ];
+        let whole = chain_of(&conversation, &prefix).0;
+        assert_ne!(whole, ContentHash::ZERO);
+        for cut in 0..=prefix.len() {
+            let (head, tail) = prefix.split_at(cut);
+            let first = chain_on(&conversation, ContentChain::new(), head);
+            assert_eq!(chain_of(&conversation, head).0, first.prefix(), "cut {cut}");
+            assert_eq!(
+                chain_on(&conversation, first, tail).prefix(),
+                whole,
+                "cut {cut}"
+            );
+        }
     }
 
     /// A state held for an engine that is gone is never served, and holds no
