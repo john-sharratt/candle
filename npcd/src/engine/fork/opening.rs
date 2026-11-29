@@ -48,8 +48,8 @@ pub fn opening(
     now.extend(new.iter().map(said));
     parts.push(now.join("\n"));
     parts.push(format!(
-        "Everything you can do is to hand. Work it, then answer {party} with `reply`, saying what \
-         your acts' answers say."
+        "Nothing has been done about it yet, whatever was said before. Everything you can do is \
+         to hand. Work it, then answer {party} with `reply`, saying what your acts' answers say."
     ));
     parts.extend(through_terminals.map(str::to_string));
     parts.join("\n\n")
@@ -101,8 +101,9 @@ mod tests {
              You: Morning, John.\n\n\
              What John has just written:\n\
              John: turn the lounge lights on\n\n\
-             Everything you can do is to hand. Work it, then answer John with `reply`, saying \
-             what your acts' answers say.\n\n\
+             Nothing has been done about it yet, whatever was said before. Everything you can do \
+             is to hand. Work it, then answer John with `reply`, saying what your acts' answers \
+             say.\n\n\
              The house is yours to work, through your terminals."
         );
     }

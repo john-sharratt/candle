@@ -205,13 +205,12 @@ impl Runtime {
             self.is_bodiless(npc).then_some(THROUGH_YOUR_TERMINALS),
         );
         let mut turns = 0u32;
+        let mut last: Vec<String> = Vec::new();
         let ran: anyhow::Result<()> = async {
             loop {
                 let mut within = self.within_for(npc, &source);
                 within.fork = true;
-                // A fork's request ends when it calls nothing more: it has no
-                // rest of its own to take.
-                within.cooling.push(REST.to_string());
+                within.cooling.extend(STRUCK.iter().map(|a| a.to_string()));
                 let parsed = minds
                     .fork_turn(
                         &mut fork,
@@ -228,6 +227,22 @@ impl Runtime {
                     heard(&mut worked, &begun.lines);
                 }
                 turns += 1;
+                let names: Vec<&str> = parsed.acts.iter().map(|a| a.tool).collect();
+                let calls: Vec<String> = parsed.acts.iter().map(|a| a.summary()).collect();
+                let refused = parsed.rejected.len();
+                // Calls the turn before made, made again, are not made twice:
+                // they were answered, and the request ends here.
+                let repeated = !calls.is_empty() && calls == last;
+                if repeated
+                    && ending::after(&names, refused, true, turns, started.elapsed()) == After::Done
+                {
+                    tracing::info!(
+                        npc,
+                        turns,
+                        "a request's fork repeated its last calls, and ends where it stands"
+                    );
+                    return Ok(());
+                }
                 let mut answers: Vec<String> = parsed.rejected.iter().map(|r| r.line()).collect();
                 for act in &parsed.acts {
                     let answer = match act.tool {
@@ -256,8 +271,7 @@ impl Runtime {
                     };
                     answers.push(answer);
                 }
-                let names: Vec<&str> = parsed.acts.iter().map(|a| a.tool).collect();
-                match ending::after(&names, parsed.rejected.len(), turns, started.elapsed()) {
+                match ending::after(&names, refused, false, turns, started.elapsed()) {
                     After::Goes => {}
                     After::Done => return Ok(()),
                     After::Bounded => {
@@ -280,6 +294,7 @@ impl Runtime {
                 // The answers to its acts at the head, as a trunk's turn
                 // reads them, and what arrived since after them.
                 text = compose_narrated(&answers, &arrived);
+                last = calls;
             }
         }
         .await;
@@ -411,8 +426,17 @@ impl Runtime {
     }
 }
 
-/// The act a fork has no use for: its request ends when it calls nothing more.
-const REST: &str = "rest";
+/// The acts a fork's grammar is without.
+///
+/// - `rest`: a fork's request ends when it calls nothing more, so it has no
+///   rest of its own to take.
+/// - `message` and `reach_out`: what they carry is an intent, worded by the
+///   character's conversation with whoever it names — the voicing decode
+///   `reply {text}` replaces (`docs/fork_and_merge.md` §3.1). Offered them, a
+///   fork on WhiteWorld told John through `message` that it had turned the
+///   lounge lights on, a line its trunk's history held, without looking at a
+///   light; its own words to the one who asked are `reply`'s.
+const STRUCK: &[&str] = &["rest", "message", "reach_out"];
 
 /// The string `key` of `act`, or nothing.
 fn arg(act: &Act, key: &str) -> String {
