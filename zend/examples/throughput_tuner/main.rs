@@ -1,5 +1,6 @@
 //! `throughput_tuner` — tune a running member's resident-mode tunables for the
-//! most aggregate throughput, against the work it is doing.
+//! best balance of decode, prefill, latency and calibrations, against the work
+//! it is doing.
 //!
 //! The pace the engine runs at is set by many values that act on each other,
 //! so they are not swept one at a time to the end of each range. The tuner
@@ -7,11 +8,12 @@
 //! small step up and a small step down from where it stands, each read between
 //! two baselines at the held values, keeping a step only when it beats their
 //! mean by `--margin` — the work under a sweep drifts on its own, and a trial
-//! judged against one earlier baseline is judged against the drift. A lever whose steps both fail has its step halved;
-//! the tuner stops when every step is at `--min-step`, or after `--rounds`.
-//! Each trial lets the card settle for `--settle-s` after the set and then
-//! scores the next `--window-s` of telemetry: tokens a second, every session
-//! together ([`score`]).
+//! judged against one earlier baseline is judged against the drift. A lever
+//! whose steps both fail has its step halved; the tuner stops when every step
+//! is at `--min-step`, or after `--rounds`. Each trial lets the card settle for
+//! `--settle-s` after the set and then reads the next `--window-s`: the
+//! scheduler's phases, the card's VRAM bands and the calibrations committed,
+//! scored as their balance ([`score`]).
 //!
 //! Every reading — baselines, trials and what each kept — is one JSON line in
 //! `--log`. The tuner sets resident-mode values only (`mode: resident`), so a
@@ -42,7 +44,7 @@ use serde_json::{json, Value};
 
 use client::{Identity, Zend};
 use lever::{levers, propose, Lever};
-use score::{beats_bracketed, reading, Reading};
+use score::{beats_bracketed, calibrations_per_min, owed, reading, Reading};
 
 #[derive(Parser)]
 #[command(about = "Tune a running member's resident-mode tunables for throughput")]
@@ -107,9 +109,18 @@ fn now_ms() -> u64 {
 async fn measure(z: &Zend, cli: &Cli) -> anyhow::Result<Reading> {
     tokio::time::sleep(Duration::from_secs(cli.settle_s)).await;
     let since = now_ms();
+    let owed_before = owed(&z.status().await?);
     tokio::time::sleep(Duration::from_secs(cli.window_s)).await;
-    let t = z.telemetry(cli.window_s + 10).await?;
-    Ok(reading(&t, since, cli.window_s as f64))
+    let owed_after = owed(&z.status().await?);
+    let secs = (now_ms() - since) as f64 / 1000.0;
+    let span = cli.window_s + 10;
+    let (phases, telemetry) = (z.phases(span).await?, z.telemetry(span).await?);
+    Ok(reading(
+        &phases,
+        &telemetry,
+        since,
+        calibrations_per_min(owed_before, owed_after, secs),
+    ))
 }
 
 struct Log {
@@ -128,8 +139,12 @@ impl Log {
 
 fn reading_json(r: &Reading) -> Value {
     json!({
-        "tok_s": r.tok_s, "slots": r.slots, "dec": r.dec, "pre": r.pre,
-        "sessions": r.sessions, "experts_mib": r.experts_mib, "reproj_ms": r.reproj_ms,
+        "score": r.score, "slots": r.slots,
+        "decode_tok_s": r.decode_tok_s, "prefill_tok_s": r.prefill_tok_s,
+        "decode_velocity": r.decode_velocity, "decode_share": r.decode_share,
+        "prefill_share": r.prefill_share, "token_gap_ms": r.token_gap_ms,
+        "calib_per_min": r.calib_per_min,
+        "dec": r.dec, "pre": r.pre, "sessions": r.sessions, "vram": r.vram,
     })
 }
 
@@ -255,10 +270,10 @@ async fn main() -> anyhow::Result<()> {
                 // judged between the two baselines.
                 apply_all(&z, &levers).await?;
                 let after = retrying(|| measure(&z, &cli)).await?;
-                let won = beats_bracketed(trial.tok_s, before.tok_s, after.tok_s, cli.margin);
+                let won = beats_bracketed(trial.score, before.score, after.score, cli.margin);
                 log.line(json!({"round": round, "lever": h.lever.name, "trial": next,
                                 "step": h.step, "reading": reading_json(&trial),
-                                "before": before.tok_s, "after": after.tok_s, "kept": won}))?;
+                                "before": before.score, "after": after.score, "kept": won}))?;
                 log.line(
                     json!({"round": round, "lever": h.lever.name, "baseline": h.value,
                                 "reading": reading_json(&after)}),

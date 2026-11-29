@@ -84,4 +84,16 @@ impl Zend {
         let url = format!("{}/v1/telemetry?span_s={span_s}", self.base);
         self.json(self.http.get(url), "GET /v1/telemetry").await
     }
+
+    /// The scheduler's phase rows of the last `span_s` seconds.
+    pub async fn phases(&self, span_s: u64) -> anyhow::Result<Value> {
+        let url = format!("{}/v1/phases?span_s={span_s}", self.base);
+        self.json(self.http.get(url), "GET /v1/phases").await
+    }
+
+    /// The member's status, its tenants' reports included.
+    pub async fn status(&self) -> anyhow::Result<Value> {
+        let url = format!("{}/v1/status", self.base);
+        self.json(self.http.get(url), "GET /v1/status").await
+    }
 }
