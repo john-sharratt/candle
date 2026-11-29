@@ -76,13 +76,16 @@ pub(crate) fn files_splice<R: ContentResolver>(
     kind_cap: impl Fn(WorkingSetShare) -> usize,
     mandatory: bool,
 ) -> FilesSplice {
-    let Some(set) = resolver.files_set() else {
-        return FilesSplice {
-            placed: Vec::new(),
-            sections: Vec::new(),
-            segments: Vec::new(),
-            scope: None,
-        };
+    let nothing = || FilesSplice {
+        placed: Vec::new(),
+        sections: Vec::new(),
+        segments: Vec::new(),
+        scope: None,
+    };
+    // An empty pin places nothing and keeps no range, so it never reads the
+    // records.
+    let Some(set) = resolver.files_set().filter(|s| s.pin != FilesPin::Empty) else {
+        return nothing();
     };
     let all = resolver.files_records();
     // Every section of every record: its record and its place in it.
@@ -109,8 +112,8 @@ pub(crate) fn files_splice<R: ContentResolver>(
     // Pinned, the pinned sections held in relevance order like a free range's
     // — the pin says what is placed, never the order — or nothing; free, the
     // range as it stood with what enters it now.
-    let places: Vec<Place> = match &set.pin {
-        FilesPin::Empty => Vec::new(),
+    match &set.pin {
+        FilesPin::Empty => nothing(),
         FilesPin::Only(sections) => {
             let pinned: Vec<Candidate> = sections.iter().filter_map(|&k| candidate(k)).collect();
             let positions = files_positions(schema, resolver.trained_window());
@@ -136,7 +139,7 @@ pub(crate) fn files_splice<R: ContentResolver>(
                 }
             };
             let places = scope.places().iter().rev().copied().collect();
-            return emit(places, &index, &member, Some(scope));
+            emit(places, &index, &member, Some(scope))
         }
         FilesPin::Free => {
             let paths = match mandatory {
@@ -259,10 +262,9 @@ pub(crate) fn files_splice<R: ContentResolver>(
                 "the knowledge base's range laid out, top first (order score)"
             );
             let places = scope.places().iter().rev().copied().collect();
-            return emit(places, &index, &member, Some(scope));
+            emit(places, &index, &member, Some(scope))
         }
-    };
-    emit(places, &index, &member, None)
+    }
 }
 
 /// How many of a kind's ranked sections the splice's debug line names.

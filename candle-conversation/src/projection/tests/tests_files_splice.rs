@@ -261,6 +261,8 @@ fn a_pinned_knowledge_base_holds_its_file_whole_or_nothing() {
     let empty = files_splice(b.schema(), &mock, |_| 10_000, true);
     assert!(empty.placed.is_empty());
     assert!(empty.segments.is_empty());
+    assert!(empty.sections.is_empty());
+    assert!(empty.scope.is_none(), "an empty pin keeps no range");
 }
 
 /// **Pinned files sit in relevance order, not the pin's**: a pinned in
