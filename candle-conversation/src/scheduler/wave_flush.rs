@@ -315,6 +315,7 @@ impl WaveStats {
         self.seal_sig_us = 0;
         self.seal_flush_us = 0;
         self.seal_count = 0;
+        self.reproject_batches.take();
         self.evict_bytes = 0;
         self.evict_count = 0;
         self.evict_ms = 0;
@@ -511,8 +512,29 @@ impl WaveStats {
                 count,
             });
         };
-        if proj_dur > 0 {
-            push(&mut phases, PhaseKind::Projection, proj_dur, 0, 0);
+        // How batched the reprojections were (`reproject_batch::tally`): the
+        // batches, what they carried and the largest, and the launches their
+        // scans asked for against those that ran.
+        let batches = self.reproject_batches;
+        if proj_dur > 0 || batches.batches > 0 {
+            phases.push(PhaseMeasure {
+                kind: PhaseKind::Projection,
+                dur_ms: proj_dur as u32,
+                tokens: batches.reprojections,
+                bytes: 0,
+                seqs: batches.largest as u32,
+                count: batches.batches as u32,
+            });
+        }
+        if batches.launches_asked > 0 {
+            phases.push(PhaseMeasure {
+                kind: PhaseKind::Scan,
+                dur_ms: 0,
+                tokens: batches.launches_asked,
+                bytes: 0,
+                seqs: 0,
+                count: batches.launches_run as u32,
+            });
         }
         if self.seal_count > 0 || seal_dur > 0 {
             push(

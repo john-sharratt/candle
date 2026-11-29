@@ -44,10 +44,6 @@ pub use types::Language;
 /// means something systemic.
 const MAX_DECODE_FAILURES: usize = 24;
 
-/// Workers sealing folders at once: a listing is a few hundred tokens of
-/// prefill, so the width is the files pool's.
-const FOLDER_PARALLELISM: usize = crate::code_read::CODE_READ_PARALLELISM;
-
 mod committed;
 mod ingest_plan;
 mod pool;

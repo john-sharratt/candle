@@ -24,7 +24,8 @@ pub(super) const GROUND_RESUBMITS: usize = 2;
 /// Key this pass reports completeness under (see [`crate::ingest_report`]).
 pub const PASS_NAME: &str = "code_read";
 
-/// Number of files sealed concurrently by the worker pool. A file's seal is
+/// The default of `ingest.read_workers` (`crate::ingest_tuning`): the number
+/// of files sealed concurrently by the worker pool. A file's seal is
 /// its members' prefills, one after another, each on a scratch slot freed
 /// when it seals; this many files' prefills coalesce into the same forwards
 /// every other concurrent conversation's do. Admission prices each joining

@@ -10,6 +10,7 @@
 //! than a failure. Each step reports its progress against the loading bar.
 
 use super::*;
+use crate::ingest_tuning::READ_WORKERS;
 use crate::reprojection_settings::ReprojectionSettings;
 use candle_conversation::index_page_cache;
 
@@ -66,7 +67,7 @@ impl InferenceState {
         if let Ok((free, total)) = device.mem_get_info() {
             let free_gib = (free as f64) / (1024.0 * 1024.0 * 1024.0);
             let total_gib = (total as f64) / (1024.0 * 1024.0 * 1024.0);
-            let n_workers = crate::code_read::CODE_READ_PARALLELISM;
+            let n_workers = READ_WORKERS.count();
             tracing::info!(
                 "VRAM {free_gib:.1}/{total_gib:.1} GiB free · code_read workers={n_workers}"
             );

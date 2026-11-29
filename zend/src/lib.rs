@@ -47,6 +47,7 @@ pub mod ingest_holdoff;
 pub mod ingest_lease;
 pub mod ingest_report;
 pub mod ingest_snapshots;
+pub mod ingest_tuning;
 pub mod ingest_worker;
 pub mod journal;
 pub mod json_call_stream;

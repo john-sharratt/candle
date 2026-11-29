@@ -11,6 +11,7 @@
 //! than from the borrowed prefix, so the first half of the turn survives the swap.
 
 use super::*;
+use tokenizers::Tokenizer;
 
 impl Scheduler {
     /// Prepare phase of reprojection: BDP scan + projection + tier elevate +
@@ -93,7 +94,23 @@ impl Scheduler {
         &mut self,
         view_id: SequenceId,
     ) -> Result<Option<ReprojectInFlight>, ConversationError> {
-        let _t_total = PhaseTimer::new("reproject_total");
+        match self.reproject_front(view_id)? {
+            Some(front) => self
+                .prepare_fronts(vec![front])
+                .pop()
+                .map_or(Ok(None), |(_, prepared)| prepared),
+            None => Ok(None),
+        }
+    }
+
+    /// Steps 1–2 of [`Self::reproject_view_prepare`]: what the reprojection
+    /// reads of its turn, and the turn's live probe — the part that reads the
+    /// turn's slot, before the scan any number of reprojections share
+    /// ([`Self::prepare_fronts`]). `None` when the turn is not reprojected now.
+    pub(super) fn reproject_front(
+        &mut self,
+        view_id: SequenceId,
+    ) -> Result<Option<ReprojectFront>, ConversationError> {
         // **Not while the decodes are short of their weights.** A reprojection's
         // scan uploads gallery pages for the turns it scores, before any lift is
         // known — and below the decode floor admission defends, every byte it
@@ -114,7 +131,7 @@ impl Scheduler {
         // Seed this reprojection's belief from the last one (empty on the
         // first) — the RelLeak decay/reinforcement carries across the turn.
         // The new belief is written back in `reproject_view_complete`.
-        let mut prior_belief = reading.belief;
+        let prior_belief = reading.belief;
         // What the turn has appended so far — the reply, or the opening's
         // prefilled part: drives the early-decode grace window (lowered band +
         // carried-belief floor), so a correct pick whose decode-Q is still
@@ -203,29 +220,50 @@ impl Scheduler {
         );
         warm_span.end();
         let warm_us = t_scan.elapsed().as_micros() as u64;
+        Ok(Some(ReprojectFront {
+            view_id,
+            policy,
+            prior_belief,
+            decode_pos,
+            is_turn_boundary,
+            t_repro,
+            probe,
+            probe_q,
+            probe_ms,
+            warm_us,
+        }))
+    }
+
+    /// Steps 3–4 of [`Self::reproject_view_prepare`] for a front its scan has
+    /// scored: the slot's hits read, the working set observed, the pool
+    /// refreshed and the turn-boundary challenger seated — the part that
+    /// moves the slot's own state, so it runs on the scheduler thread, one
+    /// reprojection after another.
+    pub(super) fn reproject_observe(
+        &mut self,
+        front: ReprojectFront,
+        scored: Scored,
+        batch_start: Instant,
+    ) -> Observed {
+        let ReprojectFront {
+            view_id,
+            policy,
+            mut prior_belief,
+            decode_pos,
+            is_turn_boundary,
+            t_repro,
+            probe,
+            probe_q: _,
+            probe_ms,
+            warm_us,
+        } = front;
+        let Scored {
+            scores: mut projection_scores,
+            candidates: group_candidates,
+            score_us,
+            census: _,
+        } = scored;
         let schema = policy.projection.schema();
-        let t_score = Instant::now();
-        let scan_span = profile::span("reproject:score_beliefs");
-        // observe = false: a live reprojection only READS the normalization hit
-        // levels; learning happens once per turn at seal (last_turn_belief_scores).
-        // The hot reproject path scans on the GPU (paged segmented BDP over the
-        // resident gallery arena, per-file z) — one launch for the whole group,
-        // numerically equivalent to the CPU per-file scan up to fast-math ULP /
-        // same ranking (see `examples/gpu_belief_parity.rs`). Seal-time learning
-        // runs the same launches here (`SchedulerRequest::ArenaScan`), so the
-        // levels are learned from the scores they later normalize.
-        let (mut projection_scores, group_candidates) = policy.substrate.score_beliefs(
-            schema,
-            policy.target,
-            &probe,
-            (!probe_q.is_empty()).then_some(probe_q.as_slice()),
-            // A live reprojection only READS the levels; the turn teaches them
-            // once, at seal, where its tags are known.
-            Observe::No,
-            self.gallery_arena.as_deref().map(|a| a as &dyn BeliefArena),
-        );
-        scan_span.end();
-        let score_us = t_score.elapsed().as_micros() as u64;
         // The same fresh scores feed the dialogue's working-set momentum — once
         // per reprojection, the cadence the momentum's leak is defined over
         // (`docs/zend_working_set.md` §4.3).
@@ -405,12 +443,11 @@ impl Scheduler {
             )
         });
 
-        let scan_ms = t_scan.elapsed().as_millis() as u64;
-        record_phase(t_scan, "reproject_belief_scan");
-        REPROJ_SCAN_US.fetch_add(
-            t_scan.elapsed().as_micros() as u64,
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        // From the batch's start: what this reprojection's selection waited
+        // for, the scan it shared included. The scan band is charged once per
+        // batch (`Self::prepare_fronts`).
+        let scan_ms = batch_start.elapsed().as_millis() as u64;
+        record_phase(batch_start, "reproject_belief_scan");
 
         // Turn-boundary challenger: on this turn's FIRST reprojection, give each
         // top-N belief collection's strongest fresh signal a slot even when it's
@@ -487,7 +524,73 @@ impl Scheduler {
         }
         self.reproject_census
             .add_since(ReprojectPart::Challenger, t_challenger);
+        Observed {
+            view_id,
+            policy,
+            prior_belief,
+            decode_pos,
+            projection_scores,
+            t_repro,
+            probe_ms,
+            probe_tokens: probe.len(),
+            scan_ms,
+            warm_us,
+            score_us,
+            observe_us,
+        }
+    }
 
+    /// The last of [`Self::reproject_view_prepare`]: the census of `projected`'s
+    /// selection, and the rebuild onto it.
+    pub(super) fn reproject_select(
+        &mut self,
+        observed: Observed,
+        projected: Projected,
+    ) -> Result<Option<ReprojectInFlight>, ConversationError> {
+        let Projected {
+            sections,
+            segments,
+            turns,
+            composition,
+            project_us,
+        } = projected;
+        self.reproject_census
+            .add(ReprojectPart::Project, project_us);
+        let project_ms = project_us / 1000;
+        self.reproject_rebuild(
+            observed.view_id,
+            Selected {
+                sections,
+                segments,
+                turns,
+                composition,
+            },
+            PrepareTimes {
+                t_repro: observed.t_repro,
+                probe_ms: observed.probe_ms,
+                scan_ms: observed.scan_ms,
+                project_ms,
+                warm_us: observed.warm_us,
+                score_us: observed.score_us,
+                observe_us: observed.observe_us,
+                probe_tokens: observed.probe_tokens,
+            },
+        )
+    }
+
+    /// Step 5 of [`Self::reproject_view_prepare`]: re-project `observed`'s
+    /// turn against its freshly-scored substrate. Reads the substrate and the
+    /// tokenizer and nothing of the scheduler's, so any number run side by
+    /// side ([`Self::prepare_fronts`]).
+    pub(super) fn reproject_project(observed: &Observed, tokenizer: &Tokenizer) -> Projected {
+        let Observed {
+            policy,
+            prior_belief,
+            decode_pos,
+            projection_scores,
+            ..
+        } = observed;
+        let decode_pos = *decode_pos;
         // 5. Re-project against the freshly-scored substrate.
         //
         //    Produce the same `(projected_sections, projected_turns)`
@@ -500,7 +603,7 @@ impl Scheduler {
         let (projected_sections, projected_segments, composition) = {
             let view = policy
                 .substrate
-                .read_for_scored(policy.target, &projection_scores);
+                .read_for_scored(policy.target, projection_scores);
             // Prefill mode: the section corpus is prefill-Q of tool
             // descriptions, so reprojection scores it with the calibrated
             // prefill profile (Max / semantic, no threshold gate).
@@ -509,7 +612,7 @@ impl Scheduler {
                 &view,
                 ProjectionMode::Prefill,
                 &policy.selection,
-                &prior_belief,
+                prior_belief,
                 decode_pos,
                 &mut |_| {},
             );
@@ -604,38 +707,19 @@ impl Scheduler {
                 &projection.selection_origins,
                 &view,
                 policy.projection.schema(),
-                |toks| self.tokenizer.decode(toks, false).unwrap_or_default(),
+                |toks| tokenizer.decode(toks, false).unwrap_or_default(),
             );
             (sections, segments, composition)
         };
         project_span.end();
-        let project_ms = t_project.elapsed().as_millis() as u64;
-        self.reproject_census
-            .add_since(ReprojectPart::Project, t_project);
         record_phase(t_project, "reproject_project");
-        REPROJ_LAYOUT_US.fetch_add(
-            t_project.elapsed().as_micros() as u64,
-            std::sync::atomic::Ordering::Relaxed,
-        );
-        self.reproject_rebuild(
-            view_id,
-            Selected {
-                sections: projected_sections,
-                segments: projected_segments,
-                turns: turn_keys_for_elevate,
-                composition,
-            },
-            PrepareTimes {
-                t_repro,
-                probe_ms,
-                scan_ms,
-                project_ms,
-                warm_us,
-                score_us,
-                observe_us,
-                probe_tokens: probe.len(),
-            },
-        )
+        Projected {
+            sections: projected_sections,
+            segments: projected_segments,
+            turns: turn_keys_for_elevate,
+            composition,
+            project_us: t_project.elapsed().as_micros() as u64,
+        }
     }
 
     /// The rebuild half of a reprojection of `view_id` onto `selected`: kept

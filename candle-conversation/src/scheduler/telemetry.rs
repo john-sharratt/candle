@@ -60,6 +60,8 @@ pub(super) struct WaveStats {
     pub(super) seal_sig_us: u64,
     pub(super) seal_flush_us: u64,
     pub(super) seal_count: u64,
+    /// How batched the window's reprojections were (`reproject_batch::tally`).
+    pub(super) reproject_batches: reproject_batch::BatchTally,
     /// Eviction phase this window: resident KV bytes freed by the relief ladder
     /// (cold-tail evict + ingest demote + footprint reclaim), the residence count,
     /// and the wall-clock spent doing it. Fed the GUI's phase timeline.
@@ -174,6 +176,7 @@ impl WaveStats {
             seal_sig_us: 0,
             seal_flush_us: 0,
             seal_count: 0,
+            reproject_batches: reproject_batch::BatchTally::default(),
             evict_bytes: 0,
             evict_count: 0,
             evict_ms: 0,

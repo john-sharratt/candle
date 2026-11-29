@@ -8,7 +8,9 @@
 //! arena's launches the upload, the kernel or the readback — grew.
 //!
 //! Thread-local, as the splits it sums are: a scan runs on one thread from
-//! start to finish, the scheduler's, which also writes the census.
+//! start to finish. A reprojection batch runs its scans on threads of its own,
+//! each of which takes its scan's census and hands it back to the scheduler's
+//! thread, which writes the census, to [`merge`].
 
 use std::cell::Cell;
 
@@ -99,6 +101,31 @@ impl ScanCensus {
         self.rows_us += a.rows_us;
         self.tally_us += a.tally_us;
     }
+
+    /// `other`'s scans, summed into these.
+    fn absorb(&mut self, other: &ScanCensus) {
+        self.scans += other.scans;
+        self.collections_us += other.collections_us;
+        self.groups_us += other.groups_us;
+        self.select_us += other.select_us;
+        self.assemble_us += other.assemble_us;
+        self.score_us += other.score_us;
+        self.normalize_us += other.normalize_us;
+        self.segments_us += other.segments_us;
+        self.assemblies_reused += other.assemblies_reused;
+        self.groups_scanned += other.groups_scanned;
+        self.windows += other.windows;
+        self.launches += other.launches;
+        self.fresh_tokens += other.fresh_tokens;
+        self.index_us += other.index_us;
+        self.fingerprint_us += other.fingerprint_us;
+        self.upload_us += other.upload_us;
+        self.kernel_us += other.kernel_us;
+        self.kernel_gpu_us += other.kernel_gpu_us;
+        self.readback_us += other.readback_us;
+        self.rows_us += other.rows_us;
+        self.tally_us += other.tally_us;
+    }
 }
 
 thread_local! {
@@ -115,6 +142,13 @@ pub(crate) fn record(collections_us: u64, groups_us: u64, g: &GroupScanSplit, a:
 /// This thread's scans since the last take, leaving none.
 pub fn take() -> ScanCensus {
     SCAN_CENSUS.take()
+}
+
+/// Count on this thread the scans another thread took.
+pub fn merge(other: &ScanCensus) {
+    let mut c = SCAN_CENSUS.get();
+    c.absorb(other);
+    SCAN_CENSUS.set(c);
 }
 
 #[cfg(test)]
@@ -148,5 +182,42 @@ mod tests {
             .line()
             .starts_with("scans=2 collections_ms=0.6 groups_ms=12.0 select_ms=2.0"));
         assert_eq!(take(), ScanCensus::default());
+    }
+
+    /// **Scans taken on another thread count here once merged**, field by
+    /// field.
+    #[test]
+    fn a_merged_census_counts_here() {
+        take();
+        let g = GroupScanSplit {
+            select_us: 1_000,
+            scanned: 3,
+            ..GroupScanSplit::default()
+        };
+        let a = ArenaScanSplit {
+            kernel_us: 2_000,
+            launches: 2,
+            ..ArenaScanSplit::default()
+        };
+        let theirs = std::thread::spawn(move || {
+            record(300, 6_000, &g, &a);
+            take()
+        })
+        .join()
+        .unwrap();
+        record(100, 1_000, &g, &a);
+        merge(&theirs);
+        let c = take();
+        assert_eq!(
+            (
+                c.scans,
+                c.collections_us,
+                c.groups_us,
+                c.select_us,
+                c.kernel_us
+            ),
+            (2, 400, 7_000, 2_000, 4_000)
+        );
+        assert_eq!((c.groups_scanned, c.launches), (6, 4));
     }
 }

@@ -56,6 +56,32 @@ impl GalleryArena {
         )
     }
 
+    /// [`Self::scan_keyed`] when the index cached under `plan` serves the scan
+    /// as it stands; `None`, and nothing run, when it would have to be built —
+    /// the caller holds no segments yet, and sends them with the plan to build
+    /// it from. What a scan on another thread asks first, so a set of segments
+    /// that has not changed crosses to the scan thread as its key alone.
+    pub fn scan_reused(
+        &self,
+        plan: &ScanPlan,
+        probes: &[&[WideQSig]],
+        segment_weights: &[&[f32]],
+    ) -> Option<Result<Vec<Vec<f32>>>> {
+        if segment_weights.len() != plan.weighed.len() {
+            return Some(Err(candle::Error::Msg(format!(
+                "paged scan: {} segment weightings for {} segments",
+                segment_weights.len(),
+                plan.weighed.len()
+            ))));
+        }
+        self.with_index_keyed_or(
+            plan,
+            0,
+            |_| None,
+            |idx, weighed| self.launch_paged(idx, weighed, probes, segment_weights, None),
+        )
+    }
+
     /// [`Self::with_index`] under `plan`'s key, the index built by `build`
     /// for the groups it is handed when none is cached; `fingerprint_us` is
     /// what working the key out cost the caller.
@@ -66,6 +92,20 @@ impl GalleryArena {
         build: impl FnOnce(&[GroupSet]) -> Result<PagedIndex>,
         launch: impl FnOnce(&PagedIndex, &[GroupSet]) -> Result<T>,
     ) -> Result<T> {
+        self.with_index_keyed_or(plan, fingerprint_us, |cover| Some(build(cover)), launch)
+            .expect("an index is always built when none is cached")
+    }
+
+    /// [`Self::with_index_keyed`] whose `build` may decline: `None`, with
+    /// nothing launched and no miss counted, when no index serves `plan` and
+    /// `build` builds none.
+    fn with_index_keyed_or<T>(
+        &self,
+        plan: &ScanPlan,
+        fingerprint_us: u64,
+        build: impl FnOnce(&[GroupSet]) -> Option<Result<PagedIndex>>,
+        launch: impl FnOnce(&PagedIndex, &[GroupSet]) -> Result<T>,
+    ) -> Option<Result<T>> {
         // **Every scan path binds this arena's context first.**
         //
         // Below here are raw driver calls and FFI that read the *calling
@@ -78,7 +118,9 @@ impl GalleryArena {
         // the device. Binding here makes the assumption true for any caller
         // instead of documenting it and hoping.
         if let Device::Cuda(dev) = &self.device {
-            dev.bind_to_thread()?;
+            if let Err(e) = dev.bind_to_thread() {
+                return Some(Err(e));
+            }
         }
         // Reuse the cached index if the same segment set is rescanned and its
         // turns still hold the runs it recorded (the common case, whatever other
@@ -94,23 +136,26 @@ impl GalleryArena {
         let (idx, lease) = match self.reuse_index(fp, weighed) {
             Ok(lease) => (lease.index(), Some(lease)),
             Err(miss) => {
+                let build_for = match &miss {
+                    IndexMiss::Narrower { covering } => covering.clone(),
+                    IndexMiss::Absent | IndexMiss::Stale => weighed.clone(),
+                };
+                let t_build = Instant::now();
+                let built = match build(&build_for)? {
+                    Ok(built) => Arc::new(built),
+                    Err(e) => return Some(Err(e)),
+                };
                 tracing::debug!(
                     target: "candle_conversation::provenance::gallery_arena",
                     fingerprint = fp,
                     "scan index rebuilt: {}",
                     miss.reason()
                 );
-                let t_build = Instant::now();
                 scan_split::add(|s| match miss {
                     IndexMiss::Absent => s.index_absent += 1,
                     IndexMiss::Stale => s.index_stale += 1,
                     IndexMiss::Narrower { .. } => s.index_narrower += 1,
                 });
-                let build_for = match miss {
-                    IndexMiss::Narrower { covering } => covering,
-                    IndexMiss::Absent | IndexMiss::Stale => weighed.clone(),
-                };
-                let built = Arc::new(build(&build_for)?);
                 let build_us = t_build.elapsed().as_micros() as u64;
                 scan_split::add(|s| {
                     s.index_built += 1;
@@ -176,6 +221,6 @@ impl GalleryArena {
             launch_us,
             "arena scan"
         );
-        result
+        Some(result)
     }
 }

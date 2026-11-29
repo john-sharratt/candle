@@ -544,10 +544,14 @@ pub(crate) struct Scheduler {
 
     /// Pending mid-decode view swaps, queued during `batch_decode_step`
     /// (which holds shared/exclusive borrows on `active_decodes`) and
-    /// drained immediately after the batch completes.  Values are
-    /// `view_id`s whose decoded count crossed an `every_n_tokens` boundary
-    /// this batch.
+    /// drained as one batch once the cool-off since the last allows
+    /// (`reproject_batch`).  Values are `view_id`s whose decoded count
+    /// crossed an `every_n_tokens` boundary.
     pending_reprojections: Vec<SequenceId>,
+
+    /// When the last reprojection batch ran, for the next to wait its share
+    /// of it (`reproject_batch::cooloff`).
+    reprojection_cooloff: reproject_batch::CoolOff,
 
     /// Views whose knowledge-base range a step changed, laid out again at the
     /// same drain without a scan (`section_relayout`); a view also pending a
@@ -1108,6 +1112,8 @@ use recurrent::*;
 mod decode_state;
 mod in_flight;
 mod projection_turns;
+mod reproject_batch;
+use reproject_batch::{Observed, Projected, ReprojectFront, Scored};
 mod reproject_prepare;
 mod reprojection;
 mod telemetry;

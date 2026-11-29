@@ -167,6 +167,11 @@ pub enum PhaseKind {
     /// it read as [`PhaseKind::Blocked`] — on BlackWorld (2026-11-16) up to 51
     /// s of a minute after a restart.
     Warm,
+    /// The launches the window's reprojection batches' belief scans asked of
+    /// the gallery arena (`tokens`) against those it ran (`count`) — fewer by
+    /// the merges (`reproject_batch`). Holds no time of its own: the scans'
+    /// time is the projection band's.
+    Scan,
 }
 
 impl PhaseKind {
@@ -187,6 +192,7 @@ impl PhaseKind {
             PhaseKind::Compaction => "compaction",
             PhaseKind::Telemetry => "telemetry",
             PhaseKind::Warm => "warm",
+            PhaseKind::Scan => "scan",
         }
     }
 }
@@ -936,6 +942,7 @@ mod tests {
         assert_eq!(PhaseKind::Quantize.as_str(), "quantize");
         assert_eq!(PhaseKind::Compaction.as_str(), "compaction");
         assert_eq!(PhaseKind::Warm.as_str(), "warm");
+        assert_eq!(PhaseKind::Scan.as_str(), "scan");
         assert_eq!(PhaseKind::Telemetry.as_str(), "telemetry");
     }
 

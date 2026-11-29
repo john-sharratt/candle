@@ -11,7 +11,12 @@
 //! on, since failing a live turn over a full span is worse than a slightly stale
 //! view.
 
+use std::time::Instant;
+
 use super::*;
+use crate::scheduler::prefill::is_background;
+use crate::scheduler::{ReprojectFront, ReprojectInFlight};
+use crate::tuning::projection::COOLOFF_PCT;
 
 impl Scheduler {
     /// Log the expert-pipeline cost of one gap-fill wave as a before/after
@@ -81,15 +86,47 @@ impl Scheduler {
         }
     }
 
+    /// Whether `view`'s reprojection may wait out the cool-off: background
+    /// work, past its turn's first reprojection — which the first reasoning
+    /// token must be sampled after — and neither an opening stopped at a
+    /// boundary, which makes no progress while it waits, nor a played-back
+    /// turn, whose reprojections fall where its recording's did.
+    fn may_wait(&self, view: SequenceId) -> bool {
+        if !is_background(self.decode_priority_or_high(view))
+            || self.awaiting_opening(view).is_some()
+        {
+            return false;
+        }
+        self.active_decodes
+            .get(&view)
+            .is_some_and(|d| d.last_projection_end != 0 && d.recorded_reply.is_none())
+    }
+
     /// Drain the queue of views whose decoded count crossed an
-    /// `every_n_tokens` boundary in the last `batch_decode_step`.
+    /// `every_n_tokens` boundary, as one batch (`reproject_batch`).
     ///
     /// Each entry triggers a provenance scan + projection + view swap; on
     /// success the view's `SequenceId` changes (the new id is internal
     /// to the scheduler — never visible to the caller).  Failures mark
     /// the view as finished with an error event.
+    ///
+    /// **The queue waits out the cool-off** — `projection.cooloff_pct` of the
+    /// last batch's time after it ended — so the turns that come due
+    /// meanwhile share one batch; a turn a person waits on (`High`, `Urgent`)
+    /// does not wait.
     pub(in super::super) fn drain_pending_reprojections(&mut self) {
         if self.pending_reprojections.is_empty() && self.pending_relayouts.is_empty() {
+            return;
+        }
+        let waits = !self
+            .reprojection_cooloff
+            .due(Instant::now(), COOLOFF_PCT.get())
+            && self
+                .pending_reprojections
+                .iter()
+                .chain(&self.pending_relayouts)
+                .all(|&v| self.may_wait(v));
+        if waits {
             return;
         }
         let _t_drain = super::super::PhaseTimer::new("drain_reprojections");
@@ -105,11 +142,18 @@ impl Scheduler {
         // inject the sealed prefix + build the gap-fill descriptor. Removes the
         // view's `DecodeState` into the in-flight; does NOT fire the forward. A
         // re-layout prepares the same rebuild over the slot's last segments.
-        let mut inflights: Vec<super::super::ReprojectInFlight> = Vec::new();
+        let mut inflights: Vec<ReprojectInFlight> = Vec::new();
         let work = pending
             .into_iter()
             .map(|v| (v, false))
             .chain(relayouts.into_iter().map(|v| (v, true)));
+        // Each turn's front, one after another, gathered for the batch; a
+        // re-layout prepares on its own.
+        let mut fronts: Vec<ReprojectFront> = Vec::new();
+        let mut prepared: Vec<(
+            SequenceId,
+            Result<Option<ReprojectInFlight>, ConversationError>,
+        )> = Vec::new();
         for (view_id, relayout) in work {
             // The view may have finished (EOS/health) between trigger and
             // drain; an opening stopped at a boundary is reprojected like a
@@ -133,10 +177,19 @@ impl Scheduler {
             if decode_diag::fresh() {
                 self.diag_forget_placement(view_id);
             }
-            let prepared = match relayout {
-                true => self.relayout_view_prepare(view_id),
-                false => self.reproject_view_prepare(view_id),
-            };
+            match relayout {
+                true => prepared.push((view_id, self.relayout_view_prepare(view_id))),
+                false => match self.reproject_front(view_id) {
+                    Ok(Some(front)) => fronts.push(front),
+                    other => prepared.push((view_id, other.map(|_| None))),
+                },
+            }
+        }
+        // The batch: every front's scan side by side, then each one's selection.
+        let t_batch = Instant::now();
+        prepared.extend(self.prepare_fronts(fronts));
+        self.reprojection_cooloff.ran(t_batch, Instant::now());
+        for (view_id, prepared) in prepared {
             match prepared {
                 Ok(Some(inflight)) => inflights.push(inflight),
                 // Nothing to swap — a selection the slot already holds, or no

@@ -36,6 +36,7 @@ use crate::ingest_holdoff;
 use crate::ingest_lease::{self, Share};
 use crate::ingest_report::{Failures, IngestReport};
 use crate::ingest_snapshots::finished;
+use crate::ingest_tuning::READ_WORKERS;
 use crate::refresh_ctx::RefreshContext;
 use crate::tool_round::{self, Step};
 use crate::tools::{format_tool_responses, ToolResult};
@@ -185,11 +186,12 @@ pub fn ingest_units(
     files: Option<&EdgeFiles<'_>>,
 ) -> anyhow::Result<IngestReport> {
     let total = jobs.len();
+    let workers = READ_WORKERS.count().max(1);
     tracing::info!(
         target: "zend::layers",
         layer = %spec.layer,
         units = total,
-        workers = LAYER_PARALLELISM,
+        workers,
         thinking = %spec.effort,
         "reading the layer's units",
     );
@@ -198,7 +200,7 @@ pub fn ingest_units(
     let cursor = AtomicUsize::new(0);
     let failures = Failures::new();
     std::thread::scope(|s| {
-        for _ in 0..LAYER_PARALLELISM.min(total).max(1) {
+        for _ in 0..workers.min(total).max(1) {
             s.spawn(|| loop {
                 if failures.aborted()
                     || crate::ingest_cancel::cancelled()

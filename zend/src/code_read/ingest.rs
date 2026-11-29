@@ -10,6 +10,7 @@
 //! their bytes, so identical bytes uploaded again are not read again.
 
 use super::*;
+use crate::ingest_tuning::READ_WORKERS;
 
 /// One file to read: its workspace-relative path, its blob, its language, and
 /// the commit its bytes are read from — `None` for an upload, which is read
@@ -32,9 +33,10 @@ impl FileJob {
     }
 }
 
-/// Worker count for the parallel ingest — [`CODE_READ_PARALLELISM`].
+/// Worker count for the parallel ingest — `ingest.read_workers`, read as the
+/// pass starts.
 pub(super) fn parallelism() -> usize {
-    CODE_READ_PARALLELISM
+    READ_WORKERS.count().max(1)
 }
 
 /// Ingest ONLY `rel_paths` — workspace-relative, in the uploads repository of

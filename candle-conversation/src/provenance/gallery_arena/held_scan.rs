@@ -12,14 +12,14 @@ use std::time::Instant;
 use super::super::{SigWindow, VoteLaw, WideQSig};
 use super::scan_split::{self, ArenaScanSplit};
 use super::{
-    GalleryArena, GroupSet, Holder, Keep, PagedSegment, PagedWindow, TokenStats, TokenVotes,
-    TurnSigs,
+    GalleryArena, GroupSet, Holder, Keep, PagedSegment, PagedWindow, ScanPlan, TokenStats,
+    TokenVotes, TurnSigs,
 };
 use crate::persistence::streams::StreamId;
 
 /// A turn's signatures, held.
 #[derive(Clone, Debug)]
-enum HeldSigs {
+pub(super) enum HeldSigs {
     Decoded(Arc<[WideQSig]>),
     Encoded(SigWindow),
 }
@@ -42,24 +42,24 @@ impl HeldSigs {
 
 /// A [`PagedWindow`], held.
 #[derive(Clone, Debug)]
-struct HeldWindow {
-    sid: StreamId,
-    fingerprint: u64,
-    turn: HeldSigs,
-    start: usize,
-    end: usize,
-    case: usize,
+pub(super) struct HeldWindow {
+    pub(super) sid: StreamId,
+    pub(super) fingerprint: u64,
+    pub(super) turn: HeldSigs,
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) case: usize,
 }
 
 /// A [`PagedSegment`], held.
 #[derive(Clone, Debug)]
 pub struct HeldSegment {
-    windows: Vec<HeldWindow>,
-    n_cases: usize,
-    holder: Holder,
-    groups: GroupSet,
-    keep: Keep,
-    law: VoteLaw,
+    pub(super) windows: Vec<HeldWindow>,
+    pub(super) n_cases: usize,
+    pub(super) holder: Holder,
+    pub(super) groups: GroupSet,
+    pub(super) keep: Keep,
+    pub(super) law: VoteLaw,
 }
 
 impl HeldSegment {
@@ -111,9 +111,16 @@ impl HeldSegment {
 
 /// Which launch, and what it weighs.
 #[derive(Clone, Debug)]
-enum Launch {
+pub(super) enum Launch {
     Weighted(Vec<f32>),
     SegmentWeighted(Vec<Vec<f32>>),
+    /// [`GalleryArena::scan_keyed`] under `plan`'s index: with no segments
+    /// held, run only on an index cached under it ([`ScanAnswer::Unindexed`]
+    /// otherwise); with them, built from them when none is.
+    Keyed {
+        plan: ScanPlan,
+        weights: Vec<Vec<f32>>,
+    },
     Votes,
     Stats,
 }
@@ -121,13 +128,13 @@ enum Launch {
 /// One launch of [`super::BeliefArena`], held. See the module documentation.
 #[derive(Clone, Debug)]
 pub struct HeldScan {
-    segments: Vec<HeldSegment>,
-    probes: Vec<Vec<WideQSig>>,
-    launch: Launch,
+    pub(super) segments: Vec<HeldSegment>,
+    pub(super) probes: Vec<Vec<WideQSig>>,
+    pub(super) launch: Launch,
     /// When the launch was held, ready to send.
-    sent: Instant,
+    pub(super) sent: Instant,
     /// What holding it cost the sending thread.
-    hold_us: u64,
+    pub(super) hold_us: u64,
 }
 
 /// What a [`HeldScan`] answers, its error as text: a launch's error crosses a
@@ -137,6 +144,9 @@ pub enum ScanAnswer {
     Scores(Result<Vec<Vec<f32>>, String>),
     Votes(Result<TokenVotes, String>),
     Stats(Result<TokenStats, String>),
+    /// A keyed launch sent without its segments found no index cached under
+    /// its plan: send them, and it is built.
+    Unindexed,
 }
 
 /// A [`HeldScan`]'s answer, and where the arena's time went running it — the
@@ -189,6 +199,25 @@ impl HeldScan {
         Self::held(segments, probes, Launch::Stats)
     }
 
+    /// [`GalleryArena::scan_keyed`], held: under `plan`'s index, built from
+    /// `segments` when none is cached — or, with no segments, run only on a
+    /// cached one.
+    pub fn keyed(
+        plan: &ScanPlan,
+        segments: &[PagedSegment],
+        probes: &[&[WideQSig]],
+        weights: &[&[f32]],
+    ) -> Self {
+        Self::held(
+            segments,
+            probes,
+            Launch::Keyed {
+                plan: plan.clone(),
+                weights: weights.iter().map(|w| w.to_vec()).collect(),
+            },
+        )
+    }
+
     /// The segments, as the scan that sent them built them.
     pub fn segments(&self) -> Vec<PagedSegment<'_>> {
         self.segments.iter().map(HeldSegment::view).collect()
@@ -219,6 +248,18 @@ impl HeldScan {
                         .scan_segment_weighted(&segments, &probes, &w)
                         .map_err(text),
                 )
+            }
+            Launch::Keyed { plan, weights } => {
+                let w: Vec<&[f32]> = weights.iter().map(Vec::as_slice).collect();
+                if self.segments.is_empty() {
+                    match arena.scan_reused(plan, &probes, &w) {
+                        Some(scored) => ScanAnswer::Scores(scored.map_err(text)),
+                        None => ScanAnswer::Unindexed,
+                    }
+                } else {
+                    let build = || self.segments();
+                    ScanAnswer::Scores(arena.scan_keyed(plan, &build, &probes, &w).map_err(text))
+                }
             }
             Launch::Votes => ScanAnswer::Votes(arena.scan_votes(&segments, &probes).map_err(text)),
             Launch::Stats => ScanAnswer::Stats(arena.scan_stats(&segments, &probes).map_err(text)),

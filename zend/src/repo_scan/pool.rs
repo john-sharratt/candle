@@ -10,6 +10,7 @@
 
 use super::*;
 use crate::ingest_holdoff;
+use crate::ingest_tuning::READ_WORKERS;
 
 /// Drive a bounded worker pool over `jobs`, each worker pulling the next
 /// folder from a shared cursor and running [`process_one_dir`].
@@ -46,9 +47,10 @@ pub(crate) fn run_dir_pool(
 
     let round = |indices: &[usize], last: bool| {
         let cursor = AtomicUsize::new(0);
+        let workers = READ_WORKERS.count().max(1);
         std::thread::scope(|s| {
-            let mut handles = Vec::with_capacity(FOLDER_PARALLELISM);
-            for _ in 0..FOLDER_PARALLELISM {
+            let mut handles = Vec::with_capacity(workers);
+            for _ in 0..workers {
                 handles.push(s.spawn(|| loop {
                     if failures.aborted() || crate::ingest_cancel::cancelled() {
                         return;

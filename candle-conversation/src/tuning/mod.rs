@@ -10,14 +10,17 @@
 //!   how long a decode quantum runs.
 //! - `handoff`: which finished prefills are checkpointed at the handoff to
 //!   decode when the decode floor cannot carry them.
+//! - `projection`: how reprojections gather into batches.
 
 pub mod forward;
 pub mod handoff;
+pub mod projection;
 mod scheduler;
 mod tunable;
 
 pub use forward::FORWARD;
 pub use handoff::HANDOFF;
+pub use projection::PROJECTION;
 
 pub use scheduler::{
     ADMIT_QUANTUM_MIB, DECODE_WIDTH, DECODE_WIDTH_DEFAULT, EVICTION_MARGIN_MIB,

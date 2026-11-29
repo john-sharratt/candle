@@ -12,10 +12,11 @@
 
 use axum::http::StatusCode;
 use axum::Json;
-use candle_conversation::tuning::{mode, Mode, Tunable, FORWARD, HANDOFF, SCHEDULER};
+use candle_conversation::tuning::{mode, Mode, Tunable, FORWARD, HANDOFF, PROJECTION, SCHEDULER};
 use serde::{Deserialize, Serialize};
 
 use crate::calibrate::tuning::CALIBRATE;
+use crate::ingest_tuning::INGEST;
 
 /// One tunable as the API shows it: its value in each mode.
 #[derive(Debug, Serialize, PartialEq)]
@@ -53,7 +54,9 @@ fn every() -> impl Iterator<Item = &'static Tunable> {
         .iter()
         .chain(FORWARD.iter())
         .chain(HANDOFF.iter())
+        .chain(PROJECTION.iter())
         .chain(CALIBRATE.iter())
+        .chain(INGEST.iter())
         .copied()
 }
 

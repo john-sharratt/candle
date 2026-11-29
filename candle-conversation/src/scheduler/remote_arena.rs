@@ -11,7 +11,8 @@ use flume::Sender;
 
 use super::SchedulerRequest;
 use crate::provenance::gallery_arena::{
-    scan_split, BeliefArena, HeldScan, PagedSegment, ScanAnswer, ScanReply, TokenStats, TokenVotes,
+    scan_split, BeliefArena, HeldScan, PagedSegment, ScanAnswer, ScanPlan, ScanReply, TokenStats,
+    TokenVotes,
 };
 use crate::provenance::WideQSig;
 
@@ -70,12 +71,67 @@ impl RemoteArena {
     }
 
     fn scores(&self, scan: HeldScan) -> candle::Result<Vec<Vec<f32>>> {
-        match self.ask(scan)? {
-            ScanAnswer::Scores(r) => r.map_err(candle::Error::Msg),
-            _ => Err(candle::Error::Msg(
-                "arena scan: a scores launch answered with something else".into(),
-            )),
-        }
+        scores_of(self.ask(scan)?)
+    }
+}
+
+/// [`BeliefArena::scan_keyed`] through `ask`: the plan alone first, so a set
+/// of segments whose index the arena holds crosses as its key, and the
+/// segments `build` makes only when it holds none ([`ScanAnswer::Unindexed`]).
+pub(super) fn scan_keyed_through<'s>(
+    ask: impl Fn(HeldScan) -> candle::Result<ScanAnswer>,
+    plan: &ScanPlan,
+    build: &dyn Fn() -> Vec<PagedSegment<'s>>,
+    probes: &[&[WideQSig]],
+    segment_weights: &[&[f32]],
+) -> candle::Result<Vec<Vec<f32>>> {
+    // A plan of no segments has no index to hold; sent bare, it would read as
+    // one that needs its segments, every time.
+    if plan.weighed.is_empty() {
+        return scores_of(ask(HeldScan::segment_weighted(
+            &build(),
+            probes,
+            segment_weights,
+        ))?);
+    }
+    match ask(HeldScan::keyed(plan, &[], probes, segment_weights))? {
+        ScanAnswer::Unindexed => scores_of(ask(HeldScan::keyed(
+            plan,
+            &build(),
+            probes,
+            segment_weights,
+        ))?),
+        answer => scores_of(answer),
+    }
+}
+
+/// A scores launch's answer, or what went wrong with it.
+pub(super) fn scores_of(answer: ScanAnswer) -> candle::Result<Vec<Vec<f32>>> {
+    match answer {
+        ScanAnswer::Scores(r) => r.map_err(candle::Error::Msg),
+        _ => Err(candle::Error::Msg(
+            "arena scan: a scores launch answered with something else".into(),
+        )),
+    }
+}
+
+/// A votes launch's answer, or what went wrong with it.
+pub(super) fn votes_of(answer: ScanAnswer) -> candle::Result<TokenVotes> {
+    match answer {
+        ScanAnswer::Votes(r) => r.map_err(candle::Error::Msg),
+        _ => Err(candle::Error::Msg(
+            "arena scan: a votes launch answered with something else".into(),
+        )),
+    }
+}
+
+/// A statistics launch's answer, or what went wrong with it.
+pub(super) fn stats_of(answer: ScanAnswer) -> candle::Result<TokenStats> {
+    match answer {
+        ScanAnswer::Stats(r) => r.map_err(candle::Error::Msg),
+        _ => Err(candle::Error::Msg(
+            "arena scan: a statistics launch answered with something else".into(),
+        )),
     }
 }
 
@@ -106,17 +162,22 @@ impl BeliefArena for RemoteArena {
         ))
     }
 
+    fn scan_keyed<'s>(
+        &self,
+        plan: &ScanPlan,
+        build: &dyn Fn() -> Vec<PagedSegment<'s>>,
+        probes: &[&[WideQSig]],
+        segment_weights: &[&[f32]],
+    ) -> candle::Result<Vec<Vec<f32>>> {
+        scan_keyed_through(|s| self.ask(s), plan, build, probes, segment_weights)
+    }
+
     fn scan_votes(
         &self,
         segments: &[PagedSegment],
         probes: &[&[WideQSig]],
     ) -> candle::Result<TokenVotes> {
-        match self.ask(HeldScan::votes(segments, probes))? {
-            ScanAnswer::Votes(r) => r.map_err(candle::Error::Msg),
-            _ => Err(candle::Error::Msg(
-                "arena scan: a votes launch answered with something else".into(),
-            )),
-        }
+        votes_of(self.ask(HeldScan::votes(segments, probes))?)
     }
 
     fn scan_stats(
@@ -124,12 +185,7 @@ impl BeliefArena for RemoteArena {
         segments: &[PagedSegment],
         probes: &[&[WideQSig]],
     ) -> candle::Result<TokenStats> {
-        match self.ask(HeldScan::stats(segments, probes))? {
-            ScanAnswer::Stats(r) => r.map_err(candle::Error::Msg),
-            _ => Err(candle::Error::Msg(
-                "arena scan: a statistics launch answered with something else".into(),
-            )),
-        }
+        stats_of(self.ask(HeldScan::stats(segments, probes))?)
     }
 }
 
@@ -227,6 +283,40 @@ mod tests {
             .scan_weighted(&[], &[&[sig(3)]], &[1.0])
             .unwrap();
         assert_eq!(scan_split::take().held, 0);
+    }
+
+    /// **A keyed scan sends its plan alone, and builds its segments only when
+    /// the arena holds no index under it**: cached, one ask and no build; not,
+    /// a second ask with the segments built once.
+    #[test]
+    fn a_keyed_scan_builds_its_segments_only_for_a_miss() {
+        use crate::provenance::gallery_arena::GroupSet;
+        use std::cell::Cell;
+        let plan = ScanPlan {
+            key: 7,
+            weighed: vec![GroupSet::all(3)],
+            windows: 1,
+        };
+        let probe = vec![sig(4)];
+        for (misses, asks_want, builds_want) in [(0usize, 1usize, 0usize), (1, 2, 1)] {
+            let (asks, builds) = (Cell::new(0), Cell::new(0));
+            let ask = |scan: HeldScan| {
+                asks.set(asks.get() + 1);
+                if asks.get() <= misses {
+                    return Ok(ScanAnswer::Unindexed);
+                }
+                Ok(ScanAnswer::Scores(Ok(vec![vec![
+                    scan.probes().len() as f32
+                ]])))
+            };
+            let build = || {
+                builds.set(builds.get() + 1);
+                Vec::new()
+            };
+            let got = scan_keyed_through(ask, &plan, &build, &[&probe], &[&[1.0]]).unwrap();
+            assert_eq!(got, vec![vec![1.0]]);
+            assert_eq!((asks.get(), builds.get()), (asks_want, builds_want));
+        }
     }
 
     /// **A launch's failure is the caller's error**, in the launch's words.
