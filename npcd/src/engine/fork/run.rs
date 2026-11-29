@@ -206,6 +206,7 @@ impl Runtime {
         );
         let mut turns = 0u32;
         let mut last: Vec<String> = Vec::new();
+        let mut told_repeat = false;
         let ran: anyhow::Result<()> = async {
             loop {
                 let mut within = self.within_for(npc, &source);
@@ -231,20 +232,26 @@ impl Runtime {
                 let calls: Vec<String> = parsed.acts.iter().map(|a| a.summary()).collect();
                 let refused = parsed.rejected.len();
                 // Calls the turn before made, made again, are not made twice:
-                // they were answered, and the request ends here.
+                // they were answered. The fork is told so, with what to do
+                // instead, and a second repeat in a row ends its request.
                 let repeated = !calls.is_empty() && calls == last;
                 if repeated
+                    && told_repeat
                     && ending::after(&names, refused, true, turns, started.elapsed()) == After::Done
                 {
                     tracing::info!(
                         npc,
                         turns,
-                        "a request's fork repeated its last calls, and ends where it stands"
+                        "a request's fork repeated its last calls again, and ends where it stands"
                     );
                     return Ok(());
                 }
+                told_repeat = repeated;
                 let mut answers: Vec<String> = parsed.rejected.iter().map(|r| r.line()).collect();
-                for act in &parsed.acts {
+                if repeated {
+                    answers.push(opening::repeated(&name));
+                }
+                for act in parsed.acts.iter().filter(|_| !repeated) {
                     let answer = match act.tool {
                         "reply" => {
                             let words = arg(act, "text");

@@ -1,10 +1,12 @@
 //! When a fork's request ends (`docs/fork_and_merge.md` §3, §7): once it calls
-//! nothing more, once its turn was only its reply, once a turn only makes the
-//! calls the turn before it made, or at its bounds.
+//! nothing more, once its turn was only its reply, once it repeats calls after
+//! being told it repeated them, or at its bounds.
 //!
 //! **A turn that repeats the last adds nothing.** Its acts were answered, and
 //! making them again is the same work twice: a fork on WhiteWorld sent the
-//! same message on each of its sixteen turns, a second apart.
+//! same message on each of its sixteen turns, a second apart. A repeat is not
+//! made; the fork is told so and what to do instead (`opening::repeated`), and
+//! one that repeats again is done — `repeated` here is that second repeat.
 //!
 //! **A bound is a budget on resources, never a filter on what it may say.** A
 //! fork is ended at its ceiling on turns and wall time with what it reached,

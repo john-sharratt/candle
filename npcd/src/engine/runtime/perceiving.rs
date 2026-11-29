@@ -147,6 +147,23 @@ impl Runtime {
                 // own rooms four times and surveyed nothing.
                 if bodiless {
                     cooling.extend(tools::WAYFINDING.iter().map(|a| a.to_string()));
+                    // **Nor does it touch anything.** The acts of a body on a
+                    // body are its grammar's only through the rendered prompt's
+                    // gate, which the projection does not use: offered `act`,
+                    // Zen — asked to check the lights terminal — did it "to
+                    // itself", and read back that it had.
+                    cooling.extend(
+                        tools::CATALOG
+                            .iter()
+                            .filter(|t| {
+                                matches!(
+                                    t.availability,
+                                    tools::Availability::PhysicalOnly
+                                        | tools::Availability::Embodied
+                                )
+                            })
+                            .map(|t| t.name.to_string()),
+                    );
                 }
                 cooling.sort_unstable();
                 cooling.dedup();

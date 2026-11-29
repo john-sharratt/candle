@@ -72,6 +72,16 @@ pub fn more(party: &str, new: &[Line]) -> String {
     lines.join("\n")
 }
 
+/// What a fork reads when it makes again the calls its last turn made: they
+/// are not made twice, their answers stand, and what is left to do.
+pub fn repeated(party: &str) -> String {
+    format!(
+        "You made these same calls a moment ago, and the answers you read then are what they \
+         came back with: they were not made again. If those answers say what {party} needs, \
+         answer them with `reply`; if not, do something else that finds it out."
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,6 +135,16 @@ mod tests {
         assert!(!long.contains("John: line 13\n"), "{long}");
         assert!(long.contains("John: line 14\n"), "{long}");
         assert!(long.contains("John: line 19\n"), "{long}");
+    }
+
+    #[test]
+    fn a_repeat_is_told_with_what_to_do_instead() {
+        assert_eq!(
+            repeated("John"),
+            "You made these same calls a moment ago, and the answers you read then are what they \
+             came back with: they were not made again. If those answers say what John needs, \
+             answer them with `reply`; if not, do something else that finds it out."
+        );
     }
 
     #[test]

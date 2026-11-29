@@ -491,6 +491,13 @@ pub(super) mod tests {
         assert_eq!(free.terminals, [LIGHTS, NETWORK, "SonosZP"]);
         assert!(free.grants.iter().any(|g| g == "terminal_connect"));
         assert!(free.lights.is_empty() && free.sonos.is_empty());
+        // Nor anything a body does to a body.
+        let acts: Vec<String> = crate::engine::tools::specs_within(Mode::Physical, &free)
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        assert!(!acts.iter().any(|a| a == "act"), "{acts:?}");
+        assert!(acts.iter().any(|a| a == "terminal_connect"), "{acts:?}");
         let listed = rt
             .terminal_act(1, &act("terminal_list", none.clone()), &mind)
             .await;
