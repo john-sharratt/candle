@@ -27,10 +27,12 @@ use crate::projection::{
     from_projection, from_projection_with_origins, Projection, ProjectionEvent,
 };
 
+mod split;
 mod tally;
 #[cfg(test)]
 mod tests;
 
+use split::{OpeningSplit, OpeningStage};
 pub(in crate::scheduler) use tally::OpeningTally;
 
 /// One submitted turn's opening, to project.
@@ -81,6 +83,7 @@ pub(in crate::scheduler) struct Opening {
 /// the steady band, and the grace window engages once decode starts.
 pub(in crate::scheduler) fn project_opening(job: &OpeningJob, tokenizer: &Tokenizer) -> Opening {
     let _g = profile::span("drain:project");
+    let mut split = OpeningSplit::new();
     // Target-aware read: the projection sees only `target.timeline` within
     // `target.group`, masking sibling timelines; a request's second reading
     // projects by its first reading's scores.
@@ -90,6 +93,7 @@ pub(in crate::scheduler) fn project_opening(job: &OpeningJob, tokenizer: &Tokeni
     };
     let question_pending =
         ContentResolver::working_set_boundary(&view).is_some_and(|b| b.question_pending);
+    split.lap(OpeningStage::Read);
     let mut diag = None;
     let projection = job.projection.project_with_mode_and_sink(
         job.target,
@@ -100,6 +104,7 @@ pub(in crate::scheduler) fn project_opening(job: &OpeningJob, tokenizer: &Tokeni
         Some(0),
         &mut |d| diag = Some(d),
     );
+    split.lap(OpeningStage::Project);
     let schema = job.projection.schema();
     let total = view.total_token_count(job.target.timeline) as u32;
     let mut event = from_projection_with_origins(
@@ -115,6 +120,7 @@ pub(in crate::scheduler) fn project_opening(job: &OpeningJob, tokenizer: &Tokeni
     event.pieces = projection.fill.clone();
     event.unpooled = projection.unpooled.clone();
     event.placed = projection.files_placed.clone();
+    split.lap(OpeningStage::Event);
     event.materialized = projection_assembler::materialize_conversation(
         &projection.segments,
         &projection.selection_origins,
@@ -122,6 +128,7 @@ pub(in crate::scheduler) fn project_opening(job: &OpeningJob, tokenizer: &Tokeni
         schema,
         |toks| tokenizer.decode(toks, false).unwrap_or_default(),
     );
+    split.lap(OpeningStage::Materialize);
     // One walk of the segments builds the lift's side-lists and the segments
     // the slot is laid from. A section is kept in any tier — a cold-marker
     // section the lift brings up must survive — and a turn carries its
@@ -166,6 +173,8 @@ pub(in crate::scheduler) fn project_opening(job: &OpeningJob, tokenizer: &Tokeni
             0.0,
         )
     });
+    split.lap(OpeningStage::Segments);
+    split.log(job.parent, projection.segments.len(), total);
     Opening {
         projection,
         diag,
