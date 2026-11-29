@@ -245,7 +245,7 @@ impl Substrate {
 
     /// The sections `owner` owns, in submission order.
     pub fn owned_sections_of(&self, owner: TimelineId) -> Vec<OwnedSection> {
-        self.owned_sections.of(owner).to_vec()
+        self.owned_sections.of(owner)
     }
 
     /// The section `owner` owns under `name`.
