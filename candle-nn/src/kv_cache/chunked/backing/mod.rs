@@ -40,7 +40,7 @@ use super::size_class::{class_for_payload, payload_bytes_for_tag, SizeClass};
 use super::slot_upload_batch::SlotUploadBatch;
 use super::types::{ChunkWindow, DecodeGpuChunksSyncKind, ProvSource, QSign};
 use super::{
-    Arena, ArenaKey, ArenaStorage, ArenaStorageState, BlockTableState, ChunkMeta,
+    Arena, ArenaKey, ArenaStorage, ArenaStorageState, BlockTableState, ChunkMeta, ChunkPin,
     CompressionPolicy, GpuArenaClassStats, LiveChunkRef, SealedChunk, StoragePolicy,
 };
 use crate::kv_cache::arena_table::{ArenaFormatTag, ArenaLocation, PerHeadEntry};
@@ -90,6 +90,19 @@ pub(super) struct RecordLayout {
     pub n_kv_head: usize,
     pub head_dim: usize,
     pub n_palette: usize,
+}
+
+/// A sequence's live decode slot-state buffer, as [`ChunkedKvBacking::decode_slot`]
+/// reads it.
+#[derive(Debug, Clone)]
+pub struct DecodeSlot {
+    /// Device address of the buffer; 0 for a sequence that holds none.
+    pub address: u64,
+    /// Entries the buffer holds.
+    pub chunks: usize,
+    /// The pins of the chunks its headers name — held by a caller for as long
+    /// as a launch it made against this buffer may still read it.
+    pub pins: Arc<Vec<ChunkPin>>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]

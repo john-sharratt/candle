@@ -277,15 +277,17 @@ mod tests {
         .unwrap()
     }
 
-    /// **A sequence with no decode slot-state stands at `(0, 0)`**: one the
-    /// backing never held, and one whose chunks live on the host, where no
-    /// device slot is ever claimed.
+    /// **A sequence with no decode slot-state stands at address 0 with no
+    /// entries and no pins**: one the backing never held, and one whose chunks
+    /// live on the host, where no device slot is ever claimed.
     #[test]
     fn a_sequence_without_a_device_slot_stands_at_zero() {
         let backing = create_test_backing();
-        assert_eq!(backing.decode_slot(99).unwrap(), (0, 0));
+        let never = backing.decode_slot(99).unwrap();
+        assert_eq!((never.address, never.chunks, never.pins.len()), (0, 0, 0));
         backing.ensure_for_offset(0, 0, 40).unwrap();
-        assert_eq!(backing.decode_slot(0).unwrap(), (0, 0));
+        let host = backing.decode_slot(0).unwrap();
+        assert_eq!((host.address, host.chunks, host.pins.len()), (0, 0, 0));
     }
 
     // ==================== ensure_max_blocks Tests ====================

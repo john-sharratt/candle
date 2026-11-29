@@ -32,9 +32,11 @@
 //!   trunk's — that is a length skew the next wave would "heal" by truncating a
 //!   token the caller was already given.
 
+use std::sync::Arc;
+
 use candle::quantized::pinned_staging::{Generation, GpuBuf};
 use candle::{DType, Result, Tensor, D};
-use candle_nn::kv_cache::{ChunkedKvBacking, KvCache};
+use candle_nn::kv_cache::{ChunkPin, ChunkedKvBacking, DecodeSlot, KvCache};
 
 use super::batched_inference::BatchedInferenceSession;
 use super::operand_guard::{expect_dense_view, expect_dtype};
@@ -150,12 +152,21 @@ pub fn draft_walk(
     };
     device.record_launches()?;
 
-    // Each sequence's live slot-state buffer as the last step's headers named
-    // it. Every step launches against the live pointer and the walk never
-    // synchronises, so a buffer that moves between two steps leaves the earlier
-    // step's launch reading a slot another sequence can claim — the walk's
-    // own precondition, checked where it is cheapest: an address compare.
-    let mut slots: Vec<(u64, usize)> = Vec::new();
+    // **Every step's serialisation is held until the walk's launches have
+    // retired.** Each step launches against the live slot-state pointer and the
+    // walk never synchronises, so a step's headers are still being read when
+    // the next step builds its own. A build that re-serialises a sequence — a
+    // chunk sealed into another format mid-walk adds one, which no pre-ensure
+    // reaches — replaces the buffer's pins, and with nothing else holding the
+    // old ones, the records and bands the earlier launch reads went back to
+    // their pools under it: CUDA_ERROR_ILLEGAL_ADDRESS twice on BlackWorld
+    // (2026-11-30), each a one-sequence draft. Every other launch holds the
+    // pins it reads across itself (`GpuChunks::pins`); the walk holds every
+    // step's until its readback, the one point every launch it made has run.
+    let mut held: Vec<Arc<Vec<ChunkPin>>> = Vec::new();
+    // Each sequence's buffer as the last step's headers named it, for the line
+    // that says a walk re-serialised under its own launches.
+    let mut slots: Vec<DecodeSlot> = Vec::new();
     let mut moved_told = false;
     let drafted = (|| -> Result<()> {
         for j in 0..max_len {
@@ -188,7 +199,7 @@ pub fn draft_walk(
                 ))
             })?;
             if let Some(backing) = session.backing(kv_layer) {
-                let now: Vec<(u64, usize)> = seqs
+                let now: Vec<DecodeSlot> = seqs
                     .iter()
                     .map(|&s| backing.decode_slot(s))
                     .collect::<Result<_>>()?;
@@ -196,24 +207,25 @@ pub fn draft_walk(
                     let moved = slots
                         .iter()
                         .zip(&now)
-                        .position(|(&(was, _), &(is, _))| was != is);
+                        .position(|(was, is)| was.address != is.address);
                     if let Some(i) = moved {
                         moved_told = true;
-                        tracing::warn!(
+                        tracing::info!(
                             seq = seqs[i],
                             step = j,
                             depth = max_len,
                             base = base[i],
                             cohort = n,
-                            was = format!("{:#x}", slots[i].0).as_str(),
-                            is = format!("{:#x}", now[i].0).as_str(),
-                            was_chunks = slots[i].1,
-                            chunks = now[i].1,
-                            "draft walk: a sequence's slot-state buffer moved mid-walk, under \
-                             an earlier step's launch that may still read it"
+                            was = format!("{:#x}", slots[i].address).as_str(),
+                            is = format!("{:#x}", now[i].address).as_str(),
+                            was_chunks = slots[i].chunks,
+                            chunks = now[i].chunks,
+                            "draft walk: a sequence's slot-state buffer was re-serialised \
+                             mid-walk; the earlier steps' pins are held to the readback"
                         );
                     }
                 }
+                held.extend(now.iter().map(|s| Arc::clone(&s.pins)));
                 slots = now;
             }
 
@@ -297,12 +309,20 @@ pub fn draft_walk(
             }
         }
     }
-    drafted?;
-    rolled_back?;
-
     // The one readback: the `[max_len, n]` picks, so the whole cohort's whole
     // block crosses the bus in a single transfer, transposed on the host.
-    let picks = tokens.narrow(0, 1, max_len)?.to_vec2::<u32>()?;
+    let picks = drafted
+        .and(rolled_back)
+        .and_then(|()| tokens.narrow(0, 1, max_len)?.to_vec2::<u32>());
+    // Read back, every launch the walk made has run, so the pins it held go
+    // now. Short of the readback, some may still be in flight: they go behind
+    // the launches issued so far, with nothing waited on.
+    match (&picks, device) {
+        #[cfg(feature = "cuda")]
+        (Err(_), candle::Device::Cuda(cuda)) => cuda.retire(held),
+        _ => drop(held),
+    }
+    let picks = picks?;
     Ok((0..n)
         .map(|i| picks.iter().map(|row| row[i]).collect())
         .collect())

@@ -165,7 +165,7 @@ pub use backing::{
     is_tier_standing_over_free, tier_refusal_shortfall, KV_DEVICE_OOM_MARKER, SPAN_FULL_MARKER,
     TIER_REFUSED_MARKER, TIER_SHORT_BY, TIER_STANDS_OVER_FREE,
 };
-pub use backing::{ChunkedKvBacking, DecodeGpuChunkSyncStats};
+pub use backing::{ChunkedKvBacking, DecodeGpuChunkSyncStats, DecodeSlot};
 pub use chunk_ops::MIGRATION_STAGING_CAP_BYTES;
 pub use chunk_ops::{BlockAllocSpec, ColdChunk};
 #[cfg(feature = "cuda")]

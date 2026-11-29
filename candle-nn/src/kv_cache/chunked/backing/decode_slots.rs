@@ -485,18 +485,35 @@ impl ChunkedKvBacking {
         Ok((results, pins, stats))
     }
 
-    /// Where `seq_idx`'s live decode slot-state buffer stands and how many
-    /// entries it holds — `(0, 0)` for a sequence with none. What a caller that
-    /// launches against the live pointer across several metadata builds reads
-    /// to see whether the buffer moved under it (`draft_walk`).
-    pub fn decode_slot(&self, seq_idx: usize) -> candle::Result<(u64, usize)> {
+    /// `seq_idx`'s live decode slot-state buffer: where it stands, how many
+    /// entries it holds, and the pins of the chunks its headers name — an
+    /// empty slot, at address 0, for a sequence with none.
+    ///
+    /// **For a caller that launches against the live pointer across several
+    /// metadata builds** (`draft_walk`). A rebuild replaces the buffer's pins,
+    /// and once the last holder of the old ones drops, the records and bands
+    /// an earlier launch reads go back to their pools under it. Holding each
+    /// build's pins until those launches have retired keeps them alive — the
+    /// pins every other launch holds across its own (`GpuChunks::pins`).
+    pub fn decode_slot(&self, seq_idx: usize) -> candle::Result<DecodeSlot> {
         let state = self
             .state
             .read()
             .map_err(|_| candle::Error::Msg("chunked state lock poisoned".into()))?;
         Ok(match state.sequences.get(seq_idx) {
-            Some(Some(seq)) => seq.gpu_chunk_slot(),
-            _ => (0, 0),
+            Some(Some(seq)) => {
+                let (address, chunks, pins) = seq.gpu_chunk_slot();
+                DecodeSlot {
+                    address,
+                    chunks,
+                    pins,
+                }
+            }
+            _ => DecodeSlot {
+                address: 0,
+                chunks: 0,
+                pins: Arc::new(Vec::new()),
+            },
         })
     }
 

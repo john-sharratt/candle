@@ -249,10 +249,15 @@ impl SequenceState {
         self.gpu_chunks.pins()
     }
 
-    /// The device address of the live slot-state buffer and the entries it
-    /// holds — `(0, 0)` before it holds any.
-    pub(crate) fn gpu_chunk_slot(&self) -> (u64, usize) {
-        (self.gpu_chunks.raw_device_ptr(), self.gpu_chunks.n_chunks())
+    /// The device address of the live slot-state buffer, the entries it holds
+    /// — `(0, 0)` before it holds any — and the pins of the serialisation it
+    /// holds.
+    pub(crate) fn gpu_chunk_slot(&self) -> (u64, usize, Arc<Vec<ChunkPin>>) {
+        (
+            self.gpu_chunks.raw_device_ptr(),
+            self.gpu_chunks.n_chunks(),
+            self.gpu_chunks.pins(),
+        )
     }
 
     /// Rebuild the GPU slot-state buffer for decode using the true sequence length.
