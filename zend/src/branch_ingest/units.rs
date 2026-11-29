@@ -10,12 +10,12 @@
 
 use std::collections::BTreeMap;
 
-use zend_tools::tools::file::list::LIST_PAGE_ENTRIES;
 use zend_vfs::vfs::Tree;
 use zend_vfs::Oid;
 
 use super::keys::{dir_key, Listing};
 use super::manifest::is_manifest;
+use crate::files::listing_shown::shown;
 use crate::repo_scan::types::{Language, ModuleHint};
 
 /// One file of a tree that a layer reads.
@@ -38,8 +38,9 @@ pub struct FolderUnit {
     pub dir: String,
     /// How many entries its listing holds.
     pub total: usize,
-    /// The entries its listing's first page shows, workspace-relative, a
-    /// folder ending in `/`, in the listing's order.
+    /// Every line its listing shows, workspace-relative and without a file's
+    /// size — a folder ending in `/`, a crowded extension's run of files as
+    /// one line (`files::listing_shown`) — in the listing's order.
     pub listed: Vec<String>,
     /// The hint its request carries: the first of its manifests, in path
     /// order, that gives one.
@@ -72,13 +73,9 @@ pub fn folder_units(
                 .unwrap_or("")
                 .trim_end_matches('/');
             let children = tree.children(inner);
-            let listed: Vec<String> = children
+            let listed: Vec<String> = shown(&children)
                 .iter()
-                .take(LIST_PAGE_ENTRIES)
-                .map(|(path, _, is_dir)| {
-                    let slash = if *is_dir { "/" } else { "" };
-                    format!("{repo}/{path}{slash}")
-                })
+                .map(|line| format!("{repo}/{}", line.name()))
                 .collect();
             let module_hint = direct
                 .iter()
@@ -88,7 +85,7 @@ pub fn folder_units(
                 &dir,
                 &Listing {
                     total: children.len(),
-                    page: &listed,
+                    lines: &listed,
                 },
                 module_hint.as_ref(),
             );
@@ -231,24 +228,39 @@ mod tests {
         assert_ne!(key(&base), key(&with_subfolder));
     }
 
-    /// **Only the listing's first page is shown**: an entry past it moves
-    /// the count alone, one on it moves the page.
+    /// **Every line the listing shows is in the key**: a file renamed at the
+    /// end of a long listing moves it, as one at its start does.
     #[test]
-    fn only_the_first_page_is_listed() {
-        let names: Vec<String> = (0..LIST_PAGE_ENTRIES)
-            .map(|i| format!("a/f{i:03}.rs"))
-            .collect();
-        let page: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), A)).collect();
-        let before = units(&page);
-        assert_eq!(before[0].listed.len(), LIST_PAGE_ENTRIES);
-        assert_eq!(before[0].total, LIST_PAGE_ENTRIES);
+    fn every_line_the_listing_shows_is_listed() {
+        let names: Vec<String> = (0..80).map(|i| format!("a/f{i:03}.rs")).collect();
+        let files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), A)).collect();
+        let before = units(&files);
+        assert_eq!(before[0].listed.len(), 80);
+        assert_eq!(before[0].listed[79], "r/a/f079.rs");
 
-        let mut past = page.clone();
-        past.push(("a/zz.rs", A));
-        let after = units(&past);
-        assert_eq!(after[0].listed, before[0].listed, "the page is the same");
-        assert_eq!(after[0].total, LIST_PAGE_ENTRIES + 1);
-        assert_ne!(after[0].key, before[0].key, "the count is shown too");
+        let mut renamed = files.clone();
+        renamed[79] = ("a/zz.rs", A);
+        let after = units(&renamed);
+        assert_eq!(after[0].total, 80);
+        assert_eq!(after[0].listed[79], "r/a/zz.rs");
+        assert_ne!(after[0].key, before[0].key);
+    }
+
+    /// **A crowded folder is keyed by its run lines**: one more file of a
+    /// crowded extension moves the run's count, and so the key.
+    #[test]
+    fn a_crowded_folder_is_keyed_by_its_run_lines() {
+        let names: Vec<String> = (0..120).map(|i| format!("a/n{i:03}.md")).collect();
+        let files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), A)).collect();
+        let before = units(&files);
+        assert_eq!(before[0].listed, ["r/a/*.md 120 files"]);
+        assert_eq!(before[0].total, 120);
+
+        let mut more = files.clone();
+        more.push(("a/n999.md", A));
+        let after = units(&more);
+        assert_eq!(after[0].listed, ["r/a/*.md 121 files"]);
+        assert_ne!(after[0].key, before[0].key);
     }
 
     /// **Only a change to what the turns show moves the key.** An edited file

@@ -102,7 +102,7 @@ impl TreeScope {
 fn folder_reading(index: &IngestIndex, unit: &FolderUnit) -> Option<TimelineId> {
     let listing = Listing {
         total: unit.total,
-        page: &unit.listed,
+        lines: &unit.listed,
     };
     (FIRST_VERSIONED..=KEY_VERSION).rev().find_map(|version| {
         index.get(&dir_key_at(
@@ -190,7 +190,7 @@ mod tests {
         };
         let listing = Listing {
             total: 1,
-            page: &unit.listed,
+            lines: &unit.listed,
         };
         let tl = |n| TimelineId::from_raw(n).unwrap();
         let old = dir_key_at(KEY_VERSION - 1, "r/a/", &listing, None);

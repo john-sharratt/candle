@@ -167,13 +167,13 @@ pub fn file_key_path(key: &str) -> Option<&str> {
     rest.rsplit_once('@').map(|(path, _)| path)
 }
 
-/// What a folder's listing turn shows: how many entries the folder holds,
-/// and the entries on the listing's first page, workspace-relative, a folder
-/// ending in `/`.
+/// What a folder's listing shows: how many entries the folder holds, and
+/// every line of its listing, workspace-relative and without a file's size
+/// (`FolderUnit::listed`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listing<'a> {
     pub total: usize,
-    pub page: &'a [String],
+    pub lines: &'a [String],
 }
 
 /// A folder's key: `v<N>:` and then SHA-256, in hex, over the [`KEY_VERSION`],
@@ -208,7 +208,7 @@ pub fn dir_key_at(
     h.update(b"\n");
     h.update(listing.total.to_string().as_bytes());
     h.update(b"\n");
-    for entry in listing.page {
+    for entry in listing.lines {
         h.update(entry.as_bytes());
         h.update(b"\n");
     }
@@ -233,7 +233,7 @@ mod tests {
         Oid::parse(hex).unwrap()
     }
 
-    fn page(entries: &[&str]) -> Vec<String> {
+    fn lines(entries: &[&str]) -> Vec<String> {
         entries.iter().map(|e| e.to_string()).collect()
     }
 
@@ -276,10 +276,10 @@ mod tests {
     /// cannot drift silently.
     #[test]
     fn a_dir_key_is_the_sha256_of_its_evidence() {
-        let entries = page(&["r/a/sub/", "r/a/x.rs", "r/a/y.rs"]);
+        let entries = lines(&["r/a/sub/", "r/a/x.rs", "r/a/y.rs"]);
         let listing = Listing {
             total: 3,
-            page: &entries,
+            lines: &entries,
         };
         assert_eq!(
             dir_key_at(6, "r/a/", &listing, None),
@@ -331,7 +331,7 @@ mod tests {
     fn a_keys_version_is_read_from_its_prefix() {
         let listing = Listing {
             total: 0,
-            page: &[],
+            lines: &[],
         };
         assert_eq!(key_version(&file_key("r/a.rs", &oid(A))), KEY_VERSION);
         assert_eq!(key_version(&dir_key("r/", &listing, None)), KEY_VERSION);
@@ -353,19 +353,19 @@ mod tests {
         );
     }
 
-    /// Every part of what the folder shows moves its key: the hint, an entry,
-    /// the entry count past the page, the folder itself.
+    /// Every part of what the folder shows moves its key: the hint, a line,
+    /// the entry count, the folder itself.
     #[test]
     fn what_a_folder_shows_moves_its_key() {
-        let one = page(&["r/a/x.rs"]);
-        let two = page(&["r/a/x.rs", "r/a/z/"]);
+        let one = lines(&["r/a/x.rs"]);
+        let two = lines(&["r/a/x.rs", "r/a/z/"]);
         let demo = ModuleHint::CargoPackage {
             name: "demo".into(),
         };
         let key = |dir: &str, total: usize, entries: &[String], hint: &ModuleHint| {
             let listing = Listing {
                 total,
-                page: entries,
+                lines: entries,
             };
             dir_key(dir, &listing, Some(hint))
         };
