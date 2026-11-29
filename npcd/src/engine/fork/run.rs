@@ -259,7 +259,7 @@ impl Runtime {
                             "a request's fork repeated itself before answering, and is told to \
                              answer now"
                         );
-                        text = opening::answer_now(&name);
+                        text = opening::answer_now(&name, &worked.asked);
                         made.push(calls);
                         continue;
                     }

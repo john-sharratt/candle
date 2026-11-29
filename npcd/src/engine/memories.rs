@@ -72,10 +72,33 @@ pub fn source() -> LayerSource {
     }
 }
 
+/// What a held file's document says it is, before its text: the household's
+/// memory of something, or a conversation it had elsewhere.
+///
+/// **Labelled as the dreams are, so a recalled one reads as remembered.** Its
+/// turn's user half is its address, which the bearings read; unlabelled, the
+/// text after it read as a file somebody showed, and asked which dehumidifier
+/// had been bought, Zen held the very conversation that settled it and
+/// answered that it had no record. `None` for a file the layer does not hold.
+fn label(file: &str) -> Option<String> {
+    if let Some(memory) = Address::of_path(file) {
+        return Some(format!(
+            "What you know now of the household — its memory of {memory}, kept current:"
+        ));
+    }
+    let rest = file.strip_prefix("imports/").filter(|_| is_import(file))?;
+    let (source, name) = rest.split_once('/')?;
+    let name = name.strip_suffix(".md").unwrap_or(name);
+    Some(format!(
+        "What you remember of a conversation the household had on {source} ({name}):"
+    ))
+}
+
 /// What the substrate is still owed of `files`, as the ledger has it: each
 /// held file new or moved since it was written, known by its address
 /// (`household/memories/people/ben`), whose topic — `memories` or `imports` —
-/// is what a bearing may draw by. A file that is not UTF-8 is counted failed.
+/// is what a bearing may draw by, its text after its [`label`]. A file that is
+/// not UTF-8 is counted failed.
 pub fn pending(files: &Held, ledger: &Ledger) -> (Vec<Pending>, LayerReport) {
     let mut out = Vec::new();
     let mut report = LayerReport {
@@ -83,10 +106,13 @@ pub fn pending(files: &Held, ledger: &Ledger) -> (Vec<Pending>, LayerReport) {
         ..Default::default()
     };
     for (file, bytes) in files.iter().filter(|(f, _)| held(f)) {
-        let Ok(content) = String::from_utf8(bytes.clone()) else {
+        let (Ok(text), Some(label)) = (String::from_utf8(bytes.clone()), label(file)) else {
             report.failed += 1;
             continue;
         };
+        // The ledger keeps what the turn was written from, label and all, so
+        // a start that finds the file unchanged finds the same text.
+        let content = format!("{label}\n\n{text}");
         let path = key(file);
         match ledger.inspect(&path, Some(&content)) {
             Reconcile::Added | Reconcile::Changed => {
@@ -156,7 +182,20 @@ mod tests {
         );
         let topics: Vec<Option<&str>> = addrs.iter().map(|a| topic(a)).collect();
         assert_eq!(topics, [Some("imports"), Some("memories")]);
-        assert_eq!(owed[1].body, BEN);
+        assert_eq!(
+            owed[0].body,
+            format!(
+                "What you remember of a conversation the household had on claude-ai \
+                 (2026-05-04-1037-pump):\n\n{TALK}"
+            )
+        );
+        assert_eq!(
+            owed[1].body,
+            format!(
+                "What you know now of the household — its memory of people/ben, kept \
+                 current:\n\n{BEN}"
+            )
+        );
         assert_eq!(
             owed[1].path,
             PathBuf::from("journals/memories/people/ben.md")

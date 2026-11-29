@@ -84,12 +84,26 @@ pub fn repeated(party: &str) -> String {
 
 /// What a fork reads when it has repeated itself again before answering: its
 /// last turn, in which nothing more is made and it answers with what it has.
-pub fn answer_now(party: &str) -> String {
-    format!(
+///
+/// **It says the request again.** Its turn's gather is scored against what it
+/// reads, so a turn told only to answer recalled nothing of what was asked —
+/// and answered with its own earlier refusal, word for word.
+pub fn answer_now(party: &str, asked: &[String]) -> String {
+    let mut lines = vec![
         "You made the same calls again, and nothing more will be made for this request: what \
-         you have read and what you remember is what there is. Answer {party} now with `reply` — \
-         what you found, or what you remember of it, or plainly that you could not find it out."
-    )
+         you have read and what you remember is what there is."
+            .to_string(),
+    ];
+    if !asked.is_empty() {
+        let mut what = vec![format!("What {party} asked:")];
+        what.extend(asked.iter().map(|a| a.trim().to_string()));
+        lines.push(what.join("\n"));
+    }
+    lines.push(format!(
+        "Answer {party} now with `reply` — what you found, or what you remember of it, or plainly \
+         that you could not find it out."
+    ));
+    lines.join("\n\n")
 }
 
 #[cfg(test)]
@@ -153,12 +167,14 @@ mod tests {
     #[test]
     fn a_fork_repeating_before_answering_is_told_to_answer_now() {
         assert_eq!(
-            answer_now("John"),
+            answer_now("John", &["which dehumidifier did we buy? ".to_string()]),
             "You made the same calls again, and nothing more will be made for this request: \
-             what you have read and what you remember is what there is. Answer John now with \
-             `reply` — what you found, or what you remember of it, or plainly that you could not \
-             find it out."
+             what you have read and what you remember is what there is.\n\n\
+             What John asked:\nwhich dehumidifier did we buy?\n\n\
+             Answer John now with `reply` — what you found, or what you remember of it, or \
+             plainly that you could not find it out."
         );
+        assert!(!answer_now("John", &[]).contains("asked"));
     }
 
     #[test]

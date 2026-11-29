@@ -880,7 +880,8 @@ fn since_they_spoke(lines: &[Message], body: &str) -> Vec<String> {
 /// for "the lights", found a fault in a light ring there, and searched the web
 /// for "home automation system status"; the mind waited on it, and the house's
 /// own lights terminal was never connected to.
-pub(crate) const THROUGH_YOUR_TERMINALS: &str = "The house — its lights, its devices, its network — the \
+pub(crate) const THROUGH_YOUR_TERMINALS: &str =
+    "The house — its lights, its devices, its network — the \
      machines and the cluster are yours alone to read and work, through your terminals: nobody \
      else can reach them, so never put them to anyone else.";
 
