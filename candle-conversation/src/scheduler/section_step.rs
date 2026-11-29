@@ -54,11 +54,10 @@ pub(super) fn step_sections(
     if hits.queries == 0 && hits.shadow_queries == 0 {
         return false;
     }
-    let keys = state.hit_keys.clone();
-    let rates = section_rates(&keys, &hits, &state.kb_rounds);
+    let rates = section_rates(&state.hit_keys, &hits, &state.kb_rounds);
     let chance = selection_rate(&hits);
     let placed_read = hits.queries > 0;
-    fold_part(&mut state.unread_hits, &keys, hits);
+    fold_part(&mut state.unread_hits, &state.hit_keys, hits);
     let target = policy.target.timeline;
     let (leaving, candidates, bars, engaged) = {
         let read = policy.substrate.read();

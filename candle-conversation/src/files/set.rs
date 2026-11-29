@@ -21,6 +21,7 @@
 //! what leaves.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use super::key::{FileKey, SectionKey};
 use super::scope::{
@@ -59,7 +60,11 @@ pub type FreshSection = (SectionKey, FileKey, f32);
 /// One conversation's sections and their momentum.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FilesSet {
-    pub members: BTreeMap<SectionKey, SectionStanding>,
+    /// Every scored section's standing. Shared between the substrate's
+    /// versions until a scan folds into it ([`Self::observe`]), the one edit
+    /// that changes it: a decode step's edit of the set copies the range, the
+    /// hits and the locks, and not every section the scan has scored.
+    pub members: Arc<BTreeMap<SectionKey, SectionStanding>>,
     /// The knowledge base's range as the last projection placed it; `None`
     /// before the opening.
     pub scope: Option<RangeScope>,
@@ -115,7 +120,8 @@ impl FilesSet {
             FilesPin::Empty => return,
             FilesPin::Only(sections) => Some(sections.iter().copied().collect()),
         };
-        for s in self.members.values_mut() {
+        let members = Arc::make_mut(&mut self.members);
+        for s in members.values_mut() {
             s.momentum *= 1.0 - beta;
         }
         for (kind, scores) in fresh {
@@ -123,7 +129,7 @@ impl FilesSet {
                 if pinned.as_ref().is_some_and(|p| !p.contains(&section)) {
                     continue;
                 }
-                let entry = self.members.entry(section).or_insert(SectionStanding {
+                let entry = members.entry(section).or_insert(SectionStanding {
                     momentum: 0.0,
                     kind: *kind,
                     file,
@@ -133,7 +139,7 @@ impl FilesSet {
                 entry.file = file;
             }
         }
-        self.members.retain(|_, s| s.momentum >= min_momentum);
+        members.retain(|_, s| s.momentum >= min_momentum);
     }
 
     /// Keep `files` from being placed until [`Self::clear_withheld`]: a file
@@ -459,7 +465,7 @@ mod tests {
         scope.enter(SectionKey(1), 30, false);
         let mut set = FilesSet::default();
         set.set_scope(scope);
-        set.members.insert(SectionKey(4), standing(500.0, 9));
+        Arc::make_mut(&mut set.members).insert(SectionKey(4), standing(500.0, 9));
         set.evicted.insert(SectionKey(3));
         set.withhold([FileKey(9)]);
         let candidates = [
@@ -622,10 +628,36 @@ mod tests {
         );
     }
 
+    /// **A step's edit of a set another version holds shares its members;
+    /// a scan's copies them and leaves the other version as it was.**
+    #[test]
+    fn a_step_shares_the_members_and_a_scan_copies_them() {
+        let (a, b) = (SectionKey(1), SectionKey(2));
+        let mut held = FilesSet::default();
+        held.observe(&[(kind(1), vec![(a, FileKey(7), 500.0)])], 0.2, 100.0);
+        let mut scope = RangeScope::new(1_000);
+        scope.enter(a, 10, false);
+        held.set_scope(scope);
+
+        let mut step = held.clone();
+        step.observe_hits(&HashMap::from([(a, 400.0)]));
+        step.reorder();
+        step.relock(true);
+        assert!(Arc::ptr_eq(&step.members, &held.members));
+
+        let mut scan = held.clone();
+        scan.observe(&[(kind(1), vec![(b, FileKey(8), 300.0)])], 0.2, 100.0);
+        assert!(!Arc::ptr_eq(&scan.members, &held.members));
+        assert_eq!(held.members.len(), 1);
+        assert_eq!(held.members[&a], standing(500.0, 7));
+        assert_eq!(scan.members[&a].momentum, 400.0);
+        assert_eq!(scan.members[&b], standing(300.0, 8));
+    }
+
     /// `cargo test --release -p candle-conversation --lib files_set_clone_bench
     /// -- --ignored --nocapture`: what one copy of a set of 9,000 scored
-    /// sections, 300 of them placed, costs — the copy every projection made
-    /// twice before it borrowed the set.
+    /// sections, 300 of them placed, costs — the copy a decode step's edit of
+    /// the set makes of the version the substrate's readers hold.
     #[test]
     #[ignore = "a timing, not a check"]
     fn files_set_clone_bench() {

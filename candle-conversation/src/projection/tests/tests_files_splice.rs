@@ -2,6 +2,7 @@
 //! (`docs/provenance_system_collection.md` §3, §4).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::*;
 use crate::files::names::chunk_name;
@@ -116,7 +117,7 @@ fn resolver(
                 kind: scopes,
                 file: f,
             };
-            set.members.insert(s, standing);
+            Arc::make_mut(&mut set.members).insert(s, standing);
         }
     }
     if !placed.is_empty() {
@@ -474,7 +475,10 @@ fn a_files_sections_compete_apart() {
     );
     let second = fa.section_key(1);
     let set = mock.files.as_mut().unwrap();
-    set.members.get_mut(&second).unwrap().momentum = 100.0;
+    Arc::make_mut(&mut set.members)
+        .get_mut(&second)
+        .unwrap()
+        .momentum = 100.0;
     let splice = files_splice(b.schema(), &mock, |_| 200, true);
     assert_eq!(splice.order(), vec![fb.key(), fa.key()]);
     assert_eq!(splice.sections, vec![fb.section_key(0), fa.section_key(0)]);
