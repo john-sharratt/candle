@@ -28,6 +28,7 @@
 //! ```
 
 mod client;
+mod grid;
 mod lever;
 mod score;
 mod sweep;
@@ -92,6 +93,11 @@ struct Cli {
     /// value read up the list and back down ([`sweep`]).
     #[arg(long)]
     sweep: Option<String>,
+    /// Read every cell of a grid instead of tuning the levers: one
+    /// `a+b=v1,v2,…` per axis, each cell read along a serpentine and back
+    /// ([`grid`]).
+    #[arg(long)]
+    grid: Vec<String>,
 }
 
 /// A lever's value now, its range and its step.
@@ -240,6 +246,9 @@ async fn main() -> anyhow::Result<()> {
     };
     if let Some(spec) = cli.sweep.as_deref() {
         return sweep::run(&z, &cli, &mut log, spec).await;
+    }
+    if !cli.grid.is_empty() {
+        return grid::run(&z, &cli, &mut log, &cli.grid).await;
     }
     let mut levers = held(&z, &cli).await?;
     log.line(
