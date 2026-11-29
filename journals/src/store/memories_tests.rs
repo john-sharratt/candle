@@ -23,7 +23,13 @@ fn a_memory_is_one_commit_the_tree_never_reads() {
     let before = s.tree().clone();
     let opened = s
         .memories()
-        .add(&ben(), STATED, "Peer CTO at SCB", Some("Ben, a peer CTO"))
+        .add(
+            &ben(),
+            STATED,
+            "Peer CTO at SCB",
+            Some("Ben, a peer CTO"),
+            None,
+        )
         .unwrap();
     s.write_memories(&opened).unwrap();
     assert_eq!(s.tree(), &before, "the tree does not read memories/");
@@ -82,7 +88,13 @@ fn a_memories_commit_is_replayed_whole_onto_a_moved_origin() {
     b.sync().unwrap();
     let opened = a
         .memories()
-        .add(&ben(), STATED, "Peer CTO at SCB", Some("Ben, a peer CTO"))
+        .add(
+            &ben(),
+            STATED,
+            "Peer CTO at SCB",
+            Some("Ben, a peer CTO"),
+            None,
+        )
         .unwrap();
     a.write_memories(&opened).unwrap();
     let synced = a.sync().unwrap();

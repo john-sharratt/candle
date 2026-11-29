@@ -6,12 +6,15 @@
 //! |---|---|
 //! | [`category`] | the fixed categories, and a memory's address in them |
 //! | [`file`] | one memory file: frontmatter, numbered facts, prose — read and written exactly |
+//! | [`sensitivity`] | who may be told a memory or a conversation: public, general, confidential |
 //! | [`shelf`] | what the memory tools do: the index, a memory, a search, the files a change writes |
 
 pub mod category;
 pub mod file;
+pub mod sensitivity;
 pub mod shelf;
 
 pub use category::{Address, Category, DIR};
 pub use file::{Block, MemoryFile, INFERRED, STATED};
+pub use sensitivity::Sensitivity;
 pub use shelf::{is_memory_file, Shelf};

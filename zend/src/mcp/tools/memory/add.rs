@@ -4,7 +4,7 @@
 use journals::memories::{INFERRED, STATED};
 use serde_json::{json, Value};
 
-use super::{address, category_schema, changing, name_schema};
+use super::{address, category_schema, changing, name_schema, sensitivity, sensitivity_schema};
 use crate::mcp::tools::mem::Mem;
 use crate::mcp::tools::{string, Answer};
 
@@ -25,7 +25,8 @@ pub fn definition() -> Value {
                 "name": name_schema(),
                 "fact": {"type": "string", "description": "The fact, in one sentence, as it is true now."},
                 "how": {"type": "string", "enum": [STATED, INFERRED], "description": "`stated` when somebody said it, `inferred` when you concluded it. `stated` when left out."},
-                "description": {"type": "string", "description": "For a new memory only: what it holds and when to read it, in a line."}
+                "description": {"type": "string", "description": "For a new memory only: what it holds and when to read it, in a line."},
+                "sensitivity": sensitivity_schema()
             },
             "required": ["category", "name", "fact"],
             "additionalProperties": false
@@ -47,8 +48,12 @@ pub fn call(m: &Mem, args: &Value) -> Answer {
         .get("description")
         .and_then(Value::as_str)
         .map(str::to_string);
+    let sensitivity = match sensitivity(args) {
+        Ok(s) => s,
+        Err(e) => return Answer::error(e),
+    };
     let done = format!("Added to {address}.");
     changing(m, done, move |s| {
-        s.add(&address, &how, &fact, description.as_deref())
+        s.add(&address, &how, &fact, description.as_deref(), sensitivity)
     })
 }

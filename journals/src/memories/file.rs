@@ -6,6 +6,8 @@
 //! kept in its place, a fact or prose. The one exception is a file whose last
 //! line has no newline, which is rendered with one.
 
+use super::sensitivity::{Sensitivity, FIELD};
+
 /// How a fact is known.
 pub const STATED: &str = "stated";
 /// The other way a fact is known.
@@ -30,12 +32,17 @@ pub enum Block {
 }
 
 impl MemoryFile {
-    /// A new memory: `name`, with `description` as its index line, and no
-    /// facts yet.
-    pub fn new(name: &str, description: &str) -> MemoryFile {
+    /// A new memory: `name`, with `description` as its index line, labelled
+    /// `sensitivity` — written only when it is not the general level, which
+    /// is what no label says — and no facts yet.
+    pub fn new(name: &str, description: &str, sensitivity: Sensitivity) -> MemoryFile {
+        let label = match sensitivity {
+            Sensitivity::General => String::new(),
+            level => format!("{FIELD}: {level}\n"),
+        };
         MemoryFile {
             front: format!(
-                "name: {name}\ndescription: {}\nsources: [chat]\n",
+                "name: {name}\n{label}description: {}\nsources: [chat]\n",
                 description.trim()
             ),
             body: Vec::new(),
@@ -86,6 +93,11 @@ impl MemoryFile {
     /// The line every index shows: its `description`.
     pub fn description(&self) -> Option<&str> {
         self.field("description")
+    }
+
+    /// Who may be told it: its `sensitivity`, general when it has none.
+    pub fn sensitivity(&self) -> Sensitivity {
+        Sensitivity::of_field(self.field(FIELD))
     }
 
     /// Its facts, numbered from 1, as a tool addresses them.
@@ -231,11 +243,30 @@ mod tests {
 
     #[test]
     fn a_new_memory_has_its_name_and_description_and_takes_facts() {
-        let mut f = MemoryFile::new("wine", "  What John likes to drink ");
+        let mut f = MemoryFile::new("wine", "  What John likes to drink ", Sensitivity::General);
         f.add(INFERRED, "Prefers Barossa shiraz");
         assert_eq!(
             f.render(),
             "---\nname: wine\ndescription: What John likes to drink\nsources: [chat]\n---\n- [inferred] Prefers Barossa shiraz\n"
+        );
+        assert_eq!(f.sensitivity(), Sensitivity::General);
+    }
+
+    /// **A label is written only when it is not general**, and read back as
+    /// it was written; a file with none is general.
+    #[test]
+    fn a_memory_carries_its_sensitivity() {
+        let f = MemoryFile::new("health", "Health notes", Sensitivity::Confidential);
+        assert_eq!(
+            f.render(),
+            "---\nname: health\nsensitivity: confidential\ndescription: Health notes\nsources: [chat]\n---\n"
+        );
+        assert_eq!(f.sensitivity(), Sensitivity::Confidential);
+        let read = MemoryFile::parse("---\nname: x\nsensitivity: public\n---\n- [stated] y\n");
+        assert_eq!(read.sensitivity(), Sensitivity::Public);
+        assert_eq!(
+            MemoryFile::parse("---\nname: x\n---\n").sensitivity(),
+            Sensitivity::General
         );
     }
 }

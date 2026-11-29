@@ -18,7 +18,7 @@ pub mod read;
 pub mod remove;
 
 use journals::error::Error;
-use journals::memories::{Address, Category, Shelf};
+use journals::memories::{Address, Category, Sensitivity, Shelf};
 use journals::store::diff::Changes;
 use serde_json::{json, Value};
 
@@ -38,6 +38,35 @@ pub fn category_schema(description: &str) -> Value {
         "enum": names,
         "description": format!("{description} One of: {}.", held.join("; ")),
     })
+}
+
+/// The `sensitivity` argument's schema: the fixed levels, each with who may be
+/// told it.
+pub fn sensitivity_schema() -> Value {
+    let names: Vec<&str> = Sensitivity::ALL.iter().map(|s| s.name()).collect();
+    let means: Vec<String> = Sensitivity::ALL
+        .iter()
+        .map(|s| format!("`{}` — {}", s.name(), s.means()))
+        .collect();
+    json!({
+        "type": "string",
+        "enum": names,
+        "description": format!(
+            "For a new memory only: who may be told it. One of: {}. `general` when left out.",
+            means.join("; ")
+        ),
+    })
+}
+
+/// The sensitivity `args` names, when it names one.
+pub fn sensitivity(args: &Value) -> Result<Option<Sensitivity>, String> {
+    match args.get("sensitivity").and_then(Value::as_str) {
+        None => Ok(None),
+        Some(raw) => Sensitivity::parse(raw).map(Some).ok_or_else(|| {
+            let names: Vec<&str> = Sensitivity::ALL.iter().map(|s| s.name()).collect();
+            format!("`{raw}` is no sensitivity: {}", names.join(", "))
+        }),
+    }
 }
 
 /// The `name` argument's schema.
@@ -169,6 +198,14 @@ mod tests {
             error("john", "memory_forget", json!({})),
             "`memory_forget` is no memory tool"
         );
+        assert_eq!(
+            error(
+                "john",
+                add::NAME,
+                json!({"category": "topics", "name": "tax", "fact": "x", "sensitivity": "secret"})
+            ),
+            "`secret` is no sensitivity: public, general, confidential"
+        );
     }
 
     /// **The categories are the fixed ones, each said with what it holds**,
@@ -177,6 +214,10 @@ mod tests {
     fn the_category_schema_is_the_fixed_categories() {
         let s = category_schema("The category.");
         assert_eq!(s["enum"], json!(["profile", "people", "areas", "topics"]));
+        assert_eq!(
+            sensitivity_schema()["enum"],
+            json!(["public", "general", "confidential"])
+        );
         assert!(s["description"]
             .as_str()
             .unwrap()

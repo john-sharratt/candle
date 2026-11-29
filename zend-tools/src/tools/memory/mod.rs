@@ -30,7 +30,7 @@ pub use remove::MEMORY_REMOVE;
 
 #[cfg(test)]
 mod tests {
-    use journals::memories::{Category, INFERRED, STATED};
+    use journals::memories::{Category, Sensitivity, INFERRED, STATED};
     use serde_json::Value;
 
     use super::{add, edit, grep, read, remove};
@@ -69,5 +69,7 @@ mod tests {
             values(&add.parameters["properties"]["how"]),
             [STATED, INFERRED]
         );
+        let levels: Vec<&str> = Sensitivity::ALL.iter().map(|s| s.name()).collect();
+        assert_eq!(values(&add.parameters["properties"]["sensitivity"]), levels);
     }
 }

@@ -50,6 +50,13 @@ parameters:
       maxLength: 300
       minLength: 1
       type: string
+    sensitivity:
+      description: 'For a new memory only: who may be told it — `public` (anyone, outside the household too), `general` (anyone in the household), `confidential` (only the one it belongs to, never volunteered). `general` when left out. Optional.'
+      type: string
+      enum:
+      - public
+      - general
+      - confidential
   required:
   - category
   - name

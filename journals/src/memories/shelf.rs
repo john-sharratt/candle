@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 use super::category::{Address, Category, DIR};
 use super::file::{Block, MemoryFile, INFERRED, STATED};
+use super::sensitivity::Sensitivity;
 use crate::error::Error;
 use crate::store::diff::Changes;
 
@@ -47,8 +48,8 @@ impl Shelf {
             .iter()
             .filter(|(a, _)| a.category == c)
             .map(|(a, f)| match f.description() {
-                Some(d) => format!("- {} — {d}", a.name),
-                None => format!("- {}", a.name),
+                Some(d) => format!("- {}{} — {d}", a.name, labelled(f)),
+                None => format!("- {}{}", a.name, labelled(f)),
             })
             .collect();
         match held.is_empty() {
@@ -61,7 +62,7 @@ impl Shelf {
     /// One memory whole, its facts numbered.
     pub fn read(&self, address: &Address) -> Result<String, Error> {
         let f = self.need(address)?;
-        let mut out = vec![format!("{address}")];
+        let mut out = vec![format!("{address}{}", labelled(f))];
         if let Some(d) = f.description() {
             out.push(format!("({d})"));
         }
@@ -120,13 +121,16 @@ impl Shelf {
     }
 
     /// Add `fact`, known `how`, to `address` — opening it with
-    /// `description` when it is new.
+    /// `description` and `sensitivity` when it is new. A sensitivity named for
+    /// a memory already open must be the one it has: a label is set when the
+    /// memory is opened, or by hand.
     pub fn add(
         &self,
         address: &Address,
         how: &str,
         fact: &str,
         description: Option<&str>,
+        sensitivity: Option<Sensitivity>,
     ) -> Result<Changes, Error> {
         if ![STATED, INFERRED].contains(&how) {
             return Err(Error::invalid(format!(
@@ -137,8 +141,19 @@ impl Shelf {
             return Err(Error::invalid("the fact is empty"));
         }
         let mut f = match (self.files.get(address), description) {
-            (Some(f), _) => f.clone(),
-            (None, Some(d)) if !d.trim().is_empty() => MemoryFile::new(address.name.as_str(), d),
+            (Some(f), _) => match sensitivity.filter(|s| *s != f.sensitivity()) {
+                Some(s) => {
+                    return Err(Error::refused(format!(
+                        "{address} is {}, not {s}: a memory's sensitivity is set when it is \
+                         opened",
+                        f.sensitivity()
+                    )))
+                }
+                None => f.clone(),
+            },
+            (None, Some(d)) if !d.trim().is_empty() => {
+                MemoryFile::new(address.name.as_str(), d, sensitivity.unwrap_or_default())
+            }
             (None, _) => {
                 return Err(Error::invalid(format!(
                     "{address} is a new memory: give it a description — what it holds and \
@@ -192,6 +207,15 @@ impl Shelf {
                 address.category
             ))
         })
+    }
+}
+
+/// What a listing says of `f`'s sensitivity: nothing when it is general, which
+/// is what no label says.
+fn labelled(f: &MemoryFile) -> String {
+    match f.sensitivity() {
+        Sensitivity::General => String::new(),
+        level => format!(" ({level})"),
     }
 }
 
@@ -281,7 +305,7 @@ mod tests {
         let shelf = Shelf::of(&f);
         let ben = at(Category::People, "ben");
         let added = shelf
-            .add(&ben, STATED, "Formerly John's manager", None)
+            .add(&ben, STATED, "Formerly John's manager", None, None)
             .unwrap();
         assert_eq!(
             String::from_utf8(added["memories/people/ben.md"].clone().unwrap()).unwrap(),
@@ -309,13 +333,14 @@ mod tests {
         let f = files();
         let shelf = Shelf::of(&f);
         let tea = at(Category::Topics, "tea");
-        assert!(shelf.add(&tea, STATED, "Likes oolong", None).is_err());
+        assert!(shelf.add(&tea, STATED, "Likes oolong", None, None).is_err());
         let opened = shelf
             .add(
                 &tea,
                 STATED,
                 "Likes oolong",
                 Some("What John drinks that is not wine"),
+                None,
             )
             .unwrap();
         assert_eq!(
@@ -324,14 +349,59 @@ mod tests {
         );
         let ben = at(Category::People, "ben");
         assert!(
-            shelf.add(&ben, STATED, "Peer CTO", None).is_err(),
+            shelf.add(&ben, STATED, "Peer CTO", None, None).is_err(),
             "a repeat"
         );
-        assert!(shelf.add(&ben, "rumoured", "x", None).is_err());
+        assert!(shelf.add(&ben, "rumoured", "x", None, None).is_err());
         assert!(shelf.edit(&ben, 1, "Peer CTO").is_err(), "no change");
         assert!(shelf.edit(&ben, 7, "x").is_err());
         assert!(shelf.remove(&ben, Some(7)).is_err());
         assert!(is_memory_file("memories/people/ben.md"));
         assert!(!is_memory_file("memories/README.md"));
+    }
+
+    /// **A memory's sensitivity is shown wherever it is listed or read**, and
+    /// nothing is shown for general; it is set when the memory is opened, and
+    /// a call naming another for an open memory is refused.
+    #[test]
+    fn a_memory_shows_its_sensitivity_and_keeps_it() {
+        let mut f = files();
+        f.insert(
+            "memories/topics/health.md".to_string(),
+            b"---\nname: health\nsensitivity: confidential\ndescription: Health notes\n---\n- [stated] Takes a tablet\n".to_vec(),
+        );
+        let shelf = Shelf::of(&f);
+        let topics = shelf.category(Category::Topics);
+        assert!(
+            topics.contains("- health (confidential) — Health notes"),
+            "{topics}"
+        );
+        assert!(topics.contains("- wine — What John drinks"), "{topics}");
+        assert!(shelf
+            .read(&at(Category::Topics, "health"))
+            .unwrap()
+            .starts_with("topics/health (confidential)\n(Health notes)\n"));
+
+        let health = at(Category::Topics, "health");
+        assert!(shelf
+            .add(&health, STATED, "x", None, Some(Sensitivity::General))
+            .is_err());
+        assert!(shelf
+            .add(&health, STATED, "x", None, Some(Sensitivity::Confidential))
+            .is_ok());
+        let tax = at(Category::Topics, "tax");
+        let opened = shelf
+            .add(
+                &tax,
+                STATED,
+                "Files in October",
+                Some("The household's tax"),
+                Some(Sensitivity::Confidential),
+            )
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(opened["memories/topics/tax.md"].clone().unwrap()).unwrap(),
+            "---\nname: tax\nsensitivity: confidential\ndescription: The household's tax\nsources: [chat]\n---\n- [stated] Files in October\n"
+        );
     }
 }

@@ -26,6 +26,10 @@ pub struct AddRequest {
     #[schemars(with = "String")]
     #[validate(length(min = 1, max = 300))]
     pub description: Option<String>,
+    /// For a new memory only: who may be told it. Optional.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "String")]
+    pub sensitivity: Option<String>,
 }
 
 pub struct MemoryAdd;
@@ -59,10 +63,11 @@ mod tests {
             fact: "Ben starts at the new school in February.".into(),
             how: Some("stated".into()),
             description: None,
+            sensitivity: Some("confidential".into()),
         };
         assert_eq!(
             serde_json::to_string(&req).unwrap(),
-            r#"{"category":"people","name":"ben","fact":"Ben starts at the new school in February.","how":"stated"}"#
+            r#"{"category":"people","name":"ben","fact":"Ben starts at the new school in February.","how":"stated","sensitivity":"confidential"}"#
         );
     }
 }

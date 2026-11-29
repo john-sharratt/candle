@@ -79,6 +79,7 @@ YAML, only the fields that are set:
 | `speaker`, `about` | `focus` | a conversation's focus |
 | `summarised` | `summary.over` | the fingerprint of the lines the summary was built over, 8 hex digits |
 | `digest` | `summary.digest` | a root's short form for voice clients |
+| `sensitivity` | — | who may be told it: `public`, `general` or `confidential` (`journals::memories::Sensitivity`, `docs/memories.md` §1.3); `general` when left out, a value that names no level read as `confidential` |
 
 **Dropped:** `name` (it is the folder's), the summary's `built`, `lines`,
 `children`, `stale` and per-sentence `cites`, and a conversation's

@@ -53,7 +53,8 @@ aliases: [planted tank, paludarium]
 ```
 
 - **Frontmatter**: `name` (the file's), `description` — what it holds and when
-  to read it, the line every index shows — `sources` and `aliases`.
+  to read it, the line every index shows — `sources`, `aliases`, and
+  `sensitivity` (§1.3).
 - **Facts**: one bullet each, `- [<how>] <text>`, optionally ending
   `[s:<id>,…]` for where it came from. `how` is `stated` (somebody said it)
   or `inferred` (an assistant concluded it). A fact is addressed by its
@@ -64,6 +65,30 @@ aliases: [planted tank, paludarium]
 
 `journals::memories` parses and renders a file. Rendering a parsed file gives
 back its bytes exactly when nothing was changed.
+
+### 1.3 Sensitivity
+
+Who may be told a memory, or a conversation (`docs/journal_markdown.md`
+§3.1), written in its frontmatter as `sensitivity: <level>`. The levels are
+fixed in code (`journals::memories::Sensitivity`):
+
+| Level | Who may be told it |
+|---|---|
+| `public` | anyone, outside the household too |
+| `general` | anyone in the household — what a file with no label is |
+| `confidential` | only the one it belongs to, and never volunteered |
+
+A value that names no level is read as `confidential`, so a mistyped label
+tells fewer people, never more. The label is written only when it is not
+`general`. `memory_read` shows it beside a memory's name wherever the memory
+is listed or read, and `memory_add` takes it, as `sensitivity`, when it opens
+a memory; a memory's label is set when it is opened, or by hand.
+
+**Nothing filters on it yet**: every reader is told every memory as before.
+A filter that compares the label with who is asking comes after. The
+claude.ai memories and conversations that hold health, finances, personal
+security or an employer's confidential matters are `confidential` (19 files,
+2026-11-30).
 
 ## 2. The store
 
@@ -90,7 +115,6 @@ runs every call, as a person, over `Shelf` (`journals::memories`):
   outside waits for that person's approval, as a journal write does.
 - **npcd's Zen** reaches them as acts (`reaches: memories`, §5), each called
   on zend's `/v1/mcp` as Zen — the person `zen` — through the gateway.
-
 The tools:
 
 | Tool | Does |
