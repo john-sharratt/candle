@@ -183,7 +183,7 @@ impl Scheduler {
             bytes,
         });
         // Half the round trip the automatic cycle is sized from.
-        self.auto_periods.cost(started.elapsed());
+        self.auto_periods.checkpoint_cost(started.elapsed());
         self.auto_periods.checkpointed += 1;
         Ok(())
     }

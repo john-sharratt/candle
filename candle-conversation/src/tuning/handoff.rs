@@ -107,12 +107,12 @@ pub static AUTO_PREFILL_MS: Tunable = Tunable::new(
 
 /// The share of a cycle the flips may cost: an automatic cycle lasts the
 /// flips' cost — every turn checkpointed and resumed — over this share. At
-/// 0.04, calibration's ~24 turns at ~29 ms a round trip make a ~17 s cycle,
-/// the 2 s / 15 s that scored best on BlackWorld (2026-11-29).
+/// 0.015, calibration's ~8 turns a cycle at ~33 ms a round trip make a ~17.6 s
+/// cycle, the 2 s / 15 s that scored best on BlackWorld (2026-11-29).
 pub static FLIP_SHARE: Tunable = Tunable::new(
     "handoff.flip_share",
     "share of an automatic cycle its checkpoints and resumes may cost; sets the cycle's length",
-    0.04,
+    0.015,
     0.005,
     0.5,
 );

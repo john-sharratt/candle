@@ -219,8 +219,10 @@ impl Scheduler {
         match (phase, next) {
             (Phase::Prefill, Phase::Decode) => {
                 let auto = &mut self.auto_periods;
+                let checkpointed = auto.checkpointed;
+                let turns = auto.close_prefill();
                 auto.decode_ms = decode_period(
-                    auto.checkpointed,
+                    turns,
                     auto.round_trip_ms(),
                     FLIP_SHARE.get(),
                     i.held_ms,
@@ -229,12 +231,12 @@ impl Scheduler {
                 tracing::debug!(
                     target: "candle_conversation::scheduler::handoff",
                     prefill_ms = i.held_ms,
-                    checkpointed = auto.checkpointed,
+                    checkpointed,
+                    cycle_turns = turns,
                     round_trip_ms = auto.round_trip_ms(),
                     decode_ms = auto.decode_ms,
                     "auto periods: the decode period"
                 );
-                auto.checkpointed = 0;
                 next
             }
             (Phase::Decode, Phase::Prefill) if disengages(i.parked, i.prefill_work) => {

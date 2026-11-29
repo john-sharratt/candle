@@ -243,7 +243,7 @@ impl Scheduler {
         finished.work.sequence_id = view_id;
         self.finish_first_sample(finished, sampled.first, sampled.token);
         // The other half of the round trip the automatic cycle is sized from.
-        self.auto_periods.cost(started.elapsed());
+        self.auto_periods.resume_cost(started.elapsed());
         Resumed::Done
     }
 

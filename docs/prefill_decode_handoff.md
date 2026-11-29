@@ -226,13 +226,17 @@ periods itself (`prefill/handoff/auto.rs`):
   decode is held for prompts. The period ends sooner once nothing is left to
   prefill, so the queue's drain time sizes it.
 - **Decode** for the cycle's flips over `handoff.flip_share`, less the prefill
-  period: `checkpointed × round trip ÷ share − prefill`, between the prefill
-  period and `handoff.max_phase_ms`. Every turn a prefill period checkpoints is
-  checkpointed and resumed once a cycle; the round trip is their measured cost,
-  a running mean. More turns in flight, or dearer flips, make a longer cycle,
-  so the flips stay the same small share of it. Calibration's ~24 turns at a
-  ~29 ms round trip over 0.04 make 17.4 s: 2 s of prefill and 15.4 s of decode,
-  the grid's best.
+  period: `turns × round trip ÷ share − prefill`, between the prefill period
+  and `handoff.max_phase_ms`. Every turn a prefill period checkpoints is
+  checkpointed and resumed once a cycle. `turns` is a running mean of the turns
+  a prefill period checkpoints — one period's count swings, 0 to 18 under
+  calibration, with where the prompts' ends fell in it — and the round trip is
+  a checkpoint's running mean plus a resume's, kept apart so a run of cycles
+  that only resumed does not read a round trip of a resume's few milliseconds.
+  More turns in flight, or dearer flips, make a longer cycle, so the flips stay
+  the same small share of it. Calibration's ~8 turns a cycle at a ~33 ms round
+  trip over 0.015 make 17.6 s: 2 s of prefill and 15.6 s of decode, the grid's
+  best.
 - **Stop** at a decode period's end that leaves nothing checkpointed and
   nothing waiting to prefill: the halves no longer contend. An ingest alone
   (prompts, no decodes) or decodes alone never start it.
@@ -265,7 +269,7 @@ default, blends, and the tuner moves it like any other.
 | `handoff.decode_period_ms` | 0 | 0 – 600000 | A timed decode-only period (§6.2). |
 | `handoff.auto` | 1 | 0 – 1 | 1: the engine starts, sizes and stops the periods (§6.3); 0: the fixed periods or the backlog do. |
 | `handoff.auto_prefill_ms` | 2000 | 100 – 600000 | The longest an automatic prefill period holds background decodes for prompts. |
-| `handoff.flip_share` | 0.04 | 0.005 – 0.5 | The share of an automatic cycle its checkpoints and resumes may cost; sets the cycle's length. |
+| `handoff.flip_share` | 0.015 | 0.005 – 0.5 | The share of an automatic cycle its checkpoints and resumes may cost; sets the cycle's length. |
 | `handoff.engage_ms` | 2000 | 0 – 600000 | How long background prompts and decodes must contend while blending before automatic periods start. |
 
 ## 9. Tests
@@ -294,8 +298,10 @@ default, blends, and the tuner moves it like any other.
   sooner only with nothing left to run in them.
 - An `Urgent` turn blends in every phase and mode.
 
-`prefill/handoff/auto.rs`: calibration's load chooses 15.4 s of decode; the
+`prefill/handoff/auto.rs`: calibration's load chooses 15.6 s of decode; the
 decode period follows the flips' cost between the prefill period and the cap;
+the turns a cycle checkpoints are a running mean; the round trip is a
+checkpoint's mean plus a resume's;
 the halves must contend for the whole engage time, and contend only with
 prompts beside decodes; cycling stops once they no longer contend; the round
 trip follows the measured cost.

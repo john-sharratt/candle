@@ -20,12 +20,13 @@
 
 use std::time::{Duration, Instant};
 
-/// A turn's checkpoint-and-resume round trip before any is measured, ms —
-/// BlackWorld's ~22 ms checkpoint and ~7 ms resume (2026-11-29).
-const SEED_ROUND_TRIP_MS: f64 = 29.0;
+/// A checkpoint's and a resume's cost before any is measured, ms —
+/// BlackWorld's ~22 ms and ~7 ms (2026-11-29).
+const SEED_CHECKPOINT_MS: f64 = 22.0;
+const SEED_RESUME_MS: f64 = 7.0;
 
-/// The weight a new round trip carries in the running mean.
-const ROUND_TRIP_WEIGHT: f64 = 0.2;
+/// The weight a new reading carries in a running mean.
+const WEIGHT: f64 = 0.2;
 
 /// The automatic periods' state.
 #[derive(Debug)]
@@ -35,10 +36,17 @@ pub(in crate::scheduler) struct AutoPeriods {
     /// Since when background prefill and decode have contended while
     /// blending.
     contended_since: Option<Instant>,
-    /// A turn's checkpoint-and-resume round trip, ms, as a running mean.
-    round_trip_ms: f64,
+    /// A checkpoint's cost, ms, as a running mean.
+    checkpoint_ms: f64,
+    /// A resume's cost, ms, as a running mean. Kept apart from the
+    /// checkpoint's: a run of cycles that only resumed would otherwise read a
+    /// round trip of a resume's few milliseconds.
+    resume_ms: f64,
     /// Turns checkpointed in the prefill period now running.
     pub(super) checkpointed: usize,
+    /// Turns a prefill period checkpoints, as a running mean over the cycles:
+    /// one period's count swings with where the prompts' ends fell in it.
+    cycle_turns: Option<f64>,
     /// The decode period chosen when the last prefill period ended, ms.
     pub(super) decode_ms: u64,
 }
@@ -48,21 +56,40 @@ impl AutoPeriods {
         Self {
             engaged: false,
             contended_since: None,
-            round_trip_ms: SEED_ROUND_TRIP_MS,
+            checkpoint_ms: SEED_CHECKPOINT_MS,
+            resume_ms: SEED_RESUME_MS,
             checkpointed: 0,
+            cycle_turns: None,
             decode_ms: 0,
         }
     }
 
-    /// A checkpoint or a resume took `took`: half a round trip.
-    pub(super) fn cost(&mut self, took: Duration) {
-        let round_trip = 2.0 * took.as_secs_f64() * 1000.0;
-        self.round_trip_ms += ROUND_TRIP_WEIGHT * (round_trip - self.round_trip_ms);
+    /// A checkpoint took `took`.
+    pub(super) fn checkpoint_cost(&mut self, took: Duration) {
+        self.checkpoint_ms += WEIGHT * (ms(took) - self.checkpoint_ms);
     }
 
-    /// The round trip as it stands, ms.
+    /// A resume took `took`.
+    pub(super) fn resume_cost(&mut self, took: Duration) {
+        self.resume_ms += WEIGHT * (ms(took) - self.resume_ms);
+    }
+
+    /// A turn's round trip, a checkpoint and a resume, as it stands, ms.
     pub(super) fn round_trip_ms(&self) -> f64 {
-        self.round_trip_ms
+        self.checkpoint_ms + self.resume_ms
+    }
+
+    /// A prefill period ended: fold its checkpoints into the per-cycle mean
+    /// and start the next count. The mean as it now stands.
+    pub(super) fn close_prefill(&mut self) -> f64 {
+        let turns = self.checkpointed as f64;
+        self.checkpointed = 0;
+        let mean = match self.cycle_turns {
+            Some(mean) => mean + WEIGHT * (turns - mean),
+            None => turns,
+        };
+        self.cycle_turns = Some(mean);
+        mean
     }
 
     /// Whether, blending, the halves have now contended for `engage` —
@@ -91,18 +118,22 @@ impl AutoPeriods {
     }
 }
 
-/// The decode period after a prefill period that checkpointed `turns` and
-/// held `prefill_ms`: the cycle's flips — `turns` round trips of
+fn ms(d: Duration) -> f64 {
+    d.as_secs_f64() * 1000.0
+}
+
+/// The decode period after a prefill period that held `prefill_ms`, a cycle
+/// checkpointing `turns`: the cycle's flips — `turns` round trips of
 /// `round_trip_ms` — over `share`, less the prefill period, and never shorter
 /// than the prefill period nor longer than `max_ms`.
 pub(super) fn decode_period(
-    turns: usize,
+    turns: f64,
     round_trip_ms: f64,
     share: f64,
     prefill_ms: u64,
     max_ms: u64,
 ) -> u64 {
-    let cycle = turns as f64 * round_trip_ms / share.max(f64::EPSILON);
+    let cycle = turns * round_trip_ms / share.max(f64::EPSILON);
     let decode = (cycle - prefill_ms as f64).max(0.0) as u64;
     decode.clamp(prefill_ms.min(max_ms), max_ms)
 }
@@ -123,31 +154,46 @@ pub(super) fn disengages(parked: usize, prefill_work: bool) -> bool {
 mod tests {
     use super::*;
 
-    /// **Calibration's load chooses ~15 s of decode**: 24 turns at a 29 ms
-    /// round trip over a 0.04 share is a 17.4 s cycle, less its 2 s of
-    /// prefill.
+    /// **Calibration's load chooses ~15 s of decode**: ~8 turns a cycle at a
+    /// 33 ms round trip over a 0.015 share is a 17.6 s cycle, less its 2 s of
+    /// prefill — BlackWorld, 2026-11-29.
     #[test]
     fn calibration_chooses_fifteen_seconds_of_decode() {
-        assert_eq!(decode_period(24, 29.0, 0.04, 2_000, 60_000), 15_400);
+        assert_eq!(decode_period(8.0, 33.0, 0.015, 2_000, 60_000), 15_600);
     }
 
     /// **More turns make a longer cycle, a dearer flip too**, and the decode
     /// period stays inside the prefill period and the cap.
     #[test]
     fn the_decode_period_follows_the_flips_cost() {
-        assert_eq!(decode_period(48, 29.0, 0.04, 2_000, 60_000), 32_800);
-        assert_eq!(decode_period(24, 58.0, 0.04, 2_000, 60_000), 32_800);
+        assert_eq!(decode_period(16.0, 33.0, 0.015, 2_000, 60_000), 33_200);
+        assert_eq!(decode_period(8.0, 66.0, 0.015, 2_000, 60_000), 33_200);
         assert_eq!(
-            decode_period(1, 29.0, 0.04, 2_000, 60_000),
+            decode_period(0.5, 33.0, 0.015, 2_000, 60_000),
             2_000,
             "the prefill floor"
         );
-        assert_eq!(decode_period(0, 29.0, 0.04, 2_000, 60_000), 2_000);
+        assert_eq!(decode_period(0.0, 33.0, 0.015, 2_000, 60_000), 2_000);
         assert_eq!(
-            decode_period(500, 29.0, 0.04, 2_000, 60_000),
+            decode_period(100.0, 33.0, 0.015, 2_000, 60_000),
             60_000,
             "the cap"
         );
+    }
+
+    /// **The turns a cycle checkpoints are a running mean**: 11, then a
+    /// period that checkpointed none, then 18 read 11, 8.8 and 10.64 — not
+    /// the swing from 11 to 0 to 18 one period's count makes.
+    #[test]
+    fn the_turns_a_cycle_checkpoints_are_a_running_mean() {
+        let mut a = AutoPeriods::new();
+        let mut close = |n: usize| {
+            a.checkpointed = n;
+            a.close_prefill()
+        };
+        assert_eq!(close(11), 11.0);
+        assert!((close(0) - 8.8).abs() < 1e-9);
+        assert!((close(18) - 10.64).abs() < 1e-9);
     }
 
     /// **The halves must contend for the whole engage time**, and a moment
@@ -185,12 +231,21 @@ mod tests {
         assert!(!disengages(0, true));
     }
 
-    /// **The round trip follows what checkpoints and resumes cost**: a
-    /// half-trip of 50 ms moves the 29 ms seed a fifth of the way to 100.
+    /// **The round trip is a checkpoint's mean plus a resume's**, each kept
+    /// apart: a 50 ms checkpoint moves the 22 ms seed a fifth of the way, and
+    /// a run of cheap resumes lowers only the resume's.
     #[test]
-    fn the_round_trip_follows_the_cost() {
+    fn the_round_trip_is_a_checkpoint_plus_a_resume() {
         let mut a = AutoPeriods::new();
-        a.cost(Duration::from_millis(50));
-        assert!((a.round_trip_ms() - (29.0 + 0.2 * 71.0)).abs() < 1e-9);
+        a.checkpoint_cost(Duration::from_millis(50));
+        assert!((a.round_trip_ms() - (27.6 + 7.0)).abs() < 1e-9);
+        for _ in 0..50 {
+            a.resume_cost(Duration::from_millis(3));
+        }
+        assert!(
+            (a.round_trip_ms() - 30.6).abs() < 0.01,
+            "{}",
+            a.round_trip_ms()
+        );
     }
 }
