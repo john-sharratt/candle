@@ -49,9 +49,6 @@ impl Substrate {
         take_keyed(&mut tl.ids.couplings, payload.from_turn, id);
     }
 
-    /// The turns on `timeline` coupled to the tool response that follows them.
-    /// Empty for a timeline that has never made a tool call — every turn is then
-    /// its own exchange.
     /// The engine's trained window, as [`Self::set_trained_window`] last set
     /// it.
     pub fn trained_window(&self) -> Option<usize> {
@@ -73,6 +70,9 @@ impl Substrate {
         self.pool_size = size;
     }
 
+    /// The turns on `timeline` coupled to the tool response that follows them.
+    /// Empty for a timeline that has never made a tool call — every turn is then
+    /// its own exchange.
     pub fn couplings_of(&self, timeline: TimelineId) -> Couplings {
         self.timelines
             .get(&timeline)

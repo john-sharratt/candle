@@ -771,6 +771,54 @@ pub(super) mod tests {
         assert_eq!(sub.inherited_chain(target), vec![target]);
     }
 
+    fn set_fork_point(sub: &mut Substrate, child: TimelineId, at: u32) {
+        let kv = BTreeMap::from([(Substrate::FORKED_AT_KEY.to_string(), at.to_string())]);
+        sub.merge_custom(child, &kv, RecordIdentity::NONE);
+    }
+
+    /// **A fork continues its trunk up to its fork point and no further**
+    /// (`docs/fork_and_merge.md` §11.1): the trunk gives the turns up to and
+    /// including the fork point, the fork every turn of its own, and the trunk
+    /// is the fork's own history — never dropped by the cap, however long.
+    #[test]
+    fn a_fork_continues_its_trunk_up_to_its_fork_point() {
+        let (mut sub, tls) = forked_line(2, Substrate::INHERITED_CHAIN_TOKEN_CAP * 2);
+        let (trunk, fork) = (tls[0], tls[1]);
+        for _ in 0..4 {
+            sub.append_with_blocks(trunk, 10, 0, 1);
+        }
+        assert_eq!(
+            sub.inherited_chain(fork),
+            vec![fork],
+            "a lineage over the cap is dropped"
+        );
+        assert_eq!(sub.fork_point(fork), None);
+
+        set_fork_point(&mut sub, fork, 2);
+        assert_eq!(sub.fork_point(fork), Some(TurnIndex(2)));
+        assert_eq!(
+            sub.inherited_chain(fork),
+            vec![trunk, fork],
+            "a trunk is never capped"
+        );
+        assert_eq!(
+            sub.inherited_bounds(fork),
+            vec![(trunk, Some(3)), (fork, None)],
+            "the trunk's turns 0..=2, the fork's all"
+        );
+        assert_eq!(sub.continued_timelines(fork), vec![fork, trunk]);
+        assert_eq!(sub.continued_timelines(trunk), vec![trunk]);
+    }
+
+    /// A fork point recorded with no parent continues nothing.
+    #[test]
+    fn a_fork_point_with_no_parent_is_none() {
+        let (_layer, _group, tl, mut sub) = make_timeline();
+        set_fork_point(&mut sub, tl, 3);
+        assert_eq!(sub.fork_point(tl), None);
+        assert_eq!(sub.continued_timelines(tl), vec![tl]);
+    }
+
     /// `forked_from` is durable, user-visible metadata, so the walk must not
     /// trust it to be acyclic — a cycle would otherwise hang every projection.
     #[test]

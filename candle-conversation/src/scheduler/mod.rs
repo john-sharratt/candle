@@ -67,6 +67,7 @@ mod creep_slice;
 mod decode;
 mod detached;
 mod diag;
+mod elevate_turns;
 mod warm_split;
 
 mod ephemeral_fork;
@@ -115,6 +116,7 @@ pub(crate) mod projection_assembler;
 mod projection_identity;
 mod rates_store;
 mod recurrent_park;
+mod recurrent_snapshot;
 mod relief_pacing;
 pub mod relief_trace;
 mod remote_arena;

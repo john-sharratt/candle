@@ -462,6 +462,15 @@ pub(crate) enum SchedulerRequest {
         response_tx: Sender<Result<bool, ConversationError>>,
     },
 
+    /// Write a slot's live recurrent memory as its timeline's snapshot at
+    /// `turn_index` — after a merge has changed the memory without sealing a
+    /// turn. Replies `Ok(false)` when there is no memory to write.
+    SnapshotRecurrent {
+        sequence_id: SequenceId,
+        turn_index: u32,
+        response_tx: Sender<Result<bool, ConversationError>>,
+    },
+
     /// Prefill an ordered token stream on a throwaway slot and hand back the
     /// recurrent state it produced — the **branch checkpoint pass**.
     ///
@@ -779,6 +788,17 @@ pub(crate) enum SchedulerRequest {
         response_tx: Sender<Result<usize, ConversationError>>,
     },
 
+    /// Lift `turns` into the hot tier from whichever tier holds them, so a
+    /// caller can take their K/V by reference — a merge re-recording a fork's
+    /// turns and its trunk's tail (`docs/fork_and_merge.md` §5.2). Runs here
+    /// because the warm ring and cold stager the lift uses are this thread's.
+    /// Replies with how many of the turns hold a resident copy after it.
+    ElevateTurns {
+        conversation: Conversation,
+        turns: Vec<TurnKey>,
+        response_tx: Sender<usize>,
+    },
+
     /// Nothing to do — wake the loop so it looks around.
     ///
     /// **Guest work needs this and nothing else does.** An idle scheduler parks
@@ -856,6 +876,8 @@ impl SchedulerRequest {
             Self::WarmIngestSlice { .. } => "req:warm_ingest_slice",
             Self::ScanGroupVotes { .. } => "req:scan_group_votes",
             Self::DemoteTimelinesHot { .. } => "req:demote_timelines_hot",
+            Self::ElevateTurns { .. } => "req:elevate_turns",
+            Self::SnapshotRecurrent { .. } => "req:snapshot_recurrent",
             Self::Wake => "req:wake",
             Self::Settle { .. } => "req:settle",
             Self::Shutdown => "req:shutdown",

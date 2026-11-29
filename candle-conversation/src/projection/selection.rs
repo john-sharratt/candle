@@ -73,6 +73,10 @@ pub(super) const LINEAGE_RANK_STEP: f32 = 1e-3;
 ///   - `Some(n)` — bounded phase-2 pass; trim to fit `n` tokens per the
 ///     rule's trim policy
 /// - `token_counts` — closure mapping `TurnKey → token count`
+/// - `own` — the timelines that are the target's own history: the target and
+///   each ancestor it continues from a fork point
+///   (`ContentResolver::own_timelines`). A turn on any other timeline is the
+///   target's lineage. Empty: every turn is the target's own.
 ///
 /// # Trim policy under budget
 ///
@@ -93,7 +97,7 @@ pub fn apply_selection(
     turns: &[(TurnKey, f32)],
     budget_tokens: Option<usize>,
     token_counts: &dyn Fn(TurnKey) -> usize,
-    own_timeline: Option<TimelineId>,
+    own: &[TimelineId],
 ) -> Vec<TurnKey> {
     match rule {
         SelectionRule::AlwaysVisible => {
@@ -111,9 +115,7 @@ pub fn apply_selection(
         // conversations sized by its own budget (`project::working_set_picks`);
         // it never reaches a per-turn rule.
         SelectionRule::WorkingSet { .. } => Vec::new(),
-        SelectionRule::Birth { window } => {
-            select_by_birth(*window, turns, token_counts, own_timeline)
-        }
+        SelectionRule::Birth { window } => select_by_birth(*window, turns, token_counts, own),
         SelectionRule::Sequence {
             recent,
             historical_top_k,
@@ -126,8 +128,21 @@ pub fn apply_selection(
             turns,
             budget_tokens,
             token_counts,
-            own_timeline,
+            own,
         ),
+    }
+}
+
+/// `turns` split into the target's lineage and its own history (`own`, see
+/// [`apply_selection`]), each in the order given.
+fn split_lineage<T: Copy>(
+    turns: &[T],
+    key: impl Fn(&T) -> TurnKey,
+    own: &[TimelineId],
+) -> (Vec<T>, Vec<T>) {
+    match own.is_empty() {
+        true => (Vec::new(), turns.to_vec()),
+        false => turns.iter().partition(|t| !own.contains(&key(t).timeline)),
     }
 }
 
@@ -239,15 +254,10 @@ fn select_by_birth(
     window: usize,
     turns: &[(TurnKey, f32)],
     token_counts: &dyn Fn(TurnKey) -> usize,
-    own_timeline: Option<TimelineId>,
+    own_timelines: &[TimelineId],
 ) -> Vec<TurnKey> {
-    let (lineage, own): (Vec<TurnKey>, Vec<TurnKey>) = match own_timeline {
-        Some(tl) => turns
-            .iter()
-            .map(|(k, _)| *k)
-            .partition(|k| k.timeline != tl),
-        None => (Vec::new(), turns.iter().map(|(k, _)| *k).collect()),
-    };
+    let keys: Vec<TurnKey> = turns.iter().map(|(k, _)| *k).collect();
+    let (lineage, own) = split_lineage(&keys, |k| *k, own_timelines);
     let mut left = window.saturating_sub(lineage.iter().map(|&k| token_counts(k)).sum());
     let mut from = own.len().saturating_sub(1);
     for i in (0..from).rev() {
@@ -275,7 +285,7 @@ fn select_conversation(
     turns: &[(TurnKey, f32)],
     budget_tokens: Option<usize>,
     token_counts: &dyn Fn(TurnKey) -> usize,
-    own_timeline: Option<TimelineId>,
+    own_timelines: &[TimelineId],
 ) -> Vec<TurnKey> {
     // **Inherited turns are scored from a base, all the way up the ancestry**
     // (`docs/hit_driven_projection.md` §8.2).
@@ -291,10 +301,11 @@ fn select_conversation(
     // reading — whose score its hits have lifted — outlasts one it does not.
     //
     // The count is bounded by `Substrate::INHERITED_CHAIN_TOKEN_CAP`.
-    let (inherited, own): (Vec<(TurnKey, f32)>, Vec<(TurnKey, f32)>) = match own_timeline {
-        Some(own_tl) => turns.iter().partition(|(key, _)| key.timeline != own_tl),
-        None => (Vec::new(), turns.to_vec()),
-    };
+    //
+    // A trunk the target continues from a fork point is no lineage: its turns
+    // are the conversation itself, ranked with the target's own by recency and
+    // score (`docs/fork_and_merge.md` §11.1).
+    let (inherited, own) = split_lineage(turns, |(k, _)| *k, own_timelines);
     // Ties at the base would trim by key, last first — the nearest ancestor
     // and every document's tail. A whisker per ancestor, nearest highest,
     // makes the trim take the oldest ancestor first and whole, as the chain's
@@ -454,12 +465,12 @@ mod tests {
         let mut want_sorted = want.clone();
         want_sorted.sort();
         assert_eq!(
-            apply_selection(&birth, 0.0, &turns, None, &tc, Some(own())),
+            apply_selection(&birth, 0.0, &turns, None, &tc, &[own()]),
             want_sorted
         );
         // A budget of one turn changes nothing: the window is fixed.
         assert_eq!(
-            apply_selection(&birth, 0.0, &turns, Some(10), &tc, Some(own())),
+            apply_selection(&birth, 0.0, &turns, Some(10), &tc, &[own()]),
             want_sorted
         );
         // A window smaller than the lineage still holds the current exchange.
@@ -467,10 +478,10 @@ mod tests {
         let mut only = vec![t(3), anc(9, 0)];
         only.sort();
         assert_eq!(
-            apply_selection(&tight, 0.0, &turns, None, &tc, Some(own())),
+            apply_selection(&tight, 0.0, &turns, None, &tc, &[own()]),
             only
         );
-        assert!(apply_selection(&birth, 0.0, &[], None, &tc, Some(own())).is_empty());
+        assert!(apply_selection(&birth, 0.0, &[], None, &tc, &[own()]).is_empty());
     }
 
     /// An inherited turn survives even with a zero score and no seat in the
@@ -495,7 +506,7 @@ mod tests {
             &turns,
             None,
             &tc,
-            Some(own()),
+            &[own()],
         );
         assert!(
             r.contains(&anc(9, 0)),
@@ -525,7 +536,7 @@ mod tests {
             &turns,
             None,
             &tc,
-            Some(own()),
+            &[own()],
         );
         for a in [anc(7, 0), anc(8, 0), anc(9, 0)] {
             assert!(r.contains(&a), "ancestor {a:?} dropped from {r:?}");
@@ -544,14 +555,14 @@ mod tests {
             lineage_base: LINEAGE_BASE,
         };
         let turns = vec![(anc(9, 0), 0.0), (t(0), 2_400.0), (t(1), 0.9)];
-        let r = apply_selection(&rule, 0.0, &turns, Some(20), &tc, Some(own()));
+        let r = apply_selection(&rule, 0.0, &turns, Some(20), &tc, &[own()]);
         assert_eq!(
             r,
             vec![t(0), t(1)],
             "the stronger turn takes the seat: {r:?}"
         );
         let turns = vec![(anc(9, 0), 0.0), (t(0), 600.0), (t(1), 0.9)];
-        let r = apply_selection(&rule, 0.0, &turns, Some(20), &tc, Some(own()));
+        let r = apply_selection(&rule, 0.0, &turns, Some(20), &tc, &[own()]);
         assert!(r.contains(&anc(9, 0)) && !r.contains(&t(0)), "{r:?}");
     }
 
@@ -574,7 +585,7 @@ mod tests {
             historical_top_k: 0,
             lineage_base: LINEAGE_BASE,
         };
-        let r = apply_selection(&rule, 0.0, &turns, Some(50), &tc, Some(own()));
+        let r = apply_selection(&rule, 0.0, &turns, Some(50), &tc, &[own()]);
         assert_eq!(
             r,
             vec![t(0), anc(8, 0), anc(8, 1), anc(9, 0), anc(9, 1)],
@@ -597,7 +608,7 @@ mod tests {
             // Room for the ancestor and the recent turn only.
             Some(20),
             &tc,
-            Some(own()),
+            &[own()],
         );
         assert!(r.contains(&anc(9, 0)), "lineage kept under budget: {r:?}");
         assert!(r.contains(&t(2)), "recent window kept under budget: {r:?}");
@@ -615,12 +626,50 @@ mod tests {
             lineage_base: LINEAGE_BASE,
         };
         // Room for two of the 10-token turns.
-        let r = apply_selection(&rule, 0.0, &turns, Some(25), &tc, Some(own()));
+        let r = apply_selection(&rule, 0.0, &turns, Some(25), &tc, &[own()]);
         assert_eq!(r, vec![t(2), t(3)]);
-        let r = apply_selection(&rule, 0.0, &turns, Some(5), &tc, Some(own()));
+        let r = apply_selection(&rule, 0.0, &turns, Some(5), &tc, &[own()]);
         assert_eq!(r, vec![t(3)], "the newest turn is the exchange itself");
-        let r = apply_selection(&rule, 0.0, &turns, None, &tc, Some(own()));
+        let r = apply_selection(&rule, 0.0, &turns, None, &tc, &[own()]);
         assert_eq!(r.len(), 4, "no budget, no trim");
+    }
+
+    /// **A trunk the target continues is its own history, not a lineage**:
+    /// its unscored turns are not pinned at the base — the recent window and
+    /// the scored history decide them, across both timelines, as one
+    /// conversation (`docs/fork_and_merge.md` §11.1).
+    #[test]
+    fn a_continued_trunk_is_selected_as_the_conversations_own() {
+        // The trunk is minted before any fork of it, so its id is the lower.
+        let (trunk_tl, fork_tl) = (TimelineId::for_test(9), TimelineId::for_test(20));
+        let trunk = |n: u32| TurnKey::new(trunk_tl, TurnIndex(n));
+        let fork = |n: u32| TurnKey::new(fork_tl, TurnIndex(n));
+        let turns = vec![
+            (trunk(0), 0.0),
+            (trunk(1), 0.0),
+            (trunk(2), 0.7),
+            (trunk(3), 0.0),
+            (fork(0), 0.0),
+            (fork(1), 0.0),
+        ];
+        let rule = SelectionRule::Sequence {
+            recent: 3,
+            historical_top_k: 4,
+            lineage_base: LINEAGE_BASE,
+        };
+        let continued = apply_selection(&rule, 0.0, &turns, None, &tc, &[fork_tl, trunk_tl]);
+        assert_eq!(
+            continued,
+            vec![trunk(2), trunk(3), fork(0), fork(1)],
+            "the last three across the trunk and the fork, and the trunk's one scored turn"
+        );
+        let lineage = apply_selection(&rule, 0.0, &turns, None, &tc, &[fork_tl]);
+        assert!(
+            [trunk(0), trunk(1), trunk(2), trunk(3)]
+                .iter()
+                .all(|k| lineage.contains(k)),
+            "as a lineage, every trunk turn is pinned: {lineage:?}"
+        );
     }
 
     /// With no target timeline every turn is treated as the conversation's
@@ -638,7 +687,7 @@ mod tests {
             &turns,
             None,
             &tc,
-            None,
+            &[],
         );
         assert_eq!(r, vec![t(2)], "only the recent window survives: {r:?}");
     }
@@ -646,14 +695,14 @@ mod tests {
     #[test]
     fn always_visible_all_pass() {
         let turns = vec![(t(0), 0.5), (t(1), 0.8), (t(2), 0.3)];
-        let r = apply_selection(&SelectionRule::AlwaysVisible, 0.0, &turns, None, &tc, None);
+        let r = apply_selection(&SelectionRule::AlwaysVisible, 0.0, &turns, None, &tc, &[]);
         assert_eq!(r, vec![t(0), t(1), t(2)]);
     }
 
     #[test]
     fn always_visible_threshold_filters() {
         let turns = vec![(t(0), 0.5), (t(1), 0.8), (t(2), 0.1)];
-        let r = apply_selection(&SelectionRule::AlwaysVisible, 0.3, &turns, None, &tc, None);
+        let r = apply_selection(&SelectionRule::AlwaysVisible, 0.3, &turns, None, &tc, &[]);
         assert_eq!(r, vec![t(0), t(1)]);
     }
 
@@ -667,7 +716,7 @@ mod tests {
             &turns,
             Some(20),
             &tc,
-            None,
+            &[],
         );
         assert_eq!(r, vec![t(0), t(1)]);
     }
@@ -682,12 +731,12 @@ mod tests {
     #[test]
     fn zero_score_is_never_selectable_by_evidence_rules() {
         let turns = vec![(t(0), 0.0), (t(1), 0.0), (t(2), 0.0)];
-        let r = apply_selection(&SelectionRule::TopK { k: 3 }, 0.0, &turns, None, &tc, None);
+        let r = apply_selection(&SelectionRule::TopK { k: 3 }, 0.0, &turns, None, &tc, &[]);
         assert!(
             r.is_empty(),
             "TopK over all-zero scores must select nothing"
         );
-        let r = apply_selection(&SelectionRule::Single, 0.0, &turns, None, &tc, None);
+        let r = apply_selection(&SelectionRule::Single, 0.0, &turns, None, &tc, &[]);
         assert!(
             r.is_empty(),
             "Single over all-zero scores must select nothing"
@@ -695,7 +744,7 @@ mod tests {
 
         // Mixed: only the evidenced member seats.
         let turns = vec![(t(0), 0.0), (t(1), 0.4), (t(2), 0.0)];
-        let r = apply_selection(&SelectionRule::TopK { k: 3 }, 0.0, &turns, None, &tc, None);
+        let r = apply_selection(&SelectionRule::TopK { k: 3 }, 0.0, &turns, None, &tc, &[]);
         assert_eq!(r, vec![t(1)]);
 
         // Sequence: the historical seats are evidence-ranked too — all-zero
@@ -706,7 +755,7 @@ mod tests {
             historical_top_k: 2,
             lineage_base: LINEAGE_BASE,
         };
-        let r = apply_selection(&rule, 0.0, &turns, None, &tc, None);
+        let r = apply_selection(&rule, 0.0, &turns, None, &tc, &[]);
         assert_eq!(
             r,
             vec![t(3)],
@@ -715,14 +764,14 @@ mod tests {
 
         // ...while an evidenced older turn still earns a historical seat.
         let turns = vec![(t(0), 0.0), (t(1), 0.4), (t(2), 0.0), (t(3), 0.0)];
-        let r = apply_selection(&rule, 0.0, &turns, None, &tc, None);
+        let r = apply_selection(&rule, 0.0, &turns, None, &tc, &[]);
         assert_eq!(r, vec![t(1), t(3)]);
     }
 
     #[test]
     fn top_k_basic() {
         let turns = vec![(t(0), 0.3), (t(1), 0.9), (t(2), 0.6)];
-        let r = apply_selection(&SelectionRule::TopK { k: 2 }, 0.0, &turns, None, &tc, None);
+        let r = apply_selection(&SelectionRule::TopK { k: 2 }, 0.0, &turns, None, &tc, &[]);
         // top 2: t(1)=0.9, t(2)=0.6 → emission insertion order
         assert_eq!(r, vec![t(1), t(2)]);
     }
@@ -730,14 +779,14 @@ mod tests {
     #[test]
     fn top_k_ties_earlier_wins() {
         let turns = vec![(t(0), 0.7), (t(1), 0.7), (t(2), 0.7)];
-        let r = apply_selection(&SelectionRule::TopK { k: 2 }, 0.0, &turns, None, &tc, None);
+        let r = apply_selection(&SelectionRule::TopK { k: 2 }, 0.0, &turns, None, &tc, &[]);
         assert_eq!(r, vec![t(0), t(1)]);
     }
 
     #[test]
     fn top_k_threshold_gate() {
         let turns = vec![(t(0), 0.9), (t(1), 0.1), (t(2), 0.8)];
-        let r = apply_selection(&SelectionRule::TopK { k: 3 }, 0.5, &turns, None, &tc, None);
+        let r = apply_selection(&SelectionRule::TopK { k: 3 }, 0.5, &turns, None, &tc, &[]);
         assert_eq!(r, vec![t(0), t(2)]);
     }
 
@@ -751,7 +800,7 @@ mod tests {
             &turns,
             Some(20),
             &tc,
-            None,
+            &[],
         );
         assert_eq!(r, vec![t(0), t(1)]);
     }
@@ -759,14 +808,14 @@ mod tests {
     #[test]
     fn single_picks_highest() {
         let turns = vec![(t(0), 0.3), (t(1), 0.9), (t(2), 0.6)];
-        let r = apply_selection(&SelectionRule::Single, 0.0, &turns, None, &tc, None);
+        let r = apply_selection(&SelectionRule::Single, 0.0, &turns, None, &tc, &[]);
         assert_eq!(r, vec![t(1)]);
     }
 
     #[test]
     fn single_tie_lower_index_wins() {
         let turns = vec![(t(0), 0.7), (t(1), 0.7)];
-        let r = apply_selection(&SelectionRule::Single, 0.0, &turns, None, &tc, None);
+        let r = apply_selection(&SelectionRule::Single, 0.0, &turns, None, &tc, &[]);
         assert_eq!(r, vec![t(0)]);
     }
 
@@ -774,14 +823,14 @@ mod tests {
     fn single_budget_overflow_drops() {
         let turns = vec![(t(0), 0.9)];
         let tc_big = |_: TurnKey| 100usize;
-        let r = apply_selection(&SelectionRule::Single, 0.0, &turns, Some(50), &tc_big, None);
+        let r = apply_selection(&SelectionRule::Single, 0.0, &turns, Some(50), &tc_big, &[]);
         assert!(r.is_empty());
     }
 
     #[test]
     fn single_threshold_all_below() {
         let turns = vec![(t(0), 0.3), (t(1), 0.1)];
-        let r = apply_selection(&SelectionRule::Single, 0.5, &turns, None, &tc, None);
+        let r = apply_selection(&SelectionRule::Single, 0.5, &turns, None, &tc, &[]);
         assert!(r.is_empty());
     }
 
@@ -798,7 +847,7 @@ mod tests {
             historical_top_k: 1,
             lineage_base: LINEAGE_BASE,
         };
-        let r = apply_selection(&rule, 0.5, &turns, None, &tc, None);
+        let r = apply_selection(&rule, 0.5, &turns, None, &tc, &[]);
         // t(0) below threshold, t(1) top-1 historical, t(2)+t(3) inviolate
         assert_eq!(r, vec![t(1), t(2), t(3)]);
     }
@@ -818,7 +867,7 @@ mod tests {
         };
         // 4 * 10 = 40; budget 30; inviolate = 20; remaining for historical = 10
         // historical: t(0) 10 tokens fits, t(1) would be 20 total → drop t(1)
-        let r = apply_selection(&rule, 0.0, &turns, Some(30), &tc, None);
+        let r = apply_selection(&rule, 0.0, &turns, Some(30), &tc, &[]);
         assert_eq!(r, vec![t(0), t(2), t(3)]);
     }
 
@@ -831,7 +880,7 @@ mod tests {
             historical_top_k: 1,
             lineage_base: LINEAGE_BASE,
         };
-        let r = apply_selection(&rule, 0.0, &turns, Some(5), &tc, None);
+        let r = apply_selection(&rule, 0.0, &turns, Some(5), &tc, &[]);
         assert_eq!(r, vec![t(1)]);
     }
 
@@ -848,7 +897,7 @@ mod tests {
             historical_top_k: 2,
             lineage_base: LINEAGE_BASE,
         };
-        let r = apply_selection(&rule, 0.0, &turns, None, &tc, None);
+        let r = apply_selection(&rule, 0.0, &turns, None, &tc, &[]);
         // Must be insertion order: t(0), t(1), t(2), t(3)
         assert_eq!(r, vec![t(0), t(1), t(2), t(3)]);
     }

@@ -323,6 +323,14 @@ pub trait ContentResolver {
     fn timeline_turns(&self, _timeline: TimelineId) -> Vec<TurnKey> {
         Vec::new()
     }
+
+    /// The timelines that are `target`'s own history: `target`, and each
+    /// ancestor it continues from a fork point
+    /// (`Substrate::continued_timelines`) — what a selection ranks as the
+    /// conversation itself rather than as a lineage. Default: `target` alone.
+    fn own_timelines(&self, target: TimelineId) -> Vec<TimelineId> {
+        vec![target]
+    }
 }
 
 /// Group-keyed [`ContentResolver`] over a bare [`Substrate`].

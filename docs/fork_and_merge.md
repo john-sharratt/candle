@@ -260,7 +260,7 @@ What the code does today, against each thing the design relies on.
 
 | The design relies on | The code | Holds? |
 |---|---|---|
-| Forking at a sealed turn, never a running one | `Sequence::fork_onto` refuses a fork with a turn in flight: "the parent's per-sequence state is ahead of its sealed K/V" | **yes** — already the rule |
+| Forking at a sealed turn, never a running one | `Sequence::fork_onto` refuses a fork that takes the parent's live state with a turn in flight: "the parent's per-sequence state is ahead of its sealed K/V". A fork onto another timeline takes only what is sealed, so it is taken with the trunk mid-turn | **yes** |
 | The fork's recurrent buffer is the last sealed turn's | a timeline keeps its own sealed recurrent snapshot, which `fork_resuming` and `create_sequence` restore from; a same-timeline fork takes the parent's live state device-to-device, only at a boundary | **yes** |
 | A fork that carries the trunk's history and seals turns of its own | `Sequence::fork` / `fork_at` mint a fresh timeline that **inherits nothing** (`InheritsHistory::No`): the child "projects the system prompt and nothing else". History comes only through lineage (`forked_from`, `Substrate::inherited_chain`), which inherits the parent's **whole** timeline — no fork point — under a 64K-token cap (`INHERITED_CHAIN_TOKEN_CAP`): a parent over it is dropped whole. The phone's decision fork (`UnsealedAsker`) seals nothing and cannot resume | **no** — a new kind of fork is needed (§11.1) |
 | Merging a fork's turns by reference, no K/V recomputed | `Substrate::adopt_turn` re-records a turn onto another timeline by reference to the same content-addressed chunks, its layout and block range kept, the seams live, the provenance signatures and QSA page re-keyed. Proven in the code ingest (`Sequence::splice_scope_turns`), whose scope forks overlap in position — each encoded after one base — and are spliced one after another | **yes**, and the ingest shows overlapping encoded positions read well. But it is shaped for the ingest: it marks the adopted turn `evict_when_cold`, and needs the source hot (a splice source) |
@@ -311,6 +311,25 @@ chunks.
   moved, and their new indices, so a restart finishes or redoes it.
 - **The adopt is the trunk's own**: not marked `evict_when_cold` — the ingest's
   choice — and taken while the fork is still a splice source.
+- **As built** (`Sequence::fork_continuing`, `Sequence::merge_fork`,
+  `conversation/sequence_merge.rs`):
+  - The record (`MergeRecord`, the trunk's `merging` metadata) holds the fork,
+    the trunk's turn count when the merge began, the first turn after the base
+    and how many turns are placed. Placements land in a fixed order from that
+    count, so the trunk's turn count says how far a merge got, and
+    `finish_pending_merge` takes it up from there.
+  - Order: the fork's turns; the memory's catch-up over them (§11.5); the
+    trunk's tail after them; every other fork based on a moved turn
+    re-pointed at its copy; the tail's originals retired; the live memory
+    written as the snapshot of the new head; the record cleared; the fork
+    tombstoned.
+  - A turn to place is taken from its hot or warm copy (`adopt_own_turn`); a
+    cold one — every turn after a restart — is lifted first
+    (`SchedulerRequest::ElevateTurns`). One that cannot be lifted fails the
+    merge with the record standing.
+  - A fork that sealed nothing is tombstoned and places nothing.
+  - The fork is durable (not transient) so it resumes after a restart; it is a
+    splice source, so its hot copies stay until it is merged.
 
 ### 11.3 The trunk keeps everything, and does not roll
 
@@ -346,6 +365,19 @@ tail after the range while the memory takes the range in last; that order
 mismatch is the one §9's test must show does no harm. If it does harm, the
 exact form needs the base's buffer pinned per live fork, and eviction told
 never to drop a recurrent buffer at or after a live fork's base.
+
+The merge seals no turn, so the snapshot the trunk sealed last has not taken
+the fork in and may name a turn the rebase retired: a restart would install it
+under K/V that holds the fork. The merge therefore writes the live memory as
+the snapshot of the trunk's new head (`SchedulerRequest::SnapshotRecurrent`).
+A merge taken up after a restart runs the catch-up again unless that snapshot
+already stands at the merge's head.
+
+A fork's memory is the trunk's one snapshot, so a fork made while the trunk
+sealed another turn finds a snapshot past the base it recorded. With nothing
+of its own sealed, its base moves to that turn when the snapshot is installed
+(`fork_point_matches`), and K/V and memory agree again; a fork with turns of
+its own is never seeded through its trunk.
 
 ### 11.6 The first test, made exact
 

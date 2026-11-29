@@ -276,9 +276,11 @@ impl Drop for Sequence {
     }
 }
 
+mod merge_record;
 mod sequence_construction;
 mod sequence_fork;
 mod sequence_ingest;
+mod sequence_merge;
 mod sequence_prefilled;
 mod sequence_sections;
 mod turn_submitter;
@@ -296,9 +298,11 @@ mod tests_turn_assembly;
 #[cfg(test)]
 mod tests_windowing;
 
+pub use merge_record::{MergeRecord, MERGING_KEY};
 pub use probe_assembly::*;
 pub(crate) use sequence_construction::*;
 pub use sequence_ingest::*;
 use sequence_lifecycle::*;
+pub use sequence_merge::Merged;
 use sequence_sections::*;
 pub(crate) use window_slices::*;

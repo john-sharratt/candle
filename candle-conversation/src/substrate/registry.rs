@@ -198,6 +198,13 @@ impl Substrate {
     /// `splice_source_timelines` pin failed.
     pub const FORKED_FROM_KEY: &'static str = "forked_from";
 
+    /// Metadata key under which a child records the parent turn it was forked
+    /// at (`docs/fork_and_merge.md` §4, §11.1): it **continues** its parent up
+    /// to and including that turn and no further — a fork of a character's
+    /// trunk at its last sealed turn. A child that records none inherits its
+    /// parent whole, as a priming chain's link does.
+    pub const FORKED_AT_KEY: &'static str = "forked_at";
+
     /// The `forked_from` value that names no timeline but **the seed**: the
     /// priming chain's end as the member reading it holds it ([`Self::seed`]).
     ///
@@ -326,6 +333,59 @@ impl Substrate {
             })
             .map(|(tl, _)| *tl)
             .collect()
+    }
+
+    /// The parent turn `tl` was forked at, when it continues its parent from a
+    /// fork point ([`Self::FORKED_AT_KEY`]) — `None` for a child that inherits
+    /// its parent whole, or records no parent.
+    pub fn fork_point(&self, tl: TimelineId) -> Option<TurnIndex> {
+        self.parent_timeline(tl)?;
+        self.timelines
+            .get(&tl)?
+            .custom
+            .get(Self::FORKED_AT_KEY)?
+            .parse()
+            .ok()
+            .map(TurnIndex)
+    }
+
+    /// `tl`'s inherited chain ([`Self::inherited_chain`]), oldest first, each
+    /// link with how many of its turns it contributes: up to and including the
+    /// fork point its child continues it from, or every turn (`None`) — the
+    /// target's own, and a link its child inherits whole.
+    pub fn inherited_bounds(&self, tl: TimelineId) -> Vec<(TimelineId, Option<u32>)> {
+        let chain = self.inherited_chain(tl);
+        chain
+            .iter()
+            .enumerate()
+            .map(|(i, link)| {
+                let bound = chain
+                    .get(i + 1)
+                    .and_then(|child| self.fork_point(*child))
+                    .map(|at| at.0 + 1);
+                (*link, bound)
+            })
+            .collect()
+    }
+
+    /// The timelines that are `tl`'s own history: `tl`, and each ancestor it
+    /// continues from a fork point, nearest first — a fork's trunk, and the
+    /// trunk's own trunk. Their turns are selected as `tl`'s own conversation
+    /// (its recent window and its scored history), never as a lineage pinned at
+    /// its base: a trunk is the conversation itself, continued.
+    pub fn continued_timelines(&self, tl: TimelineId) -> Vec<TimelineId> {
+        let mut own = vec![tl];
+        let mut cursor = tl;
+        while self.fork_point(cursor).is_some() {
+            match self.parent_timeline(cursor) {
+                Some(parent) if !own.contains(&parent) => {
+                    own.push(parent);
+                    cursor = parent;
+                }
+                _ => break,
+            }
+        }
+        own
     }
 
     /// Whether `ancestor` is `tl` or lies anywhere on its `forked_from`
@@ -665,6 +725,10 @@ impl Substrate {
     ///
     /// The target itself is always present, even when it alone exceeds the
     /// budget: a conversation never loses its own turns to an inherited one.
+    /// Nor does a fork lose the trunk it continues: a parent its child
+    /// continues from a fork point ([`Self::FORKED_AT_KEY`]) is the child's own
+    /// history, far past any cap, and charged nothing against it — its window
+    /// is the selection's (`docs/fork_and_merge.md` §11.1).
     pub fn inherited_chain(&self, tl: TimelineId) -> Vec<TimelineId> {
         let mut chain = vec![tl];
         let mut seen: HashSet<TimelineId> = HashSet::from([tl]);
@@ -682,11 +746,14 @@ impl Substrate {
                 );
                 break;
             }
-            let cost = self
-                .timeline_token_totals
-                .get(&parent)
-                .copied()
-                .unwrap_or(0);
+            let cost = match self.fork_point(cursor) {
+                Some(_) => 0,
+                None => self
+                    .timeline_token_totals
+                    .get(&parent)
+                    .copied()
+                    .unwrap_or(0),
+            };
             if cost > budget {
                 tracing::warn!(
                     timeline = tl.raw(),

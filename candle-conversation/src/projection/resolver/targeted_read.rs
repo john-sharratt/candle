@@ -113,11 +113,20 @@ impl<'a> ContentResolver for TargetedRead<'a> {
             // The dialogue's working set is NOT here: it sits in its own
             // layers' groups (`working_set_members`), so this group holds the
             // lineage and the conversation's own turns only.
+            //
+            // A link its child continues from a fork point gives its turns up
+            // to that point and no further: a fork of a trunk knows the trunk
+            // as it was sealed when the fork was made, never what the trunk
+            // went on to do (`docs/fork_and_merge.md` §4).
             return self
                 .read
-                .inherited_chain(self.target.timeline)
+                .inherited_bounds(self.target.timeline)
                 .into_iter()
-                .flat_map(turns_of)
+                .flat_map(|(tl, bound)| {
+                    let total = Substrate::turn_count(&self.read, tl);
+                    let end = bound.map_or(total, |b| b.min(total));
+                    (0..end).map(move |i| TurnKey::new(tl, TurnIndex(i)))
+                })
                 .collect();
         }
         // The same scope the belief scan applied: what was never scored for
@@ -381,5 +390,9 @@ impl<'a> ContentResolver for TargetedRead<'a> {
         (0..Substrate::turn_count(&self.read, timeline))
             .map(|i| TurnKey::new(timeline, TurnIndex(i)))
             .collect()
+    }
+
+    fn own_timelines(&self, target: TimelineId) -> Vec<TimelineId> {
+        self.read.continued_timelines(target)
     }
 }

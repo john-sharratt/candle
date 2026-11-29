@@ -14,23 +14,6 @@ use super::prefix_state::run_state;
 use super::*;
 use crate::scheduler::exported_state::SharedState;
 
-/// One code scope to ingest in parallel — the `(user, assistant)` pair a single
-/// A client-side conversation handle.
-///
-/// Manages turn history and submits GPU work to the scheduler via channel.
-/// One turn at a time per conversation (`turn_in_flight` guard).
-///
-/// # Usage
-///
-/// ```ignore
-/// // Blocking:
-/// let response = conv.send("hello")?;
-///
-/// // Streaming:
-/// let handle = conv.submit_turn("hello")?;
-/// for event in handle.stream() { /* ... */ }
-/// conv.finish_turn(&response);
-/// ```
 /// Whether a fork's target timeline already carries the parent's turns.
 ///
 /// Not a mode — a fact about the timeline, and the thing that decides whether
@@ -408,7 +391,8 @@ impl Sequence {
         // conversation's timeline, must keep the state `create_sequence`
         // restored from that timeline's own sealed snapshot.
         let inherits = fork_inherits_history(self.target.timeline, fork_timeline);
-        // **A fork must be taken at a sealed boundary.**
+        // **A fork that takes the parent's live state must be taken at a sealed
+        // boundary.**
         //
         // The child's spliced K/V covers the parent's history *as sealed*. A
         // parent with a turn in flight has advanced its per-sequence state past
@@ -418,7 +402,11 @@ impl Sequence {
         // the same rule the view carve obeys automatically by being taken at
         // the turn boundary; the difference is only that a user-facing fork
         // needs an error where the internal one has an invariant.
-        if self.turn_in_flight {
+        //
+        // A fork onto another timeline takes nothing live: its memory is that
+        // timeline's — or its lineage's — sealed snapshot, and its history what
+        // the substrate has sealed. The parent's running turn is none of it.
+        if self.turn_in_flight && inherits == InheritsHistory::Yes {
             return Err(ConversationError::Channel(
                 "fork with a turn in flight: the parent's per-sequence state is \
                  ahead of its sealed K/V, so the fork would carry a recurrent \
@@ -537,6 +525,15 @@ impl Sequence {
         Ok(fork_conv)
     }
 
+    /// Lay `turns` down in place of the inherited chain when this append-only
+    /// conversation's first turn is framed ([`Frame::of`]): a calibration draft
+    /// over one window of a reading too long for the chain's cap
+    /// (`Substrate::INHERITED_CHAIN_TOKEN_CAP`). No effect on a conversation
+    /// past its first turn, or one that reprojects — it has no frame.
+    pub fn frame_window(&mut self, turns: Vec<TurnKey>) {
+        self.frame_window = Some(turns);
+    }
+
     /// Seed this sequence's recurrent memory from the nearest ancestor that has
     /// a snapshot — the conversation it continues.
     ///
@@ -550,15 +547,6 @@ impl Sequence {
     /// `Ok(false)` when the model carries no recurrent state, or no ancestor
     /// has a snapshot yet — both ordinary, and both leave the sequence starting
     /// from the sequence-start state.
-    /// Lay `turns` down in place of the inherited chain when this append-only
-    /// conversation's first turn is framed ([`Frame::of`]): a calibration draft
-    /// over one window of a reading too long for the chain's cap
-    /// (`Substrate::INHERITED_CHAIN_TOKEN_CAP`). No effect on a conversation
-    /// past its first turn, or one that reprojects — it has no frame.
-    pub fn frame_window(&mut self, turns: Vec<TurnKey>) {
-        self.frame_window = Some(turns);
-    }
-
     pub fn seed_recurrent_from_lineage(&self) -> crate::Result<bool> {
         let (tx, rx) = flume::bounded(1);
         self.scheduler_tx

@@ -19,6 +19,26 @@ impl Conversation {
         }
     }
 
+    /// The role [`Self::decl_role`] wrote, read back. An unknown code reads as
+    /// the assistant's, whose every turn a conversation seals is.
+    pub(super) fn role_of_decl(code: u8) -> Role {
+        match code {
+            0 => Role::System,
+            1 => Role::User,
+            _ => Role::Assistant,
+        }
+    }
+
+    /// Turn `idx` of `timeline`'s role, as its declaration records it; `None`
+    /// for a turn with no declaration (a gap, a summary node of another kind).
+    pub fn turn_role(&self, timeline: TimelineId, idx: TurnIndex) -> Option<Role> {
+        let read = self.read();
+        match &read.stream_of(turn_stream_id(timeline.raw(), idx.0))?.decl {
+            Some(StreamDecl::Turn(d)) => Some(Self::role_of_decl(d.role)),
+            _ => None,
+        }
+    }
+
     /// Atomically append a turn to the substrate.
     ///
     /// `write` carries the turn's text, token IDs, block range, and
@@ -129,7 +149,68 @@ impl Conversation {
         role: Role,
         tags: Vec<String>,
     ) -> candle::Result<TurnIndex> {
-        use crate::persistence::content_hash::turn_stream_id;
+        if self.read().turn_sealed_of(from_tl, from_idx).is_none() {
+            return Err(candle::Error::Msg(
+                "adopt_turn: source K/V not hot — its timeline is not a splice \
+                 source, or was already tombstoned"
+                    .into(),
+            ));
+        }
+        let idx = self.adopt_resident(from_tl, from_idx, to_tl, role, tags)?;
+        // Self-evict this code_read scope turn: it's never re-attended until query
+        // time, and the file timeline is NOT in the scheduler's `ingest_timelines`,
+        // so the gentle demote never covers it. Flag it now — while still hot,
+        // before the hot→warm migrate — so the migrate drops its Q-format hot the
+        // instant warm lands (`install_warm_and_evict_hot`) instead of leaving a
+        // resident Q copy piling up on the file timeline (the quant-KV climb). This
+        // is targeted to the code_read splice path (unlike a `summarize`-based
+        // marker, which `--disable-summariser` would spuriously set on dialogue).
+        // The source fork's turns are freed by `tombstone_timeline` at splice.
+        self.read().mark_turn_evict_when_cold(to_tl, idx);
+        Ok(idx)
+    }
+
+    /// Re-record turn `from_idx` of `from_tl` at `to_tl`'s next index as a turn
+    /// of `to_tl`'s own conversation — the merge of a fork
+    /// (`docs/fork_and_merge.md` §5.2) and the rebase of its trunk's tail
+    /// (§11.2). By reference, as [`Self::adopt_turn`], with two differences:
+    /// the turn keeps the residency of any turn of a conversation, never marked
+    /// to leave every tier once cold, and its K/V may come from the source's
+    /// hot **or** warm copy — a trunk turn sealed a while ago has often been
+    /// demoted. A source with neither is refused; the caller elevates it first.
+    pub fn adopt_own_turn(
+        &self,
+        from_tl: TimelineId,
+        from_idx: TurnIndex,
+        to_tl: TimelineId,
+        role: Role,
+        tags: Vec<String>,
+    ) -> candle::Result<TurnIndex> {
+        self.adopt_resident(from_tl, from_idx, to_tl, role, tags)
+    }
+
+    /// Whether turn `idx` of `timeline` holds a resident copy of its K/V — hot
+    /// or warm — that [`Self::adopt_own_turn`] can take by reference. A turn
+    /// with no K/V at all (a gap, a summary anchor) is not resident.
+    pub fn holds_resident_kv(&self, timeline: TimelineId, idx: TurnIndex) -> bool {
+        let read = self.read();
+        read.turn_residence(timeline, idx).is_some_and(|r| {
+            let residence = read.residence(r);
+            residence.has_hot() || residence.has_warm()
+        })
+    }
+
+    /// The body both adoptions share: the turn's layout, tokens, block range,
+    /// signatures and index page re-keyed onto `to_tl`'s next index, its K/V
+    /// the source's hot copy when it has one and its warm copy otherwise.
+    fn adopt_resident(
+        &self,
+        from_tl: TimelineId,
+        from_idx: TurnIndex,
+        to_tl: TimelineId,
+        role: Role,
+        tags: Vec<String>,
+    ) -> candle::Result<TurnIndex> {
         let (layout, token_ids, block_range, sigs_blob) = {
             let r = self.read();
             let layout = r
@@ -152,16 +233,22 @@ impl Conversation {
             .turn_index_page(from_tl, from_idx)
             .map_err(|e| candle::Error::Msg(format!("adopt_turn: {e}")))?
             .map(|p| p.bytes().to_vec());
-        let sealed = self
-            .read()
-            .turn_sealed_of(from_tl, from_idx)
-            .ok_or_else(|| {
-                candle::Error::Msg(
-                    "adopt_turn: source K/V not hot — its timeline is not a splice \
-                     source, or was already tombstoned"
-                        .into(),
-                )
-            })?;
+        let (hot, warm) = {
+            let read = self.read();
+            let residence = read
+                .turn_residence(from_tl, from_idx)
+                .map(|r| read.residence(r));
+            (
+                read.turn_sealed_of(from_tl, from_idx),
+                residence.and_then(|r| r.warm()),
+            )
+        };
+        if hot.is_none() && warm.is_none() {
+            return Err(candle::Error::Msg(format!(
+                "adopt: {from_tl} turn {} holds no resident K/V — elevate it first",
+                from_idx.0
+            )));
+        }
         let token_count = token_ids.len();
         let write = TurnPartWrite {
             layout,
@@ -169,20 +256,19 @@ impl Conversation {
             token_count,
             block_start: block_range.0,
             block_end: block_range.1,
-            sealed_gpu: Some(sealed),
+            sealed_gpu: hot,
             tags,
         };
         let idx = self.record_turn(to_tl, role, write, |seqs| Ok(seqs.to_vec()))?;
-        // Self-evict this code_read scope turn: it's never re-attended until query
-        // time, and the file timeline is NOT in the scheduler's `ingest_timelines`,
-        // so the gentle demote never covers it. Flag it now — while still hot,
-        // before the hot→warm migrate — so the migrate drops its Q-format hot the
-        // instant warm lands (`install_warm_and_evict_hot`) instead of leaving a
-        // resident Q copy piling up on the file timeline (the quant-KV climb). This
-        // is targeted to the code_read splice path (unlike a `summarize`-based
-        // marker, which `--disable-summariser` would spuriously set on dialogue).
-        // The source fork's turns are freed by `tombstone_timeline` at splice.
-        self.read().mark_turn_evict_when_cold(to_tl, idx);
+        // The source's warm copy goes across too, by reference like the hot one:
+        // a turn demoted to warm is then warm-resident, one still hot is spared a
+        // second hot→warm migration, and the warm→cold writer persists either
+        // under the adopted turn's own stream as it does every warm turn.
+        if let Some(warm) = warm {
+            if let Some(residence) = self.read().turn_residence(to_tl, idx) {
+                self.read().install_warm(residence, warm.to_vec());
+            }
+        }
         let stream_id = turn_stream_id(to_tl.raw(), idx.0);
         // Queued to the log's owner, so the parallel code_read splice never
         // waits on the disk.

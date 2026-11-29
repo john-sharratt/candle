@@ -78,11 +78,15 @@ impl Frame {
                 .collect();
             return Self { sections, lineage };
         }
+        // A continued link gives its turns up to its child's fork point
+        // (`Substrate::inherited_bounds`).
         let chain: Vec<(TimelineId, LayerId, Vec<usize>)> = substrate
-            .inherited_chain(target.timeline)
+            .inherited_bounds(target.timeline)
             .into_iter()
-            .map(|tl| {
-                let tokens = (0..substrate.turn_count(tl))
+            .map(|(tl, bound)| {
+                let total = substrate.turn_count(tl);
+                let end = bound.map_or(total, |b| b.min(total));
+                let tokens = (0..end)
                     .map(|i| substrate.turn_token_count_of(tl, TurnIndex(i)))
                     .collect();
                 (tl, layer_of(tl), tokens)

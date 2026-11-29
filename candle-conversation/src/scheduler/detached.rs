@@ -117,6 +117,7 @@ impl SchedulerRequest {
             | Self::IngestSection { sequence_id, .. }
             | Self::SeedRecurrentFromLineage { sequence_id, .. }
             | Self::MemoryCatchUp { sequence_id, .. }
+            | Self::SnapshotRecurrent { sequence_id, .. }
             | Self::ExtractRawKvq { sequence_id, .. }
             | Self::DescribeAtSeal { sequence_id, .. }
             | Self::Transplant { sequence_id, .. }
@@ -146,6 +147,7 @@ impl SchedulerRequest {
             | Self::WarmIngestSlice { .. }
             | Self::ScanGroupVotes { .. }
             | Self::DemoteTimelinesHot { .. }
+            | Self::ElevateTurns { .. }
             | Self::ReleaseCapture { .. }
             | Self::Wake
             | Self::Settle { .. }
@@ -173,7 +175,8 @@ impl SchedulerRequest {
             | Self::PreloadGalleries { conversation, .. }
             | Self::WarmIngestSlice { conversation, .. }
             | Self::ScanGroupVotes { conversation, .. }
-            | Self::DemoteTimelinesHot { conversation, .. } => Some(conversation),
+            | Self::DemoteTimelinesHot { conversation, .. }
+            | Self::ElevateTurns { conversation, .. } => Some(conversation),
             Self::ForkEphemeralSequence { .. }
             | Self::ArenaScan { .. }
             | Self::ArenaGroups { .. }
@@ -186,6 +189,7 @@ impl SchedulerRequest {
             | Self::InstallRecurrentState { .. }
             | Self::SeedRecurrentFromLineage { .. }
             | Self::MemoryCatchUp { .. }
+            | Self::SnapshotRecurrent { .. }
             | Self::BranchCheckpointPass { .. }
             | Self::ExtractRawKvq { .. }
             | Self::DescribeAtSeal { .. }

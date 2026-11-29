@@ -953,6 +953,15 @@ impl Scheduler {
                 true
             }
 
+            SchedulerRequest::SnapshotRecurrent {
+                sequence_id,
+                turn_index,
+                response_tx,
+            } => {
+                let _ = response_tx.send(self.handle_snapshot_recurrent(sequence_id, turn_index));
+                true
+            }
+
             SchedulerRequest::SeedRecurrentFromLineage {
                 sequence_id,
                 response_tx,
@@ -1281,6 +1290,15 @@ impl Scheduler {
                 // release now-empty arenas so `pool_used` actually drops.
                 let _ = self.session.release_empty_arenas();
                 let _ = response_tx.send(Ok(demoted));
+                true
+            }
+
+            SchedulerRequest::ElevateTurns {
+                conversation,
+                turns,
+                response_tx,
+            } => {
+                let _ = response_tx.send(self.handle_elevate_turns(&conversation, &turns));
                 true
             }
 

@@ -12,6 +12,7 @@
 //! the state and none of the K/V.
 
 use super::*;
+use crate::substrate::Substrate;
 
 /// Whether a snapshot taken at `turn_index` describes a turn this timeline
 /// actually recovered.
@@ -30,6 +31,58 @@ use super::*;
 /// without the tombstone path needing to know snapshots exist.
 pub(super) fn snapshot_within_recovered_history(turn_index: u32, recovered_turns: u32) -> bool {
     turn_index < recovered_turns
+}
+
+/// Whether `timeline`, seeded from the snapshot `snapshot_timeline` took at
+/// `turn_index`, may take it — and, for a fork that continues its trunk from a
+/// fork point and has sealed nothing yet, the fork point moved to that turn.
+///
+/// **A fork carries its trunk's K/V up to its fork point and the memory of its
+/// fork point, and the two must be the same turn** (`docs/fork_and_merge.md`
+/// §4). A trunk keeps one snapshot — its last sealed turn's — so a fork made
+/// while the trunk sealed another turn finds a snapshot past the point it
+/// recorded. With nothing of its own sealed, the fork simply continues from
+/// that later turn: the fork point moves to it, and K/V and memory agree. A
+/// fork that has sealed turns of its own is seeded from its own snapshot and
+/// never reaches here through its trunk; one that does is refused.
+pub(super) fn fork_point_matches(
+    conversation: &Conversation,
+    timeline: TimelineId,
+    snapshot_timeline: TimelineId,
+    turn_index: u32,
+) -> bool {
+    let (continued, at, own_turns) = {
+        let s = conversation.read();
+        (
+            s.parent_timeline(timeline) == Some(snapshot_timeline),
+            s.fork_point(timeline),
+            s.turn_count(timeline),
+        )
+    };
+    let Some(at) = at.filter(|_| continued) else {
+        return true;
+    };
+    if at.0 == turn_index {
+        return true;
+    }
+    if own_turns > 0 {
+        tracing::warn!(
+            "RECURRENT SEED REFUSED for fork {timeline}: its trunk {snapshot_timeline}'s snapshot \
+             is at turn {turn_index}, its fork point at {} and it has {own_turns} turn(s) of its \
+             own — the memory would not match its history. It continues with NO recurrent memory.",
+            at.0
+        );
+        return false;
+    }
+    conversation.update_conversation_metadata(timeline, Substrate::FORKED_AT_KEY, |_, _| {
+        Some(turn_index.to_string())
+    });
+    tracing::debug!(
+        "fork {timeline} continues its trunk {snapshot_timeline} from turn {turn_index}, the \
+         turn its memory is sealed at (recorded {})",
+        at.0
+    );
+    true
 }
 
 impl Scheduler {
@@ -141,6 +194,15 @@ impl Scheduler {
                  continues with NO recurrent memory of its history.",
                 payload.turn_index,
             );
+            return false;
+        }
+
+        if !fork_point_matches(
+            conversation,
+            timeline,
+            snapshot_timeline,
+            payload.turn_index,
+        ) {
             return false;
         }
 
