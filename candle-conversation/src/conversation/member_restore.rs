@@ -17,6 +17,8 @@
 //! of which does not restore is released whole, and the pass seals it as it
 //! seals a new one.
 
+use std::time::{Duration, Instant};
+
 use super::prefix_state::chain_of;
 use super::{MembersPrefix, Sequence};
 use crate::error::ConversationError;
@@ -76,6 +78,9 @@ impl Sequence {
             })
             .collect();
         let depth = chains.iter().map(|c| c.members.len()).max().unwrap_or(0);
+        // Where the restore's time goes: checking each member against its
+        // record here, and installing them on the scheduler.
+        let (mut check, mut install) = (Duration::ZERO, Duration::ZERO);
         for rank in 0..depth {
             let mut wanted: Vec<(usize, RestoreItem)> = Vec::new();
             for (i, chain) in chains.iter().enumerate() {
@@ -83,7 +88,10 @@ impl Sequence {
                 let Some(member) = chain.members.get(rank).filter(|_| walk.alive) else {
                     continue;
                 };
-                let Some((stream_id, tokens)) = self.restorable(&prefix, walk, member) else {
+                let t_check = Instant::now();
+                let restorable = self.restorable(&prefix, walk, member);
+                check += t_check.elapsed();
+                let Some((stream_id, tokens)) = restorable else {
                     walk.alive = false;
                     continue;
                 };
@@ -105,6 +113,7 @@ impl Sequence {
                     .drain(..take)
                     .map(|(i, item)| ((i, item.section_id), item))
                     .unzip();
+                let t_install = Instant::now();
                 let (tx, rx) = flume::bounded(1);
                 self.scheduler_tx
                     .send(SchedulerRequest::RestoreSections {
@@ -114,6 +123,7 @@ impl Sequence {
                     })
                     .map_err(|_| ConversationError::SchedulerGone)?;
                 let results = rx.recv().map_err(|_| ConversationError::SchedulerGone)?;
+                install += t_install.elapsed();
                 for ((i, section), result) in owners.into_iter().zip(results) {
                     let walk = &mut walks[i];
                     match result {
@@ -134,6 +144,7 @@ impl Sequence {
                 }
             }
         }
+        let t_register = Instant::now();
         let mut whole = Vec::with_capacity(chains.len());
         for (chain, walk) in chains.iter().zip(walks) {
             let restored = walk.alive && walk.installed.len() == chain.members.len();
@@ -150,6 +161,14 @@ impl Sequence {
             }
             whole.push(restored);
         }
+        tracing::debug!(
+            target: "candle_conversation::member_restore",
+            chains = chains.len(),
+            check_ms = check.as_millis() as u64,
+            install_ms = install.as_millis() as u64,
+            register_ms = t_register.elapsed().as_millis() as u64,
+            "member restore split"
+        );
         Ok(whole)
     }
 
