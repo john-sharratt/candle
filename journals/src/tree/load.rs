@@ -19,6 +19,17 @@ use crate::tree::{skeleton, Group, Journal, Person, Tree};
 /// Files at the top of the repository that are not journals.
 pub const TOP_FILES: &[&str] = &[".gitattributes", "README.md"];
 
+/// The folder of memory files beside the journals: what an assistant
+/// remembers of the people it talks to, one markdown file a memory, kept for
+/// Zen to read. No journal's, and never read as one.
+pub const MEMORIES: &str = "memories";
+
+/// Whether `path` is in [`MEMORIES`].
+pub fn in_memories(path: &str) -> bool {
+    path.strip_prefix(MEMORIES)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 const PERSONS: &str = "persons";
 const GROUPS: &str = "groups";
 pub const PERSON_FILE: &str = "person.yaml";
@@ -37,15 +48,20 @@ pub fn load(files: &BTreeMap<String, Vec<u8>>) -> Tree {
     for (path, bytes) in files {
         let segs: Vec<&str> = path.split('/').collect();
         // Diaries are sealed, no journal's, and never read as one
-        // (`crate::diaries`).
-        if (segs.len() == 1 && TOP_FILES.contains(&segs[0])) || in_diaries(path) {
+        // (`crate::diaries`); memories are Zen's to read, and no journal's
+        // either.
+        if (segs.len() == 1 && TOP_FILES.contains(&segs[0]))
+            || in_diaries(path)
+            || in_memories(path)
+        {
             continue;
         }
         if segs.len() < 3 || ![PERSONS, GROUPS].contains(&segs[0]) {
             tree.problems.push(Problem::new(
                 path.as_str(),
                 None,
-                "is no part of the layout: the top holds persons/, groups/, .diaries/, .gitattributes and README.md",
+                "is no part of the layout: the top holds persons/, groups/, memories/, .diaries/, \
+                 .gitattributes and README.md",
             ));
             continue;
         }
@@ -324,6 +340,32 @@ mod tests {
         with.insert(".diaries/anything-else".into(), b"stray".to_vec());
         assert_eq!(load(&with), load(&files));
         assert!(load(&with).problems.is_empty());
+    }
+
+    /// **`memories/` is part of the layout and no journal's**: a repository
+    /// holding memory files loads exactly as one without them, with no problem
+    /// for any of them; a folder only named like it is still a stray.
+    #[test]
+    fn memories_are_no_part_of_the_tree() {
+        let files = render_all(&zen());
+        let mut with = files.clone();
+        with.insert("memories/profile.md".into(), b"# profile\n".to_vec());
+        with.insert(
+            "memories/people/ben.md".into(),
+            b"---\nname: ben\n---\n".to_vec(),
+        );
+        with.insert("memories/areas/zend.md".into(), b"- [stated] x\n".to_vec());
+        assert_eq!(load(&with), load(&files));
+        assert!(load(&with).problems.is_empty());
+        assert!(in_memories("memories/topics/wine.md"));
+        assert!(!in_memories("memories-old/x.md"));
+        with.insert("memories-old/x.md".into(), b"x".to_vec());
+        let strays: Vec<String> = load(&with)
+            .problems
+            .iter()
+            .map(|p| p.file.clone())
+            .collect();
+        assert_eq!(strays, ["memories-old/x.md"]);
     }
 
     #[test]

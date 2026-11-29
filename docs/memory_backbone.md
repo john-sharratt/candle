@@ -323,14 +323,21 @@ journals/
     topics/house-extension/permits/…
     threads/user-context/implement-memory/…
     bots/c3f1a07e/…
+  memories/
+    profile.md                           what an assistant remembers of the people it talks to
+    areas/zend.md                        one markdown file a memory, kept for Zen to read
 ```
 
 A journal is its folder; its children are its subfolders, beside its own
 `journal.yaml` and entry files. Moving or renaming a journal is `git mv`.
 
+`memories/` is no journal's: the tree never reads it, and the service never
+writes it. Its files are the memories claude.ai kept, loaded as they were
+exported (2026-11-29), for Zen to read.
+
 The following are errors (§3.3):
 - anything at the top of the repository but `.gitattributes`, `README.md`,
-  `persons/` and `groups/`;
+  `persons/`, `groups/`, `memories/` and `.diaries/`;
 - a folder under `persons/` holding anything but `person.yaml`;
 - a folder under `groups/` without a `group.yaml`.
 
