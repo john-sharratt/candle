@@ -127,7 +127,7 @@ questions:
     category: direct
     question: >-
       Which Rust toolchain channel does battle-cities' rust-toolchain.toml select?
-    expect: ["1.100.0"]
+    expect: ["nightly"]
     files: [../battle-cities/rust-toolchain.toml]
     names_file: true
 

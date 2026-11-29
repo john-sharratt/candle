@@ -144,11 +144,11 @@ questions:
   - id: d12
     category: direct
     question: >-
-      In the candle-conversation crate, where is the function `triggers_holding` defined, and which source files call it outside of tests?
-    expect: ["engine/compile.rs", "code_read/process.rs"]
+      In the candle-conversation crate, where is the function `blank_bans` defined, and which source files call it outside of tests?
+    expect: ["stencil/tree.rs", "stencil/session.rs"]
     files:
-      - candle-conversation/src/engine/compile.rs
-      - zend/src/code_read/process.rs
+      - candle-conversation/src/stencil/tree.rs
+      - candle-conversation/src/stencil/session.rs
     names_file: false
 
   - id: d13
@@ -533,9 +533,10 @@ questions:
       Trace why the experts of the first two MoE layers are never evicted:
       from the constant, through the victim search that skips them, to the
       code that places them when the cache is first filled.
-    expect: ["PINNED_LAYERS", "best_victim", "startup.rs"]
+    expect: ["PINNED_LAYERS", "batch_victims|rank_victims|is_pinned", "startup.rs"]
     files:
       - candle-transformers/src/models/expert_lre/cache/policy.rs
+      - candle-transformers/src/models/expert_lre/cache/bookkeeping.rs
       - candle-transformers/src/models/expert_lre/startup.rs
     names_file: false
 
@@ -794,18 +795,18 @@ questions:
   - id: t22
     category: transitive
     question: >-
-      When a new dialogue opens, how do its configured seed paths become
-      members of its working set? Trace it from the turn-start code, through
-      the session helper that resolves them on the conversation's own branch
-      and the resolver type it builds, to the engine call that seeds the pool.
-      How is a file seed matched to its reading, and which resolved seeds are
-      left out?
-    expect: ["seed_working_set", "Seeding", "find_conversations_by_metadata_values", "working_set_seed", "inherited_chain"]
+      When a source file is sealed into the knowledge base, what is it sealed
+      behind ahead of its own sections? Trace it from the code that reads the
+      file, through the function that works out which listings lead it and the
+      helper that names those listings' paths, to the call that seals the
+      file's members and the method that adds the listings to what the members
+      are sealed behind.
+    expect: ["lead_of", "listing_paths", "seal_members", "led_by"]
     files:
-      - zend/src/session/inference_stream/stream_turn.rs
-      - zend/src/session/working_reads.rs
-      - zend/src/working_set/seeds.rs
-      - candle-conversation/src/substrate/registry.rs
+      - zend/src/code_read/process.rs
+      - zend/src/files/lead.rs
+      - zend/src/files/ingest.rs
+      - candle-conversation/src/conversation/member_seal.rs
     names_file: false
 
   - id: t23
@@ -1213,6 +1214,7 @@ questions:
       and which kernel's output replaces that readback?
     expect: ["GPU→CPU|GPU-to-CPU|GPU to CPU|device to host|transfer", "bucketize"]
     files:
+      - AGENTS.md
       - candle-kernels/src/simple/moe_bucketize.cu
       - candle-transformers/src/models/expert_lre/dispatch/launch.rs
     names_file: false
@@ -1235,6 +1237,8 @@ questions:
     expect: ["re-prefill|reprefill|prefill", "ethereal|dropped|discard", "turn_layout"]
     files:
       - candle-conversation/src/turn_layout/mod.rs
+      - candle-conversation/src/turn_layout/layout.rs
+      - candle-conversation/src/turn_layout/tests_thinking.rs
     names_file: false
 
   - id: a08
