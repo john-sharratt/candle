@@ -107,13 +107,15 @@ pub static AUTO_PREFILL_MS: Tunable = Tunable::new(
 
 /// The share of an automatic cycle its prefill period takes — the share of
 /// the time a background decode is held for prompts. The decode period is the
-/// prefill period's `(1 − share) / share`: at 2/15, calibration's ~2 s prefill
-/// periods take 13 s of decode, the 2 s / 13–15 s that scored best on
-/// BlackWorld (2026-11-29).
+/// prefill period's `(1 − share) / share`: at 0.2, calibration's ~2 s prefill
+/// periods take 8 s of decode. On BlackWorld (2026-11-29), with calibration no
+/// longer reprojecting, 0.2 scored ~10% above 2/15 (prefill ~275 against
+/// ~230 tok/s); 0.3 took prefill past 300 tok/s but the gap between a stream's
+/// tokens past 160 ms.
 pub static PREFILL_SHARE: Tunable = Tunable::new(
     "handoff.prefill_share",
     "share of an automatic cycle its prefill period takes; the decode period is the rest",
-    0.1333,
+    0.2,
     0.01,
     0.9,
 );

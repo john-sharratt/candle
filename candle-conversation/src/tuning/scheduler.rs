@@ -9,10 +9,14 @@ use super::Tunable;
 /// setpoint, so an error in the cost model costs throughput rather than the
 /// daemon. Also what a caller that queues many turns at once sizes its window
 /// by.
+///
+/// 32: under calibration on BlackWorld (2026-11-29) the prefill sat at 24, the
+/// cap, every reading; 32 scored ~10% better, and 48 doubled the gap between a
+/// stream's tokens (60 → 115 ms) for little more prefill.
 pub static PREFILL_WIDTH: Tunable = Tunable::new(
     "scheduler.prefill_width",
     "most prefills one forward carries — the backstop beneath the admission budget",
-    24.0,
+    32.0,
     1.0,
     64.0,
 );
