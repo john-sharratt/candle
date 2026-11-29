@@ -52,6 +52,7 @@ impl Scheduler {
         // Read before the move — the warn below needs the width, and the seal
         // takes ownership of the buffer.
         let n_tokens = tokens.len();
+        let t_seal = Instant::now();
         let seal = self.perform_seal_and_write(
             sequence_id,
             sequence_id,
@@ -70,6 +71,8 @@ impl Scheduler {
                 "ingest_section: seal returned None (slot had no content?)".into(),
             )
         })?;
+        let seal_us = t_seal.elapsed().as_micros() as u64;
+        let t_page = Instant::now();
 
         // The page that goes with the chunks just sealed. Taken here, at the
         // seal, because this is where the section's own forward has finished
@@ -131,10 +134,22 @@ impl Scheduler {
         // A section that began from its prefix's state hands back the state it
         // ended on, before the slot is reused: the start of a section that
         // continues it.
+        let page_us = t_page.elapsed().as_micros() as u64;
+        let t_end = Instant::now();
         let mut seal = seal;
         if export_end {
             seal.end_state = self.export_state_of(sequence_id.0)?;
         }
+        tracing::debug!(
+            target: "candle_conversation::scheduler::section",
+            section = section_id.raw(),
+            n_tokens,
+            seal_us,
+            page_us,
+            end_state_us = t_end.elapsed().as_micros() as u64,
+            export_end,
+            "section seal split"
+        );
         Ok(seal)
     }
 

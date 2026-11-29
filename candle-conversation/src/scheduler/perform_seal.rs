@@ -195,8 +195,8 @@ impl Scheduler {
             Some(span) => sigs_without_span(wide_sigs, span.range()),
             None => wide_sigs,
         };
-        self.wave_stats
-            .add_seal(snapshot_us, t_sig.elapsed().as_micros() as u64, 0);
+        let sig_us = t_sig.elapsed().as_micros() as u64;
+        self.wave_stats.add_seal(snapshot_us, sig_us, 0);
 
         // KV-zero check: scan the PARENT slot at the seal range, right before the
         // chunks are persisted — i.e. exactly what gets written to the substrate.
@@ -679,12 +679,21 @@ impl Scheduler {
                             p.section_id == *section_id && p.substrate.is(&conversation)
                         });
                     self.pending_section_quantize = keep;
+                    let t_quantize = Instant::now();
                     if let Err(e) = self.quantize_section_batch(&conversation, now, false) {
                         tracing::warn!(
                             section = %debug_name,
                             "a shared section's quantize at its seal failed: {e}"
                         );
                     }
+                    tracing::debug!(
+                        target: "candle_conversation::scheduler::section",
+                        section = %debug_name,
+                        snapshot_us,
+                        sig_us,
+                        quantize_us = t_quantize.elapsed().as_micros() as u64,
+                        "a shared section quantized at its seal"
+                    );
                 }
                 // A transient section — a throwaway conversation's frame — is
                 // never read back from disk, so it declares no stream and writes
