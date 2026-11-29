@@ -503,3 +503,86 @@ layers:
     // Emission insertion order.
     assert!(indices[0] < indices[1]);
 }
+
+/// `cargo test --release -p candle-conversation --lib rule_path_score_lookup_bench
+/// -- --ignored --nocapture`: a rule-path group of 4,000 candidates that selects
+/// them all (`always_visible`) projected whole, and the pick-score lookup it
+/// makes timed both ways over the same candidates — a walk of every candidate
+/// per pick, and the map by key the projection builds.
+#[test]
+#[ignore = "a timing, not a check"]
+pub(super) fn rule_path_score_lookup_bench() {
+    use std::time::Instant;
+    let yaml = r#"
+system_prompt:
+  sections:
+    - id: s1
+      content: "X"
+layers:
+  - name: layer
+    window: 4000000
+    summary:
+      turns:
+        max_tokens: 256
+        user:
+          system_prompt: compress
+          user_prompt: compress
+        assistant:
+          system_prompt: compress
+          user_prompt: compress
+    score_formula: max
+    groups:
+      - id: grp
+        selection: { kind: always_visible }
+"#;
+    let b = Builder::from_yaml(yaml).unwrap();
+    let layer = b.id_for_layer("layer").unwrap();
+    let grp = b.id_for_group("grp").unwrap();
+    let mut resolver = MockResolver::new();
+    let idxs: Vec<TurnIndex> = (0..4_000).map(|_| resolver.append(grp)).collect();
+    let resolver = idxs.iter().enumerate().fold(resolver, |r, (i, &idx)| {
+        r.with_score(grp, idx, 0.5 + (i % 100) as f32 / 1000.0)
+    });
+    let target = ProjectionTarget {
+        layer,
+        group: grp,
+        timeline: TimelineId::for_test(1),
+    };
+    let t = Instant::now();
+    let proj = b.project(target, &resolver);
+    let project_ms = t.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(proj.sealed_turns().count(), 4_000);
+
+    let all: Vec<(TurnKey, f32)> = idxs
+        .iter()
+        .enumerate()
+        .map(|(i, &idx)| (TurnKey::new(TimelineId::for_test(1), idx), i as f32))
+        .collect();
+    let picks: Vec<TurnKey> = all.iter().map(|(k, _)| *k).collect();
+    let t = Instant::now();
+    let walked: f32 = picks
+        .iter()
+        .map(|&key| {
+            all.iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, s)| *s)
+                .unwrap_or(0.0)
+        })
+        .sum();
+    let walk_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let t = Instant::now();
+    let mut score_of: HashMap<TurnKey, f32> = HashMap::with_capacity(all.len());
+    for &(k, s) in &all {
+        score_of.entry(k).or_insert(s);
+    }
+    let mapped: f32 = picks
+        .iter()
+        .map(|key| score_of.get(key).copied().unwrap_or(0.0))
+        .sum();
+    let map_ms = t.elapsed().as_secs_f64() * 1000.0;
+    assert_eq!(walked, mapped);
+    println!(
+        "4000 picks of 4000: projection {project_ms:.1} ms; lookup walked {walk_ms:.2} ms, \
+         mapped {map_ms:.3} ms"
+    );
+}

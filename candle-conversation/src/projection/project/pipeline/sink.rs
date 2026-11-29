@@ -426,16 +426,15 @@ pub fn run_with_sink<R: ContentResolver>(
                     &resolver.own_timelines(target.timeline),
                 );
 
+                // Each candidate's score by its key — the first, should a key
+                // be listed twice — so a pick's is found without walking them.
+                let mut score_of: HashMap<TurnKey, f32> = HashMap::with_capacity(all_turns.len());
+                for &(k, s) in &all_turns {
+                    score_of.entry(k).or_insert(s);
+                }
                 let selected: Vec<(TurnKey, f32)> = selected_indices
                     .iter()
-                    .map(|&key| {
-                        let score = all_turns
-                            .iter()
-                            .find(|(k, _)| *k == key)
-                            .map(|(_, s)| *s)
-                            .unwrap_or(0.0);
-                        (key, score)
-                    })
+                    .map(|&key| (key, score_of.get(&key).copied().unwrap_or(0.0)))
                     .collect();
                 selected
             };
