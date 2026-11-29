@@ -15,6 +15,16 @@ impl Substrate {
         self.file_records.values().cloned().collect()
     }
 
+    /// Every live file record whose object key starts with `prefix`, in key
+    /// order: a range of the held records.
+    pub fn file_records_under(&self, prefix: &str) -> Vec<Arc<FileRecord>> {
+        self.file_records
+            .range(prefix.to_string()..)
+            .take_while(|(k, _)| k.starts_with(prefix))
+            .map(|(_, r)| Arc::clone(r))
+            .collect()
+    }
+
     /// Hold `obj`'s record, decoded, when it is a live file record under
     /// [`FILES_PREFIX`]; drop the one held under its key when it is not — a
     /// ceased object, or a blob that is no record.
@@ -138,6 +148,55 @@ mod tests {
         assert_eq!(held(&sub).len(), 3);
     }
 
+    /// **A prefix reads the records a copy of its objects gave**, in key
+    /// order: a folder and below, a path whatever its blob, never a sibling
+    /// that only starts with the same name, nor a ceased key.
+    #[test]
+    fn records_under_a_prefix_are_the_copies_records() {
+        let mut sub = Substrate::new();
+        let paths = [
+            "candle/src/a.rs",
+            "candle/src/",
+            "candle-extra/b.rs",
+            "candle/",
+            "candle/src/b.rs",
+        ];
+        for (i, path) in paths.into_iter().enumerate() {
+            sub.apply_custom_object(record(path).to_object(), stamp(i as u64 + 1));
+        }
+        let mut other_blob = record("candle/src/a.rs");
+        other_blob.blob = "c".into();
+        other_blob.content_key = "v1:candle/src/a.rs@c".into();
+        sub.apply_custom_object(other_blob.to_object(), stamp(10));
+        sub.apply_custom_object(
+            CustomObjectPayload::ceased("files/candle/src/b.rs@b"),
+            stamp(11),
+        );
+        for prefix in [
+            "files/",
+            "files/candle/",
+            "files/candle/src/",
+            "files/candle/src/a.rs@",
+            "files/candle-extra/",
+            "files/none/",
+            "",
+        ] {
+            let copied: Vec<FileRecord> = sub
+                .custom_objects_under(prefix)
+                .into_iter()
+                .filter_map(|(obj, _)| FileRecord::from_object(&obj))
+                .collect();
+            let held: Vec<FileRecord> = sub
+                .file_records_under(prefix)
+                .iter()
+                .map(|r| (**r).clone())
+                .collect();
+            assert_eq!(held, copied, "{prefix:?}");
+        }
+        assert_eq!(sub.file_records_under("files/candle/src/a.rs@").len(), 2);
+        assert_eq!(sub.file_records_under("files/candle/").len(), 4);
+    }
+
     /// **A version keeps the records it was taken with**: a write to a later
     /// version changes nothing an earlier one reads.
     #[test]
@@ -189,7 +248,17 @@ mod tests {
         };
         let before = time(&copied);
         let after = time(&|| sub.file_records().len());
-        println!("9000 records: copied {before:.2} ms, held {after:.3} ms");
+        // What a host that wants the records to own pays: each held one
+        // copied out.
+        let owned = time(&|| {
+            sub.file_records_under(FILES_PREFIX)
+                .into_iter()
+                .map(Arc::unwrap_or_clone)
+                .count()
+        });
+        println!(
+            "9000 records: copied {before:.2} ms, held {after:.3} ms, held then owned {owned:.2} ms"
+        );
     }
 
     impl FileRecord {

@@ -3,6 +3,7 @@
 //! Two writable handles on one directory each choose offsets the other does not know about, and a compaction then drops every record the other appended after it opened, so a second writable open is refused. A host that writes its own records opens the substrate once and hands the pair to the engine. Custom objects are durable and last-writer-wins: the greater stamp is the object on replay, and the in-RAM substrate holds only the winner, so compaction re-emits it.
 
 use super::*;
+use crate::files::FileRecord;
 
 /// A substrate the host process opened, for the engine to adopt rather than
 /// open a second time.
@@ -196,6 +197,12 @@ impl SharedSubstrate {
             .into_iter()
             .map(|(obj, id)| (obj, id.stamp()))
             .collect()
+    }
+
+    /// Every live knowledge-base file record whose object key starts with
+    /// `prefix`, in key order, decoded once as the substrate took it.
+    pub fn file_records_under(&self, prefix: &str) -> Vec<Arc<FileRecord>> {
+        self.substrate.read().file_records_under(prefix)
     }
 
     /// How many live custom objects' keys start with `prefix`.

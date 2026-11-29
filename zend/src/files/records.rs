@@ -9,6 +9,8 @@
 //! has sealed or restored them is asked of the names they register under
 //! ([`placeable`]).
 
+use std::sync::Arc;
+
 use candle_conversation::files::names::chunk_name;
 use candle_conversation::files::{files_owner, path_prefix, FileRecord, FILES_PREFIX};
 use candle_conversation::persistence::record::CustomObjectPayload;
@@ -42,12 +44,13 @@ pub fn of_path(conversation: &Conversation, path: &str) -> Vec<FileRecord> {
     under(conversation, &path_prefix(path))
 }
 
+/// The records under `prefix`, as the substrate holds them decoded.
 fn under(conversation: &Conversation, prefix: &str) -> Vec<FileRecord> {
     conversation
         .shared()
-        .custom_objects_under(prefix)
-        .iter()
-        .filter_map(|(obj, _)| FileRecord::from_object(obj))
+        .file_records_under(prefix)
+        .into_iter()
+        .map(Arc::unwrap_or_clone)
         .collect()
 }
 
