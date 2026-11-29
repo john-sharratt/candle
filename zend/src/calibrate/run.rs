@@ -248,18 +248,25 @@ pub fn calibrate_layer(
     let cancelled = AtomicUsize::new(0);
     let elsewhere = AtomicUsize::new(0);
     let drafts = Permits::new(&DRAFT_WIDTH);
+    // **The files in flight are a gate, not a thread count**, so the width is
+    // set while the pass runs: the pass holds as many workers as the width can
+    // reach, and each takes its next file only once the gate lets it in.
+    let in_flight = Permits::new(&FILES_IN_FLIGHT);
     let done = |subject: &str| {
         finished.fetch_add(1, Ordering::Relaxed);
         ingest_backlog::item_done(Work::Calibrating, &format!("{subject} (calibrated)"));
     };
     let conversation = engine.conversation();
     std::thread::scope(|s| {
-        for _ in 0..FILES_IN_FLIGHT.count().min(files.len()).max(1) {
+        for _ in 0..(FILES_IN_FLIGHT.max() as usize).min(files.len()).max(1) {
             // Only a shutdown stops it.
             s.spawn(|| loop {
                 if crate::ingest_cancel::cancelled() {
                     return;
                 }
+                // Held for the file this worker takes, handed back as the
+                // loop comes round.
+                let _file = in_flight.acquire();
                 let Some(units) = files.get(cursor.fetch_add(1, Ordering::Relaxed)) else {
                     return;
                 };

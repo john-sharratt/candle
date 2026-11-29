@@ -1,7 +1,6 @@
 //! The calibration sweep's tunables: how many questions think at once, how
-//! many drafts run, and how many files are in flight. Each is read on use —
-//! the file count when a pass starts its workers — and set while a sweep runs
-//! through the daemon's tuning API.
+//! many drafts run, and how many files are in flight. Each is read on use, and
+//! set while a sweep runs through the daemon's tuning API.
 
 use candle_conversation::tuning::{Tunable, DECODE_WIDTH_DEFAULT};
 
@@ -45,10 +44,11 @@ pub static DRAFT_WIDTH: Tunable = Tunable::new(
 
 /// Files calibrated at once: three times the drafts, since a file's thinking
 /// and seal carry at most its file and a question, and one thinking does not
-/// hold a draft's place. Read when a pass starts its workers.
+/// hold a draft's place. Read as each worker takes its next file, so it is set
+/// while a pass runs.
 pub static FILES_IN_FLIGHT: Tunable = Tunable::new(
     "calibrate.files_in_flight",
-    "files a calibration pass works on at once (read when the pass starts)",
+    "files a calibration pass works on at once",
     (3 * LAYER_PARALLELISM) as f64,
     1.0,
     256.0,
