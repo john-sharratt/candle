@@ -76,7 +76,7 @@ use std::sync::Arc;
 use crate::conversation::{
     is_shared_stream_name, window_sealed_tokens, SHARED_SECTION_NAME_PREFIX,
 };
-use crate::files::{FileRecord, FilesSet};
+use crate::files::{FileRecord, FilesSet, SectionKey};
 use crate::index_pages::{self, StoredPages};
 use crate::normalization::Phase;
 use crate::persistence::blob::{retired_blob, BlobKey};
@@ -540,6 +540,13 @@ pub struct Substrate {
     /// blob is a record ([`Self::file_records`]). Every projection reads them
     /// all, and each reading decoded every blob again.
     file_records: POrdMap<String, Arc<FileRecord>>,
+    /// Every section of [`Self::file_records`], by its key: the records
+    /// holding it, by object key, each with the section's place in it
+    /// ([`Self::file_section`]).
+    file_sections: PMap<SectionKey, POrdMap<String, (Arc<FileRecord>, usize)>>,
+    /// Each section's last holder in [`Self::file_sections`], read in one
+    /// look.
+    file_section_last: PMap<SectionKey, (Arc<FileRecord>, usize)>,
     /// Moves whenever a custom object is taken or dropped
     /// ([`Self::custom_objects_version`]).
     custom_objects_version: u64,

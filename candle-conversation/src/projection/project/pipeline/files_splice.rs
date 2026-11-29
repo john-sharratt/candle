@@ -16,6 +16,7 @@
 //! a pinned one holds its pin alone.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use super::files_anchor::FILES_COLLECTION;
 use super::*;
@@ -87,14 +88,10 @@ pub(crate) fn files_splice<R: ContentResolver>(
     let Some(set) = resolver.files_set().filter(|s| s.pin != FilesPin::Empty) else {
         return nothing();
     };
-    let all = resolver.files_records();
-    // Every section of every record: its record and its place in it.
-    let index: HashMap<SectionKey, (&FileRecord, usize)> = all
-        .iter()
-        .flat_map(|r| (0..r.chunks.len()).map(move |i| (r.section_key(i), (&**r, i))))
-        .collect();
+    // A section's record and its place in it, as the substrate holds them.
+    let index = |key: SectionKey| resolver.files_section(key);
     let member = |key: SectionKey| -> Option<SectionId> {
-        let &(record, i) = index.get(&key)?;
+        let (record, i) = index(key)?;
         resolver.member_section(&chunk_name(
             &record.path,
             &record.blob,
@@ -102,7 +99,7 @@ pub(crate) fn files_splice<R: ContentResolver>(
         ))
     };
     let candidate = |key: SectionKey| -> Option<Candidate> {
-        let &(record, i) = index.get(&key)?;
+        let (record, i) = index(key)?;
         member(key)?;
         Some(Candidate {
             key,
@@ -146,6 +143,11 @@ pub(crate) fn files_splice<R: ContentResolver>(
                 true => resolver.files_mandatory(),
                 false => Vec::new(),
             };
+            // The records are read only to find the mandatory files by path.
+            let all = match paths.is_empty() {
+                true => Vec::new(),
+                false => resolver.files_records(),
+            };
             let mandatory_sections: Vec<Candidate> = mandatory_records(&all, &paths)
                 .into_iter()
                 .flat_map(FileRecord::section_keys)
@@ -167,17 +169,12 @@ pub(crate) fn files_splice<R: ContentResolver>(
                     .ranked(group.id)
                     .into_iter()
                     .filter(|(k, _)| {
-                        index
-                            .get(k)
-                            .is_some_and(|(r, _)| !held.contains(r.path.as_str()))
+                        index(*k).is_some_and(|(r, _)| !held.contains(r.path.as_str()))
                     })
                     .collect();
                 let momentum: HashMap<SectionKey, f32> = ranked.iter().copied().collect();
-                let tokens_of = |k: SectionKey| {
-                    index
-                        .get(&k)
-                        .map(|(r, i)| r.chunks[*i].member.tokens as usize)
-                };
+                let tokens_of =
+                    |k: SectionKey| index(k).map(|(r, i)| r.chunks[i].member.tokens as usize);
                 let chosen = choose(&ranked, tokens_of, kind_cap(share));
                 // What the kind ranked and what of it was placed: the first
                 // question when a file a question asks about is not placed.
@@ -191,9 +188,10 @@ pub(crate) fn files_splice<R: ContentResolver>(
                         .iter()
                         .take(RANKED_LOGGED)
                         .map(|(k, m)| {
-                            let path = index.get(k).map_or("?", |(r, _)| r.path.as_str());
+                            let (path, i) = index(*k)
+                                .map_or_else(|| ("?".to_string(), 0), |(r, i)| (r.path.clone(), i));
                             let mark = if chosen.contains(k) { "+" } else { "" };
-                            format!("{mark}{path}#{}:{m:.0}", index.get(k).map_or(0, |(_, i)| *i))
+                            format!("{mark}{path}#{i}:{m:.0}")
                         })
                         .collect::<Vec<_>>()
                         .join(" "),
@@ -250,8 +248,8 @@ pub(crate) fn files_splice<R: ContentResolver>(
                     .sections()
                     .take(RANKED_LOGGED)
                     .map(|e| {
-                        let path = index.get(&e.key).map_or("?", |(r, _)| r.path.as_str());
-                        let i = index.get(&e.key).map_or(0, |(_, i)| *i);
+                        let (path, i) = index(e.key)
+                            .map_or_else(|| ("?".to_string(), 0), |(r, i)| (r.path.clone(), i));
                         match set.order_score(e.key) {
                             Some(s) => format!("{path}#{i}:{s:.0}"),
                             None => format!("{path}#{i}:-"),
@@ -289,7 +287,7 @@ fn files_positions(schema: &Schema, native: Option<usize>) -> usize {
 /// them: each section its member, each hole its positions.
 fn emit(
     places: Vec<Place>,
-    index: &HashMap<SectionKey, (&FileRecord, usize)>,
+    index: &impl Fn(SectionKey) -> Option<(Arc<FileRecord>, usize)>,
     member: &impl Fn(SectionKey) -> Option<SectionId>,
     scope: Option<RangeScope>,
 ) -> FilesSplice {
@@ -300,7 +298,7 @@ fn emit(
         match place {
             Place::Hole(positions) => segments.push(ProjectionSegment::Hole { positions }),
             Place::Section(e) => {
-                let (Some(&(record, i)), Some(id)) = (index.get(&e.key), member(e.key)) else {
+                let (Some((record, i)), Some(id)) = (index(e.key), member(e.key)) else {
                     continue;
                 };
                 spans.push((record.key(), record.chunks[i].lines));

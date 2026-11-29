@@ -218,7 +218,7 @@ impl Substrate {
                 .filter(|obj| obj.ceased)
                 .map(|obj| obj.key.clone());
             if let Some(name) = ceased {
-                self.file_records.remove(&name);
+                self.drop_file_record(&name);
                 self.custom_object_keys.remove(&name);
                 self.custom_objects.remove(key);
                 self.custom_object_ids.remove(key);

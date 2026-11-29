@@ -43,7 +43,7 @@ use super::project::{
     OptionalState, ProjectionMode, ProjectionTarget, SelectionState, TOOL_ROUND_SELECTOR,
 };
 use super::schema::{Content, CorruptTurnPolicy, DecodePriority, GatherScope, SelectionRule};
-use crate::files::{FileRecord, FilesSet};
+use crate::files::{FileRecord, FilesSet, SectionKey};
 use crate::substrate::ContentResolver;
 use crate::summary_tree::exchange::{exchanges, over_normals};
 use crate::summary_tree::{SelectionOrigin, TurnKind};
@@ -248,6 +248,19 @@ impl ContentResolver for MockResolver {
 
     fn files_records(&self) -> Vec<Arc<FileRecord>> {
         self.file_records.iter().cloned().map(Arc::new).collect()
+    }
+
+    /// The last record, in order, holding `key`, at its last chunk.
+    fn files_section(&self, key: SectionKey) -> Option<(Arc<FileRecord>, usize)> {
+        let mut found = None;
+        for r in &self.file_records {
+            for i in 0..r.chunks.len() {
+                if r.section_key(i) == key {
+                    found = Some((r, i));
+                }
+            }
+        }
+        found.map(|(r, i)| (Arc::new(r.clone()), i))
     }
 
     fn files_mandatory(&self) -> Vec<String> {

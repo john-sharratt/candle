@@ -7,7 +7,7 @@
 //! write, none per reading.
 
 use super::*;
-use crate::files::FILES_PREFIX;
+use crate::files::{SectionKey, FILES_PREFIX};
 
 impl Substrate {
     /// Every live file record, in key order.
@@ -25,20 +25,89 @@ impl Substrate {
             .collect()
     }
 
+    /// The section `key` names: the record holding it and its place there —
+    /// of every record holding it, the one whose object key sorts last, and
+    /// within it the last chunk, as an index collected over the records in key
+    /// order kept.
+    pub(crate) fn file_section(&self, key: SectionKey) -> Option<(Arc<FileRecord>, usize)> {
+        self.file_section_last
+            .get(&key)
+            .map(|(r, i)| (Arc::clone(r), *i))
+    }
+
+    /// [`Self::file_section`] among the records `keep` accepts: of those
+    /// holding `key`, the one whose object key sorts last.
+    pub(crate) fn file_section_where(
+        &self,
+        key: SectionKey,
+        keep: impl Fn(&FileRecord, usize) -> bool,
+    ) -> Option<(Arc<FileRecord>, usize)> {
+        // The last holder first: nearly every section has no other.
+        let (r, i) = self.file_section_last.get(&key)?;
+        if keep(r, *i) {
+            return Some((Arc::clone(r), *i));
+        }
+        self.file_sections
+            .get(&key)?
+            .values()
+            .rev()
+            .find(|(r, i)| keep(r, *i))
+            .map(|(r, i)| (Arc::clone(r), *i))
+    }
+
     /// Hold `obj`'s record, decoded, when it is a live file record under
-    /// [`FILES_PREFIX`]; drop the one held under its key when it is not — a
-    /// ceased object, or a blob that is no record.
+    /// [`FILES_PREFIX`], with its sections; drop the one held under its key
+    /// when it is not — a ceased object, or a blob that is no record.
     pub(super) fn index_file_record(&mut self, obj: &CustomObjectPayload) {
         if !obj.key.starts_with(FILES_PREFIX) {
             return;
         }
-        match FileRecord::from_object(obj) {
-            Some(record) => {
-                self.file_records.insert(obj.key.clone(), Arc::new(record));
+        self.drop_file_record(&obj.key);
+        if let Some(record) = FileRecord::from_object(obj) {
+            let record = Arc::new(record);
+            for i in 0..record.chunks.len() {
+                let section = record.section_key(i);
+                self.file_sections
+                    .entry(section)
+                    .or_default()
+                    .insert(obj.key.clone(), (Arc::clone(&record), i));
+                self.settle_file_section(section);
+            }
+            self.file_records.insert(obj.key.clone(), record);
+        }
+    }
+
+    /// `section`'s last holder, kept beside its holders for
+    /// [`Self::file_section`] to read in one look.
+    fn settle_file_section(&mut self, section: SectionKey) {
+        match self
+            .file_sections
+            .get(&section)
+            .and_then(|of| of.values().next_back().cloned())
+        {
+            Some(last) => {
+                self.file_section_last.insert(section, last);
             }
             None => {
-                self.file_records.remove(&obj.key);
+                self.file_section_last.remove(&section);
             }
+        }
+    }
+
+    /// Drop the record held under object key `key`, with its sections.
+    pub(super) fn drop_file_record(&mut self, key: &str) {
+        let Some(record) = self.file_records.remove(key) else {
+            return;
+        };
+        for i in 0..record.chunks.len() {
+            let section = record.section_key(i);
+            if let Some(of) = self.file_sections.get_mut(&section) {
+                of.remove(key);
+                if of.is_empty() {
+                    self.file_sections.remove(&section);
+                }
+            }
+            self.settle_file_section(section);
         }
     }
 }
@@ -197,6 +266,111 @@ mod tests {
         assert_eq!(sub.file_records_under("files/candle/").len(), 4);
     }
 
+    /// Every section of the copied records, by key, as the files splice
+    /// indexed them: collected over the records in key order, so the last
+    /// record — and in it the last chunk — holding a key is the one kept.
+    fn copied_index(sub: &Substrate) -> HashMap<SectionKey, (FileRecord, usize)> {
+        copied(sub)
+            .into_iter()
+            .flat_map(|r| {
+                (0..r.chunks.len())
+                    .map(|i| (r.section_key(i), (r.clone(), i)))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+
+    fn assert_sections_as_copied(sub: &Substrate, also: &[SectionKey]) {
+        let index = copied_index(sub);
+        for (&key, (record, i)) in &index {
+            let (held, at) = sub.file_section(key).expect("a copied section is held");
+            assert_eq!((&*held, at), (record, *i));
+        }
+        for &key in also {
+            assert_eq!(
+                sub.file_section(key).map(|(r, i)| ((*r).clone(), i)),
+                index.get(&key).cloned()
+            );
+        }
+    }
+
+    /// **A section is found as the copied records' index found it**, through
+    /// every way the records change: written, two records holding the same
+    /// sections under different object keys (the later key's kept), the later
+    /// one rewritten to other lines, ceased, made undecodable, forgotten by a
+    /// compaction, and written again; a section no record holds is none.
+    #[test]
+    fn sections_are_found_as_the_copies_index_found_them() {
+        let mut sub = Substrate::new();
+        let mut two = record("candle/b.rs");
+        two.chunks.push(ChunkRecord {
+            lines: LineSpan {
+                first: 11,
+                last: 20,
+            },
+            ..two.chunks[0]
+        });
+        sub.apply_custom_object(record("candle/a.rs").to_object(), stamp(1));
+        sub.apply_custom_object(two.to_object(), stamp(2));
+        let twin_key = "files/candle/zz.rs@b";
+        sub.apply_custom_object(two.to_object_under(twin_key), stamp(3));
+        let gone = SectionKey(0x1234);
+        let a0 = record("candle/a.rs").section_key(0);
+        let b0 = two.section_key(0);
+        let b1 = two.section_key(1);
+        let probe = [gone, a0, b0, b1];
+        assert_sections_as_copied(&sub, &probe);
+
+        let mut moved = two.clone();
+        moved.chunks[1].lines = LineSpan {
+            first: 11,
+            last: 30,
+        };
+        sub.apply_custom_object(moved.to_object_under(twin_key), stamp(4));
+        assert_sections_as_copied(&sub, &probe);
+        sub.apply_custom_object(CustomObjectPayload::ceased(twin_key), stamp(5));
+        assert_sections_as_copied(&sub, &probe);
+        let mut broken = two.to_object();
+        broken.blob = serde_json::json!({ "path": "candle/b.rs" });
+        sub.apply_custom_object(broken, stamp(6));
+        assert_sections_as_copied(&sub, &probe);
+        assert!(sub.file_section(b0).is_none());
+
+        let mut expired = Expired::default();
+        expired
+            .keys
+            .insert(CustomObjectPayload::stream_id_for(twin_key));
+        sub.forget_expired_tombstones(&expired);
+        assert_sections_as_copied(&sub, &probe);
+        sub.apply_custom_object(two.to_object_under(twin_key), stamp(7));
+        assert_sections_as_copied(&sub, &probe);
+        assert!(sub.file_sections.get(&gone).is_none());
+    }
+
+    /// **A section is the last holder `keep` accepts**: the twin under the
+    /// later key while it is accepted, the earlier record when it is not.
+    #[test]
+    fn a_section_is_the_last_holder_accepted() {
+        let mut sub = Substrate::new();
+        sub.apply_custom_object(record("candle/a.rs").to_object(), stamp(1));
+        sub.apply_custom_object(
+            record("candle/a.rs").to_object_under("files/candle/zz.rs@b"),
+            stamp(2),
+        );
+        let key = record("candle/a.rs").section_key(0);
+        let lines = |sub: &Substrate, keep: &dyn Fn(&FileRecord) -> bool| {
+            sub.file_section_where(key, |r, _| keep(r))
+                .map(|(r, _)| r.lines)
+        };
+        assert_eq!(lines(&sub, &|_| true), Some(10));
+        let mut later = record("candle/a.rs");
+        later.lines = 99;
+        sub.apply_custom_object(later.to_object_under("files/candle/zz.rs@b"), stamp(3));
+        assert_eq!(lines(&sub, &|_| true), Some(99));
+        assert_eq!(lines(&sub, &|r| r.lines != 99), Some(10));
+        assert_eq!(lines(&sub, &|_| false), None);
+    }
+
     /// **A version keeps the records it was taken with**: a write to a later
     /// version changes nothing an earlier one reads.
     #[test]
@@ -259,6 +433,42 @@ mod tests {
         println!(
             "9000 records: copied {before:.2} ms, held {after:.3} ms, held then owned {owned:.2} ms"
         );
+        // The files splice's sections: every section indexed from the held
+        // records on each call, against 9,300 sections looked up where they
+        // are held — a kind's ranked members and the placed range.
+        let keys: Vec<SectionKey> = sub
+            .file_records()
+            .iter()
+            .flat_map(|r| r.section_keys())
+            .take(9_300)
+            .collect();
+        let time_ms = |f: &dyn Fn() -> usize, want: usize| {
+            let t = Instant::now();
+            for _ in 0..5 {
+                assert_eq!(f(), want);
+            }
+            t.elapsed().as_secs_f64() * 1000.0 / 5.0
+        };
+        let indexed = time_ms(
+            &|| {
+                let all = sub.file_records();
+                let index: HashMap<SectionKey, (&FileRecord, usize)> = all
+                    .iter()
+                    .flat_map(|r| (0..r.chunks.len()).map(move |i| (r.section_key(i), (&**r, i))))
+                    .collect();
+                keys.iter().filter(|k| index.contains_key(k)).count()
+            },
+            9_300,
+        );
+        let looked_up = time_ms(
+            &|| {
+                keys.iter()
+                    .filter(|&&k| sub.file_section(k).is_some())
+                    .count()
+            },
+            9_300,
+        );
+        println!("9300 sections: indexed {indexed:.2} ms, looked up {looked_up:.2} ms");
     }
 
     impl FileRecord {

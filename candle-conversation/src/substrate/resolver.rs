@@ -291,6 +291,13 @@ pub trait ContentResolver {
         Vec::new()
     }
 
+    /// The record holding section `key` of the knowledge base and the
+    /// section's place in it — of several, the last in key order. Default
+    /// none.
+    fn files_section(&self, _key: SectionKey) -> Option<(Arc<FileRecord>, usize)> {
+        None
+    }
+
     /// The knowledge base's mandatory files by workspace path
     /// (`files::mandatory`). Default none.
     fn files_mandatory(&self) -> Vec<String> {

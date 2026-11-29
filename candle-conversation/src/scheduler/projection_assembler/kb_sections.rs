@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::files::names::chunk_name;
-use crate::files::{files_owner, FileKey, LineSpan, SectionKey};
+use crate::files::{files_owner, FileKey, FileRecord, LineSpan, SectionKey};
 use crate::projection::{ProjectionTarget, SectionId};
 use crate::substrate::Substrate;
 
@@ -26,28 +26,29 @@ pub(in super::super) fn held_sections(
     wanted: &HashSet<SectionKey>,
 ) -> HashMap<SectionKey, HeldSection> {
     let mut out = HashMap::with_capacity(wanted.len());
-    if wanted.is_empty() {
-        return out;
-    }
-    for record in conv.file_records() {
-        for (i, c) in record.chunks.iter().enumerate() {
-            let key = record.section_key(i);
-            if !wanted.contains(&key) {
-                continue;
-            }
-            let name = chunk_name(&record.path, &record.blob, c.lines);
-            if let Some(id) = conv.owned_section_named(files_owner(), &name) {
-                out.insert(
-                    key,
-                    HeldSection {
-                        id,
-                        tokens: c.member.tokens as usize,
-                        file: record.key(),
-                        lines: c.lines,
-                    },
-                );
-            }
-        }
+    // Each wanted section's record as the substrate holds it: of several
+    // holding it, the last in key order whose member this process holds.
+    let held = |record: &FileRecord, i: usize| -> Option<SectionId> {
+        let name = chunk_name(&record.path, &record.blob, record.chunks[i].lines);
+        conv.owned_section_named(files_owner(), &name)
+    };
+    for &key in wanted {
+        let Some((record, i)) = conv.file_section_where(key, |r, i| held(r, i).is_some()) else {
+            continue;
+        };
+        let Some(id) = held(&record, i) else {
+            continue;
+        };
+        let c = &record.chunks[i];
+        out.insert(
+            key,
+            HeldSection {
+                id,
+                tokens: c.member.tokens as usize,
+                file: record.key(),
+                lines: c.lines,
+            },
+        );
     }
     out
 }
