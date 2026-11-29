@@ -13,7 +13,8 @@
 //! phases, and background prefill and decode blend as the airtime split decides.
 //!
 //! **Timed periods** (`handoff.prefill_period_ms`, `handoff.decode_period_ms`,
-//! both above 0) flip the phases on the clock alone, whatever the backlog. A
+//! both above 0) flip the phases on the clock, whatever the backlog — sooner
+//! only when the period has nothing left to run. A
 //! timed prefill period is prefill only: while background prompts are left to
 //! run, background decode rows are held out of the steps, which then run as
 //! prefill waves (`holds_background_decodes`).
@@ -62,11 +63,15 @@ pub(super) struct PhaseInputs {
 
 /// The phase after `phase`, given `i`.
 pub(super) fn next_phase(phase: Phase, i: PhaseInputs) -> Phase {
+    // A timed period holds at most its time: one with nothing left to run in
+    // it ends then, rather than hold the other half back for nothing.
     if let Some((prefill_ms, decode_ms)) = i.timed {
         return match phase {
             Phase::Blend => Phase::Prefill,
-            Phase::Prefill if i.held_ms >= prefill_ms => Phase::Decode,
-            Phase::Decode if i.held_ms >= decode_ms => Phase::Prefill,
+            Phase::Prefill if i.held_ms >= prefill_ms || !i.prefill_work => Phase::Decode,
+            Phase::Decode if i.held_ms >= decode_ms || (i.parked == 0 && i.decodes == 0) => {
+                Phase::Prefill
+            }
             held => held,
         };
     }

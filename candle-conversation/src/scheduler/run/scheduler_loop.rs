@@ -247,8 +247,12 @@ impl Scheduler {
 
             // 3. If idle, block waiting for work. Deferred glue counts as work: the
             // unified wave step scatters it (`take_wave_glue`), so don't block while
-            // any is pending or it would never be consumed.
+            // any is pending or it would never be consumed. So does a checkpointed
+            // turn: it resumes only from a pass (`resume_parked_turns`), and
+            // background admission is held behind it, so no request comes to wake
+            // a loop that blocked with every live turn checkpointed.
             if self.active_decodes.is_empty()
+                && self.parked_turns.is_empty()
                 && self.active_prefills.is_empty()
                 && self.prefill_queue.is_empty()
                 && self.pending_submits.is_empty()

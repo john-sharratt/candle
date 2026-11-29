@@ -262,9 +262,9 @@ fn inputs() -> phase::PhaseInputs {
     }
 }
 
-/// **Timed periods flip on the clock alone**: a prefill period of 3 s ends at
-/// 3 s whatever its backlog or work, and a decode period of 2 s at 2 s
-/// whatever is still parked or decoding.
+/// **Timed periods flip on the clock**: a prefill period of 3 s ends at 3 s
+/// whatever its backlog, and a decode period of 2 s at 2 s whatever is still
+/// parked or decoding; each ends sooner only with nothing left to run in it.
 #[test]
 fn timed_periods_flip_on_the_clock() {
     use phase::next_phase;
@@ -281,12 +281,18 @@ fn timed_periods_flip_on_the_clock() {
         ..i
     };
     assert_eq!(
-        next_phase(Phase::Prefill, prefill(2_999, 8, false)),
-        Phase::Prefill
+        next_phase(Phase::Prefill, prefill(2_999, 8, true)),
+        Phase::Prefill,
+        "a backlog does not end it"
     );
     assert_eq!(
         next_phase(Phase::Prefill, prefill(3_000, 0, true)),
         Phase::Decode
+    );
+    assert_eq!(
+        next_phase(Phase::Prefill, prefill(10, 0, false)),
+        Phase::Decode,
+        "nothing left to prefill"
     );
     let decode = |held_ms, parked, decodes| phase::PhaseInputs {
         held_ms,
@@ -295,12 +301,23 @@ fn timed_periods_flip_on_the_clock() {
         ..i
     };
     assert_eq!(
-        next_phase(Phase::Decode, decode(1_999, 0, 0)),
-        Phase::Decode
+        next_phase(Phase::Decode, decode(1_999, 1, 0)),
+        Phase::Decode,
+        "a checkpoint still to resume"
+    );
+    assert_eq!(
+        next_phase(Phase::Decode, decode(1_999, 0, 1)),
+        Phase::Decode,
+        "a turn still decoding"
     );
     assert_eq!(
         next_phase(Phase::Decode, decode(2_000, 5, 40)),
         Phase::Prefill
+    );
+    assert_eq!(
+        next_phase(Phase::Decode, decode(10, 0, 0)),
+        Phase::Prefill,
+        "nothing left to decode"
     );
 }
 

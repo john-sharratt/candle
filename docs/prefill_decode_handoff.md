@@ -150,9 +150,12 @@ decodes and the time the phase held.
 ### 6.2 Timed periods
 
 With `handoff.prefill_period_ms` and `handoff.decode_period_ms` both above 0,
-the phases flip **on the clock alone** — a prefill period for the one, a decode
-period for the other, round and round — whatever the backlog, the work or the
-drain. Each period runs one half of background work only:
+the phases flip **on the clock** — a prefill period for the one, a decode
+period for the other, round and round — whatever the backlog. A period ends
+sooner only with nothing left to run in it: a prefill period once no
+background prompt is queued, waiting or prefilling, a decode period once
+nothing is checkpointed or decoding. Each period runs one half of background
+work only:
 
 - **A prefill period is prefill only.** Besides checkpointing every background
   turn that finishes, it holds the background decode rows out of every step
@@ -164,6 +167,11 @@ drain. Each period runs one half of background work only:
 - **A decode period is decode only** as far as admission reaches: no new
   background prompt is admitted, and the backlog resumes into decode. A prompt
   already prefilling when the period began finishes.
+
+A checkpointed turn is work to the scheduler loop: it does not block waiting
+for a request while one waits, since it resumes only from a pass and
+background admission is held behind it — with every live turn checkpointed,
+nothing else would wake the loop.
 
 `High` and `Urgent` work rides every step of both. The periods are levers for
 the tuner: what pure prefill and pure decode reach on a card, and how long each
@@ -215,6 +223,7 @@ default, blends, and the tuner moves it like any other.
   resumes the backlog.
 - The phases alternate on backlog, work, drain and expiry; a backlog of 0
   blends.
-- Timed periods flip on the clock alone, whatever the backlog, work or decodes.
+- Timed periods flip on the clock, whatever the backlog, work or decodes, and
+  sooner only with nothing left to run in them.
 - Only a timed prefill period with a background prompt prefilling holds
   background decode rows out.
