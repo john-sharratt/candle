@@ -30,6 +30,7 @@
 mod client;
 mod lever;
 mod score;
+mod sweep;
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
@@ -87,6 +88,10 @@ struct Cli {
     /// The most rotations through the levers.
     #[arg(long, default_value_t = 12)]
     rounds: usize,
+    /// Sweep one tunable instead of tuning the levers: `name=v1,v2,…`, each
+    /// value read up the list and back down ([`sweep`]).
+    #[arg(long)]
+    sweep: Option<String>,
 }
 
 /// A lever's value now, its range and its step.
@@ -145,6 +150,10 @@ fn reading_json(r: &Reading) -> Value {
         "prefill_share": r.prefill_share, "token_gap_ms": r.token_gap_ms,
         "calib_per_min": r.calib_per_min,
         "dec": r.dec, "pre": r.pre, "sessions": r.sessions, "vram": r.vram,
+        "projection_share": r.projection_share,
+        "batches": r.batching.batches, "reprojections": r.batching.reprojections,
+        "largest_batch": r.batching.largest,
+        "launches_asked": r.batching.launches_asked, "launches_run": r.batching.launches_run,
     })
 }
 
@@ -229,6 +238,9 @@ async fn main() -> anyhow::Result<()> {
             .append(true)
             .open(&cli.log)?,
     };
+    if let Some(spec) = cli.sweep.as_deref() {
+        return sweep::run(&z, &cli, &mut log, spec).await;
+    }
     let mut levers = held(&z, &cli).await?;
     log.line(
         json!({"start": levers.iter().map(|h| (h.lever.name, h.value)).collect::<HashMap<_, _>>()}),

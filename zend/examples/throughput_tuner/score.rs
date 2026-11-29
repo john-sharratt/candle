@@ -49,14 +49,45 @@ pub struct Reading {
     pub sessions: f64,
     /// Mean MiB of each band of the card.
     pub vram: BTreeMap<String, f64>,
+    /// How batched the window's reprojections were.
+    pub batching: Batching,
+    /// The share of the slots' wave windows the projection band held.
+    pub projection_share: f64,
     /// The balance this window scores ([`balance`]).
     pub score: f64,
 }
 
+/// One phase's rows over a window, summed.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct PhaseSum {
+    /// Tokens, or what the kind counts in `tok`.
+    tok: f64,
+    /// Wall-clock, ms.
+    dur: f64,
+    /// Operations — forwards, seals, batches.
+    n: f64,
+    /// The most any one slot's row carried in `seq`.
+    seq_max: f64,
+}
+
+/// How batched a window's reprojections were, from its `projection` and
+/// `scan` rows (`docs/reprojection_batching.md` §4).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Batching {
+    /// Reprojection batches, and the reprojections they carried.
+    pub batches: f64,
+    pub reprojections: f64,
+    /// The largest batch.
+    pub largest: f64,
+    /// Arena launches the scans asked for, and those the arena ran.
+    pub launches_asked: f64,
+    pub launches_run: f64,
+}
+
 /// The phase rows of `phases` that start at or after `since_ms`, summed by
-/// kind: `(tokens, dur ms)`, and the slots' windows (ms) once per slot.
-fn phase_sums(phases: &Value, since_ms: u64) -> (BTreeMap<String, (f64, f64)>, f64, usize) {
-    let mut by_kind: BTreeMap<String, (f64, f64)> = BTreeMap::new();
+/// kind, and the slots' windows (ms) once per slot.
+fn phase_sums(phases: &Value, since_ms: u64) -> (BTreeMap<String, PhaseSum>, f64, usize) {
+    let mut by_kind: BTreeMap<String, PhaseSum> = BTreeMap::new();
     let mut win_by_slot: BTreeMap<u64, f64> = BTreeMap::new();
     let points = phases
         .get("points")
@@ -75,8 +106,10 @@ fn phase_sums(phases: &Value, since_ms: u64) -> (BTreeMap<String, (f64, f64)>, f
             .unwrap_or("")
             .to_string();
         let e = by_kind.entry(kind).or_default();
-        e.0 += num("tok");
-        e.1 += num("dur");
+        e.tok += num("tok");
+        e.dur += num("dur");
+        e.n += num("n");
+        e.seq_max = e.seq_max.max(num("seq"));
         win_by_slot.insert(at, num("win"));
     }
     let win = win_by_slot.values().sum();
@@ -140,8 +173,18 @@ pub fn reading(
 ) -> Reading {
     let (by_kind, win_ms, slots) = phase_sums(phases, since_ms);
     let secs = (slots as f64 * SLOT_S).max(1.0);
-    let (dec_tok, dec_dur) = by_kind.get("decode").copied().unwrap_or_default();
-    let (pre_tok, pre_dur) = by_kind.get("prefill").copied().unwrap_or_default();
+    let kind = |k: &str| by_kind.get(k).copied().unwrap_or_default();
+    let (decode, prefill) = (kind("decode"), kind("prefill"));
+    let (dec_tok, dec_dur) = (decode.tok, decode.dur);
+    let (pre_tok, pre_dur) = (prefill.tok, prefill.dur);
+    let (projection, scan) = (kind("projection"), kind("scan"));
+    let batching = Batching {
+        batches: projection.n,
+        reprojections: projection.tok,
+        largest: projection.seq_max,
+        launches_asked: scan.tok,
+        launches_run: scan.n,
+    };
     let share = |dur: f64| if win_ms > 0.0 { dur / win_ms } else { 0.0 };
 
     let rows = wave_rows(telemetry, since_ms);
@@ -193,6 +236,8 @@ pub fn reading(
         pre: mean(&|r| field(r, "pre")),
         sessions: mean(&|r| field(r, "slots")),
         vram,
+        batching,
+        projection_share: share(projection.dur),
         score: balance(&[
             Some(decode_tok_s),
             Some(prefill_tok_s),
@@ -233,6 +278,11 @@ mod tests {
             {"at": 5_000, "kind": "prefill", "tok": 3_000.0, "dur": 2_500.0, "win": 5_000.0},
             {"at": 10_000, "kind": "decode", "tok": 600.0, "dur": 3_000.0, "win": 5_000.0},
             {"at": 10_000, "kind": "prefill", "tok": 1_000.0, "dur": 1_500.0, "win": 5_000.0},
+            {"at": 5_000, "kind": "projection", "tok": 9.0, "dur": 1_000.0, "seq": 6.0,
+             "n": 2.0, "win": 5_000.0},
+            {"at": 10_000, "kind": "projection", "tok": 4.0, "dur": 500.0, "seq": 4.0,
+             "n": 1.0, "win": 5_000.0},
+            {"at": 5_000, "kind": "scan", "tok": 40.0, "dur": 0.0, "n": 12.0, "win": 5_000.0},
         ]});
         let telemetry = json!({"waves": [
             {"at": 1_000, "dec": 99.0},
@@ -254,6 +304,19 @@ mod tests {
         assert_eq!((r.dec, r.pre, r.sessions), (25.0, 3.0, 45.0));
         assert_eq!(r.vram["experts"], 41_000.0);
         assert_eq!(r.vram["kv"], 7_000.0);
+        // Three batches carried 13 reprojections, 6 the most; 40 launches
+        // asked, 12 run; the projection band held 1.5 s of 10.
+        assert_eq!(
+            r.batching,
+            Batching {
+                batches: 3.0,
+                reprojections: 13.0,
+                largest: 6.0,
+                launches_asked: 40.0,
+                launches_run: 12.0,
+            }
+        );
+        assert_eq!(r.projection_share, 0.15);
         // The geometric mean of 100, 400, 4 and 6.
         let want = (100.0f64 * 400.0 * 4.0 * 6.0).powf(0.25);
         assert!((r.score - want).abs() < 1e-9);
