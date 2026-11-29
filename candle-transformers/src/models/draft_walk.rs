@@ -163,7 +163,7 @@ pub fn draft_walk(
     // (2026-11-30), each a one-sequence draft. Every other launch holds the
     // pins it reads across itself (`GpuChunks::pins`); the walk holds every
     // step's until its readback, the one point every launch it made has run.
-    let mut held: Vec<Arc<Vec<ChunkPin>>> = Vec::new();
+    let mut held: Vec<Arc<Vec<ChunkPin>>> = Vec::with_capacity(n * max_len);
     // Each sequence's buffer as the last step's headers named it, for the line
     // that says a walk re-serialised under its own launches.
     let mut slots: Vec<DecodeSlot> = Vec::new();
@@ -199,10 +199,7 @@ pub fn draft_walk(
                 ))
             })?;
             if let Some(backing) = session.backing(kv_layer) {
-                let now: Vec<DecodeSlot> = seqs
-                    .iter()
-                    .map(|&s| backing.decode_slot(s))
-                    .collect::<Result<_>>()?;
+                let now: Vec<DecodeSlot> = backing.decode_slots(seqs)?;
                 if j > 0 && !moved_told {
                     let moved = slots
                         .iter()

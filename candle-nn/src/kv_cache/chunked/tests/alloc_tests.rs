@@ -283,11 +283,12 @@ mod tests {
     #[test]
     fn a_sequence_without_a_device_slot_stands_at_zero() {
         let backing = create_test_backing();
-        let never = backing.decode_slot(99).unwrap();
-        assert_eq!((never.address, never.chunks, never.pins.len()), (0, 0, 0));
         backing.ensure_for_offset(0, 0, 40).unwrap();
-        let host = backing.decode_slot(0).unwrap();
-        assert_eq!((host.address, host.chunks, host.pins.len()), (0, 0, 0));
+        let slots = backing.decode_slots(&[99, 0]).unwrap();
+        assert_eq!(slots.len(), 2, "one answer per sequence, in order");
+        for slot in &slots {
+            assert_eq!((slot.address, slot.chunks, slot.pins.len()), (0, 0, 0));
+        }
     }
 
     // ==================== ensure_max_blocks Tests ====================

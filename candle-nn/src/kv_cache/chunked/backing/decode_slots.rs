@@ -485,9 +485,10 @@ impl ChunkedKvBacking {
         Ok((results, pins, stats))
     }
 
-    /// `seq_idx`'s live decode slot-state buffer: where it stands, how many
-    /// entries it holds, and the pins of the chunks its headers name — an
-    /// empty slot, at address 0, for a sequence with none.
+    /// Each of `seqs`' live decode slot-state buffers, in order: where it
+    /// stands, how many entries it holds, and the pins of the chunks its
+    /// headers name — an empty slot, at address 0, for a sequence with none.
+    /// One read of the state lock for the whole cohort.
     ///
     /// **For a caller that launches against the live pointer across several
     /// metadata builds** (`draft_walk`). A rebuild replaces the buffer's pins,
@@ -495,26 +496,29 @@ impl ChunkedKvBacking {
     /// an earlier launch reads go back to their pools under it. Holding each
     /// build's pins until those launches have retired keeps them alive — the
     /// pins every other launch holds across its own (`GpuChunks::pins`).
-    pub fn decode_slot(&self, seq_idx: usize) -> candle::Result<DecodeSlot> {
+    pub fn decode_slots(&self, seqs: &[usize]) -> candle::Result<Vec<DecodeSlot>> {
         let state = self
             .state
             .read()
             .map_err(|_| candle::Error::Msg("chunked state lock poisoned".into()))?;
-        Ok(match state.sequences.get(seq_idx) {
-            Some(Some(seq)) => {
-                let (address, chunks, pins) = seq.gpu_chunk_slot();
-                DecodeSlot {
-                    address,
-                    chunks,
-                    pins,
+        Ok(seqs
+            .iter()
+            .map(|&seq_idx| match state.sequences.get(seq_idx) {
+                Some(Some(seq)) => {
+                    let (address, chunks, pins) = seq.gpu_chunk_slot();
+                    DecodeSlot {
+                        address,
+                        chunks,
+                        pins,
+                    }
                 }
-            }
-            _ => DecodeSlot {
-                address: 0,
-                chunks: 0,
-                pins: Arc::new(Vec::new()),
-            },
-        })
+                _ => DecodeSlot {
+                    address: 0,
+                    chunks: 0,
+                    pins: Arc::new(Vec::new()),
+                },
+            })
+            .collect())
     }
 
     /// Like [`Self::sync_decode_gpu_chunks`], but each returned `slices_ptr` is

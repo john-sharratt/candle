@@ -92,7 +92,7 @@ pub(super) struct RecordLayout {
     pub n_palette: usize,
 }
 
-/// A sequence's live decode slot-state buffer, as [`ChunkedKvBacking::decode_slot`]
+/// A sequence's live decode slot-state buffer, as [`ChunkedKvBacking::decode_slots`]
 /// reads it.
 #[derive(Debug, Clone)]
 pub struct DecodeSlot {
