@@ -6,11 +6,11 @@
 //! and blob themselves live on the file's record. A [`LineSpan`] counts lines
 //! as `file_read`'s pages do, from 1 and inclusive at both ends.
 
-use std::fmt;
+use std::fmt::{self, Write};
 
 use serde::{Deserialize, Serialize};
 
-use crate::persistence::content_hash::hash_bytes;
+use crate::persistence::content_hash::{hash_bytes, ContentHasher};
 use crate::projection::TimelineId;
 
 /// A file of the knowledge base: the first 8 bytes of [`hash_bytes`] over its
@@ -102,8 +102,16 @@ impl SectionKey {
     /// The key of the section holding `lines` of the file whose content key
     /// is `content_key`.
     pub fn of(content_key: &str, lines: LineSpan) -> SectionKey {
-        let name = format!("{content_key}#{}-{}", lines.first, lines.last);
-        SectionKey(FileKey::of(&name).0)
+        // The name written straight into the hasher, which takes its bytes in
+        // pieces exactly as it takes them whole: every projection keys every
+        // section of the knowledge base, and none needs the name itself.
+        let mut name = Hashing(ContentHasher::new());
+        write!(name, "{content_key}#{}-{}", lines.first, lines.last)
+            .expect("hashing a name cannot fail");
+        let bytes = name.0.finish().to_bytes();
+        let mut first = [0u8; 8];
+        first.copy_from_slice(&bytes[..8]);
+        SectionKey(u64::from_le_bytes(first))
     }
 
     /// The key as 16 lower-case hex digits, zero-padded.
@@ -126,6 +134,16 @@ impl SectionKey {
 impl fmt::Display for SectionKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.hex())
+    }
+}
+
+/// A name formatted into the hash of its bytes.
+struct Hashing(ContentHasher);
+
+impl fmt::Write for Hashing {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        self.0.update(s.as_bytes());
+        Ok(())
     }
 }
 
@@ -179,9 +197,71 @@ mod tests {
         };
         let s = SectionKey::of(&key, lines);
         assert_eq!(s.0, FileKey::of(&format!("{key}#201-400")).0);
+        assert_eq!(s, SectionKey(SECTION_201_400));
         assert_ne!(s.0, FileKey::of(&key).0);
         assert_eq!(SectionKey::of_scan_id(s.scan_id()), s);
         assert_eq!(s.hex().len(), 16);
+    }
+
+    /// The key of lines 201–400 of `v1:candle/zend/src/ingest_lease.rs@3f2a9c`.
+    const SECTION_201_400: u64 = 0x4622_2e0e_c94b_653d;
+
+    /// **A section's key is the digest of its formatted name, whatever the
+    /// name's length**: hashed in pieces as it is written, every content key
+    /// from empty to past four hash words, against spans of one to ten digits.
+    #[test]
+    fn a_section_key_hashed_in_pieces_is_the_digest_of_its_whole_name() {
+        let spans = [(1, 1), (9, 10), (201, 400), (12_345, 99_999), (1, u32::MAX)];
+        for len in 0..40 {
+            let key: String = "v1:candle/a.rs@0123456789abcdef0123456789"
+                .chars()
+                .take(len)
+                .collect();
+            for &(first, last) in &spans {
+                let whole = FileKey::of(&format!("{key}#{first}-{last}")).0;
+                assert_eq!(
+                    SectionKey::of(&key, LineSpan { first, last }).0,
+                    whole,
+                    "{key:?} {first}-{last}"
+                );
+            }
+        }
+    }
+
+    /// `cargo test --release -p candle-conversation --lib section_key_bench --
+    /// --ignored --nocapture`: 27,000 sections keyed — every section of
+    /// BlackWorld's knowledge base, which every projection keys — by their name
+    /// formatted then hashed, against hashed as it is written.
+    #[test]
+    #[ignore = "a timing, not a check"]
+    fn section_key_bench() {
+        use std::time::Instant;
+        let keys: Vec<String> = (0..9_000)
+            .map(|i| {
+                content_key(
+                    1,
+                    &format!("candle/crate{}/src/file{i}.rs", i % 40),
+                    "3f2a9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b",
+                )
+            })
+            .collect();
+        let spans = [(1, 200), (201, 400), (401, 517)];
+        let time = |f: &dyn Fn(&str, LineSpan) -> u64| {
+            let t = Instant::now();
+            let mut acc = 0u64;
+            for _ in 0..10 {
+                for k in &keys {
+                    for &(first, last) in &spans {
+                        acc ^= f(k, LineSpan { first, last });
+                    }
+                }
+            }
+            std::hint::black_box(acc);
+            t.elapsed().as_secs_f64() * 1000.0 / 10.0
+        };
+        let before = time(&|k, l| FileKey::of(&format!("{k}#{}-{}", l.first, l.last)).0);
+        let after = time(&|k, l| SectionKey::of(k, l).0);
+        println!("27000 section keys: formatted {before:.2} ms, written {after:.2} ms");
     }
 
     #[test]
