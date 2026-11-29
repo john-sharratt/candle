@@ -445,7 +445,11 @@ Nothing in §9's later steps is built until this passes.
   `fork::acts`) and the private reply's response template in its selection —
   the shaping §3.1 gives `reply`'s description — its acts made as
   `ActSource::Fork`, and ends when a turn calls
-  nothing or only `reply`, or at 16 turns or 15 minutes (`ending`). Its record
+  nothing or only `reply`, or at 16 turns or 15 minutes (`ending`). A turn
+  that makes an earlier turn's calls again is not made: it is told so
+  (`opening::repeated`), and a second repeat ends the request — except one
+  not yet answered, which is given one last turn told that nothing more will
+  be made, to answer with what it has (`opening::answer_now`). Its record
   (`record::Request`, metadata `npc_request`) marks it as a request's fork.
 - **Its own terminal connection**: held under `<body>~fork-<timeline>`
   (`sim::terminals::fork_holder`), offered to its turns by

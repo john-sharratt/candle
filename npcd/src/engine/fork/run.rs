@@ -209,6 +209,8 @@ impl Runtime {
         // made — the last, or a cycle back to an earlier one — is a repeat.
         let mut made: Vec<Vec<String>> = Vec::new();
         let mut told_repeat = false;
+        // Whether the fork has been told to answer now (`opening::answer_now`).
+        let mut pressed = false;
         let ran: anyhow::Result<()> = async {
             loop {
                 let mut within = self.within_for(npc, &source);
@@ -243,6 +245,24 @@ impl Runtime {
                     && told_repeat
                     && ending::after(&names, refused, true, turns, started.elapsed()) == After::Done
                 {
+                    // **A request nobody has been answered on is not ended by
+                    // a repeat.** It is given one last turn, told nothing more
+                    // will be made, to answer with what it has: asked which
+                    // dehumidifier was bought, Zen's fork searched the web
+                    // twice, held the answer in its household layer, and
+                    // ended having said nothing to the one who asked.
+                    if worked.told.is_empty() && !pressed {
+                        pressed = true;
+                        tracing::info!(
+                            npc,
+                            turns,
+                            "a request's fork repeated itself before answering, and is told to \
+                             answer now"
+                        );
+                        text = opening::answer_now(&name);
+                        made.push(calls);
+                        continue;
+                    }
                     tracing::info!(
                         npc,
                         turns,

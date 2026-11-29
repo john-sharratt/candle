@@ -54,8 +54,8 @@ pub fn opening(
     parts.push(now.join("\n"));
     parts.push(format!(
         "Nothing has been done about it yet, whatever was said before. Everything you can do is \
-         to hand. Work what {party} has just written, then answer them with `reply`, saying what \
-         your acts' answers say."
+         to hand. Work what {party} has just written, then answer them with `reply`: what your \
+         acts' answers say, or what you remember, when what you remember already answers it."
     ));
     parts.extend(through_terminals.map(str::to_string));
     parts.join("\n\n")
@@ -79,6 +79,16 @@ pub fn repeated(party: &str) -> String {
         "You made these same calls earlier in this request, and the answers you read then are \
          what they came back with: they were not made again. If those answers say what {party} \
          needs, answer them with `reply`; if not, do something else that finds it out."
+    )
+}
+
+/// What a fork reads when it has repeated itself again before answering: its
+/// last turn, in which nothing more is made and it answers with what it has.
+pub fn answer_now(party: &str) -> String {
+    format!(
+        "You made the same calls again, and nothing more will be made for this request: what \
+         you have read and what you remember is what there is. Answer {party} now with `reply` — \
+         what you found, or what you remember of it, or plainly that you could not find it out."
     )
 }
 
@@ -118,8 +128,9 @@ mod tests {
              What John has just written:\n\
              John: turn the lounge lights on\n\n\
              Nothing has been done about it yet, whatever was said before. Everything you can do \
-             is to hand. Work what John has just written, then answer them with `reply`, saying \
-             what your acts' answers say.\n\n\
+             is to hand. Work what John has just written, then answer them with `reply`: what \
+             your acts' answers say, or what you remember, when what you remember already \
+             answers it.\n\n\
              The house is yours to work, through your terminals."
         );
     }
@@ -135,6 +146,19 @@ mod tests {
         assert!(!long.contains("John: line 13\n"), "{long}");
         assert!(long.contains("John: line 14\n"), "{long}");
         assert!(long.contains("John: line 19\n"), "{long}");
+    }
+
+    /// **A fork that repeats itself before answering is told to answer now**,
+    /// with what it has — found, remembered, or that it could not find out.
+    #[test]
+    fn a_fork_repeating_before_answering_is_told_to_answer_now() {
+        assert_eq!(
+            answer_now("John"),
+            "You made the same calls again, and nothing more will be made for this request: \
+             what you have read and what you remember is what there is. Answer John now with \
+             `reply` — what you found, or what you remember of it, or plainly that you could not \
+             find it out."
+        );
     }
 
     #[test]
