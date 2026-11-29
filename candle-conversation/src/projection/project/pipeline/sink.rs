@@ -9,6 +9,7 @@
 //! flexbox pass. A group with nothing that qualifies contributes nothing, and it is
 //! not refilled with a default that would defeat the threshold.
 
+use super::step_split::StepSplit;
 use super::*;
 
 /// The fill kind a working-set group's members count toward.
@@ -44,6 +45,7 @@ pub fn run_with_sink<R: ContentResolver>(
     decode_pos: Option<usize>,
     sink: &mut dyn FnMut(SelectionDiagnostics),
 ) -> Projection {
+    let mut split = StepSplit::new();
     let mut selection_scores = super::super::super::SelectionScores::default();
     // ── Step 1: Mask ─────────────────────────────────────────────────────────
     // The stack is by rank, not by declaration: a layer appended to a live
@@ -600,6 +602,7 @@ pub fn run_with_sink<R: ContentResolver>(
             });
         }
     }
+    split.lap(0);
 
     // ── Step 4b: Working-set groups ─────────────────────────────────────────
     // `docs/zend_working_set.md` §4.4. Each group emits the target's working-set
@@ -647,6 +650,7 @@ pub fn run_with_sink<R: ContentResolver>(
         }
     }
 
+    split.lap(1);
     // ── Step 5: Group scores ──────────────────────────────────────────────────
     for gs in &mut group_states {
         let scores: Vec<f32> = gs.selected.iter().map(|(_, s)| *s).collect();
@@ -678,6 +682,7 @@ pub fn run_with_sink<R: ContentResolver>(
         v
     };
 
+    split.lap(2);
     // ── Step 8: System prompt — emit the shared prompt, framed by the target ──
     //
     // The schema's single `system_prompt.items` is an ordered list: each item is
@@ -731,6 +736,7 @@ pub fn run_with_sink<R: ContentResolver>(
     );
     mark_pins(&schema.system_prompt, resolver, &mut system_prompt_segments);
 
+    split.lap(3);
     // ── Step 8b: The knowledge base — the files the target's files set holds,
     // each kind under its share of the room, spliced after `files_open`
     // (docs/provenance_system_collection.md §3, §4). Before any turn group is
@@ -804,8 +810,10 @@ pub fn run_with_sink<R: ContentResolver>(
         }
         files_scope = splice.scope;
     }
+    split.lap(4);
 
     if group_states.is_empty() {
+        split.log(target);
         return Projection {
             segments: system_prompt_segments,
             selections: resolved_selections,
@@ -1071,6 +1079,7 @@ pub fn run_with_sink<R: ContentResolver>(
         }
     }
 
+    split.lap(5);
     // ── Step 11b: The dialogue's fill ────────────────────────────────────────
     let mut fill: Vec<PieceReport> = Vec::new();
     let mut unpooled: Vec<Unpooled> = Vec::new();
@@ -1288,6 +1297,7 @@ pub fn run_with_sink<R: ContentResolver>(
         }
     }
 
+    split.lap(6);
     // ── Step 12: Emit ─────────────────────────────────────────────────────────
     // Groups are emitted in declaration order per layer, but sorted by
     // descending group score within each layer (ties: declaration order).
@@ -1428,6 +1438,8 @@ pub fn run_with_sink<R: ContentResolver>(
             .into_iter()
             .map(|t| ProjectionSegment::Sealed(SealedKind::Turn(t, crate::Role::Assistant))),
     );
+    split.lap(7);
+    split.log(target);
     Projection {
         segments,
         selections: resolved_selections,
