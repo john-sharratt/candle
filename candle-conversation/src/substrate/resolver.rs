@@ -282,7 +282,7 @@ pub trait ContentResolver {
 
     /// The target's working set of the knowledge base's files
     /// (`docs/provenance_system_collection.md` §4). Default `None`.
-    fn files_set(&self) -> Option<FilesSet> {
+    fn files_set(&self) -> Option<&FilesSet> {
         None
     }
 

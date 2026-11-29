@@ -241,8 +241,8 @@ impl ContentResolver for MockResolver {
         None
     }
 
-    fn files_set(&self) -> Option<FilesSet> {
-        self.files.clone()
+    fn files_set(&self) -> Option<&FilesSet> {
+        self.files.as_ref()
     }
 
     fn files_records(&self) -> Vec<FileRecord> {

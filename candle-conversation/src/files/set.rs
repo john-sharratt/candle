@@ -621,4 +621,32 @@ mod tests {
             vec![(a, 500.0), (b, 400.0), (c, 300.0)]
         );
     }
+
+    /// `cargo test --release -p candle-conversation --lib files_set_clone_bench
+    /// -- --ignored --nocapture`: what one copy of a set of 9,000 scored
+    /// sections, 300 of them placed, costs — the copy every projection made
+    /// twice before it borrowed the set.
+    #[test]
+    #[ignore = "a timing, not a check"]
+    fn files_set_clone_bench() {
+        use std::time::Instant;
+        let mut set = FilesSet::default();
+        let fresh: Vec<FreshSection> = (0..9_000u64)
+            .map(|i| (SectionKey(i), FileKey(i / 3), 500.0))
+            .collect();
+        set.observe(&[(kind(1), fresh)], 0.2, 100.0);
+        let mut scope = RangeScope::new(1_000_000);
+        for i in 0..300 {
+            scope.enter(SectionKey(i), 100, false);
+        }
+        set.set_scope(scope);
+        let t = Instant::now();
+        let mut held = 0;
+        for _ in 0..100 {
+            held += std::hint::black_box(set.clone()).members.len();
+        }
+        let us = t.elapsed().as_secs_f64() * 1e6 / 100.0;
+        assert_eq!(held, 900_000);
+        println!("FilesSet of 9000 sections: {us:.1} µs a copy");
+    }
 }

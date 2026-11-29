@@ -318,8 +318,8 @@ impl<'a> ContentResolver for TargetedRead<'a> {
     /// What the target's slot holds and whether a new question opened this
     /// boundary, as its working set recorded them at the scan
     /// (`WorkingSet::boundary`).
-    fn files_set(&self) -> Option<FilesSet> {
-        self.read.files_set_of(self.target.timeline).cloned()
+    fn files_set(&self) -> Option<&FilesSet> {
+        self.read.files_set_of(self.target.timeline)
     }
 
     fn files_records(&self) -> Vec<FileRecord> {
