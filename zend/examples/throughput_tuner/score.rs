@@ -62,6 +62,16 @@ pub fn beats(trial: f64, baseline: f64, margin: f64) -> bool {
     trial > baseline * (1.0 + margin)
 }
 
+/// Whether `trial` beats the baseline read on either side of it — `before` and
+/// `after`, at the held values — by more than `margin`. The work under a sweep
+/// drifts on its own (calibration's mix of files moved the same settings from
+/// 296 to 254 tok/s in a quarter of an hour), and a trial read between two
+/// baselines is judged against where the card stood while it ran, not where it
+/// stood before.
+pub fn beats_bracketed(trial: f64, before: f64, after: f64, margin: f64) -> bool {
+    beats(trial, (before + after) / 2.0, margin)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -98,5 +108,15 @@ mod tests {
         assert!(beats(103.0, 100.0, 0.02));
         assert!(!beats(102.0, 100.0, 0.02));
         assert!(!beats(90.0, 100.0, 0.02));
+    }
+
+    /// **A bracketed trial is judged against the baselines' mean**: a card
+    /// drifting down from 300 to 250 makes 290 a win, though it lost to the
+    /// first baseline; drifting up from 250 to 300, 280 loses, though it beat
+    /// the first.
+    #[test]
+    fn a_bracketed_trial_is_judged_against_both_baselines() {
+        assert!(beats_bracketed(290.0, 300.0, 250.0, 0.04));
+        assert!(!beats_bracketed(280.0, 250.0, 300.0, 0.04));
     }
 }

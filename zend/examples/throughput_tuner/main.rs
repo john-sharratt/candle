@@ -4,9 +4,10 @@
 //! The pace the engine runs at is set by many values that act on each other,
 //! so they are not swept one at a time to the end of each range. The tuner
 //! rotates through the levers ([`lever::levers`]), and at each one tries a
-//! small step up and a small step down from where it stands, each against a
-//! baseline measured just before it, keeping a step only when it beats that
-//! baseline by `--margin`. A lever whose steps both fail has its step halved;
+//! small step up and a small step down from where it stands, each read between
+//! two baselines at the held values, keeping a step only when it beats their
+//! mean by `--margin` — the work under a sweep drifts on its own, and a trial
+//! judged against one earlier baseline is judged against the drift. A lever whose steps both fail has its step halved;
 //! the tuner stops when every step is at `--min-step`, or after `--rounds`.
 //! Each trial lets the card settle for `--settle-s` after the set and then
 //! scores the next `--window-s` of telemetry: tokens a second, every session
@@ -41,7 +42,7 @@ use serde_json::{json, Value};
 
 use client::{Identity, Zend};
 use lever::{levers, propose, Lever};
-use score::{beats, reading, Reading};
+use score::{beats_bracketed, reading, Reading};
 
 #[derive(Parser)]
 #[command(about = "Tune a running member's resident-mode tunables for throughput")]
@@ -218,38 +219,56 @@ async fn main() -> anyhow::Result<()> {
         json!({"start": levers.iter().map(|h| (h.lever.name, h.value)).collect::<HashMap<_, _>>()}),
     )?;
 
+    // The last baseline read at the values held now, carried into the next
+    // trial as its `before`; dropped when a trial is kept, since the held
+    // values then changed under it.
+    let mut base: Option<Reading> = None;
     for round in 0..cli.rounds {
         let mut moved = false;
         for i in 0..levers.len() {
             if levers[i].step < cli.min_step {
                 continue;
             }
-            // Every value held, set again: a restart of the member puts each
-            // tunable back to its default, and a baseline read then would
-            // measure the defaults under the held values' names.
-            apply_all(&z, &levers).await?;
-            let base = retrying(|| measure(&z, &cli)).await?;
-            let h = &levers[i];
-            log.line(
-                json!({"round": round, "lever": h.lever.name, "baseline": h.value,
-                            "reading": reading_json(&base)}),
-            )?;
             let mut kept = None;
             for up in [true, false] {
                 let h = &levers[i];
                 let Some(next) = propose(h.value, up, h.step, h.lever.grain, h.min, h.max) else {
                     continue;
                 };
+                let before = match base.take() {
+                    Some(b) => b,
+                    None => {
+                        // Every value held, set again: a restart of the member
+                        // puts each tunable back to its default, and a baseline
+                        // read then would measure the defaults under the held
+                        // values' names.
+                        apply_all(&z, &levers).await?;
+                        let b = retrying(|| measure(&z, &cli)).await?;
+                        log.line(json!({"round": round, "lever": h.lever.name,
+                                        "baseline": h.value, "reading": reading_json(&b)}))?;
+                        b
+                    }
+                };
                 retrying(|| z.set_resident(h.lever.name, next)).await?;
                 let trial = retrying(|| measure(&z, &cli)).await?;
-                let won = beats(trial.tok_s, base.tok_s, cli.margin);
+                // Back to the held values, and read them again: the trial is
+                // judged between the two baselines.
+                apply_all(&z, &levers).await?;
+                let after = retrying(|| measure(&z, &cli)).await?;
+                let won = beats_bracketed(trial.tok_s, before.tok_s, after.tok_s, cli.margin);
                 log.line(json!({"round": round, "lever": h.lever.name, "trial": next,
-                                "step": h.step, "reading": reading_json(&trial), "kept": won}))?;
+                                "step": h.step, "reading": reading_json(&trial),
+                                "before": before.tok_s, "after": after.tok_s, "kept": won}))?;
+                log.line(
+                    json!({"round": round, "lever": h.lever.name, "baseline": h.value,
+                                "reading": reading_json(&after)}),
+                )?;
                 if won {
+                    retrying(|| z.set_resident(h.lever.name, next)).await?;
                     kept = Some(next);
                     break;
                 }
-                retrying(|| z.set_resident(h.lever.name, h.value)).await?;
+                base = Some(after);
             }
             let h = &mut levers[i];
             match kept {
