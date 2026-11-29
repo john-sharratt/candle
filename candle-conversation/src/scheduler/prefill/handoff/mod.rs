@@ -85,11 +85,11 @@ impl Scheduler {
     /// Log `seq`'s per-position coverage — the tokens its QSA index can
     /// select over — against the K/V it holds, at `step` of a checkpoint or a
     /// resume: a step that leaves the two apart is the step that lost the
-    /// index (`docs/prefill_decode_handoff.md` §6.3).
+    /// index (`docs/prefill_decode_handoff.md` §3.1).
     fn coverage_at(&self, step: &'static str, seq: SequenceId) {
         let held = self.session.sequence_position(seq.0).unwrap_or(0);
         let coverage = self.model.positional_coverage(seq.0);
-        tracing::info!(
+        tracing::debug!(
             target: "candle_conversation::scheduler::handoff",
             step,
             seq = seq.0,

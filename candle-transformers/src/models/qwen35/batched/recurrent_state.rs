@@ -11,6 +11,7 @@
 //! holds no device memory.
 
 use super::*;
+use crate::models::batched_inference::{move_gdn, Moved};
 
 impl HybridBatched {
     /// Ensure every sequence in `seqs` has recurrent state consistent with how
@@ -215,8 +216,10 @@ impl HybridBatched {
     /// it over the turn's tokens, so what it holds now is what the parent's
     /// state becomes.
     ///
-    /// A child still holding only the snapshot it forked never ran a wave, so
-    /// it advanced nothing: its snapshot goes and the parent keeps what it has.
+    /// A child holding a snapshot rather than a store moves the snapshot
+    /// (`move_gdn`): one it forked and never ran is the state the parent
+    /// already had, and a parked store staged back — a checkpointed turn's
+    /// parent resuming onto its view — is the child's whole state.
     ///
     /// Errors when the child carries none, for the same reason as
     /// [`Self::fork_recurrent`]: silently leaving the parent's stale state in
@@ -226,20 +229,20 @@ impl HybridBatched {
             .recurrent
             .lock()
             .map_err(|_| candle::Error::Msg("qwen35: recurrent state lock poisoned".into()))?;
-        if !map.contains_key(&child) && self.staged_map()?.remove(&child).is_some() {
-            return Ok(());
-        }
-        let store = map.remove(&child).ok_or_else(|| {
-            candle::Error::Msg(format!(
+        let mut staged = self.staged_map()?;
+        match move_gdn(&mut map, &mut staged, child, parent) {
+            // The parent's state is the view's continuation now, so a snapshot
+            // it was still holding describes a point it has moved past.
+            Some(Moved::Store { .. }) => {
+                staged.remove(&parent);
+                Ok(())
+            }
+            Some(Moved::Staged { .. }) => Ok(()),
+            None => candle::bail!(
                 "qwen35: move_recurrent from sequence {child}, which carries no \
                  recurrent state — the turn's decode would be silently lost"
-            ))
-        })?;
-        map.insert(parent, store);
-        // The parent's state is the view's continuation now, so a snapshot it
-        // was still holding describes a point it has moved past.
-        self.staged_map()?.remove(&parent);
-        Ok(())
+            ),
+        }
     }
 
     /// Read a sequence's state back as the snapshot record's layer rows.

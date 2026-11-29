@@ -93,6 +93,23 @@ prefilled against:
 5. The turn is handed to `finish_first_sample` with its recorded first sample:
    its first token streams, and it decodes from there.
 
+### 3.1 The state the view takes
+
+The carve forks nothing: the view's whole carried state arrives in step 4's
+move (`move_recurrent`, parent → view). After step 2 the parent holds its GDN
+state as a **staged snapshot**, not a store, and the move hands that over
+like a store (`batched_inference::move_gdn`), with the QSA index, PLE history
+and seeds beside it. A move that read "no store" as "never ran a wave" handed
+over nothing: on BlackWorld (2026-11-29) every resumed view decoded with an
+empty index — `a query at position 142930 needs 35732 blocks but the index
+cache holds 0 (0 in injected pages, 0 forwarded)` — and failed the wave it rode
+with every turn on it. The hybrid lineage's move dropped the snapshot outright.
+
+Each step of a checkpoint and a resume logs the sequence's index coverage
+against its K/V (`prefill handoff coverage`, debug), which is how the move was
+named: the parent covered its K/V at every step, the view covered nothing
+after the move.
+
 ## 4. Admission while a turn waits
 
 Admission holds **background** prompts and sections back — at the offer, band
@@ -170,20 +187,6 @@ work only:
   background prompt is admitted, and the backlog resumes into decode (§3). A
   prompt already prefilling when the period began finishes.
 
-### 6.3 Open: a resumed turn's index
-
-On BlackWorld (2026-11-29, `2d3490242`), turns a timed prefill period had
-checkpointed resumed onto views whose QSA index held nothing — `a query at
-position 142930 needs 35732 blocks but the index cache holds 0 (0 in injected
-pages, 0 forwarded)`, one token in the live tail — and the decode wave failed
-with every turn riding it. The resume carves its view with `fork_recurrent`,
-which copies the parent's index, so the parent held none by then: something
-between the checkpoint (`move_recurrent` view → parent, export, cut back to
-the turn's start, `park_recurrent`) and the resume drops or empties it. The
-handoff's tests run on a model with no index and cannot see it. Each
-checkpoint and resume logs the turn's index coverage against its K/V at every
-step (`prefill handoff coverage`), which names the step that loses it.
-
 A checkpointed turn is work to the scheduler loop: it does not block waiting
 for a request while one waits, since it resumes only from a pass and
 background admission is held behind it — with every live turn checkpointed,
@@ -243,3 +246,6 @@ default, blends, and the tuner moves it like any other.
   sooner only with nothing left to run in them.
 - Only a timed prefill period with a background prompt prefilling holds
   background decode rows out.
+
+`batched_inference/carried_move.rs`: a store moves; a staged snapshot moves
+when the source holds no store; nothing moves from a sequence with neither.

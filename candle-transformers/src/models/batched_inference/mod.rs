@@ -161,6 +161,7 @@ pub struct BatchedInferenceSession {
 mod accessors;
 mod blanket_impl;
 mod block_tail;
+mod carried_move;
 mod config;
 mod construction;
 mod decode_metadata;
@@ -186,6 +187,7 @@ mod tests_slab;
 mod views;
 mod wave_result;
 
+pub(crate) use carried_move::{move_gdn, Moved};
 pub use config::*;
 pub use glue::*;
 pub use inference_mode::*;

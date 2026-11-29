@@ -3,6 +3,7 @@
 //! A view carve copies all three carried classes together, because a child with the parent's recurrence but an empty index would attend over blocks its selector never scored. The state is claimed at admission so a refusal is an admission refusal, and a store is parked once its last seal is durable, so an idle conversation holds no device ground. A parked state is refused rather than replaced by a sequence-start store, which would answer fluently and remember nothing.
 
 use super::*;
+use crate::models::batched_inference::{move_gdn, Moved};
 
 /// The carried per-sequence state, and what persisting it costs.
 ///
@@ -355,39 +356,61 @@ impl Qwen4ExpBatched {
             return Ok(());
         }
         let t_lock = Instant::now();
-        // One write: take the child's store and put it under the parent. The
-        // parent's displaced store leaves the lock with it and is dropped
-        // outside, its slots going back to their arenas without holding the map
-        // every wave reads. The parent's stale staged snapshot, removed below,
-        // returns its host rows to `host_rows` when it is the last holder.
-        let displaced = {
+        // One write: take the child's GDN state — its store, or the snapshot
+        // staged back for it when its store was parked (`move_gdn`): a
+        // checkpointed turn's parent resuming onto its view holds only that —
+        // and put it under the parent. The parent's displaced store leaves the
+        // lock with it and is dropped outside, its slots going back to their
+        // arenas without holding the map every wave reads. Its stale staged
+        // snapshot returns its host rows to `host_rows` when it is the last
+        // holder.
+        let (moved, lock_us) = {
             let mut map = self
                 .recurrent
                 .write()
                 .map_err(|_| candle::Error::Msg("qwen4exp: recurrent lock poisoned".into()))?;
             let lock_us = t_lock.elapsed().as_micros() as u64;
-            let store = match map.remove(&child) {
-                Some(s) => s,
+            let mut staged = self
+                .staged
+                .write()
+                .map_err(|_| candle::Error::Msg("qwen4exp: staged lock poisoned".into()))?;
+            match move_gdn(&mut map, &mut staged, child, parent) {
+                Some(moved) => (moved, lock_us),
                 // The view never ran a wave; the parent keeps what it had.
                 None => return Ok(()),
-            };
-            (map.insert(parent, store), lock_us)
+            }
         };
-        let (displaced, lock_us) = displaced;
         let t_drop = Instant::now();
+        let (displaced, stale, was_staged) = match moved {
+            Moved::Store { displaced } => {
+                // The parent's state is the view's continuation now, so a
+                // snapshot it was still holding describes a point it has moved
+                // past.
+                let stale = self
+                    .staged
+                    .write()
+                    .map_err(|_| candle::Error::Msg("qwen4exp: staged lock poisoned".into()))?
+                    .remove(&parent);
+                (displaced, stale, false)
+            }
+            Moved::Staged { displaced, stale } => (displaced, stale, true),
+        };
         let displaced_store = displaced.is_some();
         drop(displaced);
         let drop_us = t_drop.elapsed().as_micros() as u64;
         self.unpark(parent);
-        // The parent's state is the view's continuation now, so a snapshot it
-        // was still holding describes a point it has moved past.
         let t_staged = Instant::now();
-        let stale = self
-            .staged
-            .write()
-            .map_err(|_| candle::Error::Msg("qwen4exp: staged lock poisoned".into()))?
-            .remove(&parent);
         drop(stale);
+        // A staged snapshot is installed state: the parent's first wave must
+        // not reset it, as the child's would not have.
+        if was_staged {
+            let mut seeded = self
+                .seeded
+                .write()
+                .map_err(|_| candle::Error::Msg("qwen4exp: seeded lock poisoned".into()))?;
+            seeded.remove(&child);
+            seeded.insert(parent);
+        }
         let staged_us = t_staged.elapsed().as_micros() as u64;
         note("recurrent move split", || {
             format!(
