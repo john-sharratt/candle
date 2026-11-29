@@ -14,9 +14,8 @@
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::scheduler::prefill::is_background;
 use crate::scheduler::{ReprojectFront, ReprojectInFlight};
-use crate::tuning::projection::{cooloff_first, cooloff_floor, COOLOFF_PCT};
+use crate::tuning::projection::{cooloff_of, COOLOFF_PCT};
 
 impl Scheduler {
     /// Log the expert-pipeline cost of one gap-fill wave as a before/after
@@ -86,30 +85,22 @@ impl Scheduler {
         }
     }
 
-    /// How long `view`'s reprojection may wait for a batch, `full` the
-    /// cool-off's whole wait:
-    ///
-    /// - none for a turn a person waits on (`High`, `Urgent`), or a played-back
-    ///   one, whose reprojections fall where its recording's did;
-    /// - at most `projection.cooloff_first_ms` for a turn's first
-    ///   reprojection — its reasoning decodes on the opening projection until
-    ///   it lands — and for an opening stopped at a boundary, which makes no
-    ///   progress while it waits;
-    /// - the whole wait for any other background reprojection.
-    fn patience(&self, view: SequenceId, full: Duration) -> Duration {
-        if !is_background(self.decode_priority_or_high(view)) {
+    /// How long `view`'s reprojection may wait for a batch after the last: its
+    /// band's cool-off (`cooloff_of`), stretched to `share` of the last
+    /// batch's time where that is longer — or none for a played-back turn,
+    /// whose reprojections fall where its recording's did, or a view that is
+    /// neither decoding nor held at its opening.
+    fn patience(&self, view: SequenceId, share: f64) -> Duration {
+        let waits = self.awaiting_opening(view).is_some()
+            || self
+                .active_decodes
+                .get(&view)
+                .is_some_and(|d| d.recorded_reply.is_none());
+        if !waits {
             return Duration::ZERO;
         }
-        let first = cooloff_first().min(full);
-        if self.awaiting_opening(view).is_some() {
-            return first;
-        }
-        match self.active_decodes.get(&view) {
-            Some(d) if d.recorded_reply.is_some() => Duration::ZERO,
-            Some(d) if d.last_projection_end == 0 => first,
-            Some(_) => full,
-            None => Duration::ZERO,
-        }
+        self.reprojection_cooloff
+            .wait(share, cooloff_of(self.decode_priority_or_high(view)))
     }
 
     /// Drain the queue of views whose decoded count crossed an
@@ -120,23 +111,20 @@ impl Scheduler {
     /// to the scheduler — never visible to the caller).  Failures mark
     /// the view as finished with an error event.
     ///
-    /// **The queue waits out the cool-off** — the longer of
-    /// `projection.cooloff_min_ms` and `projection.cooloff_pct` of the last
-    /// batch's time, after it ended — so the turns that come due meanwhile
-    /// share one batch. It runs once its most impatient turn's wait is up
-    /// (`Self::patience`).
+    /// **The queue waits out the cool-off** — each turn its band's
+    /// (`projection.cooloff_<band>_ms`), after the last batch ended — so the
+    /// turns that come due meanwhile share one batch. It runs once its most
+    /// impatient turn's wait is up (`Self::patience`).
     pub(in super::super) fn drain_pending_reprojections(&mut self) {
         if self.pending_reprojections.is_empty() && self.pending_relayouts.is_empty() {
             return;
         }
-        let full = self
-            .reprojection_cooloff
-            .wait(COOLOFF_PCT.get(), cooloff_floor());
+        let share = COOLOFF_PCT.get();
         let wait = self
             .pending_reprojections
             .iter()
             .chain(&self.pending_relayouts)
-            .map(|&v| self.patience(v, full))
+            .map(|&v| self.patience(v, share))
             .min()
             .unwrap_or(Duration::ZERO);
         if !self.reprojection_cooloff.due(Instant::now(), wait) {

@@ -1,13 +1,12 @@
 //! When the next projection batch may run: long enough after the last that
 //! the turns coming due meanwhile gather into one.
 //!
-//! The full wait is the longer of a floor, `projection.cooloff_min_ms`, and a
-//! share of the last batch's time, `projection.cooloff_pct`. The share grows
-//! the wait with the work — a longer batch is one more worth sharing — and the
-//! floor is what lets a batch gather at all when the batches are short: a
-//! share of a 150 ms batch is a wait too short for a second turn to come due
-//! in. A turn the full wait would cost more waits less (the caller's
-//! decision), and the queue runs once its most impatient turn's wait is up.
+//! A turn waits its band's cool-off (`projection.cooloff_<band>_ms`), or a
+//! share of the last batch's time (`projection.cooloff_pct`) where that is
+//! longer: the share grows the wait with the work — a longer batch is one more
+//! worth sharing — and the band's floor is what lets a batch gather at all
+//! when the batches are short. A band at 0 does not wait, whatever the share.
+//! The queue runs once its most impatient turn's wait is up.
 
 use std::time::{Duration, Instant};
 
@@ -21,9 +20,12 @@ pub(in crate::scheduler) struct CoolOff {
 }
 
 impl CoolOff {
-    /// The full wait after the last batch: `floor`, or `share` of its time if
-    /// longer.
+    /// A turn's wait after the last batch: its band's `floor`, or `share` of
+    /// the batch's time if longer; none at a floor of 0.
     pub(in crate::scheduler) fn wait(&self, share: f64, floor: Duration) -> Duration {
+        if floor.is_zero() {
+            return Duration::ZERO;
+        }
         floor.max(self.last_took.mul_f64(share.max(0.0)))
     }
 
@@ -59,19 +61,24 @@ mod tests {
         assert!(CoolOff::default().due(Instant::now(), Duration::from_secs(1)));
     }
 
-    /// **The full wait is the share of the last batch's time, or the floor if
-    /// longer**: half of 300 ms is 150; half of 40 ms is 20, under a 100 ms
-    /// floor.
+    /// **The wait is the floor, or the share of the last batch's time if
+    /// longer**: half of 300 ms is 150, over a 100 ms floor; half of 40 ms is
+    /// 20, under it.
     #[test]
-    fn the_full_wait_is_the_share_or_the_floor() {
+    fn the_wait_is_the_floor_or_the_share() {
+        let floor = Duration::from_millis(100);
         let (gate, _) = after(300);
-        assert_eq!(gate.wait(0.5, NONE), Duration::from_millis(150));
+        assert_eq!(gate.wait(0.5, floor), Duration::from_millis(150));
         let (gate, _) = after(40);
-        assert_eq!(
-            gate.wait(0.5, Duration::from_millis(100)),
-            Duration::from_millis(100)
-        );
-        assert_eq!(gate.wait(0.0, NONE), NONE);
+        assert_eq!(gate.wait(0.5, floor), floor);
+    }
+
+    /// **A floor of 0 does not wait**, whatever the share: an `Urgent` turn's
+    /// band is not stretched by a long batch.
+    #[test]
+    fn a_zero_floor_does_not_wait() {
+        let (gate, _) = after(300);
+        assert_eq!(gate.wait(0.5, NONE), NONE);
     }
 
     /// **A batch is due once its wait has passed since the last ended.**

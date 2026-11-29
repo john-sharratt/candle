@@ -4,57 +4,92 @@
 use std::time::Duration;
 
 use super::Tunable;
+use crate::projection::DecodePriority;
 
-/// The share of the last reprojection batch's time the next one waits after
-/// it ended, so the turns that come due meanwhile run in one batch. At 0 each
-/// step's reprojections run as they come due.
+/// The share of the last reprojection batch's time a turn waits after it
+/// ended, where that is longer than its band's cool-off — a longer batch is one
+/// more worth sharing. A band whose cool-off is 0 does not wait at all.
 pub static COOLOFF_PCT: Tunable = Tunable::new(
     "projection.cooloff_pct",
-    "share of the last reprojection batch's time the next waits, gathering turns into one batch",
+    "share of the last reprojection batch's time a waiting turn's band cool-off is stretched to",
     0.5,
     0.0,
     20.0,
 );
 
-/// The least a projection batch waits after the last, ms — what lets a batch
-/// gather when the batches are short, and a share of their time is shorter
-/// than the gap between two turns coming due. Turns come due a decode step at
-/// a time, one or two a step, and a step runs ~250 ms on BlackWorld under
-/// calibration (2026-11-29), so a window that gathers spans steps: 500 ms is
-/// two.
-pub static COOLOFF_MIN_MS: Tunable = Tunable::new(
-    "projection.cooloff_min_ms",
-    "least ms a projection batch waits after the last, gathering turns into one batch",
+/// How long a `Low` turn's reprojection waits after the last batch for others
+/// to share its batch, ms. On BlackWorld under calibration (2026-11-29) 1000 ms
+/// carried ~2.4 reprojections a batch at the best decode rate of the sweep;
+/// 2000 ms carried ~3.2 but held decode back.
+pub static COOLOFF_LOW_MS: Tunable = Tunable::new(
+    "projection.cooloff_low_ms",
+    "ms a Low turn's reprojection waits after the last batch, gathering turns into one batch",
+    1000.0,
+    0.0,
+    10_000.0,
+);
+
+/// The same for a `Normal` turn, ms — half `Low`'s.
+pub static COOLOFF_NORMAL_MS: Tunable = Tunable::new(
+    "projection.cooloff_normal_ms",
+    "ms a Normal turn's reprojection waits after the last batch, gathering turns into one batch",
     500.0,
     0.0,
     10_000.0,
 );
 
-/// The most a turn's first reprojection, or an opening stopped at a boundary,
-/// waits for a batch, ms. Its reasoning decodes on the opening projection
-/// until the first lands, and a held opening makes no progress while it
-/// waits, so they wait less than the rest — at 0, not at all.
-pub static COOLOFF_FIRST_MS: Tunable = Tunable::new(
-    "projection.cooloff_first_ms",
-    "most ms a turn's first reprojection or a held opening waits for a batch",
+/// The same for a `High` turn, ms — work somebody waits on, so a shorter wait.
+pub static COOLOFF_HIGH_MS: Tunable = Tunable::new(
+    "projection.cooloff_high_ms",
+    "ms a High turn's reprojection waits after the last batch, gathering turns into one batch",
+    250.0,
+    0.0,
+    10_000.0,
+);
+
+/// The same for an `Urgent` turn, ms — a person waits on it now, so at 0 it
+/// does not wait.
+pub static COOLOFF_URGENT_MS: Tunable = Tunable::new(
+    "projection.cooloff_urgent_ms",
+    "ms an Urgent turn's reprojection waits after the last batch, gathering turns into one batch",
     0.0,
     0.0,
     10_000.0,
 );
 
-/// The cool-off's floor as a duration.
-pub fn cooloff_floor() -> Duration {
-    ms(&COOLOFF_MIN_MS)
-}
-
-/// The most a first reprojection or held opening waits, as a duration.
-pub fn cooloff_first() -> Duration {
-    ms(&COOLOFF_FIRST_MS)
-}
-
-fn ms(t: &Tunable) -> Duration {
+/// The cool-off of `band`, as a duration.
+pub fn cooloff_of(band: DecodePriority) -> Duration {
+    let t = match band {
+        DecodePriority::Low => &COOLOFF_LOW_MS,
+        DecodePriority::Normal => &COOLOFF_NORMAL_MS,
+        DecodePriority::High => &COOLOFF_HIGH_MS,
+        DecodePriority::Urgent => &COOLOFF_URGENT_MS,
+    };
     Duration::from_secs_f64(t.get().max(0.0) / 1000.0)
 }
 
 /// Every projection tunable, for the tuning API's listing.
-pub static PROJECTION: [&Tunable; 3] = [&COOLOFF_PCT, &COOLOFF_MIN_MS, &COOLOFF_FIRST_MS];
+pub static PROJECTION: [&Tunable; 5] = [
+    &COOLOFF_PCT,
+    &COOLOFF_LOW_MS,
+    &COOLOFF_NORMAL_MS,
+    &COOLOFF_HIGH_MS,
+    &COOLOFF_URGENT_MS,
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **Each band reads its own cool-off**: 1000, 500, 250 and 0 ms.
+    #[test]
+    fn each_band_reads_its_own_cooloff() {
+        assert_eq!(cooloff_of(DecodePriority::Low), Duration::from_millis(1000));
+        assert_eq!(
+            cooloff_of(DecodePriority::Normal),
+            Duration::from_millis(500)
+        );
+        assert_eq!(cooloff_of(DecodePriority::High), Duration::from_millis(250));
+        assert_eq!(cooloff_of(DecodePriority::Urgent), Duration::ZERO);
+    }
+}

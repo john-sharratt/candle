@@ -80,31 +80,39 @@ the scheduler's, which writes the per-minute `reprojection census scan` line.
 
 ## 3. The cool-off
 
-A batch is only as wide as the turns due when it runs. After a batch, the next
-waits **the longer of `projection.cooloff_min_ms` and `projection.cooloff_pct`
-of the last batch's time** after it ended (`reproject_batch::cooloff`), so the
-turns that come due meanwhile ride it together.
+A batch is only as wide as the turns due when it runs. After a batch, each
+pending turn waits **its band's cool-off** (`projection.cooloff_<band>_ms`),
+stretched to `projection.cooloff_pct` of the last batch's time where that is
+longer (`reproject_batch::cooloff`), so the turns that come due meanwhile ride
+the next batch together. The queue runs once its most impatient turn's wait
+is up, so one `Urgent` turn due takes every turn waiting with it at once.
 
-The share grows the wait with the work — a longer batch is one more worth
-sharing. The floor is what lets a batch gather at all: turns come due a decode
-step at a time, one or two a step, and a step ran ~250 ms on BlackWorld under
-calibration (2026-11-29). With the share alone, 0.25 of a ~150 ms batch waited
-~40 ms — shorter than a step — and the batches stayed 1.4–1.6 reprojections
-wide, 6–8% of their launches merged. The floor's default, 500 ms, spans two
-steps. At both 0 every step's reprojections run as they come due.
+| Band | Cool-off | Why |
+|---|---|---|
+| `Low` | 1000 ms | background work: the widest batches the sweep found decode keeps up with |
+| `Normal` | 500 ms | half `Low`'s |
+| `High` | 250 ms | somebody waits on it |
+| `Urgent` | 0 | a person waits on it now: never held, whatever the share |
 
-Each pending turn waits at most its own patience, and the queue runs once its
-most impatient turn's is up:
+A played-back turn never waits: its reprojections fall where its recording's
+did. A turn's first reprojection and an opening held at a boundary wait as the
+rest of their band does.
 
-- none for a `High` or `Urgent` turn — a person is waiting on it — or a
-  played-back turn, whose reprojections fall where its recording's did;
-- at most **`projection.cooloff_first_ms`** for a turn's first reprojection —
-  its reasoning decodes on the query-blind opening projection until it lands —
-  and for an opening stopped at a boundary, which makes no progress while it
-  waits. A short thinking turn's reprojections are nearly all of these, so
-  this is the value that decides whether a calibration's reprojections batch
-  at all;
-- the whole wait for any other background reprojection.
+What the wait buys, measured on BlackWorld under calibration (2026-11-29, all
+turns `Low`, 90 s readings): turns come due a decode step at a time, one or two
+a step, at ~200–250 ms a step.
+
+| Cool-off | Reprojections / batch | Largest | Launches merged | Projection share | Decode tok/s |
+|---|---|---|---|---|---|
+| 0 | 1.3 | 3 | 5% | 38% | 76 |
+| 250 ms | 1.5 | 4 | 8% | 38% | 78 |
+| 500 ms | 1.7 | 4 | 9% | 27% | 86 |
+| 1000 ms | 2.4 | 6 | 23% | 28% | 108 |
+| 2000 ms | 3.2 | 9 | 29% | 26% | 98 |
+| 4000 ms | 3.5 | 13 | 31% | 18% | 95 |
+
+Past 1000 ms the batches widen but the turns' waits start to cost decode, so
+`Low` stops there and each band above it waits half as long as the one below.
 
 ## 4. Telemetry
 
@@ -146,9 +154,11 @@ while a forward runs, so the drain needs no cool-off of its own.
 
 | Name | Default | Range | What it sets |
 |---|---|---|---|
-| `projection.cooloff_pct` | 0.5 | 0 – 20 | The share of the last reprojection batch's time the next waits. |
-| `projection.cooloff_min_ms` | 500 | 0 – 10000 | The least a reprojection batch waits after the last, ms. |
-| `projection.cooloff_first_ms` | 0 | 0 – 10000 | The most a turn's first reprojection, or an opening held at a boundary, waits for a batch, ms. |
+| `projection.cooloff_pct` | 0.5 | 0 – 20 | The share of the last reprojection batch's time a waiting turn's band cool-off is stretched to. |
+| `projection.cooloff_low_ms` | 1000 | 0 – 10000 | How long a `Low` turn's reprojection waits after the last batch, ms. |
+| `projection.cooloff_normal_ms` | 500 | 0 – 10000 | The same for a `Normal` turn. |
+| `projection.cooloff_high_ms` | 250 | 0 – 10000 | The same for a `High` turn. |
+| `projection.cooloff_urgent_ms` | 0 | 0 – 10000 | The same for an `Urgent` turn; at 0 it never waits. |
 | `ingest.read_workers` | 16 | 1 – 256 | Files, layer units or folders a reading pass reads at once, read when the pass starts — the width of the queue behind the batches. |
 
 ## 7. Tests
@@ -160,6 +170,8 @@ while a forward runs, so the drain needs no cool-off of its own.
   keyed launches with and without segments, rows cut back by sender.
 - `remote_arena.rs`: a keyed scan builds its segments only on a miss.
 - `reproject_batch/cooloff.rs`, `tally.rs`, `projection/scan_census.rs`: the
-  gate and its floor, the window's tally, a census merged across threads.
+  gate, its floor and a zero floor's no wait, the window's tally, a census
+  merged across threads.
+- `tuning/projection.rs`: each band reads its own cool-off.
 - `opening_batch/tests.rs`, `opening_batch/tally.rs`: which submits are
   projected ahead, and the window's opening tally.

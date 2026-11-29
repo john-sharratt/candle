@@ -151,13 +151,13 @@ mod tests {
     #[test]
     fn an_axis_names_tunables_and_values() {
         let axis =
-            parse("projection.cooloff_min_ms+projection.cooloff_first_ms=500, 1000").unwrap();
+            parse("projection.cooloff_low_ms+projection.cooloff_normal_ms=500, 1000").unwrap();
         assert_eq!(
             axis,
             Axis {
                 names: vec![
-                    "projection.cooloff_min_ms".to_string(),
-                    "projection.cooloff_first_ms".to_string()
+                    "projection.cooloff_low_ms".to_string(),
+                    "projection.cooloff_normal_ms".to_string()
                 ],
                 values: vec![500.0, 1000.0],
             }
