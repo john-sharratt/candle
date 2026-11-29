@@ -18,8 +18,29 @@ enum Resumed {
 
 impl Scheduler {
     /// Resume checkpointed turns, oldest first, while the decode floor holds
-    /// with each one's K/V back on the card and the decode set has room.
+    /// with each one's K/V back on the card and the decode set has room — in a
+    /// decode phase or while blending; a prefill phase is building the backlog.
     pub(in crate::scheduler) fn resume_parked_turns(&mut self) {
+        self.step_phase();
+        self.resume_in_phase();
+    }
+
+    /// [`Self::resume_parked_turns`] in the phase as it stands.
+    pub(in crate::scheduler::prefill) fn resume_in_phase(&mut self) {
+        if self.background_phase.phase == Phase::Prefill {
+            return;
+        }
+        let had = !self.parked_turns.is_empty();
+        self.resume_front();
+        // The backlog gone, background prompts held behind it are offered at
+        // the next pass.
+        if had && self.parked_turns.is_empty() {
+            self.settled_since_admit = true;
+        }
+    }
+
+    /// [`Self::resume_parked_turns`]'s loop over the backlog's front.
+    fn resume_front(&mut self) {
         while let Some(front) = self.parked_turns.front() {
             let go = resumes(
                 self.decode_floor_holds_after(front.bytes),

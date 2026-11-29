@@ -32,6 +32,18 @@ pub fn levers() -> Vec<Lever> {
             grain: Multiple(1.0),
         },
         Lever {
+            name: "handoff.backlog_turns",
+            grain: Multiple(16.0),
+        },
+        Lever {
+            name: "handoff.max_phase_ms",
+            grain: Multiple(5_000.0),
+        },
+        Lever {
+            name: "handoff.drain_decodes",
+            grain: Multiple(1.0),
+        },
+        Lever {
             name: "handoff.park_chance",
             grain: Real,
         },

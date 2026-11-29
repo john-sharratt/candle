@@ -38,13 +38,22 @@ impl Scheduler {
         if !matches!(finished.work.seal_action, SealAction::Turn) || sampled.token.is_err() {
             return Err(Box::new((finished, sampled)));
         }
-        let judged = parks(
-            finished.work.tokens.len(),
-            LARGE_TOKENS.count(),
-            PARK_CHANCE.get(),
-            self.decode_floor_holds_after(0),
-            rand::random::<f64>(),
-        );
+        // **A `High` or `Urgent` turn crosses into decode without delay**, in
+        // every phase and whatever the floor; a band the engine cannot read is
+        // taken as `High`.
+        if !is_background(self.decode_priority_or_high(view_id)) {
+            return Err(Box::new((finished, sampled)));
+        }
+        // A prefill phase checkpoints every background turn: its backlog is
+        // what the decode phase runs. Otherwise the turn is judged.
+        let judged = self.background_phase.phase == Phase::Prefill
+            || parks(
+                finished.work.tokens.len(),
+                LARGE_TOKENS.count(),
+                PARK_CHANCE.get(),
+                self.decode_floor_holds_after(0),
+                rand::random::<f64>(),
+            );
         if !judged {
             return Err(Box::new((finished, sampled)));
         }

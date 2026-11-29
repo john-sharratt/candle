@@ -28,6 +28,9 @@ At promotion, before the first token is streamed, a finished prefill is
 **judged** (`prefill/handoff/park.rs::park_at_handoff`). It is judged only if
 all of these hold:
 
+- it is background work — its band is `Low` or `Normal`. **A `High` or
+  `Urgent` turn crosses into decode without delay**, in every phase and
+  whatever the floor; a band the engine cannot read is taken as `High`;
 - it is an ordinary turn (`SealAction::Turn`), not a group case, a compression
   pass or a raw prefill;
 - it runs on a view that holds a copy of its parent's state
@@ -35,9 +38,10 @@ all of these hold:
 - its first sample succeeded;
 - its prompt is at least `handoff.large_tokens` tokens.
 
-A judged turn is **checkpointed** when the decode floor does not hold now
-(`decode_floor_holds_after(0)` — the line admission defends) and a uniform draw
-falls under `handoff.park_chance`. Otherwise it joins decode as in §1.
+A judged turn is **checkpointed** in a prefill phase (§6) always; otherwise
+when the decode floor does not hold now (`decode_floor_holds_after(0)` — the
+line admission defends) and a uniform draw falls under `handoff.park_chance`.
+Otherwise it joins decode as in §1.
 
 The checkpoint is the reprojection's swap (`reproject_prepare.rs`) without the
 rebuild:
@@ -66,8 +70,9 @@ but a turn whose first token has not yet arrived.
 
 ## 3. Resuming
 
-At every promotion pass, before any new finished prefill is judged, the
-checkpointed turns resume oldest first
+At every promotion pass, before any new finished prefill is judged, the phase
+is stepped (§6) and — in a decode phase or while blending, never in a prefill
+phase — the checkpointed turns resume oldest first
 (`prefill/handoff/resume.rs::resume_parked_turns`) while the decode floor holds
 with the turn's bytes back on the card and the decode set is under
 `scheduler.decode_width` — or whenever nothing decodes at all, since nothing
@@ -90,10 +95,13 @@ prefilled against:
 
 ## 4. Admission while a turn waits
 
-While any turn is checkpointed, admission begins nothing new
-(`admit_ground::ground::settled`). A prompt already paid for is finished before
-another is begun: new prefills would spend the ground the checkpointed turns
-are waiting for, and would finish only to be checkpointed behind them.
+Admission holds **background** prompts and sections back — at the offer, band
+by band (`admit_ground::ground` `peek`, `holds_background_admission`) — in a
+decode phase, and while blending whenever a checkpointed turn waits. A prompt
+already paid for is finished before another background one is begun: new
+prefills would spend the ground the checkpointed turns are waiting for, and
+would finish only to be checkpointed behind them. **`High` and `Urgent` prompts
+are never held**, in any phase.
 
 ## 5. A parent wound down or torn down
 
@@ -109,7 +117,37 @@ wound down or discarded exactly as a decode is. A turn the card has no ground
 for even then ends with its caller told, its exported store staged back onto
 the parent.
 
-## 6. Why a chance and not a rule
+## 6. Background phases
+
+A blended forward runs prefill and decode side by side at a balance that is
+best for neither. Background work can instead alternate
+(`prefill/handoff/phase.rs`):
+
+- **Prefill phase.** Background prompts are admitted and prefill at full
+  width. Every background turn that finishes is checkpointed (§2), so the
+  backlog it builds holds warm memory and its recurrent stores are parked —
+  the card carries prompts, not waiting decodes. Nothing resumes. It ends when
+  the backlog reaches `handoff.backlog_turns`, when no background prompt is
+  queued, waiting or prefilling, or after `handoff.max_phase_ms`.
+- **Decode phase.** No background prompt or section is admitted (§4); the
+  backlog resumes into decode as §3 lets it. It ends once the backlog is empty
+  and the background decodes have drained to `handoff.drain_decodes`, or after
+  `handoff.max_phase_ms`.
+- **Blend.** At `handoff.backlog_turns = 0` there are no phases: background
+  prefill and decode share every forward as the airtime split decides, and
+  §2's chance rule is the only checkpoint.
+
+**Neither phase touches `High` or `Urgent` work.** Its prompts are admitted in
+every phase, its decodes ride every forward, and none of its turns is ever
+checkpointed — so the forward an urgent prefill rides is blended or prefill,
+and the one an urgent decode rides is blended or decode, never one that waits
+on it. The airtime split between the bands is unchanged
+(`prefill::decode_priority`).
+
+Each flip is noted as a `background phase` engine event, with the backlog, the
+decodes and the time the phase held.
+
+## 7. Why a chance and not a rule
 
 Whether checkpointing pays depends on the load: a card full of long background
 decodes gains from it, a card serving one live conversation only delays that
@@ -118,14 +156,20 @@ conversation. A probability lets the tuner step it like any other lever
 is either never on or always on. At `0` — the default, for both resident and
 streaming cards — every turn goes straight to decode.
 
-## 7. Tunables
+The phases are a lever on the same terms: `handoff.backlog_turns = 0`, the
+default, blends, and the tuner moves it like any other.
+
+## 8. Tunables
 
 | Name | Default | Range | What it sets |
 |---|---|---|---|
-| `handoff.large_tokens` | 4096 | 32 – 1048576 | The least prompt a turn is judged at the handoff for. A short turn's tail frees too little to be worth the round trip through warm memory. |
-| `handoff.park_chance` | 0 | 0 – 1 | The probability a judged turn the decode floor cannot carry is checkpointed. |
+| `handoff.large_tokens` | 4096 | 32 – 1048576 | The least prompt a turn is judged at the handoff for while blending. A short turn's tail frees too little to be worth the round trip through warm memory. |
+| `handoff.park_chance` | 0 | 0 – 1 | The probability a judged turn the decode floor cannot carry is checkpointed while blending. |
+| `handoff.backlog_turns` | 0 | 0 – 4096 | The background turns a prefill phase checkpoints before flipping to decode; 0 blends. |
+| `handoff.drain_decodes` | 4 | 0 – 1024 | The background decodes at or below which a drained decode phase flips to prefill. |
+| `handoff.max_phase_ms` | 60000 | 1000 – 3600000 | The longest a phase holds before it flips. |
 
-## 8. Tests
+## 9. Tests
 
 `prefill/handoff/tests.rs`:
 
@@ -139,3 +183,11 @@ streaming cards — every turn goes straight to decode.
   stands at the depth the turn was prefilled to, holding the state its prefill
   left, decoding, with its first token streamed.
 - A parent wound down resumes its checkpointed turn into a view first.
+- A `High`, an `Urgent` and an unread band are never checkpointed, even in a
+  prefill phase; a `Low` turn is.
+- Background admission is held in a decode phase and while blending behind a
+  backlog, never in a prefill phase.
+- A prefill phase resumes nothing, even with nothing decoding; a decode phase
+  resumes the backlog.
+- The phases alternate on backlog, work, drain and expiry; a backlog of 0
+  blends.

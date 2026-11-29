@@ -856,6 +856,9 @@ pub(crate) struct Scheduler {
     /// waiting for the decode floor to carry them (`prefill::handoff`). While
     /// any waits, admission begins nothing new.
     parked_turns: VecDeque<prefill::ParkedTurn>,
+    /// Which half of background work runs now, and since when
+    /// (`prefill::handoff::phase`).
+    background_phase: prefill::PhaseClock,
     /// Each slot's last sealed snapshot, `(timeline, turn)`, until the
     /// persistence layer reports it durable and the slot's store is parked
     /// (`recurrent_park`).

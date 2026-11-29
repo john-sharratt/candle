@@ -11,6 +11,7 @@
 //! prompt that has waited longer weighs more on the trade against decode.
 
 use super::*;
+use crate::scheduler::prefill::is_background;
 
 /// Residency as admission measures it.
 ///
@@ -64,10 +65,8 @@ impl Ground for AdmitPass<'_> {
         self.sched.decode_width()
     }
 
-    /// Settled, and no turn checkpointed at its handoff waits: a prompt already
-    /// paid for is finished before another is begun (`prefill::handoff`).
     fn settled(&self) -> bool {
-        self.sched.settled_since_admit && self.sched.parked_turns.is_empty()
+        self.sched.settled_since_admit
     }
 
     fn headroom(&self) -> Headroom {
@@ -107,6 +106,13 @@ impl Ground for AdmitPass<'_> {
     }
 
     fn peek(&mut self, kind: Kind, prio: DecodePriority) -> Option<Cost> {
+        // **A background prompt waits out a decode phase, and a checkpointed
+        // backlog** (`prefill::handoff::phase`): a prompt already paid for is
+        // finished before another background one is begun. `High` and `Urgent`
+        // are never held.
+        if kind != Kind::Decode && is_background(prio) && self.sched.holds_background_admission() {
+            return None;
+        }
         // **The width backstop bounds the pass, not just its entry.** It is the
         // dumb ceiling beneath the rate model — there so an error in the cost
         // model costs throughput rather than the daemon — and checking it only

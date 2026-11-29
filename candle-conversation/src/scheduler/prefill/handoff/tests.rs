@@ -170,6 +170,173 @@ fn a_checkpointed_turn_resumes_with_its_kv_and_state() {
     );
 }
 
+/// A large background turn finished on a fresh parent, ready to be judged.
+fn background_turn(
+    s: &mut Scheduler,
+    band: DecodePriority,
+) -> (SequenceId, FinishedPrefill, FirstSampled) {
+    let parent = SequenceId(s.session.create_sequence().unwrap());
+    s.slot_bands.insert(parent, band);
+    prefill(s, parent.0, &[1; 40]);
+    let (view, _) = turn_view(s, parent);
+    prefill(s, view.0, &[5; 70]);
+    let (finished, sampled, _events) = finished_turn(s, view, vec![5; 70]);
+    (parent, finished, sampled)
+}
+
+/// **A prefill phase checkpoints every background turn**, whatever its size
+/// and the floor — its backlog is what the decode phase runs.
+#[test]
+fn a_prefill_phase_checkpoints_a_background_turn() {
+    let (mut s, _tx, _probe) = make_test_scheduler_recurrent();
+    s.background_phase.phase = Phase::Prefill;
+    let (parent, finished, sampled) = background_turn(&mut s, DecodePriority::Low);
+    assert!(s.park_at_handoff(finished, sampled).is_ok());
+    assert!(s.parked_on(parent));
+}
+
+/// **A `High` or `Urgent` turn crosses into decode without delay**, even in a
+/// prefill phase — and so does one whose band the engine cannot read.
+#[test]
+fn an_urgent_turn_is_never_checkpointed() {
+    for band in [DecodePriority::High, DecodePriority::Urgent] {
+        let (mut s, _tx, _probe) = make_test_scheduler_recurrent();
+        s.background_phase.phase = Phase::Prefill;
+        let (parent, finished, sampled) = background_turn(&mut s, band);
+        assert!(s.park_at_handoff(finished, sampled).is_err(), "{band:?}");
+        assert!(!s.parked_on(parent));
+    }
+    let (mut s, _tx, _probe) = make_test_scheduler_recurrent();
+    s.background_phase.phase = Phase::Prefill;
+    let (parent, finished, sampled) = background_turn(&mut s, DecodePriority::Low);
+    s.slot_bands.remove(&parent);
+    assert!(
+        s.park_at_handoff(finished, sampled).is_err(),
+        "an unread band is taken as High"
+    );
+}
+
+/// **Background admission is held in a decode phase, and while blending
+/// behind a backlog** — never in a prefill phase.
+#[test]
+fn background_admission_is_held_by_the_decode_phase_and_a_backlog() {
+    let (mut s, _tx, _probe) = make_test_scheduler_recurrent();
+    assert!(!s.holds_background_admission(), "blending, nothing parked");
+    s.background_phase.phase = Phase::Decode;
+    assert!(s.holds_background_admission());
+    s.background_phase.phase = Phase::Prefill;
+    let (_, finished, sampled) = background_turn(&mut s, DecodePriority::Normal);
+    assert!(s.park_at_handoff(finished, sampled).is_ok());
+    assert!(!s.holds_background_admission(), "a prefill phase builds it");
+    s.background_phase.phase = Phase::Blend;
+    assert!(s.holds_background_admission(), "blending behind a backlog");
+    assert!(is_background(DecodePriority::Normal) && is_background(DecodePriority::Low));
+    assert!(!is_background(DecodePriority::High) && !is_background(DecodePriority::Urgent));
+}
+
+/// **A prefill phase resumes nothing**: it is building the backlog.
+#[test]
+fn a_prefill_phase_resumes_nothing() {
+    let (mut s, _tx, _probe) = make_test_scheduler_recurrent();
+    s.background_phase.phase = Phase::Prefill;
+    let (parent, finished, sampled) = background_turn(&mut s, DecodePriority::Low);
+    assert!(s.park_at_handoff(finished, sampled).is_ok());
+    s.resume_in_phase();
+    assert!(s.parked_on(parent), "nothing decodes, and still it waits");
+    s.background_phase.phase = Phase::Decode;
+    s.resume_in_phase();
+    assert!(!s.parked_on(parent), "the decode phase resumes it");
+}
+
+/// The inputs of a phase step, at a backlog target of 8.
+fn inputs() -> phase::PhaseInputs {
+    phase::PhaseInputs {
+        backlog_target: 8,
+        drain_decodes: 2,
+        max_ms: 60_000,
+        parked: 0,
+        decodes: 0,
+        prefill_work: true,
+        held_ms: 0,
+    }
+}
+
+/// **The phases alternate**: blending starts a prefill phase; a prefill phase
+/// ends at its backlog, when nothing is left to prefill, or when it expires; a
+/// decode phase ends once the backlog has resumed and the decodes have drained,
+/// or when it expires.
+#[test]
+fn the_phases_alternate() {
+    use phase::next_phase;
+    let i = inputs();
+    assert_eq!(next_phase(Phase::Blend, i), Phase::Prefill);
+    assert_eq!(
+        next_phase(Phase::Prefill, phase::PhaseInputs { parked: 7, ..i }),
+        Phase::Prefill
+    );
+    assert_eq!(
+        next_phase(Phase::Prefill, phase::PhaseInputs { parked: 8, ..i }),
+        Phase::Decode
+    );
+    assert_eq!(
+        next_phase(
+            Phase::Prefill,
+            phase::PhaseInputs {
+                prefill_work: false,
+                ..i
+            }
+        ),
+        Phase::Decode
+    );
+    assert_eq!(
+        next_phase(
+            Phase::Prefill,
+            phase::PhaseInputs {
+                held_ms: 60_000,
+                ..i
+            }
+        ),
+        Phase::Decode
+    );
+    assert_eq!(
+        next_phase(Phase::Decode, phase::PhaseInputs { parked: 1, ..i }),
+        Phase::Decode
+    );
+    assert_eq!(
+        next_phase(Phase::Decode, phase::PhaseInputs { decodes: 3, ..i }),
+        Phase::Decode
+    );
+    assert_eq!(
+        next_phase(Phase::Decode, phase::PhaseInputs { decodes: 2, ..i }),
+        Phase::Prefill
+    );
+    assert_eq!(
+        next_phase(
+            Phase::Decode,
+            phase::PhaseInputs {
+                parked: 5,
+                held_ms: 60_000,
+                ..i
+            }
+        ),
+        Phase::Prefill
+    );
+}
+
+/// **At a backlog of 0 there are no phases**: every phase falls back to
+/// blending.
+#[test]
+fn a_backlog_of_zero_blends() {
+    use phase::next_phase;
+    let i = phase::PhaseInputs {
+        backlog_target: 0,
+        ..inputs()
+    };
+    for p in [Phase::Blend, Phase::Prefill, Phase::Decode] {
+        assert_eq!(next_phase(p, i), Phase::Blend);
+    }
+}
+
 /// **A parent wound down resumes its checkpointed turn into a decode first**,
 /// so it is refused or wound down as a decode is rather than lost.
 #[test]
