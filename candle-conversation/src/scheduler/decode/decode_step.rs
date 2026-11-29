@@ -11,6 +11,7 @@
 //! back, and page cuts are taken from the accepted prefix.
 
 use super::*;
+use crate::scheduler::prefill::is_background;
 
 impl Scheduler {
     // ── Decode ─────────────────────────────────────────────────────────
@@ -137,12 +138,17 @@ impl Scheduler {
             .any(|id| self.decode_priority_or_high(id) == DecodePriority::Urgent)
             || self.an_urgent_prompt_prefills();
         self.urgent_hold.advance(urgent);
+        // In a timed prefill period no background row rides: the step runs as
+        // the prefill wave below (`holds_background_decodes`).
+        let prefill_only = self.holds_background_decodes();
         // **A hold needs something to give the step to.** With the creep held
         // back by a debt and no row riding, holding them would leave a step
         // with nothing in it: done at once, its count spent, and the debt no
         // smaller.
-        let rides =
-            |s: &Self, id: SequenceId| s.urgent_hold.rides(id.0, s.decode_priority_or_high(id));
+        let rides = |s: &Self, id: SequenceId| {
+            let band = s.decode_priority_or_high(id);
+            !(prefill_only && is_background(band)) && s.urgent_hold.rides(id.0, band)
+        };
         let something_else_runs = !self.wave_cohort_advanced
             || seq_ids.iter().any(|&id| rides(self, id))
             || stencil.rows.iter().any(|r| rides(self, r.seq));

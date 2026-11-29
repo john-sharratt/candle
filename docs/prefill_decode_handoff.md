@@ -147,6 +147,28 @@ on it. The airtime split between the bands is unchanged
 Each flip is noted as a `background phase` engine event, with the backlog, the
 decodes and the time the phase held.
 
+### 6.2 Timed periods
+
+With `handoff.prefill_period_ms` and `handoff.decode_period_ms` both above 0,
+the phases flip **on the clock alone** — a prefill period for the one, a decode
+period for the other, round and round — whatever the backlog, the work or the
+drain. Each period runs one half of background work only:
+
+- **A prefill period is prefill only.** Besides checkpointing every background
+  turn that finishes, it holds the background decode rows out of every step
+  while a background prompt prefills (`Scheduler::holds_background_decodes`),
+  so the steps run as prefill waves — the rowless wave
+  `decode_step` drives when no row rides — and a background debt
+  (`creep_owed`) is cleared rather than holding the creep back for decode. With
+  no background prompt prefilling the rows ride, so a step is never left empty.
+- **A decode period is decode only** as far as admission reaches: no new
+  background prompt is admitted, and the backlog resumes into decode. A prompt
+  already prefilling when the period began finishes.
+
+`High` and `Urgent` work rides every step of both. The periods are levers for
+the tuner: what pure prefill and pure decode reach on a card, and how long each
+must hold for its rate to settle. At either 0 the phases follow §6.
+
 ## 7. Why a chance and not a rule
 
 Whether checkpointing pays depends on the load: a card full of long background
@@ -168,6 +190,8 @@ default, blends, and the tuner moves it like any other.
 | `handoff.backlog_turns` | 0 | 0 – 4096 | The background turns a prefill phase checkpoints before flipping to decode; 0 blends. |
 | `handoff.drain_decodes` | 4 | 0 – 1024 | The background decodes at or below which a drained decode phase flips to prefill. |
 | `handoff.max_phase_ms` | 60000 | 1000 – 3600000 | The longest a phase holds before it flips. |
+| `handoff.prefill_period_ms` | 0 | 0 – 600000 | A timed prefill-only period (§6.2); with `decode_period_ms` above 0 the phases flip on the clock. |
+| `handoff.decode_period_ms` | 0 | 0 – 600000 | A timed decode-only period (§6.2). |
 
 ## 9. Tests
 
@@ -191,3 +215,6 @@ default, blends, and the tuner moves it like any other.
   resumes the backlog.
 - The phases alternate on backlog, work, drain and expiry; a backlog of 0
   blends.
+- Timed periods flip on the clock alone, whatever the backlog, work or decodes.
+- Only a timed prefill period with a background prompt prefilling holds
+  background decode rows out.

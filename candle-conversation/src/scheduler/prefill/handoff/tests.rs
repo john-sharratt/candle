@@ -258,7 +258,63 @@ fn inputs() -> phase::PhaseInputs {
         decodes: 0,
         prefill_work: true,
         held_ms: 0,
+        timed: None,
     }
+}
+
+/// **Timed periods flip on the clock alone**: a prefill period of 3 s ends at
+/// 3 s whatever its backlog or work, and a decode period of 2 s at 2 s
+/// whatever is still parked or decoding.
+#[test]
+fn timed_periods_flip_on_the_clock() {
+    use phase::next_phase;
+    let i = phase::PhaseInputs {
+        timed: Some((3_000, 2_000)),
+        backlog_target: 0,
+        ..inputs()
+    };
+    assert_eq!(next_phase(Phase::Blend, i), Phase::Prefill);
+    let prefill = |held_ms, parked, prefill_work| phase::PhaseInputs {
+        held_ms,
+        parked,
+        prefill_work,
+        ..i
+    };
+    assert_eq!(
+        next_phase(Phase::Prefill, prefill(2_999, 8, false)),
+        Phase::Prefill
+    );
+    assert_eq!(
+        next_phase(Phase::Prefill, prefill(3_000, 0, true)),
+        Phase::Decode
+    );
+    let decode = |held_ms, parked, decodes| phase::PhaseInputs {
+        held_ms,
+        parked,
+        decodes,
+        ..i
+    };
+    assert_eq!(
+        next_phase(Phase::Decode, decode(1_999, 0, 0)),
+        Phase::Decode
+    );
+    assert_eq!(
+        next_phase(Phase::Decode, decode(2_000, 5, 40)),
+        Phase::Prefill
+    );
+}
+
+/// **Only a timed prefill period with a prompt prefilling holds background
+/// decode rows out**: not a backlog-driven prefill phase, not a decode phase or
+/// blending, and not while nothing prefills.
+#[test]
+fn only_a_timed_prefill_period_holds_decodes() {
+    use phase::holds_decodes;
+    assert!(holds_decodes(Phase::Prefill, true, true));
+    assert!(!holds_decodes(Phase::Prefill, true, false));
+    assert!(!holds_decodes(Phase::Prefill, false, true));
+    assert!(!holds_decodes(Phase::Decode, true, true));
+    assert!(!holds_decodes(Phase::Blend, true, true));
 }
 
 /// **The phases alternate**: blending starts a prefill phase; a prefill phase

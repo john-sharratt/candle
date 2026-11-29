@@ -11,6 +11,7 @@
 //! finishes decodes from the next step, not the next quantum.
 
 use super::*;
+use crate::scheduler::prefill::is_background;
 
 impl Scheduler {
     /// Number of currently-active decode sequences (including summary probes).
@@ -181,9 +182,12 @@ impl Scheduler {
                 // members leave it unstarted, and read only among the running
                 // the debt stood over it, with a `High` backlog fixed for
                 // minutes (WhiteWorld, 2026-10-31).
+                // A background debt is decode's protection, and a timed prefill
+                // period has none to give: its steps are the creep's.
                 if !self.creep_owed.is_zero()
                     && (self.waiting_above(self.creep_owed_band, |_| false)
-                        || self.a_queued_prompt_outranks(self.creep_owed_band))
+                        || self.a_queued_prompt_outranks(self.creep_owed_band)
+                        || (self.holds_background_decodes() && is_background(self.creep_owed_band)))
                 {
                     self.creep_owed = Duration::ZERO;
                 }

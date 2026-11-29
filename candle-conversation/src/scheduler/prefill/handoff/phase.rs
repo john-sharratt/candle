@@ -12,6 +12,12 @@
 //! phase holds longer than `handoff.max_phase_ms`. At a backlog of 0 there are no
 //! phases, and background prefill and decode blend as the airtime split decides.
 //!
+//! **Timed periods** (`handoff.prefill_period_ms`, `handoff.decode_period_ms`,
+//! both above 0) flip the phases on the clock alone, whatever the backlog. A
+//! timed prefill period is prefill only: while background prompts are left to
+//! run, background decode rows are held out of the steps, which then run as
+//! prefill waves (`holds_background_decodes`).
+//!
 //! **Neither phase touches `High` or `Urgent` work.** Its prompts are admitted
 //! in every phase, its decodes ride every forward, and none of its turns is ever
 //! checkpointed — the forward an urgent prefill rides is blended or prefill, and
@@ -20,7 +26,7 @@
 use std::time::Instant;
 
 use super::*;
-use crate::tuning::handoff::{BACKLOG_TURNS, DRAIN_DECODES, MAX_PHASE_MS};
+use crate::tuning::handoff::{timed_periods, BACKLOG_TURNS, DRAIN_DECODES, MAX_PHASE_MS};
 
 /// Which half of background work the engine is running.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,10 +56,20 @@ pub(super) struct PhaseInputs {
     pub(super) prefill_work: bool,
     /// How long the phase has held, ms.
     pub(super) held_ms: u64,
+    /// The timed periods, prefill then decode, ms (`timed_periods`).
+    pub(super) timed: Option<(u64, u64)>,
 }
 
 /// The phase after `phase`, given `i`.
 pub(super) fn next_phase(phase: Phase, i: PhaseInputs) -> Phase {
+    if let Some((prefill_ms, decode_ms)) = i.timed {
+        return match phase {
+            Phase::Blend => Phase::Prefill,
+            Phase::Prefill if i.held_ms >= prefill_ms => Phase::Decode,
+            Phase::Decode if i.held_ms >= decode_ms => Phase::Prefill,
+            held => held,
+        };
+    }
     if i.backlog_target == 0 {
         return Phase::Blend;
     }
@@ -68,6 +84,12 @@ pub(super) fn next_phase(phase: Phase, i: PhaseInputs) -> Phase {
         }
         held => held,
     }
+}
+
+/// Whether a step holds background decode rows out, in `phase`: only in a
+/// timed prefill period with a background prompt prefilling.
+pub(super) fn holds_decodes(phase: Phase, timed: bool, prefilling: bool) -> bool {
+    timed && phase == Phase::Prefill && prefilling
 }
 
 /// Whether `band` is background work the phases govern: below `High`.
@@ -102,6 +124,7 @@ impl Scheduler {
             decodes: self.background_decodes(),
             prefill_work: self.background_prefill_work(),
             held_ms: self.background_phase.since.elapsed().as_millis() as u64,
+            timed: timed_periods(),
         };
         let next = next_phase(self.background_phase.phase, inputs);
         if next != self.background_phase.phase {
@@ -133,6 +156,27 @@ impl Scheduler {
             Phase::Decode => true,
             Phase::Blend => !self.parked_turns.is_empty(),
         }
+    }
+
+    /// Whether the decode step holds background rows out now: in a timed
+    /// prefill period, while a background prompt is prefilling. With none
+    /// running — none left, or none admitted yet — the rows ride rather than
+    /// leave a step with nothing in it.
+    pub(in crate::scheduler) fn holds_background_decodes(&self) -> bool {
+        holds_decodes(
+            self.background_phase.phase,
+            timed_periods().is_some(),
+            self.background_prefills_running(),
+        )
+    }
+
+    /// Whether a background prompt is prefilling now.
+    fn background_prefills_running(&self) -> bool {
+        self.active_prefills.iter().any(|p| {
+            p.finished.is_none()
+                && p.error.is_none()
+                && is_background(self.decode_priority_or_high(p.work.sequence_id))
+        })
     }
 
     /// Background turns decoding now.
