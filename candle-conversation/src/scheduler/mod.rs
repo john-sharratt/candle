@@ -123,6 +123,7 @@ mod remote_arena;
 mod reproject_abandon;
 mod reproject_census;
 mod request_laps;
+mod restore_split;
 mod run;
 mod sample;
 mod section_pack;

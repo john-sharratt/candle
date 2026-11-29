@@ -17,6 +17,7 @@
 
 use super::*;
 use crate::scheduler::opening_batch::{project_opening, Opening};
+use crate::scheduler::restore_split::RestoreSplit;
 
 impl Scheduler {
     pub(in super::super) fn handle_request_now(&mut self, req: SchedulerRequest) -> bool {
@@ -714,6 +715,7 @@ impl Scheduler {
                     section_id,
                     stream_id,
                     tokens,
+                    &mut RestoreSplit::default(),
                 );
                 let _ = response_tx.send(result);
                 true
@@ -724,6 +726,8 @@ impl Scheduler {
                 items,
                 response_tx,
             } => {
+                let mut split = RestoreSplit::default();
+                let n = items.len();
                 let results = items
                     .into_iter()
                     .map(|item| {
@@ -732,9 +736,16 @@ impl Scheduler {
                             item.section_id,
                             item.stream_id,
                             item.tokens,
+                            &mut split,
                         )
                     })
                     .collect();
+                tracing::debug!(
+                    target: "candle_conversation::member_restore",
+                    items = n,
+                    "restore batch split {}",
+                    split.line()
+                );
                 let _ = response_tx.send(results);
                 true
             }

@@ -12,6 +12,7 @@
 
 use super::*;
 use crate::persistence::resume::grid_gap;
+use crate::scheduler::restore_split::RestoreSplit;
 
 impl Scheduler {
     /// Install a persisted section as a **cold-marker** — `cold = Some`,
@@ -30,6 +31,7 @@ impl Scheduler {
         section_id: SectionId,
         stream_id: StreamId,
         tokens: TokenBuffer,
+        split: &mut RestoreSplit,
     ) -> Result<usize, ConversationError> {
         // The cold→hot section install goes through the adaptive-format
         // restore machinery (`alloc_sealed_block` + per-band arena writes),
@@ -55,6 +57,7 @@ impl Scheduler {
         // total it did not happen to divide, so every boot prefilled the whole
         // system prompt again.
         let n_layers = self.session.num_layers();
+        let t_refs = Instant::now();
 
         // 1. Resolve cold refs from the manifest — these point at
         //    each chunk's `(log_offset, record_len, token_count)` in
@@ -78,6 +81,8 @@ impl Scheduler {
                 "section {section_id:?}: stream {stream_id:?} is partial ({gap}) — re-ingest"
             )));
         }
+        split.refs += t_refs.elapsed();
+        let t_page = Instant::now();
 
         // 2. The section's index page, for a model that keeps per-position
         //    state. It is computed from hidden states, so borrowing the K/V
@@ -94,6 +99,8 @@ impl Scheduler {
         } else {
             None
         };
+        split.page += t_page.elapsed();
+        let t_install = Instant::now();
 
         // 3. Install as a cold-marker.  `sealed_hot = Vec::new()`
         //    leaves `residence.hot = None`; `cold_refs` lands in
@@ -119,6 +126,7 @@ impl Scheduler {
             self.section_positional
                 .insert(stream_id, conversation, page);
         }
+        split.install += t_install.elapsed();
         Ok(chunks_per_layer)
     }
 
