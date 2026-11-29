@@ -23,6 +23,8 @@
 //! | Module | |
 //! |---|---|
 //! | [`acts`] | the catalogue's entries |
+//! | [`verbs`] | a connection's verbs, as a person connected through the MCP reads them |
+//! | [`watch`] | what the cluster's and the machines' readings changed |
 //!
 //! This module is the reading: which terminals there are, what a connection
 //! puts in a mind's grammar, and what each verb asks of the thing behind it.
@@ -30,6 +32,7 @@
 //! (`crate::authority::terminals`).
 
 pub mod acts;
+pub mod verbs;
 pub mod watch;
 
 use std::collections::BTreeMap;
@@ -255,11 +258,24 @@ impl Within {
     /// brings: the device sets the house's acts are bound to, and the acts
     /// the terminal grants.
     pub fn at_terminals(
-        mut self,
+        self,
         sim: &Sim,
         machines: &[Machine],
         on_cluster: bool,
         body: &str,
+    ) -> Self {
+        let now = connected(sim, machines, on_cluster, body);
+        self.at_terminal(sim, machines, on_cluster, now)
+    }
+
+    /// [`Self::at_terminals`], connected to `now` — wherever the connection
+    /// is held: a mind's in the world, a person's on their MCP session.
+    pub fn at_terminal(
+        mut self,
+        sim: &Sim,
+        machines: &[Machine],
+        on_cluster: bool,
+        now: Option<Terminal>,
     ) -> Self {
         // Nothing of the room its seat is in: the house's sets are filled by
         // what stands in a room, and a mind with no body stands in none.
@@ -278,7 +294,6 @@ impl Within {
         ] {
             set.clear();
         }
-        let now = connected(sim, machines, on_cluster, body);
         self.terminals = listed(sim, machines, on_cluster)
             .into_iter()
             .map(|t| t.name)

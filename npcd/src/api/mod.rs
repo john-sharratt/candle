@@ -34,7 +34,7 @@ use cluster::dispatch::{Derived, Dispatch, KeySource, Merge, Mirror, Reach};
 use host::guard::{delete, get, post, put};
 use mcp_server::http as mcp_http;
 use mcp_server::origin;
-use mcp_server::SealedStore;
+use mcp_server::HeldStore;
 // Only the test-only `router` builds one directly; the tenant goes through `api`.
 #[cfg(test)]
 use axum::Router;
@@ -181,8 +181,10 @@ pub struct Authored {
     /// belongs to.
     pub lifegen: Jobs,
     /// The MCP server's sessions ([`crate::mcp`]): carried in their ids, since
-    /// its tools hold nothing on a session and a call may reach any member.
-    pub mcp_sessions: Arc<SealedStore>,
+    /// a call may reach any member; what a tool holds on one — the house
+    /// terminal a conversation is connected to — kept on the member that
+    /// answered it, the one running the world it names.
+    pub mcp_sessions: Arc<HeldStore>,
 }
 
 impl Authored {
@@ -234,7 +236,7 @@ impl Authored {
             authored_dir,
             runtime: None,
             lifegen: Jobs::new(),
-            mcp_sessions: Arc::new(SealedStore),
+            mcp_sessions: Arc::new(HeldStore::default()),
         }
     }
 

@@ -345,6 +345,43 @@ scores highest.
 `pin: true` under the schema's `pin_tokens`, as zend's are: what a character
 wrote down is attended whole at every depth of its conversation.
 
+### 5.2 A person at a terminal
+
+The terminals are also a person's, through npcd's MCP server (`/v1/npc/mcp`,
+so through the Zen connector): four tools that work them **exactly as Zen
+does** — the same terminals, the same verbs, the same code
+(`authority::home_terminals`, `npcd/src/mcp/home/`).
+
+| Tool | Does |
+|---|---|
+| `home_terminal_list {world}` | `terminal_list`'s answer, and what the caller is connected to |
+| `home_terminal_connect {world, terminal}` | `terminal_connect`: the welcome, and then the connection's verbs — each with its arguments and the values the house offers for them |
+| `home_terminal_act {world, act, args?}` | one verb on the connection, run through `authority::terminals`' own `work`; `survey_network` connected or not, as for Zen |
+| `home_terminal_disconnect {world}` | `terminal_disconnect` |
+
+- **The state is split: what is real is the world's, what one is connected
+  to is the client's.** The world keeps the devices, the names they go by,
+  what pairing earned and who is home — one house, the same for everyone.
+  Which terminal a conversation is connected to is held on its MCP session
+  (`home_terminal:<world>`, in `mcp_server::HeldStore`), the session the
+  client opened at `initialize`, and handed in with every call; nothing writes
+  it into the world. It lasts while the session does, and a restart of the
+  member forgets it as the client's connection is forgotten.
+- **The verbs are Zen's grammar's.** The list a connection answers with is
+  the grammar's own reckoning — `specs_within` over `Within::at_terminal` for
+  that connection, filtered to the terminal and house acts
+  (`engine::terminal::verbs`) — and a verb not in it is refused with the list.
+  A person can take nothing at a terminal that Zen could not take there.
+- **What is a mind's alone** stays so: `rest`, the missions a worked terminal
+  is recorded against, being told what a terminal raises, and the request
+  that stands until it is told.
+- **For the estate's admins.** The terminals work real things in the house
+  and read its machines; anyone else on the role table is refused.
+- **Routed by `world`.** Each tool names the world (`moon` for Zen's), so the
+  gateway sends it to the member running that world — the one in the house,
+  whose agents reach the devices, and the one that holds the session's
+  connection. A member that does not write the world says so.
+
 ## 6. What changes for a person
 
 Nothing in how they speak to Zen: the conversation is its own thread at urgent

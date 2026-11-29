@@ -117,6 +117,12 @@ pub const TOOLS: &[(&str, Access)] = &[
     ("image_generate", Write),
     ("image_edit", Write),
     ("image_upload", Write),
+    // npcd: the house's terminals — a connection is kept in the world, and a
+    // verb works a real device.
+    ("home_terminal_list", Read),
+    ("home_terminal_connect", Write),
+    ("home_terminal_act", Write),
+    ("home_terminal_disconnect", Write),
     // zenj: the DJ and the house.
     ("zenj_now", Read),
     ("zenj_events", Read),

@@ -21,6 +21,7 @@
 //! | [`ops`] | a write to a world, as it travels |
 //! | [`perform`] | a write made where the world runs |
 //! | [`house`] | the house's mode, set where the world runs |
+//! | [`home_terminals`] | the house's terminals, worked by a person through the MCP |
 //! | [`forward`] | an act as the call line it travels as |
 //! | [`pulse`] | what the world is doing, as pulses |
 //! | [`told`] | what the world tells characters that run elsewhere |
@@ -37,6 +38,7 @@ pub mod cast;
 pub mod driver;
 pub mod follow;
 pub mod forward;
+pub mod home_terminals;
 pub mod house;
 pub mod npc_lease;
 pub mod ops;

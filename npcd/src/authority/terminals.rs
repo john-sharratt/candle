@@ -265,7 +265,9 @@ impl Runtime {
         }
     }
 
-    async fn list_terminals(&self, hosted: &Hosted) -> (bool, String) {
+    /// Every terminal `hosted` has, a line each, the machines asked after
+    /// first.
+    pub(super) async fn list_terminals(&self, hosted: &Hosted) -> (bool, String) {
         self.refresh_machines().await;
         let machines = self.machines();
         let on_cluster = self.standing.member().is_some();
@@ -284,6 +286,8 @@ impl Runtime {
         )
     }
 
+    /// Connect `body` — a mind's body, or one of its forks — to the terminal
+    /// `args` names, in place of what it held.
     async fn connect(
         &self,
         hosted: &Hosted,
@@ -293,16 +297,31 @@ impl Runtime {
         let Some(name) = text(args, "terminal") else {
             return (false, "Say which terminal to connect to.".into());
         };
+        match self.reach_terminal(hosted, &name).await {
+            Ok(terminal) => {
+                hosted.with_sim(|s| s.terminals.connect(body, &terminal.name));
+                (true, hosted.sim(|s| welcome(&terminal, s)))
+            }
+            Err(why) => (false, why),
+        }
+    }
+
+    /// The terminal of `hosted` called `name`, as it stands to be connected
+    /// to — a machine having said what its checks are — or why there is none.
+    pub(super) async fn reach_terminal(
+        &self,
+        hosted: &Hosted,
+        name: &str,
+    ) -> Result<Terminal, String> {
         let on_cluster = self.standing.member().is_some();
         let find = || {
             let machines = self.machines();
-            hosted.sim(|s| terminal::named(s, &machines, on_cluster, &name))
+            hosted.sim(|s| terminal::named(s, &machines, on_cluster, name))
         };
         let Some(mut terminal) = find() else {
-            return (
-                false,
-                format!("There is no terminal called {name}: `terminal_list` says what there is."),
-            );
+            return Err(format!(
+                "There is no terminal called {name}: `terminal_list` says what there is."
+            ));
         };
         // A machine says what its checks are as it is connected to: the list
         // is the machine's own, and may have been added to since.
@@ -315,7 +334,7 @@ impl Runtime {
                 },
             };
             if !ok {
-                return (false, format!("{} does not answer: {why}", m.host));
+                return Err(format!("{} does not answer: {why}", m.host));
             }
             let mut machines = self.machines();
             if let Some(kept) = machines.iter_mut().find(|k| k.node == m.node) {
@@ -324,16 +343,22 @@ impl Runtime {
             self.set_machines(machines);
             match find() {
                 Some(again) => terminal = again,
-                None => return (false, format!("{name} is gone.")),
+                None => return Err(format!("{name} is gone.")),
             }
         }
-        hosted.with_sim(|s| s.terminals.connect(body, &terminal.name));
-        (true, hosted.sim(|s| welcome(&terminal, s)))
+        Ok(terminal)
+    }
+
+    /// The terminal of `hosted` called `name`, as it stands now, if it does.
+    pub(super) fn terminal_named(&self, hosted: &Hosted, name: &str) -> Option<Terminal> {
+        let machines = self.machines();
+        let on_cluster = self.standing.member().is_some();
+        hosted.sim(|s| terminal::named(s, &machines, on_cluster, name))
     }
 
     /// Survey the house network for a mind with no body: every device on it
     /// now, each kept as a terminal of `hosted`'s world.
-    async fn survey_house(&self, hosted: &Hosted) -> (bool, String) {
+    pub(super) async fn survey_house(&self, hosted: &Hosted) -> (bool, String) {
         let found = match discover::survey().await {
             Err(e) => return (false, format!("The survey could not be made: {e}")),
             Ok(found) => found,
@@ -365,7 +390,12 @@ impl Runtime {
     }
 
     /// One act on the terminal a mind is connected to.
-    async fn work(&self, hosted: &Hosted, terminal: &Terminal, act: &Act) -> (bool, String) {
+    pub(super) async fn work(
+        &self,
+        hosted: &Hosted,
+        terminal: &Terminal,
+        act: &Act,
+    ) -> (bool, String) {
         let agents = self.agents();
         let not_here = || {
             (

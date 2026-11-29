@@ -32,6 +32,7 @@
 //! | [`image`] | `image_generate` — draw a picture, answered as an image and a link to the file |
 //! | [`image_edit`] | `image_edit` — change a picture by a prompt, answered the same way |
 //! | [`image_upload`] | `image_upload` — a link the user's own picture is sent to, for `image_edit` |
+//! | [`home`] | `home_terminal_list`, `_connect`, `_act`, `_disconnect` — the house's terminals, as Zen works them |
 //!
 //! [`args`] reads a tool's arguments, [`route`] reads a handler's answer,
 //! [`view`] words a mission, and [`edit_mode`] is `image_edit`'s modes.
@@ -70,6 +71,7 @@ pub mod channel_read;
 pub mod discord_read;
 pub mod edit_mode;
 pub mod give;
+pub mod home;
 pub mod image;
 pub mod image_edit;
 pub mod image_upload;
@@ -86,7 +88,8 @@ pub mod view;
 /// What the server is, plainly: it manages bots.
 pub const DESCRIPTION: &str =
     "Bots: manage your bots — list them, give and manage their missions, \
-message them, and read and speak on their world's channel — and generate images.";
+message them, and read and speak on their world's channel — generate images, and work the \
+house's devices through its terminals.";
 
 /// How the tools go together.
 pub const INSTRUCTIONS: &str =
@@ -98,7 +101,9 @@ picture, image or photo goes to image_generate — the user's own image model, r
 widget you draw yourself; read the `image` guide first. It returns the picture for you to look \
 at, with a link to the file — the user may not see the image, so send them the file from the link. \
 image_edit changes a picture by a prompt — one image_generate drew, by its link, or the user's own \
-sent with image_upload — to add or remove a detail or refine it.";
+sent with image_upload — to add or remove a detail or refine it. The home_terminal_* tools work \
+the house's devices as Zen does, for the estate's admins: home_terminal_list names the terminals, \
+home_terminal_connect connects to one and lists its verbs, home_terminal_act takes one.";
 
 static IDENTITY: LazyLock<Identity> = LazyLock::new(|| Identity {
     name: "bots".into(),
@@ -192,6 +197,10 @@ pub fn definitions() -> Value {
         image::Generate::definition(),
         image_edit::Edit::definition(),
         image_upload::Upload::definition(),
+        <home::list::List as home::Tool>::definition(),
+        <home::connect::Connect as home::Tool>::definition(),
+        <home::act::Act as home::Tool>::definition(),
+        <home::disconnect::Disconnect as home::Tool>::definition(),
     ])
 }
 
@@ -272,8 +281,13 @@ impl Server for Authored {
         Ok(definitions())
     }
 
+    /// A house tool answers from the call itself, whose session holds the
+    /// connection; every other tool from the caller's headers.
     async fn call(this: &Arc<Self>, call: &Call<Self>, name: &str, args: &Value) -> Answer {
-        self::call(this, &call.headers, name, args).await
+        match home::NAMES.contains(&name) {
+            true => home::call(this, call, name, args).await,
+            false => self::call(this, &call.headers, name, args).await,
+        }
     }
 
     fn tools_version(&self) -> Option<&str> {
@@ -342,7 +356,11 @@ mod tests {
                 "bot_thread_read",
                 "image_generate",
                 "image_edit",
-                "image_upload"
+                "image_upload",
+                "home_terminal_list",
+                "home_terminal_connect",
+                "home_terminal_act",
+                "home_terminal_disconnect"
             ]
         );
     }

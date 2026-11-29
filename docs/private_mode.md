@@ -169,6 +169,9 @@ Write, refused while private:
   `repo_job_start`, `service_deploy`, `service_control`, `cluster_command`,
   `gateway_command`, `job_cancel`;
 - images: `image_generate`, `image_edit`, `image_upload` (prompts persist);
+- the house's terminals: `home_terminal_connect`, `home_terminal_act`,
+  `home_terminal_disconnect` (a connection is kept in the world, and a verb
+  works a real device); `home_terminal_list` only reads;
 - anything else that changes persistent state: `timeline_delete`,
   `thread_archive`, `thread_attach`, `approval_grant`, `layer_toggle`, and
   zenj's queue, request, hands, moment, sfx, said, midnight, energy and
