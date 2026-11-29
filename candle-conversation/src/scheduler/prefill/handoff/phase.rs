@@ -25,10 +25,14 @@
 //! checkpointed — the forward an urgent prefill rides is blended or prefill, and
 //! the one an urgent decode rides is blended or decode, never one that waits.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use super::auto::{decode_period, disengages};
 use super::*;
-use crate::tuning::handoff::{timed_periods, BACKLOG_TURNS, DRAIN_DECODES, MAX_PHASE_MS};
+use crate::tuning::handoff::{
+    auto_periods, timed_periods, AUTO_PREFILL_MS, BACKLOG_TURNS, DRAIN_DECODES, ENGAGE_MS,
+    FLIP_SHARE, MAX_PHASE_MS,
+};
 
 /// Which half of background work the engine is running.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,12 +62,21 @@ pub(super) struct PhaseInputs {
     pub(super) prefill_work: bool,
     /// How long the phase has held, ms.
     pub(super) held_ms: u64,
-    /// The timed periods, prefill then decode, ms (`timed_periods`).
+    /// The timed periods, prefill then decode, ms — fixed (`timed_periods`) or
+    /// the engine's (`auto`).
     pub(super) timed: Option<(u64, u64)>,
+    /// Whether an `Urgent` turn is queued, prefilling or decoding.
+    pub(super) urgent: bool,
 }
 
 /// The phase after `phase`, given `i`.
 pub(super) fn next_phase(phase: Phase, i: PhaseInputs) -> Phase {
+    // **An `Urgent` turn ignores the forward mode.** While a person waits on
+    // one, the engine blends — the forwards it rides are the ones it would
+    // ride with no phases at all — and the phases pick up again after it.
+    if i.urgent {
+        return Phase::Blend;
+    }
     // A timed period holds at most its time: one with nothing left to run in
     // it ends then, rather than hold the other half back for nothing.
     if let Some((prefill_ms, decode_ms)) = i.timed {
@@ -122,17 +135,44 @@ impl PhaseClock {
 impl Scheduler {
     /// Step the background phase from what the engine holds now.
     pub(in crate::scheduler) fn step_phase(&mut self) {
+        let urgent = self.urgent_in_flight();
+        let prefill_work = self.background_prefill_work();
+        let decodes = self.background_decodes();
+        let auto = auto_periods();
+        if !auto && self.auto_periods.engaged {
+            self.auto_periods.disengage();
+        }
+        // Automatic periods start once the floor has failed for the engage
+        // time while blending with background work in hand.
+        if auto
+            && !urgent
+            && !self.auto_periods.engaged
+            && self.background_phase.phase == Phase::Blend
+        {
+            let failing = (prefill_work || decodes > 0) && !self.decode_floor_holds_after(0);
+            let engage = Duration::from_secs_f64(ENGAGE_MS.get().max(0.0) / 1000.0);
+            if self.auto_periods.engages(failing, Instant::now(), engage) {
+                self.auto_periods.engage();
+                note("auto periods", || {
+                    "start: the decode floor failed".to_string()
+                });
+            }
+        }
         let inputs = PhaseInputs {
             backlog_target: BACKLOG_TURNS.count(),
             drain_decodes: DRAIN_DECODES.count(),
             max_ms: MAX_PHASE_MS.get().max(0.0) as u64,
             parked: self.parked_turns.len(),
-            decodes: self.background_decodes(),
-            prefill_work: self.background_prefill_work(),
+            decodes,
+            prefill_work,
             held_ms: self.background_phase.since.elapsed().as_millis() as u64,
-            timed: timed_periods(),
+            timed: self.periods(),
+            urgent,
         };
-        let next = next_phase(self.background_phase.phase, inputs);
+        let mut next = next_phase(self.background_phase.phase, inputs);
+        if auto && self.auto_periods.engaged {
+            next = self.step_auto(self.background_phase.phase, next, inputs);
+        }
         if next != self.background_phase.phase {
             note("background phase", || {
                 format!(
@@ -153,6 +193,69 @@ impl Scheduler {
         }
     }
 
+    /// The periods background work cycles on now, prefill then decode, ms:
+    /// the engine's while it is cycling (`handoff.auto`), the fixed ones
+    /// otherwise.
+    fn periods(&self) -> Option<(u64, u64)> {
+        if !auto_periods() {
+            return timed_periods();
+        }
+        self.auto_periods.engaged.then(|| {
+            (
+                AUTO_PREFILL_MS.get().max(0.0) as u64,
+                self.auto_periods.decode_ms,
+            )
+        })
+    }
+
+    /// The automatic periods at a phase step from `phase` to `next`: a
+    /// prefill period's end sizes the decode period after it, and a decode
+    /// period's end that leaves everything fitting stops the cycling.
+    fn step_auto(&mut self, phase: Phase, next: Phase, i: PhaseInputs) -> Phase {
+        match (phase, next) {
+            (Phase::Prefill, Phase::Decode) => {
+                let auto = &mut self.auto_periods;
+                auto.decode_ms = decode_period(
+                    auto.checkpointed,
+                    auto.round_trip_ms(),
+                    FLIP_SHARE.get(),
+                    i.held_ms,
+                    i.max_ms,
+                );
+                tracing::debug!(
+                    target: "candle_conversation::scheduler::handoff",
+                    prefill_ms = i.held_ms,
+                    checkpointed = auto.checkpointed,
+                    round_trip_ms = auto.round_trip_ms(),
+                    decode_ms = auto.decode_ms,
+                    "auto periods: the decode period"
+                );
+                auto.checkpointed = 0;
+                next
+            }
+            (Phase::Decode, Phase::Prefill)
+                if disengages(i.parked, i.prefill_work, self.decode_floor_holds_after(0)) =>
+            {
+                self.auto_periods.disengage();
+                note("auto periods", || "stop: everything fits".to_string());
+                Phase::Blend
+            }
+            _ => next,
+        }
+    }
+
+    /// Whether an `Urgent` turn is queued, prefilling or decoding: a person
+    /// waits on it, and the forward mode steps aside for it.
+    fn urgent_in_flight(&self) -> bool {
+        let urgent = |id: SequenceId| self.decode_priority_or_high(id) == DecodePriority::Urgent;
+        self.an_urgent_prompt_prefills()
+            || self
+                .active_decodes
+                .iter()
+                .any(|(&id, s)| !s.finished && urgent(id))
+            || self.pending_submits.iter().any(|p| urgent(p.parent()))
+    }
+
     /// Whether admission holds background prompts back now: in a decode phase,
     /// and while blending, whenever a checkpointed turn waits — a prompt
     /// already paid for is finished before another background one is begun.
@@ -171,7 +274,7 @@ impl Scheduler {
     pub(in crate::scheduler) fn holds_background_decodes(&self) -> bool {
         holds_decodes(
             self.background_phase.phase,
-            timed_periods().is_some(),
+            self.periods().is_some(),
             self.background_prefills_running(),
         )
     }

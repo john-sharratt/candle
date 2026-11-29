@@ -259,6 +259,25 @@ fn inputs() -> phase::PhaseInputs {
         prefill_work: true,
         held_ms: 0,
         timed: None,
+        urgent: false,
+    }
+}
+
+/// **An `Urgent` turn ignores the forward mode**: whatever the periods or
+/// the backlog, and in every phase, the engine blends while one is in flight.
+#[test]
+fn an_urgent_turn_blends_in_every_mode() {
+    use phase::next_phase;
+    for timed in [None, Some((2_000, 15_000))] {
+        let i = phase::PhaseInputs {
+            timed,
+            urgent: true,
+            parked: 3,
+            ..inputs()
+        };
+        for p in [Phase::Blend, Phase::Prefill, Phase::Decode] {
+            assert_eq!(next_phase(p, i), Phase::Blend, "{p:?} with {timed:?}");
+        }
     }
 }
 

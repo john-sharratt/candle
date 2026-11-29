@@ -291,6 +291,7 @@ impl Scheduler {
             parked_forks: Vec::new(),
             parked_turns: VecDeque::new(),
             background_phase: prefill::PhaseClock::new(),
+            auto_periods: prefill::AutoPeriods::new(),
             sealed_snapshots: HashMap::new(),
             parked_at: HashMap::new(),
             wave_prefill_residual: None,

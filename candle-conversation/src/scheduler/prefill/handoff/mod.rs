@@ -12,6 +12,7 @@
 //! admitted: a prompt already paid for is finished before another is begun.
 //!
 //! - `park`: judging a finished prefill and checkpointing it.
+//! - `auto`: the periods the engine starts, sizes and stops on its own.
 //! - `phase`: background work alternating between prefill and decode phases.
 //! - `resume`: bringing a checkpointed turn back and handing it to decode.
 //! - `tests`: the judgment's arithmetic.
@@ -19,12 +20,14 @@
 use super::first_samples::FinishedPrefill;
 use super::*;
 
+mod auto;
 mod park;
 mod phase;
 mod resume;
 #[cfg(test)]
 mod tests;
 
+pub(in crate::scheduler) use auto::AutoPeriods;
 use phase::Phase;
 pub(in crate::scheduler) use phase::{is_background, PhaseClock};
 

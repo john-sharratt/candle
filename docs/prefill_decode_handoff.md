@@ -161,12 +161,16 @@ best for neither. Background work can instead alternate
   prefill and decode share every forward as the airtime split decides, and
   §2's chance rule is the only checkpoint.
 
-**Neither phase touches `High` or `Urgent` work.** Its prompts are admitted in
-every phase, its decodes ride every forward, and none of its turns is ever
-checkpointed — so the forward an urgent prefill rides is blended or prefill,
-and the one an urgent decode rides is blended or decode, never one that waits
-on it. The airtime split between the bands is unchanged
+**Neither phase touches `High` work.** Its prompts are admitted in every
+phase, its decodes ride every forward, and none of its turns is ever
+checkpointed. The airtime split between the bands is unchanged
 (`prefill::decode_priority`).
+
+**An `Urgent` turn ignores the forward mode altogether.** While one is queued,
+prefilling or decoding, the phase is Blend whatever the mode (`next_phase`'s
+first rule): its prefill rides no prefill wave, its decode no step built for
+the other half, and the background around it blends as it would with no phases
+at all. The phases pick up again once it ends.
 
 Each flip is noted as a `background phase` engine event, with the backlog, the
 decodes and the time the phase held.
@@ -199,9 +203,40 @@ for a request while one waits, since it resumes only from a pass and
 background admission is held behind it — with every live turn checkpointed,
 nothing else would wake the loop.
 
-`High` and `Urgent` work rides every step of both. The periods are levers for
-the tuner: what pure prefill and pure decode reach on a card, and how long each
-must hold for its rate to settle. At either 0 the phases follow §6.
+`High` work rides every step of both. The fixed periods apply with
+`handoff.auto` at 0; at either 0 the phases follow §6.
+
+On BlackWorld under calibration (2026-11-29, 120 s readings, each cell read
+twice) a 2 s prefill period and a 15 s decode period scored best — 33.3 against
+22.8–27.7 for the rest of a 2/5/15 s grid — with the shortest gap between a
+stream's tokens, 138 ms against 205–425 ms.
+
+### 6.3 Automatic periods
+
+With `handoff.auto` at 1, the default, the engine starts, sizes and stops the
+periods itself (`prefill/handoff/auto.rs`):
+
+- **Start** once the decode floor has failed for `handoff.engage_ms` while
+  blending with background work in hand — the card cannot hold every
+  background turn, and checkpointing the ones a prefill period finishes buys
+  it ground.
+- **Prefill** at most `handoff.auto_prefill_ms`, the longest a background
+  decode is held for prompts. The period ends sooner once nothing is left to
+  prefill, so the queue's drain time sizes it.
+- **Decode** for the cycle's flips over `handoff.flip_share`, less the prefill
+  period: `checkpointed × round trip ÷ share − prefill`, between the prefill
+  period and `handoff.max_phase_ms`. Every turn a prefill period checkpoints is
+  checkpointed and resumed once a cycle; the round trip is their measured cost,
+  a running mean. More turns in flight, or dearer flips, make a longer cycle,
+  so the flips stay the same small share of it. Calibration's ~24 turns at a
+  ~29 ms round trip over 0.04 make 17.4 s: 2 s of prefill and 15.4 s of decode,
+  the grid's best.
+- **Stop** at a decode period's end that leaves nothing checkpointed, nothing
+  waiting to prefill and the floor holding: everything fits, and blending
+  wastes nothing.
+
+Each decode period chosen is logged (`auto periods: the decode period`, debug)
+with the prefill period, the turns and the round trip it was sized from.
 
 ## 7. Why a chance and not a rule
 
@@ -226,6 +261,10 @@ default, blends, and the tuner moves it like any other.
 | `handoff.max_phase_ms` | 60000 | 1000 – 3600000 | The longest a phase holds before it flips. |
 | `handoff.prefill_period_ms` | 0 | 0 – 600000 | A timed prefill-only period (§6.2); with `decode_period_ms` above 0 the phases flip on the clock. |
 | `handoff.decode_period_ms` | 0 | 0 – 600000 | A timed decode-only period (§6.2). |
+| `handoff.auto` | 1 | 0 – 1 | 1: the engine starts, sizes and stops the periods (§6.3); 0: the fixed periods or the backlog do. |
+| `handoff.auto_prefill_ms` | 2000 | 100 – 600000 | The longest an automatic prefill period holds background decodes for prompts. |
+| `handoff.flip_share` | 0.04 | 0.005 – 0.5 | The share of an automatic cycle its checkpoints and resumes may cost; sets the cycle's length. |
+| `handoff.engage_ms` | 2000 | 0 – 600000 | How long the decode floor must fail while blending before automatic periods start. |
 
 ## 9. Tests
 
@@ -251,6 +290,12 @@ default, blends, and the tuner moves it like any other.
   blends.
 - Timed periods flip on the clock, whatever the backlog, work or decodes, and
   sooner only with nothing left to run in them.
+- An `Urgent` turn blends in every phase and mode.
+
+`prefill/handoff/auto.rs`: calibration's load chooses 15.4 s of decode; the
+decode period follows the flips' cost between the prefill period and the cap;
+the floor must fail for the whole engage time; cycling stops only once
+everything fits; the round trip follows the measured cost.
 - Only a timed prefill period with a background prompt prefilling holds
   background decode rows out.
 

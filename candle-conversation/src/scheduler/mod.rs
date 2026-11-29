@@ -869,6 +869,9 @@ pub(crate) struct Scheduler {
     /// Which half of background work runs now, and since when
     /// (`prefill::handoff::phase`).
     background_phase: prefill::PhaseClock,
+    /// Whether the engine is cycling background work on periods it chose, and
+    /// what it has measured to choose them (`prefill::handoff::auto`).
+    auto_periods: prefill::AutoPeriods,
     /// Each slot's last sealed snapshot, `(timeline, turn)`, until the
     /// persistence layer reports it durable and the slot's store is parked
     /// (`recurrent_park`).

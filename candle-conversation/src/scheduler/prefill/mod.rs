@@ -102,7 +102,7 @@ mod wave_run;
 mod wave_step;
 
 use decode_priority::*;
-pub(super) use handoff::{is_background, ParkedTurn, PhaseClock};
+pub(super) use handoff::{is_background, AutoPeriods, ParkedTurn, PhaseClock};
 pub(super) use ingest_pressure::*;
 pub(super) use pack_pools::*;
 use prefill_runs::*;

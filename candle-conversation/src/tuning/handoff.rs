@@ -81,7 +81,57 @@ pub static DECODE_PERIOD_MS: Tunable = Tunable::new(
     600_000.0,
 );
 
-/// The timed periods, prefill then decode, ms — `None` unless both are set.
+/// Whether the periods are chosen by the engine (`docs/prefill_decode_handoff.md`
+/// §6.3): at 1 the default, they start when the decode floor fails, are sized
+/// to the load and stop when everything fits; at 0 [`PREFILL_PERIOD_MS`] and
+/// [`DECODE_PERIOD_MS`] set them, or the backlog does.
+pub static AUTO: Tunable = Tunable::new(
+    "handoff.auto",
+    "1: the engine starts, sizes and stops the prefill/decode periods; 0: the fixed periods or the backlog do",
+    1.0,
+    0.0,
+    1.0,
+);
+
+/// The longest an automatic prefill period holds, ms — the longest a
+/// background decode is held for prompts. It ends sooner once nothing is left
+/// to prefill, which is what sizes it to the load.
+pub static AUTO_PREFILL_MS: Tunable = Tunable::new(
+    "handoff.auto_prefill_ms",
+    "longest ms an automatic prefill period holds background decodes for prompts",
+    2_000.0,
+    100.0,
+    600_000.0,
+);
+
+/// The share of a cycle the flips may cost: an automatic cycle lasts the
+/// flips' cost — every turn checkpointed and resumed — over this share. At
+/// 0.04, calibration's ~24 turns at ~29 ms a round trip make a ~17 s cycle,
+/// the 2 s / 15 s that scored best on BlackWorld (2026-11-29).
+pub static FLIP_SHARE: Tunable = Tunable::new(
+    "handoff.flip_share",
+    "share of an automatic cycle its checkpoints and resumes may cost; sets the cycle's length",
+    0.04,
+    0.005,
+    0.5,
+);
+
+/// How long the decode floor must fail while blending before automatic
+/// periods start, ms.
+pub static ENGAGE_MS: Tunable = Tunable::new(
+    "handoff.engage_ms",
+    "ms the decode floor must fail while blending before automatic periods start",
+    2_000.0,
+    0.0,
+    600_000.0,
+);
+
+/// Whether the engine chooses the periods.
+pub fn auto_periods() -> bool {
+    AUTO.get() >= 0.5
+}
+
+/// The fixed periods, prefill then decode, ms — `None` unless both are set.
 pub fn timed_periods() -> Option<(u64, u64)> {
     let ms = |t: &Tunable| t.get().max(0.0) as u64;
     let (prefill, decode) = (ms(&PREFILL_PERIOD_MS), ms(&DECODE_PERIOD_MS));
@@ -89,7 +139,7 @@ pub fn timed_periods() -> Option<(u64, u64)> {
 }
 
 /// Every handoff tunable, for the tuning API's listing.
-pub static HANDOFF: [&Tunable; 7] = [
+pub static HANDOFF: [&Tunable; 11] = [
     &LARGE_TOKENS,
     &PARK_CHANCE,
     &BACKLOG_TURNS,
@@ -97,4 +147,8 @@ pub static HANDOFF: [&Tunable; 7] = [
     &MAX_PHASE_MS,
     &PREFILL_PERIOD_MS,
     &DECODE_PERIOD_MS,
+    &AUTO,
+    &AUTO_PREFILL_MS,
+    &FLIP_SHARE,
+    &ENGAGE_MS,
 ];
