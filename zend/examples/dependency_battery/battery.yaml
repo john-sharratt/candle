@@ -1,9 +1,12 @@
 # The dependency battery of docs/unbounded_agents.md §9.12: 128 questions,
 # 43 direct, 43 transitive and 42 architectural, committed before the first run.
 #
-# Every question has an answer the source settles. `expect` lists what a
-# correct answer must name — a file, an identifier or a value — each checked
-# against the repository when the battery was written; `a|b` accepts either
+# The battery tests provenance: that the memory places the files an answer is
+# read from, not how much reasoning the model can do over them. So every
+# question asks one thing, and `expect` lists what a correct answer must name
+# — two to four identifiers or file names, each one written in the question's
+# answer files, never a value, a formula or a reason the model has to work
+# out (`battery.rs` holds every item to its files). `a|b` accepts either
 # spelling. Matching is case-insensitive and on substrings, so a path
 # (`candle-conversation/src/provenance/scan.rs`) names `scan.rs`. No expected
 # item is spelled in its own question.
@@ -12,9 +15,10 @@
 #                    Generated from the source by rule, so their selection
 #                    carries no judgement (`direct.rs`; `dependency_battery
 #                    direct --repo <candle>` prints them).
-#   transitive     — a chain of three or more hops through the code
+#   transitive     — a chain through the code: its answer files are the
+#                    chain's, and its items name the links
 #   architectural  — an assumption several components share with no single
-#                    call path between them
+#                    call path between them: its items name the components
 #
 # `files` are the repository files that answer the question — what retrieval
 # should place in the conversation for the answer to be read rather than
@@ -581,12 +585,10 @@ questions:
     category: transitive
     question: >-
       Support for a new GPU generation is added by editing one list in the
-      kernel crate's build tooling. Trace how that list reaches the runtime
-      check that refuses an unsupported card when the device is created. Name
-      the list, the generated file or constant the build script writes from
-      it, the compatibility predicate that reads that constant (and its
-      minor-version rule), and the CUDA device method that panics.
-    expect: ["KERNEL_ARCHES", "built_arches.rs|BUILT_ARCHES", "has_kernel_image", "validate_compute_capability"]
+      kernel crate's build tooling. Which list is it, which predicate reads
+      what the build writes from it, and which device check refuses an
+      unsupported card?
+    expect: ["KERNEL_ARCHES", "has_kernel_image", "validate_compute_capability"]
     files:
       - candle-kernels/build_utils.rs
       - candle-kernels/build.rs
@@ -597,12 +599,10 @@ questions:
   - id: t10
     category: transitive
     question: >-
-      When a view backed by a wave arena is copied into a 'static tensor that
-      borrows nothing, what allocation chain does the copy go through on CUDA?
-      Name the tensor method, the dispatch it calls on the backend, the call
-      that copies only the view's elements into the new buffer, and the object
-      that keeps the new allocation alive for every later view of the result.
-    expect: ["to_owned_tensor", "alloc_owned", "copy_strided_src", "LeaseAnchor|from_anchored_device_ptr"]
+      When a view backed by a wave arena is copied into a tensor that borrows
+      nothing, which tensor method makes the copy, and which backend dispatch
+      allocates the new buffer?
+    expect: ["to_owned_tensor", "alloc_owned"]
     files:
       - candle-core/src/tensor/transfers.rs
       - candle-core/src/device.rs
@@ -613,14 +613,10 @@ questions:
   - id: t11
     category: transitive
     question: >-
-      After the asynchronous finiteness asserts in one wave find a non-finite
-      value, how does a later wave end up paying one synchronous fence and
-      dumping operands at exactly that site? Trace it from the wave-end
-      readback that orders findings by the kernel's ticket, through the
-      notification hook the capture module registers, to the static it swaps
-      and compares by pointer. Then name the synchronous check it runs and the
-      directory the dump goes to.
-    expect: ["drain.rs", "on_bad", "ARMED_SITE", "check_now", "nan_capture|DUMP_DIR"]
+      After the asynchronous finiteness asserts find a non-finite value, which
+      hook does the capture module register to hear of it, which static
+      records the site it arms, and which synchronous check runs there?
+    expect: ["on_bad", "ARMED_SITE", "check_now"]
     files:
       - candle-core/src/tensor_assert/drain.rs
       - candle-core/src/tensor_assert/callback.rs
@@ -630,13 +626,10 @@ questions:
   - id: t12
     category: transitive
     question: >-
-      When the supervisor crate applies a new build as a trial, trace what
-      happens. How are the trial's bytes put onto the stable path without ever
-      leaving a torn file (what temporary sibling name is used)? Where does the
-      trial's stderr go and which function polls it? What exact text counts as
-      success, and in which crate is it defined? Which helper runs on success
-      to clean up the old binary?
-    expect: [".next", "watch_proof", "INFO serving", "discard_previous"]
+      When the supervisor crate applies a new build as a trial, which function
+      watches the trial for its proof that it serves, and which helper cleans
+      up the old binary once it has?
+    expect: ["watch_proof", "discard_previous"]
     files:
       - keep/src/main.rs
       - keep/src/trial.rs
@@ -647,13 +640,11 @@ questions:
   - id: t13
     category: transitive
     question: >-
-      On the chat-completions route, trace how the signed-in caller's role
-      becomes the capability set the turn's tool calls run under. Which
-      function decides the turn's tools mode, and what happens when a
-      non-admin asks for the top mode? How are the per-mode tool contexts
-      built and picked out at turn time? And what does a dialogue's context
-      take out of its file stores when it runs below the top mode?
-    expect: ["effective_mode", "Grants::NONE|Grants::ALL", "level()|mode.level", "memory_hidden", "tool_host.rs"]
+      On the chat-completions route, which function decides a turn's tools
+      mode from the signed-in caller's role, in which module are the per-mode
+      tool contexts built, and which flag takes the memory out of a context
+      below the top mode?
+    expect: ["effective_mode", "tool_host.rs", "memory_hidden"]
     files:
       - zend/src/api/chat.rs
       - zend/src/access.rs
@@ -664,13 +655,10 @@ questions:
   - id: t14
     category: transitive
     question: >-
-      For a dialogue's retrieval scope, trace how a conversation id becomes a
-      yes or no on one memory-repository file. Which implementation resolves
-      whom the conversation reads as? What does it fall back to when the
-      conversation's record has not been read yet? How are the person and
-      their groups looked up? And how is the file's path sorted to decide
-      whether that reader may retrieve it?
-    expect: ["MemoryReaders", "owner_of", "reader_for", "Owner::Diaries|Owner::Group|Owner::Person", "memory_paths.rs"]
+      For a dialogue's retrieval scope, which implementation resolves whom a
+      conversation reads as, which function looks up its owner, and which
+      decides whether that reader may retrieve a memory-repository file?
+    expect: ["MemoryReaders", "owner_of", "reader_for"]
     files:
       - zend/src/retrieval_scope.rs
       - zend/src/mcp/memory/readers.rs
@@ -681,13 +669,10 @@ questions:
   - id: t15
     category: transitive
     question: >-
-      When a running worker's turn moves to a markedly faster member at a
-      tool-round boundary, trace the request from the sending member to the
-      one that takes it. How is the body authenticated, and in which request
-      header does the proof travel? Which handler receives it? What checks
-      does that handler run before it believes the body, including the time
-      window? How does the receiver rebuild which conversation it is taking?
-    expect: ["x-zend-handoff-proof|PROOF_HEADER", "HmacSha256|HMAC", "FRESH_MS|120_000|120 s", "read_signed", "conv_id"]
+      When a running worker's turn moves to a faster member at a tool-round
+      boundary, in which request header does the proof travel, and which
+      function checks the signed body before the receiver believes it?
+    expect: ["x-zend-handoff-proof|PROOF_HEADER", "read_signed"]
     files:
       - zend/src/mcp/workers/handoff.rs
       - zend/src/worker_hop.rs
@@ -697,13 +682,11 @@ questions:
   - id: t16
     category: transitive
     question: >-
-      Trace how two cluster members avoid calibrating the same unit twice.
-      What string identifies one unit's calibration, and how is it built? What
-      lease key does that string become? When the lease is won, how does the
-      winner learn that an earlier holder may already have finished, and how
-      does the calibration pass then look for a calibration that already
-      exists before asking for a new one?
-    expect: ["spec.rs", "calibrate/", "recheck", "wait_applied", "MARKER_KEY"]
+      How do two cluster members avoid calibrating the same unit twice? Name
+      the file that builds a unit's calibration identity, the lease step that
+      learns an earlier holder may already have finished, and the key a
+      finished calibration is found by.
+    expect: ["spec.rs", "recheck", "MARKER_KEY"]
     files:
       - zend/src/calibrate/spec.rs
       - zend/src/calibrate/run.rs
@@ -713,12 +696,10 @@ questions:
   - id: t17
     category: transitive
     question: >-
-      After the ingest commits a code-reading unit, trace how a later turn's
-      retrieval scope comes to include it. What does the ingest call once the
-      unit is written, and what state does that flip? When does a later turn
-      actually read the index again, and how often at most? How are the cached
-      per-tree scopes and the shared whole-conversation scopes thrown away?
-    expect: ["mark_stale", "REBUILD_EVERY", "generation", "ArcSwap|try_lock", "process.rs"]
+      After the ingest commits a code-reading unit, which call tells later
+      turns' retrieval scopes to be rebuilt, and which constant bounds how
+      often a turn reads the index again?
+    expect: ["mark_stale", "REBUILD_EVERY"]
     files:
       - zend/src/code_read/process.rs
       - zend/src/retrieval_scope.rs
@@ -727,13 +708,10 @@ questions:
   - id: t18
     category: transitive
     question: >-
-      A turn's stored sign-signature record is rewritten. Trace how that
-      rewrite reaches the GPU gallery arena's choice between reusing the
-      turn's resident pages and uploading it again. Name where the substrate
-      stamps the new value and from which counter, where the signature window
-      for a stream is built with that stamp, how the window's content identity
-      hash is computed, and which resident-turn check compares it.
-    expect: ["sig_stamp", "gallery_epoch", "live_state.rs", "sig_window.rs", "serves"]
+      When a turn's stored sign-signature record is rewritten, which stamp and
+      which counter mark the change, and which resident-turn check decides
+      whether the GPU gallery arena uploads the turn again?
+    expect: ["sig_stamp", "gallery_epoch", "serves"]
     files:
       - candle-conversation/src/substrate/apply_records.rs
       - candle-conversation/src/substrate/live_state.rs
@@ -744,13 +722,10 @@ questions:
   - id: t19
     category: transitive
     question: >-
-      Trace the GPU arena's paged belief scan from its public weighted entry
-      point to the per-case vote vectors it returns. Which function decides
-      whether to reuse or rebuild the scan index, and what function computes
-      that index's cache key? Which function runs the kernel launch, and in
-      what order does it try backends? Which host-side function does the
-      gating and tallying afterwards?
-    expect: ["with_index", "fingerprint_segments", "launch_paged", "needle_tally_segments", "bmma"]
+      In the GPU arena's paged belief scan, which function decides whether to
+      reuse or rebuild the scan index, which runs the kernel launch, and which
+      host function tallies the votes afterwards?
+    expect: ["with_index", "launch_paged", "needle_tally_segments"]
     files:
       - candle-conversation/src/provenance/gallery_arena/scan/index_cache.rs
       - candle-conversation/src/provenance/gallery_arena/scan_plan.rs
@@ -761,13 +736,11 @@ questions:
   - id: t20
     category: transitive
     question: >-
-      After a new user question starts, how does the next slot fill know to
-      choose the working set whole, with no per-boundary limit on new entries?
-      Trace it from the flag the working set raises when a question starts,
-      through the boundary call that consumes it and the resolver method that
-      reports it, to where the projection pipeline decides whether to pass a
-      per-kind entry limit. How large is that limit at other boundaries?
-    expect: ["clear_withheld", "opening_pending", "targeted_read.rs", "sink.rs", "div_ceil(3)|a third"]
+      After a new user question starts, the next slot fill chooses the working
+      set whole. Which boundary call consumes the flag the working set raises,
+      which resolver method reports it, and in which pipeline file is the
+      per-kind entry limit decided?
+    expect: ["clear_withheld", "opening_pending", "sink.rs"]
     files:
       - candle-conversation/src/working_set/state.rs
       - candle-conversation/src/projection/resolver/targeted_read.rs
@@ -779,12 +752,10 @@ questions:
     category: transitive
     question: >-
       How do the candidate scores from a reprojection's belief scan become the
-      scores that working-set members carry when a projection emits them? Name
-      the method that receives the candidates, the function that reduces them
-      to one aged fresh score per conversation, the accessor the resolver
-      reads pool state through, and the selection origin the emitted picks are
-      tagged with.
-    expect: ["observe_working_set", "working_set_fresh", "momentum_of", "WorkingSetMomentum"]
+      scores working-set members carry? Name the method that receives the
+      candidates, the function that reduces them to one fresh score per
+      conversation, and the selection origin the emitted picks are tagged with.
+    expect: ["observe_working_set", "working_set_fresh", "WorkingSetMomentum"]
     files:
       - candle-conversation/src/projection/resolver/belief_scoring.rs
       - candle-conversation/src/projection/working_set_observe.rs
@@ -795,13 +766,10 @@ questions:
   - id: t22
     category: transitive
     question: >-
-      When a source file is sealed into the knowledge base, what is it sealed
-      behind ahead of its own sections? Trace it from the code that reads the
-      file, through the function that works out which listings lead it and the
-      helper that names those listings' paths, to the call that seals the
-      file's members and the method that adds the listings to what the members
-      are sealed behind.
-    expect: ["lead_of", "listing_paths", "seal_members", "led_by"]
+      When a source file is sealed into the knowledge base, which function
+      works out the listings it is sealed behind, which call seals its
+      members, and which method adds those listings ahead of them?
+    expect: ["lead_of", "seal_members", "led_by"]
     files:
       - zend/src/code_read/process.rs
       - zend/src/files/lead.rs
@@ -812,12 +780,9 @@ questions:
   - id: t23
     category: transitive
     question: >-
-      Trace what deleting a conversation through the HTTP route does on the
-      member: which session method handles it, which durable record the
-      engine writes, which other record of the conversation it ceases at the
-      same time, and when the conversation's records are physically
-      reclaimed.
-    expect: ["tombstone_conversation", "tombstone_timeline", "cease_journal_text", "compaction"]
+      When a conversation is deleted through the HTTP route, which session
+      method handles it, and which durable record does the engine write?
+    expect: ["tombstone_conversation", "tombstone_timeline"]
     files:
       - zend/src/api/conversations.rs
       - zend/src/session/conversations.rs
@@ -826,13 +791,11 @@ questions:
   - id: t24
     category: transitive
     question: >-
-      An append pushes the active redo-log segment past its size target. The
-      record digests gathered since the last flush must end up letting the
-      next open of the store skip a full forward walk of that segment. Trace
-      every hop: the size check after the append, the code that writes the
-      digest record, where its location is saved inside the segment file, and
-      the recovery function that follows the backward chain from there.
-    expect: ["rotate_if_over_target|seal_active", "flush_header_index", "set_last_index", "superblock", "load_index_chain"]
+      When an append pushes the active redo-log segment past its size target,
+      which function writes the digest record that lets the next open skip a
+      forward walk, and which recovery function follows the chain on that
+      open?
+    expect: ["flush_header_index", "load_index_chain"]
     files:
       - candle-conversation/src/persistence/appends.rs
       - candle-conversation/src/persistence/durability.rs
@@ -843,12 +806,10 @@ questions:
   - id: t25
     category: transitive
     question: >-
-      In the whole-store rewrite that keeps only live records, trace where the
-      live set is first written, which function writes it, how that file
-      becomes the store's only live segment, and why the model, template and
-      tokenizer locations then have to be fixed up. Also give the function
-      that finally removes the old files.
-    expect: [".compact", "write_compacted_log", "adopt_compacted", "FIRST_SEGMENT", "unlink_replaced"]
+      In the whole-store rewrite that keeps only live records, which function
+      writes the live set, which makes that file the store's only live
+      segment, and which removes the old files?
+    expect: ["write_compacted_log", "adopt_compacted", "unlink_replaced"]
     files:
       - candle-conversation/src/persistence/compacting.rs
       - candle-conversation/src/persistence/compaction/write_log.rs
@@ -858,12 +819,10 @@ questions:
   - id: t26
     category: transitive
     question: >-
-      This member appends a redo-log record that it originated itself. Trace
-      how that append reaches the cluster replicator's send loop so the
-      record is pushed to peers: the bookkeeping call after the append, how
-      the callback was installed, the replicator method it calls, and what
-      that method updates before waking the sender task.
-    expect: ["track_identity", "set_tap", "tapped", "outbox", "send_wake"]
+      When this member appends a redo-log record it originated, which call
+      after the append hands it on, which cluster replicator method receives
+      it, and what does that method wake to send it to peers?
+    expect: ["track_identity", "tapped", "send_wake"]
     files:
       - candle-conversation/src/persistence/replication.rs
       - candle-conversation/src/projection/replication.rs
@@ -874,14 +833,11 @@ questions:
   - id: t27
     category: transitive
     question: >-
-      A host stores a keyed JSON object through the shared substrate handle
-      and later reads it back by its string key. Trace the write: which
-      persistence call appends the record, how the string key becomes the
-      numeric stream field in the record header (and which value it can never
-      take), and which substrate function decides whether the new write wins.
-      Then explain why a read can return nothing even though a winning record
-      for the key exists.
-    expect: ["write_custom_object", "stream_id_for", "Sha256|SHA-256", "apply_custom_object", "ceased"]
+      When a host stores a keyed JSON object through the shared substrate
+      handle, which persistence call appends the record, which function turns
+      the string key into its stream id, and which substrate function decides
+      whether the new write wins?
+    expect: ["write_custom_object", "stream_id_for", "apply_custom_object"]
     files:
       - candle-conversation/src/persistence/shared.rs
       - candle-conversation/src/persistence/records.rs
@@ -893,12 +849,9 @@ questions:
     category: transitive
     question: >-
       After a turn seals, its QSA pages are framed into a single payload.
-      Trace how that payload becomes a durable redo-log record without the
-      inference thread waiting on disk: the condition under which the seal
-      stores it at all, the method that mirrors it in RAM and queues it, the
-      queued job variant, the append the log owner runs, and what the
-      substrate's held copy turns into after the append succeeds.
-    expect: ["covered == turn_token_count", "enqueue_index_page", "WriteJob::TurnIndexPage", "append_turn_index_page", "settle_index_page"]
+      Which method mirrors it in RAM and queues it for the log, which append
+      writes it durably, and which call settles the held copy afterwards?
+    expect: ["enqueue_index_page", "append_turn_index_page", "settle_index_page"]
     files:
       - candle-conversation/src/scheduler/perform_seal.rs
       - candle-conversation/src/projection/resolver/turn_storage.rs
@@ -909,13 +862,11 @@ questions:
   - id: t29
     category: transitive
     question: >-
-      The persistence thread hands a residence's gathered KV grid off to be
-      written to disk. Trace the sequence that stops the next pass from
-      gathering the same residence again, and that installs the residence's
-      on-disk copy only after its bytes are durable. Name the flag set before
-      the hand-off, the owner-side function, the chunk append, the durability
-      mark, and the final install.
-    expect: ["mark_cold_pending", "write_kv_cold", "persist_turn_chunks_capture", "commit_stream", "install_cold"]
+      When the persistence thread hands a residence's KV grid off to be
+      written to disk, which flag stops the next pass gathering it again,
+      which owner-side function writes it, and which call installs the on-disk
+      copy once it is durable?
+    expect: ["mark_cold_pending", "write_kv_cold", "install_cold"]
     files:
       - candle-conversation/src/projection/resolver/turn_storage.rs
       - candle-conversation/src/persistence/writer.rs
@@ -924,14 +875,10 @@ questions:
   - id: t30
     category: transitive
     question: >-
-      When a chunk is sealed and its device-resident per-head metadata record
-      is created, trace how each band's absolute device pointer ends up inside
-      that record and how the paged decode kernel later reaches it. Name the
-      Rust function that claims the record slots, the function that issues the
-      single device launch, the CUDA kernel that computes the band address
-      (and the formula it uses to split the raw id), and the device accessors
-      that follow the slice header to the record and read the pointer.
-    expect: ["build_meta_records", "fill_records_on_device", "kv_record_fill", "kvhead_k_ptr|get_head_at|get_head"]
+      When a chunk is sealed, which Rust function claims its per-head metadata
+      record slots, which issues the device launch that fills them, and which
+      CUDA kernel writes each band's device pointer into the record?
+    expect: ["build_meta_records", "fill_records_on_device", "kv_record_fill"]
     files:
       - candle-nn/src/kv_cache/chunked/backing/record_pool.rs
       - candle-kernels/src/simple/kv_record_fill.cu
@@ -941,14 +888,11 @@ questions:
   - id: t31
     category: transitive
     question: >-
-      When the KV side asks the region pool for a fresh 16 MiB region while a
-      forward pass's transient tier is placed, trace how the request gets
-      refused without buying ground from the weight side. Name the inner
-      attempt function, the pool method that computes the current cap, the
-      pure geometry function it delegates to (and which address it uses while
-      a tier stands), and the outcome variant that makes the outer function
-      skip the ground purchase.
-    expect: ["try_claim", "region_ceiling", "ceiling_regions", "TierBlocked"]
+      When the KV side asks the region pool for a fresh region while a
+      forward's transient tier is placed, which pool method computes the cap,
+      and which outcome makes the claim skip buying ground from the weight
+      side?
+    expect: ["region_ceiling", "TierBlocked"]
     files:
       - candle-nn/src/kv_cache/chunked/region_pool/claim_region.rs
       - candle-nn/src/kv_cache/chunked/region_pool/region_pool_impl.rs
@@ -958,14 +902,10 @@ questions:
   - id: t32
     category: transitive
     question: >-
-      A session's compression policy holds only a level (0-10) and four
-      per-model multipliers. Trace how these become the candidate formats and
-      the four error thresholds the fused palette selection on the GPU
-      receives. Name the function that converts the policy, the function
-      giving the per-level candidate lists, the threshold tables it indexes,
-      and the method on the paged selection inputs that finally takes the
-      thresholds.
-    expect: ["policy_selection", "production_adaptive_candidates", "QREL_HIGH_THRESHOLDS|QREL_LOW_THRESHOLDS", "select_palette4_formats_fused"]
+      A session's compression policy holds a level and four per-model
+      multipliers. Which function converts the policy for the GPU's palette
+      selection, and which gives the candidate formats for each level?
+    expect: ["policy_selection", "production_adaptive_candidates"]
     files:
       - candle-nn/src/kv_cache/chunked/compression_policy.rs
       - candle-nn/src/kv_cache/chunked/compress/layer_quantize.rs
@@ -976,13 +916,10 @@ questions:
   - id: t33
     category: transitive
     question: >-
-      When the last holder of a pooled chunk identifier is dropped, trace how
-      that arena slot becomes reusable and how the next allocation picks it
-      up. Name the step that clears the slot's occupied state, the lock-free
-      structure the slot is pushed onto (and where its next-link is stored),
-      the claim function that pops it before falling back to the high-water
-      mark, and the file that holds them.
-    expect: ["set_free", "recycle_head", "try_claim_one", "refcount.rs"]
+      When the last holder of a pooled chunk identifier is dropped, which step
+      frees its slot, which lock-free list holds it, and which claim function
+      picks it up next?
+    expect: ["set_free", "recycle_head", "try_claim_one"]
     files:
       - candle-nn/src/kv_cache/chunked/gid_pool/gid.rs
       - candle-nn/src/kv_cache/chunked/gid_pool/refcount.rs
@@ -991,13 +928,10 @@ questions:
   - id: t34
     category: transitive
     question: >-
-      For the host-side contiguous KV read path, trace how one stored band of
-      one chunk becomes a token-major float tensor. Name the io-module
-      function that reads a single band, the tag method that decides float
-      versus quantized, the helper that computes how many bytes to pull from
-      the slot for a quantized band, and the codec function (and the layout
-      conversion it performs) that turns those bytes into floats.
-    expect: ["read_band_chunk", "to_kv_format", "band_bytes", "decode_band|decode_rank_major"]
+      For the host-side contiguous KV read path, which io function reads a
+      single band of a chunk, and which codec function turns a quantized
+      band's bytes into floats?
+    expect: ["read_band_chunk", "decode_band|decode_rank_major"]
     files:
       - candle-nn/src/kv_cache/chunked/io.rs
       - candle-nn/src/kv_cache/arena_table.rs
@@ -1008,13 +942,10 @@ questions:
     category: transitive
     question: >-
       Partially filled sealed chunks must not have their dead token slots
-      counted during adaptive format selection or conversion. Trace the
-      per-chunk valid-token window from where the host builds it to where the
-      GPU kernels decode it. Name the host function that packs it (and the bit
-      layout), the device helper the selection kernels use to unpack it, the
-      conversion kernel file that decodes it again, and the default value used
-      when no windows are given.
-    expect: ["bucket_quant_chunks", "<< 8", "unpack_token_window", "palette4_convert"]
+      counted during adaptive format selection. Which host function packs each
+      chunk's valid-token window, and which device helper unpacks it for the
+      selection kernels?
+    expect: ["bucket_quant_chunks", "unpack_token_window"]
     files:
       - candle-nn/src/kv_cache/chunked/compress/layer_quantize.rs
       - candle-nn/src/kv_cache/chunked/sampled_selection/gpu/paged_inputs.rs
@@ -1025,14 +956,10 @@ questions:
   - id: t36
     category: transitive
     question: >-
-      After the INT8 paged decode kernel scatters a step's new token into the
-      chunk currently being appended, the token only becomes visible to the
-      next step once its length is committed on the device. Trace that
-      commit: name the kernel that performs it when split-KV partials exist,
-      the standalone kernel used otherwise, the shared device function both
-      call (and which slot-header field it reads), and the accessor that
-      finally changes the slice bytes.
-    expect: ["int8_decode_combine_kernel", "commit_decode_write_len_kernel", "write_slice", "slice_increment_len"]
+      After the INT8 paged decode kernel scatters a step's new token, its
+      length is committed on the device. Which kernel commits it when no
+      split-KV partials exist, and which accessor changes the slice bytes?
+    expect: ["commit_decode_write_len_kernel", "slice_increment_len"]
     files:
       - candle-kernels/src/paged-decode/int8_decode_kernel/launch.cuh
       - candle-kernels/src/paged-decode/int8_decode_kernel/split_kv_combine.cuh
@@ -1043,14 +970,11 @@ questions:
   - id: t37
     category: transitive
     question: >-
-      For device-side read-ahead of predicted experts, the host computes, per
-      MoE row, where each projection's bytes sit inside a slot image and how
-      many bytes to copy. Trace that per-row table from the host function that
-      builds it, through the bucketize helper that turns it into an 11-word
-      read-ahead item (how it gets the source base and the publish values), to
-      the gate launch worker routine that copies the item in pieces. Name the
-      function that sizes each piece.
-    expect: ["row_layout", "write_ahead_item", "moe_live_ahead_piece", "ahead_piece_bytes"]
+      For device-side read-ahead of predicted experts, which host function
+      builds the per-row table of where each projection's bytes sit, which
+      bucketize helper writes a read-ahead item from it, and which worker
+      routine copies the item?
+    expect: ["row_layout", "write_ahead_item", "moe_live_ahead_piece"]
     files:
       - candle-transformers/src/models/expert_lre/dispatch/read_ahead.rs
       - candle-kernels/src/simple/moe_bucketize_live.cuh
@@ -1061,14 +985,11 @@ questions:
   - id: t38
     category: transitive
     question: >-
-      When some of a layer's routed experts go to the host CPU pool, how do
-      their input rows reach the pool and their results get back into the
-      GPU's down-projection output? Name the device kernel that copies the
-      rows out and signals the pool, the service-thread function that waits
-      for that signal, the host call that announces the results, and the
-      device-side wait the down launch's CPU items run before copying the rows
-      in.
-    expect: ["moe_cpu_export_kernel", "wait_doorbell", "publish_done", "moe_live_cpu_wait"]
+      When some of a layer's routed experts go to the host CPU pool, which
+      device kernel copies their rows out and signals the pool, which
+      service-thread function waits for that signal, and which device-side
+      wait reads the results back in?
+    expect: ["moe_cpu_export_kernel", "wait_doorbell", "moe_live_cpu_wait"]
     files:
       - candle-kernels/src/simple/moe_cpu_export.cu
       - candle-transformers/src/models/expert_lre/cpu_pool/service.rs
@@ -1079,13 +1000,10 @@ questions:
   - id: t39
     category: transitive
     question: >-
-      In the expert cache's live MoE dispatch, how is the grouped GEMM's
-      token-tile width chosen, and how does that one choice reach both the
-      tile tables and the three expert GEMMs? Trace it from the
-      rows-per-expert estimate, through the width given to bucketize, into the
-      device-table grouped matmul entry point, and on to the helpers that pick
-      the row-tile height and the grid axis order.
-    expect: ["grouped_int8_n_sub", "16 * n_sub|16·n_sub|tile_w", "grouped_qmatmul_dev_q8a128", "grouped_int8_row_fast"]
+      In the expert cache's live MoE dispatch, which function chooses the
+      grouped GEMM's token-tile width, and which device-table grouped matmul
+      entry point do the expert GEMMs run through?
+    expect: ["grouped_int8_n_sub", "grouped_qmatmul_dev_q8a128"]
     files:
       - candle-transformers/src/models/expert_lre/dispatch/launch.rs
       - candle-core/src/quantized/cuda/grouped_grid.rs
@@ -1095,14 +1013,10 @@ questions:
   - id: t40
     category: transitive
     question: >-
-      When the stager finishes a speculative pack read into a pad slot, how
-      does that expert end up in the list the device's read-ahead reads? Trace
-      it from the stager's handling of the finished read, through the
-      pipeline-thread functions that pick it up and rebuild the row's listing,
-      including how the pad slot is protected from reuse, to the
-      promotion-ring write that the device reads, and the order it stores
-      entries versus the count.
-    expect: ["landed_ahead", "list_landed", "list_row", "pin_pad"]
+      When the stager finishes a speculative pack read into a pad slot, which
+      stager handling records it, which pipeline function rebuilds the row's
+      listing the device reads, and which call keeps the pad slot from reuse?
+    expect: ["landed_ahead", "list_row", "pin_pad"]
     files:
       - candle-transformers/src/models/expert_lre/stager.rs
       - candle-transformers/src/models/expert_lre/pipeline/listing.rs
@@ -1112,13 +1026,11 @@ questions:
   - id: t41
     category: transitive
     question: >-
-      In the DSpark drafter's all-resident MoE (latent_moe), trace one routed
-      expert's weights from the GGUF's native FP4 bank to the per-block device
-      pointer table the grouped GEMMs index. Name the repack call and the
-      target format, the helper that takes each uploaded weight's address, and
-      the fixed tile-width constant the forward gives bucketize, which must
-      match the token-tile mode it passes to the GEMMs.
-    expect: ["repack_to_host", "Q2_KO", "extract_weight_info", "GROUPED_GEMM_TILE_W"]
+      In the DSpark drafter's all-resident MoE (latent_moe), which call repacks
+      a routed expert's FP4 weights for the device, which helper takes each
+      uploaded weight's address, and which constant fixes the tile width
+      given to bucketize?
+    expect: ["repack_to_host", "extract_weight_info", "GROUPED_GEMM_TILE_W"]
     files:
       - candle-transformers/src/models/latent_moe/dspark_experts.rs
       - candle-core/src/quantized/cuda/grouped_grid.rs
@@ -1127,15 +1039,11 @@ questions:
   - id: t42
     category: transitive
     question: >-
-      Qwen3.5's shared expert has a one-output scalar gate per token. Trace
-      that gate from load to use: how the loader makes the 1-row weight
-      representable in the int8 KO layout, how the forward computes it in the
-      same launch as the router and the shared gate_up and pulls out its
-      column, and how the fused residual kernel reads that column without
-      compacting it. Name the padding constant, the stacked-launch call, the
-      kernel argument that carries the column's row pitch, and the kernel
-      launcher.
-    expect: ["SHARED_GATE_TILE", "forward_stacked", "gate_stride", "run_moe_shared_residual"]
+      Qwen3.5's shared expert has a one-output scalar gate per token. Which
+      padding constant makes its 1-row weight loadable in the int8 KO layout,
+      which call computes it in the router's launch, and which launcher runs
+      the fused residual kernel that reads it?
+    expect: ["SHARED_GATE_TILE", "forward_stacked", "run_moe_shared_residual"]
     files:
       - candle-transformers/src/models/qwen35/quantized_weights/layer_load.rs
       - candle-transformers/src/models/qwen35/quantized_moe.rs
@@ -1146,14 +1054,10 @@ questions:
   - id: t43
     category: transitive
     question: >-
-      At expert-cache startup, after the warm tier is read from the pack, the
-      VRAM tier is filled in layer order. For each expert, which source paths
-      can its upload take, and which ones must go through the pad's landing
-      buffers? Name the per-slot build function, the helper that uploads from
-      a landing buffer and records its event, the ring type that waits out a
-      buffer's previous upload, and the pack call used when the expert has no
-      warm copy.
-    expect: ["build_slot_from_record_on_stream", "upload_from_ring", "StartupRing", "read_into"]
+      At expert-cache startup the VRAM tier is filled in layer order. Which
+      function builds each slot, which helper uploads an expert from a landing
+      buffer, and which ring type holds those buffers?
+    expect: ["build_slot_from_record_on_stream", "upload_from_ring", "StartupRing"]
     files:
       - candle-transformers/src/models/expert_lre/startup.rs
       - candle-transformers/src/models/expert_lre/cache/bookkeeping.rs
@@ -1164,9 +1068,9 @@ questions:
     category: architectural
     question: >-
       The KV cache's block size is shared between the Rust code and the CUDA
-      kernels. What is it, what is the constant called, and which crate holds
-      the CUDA side?
-    expect: ["32", "CHUNK_SIZE", "candle-kernels"]
+      kernels. What is the constant called, and which crate holds the CUDA
+      side?
+    expect: ["CHUNK_SIZE", "candle-kernels"]
     files:
       - candle-nn/src/kv_cache/chunked/types/mod.rs
       - candle-kernels/src/lib.rs
@@ -1187,8 +1091,9 @@ questions:
   - id: a03
     category: architectural
     question: >-
-      Why can a projection for the Qwen3.8-Flash-Next model not contain live
-      structural glue between sealed turns, and what refuses it?
+      A projection for the Qwen3.8-Flash-Next model may not contain live
+      structural glue between sealed turns. Which kind of layer rules it out,
+      what is the refused step called, and which function refuses it?
     expect: ["recurren|DeltaNet", "gap-fill|gap fill|gapfill", "reserve_glue_island"]
     files:
       - candle-conversation/src/scheduler/projection_assembler/walk.rs
@@ -1223,7 +1128,7 @@ questions:
     category: architectural
     question: >-
       What happens when two provenance signatures folded with different fold
-      parameters are compared, and why?
+      parameters are compared, and which type carries those parameters?
     expect: ["FoldParams", "refus|reject|mismatch"]
     files:
       - candle-conversation/src/provenance/wide_sig.rs
@@ -1255,12 +1160,10 @@ questions:
     category: architectural
     question: >-
       Whether a GPU has native FP8 (Ada and later) is decided separately in
-      several CUDA headers, with no shared function between them. What
-      compute-capability threshold do they all use? How is it written in the
-      host-side capability cache compared with the device-side preprocessor
-      guards? Which headers carry it, for the conversion helpers and for the
-      reduce dispatch? What does the Ampere image in the build fall back to?
-    expect: ["890", "has_native_fp8", "device_caps.cuh", "convert.cuh", "dispatchers.cuh"]
+      several CUDA headers, with no shared function between them. Which
+      host-side capability flag records it, and which headers carry the
+      device-side checks?
+    expect: ["has_native_fp8", "device_caps.cuh", "convert.cuh"]
     files:
       - candle-kernels/src/device_caps.cuh
       - candle-kernels/src/convert/convert.cuh
@@ -1271,15 +1174,11 @@ questions:
   - id: a10
     category: architectural
     question: >-
-      The guard over VRAM that must never be written after load is fed and
-      checked by components that never call each other. Which model-side
-      component declares the resident expert weights, and under what region
-      name? Which function is called, and from where, when the elastic
-      boundary between the weights and the KV side moves? Which two allocation
-      paths, ones the pool never sees, check every lease against the guard?
-      Which cargo feature makes the whole thing compile to no-ops when it is
-      off?
-    expect: ["expert.weights", "release_below", "set_weight_floor|weight_side.rs", "alloc_inheriting|alloc_following", "tensor-assert"]
+      The guard over VRAM that must never be written after load is fed by
+      components that never call each other. Under which region name are the
+      resident expert weights declared, and which function releases ground
+      when the boundary between the weights and the KV side moves?
+    expect: ["expert.weights", "release_below"]
     files:
       - candle-core/src/readonly_regions.rs
       - candle-transformers/src/models/expert_lre/slot_integrity.rs
@@ -1291,13 +1190,10 @@ questions:
     category: architectural
     question: >-
       The module that checks kernel operands instead of converting them offers
-      a strict density check and a relaxed one. What layout property does only
-      the strict one enforce, and why can a token-window slice that reports
-      itself contiguous still fail it? Which pointer-extraction macro in the
-      latent-MoE hyper-connection kernels makes the relaxed form safe? Which
-      launch function there uses the relaxed form, and for which single
-      operand?
-    expect: ["start_offset", "expect_dense_view", "cuda_f32_ptr", "head_reduce"]
+      a strict density check and a relaxed one. What is the relaxed one
+      called, and which launch function in the latent-MoE hyper-connection
+      kernels uses it?
+    expect: ["expect_dense_view", "head_reduce"]
     files:
       - candle-transformers/src/models/operand_guard.rs
       - candle-transformers/src/models/latent_moe/hyper.rs
@@ -1306,14 +1202,11 @@ questions:
   - id: a12
     category: architectural
     question: >-
-      The supervisor crate gives the mere existence of one file beside the
-      stable binary a meaning that several functions must respect, though none
-      of them call each other. What suffix does that file have, and what does
-      its presence mean to a supervisor that is just starting up? Which
-      startup function acts on it? Why does the path that accepts a build
-      without trying it save the replaced binary under a different suffix, and
-      what is that suffix?
-    expect: [".prev", ".last", "roll_back_interrupted_trial", "previous_of|last_of"]
+      The supervisor crate gives the existence of one file beside the stable
+      binary a meaning to a supervisor that is starting up. Which startup
+      function acts on it, and which helper names the path the replaced binary
+      is kept at?
+    expect: ["roll_back_interrupted_trial", "previous_of|last_of"]
     files:
       - keep/src/place.rs
       - keep/src/main.rs
@@ -1325,10 +1218,8 @@ questions:
     question: >-
       A conversation that zend's MCP endpoint starts carries its owner inside
       its id, and no lookup table backs this. Which function mints the id, and
-      what is its layout? How is the owner segment derived from the signed-in
-      account? Name two separate parts of the daemon that parse the owner back
-      out of the id, and say what each one decides from it.
-    expect: ["conv_id", "owner_of", "Sha256|sha256", "branches_only", "not_found|404"]
+      which function parses the owner back out of it?
+    expect: ["conv_id", "owner_of"]
     files:
       - zend/src/mcp/threads.rs
       - zend/src/mcp/caller.rs
@@ -1340,11 +1231,9 @@ questions:
     category: architectural
     question: >-
       Zend learns who a caller is only from headers that the gateway forwards.
-      Which two separate layers make those headers safe to believe, and which
-      network peers count as trusted? Which two of the forwarded values
-      together form the account key? What does the shared parser return when
-      the subject arrives without its issuer, or is only whitespace?
-    expect: ["IDENTITY_HEADERS", "Gateways|trusts", "x-tokera-provider", "NotSignedIn"]
+      Which constant lists those headers, and what does the shared parser
+      return when the subject arrives without its issuer?
+    expect: ["IDENTITY_HEADERS", "NotSignedIn"]
     files:
       - web/src/proxy.rs
       - web/src/auth/gateways.rs
@@ -1356,12 +1245,10 @@ questions:
     category: architectural
     question: >-
       Zend's cluster lease module gives two different answers to a member that
-      cannot propose (for example, one that has not joined), depending on what
-      is being leased. Contrast what happens for a file or folder unit to be
-      read with what happens for a worker conversation's turns. Which
-      functions encode each outcome? Why do the async callers of the worker
-      variant run it off the async runtime, and how long can the vote wait?
-    expect: ["claim_worker", "Guard::local", "Share::Theirs", "spawn_blocking", "CLAIM_WAIT|from_secs(5)|5 s"]
+      cannot propose, depending on what is being leased. Which function claims
+      a worker conversation's turns, and which guard does a file or folder
+      unit get instead?
+    expect: ["claim_worker", "Guard::local"]
     files:
       - zend/src/ingest_lease.rs
       - zend/src/mcp/workers/turn_start.rs
@@ -1372,12 +1259,9 @@ questions:
     category: architectural
     question: >-
       Zend decides whether an ingested code-reading chain read its whole file
-      without asking the tool. It parses text that a file-reading tool in a
-      different crate writes. Which source file renders that text, and what
-      does it look like? Which daemon functions pull out the line range and
-      then test it against the file's line count? Which similar closing line
-      does the parser deliberately skip?
-    expect: ["render.rs", "coverage.rs", "end of part", "covers"]
+      by parsing text that a file-reading tool in a different crate writes.
+      Which source file renders that text, and which daemon module parses it?
+    expect: ["render.rs", "coverage.rs"]
     files:
       - zend/src/working_set/coverage.rs
       - zend-tools/src/tools/file/render.rs
@@ -1387,12 +1271,10 @@ questions:
     category: architectural
     question: >-
       Zen chat runs its workers under a thread whose name starts with a
-      special character that a person cannot type into a thread name. What is
-      that prefix, what shape is the chat id after it, and where does the id's
-      randomness come from? Which validation in the separate thread-naming
-      module guarantees that no thread a person names can collide with a
-      chat's thread?
-    expect: ["naming.rs", "random_token", "names::check|fn check", "ID_LEN|16 hex", "lowercase letters, digits and hyphens|is_ascii_lowercase"]
+      character a person cannot type into a thread name. Where does the chat
+      id's randomness come from, and which validation in the separate
+      thread-naming module keeps a person's thread from colliding with it?
+    expect: ["random_token", "names::check|fn check"]
     files:
       - zend/src/mcp/chats/naming.rs
       - zend/src/mcp/names.rs
@@ -1403,11 +1285,8 @@ questions:
     question: >-
       To size a signature window stored in the log without reading its
       tokens, the substrate reads only a fixed-length prefix of the record.
-      How many bytes does it read, what constant names that length, and why
-      is that length enough for every record version the store may hold?
-      Which header parser do the substrate's read and the signature-window
-      type both use?
-    expect: ["WIDE_HEADER", "20", "parse_wide_header", "live_state.rs"]
+      Which constant names that length, and which header parser reads it?
+    expect: ["WIDE_HEADER", "parse_wide_header"]
     files:
       - candle-conversation/src/provenance/wide_sig.rs
       - candle-conversation/src/provenance/sig_window.rs
@@ -1418,12 +1297,9 @@ questions:
     category: architectural
     question: >-
       The Rust host code and the CUDA scalar provenance kernel must agree on
-      how many query tokens one block tile holds, because the host computes
-      the kernel's dynamic shared-memory size from that number. Name the
-      constant, its value, and the kernel source file that holds the mirror.
-      What shared-memory ceiling do the contiguous-gallery path and the
-      paged-arena path each check against, and in which host files?
-    expect: ["BDP_TQ", "bdp_scan.cu", "48 * 1024|48 KiB|BDP_MAX_DYN_SHMEM", "launch.rs"]
+      how many query tokens one block tile holds. Which constant names it, and
+      which kernel source file holds its mirror?
+    expect: ["BDP_TQ", "bdp_scan.cu"]
     files:
       - candle-conversation/src/provenance/gpu.rs
       - candle-conversation/src/provenance/gallery_arena/scan/launch.rs
@@ -1434,11 +1310,9 @@ questions:
     category: architectural
     question: >-
       The GPU gallery arena stores each turn's signatures in fixed-size
-      group-major pages, and each scan-index entry marks which of a page's
-      tokens it scans with a single 32-bit mask. How many tokens does a page
-      hold? Which host module enforces at compile time that the mask can cover
-      a page? What does the scalar CUDA kernel call its copy of the page size?
-    expect: ["PAGE_TOKENS", "index_entries.rs", "BDP_PAGE_TOKENS"]
+      group-major pages. Which constant names the page size on the host, and
+      what does the scalar CUDA kernel call its copy?
+    expect: ["PAGE_TOKENS", "BDP_PAGE_TOKENS"]
     files:
       - candle-conversation/src/provenance/gallery_arena/pages.rs
       - candle-conversation/src/provenance/gallery_arena/index_entries.rs
@@ -1450,12 +1324,9 @@ questions:
     category: architectural
     question: >-
       Four separate scoring paths each keep only the top share of probe
-      tokens by summed vote size before tallying: the CPU reference
-      late-fusion scan, the host tally that follows the GPU kernel, the
-      windowed provenance scorer, and chunk exclusion's cut. Which constant do
-      they all share, what is its value, in which file is it defined, and
-      which chunk-exclusion file reads it?
-    expect: ["NEEDLE_KEEP_FRAC", "0.25", "scan.rs", "cut.rs"]
+      tokens by summed vote size before tallying. Which constant do they all
+      share, and in which file is it defined?
+    expect: ["NEEDLE_KEEP_FRAC", "scan.rs"]
     files:
       - candle-conversation/src/provenance/scan.rs
       - candle-conversation/src/provenance/gpu.rs
@@ -1467,12 +1338,10 @@ questions:
     category: architectural
     question: >-
       On a model that keeps a per-position index, the slot's index rows must
-      stay lined up with its K/V. When a sealed prefix section, sealed
-      section, or sealed turn arrives with no usable index page (absent or
-      refused by the model), what do the scheduler's section path and the
-      projection assembler's own path each do instead of pushing a page?
-      Which model call do both reach, and how many tokens does it advance by?
-    expect: ["push_positional_gap", "place_gap", "sections.rs", "inject.rs"]
+      stay lined up with its K/V. When a sealed section or turn arrives with
+      no usable index page, which function does the projection assembler call
+      instead, and which model call does it reach?
+    expect: ["place_gap", "push_positional_gap"]
     files:
       - candle-conversation/src/scheduler/sections.rs
       - candle-conversation/src/scheduler/projection_assembler/inject.rs
@@ -1483,12 +1352,10 @@ questions:
     category: architectural
     question: >-
       Three fast paths assume the locked width of one layer group in the
-      folded signature: the CPU's 512-bit vector popcount and the two
-      tensor-core GPU backends. What width do they assume, in 64-bit words?
-      What constant names it on the CPU side, and what do the CUDA kernels
-      call it? What does each side fall back to when a gallery's group width
-      differs?
-    expect: ["GROUP_WORDS", "BMMA_GW|IMMA_GW", "agreement_scalar", "Scalar"]
+      folded signature: the CPU's vector popcount and the two tensor-core GPU
+      backends. Which constant names it on the CPU side, and what do the CUDA
+      kernels call it?
+    expect: ["GROUP_WORDS", "BMMA_GW|IMMA_GW"]
     files:
       - candle-conversation/src/provenance/popcount.rs
       - candle-conversation/src/provenance/gallery_arena/scan/launch.rs
@@ -1500,31 +1367,25 @@ questions:
     category: architectural
     question: >-
       Some redo-log record types (model binding, tokenizer, branch
-      checkpoints, the member's own housekeeping) must never leave the member
-      that wrote them. Several components each enforce this on their own,
-      with no shared call path. Name the shared predicate and how each of
-      these treats such a record: the code that answers a peer's range
-      listing, the code that applies an incoming record, and the host store
-      method a catch-up uses to filter listed headers.
-    expect: ["is_local_only", "Refusal::LocalOnly|LocalOnly", "travels", "listing.rs", "receive.rs"]
+      checkpoints) must never leave the member that wrote them. Which shared
+      predicate marks them, and which refusal does applying an incoming one
+      produce?
+    expect: ["is_local_only", "Refusal::LocalOnly|LocalOnly"]
     files:
       - candle-conversation/src/persistence/listing.rs
       - candle-conversation/src/persistence/remote/apply.rs
       - host/src/cluster/store.rs
       - cluster/src/replicate/receive.rs
-    names_file: true
+    names_file: false
 
   - id: a25
     category: architectural
     question: >-
       An engine runs one persistence thread per attached substrate, but host
       RAM for the KV tier between VRAM and disk is budgeted for the whole
-      machine. How do the per-substrate purges and the scheduler's admission
-      check agree on one budget? Name the structure the threads share, the
-      function that computes each substrate's purge target and its formula
-      when the total is over budget, the budget field, and the scheduler-side
-      check.
-    expect: ["WarmLedger|WarmShare", "share_of", "kv_warm_budget_bytes", "host_ram_budget", "warm_over_budget"]
+      machine. Which structure do the threads share, which function gives each
+      substrate its share, and which scheduler-side check reads it?
+    expect: ["WarmLedger|WarmShare", "share_of", "warm_over_budget"]
     files:
       - candle-conversation/src/persistence/warm_ledger.rs
       - candle-conversation/src/persistence/thread/pass.rs
@@ -1536,12 +1397,11 @@ questions:
     category: architectural
     question: >-
       The scheduler quantizes a running turn's K/V in the decode gap, and the
-      persistence thread separately copies finished turns from device to host
-      memory. Which single function keeps the two in agreement on whether a
-      conversation's turns get quantized, and what does a lossless
-      conversation resolve to on the scheduler side? How does the copy side
-      avoid copying bytes the gap is about to replace?
-    expect: ["effective_turn_policy", "GapSeal::Native", "gap_owes", "holds_native"]
+      persistence thread separately copies finished turns to host memory.
+      Which single function keeps the two in agreement on whether a
+      conversation's turns get quantized, and which check stops the copy
+      taking bytes the gap is about to replace?
+    expect: ["effective_turn_policy", "gap_owes"]
     files:
       - candle-conversation/src/persistence/thread/warm_copy.rs
       - candle-conversation/src/scheduler/turn_seal.rs
@@ -1552,12 +1412,9 @@ questions:
     category: architectural
     question: >-
       The summary-forest code compiles and has tests, but no live
-      conversation ever produces a summary node. Which separate places keep
-      turns away from it: how the engine builds the background thread, which
-      substrate turn-append paths check the per-timeline flag, and what queue
-      they would push onto? What extra refusal does the mechanism-level
-      enqueue method apply beyond the per-timeline flag?
-    expect: ["SummariserThread::disabled", "pending_summary_queue", "loading.rs", "push_pending_summary", "append_only_layers"]
+      conversation ever produces a summary node. How does the engine build the
+      background thread, and which queue would a turn append push onto?
+    expect: ["SummariserThread::disabled", "pending_summary_queue"]
     files:
       - candle-conversation/src/engine/mod.rs
       - candle-conversation/src/substrate/loading.rs
@@ -1567,13 +1424,10 @@ questions:
   - id: a28
     category: architectural
     question: >-
-      The segmented redo log keeps no manifest of its files. What ordering
-      rule do the opener, the merge of singleton locations across segments,
-      and the whole-store rewrite all rely on to decide which copy of a record
-      is newest? Name the directory scan, the singleton merge function, how
-      file names are formatted so a plain lexical sort works, and how the
-      rewrite picks the id of the file it produces so that it wins.
-    expect: ["scan_segments", "merge_singletons", "{:010}|seg-", "active_id.next"]
+      The segmented redo log keeps no manifest of its files. Which function
+      scans the directory for its segments, and which merges singleton
+      locations across them?
+    expect: ["scan_segments", "merge_singletons"]
     files:
       - candle-conversation/src/persistence/segmented_log.rs
       - candle-conversation/src/persistence/compacting.rs
@@ -1583,13 +1437,10 @@ questions:
     category: architectural
     question: >-
       The per-head metadata record that decode kernels read through a slice's
-      record pointer (palette maps, per-band pointers, format bytes, outer
-      scales) has its byte size worked out independently in several Rust and
-      CUDA places, with no shared definition. Give the size formula in terms
-      of head dimension and band count, and name the CUDA helper and the Rust
-      helpers that each encode it, plus the device kernel that writes records
-      under the same layout.
-    expect: ["kv_head_byte_size", "kv_head_record_bytes|kv_head_serialized_size", "26", "kv_record_fill"]
+      record pointer has its byte size worked out independently in Rust and
+      CUDA, with no shared definition. Name the CUDA helper and a Rust helper
+      that each compute it, and the device kernel that writes the records.
+    expect: ["kv_head_byte_size", "kv_head_record_bytes|kv_head_serialized_size", "kv_record_fill"]
     files:
       - candle-nn/src/kv_cache/chunked/meta_pool.rs
       - candle-nn/src/kv_cache/chunked/gpu_chunks/encoding.rs
@@ -1600,15 +1451,10 @@ questions:
   - id: a30
     category: architectural
     question: >-
-      Explain why the smallest KV band slot stride and the smallest
-      per-head-record slot stride cannot be made any smaller. Name the raw-id
-      packing constant (and its value) that the slot count per 16 MiB region
-      must stay under, the largest per-region slot count the band ladder
-      produces, the record stride table whose floor is chosen to avoid
-      hitting the limit exactly, and the atomic word type of the per-slot
-      table of reference counts and free links that also depends on indices
-      fitting.
-    expect: ["GID_STRIDE", "52,428|52428|52_428", "RECORD_STRIDES", "AtomicU16"]
+      The slot count per 16 MiB region must stay under a raw-id packing limit,
+      which sets how small a KV band or per-head-record slot may be. Which
+      constant is that limit, and which table sets the record slot strides?
+    expect: ["GID_STRIDE", "RECORD_STRIDES"]
     files:
       - candle-nn/src/kv_cache/chunked/size_class.rs
       - candle-nn/src/kv_cache/chunked/arena.rs
@@ -1620,12 +1466,10 @@ questions:
     category: architectural
     question: >-
       Fresh tokens are written straight into a chunk's bands by the paged
-      prefill/decode store, which never quantizes. Which Rust predicates set
-      the format tags such a writable band may carry (and how K and V differ),
-      how does the CUDA store helper react to any other tag, and which 8-bit
-      float format is excluded even though the CUDA element-size helper gives
-      it a nonzero width?
-    expect: ["takes_active_k_writes", "store_kv_chunk_arena", "float_elem_size", "F8E5M2"]
+      prefill/decode store, which never quantizes. Which Rust predicate says
+      which format tags a K band taking those writes may carry, and which CUDA
+      store helper writes them?
+    expect: ["takes_active_k_writes", "store_kv_chunk_arena"]
     files:
       - candle-nn/src/kv_cache/arena_table.rs
       - candle-kernels/src/paged-prefill/kv_store.cuh
@@ -1637,13 +1481,10 @@ questions:
     category: architectural
     question: >-
       Each head's dimensions are routed to four palette sub-bands through a
-      packed per-dimension map. Describe the bit packing that the host writer
-      and the decode kernels both assume, and the strict partition invariant
-      the host enforces because the kernel's shared-memory layout depends on
-      it. Name the host packing function, the decode-side iterator that
-      scatters dims by palette, the device helper in the shared arena header
-      that extracts one entry, and the per-palette dimension count.
-    expect: ["pack_head_palette_maps", "PalIter", "palette_map_extract", "head_dim / N_PALETTE|HEAD_DIM / N_PALETTE"]
+      packed per-dimension map. Which host function packs it, which
+      decode-side iterator scatters dims by palette, and which device helper
+      extracts one entry?
+    expect: ["pack_head_palette_maps", "PalIter", "palette_map_extract"]
     files:
       - candle-nn/src/kv_cache/chunked/compress/band_layout.rs
       - candle-kernels/src/paged-decode/pal_iter.cuh
@@ -1654,13 +1495,11 @@ questions:
   - id: a33
     category: architectural
     question: >-
-      The raw-key band format that also keeps a captured copy of the query has
-      a per-dimension block layout written by three unrelated pieces of code:
-      the prefill store, the decode-side register writer, and the host
-      in-place band patcher. Describe the block (its size, where the K halves
-      and the Q-capture halves sit, how a token indexes into it), and name the
-      three writer functions.
-    expect: ["store_kv_chunk_arena", "write_regs_to_r16", "patch_band", "128"]
+      The raw-key band format that also keeps a captured copy of the query is
+      written by three unrelated pieces of code: the prefill store, the
+      decode-side register writer, and the host in-place band patcher. Name
+      the three writer functions.
+    expect: ["store_kv_chunk_arena", "write_regs_to_r16", "patch_band"]
     files:
       - candle-kernels/src/paged-prefill/kv_store.cuh
       - candle-kernels/src/paged-decode/decode_helpers.cuh
@@ -1671,13 +1510,10 @@ questions:
     category: architectural
     question: >-
       A chunk's per-band chunk identifiers are kept as one flat interleaved
-      array that the Rust side, the paged attention header and the device
-      record-fill kernel all index on their own. Describe the slot ordering
-      (head, band, K/V side), name the Rust constant for the per-head stride
-      and the CUDA helpers that read per-band K/V ids, and explain which
-      per-head stride the tag iterator and record fill must use instead of
-      that constant when a head has more than four bands.
-    expect: ["GIDS_PER_HEAD", "head_gid_k_pal|head_gid_v_pal", "band_tags", "n_palette * 2|bands * 2"]
+      array that the Rust side and the CUDA kernels index on their own. Which
+      Rust constant gives the per-head stride, and which CUDA helpers read the
+      per-band K/V ids?
+    expect: ["GIDS_PER_HEAD", "head_gid_k_pal|head_gid_v_pal"]
     files:
       - candle-nn/src/kv_cache/chunked/head_gids.rs
       - candle-kernels/src/arena_table.cuh
@@ -1688,14 +1524,10 @@ questions:
   - id: a35
     category: architectural
     question: >-
-      The one-byte format tag stored per KV band (and persisted to disk) has
-      to mean the same thing in the Rust cache, the paged-attention CUDA
-      header, and the quantized-matmul kernels' type enum, though no code
-      converts between them. Name the Rust enum and its byte-decoding
-      function, the prefix of the CUDA matmul enum's constants, and give the
-      shared numeric value for FP8 E4M3. Also say which low values exist only
-      on the arena side.
-    expect: ["ArenaFormatTag", "from_u8", "QTYPE_", "34"]
+      The one-byte format tag stored per KV band has to mean the same thing in
+      the Rust cache and the CUDA kernels, though no code converts between
+      them. Name the Rust enum and its byte-decoding function.
+    expect: ["ArenaFormatTag", "from_u8"]
     files:
       - candle-nn/src/kv_cache/arena_table.rs
       - candle-kernels/src/arena_table.cuh
@@ -1707,11 +1539,9 @@ questions:
     question: >-
       When a live MoE GEMM worker gives up waiting (on a cold expert, or on
       the CPU pool's results), it packs what happened into one mapped 64-bit
-      word that the host decodes after the forward. What is that word's bit
-      layout? Which constants does the CUDA side define and the Rust side
-      mirror, what value in the expert field means the CPU pool's results
-      never arrived, and which host module decodes it?
-    expect: ["MOE_FAULT_ROW_SHIFT", "MOE_FAULT_EXPERT_SHIFT", "MOE_FAULT_CPU_EXPERT", "fault.rs"]
+      word. Which constants place its fields, and which host module decodes
+      it?
+    expect: ["MOE_FAULT_ROW_SHIFT|MOE_FAULT_EXPERT_SHIFT", "fault.rs"]
     files:
       - candle-kernels/src/quantized/kernel/moe_live_device_helpers.cuh
       - candle-kernels/src/quantized/api.rs
@@ -1723,12 +1553,9 @@ questions:
     question: >-
       An expert's live-table entry is three addresses (gate, up, down) that
       host threads and device workers both rewrite, while bucketize reads them
-      concurrently with no lock. What store order do all writers follow when
-      publishing and when withdrawing an expert? Which host module and which
-      device read-ahead routine both follow it, and how does bucketize's
-      classification function use it to decide whether an expert counts as
-      host-pinned?
-    expect: ["live_table.rs", "moe_live_ahead_piece", "snapshot_expert", "CLS_PINNED"]
+      with no lock. Which host module publishes and withdraws them, and which
+      bucketize function reads an expert's entry?
+    expect: ["live_table.rs", "snapshot_expert"]
     files:
       - candle-transformers/src/models/expert_lre/live_table.rs
       - candle-kernels/src/quantized/kernel/moe_live_worker_and_entry.cuh
@@ -1740,13 +1567,10 @@ questions:
     category: architectural
     question: >-
       Evicting an expert retargets its live entry while a bucketize already
-      running may have snapshotted the old address. What two-sided
-      store-then-fenced-load protocol between the device and the host decides
-      when the old slot's bytes may be reused? Name the device helper that
-      stores the invocation's ticket, the per-row word container, the host
-      call that reads the key after the retarget, and the predicate that
-      releases the slot.
-    expect: ["store_started_ticket", "StartedRows", "retire_key", "reclaimable"]
+      running may have snapshotted the old address. Which device helper stores
+      the invocation's ticket, and which host predicate decides the old slot
+      may be reused?
+    expect: ["store_started_ticket", "reclaimable"]
     files:
       - candle-kernels/src/simple/moe_bucketize.cu
       - candle-transformers/src/models/expert_lre/started.rs
@@ -1756,13 +1580,10 @@ questions:
   - id: a39
     category: architectural
     question: >-
-      MXFP4 expert weights are decoded both by the CPU-side block code (the
-      repack/oracle path) and by the CUDA int8 tensor-core loader, and the two
-      must agree bit for bit. Which function on each side turns the E8M0 scale
-      byte into an fp32, what bit pattern does it use for scale bytes below 2,
-      and how does the GPU side encode the integer E2M1 magnitude table
-      without a constant-memory lookup?
-    expect: ["e8m0_to_f32_half", "mxfp4_e8m0_half", "0x00200000|0x0020_0000", "0xC8643210"]
+      MXFP4 expert weights are decoded both by the CPU-side block code and by
+      the CUDA int8 tensor-core loader, and the two must agree bit for bit.
+      Which function on each side turns the E8M0 scale byte into an fp32?
+    expect: ["e8m0_to_f32_half", "mxfp4_e8m0_half"]
     files:
       - candle-core/src/quantized/k_quants/mxfp4.rs
       - candle-kernels/src/quantized/loader/mxfp4.cuh
@@ -1773,11 +1594,9 @@ questions:
     question: >-
       The sparse-latent MoE's paged KV latent has a fixed (head width, rope
       width, band count) shape that Rust host code and CUDA templates each
-      declare separately. Which CUDA constexpr repeats the Rust constructor's
-      divisibility rules, which macros pin the compiled shape, which exported
-      C function lets the host read it back, and which load-time Rust check
-      refuses to run when any of the four declarations disagree?
-    expect: ["geometry_ok", "LM_HEAD_DIM|LM_NPAL", "run_latent_geometry", "assert_geometry"]
+      declare separately. Which CUDA constexpr repeats the Rust divisibility
+      rules, and which load-time Rust check refuses to run on a mismatch?
+    expect: ["geometry_ok", "assert_geometry"]
     files:
       - candle-transformers/src/models/latent_moe/geometry.rs
       - candle-transformers/src/models/latent_moe/paged/paged_geometry.rs
@@ -1790,12 +1609,9 @@ questions:
     question: >-
       Bucketize writes the CPU expert pool's per-layer work slot into mapped
       memory, and the pool's Rust side reads it with raw volatile loads rather
-      than a shared struct. What layout do the two sides agree on (header
-      size, per-expert record size, where the three weight addresses sit)?
-      Name the CUDA record struct, the slot-size constant mirrored in Rust,
-      the Rust header type, and the offset formula the reader uses for expert
-      j.
-    expect: ["CpuWorkExpert", "CPU_WORK_SLOT_BYTES", "WorkHeader", "16 + 40|40 * j"]
+      than a shared struct. Name the CUDA record struct, the slot-size
+      constant both sides use, and the Rust header type.
+    expect: ["CpuWorkExpert", "CPU_WORK_SLOT_BYTES", "WorkHeader"]
     files:
       - candle-kernels/src/simple/moe_bucketize_cpu.cuh
       - candle-kernels/src/simple/moe_bucketize.rs
@@ -1807,11 +1623,9 @@ questions:
     question: >-
       On a routed Qwen3.5 checkpoint the expert cache is keyed by a dense
       MoE-layer index, while the model pack's expert section is written in its
-      own order. Which loader counter and helper hand out that index to trunk
-      layers and to the MTP draft head, which pack function fixes the
-      section's block order to match, and which config field makes the
-      cache's layer count include the head?
-    expect: ["moe_layer_idx_next", "pending_ffn", "qwen_expert_blocks", "num_mtp_layers"]
+      own order. Which loader counter hands out that index, and which pack
+      function fixes the section's block order to match?
+    expect: ["moe_layer_idx_next", "qwen_expert_blocks"]
     files:
       - candle-transformers/src/models/qwen35/quantized_weights/layer_load.rs
       - candle-transformers/src/models/qwen35/quantized_weights/mod.rs
