@@ -324,20 +324,23 @@ journals/
     threads/user-context/implement-memory/…
     bots/c3f1a07e/…
   memories/
-    profile.md                           what an assistant remembers of the people it talks to
-    areas/zend.md                        one markdown file a memory, kept for Zen to read
+    profile/profile.md                   what is known now of the household (docs/memories.md)
+    areas/zend.md                        one markdown file a memory
+  imports/
+    claude-ai/2026-05-04-1037-pump.md    a conversation held elsewhere, waiting to be placed
 ```
 
 A journal is its folder; its children are its subfolders, beside its own
 `journal.yaml` and entry files. Moving or renaming a journal is `git mv`.
 
-`memories/` is no journal's: the tree never reads it, and the service never
-writes it. Its files are the memories claude.ai kept, loaded as they were
-exported (2026-11-29), for Zen to read.
+`memories/` and `imports/` are no journal's: the tree never reads them. The
+memories are kept by the memory tools, each write a commit of its own
+(`docs/memories.md`); the imports wait for the markdown migration
+(`docs/memories.md` §6).
 
 The following are errors (§3.3):
 - anything at the top of the repository but `.gitattributes`, `README.md`,
-  `persons/`, `groups/`, `memories/` and `.diaries/`;
+  `persons/`, `groups/`, `memories/`, `imports/` and `.diaries/`;
 - a folder under `persons/` holding anything but `person.yaml`;
 - a folder under `groups/` without a `group.yaml`.
 

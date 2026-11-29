@@ -19,6 +19,7 @@ use std::sync::Mutex;
 use candle_conversation::persistence::SUBSTRATE_DIR;
 use sha2::{Digest, Sha256};
 
+use crate::engine::memories;
 use crate::mind::files::MindFiles;
 
 /// What a mind file's content hashed to, when it was last ingested.
@@ -191,20 +192,28 @@ impl Ledger {
         self.flush();
     }
 
-    /// Every document the ledger records as ingested whose file is gone —
+    /// Every mind document the ledger records as ingested whose file is gone —
     /// deleted, or moved out of the record (a rejected draft goes to
-    /// `rejected/`).
+    /// `rejected/`). The household's memories are no mind document: they are
+    /// judged by [`memories::missing`] against the journals checkout.
     pub fn missing(&self, mind: &MindFiles) -> Vec<PathBuf> {
-        let mut gone: Vec<PathBuf> = self
+        self.missing_where(|p| {
+            !memories::is_ledger_key(p) && !mind.is_file(&p.to_string_lossy().replace('\\', "/"))
+        })
+    }
+
+    /// Every document the ledger records for which `gone` holds, in order.
+    pub fn missing_where(&self, gone: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
+        let mut out: Vec<PathBuf> = self
             .hashes
             .lock()
             .unwrap()
             .keys()
-            .filter(|p| !mind.is_file(&p.to_string_lossy().replace('\\', "/")))
+            .filter(|p| gone(p))
             .cloned()
             .collect();
-        gone.sort();
-        gone
+        out.sort();
+        out
     }
 
     /// Stop recording `path` — its conversations have been retired. Not

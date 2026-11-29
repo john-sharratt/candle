@@ -1,0 +1,57 @@
+name: memory_remove
+questions:
+- forget that I'm on the night shift
+- remove the fact about the old car
+- we sold the boat, forget it
+- delete the memory about the contractor
+- that's no longer true, take it out
+- forget what you know about the old house
+- remove the note about the plumber
+- drop the memory on the cancelled trip
+- forget my old phone number
+- delete that fact about the server
+- we don't have the dog any more, remove it
+- take the old school out of the memory
+- forget the wine I said I wanted
+- remove everything about the abandoned project
+- that preference doesn't apply now, delete it
+- forget the holiday dates
+category: Memory
+description: "Remove a fact that is no longer true and has nothing to replace it, by its number as memory_read shows it; with no `fact`, remove the whole memory. A fact that changed is memory_edit, not a removal. From a turn that read the web or a remote session it waits for the person's approval. Use for: forgetting what stopped being true. Triggered by \"forget that\", \"remove the memory\". Returns what was removed."
+parameters:
+  $schema: http://json-schema.org/draft-07/schema#
+  properties:
+    category:
+      description: 'The memory''s category: `profile`, `people`, `areas` or `topics`. Required.'
+      type: string
+      enum:
+      - profile
+      - people
+      - areas
+      - topics
+    name:
+      description: The memory's name, as the index lists it. Required.
+      maxLength: 40
+      minLength: 1
+      type: string
+    fact:
+      description: The fact's number; leave it out to remove the whole memory. Optional.
+      minimum: 1
+      type: integer
+  required:
+  - category
+  - name
+  title: RemoveRequest
+  type: object
+examples:
+- |-
+  we sold the boat, forget it<|im_end|>
+  <|im_start|>assistant
+  <|projection|><think>
+  The boat is a topic of its own and none of it is true now, so remove the whole memory.<|projection|>
+  </think>
+
+  <tool_call>
+  <|projection|>{"name": "memory_remove", "arguments": {"category": "topics", "name": "boat"}}
+  </tool_call><|projection|>
+- forget that I'm on the night shift<|im_end|>

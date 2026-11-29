@@ -16,6 +16,7 @@
 use zend_tools::state::launch as secrets;
 
 use super::*;
+use crate::engine::memories::{self, HouseMemories};
 
 pub(super) async fn start(t: NpcdTenant, ctx: TenantContext) -> anyhow::Result<Running> {
     let NpcdTenant {
@@ -306,13 +307,17 @@ pub(super) async fn start(t: NpcdTenant, ctx: TenantContext) -> anyhow::Result<R
     // has to be reachable during the load it is describing.
     let cast: Vec<Casting> = authored.npcs.view().cast();
     tracing::info!("engine: loading, {} character(s) to wake", cast.len());
-    let characters = authored
-        .personalities
-        .read()
-        .await
-        .iter()
-        .map(|r| r.id.clone())
-        .collect();
+    let (characters, keepers) = {
+        let personalities = authored.personalities.read().await;
+        (
+            personalities.iter().map(|r| r.id.clone()).collect(),
+            memories::keepers(personalities.iter().map(|r| (r.id.as_str(), &r.body))),
+        )
+    };
+    let house_memories = args
+        .journals_dir
+        .clone()
+        .map(|dir| HouseMemories { dir, keepers });
     let identities = identities(&authored).await;
     start_engine(
         runtime.clone(),
@@ -326,6 +331,7 @@ pub(super) async fn start(t: NpcdTenant, ctx: TenantContext) -> anyhow::Result<R
             ingest: args.ingest,
             cast,
             characters,
+            memories: house_memories,
             authored: identities,
             mind_repo: repo,
             agent: ctx.agent.clone(),

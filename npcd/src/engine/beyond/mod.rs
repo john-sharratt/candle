@@ -1,7 +1,7 @@
 //! What a character reaches beyond its world (`docs/zen_moon_mind.md` §16):
 //! the weather, the web, a sum, its own journal and the world's notebook, the
-//! guides, a picture — offered by its personality's `reaches:`, wherever it
-//! stands, each act its tool's own definition.
+//! guides, a picture, the household's memories — offered by its personality's
+//! `reaches:`, wherever it stands, each act its tool's own definition.
 //!
 //! | Module | |
 //! |---|---|
@@ -41,14 +41,19 @@ pub enum Group {
     Memory,
     /// `making`: a picture drawn or changed.
     Making,
+    /// `memories`: the household's memories, which zend keeps too — read,
+    /// searched and kept through zend's tools, as Zen, and held in the
+    /// character's `memory` layer (`docs/memories.md` §5).
+    Memories,
 }
 
 impl Group {
-    pub const ALL: [Group; 4] = [
+    pub const ALL: [Group; 5] = [
         Group::Outside,
         Group::Reckoning,
         Group::Memory,
         Group::Making,
+        Group::Memories,
     ];
 
     /// The word `reaches:` names it by.
@@ -58,6 +63,7 @@ impl Group {
             Group::Reckoning => "reckoning",
             Group::Memory => "memory",
             Group::Making => "making",
+            Group::Memories => "memories",
         }
     }
 
@@ -79,6 +85,10 @@ impl Group {
                  world's notebook"
             }
             Group::Making => "draw a picture, or change one",
+            Group::Memories => {
+                "remember what is known of the household's people and what they are about, \
+                 and keep it current"
+            }
         }
     }
 
@@ -108,6 +118,13 @@ impl Group {
                 "guide_list",
             ],
             Group::Making => &["image_generate", "image_edit"],
+            Group::Memories => &[
+                "memory_read",
+                "memory_grep",
+                "memory_add",
+                "memory_edit",
+                "memory_remove",
+            ],
         }
     }
 }
@@ -274,5 +291,8 @@ mod tests {
         assert!(!reached(&[], "weather"));
         assert!(is_mine("notes_write"));
         assert!(!is_mine("cluster_status"));
+        assert!(reached(&[Group::Memories], "memory_add"));
+        assert!(!reached(&[Group::Memory], "memory_read"));
+        assert_eq!(Group::parse("memories"), Some(Group::Memories));
     }
 }

@@ -211,9 +211,7 @@ pub(super) fn load(
         // sends them verbatim, so re-reading the file mid-run would let two
         // reflections in the same minute be asked different questions.
         let reflection = crate::engine::schema::reflection(files);
-        Arc::new(
-            Minds::new(Arc::clone(&engine), conv_config.clone()).asking(reflection),
-        )
+        Arc::new(Minds::new(Arc::clone(&engine), conv_config.clone()).asking(reflection))
     };
     // Published now unless the mind is still to be pulled, when they wait for
     // it below (the routes report no engine meanwhile, which is true).
@@ -660,6 +658,21 @@ pub(super) fn load(
                     report.failed,
                     source.unit
                 );
+            }
+
+            // ── the household's memories ───────────────────────────────────
+            //
+            // In each keeper's own `memory` layer, after the mind's layers, as
+            // its own memories come last (`docs/memories.md` §5).
+            if plan.ingest {
+                house_memories::ingest_house_memories(
+                    &engine,
+                    &rt.ledger,
+                    plan.memories.as_ref(),
+                    &conv_config,
+                    projection.as_ref(),
+                    p,
+                )?;
             }
 
             // The shared layers are not warmed by self-match. Every document is

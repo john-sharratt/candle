@@ -84,6 +84,7 @@ pub mod logs;
 pub mod mem;
 pub mod member_memory;
 pub mod member_status;
+pub mod memory;
 pub mod note_terms;
 mod nudge;
 mod ref_seen;
@@ -204,6 +205,11 @@ pub fn definitions() -> Value {
         journal_create::definition(),
         journal_link::definition(),
         journal_accept::definition(),
+        memory::read::definition(),
+        memory::grep::definition(),
+        memory::add::definition(),
+        memory::edit::definition(),
+        memory::remove::definition(),
         group_create::definition(),
         group_describe::definition(),
         group_add::definition(),
@@ -303,6 +309,10 @@ pub async fn call(ctx: &Ctx, name: &str, args: &Value) -> Answer {
         journal_create::NAME => blocking(ctx, args, journal_create::call).await,
         journal_link::NAME => blocking(ctx, args, journal_link::call).await,
         journal_accept::NAME => blocking(ctx, args, journal_accept::call).await,
+        name if memory::NAMES.contains(&name) => {
+            let name = name.to_string();
+            blocking(ctx, args, move |ctx, args| memory::call(ctx, &name, args)).await
+        }
         group_create::NAME => blocking(ctx, args, group_create::call).await,
         group_describe::NAME => blocking(ctx, args, group_describe::call).await,
         group_add::NAME => blocking(ctx, args, group_add::call).await,
@@ -440,6 +450,11 @@ mod tests {
                 "journal_create",
                 "journal_link",
                 "journal_accept",
+                "memory_read",
+                "memory_grep",
+                "memory_add",
+                "memory_edit",
+                "memory_remove",
                 "group_create",
                 "group_describe",
                 "group_add",
@@ -532,6 +547,8 @@ mod tests {
                 "file_search",
                 "journal_read",
                 "journal_grep",
+                "memory_read",
+                "memory_grep",
                 "thread_list",
                 "zen_chat_read",
                 "job_list",

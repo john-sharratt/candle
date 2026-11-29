@@ -1,0 +1,64 @@
+name: memory_edit
+questions:
+- that's out of date, Ben starts in March now
+- correct the memory, my sister is Lan not Linh
+- 'update it: the server is back in the study'
+- the plumber comes on Thursdays now, fix that
+- change what you remember about my shift
+- that memory is wrong, the pump is 24 volt
+- update my coffee preference to a flat white
+- zend moved to WhiteWorld, update the memory
+- fix the car's service date in the memory
+- the contractor's number changed
+- I no longer prefer short answers, update that
+- the school is St Joseph's, correct it
+- that fact about the boat is wrong
+- edit the memory about the holiday dates
+- my favourite wine changed to a pinot
+- update the paludarium memory with the new tank size
+category: Memory
+description: "Rewrite one fact of a memory that has changed or was wrong, by its number as memory_read shows it — read the memory first for the number. The fact is replaced, so the memory says only what is true now; a fact is never kept beside the one that replaced it. From a turn that read the web or a remote session it waits for the person's approval. Use for: keeping a memory current when something changed. Triggered by \"that's out of date\", \"update the memory\", \"correct that\". Returns which fact was rewritten."
+parameters:
+  $schema: http://json-schema.org/draft-07/schema#
+  properties:
+    category:
+      description: 'The memory''s category: `profile`, `people`, `areas` or `topics`. Required.'
+      type: string
+      enum:
+      - profile
+      - people
+      - areas
+      - topics
+    name:
+      description: The memory's name, as the index lists it. Required.
+      maxLength: 40
+      minLength: 1
+      type: string
+    fact:
+      description: The fact's number, as memory_read shows it. Required.
+      minimum: 1
+      type: integer
+    text:
+      description: The fact as it is true now, in one sentence. Required.
+      maxLength: 1000
+      minLength: 1
+      type: string
+  required:
+  - category
+  - name
+  - fact
+  - text
+  title: EditRequest
+  type: object
+examples:
+- |-
+  Ben starts in March now, not February<|im_end|>
+  <|im_start|>assistant
+  <|projection|><think>
+  Ben's memory said fact 2 was February. It changed, so rewrite fact 2 rather than adding a second.<|projection|>
+  </think>
+
+  <tool_call>
+  <|projection|>{"name": "memory_edit", "arguments": {"category": "people", "name": "ben", "fact": 2, "text": "Ben starts at the new school in March."}}
+  </tool_call><|projection|>
+- that memory is wrong, fix it<|im_end|>

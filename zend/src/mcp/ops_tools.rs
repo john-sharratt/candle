@@ -31,8 +31,8 @@ use super::tools::mem::Mem;
 use super::tools::service::guard;
 use super::tools::{
     cluster_audit, cluster_command, cluster_logs, cluster_status, gateway_command, job,
-    journal_create, journal_link, journal_note, layer_read, layer_toggle, member_status, repo_job,
-    service, service_control, timeline_delete, timeline_read, Answer, Ctx,
+    journal_create, journal_link, journal_note, layer_read, layer_toggle, member_status, memory,
+    repo_job, service, service_control, timeline_delete, timeline_read, Answer, Ctx,
 };
 use super::workers::now_ms;
 use super::zen_tasks;
@@ -183,10 +183,12 @@ enum Needs {
     ByCall,
     /// It is a decision, held for a person's approval ([`approvals`]).
     Decides,
-    /// It writes to the memory's journals, as the person: any member who
-    /// writes in their group, held for approval from a turn that read content
-    /// from outside.
+    /// It writes to the memory's journals or the household's memories, as the
+    /// person: any member who writes in their group, held for approval from a
+    /// turn that read content from outside.
     Memory,
+    /// It reads the household's memories, as the person: any member.
+    Recalls,
     /// It starts or steers a task, as the person: a dialogue's or a chat's,
     /// since a task's own tool list never holds it (`zen_tasks`).
     Starts,
@@ -224,6 +226,11 @@ const WORKER_TOOLS: &[(&str, Needs)] = &[
     (journal_note::NAME, Needs::Memory),
     (journal_create::NAME, Needs::Memory),
     (journal_link::NAME, Needs::Memory),
+    (memory::read::NAME, Needs::Recalls),
+    (memory::grep::NAME, Needs::Recalls),
+    (memory::add::NAME, Needs::Memory),
+    (memory::edit::NAME, Needs::Memory),
+    (memory::remove::NAME, Needs::Memory),
     (zen_tasks::START, Needs::Starts),
     (zen_tasks::REPLY, Needs::Starts),
     (zen_tasks::NUDGE, Needs::Starts),
@@ -340,7 +347,7 @@ fn unfit(tool: &str, role: Role, acting: Acting, person: bool) -> Option<String>
     // own group, as the person the conversation is with.
     if matches!(
         needs,
-        Needs::Memory | Needs::Starts | Needs::Bots | Needs::BotActs
+        Needs::Memory | Needs::Recalls | Needs::Starts | Needs::Bots | Needs::BotActs
     ) {
         return match (person, role.at_least(Role::User)) {
             (false, _) => Some(format!(
@@ -401,8 +408,9 @@ pub async fn run(name: &str, call: &OpsCall, args: &Value) -> Answer {
         gateway_command::NAME => gateway_command::run(call, args).await,
         timeline_delete::NAME => timeline_delete::run(call, args).await,
         journal_note::NAME | journal_create::NAME | journal_link::NAME => {
-            memory(name, call, args).await
+            as_person(name, call, args).await
         }
+        name if memory::NAMES.contains(&name) => as_person(name, call, args).await,
         zen_tasks::START => zen_tasks::start(call, args),
         zen_tasks::REPLY => zen_tasks::reply(call, args),
         zen_tasks::NUDGE => zen_tasks::nudge(call, args),
@@ -413,9 +421,10 @@ pub async fn run(name: &str, call: &OpsCall, args: &Value) -> Answer {
     }
 }
 
-/// A memory write for `call`, as its person writes through Zen: on the
+/// A memory call for `call` — a journal write, or a read or write of the
+/// household's memories — as its person makes it through Zen: on the
 /// blocking pool, since a write commits to the journals' repository.
-async fn memory(name: &str, call: &OpsCall, args: &Value) -> Answer {
+async fn as_person(name: &str, call: &OpsCall, args: &Value) -> Answer {
     let Some(caller) = call.caller.clone() else {
         return Answer::error(format!(
             "`{name}` writes as a person, and this call names none"
@@ -436,7 +445,8 @@ async fn memory(name: &str, call: &OpsCall, args: &Value) -> Answer {
                 journal_note::note_in(&m, journal, text, &args)
             }
             journal_create::NAME => journal_create::create_in(&m, &args),
-            _ => journal_link::link_in(&m, &args),
+            journal_link::NAME => journal_link::link_in(&m, &args),
+            other => memory::call_in(&m, other, &args),
         }
     })
     .await
@@ -653,6 +663,25 @@ mod tests {
     const REVIEWER: Acting = Acting::Worker(WorkerKind::Reviewer);
     const RESEARCHER: Acting = Acting::Worker(WorkerKind::Researcher);
     const CHAT: Acting = Acting::Worker(WorkerKind::Chat);
+
+    /// **The memories are any member's, read and kept as the person**: a
+    /// reviewer reads and writes them as a coder does, a conversation with
+    /// nobody reaches neither, and a guest's role reaches neither.
+    #[test]
+    fn the_memories_are_any_members_as_the_person() {
+        for name in memory::NAMES {
+            assert_eq!(unfit(name, Role::User, REVIEWER, true), None, "{name}");
+            assert!(unfit(name, Role::User, CODER, false)
+                .unwrap()
+                .contains("names none"));
+            assert!(unfit(name, Role::Unauthenticated, Acting::Dialogue, true)
+                .unwrap()
+                .contains("member's"));
+        }
+        let needs = |tool: &str| WORKER_TOOLS.iter().find(|(n, _)| *n == tool).unwrap().1;
+        assert_eq!(needs(memory::read::NAME), Needs::Recalls);
+        assert_eq!(needs(memory::add::NAME), Needs::Memory);
+    }
 
     #[test]
     fn a_worker_reads_as_an_admin_and_changes_as_a_coder() {

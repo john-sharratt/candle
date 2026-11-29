@@ -1,0 +1,50 @@
+name: memory_read
+questions:
+- what do you remember about Ben
+- what do you know about me
+- what are my preferences for how you answer
+- remind me what we know about the paludarium
+- which memories do you keep
+- what do you know about the people in the family
+- read my profile
+- what have we got on the zend project
+- what do you remember of my wine collection
+- look up what you know about my sister
+- what are the topics you remember
+- tell me what is in the memory about the house
+- what do you know about my job
+- open the memory on the car
+- what do you remember of our past conversations
+- what do you know about the kids' school
+category: Memory
+description: "Read the memories: what is known now of the household's people and what they are about, one fact a line, kept current — the same memories every assistant of the household reads and keeps. With nothing, every category and the memories in it, each with a line of what it holds; with a `category`, its memories; with a `category` and a `name`, that memory whole, its facts numbered — the numbers memory_edit and memory_remove take. A memory is what is true now; a journal is what was said and done. Use for: knowing a person, a project or an interest before answering about it. Triggered by \"what do you know about\", \"what do you remember\". Returns the index, a category's memories, or one memory's text."
+parameters:
+  $schema: http://json-schema.org/draft-07/schema#
+  properties:
+    category:
+      description: 'The category to read: `profile` (who the household''s people are, how they like to work, the history), `people` (a person each), `areas` (an ongoing project, role or build each), `topics` (a standing interest or subject each). Optional.'
+      type: string
+      enum:
+      - profile
+      - people
+      - areas
+      - topics
+    name:
+      description: The memory to read whole, in `category` — a kebab-case slug such as `ben` or `paludarium`, as the index lists it. Optional.
+      maxLength: 40
+      minLength: 1
+      type: string
+  title: ReadRequest
+  type: object
+examples:
+- |-
+  what do you remember about Ben?<|im_end|>
+  <|im_start|>assistant
+  <|projection|><think>
+  Ben is a person, so his memory is under people. Read it whole before answering.<|projection|>
+  </think>
+
+  <tool_call>
+  <|projection|>{"name": "memory_read", "arguments": {"category": "people", "name": "ben"}}
+  </tool_call><|projection|>
+- which memories do you keep?<|im_end|>

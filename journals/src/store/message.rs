@@ -28,6 +28,20 @@ pub fn is_diaries(message: &str) -> bool {
     message.lines().any(|l| l == DIARIES)
 }
 
+/// The trailer a memories commit carries, by which a replay knows it
+/// (`docs/memories.md` §2).
+const MEMORIES: &str = "Journal-Memories: update";
+
+/// The message of every commit that changes memories.
+pub fn memories_message() -> String {
+    format!("memories: update\n\n{MEMORIES}\n")
+}
+
+/// Whether `message` is a memories commit's.
+pub fn is_memories(message: &str) -> bool {
+    message.lines().any(|l| l == MEMORIES)
+}
+
 /// The message of `op`'s commit; `lines` are the lines it wrote, in order —
 /// one, or a batch's — so a replay keeps their ids.
 pub fn message(subject: &str, actor: &Actor, op: &Op, now: Stamp, lines: &[LineId]) -> String {

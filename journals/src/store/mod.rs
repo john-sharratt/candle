@@ -16,8 +16,10 @@
 //! | [`sync`] | the push and fetch, run with the store free for writes |
 //! | [`diaries`] | the diaries' sealed files: read, written as one neutral commit, carried across a replay |
 
+mod beside;
 pub mod diaries;
 pub mod diff;
+pub mod memories;
 pub mod message;
 pub mod read;
 pub mod sync;
@@ -39,7 +41,8 @@ use crate::ops::remap::remap;
 use crate::ops::{applied_to, Applied, Op};
 use crate::store::diaries::{commit_diaries, diaries_changed, moves_salt, SALT_KEPT};
 use crate::store::diff::{apply_changes, changes, Changes};
-use crate::store::message::{is_diaries, message, read};
+use crate::store::memories::{commit_memories, memories_changed};
+use crate::store::message::{is_diaries, is_memories, message, read};
 use crate::store::read::files_at;
 use crate::time::Stamp;
 use crate::tree::load::load;
@@ -313,6 +316,17 @@ impl Store {
                 }
                 continue;
             }
+            // A memories commit carries its files whole onto the newer base:
+            // the last write of a memory stands.
+            if is_memories(&c.message) {
+                let ch = memories_changed(&self.repo, &c)?;
+                if !ch.is_empty() {
+                    base = commit_memories(&self.repo, &base, &ch)?;
+                    apply_changes(&mut files, &ch);
+                    done.replayed += 1;
+                }
+                continue;
+            }
             let mut rec = match read(&c.message) {
                 Ok(rec) => rec,
                 Err(e) => {
@@ -370,5 +384,7 @@ impl Store {
 
 #[cfg(test)]
 mod diaries_tests;
+#[cfg(test)]
+mod memories_tests;
 #[cfg(test)]
 mod tests;

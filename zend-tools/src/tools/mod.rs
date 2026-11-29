@@ -56,6 +56,7 @@ pub mod hash;
 pub mod hash_state;
 pub mod http_session;
 pub mod journal;
+pub mod memory;
 pub mod network_diag;
 pub mod notes;
 pub mod ops;

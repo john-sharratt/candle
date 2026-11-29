@@ -29,6 +29,12 @@ pub const TOOLS: &[(&str, Access)] = &[
     ("get_user_context", Read),
     ("journal_read", Read),
     ("journal_grep", Read),
+    // zend: the memories beside the journals (`docs/memories.md`).
+    ("memory_read", Read),
+    ("memory_grep", Read),
+    ("memory_add", Write),
+    ("memory_edit", Write),
+    ("memory_remove", Write),
     ("journal_note", Write),
     ("journal_focus", Write),
     ("journal_edit", Write),

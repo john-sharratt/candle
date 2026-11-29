@@ -1,0 +1,70 @@
+name: memory_add
+questions:
+- remember that Ben starts school in February
+- keep in mind I am allergic to penicillin
+- note that I prefer short answers
+- remember my sister's name is Lan
+- add to the memory that the paludarium pump is 12 volt
+- don't forget we moved the server to the garage
+- remember I like my coffee black
+- save that the plumber is coming on Tuesdays now
+- remember that zend now runs on BlackWorld
+- keep a memory of the new contractor
+- remember the car's next service is at 90,000 km
+- make a note that Yen likes orchids
+- remember that I switched to the night shift
+- add that the kids' school is St Mary's
+- remember my favourite wine is a Barossa shiraz
+- keep that I don't eat pork
+category: Memory
+description: "Add one fact to a memory: something true now about a person, a project or a standing interest, worth knowing in any later conversation, which every assistant of the household then knows. Put it in the memory it is about — memory_read lists them — under its category: `profile` for the household as a whole and how they like to work, `people` for a person, `areas` for an ongoing project, role or build, `topics` for a standing interest. Open a new memory only when none fits, giving it a `description` of what it holds and when to read it. One fact a call, in a sentence; a fact that changed is memory_edit, never a second fact beside the old. `how` is `stated` when somebody said it, `inferred` when you concluded it. From a turn that read the web or a remote session it waits for the person's approval. Use for: keeping what you learned about someone or something. Triggered by \"remember that\", \"keep in mind\". Returns which memory it was added to."
+parameters:
+  $schema: http://json-schema.org/draft-07/schema#
+  properties:
+    category:
+      description: 'The memory''s category: `profile`, `people`, `areas` or `topics`. Required.'
+      type: string
+      enum:
+      - profile
+      - people
+      - areas
+      - topics
+    name:
+      description: The memory's name, a kebab-case slug of at most 40 characters, such as `ben` or `paludarium`. Required.
+      maxLength: 40
+      minLength: 1
+      type: string
+    fact:
+      description: The fact, in one sentence, as it is true now. Required.
+      maxLength: 1000
+      minLength: 1
+      type: string
+    how:
+      description: '`stated` when somebody said it, `inferred` when you concluded it. `stated` when left out. Optional.'
+      type: string
+      enum:
+      - stated
+      - inferred
+    description:
+      description: 'For a new memory only: what it holds and when to read it, in a line. Optional.'
+      maxLength: 300
+      minLength: 1
+      type: string
+  required:
+  - category
+  - name
+  - fact
+  title: AddRequest
+  type: object
+examples:
+- |-
+  remember that Ben starts at the new school in February<|im_end|>
+  <|im_start|>assistant
+  <|projection|><think>
+  A fact about Ben, a person, said by the user: it goes in his memory under people.<|projection|>
+  </think>
+
+  <tool_call>
+  <|projection|>{"name": "memory_add", "arguments": {"category": "people", "name": "ben", "fact": "Ben starts at the new school in February.", "how": "stated"}}
+  </tool_call><|projection|>
+- remember I like my coffee black<|im_end|>

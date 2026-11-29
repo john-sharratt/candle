@@ -1040,6 +1040,7 @@ use crate::tools::{
         JOURNAL_CHECK, JOURNAL_CREATE, JOURNAL_GREP, JOURNAL_LINK, JOURNAL_MOVE, JOURNAL_NOTE,
         JOURNAL_READ,
     },
+    memory::{MEMORY_ADD, MEMORY_EDIT, MEMORY_GREP, MEMORY_READ, MEMORY_REMOVE},
     network_diag::{DNS_LOOKUP, HOST_INFO, IP_SCAN, PING_ICMP, PORT_SCAN, TRACE_ROUTE},
     notes::{NOTES_LIST, NOTES_READ, NOTES_SEARCH, NOTES_WRITE},
     ops::act::{
@@ -1182,6 +1183,14 @@ fn register_all() -> &'static [RegisteredTool] {
         JOURNAL_LINK,
         JOURNAL_CHECK,
         JOURNAL_MOVE,
+        // The household's memories, read and kept as the conversation's
+        // person through the daemon's runner, which holds a write from a
+        // read-out turn
+        MEMORY_READ,
+        MEMORY_GREP,
+        MEMORY_ADD,
+        MEMORY_EDIT,
+        MEMORY_REMOVE,
         // Credential tools (3) — all high-risk (secrets)
         CREDENTIAL_SAVE.requires(SECRETS),
         CREDENTIAL_LIST.requires(SECRETS),

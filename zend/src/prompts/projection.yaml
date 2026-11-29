@@ -1252,10 +1252,11 @@ layers:
           calibration_weight: 0.25
       - id: journals
         persisted_id: 14
-        # The journals' notes, drawn out of `scopes` as the guides are.
+        # The journals' notes, drawn out of `scopes` as the guides are: every
+        # journal is a group's, so its notes lie under `groups/`.
         draws:
           from: scopes
-          paths: [journals/]
+          paths: [journals/groups/]
           except: [README.md, group.yaml, journal.yaml, person.yaml]
         # A journal entry fades with its age, so the note that superseded an
         # older one outranks it (docs/guidance_layer.md §4).
@@ -1263,6 +1264,25 @@ layers:
           kind: working_set
           share: journals
           recency: { half_life_days: 30, dated_by: path }
+        policy:
+          fusion: { mode: additive }
+          question_pin: true
+          cases: file
+          layer_weights: [0.0, 1.0, 1.0]
+          calibration_layer_weights: [0.0, 0.0, 1.0]
+          calibration_weight: 0.25
+      - id: memories
+        persisted_id: 15
+        # The household's memories (docs/memories.md §4): what is known now of
+        # its people and what they are about, one file a memory, drawn out of
+        # `scopes` as the journals' notes are and placed under their share of
+        # the room. A memory is kept current rather than dated, so it does not
+        # fade with age.
+        draws:
+          from: scopes
+          paths: [journals/memories/]
+          except: [README.md]
+        selection: { kind: working_set, share: journals }
         policy:
           fusion: { mode: additive }
           question_pin: true

@@ -237,7 +237,7 @@ pub(super) mod projection_schema_tests {
             }
         );
         let draws = journals.draws.as_ref().expect("journals draw");
-        assert_eq!(draws.paths, ["journals/"]);
+        assert_eq!(draws.paths, ["journals/groups/"]);
         assert_eq!(
             draws.except,
             ["README.md", "group.yaml", "journal.yaml", "person.yaml"]
@@ -247,6 +247,19 @@ pub(super) mod projection_schema_tests {
             (recency.half_life_days, recency.dated_by.as_str()),
             (30.0, "path")
         );
+        // The memories are drawn apart from the journals, under their share,
+        // and are kept current rather than dated (docs/memories.md §4).
+        let memories = group("memories");
+        assert_eq!(
+            memories.selection,
+            SelectionRule::WorkingSet {
+                share: WorkingSetShare::Journals
+            }
+        );
+        let draws = memories.draws.as_ref().expect("memories draw");
+        assert_eq!(draws.paths, ["journals/memories/"]);
+        assert_eq!(draws.except, ["README.md"]);
+        assert!(memories.recency.is_none(), "a memory does not fade");
 
         // A whole file is one case of one competition, scored under the
         // scoring lab's formula: every fold group alike in both competitions,

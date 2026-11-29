@@ -94,7 +94,7 @@ pub(super) async fn identities(authored: &Arc<Authored>) -> Identities {
             tracing::warn!(
                 personality = %p.id,
                 "`reaches:` names no group as {unknown:?}: the groups are outside, reckoning, \
-                 memory and making"
+                 memory, making and memories"
             );
         }
     }

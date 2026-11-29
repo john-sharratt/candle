@@ -25,10 +25,16 @@ pub enum Call {
     Notebook(NotesCall),
     /// npcd's own MCP tool, called as Zen: the pictures.
     Npcd(ToolCall),
+    /// zend's MCP tool, called as Zen: the household's memories, which zend
+    /// keeps.
+    Zend(ToolCall),
 }
 
 /// The acts npcd's own MCP server answers.
 const NPCD_TOOLS: [&str; 2] = ["image_generate", "image_edit"];
+
+/// What the acts zend answers are named with.
+const ZEND_TOOLS: &str = "memory_";
 
 /// The call act `tool` makes with `args`.
 pub fn call_of(tool: &str, args: &Map<String, Value>) -> Result<Call, String> {
@@ -42,9 +48,12 @@ pub fn call_of(tool: &str, args: &Map<String, Value>) -> Result<Call, String> {
         tool: name,
         args: Value::Object(args),
     };
-    Ok(match NPCD_TOOLS.contains(&name) {
-        true => Call::Npcd(call),
-        false => Call::Here(call),
+    Ok(if NPCD_TOOLS.contains(&name) {
+        Call::Npcd(call)
+    } else if name.starts_with(ZEND_TOOLS) {
+        Call::Zend(call)
+    } else {
+        Call::Here(call)
     })
 }
 
@@ -198,6 +207,17 @@ mod tests {
     /// notebook**, each with its tool's arguments.
     #[test]
     fn pictures_go_to_npcd_and_notes_to_the_notebook() {
+        assert_eq!(
+            call(
+                "memory_edit",
+                json!({"category": "people", "memory": "ben", "fact": 2, "text": "Ben is seven."})
+            ),
+            Ok(Call::Zend(ToolCall {
+                tool: "memory_edit",
+                args: json!({"category": "people", "name": "ben", "fact": 2, "text": "Ben is seven."})
+            })),
+            "the memories go to zend, `name` carried as `memory`"
+        );
         assert_eq!(
             call("image_generate", json!({"prompt": "a moon", "width": 768})),
             Ok(Call::Npcd(ToolCall {

@@ -1,0 +1,52 @@
+name: memory_grep
+questions:
+- do you remember anything about Da Nang
+- search the memories for the aquarium pump
+- which memory mentions the RTX 5090
+- have I told you about my allergies before
+- find what we know about the school run
+- is there anything remembered about Yen's birthday
+- look through the memories for wine
+- do the memories say anything about the boat
+- search what you remember for the solar panels
+- which person is the contractor
+- find every memory that mentions BlackWorld
+- what do the memories say about Vietnam
+- have we noted my shoe size anywhere
+- look for the plumber's name in the memories
+- search the topics for coffee
+- did I mention the holiday dates before
+category: Memory
+description: "Search the memories for a word or phrase, ignoring case: every fact and line that holds it, each with its memory (`people/ben`) and, for a fact, its number. Name a `category` to search it alone. Read a memory whole with memory_read. Use for: finding which memory holds something when you do not know where it is kept. Triggered by \"do you remember anything about\", \"search the memories\". Returns each hit with its memory and number."
+parameters:
+  $schema: http://json-schema.org/draft-07/schema#
+  properties:
+    pattern:
+      description: 'What to find: a word or phrase, matched anywhere in a line, ignoring case. Required.'
+      maxLength: 200
+      minLength: 1
+      type: string
+    category:
+      description: 'Search this category alone: `profile`, `people`, `areas` or `topics`. Optional.'
+      type: string
+      enum:
+      - profile
+      - people
+      - areas
+      - topics
+  required:
+  - pattern
+  title: GrepRequest
+  type: object
+examples:
+- |-
+  do you remember anything about the aquarium pump?<|im_end|>
+  <|im_start|>assistant
+  <|projection|><think>
+  I do not know which memory holds the pump, so search them all for it.<|projection|>
+  </think>
+
+  <tool_call>
+  <|projection|>{"name": "memory_grep", "arguments": {"pattern": "pump"}}
+  </tool_call><|projection|>
+- search the memories for wine<|im_end|>

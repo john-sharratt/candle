@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use crate::actor::Actor;
 use crate::diaries::layout::DiaryId;
 use crate::error::Error;
+use crate::memories::Shelf;
 use crate::ops::{Applied, Op};
 use crate::store::diff::Changes;
 use crate::store::sync::sync;
@@ -316,6 +317,35 @@ impl Live {
             return Err(WriteError::Unavailable(self.absent.into()));
         };
         store.write_diaries(changes).map_err(WriteError::Store)
+    }
+
+    /// The memories, as the checkout holds them now (`docs/memories.md` §2).
+    pub fn memories(&self) -> Result<Shelf, String> {
+        if let Some(why) = self.unavailable() {
+            return Err(why);
+        }
+        let guard = held(&self.store);
+        let store = guard.as_ref().ok_or(self.absent)?;
+        Ok(store.memories())
+    }
+
+    /// Change the memories as `change` works out from them, and write the
+    /// files it names as one commit, pushed at the next sync — read and
+    /// written under one hold of the store, so two writers never lose each
+    /// other's change.
+    pub fn change_memories(
+        &self,
+        change: impl FnOnce(&Shelf) -> Result<Changes, Error>,
+    ) -> Result<(), WriteError> {
+        if let Some(why) = self.unavailable() {
+            return Err(WriteError::Unavailable(why));
+        }
+        let mut guard = held(&self.store);
+        let Some(store) = guard.as_mut() else {
+            return Err(WriteError::Unavailable(self.absent.into()));
+        };
+        let changes = change(&store.memories()).map_err(|e| WriteError::Store(e.into()))?;
+        store.write_memories(&changes).map_err(WriteError::Store)
     }
 
     /// The store, held: for a test that proves a read never waits on it.

@@ -5,15 +5,14 @@
 
 use std::collections::BTreeMap;
 
-use zend_vfs::{ChangeSet, CommitInfo, Oid, RefOp, RefTransaction, Repo, RepoPath, Signature};
+use zend_vfs::{CommitInfo, Oid, RefOp, RefTransaction, Repo};
 
+use super::beside::{changed_beside, commit_beside};
 use super::diff::{apply_changes, Changes};
 use super::message::diaries_message;
-use super::read::files_at;
-use super::{git_time, journal_ref, Store, StoreError};
+use super::{journal_ref, Store, StoreError};
 use crate::diaries::layout::{in_diaries, DiaryId, DIR, SALT};
 use crate::error::Error;
-use crate::time::Stamp;
 
 impl Store {
     /// Every diary's file, by its id.
@@ -88,38 +87,11 @@ pub(super) fn commit_diaries(
     base: &Oid,
     changes: &Changes,
 ) -> Result<Oid, StoreError> {
-    let mut set = ChangeSet::new();
-    for (path, change) in changes {
-        let path = RepoPath::parse(path)?;
-        match change {
-            Some(bytes) => set.write_blob(path, bytes.clone(), None)?,
-            None => set.delete(path)?,
-        }
-    }
-    let at = git_time(Stamp::now());
-    let service = Signature::new("journal service", "journals@tokera", at)?;
-    Ok(repo.commit_changes(base, &set, &diaries_message(), &service, &service)?)
+    commit_beside(repo, base, changes, &diaries_message())
 }
 
 /// What diaries commit `c` changed against its first parent: what a replay
 /// carries onto the newer base.
 pub(super) fn diaries_changed(repo: &Repo, c: &CommitInfo) -> Result<Changes, StoreError> {
-    let diaries = |files: BTreeMap<String, Vec<u8>>| -> BTreeMap<String, Vec<u8>> {
-        files.into_iter().filter(|(p, _)| in_diaries(p)).collect()
-    };
-    let after = diaries(files_at(repo, &c.oid)?);
-    let before = match c.parents.first() {
-        Some(parent) => diaries(files_at(repo, parent)?),
-        None => BTreeMap::new(),
-    };
-    let mut changes = Changes::new();
-    for (path, bytes) in &after {
-        if before.get(path) != Some(bytes) {
-            changes.insert(path.clone(), Some(bytes.clone()));
-        }
-    }
-    for path in before.keys().filter(|p| !after.contains_key(*p)) {
-        changes.insert(path.clone(), None);
-    }
-    Ok(changes)
+    changed_beside(repo, c, in_diaries)
 }

@@ -18,6 +18,8 @@
 //! | [`brief`] | the background rebuilds: what is due, its question, its answer |
 //! | [`store`] | the repository on disk: commits, pushes, fetches, replays |
 //! | [`live`] | a checkout kept open and in step with origin for a service's life |
+//! | [`memories`] | the memory files beside the journals: categories, format, the tools' work |
+//! | [`imports`] | journals imported from elsewhere, beside the journals until they are placed |
 //! | [`error`] | a broken file, a refused operation |
 
 pub mod actor;
@@ -26,8 +28,10 @@ pub mod diaries;
 pub mod error;
 pub mod experience;
 pub mod files;
+pub mod imports;
 pub mod line;
 pub mod live;
+pub mod memories;
 pub mod ops;
 pub mod path;
 pub mod period;

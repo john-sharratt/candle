@@ -9,6 +9,7 @@
 //! | `journal_read`, `journal_grep` | the same, over the character's own journal ([`Shelf`]) |
 //! | `notes_*` | the world's notebook ([`notes`]) |
 //! | `image_generate`, `image_edit` | npcd's own `/v1/npc/mcp`, as Zen, through the gateway |
+//! | `memory_*` | zend's `/v1/mcp`, as Zen (the person `zen`), through the gateway: the household's memories, which zend keeps |
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -22,7 +23,7 @@ use zend_tools::tools::journal::JournalShelf;
 use zend_tools::{run, Capability, Grants, ToolContext};
 
 use super::ops::ActSource;
-use super::zen_task::call_as_zen;
+use super::zen_task::{call_as_zen, call_zend};
 use crate::api::now_ms;
 use crate::engine::act::Act;
 use crate::engine::beyond::answer::{answer_of, cut};
@@ -104,6 +105,11 @@ fn reaching(call: &Call) -> String {
         Call::Npcd(ToolCall { args, .. }) => of(args, "image")
             .or_else(|| of(args, "prompt"))
             .unwrap_or_default(),
+        Call::Zend(ToolCall { args, .. }) => match (of(args, "category"), of(args, "name")) {
+            (Some(c), Some(n)) => format!("{c}/{n}"),
+            (Some(c), None) => c,
+            _ => of(args, "pattern").unwrap_or_default(),
+        },
         Call::Notebook(_) => String::new(),
     }
 }
@@ -230,6 +236,14 @@ impl Runtime {
                 None => Err(
                     "The image model cannot be reached from here: this house is on no \
                              cluster."
+                        .into(),
+                ),
+            },
+            Call::Zend(ToolCall { tool, args }) => match self.standing.member().cloned() {
+                Some(member) => call_zend(&member, tool, &args, &format!("beyond-{npc}")).await,
+                None => Err(
+                    "The household's memories cannot be reached from here: this house is on no \
+                     cluster."
                         .into(),
                 ),
             },

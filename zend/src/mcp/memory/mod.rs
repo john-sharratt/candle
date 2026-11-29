@@ -32,7 +32,9 @@ use std::time::Duration;
 use heap_census::{set_thread, Scope};
 use journals::actor::{need_read, Actor};
 use journals::diaries::layout::DiaryId;
+use journals::error::Error as JournalError;
 use journals::live::Live;
+use journals::memories::Shelf;
 use journals::ops::{Applied, Op};
 use journals::path::{JournalPath, HERE};
 use journals::scope::Section;
@@ -160,6 +162,21 @@ impl Memory {
     /// sync.
     pub fn write_diaries(&self, changes: &Changes) -> Result<(), WriteError> {
         self.live.write_diaries(changes)
+    }
+
+    /// The memories beside the journals (`docs/memories.md`), as the checkout
+    /// holds them now.
+    pub fn memories(&self) -> Result<Shelf, String> {
+        self.live.memories()
+    }
+
+    /// Change the memories as `change` works out from them, as one commit
+    /// pushed at the next sync.
+    pub fn change_memories(
+        &self,
+        change: impl FnOnce(&Shelf) -> Result<Changes, JournalError>,
+    ) -> Result<(), WriteError> {
+        self.live.change_memories(change)
     }
 
     /// The journal at `path`, which `actor` may read.

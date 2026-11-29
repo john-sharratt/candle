@@ -9,6 +9,7 @@ use std::sync::Arc;
 use crate::diaries::layout::in_diaries;
 use crate::error::Problem;
 use crate::files::{entry_id, in_order, read_entry, GroupFile, Meta, PersonFile, README};
+use crate::imports::in_imports;
 use crate::line::Line;
 use crate::path::JournalPath;
 use crate::period::Period;
@@ -48,11 +49,12 @@ pub fn load(files: &BTreeMap<String, Vec<u8>>) -> Tree {
     for (path, bytes) in files {
         let segs: Vec<&str> = path.split('/').collect();
         // Diaries are sealed, no journal's, and never read as one
-        // (`crate::diaries`); memories are Zen's to read, and no journal's
-        // either.
+        // (`crate::diaries`); memories are Zen's to read, and imports wait to
+        // be placed (`crate::imports`): no journal's either.
         if (segs.len() == 1 && TOP_FILES.contains(&segs[0]))
             || in_diaries(path)
             || in_memories(path)
+            || in_imports(path)
         {
             continue;
         }
@@ -60,8 +62,8 @@ pub fn load(files: &BTreeMap<String, Vec<u8>>) -> Tree {
             tree.problems.push(Problem::new(
                 path.as_str(),
                 None,
-                "is no part of the layout: the top holds persons/, groups/, memories/, .diaries/, \
-                 .gitattributes and README.md",
+                "is no part of the layout: the top holds persons/, groups/, memories/, imports/, \
+                 .diaries/, .gitattributes and README.md",
             ));
             continue;
         }
@@ -355,6 +357,10 @@ mod tests {
             b"---\nname: ben\n---\n".to_vec(),
         );
         with.insert("memories/areas/zend.md".into(), b"- [stated] x\n".to_vec());
+        with.insert(
+            "imports/claude-ai/2026-05-04-1037-pump.md".into(),
+            b"---\ncue: x\n---\n".to_vec(),
+        );
         assert_eq!(load(&with), load(&files));
         assert!(load(&with).problems.is_empty());
         assert!(in_memories("memories/topics/wine.md"));
