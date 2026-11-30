@@ -559,6 +559,14 @@ of a fourth kind. They run on BlackWorld only.
     step is ordered only against itself, and it touches nothing of theirs.
   - It never holds the card in §8's sense. It takes a few milliseconds of every frame
     while a call is awake, and nothing otherwise.
+- **Relocating.** Its ground stands for hours, not a draw's seconds, so it is a tenant
+  compaction moves, as the recurrent-state arenas are. Each pass relocates its regions
+  that hold the frontier into fresh low regions, with one descriptor-table memmove on
+  the parasite's stream at a step boundary and the step graph re-captured over the new
+  addresses. The old regions are freed after the first step on the new ones. Without
+  that, the frontier stops at its ground, the transient tier and `live_end` stay high,
+  and the wave planner prices residency against an expert zone that cannot grow back
+  (`docs/npcd_discord_voice.md` §6.2).
 - **Dormant.** A call whose channel holds no person but the bot leaves the step's
   batch, and with no awake call the parasite's thread parks: no clock, no launch.
   Inside the cooldown a person joining wakes it by resetting a slot, with no weight

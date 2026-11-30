@@ -522,6 +522,53 @@ while it has draws.**
 - **Two awake calls are a batch of two** in each step: one graph launch, not two. A
   dormant call is not in the batch.
 
+**Its ground moves down with compaction.**
+- **Why it must.** The ground is span regions claimed from the KV side
+  (`guest/ground.rs`), and the wave transient tier stands flush on `live_end` above
+  them. An image draw's ground stands for seconds, so compaction never meets it. A
+  call's stands for as long as people talk, which is hours. A region it holds near the
+  top is a live region compaction does not own, and the frontier plan stops at the
+  first such region (`region_pool::frontier_relocations`): every KV arena above the
+  holes beneath it stays where it is.
+  - **The frontier.** It cannot fall past the voice ground, so `live_end` and the
+    transient tier stay high, and the weight side cannot take back the ground that
+    compaction freed below.
+  - **The rate model.** The wave planner (`scheduler/admit/rate/`) prices each
+    admission against the weight side's residency. It would learn its rates on an
+    expert zone held small by ground nobody is using, and price every wave as if that
+    were the card.
+- **So it is a relocating tenant,** as the recurrent-state and gallery arenas are
+  (`tenant_arena::plan_slot_moves`). Each compaction pass asks `regions_to_relocate`
+  for the voice ground's regions that hold the frontier, claims fresh low regions for
+  them, and moves them. The tier then lands on the lower `live_end`, and the weight
+  side reclaims what the move freed.
+- **The move is one launch.** The copy is a device-to-device memmove of whole regions,
+  source and destination from a descriptor table of `{src, dst, len}` (`AGENTS.md`
+  invariant 2b). It runs on the parasite's own stream. A destination is always a
+  freshly claimed hole, never a region a source stands on, so the copy cannot overlap
+  itself. At BlackWorld's bandwidth, a region costs tens of microseconds, and the whole
+  6 GiB about 10 ms.
+- **Between Zen's forwards and between two steps.** The claim needs the arena window,
+  so the plan is made by the compaction pass on the driver's thread, between forwards.
+  It hands the moves to the parasite's thread, which applies them at its next step
+  boundary:
+  1. launch the copy;
+  2. swap in the step graph re-captured over the new addresses, built on the
+     parasite's thread while the previous step ran;
+  3. launch the step.
+
+  A dormant call's mount moves the same way, with no step to wait for.
+- **The old regions go back only after the last step that read them.** An event
+  recorded after the first step on the new addresses releases them to
+  `drain_reclaimed`. A step graph holds raw weight addresses, and invariant 7's rule
+  holds here: no ground is reused while a launch that captured it can still run.
+- **`readonly_regions` follows the move.** The destination is declared read-only once
+  the copy lands, and the source is released (`release_below`) before it returns to
+  the pool. A stale declaration would blame the next tenant to claim the region.
+- **Bounded per step.** One step moves at most `VOICE_MOVE_BYTES` = 256 MiB, under a
+  millisecond, so a pass that wants more spends several steps and no step misses its
+  80 ms. A clipped pass leaves the ground packed lower, and the next one resumes.
+
 **A call is awake or dormant.**
 - **Who counts.** A call is awake while at least one person other than the bot is in
   its channel. Other bots do not count: they do not talk to Zen. The count comes from
@@ -583,8 +630,8 @@ while it has draws.**
   - **The expert cache:** none. The front end is dense.
   - **The card:** it touches nothing of Zen's. Its only cost to Zen is the card's time
     during an awake call and the ground it holds while mounted.
-- **The step is one CUDA graph** per batch width, captured at each mount over buffers
-  fixed for that mount's life. A step costs one graph launch and the two ring copies (frame in,
+- **The step is one CUDA graph** per batch width, captured at each mount and after
+  each compaction move, over the buffers where the ground stands. A step costs one graph launch and the two ring copies (frame in,
   audio out). The text logits filter (§7.3) is in the graph, reading the forced token
   from a device word the talk turn's channel writes.
 
@@ -750,7 +797,7 @@ still behaves, is the measurement of build step 5 (§13).
 | `npcd/src/engine/acts/` | `join_call`, `leave_call` |
 | `candle-transformers/src/models/moshi/` | the front end: temporal, depth, delays, the text-forcing filter |
 | `candle-transformers/src/models/kyutai_stt/` | the transcriber |
-| `candle-conversation/src/guest/realtime/` | the realtime voice parasite: its mount and cooldown, its stream, thread, graphs, call slots and rings (`parasite_model.md` §9.5) |
+| `candle-conversation/src/guest/realtime/` | the realtime voice parasite: its mount and cooldown, its compaction moves, its stream, thread, graphs, call slots and rings (`parasite_model.md` §9.5) |
 
 ## 10. Licences
 
@@ -798,6 +845,16 @@ TDD, alongside each part (`AGENTS.md`). Codec and crypto assert raw bytes.
   - the acts-after fork runs on the sealed turn.
 - **The parasite's ground:** within one mount, a call's slot taken and reset, with no
   allocation or free on the device between a call's start and its end.
+- **Compaction moves the ground:**
+  - with the voice ground standing above holes, a pass relocates its frontier regions
+    into the lowest holes and `live_end` falls by exactly that many regions;
+  - the moved bytes compare equal to the source;
+  - the step after the move reads the new addresses, and the old regions are freed only
+    after its event;
+  - `readonly_regions` names the new regions and none of the old;
+  - a pass past `VOICE_MOVE_BYTES` spreads over steps, with no step over its budget;
+  - the rate planner's residency after the move equals the weight side's measured
+    residency.
 - **Dormancy and the seat:** a fake main gateway's and voice gateway's joins and leaves
   drive the awake count.
   - The last person leaving parks the step thread with no launch after the boundary,
@@ -842,7 +899,8 @@ Each step ends with its tests and, where named, its measurement.
 2. **Opus in and out.** The bot echoes the mix back, delayed 1 s: the person hears
    themselves, which proves the whole audio path both ways.
 3. **The front end alone, as the voice parasite.**
-   - The Moshi port and its quantized pack (§6.1), the mount and its cooldown, the call slots,
+   - The Moshi port and its quantized pack (§6.1), the mount and its cooldown, its
+     compaction moves, the call slots,
      the step graph.
    - PersonaPlex talks on the call with its own role prompt and no Zen.
    - Dormancy and the seat: the call sleeps when the channel empties, the mount goes
