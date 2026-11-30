@@ -21,12 +21,15 @@
 //! - [`work`] — the one abstraction a caller reaches any device through.
 //! - [`abilities`] — what a build can work, as an agent declares it, and what
 //!   each call needs.
+//! - [`show`] — light shows: the dialect a set is written in, drawn on the
+//!   room and played on its bulbs.
 
 pub mod abilities;
 pub mod finding;
 pub mod profile;
 pub mod proto;
 pub mod scope;
+pub mod show;
 pub mod work;
 
 pub use abilities::{abilities, needed_for};

@@ -20,6 +20,8 @@ use std::time::Duration;
 use agent::client::Agents;
 use agent::wire::BridgeCall;
 use effector_bridge::proto::wiz::{SigningKey, SIGNING_KEY};
+use effector_bridge::show::score::parse;
+use effector_bridge::show::stage::Placed;
 use effector_bridge::work::profile_act;
 use futures::future::join_all;
 use serde_json::{Map, Value};
@@ -36,6 +38,7 @@ use crate::engine::terminal::{
     self, check_args, tv_action, watch, welcome, Kind, Machine, Terminal, ALL_LIGHTS, CLUSTER,
     NETWORK,
 };
+use crate::house::rooms::room_lights;
 use crate::sim::terminals::Device;
 use crate::world::Hosted;
 
@@ -441,6 +444,73 @@ impl Runtime {
                      with it from now on, a light found later's too."
                         .into(),
                 )
+            }
+            (Kind::Lights, "lights_play") => {
+                let Some(score) = text(&act.args, "score") else {
+                    return (false, "Say the show's score.".into());
+                };
+                // Read before it is sent: a score with a fault is told at
+                // once, by line, not after a trip to an agent.
+                if let Err(why) = parse(&score) {
+                    return (false, format!("The score is wrong: {why}"));
+                }
+                let Some(mind) = self.mind_files() else {
+                    return (false, "The house's rooms cannot be read: there is no mind.".into());
+                };
+                let placed = match room_lights(&mind) {
+                    Ok(l) => l,
+                    Err(why) => return (false, format!("The house's rooms cannot be read: {why}")),
+                };
+                let (bulbs, house) = hosted.sim(|s| {
+                    (
+                        s.terminals.lights().into_iter().cloned().collect::<Vec<Device>>(),
+                        s.terminals.house_creds(WIZ),
+                    )
+                });
+                let mut lights = Vec::new();
+                let mut unknown = Vec::new();
+                for light in placed {
+                    match bulbs.iter().find(|b| b.name.eq_ignore_ascii_case(&light.name)) {
+                        Some(b) if !b.finding.address.is_empty() => lights.push(Placed {
+                            address: b.finding.address.clone(),
+                            light,
+                        }),
+                        _ => unknown.push(light.name),
+                    }
+                }
+                if lights.is_empty() {
+                    return (
+                        false,
+                        "No light the rooms place is one the house can reach: survey the house \
+                         network."
+                            .into(),
+                    );
+                }
+                let args: Map<String, Value> = house
+                    .into_iter()
+                    .filter(|(k, _)| !k.starts_with('_'))
+                    .map(|(k, v)| (k, Value::from(v)))
+                    .collect();
+                let (ok, line) = bridged(
+                    agents.as_ref(),
+                    BridgeCall::Show {
+                        score,
+                        lights,
+                        args,
+                    },
+                    None,
+                )
+                .await;
+                match (ok, unknown.is_empty()) {
+                    (true, false) => (
+                        true,
+                        format!(
+                            "{line} Not reached, the house not knowing where they are: {}.",
+                            unknown.join(", ")
+                        ),
+                    ),
+                    _ => (ok, line),
+                }
             }
             (Kind::Lights, tool) if profile_act(tool).is_some_and(|(p, _)| p == "wiz") => {
                 let (_, action) = profile_act(tool).expect("just checked");

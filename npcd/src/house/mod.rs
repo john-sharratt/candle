@@ -9,9 +9,11 @@
 //! | [`table`] | `house/<world>.yaml`: the room, and each mode's device steps |
 //! | [`acts`] | the act |
 //! | [`switch`] | a switch carried out: the decks over the bus, each device through its bridge |
+//! | [`rooms`] | `house/<room>/room.json`: each room's lights, placed, for a light show |
 
 pub mod acts;
 pub mod mode;
+pub mod rooms;
 pub mod switch;
 pub mod table;
 

@@ -782,7 +782,8 @@ mod tests {
                 "terminal_connect",
                 "rest",
                 "terminal_disconnect",
-                "lights_key"
+                "lights_key",
+                "lights_play"
             ]
         );
         assert!(!lit.terminals.iter().any(|t| t == LIGHTS));

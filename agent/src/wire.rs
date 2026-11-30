@@ -30,6 +30,9 @@ use std::collections::BTreeMap;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
+use effector_bridge::proto::wiz::{SigningKey, SIGNING_KEY};
+use effector_bridge::show::player::Played;
+use effector_bridge::show::stage::{begin, Placed};
 use serde::{Deserialize, Serialize};
 use zend_vfs::{
     BranchName, FetchBundle, JobStatus, Lease, Oid, PushAction, PushOutcome, PushResult, PushSpec,
@@ -479,6 +482,17 @@ pub enum BridgeCall {
     /// an agent declaring the ability it needs ([`BridgeCall::needs`]); an
     /// agent built before this call refuses it, and so declares nothing.
     Abilities,
+    /// Play the light show `score`, written in the show's dialect
+    /// (`effector_bridge::show::score`), on the house's WiZ bulbs `lights` —
+    /// each placed in the room, at its address — signing with the home's key
+    /// in `args`. Answered as soon as it has begun; every light is put back as
+    /// it was when it ends.
+    Show {
+        score: String,
+        lights: Vec<Placed>,
+        #[serde(default)]
+        args: serde_json::Map<String, serde_json::Value>,
+    },
 }
 
 impl BridgeCall {
@@ -491,6 +505,7 @@ impl BridgeCall {
                 effector_bridge::needed_for(profile)?
             }
             BridgeCall::Wake { .. } => effector_bridge::abilities::WAKE,
+            BridgeCall::Show { .. } => effector_bridge::abilities::WIZ_SHOW,
             BridgeCall::Checks | BridgeCall::Check { .. } | BridgeCall::Abilities => return None,
         };
         Some(ability.to_string())
@@ -571,6 +586,32 @@ pub async fn bridge_here(call: &BridgeCall, agent_dir: &std::path::Path) -> Brid
             return Bridged {
                 abilities: effector_bridge::abilities(),
                 ..Bridged::did("What this agent can work.")
+            };
+        }
+        BridgeCall::Show {
+            score,
+            lights,
+            args,
+        } => {
+            let key = match args.get(SIGNING_KEY).and_then(|k| k.as_str()) {
+                Some(k) => match SigningKey::parse(k) {
+                    Ok(k) => Some(k),
+                    Err(e) => return Bridged::refused(format!("the home's key: {e}")),
+                },
+                None => None,
+            };
+            let ended = |came: Result<Played, String>| match came {
+                Ok(p) => tracing::info!(
+                    frames = p.frames,
+                    sent = p.sent,
+                    restored = p.restored,
+                    "a light show ended and the room was put back"
+                ),
+                Err(e) => tracing::warn!("a light show stopped: {e}"),
+            };
+            return match begin(score, lights, key, &nets, ended) {
+                Ok(line) => Bridged::did(line),
+                Err(why) => Bridged::refused(why),
             };
         }
         BridgeCall::Work {
@@ -971,6 +1012,20 @@ mod tests {
         );
     }
 
+    /// **A show is its score, its lights each placed and at its address, and
+    /// the home's key** — exactly these bytes.
+    #[test]
+    fn a_show_is_its_json() {
+        let json = r#"{"do":"show","score":"1 bar: hit","lights":[{"name":"wiz_d422c8","angle":38.5,"depth":0.25,"run":"lounge","address":"192.168.1.54"}],"args":{"signing_key":"00"}}"#;
+        let call: BridgeCall = serde_json::from_str(json).unwrap();
+        let BridgeCall::Show { lights, .. } = &call else {
+            panic!("a show")
+        };
+        assert_eq!(lights[0].address, "192.168.1.54");
+        assert_eq!(lights[0].light.run, "lounge");
+        assert_eq!(serde_json::to_string(&call).unwrap(), json);
+    }
+
     /// **A device call needs the ability of its device's kind** — a WiZ bulb
     /// an agent that signs — and a machine's own checks, or the question
     /// itself, need none.
@@ -999,6 +1054,12 @@ mod tests {
         assert_eq!(pair.needs().as_deref(), Some("androidtv"));
         assert_eq!(BridgeCall::Checks.needs(), None);
         assert_eq!(BridgeCall::Abilities.needs(), None);
+        let show = BridgeCall::Show {
+            score: "1 bar: hit".into(),
+            lights: Vec::new(),
+            args: serde_json::Map::new(),
+        };
+        assert_eq!(show.needs().as_deref(), Some("wiz-show"));
         let check = BridgeCall::Check {
             name: "disk".into(),
             args: BTreeMap::new(),

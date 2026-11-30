@@ -294,6 +294,32 @@ pub const LIGHTS_KEY: Tool = one!(
     "A light that takes only signed changes is worked once the house holds what it signs with."
 );
 
+pub const LIGHTS_PLAY: Tool = one!(
+    "lights_play",
+    "Lights",
+    "Play a light show on every light of the house, drawn on the rooms as the mind's plans place \
+     them, from a score in the show's dialect; every light is put back as it was when it ends. \
+     It begins at once and plays on; one show plays at a time. A score is a phrase a line: its \
+     length (`4 bars`, `2 beats`, `1/4 beat`), a colon, and layers joined by `+`, which add. \
+     `tempo N` sets the beats a minute (128); `--` begins a comment. Layers: `wash C`; `beam C` \
+     round the room (`width` degrees 30, `turn` beats a turn 4, `from` degrees, `back` \
+     anticlockwise, `accel` doubling each bar); `counter C`, two beams each way, C and its \
+     complement (`width`, `turn`); `tide C` from the glass to the far end and back (`width` 0.2, \
+     `over` beats 4); `call C C …`, the tracks lit in turn (`every` beats 1); `spectrum` (`turn`); \
+     `strobe C` (`every` 1/4); `black`; `hit`, every light full white at once; `handback`, the \
+     lights given back in turn. Any layer takes `@L` brightness 0–1 or `@A>B` across the phrase, \
+     `kick K` (full on each beat's first sixteenth, K after) and `on <track or light>`. A colour \
+     is red orange amber yellow lime green cyan blue violet purple magenta pink white black, \
+     `#rrggbb` or `hue:N`, and `A>B` fades across the phrase. Use for: a show, a disco, the \
+     room dancing. Triggered by: \"put on a light show\", \"disco\", \"make the lights dance\".",
+    "score",
+    "string",
+    "The show, in the dialect: a phrase a line.",
+    "John asked for a short show to try the room's lights.",
+    r#"{"score":"tempo 128\n4 bars: beam blue @.6 turn 4\n2 bars: call amber cyan kick .5\n1 bar: black\n1/4 beat: hit\n1 bar: strobe white\n4 bars: counter red + wash white @.15 kick 0\n1 bar: handback"}"#,
+    "A show is written as it is played: phrase by phrase, on the room as it stands."
+);
+
 // ── the house network ──────────────────────────────────────────────────────
 
 pub const DEVICE_RENAME: Tool = Tool {
@@ -575,7 +601,7 @@ pub const TV_ACTS: &[&str] = &[
 ];
 
 /// What the lights' terminal offers beyond the lights' own acts.
-pub const LIGHTS_ACTS: &[&str] = &["lights_key"];
+pub const LIGHTS_ACTS: &[&str] = &["lights_key", "lights_play"];
 
 /// What the house network's terminal offers beyond the survey and the wake.
 pub const NETWORK_ACTS: &[&str] = &["device_rename", "presence_watch", "presence_forget"];
@@ -619,6 +645,7 @@ pub const TERMINAL_ACTS: &[Tool] = &[
     TV_BUTTON,
     TV_SHOW,
     LIGHTS_KEY,
+    LIGHTS_PLAY,
     DEVICE_RENAME,
     PRESENCE_WATCH,
     PRESENCE_FORGET,

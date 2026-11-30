@@ -178,7 +178,8 @@ mod tests {
                 "wiz_dim",
                 "wiz_colour",
                 "wiz_white",
-                "lights_key"
+                "lights_key",
+                "lights_play"
             ]
         );
         let on = lit.iter().find(|v| v.name == "wiz_on").unwrap();
