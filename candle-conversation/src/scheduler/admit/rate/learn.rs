@@ -125,6 +125,8 @@ impl WaveRate {
         if !forward_secs.is_finite() || forward_secs <= 0.0 {
             return None;
         }
+        // The engine's own time: a realtime guest's share is not the card's.
+        let forward_secs = self.own_secs(forward_secs);
         // A forward too narrow to route across the whole layer copied a
         // fraction of the experts this would divide by — see
         // [`Self::min_learn_rows`].

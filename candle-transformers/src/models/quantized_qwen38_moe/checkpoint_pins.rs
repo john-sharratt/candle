@@ -7,7 +7,8 @@
 //! Q8_0 shard objects as the earlier pin, so moving to it changed no weight. The
 //! tokenizer is pinned to the canonical base repository.
 
-use crate::models::qwen_vision::source::VisionTowerSource;
+use crate::models::model_pack::{PinnedFile, PinnedPack, PinnedTokenizer};
+use crate::models::qwen_vision::VISION_VERBATIM;
 
 /// The tokenizer, pinned to the canonical base repo.
 pub const TOKENIZER_REPO: &str = "Qwen/Qwen3.8-Flash-Next";
@@ -92,12 +93,18 @@ pub const QWEN4EXP_MMPROJ_FILE: (&str, u64, &str) = (
 
 /// Flash-Next's vision tower (`docs/vision_models.md` §2.1): the pinned
 /// `mmproj`, its rows standing for this tokenizer's `<|image_pad|>`s.
-pub const FLASH_NEXT_VISION: VisionTowerSource = VisionTowerSource {
+pub const FLASH_NEXT_VISION: PinnedPack = PinnedPack {
     name: "qwen3.8-flash-next",
-    repo: QWEN4EXP_REPO,
-    rev: QWEN4EXP_MMPROJ_REV,
-    file: QWEN4EXP_MMPROJ_FILE,
-    tokenizer: (TOKENIZER_REPO, TOKENIZER_REV),
+    checkpoint: PinnedFile {
+        repo: QWEN4EXP_REPO,
+        rev: QWEN4EXP_MMPROJ_REV,
+        file: QWEN4EXP_MMPROJ_FILE,
+    },
+    tokenizer: PinnedTokenizer::Json {
+        repo: TOKENIZER_REPO,
+        rev: TOKENIZER_REV,
+    },
+    verbatim: VISION_VERBATIM,
 };
 
 /// Shard `i` (1-based) of the pinned Q8_0 split.

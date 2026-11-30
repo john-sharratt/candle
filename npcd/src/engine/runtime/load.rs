@@ -26,12 +26,23 @@ use super::*;
 /// have, and every document in the wave failed.
 pub(super) const PREFILL_PASS_TOKENS: usize = 8192;
 
+/// The voice parasite's ground on the card, as `docs/npcd_discord_voice.md`
+/// §6.3 budgets it at the starting rungs: the front end's temporal transformer
+/// (`Q4_KO`, ~3.9 GiB), its depth transformer (~0.3 GiB), Mimi (~0.1 GiB) and
+/// the transcriber (~1.0 GiB), all `Q8_0` but the first, and two call slots'
+/// state in `Q8_0` KV over PersonaPlex's 2,048-frame context with their
+/// activations (~1.3 GiB): ~6.6 GiB, in tenths of a GiB.
+pub(crate) const VOICE_GROUND_BYTES: usize = (39 + 3 + 1 + 10 + 13) * (1 << 30) / 10;
+
 /// `builder` asking for npcd's engine-wide settings: what its load gives the
 /// model builder, and what a host running zend without npcd seats in npcd's
 /// place ([`crate::tenant::NpcdArgs::engine_requests`]), so the engine is the
-/// same one either way.
-pub(crate) fn engine_asks(builder: ModelBuilder) -> ModelBuilder {
-    builder.prefill_pass_tokens(PREFILL_PASS_TOKENS)
+/// same one either way. On a member that hosts the voice parasite (`voice`),
+/// the expert zone sets its ground aside at boot.
+pub(crate) fn engine_asks(builder: ModelBuilder, voice: bool) -> ModelBuilder {
+    builder
+        .prefill_pass_tokens(PREFILL_PASS_TOKENS)
+        .guest_block_bytes(if voice { VOICE_GROUND_BYTES } else { 0 })
 }
 
 /// Reads again what the daemon built from the mind before it had one, once it
@@ -116,6 +127,10 @@ pub struct LoadPlan {
     /// (`ingest:` in its config). One that does not reads the mind another
     /// member wrote, as it arrives by replication.
     pub ingest: bool,
+    /// Whether this member hosts the voice parasite (`voice:` in its config):
+    /// the engine's expert zone sets its ground aside at boot
+    /// ([`VOICE_GROUND_BYTES`]).
+    pub voice: bool,
     /// The mind repository the agents hold, with `--mind-repo`, read from the
     /// substrate (`docs/substrate_git.md` §8): its fetches and pushes go
     /// through the agents once joined, and a mind the log did not hold at

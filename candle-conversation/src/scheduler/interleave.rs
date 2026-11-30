@@ -40,9 +40,10 @@ fn ground() -> Option<RegionGround> {
 /// multi-device engine would thread the ordinal through instead of assuming it.
 const RESERVATION_DEVICE: usize = 0;
 
-/// The weight zone's permitted extent, in bytes.
+/// The weight zone's permitted extent for experts, in bytes: its extent less the
+/// block lent to a guest, which holds no expert while lent.
 pub(super) fn weight_zone_bytes() -> Option<u64> {
-    stats().map(|r| r.weight_bytes as u64)
+    stats().map(|r| r.weight_bytes.saturating_sub(r.weight_lent_bytes) as u64)
 }
 
 /// The residency the weight side could hold **right now**: the span less the
@@ -89,6 +90,11 @@ pub(super) fn weight_zone_bytes() -> Option<u64> {
 /// (5.8 GB) read as residency while the zone sat on its hard floor, and a
 /// 7.37 GB window tier found 7.06 GB above the frontier. Holes are credited to
 /// the claims that will land in them instead — see [`stranded_hole_bytes`].
+///
+/// **Less the lent block.** A block the zone has lent to a guest is weight-side
+/// ground holding no expert, so it is netted out with the reserve: counted as
+/// residency, a lent voice block would overstate it by its whole size for the
+/// length of a call (`docs/voice_ground_compaction.md` §5.1).
 pub(super) fn effective_weight_zone_bytes(standing_tier: usize) -> Option<u64> {
     let r = ground()?;
     Some(achievable_weight_bytes(
@@ -96,7 +102,7 @@ pub(super) fn effective_weight_zone_bytes(standing_tier: usize) -> Option<u64> {
         r.live_watermark.max(r.live),
         r.weight_bytes,
         REGION_BYTES,
-        reserve_for(standing_tier),
+        reserve_for(standing_tier) + r.weight_lent_bytes,
     ))
 }
 
@@ -170,12 +176,14 @@ pub(super) fn reseed_achievable_weight() {
     let Some(r) = stats() else {
         return;
     };
+    // The lent block is netted out with the reserve, as in
+    // `effective_weight_zone_bytes`: it is the weight side's and holds no expert.
     let achievable = achievable_weight_bytes(
         r.total,
         r.live,
         r.weight_bytes,
         REGION_BYTES,
-        MIN_ELASTIC_RESERVE,
+        MIN_ELASTIC_RESERVE + r.weight_lent_bytes,
     );
     let before = ACHIEVABLE_WEIGHT.swap(achievable, Ordering::Relaxed);
     // The idle branch runs once per request while the engine waits, so this
@@ -311,6 +319,18 @@ mod tests {
             region as u64,
             "one region claimed, one region of residency gone",
         );
+    }
+
+    /// **A lent block lowers the residency by exactly its bytes.** It is netted
+    /// out with the reserve, so a 7.6 GiB voice block lent is 7.6 GiB fewer
+    /// expert bytes, and returned, none.
+    #[test]
+    fn a_lent_block_lowers_the_residency_by_exactly_its_bytes() {
+        let (total, live, region, extent) = (100usize, 40usize, 16usize << 20, 12usize << 30);
+        let block = 7_782_000_000usize;
+        let returned = achievable_weight_bytes(total, live, extent, region, 0);
+        let lent = achievable_weight_bytes(total, live, extent, region, block);
+        assert_eq!(returned - lent, block as u64);
     }
 
     /// A span already inside its reserve is zero, not a wrap.
