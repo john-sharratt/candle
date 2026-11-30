@@ -1,7 +1,8 @@
 //! A survey of the house network (`docs/zen_moon_mind.md` §13): every device
 //! on the member's own subnets, from what devices openly announce and no
-//! further — the neighbour table, the router's names, SSDP and mDNS — merged
-//! into one [`Finding`] per device.
+//! further — the neighbour table, the router's names, SSDP, mDNS and the WiZ
+//! bulbs' answer to their own question ([`wiz`]) — merged into one [`Finding`]
+//! per device.
 //!
 //! **It never leaves the house** ([`scope`]): an address not on one of the
 //! member's private subnets is dropped before it is a finding, a description
@@ -11,6 +12,7 @@ pub mod mdns;
 pub mod neighbours;
 pub mod scope;
 pub mod ssdp;
+pub mod wiz;
 
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr};
@@ -24,11 +26,12 @@ use reqwest::redirect::Policy;
 use reqwest::Client;
 use tokio::task::spawn_blocking;
 
-use super::finding::{profile_of, Finding};
+use super::finding::{profile_of, Finding, WIZ_MAKER};
 use mdns::Announced;
 use neighbours::Neighbour;
 use scope::{in_house, local_nets, LocalNet};
 use ssdp::{Announce, Description};
+use wiz::{with_bulbs, Bulbs};
 
 /// How long a survey listens for answers to its multicast questions.
 const LISTEN: Duration = Duration::from_millis(2500);
@@ -49,16 +52,20 @@ fn short(name: &str) -> String {
 
 /// One finding per device on `nets`, from what each source said about it.
 ///
-/// A device is one hardware address: the neighbour table says which, and an
-/// address it does not hold is no device a survey can name for good. Names run
-/// best first — what the device calls itself over mDNS (`fn`), then over UPnP,
-/// then the router's name.
+/// A device is one hardware address: the neighbour table says which, with the
+/// WiZ bulbs that answered ([`wiz::with_bulbs`]), and an address neither
+/// holds is no device a survey can name for good. Names run best first — what
+/// the device calls itself over mDNS (`fn`), then over UPnP, then the router's
+/// name, then for a bulb that answered the name WiZ gives it — the router's
+/// too, as a rule, and then said once. A bulb that answered is made by
+/// [`WIZ_MAKER`].
 pub fn merge(
     nets: &[LocalNet],
     neighbours: &[Neighbour],
     upnp: &BTreeMap<Ipv4Addr, Vec<Upnp>>,
     mdns: &BTreeMap<Ipv4Addr, Announced>,
     names: &BTreeMap<Ipv4Addr, String>,
+    bulbs: &Bulbs,
 ) -> Vec<Finding> {
     let mut out: Vec<Finding> = neighbours
         .iter()
@@ -88,6 +95,9 @@ pub fn merge(
             if let Some(r) = names.get(&n.ip) {
                 name(&short(r));
             }
+            if let Some(hw) = bulbs.get(&n.ip) {
+                name(&wiz::name(hw));
+            }
             if let Some(m) = mdns.get(&n.ip) {
                 f.services.extend(m.services.iter().cloned());
                 if let Some(md) = m.notes.get("md") {
@@ -106,6 +116,9 @@ pub fn merge(
                         f.services.push(d.device_type.clone());
                     }
                 }
+            }
+            if f.maker.is_empty() && bulbs.contains_key(&n.ip) {
+                f.maker = WIZ_MAKER.to_string();
             }
             f.services.sort();
             f.services.dedup();
@@ -133,24 +146,30 @@ pub async fn survey() -> Result<Vec<Finding>> {
         bail!("this member stands on no private network: there is no house to survey");
     }
     // Asked on every subnet at once; each answer is held to the house below.
-    let asks = nets.iter().map(|net| {
-        let own = net.own;
-        spawn_blocking(move || {
+    // Each question on its own thread, so the survey listens for all three at
+    // once rather than one after another.
+    let asks: Vec<_> = nets
+        .iter()
+        .map(|net| {
+            let net = *net;
             (
-                ssdp::search(own, LISTEN).unwrap_or_default(),
-                mdns::ask(own, LISTEN).unwrap_or_default(),
+                spawn_blocking(move || ssdp::search(net.own, LISTEN).unwrap_or_default()),
+                spawn_blocking(move || mdns::ask(net.own, LISTEN).unwrap_or_default()),
+                spawn_blocking(move || wiz::ask(&net, LISTEN).unwrap_or_default()),
             )
         })
-    });
+        .collect();
     let mut answered: Vec<(Ipv4Addr, Announce)> = Vec::new();
     let mut mdns: BTreeMap<Ipv4Addr, Announced> = BTreeMap::new();
-    for ask in asks {
-        let (s, m) = ask.await?;
-        answered.extend(s);
-        mdns.extend(m);
+    let mut bulbs = Bulbs::new();
+    for (s, m, w) in asks {
+        answered.extend(s.await?);
+        mdns.extend(m.await?);
+        bulbs.extend(w.await?);
     }
-    // Read after the questions, so a device that just answered is in it.
-    let neighbours = neighbours::read().await?;
+    // Read after the questions, so a device that just answered is in it; a
+    // bulb that answered is a device even if the table has not caught it.
+    let neighbours = with_bulbs(neighbours::read().await?, &bulbs);
 
     // **A redirect is never followed**: a description is read from the
     // device's own address or not at all, never from wherever it points.
@@ -210,7 +229,7 @@ pub async fn survey() -> Result<Vec<Finding>> {
             names.insert(ip, name);
         }
     }
-    Ok(merge(&nets, &neighbours, &upnp, &mdns, &names))
+    Ok(merge(&nets, &neighbours, &upnp, &mdns, &names, &bulbs))
 }
 
 #[cfg(test)]
@@ -239,6 +258,10 @@ mod tests {
             Neighbour {
                 ip: ip("192.168.0.214"),
                 hardware: "14:ae:85:71:eb:44".into(),
+            },
+            Neighbour {
+                ip: ip("192.168.0.226"),
+                hardware: "02:00:00:6e:1f:2a".into(),
             },
             Neighbour {
                 ip: ip("10.8.0.1"),
@@ -270,7 +293,10 @@ mod tests {
             },
         )]);
         let names = BTreeMap::from([(ip("192.168.0.89"), "SonosZP.modem".to_string())]);
-        let found = merge(&nets, &neighbours, &upnp, &mdns, &names);
+        // A bulb with no WiZ prefix and no name at the router: only its answer
+        // says what it is.
+        let bulbs = Bulbs::from([(ip("192.168.0.226"), "02:00:00:6e:1f:2a".to_string())]);
+        let found = merge(&nets, &neighbours, &upnp, &mdns, &names, &bulbs);
         assert_eq!(
             found,
             [
@@ -291,6 +317,15 @@ mod tests {
                     model: "Chromecast".into(),
                     services: vec!["_googlecast._tcp.local".into()],
                     profile: "cast".into(),
+                },
+                Finding {
+                    address: "192.168.0.226".into(),
+                    hardware: "02:00:00:6e:1f:2a".into(),
+                    names: vec!["wiz_6e1f2a".into()],
+                    maker: "WiZ".into(),
+                    model: String::new(),
+                    services: vec![],
+                    profile: "wiz".into(),
                 },
             ]
         );

@@ -1,20 +1,74 @@
 //! WiZ's local control (`docs/zenj.md` §9): JSON over UDP on port 38899, to
 //! one bulb by its address. `setPilot` sets what the bulb shows and
-//! `getPilot` reads it back. There is no authentication — the bulb's own
-//! "Allow local communication" switch is the only gate — and the answer to a
-//! `setPilot` is a courtesy, not a timing a sender can lean on: a lighting
-//! renderer sends and goes on.
+//! `getPilot` reads it back. The answer to a `setPilot` is a courtesy, not a
+//! timing a sender can lean on: a lighting renderer sends and goes on.
+//!
+//! **A change is signed with the home's key** ([`SigningKey`], [`signed`]).
+//! Newer firmware (1.38) answers a read from anyone on the network but refuses
+//! an unsigned change with `-32602 Invalid params`: the command's params carry
+//! `sigTs`, the Unix second it was signed, and the message an `hmac`, the
+//! HMAC-SHA256 of those params under the key. One key serves every bulb of a
+//! WiZ home; the WiZ app's local-integration export gives it as
+//! `udp_signing_key`. A bulb on firmware that does not ask for it takes the
+//! signed command as it takes an unsigned one.
 //!
 //! The messages are written by hand rather than through a serializer, so each
-//! one is exactly the bytes its tests name.
+//! one — and so each signature — is exactly the bytes its tests name.
 
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use hmac::{Hmac, Mac};
 use serde_json::Value;
+use sha2::Sha256;
 use tokio::net::UdpSocket;
 use tokio::time::timeout;
+
+/// The argument a bulb's signing key is handed to its profile under: what
+/// the world keeps for a WiZ home.
+pub const SIGNING_KEY: &str = "signing_key";
+
+/// A WiZ home's signing key: sixteen bytes, written as 32 hex digits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SigningKey([u8; 16]);
+
+impl SigningKey {
+    /// The key `hex` writes — the export's `udp_signing_key`, in either case,
+    /// the spaces around it ignored.
+    pub fn parse(hex: &str) -> Result<Self> {
+        let hex = hex.trim();
+        if hex.len() != 32 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            bail!("a WiZ signing key is 32 hex digits, as the WiZ app's export gives it");
+        }
+        let mut key = [0u8; 16];
+        for (i, byte) in key.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16)?;
+        }
+        Ok(Self(key))
+    }
+
+    /// The key's sixteen bytes.
+    pub fn bytes(&self) -> &[u8; 16] {
+        &self.0
+    }
+}
+
+/// The command `method` with `params` — the inside of its params object, or
+/// nothing — signed with `key` at `ts`, in Unix seconds: `sigTs` last in the
+/// params, and the `hmac` of those params, exactly as sent, beside them.
+pub fn signed(method: &str, params: &str, key: &SigningKey, ts: u64) -> String {
+    let params = match params.is_empty() {
+        true => format!(r#"{{"sigTs":{ts}}}"#),
+        false => format!(r#"{{{params},"sigTs":{ts}}}"#),
+    };
+    let mut mac = Hmac::<Sha256>::new_from_slice(&key.0).expect("HMAC takes a key of any length");
+    mac.update(params.as_bytes());
+    let hmac = STANDARD.encode(mac.finalize().into_bytes());
+    format!(r#"{{"method":"{method}","env":"pro","params":{params},"hmac":"{hmac}"}}"#)
+}
 
 /// The port a bulb listens on.
 pub const PORT: u16 = 38899;
@@ -60,7 +114,36 @@ pub fn dimming(level: u8) -> u8 {
 impl Pilot {
     /// The `setPilot` that shows it, as the bytes sent.
     pub fn message(&self) -> String {
-        let params = match *self {
+        format!(r#"{{"method":"setPilot","params":{{{}}}}}"#, self.params())
+    }
+
+    /// The `setPilot` that shows it, signed with `key` at `ts` ([`signed`]).
+    pub fn signed(&self, key: &SigningKey, ts: u64) -> String {
+        signed("setPilot", &self.params(), key, ts)
+    }
+
+    /// Whether a bulb reading `r` shows it — what tells a sender that a change
+    /// it sent was lost on the way.
+    pub fn shows(&self, r: &Reading) -> bool {
+        match *self {
+            Pilot::Off => !r.on,
+            Pilot::Colour {
+                r: red,
+                g,
+                b,
+                dimming: d,
+            } => r.on && r.colour == Some((red, g, b)) && r.dimming == Some(dimming(d)),
+            Pilot::White { kelvin, dimming: d } => {
+                r.on && r.kelvin == Some(kelvin.clamp(*KELVIN.start(), *KELVIN.end()))
+                    && r.dimming == Some(dimming(d))
+            }
+            Pilot::Scene { id, .. } => r.on && r.scene == Some(id),
+        }
+    }
+
+    /// The inside of its params object.
+    fn params(&self) -> String {
+        match *self {
             Pilot::Off => r#""state":false"#.to_string(),
             Pilot::Colour {
                 r,
@@ -84,8 +167,7 @@ impl Pilot {
                 speed.clamp(*SPEED.start(), *SPEED.end()),
                 dimming(d)
             ),
-        };
-        format!(r#"{{"method":"setPilot","params":{{{params}}}}}"#)
+        }
     }
 }
 
@@ -268,6 +350,87 @@ mod tests {
         assert_eq!(off.line("bulb"), "The bulb is off.");
         assert!(read(br#"{"error":{"code":-32600}}"#).is_err());
         assert!(read(b"not json").is_err());
+    }
+
+    /// pywizlight's own test key.
+    const KEY: &str = "00112233445566778899aabbccddeeff";
+
+    /// **A signed command is its params with `sigTs` last, and their HMAC**,
+    /// byte for byte: the known answer pywizlight publishes, and a pilot
+    /// signed the same way.
+    #[test]
+    fn a_signed_command_is_its_params_and_their_hmac_to_the_byte() {
+        let key = SigningKey::parse(KEY).unwrap();
+        assert_eq!(
+            signed("setPilot", r#""state":true"#, &key, 1790441723),
+            r#"{"method":"setPilot","env":"pro","params":{"state":true,"sigTs":1790441723},"hmac":"vARMv4JpVsxYabcBovABd25ISBzYT8+71v0CUtpU1sg="}"#
+        );
+        let red = Pilot::Colour {
+            r: 255,
+            g: 0,
+            b: 0,
+            dimming: 100,
+        };
+        assert_eq!(
+            red.signed(&key, 1796016010),
+            r#"{"method":"setPilot","env":"pro","params":{"r":255,"g":0,"b":0,"dimming":100,"sigTs":1796016010},"hmac":"r70SmnbF4k3rUzFmzROpN54IoE3mqXKdSPX9BTFhNyc="}"#
+        );
+        assert_eq!(
+            Pilot::Off.signed(&key, 1796016010),
+            r#"{"method":"setPilot","env":"pro","params":{"state":false,"sigTs":1796016010},"hmac":"K2bcqaGDB9F3QN98t2t0YfEh8hZo0w87GuUDQV0DDgw="}"#
+        );
+        assert!(signed("getPilot", "", &key, 7)
+            .starts_with(r#"{"method":"getPilot","env":"pro","params":{"sigTs":7},"hmac":""#));
+    }
+
+    #[test]
+    fn a_signing_key_is_32_hex_digits() {
+        assert_eq!(
+            SigningKey::parse(" 00112233445566778899AABBCCDDEEFF ").unwrap(),
+            SigningKey::parse(KEY).unwrap()
+        );
+        assert!(SigningKey::parse("0011").is_err());
+        assert!(SigningKey::parse("00112233445566778899aabbccddeefg").is_err());
+    }
+
+    /// **A reading shows a pilot only when it matches it**, the pilot's
+    /// dimming and white held to what a bulb takes.
+    #[test]
+    fn a_reading_shows_a_pilot_only_when_it_matches() {
+        let red = read(br#"{"result":{"state":true,"r":255,"g":0,"b":0,"dimming":10}}"#).unwrap();
+        let colour = |d| Pilot::Colour {
+            r: 255,
+            g: 0,
+            b: 0,
+            dimming: d,
+        };
+        assert!(
+            colour(3).shows(&red),
+            "a dimming below the floor is the floor"
+        );
+        assert!(!colour(50).shows(&red));
+        assert!(!Pilot::Off.shows(&red));
+        let off = read(br#"{"result":{"state":false}}"#).unwrap();
+        assert!(Pilot::Off.shows(&off));
+        assert!(!colour(10).shows(&off));
+        let warm = read(br#"{"result":{"state":true,"temp":2700,"dimming":70}}"#).unwrap();
+        assert!(Pilot::White {
+            kelvin: 2700,
+            dimming: 70
+        }
+        .shows(&warm));
+        assert!(!Pilot::White {
+            kelvin: 4000,
+            dimming: 70
+        }
+        .shows(&warm));
+        let scene = read(br#"{"result":{"state":true,"sceneId":4,"dimming":100}}"#).unwrap();
+        assert!(Pilot::Scene {
+            id: 4,
+            speed: 100,
+            dimming: 100
+        }
+        .shows(&scene));
     }
 
     #[test]

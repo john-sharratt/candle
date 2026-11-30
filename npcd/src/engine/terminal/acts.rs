@@ -276,6 +276,232 @@ pub const TV_SHOW: Tool = one!(
     "A word on the screen reaches the room without stopping what it is watching."
 );
 
+// ── the lights ─────────────────────────────────────────────────────────────
+
+pub const LIGHTS_KEY: Tool = one!(
+    "lights_key",
+    "Lights",
+    "Give the house the lights' signing key: the one key a WiZ home signs every change to its \
+     lights with. A light on newer firmware answers what it shows to anyone, and takes a change \
+     — on, off, a colour — only signed with it. Kept by the world, for every light, those found \
+     later too. Use for: lights that answer `wiz_status` but refuse every change as wanting the \
+     key. Triggered by: being given the `udp_signing_key` of the WiZ app's export.",
+    "key",
+    "string",
+    "The key: 32 hex digits, the `udp_signing_key` of the WiZ app's local-integration export.",
+    "Every light refuses a change as wanting its home's key, and John has exported it.",
+    r#"{"key":"00112233445566778899aabbccddeeff"}"#,
+    "A light that takes only signed changes is worked once the house holds what it signs with."
+);
+
+pub const LIGHTS_PLAY: Tool = Tool {
+    name: "lights_play",
+    at: &[],
+    category: "Lights",
+    plane: Plane::World,
+    availability: Availability::Granted,
+    description: "Play a light show on every light of the house, drawn on the rooms as the \
+                  mind's plans place them: a score you write in the show's dialect, or a script \
+                  of the library by name. It joins the show playing — now, interrupting it, \
+                  queued after it — once or repeating, handed to by its transition; every light \
+                  goes back to how it was when the show ends. A score is a phrase a line: its \
+                  length (`4 bars`, `2 beats`, `1/4 beat`), a colon, and layers joined by `+`, \
+                  which add. `tempo N` sets the beats a minute (128); `--` begins a comment. \
+                  Layers: `wash C`; `beam C` round the room (`width` degrees 30, `turn` beats a \
+                  turn 4, `from` degrees, `back` anticlockwise, `accel` doubling each bar); \
+                  `counter C`, two beams each way, C and its complement (`width`, `turn`); \
+                  `tide C` from the glass to the far end and back (`width` 0.2, `over` beats \
+                  4); `call C C …`, the tracks lit in turn (`every` beats 1); `spectrum` \
+                  (`turn`); `strobe C` (`every` 1/4); `black`; `hit`, every light full white at \
+                  once; `handback`, the lights given back in turn. Any layer takes `@L` \
+                  brightness 0–1 or `@A>B` across the phrase, `kick K` (full on each beat's \
+                  first sixteenth, K after) and `on <track or light>`. A colour is red orange \
+                  amber yellow lime green cyan blue violet purple magenta pink white black, \
+                  `#rrggbb` or `hue:N`, and `A>B` fades across the phrase. Use for: a show, a \
+                  disco, the room dancing. Triggered by: \"put on a light show\", \"disco\", \
+                  \"make the lights dance\".",
+    params: &[
+        Param {
+            name: "score",
+            ty: "string",
+            required: false,
+            description: "The show, in the dialect: a phrase a line. Or name a `script`.",
+        },
+        Param {
+            name: "script",
+            ty: "string",
+            required: false,
+            description: "A script of the library by name, as `lights_library` lists them.",
+        },
+        Param {
+            name: "tempo",
+            ty: "number",
+            required: false,
+            description: "A library script's beats a minute (its genre's, or 120).",
+        },
+        Param {
+            name: "key",
+            ty: "string",
+            required: false,
+            description: "A library script's key, for its colours: `8A`, `Am`, `F#`.",
+        },
+        Param {
+            name: "when",
+            ty: "string",
+            required: false,
+            description: "now (over what plays; the default), interrupt (and drop what is \
+                          queued) or queue (after what plays).",
+        },
+        Param {
+            name: "repeat",
+            ty: "boolean",
+            required: false,
+            description: "Whether it loops until something follows it (a library script's own \
+                          choice when not said; a score plays once).",
+        },
+        Param {
+            name: "transition",
+            ty: "string",
+            required: false,
+            description: "How it takes over: cut, fade N (beats), black N, or hit. A fade of 2 \
+                          when not said.",
+        },
+    ],
+    examples: &[
+        Example {
+            situation: "John asked for a short show to try the room's lights.",
+            call: r#"{"score":"tempo 128\n4 bars: beam blue @.6 turn 4\n2 bars: call amber cyan kick .5\n1 bar: black\n1/4 beat: hit\n1 bar: strobe white\n4 bars: counter red + wash white @.15 kick 0\n1 bar: handback"}"#,
+            because: "A show is written as it is played: phrase by phrase, on the room as it \
+                      stands.",
+        },
+        Example {
+            situation: "Music is on and the room wants a groove under it until told otherwise.",
+            call: r#"{"script":"ring-kick","tempo":122,"repeat":true,"transition":"fade 4"}"#,
+            because: "The library has a look for every part of a song; a repeating one plays \
+                      until something follows it.",
+        },
+    ],
+};
+
+pub const LIGHTS_STOP: Tool = Tool {
+    name: "lights_stop",
+    at: &[],
+    category: "Lights",
+    plane: Plane::World,
+    availability: Availability::Granted,
+    description: "End the light show: every light goes back to how it was before it began.",
+    params: &[Param {
+        name: "transition",
+        ty: "string",
+        required: false,
+        description: "How the room goes back: cut, fade N (beats) or black N. A fade of 4 when \
+                      not said.",
+    }],
+    examples: &[Example {
+        situation: "The music has stopped and the show is still going.",
+        call: r#"{"transition":"fade 4"}"#,
+        because: "The room was lit for the music; without it, it goes back as it was.",
+    }],
+};
+
+pub const LIGHTS_SONG: Tool = one!(
+    "lights_song",
+    "Lights",
+    "Light a whole track from its map, as the decks know it: every section gets a script of \
+     the library for its kind, energy and genre, scheduled on its first beat with the transition \
+     the boundary calls for — a dark bar and a hit into a drop, a fade into a breakdown. A new \
+     map replaces what was scheduled from its first section on. Use for: a DJ's track, known \
+     ahead. Triggered by: a track loaded and playing on the decks.",
+    "song",
+    "string",
+    "The track's map, as JSON: {\"bpm\", \"first_beat_ms\" (Unix ms of its first beat), \
+     \"genre\", \"key\", \"track\", \"transitions\" (by kind), \"sections\": [{\"kind\" (intro, \
+     verse, pre, chorus, build/up, drop, breakdown/down, bridge, outro), \"beat\", \"beats\", \
+     \"energy\", \"transition\"}]}.",
+    "A house track has just started on the decks, its phrase map read.",
+    r#"{"song":"{\"bpm\":124,\"first_beat_ms\":1796100000000,\"genre\":\"house\",\"key\":\"8A\",\"sections\":[{\"kind\":\"intro\",\"beat\":0},{\"kind\":\"up\",\"beat\":128},{\"kind\":\"drop\",\"beat\":192}]}"}"#,
+    "Known ahead, every change can land on its beat."
+);
+
+pub const LIGHTS_MOOD: Tool = Tool {
+    name: "lights_mood",
+    at: &[],
+    category: "Lights",
+    plane: Plane::World,
+    availability: Availability::Granted,
+    description: "Light the room to the music playing now, as it is heard: one repeating look \
+                  for its mood, faded in; when the mood moves — another band of energy, another \
+                  genre, a different tempo — the look is interrupted for the next at once, and \
+                  a mood that has not moved changes nothing. Use for: live music without a DJ's \
+                  map. Triggered by: the room's music changing.",
+    params: &[
+        Param {
+            name: "energy",
+            ty: "number",
+            required: true,
+            description: "How hard the music is going, 0 (still) to 1 (peak).",
+        },
+        Param {
+            name: "bpm",
+            ty: "number",
+            required: false,
+            description: "Its tempo, when it is heard.",
+        },
+        Param {
+            name: "genre",
+            ty: "string",
+            required: false,
+            description: "Its genre, when it is known: house, techno, R&B, hip-hop, pop, …",
+        },
+        Param {
+            name: "key",
+            ty: "string",
+            required: false,
+            description: "Its key, when it is known, for the colours.",
+        },
+    ],
+    examples: &[Example {
+        situation: "A slow R&B song has come on in the room.",
+        call: r#"{"energy":0.35,"bpm":78,"genre":"R&B"}"#,
+        because: "Slow music gets a wide, warm, slow look; it changes only when the music does.",
+    }],
+};
+
+pub const LIGHTS_FOLLOW: Tool = Tool {
+    name: "lights_follow",
+    at: &[],
+    category: "Lights",
+    plane: Plane::World,
+    availability: Availability::Granted,
+    description: "Set the lights to follow the music, or let them go back to the house. \
+                  Following, the room is lit to whatever plays: a DJ's track from its map as \
+                  the decks know it, every section on its beat; or, with no decks playing, the \
+                  room's music as it is heard, its look changing when the music does. When the \
+                  music stops, the room goes back to how it was. Use for: a party, a DJ set, \
+                  music on. Triggered by: \"light the music\", \"follow the DJ\", \"party \
+                  lights\", \"turn the show off\".",
+    params: &[Param {
+        name: "music",
+        ty: "boolean",
+        required: false,
+        description: "true to follow the music (the default), false to stop.",
+    }],
+    examples: &[Example {
+        situation: "John has started DJing and wants the room lit to his mix.",
+        call: r#"{"music":true}"#,
+        because: "Followed, every track he plays is lit from its own map as it plays.",
+    }],
+};
+
+pub const LIGHTS_LIBRARY: Tool = bare!(
+    "lights_library",
+    "Lights",
+    "List the library's scripts: each by name, the parts of a song and the genres it is for, \
+     and what it looks like — the names `lights_play` takes.",
+    "You want a look for a chorus and do not know which scripts there are.",
+    "The library is written to how the room is lit; reading it is how to choose from it."
+);
+
 // ── the house network ──────────────────────────────────────────────────────
 
 pub const DEVICE_RENAME: Tool = Tool {
@@ -556,6 +782,17 @@ pub const TV_ACTS: &[&str] = &[
     "tv_show",
 ];
 
+/// What the lights' terminal offers beyond the lights' own acts.
+pub const LIGHTS_ACTS: &[&str] = &[
+    "lights_key",
+    "lights_play",
+    "lights_stop",
+    "lights_song",
+    "lights_mood",
+    "lights_follow",
+    "lights_library",
+];
+
 /// What the house network's terminal offers beyond the survey and the wake.
 pub const NETWORK_ACTS: &[&str] = &["device_rename", "presence_watch", "presence_forget"];
 
@@ -597,6 +834,13 @@ pub const TERMINAL_ACTS: &[Tool] = &[
     TV_INPUT,
     TV_BUTTON,
     TV_SHOW,
+    LIGHTS_KEY,
+    LIGHTS_PLAY,
+    LIGHTS_STOP,
+    LIGHTS_SONG,
+    LIGHTS_MOOD,
+    LIGHTS_FOLLOW,
+    LIGHTS_LIBRARY,
     DEVICE_RENAME,
     PRESENCE_WATCH,
     PRESENCE_FORGET,
@@ -667,6 +911,7 @@ mod tests {
             .iter()
             .chain(["terminal_disconnect"].iter())
             .chain(TV_ACTS)
+            .chain(LIGHTS_ACTS)
             .chain(NETWORK_ACTS)
             .chain(CLUSTER_ACTS)
             .chain(MACHINE_ACTS)

@@ -22,10 +22,12 @@
 //! | [`routes`] | the job API's routes |
 //! | [`member`] | joining the clusters as an `agent` member |
 //! | [`client`] | a member's side: sending its jobs to an agent |
+//! | [`able`] | which agent a device call goes to: one declaring what the call needs |
 //! | [`pusher`] | a member's pushes, made by an agent |
 //! | [`fetcher`] | a member's fetches, made by an agent |
 //! | [`install`] | installing a new build of the agent (§3.9) |
 
+pub mod able;
 pub mod chains;
 pub mod checkouts;
 pub mod checks;

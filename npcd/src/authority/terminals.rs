@@ -19,14 +19,16 @@ use std::time::Duration;
 
 use agent::client::Agents;
 use agent::wire::BridgeCall;
+use effector_bridge::proto::wiz::{SigningKey, SIGNING_KEY};
 use effector_bridge::work::profile_act;
 use futures::future::join_all;
 use serde_json::{Map, Value};
 use tokio::time::{interval, MissedTickBehavior};
 
+use super::light_show::is_show;
 use super::ops::ActSource;
 use super::zen_task::call_zend;
-use crate::bridge::finding::{ANDROIDTV, WEBOS};
+use crate::bridge::finding::{ANDROIDTV, WEBOS, WIZ};
 use crate::bridge::{discover, PAIRING_AGENT};
 use crate::engine::act::Act;
 use crate::engine::event::{EventKind, Salience};
@@ -92,12 +94,19 @@ fn cut(said: &str) -> String {
     }
 }
 
-/// A device's own arguments with what the world keeps for it folded in: the
-/// credentials a pairing earned and its hardware address, never a key that is
-/// the world's own bookkeeping. An argument the caller set wins.
-fn with_device(args: &Map<String, Value>, device: &Device) -> Map<String, Value> {
+/// A device's own arguments with what the world keeps for it folded in: what
+/// the house holds for its kind (`house` — a WiZ home's signing key) under the
+/// credentials a pairing earned it, and its hardware address; never a key that
+/// is the world's own bookkeeping. An argument the caller set wins.
+fn with_device(
+    args: &Map<String, Value>,
+    device: &Device,
+    house: &BTreeMap<String, String>,
+) -> Map<String, Value> {
     let mut merged = args.clone();
-    for (name, value) in &device.creds {
+    let mut creds = house.clone();
+    creds.extend(device.creds.clone());
+    for (name, value) in &creds {
         if name.starts_with('_') {
             continue;
         }
@@ -111,6 +120,11 @@ fn with_device(args: &Map<String, Value>, device: &Device) -> Map<String, Value>
             .or_insert_with(|| Value::from(device.finding.hardware.clone()));
     }
     merged
+}
+
+/// What `hosted`'s house holds for every device of `device`'s kind.
+fn house_of(hosted: &Hosted, device: &Device) -> BTreeMap<String, String> {
+    hosted.sim(|s| s.terminals.house_creds(&device.finding.profile))
 }
 
 /// Hand `call` to an in-network agent — to agent `to` when it is one
@@ -205,7 +219,7 @@ impl Runtime {
         }
         let holder = source.holder(&body);
         let (landed, answer) = match act.tool {
-            "terminal_list" => self.list_terminals(&hosted).await,
+            "terminal_list" => self.list_terminals(&hosted, "terminal_connect").await,
             "terminal_connect" => self.connect(&hosted, &holder, &act.args).await,
             "terminal_disconnect" => match hosted.with_sim(|s| s.terminals.disconnect(&holder)) {
                 Some(was) => (true, format!("You let go of {was}.")),
@@ -265,7 +279,10 @@ impl Runtime {
         }
     }
 
-    async fn list_terminals(&self, hosted: &Hosted) -> (bool, String) {
+    /// Every terminal `hosted` has, a line each, the machines asked after
+    /// first, headed by `connect`: the tool the reader connects with —
+    /// `terminal_connect` for a mind, `home_terminal_connect` for a person.
+    pub(super) async fn list_terminals(&self, hosted: &Hosted, connect: &str) -> (bool, String) {
         self.refresh_machines().await;
         let machines = self.machines();
         let on_cluster = self.standing.member().is_some();
@@ -278,12 +295,14 @@ impl Runtime {
         (
             true,
             format!(
-                "The terminals you can reach, each by the name `terminal_connect` takes:\n{}",
+                "The terminals you can reach, each by the name `{connect}` takes:\n{}",
                 lines.join("\n")
             ),
         )
     }
 
+    /// Connect `body` — a mind's body, or one of its forks — to the terminal
+    /// `args` names, in place of what it held.
     async fn connect(
         &self,
         hosted: &Hosted,
@@ -293,16 +312,31 @@ impl Runtime {
         let Some(name) = text(args, "terminal") else {
             return (false, "Say which terminal to connect to.".into());
         };
+        match self.reach_terminal(hosted, &name).await {
+            Ok(terminal) => {
+                hosted.with_sim(|s| s.terminals.connect(body, &terminal.name));
+                (true, hosted.sim(|s| welcome(&terminal, s)))
+            }
+            Err(why) => (false, why),
+        }
+    }
+
+    /// The terminal of `hosted` called `name`, as it stands to be connected
+    /// to — a machine having said what its checks are — or why there is none.
+    pub(super) async fn reach_terminal(
+        &self,
+        hosted: &Hosted,
+        name: &str,
+    ) -> Result<Terminal, String> {
         let on_cluster = self.standing.member().is_some();
         let find = || {
             let machines = self.machines();
-            hosted.sim(|s| terminal::named(s, &machines, on_cluster, &name))
+            hosted.sim(|s| terminal::named(s, &machines, on_cluster, name))
         };
         let Some(mut terminal) = find() else {
-            return (
-                false,
-                format!("There is no terminal called {name}: `terminal_list` says what there is."),
-            );
+            return Err(format!(
+                "There is no terminal called {name}: `terminal_list` says what there is."
+            ));
         };
         // A machine says what its checks are as it is connected to: the list
         // is the machine's own, and may have been added to since.
@@ -315,7 +349,7 @@ impl Runtime {
                 },
             };
             if !ok {
-                return (false, format!("{} does not answer: {why}", m.host));
+                return Err(format!("{} does not answer: {why}", m.host));
             }
             let mut machines = self.machines();
             if let Some(kept) = machines.iter_mut().find(|k| k.node == m.node) {
@@ -324,16 +358,22 @@ impl Runtime {
             self.set_machines(machines);
             match find() {
                 Some(again) => terminal = again,
-                None => return (false, format!("{name} is gone.")),
+                None => return Err(format!("{name} is gone.")),
             }
         }
-        hosted.with_sim(|s| s.terminals.connect(body, &terminal.name));
-        (true, hosted.sim(|s| welcome(&terminal, s)))
+        Ok(terminal)
+    }
+
+    /// The terminal of `hosted` called `name`, as it stands now, if it does.
+    pub(super) fn terminal_named(&self, hosted: &Hosted, name: &str) -> Option<Terminal> {
+        let machines = self.machines();
+        let on_cluster = self.standing.member().is_some();
+        hosted.sim(|s| terminal::named(s, &machines, on_cluster, name))
     }
 
     /// Survey the house network for a mind with no body: every device on it
     /// now, each kept as a terminal of `hosted`'s world.
-    async fn survey_house(&self, hosted: &Hosted) -> (bool, String) {
+    pub(super) async fn survey_house(&self, hosted: &Hosted) -> (bool, String) {
         let found = match discover::survey().await {
             Err(e) => return (false, format!("The survey could not be made: {e}")),
             Ok(found) => found,
@@ -365,7 +405,12 @@ impl Runtime {
     }
 
     /// One act on the terminal a mind is connected to.
-    async fn work(&self, hosted: &Hosted, terminal: &Terminal, act: &Act) -> (bool, String) {
+    pub(super) async fn work(
+        &self,
+        hosted: &Hosted,
+        terminal: &Terminal,
+        act: &Act,
+    ) -> (bool, String) {
         let agents = self.agents();
         let not_here = || {
             (
@@ -379,13 +424,34 @@ impl Runtime {
         };
         match (&terminal.kind, act.tool) {
             // ── the lights ────────────────────────────────────────────────
+            (Kind::Lights, "lights_key") => {
+                let Some(key) = text(&act.args, "key") else {
+                    return (false, "Say the home's signing key.".into());
+                };
+                if let Err(e) = SigningKey::parse(&key) {
+                    return (false, format!("That is not the key: {e}."));
+                }
+                let key = key.to_ascii_lowercase();
+                hosted.with_sim(|s| {
+                    s.terminals
+                        .keep_house_creds(WIZ, BTreeMap::from([(SIGNING_KEY.to_string(), key)]))
+                });
+                (
+                    true,
+                    "The house holds the lights' signing key: every light's changes are signed \
+                     with it from now on, a light found later's too."
+                        .into(),
+                )
+            }
+            (Kind::Lights, tool) if is_show(tool) => self.light_show(hosted, act).await,
             (Kind::Lights, tool) if profile_act(tool).is_some_and(|(p, _)| p == "wiz") => {
                 let (_, action) = profile_act(tool).expect("just checked");
                 let Some(which) = text(&act.args, "device") else {
                     return (false, "Say which light, or all of them.".into());
                 };
-                let bulbs: Vec<Device> = hosted.sim(|s| {
-                    s.terminals
+                let (bulbs, house): (Vec<Device>, _) = hosted.sim(|s| {
+                    let bulbs = s
+                        .terminals
                         .lights()
                         .into_iter()
                         .filter(|b| {
@@ -393,7 +459,8 @@ impl Runtime {
                                 || b.name.eq_ignore_ascii_case(&which)
                         })
                         .cloned()
-                        .collect()
+                        .collect();
+                    (bulbs, s.terminals.house_creds(WIZ))
                 });
                 if bulbs.is_empty() {
                     return (false, format!("There is no light called {which}."));
@@ -408,7 +475,7 @@ impl Runtime {
                             name: b.name.clone(),
                             address: b.finding.address.clone(),
                             action: action.to_string(),
-                            args: act.args.clone(),
+                            args: with_device(&act.args, b, &house),
                         },
                         None,
                     )
@@ -423,11 +490,15 @@ impl Runtime {
                         false => format!("The {} did not take it: {line}", b.name),
                     })
                     .collect();
+                let verb = match action {
+                    "status" => "answered",
+                    _ => "took it",
+                };
                 match bulbs.len() {
                     1 => (did == 1, lines.join("\n")),
                     n => (
                         did > 0,
-                        format!("{did} of {n} lights took it.\n{}", lines.join("\n")),
+                        format!("{did} of {n} lights {verb}.\n{}", lines.join("\n")),
                     ),
                 }
             }
@@ -544,7 +615,7 @@ impl Runtime {
                                 name: d.name.clone(),
                                 address: d.finding.address.clone(),
                                 action: action.to_string(),
-                                args: with_device(&args, d),
+                                args: with_device(&args, d, &house_of(hosted, d)),
                             },
                             None,
                         )
@@ -563,7 +634,7 @@ impl Runtime {
                         name: d.name.clone(),
                         address: d.finding.address.clone(),
                         action: action.to_string(),
-                        args: with_device(&act.args, d),
+                        args: with_device(&act.args, d, &house_of(hosted, d)),
                     },
                     None,
                 )
@@ -874,13 +945,21 @@ mod tests {
             ..Device::default()
         };
         let args: Map<String, Value> = json!({"volume": 12}).as_object().unwrap().clone();
-        let merged = with_device(&args, &device);
-        assert_eq!(merged["key"], "K");
+        let house = BTreeMap::from([
+            ("signing_key".to_string(), "HOUSE".to_string()),
+            ("key".to_string(), "HOUSE".to_string()),
+        ]);
+        let merged = with_device(&args, &device, &house);
+        assert_eq!(merged["key"], "K", "the device's own wins over the house's");
+        assert_eq!(merged["signing_key"], "HOUSE");
         assert_eq!(merged["mac"], "14:ae:85:71:eb:44");
         assert_eq!(merged["volume"], 12);
         assert!(merged.get(PAIRING_AGENT).is_none());
         let set: Map<String, Value> = json!({"key": "CALLER"}).as_object().unwrap().clone();
-        assert_eq!(with_device(&set, &device)["key"], "CALLER");
+        assert_eq!(
+            with_device(&set, &device, &BTreeMap::new())["key"],
+            "CALLER"
+        );
     }
 
     #[test]

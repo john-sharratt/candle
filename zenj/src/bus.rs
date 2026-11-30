@@ -1,10 +1,13 @@
 //! The house's asks over the gateway's bus (`docs/house_modes.md` §3). The
 //! mode switch asks [`TOPIC`] to open or close rekordbox, naming an `id`, and
-//! `zenj` answers on [`reply_topic`] of that id: `{ok, line}`. It subscribes
-//! over the gateway's `/gateway/events` WebSocket as the service `zenj`, with
-//! its key. With `zenj` not running nothing is subscribed, and the gateway
-//! tells the asker at once that nothing listens — the house is never held
-//! waiting on a DJ that is not there.
+//! `zenj` answers on [`reply_topic`] of that id: `{ok, line}`. The lights,
+//! following the music (`docs/house_lights.md` §6.9), ask [`SONG_TOPIC`] what
+//! plays, and `zenj` answers at once with the music's feed: the track on air
+//! as the decks know it, the room's music as it is heard, or silence. It
+//! subscribes over the gateway's `/gateway/events` WebSocket as the service
+//! `zenj`, with its key. With `zenj` not running nothing is subscribed, and
+//! the gateway tells the asker at once that nothing listens — the house is
+//! never held waiting on a DJ that is not there.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,10 +20,18 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
+use effector_bridge::show::arrange::Feed;
+
 use crate::rekordbox::control::{Act, Rekordbox};
 
 /// What the house asks rekordbox on.
 pub const TOPIC: &str = "dj/rekordbox";
+
+/// What the lights ask the music on.
+pub const SONG_TOPIC: &str = "dj/song";
+
+/// What answers the lights: the music's feed now.
+pub type Music = Arc<dyn Fn() -> Feed + Send + Sync>;
 
 /// How long a dropped socket waits before connecting again.
 const AGAIN: Duration = Duration::from_secs(5);
@@ -32,7 +43,26 @@ pub fn reply_topic(id: &str) -> String {
 
 /// The frame that subscribes to the asks.
 pub fn subscribe_frame() -> String {
-    json!({"op": "subscribe", "topics": [TOPIC]}).to_string()
+    json!({"op": "subscribe", "topics": [TOPIC, SONG_TOPIC]}).to_string()
+}
+
+/// The id of an ask on [`SONG_TOPIC`], from a frame the bus carried; `None`
+/// for any other frame.
+pub fn song_asked(frame: &str) -> Option<String> {
+    let f: Value = serde_json::from_str(frame).ok()?;
+    if f["op"] != "message" || f["topic"] != SONG_TOPIC {
+        return None;
+    }
+    f["payload"]["id"]
+        .as_str()
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
+/// The frame answering song ask `id` with `feed`.
+pub fn song_frame(id: &str, feed: &Feed) -> String {
+    json!({"op": "publish", "topic": format!("{SONG_TOPIC}/result/{id}"), "payload": feed})
+        .to_string()
 }
 
 /// One ask as a frame from the bus carried it: its id, and what it asks or
@@ -90,16 +120,16 @@ impl Bus {
 
     /// Answer the house's asks for as long as `zenj` runs, connecting again
     /// whenever the socket drops.
-    pub async fn serve(self, rekordbox: Arc<Rekordbox>) {
+    pub async fn serve(self, rekordbox: Arc<Rekordbox>, music: Music) {
         loop {
-            if let Err(e) = self.once(&rekordbox).await {
+            if let Err(e) = self.once(&rekordbox, &music).await {
                 tracing::warn!("bus: {e}; connecting again in {} s", AGAIN.as_secs());
             }
             tokio::time::sleep(AGAIN).await;
         }
     }
 
-    async fn once(&self, rekordbox: &Arc<Rekordbox>) -> Result<(), String> {
+    async fn once(&self, rekordbox: &Arc<Rekordbox>, music: &Music) -> Result<(), String> {
         let mut req = self
             .url
             .as_str()
@@ -129,6 +159,11 @@ impl Bus {
                     Some(Ok(Message::Text(text))) => {
                         if text.contains("\"refused\"") {
                             return Err(format!("the gateway refused: {text}"));
+                        }
+                        if let Some(id) = song_asked(&text) {
+                            let frame = song_frame(&id, &music());
+                            up.send(Message::Text(frame)).await.map_err(|e| e.to_string())?;
+                            continue;
                         }
                         let Some((id, act)) = asked(&text) else { continue };
                         let (rekordbox, answers) = (rekordbox.clone(), answers.clone());
@@ -203,7 +238,26 @@ mod tests {
         );
         assert_eq!(
             subscribe_frame(),
-            r#"{"op":"subscribe","topics":["dj/rekordbox"]}"#
+            r#"{"op":"subscribe","topics":["dj/rekordbox","dj/song"]}"#
+        );
+    }
+
+    /// **A song ask is read with its id and answered with the feed on its
+    /// own reply topic**; an ask on the other topic is not one.
+    #[test]
+    fn a_song_ask_is_answered_with_the_feed() {
+        let frame = |topic: &str, payload: Value| {
+            json!({"op": "message", "topic": topic, "payload": payload}).to_string()
+        };
+        assert_eq!(
+            song_asked(&frame(SONG_TOPIC, json!({"id": "7"}))),
+            Some("7".into())
+        );
+        assert_eq!(song_asked(&frame(SONG_TOPIC, json!({}))), None);
+        assert_eq!(song_asked(&frame(TOPIC, json!({"id": "7"}))), None);
+        assert_eq!(
+            song_frame("7", &Feed::Silent),
+            r#"{"op":"publish","topic":"dj/song/result/7","payload":{"feed":"silent"}}"#
         );
     }
 

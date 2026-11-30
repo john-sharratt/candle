@@ -179,13 +179,21 @@ fn text(args: &Map<String, Value>, key: &str) -> Option<String> {
 
 /// The act's arguments with the device's stored credentials and hardware
 /// address folded in — so the agent is handed what it needs to work the device
-/// (a webOS key, an Android TV certificate, the wake MAC) and the world keeps
-/// the secrets, not the stateless agent. An argument the caller set wins. A
-/// reserved key (one beginning `_`, like [`PAIRING_AGENT`]) is the world's own
-/// bookkeeping and is never handed to a device.
-fn with_link(args: &Map<String, Value>, link: &PartLink) -> Map<String, Value> {
+/// (a webOS key, an Android TV certificate, a WiZ home's signing key, the wake
+/// MAC) and the world keeps the secrets, not the stateless agent. What the
+/// house holds for the device's kind (`house`) lies under the link's own. An
+/// argument the caller set wins. A reserved key (one beginning `_`, like
+/// [`PAIRING_AGENT`]) is the world's own bookkeeping and is never handed to a
+/// device.
+fn with_link(
+    args: &Map<String, Value>,
+    link: &PartLink,
+    house: &BTreeMap<String, String>,
+) -> Map<String, Value> {
     let mut merged = args.clone();
-    for (name, value) in &link.creds {
+    let mut creds = house.clone();
+    creds.extend(link.creds.clone());
+    for (name, value) in &creds {
         if name.starts_with('_') {
             continue;
         }
@@ -361,7 +369,8 @@ pub async fn enact(
             let Some(link) = linked_here(hosted, body, &name, profile) else {
                 return Done::refused(format!("There is no {profile} called {name} here."));
             };
-            let merged = with_link(args, &link);
+            let house = hosted.sim(|s| s.terminals.house_creds(&link.profile));
+            let merged = with_link(args, &link, &house);
             submit(
                 agents,
                 &name,
@@ -485,7 +494,13 @@ mod tests {
         args.insert("video".into(), Value::from("abc"));
         // A credential the caller already set wins over the stored one.
         args.insert("key".into(), Value::from("CALLER"));
-        let merged = with_link(&args, &link);
+        // What the house holds for the kind lies under the link's own.
+        let house = BTreeMap::from([
+            ("cert".to_string(), "HOUSE".to_string()),
+            ("signing_key".to_string(), "HOUSE".to_string()),
+        ]);
+        let merged = with_link(&args, &link, &house);
+        assert_eq!(merged.get("signing_key").unwrap(), "HOUSE");
         assert_eq!(merged.get("cert").unwrap(), "PEM");
         assert_eq!(merged.get("key").unwrap(), "CALLER");
         assert_eq!(merged.get("mac").unwrap(), "14:ae:85:71:eb:44");

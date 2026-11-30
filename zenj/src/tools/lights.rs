@@ -17,9 +17,9 @@ pub struct LightsHandle {
     pub view: Arc<ArcSwap<View>>,
 }
 
-/// What a tool says with no bulbs mapped.
-const NO_BULBS: &str = "no bulbs are mapped yet: zenj/lights.yaml is written once they are \
-fitted and each has its address";
+/// What a tool says with no bulbs to drive.
+const NO_BULBS: &str = "no bulbs to drive: the room's plan names none, or the home's WiZ key \
+is not on this machine";
 
 pub struct SceneTool;
 

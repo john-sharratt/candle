@@ -5,7 +5,9 @@
 //!
 //! | Module | |
 //! |---|---|
-//! | [`fixtures`] | `zenj/lights.yaml`: every bulb, its address, place and aim |
+//! | [`fixtures`] | the room's plan: every bulb, its place round the room, its track and aim |
+//! | [`find`] | where each bulb is on the network, by WiZ's broadcast question |
+//! | [`feed`] | the music's feed the house's show follows: the track on air, or the room's mood |
 //! | [`cue`] | a lighting move of a transition plan |
 //! | [`palette`] | the colours and brightness the energy asks for |
 //! | [`scene`] | the named scenes, each drawn whole from the beat |
@@ -16,9 +18,14 @@
 //! | [`lead`] | how early each bulb is sent its state |
 //! | [`wire`] | the one non-blocking UDP socket |
 //! | [`run`] | the planner and the sender |
+//!
+//! Every change a bulb is sent is signed with the home's key, as WiZ's
+//! firmware 1.38 requires (`effector_bridge::proto::wiz`).
 
 pub mod cue;
 pub mod director;
+pub mod feed;
+pub mod find;
 pub mod fixtures;
 pub mod gate;
 pub mod health;
@@ -26,6 +33,8 @@ pub mod lead;
 pub mod palette;
 pub mod run;
 pub mod scene;
+#[cfg(test)]
+mod sim_tests;
 pub mod timeline;
 pub mod wire;
 

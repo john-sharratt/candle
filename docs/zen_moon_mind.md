@@ -344,11 +344,16 @@ announce and no further:
 - SSDP: each UPnP device's own description (its friendly name, maker, model, services);
 - mDNS: what announces itself as a Cast device, a Sonos player, a Spotify Connect receiver,
   a printer, a phone;
+- WiZ: one `getPilot` to the subnet's broadcast address on UDP 38899, as WiZ's own app asks it,
+  answered by every bulb with its hardware address — a bulb announces nothing over mDNS or UPnP,
+  and one the member has not talked to lately is not in its neighbour table, so without the
+  question a bulb is found only once something else has talked to it. A bulb that answers is a
+  device, and a WiZ bulb, whatever its hardware prefix or its name at the router;
 - the maker, from the hardware address.
 
 It probes nothing, logs in to nothing, and reaches only the subnet the member is on. **It never
 leaves the house**: the neighbour table is the member's own, mDNS and SSDP are link-local
-multicast that no router forwards, a description is fetched only from an address on the
+multicast and WiZ's question a subnet broadcast, none of which a router forwards, a description is fetched only from an address on the
 member's own subnet, and it never walks an address range. A device whose address is not a
 private address on that subnet is dropped before it is a finding — so nothing on the internet
 can be found, and nothing found can be onboarded. The bridges are offered only in rooms of the
@@ -407,7 +412,7 @@ pairing, an account — is given once, by its owner.
 
 **A bridge is how the world reaches a kind of real thing.** The `effector-bridge` crate
 (`effector-bridge/src/profile/`) holds one module per kind — `sonos`, `receiver`, `cast`,
-`webos`, `androidtv`, and a `wiz` profile this table does not list — each a **profile**: how a
+`webos`, `androidtv` and `wiz` — each a **profile**: how a
 finding is recognised as one, and the acts a part linked to one offers, served at that part
 like any station act (`npcd::bridge` defines the acts and discovery). **An act is offered only where its device
 stands** — each binds its `device` to the players, receivers or TVs linked in the room (the
@@ -421,6 +426,7 @@ so a body is never shown an act for a device that is not there, and never invent
 | `cast` | mDNS `_googlecast._tcp` — a Chromecast, or a Cast-built-in TV or speaker | `cast_status`, `cast_playing`, `cast_play`, `cast_pause`, `cast_stop`, `cast_mute`/`unmute`, `cast_volume`, `cast_cast` (a media URL), `cast_launch` (an app) — over CASTv2 on port 8009 |
 | `webos` | an LG webOS TV | `pair_device` — one call, accepted on the TV's own screen, earns the client-key the world keeps and works it with |
 | `androidtv` | a Google TV / Android TV | `pair_device` begins pairing (the TV shows a six-digit code) and `pair_code` finishes it with that code, earning the RSA client certificate the world keeps; the family only reads the code back, and nobody else need be at the TV |
+| `wiz` | a WiZ bulb: it answers WiZ's own `getPilot` on the survey's broadcast (§13), has a WiZ maker's hardware prefix, or gives the router a `wiz_…` name | `wiz_status`, `wiz_on`, `wiz_off`, `wiz_dim`, `wiz_white`, `wiz_colour` — over WiZ's local UDP on port 38899, each change signed with the home's key when the house holds one (`docs/zen_everywhere.md` §5, `lights_key`), as firmware 1.38 requires |
 | `device` | anything else found | none: present or not, its names and maker |
 
 A found machine that can sleep — a PC or laptop with a hardware address — also offers
@@ -429,6 +435,19 @@ at it. A webOS or Google TV pairs before the world can work it; the key it earns
 device's world part (`keep_earned`), so every later command carries it and the stateless agent
 never holds a secret. Once begun, a Google TV is offered only `pair_code` until it finishes —
 re-beginning would orphan the open session and show a fresh code.
+
+**A device call goes only to an agent that can do it.** Every in-network agent reaches the
+same devices, but not every agent's build can work every device: one built before WiZ signing
+sends a change unsigned, and the bulb refuses it. So each agent declares what its build can
+work — `BridgeCall::Abilities`, answered from `effector_bridge::abilities`: each profile's
+ability (`wiz-signed` for a WiZ bulb, the profile's name for the rest) and `wake` — and the
+member sends a device call that names no agent to a ready one declaring the ability the call
+needs (`agent::able`), a regular agent before a standby one, then the least loaded. It asks
+each agent once per build. An agent built before the question refuses it, and so declares
+nothing and is never sent a device call. A profile's ability is renamed whenever what working
+it takes changes, so an agent behind that change is passed over rather than trusted. With no
+agent declaring it, the act is refused and says so. A machine's own checks name their agent and
+are not chosen this way.
 
 The house as a whole — every device of the room at once, and the decks — is set by Zen's
 `house_mode` act, from the house's table in the mind (`docs/house_modes.md`).

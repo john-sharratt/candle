@@ -19,11 +19,13 @@
 //! | [`session`] | Sessions and the [`Store`] they are kept in |
 //! | [`local_store`] | Sessions kept by one process, in memory or in a file |
 //! | [`sealed_store`] | Sessions carried whole in their ids, for a server that holds nothing on them |
+//! | [`held_store`] | Sessions carried in their ids, with what a tool holds on one kept in this process |
 //! | [`client`] | Which client a session is for, which bounds a call's wait |
 //! | [`origin`] | The public origin a request reached the server at |
 
 pub mod access;
 pub mod client;
+pub mod held_store;
 pub mod http;
 pub mod jsonrpc;
 pub mod listing;
@@ -36,6 +38,7 @@ pub mod server;
 pub mod session;
 
 pub use client::Client;
+pub use held_store::HeldStore;
 pub use local_store::LocalStore;
 pub use sealed_store::SealedStore;
 pub use server::{Call, Identity, NoCaller, Server};

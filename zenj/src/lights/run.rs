@@ -9,18 +9,21 @@
 //! covered by the plan already made, and a light that is late is a light that
 //! is late, not a beat.
 
+use std::collections::BTreeSet;
+use std::net::SocketAddrV4;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use arc_swap::ArcSwap;
-use effector_bridge::proto::wiz::{read, GET_PILOT};
+use effector_bridge::proto::wiz::{read, Pilot, SigningKey, GET_PILOT};
 use serde::Serialize;
 
 use super::cue::Cues;
 use super::director::{Ask, Director, Input};
+use super::find::{self, Addrs};
 use super::fixtures::Fixtures;
 use super::gate::{Gate, BURST, RATE};
 use super::health::{Change, Health};
@@ -78,6 +81,8 @@ pub struct Shared {
     pub dead: Arc<ArcSwap<Vec<usize>>>,
     /// Bumped by the sender when a bulb dies or comes back.
     pub health_changed: Arc<AtomicU64>,
+    /// Where each bulb is on the network, as the finder last heard.
+    pub addrs: Arc<ArcSwap<Addrs>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -99,6 +104,10 @@ pub struct Lights<W: Wire> {
     pub rekordbox: Arc<AtomicBool>,
     /// The bulb's own lag past the network, in milliseconds.
     pub lead_ms: f64,
+    /// The home's key, every change signed with it.
+    pub key: SigningKey,
+    /// Where the finder asks: the house's broadcast address on WiZ's port.
+    pub find: Vec<SocketAddrV4>,
 }
 
 /// What a plan was made from, so a change of it is a new plan.
@@ -248,15 +257,37 @@ pub struct Sender {
     /// `None` for a timeline not yet begun, played from its start.
     made: u64,
     played: Option<Instant>,
+    key: SigningKey,
+    /// The bulbs refusing their changes, said once each.
+    refusing: BTreeSet<usize>,
+}
+
+/// The Unix second now: what a signature is stamped with.
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 impl Sender {
-    pub fn new(bulbs: usize, now: Instant) -> Sender {
+    pub fn new(bulbs: usize, now: Instant, key: SigningKey) -> Sender {
         Sender {
             gate: Gate::new(bulbs, RATE, BURST, now),
             health: Health::new(bulbs),
             made: 0,
             played: None,
+            key,
+            refusing: BTreeSet::new(),
+        }
+    }
+
+    /// Send `p` to bulb `i`, signed, at `addrs`' address for it; whether it
+    /// went.
+    fn send<W: Wire>(&self, wire: &mut W, addrs: &Addrs, i: usize, p: Pilot, ts: u64) -> bool {
+        match addrs.get(i).copied().flatten() {
+            Some(to) => wire.send(to, p.signed(&self.key, ts).as_bytes()),
+            None => false,
         }
     }
 
@@ -269,6 +300,8 @@ impl Sender {
         shared: &Shared,
         events: &Events,
     ) {
+        let addrs = shared.addrs.load_full();
+        let ts = unix_now();
         let timeline = shared.timeline.load_full();
         if timeline.made != self.made {
             // A plan made again: what the old one sent stands, and the new
@@ -288,7 +321,7 @@ impl Sender {
             match s.key {
                 true => {
                     if let Some(p) = self.gate.key(s.bulb, s.pilot, now) {
-                        wire.send(fixtures.bulbs[s.bulb].ip, p.message().as_bytes());
+                        self.send(wire, &addrs, s.bulb, p, ts);
                     }
                 }
                 false => self.gate.want(s.bulb, s.pilot),
@@ -296,14 +329,14 @@ impl Sender {
         }
         self.played = Some(now);
         for (i, p) in self.gate.due(now) {
-            if !wire.send(fixtures.bulbs[i].ip, p.message().as_bytes()) {
+            if !self.send(wire, &addrs, i, p, ts) {
                 self.gate.forget(i);
             }
         }
         // The bulbs, asked and timed.
         let (asked, died) = self.health.ask(now);
-        if let Some(i) = asked {
-            wire.send(fixtures.bulbs[i].ip, GET_PILOT.as_bytes());
+        if let Some(to) = asked.and_then(|i| addrs.get(i).copied().flatten()) {
+            wire.send(to, GET_PILOT.as_bytes());
         }
         let mut changed = false;
         if let Some(Change::Died(i)) = died {
@@ -314,15 +347,33 @@ impl Sender {
             changed = true;
         }
         while let Some((from, bytes)) = wire.recv() {
-            let Some(i) = fixtures.bulbs.iter().position(|b| b.ip == from) else {
+            let Some(i) = addrs.iter().position(|a| *a == Some(from)) else {
                 continue;
             };
-            if read(&bytes).is_err() {
+            let Ok(reading) = read(&bytes) else {
+                // A change refused: the bulb wants the home's key, or one that
+                // is not this. Said once, not once a beat.
+                if String::from_utf8_lossy(&bytes).contains("\"error\"") && self.refusing.insert(i)
+                {
+                    events.push(
+                        Kind::Fault,
+                        format!(
+                            "light {} refuses its changes: check the home's key",
+                            fixtures.bulbs[i].id
+                        ),
+                    );
+                }
+                continue;
+            };
+            if !String::from_utf8_lossy(&bytes).contains("getPilot") {
+                // A change's answer: it took it.
+                self.refusing.remove(&i);
                 continue;
             }
             let (rtt, change) = self.health.answered(i, now);
             if let Some(rtt) = rtt {
                 lock(&shared.leads).measured(i, rtt);
+                self.gate.check(i, &reading, now - rtt);
             }
             if let Some(Change::Back(_)) = change {
                 self.gate.forget(i);
@@ -352,6 +403,7 @@ impl<W: Wire + Send + 'static> Lights<W> {
             ))),
             dead: Arc::new(ArcSwap::from_pointee(Vec::new())),
             health_changed: Arc::new(AtomicU64::new(0)),
+            addrs: Arc::new(ArcSwap::from_pointee(vec![None; n])),
         };
         let Lights {
             fixtures,
@@ -363,8 +415,25 @@ impl<W: Wire + Send + 'static> Lights<W> {
             view,
             events,
             rekordbox,
+            key,
+            find: targets,
             ..
         } = self;
+        {
+            let (fixtures, addrs, dead, stop) = (
+                fixtures.clone(),
+                shared.addrs.clone(),
+                shared.dead.clone(),
+                stop.clone(),
+            );
+            let spawned = thread::Builder::new()
+                .name("zenj-lights-find".into())
+                .spawn(move || find::run(fixtures, targets, addrs, dead, stop));
+            if let Err(e) = spawned {
+                tracing::error!("lights: the finder did not start: {e}");
+                return;
+            }
+        }
         {
             let (fixtures, shared, rekordbox, stop) = (
                 fixtures.clone(),
@@ -375,7 +444,7 @@ impl<W: Wire + Send + 'static> Lights<W> {
             let spawned = thread::Builder::new()
                 .name("zenj-lights-send".into())
                 .spawn(move || {
-                    let mut s = Sender::new(fixtures.len(), Instant::now());
+                    let mut s = Sender::new(fixtures.len(), Instant::now(), key);
                     let mut next = Instant::now();
                     while !stop.load(Ordering::Relaxed) {
                         if rekordbox.load(Ordering::Relaxed) {
@@ -433,22 +502,27 @@ impl<W: Wire + Send + 'static> Lights<W> {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
-
     use super::*;
     use crate::deck::state::Deck;
     use crate::lights::cue::Cue;
-    use crate::lights::palette::HIT;
     use crate::lights::wire::Recorded;
 
-    const MAP: &str = "\
-bulbs:
-  - {id: t1, ip: 192.168.50.11, mac: m1, pos: 1, aim: floor}
-  - {id: t2, ip: 192.168.50.12, mac: m2, pos: 2, aim: wall}
-";
+    const PLAN: &str = r#"{"tracks":[{"id":"lounge"}],"spots":[
+      {"id":"1","track":"lounge","at":[800,200],"bulb":"wiz_000001"},
+      {"id":"2","track":"lounge","at":[800,800],"aim_target":"dining-table","bulb":"wiz_000002"}]}"#;
+    /// A hit, as a signed message spells it.
+    const HIT_PARAMS: &str = r#""r":255,"g":255,"b":255,"dimming":100,"sigTs""#;
 
     fn fixtures() -> Fixtures {
-        Fixtures::parse("lights.yaml", MAP).unwrap()
+        Fixtures::parse("room.json", PLAN).unwrap()
+    }
+
+    fn key() -> SigningKey {
+        SigningKey::parse("00112233445566778899aabbccddeeff").unwrap()
+    }
+
+    fn at(i: u8) -> SocketAddrV4 {
+        SocketAddrV4::new([192, 168, 50, 10 + i].into(), 38899)
     }
 
     fn playing(beat: f64) -> Snapshot {
@@ -481,10 +555,11 @@ bulbs:
             leads: Arc::new(Mutex::new(Leads::new(2, Duration::from_millis(30)))),
             dead: Arc::new(ArcSwap::from_pointee(Vec::new())),
             health_changed: Arc::new(AtomicU64::new(0)),
+            addrs: Arc::new(ArcSwap::from_pointee(vec![Some(at(1)), Some(at(2))])),
         }
     }
 
-    fn count(sent: &[(Ipv4Addr, String)], what: &str) -> usize {
+    fn count(sent: &[(SocketAddrV4, String)], what: &str) -> usize {
         sent.iter().filter(|(_, m)| m.contains(what)).count()
     }
 
@@ -524,16 +599,60 @@ bulbs:
         let mut p = Planner::new();
         p.director.cues(vec![(66.0, Cue::Hit)]);
         p.tick(t, &playing(64.0), &live(), true, &f, &sh, true);
-        let mut s = Sender::new(2, t);
+        let mut s = Sender::new(2, t, key());
         let mut w = Recorded::default();
         let events = Events::new();
         let hit_at = p.clock.time_of(66.0).unwrap() - Duration::from_millis(30);
         s.tick(hit_at - Duration::from_millis(1), &mut w, &f, &sh, &events);
-        let hit = HIT.message();
-        assert_eq!(count(&w.sent, &hit), 0, "not before its instant");
+        assert_eq!(count(&w.sent, HIT_PARAMS), 0, "not before its instant");
         s.tick(hit_at, &mut w, &f, &sh, &events);
-        assert_eq!(count(&w.sent, &hit), 2, "both bulbs, at once");
+        assert_eq!(count(&w.sent, HIT_PARAMS), 2, "both bulbs, at once");
         assert_eq!(count(&w.sent, "getPilot"), 1, "and one bulb asked");
+        assert!(
+            w.sent
+                .iter()
+                .filter(|(_, m)| m.contains("setPilot"))
+                .all(|(_, m)| m.contains("\"hmac\"")),
+            "every change signed"
+        );
+    }
+
+    /// **A bulb with no address yet is sent nothing**, and its state waits
+    /// for it to be found.
+    #[test]
+    fn a_bulb_not_found_is_sent_nothing() {
+        let t = Instant::now();
+        let (f, sh) = (fixtures(), shared());
+        sh.addrs.store(Arc::new(vec![Some(at(1)), None]));
+        let mut p = Planner::new();
+        p.tick(t, &playing(64.0), &live(), true, &f, &sh, false);
+        let mut s = Sender::new(2, t, key());
+        let mut w = Recorded::default();
+        s.tick(t, &mut w, &f, &sh, &Events::new());
+        assert!(w.sent.iter().all(|(to, _)| *to == at(1)));
+        assert!(!w.sent.is_empty());
+    }
+
+    /// **A bulb that refuses its changes is said once**, not once a beat.
+    #[test]
+    fn a_refusing_bulb_is_said_once() {
+        let t = Instant::now();
+        let (f, sh) = (fixtures(), shared());
+        let mut s = Sender::new(2, t, key());
+        let mut w = Recorded::default();
+        let events = Events::new();
+        let refused = br#"{"method":"setPilot","env":"pro","error":{"code":-32605,"message":"Security error"}}"#;
+        for _ in 0..3 {
+            w.answers.push_back((at(1), refused.to_vec()));
+        }
+        s.tick(t, &mut w, &f, &sh, &events);
+        let said: Vec<String> = events
+            .since(0, 10)
+            .into_iter()
+            .map(|e| e.text)
+            .filter(|t| t.contains("refuses"))
+            .collect();
+        assert_eq!(said, ["light 1 refuses its changes: check the home's key"]);
     }
 
     /// **A bulb's answer leads it by its round trip.**
@@ -541,13 +660,13 @@ bulbs:
     fn an_answer_times_its_bulb() {
         let t = Instant::now();
         let (f, sh) = (fixtures(), shared());
-        let mut s = Sender::new(2, t);
+        let mut s = Sender::new(2, t, key());
         let mut w = Recorded::default();
         let events = Events::new();
         s.tick(t, &mut w, &f, &sh, &events);
         w.answers.push_back((
-            "192.168.50.11".parse().unwrap(),
-            br#"{"result":{"state":true}}"#.to_vec(),
+            at(1),
+            br#"{"method":"getPilot","result":{"state":true}}"#.to_vec(),
         ));
         s.tick(t + Duration::from_millis(40), &mut w, &f, &sh, &events);
         assert_eq!(

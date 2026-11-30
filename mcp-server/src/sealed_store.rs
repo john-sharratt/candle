@@ -31,7 +31,7 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 
 /// The id that carries `session`: a random part, so two sessions of one
 /// person and client differ, and the session itself.
-fn seal(session: &Session) -> anyhow::Result<String> {
+pub(crate) fn seal(session: &Session) -> anyhow::Result<String> {
     Ok(format!(
         "{}-{}",
         random_token(),
@@ -40,7 +40,7 @@ fn seal(session: &Session) -> anyhow::Result<String> {
 }
 
 /// The session `id` carries.
-fn unseal(id: &str) -> Option<Session> {
+pub(crate) fn unseal(id: &str) -> Option<Session> {
     let (_, sealed) = id.rsplit_once('-')?;
     serde_json::from_slice(&unhex(sealed)?).ok()
 }
