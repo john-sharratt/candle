@@ -544,14 +544,15 @@ of a fourth kind. They run on BlackWorld only.
 - **Mounted while a call is awake, as a guest.**
   - It mounts through `open` and `mount` (§6), with quantized, twinned weights, when a
     call wakes and finds it unmounted.
-  - It stands on the **voice block**, not on KV regions: the expert zone's rightmost
-    slots, set aside at boot, ordinary expert slots while it is unmounted and lent to
-    it while mounted (`WeightZone::lend` / `return_lent`). The block is at the right
-    edge physically but ranks after every other slot, so the free list fills it last,
-    the pinned rows never land in it, and a retraction parks a hot expert there only
-    when nothing else is free. Every floor counts it. Lending keeps the few block
-    experts hotter than something outside, drops the rest, and observes the live
-    table's reclaim rule (§11, `expert_lre/reclaim.rs`).
+  - It stands on the **voice block**, not on KV regions: expert slots `[P, P + N)`,
+    directly above the pinned rows, set aside at boot. It is ordinary expert slots
+    while the parasite is unmounted and lent to it while mounted
+    (`WeightZone::lend` / `return_lent`). It lies in the zone's fixed prefix: both
+    floors are `N` higher, so no retraction reaches it. Allocation, retraction and
+    the temperature gradient are unchanged. Lending moves the block's hottest experts
+    onto colder ones' slots, drops the rest, and observes the live table's reclaim
+    rule (§11, `expert_lre/reclaim.rs`). While lent, the block is a gap the zone's
+    algorithms pass over.
   - While any call is awake, it holds its ground, quiet or not: weights, graphs, rings,
     and a fixed number of call slots. No cooldown runs and no rung takes it.
   - So the card alternates between a call and the primary's inference by time, with no

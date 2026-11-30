@@ -7,8 +7,9 @@
 
 The voice parasite (Mimi, the PersonaPlex front end, the Kyutai transcriber) does not
 stand on the KV side of the span at all. At boot on BlackWorld, the expert zone sets
-aside its **rightmost slots** as the **voice block**, one contiguous stretch at the
-span's right edge, ~7.6 GiB.
+aside the **voice block**, one contiguous ~7.6 GiB stretch inside the part of the
+zone no retraction ever reaches: directly to the left of the pinned rows, at the
+span's right edge (§3.0).
 - **While the voice models are unmounted,** the block is ordinary expert slots and
   the cache fills it like any other.
 - **While they are mounted,** the zone lends the block to the parasite. Its experts
@@ -101,48 +102,55 @@ right edge. Three rules rest on it:
   collects at the floor end, which keeps each retraction cheap
   (`archived/elastic_vram_partition.md`, "Why the gradient emerges").
 
-So slots `[0, N)`, the physical right edge, are the zone's **most stable ground**:
-the pinned rows and the experts that have survived longest. Lending them as they
-are would mean relocating the pinned set, which has nowhere else to go, and the
-hottest experts the cache holds. Every lend would tear the gradient down from its
-stable end.
+**The zone already has a part that never moves.** A retraction takes a suffix and
+stops at a floor, so the prefix below the floor is physically fixed for the process:
+- **Serving,** the floor is `minimum_resident_slots` = the pinned rows plus one
+  working layer plus one, `(PINNED_LAYERS + 1) · E + 1` (`cache/policy.rs:147-149`,
+  `construction.rs:96`);
+- **Paused,** for a guest drain, it is the pinned rows alone, `P = PINNED_LAYERS · E`
+  (`ZoneFloor::Paused`, `bookkeeping.rs:249-252`).
 
-**The block is therefore physically at the right edge and logically at the top.**
-Its addresses are `[0, N)`, so it never meets the KV boundary. In every ordering the
-zone makes, it ranks **after** every other slot, as if it were the volatile margin:
-- **The free list is ordered by rank.** The key is `(in_block, index)`, not
-  `index`, so `alloc` hands out every non-block slot, rightmost first, before any
-  block slot. The startup fill, and therefore the pinned rows, land at `[N, N + P)`.
-  The block takes only what is filled last: the final rounds of the spread deal, the
-  least valuable startup experts.
-- **A retraction's destinations go by rank.** A hot doomed expert moves to the
-  lowest-*ranked* free survivor, a non-block slot, before a block slot. A hot expert
-  is never parked in the block when there is room elsewhere.
-- **Diagnostics go by rank.** `score_weighted_mean_index` measures the gradient
-  over ranks, so a healthy zone still reads hot toward rank 0.
+**The block goes into that fixed part, directly above the pinned rows:** slots
+`[P, P + N)`. Its geometry is then exactly what every rule above already assumes:
 
-Rank changes nothing about *who* is evicted. That stays temperature, as it always
-has: "position decides where, temperature decides who" (`bookkeeping.rs:191-192`).
+| Slots | What | Moves? |
+|---|---|---|
+| `[0, P)` | the pinned rows, filled first and whole, as today | never |
+| `[P, P + N)` | **the voice block** | never |
+| `[P + N, P + N + E + 1)` | the working layer the serving floor keeps | only in a drain |
+| `[P + N + E + 1, capacity)` | the elastic margin the KV boundary trades | as today |
 
-**The geometry stays physical.** Capacity, `slot_base`, the frontier the KV side is
-told (`frontier`, `frontier_for_capacity`) and a retraction's doomed suffix are all
-physical indices, unchanged. The owner check's address decode
-(`moe_bucketize_live.cuh:70-72`) is physical and unchanged too.
+- **The floors grow by `N` and nothing else changes.** The serving floor is
+  `minimum_resident_slots + N`, and the paused floor is `P + N`. Both are the
+  counts each floor already is, with the block counted in them. `retract_to`,
+  `retract_within`, `grow_to`, `alloc`, the startup fill and the temperature
+  gradient are untouched. Each still sees one array, indexed from the right, with a
+  fixed prefix and a moving suffix.
+- **Why above the pinned rows, not above the working layer.** The guest drain's
+  paused floor gives up the working layer and keeps only the pinned rows. With the
+  block above the working layer, a paused retraction would have to stop above the
+  block, and the drain would lose the working layer's ~1.3 GiB of concession on
+  Flash-Next (512 experts a layer at ~2.5 MiB). Directly above the pinned rows, the
+  drain concedes exactly what it concedes today.
+- **The pinned rows stay where they are.** The startup fill still puts them at
+  `[0, P)`: they are first in fill order (`vram_startup_set`), and alloc takes the
+  lowest free index. The block then takes the first rounds of the spread deal, which
+  are ordinary evictable experts with pack or warm copies.
+- **The block is good ground while it is the cache's.** It sits in the stable end, so
+  the experts the gradient settles there are the long-lived ones, as anywhere in the
+  fixed prefix. Returned after a call, its slots are the lowest free indices, so the
+  next misses refill it first, and the gradient re-sorts it by survival.
 
-**Every floor counts the block.** A retraction takes the physical suffix, and the
-pinned set now stands at `[N, N + P)`. So a floor that does not count the block
-would let a retraction reach the pinned rows and park them in the block:
-- `min_capacity` is `N + floor` while a block exists, lent or not;
-- `ZoneFloor::Paused`, the guest drain's floor, is `N + pinned_slots`
-  (`bookkeeping.rs:249-252`);
-- the drain's below-floor concession (`retract_within` from
-  `concede_for_guest`) never goes below `N + pinned_slots`.
+**The geometry is physical throughout.** `slot_base`, the frontier the KV side is
+told (`frontier`, `frontier_for_capacity`) and a retraction's doomed suffix are
+unchanged. So is the owner check's address decode (`moe_bucketize_live.cuh:70-72`).
 
 ### 3.1 Where and how big
 
-- **Where:** expert slots `[0, N)`, the bytes `[span_end − N·slot_bytes, span_end)`.
-  One contiguous stretch, so the parasite's placements are one run and none crosses
-  a boundary (`ground.rs` `Bump`).
+- **Where:** expert slots `[P, P + N)`, the bytes
+  `[span_end − (P + N)·slot_bytes, span_end − P·slot_bytes)`. One contiguous stretch,
+  so the parasite's placements are one run and none crosses a boundary (`ground.rs`
+  `Bump`).
 - **How big:** `N = ⌈voice ground ÷ slot_bytes⌉`, with the voice ground read from
   the voice pack's tensor table plus the call slots and activations (`npcd_discord_voice.md`
   §6.3, ~7.6 GiB).
@@ -150,32 +158,39 @@ would let a retraction reach the pinned rows and park them in the block:
   parasite (BlackWorld only), before the first forward. It is part of the zone from
   then on.
 
-### 3.2 Unmounted: the block is the cache's, last
+### 3.2 Unmounted: the block is the cache's
 
-The block's slots are on the zone's free list, ranked after every other slot
-(§3.0). The cache fills them only once the rest of the zone is full, and a slot
-freed in the block is refilled only when no other slot is free. On a card the
-working set fills, the block holds the cache's least-valued experts: whatever lands
-last, and whatever the eviction policy leaves there because nothing colder stood
-elsewhere.
+The block's slots are ordinary slots on the zone's free list. Nothing about the
+expert cache differs from a card with no voice parasite, except that its floors are
+`N` slots higher.
 
 ### 3.3 Mounting: the zone lends the block
 
-`WeightZone::lend(N)` answers a plan of the same shape a retraction answers
-(`RetractPlan`, `weight_zone.rs:137-158`), with the block as the doomed set instead
-of a suffix. It also takes the block off the free list and out of the zone's
-available slots:
-- **relocate:** a block expert hotter than the coldest displaceable expert outside
-  the block moves there, hottest first, and into free non-block slots before that;
+`WeightZone::lend()` answers a plan of the same shape a retraction answers
+(`RetractPlan`, `weight_zone.rs:137-158`), with the block's occupied slots as the
+doomed set instead of a suffix, traded by the same loop and the same keep key
+(`retract_zone`'s key: pinned first, then the score scaled by the reload tier,
+`bookkeeping.rs:257-273`):
+- **relocate:** the block's hottest experts move to free slots outside it, then onto
+  the slots of colder displaceable experts outside it, hottest first;
 - **displace:** those colder experts are dropped first;
 - **evict:** the rest of the block's experts are dropped. No pinned expert is ever
   in the block (§3.0), so every one of them has a pack or warm copy, and a drop costs
   a later reload and nothing else.
 
-Because the block ranks last, a lend mostly evicts and rarely relocates. The trade
-is the one a retraction already makes at the floor end, with the same key
-(`retract_zone`'s keep key: pinned first, then the score scaled by the reload tier,
-`bookkeeping.rs:257-273`).
+So the cache keeps its hottest experts and loses its coldest, wherever they stood.
+That is the same set a retraction of `N` slots would leave. The price of the block
+being stable ground is copies: up to `N` slots at ~2.5 MiB, ~7.6 GiB at the card's
+bandwidth, ~10 ms on the copy stream, run between forwards as a retraction's are.
+
+**The lent block is a gap in the index space.** `lend` marks its slots occupied with
+no tenant and not live. So:
+- `alloc` never hands one out, since they are off the free list;
+- a retraction's destination search (`!occupied`) and displacement search (occupied
+  and `displaceable`, which needs a key) both pass over them;
+- a retraction's free-list rebuild (`weight_zone.rs:535-540`) leaves them off.
+
+Every algorithm then runs over the zone with the gap in it, unchanged.
 
 The cache carries the plan out as it carries out a retraction:
 1. **The copies** run on the expert pipeline, between forwards.
@@ -191,9 +206,8 @@ Then the parasite's weights are copied in through the staging pair, ~1.7 s for
 ### 3.4 Unmounting: the block goes back
 
 The parasite drops its views, `readonly_regions` releases the block, and
-`WeightZone::return_lent()` puts `[0, N)` back on the free list, ranked last as
-always, and into the zone's available slots. The cache refills them only as the
-rest of the zone fills.
+`WeightZone::return_lent()` marks `[P, P + N)` free and puts them back on the free
+list. They are among the lowest free indices, so the next misses take them first.
 
 ### 3.5 Its addresses never change
 
@@ -205,21 +219,19 @@ The block is at the same addresses for the life of the process, so:
 
 ### 3.6 What the boundary may not do
 
-- **A retraction may not reach the block or the pinned rows.** Retractions take a
-  physical suffix at the floor end. With the floors of §3.0 counting the block,
-  `retract_to` and `retract_within` clamp at `N` plus the floor they are given, lent
-  or not.
+- **A retraction may not reach the block.** Retractions take a physical suffix and
+  clamp at their floor, and both floors count the block (§3.0), lent or not. A block
+  that a retraction could reach while unlent might be gone when a call needs it.
 - **`SlotIntegrity`** (`expert_lre/slot_integrity.rs`) checks the zone's resident
-  slots. While the block is lent it holds no expert, so the checks skip `[0, N)`.
-  `readonly_regions` covers it instead.
+  slots. While the block is lent it holds no expert, so the checks skip
+  `[P, P + N)`. `readonly_regions` covers it instead.
 
 ### 3.7 What the KV side gives up
 
-Nothing it can use. The KV side buys ground from the floor end of the zone, and the
-zone never retracts below its own floor. On BlackWorld that floor is far above `N`
-slots from the right edge, so the block is ground the KV side never reaches in
-practice. A KV side that would need the zone below `N` plus its floor is refused at
-the floor, as it is today.
+`N` slots of reach, always. The serving floor is `N` higher, so the KV side can take
+the zone down to `minimum_resident_slots + N` and no further, call or no call. On a
+72 GB card that is 7.6 GiB of a reach that is otherwise tens of gigabytes, and a
+KV side short of it is refused at the floor, as it is today.
 
 ## 4. What it costs Zen
 
@@ -260,21 +272,20 @@ With no call awake, duty is zero and both are the identity.
 
 ## 6. Tests
 
-- **Rank:** on a zone with a block, `alloc` hands out every non-block slot, lowest
-  index first, before the first block slot. The startup set's pinned rows land at
-  `[N, N + P)`. A retraction relocates a hot doomed expert into a free non-block
-  slot while one exists, and into a block slot only after.
-- **Floors:** `min_capacity`, `ZoneFloor::Paused` and the drain's concession each
-  stop at `N` plus their own floor, so no retraction reaches a pinned expert.
-- **Lend:** a zone with the block full of experts of known heat answers a plan
-  that moves the hottest into free slots above it, displaces the coldest above,
-  evicts the rest, and leaves `[0, N)` off the free list and out of capacity.
-  Asserted against raw slot indices.
-- **Return:** `[0, N)` is back on the free list, and the next allocations take it
-  first.
-- **A lend touches no pinned expert.** On a zone straight from the startup fill,
-  with every score at its starting value, it relocates nothing and evicts the
-  block's experts: none is hotter than a displaceable expert outside it.
+- **Layout:** the startup fill puts the pinned rows at `[0, P)` and the block's
+  first tenants at `[P, P + N)`, exactly as a zone without a block fills those
+  indices.
+- **Floors:** a serving retraction stops at `minimum_resident_slots + N`, a paused
+  one at `P + N`, lent or not, so no retraction reaches the block.
+- **Lend:** a zone with the block full of experts of known heat answers a plan that
+  moves the hottest into free slots outside it, then onto the coldest displaceable
+  ones outside it, evicts the rest, and leaves `[P, P + N)` off the free list, not
+  live and with no tenant. Asserted against raw slot indices. No pinned expert
+  appears in the plan.
+- **The gap:** while lent, `alloc` never returns a block slot, and a retraction
+  neither relocates into one nor displaces one.
+- **Return:** `[P, P + N)` is back on the free list, and the next allocations take
+  it first.
 - **Reclaim:** the block is handed to the parasite only once every retargeted
   entry's row is reclaimable, as `reclaim.rs`'s tests drive it.
 - **Accounting:** `WeightZoneStats` and the effective weight zone fall by exactly

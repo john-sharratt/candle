@@ -485,8 +485,8 @@ while it has draws.**
   BlackWorld, through the parasite engine (`parasite_model.md` §6: `open`, then
   `mount`). `open` runs at npcd's start on BlackWorld and holds only the model's
   permanent host-side parts.
-- **Where it stands: the voice block.** At boot the expert zone sets aside its
-  rightmost slots, one contiguous ~7.6 GiB stretch at the span's right edge
+- **Where it stands: the voice block.** At boot the expert zone sets aside one
+  contiguous ~7.6 GiB stretch directly above its pinned rows, at the span's right edge
   (`docs/voice_ground_compaction.md` §3). Unmounted, the block is ordinary expert
   slots. Mounted, the zone lends it to the parasite. The KV side never sees it, and
   its addresses are the same at every mount.
@@ -498,11 +498,12 @@ while it has draws.**
   Nothing is allocated when a call wakes or sleeps while the mount stands: a call takes
   a slot and resets it.
 - **When it mounts.** At the first call to wake (below) that finds it unmounted:
-  1. **The zone lends the block** (`WeightZone::lend`). The block sits at the span's
-     right edge but ranks last in the zone's order, so it is filled last and holds the
-     cache's least-valued experts, never a pinned one. A block expert hotter than a
-     colder one outside moves there; the rest are dropped, each with its copy in the
-     pack or the warm tier.
+  1. **The zone lends the block** (`WeightZone::lend`). The block is slots
+     `[P, P + N)`, directly above the pinned rows in the part of the zone no
+     retraction reaches; both floors are `N` higher to keep it there. Its hottest
+     experts move onto colder ones' slots outside it, and the rest are dropped, each
+     with its copy in the pack or the warm tier. While lent it is a gap in the slot
+     array that every zone algorithm passes over unchanged.
      The live table is retargeted, and the block is the parasite's once no
      invocation that could have read its old addresses is still running
      (`expert_lre/reclaim.rs`). The copies run between forwards, so a mount never
@@ -645,10 +646,11 @@ The per-call state is the front end's K/V: 32 layers at d = 4096 over a context 
 format, which the call slots use. The context length and the transcriber's own
 state are checked at the port (`docs/voice_ground_compaction.md` §7).
 
-- **Where it comes from:** the voice block, the expert zone's rightmost slots, set
-  aside at boot (`docs/voice_ground_compaction.md` §3). The zone is smaller by the
-  block while a call is awake and through the cooldown after, and whole again once the
-  mount goes. The KV side never reaches that far into the zone, so it loses nothing.
+- **Where it comes from:** the voice block, slots directly above the expert zone's
+  pinned rows, set aside at boot (`docs/voice_ground_compaction.md` §3). The zone is
+  smaller by the block while a call is awake and through the cooldown after, and whole
+  again once the mount goes. The KV side's reach into the zone is `N` slots shorter,
+  call or no call.
 - **What Zen pays while mounted:** on 72 GB that is a few percent of Flash-Next's expert
   working set. Build step 3 measures Zen's decode rate with and without the ground
   taken, and it is reported beside the gate.
@@ -922,8 +924,8 @@ Each step ends with its tests and, where named, its measurement.
   is.** While a person is in the channel it holds its ground, quiet or not, so the call
   and Zen's inference alternate by time with no weight moved. It has its own stream and
   graph, gated at 60 ms (§6.1–§6.3).
-- **It stands on the voice block,** the expert zone's rightmost slots, set aside at
-  boot: expert slots while it is unmounted, lent to it while mounted. The KV side
+- **It stands on the voice block,** expert slots directly above the pinned rows, set
+  aside at boot: expert slots while it is unmounted, lent to it while mounted. The KV side
   never sees it, so it never pins the frontier or meets compaction, and its addresses
   never change (`docs/voice_ground_compaction.md`).
 - **Dormant when Zen is alone, unmounted after the cooldown.** A call with no person in
