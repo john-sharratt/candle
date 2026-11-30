@@ -474,6 +474,27 @@ pub enum BridgeCall {
         #[serde(default)]
         args: std::collections::BTreeMap<String, String>,
     },
+    /// What this agent's build can work ([`effector_bridge::abilities`]),
+    /// answered in [`Bridged::abilities`]. A member sends a device call only to
+    /// an agent declaring the ability it needs ([`BridgeCall::needs`]); an
+    /// agent built before this call refuses it, and so declares nothing.
+    Abilities,
+}
+
+impl BridgeCall {
+    /// The ability an agent must declare to be sent this call; `None` for a
+    /// call that is no device's — a machine's own checks, which go to the
+    /// agent on that machine, and the asking itself.
+    pub fn needs(&self) -> Option<String> {
+        let ability = match self {
+            BridgeCall::Work { profile, .. } | BridgeCall::Pair { profile, .. } => {
+                effector_bridge::needed_for(profile)?
+            }
+            BridgeCall::Wake { .. } => effector_bridge::abilities::WAKE,
+            BridgeCall::Checks | BridgeCall::Check { .. } | BridgeCall::Abilities => return None,
+        };
+        Some(ability.to_string())
+    }
 }
 
 /// What a [`BridgeCall`] came to: whether the device did it, and the line the
@@ -491,6 +512,10 @@ pub struct Bridged {
     /// other call.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<crate::checks::CheckLine>,
+    /// What the agent's build can work, for a [`BridgeCall::Abilities`] —
+    /// empty for every other call.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub abilities: Vec<String>,
 }
 
 impl Bridged {
@@ -501,6 +526,7 @@ impl Bridged {
             line: line.into(),
             creds: Default::default(),
             checks: Vec::new(),
+            abilities: Vec::new(),
         }
     }
 
@@ -511,6 +537,7 @@ impl Bridged {
             line: line.into(),
             creds: Default::default(),
             checks: Vec::new(),
+            abilities: Vec::new(),
         }
     }
 }
@@ -539,6 +566,12 @@ pub async fn bridge_here(call: &BridgeCall, agent_dir: &std::path::Path) -> Brid
                 Ok(report) => Bridged::did(report),
                 Err(why) => Bridged::refused(why),
             }
+        }
+        BridgeCall::Abilities => {
+            return Bridged {
+                abilities: effector_bridge::abilities(),
+                ..Bridged::did("What this agent can work.")
+            };
         }
         BridgeCall::Work {
             profile,
@@ -913,5 +946,63 @@ mod tests {
             json!({ "from": 9, "data": "b2sK4oA=", "size": 14, "ended": false })
         );
         assert_eq!(chunk.bytes().unwrap(), bytes);
+    }
+
+    /// **The question of what an agent can work is these bytes, and its
+    /// answer lists them** — while every other answer carries no list.
+    #[test]
+    fn the_abilities_call_and_answer_are_their_json() {
+        assert_eq!(
+            serde_json::to_string(&BridgeCall::Abilities).unwrap(),
+            r#"{"do":"abilities"}"#
+        );
+        let answer = Bridged {
+            abilities: vec!["wiz-signed".into(), "wake".into()],
+            ..Bridged::did("What this agent can work.")
+        };
+        assert_eq!(
+            serde_json::to_value(&answer).unwrap(),
+            json!({ "ok": true, "line": "What this agent can work.",
+                    "abilities": ["wiz-signed", "wake"] })
+        );
+        assert_eq!(
+            serde_json::to_value(Bridged::did("done")).unwrap(),
+            json!({ "ok": true, "line": "done" })
+        );
+    }
+
+    /// **A device call needs the ability of its device's kind** — a WiZ bulb
+    /// an agent that signs — and a machine's own checks, or the question
+    /// itself, need none.
+    #[test]
+    fn a_device_call_needs_its_kinds_ability() {
+        let work = |profile: &str| BridgeCall::Work {
+            profile: profile.into(),
+            name: "spot 1".into(),
+            address: "192.168.1.54".into(),
+            action: "on".into(),
+            args: serde_json::Map::new(),
+        };
+        assert_eq!(work("wiz").needs().as_deref(), Some("wiz-signed"));
+        assert_eq!(work("sonos").needs().as_deref(), Some("sonos"));
+        assert_eq!(work("toaster").needs(), None);
+        let wake = BridgeCall::Wake {
+            name: "pc".into(),
+            mac: "01:02:03:04:05:06".into(),
+        };
+        assert_eq!(wake.needs().as_deref(), Some("wake"));
+        let pair = BridgeCall::Pair {
+            profile: "androidtv".into(),
+            address: "192.168.0.214".into(),
+            code: None,
+        };
+        assert_eq!(pair.needs().as_deref(), Some("androidtv"));
+        assert_eq!(BridgeCall::Checks.needs(), None);
+        assert_eq!(BridgeCall::Abilities.needs(), None);
+        let check = BridgeCall::Check {
+            name: "disk".into(),
+            args: BTreeMap::new(),
+        };
+        assert_eq!(check.needs(), None);
     }
 }

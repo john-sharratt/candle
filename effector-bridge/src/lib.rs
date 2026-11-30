@@ -19,13 +19,17 @@
 //! - [`profile`] — one module per kind of device the world can work, each thin
 //!   on top of [`proto`].
 //! - [`work`] — the one abstraction a caller reaches any device through.
+//! - [`abilities`] — what a build can work, as an agent declares it, and what
+//!   each call needs.
 
+pub mod abilities;
 pub mod finding;
 pub mod profile;
 pub mod proto;
 pub mod scope;
 pub mod work;
 
+pub use abilities::{abilities, needed_for};
 pub use finding::{profile_of, Finding};
 pub use scope::{in_house, nets, LocalNet};
 pub use work::{profile_act, wake, work};

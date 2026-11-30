@@ -436,6 +436,19 @@ device's world part (`keep_earned`), so every later command carries it and the s
 never holds a secret. Once begun, a Google TV is offered only `pair_code` until it finishes —
 re-beginning would orphan the open session and show a fresh code.
 
+**A device call goes only to an agent that can do it.** Every in-network agent reaches the
+same devices, but not every agent's build can work every device: one built before WiZ signing
+sends a change unsigned, and the bulb refuses it. So each agent declares what its build can
+work — `BridgeCall::Abilities`, answered from `effector_bridge::abilities`: each profile's
+ability (`wiz-signed` for a WiZ bulb, the profile's name for the rest) and `wake` — and the
+member sends a device call that names no agent to a ready one declaring the ability the call
+needs (`agent::able`), a regular agent before a standby one, then the least loaded. It asks
+each agent once per build. An agent built before the question refuses it, and so declares
+nothing and is never sent a device call. A profile's ability is renamed whenever what working
+it takes changes, so an agent behind that change is passed over rather than trusted. With no
+agent declaring it, the act is refused and says so. A machine's own checks name their agent and
+are not chosen this way.
+
 The house as a whole — every device of the room at once, and the decks — is set by Zen's
 `house_mode` act, from the house's table in the mind (`docs/house_modes.md`).
 

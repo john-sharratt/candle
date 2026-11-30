@@ -38,6 +38,7 @@ use hyper_util::rt::TokioIo;
 use serde::de::DeserializeOwned;
 use zend_vfs::{FetchBundle, JobStatus, PushResult, RemoteRefs, RunOutcome};
 
+use crate::able::{candidates, choose, Declared};
 use crate::jobs::{JobError, Jobs, MAX_WAIT};
 use crate::member::{capacity, node_in, APP};
 use crate::overlay::{Missing, MISSING};
@@ -95,6 +96,9 @@ pub struct Agents {
     member: Option<Arc<AppMember>>,
     /// The agent in this process, reached only while cut off.
     in_process: Option<Arc<Jobs>>,
+    /// What each agent declared it can work, so a device call goes to one
+    /// that can ([`able`](crate::able)).
+    declared: Arc<Declared>,
 }
 
 /// One job's request: where it goes and what the gateway routes it by.
@@ -114,6 +118,7 @@ impl Agents {
         Agents {
             member: Some(member),
             in_process,
+            declared: Arc::default(),
         }
     }
 
@@ -130,6 +135,7 @@ impl Agents {
         Agents {
             member: None,
             in_process: Some(jobs),
+            declared: Arc::default(),
         }
     }
 
@@ -288,10 +294,11 @@ impl Agents {
         Ok(self.bridge_on(call, None).await?.0)
     }
 
-    /// Run a [`BridgeCall`] on agent `to` (or any ready one when `None`), and
-    /// also return the agent that served it. Pairing uses this: its first call
-    /// goes anywhere and records the agent that holds the session; its second
-    /// call pins to that same agent, since the session lives only there.
+    /// Run a [`BridgeCall`] on agent `to`, or when `None` on a ready agent
+    /// declaring the ability the call needs ([`BridgeCall::needs`]), and also
+    /// return the agent that served it. Pairing uses this: its first call goes
+    /// to any able agent and records the one that holds the session; its
+    /// second call pins to that same agent, since the session lives only there.
     pub async fn bridge_on(
         &self,
         call: &BridgeCall,
@@ -300,6 +307,10 @@ impl Agents {
         if let Some(jobs) = self.local() {
             return Ok((bridge_here(call, jobs.checkouts().jobs_dir()).await, None));
         }
+        let to = match (to, call.needs()) {
+            (None, Some(need)) => Some(self.able(&need).await?),
+            (to, _) => to,
+        };
         let body = serde_json::to_vec(call).map_err(|e| AgentError::Transport(e.to_string()))?;
         let (at, bytes) = self
             .call(Call {
@@ -316,6 +327,42 @@ impl Agents {
         let bridged =
             serde_json::from_slice(&bytes).map_err(|e| AgentError::Transport(e.to_string()))?;
         Ok((bridged, at))
+    }
+
+    /// A ready agent declaring `need`, asking each agent not yet asked on the
+    /// build it runs what it can work. An agent whose build cannot answer
+    /// declares nothing; one that could not be reached is asked again next
+    /// time.
+    async fn able(&self, need: &str) -> Result<u64, AgentError> {
+        let ready = candidates(&self.listing().await?);
+        for c in &ready {
+            if self.declared.of(c.node, &c.build).is_some() {
+                continue;
+            }
+            match self.declared_by(c.node).await {
+                Ok(abilities) => self.declared.keep(c.node, c.build.clone(), abilities),
+                Err(AgentError::Refused { .. }) => {
+                    self.declared.keep(c.node, c.build.clone(), Vec::new())
+                }
+                Err(e) => tracing::debug!(node = %format!("{:016x}", c.node), error = %e,
+                    "an agent could not say what it can work"),
+            }
+        }
+        choose(&ready, &self.declared, need).ok_or_else(|| {
+            AgentError::NoAgent(format!(
+                "no agent in the house can do it: none of the {} ready declares `{need}`",
+                ready.len()
+            ))
+        })
+    }
+
+    /// What agent `node` declares it can work.
+    async fn declared_by(&self, node: u64) -> Result<Vec<String>, AgentError> {
+        let body = serde_json::to_vec(&BridgeCall::Abilities).expect("a call serialises");
+        let bridged: Bridged = self
+            .ask(Method::POST, node, "/v1/bridge".into(), body)
+            .await?;
+        Ok(bridged.abilities)
     }
 
     pub async fn run(
