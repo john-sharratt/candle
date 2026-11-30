@@ -3,6 +3,9 @@
 //! when the call starts and closed when it ends, then kept as a closed group
 //! is. Its id is its seat's, so a call finds its thread with no record of its
 //! own, and the bot leaving and rejoining the channel is the same thread.
+//! While its call stands it is never one of the quiet groups a world forgets:
+//! a room nobody has spoken in for a while is still a room someone can speak
+//! into.
 
 use super::thread::Kind;
 use super::{Threads, Who};
@@ -10,6 +13,11 @@ use super::{Threads, Who};
 /// The thread of the call in voice channel `channel` of server `guild`.
 pub fn call_id(guild: u64, channel: u64) -> String {
     format!("call:{guild}:{channel}")
+}
+
+/// Whether thread `id` is a call's.
+pub fn is_call(id: &str) -> bool {
+    id.starts_with("call:")
 }
 
 impl Threads {
@@ -41,7 +49,7 @@ mod tests {
     use std::slice;
 
     use super::*;
-    use crate::sim::phone::Said;
+    use crate::sim::phone::{Said, KEEP_GROUPS};
 
     /// **A call's thread is its seat's**: opened once under its seat's id,
     /// not standing; a member joins at its end; closed and opened again, it is
@@ -78,5 +86,24 @@ mod tests {
         );
         assert_eq!(t.messages.len(), 1, "what was said is kept");
         assert_eq!(threads.len(), 1);
+    }
+
+    /// **A standing call is never forgotten as a quiet group**: with a world's
+    /// fill of groups opened after it, the open call stays and the quietest
+    /// other group goes; once closed, it is a group like any other.
+    #[test]
+    fn an_open_call_outlives_the_quiet_groups() {
+        let mut threads = Threads::new();
+        let zen = Who::new("npc-1", "Zen");
+        let call = threads.open_call(600, 610, "call", slice::from_ref(&zen));
+        let first = threads.open_group("g0", slice::from_ref(&zen));
+        for i in 1..=KEEP_GROUPS {
+            threads.open_group(&format!("g{i}"), slice::from_ref(&zen));
+        }
+        assert!(threads.get(&call).is_some(), "the open call stays");
+        assert!(threads.get(&first).is_none(), "the quietest group went");
+        threads.close(&call);
+        threads.open_group("one more", slice::from_ref(&zen));
+        assert!(threads.get(&call).is_none(), "a closed call is a group");
     }
 }
