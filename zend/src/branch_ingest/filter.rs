@@ -5,18 +5,29 @@ use super::ignore::Ignore;
 use crate::memory_paths::{is_conversation, is_memory_repo, owner, Owner};
 use crate::repo_scan::types::Language;
 
-/// The largest file an ingest layer reads: 512 KiB.
+/// The largest file an ingest layer reads: 256 KiB.
 ///
 /// Profiled over every file the workspace's ingest admits (8,541 on
-/// 2026-12-01): the hand-written ones top out at
-/// `zend/examples/calibrate_alignment.rs` (450 KB), then the design documents
-/// (`docs/replicated_substrate.md`, 400 KB; the paper,
-/// `docs/unbounded_agents.md`, 204 KB). Above them sit only data that is text
-/// by extension: the voice front end's speech-dialogue fixture (976 KB, 57K
-/// lines of numbers, ~20 minutes of a member's ingest), SASS listings
-/// (2.3–2.8 MB) and a 13 MB JSON data file. Reading one buys a summary of
-/// numbers nobody asks about at the cost of minutes to hours of ingest.
-pub const MAX_FILE_BYTES: u64 = 512 * 1024;
+/// 2026-12-01), the cap keeps out eight, in bytes:
+///
+/// | Bytes | File (candle) |
+/// |---:|---|
+/// | 999,698 | `candle-transformers/src/models/moshi/fixtures/speech_dialogue.json` |
+/// | 461,053 | `zend/examples/calibrate_alignment.rs` |
+/// | 409,251 | `docs/replicated_substrate.md` |
+/// | 346,646 | `zend/web/index.html` |
+/// | 325,501 | `candle-nn/src/kv_cache/chunked/sampled_selection/tests/projection.rs` |
+/// | 313,728 | `candle-nn/src/kv_cache/chunked/tests/kv_selection_tests.rs` |
+/// | 313,185 | `candle-nn/src/kv_cache/chunked/sampled_selection/tests/projection_tables.rs` |
+/// | 265,484 | `candle-conversation/examples/substrate_inspect.rs` |
+///
+/// Data that is text by extension (the speech fixture's 57K lines of numbers
+/// held a member's ingest ~20 minutes, then overran the 1M-position RoPE
+/// schedule), test tables, a bundled page, and a document long enough to be
+/// split. The largest file read is `docs/tool-system.md` (254,588), and the
+/// paper, `docs/unbounded_agents.md` (208,464), is read whole. A file that
+/// should be read and is over the cap is split into a module folder.
+pub const MAX_FILE_BYTES: u64 = 256 * 1024;
 
 /// Where one ingest layer reads: a folder of the workspace (`--ingest-dir`),
 /// a depth bound (`--max-depth`), and the paths it never reads (`--ignore`).
@@ -211,17 +222,25 @@ mod tests {
         );
     }
 
-    /// **The gate sits between the largest real source and the dumps.** Sizes
-    /// are the workspace's own: the largest hand-written file and the paper
-    /// are read; the speech fixture, a SASS listing and a bulk JSON data file
-    /// are not.
+    /// **The gate reads the documents and keeps out the outsized.** Sizes are
+    /// the workspace's own: the largest file read and the paper are read; the
+    /// smallest file kept out, the speech fixture, a SASS listing and a bulk
+    /// JSON data file are not.
     #[test]
     fn the_size_gate_reads_large_source_and_skips_dumps() {
         let s = IngestScope::new("", None);
-        assert_eq!(MAX_FILE_BYTES, 524_288);
+        assert_eq!(MAX_FILE_BYTES, 262_144);
         assert_eq!(
-            s.admits("candle", "zend/examples/calibrate_alignment.rs", 461_053),
-            Some(Language::Rust)
+            s.admits("candle", "docs/tool-system.md", 254_588),
+            Some(Language::Markdown)
+        );
+        assert_eq!(
+            s.admits(
+                "candle",
+                "candle-conversation/examples/substrate_inspect.rs",
+                265_484
+            ),
+            None
         );
         assert_eq!(
             s.admits("candle", "docs/unbounded_agents.md", 208_464),
