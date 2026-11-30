@@ -5,6 +5,9 @@
 //! each slot writes and what it may read — shared by every layer, since every
 //! layer steps the same positions. A slot is reset alone, so a call taking a
 //! slot never disturbs the other's.
+//!
+//! A stack with RoPE builds each step's rotation tables once, at the slots'
+//! positions, and every layer reads them.
 
 use candle::quantized::Int8Mode;
 use candle::{DType, Device, Result, Tensor};
@@ -19,6 +22,7 @@ use crate::quantized_var_builder::VarBuilder;
 pub struct Transformer {
     layers: Vec<Layer>,
     shape: TransformerShape,
+    rope: Option<Rope>,
 }
 
 /// The slots' caches, a layer each.
@@ -56,20 +60,12 @@ impl Transformer {
         mode: Int8Mode,
     ) -> Result<Self> {
         let layers = (0..shape.num_layers)
-            .map(|i| {
-                Layer::load(
-                    &vb.pp("layers").pp(i),
-                    shape,
-                    steps,
-                    eps,
-                    rope.clone(),
-                    mode,
-                )
-            })
+            .map(|i| Layer::load(&vb.pp("layers").pp(i), shape, steps, eps, mode))
             .collect::<Result<_>>()?;
         Ok(Self {
             layers,
             shape: *shape,
+            rope,
         })
     }
 
@@ -89,11 +85,15 @@ impl Transformer {
     pub fn forward(&self, x: &Tensor, step: usize, cache: &mut TransformerCache) -> Result<Tensor> {
         let t = x.dim(1)?;
         let starts = cache.builder.positions().to_vec();
+        let rope = match &self.rope {
+            Some(r) => Some(r.tables(&starts, t, x.dtype(), x.device())?),
+            None => None,
+        };
         let stepping = vec![true; starts.len()];
         let iam = cache.builder.indices_and_mask(t, &stepping)?;
         let mut x = x.clone();
         for (layer, c) in self.layers.iter().zip(cache.layers.iter_mut()) {
-            x = layer.forward(&x, step, &starts, c, &iam)?;
+            x = layer.forward(&x, step, rope.as_ref(), c, &iam)?;
         }
         Ok(x)
     }

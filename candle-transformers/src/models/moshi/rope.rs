@@ -60,9 +60,16 @@ impl Rope {
     /// Rotate `x`, `[b, heads, len, head_dim]` and contiguous, row `b`'s first
     /// position being `starts[b]`.
     pub fn apply(&self, x: &Tensor, starts: &[usize]) -> Result<Tensor> {
-        let (cos, sin) = self.tables(starts, x.dim(2)?, x.dtype(), x.device())?;
-        rope_i(x, &cos, &sin)
+        let tables = self.tables(starts, x.dim(2)?, x.dtype(), x.device())?;
+        rotate(x, &tables)
     }
+}
+
+/// Rotate `x`, `[b, heads, len, head_dim]` and contiguous, by `(cos, sin)`
+/// from [`Rope::tables`] — one step's tables, built once and read by every
+/// layer.
+pub fn rotate(x: &Tensor, (cos, sin): &(Tensor, Tensor)) -> Result<Tensor> {
+    rope_i(x, cos, sin)
 }
 
 #[cfg(test)]

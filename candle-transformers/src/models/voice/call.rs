@@ -15,6 +15,7 @@ use candle::{DType, Device, IndexOp, Result, StreamTensor, Tensor, D};
 
 use super::models::VoiceModels;
 use crate::generation::{LogitsProcessor, Sampling};
+use crate::models::kyutai_stt::END_OF_TURN_HEAD;
 use crate::models::mimi::Model as Mimi;
 use crate::models::moshi::forcing::TextForcing;
 use crate::models::moshi::generate::{CallStream, STREAM_CODEBOOKS};
@@ -71,8 +72,7 @@ pub struct VoiceFrame {
     pub said: u32,
     /// The transcriber's word piece this step, when it wrote one.
     pub heard: Option<u32>,
-    /// The transcriber's first extra head, its first class: the end-of-turn
-    /// probability.
+    /// The transcriber's end-of-turn probability ([`END_OF_TURN_HEAD`]).
     pub end_of_turn: f32,
 }
 
@@ -117,7 +117,10 @@ impl VoiceCall {
         Ok(Slot {
             codec,
             stream: CallStream::new(models.front.config())?,
-            forcing: TextForcing::new(models.front.config().text_pad),
+            forcing: TextForcing::new(
+                models.front.config().text_pad,
+                models.front.config().text_epad,
+            ),
             heard_before: models.stt.config().text_start(),
             codes_before: None,
         })
@@ -198,7 +201,7 @@ impl VoiceCall {
             .collect();
         let heard = self.models.stt.step(&frames, &mut self.stt_cache)?;
         let pieces = heard.text.argmax(D::Minus1)?.to_vec1::<u32>()?;
-        let end_of_turn = heard.extra[0]
+        let end_of_turn = heard.extra[END_OF_TURN_HEAD]
             .i((.., 0))?
             .to_dtype(DType::F32)?
             .to_vec1::<f32>()?;

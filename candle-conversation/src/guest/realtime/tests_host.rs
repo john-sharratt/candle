@@ -27,7 +27,7 @@ impl CallStep for FakeCall {
 
     fn reset_slot(&mut self, slot: usize) -> Result<()> {
         self.resets.lock().unwrap().push(slot);
-        self.forcing[slot] = TextForcing::new(3);
+        self.forcing[slot] = TextForcing::new(3, 0);
         Ok(())
     }
 
@@ -64,7 +64,7 @@ fn host(slots: usize) -> Fixture {
     let resets = Arc::new(Mutex::new(Vec::new()));
     let duty = Arc::new(AtomicU64::new(1f64.to_bits()));
     let call = FakeCall {
-        forcing: (0..slots).map(|_| TextForcing::new(3)).collect(),
+        forcing: (0..slots).map(|_| TextForcing::new(3, 0)).collect(),
         steps: steps.clone(),
         resets: resets.clone(),
     };
@@ -152,13 +152,13 @@ fn a_dormant_slot_steps_nothing_and_the_thread_parks() {
 }
 
 /// **Forcing reaches the slot's state, and an unforce answers what was
-/// spoken**: two pieces queued show as queued at the next step; unforced,
-/// none were spoken and none stay queued.
+/// spoken**: a word of two pieces queued shows as queued at the next step;
+/// unforced, none were spoken and none stay queued.
 #[test]
 fn forcing_reaches_the_slots_state() {
     let f = host(1);
     let out = f.host.wake(0);
-    f.host.force(0, vec![10, 11]);
+    f.host.force(0, vec![vec![10, 11]]);
     f.host.frame(0, frame(0.0));
     assert_eq!(out.recv_timeout(WAIT).unwrap().heard, Some(2));
     assert_eq!(f.host.unforce(0), 0);

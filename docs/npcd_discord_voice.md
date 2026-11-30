@@ -710,10 +710,18 @@ at its port (`docs/voice_ground_compaction.md` §7).
 - **Where the words come from.** The transcriber reads the Mimi codes the front end's
   encode already made: one encode, two readers. Its words accumulate into the
   **current line** until it signals the end of a turn.
-- **A line ends** in one of three ways:
-  - the transcriber's end-of-turn signal;
-  - 600 ms of the mix below the speech floor;
-  - the front end beginning to answer.
+- **A line closes only once its words are written.** The transcriber writes a word about
+  500 ms behind its speech and reads each frame one step late, so a line can close only
+  after 640 ms (8 frames) of the mix below the speech floor. From then on it ends on the
+  first of:
+  - the transcriber's end-of-turn signal (head 2's first class ≥ 0.5);
+  - 2 s of quiet, whatever the signal says.
+- **The signal decides, not the quiet, and not the front end.** Measured on LibriSpeech
+  1272-141231-0000 through the emulated feed: the reader pauses 640 ms mid-sentence with
+  the signal at 0.18, and at the end the signal crosses 0.5 two frames before the
+  transcriber writes the last word. Ending on 600 ms of quiet cut that utterance into
+  three lines. The front end speaks into the same mid-sentence pause, so ending on its
+  answer cut it into two. The rule above hears it as one.
 - **A line becomes a message** on the call's thread (§8), `from` the speaker (§5.3), with
   `origin: Voice { guild, channel }`.
 - **It is said to the character, urgently,** as a DM line is (`EventKind::Talk`,
@@ -754,24 +762,53 @@ sections seal at it.
 
 The front end's text stream is what it is about to say: its audio follows its text
 tokens by a frame or two. **Forcing that stream makes the front end say Zen's words**, in
-its own voice and its own timing. This is the mechanism, and it needs no training. A
-logits filter on the text head gives each step's text token one of three sources:
+its own voice and its own timing. This is the mechanism, and it needs no training.
+
+The stream is pads (3) between words. Each word opens with the **end of padding** (0) on
+the step before its first piece, and its pieces follow on consecutive steps. The
+reference's greedy reply to LibriSpeech 1272-141231-0000 is 69 pads, then `0`, then its
+first word. A logits filter on the text head gives each step's text token one of three
+sources:
 
 | State | The text token may be |
 |---|---|
-| **Free** (no forced text queued) | anything, for at most `FREE_TOKENS` = 6 word pieces since the person's line began, then only a pad |
-| **Forced** (Zen's text queued) | a pad, or the next queued piece, nothing else |
-| **Listening** (the person is speaking) | anything, as the model chooses: a back-channel, silence, or yielding |
+| **Saying** (a queued word is open) | its next piece |
+| **Forced** (Zen's words queued, the person quiet) | a pad, or the end of padding, which opens the next queued word |
+| **Own** (otherwise) | anything, as the model chooses, for at most `FREE_TOKENS` = 6 word pieces since the person began speaking; then only a pad. A call opens with none, before the person has spoken |
 
-- **Free lets the front end open.** It can say "mm", "yeah, so", "let me look" the
-  moment the person stops, with no facts of its own.
+- **Why the cap covers the person's speech.** Uncapped while the person spoke, the front
+  end answered over them in full: "and that it's essentially a rather absurd and
+  frightful thing to do", across the 6 s of 1272-141231-0000. Six pieces is a
+  back-channel or an opening, not an answer.
+- **Why a call opens with none.** With the allowance whole at the start, the sampler
+  talked into the silence before the person had said anything, and the dialogue the
+  model believed it was in never gave the turn back: through the 4 s after the person's
+  line, the end of padding sat 6.5 nats below the pad.
+
+- **Why the end of padding, not the piece.** A filter admitting "a pad or the next
+  piece" offers the model a choice it is never trained to make: a word's first piece
+  always follows the end of padding.
+
+- **Own lets the front end back-channel and open.** It can say "mm" while the person
+  speaks, and "yeah, so", "let me look" the moment they stop, with no facts of its own.
   - The role prompt tells it that what it says beyond an opening comes from the text it
     is given.
   - The cap keeps a front end that ignores its prompt from improvising an answer.
 - **Forced lets the front end choose when, not what.**
-  - **When:** whether a pad (a pause, a breath, the pace of speech) or Zen's next piece
-    comes now.
+  - **When:** whether a pad (a pause, a breath, the pace of speech) or Zen's next word
+    comes now, for at most `WAIT_STEPS` = 4 steps (320 ms); then the filter opens the
+    word. A front end that has already answered in its own words does not hand itself
+    another turn, and without the bound would never say Zen's.
   - **What:** Zen's.
+- **Measured through the emulated feed** (`npcd/src/discord/voice/tests_emulated.rs`,
+  CPU, the `Q8_0` packs). A second slot is fed the front end's audio one frame late, so its
+  transcriber hears what was said aloud. Queued "I hear you. Tell me more.", the
+  front end opened "I" at the bound, opened "hear" itself on the next step, and was
+  opened at the bound for each word after, about 400 ms a word. The echo heard
+  "…AND IQ TELL ME MORE": the reply within 0.5 WER, its first words run together and
+  "tell me more" exact. With its text capped, the front end's *audio* still spoke over the
+  person: the echo heard "still think these adventures" that its text stream never
+  wrote.
 - **The queue.** Zen's tokens are detokenised, re-tokenised with the front end's
   SentencePiece vocabulary at word boundaries, and queued. A word Zen has not finished
   is held until its boundary.
@@ -829,6 +866,10 @@ still behaves, is the measurement of build step 5 (§13).
 | `npcd/src/discord/voice/opus.rs` | the `libopus` binding's encoder and decoder |
 | `npcd/src/discord/voice/jitter.rs`, `mix.rs`, `resample.rs` | §5 |
 | `npcd/src/discord/voice/call/` | a call: its task, the `ssrc` map, attribution, its trace |
+| `npcd/src/discord/voice/feed.rs`, `framer.rs` | the emulated feed (a recording as the transport's 20 ms packets), and packets into the parasite's 80 ms frames |
+| `npcd/src/discord/voice/line.rs` | the transcriber's pieces into the person's lines (§7.1) |
+| `npcd/src/discord/voice/call.rs` | one call on a parasite slot: packets in, lines out, the character's words queued to be said |
+| `npcd/src/discord/voice/apply.rs` | the call's world half: its thread `call:<guild>:<channel>` (`sim/phone/call.rs`), each line heard on it to the character (`WorldOp::CallLine`, `Origin::Voice`), the character's lines read back |
 | `npcd/src/engine/talk/voice.rs` | the voice turn (§7.2): reply first, streaming, acts after |
 | `npcd/src/engine/acts/` | `join_call`, `leave_call` |
 | `candle-transformers/src/models/moshi/` | the front end: its pinned pack, temporal, depth, delays, the text-forcing filter |
@@ -883,8 +924,9 @@ TDD, alongside each part (`AGENTS.md`). Codec and crypto assert raw bytes.
     as the person's stream and the reference's own greedy reply as the front end's,
     every choice on the generated streams one the reference rates within a factor of
     three of its best;
-  - the text-forcing filter on synthetic logits, so that Free, Forced and Listening
-    each admit exactly their token sets.
+  - the text-forcing filter on synthetic logits, so that Saying, Forced and Own
+    each admit exactly their token sets, the cap holds over the person's speech, and
+    a pause runs four steps before the filter opens the word.
 - **The codec on real speech:** its codes the reference Mimi's (all eight codebooks
   at least 0.989, the 32 at a mean of 0.977), and its decoding of the reference's
   codes within 60 dB of the reference's.
@@ -897,6 +939,18 @@ TDD, alongside each part (`AGENTS.md`). Codec and crypto assert raw bytes.
 - **The parasite's thread,** over a fake call: one step per frame in order, awake slots
   in lockstep, a dormant slot stepping nothing and the thread parked at zero duty,
   forcing reaching the slot.
+- **Lines:** a line closes only after the transcriber's lag of quiet, ends on the
+  end-of-turn signal with its last word, survives a mid-sentence pause with the signal
+  low and the front end speaking into it, and ends after 2 s of quiet whatever the
+  signal says.
+- **The call's thread:** opened under its seat's id, opened again when closed; a line
+  heard on it from its speaker, to the character, with the call as its origin; the
+  character's lines after a seq read back in order; a call with no open thread takes
+  nothing.
+- **The emulated feed, end to end** (`npcd/src/discord/voice/tests_emulated.rs`, CPU):
+  LibriSpeech 1272-141231-0000 in 20 ms packets heard as one line on the call's
+  thread; the character's reply on the thread said word for word; and a second slot,
+  fed the front end's audio one frame late, hearing the reply within 0.5 WER (§7.3).
 - **The voice turn:**
   - the reply streams token by token;
   - a cancel mid-decode seals the spoken prefix, marked `(interrupted)`;

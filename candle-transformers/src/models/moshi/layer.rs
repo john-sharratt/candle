@@ -12,7 +12,6 @@ use candle_nn::kv_cache::{IndicesAndMask, ScatteredKvCache};
 
 use super::attention::Attention;
 use super::config::TransformerShape;
-use super::rope::Rope;
 use super::weights::{norm, proj};
 use crate::models::quantized_mlp::QuantizedMlp;
 use crate::quantized_nn::RmsNorm;
@@ -47,7 +46,6 @@ impl Layer {
         shape: &TransformerShape,
         steps: usize,
         eps: f64,
-        rope: Option<Rope>,
         mode: Int8Mode,
     ) -> Result<Self> {
         let d = shape.d_model;
@@ -60,7 +58,7 @@ impl Layer {
         };
         Ok(Self {
             norm1: norm(&vb.pp("norm1"), d, eps)?,
-            attn: Attention::load(&vb.pp("self_attn"), d, shape.num_heads, steps, rope, mode)?,
+            attn: Attention::load(&vb.pp("self_attn"), d, shape.num_heads, steps, mode)?,
             norm2: norm(&vb.pp("norm2"), d, eps)?,
             ffn,
         })
@@ -71,13 +69,13 @@ impl Layer {
         &self,
         x: &Tensor,
         step: usize,
-        starts: &[usize],
+        rope: Option<&(Tensor, Tensor)>,
         cache: &mut ScatteredKvCache,
         iam: &IndicesAndMask,
     ) -> Result<Tensor> {
         let x = (x + self
             .attn
-            .forward(&self.norm1.forward(x)?, step, starts, cache, iam)?)?;
+            .forward(&self.norm1.forward(x)?, step, rope, cache, iam)?)?;
         let ffn = match self.ffn.as_slice() {
             [one] => one,
             per_step => per_step.get(step).ok_or_else(|| {

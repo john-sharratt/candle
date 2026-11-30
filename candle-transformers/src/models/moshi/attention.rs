@@ -7,16 +7,16 @@
 //! row per batch row, so each call slot runs at its own position.
 //!
 //! The temporal transformer shares one set of weights across positions and
-//! turns `q` and `k` by RoPE; the depth transformer has a set per step and no
-//! positional embedding — its step *is* which weights it reads, and it steps
-//! one position at a time.
+//! turns `q` and `k` by RoPE, by the step's tables its stack built once; the
+//! depth transformer has a set per step and no positional embedding — its
+//! step *is* which weights it reads, and it steps one position at a time.
 
 use candle::quantized::Int8Mode;
 use candle::{Module, Result, Tensor};
 use candle_nn::kv_cache::{IndicesAndMask, ScatteredKvCache};
 use candle_nn::ops::softmax_last_dim;
 
-use super::rope::Rope;
+use super::rope::rotate;
 use super::weights::proj;
 use crate::models::quantized_matmul::QMatMul;
 use crate::quantized_var_builder::VarBuilder;
@@ -30,7 +30,6 @@ pub struct Attention {
     out_projs: Vec<QMatMul>,
     d: usize,
     heads: usize,
-    rope: Option<Rope>,
 }
 
 impl Attention {
@@ -40,7 +39,6 @@ impl Attention {
         d: usize,
         heads: usize,
         steps: usize,
-        rope: Option<Rope>,
         mode: Int8Mode,
     ) -> Result<Self> {
         let set = |name: &str, rows: usize| -> Result<Vec<QMatMul>> {
@@ -53,24 +51,16 @@ impl Attention {
             out_projs: set("out_projs", d)?,
             d,
             heads,
-            rope,
         })
     }
 
     /// From weights already built: one pair, shared by every position.
-    pub fn from_weights(
-        in_proj: QMatMul,
-        out_proj: QMatMul,
-        d: usize,
-        heads: usize,
-        rope: Option<Rope>,
-    ) -> Self {
+    pub fn from_weights(in_proj: QMatMul, out_proj: QMatMul, d: usize, heads: usize) -> Self {
         Self {
             in_projs: vec![in_proj],
             out_projs: vec![out_proj],
             d,
             heads,
-            rope,
         }
     }
 
@@ -93,14 +83,14 @@ impl Attention {
         }
     }
 
-    /// Attend `x`, `[b, t, d]`, whose row `b` starts at position `starts[b]`
-    /// and is the depth transformer's step `step`, writing its keys and values
-    /// where `iam` says.
+    /// Attend `x`, `[b, t, d]`, the depth transformer's step `step`, turned
+    /// by `rope` — the step's `(cos, sin)` at each row's positions — when the
+    /// stack has one, and write its keys and values where `iam` says.
     pub fn forward(
         &self,
         x: &Tensor,
         step: usize,
-        starts: &[usize],
+        rope: Option<&(Tensor, Tensor)>,
         cache: &mut ScatteredKvCache,
         iam: &IndicesAndMask,
     ) -> Result<Tensor> {
@@ -114,9 +104,9 @@ impl Attention {
         let mut q = qkv.get(0)?.contiguous()?;
         let mut k = qkv.get(1)?.contiguous()?;
         let v = qkv.get(2)?.contiguous()?;
-        if let Some(rope) = &self.rope {
-            q = rope.apply(&q, starts)?;
-            k = rope.apply(&k, starts)?;
+        if let Some(tables) = rope {
+            q = rotate(&q, tables)?;
+            k = rotate(&k, tables)?;
         }
         let (k, v) = cache.append(&k, &v, iam)?;
         let scale = 1.0 / (head_dim as f64).sqrt();
@@ -151,7 +141,6 @@ mod tests {
             weight(&[1.0])?,
             1,
             1,
-            None,
         ))
     }
 
@@ -172,9 +161,8 @@ mod tests {
         let mut cache = builder.make_cache(1, 1)?;
         let mut got = Vec::new();
         for x in [1.0f32, 2.0, 3.0] {
-            let starts = builder.positions().to_vec();
             let iam = builder.indices_and_mask(1, &[true])?;
-            let y = attn.forward(&Tensor::new(&[[[x]]], &dev)?, 0, &starts, &mut cache, &iam)?;
+            let y = attn.forward(&Tensor::new(&[[[x]]], &dev)?, 0, None, &mut cache, &iam)?;
             got.push(y.flatten_all()?.to_vec1::<f32>()?[0]);
         }
         // Position 2 sees positions 1 and 2: scores 3·2 and 3·3.
@@ -195,10 +183,9 @@ mod tests {
         let mut builder = ScatteredCacheBuilder::new(2, 4, DType::F32, &dev)?;
         let mut cache = builder.make_cache(1, 1)?;
         let mut step = |builder: &mut ScatteredCacheBuilder, xs: [f32; 2]| -> Result<Vec<f32>> {
-            let starts = builder.positions().to_vec();
             let iam = builder.indices_and_mask(1, &[true, true])?;
             let x = Tensor::new(&[[[xs[0]]], [[xs[1]]]], &dev)?;
-            attn.forward(&x, 0, &starts, &mut cache, &iam)?
+            attn.forward(&x, 0, None, &mut cache, &iam)?
                 .flatten_all()?
                 .to_vec1::<f32>()
         };
@@ -222,7 +209,6 @@ mod tests {
             out_projs: vec![weight(&[1.0])?, weight(&[10.0])?],
             d: 1,
             heads: 1,
-            rope: None,
         };
         let mut builder = ScatteredCacheBuilder::new(1, 2, DType::F32, &dev)?;
         let mut cache = builder.make_cache(1, 1)?;
@@ -230,14 +216,14 @@ mod tests {
         let y = attn.forward(
             &Tensor::new(&[[[2.0f32]]], &dev)?,
             1,
-            &[0],
+            None,
             &mut cache,
             &iam,
         )?;
         assert_eq!(y.flatten_all()?.to_vec1::<f32>()?, [20.0]);
         let iam = builder.indices_and_mask(2, &[true])?;
         let two = Tensor::new(&[[[1.0f32], [2.0]]], &dev)?;
-        assert!(attn.forward(&two, 0, &[1], &mut cache, &iam).is_err());
+        assert!(attn.forward(&two, 0, None, &mut cache, &iam).is_err());
         Ok(())
     }
 }

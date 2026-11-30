@@ -52,10 +52,11 @@ enum Command {
         slot: usize,
         listening: bool,
     },
-    /// Queue the character's word pieces, in the front end's vocabulary.
+    /// Queue the character's words, each its pieces in the front end's
+    /// vocabulary.
     Force {
         slot: usize,
-        pieces: Vec<u32>,
+        words: Vec<Vec<u32>>,
     },
     /// Drop what is queued; the pieces spoken are sent back.
     Unforce {
@@ -128,8 +129,10 @@ impl VoiceHost {
         let _ = self.tx.send(Command::Listening { slot, listening });
     }
 
-    pub fn force(&self, slot: usize, pieces: Vec<u32>) {
-        let _ = self.tx.send(Command::Force { slot, pieces });
+    /// Queue `words` for `slot` to say, each its pieces in the front end's
+    /// vocabulary.
+    pub fn force(&self, slot: usize, words: Vec<Vec<u32>>) {
+        let _ = self.tx.send(Command::Force { slot, words });
     }
 
     /// Drop what is queued for `slot`, and answer how much of it was spoken.
@@ -185,6 +188,10 @@ fn run(mut call: impl CallStep, rx: Receiver<Command>, publish_duty: impl Fn(f64
         let ready = slots.iter().any(Slot::awake)
             && slots.iter().all(|s| !s.awake() || !s.frames.is_empty());
         if !ready {
+            // With no call awake the thread parks, its duty zero, at the top.
+            if !slots.iter().any(Slot::awake) {
+                continue;
+            }
             // Wait for the next frame or command rather than spin.
             match rx.recv() {
                 Ok(c) => {
@@ -258,7 +265,7 @@ fn apply(call: &mut impl CallStep, slots: &mut [Slot], c: Command) -> bool {
             }
         }
         Command::Listening { slot, listening } => call.forcing(slot).set_listening(listening),
-        Command::Force { slot, pieces } => call.forcing(slot).push(pieces),
+        Command::Force { slot, words } => call.forcing(slot).push(words),
         Command::Unforce { slot, spoken } => {
             let _ = spoken.send(call.forcing(slot).clear());
         }

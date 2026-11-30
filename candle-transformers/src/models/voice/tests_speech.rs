@@ -11,7 +11,7 @@ use tokenizers::Tokenizer;
 
 use super::call::{VoiceCall, FRAME_SAMPLES, SAMPLE_RATE};
 use super::models::VoiceModels;
-use crate::models::kyutai_stt::tests_speech::{normalize, word_error_rate};
+use crate::models::kyutai_stt::score::{normalize, word_error_rate};
 use crate::models::kyutai_stt::KYUTAI_STT;
 use crate::models::mimi::tests_speech::{fixture, pcm, SPEECH};
 use crate::models::moshi::PERSONAPLEX;

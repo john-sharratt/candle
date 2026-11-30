@@ -20,13 +20,23 @@ use super::model::Stt;
 const PAD: u32 = 3;
 const WORD_END: u32 = 0;
 
+/// The extra head whose first class is the end of the person's turn.
+///
+/// All four heads' first classes rise once the person has stopped — pauses
+/// over longer and longer horizons, by their spread. This one separates the
+/// two best on real speech (`tests_speech::the_end_of_a_turn_is_heard`): at
+/// most 0.086 averaged over an utterance, at least 0.973 half a second after
+/// it, against head 0's 0.307 during the third utterance's speech, which would
+/// end a line mid-sentence.
+pub const END_OF_TURN_HEAD: usize = 2;
+
 /// What a recording said.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Transcript {
     /// Every word piece, in order.
     pub pieces: Vec<u32>,
-    /// Per step, the first extra head's probability of its first class.
-    pub end_of_turn: Vec<f32>,
+    /// Per step, each extra head's probability of its first class.
+    pub extra: Vec<Vec<f32>>,
 }
 
 impl Stt {
@@ -45,7 +55,7 @@ impl Stt {
         let mut cache = self.new_cache(1, dev)?;
         let mut previous = cfg.text_start();
         let mut pieces = Vec::new();
-        let mut end_of_turn = Vec::with_capacity(frames);
+        let mut extra = Vec::with_capacity(frames);
         for t in 0..frames {
             let mut frame = Vec::with_capacity(1 + codes.len());
             frame.push(Some(previous));
@@ -62,17 +72,14 @@ impl Stt {
                 pieces.push(piece);
             }
             // Read back to the host as F32, whatever the activations' type.
-            end_of_turn.push(
-                step.extra[0]
-                    .i((0, 0))?
-                    .to_dtype(DType::F32)?
-                    .to_scalar::<f32>()?,
+            extra.push(
+                step.extra
+                    .iter()
+                    .map(|h| h.i((0, 0))?.to_dtype(DType::F32)?.to_scalar::<f32>())
+                    .collect::<Result<_>>()?,
             );
             previous = piece;
         }
-        Ok(Transcript {
-            pieces,
-            end_of_turn,
-        })
+        Ok(Transcript { pieces, extra })
     }
 }

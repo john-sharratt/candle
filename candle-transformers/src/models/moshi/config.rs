@@ -47,6 +47,9 @@ pub struct Config {
     pub delays: Vec<usize>,
     /// The text pad token, in the tokenizer's own vocabulary.
     pub text_pad: u32,
+    /// The end of padding: the text token on the step before a word's first
+    /// piece.
+    pub text_epad: u32,
     /// RoPE's maximum period.
     pub rope_max_period: f64,
     /// The RMS norms' epsilon. They compute in F32.
@@ -77,6 +80,7 @@ impl Config {
             depth_steps: 16,
             delays: vec![0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1],
             text_pad: 3,
+            text_epad: 0,
             rope_max_period: 10_000.0,
             norm_eps: 1e-8,
         }
@@ -109,6 +113,7 @@ impl Config {
             depth_steps: 0,
             delays: vec![0; 33],
             text_pad: 3,
+            text_epad: 0,
             rope_max_period: 100_000.0,
             norm_eps: 1e-8,
         }

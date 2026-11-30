@@ -13,8 +13,10 @@
 //! | [`source`] | the pinned pack and its 8k vocabulary |
 //! | [`model`] | the transformer and its extra heads, one frame a step |
 //! | [`transcribe`] | Kyutai's decoding loop: codes in, word pieces out |
+//! | [`score`] | a transcript against what was said: the word error rate |
 
 pub mod model;
+pub mod score;
 pub mod source;
 #[cfg(all(test, feature = "cuda"))]
 pub(crate) mod tests_speech;
@@ -22,4 +24,4 @@ pub mod transcribe;
 
 pub use model::{Stt, SttStep};
 pub use source::KYUTAI_STT;
-pub use transcribe::Transcript;
+pub use transcribe::{Transcript, END_OF_TURN_HEAD};

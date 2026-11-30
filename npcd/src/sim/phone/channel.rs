@@ -26,6 +26,17 @@ impl Threads {
     fn new_group(&mut self, name: &str, members: &[Who], permanent: bool) -> String {
         self.next += 1;
         let id = format!("th{}", self.next);
+        self.insert_group(id, name, members, permanent)
+    }
+
+    /// A new group thread `id`, named `name`, with `members`.
+    pub(super) fn insert_group(
+        &mut self,
+        id: String,
+        name: &str,
+        members: &[Who],
+        permanent: bool,
+    ) -> String {
         let mut t = Thread::new(id.clone(), name, Kind::Group, Vec::new());
         for m in members {
             t.add(&m.id, &m.name);
@@ -69,7 +80,7 @@ impl Threads {
     /// Drop the groups characters opened that went quiet longest ago, down to
     /// [`KEEP_GROUPS`]. The one just opened is the most recent, so it is never
     /// the one dropped.
-    fn forget_quiet_groups(&mut self) {
+    pub(super) fn forget_quiet_groups(&mut self) {
         let mut age: Vec<(u64, String)> = self
             .threads
             .values()
