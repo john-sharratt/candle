@@ -37,11 +37,11 @@ It builds on `docs/npcd_discord.md` and `docs/parasite_model.md`:
   and unmounted through the parasite engine as the image generator is: on demand, with
   a cooldown (`parasite_model.md` §9.2, §9.4).
   - **While a person is in the channel,** the call is awake and its weights stay on
-    the card, about 6 GiB of BlackWorld's 72 GB (§6.3), whether anyone is talking or
+    the card, about 7.6 GiB of BlackWorld's 72 GB (§6.3), whether anyone is talking or
     not. The card switches between the call and Zen's own inference by time, never by
     moving weights. They step on their own clock, beside Zen's waves.
   - **While Zen is alone in its channel,** the call is **dormant**: no step, no
-    launch, and after a 60 s cooldown no ground either. The 6 GiB go back to Zen's
+    launch, and after a 60 s cooldown no ground either. The 7.6 GiB go back to Zen's
     expert zone, so a channel Zen sits in alone costs Zen nothing (§6.2,
     `parasite_model.md` §9.5).
   - **Zen is in the channel only while it can hear.** When the mount goes, the bot
@@ -120,7 +120,7 @@ opening.
      with no weight copy either way.
    - **Why not resident while dormant:** with no person in the channel nobody can talk
      to Zen, so the mount goes as the image generator's does, after a cooldown, and
-     Zen gets its 6 GiB back (§6.2).
+     Zen gets its 7.6 GiB back (§6.2).
    - **Why realtime:** they step every 80 ms whether or not Zen's wave is done.
    - That is a new mount kind, written into `parasite_model.md` §9.5.
 6. **The voice models are quantized, never BF16** (§6.1).
@@ -495,7 +495,7 @@ while it has draws.**
 - **When it mounts.** At the first call to wake (below) that finds it unmounted. The
   ground comes from the expert zone through the ordinary rungs only (a–d,
   `parasite_model.md` §10), which are legal while Zen forwards, so a mount never stops
-  Zen's waves. The copy is about 1.8 s for ~6 GiB at the staging pair's 3.3 GB/s (§6
+  Zen's waves. The copy is about 1.7 s for the ~5.3 GiB of weights at the staging pair's 3.3 GB/s (§6
   there), and the step graphs are captured after it.
 - **While any call is awake it stays.** An awake call holds the mount whether anyone
   is talking or not: a quiet room is still a room someone can speak into, and a step
@@ -522,52 +522,33 @@ while it has draws.**
 - **Two awake calls are a batch of two** in each step: one graph launch, not two. A
   dormant call is not in the batch.
 
-**Its ground moves down with compaction.**
-- **Why it must.** The ground is span regions claimed from the KV side
-  (`guest/ground.rs`), and the wave transient tier stands flush on `live_end` above
-  them. An image draw's ground stands for seconds, so compaction never meets it. A
-  call's stands for as long as people talk, which is hours. A region it holds near the
-  top is a live region compaction does not own, and the frontier plan stops at the
-  first such region (`region_pool::frontier_relocations`): every KV arena above the
-  holes beneath it stays where it is.
-  - **The frontier.** It cannot fall past the voice ground, so `live_end` and the
-    transient tier stay high, and the weight side cannot take back the ground that
-    compaction freed below.
-  - **The rate model.** The wave planner (`scheduler/admit/rate/`) prices each
-    admission against the weight side's residency. It would learn its rates on an
-    expert zone held small by ground nobody is using, and price every wave as if that
-    were the card.
-- **So it is a relocating tenant,** as the recurrent-state and gallery arenas are
-  (`tenant_arena::plan_slot_moves`). Each compaction pass asks `regions_to_relocate`
-  for the voice ground's regions that hold the frontier, claims fresh low regions for
-  them, and moves them. The tier then lands on the lower `live_end`, and the weight
-  side reclaims what the move freed.
-- **The move is one launch.** The copy is a device-to-device memmove of whole regions,
-  source and destination from a descriptor table of `{src, dst, len}` (`AGENTS.md`
-  invariant 2b). It runs on the parasite's own stream. A destination is always a
-  freshly claimed hole, never a region a source stands on, so the copy cannot overlap
-  itself. At BlackWorld's bandwidth, a region costs tens of microseconds, and the whole
-  6 GiB about 10 ms.
-- **Between Zen's forwards and between two steps.** The claim needs the arena window,
-  so the plan is made by the compaction pass on the driver's thread, between forwards.
-  It hands the moves to the parasite's thread, which applies them at its next step
-  boundary:
-  1. launch the copy;
-  2. swap in the step graph re-captured over the new addresses, built on the
-     parasite's thread while the previous step ran;
-  3. launch the step.
-
-  A dormant call's mount moves the same way, with no step to wait for.
-- **The old regions go back only after the last step that read them.** An event
-  recorded after the first step on the new addresses releases them to
-  `drain_reclaimed`. A step graph holds raw weight addresses, and invariant 7's rule
-  holds here: no ground is reused while a launch that captured it can still run.
-- **`readonly_regions` follows the move.** The destination is declared read-only once
-  the copy lands, and the source is released (`release_below`) before it returns to
-  the pool. A stale declaration would blame the next tenant to claim the region.
-- **Bounded per step.** One step moves at most `VOICE_MOVE_BYTES` = 256 MiB, under a
-  millisecond, so a pass that wants more spends several steps and no step misses its
-  80 ms. A clipped pass leaves the ground packed lower, and the next one resumes.
+**Its ground mounts low and moves down with compaction.** The study is
+`docs/voice_ground_compaction.md`. In short:
+- **Why.** An image draw's ground stands for one drain with nothing forwarding. A
+  call's stands for hours beside Zen. The frontier plan stops at the first live region
+  a tenant does not hold (`region_pool::frontier_relocations`), so a standing voice
+  ground pins the frontier at its top. Every hole KV churn opens below it is ground
+  the expert zone cannot reach (`Refusal::Fragmented`). On BlackWorld those holes
+  have measured 700 to 2,300 regions, 11–36 GiB, under other tenants that pinned it,
+  so a voice ground that cannot move would cost Zen several times its own size.
+- **Mount low.** The claim asks for runs no wider than its widest tensor, a few
+  regions, lowest first, from holes before fresh ground. `GuestGround::claim`'s 1 GiB
+  asks would put the whole mount on top as the new frontier.
+- **Move with compaction.** The ground is a relocatable span tenant that
+  `frontier_holder` names and the span tenants' pass runs:
+  - **The plan** is made on the driver's thread, between Zen's forwards, in the arena
+    window. The ground's frontier runs are moved whole onto destination runs of the
+    same width, claimed below them.
+  - **The apply** is the parasite's, at a step boundary. One descriptor-table memmove
+    on its stream, then the placements rebased, the step graph re-captured and
+    updated, and the step launched. No cuBLAS is in the step.
+  - **The release.** The source runs go back after the first step on the
+    destination has finished. `readonly_regions` follows the move.
+  - **Bounded** at `VOICE_MOVE_BYTES` = 256 MiB a step, about 0.4 ms.
+- **The wave planner learns Zen's card, not Zen's card with a call on it.** The
+  parasite publishes its duty, an awake step's time over the 80 ms frame. The planner
+  divides learned forward times by `1 + duty` and multiplies its projections by it
+  while a call is awake.
 
 **A call is awake or dormant.**
 - **Who counts.** A call is awake while at least one person other than the bot is in
@@ -654,8 +635,13 @@ parasite's ground, at the starting rungs (§6.1):
 | Front end, depth transformer, `Q8_0` | ~0.3 GiB |
 | Mimi, `Q8_0` | ~0.1 GiB |
 | Transcriber, `Q8_0` | ~1.0 GiB |
-| Per-call state, two slots, and activations | ~0.5 GiB |
-| **The parasite's ground** | **~6 GiB** |
+| Per-call state, two slots in `Q8_0` KV, and activations | ~1.8 GiB |
+| **The parasite's ground** | **~7.6 GiB** |
+
+The per-call state is the front end's K/V: 32 layers at d = 4096 over a context of
+3,000 frames is ~1.5 GiB a call in BF16, and ~0.8 GiB in this tree's `Q8_0` KV
+format, which the call slots use. The context length and the transcriber's own
+state are checked at the port (`docs/voice_ground_compaction.md` §8).
 
 - **Where it comes from:** the expert zone, through the ordinary rungs, at each mount
   (rungs a–d, `parasite_model.md` §10). The zone is smaller by that much while a call is
@@ -853,8 +839,10 @@ TDD, alongside each part (`AGENTS.md`). Codec and crypto assert raw bytes.
     after its event;
   - `readonly_regions` names the new regions and none of the old;
   - a pass past `VOICE_MOVE_BYTES` spreads over steps, with no step over its budget;
-  - the rate planner's residency after the move equals the weight side's measured
-    residency.
+  - the mount's runs are no wider than its widest tensor and stand below the
+    frontier while holes hold them;
+  - the wave planner, fed forwards slowed by `1 + duty`, learns the layer time it
+    learns with no call. The full list is `docs/voice_ground_compaction.md` §7.
 - **Dormancy and the seat:** a fake main gateway's and voice gateway's joins and leaves
   drive the awake count.
   - The last person leaving parks the step thread with no launch after the boundary,
@@ -931,7 +919,7 @@ Each step ends with its tests and, where named, its measurement.
   and Zen's inference alternate by time with no weight moved. It has its own stream and
   graph, gated at 60 ms (§6.1–§6.3).
 - **Dormant when Zen is alone, unmounted after the cooldown.** A call with no person in
-  its channel steps nothing; 60 s later the mount goes and Zen has its 6 GiB back (§6.2).
+  its channel steps nothing; 60 s later the mount goes and Zen has its 7.6 GiB back (§6.2).
 - **The bot is in the channel only while Zen can hear.** It leaves when the mount goes
   and rejoins once a person's join has mounted it again: its arrival says Zen is
   listening (§4.5).
