@@ -139,7 +139,10 @@ stops at a floor, so the prefix below the floor is physically fixed for the proc
 - **The block is good ground while it is the cache's.** It sits in the stable end, so
   the experts the gradient settles there are the long-lived ones, as anywhere in the
   fixed prefix. Returned after a call, its slots are the lowest free indices, so the
-  next misses refill it first, and the gradient re-sorts it by survival.
+  next misses refill it first. The hot experts the lend moved out stay where it put
+  them, further left, until a retraction dooms them and relocates them rightmost
+  first, back into the prefix. The gradient comes back as it always forms, by
+  retractions, not at the moment the block is returned.
 
 **The geometry is physical throughout.** `slot_base`, the frontier the KV side is
 told (`frontier`, `frontier_for_capacity`) and a retraction's doomed suffix are
@@ -217,6 +220,14 @@ The block is at the same addresses for the life of the process, so:
   at the same addresses;
 - no move, no rebase and no re-capture is ever needed while a call runs.
 
+This holds only if **every** address a step graph captures is in the block: the
+weights, the call slots, the activations, and the GEMM workspace too. A buffer taken
+from anywhere else (the wave arena, a library's own workspace) would be re-tenanted
+while the parasite is unmounted, and the kept graph would write over its new owner.
+The parasite's placer (`ground.rs` `Bump`) is therefore the only allocator its
+forward uses, and the fixed-address test (§6) checks every captured pointer against
+`[P, P + N)`.
+
 ### 3.6 What the boundary may not do
 
 - **A retraction may not reach the block.** Retractions take a physical suffix and
@@ -224,7 +235,9 @@ The block is at the same addresses for the life of the process, so:
   that a retraction could reach while unlent might be gone when a call needs it.
 - **`SlotIntegrity`** (`expert_lre/slot_integrity.rs`) checks the zone's resident
   slots. While the block is lent it holds no expert, so the checks skip
-  `[P, P + N)`. `readonly_regions` covers it instead.
+  `[P, P + N)`. `readonly_regions` covers the parasite's weights instead. Its call
+  state and activations are the rest of the block, and they are the parasite's to
+  write.
 
 ### 3.7 What the KV side gives up
 
@@ -246,12 +259,17 @@ KV side short of it is refused at the floor, as it is today.
 
 ### 5.1 The zone reports what it holds
 
-While the block is lent, the zone's capacity and its stats exclude it
-(`WeightZoneStats`). So does the weight-zone figure admission reads its residency
-from (`interleave::effective_weight_zone_bytes`), and the resident fraction the
-planner's hit exponent is learned against (`rate/learn.rs`, `observe_hit_rate`).
-Counting a lent block as expert ground would overstate residency by ~7.6 GiB for the
-whole of a call.
+The zone's `capacity` stays physical while the block is lent: it is the index space,
+and `frontier_for_capacity` publishes the KV boundary from it
+(`weight_zone.rs:344-346`), so taking the block out of it would move the boundary by
+`N` slots. The zone instead counts the lent slots, `lent`, beside `capacity` in
+`WeightZoneStats`. `live` and `free` already exclude them, since lent slots are
+neither. Every figure that reads capacity as *expert residency* reads
+`capacity − lent`: the weight-zone figure admission reads its residency from
+(`interleave::effective_weight_zone_bytes`), and the resident fraction the planner's
+hit exponent is learned against (`rate/learn.rs`, `observe_hit_rate`). Counting a
+lent block as expert ground would overstate residency by ~7.6 GiB for the whole of a
+call.
 
 ### 5.2 The planner learns Zen's card, not Zen's card with a call on it
 
@@ -293,7 +311,10 @@ With no call awake, duty is zero and both are the identity.
   the layer time it learns with no call; with duty zero its projections are
   unchanged.
 - **Fixed addresses:** two mounts in one process place every tensor at the same
-  address, and the second mount captures no graph.
+  address, the second mount captures no graph, and every pointer the first captured
+  lies in `[P, P + N)`.
+- **Capacity stays physical:** lending leaves `capacity` and `frontier_for_capacity`
+  unchanged and raises `lent` by `N`. Returning lowers `lent` to zero.
 
 ## 7. Corrections this makes to the voice design
 
