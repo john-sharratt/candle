@@ -241,8 +241,32 @@ fn run(mut call: impl CallStep, rx: Receiver<Command>, publish_duty: impl Fn(f64
     }
 }
 
-/// Apply `c`; `false` to stop the thread.
+/// The slot a command names, when it is not one of the thread's.
+fn foreign_slot(c: &Command, slots: usize) -> Option<usize> {
+    let slot = match c {
+        Command::Wake { slot, .. }
+        | Command::Sleep { slot }
+        | Command::Frame { slot, .. }
+        | Command::Listening { slot, .. }
+        | Command::Force { slot, .. }
+        | Command::Unforce { slot, .. } => *slot,
+        Command::Stop => return None,
+    };
+    (slot >= slots).then_some(slot)
+}
+
+/// Apply `c`; `false` to stop the thread. A command for a slot the thread
+/// does not have is refused, never a panic that would end every call.
 fn apply(call: &mut impl CallStep, slots: &mut [Slot], c: Command) -> bool {
+    if let Some(slot) = foreign_slot(&c, slots.len()) {
+        tracing::error!(
+            target: "candle_conversation::guest",
+            slot,
+            slots = slots.len(),
+            "voice parasite: a command named a slot it does not have"
+        );
+        return true;
+    }
     match c {
         Command::Wake { slot, out } => {
             if let Err(e) = call.reset_slot(slot) {

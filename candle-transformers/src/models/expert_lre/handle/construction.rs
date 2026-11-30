@@ -12,6 +12,8 @@
 //! because one expert path serves them all.
 
 use super::*;
+#[cfg(feature = "cuda")]
+use candle::DeviceLocation;
 
 impl ExpertCache {
     /// A build without `cuda` has no expert path: the experts run only as the
@@ -80,11 +82,12 @@ impl ExpertCache {
         // floors, so no retraction reaches it (`docs/voice_ground_compaction.md`
         // §3.0). Stated by the daemon for a device that hosts a realtime guest.
         let pinned_slots = pinned_layer_count(num_moe_layers) * experts_per_layer;
-        let ordinal = match device.location() {
-            candle::DeviceLocation::Cuda { gpu_id } => gpu_id,
+        // A block is stated per CUDA device; any other device has none.
+        let block_bytes = match device.location() {
+            DeviceLocation::Cuda { gpu_id } => guest_block_bytes(gpu_id),
             _ => 0,
         };
-        let block_slots = guest_block_slots(guest_block_bytes(ordinal), zone.slot_bytes());
+        let block_slots = guest_block_slots(block_bytes, zone.slot_bytes());
         let zone = zone.with_block(pinned_slots, block_slots);
         let guest_block = if block_slots == 0 {
             0..0

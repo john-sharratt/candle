@@ -43,6 +43,9 @@ impl PipelineState {
         self.perform_plan(&plan)?;
         let lent = self.inner.zone.lent() * slot_bytes;
         set_weight_lent(&stream, lent)?;
+        // The lent bytes and the smaller residency reach the readers now, not
+        // at the next routed layer.
+        self.publish_gauges();
         let block = self.inner.zone.block();
         tracing::info!(
             target: "candle_transformers::expert_lre",

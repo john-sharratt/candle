@@ -15,6 +15,7 @@
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
+use candle::{Error, Result};
 use candle_conversation::guest::realtime::{VoiceFrame, VoiceHost, VoiceTokens};
 
 use super::framer::{rms, Framer};
@@ -58,7 +59,7 @@ impl<'a> Call<'a> {
     }
 
     /// Take one 20 ms packet of the person; the lines it ended.
-    pub fn packet(&mut self, pcm: &[f32]) -> candle::Result<Vec<CallEvent>> {
+    pub fn packet(&mut self, pcm: &[f32]) -> Result<Vec<CallEvent>> {
         let Some(frame) = self.framer.push(pcm) else {
             return Ok(Vec::new());
         };
@@ -67,7 +68,7 @@ impl<'a> Call<'a> {
         let step = self
             .frames
             .recv_timeout(STEP_WAIT)
-            .map_err(|e| candle::Error::Msg(format!("voice call: no step came back: {e}")))?;
+            .map_err(|e| Error::Msg(format!("voice call: no step came back: {e}")))?;
         if let Some(a) = &step.audio {
             self.audio.extend_from_slice(a);
         }
@@ -83,13 +84,13 @@ impl<'a> Call<'a> {
     }
 
     /// Queue the character's `text` for the front end to say.
-    pub fn say(&self, text: &str) -> candle::Result<()> {
+    pub fn say(&self, text: &str) -> Result<()> {
         self.host.force(self.slot, self.tokens.to_front(text)?);
         Ok(())
     }
 
     /// What the front end has said, its pads left out.
-    pub fn said(&self) -> candle::Result<String> {
+    pub fn said(&self) -> Result<String> {
         self.tokens.said(&self.said)
     }
 

@@ -151,6 +151,26 @@ fn a_dormant_slot_steps_nothing_and_the_thread_parks() {
     assert_eq!(f64::from_bits(f.duty.load(Ordering::SeqCst)), 0.0);
 }
 
+/// **A command for a slot the thread does not have is refused**: the thread
+/// lives on, and the call in its own slot steps as before.
+#[test]
+fn a_foreign_slot_does_not_end_the_thread() {
+    let f = host(1);
+    let foreign = f.host.wake(5);
+    f.host.frame(5, frame(1.0));
+    f.host.force(5, vec![vec![10]]);
+    f.host.sleep(5);
+    assert!(
+        foreign.recv_timeout(Duration::from_millis(100)).is_err(),
+        "a foreign slot stepped"
+    );
+    assert_eq!(f.host.unforce(5), 0);
+    let out = f.host.wake(0);
+    f.host.frame(0, frame(4.0));
+    assert_eq!(out.recv_timeout(WAIT).unwrap().said, 4);
+    assert_eq!(*f.resets.lock().unwrap(), [0]);
+}
+
 /// **Forcing reaches the slot's state, and an unforce answers what was
 /// spoken**: a word of two pieces queued shows as queued at the next step;
 /// unforced, none were spoken and none stay queued.

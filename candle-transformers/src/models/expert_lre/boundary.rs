@@ -597,8 +597,9 @@ impl PipelineState {
         let src = self.inner.slot_base(from);
         let dst = self.inner.slot_base(to);
         // SAFETY: both addresses name whole slots of the zone; the source is
-        // live past the frontier and the destination below it — free, or
-        // emptied by its displaced occupant's eviction — so the two cannot
+        // a slot the plan gives up (past a retraction's frontier, or in the
+        // block a lend takes) and the destination one that survives it — free,
+        // or emptied by its displaced occupant's eviction — so the two cannot
         // alias. The device is quiesced.
         unsafe {
             cudarc::driver::result::memcpy_dtod_async(

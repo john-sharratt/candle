@@ -101,8 +101,13 @@ impl TextForcing {
         self.waited = 0;
     }
 
-    /// Queue Zen's words, each its pieces in the front end's vocabulary.
+    /// Queue Zen's words, each its pieces in the front end's vocabulary. Words
+    /// pushed onto an empty queue start it again, so the count of pieces spoken
+    /// is this reply's alone.
     pub fn push(&mut self, words: impl IntoIterator<Item = Vec<u32>>) {
+        if self.queued() == 0 {
+            self.spoken = 0;
+        }
         self.queue
             .extend(words.into_iter().filter(|w| !w.is_empty()));
     }
@@ -302,6 +307,23 @@ mod tests {
         // An interruption drops the rest and reports two pieces spoken.
         assert_eq!(f.clear(), 2);
         assert_eq!(f.queued(), 0);
+    }
+
+    /// **The spoken count is the current reply's**: a reply said through, then
+    /// a second one interrupted after one piece, reports the one piece of the
+    /// second, not every piece since the call began.
+    #[test]
+    fn the_spoken_count_starts_again_with_each_reply() {
+        let (mut f, mut s) = forcing();
+        f.push([vec![6, 7]]);
+        f.choose(&logits(EPAD), &mut s).unwrap();
+        f.choose(&logits(1), &mut s).unwrap();
+        f.choose(&logits(1), &mut s).unwrap();
+        assert_eq!(f.queued(), 0, "the first reply is said through");
+        f.push([vec![5, 4]]);
+        f.choose(&logits(EPAD), &mut s).unwrap();
+        assert_eq!(f.choose(&logits(1), &mut s).unwrap(), 5);
+        assert_eq!(f.clear(), 1, "one piece of the second reply");
     }
 
     /// **The pause before a word is the model's for four steps**: then the

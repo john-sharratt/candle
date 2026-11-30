@@ -177,10 +177,10 @@ mod guest_block;
 pub(crate) mod handle;
 /// The last forward's walk through the routed layers, for the telemetry page.
 pub mod layer_trace;
-/// The host→device link's rate, measured at startup for read-ahead.
 /// Lending the guest block on the pipeline thread, and taking it back.
 #[cfg(feature = "cuda")]
 mod lend_block;
+/// The host→device link's rate, measured at startup for read-ahead.
 #[cfg(feature = "cuda")]
 mod link_rate;
 #[cfg(feature = "cuda")]
