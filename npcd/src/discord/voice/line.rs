@@ -6,7 +6,9 @@
 //! quiet for [`TRANSCRIBER_LAG`] frames: by then every word they said is
 //! written. From then on the line ends on the first of:
 //! - the transcriber's end-of-turn signal reaching [`END_OF_TURN`];
-//! - [`QUIET_FALLBACK`] frames of quiet, 2 s, whatever the signal says.
+//! - [`QUIET_FALLBACK`] frames, 2 s, with neither speech nor a new word,
+//!   whatever the signal says. A word counts as well as loudness, so a person
+//!   speaking under the floor still arrives as whole lines, not a line a word.
 //!
 //! The signal, not the quiet, decides an ordinary line: read speech pauses
 //! 640 ms mid-sentence with the signal at 0.18, and the signal crosses the
@@ -24,7 +26,8 @@ pub const END_OF_TURN: f32 = 0.5;
 /// Frames of quiet after which the transcriber has written every word: its
 /// 500 ms delay, in whole 80 ms frames, and the step it reads each frame late.
 pub const TRANSCRIBER_LAG: usize = 8;
-/// Frames of quiet a line ends after whatever the signal says: 2 s.
+/// Frames with neither speech nor a new word a line ends after, whatever the
+/// signal says: 2 s.
 pub const QUIET_FALLBACK: usize = 25;
 /// The speech floor: a frame's root mean square, −40 dBFS. Read speech sits
 /// at a few hundredths and a quiet channel's mix well under a thousandth.
@@ -59,7 +62,10 @@ pub struct Heard {
 #[derive(Debug, Default)]
 pub struct Lines {
     pieces: Vec<u32>,
+    /// Frames since the mix was last above the floor.
     quiet: usize,
+    /// Frames since the mix was last above the floor or a word was written.
+    still: usize,
     speaking: bool,
 }
 
@@ -77,6 +83,11 @@ impl Lines {
         } else {
             self.quiet += 1;
         }
+        self.still = if self.quiet == 0 || frame.heard.is_some() {
+            0
+        } else {
+            self.still + 1
+        };
         self.pieces.extend(frame.heard);
         if self.quiet < TRANSCRIBER_LAG {
             return heard;
@@ -87,7 +98,7 @@ impl Lines {
         }
         let end = if frame.end_of_turn >= END_OF_TURN {
             Some(LineEnd::EndOfTurn)
-        } else if self.quiet >= QUIET_FALLBACK {
+        } else if self.still >= QUIET_FALLBACK {
             Some(LineEnd::Quiet)
         } else {
             None
@@ -189,6 +200,30 @@ mod tests {
             l.hear(QUIET, &frame(None, PAD, 0.1)).line,
             Some(Line {
                 pieces: vec![7],
+                end: LineEnd::Quiet
+            })
+        );
+    }
+
+    /// **Words under the floor after a quiet ending gather into one line**:
+    /// the transcriber writes a word with the mix still quiet; the line does
+    /// not close on that word but 2 s after the last one, with all of them.
+    #[test]
+    fn words_under_the_floor_after_the_fallback_gather_into_one_line() {
+        let mut l = Lines::default();
+        l.hear(LOUD, &frame(Some(7), PAD, 0.0));
+        for _ in 0..QUIET_FALLBACK {
+            l.hear(QUIET, &frame(None, PAD, 0.1));
+        }
+        assert_eq!(l.hear(QUIET, &frame(Some(8), PAD, 0.1)).line, None);
+        assert_eq!(l.hear(QUIET, &frame(Some(9), PAD, 0.1)).line, None);
+        for _ in 0..QUIET_FALLBACK - 1 {
+            assert_eq!(l.hear(QUIET, &frame(None, PAD, 0.1)).line, None);
+        }
+        assert_eq!(
+            l.hear(QUIET, &frame(None, PAD, 0.1)).line,
+            Some(Line {
+                pieces: vec![8, 9],
                 end: LineEnd::Quiet
             })
         );

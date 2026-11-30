@@ -715,7 +715,9 @@ at its port (`docs/voice_ground_compaction.md` §7).
   after 640 ms (8 frames) of the mix below the speech floor. From then on it ends on the
   first of:
   - the transcriber's end-of-turn signal (head 2's first class ≥ 0.5);
-  - 2 s of quiet, whatever the signal says.
+  - 2 s with neither speech nor a new word, whatever the signal says. A word written
+    after a line ends starts the next line's 2 s, so speech under the floor still arrives
+    as whole lines rather than one line per word.
 - **The signal decides, not the quiet, and not the front end.** Measured on LibriSpeech
   1272-141231-0000 through the emulated feed: the reader pauses 640 ms mid-sentence with
   the signal at 0.18, and at the end the signal crosses 0.5 two frames before the
@@ -941,8 +943,9 @@ TDD, alongside each part (`AGENTS.md`). Codec and crypto assert raw bytes.
   forcing reaching the slot.
 - **Lines:** a line closes only after the transcriber's lag of quiet, ends on the
   end-of-turn signal with its last word, survives a mid-sentence pause with the signal
-  low and the front end speaking into it, and ends after 2 s of quiet whatever the
-  signal says.
+  low and the front end speaking into it, ends after 2 s of quiet whatever the
+  signal says, and gathers words written under the floor after such an ending into one
+  line.
 - **The call's thread:** opened under its seat's id, opened again when closed; a line
   heard on it from its speaker, to the character, with the call as its origin; the
   character's lines after a seq read back in order; a call with no open thread takes
@@ -1004,7 +1007,8 @@ Per call, on the trace (§4.4), and as a summary at INFO when the call ends:
 
 ## 13. Build order
 
-Each step ends with its tests and, where named, its measurement.
+Each step ends with its tests and, where named, its measurement. Which steps are done,
+their measurements and the next work are kept in `docs/npcd_discord_voice_progress.md`.
 
 0. **npcd on BlackWorld.** BlackWorld rejoins npcd's cluster as a member that runs Zen's
    mind (§4.4), and Zen's talk turns decode on its card. The world's authority and
