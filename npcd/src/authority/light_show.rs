@@ -69,10 +69,14 @@ fn text(args: &Map<String, Value>, key: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
+/// The number `args` carry under `key`: a JSON number, or a string holding
+/// one, which is how the act grammar carries a decimal.
 fn number(args: &Map<String, Value>, key: &str) -> Option<f64> {
-    args.get(key)
-        .and_then(Value::as_f64)
-        .filter(|n| n.is_finite())
+    match args.get(key)? {
+        Value::String(s) => s.trim().parse().ok(),
+        v => v.as_f64(),
+    }
+    .filter(|n: &f64| n.is_finite())
 }
 
 /// The transition `args` names under `key`, or `default`.
@@ -562,6 +566,9 @@ mod tests {
             (1.0, Some(78.0), Some("R&B"))
         );
         assert!(mood_of(&args(json!({"bpm": 78}))).is_err());
+        let carried = mood_of(&args(json!({"energy": " 0.75 ", "bpm": 124}))).unwrap();
+        assert_eq!((carried.energy, carried.bpm), (0.75, Some(124.0)));
+        assert!(mood_of(&args(json!({"energy": "loud"}))).is_err());
     }
 
     /// **The DJ's answer is its feed**: a track, a mood or silence; anything

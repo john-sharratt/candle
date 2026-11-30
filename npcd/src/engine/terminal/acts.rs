@@ -335,7 +335,7 @@ pub const LIGHTS_PLAY: Tool = Tool {
         },
         Param {
             name: "tempo",
-            ty: "number",
+            ty: "integer",
             required: false,
             description: "A library script's beats a minute (its genre's, or 120).",
         },
@@ -437,15 +437,16 @@ pub const LIGHTS_MOOD: Tool = Tool {
     params: &[
         Param {
             name: "energy",
-            ty: "number",
+            ty: "string",
             required: true,
-            description: "How hard the music is going, 0 (still) to 1 (peak).",
+            description: "How hard the music is going, a decimal from 0 (still) to 1 (peak): \
+                          `0.7`.",
         },
         Param {
             name: "bpm",
-            ty: "number",
+            ty: "integer",
             required: false,
-            description: "Its tempo, when it is heard.",
+            description: "Its tempo in beats a minute, when it is heard.",
         },
         Param {
             name: "genre",
