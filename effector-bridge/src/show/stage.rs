@@ -91,12 +91,15 @@ mod tests {
     use super::*;
     use crate::show::light::tests::square;
 
-    fn loopback() -> Vec<LocalNet> {
+    /// A house network where nothing answers.
+    fn house() -> Vec<LocalNet> {
         vec![LocalNet {
-            own: Ipv4Addr::LOCALHOST,
-            mask: Ipv4Addr::new(255, 0, 0, 0),
+            own: Ipv4Addr::new(192, 168, 77, 1),
+            mask: Ipv4Addr::new(255, 255, 255, 0),
         }]
     }
+
+    const NOBODY: &str = "192.168.77.250";
 
     fn placed(address: &str) -> Vec<Placed> {
         vec![Placed {
@@ -110,9 +113,9 @@ mod tests {
     #[test]
     fn a_wrong_show_is_refused_before_it_begins() {
         let none = |_: Result<Played, String>| {};
-        let nets = loopback();
+        let nets = house();
         assert_eq!(
-            begin("4 bars: sparkle", &placed("127.0.0.1"), None, &nets, none),
+            begin("4 bars: sparkle", &placed(NOBODY), None, &nets, none),
             Err("line 1: `sparkle` is no layer: wash, beam, counter, tide, call, spectrum, \
                  strobe, black, hit or handback"
                 .into())
@@ -134,15 +137,15 @@ mod tests {
     /// **A show answers at once and plays on; a second waits for it.**
     #[test]
     fn a_show_answers_at_once_and_one_plays_at_a_time() {
-        // The show sends to WiZ's port on the loopback, where nothing
+        // The show sends to an address on the house network where nothing
         // answers: what is asserted here is the stage, not the light, which
         // the player's own tests see on simulated bulbs.
         let (tx, rx) = mpsc::channel();
         let said = begin(
             "tempo 200\n1 beat: wash red",
-            &placed("127.0.0.1"),
+            &placed(NOBODY),
             None,
-            &loopback(),
+            &house(),
             move |came| tx.send(came).unwrap(),
         )
         .unwrap();
@@ -152,12 +155,12 @@ mod tests {
              when it ends."
         );
         assert_eq!(
-            begin("1 beat: hit", &placed("127.0.0.1"), None, &loopback(), |_| {}),
+            begin("1 beat: hit", &placed(NOBODY), None, &house(), |_| {}),
             Err("a show is playing: it ends, and puts the room back, before another begins".into())
         );
         let came = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         assert_eq!(came.frames, 4);
-        assert_eq!(came.restored, 0, "nothing answered on WiZ's port");
-        assert!(begin("1 beat: hit", &placed("127.0.0.1"), None, &loopback(), |_| {}).is_ok());
+        assert_eq!(came.restored, 0, "nothing answered");
+        assert!(begin("1 beat: hit", &placed(NOBODY), None, &house(), |_| {}).is_ok());
     }
 }
