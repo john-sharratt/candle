@@ -13,9 +13,10 @@
 use crate::placement::{answer_token, Point};
 use crate::view::governing;
 
-/// The repository-relative paths of the readings the point governing the
-/// answer's first token placed, in the point's order — strongest first — and
-/// each once. A reading's path is workspace-relative, its repository first;
+/// The repository-relative paths of the files the point governing the
+/// answer's first token placed, each once: its readings in the point's order —
+/// strongest first — then the knowledge base's files it placed sections of,
+/// in the order they sit. A path is workspace-relative, its repository first;
 /// one outside `repo` — another repository's file — is left out.
 pub fn selected(points: &[Point], think: Option<u32>, repo: &str) -> Vec<String> {
     let starts: Vec<u32> = points.iter().map(|p| p.start_token).collect();
@@ -23,11 +24,14 @@ pub fn selected(points: &[Point], think: Option<u32>, repo: &str) -> Vec<String>
         return Vec::new();
     };
     let prefix = format!("{repo}/");
-    let placed = points[at]
+    let point = &points[at];
+    let placed = point
         .placed
         .iter()
         .filter(|p| p.kind == "Reading")
-        .filter_map(|p| p.path.as_deref()?.strip_prefix(&prefix));
+        .filter_map(|p| p.path.as_deref())
+        .chain(point.files.iter().map(String::as_str))
+        .filter_map(|path| path.strip_prefix(&prefix));
     let mut out: Vec<String> = Vec::new();
     for path in placed {
         if !out.iter().any(|p| p == path) {
@@ -59,6 +63,7 @@ mod tests {
             Point {
                 start_token: 0,
                 placed: vec![piece("Reading", "candle/early.rs")],
+                files: Vec::new(),
             },
             Point {
                 start_token: 200,
@@ -69,11 +74,16 @@ mod tests {
                     piece("Reading", "candle/b.rs"),
                     piece("Reading", "candle/a.rs"),
                 ],
+                files: vec![
+                    "candle/c.rs".into(),
+                    "candle/a.rs".into(),
+                    "yenbot/d.rs".into(),
+                ],
             },
         ];
         assert_eq!(
             selected(&points, Some(250), "candle"),
-            vec!["a.rs".to_string(), "b.rs".to_string()]
+            vec!["a.rs".to_string(), "b.rs".to_string(), "c.rs".to_string()]
         );
         assert_eq!(selected(&points, None, "candle"), vec!["early.rs"]);
         assert!(selected(&[], Some(10), "candle").is_empty());
