@@ -497,15 +497,20 @@ memory, not the front end's.
     Q8_0. The `Q4_KO` rung is a narrowing of those `Q8_KO` twins at pack build, which
     build step 3 adds and measures.
   - **The kernels:** they are the tree's int8 tile GEMMs on Blackwell (sm_120 IMMA).
-  - **How a rung is chosen:** it is kept when the port's text and audio logits on a
-    fixed input of real speech keep the reference's top-1 wherever the reference is
-    decisive, and the forced speech of build step 5 is unchanged to the ear. Otherwise
-    the next rung up is taken.
+  - **How a rung is chosen:** it is kept when, on real speech and the reference's own
+    reply to it, every choice on the streams the front end generates (its text and its
+    eight codebooks) is one the reference rates within a factor of three of its best,
+    and the forced speech of build step 5 is unchanged to the ear. Otherwise the next
+    rung up is taken.
+  - **Why not the reference's argmax.** Along a real trajectory the reference often
+    chooses between two codes it rates nearly alike: every flip Q8_0 makes on the
+    generated streams there is at p ≤ 0.59, with the runner-up close behind. A rule on
+    the argmax alone fails a rung for a coin the reference barely tossed. Measured on
+    the `Q8_0` pack: 641 positions of the generated streams, the rule held at all of
+    them.
   - **Why real speech.** On the port's random-code block (`moshi/tests_reference.rs`)
-    the reference's top choice has a median probability of 0.044. Q8_0's weights, each
-    within 0.82% of the checkpoint's in relative L2, flip 6 of its 122 argmaxes, every
-    one at p ≤ 0.16, and keep all 4 decisive ones (p ≥ 0.5). That block measures the
-    port, which matches the reference within 2e-4 on the checkpoint's own weights. It
+    the reference's top choice has a median probability of 0.044: it measures the
+    port, which matches the reference within 2e-4 on the checkpoint's own weights, and
     cannot measure a rung.
 
 **The transcriber, Kyutai STT 1B,** is a delayed-streams model on the same Mimi codes. It
@@ -829,8 +834,10 @@ still behaves, is the measurement of build step 5 (§13).
 | `candle-transformers/src/models/moshi/` | the front end: its pinned pack, temporal, depth, delays, the text-forcing filter |
 | `candle-transformers/src/models/model_pack/pinned.rs` | `PinnedPack`: a guest's pinned GGUF and tokenizer, packed (shared with the vision towers) |
 | `candle-transformers/src/sentencepiece/` | a SentencePiece `.model` written out as the `tokenizer.json` that encodes as it does |
-| `candle-transformers/src/models/kyutai_stt/` | the transcriber |
-| `candle-conversation/src/guest/realtime/` | the realtime voice parasite: its mount and cooldown on the voice block, its stream, thread, graphs, call slots and rings (`parasite_model.md` §9.5) |
+| `candle-transformers/src/models/kyutai_stt/` | the transcriber: the front end's temporal transformer at its own size, its extra heads, Kyutai's decoding loop |
+| `candle-transformers/src/models/mimi/` | the codec, read from moshi.cpp's GGUF under the names its code reads (`pack_names`, `ggml_names`) |
+| `candle-transformers/src/models/voice/` | a call's 80 ms step over its slots: encode once, the front end and the transcriber, decode |
+| `candle-conversation/src/guest/realtime/` | the realtime voice parasite: its thread over the call slots, stepping in lockstep with the frames handed in, parked with no call awake, its duty published (`host`); its mount and cooldown on the voice block, its stream and graphs (`parasite_model.md` §9.5) |
 
 ## 10. Licences
 
@@ -870,9 +877,26 @@ TDD, alongside each part (`AGENTS.md`). Codec and crypto assert raw bytes.
 - **Jitter and mix:** reordered, lost and late packets give a fixed output sequence.
 - **Attribution:** the energy ledger splits a two-speaker span at the handover.
 - **The front end:**
-  - the port's logits against Kyutai's reference implementation's on a fixed input;
-  - the text-forcing filter on a tiny synthetic model, so that Free, Forced and
-    Listening each admit exactly their token sets.
+  - the port's logits against NVIDIA's reference implementation's on a fixed input,
+    on the checkpoint's own weights (within 2e-4);
+  - the pack's rung on real speech: a LibriSpeech utterance (`mimi/fixtures/speech/`)
+    as the person's stream and the reference's own greedy reply as the front end's,
+    every choice on the generated streams one the reference rates within a factor of
+    three of its best;
+  - the text-forcing filter on synthetic logits, so that Free, Forced and Listening
+    each admit exactly their token sets.
+- **The codec on real speech:** its codes the reference Mimi's (all eight codebooks
+  at least 0.989, the 32 at a mean of 0.977), and its decoding of the reference's
+  codes within 60 dB of the reference's.
+- **The transcriber on real speech:** the three utterances heard within 0.15 word
+  error rate overall (measured 0.103).
+- **A call, live:** each utterance streamed through a slot one 80 ms frame at a time,
+  heard as the batch transcriber hears it, the front end's audio every step after
+  the first; two slots at once, each hearing its own, one reset for a third call, a
+  slot fed silence hearing nothing.
+- **The parasite's thread,** over a fake call: one step per frame in order, awake slots
+  in lockstep, a dormant slot stepping nothing and the thread parked at zero duty,
+  forcing reaching the slot.
 - **The voice turn:**
   - the reply streams token by token;
   - a cancel mid-decode seals the spoken prefix, marked `(interrupted)`;

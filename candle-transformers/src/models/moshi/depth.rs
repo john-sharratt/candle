@@ -8,12 +8,13 @@
 //! every frame.
 
 use candle::quantized::Int8Mode;
-use candle::{DType, Device, Module, Result, Tensor};
+use candle::{DType, Device, IndexOp, Module, Result, Tensor};
 
 use super::config::Config;
 use super::embed::Embedding;
 use super::transformer::{Transformer, TransformerCache};
 use super::weights::proj;
+use crate::generation::LogitsProcessor;
 use crate::models::quantized_matmul::QMatMul;
 use crate::quantized_var_builder::VarBuilder;
 
@@ -81,6 +82,49 @@ impl Depth {
     /// A cache for `slots` call slots, reused frame after frame.
     pub fn new_cache(&self, slots: usize, dev: &Device) -> Result<TransformerCache> {
         self.transformer.new_cache(slots, self.dtype, dev)
+    }
+
+    /// The first `steps` codebooks of one frame in every slot, each sampled by
+    /// its slot's `samplers[s]` and fed to the next step: step 0 reads the
+    /// frame's text `text[s]`, step `k` the code step `k − 1` chose. `hidden`
+    /// is the temporal state, `[slots, 1, d_temporal]`; the result is
+    /// `codes[s][k]`.
+    pub fn generate(
+        &self,
+        hidden: &Tensor,
+        text: &[u32],
+        steps: usize,
+        samplers: &mut [LogitsProcessor],
+        cache: &mut TransformerCache,
+    ) -> Result<Vec<Vec<u32>>> {
+        if steps > self.steps() {
+            candle::bail!(
+                "the depth transformer has {} steps, {steps} asked",
+                self.steps()
+            );
+        }
+        cache.reset();
+        let mut codes: Vec<Vec<u32>> = vec![Vec::with_capacity(steps); text.len()];
+        let mut prev: Vec<u32> = text.to_vec();
+        for k in 0..steps {
+            let tokens: Vec<Option<u32>> = prev.iter().map(|&t| Some(t)).collect();
+            let emb = if k == 0 {
+                self.text_emb.rows(&tokens)?
+            } else {
+                self.audio_embs[k - 1].rows(&tokens)?
+            };
+            let x = self.ins[k]
+                .forward(hidden)?
+                .broadcast_add(&emb.unsqueeze(1)?)?;
+            let y = self.transformer.forward(&x, k, cache)?;
+            let logits = self.heads[k].forward(&y)?.squeeze(1)?;
+            for (s, sampler) in samplers.iter_mut().enumerate() {
+                let code = sampler.sample(&logits.i(s)?)?;
+                codes[s].push(code);
+                prev[s] = code;
+            }
+        }
+        Ok(codes)
     }
 
     /// Every codebook's logits for one frame in every slot, each step fed the

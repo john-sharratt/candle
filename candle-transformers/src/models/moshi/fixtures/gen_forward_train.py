@@ -1,13 +1,25 @@
-# Writes `forward_train.json`: PersonaPlex-7B's own outputs on a fixed block of
-# codes, from NVIDIA's reference implementation (github.com/NVIDIA/personaplex,
-# its `moshi` package), for the port's tests to assert against.
+# Writes PersonaPlex-7B's own outputs on a block of codes, from NVIDIA's
+# reference implementation (github.com/NVIDIA/personaplex, its `moshi`
+# package), for the port's tests to assert against. Two blocks:
+#
+#   random  `forward_train.json`: a fixed block of uniformly random codes —
+#           the port's arithmetic, where the reference is mostly undecided;
+#   speech  `speech_dialogue.json`: a real utterance (`../mimi/fixtures/`,
+#           its reference Mimi codes) as the person's stream, and the
+#           reference's own greedy reply to it — its text and its voice — as
+#           the front end's, from `LMGen` with sampling off. A trajectory the
+#           model produced, so the reference is decisive along it.
+#
+# Either block is then scored whole by `forward_train`, and the same summary
+# of each scored position written.
 #
 # The reference runs in F32 on the CPU with torch.compile off. `sphn`, the
 # reference's audio file reader, is not imported by anything this runs, and is
 # registered empty so the package imports where it has no build.
 #
 # Run from an environment with torch and the reference package installed:
-#     python -I gen_forward_train.py <out.json>
+#     python -I gen_forward_train.py random <out.json>
+#     python -I gen_forward_train.py speech <speech.json> <utterance id> <out.json>
 import json
 import sys
 import types
@@ -47,20 +59,56 @@ def codes_block():
     return rows
 
 
+TOP = 5
+
+
 def summary(logits, probes):
     logits = logits.float()
+    top = torch.topk(logits, TOP)
     return {
         "argmax": int(logits.argmax()),
         "max": float(logits.max()),
         "logsumexp": float(torch.logsumexp(logits, 0)),
         "probes": [float(logits[i]) for i in probes],
+        # The reference's five likeliest tokens and their logits, best first:
+        # what a quantized port's choice is held against.
+        "top": [[int(i), float(v)] for v, i in zip(top.values, top.indices)],
     }
 
 
-def main(out_path):
+def greedy_reply(lm, user_codes):
+    """The reference's greedy reply to the person's `[8, T]` codes: the
+    `[17, T - 1]` block `LMGen` emits — its text, its eight codebooks, and the
+    person's eight as given. Its outputs run one frame behind its inputs."""
+    from moshi.models.lm import LMGen
+
+    gen = LMGen(lm, device="cpu", use_sampling=False)
+    frames = []
+    with gen.streaming(1):
+        for t in range(len(user_codes[0])):
+            given = torch.tensor([[[row[t]] for row in user_codes]], dtype=torch.long)
+            out = gen.step(input_tokens=given)
+            if out is not None:
+                frames.append([int(v) for v in out[0, :, 0]])
+    return [list(row) for row in zip(*frames)]
+
+
+def main(mode, args):
     path = hf_hub_download(REPO, "model.safetensors", revision=REVISION)
     lm = loaders.get_moshi_lm(path, device="cpu", dtype=torch.float32)
-    codes = codes_block()
+    extra = {}
+    if mode == "random":
+        (out_path,) = args
+        codes = codes_block()
+    else:
+        speech_path, utterance, out_path = args
+        with open(speech_path, encoding="utf-8") as f:
+            speech = json.load(f)
+        (u,) = [u for u in speech["utterances"] if u["id"] == utterance]
+        with torch.no_grad(), no_compile():
+            codes = greedy_reply(lm, u["codes"])
+        extra = {"utterance": utterance, "said": u["text"]}
+    frames = len(codes[0])
     with torch.no_grad(), no_compile():
         x = torch.tensor([codes], dtype=torch.long)
         initial = lm._get_initial_token().expand(1, -1, -1)
@@ -71,13 +119,13 @@ def main(out_path):
         delayed = torch.cat([initial, _delay_sequence(lm.delays, x, initial)], dim=2)
         hidden, _ = lm.forward_codes(delayed[:, :, :-1])
     text = []
-    for t in range(FRAMES):
+    for t in range(frames):
         row = out.text_logits[0, 0, t]
         text.append(None if bool(torch.isnan(row).any()) else summary(row, TEXT_PROBES))
     audio = []
     for k in range(out.logits.shape[1]):
         per_frame = []
-        for t in range(FRAMES):
+        for t in range(frames):
             row = out.logits[0, k, t]
             per_frame.append(None if bool(torch.isnan(row).any()) else summary(row, AUDIO_PROBES))
         audio.append(per_frame)
@@ -85,18 +133,19 @@ def main(out_path):
         "repo": REPO,
         "revision": REVISION,
         "dtype": "f32",
-        "frames": FRAMES,
+        "frames": frames,
         "delays": lm.delays,
         "codes": codes,
         "text_probes": TEXT_PROBES,
         "audio_probes": AUDIO_PROBES,
-        "hidden_head": [[float(v) for v in hidden[0, t, :HIDDEN_HEAD]] for t in range(FRAMES)],
+        "hidden_head": [[float(v) for v in hidden[0, t, :HIDDEN_HEAD]] for t in range(frames)],
         "text": text,
         "audio": audio,
+        **extra,
     }
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(fixture, f, indent=1)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], sys.argv[2:])

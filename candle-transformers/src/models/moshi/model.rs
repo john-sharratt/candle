@@ -9,6 +9,7 @@ use super::config::Config;
 use super::depth::Depth;
 use super::temporal::Temporal;
 use super::transformer::TransformerCache;
+use crate::generation::LogitsProcessor;
 use crate::quantized_var_builder::VarBuilder;
 
 #[derive(Debug, Clone)]
@@ -82,5 +83,29 @@ impl Moshi {
             text,
             audio,
         })
+    }
+
+    /// The temporal transformer's step alone: `(hidden, text_logits)`,
+    /// `[slots, 1, d]` and `[slots, text_card]`.
+    pub(super) fn temporal_forward(
+        &self,
+        inputs: &[Vec<Option<u32>>],
+        cache: &mut MoshiCache,
+    ) -> Result<(Tensor, Tensor)> {
+        self.temporal.step(inputs, &mut cache.temporal)
+    }
+
+    /// The depth transformer's first `steps` codebooks, sampled
+    /// ([`Depth::generate`]).
+    pub(super) fn depth_generate(
+        &self,
+        hidden: &Tensor,
+        text: &[u32],
+        steps: usize,
+        samplers: &mut [LogitsProcessor],
+        cache: &mut MoshiCache,
+    ) -> Result<Vec<Vec<u32>>> {
+        self.depth
+            .generate(hidden, text, steps, samplers, &mut cache.depth)
     }
 }

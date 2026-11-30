@@ -82,6 +82,38 @@ impl Config {
         }
     }
 
+    /// `kyutai/stt-1b-en_fr`, the transcriber: the same temporal transformer,
+    /// smaller, reading 32 codebooks of the person's audio and writing text —
+    /// no depth transformer (`depth_steps` 0), every stream undelayed (its
+    /// text runs half a second behind the audio by training, not by a delay).
+    /// Read from its config and tensor table.
+    pub fn kyutai_stt_1b() -> Self {
+        Self {
+            temporal: TransformerShape {
+                d_model: 2048,
+                num_heads: 16,
+                num_layers: 16,
+                ffn_hidden: 5632,
+                context: 750,
+            },
+            depth: TransformerShape {
+                d_model: 0,
+                num_heads: 0,
+                num_layers: 0,
+                ffn_hidden: 0,
+                context: 0,
+            },
+            text_card: 8000,
+            audio_card: 2048,
+            audio_codebooks: 32,
+            depth_steps: 0,
+            delays: vec![0; 33],
+            text_pad: 3,
+            rope_max_period: 100_000.0,
+            norm_eps: 1e-8,
+        }
+    }
+
     /// Streams in a frame: text, then every audio codebook.
     pub fn streams(&self) -> usize {
         1 + self.audio_codebooks
@@ -118,5 +150,19 @@ mod tests {
         assert_eq!(c.streams(), 17);
         assert_eq!(c.delays.len(), c.streams());
         assert_eq!((c.text_start(), c.audio_start()), (32000, 2048));
+    }
+
+    /// The transcriber's figures against its tensor table: `in_projs.0` is
+    /// `[6144, 2048]`, `linear_in` `[11264, 2048]`, 32 audio tables and the
+    /// text table `[8001, 2048]`.
+    #[test]
+    fn the_transcribers_shape_is_its_checkpoints() {
+        let c = Config::kyutai_stt_1b();
+        assert_eq!(3 * c.temporal.d_model, 6144);
+        assert_eq!(2 * c.temporal.ffn_hidden, 11264);
+        assert_eq!(c.temporal.head_dim(), 128);
+        assert_eq!(c.streams(), 33);
+        assert_eq!(c.delays.len(), c.streams());
+        assert_eq!((c.text_start(), c.audio_start()), (8000, 2048));
     }
 }

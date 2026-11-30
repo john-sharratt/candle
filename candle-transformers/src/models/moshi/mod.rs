@@ -22,6 +22,8 @@
 //! | [`weights`] | the pack's tensors as the layers take them |
 //! | [`rope`] | the temporal transformer's interleaved rotary embedding |
 //! | [`embed`] | token embeddings, a missing token embedding as zero |
+//! | [`forcing`] | the text-forcing filter: what the text token may be, and which it is |
+//! | [`generate`] | generating a frame a step per call slot, across the streams' delays |
 //! | [`attention`] | causal windowed attention over the slots' caches; weights per step |
 //! | [`layer`] | one pre-norm layer |
 //! | [`transformer`] | a stack of layers and the slots' caches |
@@ -34,6 +36,8 @@ pub mod config;
 pub mod delays;
 pub mod depth;
 pub mod embed;
+pub mod forcing;
+pub mod generate;
 pub mod layer;
 pub mod model;
 pub mod rope;
