@@ -89,6 +89,12 @@ pub struct Terminals {
     /// The terminal each mind is connected to, by its body: at most one.
     #[serde(default)]
     connected: BTreeMap<String, String>,
+    /// What the world holds for every device of a kind, by profile — a WiZ
+    /// home's signing key, which one export gives for every bulb in the home,
+    /// found yet or not. Handed to a device under its own credentials, which
+    /// win ([`Self::creds_for`]).
+    #[serde(default)]
+    house_creds: BTreeMap<String, BTreeMap<String, String>>,
     /// The terminals a mind with no body can reach, by name, as last noted —
     /// what its view of the world states. Not kept: it is what answers now.
     #[serde(skip)]
@@ -258,6 +264,28 @@ impl Terminals {
         }
     }
 
+    /// Keep `set` for every device of `profile`, merged into what the house
+    /// holds for that kind.
+    pub fn keep_house_creds(&mut self, profile: &str, set: BTreeMap<String, String>) {
+        self.house_creds
+            .entry(profile.to_string())
+            .or_default()
+            .extend(set);
+    }
+
+    /// What the house holds for every device of `profile`.
+    pub fn house_creds(&self, profile: &str) -> BTreeMap<String, String> {
+        self.house_creds.get(profile).cloned().unwrap_or_default()
+    }
+
+    /// What `device` is worked with: what the house holds for its kind, under
+    /// what was earned for it alone.
+    pub fn creds_for(&self, device: &Device) -> BTreeMap<String, String> {
+        let mut creds = self.house_creds(&device.finding.profile);
+        creds.extend(device.creds.clone());
+        creds
+    }
+
     fn key_named(&self, name: &str) -> Option<String> {
         self.devices
             .iter()
@@ -391,6 +419,44 @@ mod tests {
             "There is no device called the toaster."
         );
         assert!(t.rename("SonosZP", "  ").is_err());
+    }
+
+    /// **What the house holds for a kind reaches every device of it** — one
+    /// found after the key was kept too — under what was earned for the device
+    /// alone, and no device of another kind.
+    #[test]
+    fn a_kinds_credentials_reach_every_device_of_it() {
+        let mut t = Terminals::default();
+        t.surveyed(house());
+        t.keep_house_creds(
+            WIZ,
+            BTreeMap::from([("signing_key".to_string(), "K".to_string())]),
+        );
+        let mut later = house();
+        later.push(finding(
+            "98:77:d5:b2:c5:44",
+            "192.168.1.253",
+            "wiz_b2c544",
+            WIZ,
+        ));
+        t.surveyed(later);
+        let new_bulb = t.named("wiz_b2c544").unwrap();
+        assert_eq!(
+            t.creds_for(new_bulb),
+            BTreeMap::from([("signing_key".to_string(), "K".to_string())])
+        );
+        t.keep_creds(
+            "a8:bb:50:00:00:01",
+            &BTreeMap::from([("signing_key".to_string(), "OWN".to_string())]),
+            &[],
+        );
+        assert_eq!(
+            t.creds_for(t.named("wiz_a1").unwrap())["signing_key"],
+            "OWN"
+        );
+        assert!(t.creds_for(t.named("SonosZP").unwrap()).is_empty());
+        assert_eq!(t.house_creds(WIZ)["signing_key"], "K");
+        assert!(t.house_creds(SONOS).is_empty());
     }
 
     /// **A watched handset is said to have left only once it is missed twice

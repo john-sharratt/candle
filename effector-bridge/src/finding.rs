@@ -26,7 +26,7 @@ pub const WIZ: &str = "wiz";
 /// The hardware-address prefixes WiZ's bulbs are made with. A bulb announces
 /// nothing over mDNS or UPnP, so it is known by these, by the `wiz_` name it
 /// gives the router, or by answering WiZ's own question ([`WIZ_MAKER`]).
-pub const WIZ_PREFIXES: &[&str] = &["a8:bb:50", "44:4f:8e", "6c:29:90", "d8:a0:11"];
+pub const WIZ_PREFIXES: &[&str] = &["a8:bb:50", "44:4f:8e", "6c:29:90", "d8:a0:11", "98:77:d5"];
 /// The maker a survey writes for a device that answered WiZ's `getPilot` on
 /// its port: only a WiZ bulb does.
 pub const WIZ_MAKER: &str = "WiZ";

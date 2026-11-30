@@ -467,9 +467,12 @@ circuit stays at full power: every dim is a message.
 
 Control is WiZ local UDP JSON on port 38899: `setPilot` with `r,g,b`, `dimming` (10–100), `temp`
 and `state`, and `sceneId` and `speed` where a scene wants them; `getPilot` for status; heartbeats
-on 38900 after `registration`. There is no authentication, and the WiZ app must have "Allow local
-communication" ON (Settings → Security). Community-measured latency is ~20–50 ms, which spike 8
-measures here rather than trusting.
+on 38900 after `registration`. The WiZ app must have "Allow local communication" ON (Settings →
+Security). A read needs nothing more, but firmware 1.38 takes a `setPilot` only signed with the
+home's key — `sigTs` in the params and an HMAC-SHA256 of them as `hmac`, the key the
+`udp_signing_key` of the app's local-integration export (`effector_bridge::proto::wiz`,
+`Pilot::signed`) — and refuses an unsigned one with `-32602 Invalid params`. Community-measured
+latency is ~20–50 ms, which spike 8 measures here rather than trusting.
 
 ### 9.1 The fixture map
 

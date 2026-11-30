@@ -231,7 +231,7 @@ pub fn connected(
 /// house's own device acts, which its device sets bring ([`Within::at`]).
 pub fn grants_of(terminal: &Terminal) -> Vec<&'static str> {
     match &terminal.kind {
-        Kind::Lights => Vec::new(),
+        Kind::Lights => acts::LIGHTS_ACTS.to_vec(),
         Kind::Network => acts::NETWORK_ACTS.to_vec(),
         Kind::Cluster => acts::CLUSTER_ACTS.to_vec(),
         Kind::Machine(_) => acts::MACHINE_ACTS.to_vec(),
@@ -378,6 +378,14 @@ pub fn welcome(terminal: &Terminal, sim: &Sim) -> String {
                 "Work one by its name, or every one at once as `{ALL_LIGHTS}`: `wiz_status`, \
                  `wiz_on`, `wiz_off`, `wiz_dim`, `wiz_white`, `wiz_colour`."
             ));
+            if sim.terminals.house_creds(WIZ).is_empty() {
+                lines.push(
+                    "The house holds no signing key for them: a light that takes only signed \
+                     changes answers what it shows and refuses the rest until `lights_key` gives \
+                     it one."
+                        .to_string(),
+                );
+            }
         }
         Kind::Network => {
             lines.push(format!(
@@ -773,7 +781,8 @@ mod tests {
                 "terminal_list",
                 "terminal_connect",
                 "rest",
-                "terminal_disconnect"
+                "terminal_disconnect",
+                "lights_key"
             ]
         );
         assert!(!lit.terminals.iter().any(|t| t == LIGHTS));

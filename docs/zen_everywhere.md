@@ -189,7 +189,7 @@ The terminals, each by the name `terminal_connect` takes
 
 | Terminal | Behind it | Verbs |
 |---|---|---|
-| **`the lights`** — one, over every WiZ bulb the house network has shown | `effector-bridge`'s WiZ profile, through an in-network agent | `wiz_status`, `wiz_on`, `wiz_off`, `wiz_dim`, `wiz_white`, `wiz_colour` — on one bulb by its name, or on every one at once as `all the lights`, asked together and answered in one report |
+| **`the lights`** — one, over every WiZ bulb the house network has shown | `effector-bridge`'s WiZ profile, through an in-network agent | `wiz_status`, `wiz_on`, `wiz_off`, `wiz_dim`, `wiz_white`, `wiz_colour` — on one bulb by its name, or on every one at once as `all the lights`, asked together and answered in one report; and `lights_key {key}`, which gives the house the WiZ home's signing key (below) |
 | **a device, by the name it goes by** — each Sonos player, AV receiver, Cast device and television; never a bulb | its profile, through an agent | that kind's acts. A television: `tv_status`, `tv_on`, `tv_off`, `tv_volume`, `tv_louder`, `tv_quieter`, `tv_mute`, `tv_unmute`, `tv_play`, `tv_pause`, `tv_stop`, `tv_launch`, `tv_youtube`, `tv_input`, `tv_button`, `tv_show` — an LG all of them, a Google television the ones its remote has a button for. One not yet paired offers `pair_device` / `pair_code` and nothing else |
 | **`the house network`** | this member's own survey of it; an agent for the wake | `wake_device`, `device_rename {device, called}`, `presence_watch {device, who}`, `presence_forget {device}`; and `survey_network`, which is offered and works whatever the mind is connected to, or connected to nothing — it and `terminal_connect` are in every turn's tools |
 | **`the cluster`** — on a member of one | zend's `/v1/mcp` as `service:zen`, the channel `zen_task` uses; each act one named tool (`terminal::cluster_call`) | how it stands: `cluster_status`, `cluster_services` (`service_status`), `cluster_member {node}` (`member_status`), `cluster_memory {node}` (`member_memory`), `cluster_audit`; its logs: `cluster_logs {grep, level, since}` (`log_grep`), `cluster_log {source}` (`log_read`); what it is busy with: `cluster_jobs` (`job_list`), `cluster_job {job}` (`job_status`). Nothing that decides for the cluster — a rollout, a restart, a deploy — and nothing that builds, tests or writes code, which is a Drone's mission's task (`docs/drone_hall.md` §8) |
@@ -214,6 +214,16 @@ mode is a verb of this terminal that keeps running after Zen disconnects —
 the adapter drives the bulbs, not a turn of Zen's — and has a verb to stop
 it; the patterns driven from an audio input, for a set played live, are
 modes to be added here.
+
+**A light takes a change signed with its home's key.** WiZ firmware 1.38
+answers a read from anyone on the network and refuses an unsigned change
+(`effector_bridge::proto::wiz`). One key serves every bulb of a WiZ home — the
+`udp_signing_key` of the WiZ app's local-integration export — so the world
+keeps it once, for the kind, not per bulb (`Terminals::keep_house_creds`):
+`lights_key` sets it, every bulb's change is signed with it, a bulb found
+later's too, and it reaches a bulb worked from a room as it reaches one worked
+from the terminal. It is handed to a device under what was earned for that
+device alone, which wins.
 
 A cluster terminal and a machine terminal are read-only. Deploying,
 restarting and rolling out stay with people.

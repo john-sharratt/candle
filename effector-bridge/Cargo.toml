@@ -37,6 +37,9 @@ rand         = "0.8"
 rcgen        = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 x509-parser  = "0.18"
 sha2         = "0.10"
+# A WiZ bulb on newer firmware takes a change only signed with its home's key:
+# HMAC-SHA256 over the command's params (`proto::wiz`).
+hmac         = "0.12"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full", "test-util"] }

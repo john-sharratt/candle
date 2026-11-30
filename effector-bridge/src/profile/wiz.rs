@@ -1,14 +1,18 @@
 //! The WiZ bulb profile over its local UDP control ([`crate::proto::wiz`]):
 //! on and off, a dimming, a colour, a white, and what it shows now. A bulb
 //! off the house network is refused.
+//!
+//! A change is signed with the home's key when the world holds one — handed
+//! in as [`SIGNING_KEY`] — so a bulb whose firmware refuses unsigned changes
+//! takes it. A read is never signed: every bulb answers one.
 
 use std::net::Ipv4Addr;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Result};
 use serde_json::{Map, Value};
 
-use crate::proto::wiz::{ask, named, read, took, Pilot, GET_PILOT};
+use crate::proto::wiz::{ask, named, read, took, Pilot, SigningKey, GET_PILOT, SIGNING_KEY};
 use crate::scope::{in_house, LocalNet};
 
 /// How long a bulb is waited for.
@@ -99,6 +103,28 @@ fn said(name: &str, pilot: &Pilot) -> String {
     }
 }
 
+/// The `setPilot` that shows `pilot`: signed at `now` with the key `args`
+/// hand in, or plain when they hand in none.
+pub fn command(pilot: &Pilot, args: &Map<String, Value>, now: u64) -> Result<String> {
+    match args.get(SIGNING_KEY).and_then(Value::as_str) {
+        Some(hex) => Ok(pilot.signed(&SigningKey::parse(hex)?, now)),
+        None => Ok(pilot.message()),
+    }
+}
+
+/// Why a bulb that answered did not take a change, said: with no key held, a
+/// bulb that wants one; else what it answered.
+fn refused(name: &str, answer: &[u8], signed: bool) -> String {
+    let text = String::from_utf8_lossy(answer);
+    match (signed, text.contains("-32602")) {
+        (false, true) => format!(
+            "the {name} takes only a change signed with its home's key, and the house holds \
+             none: set it with `lights_key`"
+        ),
+        _ => format!("the {name} answered and did not take it: {}", text.trim()),
+    }
+}
+
 /// Work `action` on the WiZ bulb `name` at `address`.
 pub async fn work(
     name: &str,
@@ -112,9 +138,10 @@ pub async fn work(
         let answer = ask(ip, GET_PILOT, WAIT).await?;
         return Ok(read(&answer)?.line(name));
     };
-    let answer = ask(ip, &pilot.message(), WAIT).await?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
+    let answer = ask(ip, &command(&pilot, args, now)?, WAIT).await?;
     if !took(&answer) {
-        bail!("the {name} answered and did not take it");
+        bail!(refused(name, &answer, args.contains_key(SIGNING_KEY)));
     }
     Ok(said(name, &pilot))
 }
@@ -169,6 +196,44 @@ mod tests {
         assert!(pilot_of("colour", &args(json!({"colour": "chartreuse"}))).is_err());
         assert!(pilot_of("white", &Map::new()).is_err());
         assert!(pilot_of("strobe", &Map::new()).is_err());
+    }
+
+    /// **A change is signed when a key is handed in, plain when none is**, and
+    /// a key that is no key is refused rather than sent.
+    #[test]
+    fn a_change_is_signed_only_with_a_key() {
+        use serde_json::json;
+        let off = Pilot::Off;
+        assert_eq!(
+            command(&off, &Map::new(), 9).unwrap(),
+            r#"{"method":"setPilot","params":{"state":false}}"#
+        );
+        assert_eq!(
+            command(
+                &off,
+                &args(json!({"signing_key": "00112233445566778899aabbccddeeff"})),
+                1796016010
+            )
+            .unwrap(),
+            r#"{"method":"setPilot","env":"pro","params":{"state":false,"sigTs":1796016010},"hmac":"K2bcqaGDB9F3QN98t2t0YfEh8hZo0w87GuUDQV0DDgw="}"#
+        );
+        assert!(command(&off, &args(json!({"signing_key": "nope"})), 9).is_err());
+    }
+
+    /// **A bulb that wants a key is said to**, when none was held; otherwise
+    /// what it answered is said.
+    #[test]
+    fn a_refusal_says_why() {
+        let wants = br#"{"method":"setPilot","env":"pro","error":{"code":-32602,"message":"Invalid params"}}"#;
+        assert_eq!(
+            refused("hall light", wants, false),
+            "the hall light takes only a change signed with its home's key, and the house holds \
+             none: set it with `lights_key`"
+        );
+        assert_eq!(
+            refused("hall light", br#"{"error":{"code":-32605}}"#, true),
+            r#"the hall light answered and did not take it: {"error":{"code":-32605}}"#
+        );
     }
 
     /// **A bulb off the house network is refused** before anything is sent.

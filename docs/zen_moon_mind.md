@@ -412,7 +412,7 @@ pairing, an account — is given once, by its owner.
 
 **A bridge is how the world reaches a kind of real thing.** The `effector-bridge` crate
 (`effector-bridge/src/profile/`) holds one module per kind — `sonos`, `receiver`, `cast`,
-`webos`, `androidtv`, and a `wiz` profile this table does not list — each a **profile**: how a
+`webos`, `androidtv` and `wiz` — each a **profile**: how a
 finding is recognised as one, and the acts a part linked to one offers, served at that part
 like any station act (`npcd::bridge` defines the acts and discovery). **An act is offered only where its device
 stands** — each binds its `device` to the players, receivers or TVs linked in the room (the
@@ -426,6 +426,7 @@ so a body is never shown an act for a device that is not there, and never invent
 | `cast` | mDNS `_googlecast._tcp` — a Chromecast, or a Cast-built-in TV or speaker | `cast_status`, `cast_playing`, `cast_play`, `cast_pause`, `cast_stop`, `cast_mute`/`unmute`, `cast_volume`, `cast_cast` (a media URL), `cast_launch` (an app) — over CASTv2 on port 8009 |
 | `webos` | an LG webOS TV | `pair_device` — one call, accepted on the TV's own screen, earns the client-key the world keeps and works it with |
 | `androidtv` | a Google TV / Android TV | `pair_device` begins pairing (the TV shows a six-digit code) and `pair_code` finishes it with that code, earning the RSA client certificate the world keeps; the family only reads the code back, and nobody else need be at the TV |
+| `wiz` | a WiZ bulb: it answers WiZ's own `getPilot` on the survey's broadcast (§13), has a WiZ maker's hardware prefix, or gives the router a `wiz_…` name | `wiz_status`, `wiz_on`, `wiz_off`, `wiz_dim`, `wiz_white`, `wiz_colour` — over WiZ's local UDP on port 38899, each change signed with the home's key when the house holds one (`docs/zen_everywhere.md` §5, `lights_key`), as firmware 1.38 requires |
 | `device` | anything else found | none: present or not, its names and maker |
 
 A found machine that can sleep — a PC or laptop with a hardware address — also offers

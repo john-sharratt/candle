@@ -276,6 +276,24 @@ pub const TV_SHOW: Tool = one!(
     "A word on the screen reaches the room without stopping what it is watching."
 );
 
+// ── the lights ─────────────────────────────────────────────────────────────
+
+pub const LIGHTS_KEY: Tool = one!(
+    "lights_key",
+    "Lights",
+    "Give the house the lights' signing key: the one key a WiZ home signs every change to its \
+     lights with. A light on newer firmware answers what it shows to anyone, and takes a change \
+     — on, off, a colour — only signed with it. Kept by the world, for every light, those found \
+     later too. Use for: lights that answer `wiz_status` but refuse every change as wanting the \
+     key. Triggered by: being given the `udp_signing_key` of the WiZ app's export.",
+    "key",
+    "string",
+    "The key: 32 hex digits, the `udp_signing_key` of the WiZ app's local-integration export.",
+    "Every light refuses a change as wanting its home's key, and John has exported it.",
+    r#"{"key":"00112233445566778899aabbccddeeff"}"#,
+    "A light that takes only signed changes is worked once the house holds what it signs with."
+);
+
 // ── the house network ──────────────────────────────────────────────────────
 
 pub const DEVICE_RENAME: Tool = Tool {
@@ -556,6 +574,9 @@ pub const TV_ACTS: &[&str] = &[
     "tv_show",
 ];
 
+/// What the lights' terminal offers beyond the lights' own acts.
+pub const LIGHTS_ACTS: &[&str] = &["lights_key"];
+
 /// What the house network's terminal offers beyond the survey and the wake.
 pub const NETWORK_ACTS: &[&str] = &["device_rename", "presence_watch", "presence_forget"];
 
@@ -597,6 +618,7 @@ pub const TERMINAL_ACTS: &[Tool] = &[
     TV_INPUT,
     TV_BUTTON,
     TV_SHOW,
+    LIGHTS_KEY,
     DEVICE_RENAME,
     PRESENCE_WATCH,
     PRESENCE_FORGET,
@@ -667,6 +689,7 @@ mod tests {
             .iter()
             .chain(["terminal_disconnect"].iter())
             .chain(TV_ACTS)
+            .chain(LIGHTS_ACTS)
             .chain(NETWORK_ACTS)
             .chain(CLUSTER_ACTS)
             .chain(MACHINE_ACTS)
