@@ -37,11 +37,11 @@ It builds on `docs/npcd_discord.md` and `docs/parasite_model.md`:
   and unmounted through the parasite engine as the image generator is: on demand, with
   a cooldown (`parasite_model.md` §9.2, §9.4).
   - **While a person is in the channel,** the call is awake and its weights stay on
-    the card, about 7.6 GiB of BlackWorld's 72 GB (§6.3), whether anyone is talking or
+    the card, about 7.1 GiB of BlackWorld's 72 GB (§6.3), whether anyone is talking or
     not. The card switches between the call and Zen's own inference by time, never by
     moving weights. They step on their own clock, beside Zen's waves.
   - **While Zen is alone in its channel,** the call is **dormant**: no step, no
-    launch, and after a 60 s cooldown no ground either. The 7.6 GiB go back to Zen's
+    launch, and after a 60 s cooldown no ground either. The 7.1 GiB go back to Zen's
     expert zone, so a channel Zen sits in alone costs Zen nothing (§6.2,
     `parasite_model.md` §9.5).
   - **Zen is in the channel only while it can hear.** When the mount goes, the bot
@@ -120,7 +120,7 @@ opening.
      with no weight copy either way.
    - **Why not resident while dormant:** with no person in the channel nobody can talk
      to Zen, so the mount goes as the image generator's does, after a cooldown, and
-     Zen gets its 7.6 GiB back (§6.2).
+     Zen gets its 7.1 GiB back (§6.2).
    - **Why realtime:** they step every 80 ms whether or not Zen's wave is done.
    - That is a new mount kind, written into `parasite_model.md` §9.5.
 6. **The voice models are quantized, never BF16** (§6.1).
@@ -486,7 +486,7 @@ while it has draws.**
   `mount`). `open` runs at npcd's start on BlackWorld and holds only the model's
   permanent host-side parts.
 - **Where it stands: the voice block.** At boot the expert zone sets aside one
-  contiguous ~7.6 GiB stretch directly above its pinned rows, at the span's right edge
+  contiguous ~7.1 GiB stretch directly above its pinned rows, at the span's right edge
   (`docs/voice_ground_compaction.md` §3). Unmounted, the block is ordinary expert
   slots. Mounted, the zone lends it to the parasite. The KV side never sees it, and
   its addresses are the same at every mount.
@@ -504,9 +504,10 @@ while it has draws.**
      experts move onto colder ones' slots outside it, and the rest are dropped, each
      with its copy in the pack or the warm tier. While lent it is a gap in the slot
      array that every zone algorithm passes over unchanged.
-     The live table is retargeted, and the block is the parasite's once no
-     invocation that could have read its old addresses is still running
-     (`expert_lre/reclaim.rs`). The copies run between forwards, so a mount never
+     The lend runs where a retraction does: between forwards, under the pass lock,
+     behind a device-wide quiesce. So no invocation that could have read the block's
+     old addresses is running, and the live table is retargeted before the block is
+     the parasite's. The copies take about 10 ms between forwards, so a mount never
      stops Zen's waves.
   2. **The weights are copied in,** about 1.7 s for ~5.3 GiB at the staging pair's
      3.3 GB/s (§6 there).
@@ -639,7 +640,7 @@ parasite's ground, at the starting rungs (§6.1):
 | Mimi, `Q8_0` | ~0.1 GiB |
 | Transcriber, `Q8_0` | ~1.0 GiB |
 | Per-call state, two slots in `Q8_0` KV, and activations | ~1.8 GiB |
-| **The parasite's ground** | **~7.6 GiB** |
+| **The parasite's ground** | **~7.1 GiB** |
 
 The per-call state is the front end's K/V: 32 layers at d = 4096 over a context of
 3,000 frames is ~1.5 GiB a call in BF16, and ~0.8 GiB in this tree's `Q8_0` KV
@@ -844,7 +845,8 @@ TDD, alongside each part (`AGENTS.md`). Codec and crypto assert raw bytes.
   - returning it puts `[P, P + N)` back on the free list, taken first;
   - a serving retraction stops at `minimum_resident_slots + N` and a paused one at
     `P + N`, lent or not;
-  - the block is handed over only once every retargeted row is reclaimable;
+  - lent, the block is never read: a continuation taken with every byte of it set to
+    `0xFF` matches one taken before the lend, token for token;
   - the zone's stats and the effective weight zone fall by exactly the block while it
     is lent;
   - two mounts place every tensor at the same address, and the second captures no
@@ -932,7 +934,7 @@ Each step ends with its tests and, where named, its measurement.
   never sees it, so it never pins the frontier or meets compaction, and its addresses
   never change (`docs/voice_ground_compaction.md`).
 - **Dormant when Zen is alone, unmounted after the cooldown.** A call with no person in
-  its channel steps nothing; 60 s later the mount goes and Zen has its 7.6 GiB back (§6.2).
+  its channel steps nothing; 60 s later the mount goes and Zen has its 7.1 GiB back (§6.2).
 - **The bot is in the channel only while Zen can hear.** It leaves when the mount goes
   and rejoins once a person's join has mounted it again: its arrival says Zen is
   listening (§4.5).

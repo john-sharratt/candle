@@ -550,8 +550,9 @@ of a fourth kind. They run on BlackWorld only.
     (`WeightZone::lend` / `return_lent`). It lies in the zone's fixed prefix: both
     floors are `N` higher, so no retraction reaches it. Allocation, retraction and
     the temperature gradient are unchanged. Lending moves the block's hottest experts
-    onto colder ones' slots, drops the rest, and observes the live table's reclaim
-    rule (§11, `expert_lre/reclaim.rs`). While lent, the block is a gap the zone's
+    onto colder ones' slots and drops the rest. It runs where a retraction does,
+    quiesced under the pass lock, so no invocation still holds an old address when
+    the live table is retargeted. While lent, the block is a gap the zone's
     algorithms pass over.
   - While any call is awake, it holds its ground, quiet or not: weights, graphs, rings,
     and a fixed number of call slots. No cooldown runs and no rung takes it.

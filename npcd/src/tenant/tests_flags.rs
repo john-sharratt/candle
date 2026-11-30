@@ -55,6 +55,23 @@ pub(super) mod tests {
         let asks = NpcdArgs::default().engine_requests();
         assert_eq!(asks.prefill_pass_tokens, Some(8192));
         assert!(asks.guests.is_empty());
+        assert_eq!(asks.guest_block_bytes, 0, "no voice, no block");
+    }
+
+    /// **The member that hosts the voice parasite asks for its ground**, by the
+    /// flag and by the YAML key alike, and the figure is the §6.3 budget.
+    #[test]
+    fn the_voice_member_asks_for_the_parasite_s_ground() {
+        assert!(!parse(&[]).voice, "off unless asked for");
+        let flagged = parse(&["--voice"]);
+        assert!(flagged.voice);
+        assert_eq!(
+            flagged.engine_requests().guest_block_bytes,
+            7_623_566_950,
+            "~7.1 GiB"
+        );
+        let yaml: NpcdArgs = serde_yaml::from_str("voice: true").unwrap();
+        assert!(yaml.voice);
     }
 
     #[derive(Parser)]

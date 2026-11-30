@@ -169,12 +169,18 @@ mod fault;
 /// Where a wave's MoE invocations launch the graph segment they record into.
 #[cfg(feature = "cuda")]
 mod flush_schedule;
+/// The guest block a device's zone sets aside at boot, stated by the daemon.
+#[cfg(feature = "cuda")]
+mod guest_block;
 /// `pub(crate)` so the layer warm tier can size itself through the same three
 /// host-RAM ceilings this one does — see `handle::warm_slots_for`.
 pub(crate) mod handle;
 /// The last forward's walk through the routed layers, for the telemetry page.
 pub mod layer_trace;
 /// The host→device link's rate, measured at startup for read-ahead.
+/// Lending the guest block on the pipeline thread, and taking it back.
+#[cfg(feature = "cuda")]
+mod lend_block;
 #[cfg(feature = "cuda")]
 mod link_rate;
 #[cfg(feature = "cuda")]
@@ -279,6 +285,8 @@ pub(crate) use fault::ExpertFault;
 pub(crate) use fault::FaultWord;
 #[cfg(feature = "cuda")]
 pub use fault::{is_expert_stall, EXPERT_STALL_MARKER};
+#[cfg(feature = "cuda")]
+pub use guest_block::set_guest_block_bytes;
 pub use handle::ExpertCache;
 pub use handle::ExpertCacheSetup;
 #[cfg(feature = "cuda")]

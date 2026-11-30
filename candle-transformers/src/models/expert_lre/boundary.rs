@@ -16,7 +16,7 @@ use super::types::BoundaryAsk;
 use candle::cuda_backend::graph::{try_without_recording, Quiet};
 use candle::{Device, Result};
 use candle_nn::kv_cache::{
-    kv_spare_regions, set_weight_floor, wave_is_live, weight_floor_after, REGION_BYTES,
+    kv_spare_regions, set_weight_floor, wave_is_live, weight_floor_after, RetractPlan, REGION_BYTES,
 };
 use cudarc::driver::CudaStream;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -106,6 +106,14 @@ impl PipelineState {
         let Device::Cuda(cd) = &self.device else {
             return Ok(0);
         };
+        // **A return needs no quiet.** The guest has finished with the block
+        // before it asks, and nothing of the engine's reads a lent slot, so
+        // putting the slots back on the free list moves no byte any kernel
+        // could be reading. Refusing it under a live wave would leave the
+        // block out for nothing.
+        if ask == BoundaryAsk::ReturnBlock {
+            return self.return_block();
+        }
         let pass_state = self.pass_state.clone();
         let p = pass_state
             .lock()
@@ -142,7 +150,14 @@ impl PipelineState {
                     "the zone's floor could not be restored yet: the boundary moves only \
                      between forwards"
                 ),
-                BoundaryAsk::Take(_) => {}
+                // The guest asks again until it lands, as a restore does.
+                BoundaryAsk::LendBlock => tracing::info!(
+                    target: "candle_transformers::expert_lre",
+                    wave_live = live,
+                    invocation_unserved = unserved,
+                    "the guest block was not lent yet: it is lent only between forwards"
+                ),
+                BoundaryAsk::Take(_) | BoundaryAsk::ReturnBlock => {}
             }
             return Ok(0);
         }
@@ -166,6 +181,7 @@ impl PipelineState {
                     BoundaryAsk::SellPaused(_)
                         | BoundaryAsk::RestoreFloor
                         | BoundaryAsk::StashPinned
+                        | BoundaryAsk::LendBlock
                 ) {
                     tracing::info!(
                         target: "candle_transformers::expert_lre",
@@ -224,6 +240,7 @@ impl PipelineState {
             BoundaryAsk::StashPinned => return self.stash_pinned(quiet),
             BoundaryAsk::RestoreFloor => self.unstash_pinned(quiet)?,
             _ if self.pinned_stash.is_some() => return Ok(0),
+            BoundaryAsk::LendBlock => return self.lend_block(quiet),
             _ => {}
         }
         let growing = matches!(ask, BoundaryAsk::Take(_) | BoundaryAsk::RestoreFloor);
@@ -235,7 +252,9 @@ impl PipelineState {
             BoundaryAsk::Take(0)
             | BoundaryAsk::Sell(0)
             | BoundaryAsk::SellPaused(0)
-            | BoundaryAsk::StashPinned => return Ok(0),
+            | BoundaryAsk::StashPinned
+            | BoundaryAsk::LendBlock
+            | BoundaryAsk::ReturnBlock => return Ok(0),
             BoundaryAsk::Take(spare) => -(spare as isize),
             BoundaryAsk::Sell(wanted) | BoundaryAsk::SellPaused(wanted) => wanted as isize,
             BoundaryAsk::RestoreFloor => {
@@ -328,7 +347,7 @@ impl PipelineState {
         // smaller while experts were still live past the new capacity.
         let floor_slots = match within {
             ZoneFloor::Serving => self.inner.zone.min_capacity(),
-            ZoneFloor::Paused => self.inner.pinned_slots().min(before),
+            ZoneFloor::Paused => self.inner.paused_floor(),
         };
         if target.max(floor_slots) >= before {
             tracing::info!(
@@ -347,46 +366,8 @@ impl PipelineState {
         self.quiesce_before_handover(quiet)?;
         self.drain_ring(self.routed_served.load(Ordering::Acquire))?;
 
-        // The zone decides who moves and who goes; this performs it. A
-        // displaced survivor is evicted first: the relocation into its slot
-        // takes over the slot's bookkeeping.
         let plan = self.inner.retract_zone(target, within);
-        let displaced: Vec<ExpertKey> = plan
-            .displace
-            .iter()
-            .filter_map(|&slot_idx| self.inner.evict(slot_idx))
-            .collect();
-        let mut moved = Vec::with_capacity(plan.relocate.len());
-        for &(from, to) in &plan.relocate {
-            if let Some(key) = self.relocate_slot(from, to)? {
-                moved.push((key, to));
-            }
-        }
-        // The relocation copies must land before an entry names their
-        // destinations.
-        self.copy_stream
-            .synchronize()
-            .map_err(candle::Error::wrap)?;
-        {
-            let mut r = self
-                .residency
-                .lock()
-                .map_err(|_| candle::Error::Msg("expert pipeline: residency poisoned".into()))?;
-            for k in &displaced {
-                r.set_vram(k.row, k.expert, None);
-            }
-            for &(k, to) in &moved {
-                r.set_vram(k.row, k.expert, Some((to, self.inner.slot_base(to))));
-            }
-            for &slot_idx in &plan.evict {
-                if let Some(k) = self.inner.evict(slot_idx) {
-                    r.set_vram(k.row, k.expert, None);
-                }
-            }
-        }
-        if let Ok(mut s) = self.stats.lock() {
-            s.evictions += plan.evict.len() + displaced.len();
-        }
+        self.perform_plan(&plan)?;
         // Only now: the relocations above read `slot_to_key` for the slots the
         // truncation removes.
         self.inner.truncate_tables();
@@ -438,12 +419,18 @@ impl PipelineState {
         }
         let n = self.inner.zone.capacity();
         let pinned = self.inner.pinned_slots();
-        if n == 0 || n > pinned {
+        // The zone's fixed prefix is the pinned rows and the guest block above
+        // them; a drain's concession stands on both, and the stash takes both
+        // whole. A lent block is the guest's ground and is never stashed.
+        let prefix = pinned + self.inner.zone.block().len();
+        if n == 0 || n > prefix || self.inner.zone.lent() > 0 {
             tracing::info!(
                 target: "candle_transformers::expert_lre",
                 slots = n,
                 pinned_slots = pinned,
-                "the pinned experts were not stashed: the zone does not stand on its pinned set"
+                lent_slots = self.inner.zone.lent(),
+                "the pinned experts were not stashed: the zone does not stand on its fixed \
+                 prefix, or its guest block is lent"
             );
             return Ok(0);
         }
@@ -526,6 +513,54 @@ impl PipelineState {
         Ok(())
     }
 
+    /// Carry out a plan the zone has already applied to its bookkeeping — a
+    /// retraction's or a lend's: evict the displaced survivors, copy each
+    /// relocation, and retarget the live table once the copies have landed.
+    ///
+    /// The zone decides who moves and who goes; this performs it. A displaced
+    /// survivor is evicted first: the relocation into its slot takes over the
+    /// slot's bookkeeping. Runs quiesced, with the ring drained, under the pass
+    /// lock, so no invocation can hold an address the plan changes.
+    pub(super) fn perform_plan(&mut self, plan: &RetractPlan) -> Result<()> {
+        let displaced: Vec<ExpertKey> = plan
+            .displace
+            .iter()
+            .filter_map(|&slot_idx| self.inner.evict(slot_idx))
+            .collect();
+        let mut moved = Vec::with_capacity(plan.relocate.len());
+        for &(from, to) in &plan.relocate {
+            if let Some(key) = self.relocate_slot(from, to)? {
+                moved.push((key, to));
+            }
+        }
+        // The relocation copies must land before an entry names their
+        // destinations.
+        self.copy_stream
+            .synchronize()
+            .map_err(candle::Error::wrap)?;
+        {
+            let mut r = self
+                .residency
+                .lock()
+                .map_err(|_| candle::Error::Msg("expert pipeline: residency poisoned".into()))?;
+            for k in &displaced {
+                r.set_vram(k.row, k.expert, None);
+            }
+            for &(k, to) in &moved {
+                r.set_vram(k.row, k.expert, Some((to, self.inner.slot_base(to))));
+            }
+            for &slot_idx in &plan.evict {
+                if let Some(k) = self.inner.evict(slot_idx) {
+                    r.set_vram(k.row, k.expert, None);
+                }
+            }
+        }
+        if let Ok(mut s) = self.stats.lock() {
+            s.evictions += plan.evict.len() + displaced.len();
+        }
+        Ok(())
+    }
+
     /// Retire every kernel in flight before a byte changes owner.
     ///
     /// **The boundary is the one place where memory changes side**, and neither
@@ -533,7 +568,7 @@ impl PipelineState {
     /// side is fresh to the KV side, claimed with no wait. A device-wide
     /// synchronize, paid only when the boundary actually moves — and only with
     /// the record gate held (`quiet`), since it would invalidate any capture.
-    fn quiesce_before_handover(&self, quiet: &Quiet) -> Result<()> {
+    pub(super) fn quiesce_before_handover(&self, quiet: &Quiet) -> Result<()> {
         let Device::Cuda(cd) = &self.device else {
             return Ok(());
         };

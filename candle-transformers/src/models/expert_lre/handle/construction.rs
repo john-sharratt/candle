@@ -74,6 +74,24 @@ impl ExpertCache {
             );
         }
         let num_moe_layers = header.layers.len();
+        // **The guest block, set aside before anything is placed**, directly
+        // above the pinned rows: the fill puts the pinned rows at `[0, P)` and
+        // ordinary experts in the block, and the block's slots count in both
+        // floors, so no retraction reaches it (`docs/voice_ground_compaction.md`
+        // §3.0). Stated by the daemon for a device that hosts a realtime guest.
+        let pinned_slots = pinned_layer_count(num_moe_layers) * experts_per_layer;
+        let ordinal = match device.location() {
+            candle::DeviceLocation::Cuda { gpu_id } => gpu_id,
+            _ => 0,
+        };
+        let block_slots = guest_block_slots(guest_block_bytes(ordinal), zone.slot_bytes());
+        let zone = zone.with_block(pinned_slots, block_slots);
+        let guest_block = if block_slots == 0 {
+            0..0
+        } else {
+            zone.slot_base(pinned_slots + block_slots - 1)
+                ..zone.slot_base(pinned_slots) + zone.slot_bytes() as u64
+        };
         let num_slots = zone.capacity();
         // **The pinned set must be affordable before anything is loaded.**
         //
@@ -92,14 +110,16 @@ impl ExpertCache {
         // first turned the deliberate "this build has CUDA compiled in but was
         // given a CPU device" message below into "affords 0 expert slots, below
         // the floor of 385", which names the symptom and hides the cause.
-        let floor =
-            minimum_resident_slots(experts_per_layer).min(num_moe_layers * experts_per_layer);
+        let floor = minimum_resident_slots(experts_per_layer)
+            .min(num_moe_layers * experts_per_layer)
+            + block_slots;
         if matches!(device, Device::Cuda(_)) && num_slots < floor {
             candle::bail!(
                 "MoE expert cache: this device affords {num_slots} expert slots, below the \
                  floor of {floor} — {} permanently resident layers of {experts_per_layer} \
-                 experts plus one layer's worst-case routed set. Below it the eviction scan \
-                 has no candidates and every load fails.",
+                 experts plus one layer's worst-case routed set, and a guest block of \
+                 {block_slots}. Below it the eviction scan has no candidates and every load \
+                 fails.",
                 pinned_layer_count(num_moe_layers),
             );
         }
@@ -124,7 +144,11 @@ impl ExpertCache {
             if let Device::Cuda(cuda_dev) = device {
                 let geoms = geometries_of(pack.header())?;
                 let total_experts = num_moe_layers * experts_per_layer;
-                let all_resident = num_slots >= total_experts;
+                // **Counted without the guest block.** A lent block holds no
+                // expert, so a cache that holds every expert only with the block
+                // still needs the warm tier and the promotion path to serve the
+                // ones a lend drops.
+                let all_resident = num_slots.saturating_sub(block_slots) >= total_experts;
 
                 // The mapping is the model pack's GGUF part — every tensor but
                 // the experts — so all of it is live weight except what a
@@ -535,7 +559,6 @@ impl ExpertCache {
         };
 
         let trace = Arc::new(Mutex::new(RoutingTrace::new()));
-        let pinned_slots = pinned_layer_count(num_moe_layers) * experts_per_layer;
         let state = PipelineState::new(
             inner,
             model,
@@ -578,6 +601,7 @@ impl ExpertCache {
             trace,
             pinned_slots,
             serving_floor_slots: floor,
+            guest_block,
         })
     }
 

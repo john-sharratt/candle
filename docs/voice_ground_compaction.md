@@ -7,7 +7,7 @@
 
 The voice parasite (Mimi, the PersonaPlex front end, the Kyutai transcriber) does not
 stand on the KV side of the span at all. At boot on BlackWorld, the expert zone sets
-aside the **voice block**, one contiguous ~7.6 GiB stretch inside the part of the
+aside the **voice block**, one contiguous ~7.1 GiB stretch inside the part of the
 zone no retraction ever reaches: directly to the left of the pinned rows, at the
 span's right edge (§3.0).
 - **While the voice models are unmounted,** the block is ordinary expert slots and
@@ -154,12 +154,18 @@ unchanged. So is the owner check's address decode (`moe_bucketize_live.cuh:70-72
   `[span_end − (P + N)·slot_bytes, span_end − P·slot_bytes)`. One contiguous stretch,
   so the parasite's placements are one run and none crosses a boundary (`ground.rs`
   `Bump`).
-- **How big:** `N = ⌈voice ground ÷ slot_bytes⌉`, with the voice ground read from
-  the voice pack's tensor table plus the call slots and activations (`npcd_discord_voice.md`
-  §6.3, ~7.6 GiB).
+- **How big:** `N = ⌈voice ground ÷ slot_bytes⌉` (`guest_block_slots`), with the
+  voice ground the §6.3 budget of `npcd_discord_voice.md`: the voice pack's weights
+  plus the call slots and activations, ~7.1 GiB (`VOICE_GROUND_BYTES`).
 - **Set at boot:** when the expert zone is built on a member that hosts the voice
   parasite (BlackWorld only), before the first forward. It is part of the zone from
-  then on.
+  then on. The member says so with npcd's `voice: true`. npcd asks the engine for the
+  block as one of its `CoreRequests` (`guest_block_bytes`, merged as the largest any
+  tenant asks), `ModelBuilder::load_model` states it for the device
+  (`set_guest_block_bytes`), and `ExpertCache::new` sets it aside
+  (`WeightZone::with_block`) before the startup fill. A cache that would hold every
+  expert only with the block is built as a paged one: it keeps the warm tier and the
+  promotion path, since a lend drops experts that must come back from somewhere.
 
 ### 3.2 Unmounted: the block is the cache's
 
@@ -183,7 +189,7 @@ doomed set instead of a suffix, traded by the same loop and the same keep key
 
 So the cache keeps its hottest experts and loses its coldest, wherever they stood.
 That is the same set a retraction of `N` slots would leave. The price of the block
-being stable ground is copies: up to `N` slots at ~2.5 MiB, ~7.6 GiB at the card's
+being stable ground is copies: up to `N` slots at ~2.5 MiB, ~7.1 GiB at the card's
 bandwidth, ~10 ms on the copy stream, run between forwards as a retraction's are.
 
 **The lent block is a gap in the index space.** `lend` marks its slots occupied with
@@ -195,13 +201,24 @@ no tenant and not live. So:
 
 Every algorithm then runs over the zone with the gap in it, unchanged.
 
-The cache carries the plan out as it carries out a retraction:
-1. **The copies** run on the expert pipeline, between forwards.
-2. **The live table** is retargeted, or zeroed, for every entry that named a slot in
-   the block.
-3. **The block is the parasite's** only once every slot in it is reclaimable: no
-   invocation that could have snapshotted one of its addresses is still running
-   (`expert_lre/reclaim.rs`). That is invariant 7's rule for a captured address.
+The cache carries the plan out with the executor a retraction uses
+(`PipelineState::perform_plan`, `boundary.rs`; the lend itself in `lend_block.rs`):
+1. **Where it runs:** on the pipeline thread, between forwards, under the pass lock,
+   behind a device-wide quiesce with the promotion ring drained. That is the gate
+   every boundary move passes (`renegotiate_if_quiet`). No invocation is in flight,
+   and none can begin until the move is done, so none can hold one of the block's
+   addresses. That is invariant 7's rule for a captured address. A lend asked while a
+   wave is live, an invocation is unserved or a capture is recording is refused and
+   asked again (`ManagedBatchedModel::lend_guest_block` answers `false`), as a guest
+   drain's restore is. A lend is also refused while the pinned rows stand stashed for
+   a drain.
+2. **The copies** run on the copy stream and land before any entry names their
+   destinations.
+3. **The live table** is retargeted, or cleared, for every entry that named a slot in
+   the block, before the lend answers. The engine reads nothing in the block from then
+   on.
+4. **The region pool is told** how much of the weight side is lent
+   (`set_weight_lent`), for the readings in §5.1.
 
 Then the parasite's weights are copied in through the staging pair, ~1.7 s for
 ~5.3 GiB (`parasite_model.md` §6), and declared read-only.
@@ -211,6 +228,10 @@ Then the parasite's weights are copied in through the staging pair, ~1.7 s for
 The parasite drops its views, `readonly_regions` releases the block, and
 `WeightZone::return_lent()` marks `[P, P + N)` free and puts them back on the free
 list. They are among the lowest free indices, so the next misses take them first.
+
+A return needs no quiet and is never refused. The parasite has synchronized its
+stream before it asks, nothing of the engine's reads a lent slot, and putting slots
+on the free list moves no byte.
 
 ### 3.5 Its addresses never change
 
@@ -233,23 +254,28 @@ forward uses, and the fixed-address test (§6) checks every captured pointer aga
 - **A retraction may not reach the block.** Retractions take a physical suffix and
   clamp at their floor, and both floors count the block (§3.0), lent or not. A block
   that a retraction could reach while unlent might be gone when a call needs it.
-- **`SlotIntegrity`** (`expert_lre/slot_integrity.rs`) checks the zone's resident
-  slots. While the block is lent it holds no expert, so the checks skip
-  `[P, P + N)`. `readonly_regions` covers the parasite's weights instead. Its call
-  state and activations are the rest of the block, and they are the parasite's to
-  write.
+  The zone holds this itself as well: `retract_within` never cuts below the block's
+  end, whatever floor its caller states.
+- **The pinned stash** takes the zone's fixed prefix whole, pinned rows and block,
+  when a drain has left the zone standing on it. It refuses while the block is lent:
+  lent ground is the parasite's.
+- **`SlotIntegrity`** (`expert_lre/slot_integrity.rs`) fingerprints a fully resident
+  grid, whose experts never move. A cache with a block is never built fully resident
+  (§3.1), so it has no such grid. `readonly_regions` covers the parasite's weights
+  instead. Its call state and activations are the rest of the block, and they are
+  the parasite's to write.
 
 ### 3.7 What the KV side gives up
 
 `N` slots of reach, always. The serving floor is `N` higher, so the KV side can take
 the zone down to `minimum_resident_slots + N` and no further, call or no call. On a
-72 GB card that is 7.6 GiB of a reach that is otherwise tens of gigabytes, and a
+72 GB card that is 7.1 GiB of a reach that is otherwise tens of gigabytes, and a
 KV side short of it is refused at the floor, as it is today.
 
 ## 4. What it costs Zen
 
 - **Unmounted:** nothing. The block is expert slots.
-- **Mounted:** exactly the block, ~7.6 GiB of expert residency. It is never more:
+- **Mounted:** exactly the block, ~7.1 GiB of expert residency. It is never more:
   no hole is lost, and no frontier is pinned.
 - **The mount:** the lend plan's copies (hot experts moving out of the block),
   bounded by the block's size, plus the weight copy from staging. Neither stops
@@ -265,11 +291,15 @@ and `frontier_for_capacity` publishes the KV boundary from it
 `N` slots. The zone instead counts the lent slots, `lent`, beside `capacity` in
 `WeightZoneStats`. `live` and `free` already exclude them, since lent slots are
 neither. Every figure that reads capacity as *expert residency* reads
-`capacity − lent`: the weight-zone figure admission reads its residency from
-(`interleave::effective_weight_zone_bytes`), and the resident fraction the planner's
-hit exponent is learned against (`rate/learn.rs`, `observe_hit_rate`). Counting a
-lent block as expert ground would overstate residency by ~7.6 GiB for the whole of a
-call.
+`capacity − lent`. The cache's gauges: `resident_vram_bytes` counts `live` slots,
+`zone_lent_bytes` sits beside `zone_bytes`, and the hit references replay at
+`zone_bytes − zone_lent_bytes`. The region pool's readings, which the pipeline
+thread tells on every lend and return (`set_weight_lent`): `RegionGround` and
+`RegionStats` carry `weight_lent_bytes`, and the weight-zone figure admission reads
+its residency from (`interleave::effective_weight_zone_bytes`, and through it the
+resident fraction the planner's hit exponent is learned against) nets the lent bytes
+out with the reserve. Counting a lent block as expert ground would overstate
+residency by ~7.1 GiB for the whole of a call.
 
 ### 5.2 The planner learns Zen's card, not Zen's card with a call on it
 
@@ -281,10 +311,14 @@ measure slower during a call, the learned rates drift toward that, and after the
 they relearn at the dampened rate.
 
 The parasite therefore publishes its **duty**, an awake step's time (p50) over the
-80 ms frame:
-- **Learning** divides a forward's measured time by `1 + duty` before folding it in.
+80 ms frame (`guest::duty::publish_duty`). The scheduler hands it to the planner
+before every forward it learns from and every admission pass
+(`WaveRate::set_duty`, `Scheduler::wave_rate_now`):
+- **Learning** divides a forward's measured time by `1 + duty` before folding it in
+  (`observe_prefill_attending`, `observe_decode_at`, `observe_decode_beside`).
 - **Projection** multiplies projected forward and step times by `1 + duty` while a
-  call is awake.
+  call is awake. Every projection is built on two primitives,
+  `forward_secs_attending` and `decode_step_secs`, and the multiply is in them.
 
 With no call awake, duty is zero and both are the identity.
 
@@ -304,17 +338,24 @@ With no call awake, duty is zero and both are the identity.
   neither relocates into one nor displaces one.
 - **Return:** `[P, P + N)` is back on the free list, and the next allocations take
   it first.
-- **Reclaim:** the block is handed to the parasite only once every retargeted
-  entry's row is reclaimable, as `reclaim.rs`'s tests drive it.
+- **Never read while lent** (on the card, `tests_guest_block.rs`, `#[ignore]`d, run
+  with the card alone): Flash-Next loaded with a block, a greedy continuation taken,
+  the block lent and every byte of it set to `0xFF`, and the same continuation again,
+  token for token. Returned, the same once more, and a second lend lands at the same
+  addresses.
 - **Accounting:** `WeightZoneStats` and the effective weight zone fall by exactly
   the block while it is lent. The planner, fed forwards slowed by `1 + duty`, learns
   the layer time it learns with no call; with duty zero its projections are
   unchanged.
 - **Fixed addresses:** two mounts in one process place every tensor at the same
   address, the second mount captures no graph, and every pointer the first captured
-  lies in `[P, P + N)`.
+  lies in `[P, P + N)`. This one is the parasite's, with build step 3's port.
 - **Capacity stays physical:** lending leaves `capacity` and `frontier_for_capacity`
   unchanged and raises `lent` by `N`. Returning lowers `lent` to zero.
+- **Every slot is live, free or lent** through any mix of allocation, release,
+  growth, retraction, lending and return, and the gap is never handed out.
+- **The ask:** npcd's `voice` asks for `VOICE_GROUND_BYTES` and nothing else does;
+  the merge takes the largest asked.
 
 ## 7. Corrections this makes to the voice design
 
@@ -324,7 +365,7 @@ With no call awake, duty is zero and both are the identity.
 2. **The per-call state is larger than first written.** The front end is Moshi's
    7B, 32 layers at d = 4096. A context of 3,000 frames holds 2 × 4096 × 32 values
    a frame in K and V: ~1.5 GiB a call in BF16, ~0.8 GiB in this tree's `Q8_0` KV
-   format, which the call slots use. The ground is ~7.6 GiB. The context length and
+   format, which the call slots use. The ground is ~7.1 GiB. The context length and
    the transcriber's own state are checked at the port.
 3. **The duty correction** (§5.2) is needed whichever home the ground has.
 
@@ -335,3 +376,19 @@ With no call awake, duty is zero and both are the identity.
 - Zen's decode rate with the block returned, lent but no call awake, and during an
   awake call.
 - The learned layer time after an hour's call, against its value before.
+
+## 9. Where it is in the code
+
+| Where | What |
+|---|---|
+| `candle-nn/src/kv_cache/chunked/weight_zone/block.rs` | `with_block`, `lend`, `return_lent`, `lent`: the block and the gap |
+| `candle-nn/src/kv_cache/chunked/weight_zone.rs` | the trade loop a retraction and a lend share (`trade`); retractions held off the block |
+| `candle-nn/src/kv_cache/chunked/region_pool/weight_side.rs` | `set_weight_lent`, read back as `weight_lent_bytes` |
+| `candle-transformers/src/models/expert_lre/guest_block.rs` | the block a device's daemon states (`set_guest_block_bytes`) |
+| `candle-transformers/src/models/expert_lre/handle/construction.rs` | the block set aside before the fill; floors and the all-resident test without it |
+| `candle-transformers/src/models/expert_lre/cache/lend.rs` | the lend planned by the retraction's keep key; the paused floor |
+| `candle-transformers/src/models/expert_lre/lend_block.rs` | the lend and the return on the pipeline thread |
+| `candle-transformers/src/models/expert_lre/handle/guest_block.rs` | `guest_block`, `lend_guest_block`, `return_guest_block`, reached through `ManagedBatchedModel` |
+| `candle-conversation/src/engine_slot/core_requests.rs`, `models/builder/` | `guest_block_bytes`, asked, merged and stated before the load |
+| `candle-conversation/src/guest/duty.rs`, `scheduler/admit/rate/duty.rs` | the duty, published and learned out |
+| `npcd/src/engine/runtime/load.rs` | `voice` and `VOICE_GROUND_BYTES` |
