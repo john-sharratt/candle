@@ -159,6 +159,20 @@ impl SimBulb {
         lock(&self.log).refused.clone()
     }
 
+    /// Wait until it shows white at `kelvin`, for a harness that must know a
+    /// change has landed before going on; panics after five seconds.
+    pub fn await_kelvin(&self, kelvin: u16) {
+        let until = Instant::now() + Duration::from_secs(5);
+        while self.light().kelvin != Some(kelvin) {
+            assert!(
+                Instant::now() < until,
+                "{} never showed {kelvin} K",
+                self.addr
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     /// Make it answer nothing and show nothing new, or answer again.
     pub fn set_silent(&self, silent: bool) {
         lock(&self.log).silent = silent;

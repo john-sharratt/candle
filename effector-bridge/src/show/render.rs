@@ -29,11 +29,31 @@ pub struct Frame {
     pub lights: Vec<Option<Pilot>>,
 }
 
-/// What a layer draws on a light: a glow, or the light handed back.
+/// What a light shows on one sixteenth: a glow, or the light handed back to
+/// what it showed before the show.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Cell {
+pub enum Cell {
     Glow(Glow),
     Back,
+}
+
+impl Cell {
+    /// What a bulb is told for it; `None` for a light handed back.
+    pub fn pilot(self) -> Option<Pilot> {
+        match self {
+            Cell::Glow(g) => Some(g.pilot()),
+            Cell::Back => None,
+        }
+    }
+}
+
+/// One sixteenth of a score, as glows: what a conductor blends.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Step {
+    /// A moment the room was waiting for: sent at once, and again.
+    pub key: bool,
+    /// Every light's cell, in the lights' order.
+    pub cells: Vec<Cell>,
 }
 
 fn at(across: (f64, f64), t: f64) -> f64 {
@@ -83,7 +103,11 @@ fn draw(layer: &Layer, lights: &[Light], b: f64, len: f64) -> Vec<Cell> {
             accel,
         } => {
             let dir = if *back { -1.0 } else { 1.0 };
-            let turned = if *accel { accel_turns(*turn, b) } else { b / turn };
+            let turned = if *accel {
+                accel_turns(*turn, b)
+            } else {
+                b / turn
+            };
             let beam = Beam {
                 colour,
                 head: from + dir * 360.0 * turned,
@@ -112,7 +136,13 @@ fn draw(layer: &Layer, lights: &[Light], b: f64, len: f64) -> Vec<Cell> {
             let back = (t * n as f64).floor() as usize;
             return ranks(lights)
                 .into_iter()
-                .map(|r| if r <= back { Cell::Back } else { Cell::Glow(Glow::DARK) })
+                .map(|r| {
+                    if r <= back {
+                        Cell::Back
+                    } else {
+                        Cell::Glow(Glow::DARK)
+                    }
+                })
                 .collect();
         }
     };
@@ -168,6 +198,21 @@ fn phrase_at(score: &Score, beat: f64) -> Option<(&Phrase, f64)> {
 /// `score` drawn on `lights`: a frame every sixteenth to its end. Refused
 /// when a layer is put `on` a track or light the room does not have.
 pub fn render(score: &Score, lights: &[Light]) -> Result<Vec<Frame>, String> {
+    let ms_a_beat = 60_000.0 / score.tempo;
+    Ok(steps(score, lights)?
+        .into_iter()
+        .enumerate()
+        .map(|(k, s)| Frame {
+            at_ms: k as f64 * STEP * ms_a_beat,
+            key: s.key,
+            lights: s.cells.into_iter().map(Cell::pilot).collect(),
+        })
+        .collect())
+}
+
+/// `score` drawn on `lights` as glows, a step every sixteenth to its end.
+/// Refused when a layer is put `on` a track or light the room does not have.
+pub fn steps(score: &Score, lights: &[Light]) -> Result<Vec<Step>, String> {
     for p in &score.phrases {
         for l in &p.layers {
             if let Some(on) = &l.on {
@@ -177,10 +222,9 @@ pub fn render(score: &Score, lights: &[Light]) -> Result<Vec<Frame>, String> {
             }
         }
     }
-    let ms_a_beat = 60_000.0 / score.tempo;
-    let steps = (score.beats() / STEP).ceil() as usize;
-    let mut frames = Vec::with_capacity(steps);
-    for k in 0..steps {
+    let count = (score.beats() / STEP).ceil() as usize;
+    let mut out = Vec::with_capacity(count);
+    for k in 0..count {
         let beat = k as f64 * STEP;
         let Some((phrase, b)) = phrase_at(score, beat) else {
             break;
@@ -199,19 +243,9 @@ pub fn render(score: &Score, lights: &[Light]) -> Result<Vec<Frame>, String> {
                 };
             }
         }
-        frames.push(Frame {
-            at_ms: beat * ms_a_beat,
-            key,
-            lights: cells
-                .into_iter()
-                .map(|c| match c {
-                    Cell::Glow(g) => Some(g.pilot()),
-                    Cell::Back => None,
-                })
-                .collect(),
-        });
+        out.push(Step { key, cells });
     }
-    Ok(frames)
+    Ok(out)
 }
 
 /// When `score` ends, from its start, in milliseconds.
@@ -243,7 +277,9 @@ mod tests {
         assert_eq!(f[1].at_ms, 117.1875);
         assert_eq!(f[7].at_ms, 7.0 * 117.1875);
         assert_eq!(end_ms(&parse("2 beats: wash red").unwrap()), 937.5);
-        assert!(f.iter().all(|fr| fr.lights == vec![Some(Glow::hue(0.0).pilot()); 4]));
+        assert!(f
+            .iter()
+            .all(|fr| fr.lights == vec![Some(Glow::hue(0.0).pilot()); 4]));
     }
 
     /// **The hit is every light full white, keyed on its first sixteenth**;
@@ -303,7 +339,11 @@ mod tests {
         assert_eq!(accel_turns(4.0, 4.0), 1.0);
         assert_eq!(accel_turns(4.0, 8.0), 3.0, "a turn, then two");
         assert_eq!(accel_turns(4.0, 12.0), 7.0, "then four");
-        assert_eq!(accel_turns(4.0, 6.0), 2.0, "half way through the second bar");
+        assert_eq!(
+            accel_turns(4.0, 6.0),
+            2.0,
+            "half way through the second bar"
+        );
     }
 
     /// **The hand-back gives each light back in turn round the room**, until

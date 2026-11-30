@@ -1,5 +1,7 @@
-//! Light shows (`docs/house_lights.md` §6.9): a set written in the show's
-//! dialect, drawn on the room's own geometry and played on its bulbs.
+//! Light shows (`docs/house_lights.md` §6.9): sets written in the show's
+//! dialect, a library of them for every part of a song, a conductor that
+//! plays them on a timeline, and the feeds — a DJ's track, live music's
+//! mood — that turn music into its asks.
 //!
 //! | Module | |
 //! |---|---|
@@ -9,14 +11,26 @@
 //! | [`colour`] | a light's glow, and what a bulb is told for it |
 //! | [`pattern`] | rotation, counter-rotation, tide, call and response, spectrum |
 //! | [`render`] | a score drawn on the room: every light on every sixteenth |
-//! | [`player`] | the frames played on the bulbs, the room put back after |
-//! | [`stage`] | a show begun on this machine, one at a time, answered at once |
+//! | [`transition`] | how one script hands the room to the next |
+//! | [`conductor`] | the timeline: now, interrupt, queue, at, stop |
+//! | [`palette`] | a track's key as its colours |
+//! | [`library`] | the scripts for every section, energy and genre |
+//! | [`arrange`] | a DJ track's map, or live music's mood, as asks |
+//! | [`player`] | a fixed show played on the bulbs, the room put back after |
+//! | [`stage`] | the live show on the machine that plays it |
 
+pub mod arrange;
 pub mod colour;
+pub mod conductor;
+#[cfg(test)]
+mod harness_tests;
+pub mod library;
 pub mod light;
+pub mod palette;
 pub mod pattern;
 pub mod plan;
 pub mod player;
 pub mod render;
 pub mod score;
 pub mod stage;
+pub mod transition;

@@ -49,6 +49,9 @@ pub mod tests {
         let l: Light = serde_json::from_str(json).unwrap();
         assert_eq!(l, square()[0]);
         assert_eq!(serde_json::to_string(&l).unwrap(), json);
-        assert!(serde_json::from_str::<Light>(r#"{"name":"x","angle":1,"depth":0,"run":"a","aim":2}"#).is_err());
+        assert!(serde_json::from_str::<Light>(
+            r#"{"name":"x","angle":1,"depth":0,"run":"a","aim":2}"#
+        )
+        .is_err());
     }
 }

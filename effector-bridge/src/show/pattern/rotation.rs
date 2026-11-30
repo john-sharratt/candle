@@ -47,7 +47,11 @@ impl Beam {
     pub fn near(&self, angle: f64) -> f64 {
         let d = (angle - self.head + 540.0).rem_euclid(360.0) - 180.0;
         let behind = d * self.dir < 0.0;
-        let w = if behind { self.width * TAIL } else { self.width };
+        let w = if behind {
+            self.width * TAIL
+        } else {
+            self.width
+        };
         (-(d / w) * (d / w)).exp()
     }
 }
@@ -84,10 +88,16 @@ mod tests {
             dir: 1.0,
         };
         assert_eq!(b.near(90.0), 1.0);
-        assert!((b.near(120.0) - (-1.0f64).exp()).abs() < 1e-12, "one width ahead");
+        assert!(
+            (b.near(120.0) - (-1.0f64).exp()).abs() < 1e-12,
+            "one width ahead"
+        );
         let behind = b.near(60.0);
         assert!(behind > 0.85 && behind < 0.86, "one width behind: {behind}");
-        assert!(b.near(270.0) < 0.01, "across the room, only the trail's end");
+        assert!(
+            b.near(270.0) < 0.01,
+            "across the room, only the trail's end"
+        );
         assert_eq!(b.near(450.0), 1.0, "a bearing round the wheel is the same");
     }
 

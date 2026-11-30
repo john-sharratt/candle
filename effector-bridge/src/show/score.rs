@@ -212,17 +212,12 @@ fn layer(text: &str) -> Result<Layer, String> {
     while let Some(w) = it.next() {
         match w {
             _ if w.starts_with('@') => l.level = across(&w[1..], level)?,
-            "on" => {
-                l.on = Some(
-                    it.next()
-                        .ok_or("`on` names no track or light")?
-                        .to_string(),
-                )
-            }
+            "on" => l.on = Some(it.next().ok_or("`on` names no track or light")?.to_string()),
             "width" | "turn" | "from" | "over" | "every" | "kick" => {
-                let v = it.next().and_then(number).ok_or_else(|| {
-                    format!("`{w}` is followed by no number")
-                })?;
+                let v = it
+                    .next()
+                    .and_then(number)
+                    .ok_or_else(|| format!("`{w}` is followed by no number"))?;
                 named.push((w, v));
             }
             "back" | "accel" => flags.push(w),
@@ -237,7 +232,10 @@ fn layer(text: &str) -> Result<Layer, String> {
             .find(|(k, _)| *k == key)
             .map_or(default, |(_, v)| *v)
     };
-    l.kick = named.iter().any(|(k, _)| *k == "kick").then(|| get("kick", 1.0));
+    l.kick = named
+        .iter()
+        .any(|(k, _)| *k == "kick")
+        .then(|| get("kick", 1.0));
     let allowed: &[&str] = match name {
         "beam" => &["width", "turn", "from", "kick", "back", "accel"],
         "counter" => &["width", "turn", "kick"],
@@ -368,7 +366,11 @@ pub fn parse(text: &str) -> Result<Score, String> {
         if let Some(t) = line.strip_prefix("tempo ") {
             score.tempo = number(t)
                 .filter(|t| *t > 0.0 && *t <= MAX_TEMPO)
-                .ok_or_else(|| at(format!("`{t}` is no tempo: beats a minute, up to {MAX_TEMPO}")))?;
+                .ok_or_else(|| {
+                    at(format!(
+                        "`{t}` is no tempo: beats a minute, up to {MAX_TEMPO}"
+                    ))
+                })?;
             continue;
         }
         let Some((len, layers)) = line.split_once(':') else {
@@ -474,7 +476,10 @@ mod tests {
                 every: 2.0
             }
         );
-        assert_eq!(parse("1 bar: strobe white").unwrap().phrases[0].layers[0].kind, Kind::Strobe { every: 0.25 });
+        assert_eq!(
+            parse("1 bar: strobe white").unwrap().phrases[0].layers[0].kind,
+            Kind::Strobe { every: 0.25 }
+        );
         assert_eq!(parse("1 bar: handback").unwrap().tempo, TEMPO);
     }
 
@@ -488,17 +493,47 @@ mod tests {
              black, hit or handback"
         );
         assert_eq!(fault("4 bars: beam"), "line 1: `beam` names no colour");
-        assert_eq!(fault("4 bars: wash red over 2"), "line 1: `over` means nothing to `wash`");
-        assert_eq!(fault("4 bars: beam red wiggle"), "line 1: `wiggle` means nothing to `beam`");
-        assert_eq!(fault("4 bars: beam red turn"), "line 1: `turn` is followed by no number");
-        assert_eq!(fault("4 bars: beam red turn 0"), "line 1: `turn` must be more than 0");
-        assert_eq!(fault("4 bars: wash red @2"), "line 1: `@2` is no brightness: a number from 0 to 1");
-        assert_eq!(fault("4 furlongs: wash red"), "line 1: `4 furlongs` is no length: `4 bars` or `2 beats`");
-        assert_eq!(fault("wash red"), "line 1: `wash red` is no phrase: a length, a colon, and its layers");
-        assert_eq!(fault("tempo 400\n1 bar: hit"), "line 1: `400` is no tempo: beats a minute, up to 200");
-        assert_eq!(fault("1 bar: strobe white every 1/8"), "line 1: a strobe flips on the sixteenths: `every` 1/4, 1/2, 1 …");
+        assert_eq!(
+            fault("4 bars: wash red over 2"),
+            "line 1: `over` means nothing to `wash`"
+        );
+        assert_eq!(
+            fault("4 bars: beam red wiggle"),
+            "line 1: `wiggle` means nothing to `beam`"
+        );
+        assert_eq!(
+            fault("4 bars: beam red turn"),
+            "line 1: `turn` is followed by no number"
+        );
+        assert_eq!(
+            fault("4 bars: beam red turn 0"),
+            "line 1: `turn` must be more than 0"
+        );
+        assert_eq!(
+            fault("4 bars: wash red @2"),
+            "line 1: `@2` is no brightness: a number from 0 to 1"
+        );
+        assert_eq!(
+            fault("4 furlongs: wash red"),
+            "line 1: `4 furlongs` is no length: `4 bars` or `2 beats`"
+        );
+        assert_eq!(
+            fault("wash red"),
+            "line 1: `wash red` is no phrase: a length, a colon, and its layers"
+        );
+        assert_eq!(
+            fault("tempo 400\n1 bar: hit"),
+            "line 1: `400` is no tempo: beats a minute, up to 200"
+        );
+        assert_eq!(
+            fault("1 bar: strobe white every 1/8"),
+            "line 1: a strobe flips on the sixteenths: `every` 1/4, 1/2, 1 …"
+        );
         assert_eq!(fault("1 bar: hit red"), "line 1: `hit` takes no colour");
         assert_eq!(fault("-- nothing"), "the score has no phrases");
-        assert_eq!(fault("400 bars: black"), "the score runs 750 seconds: a show is at most 600");
+        assert_eq!(
+            fault("400 bars: black"),
+            "the score runs 750 seconds: a show is at most 600"
+        );
     }
 }

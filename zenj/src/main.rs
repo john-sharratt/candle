@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command as Process;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -29,6 +29,8 @@ use clap::{Parser, Subcommand};
 use cluster::upgrade::switch::PROOF;
 use cluster::version::info::{answer_if_asked, Opens, ZENJ};
 use effector_bridge::proto::wiz::SigningKey;
+use effector_bridge::show::arrange::Mood;
+use effector_bridge::show::stage::now_ms;
 use mcp_server::SealedStore;
 use rtrb::RingBuffer;
 use tokio::net::TcpListener;
@@ -41,7 +43,7 @@ use zenj::brain::budget::Budget;
 use zenj::brain::curve::Curve;
 use zenj::brain::night::Night;
 use zenj::brain::run::{Ask, Brain};
-use zenj::bus::Bus;
+use zenj::bus::{Bus, Music};
 use zenj::conductor::{Command, Conductor, State as ConductorState};
 use zenj::config::Config;
 use zenj::control::Control;
@@ -54,6 +56,7 @@ use zenj::http::router;
 use zenj::library::crates::{crates_of, BUILD, LIVE, NEXT, PEAK};
 use zenj::library::sync::{analyse, build, file_crates, Person};
 use zenj::library::{tags, Library};
+use zenj::lights::feed::feed;
 use zenj::lights::wire::Udp;
 use zenj::lights::{Fixtures, Lights, View};
 use zenj::live::Live;
@@ -64,7 +67,7 @@ use zenj::presence;
 use zenj::rekordbox::control::Rekordbox;
 use zenj::rekordbox::masterdb::{contents, decrypt_to};
 use zenj::room::capture;
-use zenj::room::{Analyser, Room, BLOCK};
+use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::{Screens, Shared};
 use zenj::spotify::{Spotify, Watch};
 use zenj::tidal::Tidal;
@@ -548,21 +551,28 @@ fn night(config: Config) -> anyhow::Result<()> {
             48_000
         }
     };
+    // Live music's mood as the room hears it, for the house's lights to
+    // follow when no deck is on air (`docs/house_lights.md` §6.9).
+    let heard: Arc<Mutex<Option<Mood>>> = Arc::new(Mutex::new(None));
     {
-        let (landing, stop) = (landing.clone(), stop.clone());
+        let (landing, stop, heard) = (landing.clone(), stop.clone(), heard.clone());
         thread::Builder::new()
             .name("zenj-room".into())
             .spawn(move || {
                 let mut a = Analyser::new(rate);
                 let mut room = Room::new();
+                let mut listener = Listener::new(rate);
                 let mut block = Vec::with_capacity(BLOCK);
                 while !stop.load(Ordering::Relaxed) {
                     while let Ok(x) = room_rx.pop() {
                         block.push(x);
                         if block.len() == BLOCK {
                             let now = Instant::now();
-                            room.push(now, a.levels(&block));
+                            let levels = a.levels(&block);
+                            room.push(now, levels);
+                            listener.push(now, levels);
                             landing.store(room.landing(now).to_bits(), Ordering::Relaxed);
+                            *heard.lock().unwrap_or_else(|e| e.into_inner()) = listener.mood(now);
                             block.clear();
                         }
                     }
@@ -629,6 +639,7 @@ fn night(config: Config) -> anyhow::Result<()> {
                     landing,
                     rekordbox_running,
                     lights,
+                    heard,
                 )) {
                     tracing::error!("zenj: {e:#}");
                 }
@@ -670,7 +681,17 @@ async fn serve(
     landing: Arc<AtomicU32>,
     rekordbox_running: Arc<AtomicBool>,
     lights: Option<LightsHandle>,
+    heard: Arc<Mutex<Option<Mood>>>,
 ) -> anyhow::Result<()> {
+    // The music's feed the house's lights ask for over the bus: the track on
+    // air as the decks know it, or the room's music as it is heard.
+    let music: Music = {
+        let (snapshot, tracks) = (snapshot.clone(), Arc::new(library.clone()));
+        Arc::new(move || {
+            let mood = heard.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            feed(&snapshot.load(), &tracks, mood, now_ms())
+        })
+    };
     let curve = Curve::of(config.night, &config.curve).map_err(|e| anyhow!(e))?;
     let budget = Budget::new(
         config
@@ -727,7 +748,7 @@ async fn serve(
     match fs::read_to_string(&config.zen.key_file) {
         Ok(key) => {
             let bus = Bus::at(&config.zen.gateway, &config.zen.host, key.trim());
-            tokio::spawn(bus.serve(rekordbox.clone()));
+            tokio::spawn(bus.serve(rekordbox.clone(), music));
         }
         Err(e) => {
             events.push(

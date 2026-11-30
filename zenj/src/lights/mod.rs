@@ -7,6 +7,7 @@
 //! |---|---|
 //! | [`fixtures`] | the room's plan: every bulb, its place round the room, its track and aim |
 //! | [`find`] | where each bulb is on the network, by WiZ's broadcast question |
+//! | [`feed`] | the music's feed the house's show follows: the track on air, or the room's mood |
 //! | [`cue`] | a lighting move of a transition plan |
 //! | [`palette`] | the colours and brightness the energy asks for |
 //! | [`scene`] | the named scenes, each drawn whole from the beat |
@@ -23,6 +24,7 @@
 
 pub mod cue;
 pub mod director;
+pub mod feed;
 pub mod find;
 pub mod fixtures;
 pub mod gate;

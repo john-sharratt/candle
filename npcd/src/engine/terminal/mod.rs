@@ -783,7 +783,12 @@ mod tests {
                 "rest",
                 "terminal_disconnect",
                 "lights_key",
-                "lights_play"
+                "lights_play",
+                "lights_stop",
+                "lights_song",
+                "lights_mood",
+                "lights_follow",
+                "lights_library"
             ]
         );
         assert!(!lit.terminals.iter().any(|t| t == LIGHTS));

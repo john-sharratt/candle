@@ -179,7 +179,12 @@ mod tests {
                 "wiz_colour",
                 "wiz_white",
                 "lights_key",
-                "lights_play"
+                "lights_play",
+                "lights_stop",
+                "lights_song",
+                "lights_mood",
+                "lights_follow",
+                "lights_library"
             ]
         );
         let on = lit.iter().find(|v| v.name == "wiz_on").unwrap();

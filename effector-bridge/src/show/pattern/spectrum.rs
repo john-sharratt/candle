@@ -8,10 +8,7 @@ use super::super::light::Light;
 /// once every `beats_per_turn` beats.
 pub fn spectrum(lights: &[Light], beats_per_turn: f64, beat: f64) -> Vec<Glow> {
     let turned = 360.0 * beat / beats_per_turn;
-    lights
-        .iter()
-        .map(|l| Glow::hue(l.angle - turned))
-        .collect()
+    lights.iter().map(|l| Glow::hue(l.angle - turned)).collect()
 }
 
 #[cfg(test)]

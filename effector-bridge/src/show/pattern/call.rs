@@ -27,7 +27,13 @@ pub fn call(lights: &[Light], colours: &[Glow], step: usize) -> Vec<Glow> {
     let colour = colours[turn % colours.len()];
     lights
         .iter()
-        .map(|l| if l.run == runs[turn] { colour } else { Glow::DARK })
+        .map(|l| {
+            if l.run == runs[turn] {
+                colour
+            } else {
+                Glow::DARK
+            }
+        })
         .collect()
 }
 

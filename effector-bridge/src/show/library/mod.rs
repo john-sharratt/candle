@@ -1,0 +1,400 @@
+//! The library (`docs/house_lights.md` §6.9): the scripts the house plays
+//! without being written one, each for a section of a song, the energies and
+//! genres it suits, and whether it loops. A script's colours are the
+//! palette's (`{a}`, `{b}`, `{c}`); its tempo is the track's, prepended when
+//! it is played.
+//!
+//! | Module | |
+//! |---|---|
+//! | [`catalog`] | the scripts themselves |
+
+pub mod catalog;
+
+use super::palette::Palette;
+
+/// A section of a song.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Section {
+    Intro,
+    Verse,
+    /// The pre-chorus: the lift into a chorus.
+    Pre,
+    Chorus,
+    /// A dance track's build, rekordbox's `Up`.
+    Build,
+    Drop,
+    /// rekordbox's `Down`: light taken away.
+    Breakdown,
+    Bridge,
+    Outro,
+    /// Music with no sections known: what the room is in.
+    Ambient,
+}
+
+impl Section {
+    /// A section as a phrase map names it: ours, and rekordbox's (`Up`,
+    /// `Down`).
+    pub fn parse(s: &str) -> Option<Section> {
+        Some(match s.trim().to_ascii_lowercase().as_str() {
+            "intro" => Section::Intro,
+            "verse" => Section::Verse,
+            "pre" | "pre-chorus" | "prechorus" => Section::Pre,
+            "chorus" | "hook" => Section::Chorus,
+            "build" | "up" | "buildup" | "build-up" | "riser" => Section::Build,
+            "drop" => Section::Drop,
+            "breakdown" | "down" | "break" => Section::Breakdown,
+            "bridge" => Section::Bridge,
+            "outro" => Section::Outro,
+            "ambient" => Section::Ambient,
+            _ => return None,
+        })
+    }
+
+    /// How hard a section usually hits, when the feed does not say.
+    pub fn energy(self) -> f32 {
+        match self {
+            Section::Intro => 0.25,
+            Section::Verse => 0.45,
+            Section::Pre => 0.6,
+            Section::Build => 0.7,
+            Section::Chorus => 0.75,
+            Section::Drop => 0.9,
+            Section::Breakdown => 0.25,
+            Section::Bridge => 0.5,
+            Section::Outro => 0.3,
+            Section::Ambient => 0.3,
+        }
+    }
+}
+
+/// A family of music.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Genre {
+    House,
+    Techno,
+    Trance,
+    DrumAndBass,
+    Dubstep,
+    HipHop,
+    Rnb,
+    Afro,
+    Latin,
+    Pop,
+    Disco,
+}
+
+impl Genre {
+    /// A genre as a feed or a tag names it; `None` for one the library has no
+    /// scripts for.
+    pub fn parse(s: &str) -> Option<Genre> {
+        let s = s.trim().to_ascii_lowercase();
+        let has = |w: &str| s.contains(w);
+        Some(if has("tech house") || has("house") || has("garage") {
+            Genre::House
+        } else if has("techno") || has("minimal") {
+            Genre::Techno
+        } else if has("trance") || has("progressive") {
+            Genre::Trance
+        } else if has("drum") || has("dnb") || has("d&b") || has("jungle") {
+            Genre::DrumAndBass
+        } else if has("dubstep") || has("bass") || has("halftime") {
+            Genre::Dubstep
+        } else if has("hip") || has("rap") || has("trap") || has("drill") {
+            Genre::HipHop
+        } else if has("r&b") || has("rnb") || has("soul") || has("neo") || has("slow jam") {
+            Genre::Rnb
+        } else if has("afro") || has("amapiano") || has("dancehall") {
+            Genre::Afro
+        } else if has("reggaeton") || has("latin") || has("dembow") || has("salsa") {
+            Genre::Latin
+        } else if has("disco") || has("funk") || has("nu-disco") {
+            Genre::Disco
+        } else if has("pop") || has("dance") || has("edm") {
+            Genre::Pop
+        } else {
+            return None;
+        })
+    }
+
+    /// The tempo a track of the genre usually has, when the feed gives none.
+    pub fn tempo(self) -> f64 {
+        match self {
+            Genre::House => 124.0,
+            Genre::Techno => 132.0,
+            Genre::Trance => 138.0,
+            Genre::DrumAndBass => 174.0,
+            Genre::Dubstep => 140.0,
+            Genre::HipHop => 92.0,
+            Genre::Rnb => 80.0,
+            Genre::Afro => 110.0,
+            Genre::Latin => 95.0,
+            Genre::Pop => 118.0,
+            Genre::Disco => 120.0,
+        }
+    }
+}
+
+/// One script of the library.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Entry {
+    pub name: &'static str,
+    /// What it looks like, in a line.
+    pub about: &'static str,
+    pub sections: &'static [Section],
+    /// The energies it suits, `0..=1`.
+    pub energy: (f32, f32),
+    /// The genres it is written for; empty for any.
+    pub genres: &'static [Genre],
+    /// Whether it loops for as long as its section lasts; a once-only script
+    /// is placed to end with its section.
+    pub repeat: bool,
+    /// The script, in the dialect, without its tempo.
+    pub text: &'static str,
+}
+
+impl Entry {
+    /// Its score at `tempo` in `palette`'s colours.
+    pub fn score(&self, tempo: f64, palette: Palette) -> String {
+        format!("tempo {tempo}\n{}", palette.fill(self.text))
+    }
+
+    /// How well it suits a section of `kind` at `energy` in `genre`: `None`
+    /// when it is not for that section at all; more is better.
+    fn fit(&self, kind: Section, energy: f32, genre: Option<Genre>) -> Option<f32> {
+        if !self.sections.contains(&kind) {
+            return None;
+        }
+        let (lo, hi) = self.energy;
+        let off = if energy < lo {
+            lo - energy
+        } else if energy > hi {
+            energy - hi
+        } else {
+            0.0
+        };
+        let genre_fit = match (genre, self.genres.is_empty()) {
+            (_, true) => 0.5,
+            (Some(g), false) if self.genres.contains(&g) => 1.0,
+            _ => 0.0,
+        };
+        Some(genre_fit - 2.0 * off)
+    }
+}
+
+/// The script for a section of `kind` at `energy` in `genre`, chosen among
+/// the best fits by `seed` so a set does not repeat itself, and not `avoid`
+/// — the one just played — when another fits as well. `None` when nothing in
+/// the library is for that section.
+pub fn pick(
+    kind: Section,
+    energy: f32,
+    genre: Option<Genre>,
+    seed: u64,
+    avoid: Option<&str>,
+) -> Option<&'static Entry> {
+    let fits: Vec<(&'static Entry, f32)> = catalog::ALL
+        .iter()
+        .filter_map(|e| e.fit(kind, energy, genre).map(|f| (e, f)))
+        .collect();
+    let best = fits.iter().map(|(_, f)| *f).fold(f32::MIN, f32::max);
+    let mut top: Vec<&'static Entry> = fits
+        .iter()
+        .filter(|(_, f)| *f >= best - 0.15)
+        .map(|(e, _)| *e)
+        .collect();
+    if top.len() > 1 {
+        top.retain(|e| Some(e.name) != avoid);
+    }
+    if top.is_empty() {
+        return None;
+    }
+    Some(top[(seed % top.len() as u64) as usize])
+}
+
+/// The script called `name`.
+pub fn named(name: &str) -> Option<&'static Entry> {
+    catalog::ALL
+        .iter()
+        .find(|e| e.name.eq_ignore_ascii_case(name.trim()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proto::wiz::Pilot;
+    use crate::show::light::Light;
+    use crate::show::palette::{of_key, DEFAULT};
+    use crate::show::render::{render, Frame};
+    use crate::show::score::parse;
+
+    /// The thirteen lights of a room like the house's: four on a lounge
+    /// track, four on a desk track, three in a kitchen, two by an entrance,
+    /// round the room's middle.
+    fn room() -> Vec<Light> {
+        let runs = [
+            "lounge", "lounge", "lounge", "lounge", "kitchen", "kitchen", "kitchen", "entrance",
+            "entrance", "desk", "desk", "desk", "desk",
+        ];
+        runs.iter()
+            .enumerate()
+            .map(|(i, run)| Light {
+                name: format!("wiz_{i:06}"),
+                angle: i as f64 * 360.0 / 13.0,
+                depth: (i % 5) as f64 / 4.0,
+                run: run.to_string(),
+            })
+            .collect()
+    }
+
+    /// The most changes any one light is asked for in any second of
+    /// `frames`, played twice over as a repeating script is.
+    fn busiest_second(frames: &[Frame], lights: usize) -> usize {
+        let len = frames.last().map_or(0.0, |f| f.at_ms) + frames.get(1).map_or(0.0, |f| f.at_ms);
+        let twice: Vec<(f64, &Vec<Option<Pilot>>)> = frames
+            .iter()
+            .map(|f| (f.at_ms, &f.lights))
+            .chain(frames.iter().map(|f| (f.at_ms + len, &f.lights)))
+            .collect();
+        let mut worst = 0;
+        for i in 0..lights {
+            let changes: Vec<f64> = twice
+                .windows(2)
+                .filter(|w| w[0].1[i] != w[1].1[i])
+                .map(|w| w[1].0)
+                .collect();
+            for (k, &t) in changes.iter().enumerate() {
+                let within = changes[k..]
+                    .iter()
+                    .take_while(|&&u| u < t + 1_000.0)
+                    .count();
+                worst = worst.max(within);
+            }
+        }
+        worst
+    }
+
+    /// **Every script of the library reads, draws on a room of thirteen at
+    /// every tempo the library plays, in every palette, and never asks a
+    /// bulb for more than the 17 changes a second the room's bulbs keep up
+    /// with.**
+    #[test]
+    fn every_script_plays_on_the_room() {
+        let lights = room();
+        for e in catalog::ALL {
+            for tempo in [70.0, 92.0, 124.0, 140.0, 174.0] {
+                for palette in [DEFAULT, of_key(Some("8A")), of_key(Some("3B"))] {
+                    let score = parse(&e.score(tempo, palette))
+                        .unwrap_or_else(|why| panic!("{}: {why}", e.name));
+                    let frames =
+                        render(&score, &lights).unwrap_or_else(|why| panic!("{}: {why}", e.name));
+                    assert!(!frames.is_empty(), "{}", e.name);
+                    let worst = busiest_second(&frames, lights.len());
+                    assert!(
+                        worst <= 17,
+                        "{} at {tempo}: {worst} changes in a second",
+                        e.name
+                    );
+                }
+            }
+            assert!(e.energy.0 <= e.energy.1, "{}", e.name);
+            assert!(!e.sections.is_empty(), "{}", e.name);
+        }
+    }
+
+    /// **The library covers every section, and every genre has scripts of
+    /// its own**, and no two scripts share a name.
+    #[test]
+    fn the_library_covers_every_section_and_genre() {
+        use Section::*;
+        for s in [
+            Intro, Verse, Pre, Chorus, Build, Drop, Breakdown, Bridge, Outro, Ambient,
+        ] {
+            assert!(
+                catalog::ALL.iter().any(|e| e.sections.contains(&s)),
+                "{s:?}"
+            );
+        }
+        use Genre::*;
+        for g in [
+            House,
+            Techno,
+            Trance,
+            DrumAndBass,
+            Dubstep,
+            HipHop,
+            Rnb,
+            Afro,
+            Latin,
+            Pop,
+            Disco,
+        ] {
+            assert!(catalog::ALL.iter().any(|e| e.genres.contains(&g)), "{g:?}");
+        }
+        let mut names: Vec<&str> = catalog::ALL.iter().map(|e| e.name).collect();
+        names.sort_unstable();
+        let n = names.len();
+        names.dedup();
+        assert_eq!(names.len(), n, "a name twice");
+        assert!(n >= 45, "an extensive library: {n} scripts");
+    }
+
+    /// **A slow R&B verse gets an R&B script, a techno drop a techno one, and
+    /// a breakdown nothing that strobes.**
+    #[test]
+    fn the_pick_follows_section_energy_and_genre() {
+        let verse = pick(Section::Verse, 0.4, Some(Genre::Rnb), 0, None).unwrap();
+        assert!(verse.genres.contains(&Genre::Rnb), "{}", verse.name);
+        let drop = pick(Section::Drop, 0.9, Some(Genre::Techno), 3, None).unwrap();
+        assert!(
+            drop.genres.contains(&Genre::Techno) || drop.genres.is_empty(),
+            "{}",
+            drop.name
+        );
+        for seed in 0..20 {
+            let b = pick(Section::Breakdown, 0.2, None, seed, None).unwrap();
+            assert!(!b.text.contains("strobe"), "{}", b.name);
+        }
+    }
+
+    /// **The seed varies the pick and the one just played is not picked
+    /// again when another fits.**
+    #[test]
+    fn the_pick_varies_and_avoids_a_repeat() {
+        let picks: std::collections::BTreeSet<&str> = (0..30)
+            .map(|s| {
+                pick(Section::Drop, 0.9, Some(Genre::House), s, None)
+                    .unwrap()
+                    .name
+            })
+            .collect();
+        assert!(picks.len() > 1, "{picks:?}");
+        for seed in 0..10 {
+            let first = pick(Section::Drop, 0.9, Some(Genre::House), seed, None).unwrap();
+            let next = pick(
+                Section::Drop,
+                0.9,
+                Some(Genre::House),
+                seed,
+                Some(first.name),
+            )
+            .unwrap();
+            assert_ne!(first.name, next.name);
+        }
+    }
+
+    /// **A section or genre reads as a phrase map or a tag names it.**
+    #[test]
+    fn sections_and_genres_read() {
+        assert_eq!(Section::parse("Up"), Some(Section::Build));
+        assert_eq!(Section::parse("down"), Some(Section::Breakdown));
+        assert_eq!(Section::parse("Chorus"), Some(Section::Chorus));
+        assert_eq!(Section::parse("solo"), None);
+        assert_eq!(Genre::parse("Tech House"), Some(Genre::House));
+        assert_eq!(Genre::parse("Contemporary R&B"), Some(Genre::Rnb));
+        assert_eq!(Genre::parse("Amapiano"), Some(Genre::Afro));
+        assert_eq!(Genre::parse("Liquid Drum & Bass"), Some(Genre::DrumAndBass));
+        assert_eq!(Genre::parse("Classical"), None);
+        assert_eq!(named("HANDBACK").map(|e| e.name), Some("handback"));
+        assert!(named("nothing").is_none());
+    }
+}

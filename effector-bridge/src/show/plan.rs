@@ -59,9 +59,9 @@ pub fn lights(file: &str, json: &str) -> Result<Vec<Light>, String> {
         lit.iter().map(|s| s.at[0]).sum::<f64>() / n,
         lit.iter().map(|s| s.at[1]).sum::<f64>() / n,
     );
-    let (near, far) = lit
-        .iter()
-        .fold((f64::MAX, f64::MIN), |(lo, hi), s| (lo.min(s.at[1]), hi.max(s.at[1])));
+    let (near, far) = lit.iter().fold((f64::MAX, f64::MIN), |(lo, hi), s| {
+        (lo.min(s.at[1]), hi.max(s.at[1]))
+    });
     let span = (far - near).max(1.0);
     Ok(lit
         .iter()
@@ -95,7 +95,10 @@ mod tests {
     fn the_plans_bulbs_are_the_lights() {
         let l = lights("room.json", PLAN).unwrap();
         let names: Vec<&str> = l.iter().map(|x| x.name.as_str()).collect();
-        assert_eq!(names, ["wiz_000001", "wiz_000002", "wiz_000005", "wiz_000008"]);
+        assert_eq!(
+            names,
+            ["wiz_000001", "wiz_000002", "wiz_000005", "wiz_000008"]
+        );
         let angles: Vec<f64> = l.iter().map(|x| x.angle.round()).collect();
         assert_eq!(angles, [45.0, 135.0, 315.0, 225.0]);
         let depths: Vec<f64> = l.iter().map(|x| x.depth).collect();
@@ -113,7 +116,10 @@ mod tests {
             "f: the bulb `wiz_000005` is in two spots, `8` among them"
         );
         let spot = PLAN.replace(r#""id": "8""#, r#""id": "5""#);
-        assert_eq!(lights("f", &spot).unwrap_err(), "f: the spot `5` is given twice");
+        assert_eq!(
+            lights("f", &spot).unwrap_err(),
+            "f: the spot `5` is given twice"
+        );
         assert!(lights("f", r#"{"spots": []}"#).unwrap().is_empty());
         assert!(lights("f", "{").is_err());
     }

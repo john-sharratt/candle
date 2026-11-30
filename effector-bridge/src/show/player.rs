@@ -61,14 +61,24 @@ fn now_s() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-struct Wire<'a> {
+/// The socket a show is sent through, signing with the home's key when there
+/// is one, and counting what went.
+pub(crate) struct Wire<'a> {
     socket: UdpSocket,
     key: Option<&'a SigningKey>,
-    sent: usize,
+    pub(crate) sent: usize,
 }
 
-impl Wire<'_> {
-    fn send(&mut self, to: SocketAddrV4, p: Pilot) {
+impl<'a> Wire<'a> {
+    pub(crate) fn open(key: Option<&'a SigningKey>) -> io::Result<Wire<'a>> {
+        Ok(Wire {
+            socket: UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?,
+            key,
+            sent: 0,
+        })
+    }
+
+    pub(crate) fn send(&mut self, to: SocketAddrV4, p: Pilot) {
         let msg = match self.key {
             Some(k) => p.signed(k, now_s()),
             None => p.message(),
@@ -80,7 +90,7 @@ impl Wire<'_> {
     }
 
     /// What each of `bulbs` shows, by asking; `None` for one that did not say.
-    fn before(&self, bulbs: &[SocketAddrV4]) -> io::Result<Vec<Option<Pilot>>> {
+    pub(crate) fn before(&self, bulbs: &[SocketAddrV4]) -> io::Result<Vec<Option<Pilot>>> {
         for to in bulbs {
             self.socket.send_to(GET_PILOT.as_bytes(), to)?;
         }
@@ -109,6 +119,24 @@ impl Wire<'_> {
     }
 }
 
+/// Put every bulb that said what it showed back to it, sent twice; how many
+/// were.
+pub(crate) fn restore(wire: &mut Wire, bulbs: &[SocketAddrV4], before: &[Option<Pilot>]) -> usize {
+    let mut restored = 0;
+    for round in 0..2 {
+        if round == 1 {
+            thread::sleep(RESTORE_AGAIN);
+        }
+        for (to, was) in bulbs.iter().zip(before) {
+            if let Some(p) = was {
+                wire.send(*to, *p);
+                restored += usize::from(round == 0);
+            }
+        }
+    }
+    restored
+}
+
 /// Play `frames`, ending at `end_ms`, on `bulbs` — the bulb of each light, in
 /// the frames' order — signing with `key` when there is one.
 pub fn play(
@@ -117,11 +145,7 @@ pub fn play(
     bulbs: &[SocketAddrV4],
     key: Option<&SigningKey>,
 ) -> io::Result<Played> {
-    let mut wire = Wire {
-        socket: UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?,
-        key,
-        sent: 0,
-    };
+    let mut wire = Wire::open(key)?;
     let before = wire.before(bulbs)?;
     let mut last: Vec<Option<Pilot>> = vec![None; bulbs.len()];
     let start = Instant::now();
@@ -156,18 +180,7 @@ pub fn play(
         }
     }
     wait_until(end_ms);
-    let mut restored = 0;
-    for round in 0..2 {
-        if round == 1 {
-            thread::sleep(RESTORE_AGAIN);
-        }
-        for (to, was) in bulbs.iter().zip(&before) {
-            if let Some(p) = was {
-                wire.send(*to, *p);
-                restored += usize::from(round == 0);
-            }
-        }
-    }
+    let restored = restore(&mut wire, bulbs, &before);
     Ok(Played {
         frames: frames.len(),
         sent: wire.sent,
@@ -199,7 +212,8 @@ mod tests {
     fn set(b: &SimBulb, p: Pilot) {
         let key = SigningKey::parse(KEY).unwrap();
         let s = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        s.send_to(p.signed(&key, now_s()).as_bytes(), b.addr()).unwrap();
+        s.send_to(p.signed(&key, now_s()).as_bytes(), b.addr())
+            .unwrap();
         thread::sleep(Duration::from_millis(100));
     }
 
@@ -210,15 +224,29 @@ mod tests {
         assert_eq!(again(&r(r#"{"result":{"state":false}}"#)), Pilot::Off);
         assert_eq!(
             again(&r(r#"{"result":{"state":true,"temp":2700,"dimming":80}}"#)),
-            Pilot::White { kelvin: 2700, dimming: 80 }
+            Pilot::White {
+                kelvin: 2700,
+                dimming: 80
+            }
         );
         assert_eq!(
-            again(&r(r#"{"result":{"state":true,"r":0,"g":0,"b":255,"dimming":100}}"#)),
-            Pilot::Colour { r: 0, g: 0, b: 255, dimming: 100 }
+            again(&r(
+                r#"{"result":{"state":true,"r":0,"g":0,"b":255,"dimming":100}}"#
+            )),
+            Pilot::Colour {
+                r: 0,
+                g: 0,
+                b: 255,
+                dimming: 100
+            }
         );
         assert_eq!(
             again(&r(r#"{"result":{"state":true,"sceneId":12,"dimming":60}}"#)),
-            Pilot::Scene { id: 12, speed: 100, dimming: 60 }
+            Pilot::Scene {
+                id: 12,
+                speed: 100,
+                dimming: 60
+            }
         );
     }
 
@@ -228,7 +256,13 @@ mod tests {
     #[test]
     fn a_show_plays_and_the_room_is_put_back() {
         let (a, b) = (bulb("a8bb50000001"), bulb("a8bb50000002"));
-        set(&a, Pilot::White { kelvin: 2700, dimming: 80 });
+        set(
+            &a,
+            Pilot::White {
+                kelvin: 2700,
+                dimming: 80,
+            },
+        );
         let score = parse("tempo 200\n2 beats: wash red").unwrap();
         let lights = &square()[..2];
         let frames = render(&score, lights).unwrap();
@@ -245,7 +279,10 @@ mod tests {
             dimming: 100,
         };
         for bulb in [&a, &b] {
-            assert!(bulb.shown().iter().any(|s| s.light == red), "red in the show");
+            assert!(
+                bulb.shown().iter().any(|s| s.light == red),
+                "red in the show"
+            );
             assert!(bulb.refused().is_empty(), "every change signed");
         }
         assert_eq!(a.light().kelvin, Some(2700), "the warm white back");
@@ -260,7 +297,15 @@ mod tests {
     #[test]
     fn a_light_handed_back_shows_what_it_did_before() {
         let a = bulb("a8bb50000003");
-        set(&a, Pilot::Colour { r: 0, g: 255, b: 0, dimming: 50 });
+        set(
+            &a,
+            Pilot::Colour {
+                r: 0,
+                g: 255,
+                b: 0,
+                dimming: 50,
+            },
+        );
         let score = parse("tempo 200\n1 beat: wash #0000ff\n1 beat: handback").unwrap();
         let frames = render(&score, &square()[..1]).unwrap();
         let key = SigningKey::parse(KEY).unwrap();

@@ -102,9 +102,12 @@ cannot see; Zen (or anyone, through the terminal) can say "it's dark today" (`li
 
 ### 4.3 Evening and night
 
-- **Evening** starts at the sun's setting and runs to the night's hour: warm white (2200–2700 K),
-  pools rather than a wash — the table (spot 4), the walkway to the pillar (8), the desks (5–7)
-  low — and nothing aimed into a seat.
+- **Evening** starts at the sun's setting and runs to the night's hour: pools rather than a wash —
+  the table (spot 4), the walkway to the pillar (8), the desks (5–7) low — and nothing aimed into a
+  seat. **No light that falls on a face is warmer than neutral**: at 2700 K, beside the screens and
+  the last of the daylight, the desk spots put a red tint on John's face (2026-11-30), so the
+  workstation's lights stay at 4000 K whatever the hour, and only lights that fall on surfaces —
+  the table, the pillar, the bench — go warm (2700 K).
 - **Night** starts at **midnight**, every night — the hour the house goes to bed — and is the
   kitchen alone: its three spots low and warm (the bench, the cooktop, the way to the fridge), so a
   glass of water at three is lit and nothing else is. Every other light is off; the entrance's
@@ -327,6 +330,83 @@ for it: **John sets it by eye**, with the terminal's `lights_offset {earlier|lat
 every light's lead by 10 ms while a steady beat plays, until the flash sits on the kick. It is kept
 with the plan.
 
+### 6.9 Shows: the score, the library and the conductor
+
+A show is written in the show's dialect (`effector_bridge::show::score`): a phrase a line — its
+length, a colon, and layers joined by `+` (`beam`, `counter`, `tide`, `call`, `spectrum`,
+`strobe`, `wash`, `black`, `hit`, `handback`), each with its brightness, kick and track. It is
+compact enough to write in one go and carries no geometry: the house knows where every light
+stands (the mind's `house/<room>/room.json`, read by `npcd::house::rooms`), so a score says only
+what happens. A show changes without a deploy: the score travels in the request.
+
+**The library** (`show::library`) is the set of scores the house plays without being written
+one: each a named script for a section of a song — `intro`, `verse`, `pre`, `chorus`, `build`,
+`drop`, `breakdown`, `bridge`, `outro`, `ambient` — with the energies and genres it suits, its
+length in bars and whether it loops. A script's colours are the palette's (`{a}`, `{b}`, `{c}`),
+filled from the track's key round the colour wheel and its energy, so one script serves every
+key. The rules it is written to, from how lighting designers light a set:
+
+- **Each section its own look**, and the look changes on the section, not on every beat;
+  flashing on every drum hit is what makes every song look the same.
+- **Hold back, then release**: the build narrows and speeds; the bar before a drop is dark; the
+  drop is the hit and everything. Verses build, choruses open, breakdowns take light away.
+- **Breathers**: a calm look after a peak makes the next peak land.
+- **Ballads and slow R&B fade**: wide, warm, slow movement a phrase long; no strobe.
+- **Chases are beat counts with an offset per light**, round the room's loop.
+
+Tempos and phrase lengths the arrangements expect, by genre: house and tech house 120–128 BPM,
+techno 125–140, trance 136–140, drum and bass 170–175, dubstep and halftime 140 (felt at 70),
+hip-hop 85–100, R&B 60–100, afrobeats and amapiano 100–115, reggaeton 90–100, pop 100–125; dance
+phrases run 8 bars to a section of 16 or 32, R&B verses 16 bars and choruses 8.
+
+**The conductor** (`show::conductor`) plays scripts on a timeline it keeps for the house:
+
+| Ask | What it does |
+|---|---|
+| `now` | the script begins at once, over the one playing, with the transition given |
+| `interrupt` | as `now`, and everything queued after is let go |
+| `queue` | the script begins when the one before it ends — a looping one at its next bar |
+| `at` | the script begins at a time given, on the music's clock |
+| `stop` | the room goes back to how it was, with the transition given |
+
+A script plays **once** or **repeats** until something follows it. **The transition is a
+parameter** of every ask: `cut`, `fade N` (beats), `black N` (a dip to dark) or `hit` (a white
+flash, then the new look). Frames are drawn on the sixteenth of the playing script's tempo; a
+transition blends the outgoing glow into the incoming one light by light. When the timeline runs
+out the room is put back as it was before the first script, bulb by bulb.
+
+**Two feeds** turn music into asks (`show::arrange`):
+
+- **The DJ set** gives the track ahead of time — its tempo, the instant of its first beat and its
+  phrase map from rekordbox (each section's kind, first beat and energy) — and the arrangement
+  schedules a script `at` every section boundary, each with the transition the boundary calls for
+  (a black bar and a hit into a drop, a fade into a breakdown, a cut on a chorus). A new track,
+  a loop or a jump replaces what is scheduled from that point.
+- **Live music**, heard rather than known (the room's microphone), gives only its mood now —
+  tempo, energy and genre when it can tell. The mood plays one repeating script `now`, faded in;
+  when the mood moves to another band, the script is interrupted for the next one at once.
+
+On the lights terminal: `lights_play` (a score or a library script by name, with its ask,
+transition and repeat), `lights_stop`, `lights_song` (a DJ track's map), `lights_mood` (live
+music's mood), `lights_follow` and `lights_library`. The agent that begins a show keeps it; the
+terminal sends every later ask about it to that agent.
+
+**Following the music** (`lights_follow`): while it is on, npcd asks `zenj` on the bus's
+`dj/song` every two seconds what plays (`npcd::authority::light_show::follow`), and `zenj`
+answers at once with the music's feed (`zenj::lights::feed`): the track on air — its live tempo,
+its first beat on the house's clock, its key, a genre from its tags, its phrase map, a
+high-energy track's chorus as its drop — or, with no deck on air, the room's mood as heard
+(`zenj::room::listen`: loudness, low end and how strongly it beats over eight seconds, its tempo
+from the low end's onsets), or silence. A track is arranged when it is new or has moved on its
+grid — a loop, a jump, the tempo pushed — and only then; a mood plays when it moves; silence after
+music hands the room back. The room is heard through `zenj`'s capture of the room's sound: the
+FLX4's output today, the microphone once it is in.
+
+**Tested as the house is**: the conductor, the arrangement and the library are pure and tested
+on their own; the player is tested end to end against simulated bulbs over real UDP
+(`proto::wiz_sim`) with the bulbs' latency and losses and some of them switched off at the wall,
+and every library script is rendered on the real room's plan and held to the bulbs' rate.
+
 ## 7. Modules
 
 ```
@@ -354,6 +434,14 @@ npcd/src/house/           the mode publishes its look; its light steps go
 npcd/src/engine/terminal/ Kind::Decks; lights_follow, lights_day, lights_offset
 npcd/src/sim/terminals.rs the link, kept with the world
 effector-bridge           the wire's signing (built), pulse
+  show/                   the show (built): score (the dialect), library (+ catalog), palette,
+                          pattern/, render, transition, conductor, arrange (DJ map, mood, feed),
+                          stage (the live show on an agent), player, plan, light, colour
+agent wire                BridgeCall::Show / ShowStop / ShowStatus, the `wiz-show` ability (built)
+npcd/src/authority/       light_show.rs: the show's verbs and following the music (built)
+npcd/src/house/rooms.rs   the mind's room plans read for their lights (built)
+zenj/src/lights/feed.rs   the music's feed on `dj/song` (built)
+zenj/src/room/listen.rs   live music's mood as heard (built)
 battle-mind house/        front-room/room.json (built), looks.yaml
 ```
 

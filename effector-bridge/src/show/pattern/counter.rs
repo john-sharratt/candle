@@ -8,7 +8,13 @@ use super::rotation::{beams, Beam};
 /// Every light's glow at `beat`: beams of `width` in the colour at `hue`
 /// turning clockwise and in its complement counter-clockwise, each way a turn
 /// every `beats_per_turn` beats.
-pub fn counter(lights: &[Light], hue: f64, width: f64, beats_per_turn: f64, beat: f64) -> Vec<Glow> {
+pub fn counter(
+    lights: &[Light],
+    hue: f64,
+    width: f64,
+    beats_per_turn: f64,
+    beat: f64,
+) -> Vec<Glow> {
     let (one, other) = (Glow::hue(hue), Glow::hue(hue + 180.0));
     let turn = |colour, dir, from| Beam::turning(colour, width, beats_per_turn, dir, from, beat);
     beams(
