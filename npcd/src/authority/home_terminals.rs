@@ -61,7 +61,7 @@ impl Runtime {
         connected: Option<&str>,
     ) -> Result<String, String> {
         let hosted = self.home(world)?;
-        let (_, listed) = self.list_terminals(&hosted).await;
+        let (_, listed) = self.list_terminals(&hosted, "home_terminal_connect").await;
         let now = match self.still_there(&hosted, connected) {
             Some(t) => format!("You are connected to {}.", t.name),
             None => "You are connected to nothing.".to_string(),

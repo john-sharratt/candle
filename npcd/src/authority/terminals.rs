@@ -205,7 +205,7 @@ impl Runtime {
         }
         let holder = source.holder(&body);
         let (landed, answer) = match act.tool {
-            "terminal_list" => self.list_terminals(&hosted).await,
+            "terminal_list" => self.list_terminals(&hosted, "terminal_connect").await,
             "terminal_connect" => self.connect(&hosted, &holder, &act.args).await,
             "terminal_disconnect" => match hosted.with_sim(|s| s.terminals.disconnect(&holder)) {
                 Some(was) => (true, format!("You let go of {was}.")),
@@ -266,8 +266,9 @@ impl Runtime {
     }
 
     /// Every terminal `hosted` has, a line each, the machines asked after
-    /// first.
-    pub(super) async fn list_terminals(&self, hosted: &Hosted) -> (bool, String) {
+    /// first, headed by `connect`: the tool the reader connects with —
+    /// `terminal_connect` for a mind, `home_terminal_connect` for a person.
+    pub(super) async fn list_terminals(&self, hosted: &Hosted, connect: &str) -> (bool, String) {
         self.refresh_machines().await;
         let machines = self.machines();
         let on_cluster = self.standing.member().is_some();
@@ -280,7 +281,7 @@ impl Runtime {
         (
             true,
             format!(
-                "The terminals you can reach, each by the name `terminal_connect` takes:\n{}",
+                "The terminals you can reach, each by the name `{connect}` takes:\n{}",
                 lines.join("\n")
             ),
         )

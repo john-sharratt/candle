@@ -24,9 +24,12 @@ pub const RECEIVER: &str = "receiver";
 /// A WiZ bulb ([`crate::profile::wiz`]).
 pub const WIZ: &str = "wiz";
 /// The hardware-address prefixes WiZ's bulbs are made with. A bulb announces
-/// nothing a survey hears — no mDNS, no UPnP — so it is known by these, or by
-/// the `wiz_` name it gives the router.
+/// nothing over mDNS or UPnP, so it is known by these, by the `wiz_` name it
+/// gives the router, or by answering WiZ's own question ([`WIZ_MAKER`]).
 pub const WIZ_PREFIXES: &[&str] = &["a8:bb:50", "44:4f:8e", "6c:29:90", "d8:a0:11"];
+/// The maker a survey writes for a device that answered WiZ's `getPilot` on
+/// its port: only a WiZ bulb does.
+pub const WIZ_MAKER: &str = "WiZ";
 /// An AirPlay receiver — an Apple TV, a HomePod, an AirPlay speaker.
 pub const AIRPLAY: &str = "airplay";
 /// A Spotify Connect endpoint.
@@ -126,11 +129,13 @@ pub fn workable(profile: &str) -> bool {
     matches!(profile, SONOS | RECEIVER | CAST | WEBOS | ANDROIDTV | WIZ)
 }
 
-/// Whether `f` is a WiZ bulb: by its hardware address's maker prefix, or by
-/// the `wiz_…` name it gives the router.
+/// Whether `f` is a WiZ bulb: it answered WiZ's own question
+/// ([`WIZ_MAKER`]), its hardware address has a WiZ maker prefix, or it gives
+/// the router a `wiz_…` name.
 fn is_wiz(f: &Finding) -> bool {
     let hw = f.hardware.to_ascii_lowercase().replace('-', ":");
-    WIZ_PREFIXES.iter().any(|p| hw.starts_with(p))
+    f.maker == WIZ_MAKER
+        || WIZ_PREFIXES.iter().any(|p| hw.starts_with(p))
         || f.names
             .iter()
             .any(|n| n.to_ascii_lowercase().starts_with("wiz_"))
@@ -305,6 +310,13 @@ mod tests {
             ..Finding::default()
         };
         assert_eq!(profile_of(&by_name), WIZ);
+        // Nor by either, but it answered WiZ's own question.
+        let by_answer = Finding {
+            hardware: "02:00:00:00:00:02".into(),
+            maker: WIZ_MAKER.into(),
+            ..Finding::default()
+        };
+        assert_eq!(profile_of(&by_answer), WIZ);
     }
 
     #[test]

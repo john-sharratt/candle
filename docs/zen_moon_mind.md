@@ -344,11 +344,16 @@ announce and no further:
 - SSDP: each UPnP device's own description (its friendly name, maker, model, services);
 - mDNS: what announces itself as a Cast device, a Sonos player, a Spotify Connect receiver,
   a printer, a phone;
+- WiZ: one `getPilot` to the subnet's broadcast address on UDP 38899, as WiZ's own app asks it,
+  answered by every bulb with its hardware address — a bulb announces nothing over mDNS or UPnP,
+  and one the member has not talked to lately is not in its neighbour table, so without the
+  question a bulb is found only once something else has talked to it. A bulb that answers is a
+  device, and a WiZ bulb, whatever its hardware prefix or its name at the router;
 - the maker, from the hardware address.
 
 It probes nothing, logs in to nothing, and reaches only the subnet the member is on. **It never
 leaves the house**: the neighbour table is the member's own, mDNS and SSDP are link-local
-multicast that no router forwards, a description is fetched only from an address on the
+multicast and WiZ's question a subnet broadcast, none of which a router forwards, a description is fetched only from an address on the
 member's own subnet, and it never walks an address range. A device whose address is not a
 private address on that subnet is dropped before it is a finding — so nothing on the internet
 can be found, and nothing found can be onboarded. The bridges are offered only in rooms of the
