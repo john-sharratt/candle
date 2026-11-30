@@ -30,9 +30,9 @@ pub(super) const PREFILL_PASS_TOKENS: usize = 8192;
 /// §6.3 budgets it at the starting rungs: the front end's temporal transformer
 /// (`Q4_KO`, ~3.9 GiB), its depth transformer (~0.3 GiB), Mimi (~0.1 GiB) and
 /// the transcriber (~1.0 GiB), all `Q8_0` but the first, and two call slots'
-/// state in `Q8_0` KV with their activations (~1.8 GiB): ~7.1 GiB, in tenths of
-/// a GiB.
-pub(crate) const VOICE_GROUND_BYTES: usize = (39 + 3 + 1 + 10 + 18) * (1 << 30) / 10;
+/// state in `Q8_0` KV over PersonaPlex's 2,048-frame context with their
+/// activations (~1.3 GiB): ~6.6 GiB, in tenths of a GiB.
+pub(crate) const VOICE_GROUND_BYTES: usize = (39 + 3 + 1 + 10 + 13) * (1 << 30) / 10;
 
 /// `builder` asking for npcd's engine-wide settings: what its load gives the
 /// model builder, and what a host running zend without npcd seats in npcd's

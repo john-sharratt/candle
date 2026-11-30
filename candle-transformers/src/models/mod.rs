@@ -129,6 +129,8 @@ pub mod mobileone;
 pub mod model_pack;
 pub mod modernbert;
 pub mod moondream;
+/// The voice parasite's front end, PersonaPlex-7B (Moshi).
+pub mod moshi;
 pub mod mpt;
 /// Same-pass checkpoints that capture and panic at the first corruption —
 /// `tensor-assert` only.

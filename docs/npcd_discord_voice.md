@@ -37,11 +37,11 @@ It builds on `docs/npcd_discord.md` and `docs/parasite_model.md`:
   and unmounted through the parasite engine as the image generator is: on demand, with
   a cooldown (`parasite_model.md` §9.2, §9.4).
   - **While a person is in the channel,** the call is awake and its weights stay on
-    the card, about 7.1 GiB of BlackWorld's 72 GB (§6.3), whether anyone is talking or
+    the card, about 6.6 GiB of BlackWorld's 72 GB (§6.3), whether anyone is talking or
     not. The card switches between the call and Zen's own inference by time, never by
     moving weights. They step on their own clock, beside Zen's waves.
   - **While Zen is alone in its channel,** the call is **dormant**: no step, no
-    launch, and after a 60 s cooldown no ground either. The 7.1 GiB go back to Zen's
+    launch, and after a 60 s cooldown no ground either. The 6.6 GiB go back to Zen's
     expert zone, so a channel Zen sits in alone costs Zen nothing (§6.2,
     `parasite_model.md` §9.5).
   - **Zen is in the channel only while it can hear.** When the mount goes, the bot
@@ -120,7 +120,7 @@ opening.
      with no weight copy either way.
    - **Why not resident while dormant:** with no person in the channel nobody can talk
      to Zen, so the mount goes as the image generator's does, after a cooldown, and
-     Zen gets its 7.1 GiB back (§6.2).
+     Zen gets its 6.6 GiB back (§6.2).
    - **Why realtime:** they step every 80 ms whether or not Zen's wave is done.
    - That is a new mount kind, written into `parasite_model.md` §9.5.
 6. **The voice models are quantized, never BF16** (§6.1).
@@ -486,7 +486,7 @@ while it has draws.**
   `mount`). `open` runs at npcd's start on BlackWorld and holds only the model's
   permanent host-side parts.
 - **Where it stands: the voice block.** At boot the expert zone sets aside one
-  contiguous ~7.1 GiB stretch directly above its pinned rows, at the span's right edge
+  contiguous ~6.6 GiB stretch directly above its pinned rows, at the span's right edge
   (`docs/voice_ground_compaction.md` §3). Unmounted, the block is ordinary expert
   slots. Mounted, the zone lends it to the parasite. The KV side never sees it, and
   its addresses are the same at every mount.
@@ -639,13 +639,14 @@ parasite's ground, at the starting rungs (§6.1):
 | Front end, depth transformer, `Q8_0` | ~0.3 GiB |
 | Mimi, `Q8_0` | ~0.1 GiB |
 | Transcriber, `Q8_0` | ~1.0 GiB |
-| Per-call state, two slots in `Q8_0` KV, and activations | ~1.8 GiB |
-| **The parasite's ground** | **~7.1 GiB** |
+| Per-call state, two slots in `Q8_0` KV, and activations | ~1.3 GiB |
+| **The parasite's ground** | **~6.6 GiB** |
 
 The per-call state is the front end's K/V: 32 layers at d = 4096 over a context of
-3,000 frames is ~1.5 GiB a call in BF16, and ~0.8 GiB in this tree's `Q8_0` KV
-format, which the call slots use. The context length and the transcriber's own
-state are checked at the port (`docs/voice_ground_compaction.md` §7).
+2,048 frames (about 164 s; PersonaPlex's own loader, measured at the port,
+`models/moshi/config.rs`) is ~1.0 GiB a call in BF16, and ~0.53 GiB in this tree's
+`Q8_0` KV format, which the call slots use. The transcriber's own state is checked
+at its port (`docs/voice_ground_compaction.md` §7).
 
 - **Where it comes from:** the voice block, slots directly above the expert zone's
   pinned rows, set aside at boot (`docs/voice_ground_compaction.md` §3). The zone is
@@ -934,7 +935,7 @@ Each step ends with its tests and, where named, its measurement.
   never sees it, so it never pins the frontier or meets compaction, and its addresses
   never change (`docs/voice_ground_compaction.md`).
 - **Dormant when Zen is alone, unmounted after the cooldown.** A call with no person in
-  its channel steps nothing; 60 s later the mount goes and Zen has its 7.1 GiB back (§6.2).
+  its channel steps nothing; 60 s later the mount goes and Zen has its 6.6 GiB back (§6.2).
 - **The bot is in the channel only while Zen can hear.** It leaves when the mount goes
   and rejoins once a person's join has mounted it again: its arrival says Zen is
   listening (§4.5).

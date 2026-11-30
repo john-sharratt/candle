@@ -7,7 +7,7 @@
 
 The voice parasite (Mimi, the PersonaPlex front end, the Kyutai transcriber) does not
 stand on the KV side of the span at all. At boot on BlackWorld, the expert zone sets
-aside the **voice block**, one contiguous ~7.1 GiB stretch inside the part of the
+aside the **voice block**, one contiguous ~6.6 GiB stretch inside the part of the
 zone no retraction ever reaches: directly to the left of the pinned rows, at the
 span's right edge (§3.0).
 - **While the voice models are unmounted,** the block is ordinary expert slots and
@@ -156,7 +156,7 @@ unchanged. So is the owner check's address decode (`moe_bucketize_live.cuh:70-72
   `Bump`).
 - **How big:** `N = ⌈voice ground ÷ slot_bytes⌉` (`guest_block_slots`), with the
   voice ground the §6.3 budget of `npcd_discord_voice.md`: the voice pack's weights
-  plus the call slots and activations, ~7.1 GiB (`VOICE_GROUND_BYTES`).
+  plus the call slots and activations, ~6.6 GiB (`VOICE_GROUND_BYTES`).
 - **Set at boot:** when the expert zone is built on a member that hosts the voice
   parasite (BlackWorld only), before the first forward. It is part of the zone from
   then on. The member says so with npcd's `voice: true`. npcd asks the engine for the
@@ -189,7 +189,7 @@ doomed set instead of a suffix, traded by the same loop and the same keep key
 
 So the cache keeps its hottest experts and loses its coldest, wherever they stood.
 That is the same set a retraction of `N` slots would leave. The price of the block
-being stable ground is copies: up to `N` slots at ~2.5 MiB, ~7.1 GiB at the card's
+being stable ground is copies: up to `N` slots at ~2.5 MiB, ~6.6 GiB at the card's
 bandwidth, ~10 ms on the copy stream, run between forwards as a retraction's are.
 
 **The lent block is a gap in the index space.** `lend` marks its slots occupied with
@@ -269,13 +269,13 @@ forward uses, and the fixed-address test (§6) checks every captured pointer aga
 
 `N` slots of reach, always. The serving floor is `N` higher, so the KV side can take
 the zone down to `minimum_resident_slots + N` and no further, call or no call. On a
-72 GB card that is 7.1 GiB of a reach that is otherwise tens of gigabytes, and a
+72 GB card that is 6.6 GiB of a reach that is otherwise tens of gigabytes, and a
 KV side short of it is refused at the floor, as it is today.
 
 ## 4. What it costs Zen
 
 - **Unmounted:** nothing. The block is expert slots.
-- **Mounted:** exactly the block, ~7.1 GiB of expert residency. It is never more:
+- **Mounted:** exactly the block, ~6.6 GiB of expert residency. It is never more:
   no hole is lost, and no frontier is pinned.
 - **The mount:** the lend plan's copies (hot experts moving out of the block),
   bounded by the block's size, plus the weight copy from staging. Neither stops
@@ -299,7 +299,7 @@ thread tells on every lend and return (`set_weight_lent`): `RegionGround` and
 its residency from (`interleave::effective_weight_zone_bytes`, and through it the
 resident fraction the planner's hit exponent is learned against) nets the lent bytes
 out with the reserve. Counting a lent block as expert ground would overstate
-residency by ~7.1 GiB for the whole of a call.
+residency by ~6.6 GiB for the whole of a call.
 
 ### 5.2 The planner learns Zen's card, not Zen's card with a call on it
 
@@ -363,10 +363,10 @@ With no call awake, duty is zero and both are the identity.
    shedding ladder. A mount therefore cannot be refused for room, and
    `npcd_discord_voice.md`'s "if the ordinary rungs cannot place it" case goes.
 2. **The per-call state is larger than first written.** The front end is Moshi's
-   7B, 32 layers at d = 4096. A context of 3,000 frames holds 2 × 4096 × 32 values
-   a frame in K and V: ~1.5 GiB a call in BF16, ~0.8 GiB in this tree's `Q8_0` KV
-   format, which the call slots use. The ground is ~7.1 GiB. The context length and
-   the transcriber's own state are checked at the port.
+   7B, 32 layers at d = 4096. PersonaPlex's context, measured at the port, is 2,048
+   frames, holding 2 × 4096 × 32 values a frame in K and V: ~1.0 GiB a call in
+   BF16, ~0.53 GiB in this tree's `Q8_0` KV format, which the call slots use. The
+   ground is ~6.6 GiB. The transcriber's own state is checked at its port.
 3. **The duty correction** (§5.2) is needed whichever home the ground has.
 
 ## 8. To measure in build step 3

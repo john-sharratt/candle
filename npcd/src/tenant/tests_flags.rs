@@ -67,8 +67,8 @@ pub(super) mod tests {
         assert!(flagged.voice);
         assert_eq!(
             flagged.engine_requests().guest_block_bytes,
-            7_623_566_950,
-            "~7.1 GiB"
+            7_086_696_038,
+            "~6.6 GiB"
         );
         let yaml: NpcdArgs = serde_yaml::from_str("voice: true").unwrap();
         assert!(yaml.voice);
