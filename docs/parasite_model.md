@@ -557,7 +557,11 @@ of a fourth kind. They run on BlackWorld only.
   - The card's one stream (§1) remains the ordering of the models' work. The parasite's
     step is ordered only against itself, and it touches nothing of theirs.
   - It never holds the card in §8's sense. It takes a few milliseconds of every frame
-    while a call is live, and nothing otherwise.
+    while a call is awake, and nothing otherwise.
+- **Dormant.** A call whose channel holds no person but the bot leaves the step's
+  batch, and with no awake call the parasite's thread parks: no clock, no launch. Its
+  ground stays, so a person joining wakes it by resetting a slot, with no weight moved
+  and nothing allocated.
 
 ## 10. The shedding ladder
 
