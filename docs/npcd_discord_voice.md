@@ -837,10 +837,13 @@ TDD, alongside each part (`AGENTS.md`). Codec and crypto assert raw bytes.
 - **The parasite's ground:** within one mount, a call's slot taken and reset, with no
   allocation or free on the device between a call's start and its end.
 - **The voice block:**
-  - lending it moves the block's hottest experts above it, drops the rest, and
-    takes `[0, N)` off the free list and out of capacity;
-  - returning it puts `[0, N)` back, taken first;
-  - a retraction stops at `N` plus the zone's floor while the block is lent;
+  - the startup fill puts the pinned rows at `[0, P)` and the block at `[P, P + N)`;
+  - lending it moves the block's hottest experts onto colder ones' slots outside it,
+    drops the rest, and leaves `[P, P + N)` a gap that `alloc` and retractions pass
+    over;
+  - returning it puts `[P, P + N)` back on the free list, taken first;
+  - a serving retraction stops at `minimum_resident_slots + N` and a paused one at
+    `P + N`, lent or not;
   - the block is handed over only once every retargeted row is reclaimable;
   - the zone's stats and the effective weight zone fall by exactly the block while it
     is lent;

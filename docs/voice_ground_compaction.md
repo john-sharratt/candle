@@ -82,7 +82,7 @@ stall gate holds that pass until the next hole opens and the cycle repeats
 
 ## 3. The voice block
 
-### 3.0 Where it is, and where the zone thinks it is
+### 3.0 Where it goes: the zone's fixed prefix
 
 The zone is tuned on **position**, and its position is a slot's index from the
 right edge. Three rules rest on it:
