@@ -532,23 +532,24 @@ substrate skip the tower entirely, as today (`vision/store.rs:173-200`).
 | Image generator | 60 s |
 | Matte model | 60 s |
 | Vision tower | 120 s |
+| Voice parasite, from its last call going dormant | 60 s |
 
 A cooldown ends early when rung c takes the mount's ground (§10).
 
-### 9.5 The voice parasite, resident and realtime
+### 9.5 The voice parasite, a realtime guest
 
 Discord voice's front end and transcriber (`docs/npcd_discord_voice.md` §6) are a mount
 of a fourth kind. They run on BlackWorld only.
 
-- **Resident.**
-  - It mounts once, through `open` and `mount(Ground)` (§6), with quantized, twinned
-    weights.
-  - It holds its ground whether or not a call is live: weights, graphs, rings, and a
-    fixed number of call slots.
-  - No cooldown unmounts it, and no ordinary rung takes it. Rung h may, between calls
-    only.
+- **Mounted while a call is awake, as a guest.**
+  - It mounts through `open` and `mount(Ground)` (§6), with quantized, twinned weights,
+    on the ordinary rungs only (a–d, §10), when a call wakes and finds it unmounted.
+  - While any call is awake, it holds its ground, quiet or not: weights, graphs, rings,
+    and a fixed number of call slots. No cooldown runs and no rung takes it.
   - So the card alternates between a call and the primary's inference by time, with no
     weight moved either way.
+  - When every call is dormant, its cooldown runs (§9.4) and it unmounts at the end,
+    as the image generator does (§9.2). Rung c may end the cooldown early.
 - **Realtime.**
   - It steps every 80 ms during a call, on its own thread and its own CUDA stream at the
     device's highest priority, one CUDA graph per step.
@@ -559,9 +560,10 @@ of a fourth kind. They run on BlackWorld only.
   - It never holds the card in §8's sense. It takes a few milliseconds of every frame
     while a call is awake, and nothing otherwise.
 - **Dormant.** A call whose channel holds no person but the bot leaves the step's
-  batch, and with no awake call the parasite's thread parks: no clock, no launch. Its
-  ground stays, so a person joining wakes it by resetting a slot, with no weight moved
-  and nothing allocated.
+  batch, and with no awake call the parasite's thread parks: no clock, no launch.
+  Inside the cooldown a person joining wakes it by resetting a slot, with no weight
+  moved and nothing allocated. After it, the mount is gone, and the bot leaves the
+  channel until a person's join has mounted it again.
 
 ## 10. The shedding ladder
 

@@ -33,16 +33,20 @@ It builds on `docs/npcd_discord.md` and `docs/parasite_model.md`:
   - DAVE's MLS group cryptography comes from a Rust MLS library. It is the one part not
     written here (§4.3).
   - Opus comes from `libopus`.
-- **The front end and the transcriber are a resident, quantized parasite on
-  BlackWorld,** mounted once through the parasite engine.
-  - Their weights stay on the card, holding their ground whether or not a call is live.
-    That costs about 6 GiB of BlackWorld's 72 GB (§6.3).
-  - So the card switches between a call and Zen's own inference by time, never by
-    moving weights.
-  - During a call they step on their own clock, beside Zen's waves. Between calls, and
-    while Zen is alone in its channel, they are **dormant**: no step, no launch, no
-    time at all, and nothing about Zen's waves changes (§6.2, `parasite_model.md`
-    §9.5).
+- **The front end and the transcriber are a quantized parasite on BlackWorld,** mounted
+  and unmounted through the parasite engine as the image generator is: on demand, with
+  a cooldown (`parasite_model.md` §9.2, §9.4).
+  - **While a person is in the channel,** the call is awake and its weights stay on
+    the card, about 6 GiB of BlackWorld's 72 GB (§6.3), whether anyone is talking or
+    not. The card switches between the call and Zen's own inference by time, never by
+    moving weights. They step on their own clock, beside Zen's waves.
+  - **While Zen is alone in its channel,** the call is **dormant**: no step, no
+    launch, and after a 60 s cooldown no ground either. The 6 GiB go back to Zen's
+    expert zone, so a channel Zen sits in alone costs Zen nothing (§6.2,
+    `parasite_model.md` §9.5).
+  - **Zen is in the channel only while it can hear.** When the mount goes, the bot
+    leaves the channel. A person joining mounts it again, about 2 s, and the bot
+    rejoins once it is ready: its arrival is the cue that Zen is listening (§4.5).
 - **The substrate stays the record.** A call is a thread. What each side said is lines
   on it, so Zen remembers a call as it remembers a DM. Audio is not kept.
 
@@ -107,15 +111,17 @@ opening.
 4. **The transport is our own,** on npcd's gateway client (`npcd/src/discord/gateway/`).
    - The MLS cryptography inside DAVE comes from a library (§4.3).
    - Opus comes from `libopus`, through a binding (§5).
-5. **The front end and transcriber are a resident realtime parasite on BlackWorld**
-   (§6.2), and on no other machine.
+5. **The front end and transcriber are a realtime parasite on BlackWorld** (§6.2), and
+   on no other machine.
    - **Why BlackWorld:** its 72 GB holds them beside Flash-Next without the expert zone
      feeling it.
-   - **Why resident:** mounted once, they keep their ground while idle, so the card
-     oscillates between a call and Zen's inference with no weight copy either way.
+   - **Why resident while a person is there:** an awake call keeps its ground while
+     the room is quiet, so the card oscillates between the call and Zen's inference
+     with no weight copy either way.
+   - **Why not resident while dormant:** with no person in the channel nobody can talk
+     to Zen, so the mount goes as the image generator's does, after a cooldown, and
+     Zen gets its 6 GiB back (§6.2).
    - **Why realtime:** they step every 80 ms whether or not Zen's wave is done.
-   - **Why dormant:** a call with no person in the channel but Zen steps nothing, so a
-     channel Zen sits in costs Zen nothing until someone joins (§6.2).
    - That is a new mount kind, written into `parasite_model.md` §9.5.
 6. **The voice models are quantized, never BF16** (§6.1).
    - The weights are stored as the tree's quantized formats in a twinned pack, the vision
@@ -190,7 +196,7 @@ The front end is a replaceable part. Everything this design asks of it is listed
  └──────────────────────┘               │   └ jitter + mix: one 24 kHz stream in         │
           ▲ voice websocket (v8,         │                 │ 80 ms frames  ▲ 80 ms frames │
           │ DAVE opcodes 21–31)          │                 ▼               │              │
-          └────────────────────────────►│ resident realtime parasite (quantized)          │
+          └────────────────────────────►│ realtime voice parasite (quantized)             │
                                          │   Mimi encode ──► front end (PersonaPlex-7B) ──►│
                                          │        │          ▲ forced text: Zen's words    │
                                          │        ▼          │                             │
@@ -323,7 +329,7 @@ everyone in the call, whose handshake is relayed by the voice gateway:
 
 - **Who:** a call belongs to one character's bot in one voice channel. A bot is in at
   most one voice channel per server, as Discord allows.
-- **Where it runs: on BlackWorld, always,** beside the resident parasite (§6.2). This
+- **Where it runs: on BlackWorld, always,** beside the voice parasite (§6.2). This
   holds even when the world's authority, and the bot's main shard, are on another
   member. A voice connection is separate from the gateway shard, authenticated by the
   `session_id`, `token` and `endpoint` of §4.1.
@@ -363,10 +369,21 @@ everyone in the call, whose handshake is relayed by the voice gateway:
   - The world's authority opens the call.
   - The character is told "You are in the voice channel <server> #<channel>", as a join
     is told (`WorldOp::Notice`).
-- **It stays when the channel empties.** When everyone but Zen has left, the call goes
-  dormant (§6.2) and the bot stays in the channel, so a person who joins finds Zen
-  already there. Being alone is not a reason to leave: dormant, it costs nothing.
-- **It leaves** in two cases:
+- **The bot is in the channel exactly while Zen can hear.** Its presence is the cue:
+  the channel sees Zen there only when the voice parasite is mounted and stepping is a
+  wake away, so a person who sees Zen in the channel is heard at low latency.
+  - **The channel empties:** the call goes dormant (§6.2). The bot stays through the
+    mount's cooldown, since it can still hear at once.
+  - **The cooldown ends and the mount goes:** the bot leaves the channel (opcode 4
+    with `channel_id: null`). It cannot hear, so it is not shown as there.
+  - **A person joins the channel while the bot is out:** the bot sees it on the main
+    gateway (`GUILD_VOICE_STATES`, which reports every voice channel of the server,
+    not only ones the bot is in). The parasite mounts, and once its step graphs are
+    captured and a slot is ready, the bot rejoins (§4.1). Discord's join sound is
+    Zen saying it is listening now.
+- **The seat.** `join_call` gives the character a seat in the channel, and the seat
+  outlives the bot's presence. A seat is what makes the bot rejoin when a person
+  arrives. It is given up in two cases:
   - by `leave_call`;
   - when the call ends (§8).
 - **Who is heard.** A call's channel follows `npcd_discord.md` §3.4's rule for a server
@@ -462,29 +479,46 @@ semantic end-of-turn signal
 
 ### 6.2 The mount
 
-**The voice parasite is mounted once and stays.**
+**The voice parasite mounts while a call is awake, as the image generator mounts
+while it has draws.**
 - **What mounts:** Mimi, the front end and the transcriber, as one parasite on
   BlackWorld, through the parasite engine (`parasite_model.md` §6: `open`, then
-  `mount(Ground)` into claimed span regions). It mounts at npcd's start on BlackWorld.
+  `mount(Ground)` into claimed span regions). `open` runs at npcd's start on
+  BlackWorld and holds only the model's permanent host-side parts; it takes no ground.
 - **What the ground holds,** for the mount's life:
   - the weights;
   - its arenas, its CUDA graphs and its rings;
   - its per-call state: the front end's KV and stream state for `CALL_SLOTS` = 2 calls.
 
-  Nothing is allocated when a call starts and nothing freed when it ends: a call takes
+  Nothing is allocated when a call wakes or sleeps while the mount stands: a call takes
   a slot and resets it.
-- **It holds its ground while idle.** No cooldown unmounts it, and no ordinary rung
-  takes it. Only rung h (`parasite_model.md` §10) may unmount it, and only between
-  calls. A call that finds it unmounted remounts it first: about 1.8 s for ~6 GiB at
-  the staging pair's 3.3 GB/s (§6 there). The person hears the front end's first
-  opening that much later, once.
-- **So the card oscillates by time, not by weights.**
-  - **Between calls, and while every call is dormant:** the parasite takes no time at
-    all, and the card is Zen's entirely.
+- **When it mounts.** At the first call to wake (below) that finds it unmounted. The
+  ground comes from the expert zone through the ordinary rungs only (a–d,
+  `parasite_model.md` §10), which are legal while Zen forwards, so a mount never stops
+  Zen's waves. The copy is about 1.8 s for ~6 GiB at the staging pair's 3.3 GB/s (§6
+  there), and the step graphs are captured after it.
+- **While any call is awake it stays.** An awake call holds the mount whether anyone
+  is talking or not: a quiet room is still a room someone can speak into, and a step
+  that had to wait for a mount would be two seconds of a person talking to nothing. No
+  cooldown runs and no rung takes it.
+- **When every call is dormant, its cooldown runs.** `VOICE_COOLDOWN` = 60 s, the image
+  generator's (`parasite_model.md` §9.4). A call waking inside the cooldown finds the
+  mount standing and costs nothing. At the cooldown's end the mount unmounts and its
+  ground goes back to the expert zone. Rung c may end the cooldown early, as it does
+  any guest's.
+- **If the ordinary rungs cannot place it,** the bot does not join or rejoin the
+  channel. At `join_call` the call ends (§8) and the character says so on the thread
+  that asked; at a rejoin the seat stays and the mount is tried again at the next
+  person's join.
+  The deep rungs (e–g) are legal only while nothing forwards (§9.2 there), and a call
+  does not stop Zen's mind to make room for its voice.
+- **So the card oscillates by time while a person is there, and gives the ground back
+  when nobody is.**
   - **During an awake call:** each 80 ms the parasite's step runs, and Zen's waves run
-    in the rest.
-  - **Either way:** no byte of either model moves. A switch costs what a stream switch
-    costs, which is nothing that is copied.
+    in the rest. No byte of either model moves; a switch costs what a stream switch
+    costs.
+  - **While every call is dormant:** the parasite takes no time at all, and after the
+    cooldown no ground either. The card is Zen's entirely.
 - **Two awake calls are a batch of two** in each step: one graph launch, not two. A
   dormant call is not in the batch.
 
@@ -502,24 +536,34 @@ semantic end-of-turn signal
     off (opcode 5), and nothing after.
   - A voice turn in flight is cancelled as a barge-in is (§7.4), its spoken prefix
     sealed. No voice turn starts on a dormant call.
-  - The bot stays in the channel. The voice websocket's heartbeat and the UDP
-    keepalive go on, on the host, so Discord keeps the connection; DAVE's group stays
-    as it is. None of that touches the card.
-  - The driver sees no live call, so §6.2's gate remedy 1 (a cap on Zen's wave
-    launches) is off. Zen's inference is exactly as it is with no voice at all, apart
-    from the ground the mount holds.
+  - Through the cooldown the bot stays in the channel. The voice websocket's
+    heartbeat and the UDP keepalive go on, on the host, so Discord keeps the
+    connection; DAVE's group stays as it is. None of that touches the card. When the
+    cooldown ends and the mount goes, the bot leaves the channel (§4.5).
+  - The driver sees no awake call, so the gate's remedy 1 (a cap on Zen's wave
+    launches, below) is off. With every call dormant, the mount's cooldown starts
+    (above); once it unmounts, Zen's inference is exactly as it is with no voice at
+    all.
 - **Waking.** When a person joins, the call wakes.
-  - Its slot is reset: the front end's position goes back to zero and its stream
+  - **If the mount is gone,** the bot is out of the channel (§4.5). The person's
+    `VOICE_STATE_UPDATE` on the main gateway starts the mount (above), and only once
+    the graphs are captured and the slot is ready does the bot rejoin: the voice
+    websocket, UDP and the DAVE handshake (§4.1, §4.3). Nothing of the person's is
+    missed, because the bot is not shown as listening until it is.
+  - **Its slot is reset:** the front end's position goes back to zero and its stream
     state to the role and voice prompts, which are replayed into the slot as at the
     call's start. The thread is not reset: what was said before is Zen's, not the
     front end's (§8).
   - The parasite's thread unparks and steps from the next 80 ms boundary.
-  - No weight moves, nothing is allocated, and no graph is captured: the slot, the
-    graph and the rings are the mount's (above). A person joining hears Zen ready
-    long before they can speak, since the prompts replay well inside the time Discord
-    takes to connect them.
-- **The thread stays open across dormancy.** A call that empties and fills again is
-  one call and one thread. The members it gains are added as they are heard.
+  - **Inside the cooldown,** no weight moves, nothing is allocated, and no graph is
+    captured: the slot, the graph and the rings are the standing mount's. Zen is ready
+    before the person can speak.
+- **`join_call` mounts at the act.** When a person asks Zen to voice, the mount starts
+  as the act is taken, and the bot joins the channel when the mount is ready, as a
+  rejoin does.
+- **The thread stays open across dormancy and rejoins.** A seat's call that empties,
+  unloads, and fills again is one call and one thread. The members it gains are added
+  as they are heard.
 
 **It keeps time, which no other mount does.**
 - **The clock.** A step is due every 80 ms. A late step is not slower; it is silence or
@@ -538,9 +582,9 @@ semantic end-of-turn signal
   - **Memory:** its ground and arenas are its own mount's (`parasite_model.md` §9.1).
   - **The expert cache:** none. The front end is dense.
   - **The card:** it touches nothing of Zen's. Its only cost to Zen is the card's time
-    during a call and the ground it holds.
-- **The step is one CUDA graph** per batch width, captured at mount over buffers fixed
-  for the mount's life. A step costs one graph launch and the two ring copies (frame in,
+    during an awake call and the ground it holds while mounted.
+- **The step is one CUDA graph** per batch width, captured at each mount over buffers
+  fixed for that mount's life. A step costs one graph launch and the two ring copies (frame in,
   audio out). The text logits filter (§7.3) is in the graph, reading the forced token
   from a device word the talk turn's channel writes.
 
@@ -566,12 +610,13 @@ parasite's ground, at the starting rungs (§6.1):
 | Per-call state, two slots, and activations | ~0.5 GiB |
 | **The parasite's ground** | **~6 GiB** |
 
-- **Where it comes from:** the expert zone, through the ordinary rungs, once at mount
-  (rungs a–d, `parasite_model.md` §10). The zone is smaller by that much for as long as
-  npcd runs there, call or no call.
-- **What Zen pays:** on 72 GB that is a few percent of Flash-Next's expert working set.
-  Build step 3 measures Zen's decode rate with and without the ground taken, and it is
-  reported beside the gate.
+- **Where it comes from:** the expert zone, through the ordinary rungs, at each mount
+  (rungs a–d, `parasite_model.md` §10). The zone is smaller by that much while a call is
+  awake and through the cooldown after, and whole again once the mount goes.
+- **What Zen pays while mounted:** on 72 GB that is a few percent of Flash-Next's expert
+  working set. Build step 3 measures Zen's decode rate with and without the ground
+  taken, and it is reported beside the gate.
+- **What Zen pays while dormant past the cooldown:** nothing. No ground, no time.
 - **What Zen pays during a call:** the parasite's step time per 80 ms, measured at the
   same step, and only while the call is awake. A dormant call costs Zen no time.
 
@@ -675,7 +720,8 @@ still behaves, is the measurement of build step 5 (§13).
   - It is a group, `named` and not `permanent`.
   - Its members are the character and everyone heard.
   - It is opened at `join_call` and closed when the call ends, then kept as a closed
-    group is (`npcd_discord.md` §3).
+    group is (`npcd_discord.md` §3). The bot leaving at an unmount and rejoining for a
+    person does not end the call (§4.5).
 - **Its lines are the transcriber's lines and Zen's spoken replies,** with `origin:
   Voice`. They are not posted to any Discord text channel: they were heard.
 - **The journal.** The character's journal reads the call as it reads a DM: `heard`
@@ -684,7 +730,7 @@ still behaves, is the measurement of build step 5 (§13).
   call asked for that the voice turn did not do is the mind's to do.
 - **Audio is never written** to the substrate, a log, the trace or disk.
 - **A call ends** in four ways:
-  - the bot leaves (§4.5);
+  - the seat is given up by `leave_call` (§4.5);
   - the authority moves (§4.4);
   - the parasite cannot mount (the character says so on the thread that asked);
   - Discord closes the voice connection without a resume.
@@ -704,7 +750,7 @@ still behaves, is the measurement of build step 5 (§13).
 | `npcd/src/engine/acts/` | `join_call`, `leave_call` |
 | `candle-transformers/src/models/moshi/` | the front end: temporal, depth, delays, the text-forcing filter |
 | `candle-transformers/src/models/kyutai_stt/` | the transcriber |
-| `candle-conversation/src/guest/realtime/` | the resident realtime parasite: its stream, thread, graphs, call slots and rings (`parasite_model.md` §9.5) |
+| `candle-conversation/src/guest/realtime/` | the realtime voice parasite: its mount and cooldown, its stream, thread, graphs, call slots and rings (`parasite_model.md` §9.5) |
 
 ## 10. Licences
 
@@ -750,13 +796,20 @@ TDD, alongside each part (`AGENTS.md`). Codec and crypto assert raw bytes.
   - the reply streams token by token;
   - a cancel mid-decode seals the spoken prefix, marked `(interrupted)`;
   - the acts-after fork runs on the sealed turn.
-- **The parasite's ground:** mounted once, a call's slot taken and reset, with no
+- **The parasite's ground:** within one mount, a call's slot taken and reset, with no
   allocation or free on the device between a call's start and its end.
-- **Dormancy:** a fake voice gateway's joins and leaves drive the awake count. The last
-  person leaving parks the step thread with no launch after the boundary, sends five
-  silence frames and speaking off, and cancels a voice turn in flight. A person joining
-  resets the slot and replays the prompts, with no allocation, capture or weight copy.
-  Another bot joining wakes nothing.
+- **Dormancy and the seat:** a fake main gateway's and voice gateway's joins and leaves
+  drive the awake count.
+  - The last person leaving parks the step thread with no launch after the boundary,
+    sends five silence frames and speaking off, and cancels a voice turn in flight.
+  - A person joining inside the cooldown resets the slot and replays the prompts, with
+    no allocation, capture or weight copy.
+  - The cooldown's end unmounts, returns the ground to the expert zone, and sends
+    opcode 4 with `channel_id: null`; the seat and the thread stay.
+  - A person joining a seat's channel with the bot out mounts, and the bot's opcode 4
+    join is sent only after the mount reports ready.
+  - A mount the ordinary rungs cannot place sends no join.
+  - Another bot joining wakes nothing.
 - **The gate** (`#[ignore]`, run on BlackWorld with the card alone, `real_cuda` rules):
   the parasite's step p99 with Flash-Next forwarding beside it, under 60 ms (§6.2).
 
@@ -769,8 +822,9 @@ Per call, on the trace (§4.4), and as a summary at INFO when the call ends:
 - **Model time:** the front end's step p50 and p99, and the transcriber's lag.
 - **Zen:** time from a line to its first token, and its tokens per second.
 - **Packets:** in, out, lost and concealed.
-- **Dormancy:** time awake and time dormant, and each wake's time from the join to the
-  first step.
+- **Dormancy:** time awake, dormant and unmounted; mounts and unmounts; and each wake's
+  time from the person's join to the bot's first step, split into mount, capture and
+  rejoin.
 
 ## 13. Build order
 
@@ -787,14 +841,16 @@ Each step ends with its tests and, where named, its measurement.
    - Licences checked (§10).
 2. **Opus in and out.** The bot echoes the mix back, delayed 1 s: the person hears
    themselves, which proves the whole audio path both ways.
-3. **The front end alone, as the resident parasite.**
-   - The Moshi port and its quantized pack (§6.1), the resident mount, the call slots,
+3. **The front end alone, as the voice parasite.**
+   - The Moshi port and its quantized pack (§6.1), the mount and its cooldown, the call slots,
      the step graph.
    - PersonaPlex talks on the call with its own role prompt and no Zen.
-   - Dormancy: the call sleeps when the channel empties and wakes when a person joins.
+   - Dormancy and the seat: the call sleeps when the channel empties, the mount goes
+     after its cooldown and the bot leaves, and a person joining mounts it and brings
+     the bot back.
    - **Gate:** step p99 under 60 ms with Flash-Next forwarding. Reported beside it: Zen's
-     decode rate with the parasite's ground held and no call, with a dormant call, and
-     during an awake call. The first two must match.
+     decode rate with no voice mount, with the mount standing in its cooldown, and during
+     an awake call; and a rejoin's time from the person's join to the bot's first step.
 4. **The transcriber and the thread.** The person's lines land on the call's thread as
    messages to the character, attributed. Zen answers in text on the thread, which
    proves the turn before it is spoken.
@@ -812,11 +868,15 @@ Each step ends with its tests and, where named, its measurement.
 
 - **Tandem:** PersonaPlex-7B speaks, and Zen's own model decides what is said (§2).
 - **Transport and DAVE are ours,** MLS is a library's, Opus is `libopus` (§4, §5).
-- **A resident, quantized realtime parasite on BlackWorld only.** Mounted once, it holds
-  its ground while idle, so a call and Zen's inference alternate by time with no weight
-  moved. It has its own stream and graph, gated at 60 ms (§6.1–§6.3).
-- **Dormant when Zen is alone.** A call with no person in its channel steps nothing and
-  costs Zen nothing; the bot stays, and a person joining wakes it (§4.5, §6.2).
+- **A quantized realtime parasite on BlackWorld only, mounted as the image generator
+  is.** While a person is in the channel it holds its ground, quiet or not, so the call
+  and Zen's inference alternate by time with no weight moved. It has its own stream and
+  graph, gated at 60 ms (§6.1–§6.3).
+- **Dormant when Zen is alone, unmounted after the cooldown.** A call with no person in
+  its channel steps nothing; 60 s later the mount goes and Zen has its 6 GiB back (§6.2).
+- **The bot is in the channel only while Zen can hear.** It leaves when the mount goes
+  and rejoins once a person's join has mounted it again: its arrival says Zen is
+  listening (§4.5).
 - **A call is a thread of words.** Audio is never stored (§8).
 - **Reply first, act after,** thinking off, `VOICE_TOKENS` = 160 (§7.2).
 - **Out of scope:**
