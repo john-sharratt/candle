@@ -335,7 +335,7 @@ pub const LIGHTS_PLAY: Tool = Tool {
         },
         Param {
             name: "tempo",
-            ty: "number",
+            ty: "integer",
             required: false,
             description: "A library script's beats a minute (its genre's, or 120).",
         },
@@ -437,15 +437,16 @@ pub const LIGHTS_MOOD: Tool = Tool {
     params: &[
         Param {
             name: "energy",
-            ty: "number",
+            ty: "string",
             required: true,
-            description: "How hard the music is going, 0 (still) to 1 (peak).",
+            description: "How hard the music is going, a decimal from 0 (still) to 1 (peak): \
+                          `0.7`.",
         },
         Param {
             name: "bpm",
-            ty: "number",
+            ty: "integer",
             required: false,
-            description: "Its tempo, when it is heard.",
+            description: "Its tempo in beats a minute, when it is heard.",
         },
         Param {
             name: "genre",
@@ -500,6 +501,39 @@ pub const LIGHTS_LIBRARY: Tool = bare!(
      and what it looks like — the names `lights_play` takes.",
     "You want a look for a chorus and do not know which scripts there are.",
     "The library is written to how the room is lit; reading it is how to choose from it."
+);
+
+// ── the decks ──────────────────────────────────────────────────────────────
+
+pub const DJ_START: Tool = bare!(
+    "dj_start",
+    "Decks",
+    "Bring the DJ's decks up: zenj opens rekordbox on BlackWorld, and the house's lights \
+     follow the decks from then on — every track played lit section by section from its own \
+     map, on its beat. Nothing plays until somebody plays it. Use for: a DJ set, a party at \
+     the decks. Triggered by: \"start the decks\", \"I'm going to DJ\", \"open rekordbox\".",
+    "John is about to DJ in the front room.",
+    "The decks come up and the lights are linked to them before the first track plays."
+);
+
+pub const DJ_STOP: Tool = bare!(
+    "dj_stop",
+    "Decks",
+    "Put the DJ's decks away: the lights stop following them and the room is handed back as \
+     it was, and zenj closes rekordbox — refused while a deck still plays, so the music is \
+     never cut from here. Triggered by: \"stop the decks\", \"the set is over\", \"close \
+     rekordbox\".",
+    "The set has finished and the decks are stopped.",
+    "The room goes back to how it was and rekordbox is closed."
+);
+
+pub const DJ_STATUS: Tool = bare!(
+    "dj_status",
+    "Decks",
+    "What the decks are playing now — the track on air with its tempo and key, or the room's \
+     music as heard, or nothing — and whether the lights follow them.",
+    "Someone asks what is on.",
+    "The answer is the decks' own, read now."
 );
 
 // ── the house network ──────────────────────────────────────────────────────
@@ -793,6 +827,9 @@ pub const LIGHTS_ACTS: &[&str] = &[
     "lights_library",
 ];
 
+/// What the decks' terminal offers.
+pub const DECKS_ACTS: &[&str] = &["dj_start", "dj_stop", "dj_status"];
+
 /// What the house network's terminal offers beyond the survey and the wake.
 pub const NETWORK_ACTS: &[&str] = &["device_rename", "presence_watch", "presence_forget"];
 
@@ -841,6 +878,9 @@ pub const TERMINAL_ACTS: &[Tool] = &[
     LIGHTS_MOOD,
     LIGHTS_FOLLOW,
     LIGHTS_LIBRARY,
+    DJ_START,
+    DJ_STOP,
+    DJ_STATUS,
     DEVICE_RENAME,
     PRESENCE_WATCH,
     PRESENCE_FORGET,
@@ -912,6 +952,7 @@ mod tests {
             .chain(["terminal_disconnect"].iter())
             .chain(TV_ACTS)
             .chain(LIGHTS_ACTS)
+            .chain(DECKS_ACTS)
             .chain(NETWORK_ACTS)
             .chain(CLUSTER_ACTS)
             .chain(MACHINE_ACTS)

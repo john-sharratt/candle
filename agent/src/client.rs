@@ -32,14 +32,19 @@ use cluster::gateway::{
 use cluster::log_read::{LogAsk, LogRead};
 use cluster::member::AppMember;
 use cluster::version::this_build;
+use effector_bridge::show::stage::Taken;
 use http_body_util::BodyExt;
 use hyper::client::conn::http1;
 use hyper_util::rt::TokioIo;
 use serde::de::DeserializeOwned;
+use tokio::task::spawn_blocking;
 use zend_vfs::{FetchBundle, JobStatus, PushResult, RemoteRefs, RunOutcome};
 
 use crate::able::{candidates, choose, Declared};
 use crate::jobs::{JobError, Jobs, MAX_WAIT};
+use crate::lights::{
+    back_in_reach, lights_key, play_here, played_cut_off, LightsCall, LIGHTS_HEADER, LIGHTS_PATH,
+};
 use crate::member::{capacity, node_in, APP};
 use crate::overlay::{Missing, MISSING};
 use crate::wire::{
@@ -111,6 +116,8 @@ struct Call<'a> {
     repo: Option<&'a str>,
     toolchain: Option<&'a str>,
     push: bool,
+    /// The world's lights a show is about ([`LIGHTS_HEADER`]).
+    lights: Option<&'a str>,
 }
 
 impl Agents {
@@ -173,6 +180,7 @@ impl Agents {
             (REPO_HEADER, call.repo.map(str::to_string)),
             (TOOLCHAIN_HEADER, call.toolchain.map(str::to_string)),
             (PUSH_HEADER, call.push.then(|| "1".to_string())),
+            (LIGHTS_HEADER, call.lights.map(str::to_string)),
         ];
         for (name, value) in headers {
             if let Some(v) = value {
@@ -218,6 +226,7 @@ impl Agents {
             repo: Some(&job.repo),
             toolchain: Some(&job.program),
             push: false,
+            lights: None,
         })
         .await
     }
@@ -322,11 +331,45 @@ impl Agents {
                 repo: None,
                 toolchain: None,
                 push: false,
+                lights: None,
             })
             .await?;
         let bridged =
             serde_json::from_slice(&bytes).map_err(|e| AgentError::Transport(e.to_string()))?;
         Ok((bridged, at))
+    }
+
+    /// Send a world's light show to the agent owning its lights
+    /// (`docs/house_lights.md` §2): the gateway routes it by the world's key
+    /// to the agent holding it, or — held by none — to an agent declaring the
+    /// route, which takes it. Cut off, with an agent in this process, it plays
+    /// here.
+    pub async fn lights(&self, call: &LightsCall) -> Result<Taken, AgentError> {
+        if self.local().is_some() {
+            played_cut_off();
+            let here = call.clone();
+            return spawn_blocking(move || play_here(here, |_| {}))
+                .await
+                .map_err(|e| AgentError::Transport(e.to_string()))?
+                .map_err(|why| AgentError::Refused { status: 422, why });
+        }
+        back_in_reach();
+        let key = lights_key(&call.show.world);
+        let body = serde_json::to_vec(call).map_err(|e| AgentError::Transport(e.to_string()))?;
+        let (_, bytes) = self
+            .call(Call {
+                method: Method::POST,
+                path: LIGHTS_PATH.to_string(),
+                body,
+                to: None,
+                lineage: None,
+                repo: None,
+                toolchain: None,
+                push: false,
+                lights: Some(&key),
+            })
+            .await?;
+        serde_json::from_slice(&bytes).map_err(|e| AgentError::Transport(e.to_string()))
     }
 
     /// A ready agent declaring `need`, asking each agent not yet asked on the
@@ -401,6 +444,7 @@ impl Agents {
                     repo: None,
                     toolchain: None,
                     push: false,
+                    lights: None,
                 })
                 .await?;
             view = Self::view_of(&body)?;
@@ -440,6 +484,7 @@ impl Agents {
                     repo: None,
                     toolchain: None,
                     push: false,
+                    lights: None,
                 })
                 .await
                 .map(|(_, b)| b.to_vec()),
@@ -466,6 +511,7 @@ impl Agents {
                         repo: None,
                         toolchain: None,
                         push: false,
+                        lights: None,
                     })
                     .await?;
                 Self::view_of(&body)
@@ -517,6 +563,7 @@ impl Agents {
                 repo: None,
                 toolchain: None,
                 push: false,
+                lights: None,
             })
             .await?;
         serde_json::from_slice(&body).map_err(|e| AgentError::Transport(e.to_string()))
@@ -547,6 +594,7 @@ impl Agents {
                 repo: None,
                 toolchain: None,
                 push: false,
+                lights: None,
             })
             .await?;
         serde_json::from_slice(&body).map_err(|e| AgentError::Transport(e.to_string()))
@@ -695,6 +743,7 @@ impl Agents {
                     repo: Some(&job.repo),
                     toolchain: None,
                     push: true,
+                    lights: None,
                 })
                 .await?;
             Self::view_of(&body)?
@@ -728,6 +777,7 @@ impl Agents {
                     repo: Some(&job.repo),
                     toolchain: None,
                     push: false,
+                    lights: None,
                 })
                 .await?;
             Self::view_of(&body)?
@@ -761,6 +811,7 @@ impl Agents {
                     repo: Some(&job.repo),
                     toolchain: None,
                     push: false,
+                    lights: None,
                 })
                 .await?;
             Self::view_of(&body)?

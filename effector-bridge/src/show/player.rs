@@ -63,14 +63,14 @@ fn now_s() -> u64 {
 
 /// The socket a show is sent through, signing with the home's key when there
 /// is one, and counting what went.
-pub(crate) struct Wire<'a> {
+pub(crate) struct Wire {
     socket: UdpSocket,
-    key: Option<&'a SigningKey>,
+    key: Option<SigningKey>,
     pub(crate) sent: usize,
 }
 
-impl<'a> Wire<'a> {
-    pub(crate) fn open(key: Option<&'a SigningKey>) -> io::Result<Wire<'a>> {
+impl Wire {
+    pub(crate) fn open(key: Option<SigningKey>) -> io::Result<Wire> {
         Ok(Wire {
             socket: UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?,
             key,
@@ -78,8 +78,13 @@ impl<'a> Wire<'a> {
         })
     }
 
+    /// Sign what is sent from now on with `key`.
+    pub(crate) fn set_key(&mut self, key: Option<SigningKey>) {
+        self.key = key;
+    }
+
     pub(crate) fn send(&mut self, to: SocketAddrV4, p: Pilot) {
-        let msg = match self.key {
+        let msg = match &self.key {
             Some(k) => p.signed(k, now_s()),
             None => p.message(),
         };
@@ -145,7 +150,7 @@ pub fn play(
     bulbs: &[SocketAddrV4],
     key: Option<&SigningKey>,
 ) -> io::Result<Played> {
-    let mut wire = Wire::open(key)?;
+    let mut wire = Wire::open(key.copied())?;
     let before = wire.before(bulbs)?;
     let mut last: Vec<Option<Pilot>> = vec![None; bulbs.len()];
     let start = Instant::now();

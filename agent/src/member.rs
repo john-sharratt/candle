@@ -38,6 +38,7 @@ use tower::Service;
 use zend_vfs::Priority;
 
 use crate::jobs::Jobs;
+use crate::lights::Owner;
 use crate::routes::{self, OverSocket};
 
 /// The app an agent joins.
@@ -186,6 +187,11 @@ impl Agent {
         );
         let claimer = Arc::downgrade(&member);
         let switcher = Arc::downgrade(&member);
+        // A stop hands the house's lights to another agent before anything
+        // else: the show goes on from there.
+        let owner = Owner::new(&member, &jobs);
+        let handing = owner.clone();
+        jobs.on_hold(Arc::new(move || handing.hand_back()));
         let router = routes::router(
             jobs,
             Arc::new(move |lineage: &str| {
@@ -199,6 +205,7 @@ impl Agent {
                     m.capacity_changed();
                 }
             }),
+            owner,
         );
         let releaser = Arc::downgrade(&member);
         tokio::spawn(async move {

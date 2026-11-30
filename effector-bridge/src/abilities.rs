@@ -19,9 +19,6 @@ pub const WAKE: &str = "wake";
 /// holds one.
 pub const WIZ_SIGNED: &str = "wiz-signed";
 
-/// Playing a light show on the house's WiZ bulbs ([`crate::show`]).
-pub const WIZ_SHOW: &str = "wiz-show";
-
 /// The ability working a device of `profile` needs; `None` for a profile the
 /// bridge has no way to work.
 pub fn needed_for(profile: &str) -> Option<&'static str> {
@@ -44,7 +41,6 @@ pub fn abilities() -> Vec<String> {
         .map(str::to_string)
         .collect();
     all.push(WAKE.to_string());
-    all.push(WIZ_SHOW.to_string());
     all
 }
 
@@ -52,8 +48,9 @@ pub fn abilities() -> Vec<String> {
 mod tests {
     use super::*;
 
-    /// **A build declares every profile it works, WiZ by its signing name,
-    /// waking, and playing a light show.**
+    /// **A build declares every profile it works, WiZ by its signing name, and
+    /// waking.** A light show is no ability: an agent that can play one
+    /// declares its route (`agent::lights`).
     #[test]
     fn a_build_declares_what_it_works() {
         assert_eq!(
@@ -65,8 +62,7 @@ mod tests {
                 "webos",
                 "androidtv",
                 "wiz-signed",
-                "wake",
-                "wiz-show"
+                "wake"
             ]
         );
     }

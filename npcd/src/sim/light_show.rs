@@ -1,0 +1,160 @@
+//! The house's light show as the world keeps it (`docs/house_lights.md` §2,
+//! §6.9): the timeline of scripts the room plays, the version it was written
+//! at, what every bulb showed before the show began, what the room was lit to
+//! — a track, a mood — and whether the lights follow the music.
+//!
+//! World state, replicated with the rest of it and written only by the
+//! world's leaseholder, so a restart, or the world moving to another member,
+//! loses no show: the next holder reads it and sends it on to the agent owning
+//! the lights. Nothing here reads a clock: every instant is the caller's.
+
+use effector_bridge::show::arrange::{Mood, SongMap};
+use effector_bridge::show::stage::Reading;
+use effector_bridge::show::timeline::Timeline;
+use serde::{Deserialize, Serialize};
+
+/// The show playing: what the room does and what it goes back to.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Playing {
+    pub timeline: Timeline,
+    /// What each light showed before the show began, in the order the show's
+    /// lights were placed; `None` until the agent owning them has read it.
+    #[serde(default)]
+    pub before: Option<Reading>,
+    /// The live music's mood the room is lit to, when it is.
+    #[serde(default)]
+    pub mood: Option<Mood>,
+    /// The DJ's track the room is lit to, when it is.
+    #[serde(default)]
+    pub song: Option<SongMap>,
+}
+
+/// The house's lights, as the show has them.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LightShow {
+    /// The version last written; every change is written one above it.
+    #[serde(default)]
+    pub version: u64,
+    /// The show; `None` while none plays.
+    #[serde(default)]
+    pub playing: Option<Playing>,
+    /// Whether the lights follow the music.
+    #[serde(default)]
+    pub following: bool,
+}
+
+// Every instant on a timeline is a finite Unix millisecond, and every energy
+// and tempo a finite reading: equality is total over what is kept.
+impl Eq for LightShow {}
+
+impl LightShow {
+    /// The version a change made at `now_ms` is written at: one above the
+    /// last, and never below the clock, so a member whose world it becomes
+    /// writes above whatever its last holder sent.
+    pub fn next_version(&mut self, now_ms: u64) -> u64 {
+        self.version = (self.version + 1).max(now_ms);
+        self.version
+    }
+
+    /// The show playing, begun empty when none is.
+    pub fn playing_mut(&mut self) -> &mut Playing {
+        self.playing.get_or_insert_with(Playing::default)
+    }
+
+    /// Forget what the room can no longer see at `t`. Whether the show has
+    /// run out by then: it is cleared ([`Self::end`]) only once the agent
+    /// owning the lights has been sent it, so the room is put back even when
+    /// the agent that played it is gone.
+    pub fn prune(&mut self, t: f64) -> bool {
+        let Some(p) = self.playing.as_mut() else {
+            return false;
+        };
+        p.timeline.prune(t);
+        p.timeline.done(t)
+    }
+
+    /// Clear a show that has run out by `t`; a newer one is left playing.
+    pub fn end(&mut self, t: f64) {
+        if self.playing.as_ref().is_some_and(|p| p.timeline.done(t)) {
+            self.playing = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use effector_bridge::show::arrange::Planned;
+    use effector_bridge::show::conductor::When;
+    use effector_bridge::show::light::Light;
+    use effector_bridge::show::transition::Transition;
+
+    fn room() -> Vec<Light> {
+        vec![Light {
+            name: "wiz_1".into(),
+            angle: 0.0,
+            depth: 0.0,
+            run: "a".into(),
+        }]
+    }
+
+    fn red(repeat: bool) -> Planned {
+        Planned {
+            name: "red".into(),
+            score: "tempo 120\n1 bar: wash red".into(),
+            when: When::Now,
+            repeat,
+            transition: Transition::Cut,
+        }
+    }
+
+    /// **Every change is written one above the last, and never below the
+    /// clock.**
+    #[test]
+    fn versions_rise() {
+        let mut s = LightShow::default();
+        assert_eq!(s.next_version(1_000), 1_000);
+        assert_eq!(s.next_version(1_000), 1_001, "one above the last");
+        assert_eq!(s.next_version(500), 1_002, "a clock behind changes nothing");
+        assert_eq!(s.next_version(9_000), 9_000);
+    }
+
+    /// **A show that has run out is said to have, and cleared only when
+    /// ended**; one still playing is never cleared.
+    #[test]
+    fn a_show_run_out_is_cleared_when_ended() {
+        let mut s = LightShow::default();
+        assert!(!s.prune(0.0), "nothing to run out");
+        s.playing_mut()
+            .timeline
+            .ask(0.0, &red(false), &room())
+            .unwrap();
+        assert!(!s.prune(1_000.0));
+        s.end(1_000.0);
+        assert!(s.playing.is_some(), "still playing");
+        assert!(s.prune(2_000.0), "a bar at 120 is 2 s");
+        assert!(s.playing.is_some(), "kept until the owner has been sent it");
+        s.end(2_000.0);
+        assert_eq!(s.playing, None);
+    }
+
+    /// **The show is kept as JSON**, and a world from before it has none.
+    #[test]
+    fn the_show_is_kept() {
+        let mut s = LightShow {
+            following: true,
+            ..LightShow::default()
+        };
+        s.next_version(42);
+        s.playing_mut()
+            .timeline
+            .ask(5.0, &red(true), &room())
+            .unwrap();
+        let json = serde_json::to_string(&s).unwrap();
+        assert_eq!(serde_json::from_str::<LightShow>(&json).unwrap(), s);
+        assert_eq!(
+            serde_json::from_str::<LightShow>("{}").unwrap(),
+            LightShow::default()
+        );
+    }
+}

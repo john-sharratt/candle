@@ -12,12 +12,13 @@
 //! | [`pattern`] | rotation, counter-rotation, tide, call and response, spectrum |
 //! | [`render`] | a score drawn on the room: every light on every sixteenth |
 //! | [`transition`] | how one script hands the room to the next |
-//! | [`conductor`] | the timeline: now, interrupt, queue, at, stop |
+//! | [`timeline`] | the show as data: now, interrupt, queue, at, stop — what the world keeps |
+//! | [`conductor`] | a timeline drawn on the room: what every light shows at an instant |
 //! | [`palette`] | a track's key as its colours |
 //! | [`library`] | the scripts for every section, energy and genre |
 //! | [`arrange`] | a DJ track's map, or live music's mood, as asks |
 //! | [`player`] | a fixed show played on the bulbs, the room put back after |
-//! | [`stage`] | the live show on the machine that plays it |
+//! | [`stage`] | the live show on the agent that owns the lights |
 
 pub mod arrange;
 pub mod colour;
@@ -33,4 +34,5 @@ pub mod player;
 pub mod render;
 pub mod score;
 pub mod stage;
+pub mod timeline;
 pub mod transition;

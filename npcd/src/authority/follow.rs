@@ -56,9 +56,10 @@ impl Runtime {
         // The house network's watch on handsets (`docs/zen_everywhere.md` §5):
         // who came home and who went out, raised through its terminal.
         handle.spawn(terminals::run(Arc::clone(self)));
-        // The lights following the music (`docs/house_lights.md` §6.9): idle
-        // until `lights_follow` turns it on.
-        handle.spawn(light_show::follow(Arc::clone(self), Arc::clone(&member)));
+        // The house's light show kept on the agent owning the lights, and the
+        // music followed while the world says so (`docs/house_lights.md` §2,
+        // §6.9).
+        handle.spawn(light_show::keep(Arc::clone(self), Arc::clone(&member)));
         handle.spawn(driver::run(Arc::clone(self), member));
     }
 

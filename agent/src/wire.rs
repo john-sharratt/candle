@@ -30,11 +30,6 @@ use std::collections::BTreeMap;
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
-use effector_bridge::proto::wiz::{SigningKey, SIGNING_KEY};
-use effector_bridge::show::arrange::Planned;
-use effector_bridge::show::player::Played;
-use effector_bridge::show::stage::{stage, Placed};
-use effector_bridge::show::transition::Transition;
 use serde::{Deserialize, Serialize};
 use zend_vfs::{
     BranchName, FetchBundle, JobStatus, Lease, Oid, PushAction, PushOutcome, PushResult, PushSpec,
@@ -484,28 +479,6 @@ pub enum BridgeCall {
     /// an agent declaring the ability it needs ([`BridgeCall::needs`]); an
     /// agent built before this call refuses it, and so declares nothing.
     Abilities,
-    /// Take `asks` onto the house's light show (`docs/house_lights.md`
-    /// §6.9) on its WiZ bulbs `lights` — each placed in the room, at its
-    /// address — signing with the home's key in `args`; everything scheduled
-    /// at or after `clear_from` is let go first. Each ask is a score in the
-    /// show's dialect, when it begins, whether it repeats and its transition.
-    /// Answered as soon as the asks are taken; every light is put back as it
-    /// was when the show ends.
-    Show {
-        lights: Vec<Placed>,
-        asks: Vec<Planned>,
-        #[serde(default)]
-        clear_from: Option<f64>,
-        #[serde(default)]
-        args: serde_json::Map<String, serde_json::Value>,
-    },
-    /// End the light show this agent plays, handing the room back by
-    /// `transition`.
-    ShowStop {
-        transition: Transition,
-    },
-    /// What the light show this agent plays is playing, and what waits.
-    ShowStatus,
 }
 
 impl BridgeCall {
@@ -518,9 +491,6 @@ impl BridgeCall {
                 effector_bridge::needed_for(profile)?
             }
             BridgeCall::Wake { .. } => effector_bridge::abilities::WAKE,
-            BridgeCall::Show { .. } | BridgeCall::ShowStop { .. } | BridgeCall::ShowStatus => {
-                effector_bridge::abilities::WIZ_SHOW
-            }
             BridgeCall::Checks | BridgeCall::Check { .. } | BridgeCall::Abilities => return None,
         };
         Some(ability.to_string())
@@ -601,40 +571,6 @@ pub async fn bridge_here(call: &BridgeCall, agent_dir: &std::path::Path) -> Brid
             return Bridged {
                 abilities: effector_bridge::abilities(),
                 ..Bridged::did("What this agent can work.")
-            };
-        }
-        BridgeCall::ShowStop { transition } => {
-            return match stage().stop(*transition) {
-                Ok(line) => Bridged::did(line),
-                Err(why) => Bridged::refused(why),
-            };
-        }
-        BridgeCall::ShowStatus => return Bridged::did(stage().status()),
-        BridgeCall::Show {
-            lights,
-            asks,
-            clear_from,
-            args,
-        } => {
-            let key = match args.get(SIGNING_KEY).and_then(|k| k.as_str()) {
-                Some(k) => match SigningKey::parse(k) {
-                    Ok(k) => Some(k),
-                    Err(e) => return Bridged::refused(format!("the home's key: {e}")),
-                },
-                None => None,
-            };
-            let ended = |came: Result<Played, String>| match came {
-                Ok(p) => tracing::info!(
-                    frames = p.frames,
-                    sent = p.sent,
-                    restored = p.restored,
-                    "a light show ended and the room was put back"
-                ),
-                Err(e) => tracing::warn!("a light show stopped: {e}"),
-            };
-            return match stage().ask(lights, key, &nets, asks, *clear_from, ended) {
-                Ok(line) => Bridged::did(line),
-                Err(why) => Bridged::refused(why),
             };
         }
         BridgeCall::Work {
@@ -1035,33 +971,6 @@ mod tests {
         );
     }
 
-    /// **A show is its score, its lights each placed and at its address, and
-    /// the home's key** — exactly these bytes.
-    #[test]
-    fn a_show_is_its_json() {
-        let json = r#"{"do":"show","lights":[{"name":"wiz_d422c8","angle":38.5,"depth":0.25,"run":"lounge","address":"192.168.1.54"}],"asks":[{"name":"drop","score":"1 bar: hit","when":"at","ms":1000.0,"repeat":true,"transition":{"kind":"fade","beats":2.0}}],"clear_from":1000.0,"args":{"signing_key":"00"}}"#;
-        let call: BridgeCall = serde_json::from_str(json).unwrap();
-        let BridgeCall::Show { lights, asks, .. } = &call else {
-            panic!("a show")
-        };
-        assert_eq!(lights[0].address, "192.168.1.54");
-        assert_eq!(lights[0].light.run, "lounge");
-        assert_eq!(asks[0].transition, Transition::Fade(2.0));
-        assert_eq!(serde_json::to_string(&call).unwrap(), json);
-        let stop = r#"{"do":"show_stop","transition":{"kind":"cut"}}"#;
-        let call: BridgeCall = serde_json::from_str(stop).unwrap();
-        assert_eq!(
-            call,
-            BridgeCall::ShowStop {
-                transition: Transition::Cut
-            }
-        );
-        assert_eq!(
-            serde_json::to_string(&BridgeCall::ShowStatus).unwrap(),
-            r#"{"do":"show_status"}"#
-        );
-    }
-
     /// **A device call needs the ability of its device's kind** — a WiZ bulb
     /// an agent that signs — and a machine's own checks, or the question
     /// itself, need none.
@@ -1090,14 +999,6 @@ mod tests {
         assert_eq!(pair.needs().as_deref(), Some("androidtv"));
         assert_eq!(BridgeCall::Checks.needs(), None);
         assert_eq!(BridgeCall::Abilities.needs(), None);
-        let show = BridgeCall::Show {
-            lights: Vec::new(),
-            asks: Vec::new(),
-            clear_from: None,
-            args: serde_json::Map::new(),
-        };
-        assert_eq!(show.needs().as_deref(), Some("wiz-show"));
-        assert_eq!(BridgeCall::ShowStatus.needs().as_deref(), Some("wiz-show"));
         let check = BridgeCall::Check {
             name: "disk".into(),
             args: BTreeMap::new(),

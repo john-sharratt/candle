@@ -22,7 +22,8 @@
 //! | [`perform`] | a write made where the world runs |
 //! | [`house`] | the house's mode, set where the world runs |
 //! | [`home_terminals`] | the house's terminals, worked by a person through the MCP |
-//! | [`light_show`] | the lights terminal's show: plays, stops, a DJ's track, live music's mood |
+//! | [`light_show`] | the lights terminal's show, kept in the world and sent to the agent owning the lights |
+//! | [`decks`] | the decks' terminal: rekordbox opened and closed through `zenj`, the lights linked to it |
 //! | [`forward`] | an act as the call line it travels as |
 //! | [`pulse`] | what the world is doing, as pulses |
 //! | [`told`] | what the world tells characters that run elsewhere |
@@ -41,6 +42,7 @@ pub mod follow;
 pub mod forward;
 pub mod home_terminals;
 pub mod house;
+pub mod decks;
 pub mod light_show;
 pub mod npc_lease;
 pub mod ops;

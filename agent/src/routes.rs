@@ -12,6 +12,8 @@
 //! | `POST /v1/jobs/:id/read` | a [`LogAsk`] of its log — a summary, a tail, a range of lines, a search — answered here ([`LogRead`]) |
 //! | `DELETE /v1/jobs/:id` | cancel it, killing its process tree |
 //! | `PUT /v1/agent` | switch the agent on or off ([`Switching`], §11.7) |
+//! | `POST /v1/bridge` | work a device on the house network ([`BridgeCall`]) |
+//! | `POST /v1/lights` | play a world's light show, owning its lights ([`crate::lights`]) |
 //!
 //! A job carrying [`LINEAGE_HEADER`] claims that lineage for this agent, so
 //! the next job of the conversation comes back here while the claim lasts
@@ -48,6 +50,7 @@ use tokio::sync::Mutex;
 use cluster::log_read::LogAsk;
 
 use crate::jobs::{JobError, Jobs};
+use crate::lights::{self, Owner, LIGHTS_HEADER, LIGHTS_PATH};
 use crate::overlay::Missing;
 use crate::wire::{bridge_here, BridgeCall, Bridged, Submit, Switching};
 
@@ -89,11 +92,17 @@ pub fn table() -> RouteTable {
         // A device-bridge job runs on any in-network agent — it holds no repo
         // and needs no toolchain, only the house network the agent stands on.
         Route::new(&["POST"], "/v1/bridge", Dispatch::Any),
+        // A world's light show goes to the one agent owning its lights.
+        Route::new(
+            &["POST"],
+            LIGHTS_PATH,
+            Dispatch::Sticky(vec![KeySource::Header(LIGHTS_HEADER.into())]),
+        ),
     ])
     .expect("the agent's routes are distinct")
 }
 
-pub fn router(jobs: Arc<Jobs>, claim: Claim, switched: Switched) -> Router {
+pub fn router(jobs: Arc<Jobs>, claim: Claim, switched: Switched, owner: Owner) -> Router {
     Router::new()
         .route("/v1/jobs", post(submit).get(list))
         .route("/v1/jobs/:id", get(view).delete(cancel))
@@ -102,12 +111,17 @@ pub fn router(jobs: Arc<Jobs>, claim: Claim, switched: Switched) -> Router {
         .route("/v1/jobs/:id/read", post(read_log))
         .route("/v1/agent", put(switch))
         .route("/v1/bridge", post(bridge))
-        .layer(middleware::from_fn(members_only))
         .with_state(Api {
             jobs,
             claim,
             switched,
         })
+        .merge(
+            Router::new()
+                .route(LIGHTS_PATH, post(lights::serve))
+                .with_state(owner),
+        )
+        .layer(middleware::from_fn(members_only))
 }
 
 async fn members_only(req: Request, next: Next) -> Response {

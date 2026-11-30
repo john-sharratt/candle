@@ -58,6 +58,9 @@ pub const NETWORK: &str = "the house network";
 /// The cluster's terminal.
 pub const CLUSTER: &str = "the cluster";
 
+/// The DJ's terminal: `zenj`'s decks on BlackWorld.
+pub const DECKS: &str = "the decks";
+
 /// What names every bulb at once, among the lights.
 pub const ALL_LIGHTS: &str = "all the lights";
 
@@ -80,6 +83,8 @@ pub enum Kind {
     Lights,
     Network,
     Cluster,
+    /// `zenj`'s decks, reached over the gateway's bus.
+    Decks,
     Machine(Machine),
     /// A device, by the hardware address it is kept under.
     Device(Device),
@@ -115,6 +120,13 @@ impl Terminal {
                  read, not to change"
                     .to_string()
             }
+            Kind::Decks => format!(
+                "the DJ's decks — rekordbox on BlackWorld, run by zenj; the lights {} them",
+                match sim.lights.following {
+                    true => "follow",
+                    false => "do not follow",
+                }
+            ),
             Kind::Machine(m) => format!(
                 "a machine of the house, to check — its agent {}",
                 match m.ready {
@@ -186,6 +198,10 @@ pub fn listed(sim: &Sim, machines: &[Machine], on_cluster: bool) -> Vec<Terminal
             name: CLUSTER.to_string(),
             kind: Kind::Cluster,
         });
+        out.push(Terminal {
+            name: DECKS.to_string(),
+            kind: Kind::Decks,
+        });
     }
     for m in machines {
         out.push(Terminal {
@@ -234,6 +250,7 @@ pub fn grants_of(terminal: &Terminal) -> Vec<&'static str> {
         Kind::Lights => acts::LIGHTS_ACTS.to_vec(),
         Kind::Network => acts::NETWORK_ACTS.to_vec(),
         Kind::Cluster => acts::CLUSTER_ACTS.to_vec(),
+        Kind::Decks => acts::DECKS_ACTS.to_vec(),
         Kind::Machine(_) => acts::MACHINE_ACTS.to_vec(),
         Kind::Device(d) => match (d.finding.profile.as_str(), needs_pairing(d)) {
             (WEBOS | ANDROIDTV, false) => tv_acts(&d.finding.profile),
@@ -338,7 +355,7 @@ impl Within {
             Kind::Machine(m) => {
                 self.checks = m.checks.iter().map(|c| c.name.clone()).collect();
             }
-            Kind::Cluster => {}
+            Kind::Cluster | Kind::Decks => {}
             Kind::Device(d) => {
                 let one = vec![d.name.clone()];
                 match d.finding.profile.as_str() {
@@ -411,6 +428,13 @@ pub fn welcome(terminal: &Terminal, sim: &Sim) -> String {
             "It is read, not changed: `cluster_status` for how every member stands, \
              `cluster_services` for what each machine's keep runs, `cluster_logs` to search \
              what they wrote."
+                .to_string(),
+        ),
+        Kind::Decks => lines.push(
+            "`dj_start` brings the decks up — rekordbox opened on BlackWorld by zenj — and sets \
+             the house's lights to follow them; `dj_stop` hands the room back and closes \
+             rekordbox, which zenj refuses while a deck still plays; `dj_status` says what plays \
+             now. Nothing here plays music or turns the stereo on."
                 .to_string(),
         ),
         Kind::Machine(m) => {
@@ -723,8 +747,9 @@ mod tests {
     }
 
     /// **The list is the real things there are**: one terminal over every
-    /// bulb, the network, the cluster only on one, each machine, and each
-    /// device the world can work — a bulb never by itself, a phone never.
+    /// bulb, the network, the cluster and the decks only on one, each
+    /// machine, and each device the world can work — a bulb never by itself,
+    /// a phone never.
     #[test]
     fn the_list_is_the_real_things_there_are() {
         let s = house();
@@ -734,6 +759,7 @@ mod tests {
                 LIGHTS,
                 NETWORK,
                 CLUSTER,
+                DECKS,
                 "WhiteWorld",
                 "SonosZP",
                 "the den TV"
@@ -753,7 +779,12 @@ mod tests {
             "the lights: every light in the house, 2 of them, 2 answering"
         );
         assert_eq!(
-            lines[5],
+            lines[3],
+            "the decks: the DJ's decks — rekordbox on BlackWorld, run by zenj; the lights do \
+             not follow them"
+        );
+        assert_eq!(
+            lines[6],
             "the den TV: an LG television — answers, and is not paired yet"
         );
     }
@@ -769,7 +800,7 @@ mod tests {
         let free = at(&s);
         assert_eq!(free.grants, ["terminal_list", "terminal_connect", "rest"]);
         assert_eq!(free.links, [NETWORK], "the survey is offered unconnected");
-        assert_eq!(free.terminals.len(), 6);
+        assert_eq!(free.terminals.len(), 7);
         assert!(free.lights.is_empty() && free.sonos.is_empty() && free.checks.is_empty());
 
         s.terminals.connect("zen", LIGHTS);

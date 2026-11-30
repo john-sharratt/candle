@@ -210,10 +210,16 @@ pub struct Jobs {
     /// The checkouts still running the setup their repositories declare,
     /// which a member's run on them waits for ([`Jobs::set_up`]).
     setting_up: SettingUp,
+    /// What else the agent lets go when a stop holds it: the house's lights
+    /// (`crate::lights`).
+    on_hold: Mutex<Vec<OnHold>>,
 }
 
 /// Whether the process an agent runs in is well enough to be waited for.
 pub type Health = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Something an agent lets go when a stop holds it ([`Jobs::on_hold`]).
+pub type OnHold = Arc<dyn Fn() + Send + Sync>;
 
 /// Whether a run waits for its checkout's setup: a member's does; a setup
 /// command, which is that setup, does not.
@@ -330,7 +336,22 @@ impl Jobs {
             fetched: Mutex::new(HashMap::new()),
             chains: Mutex::new(Chains::default()),
             setting_up: SettingUp::default(),
+            on_hold: Mutex::new(Vec::new()),
         })
+    }
+
+    /// Whether a stop holds the agent now.
+    pub fn held(&self) -> bool {
+        self.queue.held()
+    }
+
+    /// Let go of what `f` lets go whenever a stop holds the agent, before its
+    /// builds are waited for.
+    pub fn on_hold(&self, f: OnHold) {
+        self.on_hold
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(f);
     }
 
     /// Whether it takes jobs.

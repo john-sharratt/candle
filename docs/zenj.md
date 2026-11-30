@@ -156,10 +156,9 @@ Each thread does one thing. Samples and touches travel through lock-free single-
 | Conductor | runs transition plans at beat boundaries every 2 ms; owns the virtual MIDI out port |
 | Deck reader | samples rekordbox's live deck state (§4.2) every 5 ms |
 | Audio capture (cpal's callback) | captures the FLX4's output for the room and every screen (§4.4) |
-| Room | levels and landing from the captured audio |
-| Runtime (tokio) | the brain (per 500 ms), the request watcher, the tools, the cluster socket |
+| Room | levels and landing from the captured audio, and live music's mood as heard (§9) |
+| Runtime (tokio) | the brain (per 500 ms), the request watcher, the tools, the cluster socket, and the music's feed on the bus (§9) |
 | Main | the screens: every window, each frame (§8) |
-| Lights | reads the deck reader's snapshot, the live view and the conductor's cues, sends state changes to the bulbs over UDP (§9.3) |
 
 The library is built ahead of the night by commands, not by a thread: `zenj library sync` (taste →
 TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles).
@@ -402,10 +401,7 @@ music.
 | Zen does not answer in time | The shortlist's top entry is taken (§5.2) |
 | `zenj` crashes | `zenj watch` starts it again; rekordbox keeps playing the loaded track and Automix continues |
 | rekordbox crashes | Opened again by Zen (`zenj_rekordbox`) or by hand; the crates live in TIDAL and the offline store, so nothing is lost. The reservation outlasts it by ten minutes, so motherd is not started under the gap |
-| motherd is busy or restarting | No effect: `zenj` needs Zen only for choices, and falls back to the shortlist |
-| A bulb stops answering `getPilot` | marked dead and excluded; the rest of the track carries on (§9.7) |
-| Most bulbs are dead | the warm house scene; `zenj_now` says which are not answering; the audio is untouched |
-| The lights thread dies | the bulbs hold what they were last sent; nothing else notices, since nothing reads a light |
+| motherd is busy or restarting | No effect: `zenj` needs Zen only for choices, and falls back to the shortlist. The lights' owner moves to another agent and the show goes on (§9) |
 
 ### 7.3 Watchdog
 
@@ -417,8 +413,8 @@ loaded and its plan is armed. If not, it turns Automix on and reports why.
 **ZenJ** (brain + conductor) → **Automix on *NYE Live*, Zen curating** → **a person**. Each rung
 works without the one above it.
 
-The lights are not on this ladder (§9.7). They hang off it: whatever rung the decks are on, the
-lights follow the beat, and a light failure changes nothing above.
+The lights are not on this ladder (§9). They hang off it: whatever rung the decks are on, the
+house's show follows the deck on air, and a light failure changes nothing above.
 
 ## 8. Screens
 
@@ -440,9 +436,9 @@ if the card's outputs are DisplayPort) — not cast, which adds seconds of delay
 - **The end of the world.** On New Year's Eve the main screen is Battle Cities' Phase 20: the set
   builds to midnight, and on the midnight drop Zen levels the game's planet on the beat, then hunts
   down what is left until the last time zone reaches the new year. Until then the game's planet is
-  dark and lit by stage lights playing the room's looks (§9): ZenJ puts the lights' planned looks
-  in the same beat schedule it sends ahead for Zen's strikes, so the bulbs and the planet change on
-  the same beat. Anyone in the game can listen to the set.
+  dark and lit by stage lights playing the room's show (§9): the show is scheduled on the decks'
+  beat grid, the same grid ZenJ sends ahead for Zen's strikes, so the bulbs and the planet change
+  on the same beat. Anyone in the game can listen to the set.
   Designed in Battle Cities' `docs/gameplay/the-end.md`. ZenJ's side (BlackWorld) is the
   `end/beats` schedule on the gateway's bus, the last words on an exact beat, and the stamped
   stream; the interface and dates are in `docs/gameplay/the-end-plan.md` there.
@@ -454,10 +450,24 @@ own member when they are not.
 
 ## 9. Lights
 
-Built in `zenj/src/lights/` against WiZ's protocol and its tests. The bulbs arrive and are fitted
-after it, and spikes 6–10 run against the real ones. Until the room's plan names a bulb and the
-home's key is on the machine there is no lights thread. ZenJ drives the bulbs **only while rekordbox is open** — the house in Party; the rest
-of the time they are the house's (§9.8).
+**ZenJ drives no bulb** (decided 2026-12-01, `docs/house_lights.md` §2). The room's lights are
+the house's: npcd keeps the show in the moon world — its timeline of scripts, written only by the
+world's leaseholder — and one agent owns the lights at a time, by a claim, drawing that timeline
+on the bulbs and signing every change with the home's key, which the world keeps. ZenJ's part is
+to say **what plays**, on the gateway's bus (`dj/song`, `zenj/src/lights/feed.rs`):
+
+- **a deck on air**: the track's map as the decks know it — its live tempo, the instant of its
+  first beat on the house's clock, its key, a genre from its tags, rekordbox's phrase map, and a
+  high-energy track's chorus as its drop — from which npcd schedules a script on every section,
+  each build paced to land on its drop;
+- **no deck on air, music in the room**: its mood as heard (`zenj/src/room/listen.rs`): loudness,
+  the low end, how strongly it beats and its tempo, over the last eight seconds;
+- **silence**, after which the room is handed back.
+
+While the world's lights follow the music (`lights_follow`), npcd asks every two seconds and lights
+a track that is new or moved on its grid — a loop, a jump, the tempo pushed — and a mood that
+moved. Everything below about the bulbs themselves — their rate, their signing, the room's plan —
+is `docs/house_lights.md`'s; ZenJ holds no key and opens no socket to a bulb.
 
 The party room has about twenty adjustable spotlights on a ceiling track: E27 sockets, A60 globes
 in deep black cowls, aimed in fixed directions. They are being refitted with **WiZ Colour A60 E27
@@ -474,147 +484,18 @@ home's key — `sigTs` in the params and an HMAC-SHA256 of them as `hmac`, the k
 `Pilot::signed`) — and refuses an unsigned one with `-32602 Invalid params`. Community-measured
 latency is ~20–50 ms, which spike 8 measures here rather than trusting.
 
-### 9.1 The fixture map
+### 9.1 Midnight
 
-The fixture map is the room's plan, the mind's `house/front-room/room.json`
-(`docs/house_lights.md` §3), read by `zenj/src/lights/fixtures.rs`: every spot the plan names a
-bulb for is a fixture, and a plan naming a spot or a bulb twice is refused at load.
+The midnight track's drop lands on 00:00:00 (§5.1), and its map says so: the drop is a section
+like any other, scheduled on its beat with a hit, so the room's flash and the drop are one. Both
+full rehearsals rehearse it with the lights following.
 
-| Field | From the plan |
-|---|---|
-| `id` | the spot's number: what the tools, the cues and the house call it |
-| `bulb` | the bulb in it, as WiZ names it (`wiz_d422c8`): its hardware address's last three octets |
-| `pos` | its place round the room's loop, clockwise from north |
-| `run` | the track it hangs on |
-| `aim` | what it points at: `floor` (the table), `wall` (the pillar), `decks` (the desk track), `wash` |
-| `tags` | the groups a scene addresses it through: its track |
-| `at`, `angle` | where it stands, and its bearing from the middle of the lights |
+### 9.2 Lights never touch the audio
 
-Position drives chases: a chase walks `pos`, round the loop. Aim decides which bulbs take which
-role: a hit lands on the floor bulbs, a wall wash stays off faces, the decks light the hands.
-
-**A bulb's network address is learned, not written** (`find.rs`): WiZ's broadcast question
-(`effector_bridge::proto::wiz_discover`) is asked at the start, every 30 s while a bulb is unfound
-or not answering, and every five minutes otherwise, on a thread of its own, and each bulb is
-matched to its spot by its hardware address. A bulb that moved is followed; one not heard keeps
-the address it had. The sender never waits on it.
-
-**Every change is signed** with the home's key (`lights.key_file`, kept on the machine), as the
-bulbs' firmware 1.38 requires; with no key there are no lights, and a bulb that refuses its
-changes is said once (`Kind::Fault`).
-
-### 9.2 The rate budget
-
-WiZ is not a streaming protocol. The room's bulbs were measured on 2026-11-30 to keep up with
-~17 changes a second each, with their fades set to zero in the WiZ app; that, and ~20 in a burst,
-is the limit the renderer is designed against.
-
-The renderer sends **state changes**, not a frame stream: on beats, half-beats at most, and at
-phrase boundaries. A per-bulb token bucket (`zenj/src/lights/gate.rs`: 17 a second, a burst of 20)
-enforces the rate and coalesces — the latest state wins, so a bulb that missed four updates arrives
-at the fifth. **A change lost on the way is sent again**: each health poll's reading is compared
-with what the bulb was last sent, and one that had 300 ms to show it and does not is sent it again
-(`Gate::check`). Key moments (a drop, midnight) are sent at once whatever the bucket says, and again
-15 ms later: UDP has no ack, and one lost datagram is one dark bulb at the moment the room was
-waiting for.
-
-The load is twenty bulbs at ≤10 msg/s of ~100-byte datagrams — about 20 KB/s. The network is not
-the limit; the bulb is.
-
-### 9.3 Where it runs
-
-**Planned two bars ahead.** The lights run as two threads (`zenj/src/lights/run.rs`):
-
-- The **planner**, every 10 ms, keeps the coming 8 beats planned (`timeline.rs`): the look at every
-  half beat and at each moment between — a cue's beat, midnight — on a beat clock
-  (`zenj/src/beat.rs`) that predicts the beat from the deck reader's readings and coasts through a
-  gap in them for two bars. Each change is a send at the instant its beat falls, less that bulb's
-  lead. It tops the plan up as it runs out, and makes it again from now whenever what it was made
-  from changes: the clock jumps (a seek, a new track, the tempo nudged past half a BPM), the plan's
-  cues are armed or taken back, a person holds a scene or the house lights, the decks change hands,
-  the energy moves a step, a bulb dies or comes back. The director it plans with is pure — what the
-  room looks like at a given beat — so a plan thrown away loses nothing.
-- The **sender**, every millisecond, only plays the timeline through the rate gate, and asks the
-  bulbs whether they are there.
-
-The conductor hands the lights a plan's cues **the moment it is armed**, each with its beat, so they
-are in the plan bars before they fall, and takes them back when the decks are handed back.
-
-A stall upstream — the reader blind a moment, a slow tick, a busy machine — is then covered by the
-plan already made. What no buffer covers is the network to a bulb: a WiZ bulb acts on a message
-when it arrives, with no "at" to schedule it by, so a late datagram is a late light. Against that,
-each bulb is led by **its own measured lag** (`lead.rs`): half the round trip of its health polls,
-averaged, on top of `lights.lead_ms` — the bulb's own lag past the network, 30 ms by the community
-figure until spike 8 measures the room's.
-
-It never calls a model, and it never waits on the network. Its one UDP socket is non-blocking
-(`wire.rs`); a send the socket cannot take is dropped and the gate sends that bulb's state again: a
-light that is late is a light that is late, not a beat that is late. Nothing in the audio path waits
-on a bulb.
-
-### 9.4 What drives the look
-
-Energy — seven parts the set plan's target (§5.1), three the room's landing (§4.4) — chooses the
-palette and the brightness (`palette.rs`): deep and cool while it warms up, red and white at the
-peak. A phrase boundary changes the scene, on the same 32 beats the screens change on: a wash below
-0.4, a split and a chase in turn through the middle, a pulse from 0.75 (`scene.rs`).
-
-The transition plan (§5.3) carries lighting cues as `Move::Light` (`zenj/src/plan.rs`), so a cue is
-armed, logged and replayed like any other move, and runs only while ZenJ mixes
-(`brain/transition.rs`):
-
-| Style | Cues |
-|---|---|
-| cut | a blackout on the bar before the drop, the hit on it |
-| blend | a wash across the blend |
-| echo out | a wash for its 8 beats |
-| filter sweep | a wash across its 16 beats |
-
-The scene vocabulary is small and named:
-
-| Scene | What the room looks like |
-|---|---|
-| `wash` | all bulbs one colour, slow |
-| `split` | the groups in two colours |
-| `chase` | a position-ordered step, one per beat |
-| `pulse` | dim and bright, on the beat |
-| `hit` | one full-bright flash — real strobe is out of reach for this hardware and is not attempted |
-| `blackout` | everything dark |
-| `house` | warm white, for hand-back and the end of the night |
-
-### 9.5 Midnight
-
-Midnight is driven from the clock, like the screens' countdown (`director.rs`): the last ten
-seconds are a gold wash dimming from full to the bulbs' floor, so the room darkens under Zen's last
-words (§5.1); at 00:00:00 every bulb gets the hit,
-sent twice; then a minute of gold pulse, and the set's scenes again. The midnight track's drop lands
-on that second (§5.1), so the hit and the drop are one. Both full rehearsals rehearse it.
-
-### 9.6 Hands
-
-When a person has the decks (§6.3, `zenj/src/hands.rs`), the lights keep following the beat but
-Zen's scene choices pause to a plain energy-following default — a wash below 0.5, a pulse above —
-and no cue runs: nothing Zen imagined is imposed on someone who is mixing. The house lights are on
-call whoever has the decks (`lights_house`, §14).
-
-### 9.7 Lights never touch the audio
-
-Lights are the one subsystem that can fail and leave the night untouched. A bulb that stops
-answering `getPilot` — each asked every 10 s, staggered so twenty bulbs do not answer at once, dead
-after three unanswered (`health.rs`) — is excluded and the rest carry on; one that answers again is
-sent its state afresh. With most of the bulbs dead the room falls to the warm house scene, and
-`zenj_now` names the ones not answering. If the thread itself dies the bulbs hold what they were
-last sent. Nothing in the audio path reads a light.
-
-### 9.8 Outside the party
-
-The bulbs are parts of the moon world's front room like the stereo and the TV
-(`docs/house_modes.md`): the survey knows a WiZ bulb by its maker's hardware prefix or the `wiz_`
-name it gives the router, and the world works one with `wiz_on`, `wiz_off`, `wiz_dim`,
-`wiz_colour`, `wiz_white` and `wiz_status` (`effector-bridge/src/profile/wiz.rs`). The house's
-table sets them all at once with `every: wiz`. ZenJ and the house share one wire,
-`effector_bridge::proto::wiz`, and never both drive the bulbs: ZenJ only while rekordbox is open,
-the house's table the rest of the time.
+Nothing in ZenJ waits on a light, and nothing on the audio path reads one: the feed is answered
+from what the deck reader and the room already publish. A show that fails — no agent can be
+reached, a bulb gone — changes nothing on the decks; the owning agent drives the bulbs that answer
+and leaves the rest (`docs/house_lights.md` §2).
 
 ## 10. Models
 
@@ -641,7 +522,7 @@ runs during the set.
   §16.5 asks whether their internet access is cut at the same moment.
 - **Offline store** refreshed after 2026-12-10, with a TIDAL login in rekordbox on 2026-12-30.
 - **Two full rehearsals**, each at least four hours with a midnight run-in, before 2026-12-20, both
-  with the lights on (§9.5).
+  with the lights on (§9.1).
 
 ## 12. Spikes, in order
 
@@ -669,13 +550,13 @@ Each is a day or less and decides something.
    spot of the room's plan. Decides whether every bulb is found by its hardware address and
    whether the fixture map is real rather than hoped for.
 8. **Lights: rate and latency.** The highest sustained `setPilot` rate per bulb before drops and
-   lag, and the end-to-end latency from a sent datagram to light in the room. Decides the token
-   bucket's rate in §9.2 and the lead the lights thread sends by in §9.3.
+   lag, and the end-to-end latency from a sent datagram to light in the room. Decides the rate the
+   show is drawn at and each bulb's lead (`docs/house_lights.md` §6.5, §6.8).
 9. **Lights: the beat test.** Pulse on every beat of a test track, four bulbs, then all twenty.
    Decides whether the bulbs land together and whether one bulb's lag differs from its neighbours —
    which is what a chase looks like when it is wrong.
-10. **Lights: a four-hour soak.** The renderer and the health polls running through a rehearsal.
-    Decides whether bulbs drop off the network over a night, and whether the thread leaks.
+10. **Lights: a four-hour soak.** The house's show following a rehearsal. Decides whether bulbs
+    drop off the network over a night, and whether the owning agent's stage leaks.
 
 ## 13. Build order
 
@@ -706,7 +587,7 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 
 | Tool | Does |
 |---|---|
-| `zenj_now` | what is playing on each deck, where in it, who has the decks, and the next track with its reason; and the lights — the scene held, and which bulbs are dead |
+| `zenj_now` | what is playing on each deck, where in it, who has the decks, and the next track with its reason |
 | `zenj_queue` | *NYE Next* and the set plan; reorder or pin |
 | `zenj_request` | add a request, with an optional note and urgency |
 | `zenj_hands` | Human / Assist / ZenJ (moving toward ZenJ needs a person's confirmation in the chat) |
@@ -717,12 +598,9 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 | `zenj_said` | a line the room said, which Zen hears at the next choice |
 | `zenj_midnight` | the midnight track, whose drop lands on 00:00:00 |
 | `zenj_energy` | more or less energy for a while: the curve's target moved from now |
-| `lights_scene` | hold a scene from §9.4 — `wash`, `split`, `chase`, `pulse`, `hit`, `blackout`, `house` — on a group (a tag or an aim) or the whole track; `auto` lets every held scene go |
-| `lights_house` | house lights on, or back to whatever the set wanted |
 
-Both light tools are served by `zenj` on the same surface, gated by the same `people[].email` list,
-and answer from memory within the 30 ms rule; they hand the request to the lights thread and do not
-wait for the bulb (`zenj/src/tools/lights.rs`). With no bulbs mapped they say so.
+The lights are not among them: they are the house's lights terminal's (`lights_play`,
+`lights_follow`, … — `docs/house_lights.md` §6.9), worked through Zen's home terminals.
 
 ## 15. The journal
 

@@ -1,8 +1,9 @@
 //! The show end to end against simulated bulbs over real UDP
-//! (`docs/house_lights.md` §6.9): a DJ track's map arranged and played live,
-//! its drop landing on its beat; live music's mood played and interrupted
-//! when it moves; and the room put back after each — with bulbs late as the
-//! real ones are and one of them switched off at the wall.
+//! (`docs/house_lights.md` §2, §6.9): a DJ track's map arranged into the
+//! world's timeline and played live, its drop landing on its beat; live
+//! music's mood played and interrupted when it moves; and the room put back
+//! after each — with bulbs late as the real ones are and one of them switched
+//! off at the wall.
 
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
@@ -16,13 +17,15 @@ use crate::proto::wiz_sim::{Behaviour, SimBulb};
 use super::arrange::{arrange, for_mood, Mood, SectionMap, SongMap};
 use super::light::Light;
 use super::player::Played;
-use super::stage::{now_ms, Stage};
+use super::stage::{now_ms, Key, Placed, Show, Stage};
+use super::timeline::Timeline;
+use super::transition::Transition;
 
 const KEY: &str = "00112233445566778899aabbccddeeff";
 
 /// Six simulated bulbs round a room, warm white before the show, the first
-/// switched off at the wall.
-fn room() -> (Vec<SimBulb>, Vec<Light>, Vec<SocketAddrV4>, SigningKey) {
+/// switched off at the wall; the lights placed at them.
+fn room() -> (Vec<SimBulb>, Vec<Placed>, SigningKey) {
     let key = SigningKey::parse(KEY).unwrap();
     let sims: Vec<SimBulb> = (0..6)
         .map(|i| {
@@ -53,16 +56,38 @@ fn room() -> (Vec<SimBulb>, Vec<Light>, Vec<SocketAddrV4>, SigningKey) {
         b.await_kelvin(2700);
     }
     sims[0].set_silent(true);
-    let lights = (0..6)
-        .map(|i| Light {
-            name: format!("wiz_{i:06}"),
-            angle: f64::from(i) * 60.0,
-            depth: f64::from(i % 3) / 2.0,
-            run: ["lounge", "desk", "kitchen"][i as usize % 3].into(),
+    let placed = sims
+        .iter()
+        .enumerate()
+        .map(|(i, b)| Placed {
+            light: Light {
+                name: format!("wiz_{i:06}"),
+                angle: i as f64 * 60.0,
+                depth: (i % 3) as f64 / 2.0,
+                run: ["lounge", "desk", "kitchen"][i % 3].into(),
+            },
+            address: b.addr().to_string(),
         })
         .collect();
-    let addrs = sims.iter().map(SimBulb::addr).collect();
-    (sims, lights, addrs, key)
+    (sims, placed, key)
+}
+
+fn lights(placed: &[Placed]) -> Vec<Light> {
+    placed.iter().map(|p| p.light.clone()).collect()
+}
+
+fn bulbs(placed: &[Placed]) -> Vec<SocketAddrV4> {
+    placed.iter().map(|p| p.address.parse().unwrap()).collect()
+}
+
+fn show(version: u64, placed: &[Placed], timeline: &Timeline) -> Show {
+    Show {
+        world: "moon".into(),
+        version,
+        lights: placed.to_vec(),
+        timeline: timeline.clone(),
+        before: None,
+    }
 }
 
 fn section(kind: &str, beat: f64, beats: f64) -> SectionMap {
@@ -80,7 +105,8 @@ fn section(kind: &str, beat: f64, beats: f64) -> SectionMap {
 /// the bulb that was off left alone.
 #[test]
 fn a_djs_track_plays_with_its_drop_on_the_beat() {
-    let (sims, lights, addrs, key) = room();
+    let (sims, placed, key) = room();
+    let ls = lights(&placed);
     // 200 BPM: a beat is 300 ms. The first beat lands two seconds from now,
     // after the stage has read the bulbs.
     let first = now_ms() + 2_000.0;
@@ -99,13 +125,22 @@ fn a_djs_track_plays_with_its_drop_on_the_beat() {
             section("outro", 24.0, 8.0),
         ],
     };
-    let plan = arrange(&map).unwrap();
+    let mut t = Timeline::default();
+    let now = now_ms();
+    for ask in arrange(&map).unwrap() {
+        t.ask(now, &ask, &ls).unwrap();
+    }
     let stage = Stage::default();
     let (tx, rx) = mpsc::channel::<Result<Played, String>>();
     stage
-        .play(lights, addrs, Some(key), &plan, Some(first), move |c| {
-            let _ = tx.send(c);
-        })
+        .take_on(
+            show(1, &placed, &t),
+            Key::Given(Some(key)),
+            bulbs(&placed),
+            move |c| {
+                let _ = tx.send(c);
+            },
+        )
         .unwrap();
     // The drop is beat 16: 4.8 s after the first beat.
     let drop_at = started + Duration::from_millis(2_000 + 16 * 300);
@@ -113,8 +148,10 @@ fn a_djs_track_plays_with_its_drop_on_the_beat() {
     let white = sims[3]
         .shown()
         .into_iter()
+        // The build's strobe ends a dark beat (300 ms) before the drop, so
+        // the first white within the tolerance is the drop's own.
         .find(|s| {
-            s.light.rgb == Some((255, 255, 255)) && s.at >= drop_at - Duration::from_millis(400)
+            s.light.rgb == Some((255, 255, 255)) && s.at >= drop_at - Duration::from_millis(250)
         })
         .expect("the drop's hit");
     let off_by = if white.at > drop_at {
@@ -126,21 +163,24 @@ fn a_djs_track_plays_with_its_drop_on_the_beat() {
         off_by < Duration::from_millis(250),
         "the hit {off_by:?} from the drop"
     );
-    let before_drop: Vec<_> = sims[3]
+    let before_drop = sims[3]
         .shown()
         .into_iter()
         .filter(|s| s.at < drop_at - Duration::from_millis(400) && s.at > started)
-        .collect();
-    assert!(
-        before_drop.iter().any(|s| s.light.rgb.is_some()),
-        "the intro and the build played before it"
-    );
-    stage.stop(super::transition::Transition::Cut).unwrap();
+        .any(|s| s.light.rgb.is_some());
+    assert!(before_drop, "the intro and the build played before it");
+    t.stop(now_ms(), Transition::Cut);
+    stage
+        .take_on(show(2, &placed, &t), Key::Kept, bulbs(&placed), |_| {})
+        .unwrap();
     let came = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
-    thread::sleep(Duration::from_millis(500));
     assert_eq!(came.restored, 5, "every bulb that answered");
     for b in &sims[1..] {
-        assert_eq!(b.light().kelvin, Some(2700), "warm white again");
+        let until = Instant::now() + Duration::from_secs(3);
+        while b.light().kelvin != Some(2700) {
+            assert!(Instant::now() < until, "warm white again");
+            thread::sleep(Duration::from_millis(20));
+        }
         assert!(b.refused().is_empty(), "every change signed");
     }
     assert!(
@@ -153,7 +193,8 @@ fn a_djs_track_plays_with_its_drop_on_the_beat() {
 /// next** — the room changes look, then goes back when stopped.
 #[test]
 fn live_music_plays_its_mood_and_moves() {
-    let (sims, lights, addrs, key) = room();
+    let (sims, placed, key) = room();
+    let ls = lights(&placed);
     let stage = Stage::default();
     let (tx, rx) = mpsc::channel::<Result<Played, String>>();
     let calm = for_mood(
@@ -166,13 +207,13 @@ fn live_music_plays_its_mood_and_moves() {
         1,
     )
     .unwrap();
+    let mut t = Timeline::default();
+    t.ask(now_ms(), &calm, &ls).unwrap();
     stage
-        .play(
-            lights.clone(),
-            addrs.clone(),
-            Some(key),
-            &[calm],
-            None,
+        .take_on(
+            show(1, &placed, &t),
+            Key::Given(Some(key)),
+            bulbs(&placed),
             move |c| {
                 let _ = tx.send(c);
             },
@@ -196,24 +237,30 @@ fn live_music_plays_its_mood_and_moves() {
         2,
     )
     .unwrap();
+    t.ask(now_ms(), &peak, &ls).unwrap();
     stage
-        .play(lights, addrs, Some(key), &[peak], None, |_| {})
+        .take_on(show(2, &placed, &t), Key::Kept, bulbs(&placed), |_| {})
         .unwrap();
     thread::sleep(Duration::from_millis(3_000));
+    let since = Instant::now() - Duration::from_millis(2_000);
     let brightest = sims
         .iter()
         .skip(1)
         .flat_map(|b| b.shown())
-        .filter(|s| s.at > Instant::now() - Duration::from_millis(2_000))
+        .filter(|s| s.at > since)
         .map(|s| s.light.dimming)
         .max()
         .unwrap();
     assert!(brightest >= 80, "the peak look goes bright: {brightest}");
+    t.stop(now_ms(), Transition::Fade(1.0));
     stage
-        .stop(super::transition::Transition::Fade(1.0))
+        .take_on(show(3, &placed, &t), Key::Kept, bulbs(&placed), |_| {})
         .unwrap();
     let came = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
-    thread::sleep(Duration::from_millis(500));
     assert_eq!(came.restored, 5);
-    assert_eq!(sims[4].light().kelvin, Some(2700));
+    let until = Instant::now() + Duration::from_secs(3);
+    while sims[4].light().kelvin != Some(2700) {
+        assert!(Instant::now() < until, "warm white again");
+        thread::sleep(Duration::from_millis(20));
+    }
 }

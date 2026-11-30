@@ -25,26 +25,40 @@ Two kinds of thing, then, and they want different machinery:
 
 ## 2. One owner for the bulbs
 
-**Exactly one process sends to the bulbs: the lights service.** Today two do — the house's table
-switches them through the bridge agents (`every: wiz`), and ZenJ drives them while rekordbox is
-open — and they take turns by rule (`docs/zenj.md` §9.8). Two senders mean two rate budgets, two
-signing paths, two health views, and a hand-over that has to be got right in both. The service
-replaces both with one:
+**Exactly one process sends a show to the bulbs: the agent that owns the lights.** Two senders mean
+two rate budgets, two signing paths and two drivers fighting over the same bulb. So the show is
+split between the one place that decides and the one place that draws (decided 2026-12-01):
 
-- **It runs in `zenj`**, on BlackWorld, the machine at the decks. That is where the deck feed is read (the
-  memory reader cannot be anywhere else), and `zenj` already runs all day under `zenj watch`. Its
-  lights module (`zenj/src/lights/`) becomes the service: it draws a look when nothing is playing
-  and a show when the decks are linked (§5), through the one gate, one wire and one health view it
-  already has.
-- **npcd tells it what the house wants**, it does not drive bulbs. Setting a mode publishes the
-  mode's look on the bus (`lights/look`, the way `dj/rekordbox` is asked today,
-  `docs/house_modes.md` §3.2); the service answers with what it drew.
+- **The show is the world's** (`npcd::sim::terminals`, `Show`). What the room is to do — the
+  timeline of scripts, each with its start on the Unix clock, and what every bulb showed before
+  the show began — is world state, written only by the world's leaseholder
+  (`npcd/src/authority/world_lease.rs`) and replicated with the world. A restart of npcd, or the
+  world moving to another member, loses nothing: the next holder reads the show and carries on.
+  Where the show stands needs no keeping, because every cue's start is an instant: the room at any
+  moment is a function of the timeline and the clock.
+- **One agent owns the lights, by claim.** Every show call is a sticky request keyed
+  `lights/<world>` (`agent::lights`); the agent serving it claims the key (`AppMember::claim`) and
+  holds it while the show lives, and the gateway routes every later call with that key to it. Two
+  agents can never both play: a call reaching a member that does not hold the key is answered
+  `409` naming the holder, and the claim's epoch fences an owner that comes back after another took
+  over. The owner draws the timeline every 60 ms and sends each bulb only its changes.
+- **The owner is replaceable.** npcd sends the whole timeline, its version and the before-reading
+  with every change and every two seconds while the show lives. An owner that dies — an agent
+  restarts with every motherd deploy — loses its claim; the next call is claimed by another able
+  agent, which takes the timeline and goes on at the same instant on the same grid. The bulbs hold
+  their last change in the gap. An agent asked to stop hands the lights back first: it stops
+  sending, without putting the room back, and lets its claim go, so the next owner takes over
+  within a beat rather than after a lapsed claim.
+- **The signing key is the world's** (`house_creds`, as `lights_key` keeps it), in the clear: the
+  key can do no more than switch the house's bulbs from inside its network. It goes to the owner
+  when it takes the lights, not with every call; an owner without it answers that it needs it.
+- **The room is put back from the world's reading**, by whichever agent owns the lights when the
+  timeline runs out or is stopped, so a restore never depends on the agent that took the reading.
+- **`zenj` drives no bulb.** It says what plays — the deck on air or the room's mood, on the bus's
+  `dj/song` — and npcd turns that into the show (§6.9). It holds no key.
 - **The terminal's single acts stay** (`wiz_on`, `wiz_colour`, …): a person or Zen setting one light
-  by hand. They go to the service too (`lights/set`), so a hand-set light is a hold the service
-  keeps until the look or show next owns that light — never a second sender racing the first.
-- **The service is the fallback's absence, not the other way round.** With `zenj` not running, the
-  bus has no subscriber, the switch says so, and the lights stay as they were. The terminal's
-  single acts fall back to the bridge agents, so a light can still be switched off by hand.
+  by hand, through any able agent. A single act during a show is overdrawn by the show's next
+  change.
 
 ## 3. The room, once
 
@@ -158,9 +172,11 @@ devices — the stereo, the Sonos, the TV — stay steps of the table, through t
 lights are doing is the same for everyone in the house — so the link is the world's
 (`sim::terminals`), not a session's:
 
-- **The decks are a terminal** (`Kind::Decks`): what is playing on which deck, the tempo, the
-  phrase it is in, who has the hands. Connected, its verbs read it (`decks_status`, from
-  `zenj_now`). It is listed while `zenj` answers.
+- **The decks are a terminal** (`Kind::Decks`, `the decks`, `npcd::authority::decks`, built):
+  `dj_start` has `zenj` open rekordbox (the bus's `dj/rekordbox`) and links the lights to the
+  decks; `dj_stop` unlinks them, hands the room back and has `zenj` close rekordbox — which it
+  refuses while a deck plays; `dj_status` reads what plays now from the music's feed
+  (`dj/song`). It is listed on a member that is on the cluster, the bus `zenj` answers on.
 - **The link is the world's; the feed is not.** What the link decides — the lights follow the
   decks — is shared state; the beat, the phrases and the mixer flow from the deck reader and the
   controller to the lights inside `zenj`, never through the world, so a fader moved is in the
@@ -249,9 +265,9 @@ flash the hardware is trusted with.
 ### 6.6 Live mixing: the lights follow the hands
 
 When John mixes live (`docs/zenj.md` §9.6, the hands a person's), the show follows **what he does
-at the controller as he does it**, not a plan imagined for him. Everything it needs is already read
-inside `zenj`, the process the lights run in, so nothing crosses the network or the world on the
-way: a control moved is in the lights' next plan within the planner's tick (10 ms).
+at the controller as he does it**, not a plan imagined for him. Everything it needs is read inside
+`zenj`; a control moved goes to npcd as an ask placed on the next sixteenth (below), and reaches
+the owning agent in tens of milliseconds — inside the sixteenth it is placed on.
 
 | Feed | Read by | What it gives the lights |
 |---|---|---|
@@ -388,8 +404,18 @@ out the room is put back as it was before the first script, bulb by bulb.
 
 On the lights terminal: `lights_play` (a score or a library script by name, with its ask,
 transition and repeat), `lights_stop`, `lights_song` (a DJ track's map), `lights_mood` (live
-music's mood), `lights_follow` and `lights_library`. The agent that begins a show keeps it; the
-terminal sends every later ask about it to that agent.
+music's mood), `lights_follow` and `lights_library`.
+
+**The timeline is the world's** (§2). An ask is resolved where it is made: npcd works out when it
+begins — `queue` from the length of the script before it, which its score alone gives — and writes
+the timeline (`show::timeline`: each cue's score, start, repeat and transition) into the world
+with a version one above the last. Only then is it sent to the agent owning the lights, which
+draws it (`show::conductor`, the timeline rendered on the room) and refuses any version older than
+the one it plays. A stop is a cue like any other — the room handed back from an instant, by a
+transition — so it reaches whichever agent owns the lights then. Cues the room can no longer see
+are pruned from the world's timeline as they pass; once the timeline has run out, the show is
+cleared from the world. What the room was lit to (a mood, a track) and whether the lights follow
+the music are kept with the show, so following carries on across a restart too.
 
 **Following the music** (`lights_follow`): while it is on, npcd asks `zenj` on the bus's
 `dj/song` every two seconds what plays (`npcd::authority::light_show::follow`), and `zenj`
@@ -410,43 +436,35 @@ and every library script is rendered on the real room's plan and held to the bul
 ## 7. Modules
 
 ```
-zenj/src/lights/          the service (exists; grows)
-  plan.rs                 the room's plan → fixtures, loop order, runs, targets, glare, reach
-  discover.rs             bulb hardware address → network address, by WiZ's broadcast
-  look/                   looks: the table, time of day, the sun, fades
-    table.rs              house/looks.yaml, refused whole for one fault
-    sun.rs                the sun's elevation from latitude, longitude, clock
-    day.rs evening.rs night.rs watching.rs
-  show/                   the show (director.rs, scene.rs and palette.rs today, split by layer)
-    moment.rs phrase.rs groove.rs
-    mixer.rs              the mixer state: each deck's air, its loop, what is loaded (§6.6)
-    react.rs              a control's reaction, placed on the next sixteenth
-    source.rs             which the show follows: the decks, the room's sound, or nothing
-    listen.rs             the room's sound heard: bands, onsets, tempo, the bar, sections
-    pattern/              rotation, counter, polyrhythm, tide, call, target — each pure:
-                          beat in, every light's state out
-    colour.rs             key → hue, energy → saturation and white
-  link.rs                 what the lights follow: the decks or the house
-  bus.rs                  lights/look and lights/set, answered
-  gate.rs lead.rs health.rs wire.rs timeline.rs run.rs   (exist)
+zenj/src/lights/          the music's feed only: zenj drives no bulb (§2)
+  feed.rs                 the deck on air or the room's mood, answered on `dj/song` (built)
+  mixer.rs                the mixer state: each deck's air, its loop, what is loaded (§6.6)
+  react.rs                a control's reaction, sent as an ask on the next sixteenth
+zenj/src/room/listen.rs   live music's mood as heard (built)
+
+npcd/src/house/looks/     looks: the table, time of day, the sun — each drawn as a timeline
+  table.rs                house/looks.yaml, refused whole for one fault
+  sun.rs                  the sun's elevation from latitude, longitude, clock
 
 npcd/src/house/           the mode publishes its look; its light steps go
 npcd/src/engine/terminal/ Kind::Decks; lights_follow, lights_day, lights_offset
 npcd/src/sim/terminals.rs the link, kept with the world
 effector-bridge           the wire's signing (built), pulse
   show/                   the show (built): score (the dialect), library (+ catalog), palette,
-                          pattern/, render, transition, conductor, arrange (DJ map, mood, feed),
-                          stage (the live show on an agent), player, plan, light, colour
-agent wire                BridgeCall::Show / ShowStop / ShowStatus, the `wiz-show` ability (built)
-npcd/src/authority/       light_show.rs: the show's verbs and following the music (built)
+                          pattern/, render, transition, timeline (the show as data),
+                          conductor (a timeline rendered), arrange (DJ map, mood, feed),
+                          stage (the live show on the owning agent), player, plan, light, colour
+agent/src/lights.rs       `POST /v1/lights`, sticky on `lights/<world>`: the owner's claim,
+                          held while the show lives, handed back on a stop (built)
+npcd/src/sim/terminals.rs the show: timeline, version, before-reading, mood, following (built)
+npcd/src/authority/       light_show.rs: the show's verbs, the world's timeline kept and sent
+                          to the owner, following the music (built)
 npcd/src/house/rooms.rs   the mind's room plans read for their lights (built)
-zenj/src/lights/feed.rs   the music's feed on `dj/song` (built)
-zenj/src/room/listen.rs   live music's mood as heard (built)
 battle-mind house/        front-room/room.json (built), looks.yaml
 ```
 
 Every pattern, look and the colour rule is a pure function of the plan, the clock and the feed,
-tested without a socket, as `director.rs` is today.
+tested without a socket.
 
 ## 8. Before it is built
 

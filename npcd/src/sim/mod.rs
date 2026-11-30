@@ -44,6 +44,7 @@ pub mod house;
 pub mod item;
 pub mod kept_steps;
 pub mod ledger;
+pub mod light_show;
 pub mod missing;
 pub mod mission_threads;
 pub mod missions;
@@ -159,6 +160,10 @@ pub struct Sim {
     /// such mind is connected to — see [`terminals`].
     #[serde(default)]
     pub terminals: terminals::Terminals,
+    /// The house's light show: its timeline, the room before it, and whether
+    /// the lights follow the music — see [`light_show`].
+    #[serde(default)]
+    pub lights: light_show::LightShow,
 }
 
 impl Sim {

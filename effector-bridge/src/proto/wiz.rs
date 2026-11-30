@@ -22,6 +22,7 @@ use anyhow::{anyhow, bail, Result};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use hmac::{Hmac, Mac};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::Sha256;
 use tokio::net::UdpSocket;
@@ -83,7 +84,8 @@ pub const KELVIN: std::ops::RangeInclusive<u16> = 2200..=6500;
 pub const SPEED: std::ops::RangeInclusive<u8> = 10..=200;
 
 /// What a bulb is told to show.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "pilot", rename_all = "snake_case")]
 pub enum Pilot {
     Off,
     /// A colour at a dimming.

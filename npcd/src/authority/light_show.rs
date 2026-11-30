@@ -1,18 +1,26 @@
-//! The lights terminal's show (`docs/house_lights.md` §6.9): its verbs —
+//! The lights terminal's show (`docs/house_lights.md` §2, §6.9): its verbs —
 //! `lights_play`, `lights_stop`, `lights_song`, `lights_mood`,
-//! `lights_library` — turned into asks of the show on an in-network agent
-//! that declares it can play one.
+//! `lights_follow`, `lights_library` — and the loop that keeps the show.
 //!
-//! **One agent keeps a show.** The agent the first ask went to plays it, and
-//! every later ask about it goes to that agent, so a queue, a stop or a mood
-//! change reaches the show it is about. When that agent no longer answers, the
-//! next show begins wherever one can be played.
+//! **The show is the world's** ([`crate::sim::light_show`]). A verb changes
+//! the world's timeline, written one version above the last, and only then is
+//! the whole show sent to the agent owning the lights (`agent::lights`):
+//! whichever agent holds the world's lights key, or — none holding it — the
+//! one the gateway gives it to, which takes it. Every [`KEEP_EVERY`] the world's
+//! leaseholder sends the show again, so an owner that died is replaced within
+//! that, its successor carrying on at the same instant from the same timeline
+//! and putting the room back from the world's reading. The house's WiZ key
+//! goes with a call only when the owner asks for it.
+//!
+//! **Following the music** is the same loop: while the world says the lights
+//! follow it, `zenj` is asked what plays — a DJ's track, live music's mood,
+//! or silence — and a track that is new or moved on its grid is arranged, a
+//! mood that moved is played, and silence after music hands the room back.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use agent::client::Agents;
-use agent::wire::{BridgeCall, Bridged};
+use agent::lights::LightsCall;
 use cluster::member::AppMember;
 use effector_bridge::show::arrange::{
     arrange, for_mood, moved, new_song, Feed, Mood, Planned, SongMap,
@@ -20,9 +28,10 @@ use effector_bridge::show::arrange::{
 use effector_bridge::show::conductor::When;
 use effector_bridge::show::library::catalog::ALL;
 use effector_bridge::show::library::named;
+use effector_bridge::show::light::Light;
 use effector_bridge::show::palette::of_key;
 use effector_bridge::show::score::parse;
-use effector_bridge::show::stage::Placed;
+use effector_bridge::show::stage::{Placed, Show};
 use effector_bridge::show::transition::Transition;
 use host::cluster::bus::ask;
 use serde_json::{json, Map, Value};
@@ -32,6 +41,7 @@ use crate::bridge::finding::WIZ;
 use crate::engine::act::Act;
 use crate::engine::runtime::Runtime;
 use crate::house::rooms::room_lights;
+use crate::sim::light_show::LightShow;
 use crate::sim::terminals::Device;
 use crate::world::Hosted;
 
@@ -50,32 +60,35 @@ pub fn is_show(tool: &str) -> bool {
     SHOW_ACTS.contains(&tool)
 }
 
-/// The agent playing the house's show.
-static SHOW_AGENT: Mutex<Option<u64>> = Mutex::new(None);
+/// How often the world's leaseholder sends the show to the agent owning the
+/// lights, and asks after the music while the lights follow it.
+pub const KEEP_EVERY: Duration = Duration::from_secs(2);
 
-/// The mood the room was last lit to.
-static MOOD: Mutex<Option<Mood>> = Mutex::new(None);
+/// What the DJ's side is asked on: the music now.
+pub const SONG_TOPIC: &str = "dj/song";
 
-fn pinned() -> Option<u64> {
-    *SHOW_AGENT.lock().unwrap_or_else(|e| e.into_inner())
-}
+/// How long the DJ's side is given to answer.
+const FOLLOW_WAIT: Duration = Duration::from_secs(3);
 
-fn pin(agent: Option<u64>) {
-    *SHOW_AGENT.lock().unwrap_or_else(|e| e.into_inner()) = agent;
-}
+/// The line a mood that has not moved answers.
+const UNMOVED: &str = "The music has not moved: the look stays.";
 
 fn text(args: &Map<String, Value>, key: &str) -> Option<String> {
     let s = args.get(key)?.as_str()?.trim();
     (!s.is_empty()).then(|| s.to_string())
 }
 
+/// The number `args` carry under `key`: a JSON number, or a string holding
+/// one, which is how the act grammar carries a decimal.
 fn number(args: &Map<String, Value>, key: &str) -> Option<f64> {
-    args.get(key)
-        .and_then(Value::as_f64)
-        .filter(|n| n.is_finite())
+    match args.get(key)? {
+        Value::String(s) => s.trim().parse().ok(),
+        v => v.as_f64(),
+    }
+    .filter(|n: &f64| n.is_finite())
 }
 
-/// The transition `args` names under `key`, or `default`.
+/// The transition `args` names, or `default`.
 fn transition(args: &Map<String, Value>, default: Transition) -> Result<Transition, String> {
     match text(args, "transition") {
         Some(t) => Transition::parse(&t),
@@ -178,41 +191,65 @@ fn unix_ms() -> f64 {
         .map_or(0.0, |d| d.as_secs_f64() * 1_000.0)
 }
 
-/// Send `call` to the agent playing the show — or, for a show's first ask,
-/// to any that can play one — keeping the agent that took it.
-async fn send(agents: Option<&Agents>, call: BridgeCall, begins: bool) -> (bool, String) {
-    let Some(agents) = agents else {
-        return (
-            false,
-            "No agent in the house can be reached right now.".into(),
-        );
-    };
-    let to = pinned();
-    if to.is_none() && !begins {
-        return (false, "No show is playing.".into());
+/// Light a DJ's track from `map` at `now`: an ask for every section,
+/// replacing what was scheduled from its first.
+pub fn light_song(
+    show: &mut LightShow,
+    map: &SongMap,
+    now: f64,
+    lights: &[Light],
+) -> Result<(), String> {
+    let plan = arrange(map).map_err(|why| format!("The track cannot be lit: {why}"))?;
+    let from = plan
+        .iter()
+        .find_map(|p| match p.when {
+            When::At { ms } => Some(ms),
+            _ => None,
+        })
+        .unwrap_or(now);
+    let p = show.playing_mut();
+    p.timeline.clear_from(from.max(now));
+    for ask in &plan {
+        p.timeline.ask(now, ask, lights)?;
     }
-    let result = agents.bridge_on(&call, to).await;
-    let answered = |(b, at): (Bridged, Option<u64>)| {
-        if begins && b.ok {
-            pin(at.or(to));
-        }
-        (b.ok, b.line)
-    };
-    match result {
-        Ok(got) => answered(got),
-        Err(_) if to.is_some() && begins => {
-            // The agent that kept the show is gone: begin it where one can.
-            pin(None);
-            match agents.bridge_on(&call, None).await {
-                Ok(got) => answered(got),
-                Err(e) => (false, format!("The show could not be begun: {e}")),
-            }
-        }
-        Err(e) => {
-            pin(None);
-            (false, format!("The show could not be reached: {e}"))
-        }
+    p.song = Some(map.clone());
+    p.mood = None;
+    Ok(())
+}
+
+/// Light the room to live music's `mood` at `now`; `false` when it has not
+/// moved from the one the room is lit to, and nothing changes.
+pub fn light_mood(
+    show: &mut LightShow,
+    mood: Mood,
+    now: f64,
+    lights: &[Light],
+) -> Result<bool, String> {
+    let unmoved = show
+        .playing
+        .as_ref()
+        .and_then(|p| p.mood.as_ref())
+        .is_some_and(|was| !moved(was, &mood));
+    if unmoved {
+        return Ok(false);
     }
+    let ask = for_mood(&mood, now as u64)?;
+    let p = show.playing_mut();
+    p.timeline.ask(now, &ask, lights)?;
+    p.mood = Some(mood);
+    p.song = None;
+    Ok(true)
+}
+
+/// Hand the room back from `now` by `t`.
+pub fn hand_back(show: &mut LightShow, now: f64, t: Transition) -> Result<(), String> {
+    let Some(p) = show.playing.as_mut() else {
+        return Err("No show is playing.".into());
+    };
+    p.timeline.stop(now, t);
+    p.mood = None;
+    p.song = None;
+    Ok(())
 }
 
 /// The house's lights as a show plays them.
@@ -220,9 +257,26 @@ struct Lit {
     /// Each light the house can reach, placed in its room at its address.
     lights: Vec<Placed>,
     /// What the house holds for its bulbs: the key changes are signed with.
-    args: Map<String, Value>,
+    creds: Map<String, Value>,
     /// The lights the rooms place that the house cannot reach.
     unknown: Vec<String>,
+}
+
+impl Lit {
+    fn lights(&self) -> Vec<Light> {
+        self.lights.iter().map(|p| p.light.clone()).collect()
+    }
+
+    /// `line`, with the lights the house cannot reach named after it.
+    fn noted(&self, line: String) -> String {
+        match self.unknown.is_empty() {
+            true => line,
+            false => format!(
+                "{line} Not reached, the house not knowing where they are: {}.",
+                self.unknown.join(", ")
+            ),
+        }
+    }
 }
 
 impl Runtime {
@@ -265,50 +319,105 @@ impl Runtime {
                     .into(),
             );
         }
-        let args = house
+        let creds = house
             .into_iter()
             .filter(|(k, _)| !k.starts_with('_'))
             .map(|(k, v)| (k, Value::from(v)))
             .collect();
         Ok(Lit {
             lights,
-            args,
+            creds,
             unknown,
         })
     }
 
-    /// Asks `asks` of the house's show, letting go what was scheduled from
-    /// `clear_from`.
-    async fn show(
+    /// Change the world's show by `change`, made at the instant it is given
+    /// on the room's lights, written one version above the last — refused
+    /// whole, the world untouched, when it is wrong — then send it to the
+    /// agent owning the lights. A change that says it changed nothing writes
+    /// nothing and sends nothing, and answers `unchanged`.
+    ///
+    /// The change is tried on a copy first, so one that changes nothing never
+    /// touches the world, then made under the world's lock on the show as it
+    /// stands then, so a change made meanwhile is never written over.
+    async fn change_show(
         &self,
         hosted: &Hosted,
-        asks: Vec<Planned>,
-        clear_from: Option<f64>,
+        unchanged: &str,
+        change: impl Fn(&mut LightShow, f64, &[Light]) -> Result<bool, String>,
     ) -> (bool, String) {
-        let Lit {
-            lights,
-            args,
-            unknown,
-        } = match self.placed(hosted) {
-            Ok(p) => p,
+        let lit = match self.placed(hosted) {
+            Ok(l) => l,
             Err(why) => return (false, why),
         };
-        let call = BridgeCall::Show {
-            lights,
-            asks,
-            clear_from,
-            args,
+        let now = unix_ms();
+        let lights = lit.lights();
+        let mut probe = hosted.sim(|s| s.lights.clone());
+        match change(&mut probe, now, &lights) {
+            Ok(true) => {}
+            Ok(false) => return (true, unchanged.to_string()),
+            Err(why) => return (false, why),
+        }
+        let made = hosted.with_sim(|s| {
+            let mut next = s.lights.clone();
+            let changed = change(&mut next, now, &lights)?;
+            if changed {
+                next.next_version(now as u64);
+                s.lights = next;
+            }
+            Ok::<bool, String>(changed)
+        });
+        match made {
+            Ok(true) => {
+                let (ok, line) = self.send_show(hosted, &lit).await;
+                (ok, lit.noted(line))
+            }
+            Ok(false) => (true, unchanged.to_string()),
+            Err(why) => (false, why),
+        }
+    }
+
+    /// Send the world's show as it stands to the agent owning its lights,
+    /// with the house's key when the agent asks for it; keep the room's
+    /// reading the agent answers with.
+    async fn send_show(&self, hosted: &Hosted, lit: &Lit) -> (bool, String) {
+        let Some(agents) = self.agents() else {
+            return (
+                false,
+                "No agent in the house can be reached right now.".into(),
+            );
         };
-        let (ok, line) = send(self.agents().as_ref(), call, true).await;
-        match (ok, unknown.is_empty()) {
-            (true, false) => (
-                true,
-                format!(
-                    "{line} Not reached, the house not knowing where they are: {}.",
-                    unknown.join(", ")
-                ),
-            ),
-            _ => (ok, line),
+        let (version, playing) = hosted.sim(|s| (s.lights.version, s.lights.playing.clone()));
+        let Some(playing) = playing else {
+            return (true, "No show is playing.".into());
+        };
+        let mut call = LightsCall {
+            show: Show {
+                world: hosted.id().to_string(),
+                version,
+                lights: lit.lights.clone(),
+                timeline: playing.timeline,
+                before: playing.before,
+            },
+            creds: None,
+        };
+        let mut taken = agents.lights(&call).await;
+        if matches!(&taken, Ok(t) if t.needs_key) {
+            call.creds = Some(lit.creds.clone());
+            taken = agents.lights(&call).await;
+        }
+        match taken {
+            Ok(t) => {
+                if let Some(read) = t.before {
+                    hosted.with_sim(|s| {
+                        if let Some(p) = s.lights.playing.as_mut() {
+                            p.before.get_or_insert(read);
+                        }
+                    });
+                }
+                (true, t.line)
+            }
+            Err(e) => (false, format!("The lights could not be reached: {e}")),
         }
     }
 
@@ -317,28 +426,32 @@ impl Runtime {
         let args = &act.args;
         match act.tool {
             "lights_play" => match play_ask(args) {
-                Ok(ask) => self.show(hosted, vec![ask], None).await,
+                Ok(ask) => {
+                    self.change_show(hosted, "", |s, now, lights| {
+                        s.playing_mut()
+                            .timeline
+                            .ask(now, &ask, lights)
+                            .map(|_| true)
+                    })
+                    .await
+                }
                 Err(why) => (false, why),
             },
-            "lights_stop" => {
-                let t = match transition(args, Transition::Fade(4.0)) {
-                    Ok(t) => t,
-                    Err(why) => return (false, why),
-                };
-                *MOOD.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                send(
-                    self.agents().as_ref(),
-                    BridgeCall::ShowStop { transition: t },
-                    false,
-                )
-                .await
-            }
+            "lights_stop" => match transition(args, Transition::Fade(4.0)) {
+                Ok(t) => self.stop_show(hosted, t).await,
+                Err(why) => (false, why),
+            },
             "lights_song" => {
                 let Some(song) = text(args, "song") else {
                     return (false, "Give the track's map.".into());
                 };
                 match serde_json::from_str::<SongMap>(&song) {
-                    Ok(map) => self.play_song(hosted, &map).await,
+                    Ok(map) => {
+                        self.change_show(hosted, "", |s, now, lights| {
+                            light_song(s, &map, now, lights).map(|_| true)
+                        })
+                        .await
+                    }
                     Err(e) => (false, format!("The track's map is not one: {e}")),
                 }
             }
@@ -348,8 +461,8 @@ impl Runtime {
             },
             "lights_follow" => {
                 let on = args.get("music").and_then(Value::as_bool).unwrap_or(true);
+                hosted.with_sim(|s| s.lights.following = on);
                 if on {
-                    follow_world(Some(hosted.id().to_string()));
                     return (
                         true,
                         "The lights follow the music now: a DJ's track as the decks know it, \
@@ -357,15 +470,7 @@ impl Runtime {
                             .into(),
                     );
                 }
-                follow_world(None);
-                let (_, line) = send(
-                    self.agents().as_ref(),
-                    BridgeCall::ShowStop {
-                        transition: Transition::Fade(4.0),
-                    },
-                    false,
-                )
-                .await;
+                let (_, line) = self.stop_show(hosted, Transition::Fade(4.0)).await;
                 (
                     true,
                     format!("The lights no longer follow the music. {line}"),
@@ -376,128 +481,97 @@ impl Runtime {
         }
     }
 
-    /// Light a DJ's track from its map: an ask for every section, replacing
-    /// what was scheduled from its first.
-    async fn play_song(&self, hosted: &Hosted, map: &SongMap) -> (bool, String) {
-        let plan = match arrange(map) {
-            Ok(p) => p,
-            Err(why) => return (false, format!("The track cannot be lit: {why}")),
-        };
-        let from = plan.iter().find_map(|p| match p.when {
-            When::At { ms } => Some(ms),
-            _ => None,
-        });
-        *MOOD.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        self.show(hosted, plan, from).await
-    }
-
-    /// Light the room to live music's `mood` — unless it has not moved from
-    /// the one the room is lit to.
+    /// Light the room to live music's `mood`, unless it has not moved.
     async fn play_mood(&self, hosted: &Hosted, mood: Mood) -> (bool, String) {
-        let was = MOOD.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        if was.as_ref().is_some_and(|w| !moved(w, &mood)) && pinned().is_some() {
-            return (true, "The music has not moved: the look stays.".into());
-        }
-        let ask = match for_mood(&mood, unix_ms() as u64) {
-            Ok(a) => a,
-            Err(why) => return (false, why),
-        };
-        let (ok, line) = self.show(hosted, vec![ask], None).await;
-        if ok {
-            *MOOD.lock().unwrap_or_else(|e| e.into_inner()) = Some(mood);
-        }
-        (ok, line)
+        self.change_show(hosted, UNMOVED, |s, now, lights| {
+            light_mood(s, mood.clone(), now, lights)
+        })
+        .await
     }
-}
 
-/// The world whose lights follow the music, if any do.
-static FOLLOWING: Mutex<Option<String>> = Mutex::new(None);
+    /// Hand the room back by `t`; nothing to hand back when no show plays.
+    pub(super) async fn stop_show(&self, hosted: &Hosted, t: Transition) -> (bool, String) {
+        if hosted.sim(|s| s.lights.playing.is_none()) {
+            return (true, "No show is playing.".into());
+        }
+        self.change_show(hosted, "", |s, now, _| hand_back(s, now, t).map(|_| true))
+            .await
+    }
 
-fn follow_world(world: Option<String>) {
-    *FOLLOWING.lock().unwrap_or_else(|e| e.into_inner()) = world;
-}
-
-fn following() -> Option<String> {
-    FOLLOWING.lock().unwrap_or_else(|e| e.into_inner()).clone()
-}
-
-/// What the DJ's side is asked on: the music now.
-pub const SONG_TOPIC: &str = "dj/song";
-
-/// How often the music is asked after while the lights follow it.
-pub const FOLLOW_EVERY: Duration = Duration::from_secs(2);
-
-/// How long the DJ's side is given to answer.
-const FOLLOW_WAIT: Duration = Duration::from_secs(3);
-
-/// The feed an answer on [`SONG_TOPIC`] carries; `None` for one that is no
-/// feed.
-pub fn feed_of(answer: &Value) -> Option<Feed> {
-    serde_json::from_value(answer.clone()).ok()
-}
-
-/// Follow the music while a world's lights are set to: ask the DJ's side
-/// what plays every [`FOLLOW_EVERY`], arrange a track when it is new or has
-/// moved on its grid, play live music's mood when it moves, and hand the
-/// room back once the music stops. Asks nothing while nothing follows.
-pub async fn follow(rt: Arc<Runtime>, member: Arc<AppMember>) {
-    let mut tick = interval(FOLLOW_EVERY);
-    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let mut last: Option<SongMap> = None;
-    let mut lit = false;
-    loop {
-        tick.tick().await;
-        if rt.stopping() {
+    /// Keep world `hosted`'s show: forget what the room can no longer see,
+    /// send it to the agent owning the lights — which takes it over when the
+    /// last owner is gone — and clear it once it has run out and been sent.
+    async fn keep_show(&self, hosted: &Hosted) {
+        let now = unix_ms();
+        // Written only when something passes out of sight: a show held
+        // steady is no change to the world.
+        let Some((passed, ran_out)) = hosted.sim(|s| {
+            let p = s.lights.playing.as_ref()?;
+            Some((
+                p.timeline.current(now).is_some_and(|i| i >= 2),
+                p.timeline.done(now),
+            ))
+        }) else {
+            return;
+        };
+        if passed {
+            hosted.with_sim(|s| s.lights.prune(now));
+        }
+        let lit = match self.placed(hosted) {
+            Ok(l) => l,
+            Err(why) => {
+                tracing::debug!("lights: the show cannot be kept: {why}");
+                return;
+            }
+        };
+        let (ok, line) = self.send_show(hosted, &lit).await;
+        if !ok {
+            tracing::debug!("lights: the show was not taken: {line}");
             return;
         }
-        let Some(world) = following() else {
-            last = None;
-            lit = false;
-            continue;
-        };
-        let Some(hosted) = rt.hosted.get(&world) else {
-            continue;
-        };
+        if ran_out {
+            hosted.with_sim(|s| s.lights.end(now));
+            tracing::info!("lights: the show ran out and the room is put back");
+        }
+    }
+
+    /// Ask the DJ's side what plays and light it, for world `hosted`, whose
+    /// lights follow the music.
+    async fn follow_music(&self, hosted: &Hosted, member: &AppMember) {
         let id = format!("{:x}", unix_ms() as u64);
         let reply = format!("{SONG_TOPIC}/result/{id}");
-        let answer = match ask(&member, SONG_TOPIC, json!({"id": id}), &reply, FOLLOW_WAIT).await {
+        let answer = match ask(member, SONG_TOPIC, json!({"id": id}), &reply, FOLLOW_WAIT).await {
             Ok(a) => a,
             Err(e) => {
                 tracing::debug!("lights: the music could not be asked after: {e:?}");
-                continue;
+                return;
             }
         };
+        let (song, mood) = hosted.sim(|s| {
+            let p = s.lights.playing.as_ref();
+            (
+                p.and_then(|p| p.song.clone()),
+                p.and_then(|p| p.mood.clone()),
+            )
+        });
         match feed_of(&answer) {
-            Some(Feed::Song { song }) => {
-                if new_song(last.as_ref(), &song) {
-                    let (ok, line) = rt.play_song(&hosted, &song).await;
-                    tracing::info!(ok, track = ?song.track, "lights: a track arranged: {line}");
-                    if ok {
-                        last = Some(song);
-                        lit = true;
-                    }
-                }
+            Some(Feed::Song { song: now }) if new_song(song.as_ref(), &now) => {
+                let (ok, line) = self
+                    .change_show(hosted, "", |s, at, lights| {
+                        light_song(s, &now, at, lights).map(|_| true)
+                    })
+                    .await;
+                tracing::info!(ok, track = ?now.track, "lights: a track arranged: {line}");
             }
-            Some(Feed::Mood { mood }) => {
-                last = None;
-                let (ok, line) = rt.play_mood(&hosted, mood).await;
-                if ok && !line.starts_with("The music has not moved") {
+            Some(Feed::Song { .. }) => {}
+            Some(Feed::Mood { mood: heard }) => {
+                let (ok, line) = self.play_mood(hosted, heard).await;
+                if ok && line != UNMOVED {
                     tracing::info!("lights: the room's music moved: {line}");
                 }
-                lit |= ok;
             }
-            Some(Feed::Silent) if lit => {
-                last = None;
-                lit = false;
-                *MOOD.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                let (_, line) = send(
-                    rt.agents().as_ref(),
-                    BridgeCall::ShowStop {
-                        transition: Transition::Fade(4.0),
-                    },
-                    false,
-                )
-                .await;
+            Some(Feed::Silent) if song.is_some() || mood.is_some() => {
+                let (_, line) = self.stop_show(hosted, Transition::Fade(4.0)).await;
                 tracing::info!("lights: the music stopped: {line}");
             }
             Some(Feed::Silent) => {}
@@ -506,13 +580,57 @@ pub async fn follow(rt: Arc<Runtime>, member: Arc<AppMember>) {
     }
 }
 
+/// The feed an answer on [`SONG_TOPIC`] carries; `None` for one that is no
+/// feed.
+pub fn feed_of(answer: &Value) -> Option<Feed> {
+    serde_json::from_value(answer.clone()).ok()
+}
+
+/// Keep every show of the worlds this member holds: every [`KEEP_EVERY`],
+/// each world's show is sent to the agent owning its lights, and while a
+/// world's lights follow the music, the music is asked after and lit.
+pub async fn keep(rt: Arc<Runtime>, member: Arc<AppMember>) {
+    let mut tick = interval(KEEP_EVERY);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        tick.tick().await;
+        if rt.stopping() {
+            return;
+        }
+        for world in rt.hosted.ids() {
+            if !rt.standing.role(&world).is_authority() {
+                continue;
+            }
+            let Some(hosted) = rt.hosted.get(&world) else {
+                continue;
+            };
+            if hosted.sim(|s| s.lights.following) {
+                rt.follow_music(&hosted, &member).await;
+            }
+            rt.keep_show(&hosted).await;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
+    use effector_bridge::show::arrange::SectionMap;
+    use std::collections::BTreeMap;
 
     fn args(v: Value) -> Map<String, Value> {
         v.as_object().unwrap().clone()
+    }
+
+    fn room() -> Vec<Light> {
+        (0..4)
+            .map(|i| Light {
+                name: format!("wiz_{i}"),
+                angle: f64::from(i) * 90.0,
+                depth: f64::from(i) / 4.0,
+                run: "lounge".into(),
+            })
+            .collect()
     }
 
     /// **A play is a score or a library script, with its when, repeat and
@@ -562,6 +680,9 @@ mod tests {
             (1.0, Some(78.0), Some("R&B"))
         );
         assert!(mood_of(&args(json!({"bpm": 78}))).is_err());
+        let carried = mood_of(&args(json!({"energy": " 0.75 ", "bpm": 124}))).unwrap();
+        assert_eq!((carried.energy, carried.bpm), (0.75, Some(124.0)));
+        assert!(mood_of(&args(json!({"energy": "loud"}))).is_err());
     }
 
     /// **The DJ's answer is its feed**: a track, a mood or silence; anything
@@ -582,15 +703,6 @@ mod tests {
         );
     }
 
-    /// **Following is set for one world, or none.**
-    #[test]
-    fn following_is_one_world_or_none() {
-        follow_world(Some("moon".into()));
-        assert_eq!(following().as_deref(), Some("moon"));
-        follow_world(None);
-        assert_eq!(following(), None);
-    }
-
     /// **The library lists every script with what it is for.**
     #[test]
     fn the_library_lists_every_script() {
@@ -598,5 +710,109 @@ mod tests {
         assert!(l.starts_with(&format!("The library's {} scripts:\n", ALL.len())));
         assert!(l.contains("- handback (outro; any music; once): "));
         assert_eq!(l.lines().count(), ALL.len() + 1);
+    }
+
+    /// **A mood lights the room and is kept with the show; one that has not
+    /// moved changes nothing; one that moved interrupts it.**
+    #[test]
+    fn a_mood_is_lit_once_until_it_moves() {
+        let mut s = LightShow::default();
+        let calm = Mood {
+            bpm: Some(80.0),
+            energy: 0.2,
+            genre: Some("R&B".into()),
+            key: None,
+        };
+        assert_eq!(light_mood(&mut s, calm.clone(), 1_000.0, &room()), Ok(true));
+        let p = s.playing.clone().unwrap();
+        assert_eq!(p.mood, Some(calm.clone()));
+        assert_eq!(p.timeline.cues().len(), 1);
+        assert_eq!(light_mood(&mut s, calm, 3_000.0, &room()), Ok(false));
+        assert_eq!(
+            s.playing.as_ref().unwrap().timeline.cues().len(),
+            1,
+            "unmoved"
+        );
+        let peak = Mood {
+            bpm: Some(128.0),
+            energy: 0.9,
+            genre: Some("house".into()),
+            key: None,
+        };
+        assert_eq!(light_mood(&mut s, peak, 5_000.0, &room()), Ok(true));
+        let p = s.playing.as_ref().unwrap();
+        assert_eq!(
+            p.timeline.cues().len(),
+            2,
+            "the peak look interrupts the calm one"
+        );
+        assert!(p.timeline.playing(5_000.0).is_some());
+    }
+
+    /// **A track is lit section by section, replacing what was scheduled from
+    /// its first beat, and kept with the show.**
+    #[test]
+    fn a_track_replaces_what_was_scheduled() {
+        let mut s = LightShow::default();
+        let map = |first: f64| SongMap {
+            bpm: 120.0,
+            first_beat_ms: first,
+            genre: Some("house".into()),
+            key: Some("8A".into()),
+            track: Some("one".into()),
+            transitions: BTreeMap::new(),
+            sections: vec![
+                SectionMap {
+                    kind: "intro".into(),
+                    beat: 0.0,
+                    beats: Some(16.0),
+                    energy: None,
+                    transition: None,
+                },
+                SectionMap {
+                    kind: "drop".into(),
+                    beat: 16.0,
+                    beats: Some(16.0),
+                    energy: None,
+                    transition: None,
+                },
+            ],
+        };
+        light_song(&mut s, &map(10_000.0), 0.0, &room()).unwrap();
+        let first = s.playing.as_ref().unwrap().timeline.cues().len();
+        assert!(first >= 2, "a cue a section");
+        light_song(&mut s, &map(10_000.0), 1_000.0, &room()).unwrap();
+        assert_eq!(
+            s.playing.as_ref().unwrap().timeline.cues().len(),
+            first,
+            "the same track again replaces itself"
+        );
+        assert_eq!(s.playing.as_ref().unwrap().song, Some(map(10_000.0)));
+    }
+
+    /// **A stop needs a show, and hands the room back from its instant.**
+    #[test]
+    fn a_stop_hands_the_room_back() {
+        let mut s = LightShow::default();
+        assert_eq!(
+            hand_back(&mut s, 0.0, Transition::Cut),
+            Err("No show is playing.".into())
+        );
+        light_mood(
+            &mut s,
+            Mood {
+                bpm: None,
+                energy: 0.5,
+                genre: None,
+                key: None,
+            },
+            0.0,
+            &room(),
+        )
+        .unwrap();
+        hand_back(&mut s, 1_000.0, Transition::Cut).unwrap();
+        let p = s.playing.as_ref().unwrap();
+        assert_eq!(p.mood, None);
+        assert!(p.timeline.done(1_000.0));
     }
 }

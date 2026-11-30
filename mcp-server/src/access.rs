@@ -135,8 +135,6 @@ pub const TOOLS: &[(&str, Access)] = &[
     ("zenj_said", Write),
     ("zenj_midnight", Write),
     ("zenj_energy", Write),
-    ("lights_scene", Write),
-    ("lights_house", Write),
 ];
 
 /// What a refused write is answered in a private conversation.

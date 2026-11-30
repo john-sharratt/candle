@@ -444,6 +444,10 @@ impl Runtime {
                 )
             }
             (Kind::Lights, tool) if is_show(tool) => self.light_show(hosted, act).await,
+            // ── the decks ─────────────────────────────────────────────────
+            (Kind::Decks, tool) if terminal::acts::DECKS_ACTS.contains(&tool) => {
+                self.decks(hosted, act).await
+            }
             (Kind::Lights, tool) if profile_act(tool).is_some_and(|(p, _)| p == "wiz") => {
                 let (_, action) = profile_act(tool).expect("just checked");
                 let Some(which) = text(&act.args, "device") else {

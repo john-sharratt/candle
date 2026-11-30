@@ -68,7 +68,7 @@ pub fn decks_act(mode: Mode) -> &'static str {
 }
 
 /// Ask `zenj`, through `member`'s gateways, to open or close rekordbox.
-async fn ask_decks(member: Option<Arc<AppMember>>, act: &str) -> Decks {
+pub async fn ask_decks(member: Option<Arc<AppMember>>, act: &str) -> Decks {
     let Some(member) = member else {
         return Decks::Unreached("this member is in no cluster, so zenj cannot be asked".into());
     };

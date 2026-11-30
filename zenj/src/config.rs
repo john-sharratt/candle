@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::net::{IpAddr, SocketAddrV4};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone};
@@ -103,24 +103,6 @@ pub struct ScreenCfg {
     pub latency_ms: f64,
 }
 
-/// The lights (§9, `docs/house_lights.md`).
-#[derive(Debug, Clone, Deserialize)]
-pub struct LightsCfg {
-    /// The room's plan, the mind's `house/front-room/room.json`, in the
-    /// agent's checkout of the mind; with no file, no bulbs.
-    pub plan: PathBuf,
-    /// The file holding the home's WiZ key — the `udp_signing_key` of the
-    /// WiZ app's local-integration export — which every change is signed
-    /// with. Kept on the machine, never in a repository.
-    pub key_file: PathBuf,
-    /// Where the bulbs are asked for: the house's broadcast address on WiZ's
-    /// port.
-    pub find: Vec<SocketAddrV4>,
-    /// How late a bulb shows what it is sent past the network, in
-    /// milliseconds; the network's share is measured per bulb from its polls.
-    pub lead_ms: f64,
-}
-
 #[derive(Debug, Clone, Deserialize)]
 pub struct ScreensCfg {
     /// The MilkDrop presets the scenes are drawn from.
@@ -154,7 +136,6 @@ pub struct Config {
     pub audio_device: String,
     pub zen: ZenCfg,
     pub screens: ScreensCfg,
-    pub lights: LightsCfg,
 }
 
 impl Config {
@@ -253,8 +234,6 @@ mod tests {
             c.state.join("nights").join("2026-12-31.jsonl")
         );
         assert!(!c.midi.combos.zenj.is_empty() && !c.midi.combos.assist.is_empty());
-        assert!(c.lights.plan.ends_with("house/front-room/room.json"));
-        assert_eq!(c.lights.find, ["192.168.1.255:38899".parse().unwrap()]);
     }
 
     #[test]

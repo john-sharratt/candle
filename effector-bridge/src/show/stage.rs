@@ -1,16 +1,31 @@
-//! The house's show, live on the machine that plays it
-//! (`docs/house_lights.md` §6.9): a conductor ([`super::conductor`]) the asks
-//! go to, and a thread of its own sending what it draws to the bulbs.
+//! The house's show, live on the agent that owns the lights
+//! (`docs/house_lights.md` §2, §6.9): the world's [`Show`] — its timeline,
+//! version and before-reading — drawn on the room ([`super::conductor`]) by a
+//! thread of its own, sending each bulb only its changes.
 //!
-//! The first ask reads every bulb and begins the thread; later asks join the
-//! timeline it plays — now, interrupting, queued or at an instant — each
-//! with its transition. Every [`TICK`] the thread draws the instant and sends
-//! each light only a change, so no bulb is asked more often than the room's
-//! bulbs keep up with; a keyed moment is sent at once and again. When the
-//! timeline runs out, or is stopped, every bulb that said what it showed is
-//! put back, and the stage is free for the next show.
+//! **The stage keeps nothing the world does not.** Each call hands it the
+//! whole show, and it plays the newest version it has been handed, refusing an
+//! older one: an owner that comes back after another took over cannot play over
+//! it. The first show it is handed reads every bulb unless the world already
+//! holds the reading, and answers with it for the world to keep; a stage taking
+//! over a show is handed the reading and never reads the show's own colours as
+//! the room's. A reading is kept by light, so a show whose lights change keeps
+//! each light's own. Every [`TICK`] the thread draws the instant and sends each
+//! light only a change, so no bulb is asked more often than the room's bulbs
+//! keep up with; a keyed moment is sent at once and again. When the timeline
+//! runs out every bulb that said what it showed is put back from the world's
+//! reading. A stage handed back ([`Stage::hand_back`]) stops sending at once
+//! and puts nothing back: the show goes on from the next owner.
+//!
+//! **One thread plays a stage's show.** Each show begun is a generation of
+//! its own; a thread whose generation is no longer the stage's stops without
+//! sending, so a show begun just after one was handed back is never drawn
+//! twice. A thread putting the room back keeps the show until it has, and a
+//! newer timeline handed it meanwhile plays on from the same thread.
 
+use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, SocketAddrV4};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -20,12 +35,10 @@ use serde::{Deserialize, Serialize};
 use crate::proto::wiz::{Pilot, SigningKey, PORT};
 use crate::scope::{in_house, LocalNet};
 
-use super::arrange::Planned;
-use super::conductor::{Conductor, Script};
+use super::conductor::{Conductor, Drawings};
 use super::light::Light;
 use super::player::{restore, Played, Wire, AGAIN};
-use super::score::parse;
-use super::transition::Transition;
+use super::timeline::Timeline;
 
 /// How often the room is drawn and sent: a light is changed at most this
 /// often — under the 17 a second the room's bulbs were measured at.
@@ -40,6 +53,51 @@ pub struct Placed {
     pub address: String,
 }
 
+/// What each light's bulb showed before a show, by the light's name; a light
+/// whose bulb did not say is not in it.
+pub type Reading = BTreeMap<String, Pilot>;
+
+/// A show as the world keeps it, handed whole to the agent that owns the
+/// lights.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Show {
+    /// The world whose lights these are.
+    pub world: String,
+    /// One above the version before it: an owner refuses an older one.
+    pub version: u64,
+    pub lights: Vec<Placed>,
+    pub timeline: Timeline,
+    /// The room before the show began; `None` until it has been read.
+    #[serde(default)]
+    pub before: Option<Reading>,
+}
+
+/// The key a show's changes are signed with, as a call hands it over.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Key {
+    /// The house's: a key, or none for bulbs that take a change unsigned.
+    Given(Option<SigningKey>),
+    /// Not sent: the one the stage already holds.
+    Kept,
+}
+
+/// What a stage made of a show it was handed.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Taken {
+    /// The line a caller reads: what plays and what follows.
+    pub line: String,
+    /// The room as this call read it before the show began, for the world to
+    /// keep; only when this call read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Reading>,
+    /// The stage plays no show and was handed no key: hand it the house's.
+    #[serde(default)]
+    pub needs_key: bool,
+    /// The timeline had run out: the room is put back and nothing plays.
+    #[serde(default)]
+    pub ended: bool,
+}
+
 /// The time on the stage's clock: Unix milliseconds, the clock a DJ feed's
 /// instants are on.
 pub fn now_ms() -> f64 {
@@ -48,22 +106,45 @@ pub fn now_ms() -> f64 {
         .map_or(0.0, |d| d.as_secs_f64() * 1_000.0)
 }
 
+/// `heard`, each bulb's answer in `names`' order, as a reading by light.
+fn keyed(names: &[String], heard: Vec<Option<Pilot>>) -> Reading {
+    names
+        .iter()
+        .zip(heard)
+        .filter_map(|(n, p)| Some((n.clone(), p?)))
+        .collect()
+}
+
+/// `reading` in `names`' order: what each light goes back to.
+fn in_order(reading: &Reading, names: &[String]) -> Vec<Option<Pilot>> {
+    names.iter().map(|n| reading.get(n).copied()).collect()
+}
+
 struct Live {
+    generation: u64,
+    world: String,
+    version: u64,
+    names: Vec<String>,
+    bulbs: Vec<SocketAddrV4>,
+    timeline: Timeline,
     conductor: Conductor,
-    lights: Vec<Light>,
+    drawings: Drawings,
+    before: Reading,
+    key: Option<SigningKey>,
 }
 
 /// A stage: at most one show at a time, live while its timeline lasts.
 #[derive(Default)]
 pub struct Stage {
     live: Arc<Mutex<Option<Live>>>,
+    generations: AtomicU64,
 }
 
 fn lock(m: &Mutex<Option<Live>>) -> MutexGuard<'_, Option<Live>> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The machine's stage, which the agent's asks go to.
+/// The machine's stage, which the owner's calls go to.
 pub fn stage() -> &'static Stage {
     static STAGE: OnceLock<Stage> = OnceLock::new();
     STAGE.get_or_init(Stage::default)
@@ -100,170 +181,221 @@ fn seconds(ms: f64) -> String {
     format!("{:.0} s", (ms / 1_000.0).max(0.0))
 }
 
-impl Stage {
-    /// Take `asks` onto the show on `placed`'s lights, signing with `key`,
-    /// beginning the show when none plays; everything scheduled at or after
-    /// `clear_from` is let go first. `ended` is told how the show came out
-    /// once the room is put back. The line a caller reads, or why it was
-    /// refused — nothing is taken when anything is wrong.
-    pub fn ask(
-        &self,
-        placed: &[Placed],
-        key: Option<SigningKey>,
-        nets: &[LocalNet],
-        asks: &[Planned],
-        clear_from: Option<f64>,
-        ended: impl FnOnce(Result<Played, String>) + Send + 'static,
-    ) -> Result<String, String> {
-        if placed.is_empty() {
-            return Err("the show has no lights to play on".into());
-        }
-        let bulbs = addresses(placed, nets)?;
-        let lights = placed.iter().map(|p| p.light.clone()).collect();
-        self.play(lights, bulbs, key, asks, clear_from, ended)
-    }
-
-    /// [`Self::ask`] on bulbs already found.
-    pub fn play(
-        &self,
-        lights: Vec<Light>,
-        bulbs: Vec<SocketAddrV4>,
-        key: Option<SigningKey>,
-        asks: &[Planned],
-        clear_from: Option<f64>,
-        ended: impl FnOnce(Result<Played, String>) + Send + 'static,
-    ) -> Result<String, String> {
-        if asks.is_empty() {
-            return Err("nothing was asked to play".into());
-        }
-        let scripts = asks
-            .iter()
-            .map(|a| {
-                let score = parse(&a.score).map_err(|e| format!("{}: {e}", a.name))?;
-                Script::new(&a.name, &score, &lights).map_err(|e| format!("{}: {e}", a.name))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let now = now_ms();
-        let mut live = lock(&self.live);
-        let begins = live.is_none();
-        if let Some(l) = live.as_ref() {
-            let names = |ls: &[Light]| ls.iter().map(|l| l.name.clone()).collect::<Vec<_>>();
-            if names(&l.lights) != names(&lights) {
-                return Err("a show is playing on other lights: stop it first".into());
-            }
-        }
-        let l = live.get_or_insert_with(|| Live {
-            conductor: Conductor::new(lights.len()),
-            lights: lights.clone(),
-        });
-        if let Some(from) = clear_from {
-            l.conductor.clear_from(from.max(now));
-        }
-        let mut said = Vec::new();
-        for (a, s) in asks.iter().zip(scripts) {
-            let at = l.conductor.ask(now, s, a.when, a.repeat, a.transition);
-            said.push(match at - now {
-                d if d <= 1.0 => format!("{} now", a.name),
-                d => format!("{} in {}", a.name, seconds(d)),
-            });
-        }
-        drop(live);
-        if begins {
-            let live = Arc::clone(&self.live);
-            let spawned = thread::Builder::new()
-                .name("light-show".into())
-                .spawn(move || {
-                    let came = run(&live, &bulbs, key.as_ref());
-                    ended(came);
-                });
-            if let Err(e) = spawned {
-                *lock(&self.live) = None;
-                return Err(format!("the show could not be begun: {e}"));
-            }
-        }
-        let n = lights.len();
-        Ok(format!(
-            "Playing on {n} lights: {}. Every light goes back to how it was when the show ends.",
-            said.join("; ")
-        ))
-    }
-
-    /// Hand the room back by `transition`; refused when nothing plays.
-    pub fn stop(&self, transition: Transition) -> Result<String, String> {
-        let mut live = lock(&self.live);
-        let Some(l) = live.as_mut() else {
-            return Err("no show is playing".into());
-        };
-        l.conductor.stop(now_ms(), transition);
-        Ok("The show is ending: the room goes back to how it was.".into())
-    }
-
-    /// What plays and what waits, in a line.
-    pub fn status(&self) -> String {
-        let live = lock(&self.live);
-        let Some(l) = live.as_ref() else {
-            return "No show is playing.".into();
-        };
-        let now = now_ms();
-        let playing = l
-            .conductor
-            .frame(now)
-            .and_then(|f| f.playing)
-            .unwrap_or_else(|| "nothing yet".into());
-        let queued: Vec<String> = l
-            .conductor
-            .queued(now)
-            .into_iter()
-            .map(|(name, at)| format!("{name} in {}", seconds(at - now)))
-            .collect();
-        match queued.is_empty() {
-            true => format!("Playing {playing}; nothing queued."),
-            false => format!("Playing {playing}; then {}.", queued.join(", ")),
-        }
-    }
-
-    /// Whether a show is live.
-    pub fn playing(&self) -> bool {
-        lock(&self.live).is_some()
+/// What `timeline` plays at `now` and what follows, in a line.
+pub fn said(timeline: &Timeline, now: f64) -> String {
+    let playing = timeline.playing(now).unwrap_or("nothing yet");
+    let queued: Vec<String> = timeline
+        .queued(now)
+        .into_iter()
+        .map(|(name, at)| format!("{name} in {}", seconds(at - now)))
+        .collect();
+    match queued.is_empty() {
+        true => format!("Playing {playing}; nothing queued."),
+        false => format!("Playing {playing}; then {}.", queued.join(", ")),
     }
 }
 
-/// Draw and send the live show until its timeline runs out, then put the
-/// room back.
-fn run(
-    live: &Mutex<Option<Live>>,
-    bulbs: &[SocketAddrV4],
-    key: Option<&SigningKey>,
-) -> Result<Played, String> {
-    let opened = Wire::open(key).and_then(|w| {
-        let before = w.before(bulbs)?;
-        Ok((w, before))
-    });
-    let (mut wire, before) = match opened {
-        Ok(o) => o,
-        Err(e) => {
-            *lock(live) = None;
-            return Err(e.to_string());
+impl Stage {
+    /// Play `show`, signing with `key`, on the house's network `nets`:
+    /// begun when nothing plays, the playing show replaced by it when it is
+    /// as new or newer. `ended` is told how a show this call began came out,
+    /// once its thread stops. Refused — nothing taken — when anything in it is
+    /// wrong, when it is older than the one playing, or when another world's
+    /// show plays here.
+    pub fn take(
+        &self,
+        show: Show,
+        key: Key,
+        nets: &[LocalNet],
+        ended: impl FnOnce(Result<Played, String>) + Send + 'static,
+    ) -> Result<Taken, String> {
+        if show.lights.is_empty() {
+            return Err("the show has no lights to play on".into());
         }
-    };
-    let mut last: Vec<Option<Pilot>> = vec![None; bulbs.len()];
+        let bulbs = addresses(&show.lights, nets)?;
+        self.take_on(show, key, bulbs, ended)
+    }
+
+    /// [`Self::take`] on `bulbs` already found, one for each of the show's
+    /// lights. The bulbs are read and put back with the stage unlocked, so a
+    /// hand-back never waits on the network.
+    pub fn take_on(
+        &self,
+        show: Show,
+        key: Key,
+        bulbs: Vec<SocketAddrV4>,
+        ended: impl FnOnce(Result<Played, String>) + Send + 'static,
+    ) -> Result<Taken, String> {
+        let lights: Vec<Light> = show.lights.iter().map(|p| p.light.clone()).collect();
+        let names: Vec<String> = lights.iter().map(|l| l.name.clone()).collect();
+        let now = now_ms();
+        let key = {
+            let mut live = lock(&self.live);
+            if let Some(l) = live.as_mut() {
+                return Self::update(l, show, key, bulbs, &lights, names, now);
+            }
+            match key {
+                Key::Given(k) => k,
+                Key::Kept => {
+                    return Ok(Taken {
+                        line: "No show plays here and no key came with it: send the house's key."
+                            .into(),
+                        needs_key: true,
+                        ..Taken::default()
+                    })
+                }
+            }
+        };
+        let mut drawings = Drawings::default();
+        let conductor = Conductor::draw(&show.timeline, &lights, &mut drawings)?;
+        let mut wire = Wire::open(key).map_err(|e| e.to_string())?;
+        if show.timeline.done(now) {
+            // Over before it reached this stage: the room is put back from
+            // the world's reading, and nothing begins.
+            let restored = show
+                .before
+                .as_ref()
+                .map_or(0, |b| restore(&mut wire, &bulbs, &in_order(b, &names)));
+            return Ok(Taken {
+                line: format!("The show has ended: {restored} lights are as they were before it."),
+                ended: true,
+                ..Taken::default()
+            });
+        }
+        let (before, read) = match &show.before {
+            Some(b) => (b.clone(), None),
+            None => {
+                let heard = wire.before(&bulbs).map_err(|e| e.to_string())?;
+                let b = keyed(&names, heard);
+                (b.clone(), Some(b))
+            }
+        };
+        let mut live = lock(&self.live);
+        if live.is_some() {
+            // Another call began a show while the bulbs were read: this one
+            // joins it.
+            drop(live);
+            let joined = Show {
+                before: Some(before),
+                ..show
+            };
+            let taken = self.take_on(joined, Key::Given(key), bulbs, ended)?;
+            return Ok(Taken {
+                before: read,
+                ..taken
+            });
+        }
+        let generation = self.generations.fetch_add(1, Ordering::SeqCst) + 1;
+        let line = said(&show.timeline, now);
+        *live = Some(Live {
+            generation,
+            world: show.world,
+            version: show.version,
+            names,
+            bulbs,
+            timeline: show.timeline,
+            conductor,
+            drawings,
+            before,
+            key,
+        });
+        drop(live);
+        let playing = Arc::clone(&self.live);
+        let spawned = thread::Builder::new()
+            .name("light-show".into())
+            .spawn(move || ended(run(&playing, wire, generation)));
+        if let Err(e) = spawned {
+            *lock(&self.live) = None;
+            return Err(format!("the show could not be begun: {e}"));
+        }
+        Ok(Taken {
+            line,
+            before: read,
+            ..Taken::default()
+        })
+    }
+
+    /// The playing show `l` replaced by `show`, when it is the same world's
+    /// and no older.
+    fn update(
+        l: &mut Live,
+        show: Show,
+        key: Key,
+        bulbs: Vec<SocketAddrV4>,
+        lights: &[Light],
+        names: Vec<String>,
+        now: f64,
+    ) -> Result<Taken, String> {
+        if l.world != show.world {
+            return Err(format!(
+                "the lights of {} are played here: {}'s cannot be",
+                l.world, show.world
+            ));
+        }
+        if show.version < l.version {
+            return Err(format!(
+                "version {} is older than the {} playing",
+                show.version, l.version
+            ));
+        }
+        l.conductor = Conductor::draw(&show.timeline, lights, &mut l.drawings)?;
+        l.version = show.version;
+        l.names = names;
+        l.bulbs = bulbs;
+        l.timeline = show.timeline;
+        if let Some(b) = show.before {
+            l.before = b;
+        }
+        if let Key::Given(k) = key {
+            l.key = k;
+        }
+        Ok(Taken {
+            line: said(&l.timeline, now),
+            ..Taken::default()
+        })
+    }
+
+    /// Stop playing at once, putting nothing back — the lights are another
+    /// owner's from now on. The world whose show it was, if one played.
+    pub fn hand_back(&self) -> Option<String> {
+        lock(&self.live).take().map(|l| l.world)
+    }
+
+    /// The world whose show plays here, if one does.
+    pub fn playing(&self) -> Option<String> {
+        lock(&self.live).as_ref().map(|l| l.world.clone())
+    }
+}
+
+/// Draw and send generation `generation`'s show until its timeline runs out,
+/// then put the room back; or until it is handed back or replaced by a show
+/// of another generation, putting nothing back.
+fn run(live: &Mutex<Option<Live>>, mut wire: Wire, generation: u64) -> Result<Played, String> {
+    let mut last: Vec<Option<Pilot>> = Vec::new();
     let mut last_key = None;
     let mut frames = 0;
     loop {
         let t = now_ms();
-        let (frame, done) = {
-            let mut guard = lock(live);
-            let Some(l) = guard.as_mut() else {
-                break;
+        let (frame, done, bulbs, before) = {
+            let guard = lock(live);
+            let Some(l) = guard.as_ref().filter(|l| l.generation == generation) else {
+                return Ok(Played {
+                    frames,
+                    sent: wire.sent,
+                    restored: 0,
+                });
             };
-            let frame = l.conductor.frame(t);
-            let done = l.conductor.done(t);
-            l.conductor.prune(t);
-            if done {
-                *guard = None;
-            }
-            (frame, done)
+            wire.set_key(l.key);
+            (
+                l.conductor.frame(t),
+                l.timeline.done(t),
+                l.bulbs.clone(),
+                in_order(&l.before, &l.names),
+            )
         };
+        if last.len() != bulbs.len() {
+            last = vec![None; bulbs.len()];
+        }
         if let Some(f) = frame {
             frames += 1;
             let keyed = f.key.is_some() && f.key != last_key;
@@ -287,39 +419,59 @@ fn run(
             }
         }
         if done {
-            break;
+            let restored = restore(&mut wire, &bulbs, &before);
+            let mut guard = lock(live);
+            match guard.as_ref() {
+                Some(l) if l.generation == generation && l.timeline.done(now_ms()) => {
+                    *guard = None;
+                    return Ok(Played {
+                        frames,
+                        sent: wire.sent,
+                        restored,
+                    });
+                }
+                // A newer timeline came while the room was put back: it
+                // plays on, every light sent afresh.
+                Some(l) if l.generation == generation => {
+                    last.iter_mut().for_each(|p| *p = None);
+                    last_key = None;
+                }
+                _ => {
+                    return Ok(Played {
+                        frames,
+                        sent: wire.sent,
+                        restored,
+                    })
+                }
+            }
         }
         thread::sleep(TICK);
     }
-    let restored = restore(&mut wire, bulbs, &before);
-    Ok(Played {
-        frames,
-        sent: wire.sent,
-        restored,
-    })
 }
 
 #[cfg(test)]
 mod tests {
-    use std::slice::from_ref;
     use std::sync::mpsc;
+    use std::time::Instant;
 
     use super::*;
     use crate::proto::wiz_sim::{Behaviour, SimBulb};
+    use crate::show::arrange::Planned;
     use crate::show::conductor::When;
     use crate::show::light::tests::square;
+    use crate::show::transition::Transition;
+
+    const KEY: &str = "00112233445566778899aabbccddeeff";
+
+    const WARM: Pilot = Pilot::White {
+        kelvin: 2700,
+        dimming: 80,
+    };
 
     fn house() -> Vec<LocalNet> {
         vec![LocalNet {
             own: Ipv4Addr::new(192, 168, 77, 1),
             mask: Ipv4Addr::new(255, 255, 255, 0),
-        }]
-    }
-
-    fn placed(address: &str) -> Vec<Placed> {
-        vec![Placed {
-            light: square()[0].clone(),
-            address: address.into(),
         }]
     }
 
@@ -333,65 +485,96 @@ mod tests {
         }
     }
 
+    fn show(version: u64, placed: Vec<Placed>, timeline: Timeline) -> Show {
+        Show {
+            world: "moon".into(),
+            version,
+            lights: placed,
+            timeline,
+            before: None,
+        }
+    }
+
+    fn none(_: Result<Played, String>) {}
+
+    /// **A reading is kept by light**, and given back in whatever order the
+    /// lights stand.
+    #[test]
+    fn a_reading_is_kept_by_light() {
+        let names = |ns: &[&str]| ns.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let r = keyed(
+            &names(&["a", "b", "c"]),
+            vec![Some(WARM), None, Some(Pilot::Off)],
+        );
+        assert_eq!(r.len(), 2, "the bulb that did not say is not in it");
+        assert_eq!(
+            in_order(&r, &names(&["c", "d", "a"])),
+            [Some(Pilot::Off), None, Some(WARM)]
+        );
+    }
+
     /// **A show is refused before anything plays when anything in it is
-    /// wrong**: its score, a light off the house network or at no address,
-    /// no lights, nothing asked.
+    /// wrong**: a light off the house network or at no address, no lights.
     #[test]
     fn a_wrong_show_is_refused_before_it_plays() {
         let s = Stage::default();
-        let none = |_: Result<Played, String>| {};
-        let red = ask("red", "1 bar: wash red", When::Now, true, Transition::Cut);
-        let bad = ask("bad", "4 bars: sparkle", When::Now, true, Transition::Cut);
-        assert!(s
-            .ask(
-                &placed("192.168.77.250"),
-                None,
-                &house(),
-                &[bad],
-                None,
-                none
-            )
-            .unwrap_err()
-            .starts_with("bad: line 1: `sparkle` is no layer"));
+        let one = |address: &str| {
+            vec![Placed {
+                light: square()[0].clone(),
+                address: address.into(),
+            }]
+        };
+        let given = Key::Given(None);
         assert_eq!(
-            s.ask(
-                &placed("10.9.9.9"),
-                None,
+            s.take(
+                show(1, one("10.9.9.9"), Timeline::default()),
+                given,
                 &house(),
-                from_ref(&red),
-                None,
                 none
             ),
             Err("wiz_000001 at 10.9.9.9 is not on the house network".into())
         );
         assert_eq!(
-            s.ask(
-                &placed("the hall"),
-                None,
+            s.take(
+                show(1, one("the hall"), Timeline::default()),
+                given,
                 &house(),
-                from_ref(&red),
-                None,
                 none
             ),
             Err("wiz_000001 is at no address: `the hall`".into())
         );
         assert_eq!(
-            s.ask(&[], None, &house(), &[red], None, none),
+            s.take(show(1, vec![], Timeline::default()), given, &house(), none),
             Err("the show has no lights to play on".into())
         );
-        assert_eq!(
-            s.ask(&placed("192.168.77.250"), None, &house(), &[], None, none),
-            Err("nothing was asked to play".into())
-        );
-        assert!(!s.playing());
-        assert_eq!(s.stop(Transition::Cut), Err("no show is playing".into()));
+        assert_eq!(s.playing(), None);
+    }
+
+    /// **A stage playing nothing asks for the key** when a call brings none.
+    #[test]
+    fn a_new_owner_asks_for_the_key() {
+        let s = Stage::default();
+        let placed = vec![Placed {
+            light: square()[0].clone(),
+            address: "192.168.77.250".into(),
+        }];
+        let taken = s
+            .take(
+                show(1, placed, Timeline::default()),
+                Key::Kept,
+                &house(),
+                none,
+            )
+            .unwrap();
+        assert!(taken.needs_key);
+        assert_eq!(s.playing(), None);
     }
 
     /// The harness: `n` simulated bulbs on the loopback, signed and late as
-    /// the real ones are, the first `off` of them switched off at the wall,
-    /// each warm white before the show.
-    fn bulbs(n: usize, off: usize) -> (Vec<SimBulb>, Vec<Light>, SigningKey) {
-        let key = SigningKey::parse("00112233445566778899aabbccddeeff").unwrap();
+    /// the real ones are, the first `off` switched off at the wall, each warm
+    /// white before the show; and the lights placed at them.
+    fn bulbs(n: usize, off: usize) -> (Vec<SimBulb>, Vec<Placed>, SigningKey) {
+        let key = SigningKey::parse(KEY).unwrap();
         let sims: Vec<SimBulb> = (0..n)
             .map(|i| {
                 SimBulb::start(Behaviour {
@@ -403,10 +586,6 @@ mod tests {
                 .unwrap()
             })
             .collect();
-        let warm = Pilot::White {
-            kelvin: 2700,
-            dimming: 80,
-        };
         let socket = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         for b in &sims {
             let ts = SystemTime::now()
@@ -414,7 +593,7 @@ mod tests {
                 .unwrap()
                 .as_secs();
             socket
-                .send_to(warm.signed(&key, ts).as_bytes(), b.addr())
+                .send_to(WARM.signed(&key, ts).as_bytes(), b.addr())
                 .unwrap();
         }
         for b in &sims {
@@ -423,151 +602,319 @@ mod tests {
         for b in sims.iter().take(off) {
             b.set_silent(true);
         }
-        let lights = (0..n)
-            .map(|i| Light {
-                name: format!("wiz_{i:06}"),
-                angle: i as f64 * 360.0 / n as f64,
-                depth: i as f64 / n as f64,
-                run: if i % 2 == 0 { "a".into() } else { "b".into() },
+        let placed = sims
+            .iter()
+            .enumerate()
+            .map(|(i, b)| Placed {
+                light: Light {
+                    name: format!("wiz_{i:06}"),
+                    angle: i as f64 * 360.0 / n as f64,
+                    depth: i as f64 / n as f64,
+                    run: if i % 2 == 0 { "a".into() } else { "b".into() },
+                },
+                address: b.addr().to_string(),
             })
             .collect();
-        (sims, lights, key)
+        (sims, placed, key)
     }
 
-    /// **Against simulated bulbs: a show plays, a later ask interrupts it
-    /// with its transition, a stop hands the room back — and the bulbs that
-    /// were switched off are left alone while the rest come back to how they
-    /// were.**
+    fn lights(placed: &[Placed]) -> Vec<Light> {
+        placed.iter().map(|p| p.light.clone()).collect()
+    }
+
+    /// Where each light's simulated bulb is.
+    fn at(placed: &[Placed]) -> Vec<SocketAddrV4> {
+        placed.iter().map(|p| p.address.parse().unwrap()).collect()
+    }
+
+    fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
+        let until = Instant::now() + Duration::from_secs(5);
+        while !ok() {
+            assert!(Instant::now() < until, "never: {what}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn red(now: f64, ls: &[Light], repeat: bool) -> Timeline {
+        let mut t = Timeline::default();
+        t.ask(
+            now,
+            &ask(
+                "red",
+                "tempo 200\n1 bar: wash #ff0000",
+                When::Now,
+                repeat,
+                Transition::Cut,
+            ),
+            ls,
+        )
+        .unwrap();
+        t
+    }
+
+    /// **Against simulated bulbs: a show plays, a newer version interrupts it
+    /// with its transition, an older one is refused, and a stop puts the room
+    /// back** — the bulb switched off at the wall left alone, every change
+    /// signed, and the reading answered for the world to keep.
     #[test]
-    fn a_live_show_plays_interrupts_stops_and_puts_the_room_back() {
-        let (sims, lights, key) = bulbs(4, 1);
-        let addrs: Vec<SocketAddrV4> = sims.iter().map(SimBulb::addr).collect();
+    fn a_live_show_plays_takes_newer_versions_and_puts_the_room_back() {
+        let (sims, placed, key) = bulbs(4, 1);
+        let ls = lights(&placed);
         let stage = Stage::default();
         let (tx, rx) = mpsc::channel();
-        let tx2 = tx.clone();
-        let said = stage
-            .play(
-                lights.clone(),
-                addrs.clone(),
-                Some(key),
-                &[ask(
-                    "red",
-                    "tempo 200\n1 bar: wash #ff0000",
-                    When::Now,
-                    true,
-                    Transition::Cut,
-                )],
-                None,
+        let mut t = red(now_ms(), &ls, true);
+        let taken = stage
+            .take_on(
+                show(10, placed.clone(), t.clone()),
+                Key::Given(Some(key)),
+                at(&placed),
                 move |c| tx.send(c).unwrap(),
             )
             .unwrap();
+        assert_eq!(taken.line, "Playing red; nothing queued.");
+        let read = taken.before.expect("the room read for the world");
         assert_eq!(
-            said,
-            "Playing on 4 lights: red now. Every light goes back to how it was when the show ends."
+            read.get("wiz_000000"),
+            None,
+            "the bulb that was off said nothing"
         );
-        thread::sleep(Duration::from_millis(1_800));
-        for b in &sims[1..] {
-            assert_eq!(b.light().rgb, Some((255, 0, 0)), "red on every lit bulb");
-        }
+        assert_eq!(read.get("wiz_000001"), Some(&WARM));
+        wait_for("red on every lit bulb", || {
+            sims[1..].iter().all(|b| b.light().rgb == Some((255, 0, 0)))
+        });
+        t.ask(
+            now_ms(),
+            &ask(
+                "blue",
+                "tempo 200\n1 bar: wash #0000ff",
+                When::Interrupt,
+                true,
+                Transition::Fade(2.0),
+            ),
+            &ls,
+        )
+        .unwrap();
         stage
-            .play(
-                lights.clone(),
-                addrs.clone(),
-                Some(key),
-                &[ask(
-                    "blue",
-                    "tempo 200\n1 bar: wash #0000ff",
-                    When::Interrupt,
-                    true,
-                    Transition::Fade(2.0),
-                )],
-                None,
-                move |c| tx2.send(c).unwrap(),
+            .take_on(
+                show(11, placed.clone(), t.clone()),
+                Key::Kept,
+                at(&placed),
+                none,
             )
             .unwrap();
-        assert!(stage.status().starts_with("Playing "), "{}", stage.status());
-        thread::sleep(Duration::from_millis(900));
         assert_eq!(
-            sims[2].light().rgb,
-            Some((0, 0, 255)),
-            "blue once the fade has run"
+            stage.take_on(
+                show(10, placed.clone(), t.clone()),
+                Key::Kept,
+                at(&placed),
+                none
+            ),
+            Err("version 10 is older than the 11 playing".into())
         );
+        wait_for("blue once the fade has run", || {
+            sims[2].light().rgb == Some((0, 0, 255))
+        });
         let faded = sims[2]
             .shown()
             .iter()
             .any(|s| s.light.rgb.is_some_and(|(r, _, b)| r > 0 && b > 0));
         assert!(faded, "a colour between red and blue on the way");
-        stage.stop(Transition::Cut).unwrap();
+        t.stop(now_ms(), Transition::Cut);
+        let bulbs = at(&placed);
+        stage
+            .take_on(show(12, placed, t), Key::Kept, bulbs, none)
+            .unwrap();
         let came = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
-        thread::sleep(Duration::from_millis(500));
         assert_eq!(came.restored, 3, "the three bulbs that answered");
         for b in &sims[1..] {
-            let now = b.light();
-            assert_eq!(
-                (now.kelvin, now.dimming),
-                (Some(2700), 80),
-                "back to warm white"
-            );
+            wait_for("back to warm white", || {
+                let now = b.light();
+                (now.kelvin, now.dimming) == (Some(2700), 80)
+            });
             assert!(b.refused().is_empty(), "every change signed");
         }
         assert!(
             sims[0].shown().iter().all(|s| s.light.rgb.is_none()),
             "the bulb that was off showed nothing of it"
         );
-        assert!(!stage.playing());
+        assert_eq!(stage.playing(), None);
     }
 
-    /// **A queued script follows on the bulbs, and a once-only show ends of
-    /// itself and puts the room back.**
+    /// **A show handed over goes on where it was on the next owner**: the
+    /// first stops at once and puts nothing back, the second is handed the
+    /// world's reading — never reading the show's own colours as the room's —
+    /// and it is the second that puts the room back at the end.
     #[test]
-    fn a_queued_script_follows_and_the_show_ends_of_itself() {
-        let (sims, lights, key) = bulbs(2, 0);
-        let addrs: Vec<SocketAddrV4> = sims.iter().map(SimBulb::addr).collect();
-        let stage = Stage::default();
-        let (tx, rx) = mpsc::channel();
-        stage
-            .play(
-                lights,
-                addrs,
-                Some(key),
-                &[
-                    ask(
-                        "green",
-                        "tempo 200\n1 bar: wash #00ff00",
-                        When::Now,
-                        false,
-                        Transition::Cut,
-                    ),
-                    ask(
-                        "violet",
-                        "tempo 200\n1 bar: wash #8000ff",
-                        When::Queue,
-                        false,
-                        Transition::Hit,
-                    ),
-                ],
-                None,
-                move |c| tx.send(c).unwrap(),
+    fn a_show_handed_over_goes_on_and_the_room_comes_back_from_the_worlds_reading() {
+        let (sims, placed, key) = bulbs(3, 0);
+        let ls = lights(&placed);
+        let (first, second) = (Stage::default(), Stage::default());
+        let mut t = red(now_ms(), &ls, true);
+        let taken = first
+            .take_on(
+                show(1, placed.clone(), t.clone()),
+                Key::Given(Some(key)),
+                at(&placed),
+                none,
             )
             .unwrap();
-        let came = rx.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
-        thread::sleep(Duration::from_millis(500));
-        let shown: Vec<Option<(u8, u8, u8)>> =
-            sims[0].shown().iter().map(|s| s.light.rgb).collect();
-        let g = shown
-            .iter()
-            .position(|c| *c == Some((0, 255, 0)))
-            .expect("green");
-        let w = shown
-            .iter()
-            .position(|c| *c == Some((255, 255, 255)))
-            .expect("the hit");
-        let v = shown
-            .iter()
-            .position(|c| *c == Some((128, 0, 255)))
-            .expect("violet");
-        assert!(g < w && w < v, "green, the hit, then violet: {shown:?}");
-        assert_eq!(came.restored, 2);
-        assert_eq!(sims[0].light().kelvin, Some(2700));
+        let reading = taken.before.unwrap();
+        wait_for("red", || {
+            sims.iter().all(|b| b.light().rgb == Some((255, 0, 0)))
+        });
+        assert_eq!(first.hand_back(), Some("moon".into()));
+        assert_eq!(first.playing(), None);
+        thread::sleep(Duration::from_millis(300));
+        assert!(
+            sims.iter().all(|b| b.light().rgb == Some((255, 0, 0))),
+            "handed back: the room is left as the show had it"
+        );
+        let (tx, rx) = mpsc::channel();
+        let handed = Show {
+            before: Some(reading),
+            ..show(2, placed.clone(), t.clone())
+        };
+        let took = second
+            .take_on(handed, Key::Given(Some(key)), at(&placed), move |c| {
+                tx.send(c).unwrap()
+            })
+            .unwrap();
+        assert_eq!(took.before, None, "handed the reading, it reads nothing");
+        t.stop(now_ms() + 300.0, Transition::Cut);
+        let bulbs = at(&placed);
+        second
+            .take_on(show(3, placed, t), Key::Kept, bulbs, none)
+            .unwrap();
+        let came = rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(came.restored, 3);
+        for b in &sims {
+            wait_for("warm white again", || b.light().kelvin == Some(2700));
+        }
+    }
+
+    /// **A show begun just after one was handed back is drawn by one thread**:
+    /// the old one, its generation gone, stops without sending.
+    #[test]
+    fn a_stage_handed_back_and_begun_again_plays_once() {
+        let (sims, placed, key) = bulbs(1, 0);
+        let ls = lights(&placed);
+        let stage = Stage::default();
+        let (tx, rx) = mpsc::channel();
+        let first = tx.clone();
+        stage
+            .take_on(
+                show(1, placed.clone(), red(now_ms(), &ls, true)),
+                Key::Given(Some(key)),
+                at(&placed),
+                move |c| first.send(("first", c)).unwrap(),
+            )
+            .unwrap();
+        wait_for("red", || sims[0].light().rgb == Some((255, 0, 0)));
+        stage.hand_back();
+        let mut blue = Timeline::default();
+        blue.ask(
+            now_ms(),
+            &ask(
+                "blue",
+                "tempo 200\n1 bar: wash #0000ff",
+                When::Now,
+                true,
+                Transition::Cut,
+            ),
+            &ls,
+        )
+        .unwrap();
+        stage
+            .take_on(
+                Show {
+                    before: Some(Reading::from([("wiz_000000".to_string(), WARM)])),
+                    ..show(2, placed.clone(), blue)
+                },
+                Key::Given(Some(key)),
+                at(&placed),
+                move |c| tx.send(("second", c)).unwrap(),
+            )
+            .unwrap();
+        let (which, came) = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert_eq!(which, "first", "the old thread stops");
+        assert_eq!(came.unwrap().restored, 0, "and puts nothing back");
+        wait_for("blue", || sims[0].light().rgb == Some((0, 0, 255)));
+        let sent_before = sims[0].counts().0;
+        thread::sleep(Duration::from_millis(600));
+        assert!(
+            sims[0].counts().0 - sent_before <= 2,
+            "a steady look is sent once, not by two threads"
+        );
+        stage.hand_back();
+    }
+
+    /// **A show that ended before it reached a stage is put back from the
+    /// world's reading at once**, and nothing begins.
+    #[test]
+    fn a_show_already_over_puts_the_room_back() {
+        let (sims, placed, key) = bulbs(2, 0);
+        let ls = lights(&placed);
+        let red_pilot = Pilot::Colour {
+            r: 255,
+            g: 0,
+            b: 0,
+            dimming: 100,
+        };
+        let socket = std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        for b in &sims {
+            let ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            socket
+                .send_to(red_pilot.signed(&key, ts).as_bytes(), b.addr())
+                .unwrap();
+        }
+        wait_for("left red by an owner that died", || {
+            sims.iter().all(|b| b.light().rgb == Some((255, 0, 0)))
+        });
+        let over = Show {
+            before: Some(Reading::from([
+                ("wiz_000000".to_string(), WARM),
+                ("wiz_000001".to_string(), WARM),
+            ])),
+            ..show(5, placed.clone(), red(now_ms() - 10_000.0, &ls, false))
+        };
+        let stage = Stage::default();
+        let taken = stage
+            .take_on(over, Key::Given(Some(key)), at(&placed), none)
+            .unwrap();
+        assert!(taken.ended);
+        assert_eq!(stage.playing(), None);
+        for b in &sims {
+            wait_for("warm white", || b.light().kelvin == Some(2700));
+        }
+    }
+
+    /// **One stage plays one world's lights.**
+    #[test]
+    fn one_world_at_a_time() {
+        let (_sims, placed, key) = bulbs(1, 0);
+        let ls = lights(&placed);
+        let t = red(now_ms(), &ls, true);
+        let stage = Stage::default();
+        stage
+            .take_on(
+                show(1, placed.clone(), t.clone()),
+                Key::Given(Some(key)),
+                at(&placed),
+                none,
+            )
+            .unwrap();
+        let bulbs = at(&placed);
+        let other = Show {
+            world: "vault".into(),
+            ..show(9, placed, t)
+        };
+        assert_eq!(
+            stage.take_on(other, Key::Kept, bulbs, none),
+            Err("the lights of moon are played here: vault's cannot be".into())
+        );
+        stage.hand_back();
     }
 }

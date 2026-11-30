@@ -22,7 +22,7 @@ use tokio::time::timeout;
 use zend_vfs::{BranchName, JobStatus};
 
 use super::queue::Holder;
-use super::{Jobs, Kind, Prep};
+use super::{Jobs, Kind, OnHold, Prep};
 
 /// How often a hold looks again at a deploy it waits for, for the process's
 /// health and the time left, when the queue says nothing new.
@@ -105,6 +105,14 @@ impl Jobs {
     /// Hold the queue for a restart (see the module documentation). Answers
     /// at once; the hold drains in a task of its own.
     pub fn hold(self: &Arc<Self>) -> Arc<Hold> {
+        let letting_go: Vec<OnHold> = self
+            .on_hold
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        for f in letting_go {
+            f();
+        }
         self.queue.hold();
         let drain = Arc::new(Drain {
             drained: AtomicBool::new(false),
