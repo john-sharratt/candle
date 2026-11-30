@@ -1,18 +1,18 @@
 //! The bulbs' wire (§9.3): one UDP socket, never blocking. A send the socket
 //! cannot take now is dropped and said so, for the gate to send again; an
-//! answer is read when there is one. Nothing waits on a bulb.
+//! answer is read when there is one. Nothing waits on a bulb. A bulb is
+//! reached at its full address — WiZ's port in the house, any port for a
+//! simulated bulb in a test.
 
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
 
-use effector_bridge::proto::wiz::PORT;
-
 /// What the lights thread sends through, and reads answers from.
 pub trait Wire {
     /// Send `bytes` to the bulb at `to`; whether it went.
-    fn send(&mut self, to: Ipv4Addr, bytes: &[u8]) -> bool;
+    fn send(&mut self, to: SocketAddrV4, bytes: &[u8]) -> bool;
     /// An answer, if one has come.
-    fn recv(&mut self) -> Option<(Ipv4Addr, Vec<u8>)>;
+    fn recv(&mut self) -> Option<(SocketAddrV4, Vec<u8>)>;
 }
 
 /// The real wire.
@@ -33,16 +33,20 @@ impl Udp {
 }
 
 impl Wire for Udp {
-    fn send(&mut self, to: Ipv4Addr, bytes: &[u8]) -> bool {
-        self.socket
-            .send_to(bytes, SocketAddrV4::new(to, PORT))
-            .is_ok()
+    fn send(&mut self, to: SocketAddrV4, bytes: &[u8]) -> bool {
+        self.socket.send_to(bytes, to).is_ok()
     }
 
-    fn recv(&mut self) -> Option<(Ipv4Addr, Vec<u8>)> {
-        match self.socket.recv_from(&mut self.buf) {
-            Ok((n, SocketAddr::V4(from))) => Some((*from.ip(), self.buf[..n].to_vec())),
-            _ => None,
+    fn recv(&mut self) -> Option<(SocketAddrV4, Vec<u8>)> {
+        loop {
+            match self.socket.recv_from(&mut self.buf) {
+                Ok((n, SocketAddr::V4(from))) => return Some((from, self.buf[..n].to_vec())),
+                Ok(_) => continue,
+                // Windows reports a refused port on the next receive: that
+                // is no answer, and what follows it may be one.
+                Err(e) if e.kind() == io::ErrorKind::ConnectionReset => continue,
+                Err(_) => return None,
+            }
         }
     }
 }
@@ -52,19 +56,19 @@ impl Wire for Udp {
 #[cfg(test)]
 #[derive(Default)]
 pub struct Recorded {
-    pub sent: Vec<(Ipv4Addr, String)>,
-    pub answers: std::collections::VecDeque<(Ipv4Addr, Vec<u8>)>,
+    pub sent: Vec<(SocketAddrV4, String)>,
+    pub answers: std::collections::VecDeque<(SocketAddrV4, Vec<u8>)>,
 }
 
 #[cfg(test)]
 impl Wire for Recorded {
-    fn send(&mut self, to: Ipv4Addr, bytes: &[u8]) -> bool {
+    fn send(&mut self, to: SocketAddrV4, bytes: &[u8]) -> bool {
         self.sent
             .push((to, String::from_utf8_lossy(bytes).into_owned()));
         true
     }
 
-    fn recv(&mut self) -> Option<(Ipv4Addr, Vec<u8>)> {
+    fn recv(&mut self) -> Option<(SocketAddrV4, Vec<u8>)> {
         self.answers.pop_front()
     }
 }
@@ -78,6 +82,6 @@ mod tests {
     fn the_wire_never_blocks() {
         let mut w = Udp::open().unwrap();
         assert!(w.recv().is_none());
-        assert!(w.send(Ipv4Addr::LOCALHOST, b"{}"));
+        assert!(w.send(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 9), b"{}"));
     }
 }

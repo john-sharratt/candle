@@ -158,10 +158,15 @@ lights are doing is the same for everyone in the house — so the link is the wo
 - **The decks are a terminal** (`Kind::Decks`): what is playing on which deck, the tempo, the
   phrase it is in, who has the hands. Connected, its verbs read it (`decks_status`, from
   `zenj_now`). It is listed while `zenj` answers.
-- **The lights terminal gains `lights_follow {source}`**: `the decks`, or `the house` (the mode's
-  look). Following the decks, the service draws the show; following the house, the look.
-- **A party links them by itself**, and leaving the party unlinks them. Linking by hand is for a
-  listening evening with the decks open but no party.
+- **The link is the world's; the feed is not.** What the link decides — the lights follow the
+  decks — is shared state; the beat, the phrases and the mixer flow from the deck reader and the
+  controller to the lights inside `zenj`, never through the world, so a fader moved is in the
+  lights within milliseconds (§6.6).
+- **The lights terminal gains `lights_follow {source}`**: `the music`, or `the house` (the mode's
+  look). Following the music, the service draws the show from the decks when they are live and
+  from the room's sound when they are not (§6.7), and says which; following the house, the look.
+- **A party links them by itself**, and leaving the party unlinks them. Following the music by
+  hand is for a listening evening: Spotify on the stereo, or the decks open with no party.
 
 ## 6. The show
 
@@ -238,7 +243,82 @@ So the gate's budget (`gate.rs`, 10 a second today) becomes the measured 17, a b
 is allowed for a bar at a time, on sixteenths at up to 140 BPM; and `hit` stops being the only
 flash the hardware is trusted with.
 
-### 6.6 Timing
+### 6.6 Live mixing: the lights follow the hands
+
+When John mixes live (`docs/zenj.md` §9.6, the hands a person's), the show follows **what he does
+at the controller as he does it**, not a plan imagined for him. Everything it needs is already read
+inside `zenj`, the process the lights run in, so nothing crosses the network or the world on the
+way: a control moved is in the lights' next plan within the planner's tick (10 ms).
+
+| Feed | Read by | What it gives the lights |
+|---|---|---|
+| **The mixer** | the FLX4 observer (`midi/`, `maps/ddj-flx4.yaml`) | each deck's fader, the crossfader, each deck's EQ (low, mid, high) and trim, the filter, play and cue, sync, the hot cues, the loop buttons (in, out, auto) — at MIDI's rate |
+| **The decks** | the deck reader (`deck/`) | what each deck has loaded, where it is in it, its tempo |
+| **The tracks** | rekordbox's analysis (`rekordbox/anlz.rs`) | each loaded track's beat grid, phrase map and key, read the moment it is loaded |
+
+From these the lights keep a **mixer state**: each deck's **air** — how much of it the room hears,
+from its fader, the crossfader's curve and its EQ — whether it loops and how long the loop is, and
+what is loaded but not yet up.
+
+| The DJ does | The room does |
+|---|---|
+| Brings a deck up across a blend | The room splits by air: the incoming deck's colour (its key) and pattern rise on one track as the outgoing's fall on the other, until the room is the new track's |
+| Loads the next track | Its colour appears faintly where its deck will play — a hint of the key to come — and its phrase map is ready before its fader moves |
+| Engages a loop | The pattern locks to the loop's length; each halving of the loop doubles the pattern's speed and lifts the brightness — the loop is played as a build |
+| Lets the loop go | The hit, on the beat it is released on |
+| Kills the bass on the deck on air | The room falls to the breakdown: dark, one slow beam |
+| Brings the bass back | The drop: the hit and the full show |
+| Sweeps the filter | Brightness and saturation follow it: a high-pass climbing is the room whitening |
+| Fires a hot cue | An accent on that deck's side |
+| Stops a deck on air | Its side of the room goes dark |
+
+The tempo, the loops and the loaded tracks change the beat clock and the phrase map the planner
+works from (§6.1), so the phrase layer re-plans from the new state at once; a mixer move is a
+reaction.
+
+**A reaction lands on the grid.** A beat-locked change is sent early by each bulb's lag and lands
+on the beat; a hand on a fader cannot be foreseen, so a reaction would land a bulb's lag (about a
+tenth of a second) after the move — just off the music. So a reaction is placed on the **next
+sixteenth note** and sent early by the lag like everything else: at club tempos a sixteenth is
+about the bulb's lag, so a bass brought back on the downbeat lands its hit on the downbeat, and no
+reaction waits more than a sixteenth.
+
+### 6.7 Where the music comes from
+
+Following the music has two sources, and the service always knows which it has:
+
+| Source | When | What it gives |
+|---|---|---|
+| **The decks** | the mixer is live: rekordbox open, the FLX4 answering, a deck on air | everything above — the beat grid, the phrase map known bars ahead, the key, the loops, every control (§6.1–§6.6). The best show the room can have |
+| **The room's sound** | the decks are not live, and music is playing in the room — Spotify on the stereo, the Sonos, the TV | what can be heard: the beat and the bar, the kick, the energy, the drops and breakdowns as they happen (below) |
+| **Nothing** | the decks are not live and the room is quiet | the mode's look (§4) |
+
+The choice is made every second by the rule in that order — a live deck wins over the room's
+sound, the room's sound over the look — with a few seconds' hold so a track change's silence does
+not drop the show. **The lights terminal says which it is following** — "the decks: deck 2 on
+air, 126 BPM, in the chorus", "the room's sound: 122 BPM", "the house: evening" — in its listing
+and its `decks_status`, and the view the tools read (`zenj_now`) carries it.
+
+**The room's sound** is a microphone on the machine at the decks (`audio.room`), read beside the
+decks' own output (`room/capture.rs`, which hears only the FLX4). From it, live
+(`show/listen.rs`):
+
+- **the beat**: onsets in three bands — the kick in the low end, the snare in the mids, the hats in
+  the top — and the tempo from how they repeat; a beat clock locked to them predicts the next
+  beats, so the lights are still sent early by each bulb's lag and land on the beat;
+- **the bar**: the strongest kick of every four is the downbeat, where a pattern's turn begins;
+- **the energy**: loudness and the low end's share, which sets brightness and palette as the decks'
+  energy does;
+- **the sections, as they happen**: a sudden rise in the low end after a quiet stretch is a drop
+  (the hit, then the full show); the low end gone for a bar is a breakdown; a rising top and
+  density over several bars is a build.
+
+Heard rather than read, the room's show has no phrase map and so no foresight: the build is not
+paced to land on its drop, and the drop's hit lands a moment after it is heard rather than on it.
+It is still the same patterns, on the beat. The decks are the much better experience; the room's
+sound means any music in the house gets a show.
+
+### 6.8 Timing
 
 A WiZ bulb acts when a message arrives; it cannot be told "at". So every send leaves early by the
 bulb's lag (`lead.rs`): the network's share is measured from its answers, and the bulb's own share
@@ -259,6 +339,10 @@ zenj/src/lights/          the service (exists; grows)
     day.rs evening.rs night.rs watching.rs
   show/                   the show (director.rs, scene.rs and palette.rs today, split by layer)
     moment.rs phrase.rs groove.rs
+    mixer.rs              the mixer state: each deck's air, its loop, what is loaded (§6.6)
+    react.rs              a control's reaction, placed on the next sixteenth
+    source.rs             which the show follows: the decks, the room's sound, or nothing
+    listen.rs             the room's sound heard: bands, onsets, tempo, the bar, sections
     pattern/              rotation, counter, polyrhythm, tide, call, target — each pure:
                           beat in, every light's state out
     colour.rs             key → hue, energy → saturation and white
@@ -284,4 +368,6 @@ tested without a socket, as `director.rs` is today.
 - **The kitchen and entrance spots** are plain bulbs until they are swapped for WiZ bulbs; each is
   driven from the moment the plan names its bulb (§4.3).
 - **The house's place** (`house/looks.yaml` `place`) is written into the mind.
-- **Measured, not trusted:** the bulb's own lag (§6.6, by eye) and `pulse` on these bulbs.
+- **A microphone** on the machine at the decks, for the room's sound (§6.7): which device it is
+  goes in `zenj.yaml` `audio.room`.
+- **Measured, not trusted:** the bulb's own lag (§6.8, by eye) and `pulse` on these bulbs.

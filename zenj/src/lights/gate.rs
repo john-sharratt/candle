@@ -7,20 +7,25 @@
 
 use std::time::{Duration, Instant};
 
-use effector_bridge::proto::wiz::Pilot;
+use effector_bridge::proto::wiz::{Pilot, Reading};
 
-/// A bulb's sustained rate, in messages a second.
-pub const RATE: f64 = 10.0;
+/// A bulb's sustained rate, in messages a second: what the room's bulbs were
+/// measured to keep up with (`docs/house_lights.md` §6.5).
+pub const RATE: f64 = 17.0;
 /// How many it may send at once.
 pub const BURST: f64 = 20.0;
 /// How long after a key moment it is sent again.
 pub const AGAIN: Duration = Duration::from_millis(15);
+/// How long a bulb is given to show a change before a reading that says it
+/// does not show it means the change was lost.
+pub const SETTLE: Duration = Duration::from_millis(300);
 
 #[derive(Debug, Clone)]
 struct Slot {
     tokens: f64,
     filled: Instant,
     sent: Option<Pilot>,
+    sent_at: Option<Instant>,
     want: Option<Pilot>,
     again: Option<(Instant, Pilot)>,
 }
@@ -42,6 +47,7 @@ impl Gate {
                     tokens: burst,
                     filled: now,
                     sent: None,
+                    sent_at: None,
                     want: None,
                     again: None,
                 };
@@ -63,6 +69,7 @@ impl Gate {
         let s = self.slots.get_mut(i)?;
         s.want = Some(p);
         s.sent = Some(p);
+        s.sent_at = Some(now);
         s.tokens -= 1.0;
         s.again = Some((now + AGAIN, p));
         Some(p)
@@ -72,6 +79,22 @@ impl Gate {
     pub fn forget(&mut self, i: usize) {
         if let Some(s) = self.slots.get_mut(i) {
             s.sent = None;
+        }
+    }
+
+    /// Bulb `i`, asked at `asked`, read `r`: when what it was last sent had
+    /// [`SETTLE`] to show by then and it does not show it, the change was
+    /// lost on the way, and it is sent again. Whether it was.
+    pub fn check(&mut self, i: usize, r: &Reading, asked: Instant) -> bool {
+        let Some(s) = self.slots.get_mut(i) else {
+            return false;
+        };
+        match (s.sent, s.sent_at) {
+            (Some(p), Some(at)) if at + SETTLE <= asked && !p.shows(r) => {
+                s.sent = None;
+                true
+            }
+            _ => false,
         }
     }
 
@@ -95,6 +118,7 @@ impl Gate {
             if s.sent != Some(want) && s.tokens >= 1.0 {
                 s.tokens -= 1.0;
                 s.sent = Some(want);
+                s.sent_at = Some(now);
                 out.push((i, want));
             }
         }
@@ -104,6 +128,8 @@ impl Gate {
 
 #[cfg(test)]
 mod tests {
+    use effector_bridge::proto::wiz::read;
+
     use super::*;
 
     fn red(d: u8) -> Pilot {
@@ -135,6 +161,7 @@ mod tests {
         let t = Instant::now();
         let mut g = Gate::new(1, 10.0, 1.0, t);
         g.want(0, red(10));
+        // At ten a second, a token a tenth of a second.
         assert_eq!(g.due(t).len(), 1, "the one token");
         for d in [20, 30, 40, 50] {
             g.want(0, red(d));
@@ -145,6 +172,26 @@ mod tests {
             vec![(0, red(50))],
             "a tenth of a second later, the latest"
         );
+    }
+
+    /// **A reading that does not show what was sent, once the bulb had time
+    /// to show it, sends it again**; one that does, or one too early to tell,
+    /// does not.
+    #[test]
+    fn a_lost_change_is_sent_again() {
+        let t = Instant::now();
+        let mut g = Gate::new(1, RATE, BURST, t);
+        g.want(0, red(50));
+        assert_eq!(g.due(t).len(), 1);
+        let dark = read(br#"{"result":{"state":false}}"#).unwrap();
+        let shows = read(br#"{"result":{"state":true,"r":255,"g":0,"b":0,"dimming":50}}"#).unwrap();
+        assert!(
+            !g.check(0, &dark, t + Duration::from_millis(100)),
+            "too early to tell"
+        );
+        assert!(!g.check(0, &shows, t + SETTLE), "it shows it");
+        assert!(g.check(0, &dark, t + SETTLE), "lost");
+        assert_eq!(g.due(t + SETTLE), vec![(0, red(50))], "and sent again");
     }
 
     /// **A key moment goes at once, whatever the bucket, and again after

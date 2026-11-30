@@ -49,6 +49,11 @@ impl SigningKey {
         }
         Ok(Self(key))
     }
+
+    /// The key's sixteen bytes.
+    pub fn bytes(&self) -> &[u8; 16] {
+        &self.0
+    }
 }
 
 /// The command `method` with `params` — the inside of its params object, or
@@ -115,6 +120,25 @@ impl Pilot {
     /// The `setPilot` that shows it, signed with `key` at `ts` ([`signed`]).
     pub fn signed(&self, key: &SigningKey, ts: u64) -> String {
         signed("setPilot", &self.params(), key, ts)
+    }
+
+    /// Whether a bulb reading `r` shows it — what tells a sender that a change
+    /// it sent was lost on the way.
+    pub fn shows(&self, r: &Reading) -> bool {
+        match *self {
+            Pilot::Off => !r.on,
+            Pilot::Colour {
+                r: red,
+                g,
+                b,
+                dimming: d,
+            } => r.on && r.colour == Some((red, g, b)) && r.dimming == Some(dimming(d)),
+            Pilot::White { kelvin, dimming: d } => {
+                r.on && r.kelvin == Some(kelvin.clamp(*KELVIN.start(), *KELVIN.end()))
+                    && r.dimming == Some(dimming(d))
+            }
+            Pilot::Scene { id, .. } => r.on && r.scene == Some(id),
+        }
     }
 
     /// The inside of its params object.
@@ -367,6 +391,46 @@ mod tests {
         );
         assert!(SigningKey::parse("0011").is_err());
         assert!(SigningKey::parse("00112233445566778899aabbccddeefg").is_err());
+    }
+
+    /// **A reading shows a pilot only when it matches it**, the pilot's
+    /// dimming and white held to what a bulb takes.
+    #[test]
+    fn a_reading_shows_a_pilot_only_when_it_matches() {
+        let red = read(br#"{"result":{"state":true,"r":255,"g":0,"b":0,"dimming":10}}"#).unwrap();
+        let colour = |d| Pilot::Colour {
+            r: 255,
+            g: 0,
+            b: 0,
+            dimming: d,
+        };
+        assert!(
+            colour(3).shows(&red),
+            "a dimming below the floor is the floor"
+        );
+        assert!(!colour(50).shows(&red));
+        assert!(!Pilot::Off.shows(&red));
+        let off = read(br#"{"result":{"state":false}}"#).unwrap();
+        assert!(Pilot::Off.shows(&off));
+        assert!(!colour(10).shows(&off));
+        let warm = read(br#"{"result":{"state":true,"temp":2700,"dimming":70}}"#).unwrap();
+        assert!(Pilot::White {
+            kelvin: 2700,
+            dimming: 70
+        }
+        .shows(&warm));
+        assert!(!Pilot::White {
+            kelvin: 4000,
+            dimming: 70
+        }
+        .shows(&warm));
+        let scene = read(br#"{"result":{"state":true,"sceneId":4,"dimming":100}}"#).unwrap();
+        assert!(Pilot::Scene {
+            id: 4,
+            speed: 100,
+            dimming: 100
+        }
+        .shows(&scene));
     }
 
     #[test]

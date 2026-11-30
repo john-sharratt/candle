@@ -455,8 +455,8 @@ own member when they are not.
 ## 9. Lights
 
 Built in `zenj/src/lights/` against WiZ's protocol and its tests. The bulbs arrive and are fitted
-after it, and spikes 6–10 run against the real ones. Until `zenj/lights.yaml` names them there is no
-lights thread. ZenJ drives the bulbs **only while rekordbox is open** — the house in Party; the rest
+after it, and spikes 6–10 run against the real ones. Until the room's plan names a bulb and the
+home's key is on the machine there is no lights thread. ZenJ drives the bulbs **only while rekordbox is open** — the house in Party; the rest
 of the time they are the house's (§9.8).
 
 The party room has about twenty adjustable spotlights on a ceiling track: E27 sockets, A60 globes
@@ -476,34 +476,45 @@ latency is ~20–50 ms, which spike 8 measures here rather than trusting.
 
 ### 9.1 The fixture map
 
-`zenj/lights.yaml` lists each bulb once (`zenj/src/lights/fixtures.rs`), and is refused at load
-when an id or an address is given twice:
+The fixture map is the room's plan, the mind's `house/front-room/room.json`
+(`docs/house_lights.md` §3), read by `zenj/src/lights/fixtures.rs`: every spot the plan names a
+bulb for is a fixture, and a plan naming a spot or a bulb twice is refused at load.
 
-| Field | What it is |
+| Field | From the plan |
 |---|---|
-| `id` | what the tools and the cues name it by |
-| `ip` | its reserved address on the bulbs' SSID |
-| `mac` | what the reservation is for, and what a health poll proves |
-| `pos` | its index along the track, from one end |
-| `run` | which run of track, when there is more than one |
-| `aim` | what it points at: `floor`, `wall`, `decks`, `wash` |
-| `tags` | the groups a scene addresses it through |
+| `id` | the spot's number: what the tools, the cues and the house call it |
+| `bulb` | the bulb in it, as WiZ names it (`wiz_d422c8`): its hardware address's last three octets |
+| `pos` | its place round the room's loop, clockwise from north |
+| `run` | the track it hangs on |
+| `aim` | what it points at: `floor` (the table), `wall` (the pillar), `decks` (the desk track), `wash` |
+| `tags` | the groups a scene addresses it through: its track |
+| `at`, `angle` | where it stands, and its bearing from the middle of the lights |
 
-Position drives chases: a chase walks `pos` in order, within a run. Aim decides which bulbs take
-which role: a hit lands on the floor bulbs, a wall wash stays off the dancers' faces, the decks
-light the hands. ZenJ addresses every bulb by the `ip` in this file — never by broadcast discovery
-on the night (§0). Spike 7 pairs the bulbs, turns on local communication, makes the reservations
-and writes this file.
+Position drives chases: a chase walks `pos`, round the loop. Aim decides which bulbs take which
+role: a hit lands on the floor bulbs, a wall wash stays off faces, the decks light the hands.
+
+**A bulb's network address is learned, not written** (`find.rs`): WiZ's broadcast question
+(`effector_bridge::proto::wiz_discover`) is asked at the start, every 30 s while a bulb is unfound
+or not answering, and every five minutes otherwise, on a thread of its own, and each bulb is
+matched to its spot by its hardware address. A bulb that moved is followed; one not heard keeps
+the address it had. The sender never waits on it.
+
+**Every change is signed** with the home's key (`lights.key_file`, kept on the machine), as the
+bulbs' firmware 1.38 requires; with no key there are no lights, and a bulb that refuses its
+changes is said once (`Kind::Fault`).
 
 ### 9.2 The rate budget
 
-WiZ is not a streaming protocol. Budget ~10 msg/s per bulb sustained, ~20 in a burst, and treat
-that as the limit the renderer is designed against rather than the bulb's spec sheet.
+WiZ is not a streaming protocol. The room's bulbs were measured on 2026-11-30 to keep up with
+~17 changes a second each, with their fades set to zero in the WiZ app; that, and ~20 in a burst,
+is the limit the renderer is designed against.
 
 The renderer sends **state changes**, not a frame stream: on beats, half-beats at most, and at
-phrase boundaries. A per-bulb token bucket (`zenj/src/lights/gate.rs`: 10 a second, a burst of 20)
+phrase boundaries. A per-bulb token bucket (`zenj/src/lights/gate.rs`: 17 a second, a burst of 20)
 enforces the rate and coalesces — the latest state wins, so a bulb that missed four updates arrives
-at the fifth. Key moments (a drop, midnight) are sent at once whatever the bucket says, and again
+at the fifth. **A change lost on the way is sent again**: each health poll's reading is compared
+with what the bulb was last sent, and one that had 300 ms to show it and does not is sent it again
+(`Gate::check`). Key moments (a drop, midnight) are sent at once whatever the bucket says, and again
 15 ms later: UDP has no ack, and one lost datagram is one dark bulb at the moment the room was
 waiting for.
 
@@ -626,7 +637,7 @@ runs during the set.
   drained while another serves every app. Zen runs on the other members for the night, and on
   BlackWorld's when no other is ready.
 - **Freeze, 2026-12-20**: the rekordbox version rehearsed on is held with its update check off; `zenj`
-  and the map file are frozen with it, and so are `zenj/lights.yaml` and the bulbs themselves —
+  and the map file are frozen with it, and so are the room's plan and the bulbs themselves —
   §16.5 asks whether their internet access is cut at the same moment.
 - **Offline store** refreshed after 2026-12-10, with a TIDAL login in rekordbox on 2026-12-30.
 - **Two full rehearsals**, each at least four hours with a midnight run-in, before 2026-12-20, both
@@ -654,8 +665,8 @@ Each is a day or less and decides something.
 6. **Lights: fit and dimmer on one fitting.** One bulb in one cowl, on the track, dimmed through
    its whole range. Decides that the cowl does not trap the heat, that the bulb reaches the dim floor
    the map assumes, and that the socket is really E27 in that fitting.
-7. **Lights: the fleet.** Pair all twenty-two, turn on local communication, make the DHCP
-   reservations, write `zenj/lights.yaml`. Decides whether every bulb is addressable by IP and
+7. **Lights: the fleet.** Pair all twenty-two, turn on local communication, name each bulb in its
+   spot of the room's plan. Decides whether every bulb is found by its hardware address and
    whether the fixture map is real rather than hoped for.
 8. **Lights: rate and latency.** The highest sustained `setPilot` rate per bulb before drops and
    lag, and the end-to-end latency from a sent datagram to light in the room. Decides the token
@@ -672,7 +683,7 @@ Each is a day or less and decides something.
 |---|---|
 | 2026-11-09 → 11-15 | Spikes 1–5. Spotify exports requested. |
 | 11-16 → 11-29 | `zenj` crate: cluster membership, MIDI decoder and observer, conductor, deck reader, TIDAL client, Spotify request watcher, library matching and crates |
-| 11-14 → 11-22 | Lights: the bulbs arrive and are fitted; spikes 6–10 — fit, fleet, rate and latency, beat test, soak — write `zenj/lights.yaml` and replace the rate and the lead with the room's numbers (the lights are built, 2026-11-09) |
+| 11-14 → 11-22 | Lights: the bulbs arrive and are fitted; spikes 6–10 — fit, fleet, rate and latency, beat test, soak — name the bulbs in the room's plan and replace the rate and the lead with the room's numbers (the lights are built, 2026-11-09) |
 | 11-30 → 12-06 | The brain: set plan, shortlist, Zen's choice, transition plans; Zen's tools and event stream |
 | 12-07 → 12-13 | Screens: scenes, the overlay, the countdown |
 | 12-14 → 12-20 | Rehearsals, fixes, freeze — both rehearsals with the lights on |

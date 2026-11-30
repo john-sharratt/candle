@@ -85,15 +85,18 @@ zen:
   conversation: zenj-2026-12-31
   deadline_s: 20
 
-# The ceiling track's WiZ bulbs (docs/zenj.md §9), driven while rekordbox is
-# open. The fixture map is written once they are fitted and each has its
-# reserved address (spike 7); until it exists there are no bulbs, and no
-# lights thread. `lead_ms` is a bulb's own lag past the network — the
-# community figure, until spike 8 measures the room's; the network's share is
+# The front room's WiZ bulbs (docs/zenj.md §9, docs/house_lights.md). Every
+# bulb is a spot of the room's plan in the mind, found on the network by WiZ's
+# broadcast question and sent only changes signed with the home's key — kept in
+# `key_file` on this machine, never in a repository; with no key there are no
+# lights. `lead_ms` is a bulb's own lag past the network, about 100 ms by the
+# community's figures, until the room's is set by eye; the network's share is
 # measured per bulb from its polls and added on top.
 lights:
-  fixtures: zenj/lights.yaml
-  lead_ms: 30
+  plan: D:/agent/battle-mind/house/front-room/room.json
+  key_file: D:/zenj/wiz-key.txt
+  find: ["192.168.1.255:38899"]
+  lead_ms: 100
 
 screens:
   presets: D:/zenj/presets
