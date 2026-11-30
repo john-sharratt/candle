@@ -305,7 +305,7 @@ shown. It is not a crash, because the operator needs to read why. A member admit
 upgrade (§3.5) shows an `upgrading` step instead: the build it is fetching, the bytes,
 and its source.
 
-The loading screens are `buildLoadingScreen` (`zend/web/index.html`) and the
+The loading screens are `buildLoadingScreen` (`zend/web/index/boot.js`) and the
 `#boot` list (`web/content/npcd/index.html`). They render the two new steps from
 `completed_labels` and `current` as they render the existing ones.
 

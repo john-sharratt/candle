@@ -12,8 +12,14 @@ const PAGE: &str = include_str!("../../zend/web/index.html");
 const LIVE: &str = include_str!("../../zend/web/zend-api.live.js");
 /// The console's own code, the classic scripts the page loads in order.
 const CONSOLE: [(&str, &str); 5] = [
-    ("content.js", include_str!("../../zend/web/index/content.js")),
-    ("actions.js", include_str!("../../zend/web/index/actions.js")),
+    (
+        "content.js",
+        include_str!("../../zend/web/index/content.js"),
+    ),
+    (
+        "actions.js",
+        include_str!("../../zend/web/index/actions.js"),
+    ),
     ("center.js", include_str!("../../zend/web/index/center.js")),
     ("panes.js", include_str!("../../zend/web/index/panes.js")),
     ("boot.js", include_str!("../../zend/web/index/boot.js")),

@@ -497,7 +497,7 @@ tail prefills prefill text the engine wrote itself and need nothing.
   (`First::Message(text, images)`).
 - **The web UI.** An image dropped on or picked into the composer waits
   there as a thumbnail instead of uploading as a file, and goes with the
-  next message as an image part (`zend/web/index.html`,
+  next message as an image part (`zend/web/index/actions.js`,
   `zend-api.live.js`); a stored user turn draws its images from the markers
   in its text, each its thumbnail (`GET /v1/images/{id}/thumb`), and a click
   opens the original (`GET /v1/images/{id}`) over the page, closed by a

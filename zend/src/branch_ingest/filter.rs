@@ -8,25 +8,25 @@ use crate::repo_scan::types::Language;
 /// The largest file an ingest layer reads: 256 KiB.
 ///
 /// Profiled over every file the workspace's ingest admits (8,541 on
-/// 2026-12-01), the cap keeps out eight, in bytes:
+/// 2026-12-01), it kept out eight, in bytes, and seven were then split so
+/// that every part is read:
 ///
-/// | Bytes | File (candle) |
-/// |---:|---|
-/// | 999,698 | `candle-transformers/src/models/moshi/fixtures/speech_dialogue.json` |
-/// | 461,053 | `zend/examples/calibrate_alignment.rs` |
-/// | 409,251 | `docs/replicated_substrate.md` |
-/// | 346,646 | `zend/web/index.html` |
-/// | 325,501 | `candle-nn/src/kv_cache/chunked/sampled_selection/tests/projection.rs` |
-/// | 313,728 | `candle-nn/src/kv_cache/chunked/tests/kv_selection_tests.rs` |
-/// | 313,185 | `candle-nn/src/kv_cache/chunked/sampled_selection/tests/projection_tables.rs` |
-/// | 265,484 | `candle-conversation/examples/substrate_inspect.rs` |
+/// | Bytes | File (candle) | Now |
+/// |---:|---|---|
+/// | 999,698 | `candle-transformers/src/models/moshi/fixtures/speech_dialogue.json` | kept out: data |
+/// | 461,053 | `zend/examples/calibrate_alignment.rs` | `calibrate_alignment/`, a file a section arc |
+/// | 409,251 | `docs/replicated_substrate.md` | the overview, and appendices in `replicated_substrate/` |
+/// | 346,646 | `zend/web/index.html` | the shell, and its code in `index/` |
+/// | 325,501 | `candle-nn/src/kv_cache/chunked/sampled_selection/tests/projection.rs` | `projection/` |
+/// | 313,728 | `candle-nn/src/kv_cache/chunked/tests/kv_selection_tests.rs` | `kv_selection_tests/` |
+/// | 313,185 | `candle-nn/src/kv_cache/chunked/sampled_selection/tests/projection_tables.rs` | `projection_tables/` |
+/// | 265,484 | `candle-conversation/examples/substrate_inspect.rs` | `substrate_inspect/` |
 ///
-/// Data that is text by extension (the speech fixture's 57K lines of numbers
-/// held a member's ingest ~20 minutes, then overran the 1M-position RoPE
-/// schedule), test tables, a bundled page, and a document long enough to be
-/// split. The largest file read is `docs/tool-system.md` (254,588), and the
-/// paper, `docs/unbounded_agents.md` (208,464), is read whole. A file that
-/// should be read and is over the cap is split into a module folder.
+/// The speech fixture is data that is text by extension: its 57K lines of
+/// numbers held a member's ingest ~20 minutes, then overran the 1M-position
+/// RoPE schedule. The largest file read is `docs/tool-system.md` (254,588),
+/// and the paper, `docs/unbounded_agents.md` (208,464), is read whole. A file
+/// that should be read and is over the cap is split (`split-module`).
 pub const MAX_FILE_BYTES: u64 = 256 * 1024;
 
 /// Where one ingest layer reads: a folder of the workspace (`--ingest-dir`),

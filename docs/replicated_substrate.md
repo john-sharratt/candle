@@ -138,7 +138,7 @@ so a reference to §3.5 reads in `replicated_substrate/membership.md`.
   shared.
 - **Ids that already travel:** a zend dialogue timeline is
   `hash_bytes(conv_id)` — the same on every machine (`zend/src/session/timeline_ids.rs`),
-  and `conv_id` is a browser-minted UUID (`zend/web/index.html`); section stream
+  and `conv_id` is a browser-minted UUID (`zend/web/index/actions.js`); section stream
   ids are content-addressed (`persistence/content_hash.rs`); `CustomObject`
   ids hash their key (`persistence/record/metadata.rs`); `npc_id` is SHA-256 over
   `(sub, name, now_ms, salt)` (`npcd/src/npcs/cast.rs`).
@@ -322,7 +322,7 @@ The section in full — [replicated_substrate/file_state.md](replicated_substrat
 
 ## 11. Agents
 
-The section in full — [replicated_substrate/agents.md](replicated_substrate/agents.md).
+The section in full — [replicated_substrate/agent_members.md](replicated_substrate/agent_members.md).
 
 ## 12. The gateway status page
 

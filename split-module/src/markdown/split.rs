@@ -16,6 +16,10 @@ pub struct Outputs {
     pub parts: Vec<(String, String)>,
 }
 
+/// The names an agent reads as a folder's working instructions, whatever their
+/// case.
+const INSTRUCTION_FILES: [&str; 3] = ["agents", "claude", "readme"];
+
 /// Whether a link target is relative to the document's folder: not a URL,
 /// not an anchor in the same document, not rooted.
 fn is_relative(target: &str) -> bool {
@@ -95,6 +99,14 @@ fn placed(sections: &[Section], plan: &[PlanFile]) -> Result<BTreeMap<usize, usi
         if file.name != MOD && file.ids.len() != 1 {
             errors.push(format!(
                 "file `{}` must move exactly one section",
+                file.name
+            ));
+        }
+        // On a filesystem that ignores case, `agents.md` is `AGENTS.md`: an
+        // appendix so named would be read as the folder's working instructions.
+        if INSTRUCTION_FILES.contains(&file.name.as_str()) {
+            errors.push(format!(
+                "file `{}` would be read as an instructions file: name it otherwise",
                 file.name
             ));
         }
@@ -263,6 +275,7 @@ mod tests {
         assert!(split_of("file a: A.\n1 2\n").contains("exactly one section"));
         assert!(split_of("file a: A.\n1\nfile b: B.\n1\n").contains("1 is named twice"));
         assert!(split_of("file a: A.\n7\n").contains("7 is not a section"));
+        assert!(split_of("file agents: A.\n1\n").contains("an instructions file"));
     }
 
     #[test]

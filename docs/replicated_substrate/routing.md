@@ -98,7 +98,7 @@ So:
 - Every UI request carrying that cookie goes to that member while it is ready.
 - If the member has left or is in fault mode, the request goes to a new member and the
   cookie is replaced. The page's existing build check (`checkBuild`,
-  `zend/web/index.html`; `web/content/common/lib/build.js`) sees a
+  `zend/web/index/content.js`; `web/content/common/lib/build.js`) sees a
   different build id and reloads the page whole, from the new member.
 - API requests ignore the cookie and route by their own dispatch.
 
@@ -413,7 +413,7 @@ replays one on another member.
   body with an error rather than ending it. Over HTTP/1.1 the connection closes without
   the terminating chunk; over HTTP/2 and HTTP/3 the stream is reset. The client sees a
   truncated response, never a short one that looks complete. zend's GUI already treats
-  that as a cue to reattach to `/live` (`zend/web/index.html`). The reattach is
+  that as a cue to reattach to `/live` (`zend/web/index/actions.js`). The reattach is
   routed by the claim, which outlives the socket because the member is still joined to
   its other clusters.
 - **A tunnelled WebSocket** (`/ws/logs`, `/ws/events`): closed with `1011`, and the
