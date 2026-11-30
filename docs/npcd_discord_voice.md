@@ -498,8 +498,11 @@ while it has draws.**
   Nothing is allocated when a call wakes or sleeps while the mount stands: a call takes
   a slot and resets it.
 - **When it mounts.** At the first call to wake (below) that finds it unmounted:
-  1. **The zone lends the block** (`WeightZone::lend`). The hottest experts in it move
-     to slots above it, and the rest are dropped; each has its copy in the cold tier.
+  1. **The zone lends the block** (`WeightZone::lend`). The block sits at the span's
+     right edge but ranks last in the zone's order, so it is filled last and holds the
+     cache's least-valued experts, never a pinned one. A block expert hotter than a
+     colder one outside moves there; the rest are dropped, each with its copy in the
+     pack or the warm tier.
      The live table is retargeted, and the block is the parasite's once no
      invocation that could have read its old addresses is still running
      (`expert_lre/reclaim.rs`). The copies run between forwards, so a mount never

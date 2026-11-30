@@ -546,9 +546,12 @@ of a fourth kind. They run on BlackWorld only.
     call wakes and finds it unmounted.
   - It stands on the **voice block**, not on KV regions: the expert zone's rightmost
     slots, set aside at boot, ordinary expert slots while it is unmounted and lent to
-    it while mounted (`WeightZone::lend` / `return_lent`). Lending moves the block's
-    hottest experts above it and drops the rest, under the live table's reclaim rule
-    (§11, `expert_lre/reclaim.rs`).
+    it while mounted (`WeightZone::lend` / `return_lent`). The block is at the right
+    edge physically but ranks after every other slot, so the free list fills it last,
+    the pinned rows never land in it, and a retraction parks a hot expert there only
+    when nothing else is free. Every floor counts it. Lending keeps the few block
+    experts hotter than something outside, drops the rest, and observes the live
+    table's reclaim rule (§11, `expert_lre/reclaim.rs`).
   - While any call is awake, it holds its ground, quiet or not: weights, graphs, rings,
     and a fixed number of call slots. No cooldown runs and no rung takes it.
   - So the card alternates between a call and the primary's inference by time, with no
