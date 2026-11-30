@@ -155,8 +155,8 @@ tower's first ops (§3). Reference sizes:
 (`docs/self_contained_model_packs.md`), built from `mmproj-F16.gguf` at the
 pinned revision (`quantized_qwen38_moe/checkpoint_pins.rs`,
 `QWEN4EXP_MMPROJ_FILE` with its length and SHA-256, checked before the build,
-named as `FLASH_NEXT_VISION` — a `VisionTowerSource`, `docs/vision_models.md`
-§2.1) by the caller that is about to need it (`VisionTowerSource::pack`) — never by the
+named as `FLASH_NEXT_VISION` — a `PinnedPack`, `docs/vision_models.md`
+§2.1) by the caller that is about to need it (`PinnedPack::pack`) — never by the
 drain that reads it, which runs with every wave stopped. The pack is
 *twinned* (`PackFamily::Twinned`, `model_pack/twins.rs`): every projection the
 int8 matmul tiles is stored as its `Q8_KO` twin, converted once on the host

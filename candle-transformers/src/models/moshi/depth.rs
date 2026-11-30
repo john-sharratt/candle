@@ -7,53 +7,70 @@
 //! set of weights each and no positional embedding, and its cache starts empty
 //! every frame.
 
-use candle::{Result, Tensor};
-use candle_nn::VarBuilder;
+use candle::quantized::Int8Mode;
+use candle::{DType, Device, Module, Result, Tensor};
 
 use super::config::Config;
 use super::embed::Embedding;
-use super::transformer::Transformer;
+use super::transformer::{Transformer, TransformerCache};
+use super::weights::proj;
+use crate::models::quantized_matmul::QMatMul;
+use crate::quantized_var_builder::VarBuilder;
 
 #[derive(Debug, Clone)]
 pub struct Depth {
     /// `depformer_in.{k}`, `[d_depth, d_temporal]`.
-    ins: Vec<Tensor>,
+    ins: Vec<QMatMul>,
     text_emb: Embedding,
     /// `depformer_emb.{k}`: codebook `k`'s token, read by step `k + 1`.
     audio_embs: Vec<Embedding>,
     transformer: Transformer,
     /// `linears.{k}`, `[audio_card, d_depth]`.
-    heads: Vec<Tensor>,
+    heads: Vec<QMatMul>,
+    dtype: DType,
 }
 
 impl Depth {
-    /// Load `depformer_in`, `depformer_text_emb`, `depformer_emb`, `depformer`
-    /// and `linears`.
-    pub fn load(cfg: &Config, vb: VarBuilder) -> Result<Self> {
+    /// `depformer_in`, `depformer_text_emb`, `depformer_emb`, `depformer` and
+    /// `linears` under `vb`, the activations in `dtype`.
+    pub fn load(cfg: &Config, vb: &VarBuilder, mode: Int8Mode, dtype: DType) -> Result<Self> {
         let d = cfg.depth.d_model;
         let steps = cfg.depth_steps;
+        let per_step = |name: &str, rows: usize, cols: usize| -> Result<Vec<QMatMul>> {
+            (0..steps)
+                .map(|k| proj(&vb.pp(name).pp(k), "weight", rows, cols, mode))
+                .collect()
+        };
         Ok(Self {
-            ins: (0..steps)
+            ins: per_step("depformer_in", d, cfg.temporal.d_model)?,
+            text_emb: Embedding::load(
+                vb,
+                "depformer_text_emb.weight",
+                cfg.text_card + 1,
+                d,
+                dtype,
+            )?,
+            audio_embs: (0..steps - 1)
                 .map(|k| {
-                    vb.pp("depformer_in")
-                        .pp(k)
-                        .get((d, cfg.temporal.d_model), "weight")
+                    Embedding::load(
+                        &vb.pp("depformer_emb").pp(k),
+                        "weight",
+                        cfg.audio_card + 1,
+                        d,
+                        dtype,
+                    )
                 })
                 .collect::<Result<_>>()?,
-            text_emb: Embedding::load(cfg.text_card + 1, d, vb.pp("depformer_text_emb"))?,
-            audio_embs: (0..steps - 1)
-                .map(|k| Embedding::load(cfg.audio_card + 1, d, vb.pp("depformer_emb").pp(k)))
-                .collect::<Result<_>>()?,
             transformer: Transformer::load(
+                &vb.pp("depformer"),
                 &cfg.depth,
                 steps,
                 cfg.norm_eps,
                 None,
-                vb.pp("depformer"),
+                mode,
             )?,
-            heads: (0..steps)
-                .map(|k| vb.pp("linears").pp(k).get((cfg.audio_card, d), "weight"))
-                .collect::<Result<_>>()?,
+            heads: per_step("linears", cfg.audio_card, d)?,
+            dtype,
         })
     }
 
@@ -61,23 +78,36 @@ impl Depth {
         self.heads.len()
     }
 
-    /// Every codebook's logits for one frame, each step fed the token given
-    /// for the one before it: `text` at step 0, `audio[k − 1]` at step `k`.
-    /// `hidden` is the temporal state, `[1, 1, d_temporal]`.
-    pub fn forced(&self, hidden: &Tensor, text: u32, audio: &[u32]) -> Result<Vec<Tensor>> {
-        let mut cache = self.transformer.new_cache();
+    /// A cache for `slots` call slots, reused frame after frame.
+    pub fn new_cache(&self, slots: usize, dev: &Device) -> Result<TransformerCache> {
+        self.transformer.new_cache(slots, self.dtype, dev)
+    }
+
+    /// Every codebook's logits for one frame in every slot, each step fed the
+    /// token given for the one before it: `prev[s][0]` (the frame's text) at
+    /// step 0, `prev[s][k]` (codebook `k − 1`'s) at step `k`. `hidden` is the
+    /// temporal state, `[slots, 1, d_temporal]`; each result is
+    /// `[slots, audio_card]`.
+    pub fn forced(
+        &self,
+        hidden: &Tensor,
+        prev: &[Vec<u32>],
+        cache: &mut TransformerCache,
+    ) -> Result<Vec<Tensor>> {
+        cache.reset();
         let mut out = Vec::with_capacity(self.steps());
         for k in 0..self.steps() {
-            let prev = if k == 0 {
-                self.text_emb.row(Some(text))?
+            let tokens: Vec<Option<u32>> = prev.iter().map(|p| Some(p[k])).collect();
+            let emb = if k == 0 {
+                self.text_emb.rows(&tokens)?
             } else {
-                self.audio_embs[k - 1].row(Some(audio[k - 1]))?
+                self.audio_embs[k - 1].rows(&tokens)?
             };
-            let x = hidden
-                .broadcast_matmul(&self.ins[k].t()?)?
-                .broadcast_add(&prev)?;
-            let y = self.transformer.forward(&x, &mut cache)?;
-            out.push(y.broadcast_matmul(&self.heads[k].t()?)?.flatten_all()?);
+            let x = self.ins[k]
+                .forward(hidden)?
+                .broadcast_add(&emb.unsqueeze(1)?)?;
+            let y = self.transformer.forward(&x, k, cache)?;
+            out.push(self.heads[k].forward(&y)?.squeeze(1)?);
         }
         Ok(out)
     }

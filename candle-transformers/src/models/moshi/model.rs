@@ -1,13 +1,15 @@
 //! The front end whole: the temporal transformer and the depth transformer it
-//! feeds, over one stream of frames.
+//! feeds, read from PersonaPlex's pack (`source::PERSONAPLEX`), over the call
+//! slots' streams of frames.
 
-use candle::{Result, Tensor};
-use candle_nn::VarBuilder;
+use candle::quantized::Int8Mode;
+use candle::{DType, Device, Result, Tensor};
 
 use super::config::Config;
 use super::depth::Depth;
 use super::temporal::Temporal;
 use super::transformer::TransformerCache;
+use crate::quantized_var_builder::VarBuilder;
 
 #[derive(Debug, Clone)]
 pub struct Moshi {
@@ -16,19 +18,34 @@ pub struct Moshi {
     depth: Depth,
 }
 
-/// One frame's outputs: its text logits and every codebook's.
+/// The slots' caches: the temporal transformer's, kept across frames, and the
+/// depth transformer's, started afresh each frame.
+#[derive(Debug, Clone)]
+pub struct MoshiCache {
+    pub temporal: TransformerCache,
+    depth: TransformerCache,
+}
+
+/// One frame's outputs in every slot: the temporal state, its text logits and
+/// every codebook's.
 #[derive(Debug, Clone)]
 pub struct FrameLogits {
-    /// `[text_card]`.
+    /// The temporal transformer's output, `[slots, 1, d]`, which the depth
+    /// transformer read.
+    pub hidden: Tensor,
+    /// `[slots, text_card]`.
     pub text: Tensor,
-    /// `depth_steps` of `[audio_card]`.
+    /// `depth_steps` of `[slots, audio_card]`.
     pub audio: Vec<Tensor>,
 }
 
 impl Moshi {
-    pub fn load(cfg: Config, vb: VarBuilder) -> Result<Self> {
-        let temporal = Temporal::load(&cfg, vb.clone())?;
-        let depth = Depth::load(&cfg, vb)?;
+    /// The front end from `vb`, a pack's tensors, its matmuls at `mode` and
+    /// its activations in `dtype`.
+    pub fn load(cfg: Config, vb: &VarBuilder, mode: Int8Mode, dtype: DType) -> Result<Self> {
+        let vb = vb.pp("lm");
+        let temporal = Temporal::load(&cfg, &vb, mode, dtype)?;
+        let depth = Depth::load(&cfg, &vb, mode, dtype)?;
         Ok(Self {
             cfg,
             temporal,
@@ -40,32 +57,30 @@ impl Moshi {
         &self.cfg
     }
 
-    pub fn new_cache(&self) -> TransformerCache {
-        self.temporal.new_cache()
+    pub fn new_cache(&self, slots: usize, dev: &Device) -> Result<MoshiCache> {
+        Ok(MoshiCache {
+            temporal: self.temporal.new_cache(slots, dev)?,
+            depth: self.depth.new_cache(slots, dev)?,
+        })
     }
 
-    /// Step one frame with every token given: the temporal transformer reads
-    /// `input` (the frame's tokens, text first), and the depth transformer is
-    /// fed `targets` (the tokens the frame produces, text first) as each step's
-    /// previous token — the reference's teacher-forced scoring.
+    /// Step one frame in every slot with every token given: the temporal
+    /// transformer reads `inputs[s]` (the frame's tokens, text first), and the
+    /// depth transformer is fed `targets[s]` (the tokens the frame produces,
+    /// text first) as each step's previous token — the reference's
+    /// teacher-forced scoring.
     pub fn step_forced(
         &self,
-        input: &[Option<u32>],
-        targets: &[u32],
-        cache: &mut TransformerCache,
+        inputs: &[Vec<Option<u32>>],
+        targets: &[Vec<u32>],
+        cache: &mut MoshiCache,
     ) -> Result<FrameLogits> {
-        let (hidden, text) = self.temporal.step(input, cache)?;
-        let audio = self.depth.forced(&hidden, targets[0], &targets[1..])?;
-        Ok(FrameLogits { text, audio })
-    }
-
-    /// The temporal transformer's output for one frame, for locating a
-    /// divergence: `[1, 1, d]`.
-    pub fn temporal_step(
-        &self,
-        input: &[Option<u32>],
-        cache: &mut TransformerCache,
-    ) -> Result<Tensor> {
-        Ok(self.temporal.step(input, cache)?.0)
+        let (hidden, text) = self.temporal.step(inputs, &mut cache.temporal)?;
+        let audio = self.depth.forced(&hidden, targets, &mut cache.depth)?;
+        Ok(FrameLogits {
+            hidden,
+            text,
+            audio,
+        })
     }
 }

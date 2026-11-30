@@ -438,9 +438,11 @@ Each 80 ms step:
 3. emits its own audio frame.
 
 Speaking and listening happen in the same step, which is what full-duplex means. The
-context window is the published configuration's (about four minutes of frames, checked
-at the port). A longer call slides it: frames past the window leave the front end's
-context. The words stay on the thread (§8), which is Zen's memory, not the front end's.
+context window is 2,048 frames, about 164 s: NVIDIA's own loader sets it
+(`moshi/models/loaders.py`). moshi.cpp's config says 3,000, which is Moshiko's, and
+PersonaPlex's code never reads it. A longer call slides the window: frames past it
+leave the front end's context. The words stay on the thread (§8), which is Zen's
+memory, not the front end's.
 
 **Its persona** is two prompts:
 - **a role:** a short text from the character's identity. It names who is speaking,
@@ -455,20 +457,56 @@ context. The words stay on the thread (§8), which is Zen's memory, not the fron
   - temporal and depth transformers;
   - the per-stream delays;
   - the text-forcing logits filter (§7.3).
-- **Built on:**
-  - the existing `models/mimi` codec;
-  - Kyutai's published Rust inference, which is candle code, read as a reference and
-    ported to this tree's conventions: `use` imports, one concern per file, tests
-    against raw expected values.
+- **Built on the tree's own parts,** not new ones:
+  - the layers are the quantized models': projections through `QMatMul` at the load's
+    int8 mode, the norms `quantized_nn::RmsNorm`, the FFN `QuantizedMlp` (the
+    checkpoint's `linear_in` is already its fused `[gate ‖ up]`);
+  - the caches are `candle_nn`'s scattered ones, which Kyutai wrote for batched Moshi:
+    every call slot steps at once at its own position, and a slot resets alone;
+  - the existing `models/mimi` codec, brought to the names Kyutai's current code reads;
+  - NVIDIA's Python reference and Kyutai's Rust inference, read as references.
+
+  So one forward is the CPU reference the tests hold to NVIDIA's and the card path the
+  mount runs, the way the vision tower's is (`qwen_vision/tower.rs`).
+- **The weights come from the hub, pinned,** as every guest's do (`PinnedPack`,
+  `model_pack/pinned.rs`): fetched, held to their length and SHA-256, packed, and the
+  source released.
+
+  | Model | Pinned GGUF | Stored |
+  |---|---|---|
+  | PersonaPlex | `alvanalrakib/personaplex-7b-q8-GGUF` @ `11d5fcd0`, `model-q8_0.gguf`, 8.9 GB | Q8_0 matrices and tables, F32 norms |
+  | Mimi | `Codes4Fun/moshi-common` @ `a39d6430`, `mimi-e351c8d8-125.gguf`, 347 MB | F32, its convolutions F16 |
+  | Transcriber | `Codes4Fun/stt-1b-en_fr-GGUF` @ `f52b1bcb`, `model.gguf`, 2.0 GB | F16 matrices, F32 norms |
+
+  All three were converted by moshi.cpp from the published checkpoints and keep their
+  tensor names under `lm.` / `mimi.`. NVIDIA's checkpoint is gated and its upload is
+  BF16 safetensors, which the pack build does not read. The reference test is what
+  holds the conversion to NVIDIA's numbers. The NVIDIA Open Model License still
+  applies (§10).
+- **The vocabulary is a `tokenizer.json`,** converted from Kyutai's SentencePiece
+  `.model` (`candle-transformers/src/sentencepiece/`). The pack carries it like any
+  model's tokenizer, and text forcing (§7.3) encodes through the `tokenizers` crate. The
+  conversion reproduces SentencePiece's encode exactly or refuses the model by name.
+  The 32k file is byte-identical to NVIDIA's.
 - **The quantisation.** Every weight is quantized, never BF16 (decision 6, §2).
   - **The formats:** the temporal transformer starts at `Q4_KO`; the depth transformer
     and Mimi at `Q8_0`.
   - **The pack:** they are stored twinned, so the mount copies them as stored
-    (`parasite_model.md` §5).
+    (`parasite_model.md` §5). PersonaPlex's Q8_0 matrices twin to `Q8_KO` at either
+    int8 mode. Its embedding tables are gathered from, never multiplied, so they stay
+    Q8_0. The `Q4_KO` rung is a narrowing of those `Q8_KO` twins at pack build, which
+    build step 3 adds and measures.
   - **The kernels:** they are the tree's int8 tile GEMMs on Blackwell (sm_120 IMMA).
   - **How a rung is chosen:** it is kept when the port's text and audio logits on a
-    fixed input stay within the reference's top-1 and the forced speech of build step 5
-    is unchanged to the ear. Otherwise the next rung up is taken.
+    fixed input of real speech keep the reference's top-1 wherever the reference is
+    decisive, and the forced speech of build step 5 is unchanged to the ear. Otherwise
+    the next rung up is taken.
+  - **Why real speech.** On the port's random-code block (`moshi/tests_reference.rs`)
+    the reference's top choice has a median probability of 0.044. Q8_0's weights, each
+    within 0.82% of the checkpoint's in relative L2, flip 6 of its 122 argmaxes, every
+    one at p ≤ 0.16, and keep all 4 decisive ones (p ≥ 0.5). That block measures the
+    port, which matches the reference within 2e-4 on the checkpoint's own weights. It
+    cannot measure a rung.
 
 **The transcriber, Kyutai STT 1B,** is a delayed-streams model on the same Mimi codes. It
 emits the person's words about 500 ms behind their speech, with word timings and a
@@ -788,7 +826,9 @@ still behaves, is the measurement of build step 5 (§13).
 | `npcd/src/discord/voice/call/` | a call: its task, the `ssrc` map, attribution, its trace |
 | `npcd/src/engine/talk/voice.rs` | the voice turn (§7.2): reply first, streaming, acts after |
 | `npcd/src/engine/acts/` | `join_call`, `leave_call` |
-| `candle-transformers/src/models/moshi/` | the front end: temporal, depth, delays, the text-forcing filter |
+| `candle-transformers/src/models/moshi/` | the front end: its pinned pack, temporal, depth, delays, the text-forcing filter |
+| `candle-transformers/src/models/model_pack/pinned.rs` | `PinnedPack`: a guest's pinned GGUF and tokenizer, packed (shared with the vision towers) |
+| `candle-transformers/src/sentencepiece/` | a SentencePiece `.model` written out as the `tokenizer.json` that encodes as it does |
 | `candle-transformers/src/models/kyutai_stt/` | the transcriber |
 | `candle-conversation/src/guest/realtime/` | the realtime voice parasite: its mount and cooldown on the voice block, its stream, thread, graphs, call slots and rings (`parasite_model.md` §9.5) |
 
@@ -800,6 +840,7 @@ Checked before step 1 of §13, and the result written here:
 |---|---|---|
 | PersonaPlex-7B weights | NVIDIA Open Model License (gated) | commercial terms to confirm before a product ships on it |
 | Moshi weights (PersonaPlex's base) | CC-BY 4.0 | attribution |
+| The GGUF conversions (§6.1) | the weights' own; moshi.cpp's uploads add none | the weights' terms, as above |
 | Kyutai STT 1B | CC-BY 4.0, to confirm | attribution |
 | `libopus` | BSD-3-Clause | notice |
 | OpenMLS / `mls-rs` / `davey` | MIT or Apache-2.0, to confirm | notice |

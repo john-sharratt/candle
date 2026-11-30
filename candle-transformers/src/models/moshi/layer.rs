@@ -1,79 +1,90 @@
 //! One transformer layer, pre-norm: `x + attn(norm1(x))`, then
 //! `x + ffn(norm2(x))`.
 //!
-//! A layer with weights per step has one FFN a position, chosen by the
-//! position, as its attention's projections are.
+//! The FFN is the tree's gated one (`QuantizedMlp`): the checkpoint's
+//! `linear_in` is already `[gate ‖ up]`, the fused form, and `linear_out` the
+//! down projection. A layer with weights per step has one FFN a step, chosen by
+//! the step, as its attention's projections are.
 
-use candle::{Result, Tensor};
-use candle_nn::VarBuilder;
+use candle::quantized::Int8Mode;
+use candle::{Module, Result, Tensor};
+use candle_nn::kv_cache::{IndicesAndMask, ScatteredKvCache};
 
-use super::attention::{Attention, KvCache};
+use super::attention::Attention;
 use super::config::TransformerShape;
-use super::gating::Gating;
-use super::norm::RmsNormF32;
 use super::rope::Rope;
+use super::weights::{norm, proj};
+use crate::models::quantized_mlp::QuantizedMlp;
+use crate::quantized_nn::RmsNorm;
+use crate::quantized_var_builder::VarBuilder;
 
 #[derive(Debug, Clone)]
 pub struct Layer {
-    norm1: RmsNormF32,
+    norm1: RmsNorm,
     attn: Attention,
-    norm2: RmsNormF32,
-    /// One FFN, or one a position.
-    ffn: Vec<Gating>,
+    norm2: RmsNorm,
+    /// One FFN, or one a step.
+    ffn: Vec<QuantizedMlp>,
+}
+
+/// `{vb}.linear_in.weight` and `{vb}.linear_out.weight` as the tree's gated
+/// FFN.
+fn gating(vb: &VarBuilder, shape: &TransformerShape, mode: Int8Mode) -> Result<QuantizedMlp> {
+    let (d, h) = (shape.d_model, shape.ffn_hidden);
+    QuantizedMlp::from_repacked(
+        Some(proj(vb, "linear_in.weight", 2 * h, d, mode)?),
+        None,
+        None,
+        proj(vb, "linear_out.weight", d, h, mode)?,
+    )
 }
 
 impl Layer {
-    /// Load `{vb}`: `norm1`, `self_attn`, `norm2`, and `gating` — or
-    /// `gating.{step}` for each of `steps` positions when `steps > 1`.
+    /// `{vb}`: `norm1`, `self_attn`, `norm2`, and `gating` — or `gating.{s}`
+    /// for each of `steps` when `steps > 1`.
     pub fn load(
+        vb: &VarBuilder,
         shape: &TransformerShape,
         steps: usize,
         eps: f64,
         rope: Option<Rope>,
-        vb: VarBuilder,
+        mode: Int8Mode,
     ) -> Result<Self> {
         let d = shape.d_model;
-        let attn = Attention::load(
-            d,
-            shape.num_heads,
-            steps,
-            shape.context,
-            rope,
-            vb.pp("self_attn"),
-        )?;
         let ffn = if steps == 1 {
-            vec![Gating::load(d, shape.ffn_hidden, vb.pp("gating"))?]
+            vec![gating(&vb.pp("gating"), shape, mode)?]
         } else {
             (0..steps)
-                .map(|s| Gating::load(d, shape.ffn_hidden, vb.pp("gating").pp(s)))
+                .map(|s| gating(&vb.pp("gating").pp(s), shape, mode))
                 .collect::<Result<_>>()?
         };
         Ok(Self {
-            norm1: RmsNormF32::load(d, eps, vb.pp("norm1"))?,
-            attn,
-            norm2: RmsNormF32::load(d, eps, vb.pp("norm2"))?,
+            norm1: norm(&vb.pp("norm1"), d, eps)?,
+            attn: Attention::load(&vb.pp("self_attn"), d, shape.num_heads, steps, rope, mode)?,
+            norm2: norm(&vb.pp("norm2"), d, eps)?,
             ffn,
         })
     }
 
-    /// `x` is `[b, t, d]`, its first position the cache's next.
-    pub fn forward(&self, x: &Tensor, cache: &mut KvCache) -> Result<Tensor> {
-        let offset = cache.offset();
-        let x = (x + self.attn.forward(&self.norm1.forward(x)?, cache)?)?;
-        let h = self.norm2.forward(&x)?;
-        let update = if self.ffn.len() == 1 {
-            self.ffn[0].forward(&h)?
-        } else {
-            let t = h.dim(1)?;
-            let mut parts = Vec::with_capacity(t);
-            for i in 0..t {
-                let Some(ffn) = self.ffn.get(offset + i) else {
-                    candle::bail!("position {} has no FFN", offset + i);
-                };
-                parts.push(ffn.forward(&h.narrow(1, i, 1)?)?);
-            }
-            Tensor::cat(&parts, 1)?
+    /// `x` is `[b, t, d]`; see [`Attention::forward`].
+    pub fn forward(
+        &self,
+        x: &Tensor,
+        step: usize,
+        starts: &[usize],
+        cache: &mut ScatteredKvCache,
+        iam: &IndicesAndMask,
+    ) -> Result<Tensor> {
+        let x = (x + self
+            .attn
+            .forward(&self.norm1.forward(x)?, step, starts, cache, iam)?)?;
+        let ffn = match self.ffn.as_slice() {
+            [one] => one,
+            per_step => per_step.get(step).ok_or_else(|| {
+                candle::Error::Msg(format!("step {step} has no FFN: {} steps", per_step.len()))
+            })?,
         };
+        let update = ffn.forward(&self.norm2.forward(&x)?)?;
         x + update
     }
 }
