@@ -483,8 +483,13 @@ semantic end-of-turn signal
 while it has draws.**
 - **What mounts:** Mimi, the front end and the transcriber, as one parasite on
   BlackWorld, through the parasite engine (`parasite_model.md` §6: `open`, then
-  `mount(Ground)` into claimed span regions). `open` runs at npcd's start on
-  BlackWorld and holds only the model's permanent host-side parts; it takes no ground.
+  `mount`). `open` runs at npcd's start on BlackWorld and holds only the model's
+  permanent host-side parts.
+- **Where it stands: the voice block.** At boot the expert zone sets aside its
+  rightmost slots, one contiguous ~7.6 GiB stretch at the span's right edge
+  (`docs/voice_ground_compaction.md` §3). Unmounted, the block is ordinary expert
+  slots. Mounted, the zone lends it to the parasite. The KV side never sees it, and
+  its addresses are the same at every mount.
 - **What the ground holds,** for the mount's life:
   - the weights;
   - its arenas, its CUDA graphs and its rings;
@@ -492,26 +497,27 @@ while it has draws.**
 
   Nothing is allocated when a call wakes or sleeps while the mount stands: a call takes
   a slot and resets it.
-- **When it mounts.** At the first call to wake (below) that finds it unmounted. The
-  ground comes from the expert zone through the ordinary rungs only (a–d,
-  `parasite_model.md` §10), which are legal while Zen forwards, so a mount never stops
-  Zen's waves. The copy is about 1.7 s for the ~5.3 GiB of weights at the staging pair's 3.3 GB/s (§6
-  there), and the step graphs are captured after it.
+- **When it mounts.** At the first call to wake (below) that finds it unmounted:
+  1. **The zone lends the block** (`WeightZone::lend`). The hottest experts in it move
+     to slots above it, and the rest are dropped; each has its copy in the cold tier.
+     The live table is retargeted, and the block is the parasite's once no
+     invocation that could have read its old addresses is still running
+     (`expert_lre/reclaim.rs`). The copies run between forwards, so a mount never
+     stops Zen's waves.
+  2. **The weights are copied in,** about 1.7 s for ~5.3 GiB at the staging pair's
+     3.3 GB/s (§6 there).
+  3. **The step graphs** are captured at the first mount only. The block's addresses
+     never change, so every later mount reuses them.
 - **While any call is awake it stays.** An awake call holds the mount whether anyone
   is talking or not: a quiet room is still a room someone can speak into, and a step
   that had to wait for a mount would be two seconds of a person talking to nothing. No
   cooldown runs and no rung takes it.
 - **When every call is dormant, its cooldown runs.** `VOICE_COOLDOWN` = 60 s, the image
   generator's (`parasite_model.md` §9.4). A call waking inside the cooldown finds the
-  mount standing and costs nothing. At the cooldown's end the mount unmounts and its
-  ground goes back to the expert zone. Rung c may end the cooldown early, as it does
-  any guest's.
-- **If the ordinary rungs cannot place it,** the bot does not join or rejoin the
-  channel. At `join_call` the call ends (§8) and the character says so on the thread
-  that asked; at a rejoin the seat stays and the mount is tried again at the next
-  person's join.
-  The deep rungs (e–g) are legal only while nothing forwards (§9.2 there), and a call
-  does not stop Zen's mind to make room for its voice.
+  mount standing and costs nothing. At the cooldown's end the mount unmounts and the
+  zone takes the block back as expert slots (`WeightZone::return_lent`).
+- **A mount is never refused for room.** The block was set aside at boot, so nothing
+  has to be shed to place it.
 - **So the card oscillates by time while a person is there, and gives the ground back
   when nobody is.**
   - **During an awake call:** each 80 ms the parasite's step runs, and Zen's waves run
@@ -522,33 +528,24 @@ while it has draws.**
 - **Two awake calls are a batch of two** in each step: one graph launch, not two. A
   dormant call is not in the batch.
 
-**Its ground mounts low and moves down with compaction.** The study is
-`docs/voice_ground_compaction.md`. In short:
-- **Why.** An image draw's ground stands for one drain with nothing forwarding. A
-  call's stands for hours beside Zen. The frontier plan stops at the first live region
-  a tenant does not hold (`region_pool::frontier_relocations`), so a standing voice
-  ground pins the frontier at its top. Every hole KV churn opens below it is ground
-  the expert zone cannot reach (`Refusal::Fragmented`). On BlackWorld those holes
-  have measured 700 to 2,300 regions, 11–36 GiB, under other tenants that pinned it,
-  so a voice ground that cannot move would cost Zen several times its own size.
-- **Mount low.** The claim asks for runs no wider than its widest tensor, a few
-  regions, lowest first, from holes before fresh ground. `GuestGround::claim`'s 1 GiB
-  asks would put the whole mount on top as the new frontier.
-- **Move with compaction.** The ground is a relocatable span tenant that
-  `frontier_holder` names and the span tenants' pass runs:
-  - **The plan** is made on the driver's thread, between Zen's forwards, in the arena
-    window. The ground's frontier runs are moved whole onto destination runs of the
-    same width, claimed below them.
-  - **The apply** is the parasite's, at a step boundary. One descriptor-table memmove
-    on its stream, then the placements rebased, the step graph re-captured and
-    updated, and the step launched. No cuBLAS is in the step.
-  - **The release.** The source runs go back after the first step on the
-    destination has finished. `readonly_regions` follows the move.
-  - **Bounded** at `VOICE_MOVE_BYTES` = 256 MiB a step, about 0.4 ms.
-- **The wave planner learns Zen's card, not Zen's card with a call on it.** The
-  parasite publishes its duty, an awake step's time over the 80 ms frame. The planner
-  divides learned forward times by `1 + duty` and multiplies its projections by it
-  while a call is awake.
+**Why the expert zone and not the KV side** (`docs/voice_ground_compaction.md` §2).
+Every guest so far stands on KV regions for one drain, with nothing forwarding. A
+call's ground stands for hours beside Zen. On the KV side it would land as the
+frontier and pin it there: compaction's frontier plan stops at the first live region a
+tenant does not hold (`region_pool::frontier_relocations`). Every hole KV churn opened
+below it would then be lost to the expert zone. Under other tenants that pinned it,
+those holes have measured 700 to 2,300 regions on BlackWorld, 11–36 GiB. The voice
+block costs Zen exactly its own size while mounted and nothing while not. It never
+meets compaction, and it never moves.
+
+**The zone accounts for the lent block.** While the block is lent, the zone's
+capacity, the effective weight zone admission reads, and the resident fraction the
+planner learns against all exclude it.
+
+**The wave planner learns Zen's card, not Zen's card with a call on it.** The
+parasite publishes its duty, an awake step's time over the 80 ms frame. The planner
+divides learned forward times by `1 + duty`, and multiplies its projections by it
+while a call is awake.
 
 **A call is awake or dormant.**
 - **Who counts.** A call is awake while at least one person other than the bot is in
@@ -583,9 +580,9 @@ while it has draws.**
     call's start. The thread is not reset: what was said before is Zen's, not the
     front end's (§8).
   - The parasite's thread unparks and steps from the next 80 ms boundary.
-  - **Inside the cooldown,** no weight moves, nothing is allocated, and no graph is
-    captured: the slot, the graph and the rings are the standing mount's. Zen is ready
-    before the person can speak.
+  - **Inside the cooldown,** no weight moves and nothing is allocated: the slot, the
+    graph and the rings are the standing mount's. Zen is ready before the person can
+    speak.
 - **`join_call` mounts at the act.** When a person asks Zen to voice, the mount starts
   as the act is taken, and the bot joins the channel when the mount is ready, as a
   rejoin does.
@@ -607,13 +604,15 @@ while it has draws.**
   the card's one ordering (`parasite_model.md` §1) holds for the models' work, and the
   parasite's step is ordered only against itself.
 - **What it shares.**
-  - **Memory:** its ground and arenas are its own mount's (`parasite_model.md` §9.1).
-  - **The expert cache:** none. The front end is dense.
+  - **Memory:** its ground is the voice block, lent by the expert zone while it is
+    mounted.
+  - **The expert cache:** only the block it borrows. The front end is dense, so it
+    routes no expert.
   - **The card:** it touches nothing of Zen's. Its only cost to Zen is the card's time
     during an awake call and the ground it holds while mounted.
-- **The step is one CUDA graph** per batch width, captured at each mount and after
-  each compaction move, over the buffers where the ground stands. A step costs one graph launch and the two ring copies (frame in,
-  audio out). The text logits filter (§7.3) is in the graph, reading the forced token
+- **The step is one CUDA graph** per batch width, captured at the first mount over
+  the block's fixed buffers and kept for the process's life. A step costs one graph
+  launch and the two ring copies (frame in, audio out). The text logits filter (§7.3) is in the graph, reading the forced token
   from a device word the talk turn's channel writes.
 
 **The gate.** Build step 3 (§13) measures a step's p99 on BlackWorld while Flash-Next
@@ -641,11 +640,12 @@ parasite's ground, at the starting rungs (§6.1):
 The per-call state is the front end's K/V: 32 layers at d = 4096 over a context of
 3,000 frames is ~1.5 GiB a call in BF16, and ~0.8 GiB in this tree's `Q8_0` KV
 format, which the call slots use. The context length and the transcriber's own
-state are checked at the port (`docs/voice_ground_compaction.md` §8).
+state are checked at the port (`docs/voice_ground_compaction.md` §7).
 
-- **Where it comes from:** the expert zone, through the ordinary rungs, at each mount
-  (rungs a–d, `parasite_model.md` §10). The zone is smaller by that much while a call is
-  awake and through the cooldown after, and whole again once the mount goes.
+- **Where it comes from:** the voice block, the expert zone's rightmost slots, set
+  aside at boot (`docs/voice_ground_compaction.md` §3). The zone is smaller by the
+  block while a call is awake and through the cooldown after, and whole again once the
+  mount goes. The KV side never reaches that far into the zone, so it loses nothing.
 - **What Zen pays while mounted:** on 72 GB that is a few percent of Flash-Next's expert
   working set. Build step 3 measures Zen's decode rate with and without the ground
   taken, and it is reported beside the gate.
@@ -783,7 +783,7 @@ still behaves, is the measurement of build step 5 (§13).
 | `npcd/src/engine/acts/` | `join_call`, `leave_call` |
 | `candle-transformers/src/models/moshi/` | the front end: temporal, depth, delays, the text-forcing filter |
 | `candle-transformers/src/models/kyutai_stt/` | the transcriber |
-| `candle-conversation/src/guest/realtime/` | the realtime voice parasite: its mount and cooldown, its compaction moves, its stream, thread, graphs, call slots and rings (`parasite_model.md` §9.5) |
+| `candle-conversation/src/guest/realtime/` | the realtime voice parasite: its mount and cooldown on the voice block, its stream, thread, graphs, call slots and rings (`parasite_model.md` §9.5) |
 
 ## 10. Licences
 
@@ -831,29 +831,30 @@ TDD, alongside each part (`AGENTS.md`). Codec and crypto assert raw bytes.
   - the acts-after fork runs on the sealed turn.
 - **The parasite's ground:** within one mount, a call's slot taken and reset, with no
   allocation or free on the device between a call's start and its end.
-- **Compaction moves the ground:**
-  - with the voice ground standing above holes, a pass relocates its frontier regions
-    into the lowest holes and `live_end` falls by exactly that many regions;
-  - the moved bytes compare equal to the source;
-  - the step after the move reads the new addresses, and the old regions are freed only
-    after its event;
-  - `readonly_regions` names the new regions and none of the old;
-  - a pass past `VOICE_MOVE_BYTES` spreads over steps, with no step over its budget;
-  - the mount's runs are no wider than its widest tensor and stand below the
-    frontier while holes hold them;
+- **The voice block:**
+  - lending it moves the block's hottest experts above it, drops the rest, and
+    takes `[0, N)` off the free list and out of capacity;
+  - returning it puts `[0, N)` back, taken first;
+  - a retraction stops at `N` plus the zone's floor while the block is lent;
+  - the block is handed over only once every retargeted row is reclaimable;
+  - the zone's stats and the effective weight zone fall by exactly the block while it
+    is lent;
+  - two mounts place every tensor at the same address, and the second captures no
+    graph;
   - the wave planner, fed forwards slowed by `1 + duty`, learns the layer time it
-    learns with no call. The full list is `docs/voice_ground_compaction.md` §7.
+    learns with no call.
+
+  The full list is `docs/voice_ground_compaction.md` §6.
 - **Dormancy and the seat:** a fake main gateway's and voice gateway's joins and leaves
   drive the awake count.
   - The last person leaving parks the step thread with no launch after the boundary,
     sends five silence frames and speaking off, and cancels a voice turn in flight.
   - A person joining inside the cooldown resets the slot and replays the prompts, with
     no allocation, capture or weight copy.
-  - The cooldown's end unmounts, returns the ground to the expert zone, and sends
+  - The cooldown's end unmounts, returns the block to the expert zone, and sends
     opcode 4 with `channel_id: null`; the seat and the thread stay.
   - A person joining a seat's channel with the bot out mounts, and the bot's opcode 4
     join is sent only after the mount reports ready.
-  - A mount the ordinary rungs cannot place sends no join.
   - Another bot joining wakes nothing.
 - **The gate** (`#[ignore]`, run on BlackWorld with the card alone, `real_cuda` rules):
   the parasite's step p99 with Flash-Next forwarding beside it, under 60 ms (§6.2).
@@ -868,8 +869,8 @@ Per call, on the trace (§4.4), and as a summary at INFO when the call ends:
 - **Zen:** time from a line to its first token, and its tokens per second.
 - **Packets:** in, out, lost and concealed.
 - **Dormancy:** time awake, dormant and unmounted; mounts and unmounts; and each wake's
-  time from the person's join to the bot's first step, split into mount, capture and
-  rejoin.
+  time from the person's join to the bot's first step, split into the lend, the weight
+  copy and the rejoin.
 
 ## 13. Build order
 
@@ -888,15 +889,15 @@ Each step ends with its tests and, where named, its measurement.
    themselves, which proves the whole audio path both ways.
 3. **The front end alone, as the voice parasite.**
    - The Moshi port and its quantized pack (§6.1), the mount and its cooldown, its
-     compaction moves, the call slots,
-     the step graph.
+     the voice block (set aside at boot, lent and returned), the call slots, the step
+     graph.
    - PersonaPlex talks on the call with its own role prompt and no Zen.
    - Dormancy and the seat: the call sleeps when the channel empties, the mount goes
      after its cooldown and the bot leaves, and a person joining mounts it and brings
      the bot back.
    - **Gate:** step p99 under 60 ms with Flash-Next forwarding. Reported beside it: Zen's
-     decode rate with no voice mount, with the mount standing in its cooldown, and during
-     an awake call; and a rejoin's time from the person's join to the bot's first step.
+     decode rate with the block returned, lent with no call awake, and during an awake
+     call; and a rejoin's time from the person's join to the bot's first step.
 4. **The transcriber and the thread.** The person's lines land on the call's thread as
    messages to the character, attributed. Zen answers in text on the thread, which
    proves the turn before it is spoken.
@@ -918,6 +919,10 @@ Each step ends with its tests and, where named, its measurement.
   is.** While a person is in the channel it holds its ground, quiet or not, so the call
   and Zen's inference alternate by time with no weight moved. It has its own stream and
   graph, gated at 60 ms (§6.1–§6.3).
+- **It stands on the voice block,** the expert zone's rightmost slots, set aside at
+  boot: expert slots while it is unmounted, lent to it while mounted. The KV side
+  never sees it, so it never pins the frontier or meets compaction, and its addresses
+  never change (`docs/voice_ground_compaction.md`).
 - **Dormant when Zen is alone, unmounted after the cooldown.** A call with no person in
   its channel steps nothing; 60 s later the mount goes and Zen has its 7.6 GiB back (§6.2).
 - **The bot is in the channel only while Zen can hear.** It leaves when the mount goes

@@ -542,14 +542,19 @@ Discord voice's front end and transcriber (`docs/npcd_discord_voice.md` §6) are
 of a fourth kind. They run on BlackWorld only.
 
 - **Mounted while a call is awake, as a guest.**
-  - It mounts through `open` and `mount(Ground)` (§6), with quantized, twinned weights,
-    on the ordinary rungs only (a–d, §10), when a call wakes and finds it unmounted.
+  - It mounts through `open` and `mount` (§6), with quantized, twinned weights, when a
+    call wakes and finds it unmounted.
+  - It stands on the **voice block**, not on KV regions: the expert zone's rightmost
+    slots, set aside at boot, ordinary expert slots while it is unmounted and lent to
+    it while mounted (`WeightZone::lend` / `return_lent`). Lending moves the block's
+    hottest experts above it and drops the rest, under the live table's reclaim rule
+    (§11, `expert_lre/reclaim.rs`).
   - While any call is awake, it holds its ground, quiet or not: weights, graphs, rings,
     and a fixed number of call slots. No cooldown runs and no rung takes it.
   - So the card alternates between a call and the primary's inference by time, with no
     weight moved either way.
   - When every call is dormant, its cooldown runs (§9.4) and it unmounts at the end,
-    as the image generator does (§9.2). Rung c may end the cooldown early.
+    as the image generator does (§9.2), handing the block back as expert slots.
 - **Realtime.**
   - It steps every 80 ms during a call, on its own thread and its own CUDA stream at the
     device's highest priority, one CUDA graph per step.
@@ -559,15 +564,14 @@ of a fourth kind. They run on BlackWorld only.
     step is ordered only against itself, and it touches nothing of theirs.
   - It never holds the card in §8's sense. It takes a few milliseconds of every frame
     while a call is awake, and nothing otherwise.
-- **Mounted low, and relocating.** Its ground stands for hours beside the primary's
-  forwards, so a ground that stayed put would pin the frontier at its top. Every hole
-  below that would then be lost to the expert zone. So it claims runs no wider than its
-  widest tensor, lowest first, and it is a tenant compaction moves. The driver plans
-  each move between forwards; the parasite applies it at a step boundary, with one
-  descriptor-table memmove on its own stream and its step graph updated to the new
-  addresses. The old runs are freed after the first step on the new ones. Its duty
-  over the frame is published, so the wave planner learns the primary's card without
-  the call on it (`docs/voice_ground_compaction.md`).
+- **Why the expert zone.** Its ground stands for hours beside the primary's forwards.
+  On the KV side it would pin the frontier at its top, and every hole below would be
+  lost to the expert zone. In the voice block it never meets compaction, and its
+  addresses never change, so its step graphs are captured once per process. While the
+  block is lent, the zone's capacity, admission's effective weight zone, and the
+  planner's resident fraction exclude it. Its duty over the frame is published, so the
+  wave planner learns the primary's card without the call on it
+  (`docs/voice_ground_compaction.md`).
 - **Dormant.** A call whose channel holds no person but the bot leaves the step's
   batch, and with no awake call the parasite's thread parks: no clock, no launch.
   Inside the cooldown a person joining wakes it by resetting a slot, with no weight
