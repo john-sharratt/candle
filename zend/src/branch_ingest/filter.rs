@@ -5,15 +5,18 @@ use super::ignore::Ignore;
 use crate::memory_paths::{is_conversation, is_memory_repo, owner, Owner};
 use crate::repo_scan::types::Language;
 
-/// The largest file an ingest layer reads.
+/// The largest file an ingest layer reads: 512 KiB.
 ///
-/// Above the largest hand-written source in the workspace
-/// (`candle-conversation/src/scheduler/mod.rs`, ~710 KB) and below the dumps
-/// that are text only by extension: SASS listings (2.3–2.8 MB) and a 13 MB
-/// JSON data file would each be 600K+ tokens, more than a reading chain can
-/// finish or a dialogue can carry, so reading one buys a truncated summary at
-/// the cost of hours of ingest.
-pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
+/// Profiled over every file the workspace's ingest admits (8,541 on
+/// 2026-12-01): the hand-written ones top out at
+/// `zend/examples/calibrate_alignment.rs` (450 KB), then the design documents
+/// (`docs/replicated_substrate.md`, 400 KB; the paper,
+/// `docs/unbounded_agents.md`, 204 KB). Above them sit only data that is text
+/// by extension: the voice front end's speech-dialogue fixture (976 KB, 57K
+/// lines of numbers, ~20 minutes of a member's ingest), SASS listings
+/// (2.3–2.8 MB) and a 13 MB JSON data file. Reading one buys a summary of
+/// numbers nobody asks about at the cost of minutes to hours of ingest.
+pub const MAX_FILE_BYTES: u64 = 512 * 1024;
 
 /// Where one ingest layer reads: a folder of the workspace (`--ingest-dir`),
 /// a depth bound (`--max-depth`), and the paths it never reads (`--ignore`).
@@ -209,19 +212,28 @@ mod tests {
     }
 
     /// **The gate sits between the largest real source and the dumps.** Sizes
-    /// are the workspace's own: the largest hand-written file is read, a SASS
-    /// listing and a bulk JSON data file are not.
+    /// are the workspace's own: the largest hand-written file and the paper
+    /// are read; the speech fixture, a SASS listing and a bulk JSON data file
+    /// are not.
     #[test]
     fn the_size_gate_reads_large_source_and_skips_dumps() {
         let s = IngestScope::new("", None);
-        assert_eq!(MAX_FILE_BYTES, 1_048_576);
+        assert_eq!(MAX_FILE_BYTES, 524_288);
+        assert_eq!(
+            s.admits("candle", "zend/examples/calibrate_alignment.rs", 461_053),
+            Some(Language::Rust)
+        );
+        assert_eq!(
+            s.admits("candle", "docs/unbounded_agents.md", 208_464),
+            Some(Language::Markdown)
+        );
         assert_eq!(
             s.admits(
                 "candle",
-                "candle-conversation/src/scheduler/mod.rs",
-                709_620
+                "candle-transformers/src/models/moshi/fixtures/speech_dialogue.json",
+                999_698
             ),
-            Some(Language::Rust)
+            None
         );
         assert_eq!(
             s.admits(
