@@ -126,6 +126,7 @@ pub const TOOLS: &[(&str, Access)] = &[
     // zenj: the DJ and the house.
     ("zenj_now", Read),
     ("zenj_events", Read),
+    ("zenj_look", Read),
     ("zenj_queue", Write),
     ("zenj_request", Write),
     ("zenj_hands", Write),

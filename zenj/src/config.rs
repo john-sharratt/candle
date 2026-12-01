@@ -67,12 +67,11 @@ pub struct TidalCfg {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct RekordboxCfg {
-    /// The release whose offsets the reader uses (`offsets/rekordbox.txt`).
-    pub version: String,
     pub decks: usize,
     /// `%APPDATA%/Pioneer/rekordbox`: `master.db` and `share/` are in it.
     pub dir: PathBuf,
-    /// Its executable, started to open it for the house.
+    /// Its executable, started to open it for the house; the release it is
+    /// picks the reader's offsets (`offsets/rekordbox.txt`).
     pub program: PathBuf,
 }
 
@@ -217,7 +216,6 @@ mod tests {
             c.midnight().unwrap().format("%Y-%m-%d %H:%M").to_string(),
             "2027-01-01 00:00"
         );
-        assert_eq!(c.rekordbox.version, "7.2.19");
         assert!(
             c.rekordbox
                 .program

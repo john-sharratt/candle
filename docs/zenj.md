@@ -239,9 +239,25 @@ track cued on a deck not on air, else ZenJ's own next — answered with the musi
 `dj/song`, which the house's lights (`docs/house_lights.md` §6.9) and the decks' terminal (§5 there)
 read.
 
+**The offsets follow the code that uses them** (`rekordbox::binary`, built 2026-12-01). Each chain
+starts from a global — a static pointer in rekordbox's executable — and the release is read from the
+executable `rekordbox.program` names (its version resource), not from the config. A release with its
+own block in `offsets/rekordbox.txt` reads that block. A block carries `#sig` lines: byte signatures
+of the instructions that load each global, written by `zenj offsets sign` from a release that reads,
+with every address, 32-bit struct offset, constant and branch offset left open and grown an
+instruction at a time until each matches one place in the code. A release with no block of its own
+takes the newest signed block's chains with each global moved to where its signatures find it, and
+logs the block so it can be kept; a global no signature finds leaves the reader refusing to start,
+naming it. What moves is the globals; the field offsets after them are the newest block's, and the
+reader's validation (below) is what says whether they still hold. Two tools show what the offsets
+are: `zenj offsets explain` disassembles the code reaching each global, and `zenj offsets map` walks
+each chain in the running process naming every object it passes by its MSVC run-time type
+information, and lays the first deck's objects out field by field — the objects they point to by
+class, strings, values that read as a tempo.
+
 **rekordbox takes its updates until the freeze, and is held from then.** An update moves the memory
-layout, so after each one the reader's offsets are found again with the offset-finding method above,
-about an hour a release. From 2026-12-20 the version that was rehearsed on is held, with rekordbox's
+layout, so after each one the reader's globals are found again by their signatures, and fields that
+moved are found again with `explain` and `map` and the offset-finding method above. From 2026-12-20 the version that was rehearsed on is held, with rekordbox's
 update check off, so nothing moves under the reader before the night. The reader validates what it
 reads every sample (an analysis file that names a known track, a BPM in
 range, a beat position that advances with time) and reports itself `blind` rather than guess. A
@@ -620,6 +636,7 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 | `zenj_said` | a line the room said, which Zen hears at the next choice |
 | `zenj_midnight` | the midnight track, whose drop lands on 00:00:00 |
 | `zenj_energy` | more or less energy for a while: the curve's target moved from now |
+| `zenj_look` | a picture of rekordbox's window as it is now, as a PNG image block after the text (`rekordbox::shot`): the window draws itself with `PrintWindow`'s full content, so it is pictured whole behind other windows; the only tool over the 30 ms rule, as it draws a window |
 
 The lights are not among them: they are the house's lights terminal's (`lights_play`,
 `lights_follow`, … — `docs/house_lights.md` §6.9), worked through Zen's home terminals.

@@ -121,6 +121,7 @@ mod tests {
             version: "t".into(),
             master: chain(0x10),
             decks: vec![deck],
+            sigs: Vec::new(),
         };
         let (raws, master) = read(&m, &o, 2).unwrap();
         assert_eq!(master, 1);

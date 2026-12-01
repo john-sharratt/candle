@@ -60,10 +60,10 @@ tidal:
   country: AU
 
 rekordbox:
-  version: "7.2.19"
   decks: 2
   dir: C:/Users/johna/AppData/Roaming/Pioneer/rekordbox
-  # Where its installer puts the release: what the house's Party mode starts.
+  # Where its installer puts the release: what the house's Party mode starts,
+  # and whose release the deck reader's offsets are for (`rekordbox::binary`).
   program: "C:/Program Files/rekordbox/rekordbox 7.2.19/rekordbox.exe"
 
 midi:

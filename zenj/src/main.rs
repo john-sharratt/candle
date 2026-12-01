@@ -11,6 +11,9 @@
 //! | `zenj library tag` | what Zen knows of each track: singalong, classic, its year |
 //! | `zenj midi monitor` | each FLX4 message as the map names it, to check the map on the wire |
 //! | `zenj learn` | send each virtual control on Enter, for rekordbox's MIDI LEARN |
+//! | `zenj offsets explain` | the code in rekordbox's executable reaching each global the deck reader starts from |
+//! | `zenj offsets sign` | this release's offsets block with signatures of that code, for `offsets/rekordbox.txt` |
+//! | `zenj offsets map` | rekordbox's live objects along each chain, by class and field |
 
 use std::fs;
 use std::io::{self, BufRead, Write as _};
@@ -46,7 +49,9 @@ use zenj::bus::{music_answer, Bus, Music};
 use zenj::conductor::{Command, Conductor, State as ConductorState};
 use zenj::config::Config;
 use zenj::control::Control;
-use zenj::deck::offsets;
+use zenj::deck::map::map;
+use zenj::deck::memory::Process as MemProcess;
+use zenj::deck::offsets::{self, Offsets};
 use zenj::deck::reader::{self, EXE};
 use zenj::deck::{Known, Snapshot, Tracks};
 use zenj::events::{Events, Kind};
@@ -63,6 +68,9 @@ use zenj::mixer::Mixer;
 use zenj::music::{Profile, TrackId};
 use zenj::oauth::{login, Account};
 use zenj::presence;
+use zenj::rekordbox::binary::explain::explain;
+use zenj::rekordbox::binary::sign::sign_block;
+use zenj::rekordbox::binary::{offsets_for, Pe};
 use zenj::rekordbox::collection::Collection;
 use zenj::rekordbox::control::Rekordbox;
 use zenj::rekordbox::masterdb::{contents, decrypt_to};
@@ -101,6 +109,21 @@ enum Cmd {
     Midi(MidiCmd),
     /// Send each virtual control on Enter, for rekordbox's MIDI LEARN.
     Learn,
+    #[command(subcommand)]
+    Offsets(OffsetsCmd),
+}
+
+/// The deck reader's offsets, studied in rekordbox's executable and memory.
+#[derive(Subcommand)]
+enum OffsetsCmd {
+    /// The code reaching each global of this release's chains, disassembled.
+    Explain,
+    /// This release's block with signatures of that code, for the offsets
+    /// file: what finds the globals in the next release.
+    Sign,
+    /// The live objects along each chain, by class and field (rekordbox
+    /// running).
+    Map,
 }
 
 #[derive(Subcommand)]
@@ -152,7 +175,45 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Library(LibraryCmd::Tag)) => runtime()?.block_on(tag(&config)),
         Some(Cmd::Midi(MidiCmd::Monitor)) => monitor(&config),
         Some(Cmd::Learn) => learn(&config),
+        Some(Cmd::Offsets(cmd)) => offsets_cmd(&config, cmd),
     }
+}
+
+/// rekordbox's executable, as the config names it.
+fn executable(config: &Config) -> anyhow::Result<Pe> {
+    let path = &config.rekordbox.program;
+    let file = fs::read(path).with_context(|| path.display().to_string())?;
+    Pe::parse(&file).map_err(|e| anyhow!("{}: {e}", path.display()))
+}
+
+/// The deck reader's chains for the rekordbox the config names.
+fn offsets_of(config: &Config) -> anyhow::Result<Offsets> {
+    let all = offsets::parse(OFFSETS).map_err(|e| anyhow!(e))?;
+    offsets_for(&all, &executable(config)?).map_err(|e| anyhow!(e))
+}
+
+/// `zenj offsets …`: the code reaching each global explained, the block
+/// signed, or the live objects mapped.
+fn offsets_cmd(config: &Config, cmd: OffsetsCmd) -> anyhow::Result<()> {
+    let off = offsets_of(config)?;
+    let lines = match cmd {
+        OffsetsCmd::Explain => explain(&off, &executable(config)?),
+        OffsetsCmd::Sign => sign_block(&off, &executable(config)?)
+            .map_err(|e| anyhow!(e))?
+            .to_string()
+            .lines()
+            .map(str::to_string)
+            .collect(),
+        OffsetsCmd::Map => {
+            let process = MemProcess::open(EXE).map_err(|e| anyhow!(e.to_string()))?;
+            map(&process, &off)
+        }
+    };
+    let mut out = io::stdout().lock();
+    for l in lines {
+        writeln!(out, "{l}")?;
+    }
+    Ok(())
 }
 
 fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
@@ -431,14 +492,16 @@ fn night(config: Config) -> anyhow::Result<()> {
     // The deck reader, which also says whether rekordbox runs.
     let snapshot = Arc::new(ArcSwap::from_pointee(Snapshot::blind("not read yet")));
     let rekordbox_running = Arc::new(AtomicBool::new(false));
-    let all = offsets::parse(OFFSETS).map_err(|e| anyhow!(e))?;
-    let off = all.get(&config.rekordbox.version).cloned().ok_or_else(|| {
-        anyhow!(
-            "no offsets for rekordbox {} among {:?}",
-            config.rekordbox.version,
-            all.keys()
-        )
-    })?;
+    let off = offsets_of(&config)?;
+    let shipped = offsets::parse(OFFSETS).map_err(|e| anyhow!(e))?;
+    if !shipped.contains_key(&off.version) {
+        // A release found by its code: its block, to be kept in the file.
+        tracing::warn!(
+            "rekordbox {} has no offsets of its own; found by the code of the last signed \
+             release, to be added to offsets/rekordbox.txt:\n{off}",
+            off.version
+        );
+    }
     {
         let tracks: Arc<dyn Tracks + Send + Sync> = known.clone();
         let (snap, running, stop, decks) = (

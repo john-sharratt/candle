@@ -16,10 +16,14 @@
 //! | [`said`] | `zenj_said` — a line of the room's conversation, for Zen's next choice |
 //! | [`midnight`] | `zenj_midnight` — the track whose drop lands on midnight |
 //! | [`energy`] | `zenj_energy` — more or less energy for a while |
+//! | [`look`] | `zenj_look` — a picture of rekordbox's window as it is now |
+//!
+//! `zenj_look` alone takes longer than the 30 ms rule: it draws a window.
 
 pub mod energy;
 pub mod events;
 pub mod hands;
+pub mod look;
 pub mod midnight;
 pub mod moment;
 pub mod now;
@@ -34,6 +38,8 @@ use std::sync::{Arc, LazyLock};
 
 use arc_swap::ArcSwap;
 use axum::http::HeaderMap;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::Engine as _;
 use mcp_server::listing;
 use mcp_server::protocol::text_result;
 use mcp_server::{Call, Identity, NoCaller, SealedStore, Server, Store};
@@ -81,6 +87,8 @@ const NOT_LISTED: &str = "ZenJ is for the people whose party it is; ask John to 
 pub struct Answer {
     pub text: String,
     pub is_error: bool,
+    /// A picture that goes with the text, as a PNG file.
+    pub png: Option<Vec<u8>>,
 }
 
 impl Answer {
@@ -88,6 +96,7 @@ impl Answer {
         Answer {
             text: text.into(),
             is_error: false,
+            png: None,
         }
     }
 
@@ -95,7 +104,30 @@ impl Answer {
         Answer {
             text: text.into(),
             is_error: true,
+            png: None,
         }
+    }
+
+    /// The text and the picture `png` with it.
+    pub fn picture(text: impl Into<String>, png: Vec<u8>) -> Answer {
+        Answer {
+            png: Some(png),
+            ..Answer::ok(text)
+        }
+    }
+
+    /// The `tools/call` result: the text, and the picture as an image block
+    /// after it.
+    pub fn result(&self) -> Value {
+        let mut r = text_result(&self.text, self.is_error);
+        if let (Some(png), Some(content)) = (&self.png, r["content"].as_array_mut()) {
+            content.push(json!({
+                "type": "image",
+                "data": BASE64.encode(png),
+                "mimeType": "image/png",
+            }));
+        }
+        r
     }
 }
 
@@ -153,6 +185,7 @@ pub fn definitions() -> Value {
         said::Said::definition(),
         midnight::Midnight::definition(),
         energy::Energy::definition(),
+        look::Look::definition(),
     ])
 }
 
@@ -170,6 +203,7 @@ pub async fn call(dj: &Dj, who: &Person, name: &str, args: &Value) -> Answer {
         said::Said::NAME => said::call(dj, &by, args).await,
         midnight::Midnight::NAME => midnight::call(dj, args).await,
         energy::Energy::NAME => energy::call(dj, args).await,
+        look::Look::NAME => look::call(dj, args).await,
         other => Answer::error(format!("there is no tool `{other}`")),
     }
 }
@@ -230,7 +264,7 @@ impl Server for Dj {
     }
 
     fn result(&self, answer: &Answer) -> Value {
-        text_result(&answer.text, answer.is_error)
+        answer.result()
     }
 
     async fn delivered(_this: &Arc<Self>, _call: &Call<Self>, _answer: &Answer) {}
@@ -325,7 +359,8 @@ mod tests {
                 "zenj_events",
                 "zenj_said",
                 "zenj_midnight",
-                "zenj_energy"
+                "zenj_energy",
+                "zenj_look"
             ]
         );
     }

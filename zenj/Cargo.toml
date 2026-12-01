@@ -40,11 +40,16 @@ futures-util = "0.3"
 hmac         = "0.12"
 hyper        = { version = "1", features = ["server", "http1"] }
 hyper-util   = { version = "0.1", features = ["server", "server-auto", "http1", "tokio"] }
-lactea       = "0.2.2"
+# rekordbox's executable decoded, so the deck reader's bases are found again
+# in each release by the code that reaches them (`rekordbox::binary`).
+iced-x86     = "1.21"
+lactea      = "0.2.2"
 mcp-server   = { path = "../mcp-server" }
 # The FLX4 observed and the virtual controller driven (§6).
 midir        = "0.11"
 pbkdf2       = "0.12"
+# rekordbox's window, pictured for `zenj_look` (`rekordbox::shot`).
+png          = "0.17"
 pollster     = "1"
 rand         = "0.9"
 reqwest      = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
@@ -75,6 +80,9 @@ windows-sys  = { version = "0.59", features = [
     "Win32_System_Threading",
     # rekordbox asked to close through its windows (`rekordbox::process`).
     "Win32_UI_WindowsAndMessaging",
+    # rekordbox's window pictured (`rekordbox::shot`): PrintWindow is in Xps.
+    "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
 ] }
 
 [dev-dependencies]
