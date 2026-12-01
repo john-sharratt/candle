@@ -353,6 +353,39 @@ fn one() -> usize {
     1
 }
 
+/// `POST /v1/substrate/zend/probe-q` body — a probe's captured Q: the query
+/// prefilled as `/project` prefills it, `decode` tokens of its answer decoded,
+/// and every real token's raw R16 Q returned beside its signature, so a reader
+/// can run attention against the substrate's keys. Writes nothing.
+#[derive(Serialize)]
+pub struct ProbeQView {
+    /// Signatures (and Q rows) that are the prefilled turn; the rest are the
+    /// decoded answer's.
+    pub question: usize,
+    /// The turn's wide-Q, as `encode_wide_sigs` writes it, base64.
+    pub sigs: String,
+    /// Capture layers, KV heads and dims a token's Q row holds.
+    pub layers: usize,
+    pub n_kv_head: usize,
+    pub head_dim: usize,
+    /// Tokens of `q`; 0 when the turn's blocks held no R16 to read it from.
+    pub tokens: usize,
+    /// `[token][layer][kv head][dim]` F16 little-endian, base64
+    /// (`ProbeQ::encode_f16`).
+    pub q: String,
+}
+
+pub async fn probe_q(
+    State(session): State<Arc<ZendSession>>,
+    Json(req): Json<ProjectReq>,
+) -> Result<Json<ProbeQView>, StatusCode> {
+    // A real GPU prefill, like `/project`.
+    off_runtime(move || session.substrate_probe_q(&req.text, req.decode))
+        .await?
+        .map(Json)
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)
+}
+
 /// `POST /v1/substrate/zend/project` body — what the query would retrieve, as tiles.
 #[derive(Serialize)]
 pub struct ProjectView {
