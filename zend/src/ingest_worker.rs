@@ -12,6 +12,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -43,6 +44,33 @@ pub fn request(wake: &Notify) {
 /// Whether a pass was asked for since this one began.
 pub fn preempted() -> bool {
     PREEMPT.load(Ordering::SeqCst)
+}
+
+/// How long after a pass that left calibrations owed the next is asked for.
+pub const OWED_RETRY_AFTER: Duration = Duration::from_secs(60);
+
+/// Wake the worker through `wake` once `after` has passed — a wake, not a
+/// request, so a pass in flight then is not stopped for it.
+///
+/// **What a pass left owed is taken up again without a branch move.** A
+/// calibration pass runs only after an ingest pass, and an ingest pass only
+/// when something asks for one; a section whose draft fell short was owed until
+/// the next commit, and the memory stayed unsettled that long (BlackWorld,
+/// 2026-12-01: 10 owed for over half an hour on a quiet repository). Each retry
+/// counts against the section, which is owed no more once its tries run out,
+/// so the retries end.
+pub fn wake_after(wake: Arc<Notify>, after: Duration) {
+    let spawned = std::thread::Builder::new()
+        .name("zend-ingest-retry".into())
+        .spawn(move || {
+            std::thread::sleep(after);
+            if !crate::ingest_cancel::cancelled() {
+                wake.notify_one();
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("ingest worker: the owed retry was not scheduled (no thread): {e}");
+    }
 }
 
 /// A running ingest worker. Dropping this without calling [`stop`](Self::stop)
@@ -160,7 +188,23 @@ impl IngestWorker {
 
 #[cfg(test)]
 mod tests {
-    use super::warms_after;
+    use super::*;
+
+    /// **A wake after a delay arrives then, not before.**
+    #[test]
+    fn a_wake_after_arrives_once_the_delay_has_passed() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let wake = Arc::new(Notify::new());
+            let started = std::time::Instant::now();
+            wake_after(Arc::clone(&wake), Duration::from_millis(50));
+            wake.notified().await;
+            assert!(started.elapsed() >= Duration::from_millis(50));
+        });
+    }
 
     /// **The warm-up follows the first pass and every pass that changed a
     /// layer**, and no other: a later pass that read nothing new has nothing

@@ -32,6 +32,7 @@
 //! | [`world`] | a world's own server, and the world mirrored into it |
 //! | [`bots`] | every bot this member runs, and their beat |
 //! | [`trace`] | what the bridge did, logged, kept and answered |
+//! | [`voice`] | a bot on a voice call: what it hears as lines, what it says in its voice |
 //!
 //! A test's fake of Discord's API is `fake`, built only for tests.
 
@@ -56,4 +57,5 @@ pub mod server;
 pub mod state;
 pub mod store;
 pub mod trace;
+pub mod voice;
 pub mod world;
