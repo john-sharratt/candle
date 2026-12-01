@@ -9,6 +9,26 @@ LoopIn,LoopIn,Button,9010,0,1,,,,,,,,Fast,deck.loop_in
 LoopOut,LoopOut,Button,9011,0,1,,,,,,,,Fast,deck.loop_out
 4BeatLoop,4BeatLoop,Button,9014,0,1,,,,,,,,Fast,deck.auto_loop
 TempoSlider,TempoSlider,KnobSlider,B000,0,1,,,,,,,,Fast,deck.tempo
+Master,Master,Button,905C,0,1,,,,,,,,,deck.master
+JumpToTrackStart,JumpToTrackStart,Button,9048,0,1,,,,,,,,Fast,deck.jump_start
+ReloopExit,ReloopExit,Button,904D,0,1,,,,,,,,Fast,deck.reloop
+ActiveLoop,ActiveLoop,Button,9050,0,1,,,,,,,,,deck.active_loop
+LoopHalf,LoopHalf,Button,9012,0,1,,,,,,,,Fast,deck.loop_half
+LoopDouble,LoopDouble,Button,9013,0,1,,,,,,,,Fast,deck.loop_double
+LoopMoveLeft,LoopMoveLeft,Button,9015,0,1,,,,,,,,Fast,deck.loop_left
+LoopMoveRight,LoopMoveRight,Button,9016,0,1,,,,,,,,Fast,deck.loop_right
+Quantize,Quantize,Button,9017,0,1,,,,,,,,,deck.quantize
+Slip,Slip,Button,9039,0,1,,,,,,,,,deck.slip
+Reverse,Reverse,Button,9038,0,1,,,,,,,,,deck.reverse
+MasterTempo,MasterTempo,Button,901A,0,1,,,,,,,,,deck.key_lock
+KeySync,KeySync,Button,901B,0,1,,,,,,,,,deck.key_sync
+KeyReset,KeyReset,Button,901C,0,1,,,,,,,,,deck.key_reset
+TempoReset,TempoReset,Button,901D,0,1,,,,,,,,,deck.tempo_reset
+Jump4Prev,Jump4Prev,Button,901E,0,1,,,,,,,,Fast,deck.jump_back
+Jump4Fwd,Jump4Fwd,Button,901F,0,1,,,,,,,,Fast,deck.jump_forward
+TrackPrev,TrackPrev,Button,9020,0,1,,,,,,,,,deck.track_prev
+TrackNext,TrackNext,Button,9021,0,1,,,,,,,,,deck.track_next
+HeadphoneCue,HeadphoneCue,Button,9054,0,1,,,,,,,,,deck.headphone_cue
 ,,,,,,,,,,,,,,
 # Hot cues,,,,,,,,,,,,,,
 PAD1_HotCue,PAD1_HotCue,Pad,9030,0,1,,,,,,,,Fast,deck.hotcue1
@@ -34,11 +54,19 @@ CrossFader,CrossFader,KnobSlider,B61F,,,,,,,,,,Fast,mixer.crossfader
 FX1-1On,FX1-1On,Button,9047,,,,,,,,,,,deck1.fx
 FX2-1On,FX2-1On,Button,9147,,,,,,,,,,,deck2.fx
 FX1-1,FX1-1,KnobSlider,B602,,,,,,,,,,,mixer.fx_level
+FX1-1Select,FX1-1Select,Button,9661,,,,,,,,,,,fx.select
+FX1BeatUp,FX1BeatUp,Button,9662,,,,,,,,,,,fx.beat_up
+FX1BeatDown,FX1BeatDown,Button,9663,,,,,,,,,,,fx.beat_down
 ,,,,,,,,,,,,,,
 # Browser,,,,,,,,,,,,,,
 BrowseUp,BrowseUp,Button,9640,,,,,,,,,,,browser.up
 BrowseDown,BrowseDown,Button,9641,,,,,,,,,,,browser.down
 Load,Load,Button,,9646,9647,,,,,,,,,browser.load
+Forward,Forward,Button,9642,,,,,,,,,,,browser.forward
+Back,Back,Button,9643,,,,,,,,,,,browser.back
+,,,,,,,,,,,,,,
+# Automix: rekordbox's own function; no controller of Pioneer's binds it,,,,,,,,,,,,,,
+AutoMixStartStop,AutoMixStartStop,Button,9660,,,,,,,,,,,mixer.automix
 ,,,,,,,,,,,,,,
 # Sampler: slots 1-8 on the first deck's pads and 9-16 on the second's,,,,,,,,,,,,,,
 PAD1_Sampler,PAD1_Sampler,Pad,,9700,9708,,,,,,,,Fast,sampler.1 / sampler.9
@@ -49,3 +77,4 @@ PAD5_Sampler,PAD5_Sampler,Pad,,9704,970C,,,,,,,,Fast,sampler.5 / sampler.13
 PAD6_Sampler,PAD6_Sampler,Pad,,9705,970D,,,,,,,,Fast,sampler.6 / sampler.14
 PAD7_Sampler,PAD7_Sampler,Pad,,9706,970E,,,,,,,,Fast,sampler.7 / sampler.15
 PAD8_Sampler,PAD8_Sampler,Pad,,9707,970F,,,,,,,,Fast,sampler.8 / sampler.16
+SamplerVolume,SamplerVolume,KnobSlider,B603,,,,,,,,,,,sampler.volume

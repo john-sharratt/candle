@@ -30,6 +30,8 @@ pub enum Knob {
     Tempo(u8),
     Crossfader,
     FxLevel,
+    /// The sampler's output level.
+    SamplerVolume,
 }
 
 /// A control that is pressed.
@@ -54,7 +56,44 @@ pub enum Button {
     BrowseDown,
     /// A sampler slot, 1–16.
     Sampler(u8),
+    /// Automix started, or stopped when it runs.
     Automix,
+    /// The deck made the tempo master.
+    Master(u8),
+    /// Back to the track's start.
+    JumpToStart(u8),
+    /// The last loop played again, or left.
+    Reloop(u8),
+    /// The loop held, or let go of, without leaving the track.
+    ActiveLoop(u8),
+    LoopHalf(u8),
+    LoopDouble(u8),
+    /// The loop moved a loop's length back, or forward.
+    LoopLeft(u8),
+    LoopRight(u8),
+    Quantize(u8),
+    Slip(u8),
+    Reverse(u8),
+    /// Master tempo: the key held while the tempo moves.
+    KeyLock(u8),
+    KeySync(u8),
+    KeyReset(u8),
+    TempoReset(u8),
+    /// Four beats back, or forward.
+    JumpBack(u8),
+    JumpForward(u8),
+    /// The previous track of the list loaded, or the next.
+    TrackPrev(u8),
+    TrackNext(u8),
+    /// The deck in the headphones.
+    HeadphoneCue(u8),
+    /// The browser into the folder selected, or back out.
+    BrowseForward,
+    BrowseBack,
+    /// The beat FX unit's next effect, and its beat up or down.
+    FxSelect,
+    FxBeatUp,
+    FxBeatDown,
 }
 
 /// Any control.
@@ -80,7 +119,7 @@ impl Knob {
             Knob::Fader(d) | Knob::Trim(d) | Knob::Eq(d, _) | Knob::Filter(d) | Knob::Tempo(d) => {
                 Some(d)
             }
-            Knob::Crossfader | Knob::FxLevel => None,
+            Knob::Crossfader | Knob::FxLevel | Knob::SamplerVolume => None,
         }
     }
 }
@@ -99,8 +138,36 @@ impl Button {
             | Button::LoopOut(d)
             | Button::AutoLoop(d)
             | Button::Fx(d)
-            | Button::Load(d) => Some(d),
-            Button::BrowseUp | Button::BrowseDown | Button::Sampler(_) | Button::Automix => None,
+            | Button::Load(d)
+            | Button::Master(d)
+            | Button::JumpToStart(d)
+            | Button::Reloop(d)
+            | Button::ActiveLoop(d)
+            | Button::LoopHalf(d)
+            | Button::LoopDouble(d)
+            | Button::LoopLeft(d)
+            | Button::LoopRight(d)
+            | Button::Quantize(d)
+            | Button::Slip(d)
+            | Button::Reverse(d)
+            | Button::KeyLock(d)
+            | Button::KeySync(d)
+            | Button::KeyReset(d)
+            | Button::TempoReset(d)
+            | Button::JumpBack(d)
+            | Button::JumpForward(d)
+            | Button::TrackPrev(d)
+            | Button::TrackNext(d)
+            | Button::HeadphoneCue(d) => Some(d),
+            Button::BrowseUp
+            | Button::BrowseDown
+            | Button::BrowseForward
+            | Button::BrowseBack
+            | Button::Sampler(_)
+            | Button::Automix
+            | Button::FxSelect
+            | Button::FxBeatUp
+            | Button::FxBeatDown => None,
         }
     }
 
@@ -130,6 +197,7 @@ impl fmt::Display for Control {
                 Knob::Tempo(d) => write!(f, "deck{d}.tempo"),
                 Knob::Crossfader => f.write_str("mixer.crossfader"),
                 Knob::FxLevel => f.write_str("mixer.fx_level"),
+                Knob::SamplerVolume => f.write_str("sampler.volume"),
             },
             Control::Button(b) => match b {
                 Button::Play(d) => write!(f, "deck{d}.play"),
@@ -146,9 +214,55 @@ impl fmt::Display for Control {
                 Button::BrowseDown => f.write_str("browser.down"),
                 Button::Sampler(n) => write!(f, "sampler.{n}"),
                 Button::Automix => f.write_str("mixer.automix"),
+                Button::BrowseForward => f.write_str("browser.forward"),
+                Button::BrowseBack => f.write_str("browser.back"),
+                Button::FxSelect => f.write_str("fx.select"),
+                Button::FxBeatUp => f.write_str("fx.beat_up"),
+                Button::FxBeatDown => f.write_str("fx.beat_down"),
+                // The deck's further buttons, by the name each goes by.
+                other => match (other.deck(), deck_button_name(other)) {
+                    (Some(d), Some(name)) => write!(f, "deck{d}.{name}"),
+                    _ => write!(f, "{other:?}"),
+                },
             },
         }
     }
+}
+
+/// A deck's button, made for deck `n`.
+type DeckButton = fn(u8) -> Button;
+
+/// The name each of a deck's further buttons goes by after `deckN.`.
+const DECK_BUTTONS: [(&str, DeckButton); 20] = [
+    ("master", Button::Master),
+    ("jump_start", Button::JumpToStart),
+    ("reloop", Button::Reloop),
+    ("active_loop", Button::ActiveLoop),
+    ("loop_half", Button::LoopHalf),
+    ("loop_double", Button::LoopDouble),
+    ("loop_left", Button::LoopLeft),
+    ("loop_right", Button::LoopRight),
+    ("quantize", Button::Quantize),
+    ("slip", Button::Slip),
+    ("reverse", Button::Reverse),
+    ("key_lock", Button::KeyLock),
+    ("key_sync", Button::KeySync),
+    ("key_reset", Button::KeyReset),
+    ("tempo_reset", Button::TempoReset),
+    ("jump_back", Button::JumpBack),
+    ("jump_forward", Button::JumpForward),
+    ("track_prev", Button::TrackPrev),
+    ("track_next", Button::TrackNext),
+    ("headphone_cue", Button::HeadphoneCue),
+];
+
+/// The name `b` goes by after `deckN.`, when it is one of [`DECK_BUTTONS`].
+fn deck_button_name(b: Button) -> Option<&'static str> {
+    let d = b.deck()?;
+    DECK_BUTTONS
+        .iter()
+        .find(|(_, make)| make(d) == b)
+        .map(|(name, _)| *name)
 }
 
 /// The decks a name may carry: 1 to 4.
@@ -191,15 +305,24 @@ impl FromStr for Control {
                 "loop_out" => button(Button::LoopOut(d)),
                 "auto_loop" => button(Button::AutoLoop(d)),
                 "fx" => button(Button::Fx(d)),
-                _ => Err(bad()),
+                other => match DECK_BUTTONS.iter().find(|(n, _)| *n == other) {
+                    Some((_, make)) => button(make(d)),
+                    None => Err(bad()),
+                },
             };
         }
         match (group, name) {
             ("mixer", "crossfader") => knob(Knob::Crossfader),
             ("mixer", "fx_level") => knob(Knob::FxLevel),
             ("mixer", "automix") => button(Button::Automix),
+            ("sampler", "volume") => knob(Knob::SamplerVolume),
             ("browser", "up") => button(Button::BrowseUp),
             ("browser", "down") => button(Button::BrowseDown),
+            ("browser", "forward") => button(Button::BrowseForward),
+            ("browser", "back") => button(Button::BrowseBack),
+            ("fx", "select") => button(Button::FxSelect),
+            ("fx", "beat_up") => button(Button::FxBeatUp),
+            ("fx", "beat_down") => button(Button::FxBeatDown),
             ("browser", load) => {
                 let d = load.strip_prefix("load").and_then(deck_number);
                 d.map(|d| Control::Button(Button::Load(d))).ok_or_else(bad)
@@ -314,6 +437,9 @@ mod tests {
             for n in 1..=8 {
                 all.push(Button::HotCue(d, n).into());
             }
+            for (_, make) in DECK_BUTTONS {
+                all.push(make(d).into());
+            }
         }
         for n in 1..=16 {
             all.push(Button::Sampler(n).into());
@@ -321,9 +447,15 @@ mod tests {
         all.extend([
             Control::Knob(Knob::Crossfader),
             Control::Knob(Knob::FxLevel),
+            Control::Knob(Knob::SamplerVolume),
             Control::Button(Button::BrowseUp),
             Control::Button(Button::BrowseDown),
+            Control::Button(Button::BrowseForward),
+            Control::Button(Button::BrowseBack),
             Control::Button(Button::Automix),
+            Control::Button(Button::FxSelect),
+            Control::Button(Button::FxBeatUp),
+            Control::Button(Button::FxBeatDown),
         ]);
         for c in &all {
             assert_eq!(c.to_string().parse::<Control>().as_ref(), Ok(c), "{c}");
@@ -335,6 +467,14 @@ mod tests {
         assert_eq!(
             Control::Button(Button::Load(1)).to_string(),
             "browser.load1"
+        );
+        assert_eq!(
+            Control::Button(Button::KeyLock(2)).to_string(),
+            "deck2.key_lock"
+        );
+        assert_eq!(
+            "sampler.volume".parse::<Control>(),
+            Ok(Control::Knob(Knob::SamplerVolume))
         );
     }
 

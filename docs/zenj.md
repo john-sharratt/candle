@@ -385,9 +385,20 @@ drives, by the function ids rekordbox's own controller mappings use (`PlayPause`
 `%APPDATA%/Pioneer/rekordbox6/MidiMappings` as it starts and writes them as it closes, so `zenj`
 puts the file there, named after the port, only while rekordbox is closed: when it starts and finds
 rekordbox closed, and before every open. Nobody learns the port by hand. A test holds the file to the
-map: every control the map sends is bound in it, but Automix, whose function rekordbox's own mappings
-never name. Mappings apply only while rekordbox's MIDI features are unlocked, which the FLX4
-connected does (WhiteWorld, with no controller, shows them disabled). The basic loopback, which would make one
+map: every control the map sends is bound in it. Mappings apply only while rekordbox's MIDI features
+are unlocked, which the FLX4 connected does (WhiteWorld, with no controller, shows them disabled).
+
+The function ids come from rekordbox itself (7.2.20, 2026-12-02): every `.midi.csv` it ships in
+`MidiMappings` (70 controllers, 1,270 distinct ids, each with its control type and Pioneer's own
+comment), and the function tables in `rekordbox.exe`, which also hold the one the shipped files never
+use, Automix's `AutoMixStartStop`. In those files column 0 (`#name`) is the rekordbox function and
+column 1 the hardware control it is on (`Forward,Browse+Press`; `TapBpm,HeadphoneCue+Shift`); the
+ZenJ file gives both the same id. The map drives, per deck, play, cue, sync, master, track start,
+loops (in, out, auto, reloop, active, half, double, move), quantize, slip, reverse, key lock, key
+sync and reset, tempo and its reset, beat jump, previous and next track, headphone cue, hot cues 1–8,
+the fader, trim, EQs and colour filter; and the crossfader, the beat FX (on, select, beat up and
+down, level), the sampler's 16 slots and volume, the browser (up, down, forward, back, load) and
+Automix. The basic loopback, which would make one
 port, is not among the transports Windows ships. `zenj midi port` makes the port, lists what MIDI
 1.0 applications see, and checks that what is sent into "ZenJ send" comes out of "ZenJ". MIDI LEARN needs a paid rekordbox plan **or** a connected
 hardware-unlock device, which the FLX4 is; the 7.2.18 manual lists the Automix window among the

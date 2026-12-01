@@ -55,7 +55,6 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::control::{Button, Control};
     use crate::midi::map::{Binding, Map};
 
     /// Every message a mapping row is bound to: a message in `input` sent on
@@ -88,8 +87,7 @@ mod tests {
     }
 
     /// **The shipped mapping drives every control the virtual controller
-    /// sends**, but Automix, whose function rekordbox's own mappings never
-    /// name.
+    /// sends**, Automix included.
     #[test]
     fn the_shipped_mapping_covers_the_map() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("maps");
@@ -99,7 +97,6 @@ mod tests {
         let map = Map::load(&root.join("rekordbox-7.yaml")).unwrap();
         let unmapped: Vec<String> = map
             .controls()
-            .filter(|(c, _)| **c != Control::Button(Button::Automix))
             .filter(|(_, b)| {
                 let m = match **b {
                     Binding::Note { channel, note } => (0x90 | channel, note),

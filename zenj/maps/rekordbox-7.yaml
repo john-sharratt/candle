@@ -29,6 +29,26 @@ controls:
   deck1.eq_low:    {channel: 0, cc: 0x0F}
   deck1.filter:    {channel: 0, cc: 0x17}
   deck1.tempo:     {channel: 0, cc: 0x00}
+  deck1.master:        {channel: 0, note: 0x5C}
+  deck1.jump_start:    {channel: 0, note: 0x48}
+  deck1.reloop:        {channel: 0, note: 0x4D}
+  deck1.active_loop:   {channel: 0, note: 0x50}
+  deck1.loop_half:     {channel: 0, note: 0x12}
+  deck1.loop_double:   {channel: 0, note: 0x13}
+  deck1.loop_left:     {channel: 0, note: 0x15}
+  deck1.loop_right:    {channel: 0, note: 0x16}
+  deck1.quantize:      {channel: 0, note: 0x17}
+  deck1.slip:          {channel: 0, note: 0x39}
+  deck1.reverse:       {channel: 0, note: 0x38}
+  deck1.key_lock:      {channel: 0, note: 0x1A}
+  deck1.key_sync:      {channel: 0, note: 0x1B}
+  deck1.key_reset:     {channel: 0, note: 0x1C}
+  deck1.tempo_reset:   {channel: 0, note: 0x1D}
+  deck1.jump_back:     {channel: 0, note: 0x1E}
+  deck1.jump_forward:  {channel: 0, note: 0x1F}
+  deck1.track_prev:    {channel: 0, note: 0x20}
+  deck1.track_next:    {channel: 0, note: 0x21}
+  deck1.headphone_cue: {channel: 0, note: 0x54}
 
   deck2.play:      {channel: 1, note: 0x0B}
   deck2.cue:       {channel: 1, note: 0x0C}
@@ -52,6 +72,26 @@ controls:
   deck2.eq_low:    {channel: 1, cc: 0x0F}
   deck2.filter:    {channel: 1, cc: 0x17}
   deck2.tempo:     {channel: 1, cc: 0x00}
+  deck2.master:        {channel: 1, note: 0x5C}
+  deck2.jump_start:    {channel: 1, note: 0x48}
+  deck2.reloop:        {channel: 1, note: 0x4D}
+  deck2.active_loop:   {channel: 1, note: 0x50}
+  deck2.loop_half:     {channel: 1, note: 0x12}
+  deck2.loop_double:   {channel: 1, note: 0x13}
+  deck2.loop_left:     {channel: 1, note: 0x15}
+  deck2.loop_right:    {channel: 1, note: 0x16}
+  deck2.quantize:      {channel: 1, note: 0x17}
+  deck2.slip:          {channel: 1, note: 0x39}
+  deck2.reverse:       {channel: 1, note: 0x38}
+  deck2.key_lock:      {channel: 1, note: 0x1A}
+  deck2.key_sync:      {channel: 1, note: 0x1B}
+  deck2.key_reset:     {channel: 1, note: 0x1C}
+  deck2.tempo_reset:   {channel: 1, note: 0x1D}
+  deck2.jump_back:     {channel: 1, note: 0x1E}
+  deck2.jump_forward:  {channel: 1, note: 0x1F}
+  deck2.track_prev:    {channel: 1, note: 0x20}
+  deck2.track_next:    {channel: 1, note: 0x21}
+  deck2.headphone_cue: {channel: 1, note: 0x54}
 
   mixer.crossfader: {channel: 6, cc: 0x1F}
   mixer.fx_level:   {channel: 6, cc: 0x02}
@@ -60,6 +100,12 @@ controls:
   browser.down:     {channel: 6, note: 0x41}
   browser.load1:    {channel: 6, note: 0x46}
   browser.load2:    {channel: 6, note: 0x47}
+  browser.forward:  {channel: 6, note: 0x42}
+  browser.back:     {channel: 6, note: 0x43}
+  fx.select:        {channel: 6, note: 0x61}
+  fx.beat_up:       {channel: 6, note: 0x62}
+  fx.beat_down:     {channel: 6, note: 0x63}
+  sampler.volume:   {channel: 6, cc: 0x03}
 
   sampler.1:  {channel: 7, note: 0x00}
   sampler.2:  {channel: 7, note: 0x01}
