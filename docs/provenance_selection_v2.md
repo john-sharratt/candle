@@ -64,12 +64,13 @@ They live beside the model's KV factors, keyed by the model's identity (`ModelKe
 - **The layers are stamped into every record** (`SigParams`, which replaces `FoldParams`). A
   scorer refuses a record taken under other layers, so a change of layers is a re-ingest, never a
   silent mismatch.
-- **Defaults until the sweep:**
-  - `w¹ = (1, 1, 1)`;
-  - `wᴸ = (0, 1, 1)`, the layers the locks were measured on;
-  - `w² = (1, 0, 0)`, L15 alone.
+- **The starting weights come from a quick sweep on a small subset**, not from priors:
+  - about 16 battery questions;
+  - their phase-1 pools re-signed in version 2 ahead of the full re-ingest;
+  - each weight vector on a coarse grid over the three layers.
 
-  The sweep sets the weights per model, never per provenance configuration (§10).
+  The full sweep on the 56 questions, checked on the other ~96, then sets them per model, never
+  per provenance configuration (§10).
 
 ## 3. The probe
 
@@ -120,12 +121,23 @@ For probe token `i`, gallery token `t` and signature layer `l`:
 This is one int8 MMA over the layer's 512 dims, the same instruction and the same K-depth as
 today's 0/1 IMMA scan. The integer accumulator is exact.
 
-**Phase 1 reads shape, not loudness.** The gallery token's scales `G · r_l` are not applied in
-phase 1. Loudness is what the normaliser exists to fight: a token whose Q is large everywhere
-would otherwise win every comparison by magnitude. The level bits still weight the dims that
-dominate the token, which is where the two-level gain was measured (attention §5.4). The scales
-are spent where magnitude is the meaning: reverse attention, where the content's Q *is* the
-query (§6).
+**Shape alone, or shape and scale: swept.** Both readings are measured, and the winner is the
+one phase 1 keeps.
+- **Shape:** `acc_l` as above, no scales. The level bits still weight the dims that dominate the
+  token, which is where the two-level gain was measured (attention §5.4). Loudness is left to the
+  normaliser: a token whose Q is large everywhere cannot win by magnitude.
+- **Scaled, on both sides:** `x_l = scale_{i,l} · G_t · r_{l,t} · acc_l`.
+  - The probe token's scale is a constant per row, so it leaves a row's ranking of cases
+    unchanged. It weighs the row's vote in the tally: a large-Q probe token counts for more.
+  - The gallery token's scales change which token of a case is its best.
+  - This is the scaled-max epilogue of reverse attention (§9.3) feeding the vote epilogue's
+    statistics in float. One multiply per pair.
+
+The sweep runs the kernel's epilogue template both ways from the harness. Production
+instantiates the winner, and the other instantiation is deleted. There is no runtime switch.
+
+The expectation is that scaling on both sides lifts phase 1's hit rate, so a shallower pool holds
+the same answers (§4.5).
 
 ### 4.3 Votes and the tally
 
@@ -159,8 +171,12 @@ Nothing is learned ahead of it, and nothing comes from calibration time.
 
   A flat distribution never yields three candidates, and a spiky one never yields three
   thousand.
-- **Defaults:** `P_min = 30`, `P_max = 300` (84% of questions hold an answer there); `z_cut`
-  from the sweep.
+- **Start at `P_min = 30`, `P_max = 300`**: 84% of questions hold an answer within 300 on
+  today's signatures.
+  - `z_cut` comes from the sweep.
+  - Once version-2 data is in, the cut is lowered to where its recall shows diminishing returns.
+    A better phase 1 (scales on both sides, §4.2) should let a smaller pool hold the same
+    answers, and phase 2's cost is linear in the pool.
 - The median, MAD, threshold and top-`P_max` selection are one small device pass over the file
   scores (§9.4). The pool, as file ids, stays on the device.
 
@@ -182,8 +198,14 @@ pair score at each signature layer taken as in §4.2.
   pair of the pool at that layer. The pass accumulates them itself.
 - The pair's score is `z(i, j) = Σ_l wᴸ_l · z_l(i, j)`.
 
-Calibration windows are not read for locks. Locks were measured on content, and a calibration
-window is a question, not the code it is about.
+**Content locks and calibration locks are measured both ways.** Locks were measured on content.
+A calibration window is a question, not the code it is about, so a lock with one is a
+question-to-question lock, a different signal.
+- Both are read by the same lock pass, the calibration windows as cases of their own.
+- They are kept as **two fused features**: content locks, and calibration locks, each a peak and
+  long runs.
+- The battery decides whether the calibration feature earns its place (§10). If it does not, it is
+  removed.
 
 ### 5.3 The filter
 
@@ -204,8 +226,9 @@ for at most 7 pairs, so **only a run of 8 or more is evidence of order** (the te
 A pair is **locked** when `f ≥ θ`, and a **run** is consecutive locked pairs along one diagonal.
 - **θ is the pool's 99th percentile of `f`**, from a histogram the same pass fills, at runtime.
   - The harness takes each matrix's own 99th percentile instead.
-  - One pool-wide θ is cheaper on the device and keeps matrices on one scale. It is measured
-    against the per-matrix θ before it replaces it (§10).
+  - One pool-wide θ is cheaper on the device and keeps matrices on one scale.
+  - The harness measures it against the per-matrix θ on the battery before the kernel is built
+    on it (§10).
 - A section yields four numbers:
   - **peak**: the largest `f`;
   - **run at peak**: the locked run through the peak;
@@ -262,14 +285,17 @@ statistic the scan kernel already keeps per (row, case).
   the epilogue adding `exp(T · (x − max))` against the first pass's max. That is exact and
   cannot overflow, because `x ≤ max`.
 
-The **case is the file**: every section and calibration window of a pool file is one case for
-this scan, so `T_f` is the file's whole signature set.
+**The case is the section, and a file takes its best section**, as in phase 1 and the locks:
+- each content section of a pool file is one case, and `T_f` is that section's tokens;
+- each calibration window is a case of its own;
+- the file's reading is its best case's.
 
 ### 6.4 From keys to a file score
 
-- Per (file, layer, head), the file's reading is the mean of its **best 3 question keys'**
+- Per (case, layer, head), the case's reading is the mean of its **best 3 question keys'**
   `D(j, f)`. The best 1–3 query tokens carried forward attention; the mean over every token was
   at chance.
+- Per (file, layer, head), the file takes its best case.
 - Each (layer, head) reading is **standardised across the pool**, at runtime.
 - The heads are averaged within a layer, and the layers combined with `w²`.
 - The result is the file's **reverse score**.
@@ -358,7 +384,8 @@ blocks, through a descriptor table, and writes int8 rows plus a scale per (token
 | Statistics | u32 max, u32 shared sums | i32 max, i32 sum, u64 shared sum of squares (`|acc| ≤ 127 · 2 · 512`, so its square needs 34 bits) |
 
 The epilogue is a template parameter:
-1. **Votes:** phase 1 (§4.3), as today, signed.
+1. **Votes:** phase 1 (§4.3), as today, signed. The sweep instantiates a scaled twin (§4.2),
+   and the loser is deleted.
 2. **Stats:** the statistics mode, as today, signed.
 3. **Scaled max:** reverse attention (§6.3). Each element is scaled by the gallery token's
    `G · r_l` from the page's scale strip, then max-reduced per (key row, head, case). The float
@@ -429,22 +456,29 @@ Every measurement is on **held-out battery questions**, never calibration questi
 In order, once version-2 signatures exist:
 1. **Reverse attention at L15:** max against lse, best 1/3/10 keys, the heads averaged against
    taken apart.
-2. **`w²` and `w¹`**, per model; then `wᴸ`, including whether L15 locks.
-3. **`z_cut` and `P_min`/`P_max`** against end-to-end top 1/5/10 and phase 2's cost.
-4. **Pool-wide θ against per-matrix θ** for the locks.
-5. **The vote law on signed dots**: top 8 at power 0.5 was fitted on sign agreement.
-6. **The fusion's weights**, and whether reverse attention subsumes the locks.
-7. The signature's own questions (`docs/provenance_signature_v2.md` §7).
+2. **Phase 1, shape alone against scales on both sides** (§4.2).
+3. **`w²` and `w¹`**, per model; then `wᴸ`, including whether L15 locks.
+4. **`z_cut` and `P_min`/`P_max`** against end-to-end top 1/5/10 and phase 2's cost. The cut
+   comes down to where recall stops paying.
+5. **Pool-wide θ against per-matrix θ** for the locks.
+6. **The vote law on signed dots**: top 8 at power 0.5 was fitted on sign agreement.
+7. **The fusion's weights**, and whether reverse attention subsumes the locks.
+8. The signature's own questions (`docs/provenance_signature_v2.md` §7).
 
 ## 11. Open decisions
 
 Listed in the order they are being settled with the user. Each settled one is written into the
 section it belongs to.
 
-1. Remove the b1 BMMA and scalar scan backends; IMMA everywhere (§9.6).
-2. Phase 1 without gallery scales (§4.2).
-3. Robust z by extension for the runtime cut; `P_min` and `P_max` (§4.5).
-4. A pool-wide lock threshold (§5.4).
-5. Locks over content only, not calibration windows (§5.2).
-6. Defaults for `w¹`, `wᴸ` and `w²` until the sweep (§2).
-7. Level strips padded or packed in the page (§9.7).
+Settled on 2026-12-02:
+- IMMA everywhere; the b1 BMMA and scalar scans are removed (§9.6).
+- Phase 1 sweeps shape alone against scales on both sides (§4.2).
+- Robust z by extension for the cut, starting at a pool of 30–300 and lowered with data (§4.5).
+- A pool-wide lock threshold, measured against per-matrix first (§5.4).
+
+- Content locks and calibration locks, both measured as separate features (§5.2).
+- Starting weights from a quick sweep on about 16 questions (§2).
+- Reverse attention competes per section, and a file takes its best (§6.3).
+
+Open:
+- The signature's byte layout, under discussion, so that the page needs no padding (§9.7).
