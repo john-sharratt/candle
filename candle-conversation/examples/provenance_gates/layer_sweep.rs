@@ -51,13 +51,13 @@ const TOP_SHOWN: usize = 12;
 
 /// One section's keys at every capture layer: `[layer][head]` of
 /// `[dim][token]`.
-struct LayerKeys {
+pub struct LayerKeys {
     tokens: usize,
     per: Vec<Tensor>,
 }
 
 impl LayerKeys {
-    fn new(k: &[f32], layers: usize, tokens: usize) -> candle::Result<Self> {
+    pub fn new(k: &[f32], layers: usize, tokens: usize) -> candle::Result<Self> {
         let per = (0..layers * N_KV_HEAD)
             .map(|lh| {
                 let s = &k[lh * tokens * HEAD_DIM..(lh + 1) * tokens * HEAD_DIM];
@@ -70,14 +70,14 @@ impl LayerKeys {
 
 /// A question window's queries at every capture layer: `[layer][head]` of
 /// `[query token][dim]`.
-struct LayerQueries {
+pub struct LayerQueries {
     n: usize,
     per: Vec<Tensor>,
 }
 
 impl LayerQueries {
     /// Tokens `start..start + n` of `q`.
-    fn new(q: &ProbeQ, start: usize, n: usize) -> candle::Result<Self> {
+    pub fn new(q: &ProbeQ, start: usize, n: usize) -> candle::Result<Self> {
         let w = q.width();
         let per = (0..q.layers * q.n_kv_head)
             .map(|lh| {
@@ -141,7 +141,7 @@ impl LayerAttn {
 }
 
 /// `q` against every token of a file's `sections`, at every layer.
-fn attend_layers(
+pub fn attend_layers(
     q: &LayerQueries,
     sections: &[&LayerKeys],
     layers: usize,
@@ -185,9 +185,45 @@ pub struct LayerSweep<'a> {
     pub candidates: usize,
     pub out: &'a Path,
     pub captured: &'a Path,
+    /// The one KV layer read, when not every capture layer.
+    pub layer: Option<usize>,
+    /// Whether the query is the captured Q's signs (±1, as a signature keeps
+    /// them) rather than its values.
+    pub sign: bool,
     pub sub: &'a Substrate,
     pub sp: &'a mut SubstratePersistence,
     pub daemon: &'a Daemon,
+}
+
+/// `q` cut to KV layer `layer` alone, when one is named, and taken as its
+/// signs (`≥ 0` → +1, else −1, as `WideQSig::from_band` reads a bit) when
+/// `sign`.
+pub fn select(q: &ProbeQ, layer: Option<usize>, sign: bool) -> ProbeQ {
+    let per_layer = q.n_kv_head * q.head_dim;
+    let (layers, values): (usize, Vec<f32>) = match layer {
+        Some(l) => (
+            1,
+            q.values
+                .chunks_exact(q.width())
+                .flat_map(|t| t[l * per_layer..(l + 1) * per_layer].iter().copied())
+                .collect(),
+        ),
+        None => (q.layers, q.values.clone()),
+    };
+    let values = if sign {
+        values
+            .into_iter()
+            .map(|x| if x >= 0.0 { 1.0 } else { -1.0 })
+            .collect()
+    } else {
+        values
+    };
+    ProbeQ {
+        layers,
+        n_kv_head: q.n_kv_head,
+        head_dim: q.head_dim,
+        values,
+    }
 }
 
 pub fn run(a: LayerSweep) -> anyhow::Result<()> {
@@ -206,16 +242,27 @@ pub fn run(a: LayerSweep) -> anyhow::Result<()> {
         "no captured Q in {}",
         a.captured.display()
     );
-    let layers = captures[0].0.layers;
+    let captured_layers = captures[0].0.layers;
     anyhow::ensure!(
-        captures
-            .iter()
-            .all(|(q, _)| q.layers == layers && q.n_kv_head == N_KV_HEAD && q.head_dim == HEAD_DIM),
+        captures.iter().all(|(q, _)| q.layers == captured_layers
+            && q.n_kv_head == N_KV_HEAD
+            && q.head_dim == HEAD_DIM),
         "captures of differing geometry"
     );
+    if let Some(l) = a.layer {
+        anyhow::ensure!(l < captured_layers, "no KV layer {l} of {captured_layers}");
+    }
+    // The layers read, from KV layer `first`, and the query each takes.
+    let first = a.layer.unwrap_or(0);
+    let captures: Vec<(ProbeQ, usize)> = captures
+        .iter()
+        .map(|(q, question)| (select(q, a.layer, a.sign), *question))
+        .collect();
+    let layers = captures[0].0.layers;
     println!(
-        "{} questions with captured Q at {layers} layers",
-        questions.len()
+        "{} questions with captured Q at {captured_layers} layers; reading {layers} from KV layer {first}, {}",
+        questions.len(),
+        if a.sign { "sign(Q)" } else { "raw Q" }
     );
 
     let agent = ureq::AgentBuilder::new().build();
@@ -291,11 +338,11 @@ pub fn run(a: LayerSweep) -> anyhow::Result<()> {
             for s in &by_path[f] {
                 let read = layout(a.sub, s).and_then(|(_, total)| {
                     anyhow::ensure!(
-                        total == layers + DRAFT_LAYERS,
+                        total == captured_layers + DRAFT_LAYERS,
                         "{}: {total} KV layers",
                         s.path
                     );
-                    read_layer_keys(a.sp, a.sub, s, 0..layers, &mut buf)
+                    read_layer_keys(a.sp, a.sub, s, first..first + layers, &mut buf)
                 });
                 match read {
                     Ok((k, n)) => raw.push((f, k, n)),
@@ -354,12 +401,14 @@ pub fn run(a: LayerSweep) -> anyhow::Result<()> {
 
     // The layer sets read: each layer alone, then groups.
     let mut sets: Vec<(String, Vec<usize>)> = (0..layers)
-        .map(|l| (format!("L{}", 4 * l + 3), vec![l]))
+        .map(|l| (format!("L{}", 4 * (first + l) + 3), vec![l]))
         .collect();
-    sets.push(("top two (L43+L47)".into(), vec![layers - 2, layers - 1]));
-    sets.push(("upper half".into(), (layers / 2..layers).collect()));
-    sets.push(("lower half".into(), (0..layers / 2).collect()));
-    sets.push(("all layers".into(), (0..layers).collect()));
+    if layers > 2 {
+        sets.push(("top two".into(), vec![layers - 2, layers - 1]));
+        sets.push(("upper half".into(), (layers / 2..layers).collect()));
+        sets.push(("lower half".into(), (0..layers / 2).collect()));
+        sets.push(("all layers".into(), (0..layers).collect()));
+    }
     let aggs = [
         ("mean", Agg::Mean),
         ("top3", Agg::Top(3)),
@@ -479,6 +528,25 @@ pub fn run(a: LayerSweep) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A selected layer is that layer's values alone, signed when asked**:
+    /// two tokens of two layers, layer 1 cut out and signed (0 reads +1).
+    #[test]
+    fn a_selected_layer_is_its_values_signed_when_asked() {
+        let q = ProbeQ {
+            layers: 2,
+            n_kv_head: 1,
+            head_dim: 2,
+            values: vec![1.0, 2.0, -3.0, 0.0, 5.0, 6.0, 0.5, -0.5],
+        };
+        let raw = select(&q, Some(1), false);
+        assert_eq!(
+            (raw.layers, raw.values.clone()),
+            (1, vec![-3.0, 0.0, 0.5, -0.5])
+        );
+        assert_eq!(select(&q, Some(1), true).values, vec![-1.0, 1.0, 1.0, -1.0]);
+        assert_eq!(select(&q, None, false), q);
+    }
 
     /// **Each layer reads its own keys, and a file's value averages the
     /// heads.** One query token, `+1` on dim 40 at every layer-head; two

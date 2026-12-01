@@ -71,6 +71,9 @@
 //! - **Layer sweep** (`layer-sweep`): the battery's captured raw Q attending
 //!   over its candidates' keys at each of the model's attention layers, each
 //!   layer and group of layers read alone and fused with phase 1 + locks.
+//! - **Scan by attention** (`scan-attend`): one layer's query (raw or its
+//!   signs) against every file's keys at that layer, as phase 1 by recall
+//!   and fused with the scan, then phase 2 on each phase 1's top 100.
 //! - **Capture Q** (`capture-q`): each battery question's raw Q from a
 //!   running daemon's probe, kept for `attend`.
 //! - **Calibration compare** (`cal-compare`): one battery question beside the
@@ -145,6 +148,10 @@
 //!     <workspace dir> capture-q [dir] [questions] --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> layer-sweep [candidates] [questions] [out.csv] [captured Q dir] \
+//!     [all|L<n>] [raw|sign] \
+//!     --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> scan-attend [L<n>] [raw|sign] [questions] [captured Q dir] \
 //!     --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> qk-self [sections] [seed]
@@ -214,6 +221,7 @@ mod rerank;
 mod retrieval;
 mod rules;
 mod sample_gate;
+mod scan_attend;
 mod scan_loop;
 mod stats;
 mod sweep;
@@ -449,12 +457,52 @@ fn main() -> anyhow::Result<()> {
         let seed = args.get(3).map(|a| a.parse()).transpose()?.unwrap_or(1);
         return qk_self::run(&sub, &mut sp, n, seed);
     }
+    if command == "scan-attend" {
+        let arg = |i: usize| args.get(i).map(String::as_str);
+        let model: usize = arg(2).unwrap_or("L15").trim_start_matches('L').parse()?;
+        anyhow::ensure!(model % 4 == 3, "layer {model} is not an attention layer");
+        let sign = match arg(3).unwrap_or("sign") {
+            "raw" => false,
+            "sign" => true,
+            other => anyhow::bail!("no query `{other}`: raw or sign"),
+        };
+        let limit = arg(4).map(str::parse).transpose()?.unwrap_or(56);
+        let captured = PathBuf::from(arg(5).unwrap_or("target/provenance-sample/captured-q"));
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return scan_attend::run(scan_attend::ScanAttend {
+            batteries: &batteries,
+            limit,
+            captured: &captured,
+            layer: (model - 3) / 4,
+            sign,
+            sub: &sub,
+            sp: &mut sp,
+            daemon: daemon()?,
+        });
+    }
     if command == "layer-sweep" {
         let arg = |i: usize| args.get(i).map(String::as_str);
         let candidates = arg(2).map(str::parse).transpose()?.unwrap_or(100);
         let limit = arg(3).map(str::parse).transpose()?.unwrap_or(usize::MAX);
         let out = PathBuf::from(arg(4).unwrap_or("target/provenance-sample/layer_sweep.csv"));
         let captured = PathBuf::from(arg(5).unwrap_or("target/provenance-sample/captured-q"));
+        // A model layer (3, 7, …, 47) names its KV layer; "all" reads every one.
+        let layer = match arg(6).unwrap_or("all") {
+            "all" => None,
+            l => {
+                let model: usize = l.trim_start_matches('L').parse()?;
+                anyhow::ensure!(model % 4 == 3, "layer {model} is not an attention layer");
+                Some((model - 3) / 4)
+            }
+        };
+        let sign = match arg(7).unwrap_or("raw") {
+            "raw" => false,
+            "sign" => true,
+            other => anyhow::bail!("no query `{other}`: raw or sign"),
+        };
         let batteries = [
             Path::new("zend/examples/dependency_battery/battery.yaml"),
             Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
@@ -465,6 +513,8 @@ fn main() -> anyhow::Result<()> {
             candidates,
             out: &out,
             captured: &captured,
+            layer,
+            sign,
             sub: &sub,
             sp: &mut sp,
             daemon: daemon()?,
