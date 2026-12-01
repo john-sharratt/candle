@@ -231,6 +231,20 @@ come from here and are no longer worked out from the position or read from memor
 master chain is kept as the offsets format has it, and is not read. Memory gives what rekordbox does
 not send over MIDI: the tempo, the position and the loaded track.
 
+**Ableton Link gives the beat without memory** (`link`, built 2026-12-02). rekordbox can publish
+its tempo and beat to a Link session. `zenj` joins the session as a listener only, sending no
+discovery of its own so it never moves the session's tempo. It hears every peer on Link's multicast
+group (224.76.78.75:20808) with the port shared with rekordbox, takes the session's timeline (tempo,
+beat origin, time origin) from the newest peer, and measures the session's clock against its own by
+Link's own method: ping a peer's measurement endpoint, and take the median offset of a hundred pongs,
+again every 30 s. The beat at any instant is then the timeline at our time plus that offset. Messages
+and the measurement follow Link's own source (`Ableton/link`, `discovery/v1/Messages.hpp`,
+`link/v1/Messages.hpp`, `link/Measurement.hpp`). `zenj link` prints the session each second. Whether
+rekordbox publishes its own decks' tempo and phase, or only follows a session, is what that prints
+on BlackWorld with rekordbox's LINK on. Pro DJ Link does not help here: rekordbox in Performance mode
+sends only mixer-style status on it, with no deck state (Deep Symmetry, *DJ Link Ecosystem
+Analysis*).
+
 **A loop's length is heard from the position** (`deck::state`): while rekordbox's loop lamp is lit,
 the jump back the position makes each time round is the loop's length, and the loop is timed from
 the lamp. A jump back with the lamp out is a cue, never a loop.
@@ -367,6 +381,28 @@ From both tracks' phrase maps and the energy step between them:
 
 The plan is data — a list of `(bar, beat, action)` — written before it runs. So it can be shown,
 logged, overridden, and replayed in tests with no party and no rekordbox.
+
+**A blend is mixed the way DJs mix one** (`brain::transition`, 2026-12-02). What the craft and the
+research agree on:
+
+- **Phrases.** House and techno are built in 8-, 16- and 32-bar blocks, and changes land on their
+  boundaries. Real mixes show it: across 20,765 transitions in 1,557 DJ mixes, transition lengths
+  peak at every 32 beats (Kim et al., *A Computational Analysis of Real-World DJ Mixes*, ISMIR 2020,
+  arXiv 2008.10267). A blend starts on a phrase of the playing track and runs as long as the shorter
+  of its outro and the next one's intro, from 4 bars up to 32, in whole 16-beat phrases once it is two
+  phrases long; with no phrases to go by, 16 bars.
+- **One bassline at a time.** The next comes in with its bass out, and the bass swaps in one move,
+  A's out and B's in together, on the phrase boundary nearest half way. Two basslines at once is the
+  common way a blend turns to mud.
+- **Space for the incoming track.** After the swap, A's highs and mids give way as its fader comes
+  down. Once A is stopped its EQ goes back to rest for the track after.
+- **Tempo and key barely move.** In those mixes 86.1% of tempo changes were under 5% and only 2.5% of
+  tracks were transposed. The next is synced and key locked (`Move::KeyLock`, pressed only when
+  rekordbox's lamp says it is off), and a pair more than 4% apart in tempo is not blended but swept.
+
+`zenj_mix` mixes whatever waits on the other deck into the track on air, now: the plan for the pair
+as rekordbox's collection knows them, armed, with ZenJ holding the decks until a touch hands them
+back. The watchdog takes an armed plan as the next being ready, whoever loaded it.
 
 ## 6. Hands
 
@@ -672,6 +708,7 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 | `zenj_said` | a line the room said, which Zen hears at the next choice |
 | `zenj_midnight` | the midnight track, whose drop lands on 00:00:00 |
 | `zenj_energy` | more or less energy for a while: the curve's target moved from now |
+| `zenj_mix` | mix the track waiting on the other deck into the one on air, now: the planned transition (§5.3), ZenJ holding the decks until a touch |
 | `zenj_look` | a picture of rekordbox's window as it is now, as a PNG image block after the text (`rekordbox::shot`): the window draws itself with `PrintWindow`'s full content, so it is pictured whole behind other windows; the only tool over the 30 ms rule, as it draws a window |
 
 The lights are not among them: they are the house's lights terminal's (`lights_play`,

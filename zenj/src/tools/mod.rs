@@ -17,6 +17,7 @@
 //! | [`midnight`] | `zenj_midnight` — the track whose drop lands on midnight |
 //! | [`energy`] | `zenj_energy` — more or less energy for a while |
 //! | [`look`] | `zenj_look` — a picture of rekordbox's window as it is now |
+//! | [`mix`] | `zenj_mix` — mix the track waiting on the other deck in, now |
 //!
 //! `zenj_look` alone takes longer than the 30 ms rule: it draws a window.
 
@@ -25,6 +26,7 @@ pub mod events;
 pub mod hands;
 pub mod look;
 pub mod midnight;
+pub mod mix;
 pub mod moment;
 pub mod now;
 pub mod queue;
@@ -186,6 +188,7 @@ pub fn definitions() -> Value {
         midnight::Midnight::definition(),
         energy::Energy::definition(),
         look::Look::definition(),
+        mix::MixTool::definition(),
     ])
 }
 
@@ -204,6 +207,7 @@ pub async fn call(dj: &Dj, who: &Person, name: &str, args: &Value) -> Answer {
         midnight::Midnight::NAME => midnight::call(dj, args).await,
         energy::Energy::NAME => energy::call(dj, args).await,
         look::Look::NAME => look::call(dj, args).await,
+        mix::MixTool::NAME => mix::call(dj).await,
         other => Answer::error(format!("there is no tool `{other}`")),
     }
 }
@@ -361,7 +365,8 @@ mod tests {
                 "zenj_said",
                 "zenj_midnight",
                 "zenj_energy",
-                "zenj_look"
+                "zenj_look",
+                "zenj_mix"
             ]
         );
     }

@@ -1,5 +1,6 @@
 //! The watchdog (§7.3), checked every bar: the deck on air has more than 32
-//! bars left, or the next track is loaded and its plan armed. If neither,
+//! bars left, or a transition is armed — its next on a deck already, whoever
+//! loaded it. If neither,
 //! Automix takes over and the screens say why. A blind reader is the same
 //! fault: ZenJ cannot mix what it cannot see.
 
@@ -27,7 +28,8 @@ pub fn fault(w: &Watched<'_>) -> Option<String> {
     let (grid, length_ms) = w.on_air?;
     let left_ms = length_ms as f64 - deck.position_ms;
     let bars_left = left_ms / grid.ms_per_beat() / 4.0 * (deck.bpm as f64 / grid.bpm as f64);
-    if bars_left > BARS_LEFT || (w.next_loaded && w.armed) {
+    // An armed plan has its next on a deck already, whoever loaded it.
+    if bars_left > BARS_LEFT || w.armed {
         return None;
     }
     Some(format!(
@@ -92,6 +94,11 @@ mod tests {
             Some("deck 1 has 25 bars left and the next is loaded but not armed")
         );
         assert_eq!(fault(&w(&near, true, true)), None);
+        assert_eq!(
+            fault(&w(&near, false, true)),
+            None,
+            "armed for a track a person loaded"
+        );
         let blind = Snapshot::blind("rekordbox is not running");
         assert_eq!(
             fault(&w(&blind, true, true)).as_deref(),

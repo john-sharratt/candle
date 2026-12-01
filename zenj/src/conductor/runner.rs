@@ -126,6 +126,11 @@ impl Runner {
                         out.push(Send::Press(Button::Play(d)));
                     }
                 }
+                Move::KeyLock { deck: d } if zenj => {
+                    if deck.deck(d).is_some_and(|x| !x.lamps.key_lock) {
+                        out.push(Send::Press(Button::KeyLock(d)));
+                    }
+                }
                 Move::Match { deck: d } if zenj => {
                     let master = deck.deck(self.plan.from_deck).map(|x| x.bpm);
                     let this = deck.deck(d).map(|x| x.bpm);
@@ -216,6 +221,7 @@ mod tests {
         assert_eq!(
             prep,
             vec![
+                Send::Press(Button::KeyLock(2)),
                 Send::Press(Button::Sync(2)),
                 Send::Set(Knob::Fader(2), 0.0),
                 Send::Set(Knob::Filter(2), 0.5),
