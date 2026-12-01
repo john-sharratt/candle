@@ -227,7 +227,11 @@ question's own calibration window, which the gallery holds, cannot help it here.
     that also mention it.
   - The battery is also 56 questions, against 200 here.
 
-  Which difference decides it is not separated here.
+  Which difference decides it is not separated here. One measurement points at the questions
+  rather than at attention. On the battery, the signature best agreement, the strongest reading
+  on calibration questions, also hurts phase 1 + locks when fused in: at pool 300 it reads
+  20/43/59% against 29/54/59%, and adding attention on top reaches 21/45/61% at best. The
+  battery's questions are not ones whose file is the one most like them, by either reading.
 
 ## 4. Filters on the cost
 

@@ -48,6 +48,7 @@ use crate::fusion::{hit_rates, Candidate};
 use crate::key_reads::{read_keys, section_streams, SectionStream};
 use crate::phase_lock::Locks;
 use crate::qk_score::{readable, signs, HEAD_DIM, N_KV_HEAD};
+use crate::regions::reach;
 use crate::remote_gallery::Daemon;
 use crate::rerank::{file_locks, phase_one, ranked, sections_of};
 
@@ -239,13 +240,19 @@ pub fn run(a: Attend) -> anyhow::Result<()> {
     );
     let t = Instant::now();
     let sections = sections_of(a.sub, &paths);
-    let locks: Vec<Locks> = jobs
+    // The question window's phase locks and its best agreement with each
+    // file: the signature readings phase 2 already has.
+    let (locks, agree): (Vec<Locks>, Vec<f32>) = jobs
         .par_iter()
         .map(|&(qi, k)| {
             let none = Vec::new();
-            file_locks(&windows[qi], sections.get(&rows[qi][k].0).unwrap_or(&none))
+            let secs = sections.get(&rows[qi][k].0).unwrap_or(&none);
+            (
+                file_locks(&windows[qi], secs),
+                reach(&windows[qi], secs).whole,
+            )
         })
-        .collect();
+        .unzip();
     drop(sections);
     println!("locks in {:.1}s", t.elapsed().as_secs_f64());
 
@@ -363,7 +370,7 @@ pub fn run(a: Attend) -> anyhow::Result<()> {
     let mut w = fs::File::create(a.out).with_context(|| format!("creating {}", a.out.display()))?;
     writeln!(
         w,
-        "pool,keys_per_question,reading,alone_1,alone_5,alone_10,p1_1,p1_5,p1_10,locks_1,locks_5,locks_10"
+        "pool,keys_per_question,reading,alone_1,alone_5,alone_10,agreed_1,agreed_5,agreed_10,locks_1,locks_5,locks_10"
     )?;
     for pool in POOLS.into_iter().filter(|&p| p <= a.candidates) {
         let mut keys_held = 0usize;
@@ -388,11 +395,14 @@ pub fn run(a: Attend) -> anyhow::Result<()> {
                     let (q, k) = jobs[j];
                     Candidate {
                         answer: rows[q][k].3,
+                        // 0 phase 1, 1 lock peak, 2 long runs, 3 the
+                        // reading, 4 best agreement.
                         features: vec![
                             rows[q][k].1,
                             locks[j].peak,
                             locks[j].long_runs as f32,
                             features(j),
+                            agree[j],
                         ],
                     }
                 })
@@ -403,14 +413,18 @@ pub fn run(a: Attend) -> anyhow::Result<()> {
             (0..questions.len()).map(|qi| base(qi, &none)).collect();
         let p1 = hit_rates(&baseline, &[0], &[1, 5, 10]);
         let locked = hit_rates(&baseline, &[0, 1, 2], &[1, 5, 10]);
+        let agreed = hit_rates(&baseline, &[0, 4, 1, 2], &[1, 5, 10]);
         println!(
-            "\npool {pool} (≈{per_question} keys a question): phase 1 {:.0}/{:.0}/{:.0}%, phase 1 + locks {:.0}/{:.0}/{:.0}%",
+            "\npool {pool} (≈{per_question} keys a question): phase 1 {:.0}/{:.0}/{:.0}%, phase 1 + locks {:.0}/{:.0}/{:.0}%, phase 1 + agreement + locks {:.0}/{:.0}/{:.0}%",
             100.0 * p1[0],
             100.0 * p1[1],
             100.0 * p1[2],
             100.0 * locked[0],
             100.0 * locked[1],
-            100.0 * locked[2]
+            100.0 * locked[2],
+            100.0 * agreed[0],
+            100.0 * agreed[1],
+            100.0 * agreed[2]
         );
         let results: Vec<(&String, [Vec<f32>; 3])> = readings
             .par_iter()
@@ -451,7 +465,7 @@ pub fn run(a: Attend) -> anyhow::Result<()> {
                     name,
                     [
                         hit_rates(&per, &[3], &[1, 5, 10]),
-                        hit_rates(&per, &[0, 3], &[1, 5, 10]),
+                        hit_rates(&per, &[0, 4, 1, 2, 3], &[1, 5, 10]),
                         hit_rates(&per, &[0, 1, 2, 3], &[1, 5, 10]),
                     ],
                 )
@@ -474,7 +488,7 @@ pub fn run(a: Attend) -> anyhow::Result<()> {
         };
         for (title, col) in [
             ("alone", 0usize),
-            ("+ phase 1", 1),
+            ("+ phase 1 + agreement + locks", 1),
             ("+ phase 1 + locks", 2),
         ] {
             let mut best: Vec<&(&String, [Vec<f32>; 3])> = results.iter().collect();
@@ -485,7 +499,7 @@ pub fn run(a: Attend) -> anyhow::Result<()> {
             println!("  best {title}, by top 5 + top 10:");
             for (name, r) in best.iter().take(TOP_SHOWN) {
                 println!(
-                    "    {name:<34} alone {}   + p1 {}   + p1 + locks {}",
+                    "    {name:<34} alone {}   + p1 + agreement + locks {}   + p1 + locks {}",
                     pct(&r[0]),
                     pct(&r[1]),
                     pct(&r[2])
@@ -528,7 +542,7 @@ pub fn run(a: Attend) -> anyhow::Result<()> {
                     })
                     .collect();
                 let alone = hit_rates(&per, &[3], &[1, 5, 10]);
-                let p1 = hit_rates(&per, &[0, 3], &[1, 5, 10]);
+                let p1 = hit_rates(&per, &[0, 4, 1, 2, 3], &[1, 5, 10]);
                 let locked = hit_rates(&per, &[0, 1, 2, 3], &[1, 5, 10]);
                 let read = keep.saturating_mul(CHUNK).min(pool_chunks * CHUNK);
                 let kept = if keep == usize::MAX {
@@ -537,7 +551,7 @@ pub fn run(a: Attend) -> anyhow::Result<()> {
                     keep.to_string()
                 };
                 println!(
-                    "    {pn:<8} keep {kept:>5} ({:>6.2}% of keys read exactly)  alone {}   + p1 {}   + p1 + locks {}",
+                    "    {pn:<8} keep {kept:>5} ({:>6.2}% of keys read exactly)  alone {}   + p1 + agreement + locks {}   + p1 + locks {}",
                     100.0 * read as f64 / (pool_chunks * CHUNK).max(1) as f64,
                     pct(&alone),
                     pct(&p1),
