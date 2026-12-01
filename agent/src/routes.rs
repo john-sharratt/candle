@@ -92,7 +92,9 @@ pub fn table() -> RouteTable {
         // A device-bridge job runs on any in-network agent — it holds no repo
         // and needs no toolchain, only the house network the agent stands on.
         Route::new(&["POST"], "/v1/bridge", Dispatch::Any),
-        // A world's light show goes to the one agent owning its lights.
+        // A world's light show goes to the one agent owning its lights: a
+        // member's call travels the job stream as the key's lineage, and a
+        // call reaching another agent is refused naming the holder.
         Route::new(
             &["POST"],
             LIGHTS_PATH,

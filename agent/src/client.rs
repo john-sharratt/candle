@@ -43,7 +43,8 @@ use zend_vfs::{FetchBundle, JobStatus, PushResult, RemoteRefs, RunOutcome};
 use crate::able::{candidates, choose, Declared};
 use crate::jobs::{JobError, Jobs, MAX_WAIT};
 use crate::lights::{
-    back_in_reach, lights_key, play_here, played_cut_off, LightsCall, LIGHTS_HEADER, LIGHTS_PATH,
+    back_in_reach, holder_named, lights_key, play_here, played_cut_off, LightsCall, LIGHTS_HEADER,
+    LIGHTS_PATH,
 };
 use crate::member::{capacity, node_in, APP};
 use crate::overlay::{Missing, MISSING};
@@ -340,10 +341,12 @@ impl Agents {
     }
 
     /// Send a world's light show to the agent owning its lights
-    /// (`docs/house_lights.md` §2): the gateway routes it by the world's key
-    /// to the agent holding it, or — held by none — to an agent declaring the
-    /// route, which takes it. Cut off, with an agent in this process, it plays
-    /// here.
+    /// (`docs/house_lights.md` §2). It travels as the world's key's lineage,
+    /// so the gateway gives it to the agent holding that key while that agent
+    /// is free, and otherwise to another; an agent that does not hold the
+    /// lights refuses it naming the one that does, and it goes again to that
+    /// one. Held by none, the agent it reaches takes it. Cut off, with an
+    /// agent in this process, it plays here.
     pub async fn lights(&self, call: &LightsCall) -> Result<Taken, AgentError> {
         if self.local().is_some() {
             played_cut_off();
@@ -356,19 +359,28 @@ impl Agents {
         back_in_reach();
         let key = lights_key(&call.show.world);
         let body = serde_json::to_vec(call).map_err(|e| AgentError::Transport(e.to_string()))?;
-        let (_, bytes) = self
-            .call(Call {
+        let send = |to: Option<u64>| {
+            self.send(Call {
                 method: Method::POST,
                 path: LIGHTS_PATH.to_string(),
-                body,
-                to: None,
-                lineage: None,
+                body: body.clone(),
+                to,
+                lineage: Some(&key),
                 repo: None,
                 toolchain: None,
                 push: false,
                 lights: Some(&key),
             })
-            .await?;
+        };
+        let (mut status, _, mut bytes) = send(None).await?;
+        if status == StatusCode::CONFLICT {
+            if let Some(holder) = holder_named(&bytes) {
+                (status, _, bytes) = send(Some(holder)).await?;
+            }
+        }
+        if !status.is_success() {
+            return Err(refusal(status, &bytes));
+        }
         serde_json::from_slice(&bytes).map_err(|e| AgentError::Transport(e.to_string()))
     }
 

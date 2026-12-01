@@ -1,14 +1,16 @@
 //! The house's lights on the agent that owns them (`docs/house_lights.md`
-//! §2): `POST /v1/lights`, a sticky route keyed `lights/<world>`
-//! ([`LIGHTS_HEADER`]), so every call about one world's show reaches the one
-//! agent holding that key.
+//! §2): `POST /v1/lights`, keyed `lights/<world>` ([`LIGHTS_HEADER`]), so
+//! every call about one world's show reaches the one agent holding that key.
 //!
 //! An agent serving a call claims the key ([`AppMember::claim`]) and holds it
 //! ([`AppMember::hold`]) while its stage plays the show — never let go for
 //! idleness between the world's calls — and lets it go when the show ends or
 //! when a stop holds the agent ([`Owner::hand_back`]), so the next call is
-//! claimed by another able agent at once. A call reaching an agent while
-//! another holds the key is refused `409`, naming the holder.
+//! claimed by another able agent at once. A member's call travels the job
+//! stream with the key as its lineage, which the gateway gives to the agent
+//! holding it while that agent is free; a call reaching any other agent is
+//! refused `409` naming the holder ([`holder_named`]), and the member sends it
+//! again to that one.
 //!
 //! The call is the world's whole show ([`Show`]) and, when the agent may not
 //! hold it yet, the house's credentials: the WiZ key the changes are signed
@@ -103,6 +105,29 @@ pub fn play_here(
     stage().take(call.show, key, &nets(), ended)
 }
 
+/// Why an agent does not take the lights.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unclaimed {
+    /// A stop holds it: the lights are another's from now on.
+    Stopping,
+    /// This agent holds them, by node.
+    Held(u64),
+}
+
+impl Unclaimed {
+    /// The `409` it is answered with; one naming the holder lets the member
+    /// send the call there ([`holder_named`]).
+    fn refused(self) -> Response {
+        match self {
+            Unclaimed::Stopping => refusal(
+                StatusCode::CONFLICT,
+                "this agent is stopping: the lights are another's",
+            ),
+            Unclaimed::Held(holder) => held_by(holder),
+        }
+    }
+}
+
 /// This agent as the owner of the lights: its membership, which claims them,
 /// and its jobs, whose hold says it is stopping.
 #[derive(Clone)]
@@ -121,15 +146,15 @@ impl Owner {
 
     /// Take `key` for this agent, or why not: it is stopping, or another
     /// agent holds it.
-    fn claim(&self, key: &str) -> Result<(), String> {
+    fn claim(&self, key: &str) -> Result<(), Unclaimed> {
         if self.jobs.upgrade().is_some_and(|j| j.held()) {
-            return Err("this agent is stopping: the lights are another's".into());
+            return Err(Unclaimed::Stopping);
         }
         let Some(m) = self.member.upgrade() else {
             return Ok(());
         };
         match m.claim(key.as_bytes()) {
-            Check::Held(holder) => Err(format!("the lights are agent {holder:016x}'s")),
+            Check::Held(holder) => Err(Unclaimed::Held(holder)),
             Check::Mine | Check::Took(_) => {
                 m.hold(key.as_bytes());
                 Ok(())
@@ -164,6 +189,28 @@ fn refusal(status: StatusCode, why: &str) -> Response {
     (status, Json(json!({ "error": why }))).into_response()
 }
 
+/// The `409` a call reaching an agent that does not hold the lights is
+/// answered: the agent that does, by node, to send it to.
+fn held_by(holder: u64) -> Response {
+    (
+        StatusCode::CONFLICT,
+        Json(json!({
+            "error": format!("the lights are agent {holder:016x}'s"),
+            HOLDER: format!("{holder:016x}"),
+        })),
+    )
+        .into_response()
+}
+
+/// The holder a `409` names ([`held_by`]), by node.
+pub fn holder_named(body: &[u8]) -> Option<u64> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    u64::from_str_radix(v.get(HOLDER)?.as_str()?, 16).ok()
+}
+
+/// Where a `409` names the agent holding the lights.
+const HOLDER: &str = "holder";
+
 /// `POST /v1/lights`: claim the world's lights and play its show.
 pub async fn serve(
     State(owner): State<Owner>,
@@ -181,8 +228,8 @@ pub async fn serve(
             ),
         );
     }
-    if let Err(why) = owner.claim(&key) {
-        return refusal(StatusCode::CONFLICT, &why);
+    if let Err(unclaimed) = owner.claim(&key) {
+        return unclaimed.refused();
     }
     let world = call.show.world.clone();
     let (o, k, w) = (owner.clone(), key.clone(), world.clone());
@@ -259,6 +306,18 @@ mod tests {
             .key()
             .unwrap_err()
             .starts_with("the home's key: "));
+    }
+
+    /// **A refusal names the agent holding the lights**, read back by node.
+    #[test]
+    fn a_refusal_names_the_holder() {
+        let body = json!({"error": "the lights are agent 76c3a0f4d39bd9db's", "holder": "76c3a0f4d39bd9db"});
+        assert_eq!(
+            holder_named(body.to_string().as_bytes()),
+            Some(0x76c3_a0f4_d39b_d9db)
+        );
+        assert_eq!(holder_named(br#"{"error":"this agent is stopping"}"#), None);
+        assert_eq!(holder_named(b"not json"), None);
     }
 
     /// **A call is its JSON** — the show whole, credentials only when sent —

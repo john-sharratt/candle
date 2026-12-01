@@ -36,12 +36,13 @@ split between the one place that decides and the one place that draws (decided 2
   world moving to another member, loses nothing: the next holder reads the show and carries on.
   Where the show stands needs no keeping, because every cue's start is an instant: the room at any
   moment is a function of the timeline and the clock.
-- **One agent owns the lights, by claim.** Every show call is a sticky request keyed
-  `lights/<world>` (`agent::lights`); the agent serving it claims the key (`AppMember::claim`) and
-  holds it while the show lives, and the gateway routes every later call with that key to it. Two
-  agents can never both play: a call reaching a member that does not hold the key is answered
-  `409` naming the holder, and the claim's epoch fences an owner that comes back after another took
-  over. The owner draws the timeline every 60 ms and sends each bulb only its changes.
+- **One agent owns the lights, by claim.** Every show call is keyed `lights/<world>`
+  (`agent::lights`); the agent serving it claims the key (`AppMember::claim`) and holds it while
+  the show lives. A call travels the gateway's job stream with the key as its lineage, so the
+  gateway gives it to the holder while the holder is free. Two agents can never both play: a call
+  reaching an agent that does not hold the key is answered `409` naming the holder, and the member
+  sends it again to that agent by node; the claim's epoch fences an owner that comes back after
+  another took over. The owner draws the timeline every 60 ms and sends each bulb only its changes.
 - **The owner is replaceable.** npcd sends the whole timeline, its version and the before-reading
   with every change and every two seconds while the show lives. An owner that dies — an agent
   restarts with every motherd deploy — loses its claim; the next call is claimed by another able
