@@ -8,6 +8,7 @@
 //! is a question and not evidence about a scope.
 
 use super::*;
+use crate::provenance::ProbeCapture;
 
 /// Returned by [`Sequence::glue_markers`] so the projection panel can render the
 /// framing verbatim.
@@ -192,7 +193,8 @@ impl ProbeCtx {
     /// scores again offline under formulas of its own. Persists NOTHING to the
     /// substrate.
     pub fn probe(&self, text: &str, decode: usize) -> crate::Result<Probed> {
-        let (probe, question) = self.probe_wide_q(text, decode.max(1))?;
+        let (ProbeCapture { sigs: probe, .. }, question) =
+            self.probe_wide_q(text, decode.max(1), false)?;
         // The typed probe IS the question, so a separate Q-window would be
         // identical to the tail scan — `None` scans it once.
         let (scores, _) = self.substrate.score_beliefs(
@@ -232,22 +234,31 @@ impl ProbeCtx {
         })
     }
 
+    /// `text` probed as [`Self::probe`] probes it, returning the turn's raw Q
+    /// ([`ProbeQ`]) beside its signatures instead of a projection: what a reader
+    /// runs attention against the substrate's keys with. Persists NOTHING.
+    pub fn probe_q(&self, text: &str, decode: usize) -> crate::Result<(ProbeCapture, usize)> {
+        self.probe_wide_q(text, decode.max(1), true)
+    }
+
     /// Capture the WARM folded wide-Q signature of `text` as if it were a new turn
     /// under the system prompt, WITHOUT writing anything to the substrate. An
     /// ephemeral projection slot materializes the full system prompt (warming the
     /// query's Q exactly like a real turn), prefills the turn ([`Self::turn_tokens`])
     /// and decodes `decode` tokens of its answer, so the completion path finalizes
     /// the KV and gathers the turn's wide-Q; the slot resolves to
-    /// `SealAction::None`, so no turn is sealed and no belief learned. Returns the
-    /// signatures and how many of them are the prefilled turn's.
+    /// `SealAction::None`, so no turn is sealed and no belief learned. With
+    /// `capture_q` the turn's raw Q is gathered beside the signatures. Returns
+    /// them and how many signatures are the prefilled turn's.
     pub(super) fn probe_wide_q(
         &self,
         text: &str,
         decode: usize,
-    ) -> crate::Result<(Vec<WideQSig>, usize)> {
+        capture_q: bool,
+    ) -> crate::Result<(ProbeCapture, usize)> {
         let query_tokens = probe_turn_tokens(&self.tokenizer, &self.dialect, text)?;
         if query_tokens.is_empty() {
-            return Ok((Vec::new(), 0));
+            return Ok((ProbeCapture::default(), 0));
         }
         let question = query_tokens.len();
 
@@ -259,6 +270,7 @@ impl ProbeCtx {
                 .send(SchedulerRequest::NewEphemeralSequence {
                     conversation: self.substrate.clone(),
                     target: self.target,
+                    capture_q,
                     response_tx: tx,
                 })
                 .map_err(|_| ConversationError::SchedulerGone)?;
@@ -344,7 +356,7 @@ impl ProbeCtx {
 
         // Drain the warm wide-Q the ephemeral turn stashed, then free.
         let (tx, rx) = flume::bounded(1);
-        let sigs = if self
+        let capture = if self
             .scheduler_tx
             .send(SchedulerRequest::ProbeWideSigs {
                 sequence_id: slot,
@@ -357,7 +369,7 @@ impl ProbeCtx {
                 .and_then(|r| r)
                 .unwrap_or_default()
         } else {
-            Vec::new()
+            ProbeCapture::default()
         };
         free(&self.scheduler_tx);
 
@@ -366,7 +378,7 @@ impl ProbeCtx {
         // where the model commits to the call), not the query's prefill-Q, which
         // sits near the noise floor (the call↔definition domain gap). Dropping the
         // decoded tail collapsed scores ~10× (600 → 60).
-        Ok((sigs, question))
+        Ok((capture, question))
     }
 }
 

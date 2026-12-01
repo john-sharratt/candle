@@ -198,6 +198,51 @@ impl ZendSession {
         })
     }
 
+    /// `POST /v1/substrate/zend/probe-q` — `text` probed as `/project` probes
+    /// it, returning the turn's raw R16 Q beside its signatures instead of a
+    /// projection. `None` until the model is loaded; a failed probe answers an
+    /// empty view.
+    pub fn substrate_probe_q(&self, text: &str, decode: usize) -> Option<ProbeQView> {
+        let state = self.inference.load_full()?;
+        let empty = ProbeQView {
+            question: 0,
+            sigs: String::new(),
+            layers: 0,
+            n_kv_head: 0,
+            head_dim: 0,
+            tokens: 0,
+            q: String::new(),
+        };
+        if text.trim().is_empty() {
+            return Some(empty);
+        }
+        let ctx = { state.base_conv.probe_ctx() };
+        let (capture, question) = match ctx.probe_q(text, decode) {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!("substrate_probe_q probe failed: {e:#}");
+                return Some(empty);
+            }
+        };
+        let sigs = STANDARD.encode(encode_wide_sigs(&capture.sigs));
+        Some(match capture.q {
+            Some(q) => ProbeQView {
+                question,
+                sigs,
+                layers: q.layers,
+                n_kv_head: q.n_kv_head,
+                head_dim: q.head_dim,
+                tokens: q.tokens(),
+                q: STANDARD.encode(q.encode_f16()),
+            },
+            None => ProbeQView {
+                question,
+                sigs,
+                ..empty
+            },
+        })
+    }
+
     /// `POST /v1/substrate/zend/project` — project a typed query against the substrate.
     /// Prefills `text` under the base conversation's system prompt (no seal, no
     /// belief mutation), then resolves the selected turns + scored section members

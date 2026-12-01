@@ -70,6 +70,10 @@ pub(crate) enum SchedulerRequest {
     NewEphemeralSequence {
         conversation: Conversation,
         target: ProjectionTarget,
+        /// Whether the turn's raw R16 Q ([`ProbeQ`]) is gathered beside its
+        /// signatures: a reader running attention asks for it, a projection
+        /// probe does not pay for it.
+        capture_q: bool,
         response_tx: Sender<Result<SequenceId, ConversationError>>,
     },
 
@@ -602,11 +606,12 @@ pub(crate) enum SchedulerRequest {
     /// ([`Self::NewEphemeralSequence`]) gathered at its turn's completion — the
     /// interactive projection probe (`POST /v1/substrate/zend/project`). Fire after the
     /// probe turn's `Done`; returns the belief-domain [`WideQSig`] window
-    /// `score_beliefs` consumes (empty if the turn produced none). Nothing was
+    /// `score_beliefs` consumes (empty if the turn produced none), with the
+    /// turn's raw Q when the slot was created to capture it. Nothing was
     /// written to the substrate.
     ProbeWideSigs {
         sequence_id: SequenceId,
-        response_tx: Sender<Result<Vec<WideQSig>, ConversationError>>,
+        response_tx: Sender<Result<ProbeCapture, ConversationError>>,
     },
 
     /// Read a **live** sequence's recurrent memory, without sealing.

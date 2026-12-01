@@ -40,6 +40,35 @@
 //! - **Dedup** (`dedup`): the content gallery reduced by a learned codebook —
 //!   near duplicates within a file, codes common across files — sized, and
 //!   judged on calibration questions.
+//! - **Sample** (`sample`): a seeded pick of calibrated files, every one of
+//!   their questions scored once against every file, written out labelled —
+//!   the data a normalization is fitted to.
+//! - **Battery sample** (`battery-sample`): the dependency battery's questions
+//!   and the reasoning the model decodes after them, scored against every
+//!   section, labelled by the files the battery says answer them — held-out
+//!   data no gallery holds.
+//! - **Battery common** (`battery-common`): the same probes with their
+//!   commonest tokens taken out — measured against a background of calibration
+//!   questions and one of code-reading sections — and scored again for each
+//!   count of rarest tokens kept.
+//! - **Hit map** (`hit-map`): one battery probe against one file's best
+//!   section, the agreement of every token pair written out to be drawn.
+//! - **Rerank** (`rerank`): the two-phase selection on the battery — the scan
+//!   over every section, every file ranked, each question's top candidates
+//!   read again by their phase locks and by their stored keys against the
+//!   question's `sign(Q)`, both phases timed, each formula's hit rates.
+//! - **Calibration compare** (`cal-compare`): one battery question beside the
+//!   calibration questions of its answer files — their words, and how their
+//!   signatures meet the real question's — against other files' calibrations.
+//! - **Momentum** (`momentum`): each battery turn replayed reprojection by
+//!   reprojection, both phases scored at every step, for momentum to be
+//!   simulated over.
+//! - **Region profile** (`region-profile`): one battery question along its
+//!   answer files' content, window by window, the windows holding the
+//!   identifier it names marked, against other files' windows.
+//! - **Identifier match** (`ident-match`): each question token against the
+//!   content tokens that spell the identifier it names, where the answer files
+//!   use it, placed among its agreements with every other token of the files.
 //! - **Lab** (`lab`): the dependency battery's questions, probed once as a
 //!   chat's opening probes them, ranked against the files that answer them
 //!   under a formula read from a YAML file — re-ranked on every save with
@@ -83,6 +112,26 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> layers --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> sample [files] [seed] [out.csv] --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> battery-sample [files] [seed] [out.csv] [questions] --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> battery-common [files] [seed] [out.csv] [questions] [agreement] \
+//!     --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> rerank [candidates] [questions] [out.csv] --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> cal-compare <question id> --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> momentum [candidates] [questions] [out.csv] --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> region-profile <question id> <needle> --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> ident-match <question id> <needle> --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> hit-map <part> <out dir> <question id | cal<section id>>:<file path>... \
+//!     --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> scan-loop [passes] --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> dedup [sample files] [questions per file] --daemon <url> --node <hex>
@@ -93,7 +142,10 @@
 mod anomaly;
 mod attribution;
 mod background;
+mod battery_common;
+mod battery_sample;
 mod boilerplate;
+mod cal_compare;
 mod calibration_cut;
 mod chunk_factor;
 mod codebook;
@@ -101,27 +153,38 @@ mod competitions;
 mod corpus;
 mod dedup_gate;
 mod density;
+mod fusion;
+mod hit_map;
+mod ident_match;
 mod judge;
+mod key_reads;
 mod lab;
 mod lab_formula;
 mod lab_probes;
 mod lab_runs;
 mod layers_gate;
+mod momentum;
 mod momentum_gate;
 mod norm_probe;
 mod paper;
+mod phase_lock;
+mod qk_score;
 mod question_cut;
 mod questions_gate;
 mod ranking;
+mod region_profile;
+mod regions;
 mod remote_gallery;
+mod rerank;
 mod retrieval;
 mod rules;
+mod sample_gate;
 mod scan_loop;
 mod stats;
 mod sweep;
 mod thinking_gate;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use candle_conversation::persistence::SubstratePersistence;
@@ -178,6 +241,28 @@ fn main() -> anyhow::Result<()> {
         })
     };
 
+    // The battery sample reads nothing from the substrate: its questions are
+    // the battery's, probed and scored on the daemon.
+    if command == "battery-sample" {
+        let count = args.get(2).map(|a| a.parse()).transpose()?.unwrap_or(600);
+        let seed = args.get(3).map(|a| a.parse()).transpose()?.unwrap_or(1);
+        let out = PathBuf::from(
+            args.get(4)
+                .map(String::as_str)
+                .unwrap_or("target/provenance-sample/battery.csv"),
+        );
+        let limit = args
+            .get(5)
+            .map(|a| a.parse())
+            .transpose()?
+            .unwrap_or(usize::MAX);
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return battery_sample::run(&batteries, limit, count, seed, &out, daemon()?);
+    }
+
     let t = Instant::now();
     let mut sub = Substrate::new();
     let mut sp = SubstratePersistence::open_in_with_substrate_read_only(&dir, &mut sub)?;
@@ -190,6 +275,162 @@ fn main() -> anyhow::Result<()> {
         Some(bytes) => Tokenizer::from_bytes(bytes).map_err(|e| anyhow::anyhow!("{e}"))?,
         None => anyhow::bail!("the substrate holds no tokenizer"),
     };
+    // The sample reads the knowledge base's sections through the daemon and
+    // only the calibration questions from the substrate.
+    if command == "sample" {
+        let count = args.get(2).map(|a| a.parse()).transpose()?.unwrap_or(100);
+        let seed = args.get(3).map(|a| a.parse()).transpose()?.unwrap_or(1);
+        let out = PathBuf::from(
+            args.get(4)
+                .map(String::as_str)
+                .unwrap_or("target/provenance-sample/scores.csv"),
+        );
+        return sample_gate::run(&corpus::questions(&sub), count, seed, &out, daemon()?);
+    }
+    if command == "ident-match" {
+        let (Some(id), Some(needle)) = (args.get(2), args.get(3)) else {
+            anyhow::bail!("ident-match needs <question id> <needle>");
+        };
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return ident_match::run(ident_match::IdentMatch {
+            batteries: &batteries,
+            id,
+            needle,
+            sub: &sub,
+            sp: &mut sp,
+            tokenizer: &tokenizer,
+            daemon: daemon()?,
+        });
+    }
+    if command == "region-profile" {
+        let (Some(id), Some(needle)) = (args.get(2), args.get(3)) else {
+            anyhow::bail!("region-profile needs <question id> <needle>");
+        };
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return region_profile::run(region_profile::RegionProfile {
+            batteries: &batteries,
+            id,
+            needle,
+            sub: &sub,
+            sp: &mut sp,
+            tokenizer: &tokenizer,
+            daemon: daemon()?,
+        });
+    }
+    if command == "momentum" {
+        let arg = |i: usize| args.get(i).map(String::as_str);
+        let candidates = arg(2).map(str::parse).transpose()?.unwrap_or(300);
+        let limit = arg(3).map(str::parse).transpose()?.unwrap_or(usize::MAX);
+        let out = PathBuf::from(arg(4).unwrap_or("target/provenance-sample/momentum.csv"));
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return momentum::run(momentum::Momentum {
+            batteries: &batteries,
+            limit,
+            candidates,
+            out: &out,
+            sub: &sub,
+            daemon: daemon()?,
+        });
+    }
+    if command == "cal-compare" {
+        let id = args
+            .get(2)
+            .ok_or_else(|| anyhow::anyhow!("cal-compare needs <question id>"))?;
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        let asked = corpus::questions(&sub);
+        return cal_compare::run(cal_compare::CalCompare {
+            batteries: &batteries,
+            id,
+            asked: &asked,
+            sub: &sub,
+            sp: &mut sp,
+            tokenizer: &tokenizer,
+            daemon: daemon()?,
+        });
+    }
+    if command == "rerank" {
+        let arg = |i: usize| args.get(i).map(String::as_str);
+        let candidates = arg(2).map(str::parse).transpose()?.unwrap_or(300);
+        let limit = arg(3).map(str::parse).transpose()?.unwrap_or(usize::MAX);
+        let out = PathBuf::from(arg(4).unwrap_or("target/provenance-sample/rerank.csv"));
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return rerank::run(rerank::Rerank {
+            batteries: &batteries,
+            limit,
+            candidates,
+            out: &out,
+            sub: &sub,
+            sp: &mut sp,
+            daemon: daemon()?,
+        });
+    }
+    if command == "hit-map" {
+        let (Some(part), Some(dir)) = (args.get(2), args.get(3)) else {
+            anyhow::bail!("hit-map needs <part> <out dir> <question id>:<file path>...");
+        };
+        let part = battery_sample::Part::named(part).ok_or_else(|| {
+            anyhow::anyhow!("no part `{part}`: question, early, thinking or whole")
+        })?;
+        let dir = PathBuf::from(dir);
+        let cases = args[4..]
+            .iter()
+            .map(|s| hit_map::Case::parse(s, &dir))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        anyhow::ensure!(
+            !cases.is_empty(),
+            "hit-map needs at least one <question id>:<file path>"
+        );
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return hit_map::run(hit_map::HitMap {
+            batteries: &batteries,
+            part,
+            cases: &cases,
+            asked: &corpus::questions(&sub),
+            sub: &sub,
+            daemon: daemon()?,
+        });
+    }
+    if command == "battery-common" {
+        let arg = |i: usize| args.get(i).map(String::as_str);
+        let count = arg(2).map(str::parse).transpose()?.unwrap_or(600);
+        let seed = arg(3).map(str::parse).transpose()?.unwrap_or(1);
+        let out = PathBuf::from(arg(4).unwrap_or("target/provenance-sample/battery_common.csv"));
+        let limit = arg(5).map(str::parse).transpose()?.unwrap_or(usize::MAX);
+        let at = arg(6).map(str::parse).transpose()?.unwrap_or(0.75);
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return battery_common::run(battery_common::CommonRun {
+            batteries: &batteries,
+            limit,
+            count,
+            seed,
+            at,
+            out: &out,
+            asked: &corpus::questions(&sub),
+            sub: &sub,
+            daemon: daemon()?,
+        });
+    }
     let triggers: Vec<String> = REPROJECT_TRIGGER_TEXTS.map(String::from).to_vec();
     let rule = BoundaryRule::from_tokenizer(&tokenizer, &triggers, REPROJECT_EVERY_N_TOKENS);
 
@@ -344,7 +585,9 @@ fn main() -> anyhow::Result<()> {
             anyhow::bail!(
                 "unknown command `{other}`: files, retrieval, sweep, paper, questions, \
                  normalization, chunk-factor, density, question-cut, competitions, thinking, \
-                 calibration-cut, momentum, layers, scan-loop, dedup or lab"
+                 calibration-cut, momentum, layers, sample, battery-sample, battery-common, \
+                 hit-map, rerank, cal-compare, momentum, region-profile, ident-match, scan-loop, \
+                 dedup or lab"
             )
         }
     }

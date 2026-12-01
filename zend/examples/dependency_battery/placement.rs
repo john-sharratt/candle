@@ -17,6 +17,10 @@ pub struct Point {
     pub start_token: u32,
     #[serde(default)]
     pub placed: Vec<Piece>,
+    /// The knowledge base's files the point placed sections of, by path —
+    /// where a placed section is named: it is no `Reading` piece.
+    #[serde(default)]
+    pub files: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -51,14 +55,15 @@ pub fn is_file(path: &str, file: &str) -> bool {
     path == file || path.ends_with(&format!("/{file}"))
 }
 
-/// Whether `point` placed a reading of any of `files`.
+/// Whether `point` placed any of `files`: a section of it from the knowledge
+/// base, or a reading of it.
 pub fn places(point: &Point, files: &[String]) -> bool {
-    point.placed.iter().any(|p| {
-        p.kind == "Reading"
-            && p.path
-                .as_deref()
-                .is_some_and(|path| files.iter().any(|f| is_file(path, f)))
-    })
+    let named = |path: &str| files.iter().any(|f| is_file(path, f));
+    point.files.iter().any(|path| named(path))
+        || point
+            .placed
+            .iter()
+            .any(|p| p.kind == "Reading" && p.path.as_deref().is_some_and(&named))
 }
 
 /// Whether the point of `series` governing token `t` placed an answer file.
@@ -111,7 +116,28 @@ mod tests {
                     path: Some(p.to_string()),
                 })
                 .collect(),
+            files: Vec::new(),
         }
+    }
+
+    /// **A section the knowledge base placed places its file**: the route
+    /// names it among the point's `files`, with no reading piece for it.
+    #[test]
+    fn a_placed_section_places_its_file() {
+        let files = vec!["zend/src/a.rs".to_string()];
+        let point: Point = serde_json::from_value(serde_json::json!({
+            "start_token": 0,
+            "placed": [{"kind": "Journal", "tokens": 40}],
+            "files": ["candle/zend/src/b.rs", "candle/zend/src/a.rs"],
+        }))
+        .unwrap();
+        assert!(places(&point, &files));
+        let other: Point = serde_json::from_value(serde_json::json!({
+            "start_token": 0,
+            "files": ["candle/zend/src/ba.rs"],
+        }))
+        .unwrap();
+        assert!(!places(&other, &files));
     }
 
     #[test]
@@ -171,6 +197,7 @@ mod tests {
                 kind: "Folder".into(),
                 path: Some("candle/zend/src/a.rs".into()),
             }],
+            files: Vec::new(),
         };
         assert!(!places(&folder, &files));
         assert_eq!(placement(&[], &files, None), Placement::default());

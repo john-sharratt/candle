@@ -324,6 +324,7 @@ pub(super) async fn start(t: NpcdTenant, ctx: TenantContext) -> anyhow::Result<R
             forget_journal: args.forget_journal,
             wipe_conversations: args.wipe_conversations,
             ingest: args.ingest,
+            voice: args.voice,
             cast,
             characters,
             authored: identities,
