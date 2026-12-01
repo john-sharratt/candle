@@ -515,9 +515,11 @@ The learnings across this document, `provenance_rerank_2026-12-01.md` and
 
 **The design that follows** (`docs/provenance_signature_v2.md`).
 - 256 bytes a token, spread evenly over L15, L43 and L47, with nothing folded:
-  - a token scale and three layer scales (32 bits);
-  - 160 shared level bits a layer, grouped per model by dim importance (480 bits);
+  - a 16-byte header: a token scale, six head scales and the token id;
+  - 128 shared level bits a layer (64 singles, 32 pairs, 32 fours), with dims stored in a
+    per-model importance order (384 bits);
   - every head's signs (1,536 bits).
+  - Every part is a multiple of 16 bytes, so the page needs no padding.
 - The scan stays one int8 GEMM. The values are {−2, −1, 1, 2} instead of ±1, with an
   accumulator per layer and the scales applied in the epilogue.
 - The question's side runs at full int8 resolution.

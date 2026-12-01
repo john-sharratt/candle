@@ -126,7 +126,9 @@ one phase 1 keeps.
 - **Shape:** `acc_l` as above, no scales. The level bits still weight the dims that dominate the
   token, which is where the two-level gain was measured (attention §5.4). Loudness is left to the
   normaliser: a token whose Q is large everywhere cannot win by magnitude.
-- **Scaled, on both sides:** `x_l = scale_{i,l} · G_t · r_{l,t} · acc_l`.
+- **Scaled, on both sides:** `x_l = scale_{i,l} · G_t · Σ_h r_{l,h,t} · acc_{l,h}`. Each head's
+  scale is the signature's own (`docs/provenance_signature_v2.md` §2), so the K-loop splits at
+  the head boundary, as it does for reverse attention.
   - The probe token's scale is a constant per row, so it leaves a row's ranking of cases
     unchanged. It weighs the row's vote in the tally: a large-Q probe token counts for more.
   - The gallery token's scales change which token of a case is its best.
@@ -261,12 +263,12 @@ Nothing is read from disk: the queries are the resident gallery.
 
 For a content token `t` (query) and a question token `j` (key), at layer `l` and KV head `h`:
 
-`x(t, j, l, h) = G_t · r_{l,t} · scale_{j,l} · Σ_d (1 + L_{t,l,g(d)}) · s_{t,l,h,d} · k₈[j, l, h, d] / √256`.
+`x(t, j, l, h) = G_t · r_{l,h,t} · scale_{j,l} · Σ_d (1 + L_{t,l,g(d)}) · s_{t,l,h,d} · k₈[j, l, h, d] / √256`.
 
 - This is §4.2's int8 MMA with the question's K in place of its Q.
 - It splits its K-loop at the head boundary, so each head's 256 dims accumulate apart: attention
   is per head.
-- The gallery token's scales `G_t · r_{l,t}` are applied per element in the epilogue. Here the
+- The gallery token's scales `G_t · r_{l,h,t}` are applied per element in the epilogue. Here the
   content's magnitude is the query's own temperature, so it is meaning, not loudness.
 
 ### 6.3 Density per question key
@@ -357,19 +359,22 @@ Today it reads one sub-band's Q from an R16 chunk and writes a u64 of signs per 
 2:
 - **Pass 1** runs per (32-token block, signature layer). A CTA of 8 warps covers the layer's 2
   heads × 4 palette bands. It writes:
-  - the signs;
-  - `Σ|q|` per dim group, into 20 KB of shared memory (160 groups × 32 tokens);
+  - the signs, each dim at its place in the model's importance order;
+  - `Σ|q|` per dim group, into 16 KB of shared memory (128 groups × 32 tokens);
   - the level bits against the layer mean;
-  - the layer's RMS `S_l` per token, to scratch.
-- **Pass 2** runs one thread per token: `G = √(mean_l S_l²)`, then the bytes `e_G` and `e_l`.
+  - each head's RMS `S_{l,h}` per token, to scratch.
+- **Pass 2** runs one thread per token. It computes `G = √(mean_{l,h} S_{l,h}²)`, then writes the
+  header: `e_G`, the six `e_{l,h}` and the token id.
 
-The dim → group table is the model's, in constant memory. Same reads as today; about two more
+The model's importance order (dim → place) is in constant memory. Reordering costs nothing: each
+dim's sign and level are written to its place. The reads are the same as today, plus about two
 small passes over data already in registers. Capture is at seal, off the decode loop.
 
 ### 9.2 Probe: `prov_probe_int8` (new, small)
 
 It reads Q or K (by offset) of the probe tokens at the signature layers from the slot's R16
-blocks, through a descriptor table, and writes int8 rows plus a scale per (token, layer).
+blocks, through a descriptor table. It writes int8 rows, each dim at its place in the model's
+importance order as the gallery stores it, plus a scale per (token, layer).
 - One launch per selection.
 - A sibling expands stored version-2 records to int8 rows for stored probes.
 
@@ -377,7 +382,7 @@ blocks, through a descriptor table, and writes int8 rows plus a scale per (token
 
 | Part | Today | Version 2 |
 |---|---|---|
-| Gallery (B) operand | sign bits expanded to 0/1 bytes in registers, once per chunk | sign + level bits expanded to {−2, −1, 1, 2}: one more shift-and-mask per nibble, in the same once-per-chunk expansion |
+| Gallery (B) operand | sign bits expanded to 0/1 bytes in registers, once per chunk | sign + level bits expanded to {−2, −1, 1, 2} in the same once-per-chunk expansion. A K-step's level bits sit at a fixed shift (singles in steps 0–1, pairs in 2–3, fours in 4–7), so it is one more shift-and-mask per nibble |
 | Probe (A) operand | sign bits expanded to 0/1 into shared, once per tile | int8 rows copied into shared in the same fragment image: no expansion. 16 KB a tile, as now |
 | Accumulator | `m11 = popc(q ∧ t)`, agreement by the identity `512 − pq − pt + 2·m11` | the dot itself. The per-row popcounts and the identity are removed |
 | Group axis (`blockIdx.y`) | 3 fold groups | 3 signature layers: the same axis, so one accumulator per layer needs no change |
@@ -388,7 +393,7 @@ The epilogue is a template parameter:
    and the loser is deleted.
 2. **Stats:** the statistics mode, as today, signed.
 3. **Scaled max:** reverse attention (§6.3). Each element is scaled by the gallery token's
-   `G · r_l` from the page's scale strip, then max-reduced per (key row, head, case). The float
+   `G · r_{l,h}` from the page's header strip, then max-reduced per (key row, head, case). The float
    max uses the order-preserving int encoding for `atomicMax`.
 4. **Scaled exp-sum:** the optional lse pass (§6.3), with float `atomicAdd`.
 5. **Lock:** phase locks (§5). The CTA's 32 × 128 pair scores, standardised and layer-weighted,
@@ -438,13 +443,12 @@ A page keeps `PAGE_TOKENS` = 32 tokens, group-major as now. Its strips are:
 | Strip | Per token |
 |---|---|
 | 3 sign strips | 64 B a layer, as today's groups |
-| 3 level strips | 20 B a layer, padded to 32 B in the page |
-| 1 scale strip | `e_G` and `e_l`, 4 B |
+| 3 level strips | 16 B a layer |
+| 1 header strip | 16 B: `e_G`, the six `e_{l,h}`, the token id, 5 B spare |
 
 - `page_ptr` holds one address per (page, strip).
-- Signatures are 256 B a token, plus 36 B of page padding (+14%).
-- Packing two layers' levels into one 64 B strip removes the padding. The kernel's level read is
-  then one 16 B load per two layers. A choice for the build, measured.
+- Every strip is a whole number of 16 B loads, so a page is exactly 256 B a token, with no
+  padding.
 
 ## 10. Measuring and sweeping
 
@@ -480,5 +484,6 @@ Settled on 2026-12-02:
 - Starting weights from a quick sweep on about 16 questions (§2).
 - Reverse attention competes per section, and a file takes its best (§6.3).
 
-Open:
-- The signature's byte layout, under discussion, so that the page needs no padding (§9.7).
+- The byte layout scales the level bits down to 128 a layer, so that every part is a multiple of
+  16 B (§9.7). The groups are 64 singles, 32 pairs and 32 fours, in a per-model importance order
+  applied at capture. The header holds six head scales and the token id.
