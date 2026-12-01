@@ -174,10 +174,34 @@ At an equal budget of files held at the turn's end:
   opening turn. Keeping a file while a conversation stays on it, and letting it go when the
   topic moves, needs multi-turn conversations with known answers.
 
-The within-turn design this leaves:
-- each reprojection scores phase 1 afresh;
-- the question's locks are read once, at the opening;
-- the latest reprojection's fused score decides.
+**What momentum does instead: it keeps noise from being placed.** The top 10 is placed at every
+reprojection; per turn, averaged over the 56:
+
+| Selection | wrong files placed over the turn | files swapped per reprojection | precision per step | answer held at the end |
+|---|---|---|---|---|
+| two-phase, question locks, λ = 0 | 16.2 | 2.90 | 7.6% | 59% |
+| two-phase, λ = 0.5 | 13.1 | 1.51 | 7.6% | 55% |
+| two-phase, λ = 0.7 | 12.4 | 1.23 | 7.4% | 55% |
+| two-phase, λ = 0.85 | 11.9 | 1.08 | 7.2% | 55% |
+| two-phase, λ = 1 | 11.7 | 0.98 | 7.0% | 52% |
+| phase 1 alone, λ = 0 | 18.6 | 3.72 | 7.1% | 48% |
+| phase 1 alone, λ = 1 | 13.5 | 1.65 | 7.1% | 50% |
+
+- **Momentum is a noise filter.** A wrong file that spikes in one reprojection does not reach
+  the working set, because it must keep scoring to build momentum.
+  - On the two-phase score, a running sum places 28% fewer wrong files over a turn (16.2 →
+    11.7).
+  - It swaps a third as many files per reprojection (2.90 → 0.98).
+- **It costs some recall:** 59% → 52–55%.
+- **λ = 0.5 is the knee.** It takes most of the reduction (13.1 wrong files, 1.51 swaps) for 4
+  points of recall.
+- Every swap is a placement: a file swapped in is prefilled behind the system prompt. Fewer
+  swaps are less prefill per reprojection and a steadier context for the model.
+
+The within-turn design this leaves divides the work:
+- **The score finds the answer.** Each reprojection scores phase 1 afresh; the question's locks
+  are read once, at the opening; the two are fused.
+- **Momentum decides what is placed**, at λ ≈ 0.5: noise must persist to get in.
 
 ## 7. Reproduction
 
