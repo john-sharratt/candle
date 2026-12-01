@@ -571,7 +571,10 @@ fn night(config: Config) -> anyhow::Result<()> {
     let hands_map = Map::load(&config.midi.hands).map_err(|e| anyhow!(e))?;
     // The virtual controller's port, made by zenj and held while it runs.
     let _port = match service::port(&config.state, &hands_map.port) {
-        Ok(p) => Some(p),
+        Ok(p) => {
+            tracing::info!(port = %p.name, send = %p.send, "the virtual controller's port is made");
+            Some(p)
+        }
         Err(e) => {
             events.push(
                 Kind::Fault,
