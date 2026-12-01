@@ -40,6 +40,9 @@
 //! - **Dedup** (`dedup`): the content gallery reduced by a learned codebook —
 //!   near duplicates within a file, codes common across files — sized, and
 //!   judged on calibration questions.
+//! - **Sample** (`sample`): a seeded pick of calibrated files, every one of
+//!   their questions scored once against every file, written out labelled —
+//!   the data a normalization is fitted to.
 //! - **Lab** (`lab`): the dependency battery's questions, probed once as a
 //!   chat's opening probes them, ranked against the files that answer them
 //!   under a formula read from a YAML file — re-ranked on every save with
@@ -83,6 +86,8 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> layers --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> sample [files] [seed] [out.csv] --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> scan-loop [passes] --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> dedup [sample files] [questions per file] --daemon <url> --node <hex>
@@ -116,6 +121,7 @@ mod ranking;
 mod remote_gallery;
 mod retrieval;
 mod rules;
+mod sample_gate;
 mod scan_loop;
 mod stats;
 mod sweep;
@@ -190,6 +196,18 @@ fn main() -> anyhow::Result<()> {
         Some(bytes) => Tokenizer::from_bytes(bytes).map_err(|e| anyhow::anyhow!("{e}"))?,
         None => anyhow::bail!("the substrate holds no tokenizer"),
     };
+    // The sample reads the knowledge base's sections through the daemon and
+    // only the calibration questions from the substrate.
+    if command == "sample" {
+        let count = args.get(2).map(|a| a.parse()).transpose()?.unwrap_or(100);
+        let seed = args.get(3).map(|a| a.parse()).transpose()?.unwrap_or(1);
+        let out = PathBuf::from(
+            args.get(4)
+                .map(String::as_str)
+                .unwrap_or("target/provenance-sample/scores.csv"),
+        );
+        return sample_gate::run(&corpus::questions(&sub), count, seed, &out, daemon()?);
+    }
     let triggers: Vec<String> = REPROJECT_TRIGGER_TEXTS.map(String::from).to_vec();
     let rule = BoundaryRule::from_tokenizer(&tokenizer, &triggers, REPROJECT_EVERY_N_TOKENS);
 
@@ -344,7 +362,7 @@ fn main() -> anyhow::Result<()> {
             anyhow::bail!(
                 "unknown command `{other}`: files, retrieval, sweep, paper, questions, \
                  normalization, chunk-factor, density, question-cut, competitions, thinking, \
-                 calibration-cut, momentum, layers, scan-loop, dedup or lab"
+                 calibration-cut, momentum, layers, sample, scan-loop, dedup or lab"
             )
         }
     }
