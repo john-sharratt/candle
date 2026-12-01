@@ -1,10 +1,12 @@
 //! Live deck state, read from rekordbox's memory (§4.2): the offsets for its
 //! release ([`offsets`]), reading another process ([`memory`]), what a
 //! sample is believed to say ([`state`]), the tracks a deck can name
-//! ([`known`]), the thread that reads it ([`reader`]), and what rekordbox's
+//! ([`known`]), what rekordbox itself says of each deck on the ZenJ port
+//! ([`lamps`]), the thread that reads it ([`reader`]), and what rekordbox's
 //! objects are, by their classes ([`rtti`]) and fields ([`map`]).
 
 pub mod known;
+pub mod lamps;
 pub mod map;
 pub mod memory;
 pub mod offsets;

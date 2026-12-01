@@ -91,6 +91,7 @@ impl Load {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::deck::lamps::Lamps;
     use crate::deck::Deck;
 
     fn holding(track: Option<&str>) -> Snapshot {
@@ -103,6 +104,7 @@ mod tests {
                 beat: Some(0.0),
                 playing: false,
                 looping: None,
+                lamps: Lamps::default(),
             }],
             master: None,
             blind: None,

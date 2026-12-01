@@ -352,6 +352,7 @@ mod tests {
 
     use super::*;
     use crate::brain::curve::PointCfg;
+    use crate::deck::lamps::Lamps;
     use crate::deck::Deck;
     use crate::music::track::fixture::club;
 
@@ -416,6 +417,7 @@ mod tests {
                 beat: Some(position_ms / 468.75),
                 playing: true,
                 looping: None,
+                lamps: Lamps::default(),
             }],
             master: Some(1),
             blind: None,

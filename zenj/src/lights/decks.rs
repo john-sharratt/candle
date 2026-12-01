@@ -148,6 +148,7 @@ mod tests {
 
     use super::*;
     use crate::control::Knob;
+    use crate::deck::lamps::Lamps;
     use crate::deck::Looping;
     use crate::library::Library;
     use crate::midi::{Reading, Touch};
@@ -186,6 +187,7 @@ mod tests {
             beat: Some(beat),
             playing,
             looping: None,
+            lamps: Lamps::default(),
         }
     }
 

@@ -1,17 +1,19 @@
 //! The deck reader's thread (§3.3): every few milliseconds, each deck's
 //! tempo, position and loaded track read out of rekordbox's memory through
-//! the offsets for its release, judged (`state::Judge`), and published for
+//! the offsets for its release, judged with what rekordbox says on the ZenJ
+//! port (`state::Judge`, `lamps`), and published for
 //! the conductor, the brain and the screens. rekordbox restarted or not yet
 //! running is a blind reader, retried each second; whether it runs at all is
 //! what reserves the machine (`http::keep_status`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 
+use super::lamps::Feedback;
 use super::memory::{MemError, Memory, Process};
 use super::offsets::Offsets;
 use super::state::{Judge, Raw, Snapshot, Tracks};
@@ -25,9 +27,10 @@ pub const EXE: &str = "rekordbox.exe";
 /// The longest analysis path read.
 const PATH_MAX: usize = 500;
 
-/// One reading of every deck through `offsets`.
-pub fn read(mem: &dyn Memory, offsets: &Offsets, decks: usize) -> Result<(Vec<Raw>, u8), MemError> {
-    let master = mem.u8_at(&offsets.master)?;
+/// One reading of every deck through `offsets`: tempo, position and loaded
+/// track. What rekordbox says on the ZenJ port — playing, loops, the master
+/// — is its own (`deck::lamps`), and the block's master chain is not read.
+pub fn read(mem: &dyn Memory, offsets: &Offsets, decks: usize) -> Result<Vec<Raw>, MemError> {
     let mut raws = Vec::with_capacity(decks);
     for d in offsets.decks.iter().take(decks) {
         raws.push(Raw {
@@ -36,16 +39,17 @@ pub fn read(mem: &dyn Memory, offsets: &Offsets, decks: usize) -> Result<(Vec<Ra
             anlz: mem.text_at(&d.anlz, PATH_MAX)?,
         });
     }
-    Ok((raws, master))
+    Ok(raws)
 }
 
-/// Run the reader until `stop`, publishing each snapshot to `out`, and to
-/// `running` whether rekordbox runs at all — open, whether or not its memory
-/// reads.
+/// Run the reader until `stop`, publishing each snapshot to `out` with what
+/// rekordbox has said on the ZenJ port (`lamps`), and to `running` whether
+/// rekordbox runs at all — open, whether or not its memory reads.
 pub fn run(
     offsets: Offsets,
     decks: usize,
     tracks: Arc<dyn Tracks + Send + Sync>,
+    lamps: Arc<Mutex<Feedback>>,
     out: Arc<ArcSwap<Snapshot>>,
     running: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
@@ -66,8 +70,13 @@ pub fn run(
         let mut next = Instant::now();
         while !stop.load(Ordering::Relaxed) {
             match read(&process, &offsets, decks) {
-                Ok((raws, master)) => {
-                    let s = judge.judge(&raws, master, Instant::now(), tracks.as_ref());
+                Ok(raws) => {
+                    let lit = lamps
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .decks
+                        .clone();
+                    let s = judge.judge(&raws, &lit, Instant::now(), tracks.as_ref());
                     out.store(Arc::new(s));
                 }
                 Err(e) => {
@@ -123,8 +132,7 @@ mod tests {
             decks: vec![deck],
             sigs: Vec::new(),
         };
-        let (raws, master) = read(&m, &o, 2).unwrap();
-        assert_eq!(master, 1);
+        let raws = read(&m, &o, 2).unwrap();
         assert_eq!(
             raws,
             vec![Raw {

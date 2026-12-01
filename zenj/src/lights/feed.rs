@@ -144,6 +144,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::deck::lamps::Lamps;
     use crate::library::Library;
     use crate::music::{Camelot, TrackId};
     use crate::rekordbox::collection::Collection;
@@ -185,6 +186,7 @@ mod tests {
             beat,
             playing,
             looping: None,
+            lamps: Lamps::default(),
         }
     }
 

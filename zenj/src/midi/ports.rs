@@ -5,6 +5,7 @@
 //! Each opens by a part of its name, so a port renumbered after a replug is
 //! still found.
 
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use midir::{MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
@@ -13,6 +14,7 @@ use rtrb::Producer;
 use super::map::{Map, Reading};
 use super::wire::{Decoder, Message};
 use crate::control::Control;
+use crate::deck::lamps::Feedback;
 
 /// One control a person touched, as the FLX4 said it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -115,6 +117,39 @@ pub fn observe(
                             at: Instant::now(),
                         });
                     }
+                }
+            },
+            (),
+        )
+        .map_err(|e| e.to_string())
+}
+
+/// What rekordbox sends back on the input port `part` — its lamps and meters
+/// for the ZenJ port — decoded into `feedback` until the answer is dropped.
+pub fn hear(part: &str, feedback: Arc<Mutex<Feedback>>) -> Result<MidiInputConnection<()>, String> {
+    let mut input = MidiInput::new("zenj-lamps").map_err(|e| e.to_string())?;
+    input.ignore(midir::Ignore::None);
+    let ports = input.ports();
+    let names: Vec<String> = ports
+        .iter()
+        .map(|p| input.port_name(p).unwrap_or_default())
+        .collect();
+    let i = find(&names, part)
+        .ok_or_else(|| format!("no MIDI input named like `{part}` among {names:?}"))?;
+    let mut decoder = Decoder::new();
+    let mut out = Vec::new();
+    input
+        .connect(
+            &ports[i],
+            "zenj-lamps",
+            move |_stamp, bytes, _| {
+                out.clear();
+                for &b in bytes {
+                    decoder.push(b, &mut out);
+                }
+                let mut f = feedback.lock().unwrap_or_else(|e| e.into_inner());
+                for m in &out {
+                    f.hear(m);
                 }
             },
             (),

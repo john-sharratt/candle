@@ -223,10 +223,21 @@ collection (`rekordbox::collection`) — the grid, phrases and cues read from th
 `share`, the title, artist and key from `master.db`'s row, which a thread of its own decrypts and
 reads every five minutes. So a person loading their own music is read like ZenJ's crates.
 
-**A loop is heard from the position** (`deck::state`): a playing deck whose position jumps back by
-the same length a second time is looping — set by hand, an auto loop or a pad's alike — timed from
-the first jump, and let go once a jump fails to come round in time. One jump back is a cue, not a
-loop.
+**rekordbox says what each deck does** (`deck::lamps`, built 2026-12-02). The ZenJ port is a
+loopback (§6.1), so what rekordbox sends out of "ZenJ", the lamps and meters it lights on a
+controller, arrives in `zenj` on "ZenJ send". The mapping file's output columns name each one, and
+`zenj` decodes by that same file: whether a deck plays (`PlayingState`), whether its loop is active
+(`GetLoopActive`), master, sync, cue, quantize, slip, reverse, key lock and key sync, headphone cue,
+the deck's beat FX, which hot cues are set, track loaded (`LoadedIndicator`), near its end
+(`EndWarningIndicator`), on air (`OnAirIndicator`), and the channel's level (`ChannelLevel`). These
+are rekordbox's own word, so the deck reader takes them as said: playing, the loop and the master
+come from here and are no longer worked out from the position or read from memory. The block's
+master chain is kept as the offsets format has it, and is not read. Memory gives what rekordbox does
+not send over MIDI: the tempo, the position and the loaded track.
+
+**A loop's length is heard from the position** (`deck::state`): while rekordbox's loop lamp is lit,
+the jump back the position makes each time round is the loop's length, and the loop is timed from
+the lamp. A jump back with the lamp out is a cue, never a loop.
 
 **The mixer is heard from the FLX4** (`mixer`): every message it sends, observed beside rekordbox,
 leaves each knob and fader where the hand left it and the buttons held; from them how much of each

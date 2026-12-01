@@ -51,6 +51,7 @@ use zenj::bus::{music_answer, Bus, Music};
 use zenj::conductor::{Command, Conductor, State as ConductorState};
 use zenj::config::Config;
 use zenj::control::Control;
+use zenj::deck::lamps::{Feedback, Outputs};
 use zenj::deck::map::map;
 use zenj::deck::memory::Process as MemProcess;
 use zenj::deck::offsets::{self, Offsets};
@@ -581,17 +582,26 @@ fn night(config: Config) -> anyhow::Result<()> {
             off.version
         );
     }
+    // What rekordbox says of each deck on the ZenJ port, decoded by the
+    // mapping file's own output columns.
+    let mapping_text = fs::read_to_string(&config.midi.mapping)
+        .with_context(|| config.midi.mapping.display().to_string())?;
+    let feedback = Arc::new(Mutex::new(Feedback::new(
+        Outputs::parse(&mapping_text).map_err(|e| anyhow!(e))?,
+        config.rekordbox.decks,
+    )));
     {
         let tracks: Arc<dyn Tracks + Send + Sync> = known.clone();
-        let (snap, running, stop, decks) = (
+        let (snap, running, stop, decks, lamps) = (
             snapshot.clone(),
             rekordbox_running.clone(),
             stop.clone(),
             config.rekordbox.decks,
+            feedback.clone(),
         );
         thread::Builder::new()
             .name("zenj-deck-reader".into())
-            .spawn(move || reader::run(off, decks, tracks, snap, running, stop))?;
+            .spawn(move || reader::run(off, decks, tracks, lamps, snap, running, stop))?;
     }
 
     // The hands: the FLX4 observed, the virtual controller opened.
@@ -619,6 +629,17 @@ fn night(config: Config) -> anyhow::Result<()> {
             events.push(
                 Kind::Fault,
                 format!("the {} port is not made: {e}", hands_map.port),
+            );
+            None
+        }
+    };
+    // rekordbox's lamps, back on the port zenj sends into.
+    let _hearing = match ports::hear(&service::send_name(&hands_map.port), feedback.clone()) {
+        Ok(c) => Some(c),
+        Err(e) => {
+            events.push(
+                Kind::Fault,
+                format!("rekordbox's word on its decks is not heard: {e}"),
             );
             None
         }

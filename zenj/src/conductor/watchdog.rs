@@ -45,6 +45,7 @@ pub fn fault(w: &Watched<'_>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::deck::lamps::Lamps;
     use crate::deck::Deck;
 
     fn playing(position_ms: f64) -> Snapshot {
@@ -57,6 +58,7 @@ mod tests {
                 beat: None,
                 playing: true,
                 looping: None,
+                lamps: Lamps::default(),
             }],
             master: Some(1),
             blind: None,

@@ -161,6 +161,7 @@ mod tests {
     use super::*;
     use crate::brain::transition::{plan, Pair};
     use crate::control::Band;
+    use crate::deck::lamps::Lamps;
     use crate::deck::Deck;
     use crate::hands::Combos;
     use crate::midi::{Reading, Touch};
@@ -175,6 +176,7 @@ mod tests {
             beat: None,
             playing,
             looping: None,
+            lamps: Lamps::default(),
         };
         Snapshot {
             decks: vec![deck(1, a_playing, 128.0), deck(2, b_playing, b_bpm)],
