@@ -10,7 +10,8 @@
 //! | `zenj library analyse` | rekordbox's analysis into the library, once it has analysed the crates |
 //! | `zenj library tag` | what Zen knows of each track: singalong, classic, its year |
 //! | `zenj midi monitor` | each FLX4 message as the map names it, to check the map on the wire |
-//! | `zenj midi port` | make the virtual controller's port and list the ports MIDI 1.0 applications see |
+//! | `zenj midi port` | make the virtual controller's port, list the ports MIDI 1.0 applications see, and hold it until standard input closes |
+//! | `zenj midi send <control> [at]` | send one control into the virtual controller's port |
 //! | `zenj learn` | send each virtual control on Enter, for rekordbox's MIDI LEARN |
 //! | `zenj offsets explain` | the code in rekordbox's executable reaching each global the deck reader starts from |
 //! | `zenj offsets sign` | this release's offsets block with signatures of that code, for `offsets/rekordbox.txt` |
@@ -138,9 +139,16 @@ enum LibraryCmd {
 #[derive(Subcommand)]
 enum MidiCmd {
     Monitor,
-    /// Make the virtual controller's port, and list the ports MIDI 1.0
-    /// applications such as rekordbox see while it is held.
+    /// Make the virtual controller's port, list the ports MIDI 1.0
+    /// applications such as rekordbox see, check what is sent comes out,
+    /// and hold it until standard input closes.
     Port,
+    /// Send one control into the virtual controller's port: a button
+    /// pressed and released, or a knob set to `at` (0 to 1).
+    Send {
+        control: String,
+        at: Option<f32>,
+    },
 }
 
 fn logging(state: &Path) {
@@ -179,6 +187,7 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Library(LibraryCmd::Tag)) => runtime()?.block_on(tag(&config)),
         Some(Cmd::Midi(MidiCmd::Monitor)) => monitor(&config),
         Some(Cmd::Midi(MidiCmd::Port)) => port(&config),
+        Some(Cmd::Midi(MidiCmd::Send { control, at })) => send(&config, &control, at),
         Some(Cmd::Learn) => learn(&config),
         Some(Cmd::Offsets(cmd)) => offsets_cmd(&config, cmd),
     }
@@ -468,8 +477,30 @@ fn port(config: &Config) -> anyhow::Result<()> {
     }
     // Its ports closed before the port is removed under them.
     drop((listening, out));
+    println!("holding the {} port until standard input closes", map.port);
+    io::stdout().flush()?;
+    io::copy(&mut io::stdin().lock(), &mut io::sink())?;
     drop(held);
     println!("removed the {} port", map.port);
+    Ok(())
+}
+
+fn send(config: &Config, control: &str, at: Option<f32>) -> anyhow::Result<()> {
+    let map = Map::load(&config.midi.hands).map_err(|e| anyhow!(e))?;
+    let c: Control = control.parse().map_err(|e: String| anyhow!(e))?;
+    let msgs = match (c, at) {
+        (Control::Knob(k), Some(v)) => map.set(k, v.clamp(0.0, 1.0)),
+        (Control::Knob(_), None) => return Err(anyhow!("{c} is a knob: say where, 0 to 1")),
+        (Control::Button(_), _) => map.press(c),
+    }
+    .ok_or_else(|| anyhow!("{c} is not in {}", config.midi.hands.display()))?;
+    let mut out = Out::open(&service::send_name(&map.port)).map_err(|e| anyhow!(e))?;
+    out.send(&msgs).map_err(|e| anyhow!(e))?;
+    let bytes: Vec<String> = msgs
+        .iter()
+        .map(|m| format!("{:02X?}", m.encode()))
+        .collect();
+    println!("sent {c}: {}", bytes.join(" "));
     Ok(())
 }
 

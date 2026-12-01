@@ -1,0 +1,51 @@
+@file,1,ZenJ,,,,,,,,,,,,
+#name,function,type,input,deck1,deck2,deck3,deck4,output,deck1,deck2,deck3,deck4,option,comment
+,,,,,,,,,,,,,,
+# Deck,,,,,,,,,,,,,,
+PlayPause,PlayPause,Button,900B,0,1,,,,,,,,Fast,deck.play
+Cue,Cue,Button,900C,0,1,,,,,,,,Fast,deck.cue
+Sync,Sync,Button,9058,0,1,,,,,,,,,deck.sync
+LoopIn,LoopIn,Button,9010,0,1,,,,,,,,Fast,deck.loop_in
+LoopOut,LoopOut,Button,9011,0,1,,,,,,,,Fast,deck.loop_out
+4BeatLoop,4BeatLoop,Button,9014,0,1,,,,,,,,Fast,deck.auto_loop
+TempoSlider,TempoSlider,KnobSlider,B000,0,1,,,,,,,,Fast,deck.tempo
+,,,,,,,,,,,,,,
+# Hot cues,,,,,,,,,,,,,,
+PAD1_HotCue,PAD1_HotCue,Pad,9030,0,1,,,,,,,,Fast,deck.hotcue1
+PAD2_HotCue,PAD2_HotCue,Pad,9031,0,1,,,,,,,,Fast,deck.hotcue2
+PAD3_HotCue,PAD3_HotCue,Pad,9032,0,1,,,,,,,,Fast,deck.hotcue3
+PAD4_HotCue,PAD4_HotCue,Pad,9033,0,1,,,,,,,,Fast,deck.hotcue4
+PAD5_HotCue,PAD5_HotCue,Pad,9034,0,1,,,,,,,,Fast,deck.hotcue5
+PAD6_HotCue,PAD6_HotCue,Pad,9035,0,1,,,,,,,,Fast,deck.hotcue6
+PAD7_HotCue,PAD7_HotCue,Pad,9036,0,1,,,,,,,,Fast,deck.hotcue7
+PAD8_HotCue,PAD8_HotCue,Pad,9037,0,1,,,,,,,,Fast,deck.hotcue8
+,,,,,,,,,,,,,,
+# Mixer,,,,,,,,,,,,,,
+ChannelFader,ChannelFader,KnobSlider,B013,0,1,,,,,,,,,deck.fader
+Gain,Gain,KnobSlider,B004,0,1,,,,,,,,Fast,deck.trim
+EQHigh,EQHigh,KnobSlider,B007,0,1,,,,,,,,Fast,deck.eq_high
+EQMid,EQMid,KnobSlider,B00B,0,1,,,,,,,,Fast,deck.eq_mid
+EQLow,EQLow,KnobSlider,B00F,0,1,,,,,,,,Fast,deck.eq_low
+CFXParameterCH1,CFXParameterCH1,KnobSlider,B017,,,,,,,,,,Fast,deck1.filter
+CFXParameterCH2,CFXParameterCH2,KnobSlider,B117,,,,,,,,,,Fast,deck2.filter
+CrossFader,CrossFader,KnobSlider,B61F,,,,,,,,,,Fast,mixer.crossfader
+,,,,,,,,,,,,,,
+# Effect,,,,,,,,,,,,,,
+FX1-1On,FX1-1On,Button,9047,,,,,,,,,,,deck1.fx
+FX2-1On,FX2-1On,Button,9147,,,,,,,,,,,deck2.fx
+FX1-1,FX1-1,KnobSlider,B602,,,,,,,,,,,mixer.fx_level
+,,,,,,,,,,,,,,
+# Browser,,,,,,,,,,,,,,
+BrowseUp,BrowseUp,Button,9640,,,,,,,,,,,browser.up
+BrowseDown,BrowseDown,Button,9641,,,,,,,,,,,browser.down
+Load,Load,Button,,9646,9647,,,,,,,,,browser.load
+,,,,,,,,,,,,,,
+# Sampler: slots 1-8 on the first deck's pads and 9-16 on the second's,,,,,,,,,,,,,,
+PAD1_Sampler,PAD1_Sampler,Pad,,9700,9708,,,,,,,,Fast,sampler.1 / sampler.9
+PAD2_Sampler,PAD2_Sampler,Pad,,9701,9709,,,,,,,,Fast,sampler.2 / sampler.10
+PAD3_Sampler,PAD3_Sampler,Pad,,9702,970A,,,,,,,,Fast,sampler.3 / sampler.11
+PAD4_Sampler,PAD4_Sampler,Pad,,9703,970B,,,,,,,,Fast,sampler.4 / sampler.12
+PAD5_Sampler,PAD5_Sampler,Pad,,9704,970C,,,,,,,,Fast,sampler.5 / sampler.13
+PAD6_Sampler,PAD6_Sampler,Pad,,9705,970D,,,,,,,,Fast,sampler.6 / sampler.14
+PAD7_Sampler,PAD7_Sampler,Pad,,9706,970E,,,,,,,,Fast,sampler.7 / sampler.15
+PAD8_Sampler,PAD8_Sampler,Pad,,9707,970F,,,,,,,,Fast,sampler.8 / sampler.16
