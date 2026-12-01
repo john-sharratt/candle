@@ -292,6 +292,44 @@ impl Scheduler {
             }
         }
 
+        // Once per capture, not per token — same shape for every token here.
+        if !fold_fits(n_layers * n_kv_head, head_dim.div_ceil(64), self.prov_fold) {
+            warn_unfoldable_capture(n_layers * n_kv_head, self.prov_fold);
+            return Vec::new();
+        }
+        let bands = self.raw_q_bands(seq_id, range, n_layers);
+        if !bands.is_empty() {
+            PROV_PATH_CPU.fetch_add(1, Relaxed);
+        }
+        // Fold the raw all-heads/all-layers sign(Q) into the compact provenance
+        // signature (three layer-groups, per-layer stagger, heads separate)
+        // before storing — 16× smaller than the full wide-Q, and what the z-score
+        // late-fusion retrieval scores. See docs §23. Same fold as the GPU path
+        // above, and the same fold the record is stamped with.
+        bands
+            .iter()
+            .map(|band| {
+                fold_provenance_fitted(&WideQSig::from_band(band, head_dim), self.prov_fold)
+            })
+            .collect()
+    }
+
+    /// Every real token's raw R16 Q over blocks `range`, one band a token laid
+    /// `[layer][kv head][dim]` over the first `n_layers` layers, in token
+    /// order. A token is placed by its chunk's real-token window
+    /// ([`provenance_chunk_layout`]), so partial-chunk padding contributes
+    /// nothing; a block missing from any layer's gather contributes nothing.
+    /// Empty when the blocks hold no R16.
+    fn raw_q_bands(
+        &self,
+        seq_id: SequenceId,
+        range: (usize, usize),
+        n_layers: usize,
+    ) -> Vec<Vec<f32>> {
+        let n_kv_head = self.session.n_kv_head();
+        let head_dim = self.session.head_dim();
+        let seq_off = self.session.sequence_offset(seq_id.0).unwrap_or(0);
+        let layout = self.session.provenance_chunk_layout(seq_id.0, seq_off);
         let layers: Vec<usize> = (0..n_layers).collect();
         let dump =
             match self
@@ -301,12 +339,6 @@ impl Scheduler {
                 Ok(d) if !d.is_empty() && !d[0].is_empty() => d,
                 _ => return Vec::new(),
             };
-        PROV_PATH_CPU.fetch_add(1, Relaxed);
-        // Once per capture, not per token — same shape for every token here.
-        if !fold_fits(n_layers * n_kv_head, head_dim.div_ceil(64), self.prov_fold) {
-            warn_unfoldable_capture(n_layers * n_kv_head, self.prov_fold);
-            return Vec::new();
-        }
         let chunk = candle_nn::CHUNK_SIZE;
         let band_len = n_layers * n_kv_head * head_dim;
         let n_blocks = dump[0].len();
@@ -338,19 +370,31 @@ impl Scheduler {
                     }
                 }
                 if ok && band.len() == band_len {
-                    // Fold the raw all-heads/all-layers sign(Q) into the compact
-                    // provenance signature (three layer-groups, per-layer stagger,
-                    // heads separate) before storing — 16× smaller than the full
-                    // wide-Q, and what the z-score late-fusion retrieval scores.
-                    // See docs §23. Same fold as the GPU path above, and the same
-                    // fold the record is stamped with.
-                    out.push(fold_provenance_fitted(
-                        &WideQSig::from_band(&band, head_dim),
-                        self.prov_fold,
-                    ));
+                    out.push(band);
                 }
             }
         }
         out
+    }
+
+    /// An ephemeral probe turn's raw Q over blocks `range`: every real token's
+    /// R16 Q at every capture layer ([`ProbeQ`]). `None` when the blocks hold
+    /// no R16 to read it from.
+    pub(super) fn gather_probe_q(
+        &self,
+        seq_id: SequenceId,
+        range: (usize, usize),
+    ) -> Option<ProbeQ> {
+        let layers = self.prov_capture_layers.min(self.session.num_layers());
+        let bands = self.raw_q_bands(seq_id, range, layers);
+        if bands.is_empty() {
+            return None;
+        }
+        Some(ProbeQ {
+            layers,
+            n_kv_head: self.session.n_kv_head(),
+            head_dim: self.session.head_dim(),
+            values: bands.concat(),
+        })
     }
 }

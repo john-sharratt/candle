@@ -31,6 +31,7 @@ pub mod gpu;
 pub mod hubness;
 pub mod packed;
 mod popcount;
+pub mod probe_q;
 pub mod probe_windows;
 pub mod raw_store;
 pub mod scan;
@@ -49,6 +50,7 @@ pub use gather::{
 };
 pub use gpu::{score_batched_gpu, BatchedGpuGallery, SegmentInput};
 pub use packed::{score_packed, PackedGallery};
+pub use probe_q::{ProbeCapture, ProbeQ};
 pub use raw_store::extract_q_vector_r16;
 pub use scan::{
     heads_per_group, score_provenance_late_fusion, score_provenance_late_fusion_fused,

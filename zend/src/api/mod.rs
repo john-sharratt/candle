@@ -308,6 +308,12 @@ fn table(roles: Roles) -> Api<Arc<ZendSession>> {
             Dispatch::Best,
             post(substrate::project),
         )
+        .route(
+            "/v1/substrate/zend/probe-q",
+            Role::Admin,
+            Dispatch::Best,
+            post(substrate::probe_q),
+        )
         // One member's arena scores it: the votes depend only on the replicated
         // gallery, so any one answers.
         .route(
@@ -613,6 +619,7 @@ mod tests {
                 ("/v1/substrate/zend/timeline/:tl", "admin"),
                 ("/v1/substrate/zend/timeline/:tl/selection", "admin"),
                 ("/v1/substrate/zend/project", "admin"),
+                ("/v1/substrate/zend/probe-q", "admin"),
                 ("/v1/substrate/zend/scan", "admin"),
                 ("/v1/substrate/zend/section-scores", "admin"),
                 ("/v1/substrate/zend/sealed-fresh", "user"),
