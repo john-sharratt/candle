@@ -60,6 +60,9 @@ serde        = { version = "1.0.171", features = ["derive"] }
 serde_json   = { version = "1.0.99", features = ["preserve_order"] }
 serde_yaml   = "0.9"
 sha2         = "0.10"
+# Ableton Link's multicast port, shared with rekordbox on the same machine
+# (`link::session`).
+socket2      = "0.6"
 tokio        = { version = "1", features = ["full"] }
 # The house's asks of rekordbox, over the gateway's bus socket (`bus`).
 tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "handshake"] }

@@ -41,6 +41,7 @@ pub mod hands;
 pub mod http;
 pub mod library;
 pub mod lights;
+pub mod link;
 pub mod live;
 pub mod midi;
 pub mod mixer;

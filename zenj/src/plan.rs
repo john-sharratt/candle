@@ -24,6 +24,9 @@ pub enum Move {
     Stop { deck: u8 },
     /// Sync a deck to the master if its tempo differs from the master's.
     Match { deck: u8 },
+    /// Key lock a deck if rekordbox does not light it as locked, so a tempo
+    /// matched to another's leaves its key where it is.
+    KeyLock { deck: u8 },
 }
 
 /// A move at a beat of the playing track, counted from its first beat.
@@ -38,7 +41,7 @@ pub struct Step {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Style {
-    /// Both play together; the bass swaps half way.
+    /// Both play together; the bass swaps on the phrase nearest half way.
     Blend,
     /// The next comes in on a phrase boundary, the playing one out at once.
     Cut,

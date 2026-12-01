@@ -13,6 +13,7 @@
 //! | `zenj midi port` | make the virtual controller's port, list the ports MIDI 1.0 applications see, and hold it until standard input closes |
 //! | `zenj midi send <control> [at]` | send one control into the virtual controller's port |
 //! | `zenj learn` | send each virtual control on Enter, for rekordbox's MIDI LEARN |
+//! | `zenj link [seconds]` | the Ableton Link session rekordbox publishes: peers, tempo, transport, beat |
 //! | `zenj offsets explain` | the code in rekordbox's executable reaching each global the deck reader starts from |
 //! | `zenj offsets sign` | this release's offsets block with signatures of that code, for `offsets/rekordbox.txt` |
 //! | `zenj offsets map` | rekordbox's live objects along each chain, by class and field |
@@ -65,6 +66,7 @@ use zenj::library::sync::{analyse, build, file_crates, Person};
 use zenj::library::{tags, Library};
 use zenj::lights::decks::view;
 use zenj::lights::feed::feed;
+use zenj::link::{self, LinkView};
 use zenj::live::Live;
 use zenj::midi::{ports, service, Map, Message, Out, Reading};
 use zenj::mixer::Mixer;
@@ -116,6 +118,12 @@ enum Cmd {
     Learn,
     #[command(subcommand)]
     Offsets(OffsetsCmd),
+    /// Listen to the Ableton Link session for `seconds`, saying each second
+    /// its peers, tempo, transport and beat.
+    Link {
+        #[arg(default_value_t = 30)]
+        seconds: u64,
+    },
 }
 
 /// The deck reader's offsets, studied in rekordbox's executable and memory.
@@ -193,6 +201,7 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Midi(MidiCmd::Send { control, at })) => send(&config, &control, at),
         Some(Cmd::Learn) => learn(&config),
         Some(Cmd::Offsets(cmd)) => offsets_cmd(&config, cmd),
+        Some(Cmd::Link { seconds }) => link_watch(seconds),
     }
 }
 
@@ -230,6 +239,39 @@ fn offsets_cmd(config: &Config, cmd: OffsetsCmd) -> anyhow::Result<()> {
     for l in lines {
         writeln!(out, "{l}")?;
     }
+    Ok(())
+}
+
+/// `zenj link`: the Link session, said once a second.
+fn link_watch(seconds: u64) -> anyhow::Result<()> {
+    let view = Arc::new(ArcSwap::from_pointee(LinkView::default()));
+    let stop = Arc::new(AtomicBool::new(false));
+    link::listen(view.clone(), stop.clone()).map_err(|e| anyhow!(e))?;
+    for _ in 0..seconds {
+        thread::sleep(Duration::from_secs(1));
+        let v = view.load();
+        let beat = v
+            .beat_at(link::host_micros())
+            .map(|b| {
+                format!(
+                    "beat {b:.2} (bar {}, beat {})",
+                    (b / 4.0).floor() as i64 + 1,
+                    (b.rem_euclid(4.0)).floor() as i64 + 1
+                )
+            })
+            .unwrap_or_else(|| "beat not measured yet".into());
+        println!(
+            "peers {} · {} · {} · {beat}",
+            v.peers,
+            v.bpm.map_or("no tempo".into(), |b| format!("{b:.2} BPM")),
+            match v.playing {
+                Some(true) => "playing",
+                Some(false) => "stopped",
+                None => "no transport",
+            }
+        );
+    }
+    stop.store(true, Ordering::Relaxed);
     Ok(())
 }
 
@@ -812,7 +854,7 @@ async fn serve(
     // over the bus: the music's feed — the track on air as the decks know
     // it, or the room's music as it is heard — and the decks' view beside it.
     let music: Music = {
-        let (snapshot, live) = (snapshot.clone(), live.clone());
+        let (snapshot, live, known) = (snapshot.clone(), live.clone(), known.clone());
         Arc::new(move || {
             let mood = heard.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let snap = snapshot.load();
@@ -868,6 +910,7 @@ async fn serve(
         tidal,
         landing,
         rekordbox: rekordbox_running.clone(),
+        known: known.clone(),
     };
     tokio::spawn(brain.run(ask_rx));
 

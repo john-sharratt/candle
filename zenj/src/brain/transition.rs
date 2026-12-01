@@ -4,6 +4,14 @@
 //!
 //! The next track always enters from its first beat, which rekordbox cues on
 //! load, so the plan needs no seek. Every move lands on a bar.
+//!
+//! A blend is mixed as DJs mix one (`docs/zenj.md` §5.3): it starts on a
+//! phrase of the playing track and lasts as long as the shorter of its outro
+//! and the next one's intro — up to 32 bars, the length real mixes cluster
+//! at in multiples of 32 beats; the next comes in with its bass out, key
+//! locked and synced; the bass swaps in one move on the phrase boundary
+//! nearest half way, so two basslines never play together; and after the
+//! swap the playing track's highs and mids give way as its fader comes down.
 
 use crate::control::{Band, Button, Knob};
 use crate::music::{PhraseKind, Profile};
@@ -13,11 +21,16 @@ use crate::plan::{Move, Plan, Step, Style};
 /// cue and arm.
 pub const LEAD: f64 = 32.0;
 
-/// A blend's length bounds, in beats.
+/// A blend's length bounds, in beats: four bars to 32.
 const BLEND_MIN: u32 = 16;
-const BLEND_MAX: u32 = 64;
-/// A blend's length when neither track's phrases say.
-const BLEND_DEFAULT: u32 = 32;
+const BLEND_MAX: u32 = 128;
+/// A blend's length when neither track's phrases say: 16 bars.
+const BLEND_DEFAULT: u32 = 64;
+/// A phrase, in beats: what a blend's length and its bass swap land on.
+const PHRASE: u32 = 16;
+/// Where the playing track's highs and mids end up as it gives way.
+const HIGH_OUT: f32 = 0.2;
+const MID_OUT: f32 = 0.3;
 
 /// The tempo gap past which a pair is not blended: one of them would be
 /// stretched audibly for the length of the blend.
@@ -94,7 +107,24 @@ fn blend_len(from: &Profile, start: u32, to: &Profile) -> u32 {
         None if from.phrases.is_empty() => BLEND_DEFAULT,
         None => outro.min(BLEND_DEFAULT),
     };
-    (len.clamp(BLEND_MIN, BLEND_MAX) / 4) * 4
+    let len = len.clamp(BLEND_MIN, BLEND_MAX);
+    // Whole phrases once there are two; whole bars below.
+    match len >= 2 * PHRASE {
+        true => len / PHRASE * PHRASE,
+        false => len / 4 * 4,
+    }
+}
+
+/// Where in a blend of `len` beats the bass swaps: the phrase boundary
+/// nearest half way, or the bar nearest it in a blend shorter than two
+/// phrases.
+fn swap_at(len: u32) -> u32 {
+    match len >= 2 * PHRASE {
+        true => {
+            ((len as f64 / 2.0 / PHRASE as f64).round() as u32 * PHRASE).clamp(PHRASE, len - PHRASE)
+        }
+        false => len / 2 / 4 * 4,
+    }
 }
 
 /// The style for the pair, and why.
@@ -161,8 +191,11 @@ pub fn plan(pair: &Pair<'_>) -> Plan {
     let start = out_point(pair.from, pair.now + LEAD, room);
     let s = start as f64;
     let low = |deck| Knob::Eq(deck, Band::Low);
-    // Before any style: the next deck silent and its bass out, synced.
+    let mid = |deck| Knob::Eq(deck, Band::Mid);
+    let high = |deck| Knob::Eq(deck, Band::High);
+    // Before any style: the next deck silent, key locked and synced.
     let mut steps = vec![
+        at(s - 16.0, Move::KeyLock { deck: b }),
         at(s - 16.0, Move::Match { deck: b }),
         at(
             s - 16.0,
@@ -181,8 +214,9 @@ pub fn plan(pair: &Pair<'_>) -> Plan {
     ];
     let end = match style {
         Style::Blend => {
-            let len = blend_len(pair.from, start, pair.to) as f64;
-            let half = (len / 8.0).floor() * 4.0;
+            let len_beats = blend_len(pair.from, start, pair.to);
+            let len = len_beats as f64;
+            let half = swap_at(len_beats) as f64;
             steps.extend([
                 at(
                     s - 16.0,
@@ -217,16 +251,47 @@ pub fn plan(pair: &Pair<'_>) -> Plan {
                 at(
                     s + half,
                     Move::Ramp {
+                        knob: high(a),
+                        to: HIGH_OUT,
+                        beats: len - half,
+                    },
+                ),
+                at(
+                    s + half,
+                    Move::Ramp {
+                        knob: mid(a),
+                        to: MID_OUT,
+                        beats: len - half,
+                    },
+                ),
+                at(
+                    s + half,
+                    Move::Ramp {
                         knob: Knob::Fader(a),
                         to: 0.0,
                         beats: len - half,
                     },
                 ),
                 at(s + len, Move::Stop { deck: a }),
+                // The stopped deck's EQ back at rest for the track after.
                 at(
                     s + len,
                     Move::Set {
                         knob: low(a),
+                        to: 0.5,
+                    },
+                ),
+                at(
+                    s + len,
+                    Move::Set {
+                        knob: mid(a),
+                        to: 0.5,
+                    },
+                ),
+                at(
+                    s + len,
+                    Move::Set {
+                        knob: high(a),
                         to: 0.5,
                     },
                 ),
@@ -395,7 +460,10 @@ mod tests {
     }
 
     /// **A blend of two club tracks**: the outro over the intro, 32 beats,
-    /// the bass swapped half way, every move on a bar — the exact plan.
+    /// the next key locked and synced, the bass swapped in one move on the
+    /// phrase half way, the playing track's highs and mids giving way as its
+    /// fader comes down, its EQ back at rest once stopped, every move on a
+    /// bar — the exact plan.
     #[test]
     fn two_club_tracks_blend_outro_over_intro() {
         let a = club("a", 128.0, "8A", 0.6);
@@ -405,9 +473,12 @@ mod tests {
         assert_eq!(p.why, "outro over intro (adjacent keys)");
         assert_eq!((p.start, p.end), (224.0, 256.0));
         let low = |d| Knob::Eq(d, Band::Low);
+        let mid = |d| Knob::Eq(d, Band::Mid);
+        let high = |d| Knob::Eq(d, Band::High);
         assert_eq!(
             moves(&p),
             vec![
+                (208.0, Move::KeyLock { deck: 2 }),
                 (208.0, Move::Match { deck: 2 }),
                 (
                     208.0,
@@ -456,6 +527,22 @@ mod tests {
                 (
                     240.0,
                     Move::Ramp {
+                        knob: high(1),
+                        to: HIGH_OUT,
+                        beats: 16.0
+                    }
+                ),
+                (
+                    240.0,
+                    Move::Ramp {
+                        knob: mid(1),
+                        to: MID_OUT,
+                        beats: 16.0
+                    }
+                ),
+                (
+                    240.0,
+                    Move::Ramp {
                         knob: Knob::Fader(1),
                         to: 0.0,
                         beats: 16.0
@@ -466,6 +553,20 @@ mod tests {
                     256.0,
                     Move::Set {
                         knob: low(1),
+                        to: 0.5
+                    }
+                ),
+                (
+                    256.0,
+                    Move::Set {
+                        knob: mid(1),
+                        to: 0.5
+                    }
+                ),
+                (
+                    256.0,
+                    Move::Set {
+                        knob: high(1),
                         to: 0.5
                     }
                 ),
@@ -536,6 +637,40 @@ mod tests {
                 beats: 16.0
             }
         )));
+    }
+
+    /// **A long blend lasts its phrases and swaps the bass on one**: a
+    /// 32-bar outro over a 32-bar intro blends 128 beats and swaps at 64;
+    /// phrases unknown, 16 bars; the swap of any length on its phrase.
+    #[test]
+    fn a_long_blend_swaps_on_a_phrase() {
+        use PhraseKind::*;
+        let long = |id| {
+            track(
+                id,
+                124.0,
+                "8A",
+                0.6,
+                512,
+                &[(Intro, 0, 128), (Chorus, 128, 384), (Outro, 384, 512)],
+            )
+        };
+        let (a, b) = (long("a"), long("b"));
+        let p = plan(&pair(&a, &b, 0.0));
+        assert_eq!((p.style, p.start, p.end), (Style::Blend, 384.0, 512.0));
+        assert!(moves(&p).contains(&(
+            448.0,
+            Move::Set {
+                knob: Knob::Eq(1, Band::Low),
+                to: 0.0
+            }
+        )));
+        assert_eq!(swap_at(16), 8);
+        assert_eq!(swap_at(32), 16);
+        assert_eq!(swap_at(48), 32, "the phrase nearest 24");
+        assert_eq!(swap_at(64), 32);
+        assert_eq!(swap_at(96), 48);
+        assert_eq!(swap_at(128), 64);
     }
 
     /// **A short intro shortens the blend** to it, on whole bars.

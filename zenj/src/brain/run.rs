@@ -17,8 +17,9 @@ use tokio::sync::{mpsc, oneshot};
 use super::choose::{prompt, read, Choice, SYSTEM};
 use super::night::{Booked, Booking, Night, Request, Seen};
 use super::shortlist::Scored;
+use super::transition::{plan, Pair};
 use crate::conductor::{Command, Quant, State as ConductorState};
-use crate::deck::Snapshot;
+use crate::deck::{Known, Snapshot};
 use crate::events::{Events, Kind};
 use crate::hands::Holder;
 use crate::library::crates::NEXT;
@@ -73,6 +74,12 @@ pub enum Ask {
         minutes: i64,
         reply: oneshot::Sender<String>,
     },
+    /// Mix the track waiting on the other deck into the one on air: ZenJ
+    /// takes the decks and plans the transition from both tracks as
+    /// rekordbox knows them.
+    Mix {
+        reply: oneshot::Sender<String>,
+    },
 }
 
 /// A booking as asked, before its track is found.
@@ -96,6 +103,8 @@ pub struct Brain {
     pub landing: Arc<AtomicU32>,
     /// Whether rekordbox runs, as the deck reader last found it.
     pub rekordbox: Arc<AtomicBool>,
+    /// Every track the decks can name: ZenJ's library, then rekordbox's.
+    pub known: Arc<Known>,
 }
 
 /// A choice in flight, and what it was asked from.
@@ -259,7 +268,63 @@ impl Brain {
                     self.night.curve.target(now)
                 ));
             }
+            Ask::Mix { reply } => {
+                let said = match self.mix_now() {
+                    Ok(line) => {
+                        self.events.push_at(now, Kind::Transition, line.clone());
+                        line
+                    }
+                    Err(why) => why,
+                };
+                let _ = reply.send(said);
+            }
         }
+    }
+
+    /// Mix the track waiting on the other deck into the one on air: the plan
+    /// for the pair as rekordbox knows them, armed, and the decks ZenJ's.
+    fn mix_now(&self) -> Result<String, String> {
+        let snap = self.snapshot.load_full();
+        if let Some(why) = &snap.blind {
+            return Err(format!("the decks cannot be read: {why}"));
+        }
+        let air = snap.on_air().ok_or("nothing is on air to mix from")?;
+        let next = snap
+            .decks
+            .iter()
+            .find(|d| d.number != air.number && d.track.is_some() && !d.playing)
+            .ok_or("no track waits on another deck: load the next one first")?;
+        let beat = air.beat.ok_or("the track on air has no beat grid")?;
+        let profile = |id: &Option<TrackId>| {
+            let id = id.as_ref()?;
+            self.known.profile(id)
+        };
+        let from = profile(&air.track).ok_or("the track on air is not known")?;
+        let to = profile(&next.track).ok_or("the waiting track is not known")?;
+        let p = plan(&Pair {
+            from: &from,
+            from_deck: air.number,
+            to: &to,
+            to_deck: next.number,
+            now: beat,
+        });
+        let line = format!(
+            "{} → {}: {} from beat {:.0} to {:.0}, in {:.0} s — {}",
+            from.title,
+            to.title,
+            p.style.name(),
+            p.start,
+            p.end,
+            (p.start - beat).max(0.0) * 60.0 / air.bpm.max(1.0) as f64,
+            p.why
+        );
+        let _ = self.commands.send(Command::Hand(Holder::Zenj));
+        let _ = self.commands.send(Command::Tracks(vec![
+            (air.number, from.grid, from.duration_ms),
+            (next.number, to.grid, to.duration_ms),
+        ]));
+        let _ = self.commands.send(Command::Arm(p));
+        Ok(line)
     }
 
     /// Start asking Zen to choose from `list`.
