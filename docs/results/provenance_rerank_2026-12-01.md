@@ -1,0 +1,148 @@
+# Two-phase selection on the battery — the scan, then phase locks, 2026-12-01
+
+`docs/provenance_score_normalization.md` §7.3 and `provenance_hit_maps_2026-12-01.md` found two
+things:
+- the scan's bag-of-tokens score can make a candidate set but not a selection;
+- a true hit's strongest evidence is an ordered run (a phase lock) where a false hit's is a lone
+  spike.
+
+This measures the two-phase selection that follows, on the real substrate:
+- what depth phase 1 must reach;
+- what phase 2's lock features add, in which combination;
+- what each phase costs.
+
+## 1. Method
+
+`provenance_gates rerank` runs on the 56 battery questions probed so far (d01–d43, t01–t13). It
+uses BlackWorld's substrate: 10,596 code-reading files, 18,508 sections, daemon build 5919.
+
+- **Phase 1** is the scan on the daemon's GPU gallery. Each question's three windows are scored
+  against every section:
+  - its words;
+  - the first 64 reasoning tokens;
+  - up to 256 reasoning tokens.
+
+  Each raw score is read per √(window signatures) and summed over the windows. A file takes its
+  best section. Every file is ranked, and every answer file's rank is kept.
+- **Phase 2** reads each question's top 300 files, and every answer file wherever it ranks, by
+  their phase locks (`phase_lock.rs`). Each section of the file is read against the question's
+  words and against its reasoning:
+  - agreement over fold groups 1–2, standardised per matrix;
+  - the 7-token diagonal-minus-anti-diagonal filter, edges left out.
+
+  The features, with the file taking the section with the strongest point:
+  - the strongest filtered point (peak);
+  - the locked run through it;
+  - the longest locked run;
+  - the count of locked runs of 8 or more (long runs).
+
+  A run is at or above the matrix's own 99th percentile.
+
+A note on the run measure, from its tests: the filter smears a lone spike along its diagonal for
+up to the kernel's 7 tokens, so only a run of 8 or more is evidence of order.
+
+## 2. Phase 1: how deep the cut must reach
+
+| Top K files of 10,596 | 1 | 5 | 10 | 30 | 100 | 300 | 1,000 | all |
+|---|---|---|---|---|---|---|---|---|
+| questions with an answer file inside | 9% | 39% | 54% | 64% | 73% | 84% | 93% | 100% |
+| answer files inside | 3% | 20% | 29% | 42% | 53% | 66% | 76% | 100% |
+
+- The best answer's phase-1 rank is 3 / 9 / 117 / 584 at the 25th, 50th, 75th and 90th
+  percentiles; the worst is 8,810.
+- Transitive questions sit high (median best rank 4; 12 of 13 within 300). Direct questions,
+  which name an identifier, sit lower (median 15; 35 of 43 within 300).
+- **Holding every positive takes the whole kind.** Some answers score at or near zero on the
+  scan and rank among the ties at the bottom.
+- A cut keeps 84% of questions at 300 and 93% at 1,000. That is the trade the cut makes against
+  phase 2's cost (§4).
+
+## 3. Phase 2: the formula
+
+Each question's top 300 phase-1 files are re-ranked. That covers 47 of the 56 questions; the
+other 9 have no answer inside the cut. Reported per question is where its best answer file
+lands.
+
+| Formula | hit@1 | hit@3 | hit@5 | hit@10 | MRR |
+|---|---|---|---|---|---|
+| phase 1 alone | 0.11 | 0.32 | 0.47 | 0.64 | 0.262 |
+| question peak alone | 0.11 | 0.32 | 0.32 | 0.43 | 0.228 |
+| question long runs alone | 0.15 | 0.26 | 0.45 | 0.49 | 0.258 |
+| question peak × run through it | 0.17 | 0.34 | 0.40 | 0.51 | 0.283 |
+| reasoning peak alone | 0.11 | 0.13 | 0.26 | 0.32 | 0.170 |
+| z(phase 1) + z(question peak) | 0.13 | 0.40 | 0.57 | 0.72 | 0.306 |
+| z(phase 1) + z(question peak) + 0.5 z(question long runs) | 0.17 | — | 0.57 | **0.77** | 0.334 |
+| z(phase 1) + z(question peak, only on a run of 8+) | 0.19 | — | 0.47 | 0.68 | 0.333 |
+| z(phase 1) + z(question peak ÷ its extension's mean) | 0.11 | — | 0.43 | 0.64 | 0.245 |
+| z(phase 1) + w·(z(question peak) + z(reasoning peak)), w 0.25–2 | 0.09–0.13 | 0.34–0.43 | 0.43–0.55 | 0.62–0.74 | 0.269–0.283 |
+| **reciprocal rank fusion of phase 1, question peak, question long runs (k = 60)** | **0.34** | — | **0.64** | 0.70 | **0.454** |
+| reciprocal rank fusion of phase 1, question peak (k = 60) | 0.30 | — | 0.55 | 0.66 | 0.418 |
+
+z is a z-score among the question's candidates.
+
+- **The question window's locks add to phase 1; the reasoning window's do not.** On reasoning,
+  prose and YAML lock with the model's own prose (§5.4 of the hit maps).
+- **Fusing by rank beats fusing by score at the top.** Reciprocal rank fusion triples hit@1 (0.11
+  → 0.34) and lifts MRR from 0.262 to 0.454. The z-sum with long runs is best at hit@10 (0.77
+  against 0.64).
+- **A shallower cut makes phase 2's job easier.** At K = 30, z(phase 1) + z(question peak) puts
+  the answer in the top 10 for 94% of the 36 questions whose answer survived the cut, against 83%
+  for phase 1 alone. At K = 300 the figures are 72% and 64% of 47.
+
+End to end, over all 56 questions (an answer must survive the cut and then be re-ranked up):
+
+| Final top N | phase 1 alone | cut 300 + reciprocal rank fusion | cut 300 + z-sum with long runs |
+|---|---|---|---|
+| 1 | 9% | 29% | 14% |
+| 5 | 39% | 54% | 48% |
+| 10 | 54% | 59% | 65% |
+
+**Limits.**
+- n = 47 re-ranked questions, mostly direct ones.
+- About twenty formulas were tried on the same questions, so the best row is optimistic.
+- The fusion constant (k = 60) is the convention, not fitted. The z weights were not fitted
+  either.
+- The held-out check is the battery's other 96 questions, probed and run through the same
+  command unchanged.
+
+## 4. Cost and where it runs
+
+Measured on BlackWorld (RTX PRO 5000) with the harness:
+
+| Step | Measured | Where |
+|---|---|---|
+| phase 1: 168 probes × 18,508 sections | 3.7 s total, including HTTP and JSON of every section's score | daemon GPU scan |
+| reading 5,843 files' sections from the substrate | 11.3 s | host, once per run |
+| phase 2: 16,849 (question, file) reads, 2 windows each | 149.8 s, 8.9 ms a candidate across the CPU's cores | host |
+
+- Phase 2 on the host costs about 2.7 s a question at K = 300, and 0.27 s at K = 30. That is
+  fine for this measurement and far too slow for a reprojection, which runs every 64 decode
+  tokens.
+- Phase 2 is the scan's own work in another shape. The pairwise agreement is the same sign-XOR
+  popcount the BDP kernels already do. The scan covers 3.4 M tokens × 256 probe tokens in about
+  18 ms (`provenance_scoring_lab_2026-11-16.md` §5); phase 2 at K = 300 is about 750 sections ×
+  2.4 k tokens × ≤ 256 probe tokens, a similar size.
+- The filter and run detection are local. Each output needs a 7-token diagonal neighbourhood, so
+  they fuse into a tiled kernel with a 3-token halo. Standardisation uses per-group constants
+  (the medians are stable across matrices: group 1 ≈ 0.61, group 2 ≈ 0.68), not a per-matrix
+  pass. A section's tile reduces to its four numbers, so no matrix is written out.
+- **For the 56 questions against the entire substrate:**
+  - the harness as it stands runs phase 1 over the whole kind and phase 2 on a cut;
+  - phase 2 over the whole kind on the host would take ~1.5 h a run;
+  - the fused GPU phase-lock pass would make phase 2 over the whole kind about one more scan a
+    question, removing the cut's recall ceiling (93% at 1,000, 100% only at all).
+
+## 5. Reproduction
+
+```bash
+cargo run -p candle-conversation --release --example provenance_gates -- \
+  D:/prog rerank 300 56 target/provenance-sample/rerank.csv \
+  --daemon http://192.168.1.2:8081 --node 5a001edcba750e15
+```
+
+One row per (question, file):
+- `phase1`, `rank`;
+- for the question window (`q_`) and the reasoning window (`t_`): `peak`, `run`, `longest`,
+  `long`.
+
+The formulas of §3 are computed from that file.

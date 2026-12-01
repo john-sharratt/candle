@@ -53,6 +53,9 @@
 //!   count of rarest tokens kept.
 //! - **Hit map** (`hit-map`): one battery probe against one file's best
 //!   section, the agreement of every token pair written out to be drawn.
+//! - **Rerank** (`rerank`): the two-phase selection on the battery — the scan
+//!   over every section, every file ranked, each question's top candidates
+//!   read again by their phase locks, both phases timed.
 //! - **Lab** (`lab`): the dependency battery's questions, probed once as a
 //!   chat's opening probes them, ranked against the files that answer them
 //!   under a formula read from a YAML file — re-ranked on every save with
@@ -103,6 +106,8 @@
 //!     <workspace dir> battery-common [files] [seed] [out.csv] [questions] [agreement] \
 //!     --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> rerank [candidates] [questions] [out.csv] --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> hit-map <part> <out dir> <question id | cal<section id>>:<file path>... \
 //!     --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
@@ -136,10 +141,12 @@ mod layers_gate;
 mod momentum_gate;
 mod norm_probe;
 mod paper;
+mod phase_lock;
 mod question_cut;
 mod questions_gate;
 mod ranking;
 mod remote_gallery;
+mod rerank;
 mod retrieval;
 mod rules;
 mod sample_gate;
@@ -250,6 +257,24 @@ fn main() -> anyhow::Result<()> {
                 .unwrap_or("target/provenance-sample/scores.csv"),
         );
         return sample_gate::run(&corpus::questions(&sub), count, seed, &out, daemon()?);
+    }
+    if command == "rerank" {
+        let arg = |i: usize| args.get(i).map(String::as_str);
+        let candidates = arg(2).map(str::parse).transpose()?.unwrap_or(300);
+        let limit = arg(3).map(str::parse).transpose()?.unwrap_or(usize::MAX);
+        let out = PathBuf::from(arg(4).unwrap_or("target/provenance-sample/rerank.csv"));
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return rerank::run(rerank::Rerank {
+            batteries: &batteries,
+            limit,
+            candidates,
+            out: &out,
+            sub: &sub,
+            daemon: daemon()?,
+        });
     }
     if command == "hit-map" {
         let (Some(part), Some(dir)) = (args.get(2), args.get(3)) else {
@@ -458,7 +483,7 @@ fn main() -> anyhow::Result<()> {
                 "unknown command `{other}`: files, retrieval, sweep, paper, questions, \
                  normalization, chunk-factor, density, question-cut, competitions, thinking, \
                  calibration-cut, momentum, layers, sample, battery-sample, battery-common, \
-                 hit-map, scan-loop, dedup or lab"
+                 hit-map, rerank, scan-loop, dedup or lab"
             )
         }
     }
