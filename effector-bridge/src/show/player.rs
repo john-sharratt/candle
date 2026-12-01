@@ -18,6 +18,8 @@ use super::render::Frame;
 
 /// How long the bulbs are given to say what they show before the show.
 pub const READ_FOR: Duration = Duration::from_millis(1200);
+/// How often a bulb that has not said what it shows is asked again.
+pub const ASK_AGAIN: Duration = Duration::from_millis(300);
 /// How long after a key moment it is sent again.
 pub const AGAIN: Duration = Duration::from_millis(15);
 /// How long after the room is put back it is put back again: one lost
@@ -94,20 +96,31 @@ impl Wire {
         }
     }
 
-    /// What each of `bulbs` shows, by asking; `None` for one that did not say.
+    /// What each of `bulbs` shows, by asking — again every [`ASK_AGAIN`] of
+    /// the ones that have not said, since one lost datagram is one bulb the
+    /// room could never be put back for; `None` for one that did not say in
+    /// [`READ_FOR`].
     pub(crate) fn before(&self, bulbs: &[SocketAddrV4]) -> io::Result<Vec<Option<Pilot>>> {
-        for to in bulbs {
-            self.socket.send_to(GET_PILOT.as_bytes(), to)?;
-        }
         let mut heard: HashMap<SocketAddrV4, Pilot> = HashMap::new();
         let deadline = Instant::now() + READ_FOR;
+        let mut asked = Instant::now() - ASK_AGAIN;
         let mut buf = [0u8; 2048];
         while heard.len() < bulbs.len() {
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
+            let now = Instant::now();
+            if now >= deadline {
                 break;
             }
-            self.socket.set_read_timeout(Some(left))?;
+            if now.duration_since(asked) >= ASK_AGAIN {
+                for to in bulbs.iter().filter(|b| !heard.contains_key(b)) {
+                    self.socket.send_to(GET_PILOT.as_bytes(), to)?;
+                }
+                asked = now;
+            }
+            let wait = (asked + ASK_AGAIN)
+                .min(deadline)
+                .saturating_duration_since(Instant::now())
+                .max(Duration::from_millis(1));
+            self.socket.set_read_timeout(Some(wait))?;
             match self.socket.recv_from(&mut buf) {
                 Ok((n, SocketAddr::V4(from))) => {
                     if let Ok(r) = read(&buf[..n]) {
@@ -115,7 +128,7 @@ impl Wire {
                     }
                 }
                 Ok(_) => {}
-                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => break,
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
                 Err(e) if e.kind() == ErrorKind::ConnectionReset => {}
                 Err(e) => return Err(e),
             }
@@ -220,6 +233,31 @@ mod tests {
         s.send_to(p.signed(&key, now_s()).as_bytes(), b.addr())
             .unwrap();
         thread::sleep(Duration::from_millis(100));
+    }
+
+    /// **A bulb that loses what it is asked is asked again** until it says
+    /// what it shows: of eight bulbs each losing half of what reaches them,
+    /// every one is read.
+    #[test]
+    fn a_bulb_that_loses_the_question_is_asked_again() {
+        let sims: Vec<SimBulb> = (0..8)
+            .map(|i| {
+                SimBulb::start(Behaviour {
+                    key: Some(SigningKey::parse(KEY).unwrap()),
+                    loss: 0.5,
+                    seed: 7 + i,
+                    ..Behaviour::new(&format!("a8bb5000a{i:03}"))
+                })
+                .unwrap()
+            })
+            .collect();
+        let addrs: Vec<SocketAddrV4> = sims.iter().map(SimBulb::addr).collect();
+        let read = Wire::open(None).unwrap().before(&addrs).unwrap();
+        assert!(read.iter().all(Option::is_some), "{read:?}");
+        assert!(
+            sims.iter().any(|s| s.counts().1 > 0),
+            "some questions were lost on the way"
+        );
     }
 
     /// **A bulb's reading is what tells it to show the same again.**
