@@ -55,13 +55,20 @@
 //!   section, the agreement of every token pair written out to be drawn.
 //! - **Rerank** (`rerank`): the two-phase selection on the battery — the scan
 //!   over every section, every file ranked, each question's top candidates
-//!   read again by their phase locks, both phases timed.
+//!   read again by their phase locks and by their stored keys against the
+//!   question's `sign(Q)`, both phases timed, each formula's hit rates.
 //! - **Calibration compare** (`cal-compare`): one battery question beside the
 //!   calibration questions of its answer files — their words, and how their
 //!   signatures meet the real question's — against other files' calibrations.
 //! - **Momentum** (`momentum`): each battery turn replayed reprojection by
 //!   reprojection, both phases scored at every step, for momentum to be
 //!   simulated over.
+//! - **Region profile** (`region-profile`): one battery question along its
+//!   answer files' content, window by window, the windows holding the
+//!   identifier it names marked, against other files' windows.
+//! - **Identifier match** (`ident-match`): each question token against the
+//!   content tokens that spell the identifier it names, where the answer files
+//!   use it, placed among its agreements with every other token of the files.
 //! - **Lab** (`lab`): the dependency battery's questions, probed once as a
 //!   chat's opening probes them, ranked against the files that answer them
 //!   under a formula read from a YAML file — re-ranked on every save with
@@ -118,6 +125,10 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> momentum [candidates] [questions] [out.csv] --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> region-profile <question id> <needle> --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> ident-match <question id> <needle> --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> hit-map <part> <out dir> <question id | cal<section id>>:<file path>... \
 //!     --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
@@ -142,8 +153,11 @@ mod competitions;
 mod corpus;
 mod dedup_gate;
 mod density;
+mod fusion;
 mod hit_map;
+mod ident_match;
 mod judge;
+mod key_reads;
 mod lab;
 mod lab_formula;
 mod lab_probes;
@@ -154,9 +168,12 @@ mod momentum_gate;
 mod norm_probe;
 mod paper;
 mod phase_lock;
+mod qk_score;
 mod question_cut;
 mod questions_gate;
 mod ranking;
+mod region_profile;
+mod regions;
 mod remote_gallery;
 mod rerank;
 mod retrieval;
@@ -270,6 +287,42 @@ fn main() -> anyhow::Result<()> {
         );
         return sample_gate::run(&corpus::questions(&sub), count, seed, &out, daemon()?);
     }
+    if command == "ident-match" {
+        let (Some(id), Some(needle)) = (args.get(2), args.get(3)) else {
+            anyhow::bail!("ident-match needs <question id> <needle>");
+        };
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return ident_match::run(ident_match::IdentMatch {
+            batteries: &batteries,
+            id,
+            needle,
+            sub: &sub,
+            sp: &mut sp,
+            tokenizer: &tokenizer,
+            daemon: daemon()?,
+        });
+    }
+    if command == "region-profile" {
+        let (Some(id), Some(needle)) = (args.get(2), args.get(3)) else {
+            anyhow::bail!("region-profile needs <question id> <needle>");
+        };
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return region_profile::run(region_profile::RegionProfile {
+            batteries: &batteries,
+            id,
+            needle,
+            sub: &sub,
+            sp: &mut sp,
+            tokenizer: &tokenizer,
+            daemon: daemon()?,
+        });
+    }
     if command == "momentum" {
         let arg = |i: usize| args.get(i).map(String::as_str);
         let candidates = arg(2).map(str::parse).transpose()?.unwrap_or(300);
@@ -322,6 +375,7 @@ fn main() -> anyhow::Result<()> {
             candidates,
             out: &out,
             sub: &sub,
+            sp: &mut sp,
             daemon: daemon()?,
         });
     }
@@ -532,7 +586,8 @@ fn main() -> anyhow::Result<()> {
                 "unknown command `{other}`: files, retrieval, sweep, paper, questions, \
                  normalization, chunk-factor, density, question-cut, competitions, thinking, \
                  calibration-cut, momentum, layers, sample, battery-sample, battery-common, \
-                 hit-map, rerank, cal-compare, momentum, scan-loop, dedup or lab"
+                 hit-map, rerank, cal-compare, momentum, region-profile, ident-match, scan-loop, \
+                 dedup or lab"
             )
         }
     }

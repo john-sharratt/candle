@@ -218,6 +218,63 @@ cargo run -p candle-conversation --release --example provenance_gates -- \
 locks `peak`, `run`, `longest`, `long`. The locks are read against the question at step 0 and
 against the step's new reasoning after that.
 
+## 8. Phase 2 by the candidates' stored keys
+
+Phase 1 meets intent with intent: Q signatures against Q signatures. This reads the candidate as
+attention addresses it: the probe's `sign(Q)` against each section's own stored K. It runs on the
+host, from the log, so no VRAM is spent.
+
+- **The layers.** On Qwen4Exp the fold is `[10, 1, 1]` over the 12 attention layers. Fold groups 1
+  and 2 are therefore single layers, L43 and L47, and their signature bits are each layer's
+  `sign(Q)` unfolded. That is the first Q head of each KV group, un-rotated, in the kernels' dim
+  order, the same order K is stored in.
+- **The read.** The two layers' chunk records are one run of indices at the end of each section
+  stream. They are read in one ranged, stripe-coalesced pass with no mapping
+  (`read_stream_chunks_batched` with a range). Each record's K is decoded on the CPU for every
+  band format, divided by its outer scale and un-permuted through its palette map
+  (`candle_nn::kv_cache::decode_cold_keys`).
+- **The score.** A (probe token, content token) pair reads the cosine of the ±1 query and the
+  key, averaged over the four (layer, KV head) pairs, so every reading lies in [−1, 1]. A section
+  is read four ways:
+  - `tok`: each probe token's best content token, averaged over the probe;
+  - `chunk`: the same inside the best 32-token chunk;
+  - `mean`: every pair averaged;
+  - `nope`: `tok` without the 64 rotary slots.
+
+  A file takes its best section. Candidates are fused with phase 1 by reciprocal rank fusion, as
+  in §3.
+
+End to end over the 56 questions, cut at 300:
+
+| Formula | top 1 | top 5 | top 10 |
+|---|---|---|---|
+| phase 1 | 9% | 39% | 54% |
+| phase 1 + question peak + question long runs (§3) | **29%** | **54%** | 59% |
+| question keys alone: `tok` / `chunk` / `mean` / `nope` | 0 / 0 / 2 / 0% | 0 / 0 / 5 / 0% | 0 / 2 / 7 / 0% |
+| reasoning keys alone: `tok` | 0% | 2% | 2% |
+| phase 1 + question keys `tok` / `chunk` / `nope` | 4 / 2 / 4% | 18 / 12 / 16% | 29 / 34 / 29% |
+| phase 1 + reasoning keys `tok` | 0% | 18% | 21% |
+| phase 1 + locks + question keys `tok` / `chunk` / `nope` | 9 / 7 / 7% | 43 / 41 / 39% | 57 / 59 / 59% |
+
+- **The keys carry no selection signal as read here.** Alone they are at or below chance, and
+  every fusion they join gets worse.
+- **The readings barely move from file to file.** The question's `tok` reads 0.08–0.09 for an
+  answer file and for a tool definition the scan ranked first alike (d01: answer 0.086, top
+  candidate 0.084). A reading confined to so narrow a band ranks candidates by noise.
+- **Likely cause (untested).** Every key shares a large common component, the per-head mean
+  direction. A ±1 query has no magnitudes to suppress it, so the cosine measures that shared
+  component, which is nearly the same for every section, and not the content. Two checks
+  separate this from a defect in the read:
+  - **Centre the keys** on each (layer, head)'s mean before the cosine.
+  - **Read a section's own stored Q signs against its own keys and against others'.** If its own
+    keys do not stand out, the query and the keys are not in the same space.
+- **Cost.** 14,884 sections of 5,843 files: the two layers' records read in 240.8 s and scored
+  in 266.1 s, about 30 ms a candidate file across the CPU's cores. The question-and-reasoning
+  matrices are one matrix product a section.
+
+The run adds eight columns per row: `q_qk_tok`, `q_qk_chunk`, `q_qk_mean`, `q_qk_nope` and the
+same for the reasoning window (`t_`). It prints the table above at its end.
+
 One row per (question, file):
 - `phase1`, `rank`;
 - for the question window (`q_`) and the reasoning window (`t_`): `peak`, `run`, `longest`,
