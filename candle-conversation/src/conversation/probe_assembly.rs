@@ -8,6 +8,8 @@
 //! is a question and not evidence about a scope.
 
 use super::*;
+#[cfg(doc)]
+use crate::provenance::ProbeBand;
 use crate::provenance::ProbeCapture;
 
 /// Returned by [`Sequence::glue_markers`] so the projection panel can render the
@@ -235,8 +237,9 @@ impl ProbeCtx {
     }
 
     /// `text` probed as [`Self::probe`] probes it, returning the turn's raw Q
-    /// ([`ProbeQ`]) beside its signatures instead of a projection: what a reader
-    /// runs attention against the substrate's keys with. Persists NOTHING.
+    /// and K ([`ProbeBand`]s) beside its signatures instead of a projection:
+    /// what a reader runs attention with, either way, against the substrate.
+    /// Persists NOTHING.
     pub fn probe_q(&self, text: &str, decode: usize) -> crate::Result<(ProbeCapture, usize)> {
         self.probe_wide_q(text, decode.max(1), true)
     }

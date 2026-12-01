@@ -400,15 +400,15 @@ impl Scheduler {
                     let bc = self.session.sequence_block_count(seal_slot.0).unwrap_or(0);
                     let range = (seal_block_from, bc);
                     let sigs = self.gather_wide_sigs(seal_slot, range);
-                    // The raw Q too, when the slot was made to capture it: the
-                    // same blocks, read before anything quantizes them.
-                    let q = self
+                    // The raw Q and K too, when the slot was made to capture
+                    // them: the same blocks, left native for exactly this.
+                    let qk = self
                         .ephemeral_q_slots
                         .contains(&seal_slot)
-                        .then(|| self.gather_probe_q(seal_slot, range))
+                        .then(|| self.gather_probe_qk(seal_slot, range))
                         .flatten();
                     self.ephemeral_sigs
-                        .insert(seal_slot, ProbeCapture { sigs, q });
+                        .insert(seal_slot, ProbeCapture { sigs, qk });
                 }
 
                 // Harvest the turn's final belief onto the conversation's parent

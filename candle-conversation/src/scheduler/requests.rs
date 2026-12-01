@@ -70,9 +70,9 @@ pub(crate) enum SchedulerRequest {
     NewEphemeralSequence {
         conversation: Conversation,
         target: ProjectionTarget,
-        /// Whether the turn's raw R16 Q ([`ProbeQ`]) is gathered beside its
-        /// signatures: a reader running attention asks for it, a projection
-        /// probe does not pay for it.
+        /// Whether the turn's raw R16 Q and K ([`ProbeBand`]s) are gathered
+        /// beside its signatures: a reader running attention asks for them, a
+        /// projection probe does not pay for them.
         capture_q: bool,
         response_tx: Sender<Result<SequenceId, ConversationError>>,
     },

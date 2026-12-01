@@ -1,32 +1,36 @@
-//! A probe turn's raw Q: every real token's captured query at every capture
-//! layer, as the R16 blocks hold it.
+//! A probe turn's raw Q and K: every real token's captured query and key at
+//! every capture layer, as the R16 blocks hold them.
 //!
 //! The R16 K format co-stores, beside each token's K, the Q of the first query
 //! head of its KV group, in F16 — the same values a signature takes the sign
-//! of ([`super::WideQSig::from_band`]). A signature keeps one bit a dim; this
-//! keeps the value, so a reader can run attention with it rather than vote
-//! with it. It is laid `[token][layer][kv head][dim]`, in the kernels' dim
-//! order, un-rotated — the order and frame the stored K is in.
+//! of ([`super::WideQSig::from_band`]). A signature keeps one bit a dim of the
+//! Q; a capture keeps the values of both, so a reader can run attention either
+//! way: the question's queries against the content's keys, or the content's
+//! queries against the question's keys. Each band is laid
+//! `[token][layer][kv head][dim]`, in the kernels' dim order, un-rotated — the
+//! order and frame the stored K is in.
 //!
-//! On the wire it is F16, little-endian: the values were F16 in the block, so
-//! the encoding loses nothing.
+//! On the wire each band is F16, little-endian: the values were F16 in the
+//! block, so the encoding loses nothing.
 
 use half::f16;
 
 use super::WideQSig;
 
 /// What an ephemeral probe turn gathered at its completion: one signature a
-/// real token, and the same tokens' raw Q when the slot was created to
-/// capture it.
+/// real token, and the same tokens' raw Q and K when the slot was created to
+/// capture them.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProbeCapture {
     pub sigs: Vec<WideQSig>,
-    pub q: Option<ProbeQ>,
+    /// The Q band, then the K band.
+    pub qk: Option<(ProbeBand, ProbeBand)>,
 }
 
-/// One probe turn's captured Q.
+/// One tensor of one probe turn — its Q or its K — every real token at every
+/// capture layer.
 #[derive(Debug, Clone, PartialEq, Default)]
-pub struct ProbeQ {
+pub struct ProbeBand {
     /// Capture layers per token.
     pub layers: usize,
     pub n_kv_head: usize,
@@ -35,7 +39,7 @@ pub struct ProbeQ {
     pub values: Vec<f32>,
 }
 
-impl ProbeQ {
+impl ProbeBand {
     /// Values per token.
     pub fn width(&self) -> usize {
         self.layers * self.n_kv_head * self.head_dim
@@ -86,7 +90,7 @@ mod tests {
     /// gives the token count.
     #[test]
     fn f16_values_round_trip_exactly() {
-        let q = ProbeQ {
+        let q = ProbeBand {
             layers: 2,
             n_kv_head: 1,
             head_dim: 2,
@@ -95,7 +99,7 @@ mod tests {
         assert_eq!(q.tokens(), 2);
         let bytes = q.encode_f16();
         assert_eq!(&bytes[..4], &[0x00, 0x3C, 0x00, 0xC1]);
-        assert_eq!(ProbeQ::decode_f16(&bytes, 2, 1, 2), Some(q));
-        assert_eq!(ProbeQ::decode_f16(&bytes[..6], 2, 1, 2), None);
+        assert_eq!(ProbeBand::decode_f16(&bytes, 2, 1, 2), Some(q));
+        assert_eq!(ProbeBand::decode_f16(&bytes[..6], 2, 1, 2), None);
     }
 }

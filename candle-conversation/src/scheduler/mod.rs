@@ -214,7 +214,7 @@ use crate::provenance::gallery_arena::keep_price::KeepPrice;
 use crate::provenance::gallery_arena::{BeliefArena, GroupSet, HeldScan, Keep, ScanReply};
 use crate::provenance::{
     encode_wide_sigs_with, extract_q_vector_r16, fold_fits, fold_provenance_fitted, FoldParams,
-    GalleryArena, ProbeCapture, ProbeQ, WideQSig,
+    GalleryArena, ProbeBand, ProbeCapture, WideQSig,
 };
 use crate::recorded_reply::{RecordedReply, Replay};
 use crate::recurrent_span::TokenSpan;

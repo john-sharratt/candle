@@ -50,7 +50,7 @@ pub use gather::{
 };
 pub use gpu::{score_batched_gpu, BatchedGpuGallery, SegmentInput};
 pub use packed::{score_packed, PackedGallery};
-pub use probe_q::{ProbeCapture, ProbeQ};
+pub use probe_q::{ProbeBand, ProbeCapture};
 pub use raw_store::extract_q_vector_r16;
 pub use scan::{
     heads_per_group, score_provenance_late_fusion, score_provenance_late_fusion_fused,

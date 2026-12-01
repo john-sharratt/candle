@@ -199,9 +199,9 @@ impl ZendSession {
     }
 
     /// `POST /v1/substrate/zend/probe-q` — `text` probed as `/project` probes
-    /// it, returning the turn's raw R16 Q beside its signatures instead of a
-    /// projection. `None` until the model is loaded; a failed probe answers an
-    /// empty view.
+    /// it, returning the turn's raw R16 Q and K beside its signatures instead
+    /// of a projection. `None` until the model is loaded; a failed probe
+    /// answers an empty view.
     pub fn substrate_probe_q(&self, text: &str, decode: usize) -> Option<ProbeQView> {
         let state = self.inference.load_full()?;
         let empty = ProbeQView {
@@ -212,6 +212,7 @@ impl ZendSession {
             head_dim: 0,
             tokens: 0,
             q: String::new(),
+            k: String::new(),
         };
         if text.trim().is_empty() {
             return Some(empty);
@@ -225,8 +226,8 @@ impl ZendSession {
             }
         };
         let sigs = STANDARD.encode(encode_wide_sigs(&capture.sigs));
-        Some(match capture.q {
-            Some(q) => ProbeQView {
+        Some(match capture.qk {
+            Some((q, k)) => ProbeQView {
                 question,
                 sigs,
                 layers: q.layers,
@@ -234,6 +235,7 @@ impl ZendSession {
                 head_dim: q.head_dim,
                 tokens: q.tokens(),
                 q: STANDARD.encode(q.encode_f16()),
+                k: STANDARD.encode(k.encode_f16()),
             },
             None => ProbeQView {
                 question,

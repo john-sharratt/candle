@@ -297,7 +297,7 @@ impl Scheduler {
             warn_unfoldable_capture(n_layers * n_kv_head, self.prov_fold);
             return Vec::new();
         }
-        let bands = self.raw_q_bands(seq_id, range, n_layers);
+        let bands = self.raw_bands(seq_id, range, n_layers);
         if !bands.is_empty() {
             PROV_PATH_CPU.fetch_add(1, Relaxed);
         }
@@ -308,24 +308,22 @@ impl Scheduler {
         // above, and the same fold the record is stamped with.
         bands
             .iter()
-            .map(|band| {
-                fold_provenance_fitted(&WideQSig::from_band(band, head_dim), self.prov_fold)
-            })
+            .map(|(q, _)| fold_provenance_fitted(&WideQSig::from_band(q, head_dim), self.prov_fold))
             .collect()
     }
 
-    /// Every real token's raw R16 Q over blocks `range`, one band a token laid
-    /// `[layer][kv head][dim]` over the first `n_layers` layers, in token
-    /// order. A token is placed by its chunk's real-token window
+    /// Every real token's raw R16 Q and K over blocks `range`, one band each a
+    /// token laid `[layer][kv head][dim]` over the first `n_layers` layers, in
+    /// token order. A token is placed by its chunk's real-token window
     /// ([`provenance_chunk_layout`]), so partial-chunk padding contributes
     /// nothing; a block missing from any layer's gather contributes nothing.
     /// Empty when the blocks hold no R16.
-    fn raw_q_bands(
+    fn raw_bands(
         &self,
         seq_id: SequenceId,
         range: (usize, usize),
         n_layers: usize,
-    ) -> Vec<Vec<f32>> {
+    ) -> Vec<(Vec<f32>, Vec<f32>)> {
         let n_kv_head = self.session.n_kv_head();
         let head_dim = self.session.head_dim();
         let seq_off = self.session.sequence_offset(seq_id.0).unwrap_or(0);
@@ -355,46 +353,54 @@ impl Scheduler {
                 if t >= chunk {
                     break;
                 }
-                let mut band = Vec::with_capacity(band_len);
+                let mut q = Vec::with_capacity(band_len);
+                let mut k = Vec::with_capacity(band_len);
                 let mut ok = true;
                 for layer in &dump {
                     if bi >= layer.len() {
                         ok = false;
                         break;
                     }
-                    let q_flat = &layer[bi].3;
+                    // K and Q share the R16 dump's `[head][palette][token][sub]`
+                    // layout, so one de-interleave reads either.
+                    let (_, k_flat, _, q_flat) = &layer[bi];
                     for h in 0..n_kv_head {
-                        band.extend_from_slice(&extract_q_vector_r16(
+                        q.extend_from_slice(&extract_q_vector_r16(
                             q_flat, t, h, n_kv_head, head_dim, chunk,
+                        ));
+                        k.extend_from_slice(&extract_q_vector_r16(
+                            k_flat, t, h, n_kv_head, head_dim, chunk,
                         ));
                     }
                 }
-                if ok && band.len() == band_len {
-                    out.push(band);
+                if ok && q.len() == band_len && k.len() == band_len {
+                    out.push((q, k));
                 }
             }
         }
         out
     }
 
-    /// An ephemeral probe turn's raw Q over blocks `range`: every real token's
-    /// R16 Q at every capture layer ([`ProbeQ`]). `None` when the blocks hold
-    /// no R16 to read it from.
-    pub(super) fn gather_probe_q(
+    /// An ephemeral probe turn's raw Q and K over blocks `range`: every real
+    /// token's R16 Q and K at every capture layer ([`ProbeBand`]s). `None`
+    /// when the blocks hold no R16 to read them from.
+    pub(super) fn gather_probe_qk(
         &self,
         seq_id: SequenceId,
         range: (usize, usize),
-    ) -> Option<ProbeQ> {
+    ) -> Option<(ProbeBand, ProbeBand)> {
         let layers = self.prov_capture_layers.min(self.session.num_layers());
-        let bands = self.raw_q_bands(seq_id, range, layers);
+        let bands = self.raw_bands(seq_id, range, layers);
         if bands.is_empty() {
             return None;
         }
-        Some(ProbeQ {
+        let band = |values: Vec<f32>| ProbeBand {
             layers,
             n_kv_head: self.session.n_kv_head(),
             head_dim: self.session.head_dim(),
-            values: bands.concat(),
-        })
+            values,
+        };
+        let (q, k): (Vec<Vec<f32>>, Vec<Vec<f32>>) = bands.into_iter().unzip();
+        Some((band(q.concat()), band(k.concat())))
     }
 }

@@ -353,10 +353,11 @@ fn one() -> usize {
     1
 }
 
-/// `POST /v1/substrate/zend/probe-q` body — a probe's captured Q: the query
-/// prefilled as `/project` prefills it, `decode` tokens of its answer decoded,
-/// and every real token's raw R16 Q returned beside its signature, so a reader
-/// can run attention against the substrate's keys. Writes nothing.
+/// `POST /v1/substrate/zend/probe-q` body — a probe's captured Q and K: the
+/// query prefilled as `/project` prefills it, `decode` tokens of its answer
+/// decoded, and every real token's raw R16 Q and K returned beside its
+/// signature, so a reader can run attention either way against the
+/// substrate. Writes nothing.
 #[derive(Serialize)]
 pub struct ProbeQView {
     /// Signatures (and Q rows) that are the prefilled turn; the rest are the
@@ -368,11 +369,14 @@ pub struct ProbeQView {
     pub layers: usize,
     pub n_kv_head: usize,
     pub head_dim: usize,
-    /// Tokens of `q`; 0 when the turn's blocks held no R16 to read it from.
+    /// Tokens of `q` and `k`; 0 when the turn's blocks held no R16 to read
+    /// them from.
     pub tokens: usize,
-    /// `[token][layer][kv head][dim]` F16 little-endian, base64
-    /// (`ProbeQ::encode_f16`).
+    /// The Q, `[token][layer][kv head][dim]` F16 little-endian, base64
+    /// (`ProbeBand::encode_f16`).
     pub q: String,
+    /// The K, laid as `q`.
+    pub k: String,
 }
 
 pub async fn probe_q(

@@ -382,6 +382,26 @@ the 56 questions, pool 100, phase 1 + locks 29/50/61%.
 - **Pool 30 agrees.** Hardest key, mean reads 16/43/61% alone and 34/57/61% fused with the raw
   Q, against 12/43/59% and 30/50/61% with signs.
 
+### 5.3 A signature of L15 / L43 / L47 against today's Mixed / L43 / L47
+
+The signature's first group could hold L15's own `sign(Q)` instead of the fold of L3–L39. Phase 2
+is the proxy: `sign(Q)` attention with each design's layers, the two KV heads and the layers
+averaged. The fold matches no layer's keys (§2), so Mixed / L43 / L47 reads as L43 + L47. The 56
+questions, each set at its best reading:
+
+| Signature layers | pool 100: alone | + phase 1 + locks | pool 30: alone | + phase 1 + locks |
+|---|---|---|---|---|
+| Mixed / L43 / L47 (= L43 + L47) | 9/20/27% | 21/43/59% | 7/21/43% | 16/48/61% |
+| **L15 / L43 / L47** | **11/29/34%** | **27/45/59%** | **11/38/54%** | **23/46/61%** |
+| L15 alone | 5/27/38% | 27/54/64% | 9/45/59% | 29/57/61% |
+| baseline: phase 1 + locks | | 29/50/61% | | 21/48/61% |
+
+- **L15 is the better first group.** L15 / L43 / L47 beats Mixed / L43 / L47 at every cut in both
+  pools.
+- **Averaged with L43 and L47, L15's signal is diluted.** L15 alone beats the three averaged
+  when fused. The groups are scored apart already (late fusion), so L15's group should carry
+  more weight than L43's and L47's, not an equal share.
+
 ## 6. Reproduction
 
 ```bash
