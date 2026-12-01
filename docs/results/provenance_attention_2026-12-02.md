@@ -10,6 +10,33 @@ Everything runs on the host, from the log, with no VRAM spent. The keys are read
 stripe-coalesced reads (no mapping) and decoded on the CPU for every band format
 (`candle_nn::kv_cache::decode_cold_keys`).
 
+## Summary
+
+- **Stored queries and keys meet only at the right layers.** A section stream holds 13 KV
+  layers, the last the MTP draft head's. At signature group 1 ↔ KV layer 10 and group 2 ↔ KV
+  layer 11, a section's own query signs put its own keys first (40 of 40). Elsewhere they are at
+  chance. The earlier cosine reading used the wrong pairing and is void (§2).
+- **Hard attention over the content's keys finds the file a question is about.** These queries
+  are `sign(Q)`.
+  - Calibration questions, own file among 99 random files: top 10 for 60–64%, against 10% by
+    chance.
+  - Among the 99 files the scan itself ranks highest: top 10 for 44–50%, against 38–39% for
+    the scan's own signature readings.
+  - Fused with the signature readings, it lifts both:
+    - random negatives: top 1 from 36–39% to 43–47%;
+    - the scan's own negatives: top 5 from 29–32% to 39–44%.
+
+  (§3.1, §3.2)
+- **On the 56 battery questions it adds nothing to phase 1 + locks** (29/54/59%), whose best
+  fusion with it reads 21/55/64% (§3).
+- **The cost filters hold the selection.**
+  - Pool: phase 1's top 30 reads 10% of the top 300's keys, and does as well.
+  - Dims: the position-free dims do as well as all of them.
+  - Chunks: a centroid or sign prefilter keeps each query token to 64–256 chunks, 0.06–0.24% of
+    the keys read exactly, with no loss (§4).
+- **The raw Q is captured but not deployed.** Its route is on `main`; BlackWorld was reserved
+  all night (§5).
+
 ## 1. Method
 
 `provenance_gates attend` runs on the 56 battery questions probed so far (d01–d43, t01–t13). It
@@ -159,6 +186,48 @@ No question's own turn is in the pool, only content. Own file among 100; chance 
   random files: easy negatives. Attention separates a question's file from unrelated files well.
   From files the scan already confuses it with, it separates less well, at least with sign
   queries.
+
+### 3.2 On calibration questions, among the scan's own top files
+
+`cal-attend … scanned` sets each question against hard negatives instead of random files.
+- The question's words are scanned by the daemon, as phase 1 scans.
+- Its own file is pooled with the 99 other files the scan ranks highest for it.
+
+These are the files the signatures already find most similar, which is phase 2's situation.
+The scan itself is used only to pick the negatives. The own file is always in the pool, so a
+question's own calibration window, which the gallery holds, cannot help it here. Own file among
+100:
+
+| Reading | seed 1 (top 1/5/10, median rank) | seed 2 |
+|---|---|---|
+| attention mass, top 3, ×4 | 4/24/41%, 15 | 6/21/35%, 19 |
+| **attention per key, top 3, ×8** | **9/32/50%, 11** | **6/28/44%, 13** |
+| attention per key, top 1, ×16 | 9/26/46%, 13 | 4/23/40%, 17 |
+| signature best agreement (Q·Q) | 10/24/38%, 20 | 10/26/39%, 17 |
+| phase-lock peak (Q·Q) | 9/26/38%, 19 | 11/26/38%, 21 |
+| the file's length alone | 1/6/16%, 37 | 0/5/14%, 32 |
+| fused: agreement + attention | 14/34/50%, 11 | 12/33/47%, 12 |
+| fused: agreement + lock peak | 12/29/44%, 13 | 11/32/44%, 14 |
+| **fused: agreement + locks + attention** | **15/44/55%, 8** | **15/39/50%, 10** |
+
+- **Among the files the scan confuses a question's file with, attention separates them at least
+  as well as the signatures do, and differently.**
+  - Per-key attention puts the own file in the top 10 for 44–50%, against 38–39% for the
+    signature readings, though not more often first (6–9% against 9–11%).
+  - Fused with both signature readings, it lifts top 1 from 11–12% to 15%, top 5 from 29–32% to
+    39–44% and top 10 from 44% to 50–55%, on both seeds.
+- **Part of that is by construction.** The negatives were chosen for their signature similarity,
+  so the signature readings face the files built to fool them, and attention, a different
+  reading of the same content, does not.
+- **It is the opposite of the battery (§3), where attention added nothing to phase 1 + locks.**
+  The two question sets differ:
+  - A calibration question is written about one file, in that file's own terms.
+  - A battery question asks across files: where a thing is defined, which files call it, what
+    breaks if it changes. Its answer files are ones that *use* what it names, among many others
+    that also mention it.
+  - The battery is also 56 questions, against 200 here.
+
+  Which difference decides it is not separated here.
 
 ## 4. Filters on the cost
 

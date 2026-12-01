@@ -28,7 +28,7 @@ use crate::attention::{
     aggregate, attend, token_values, Agg, FileAttn, Keys, Kind, Queries, Reading, LH,
 };
 use crate::battery_common::{section_path, seeded};
-use crate::battery_sample::GROUP;
+use crate::battery_sample::{Part, Probe, GROUP};
 use crate::corpus::questions;
 use crate::fusion::{fused, Candidate};
 use crate::key_reads::{read_keys, SectionStream};
@@ -37,6 +37,7 @@ use crate::qk_score::{readable, signs, HEAD_DIM};
 use crate::qk_self::rank_of;
 use crate::regions::reach;
 use crate::remote_gallery::Daemon;
+use crate::rerank::{phase_one, ranked};
 use crate::sample_gate::ask;
 
 /// Least words a sampled question holds.
@@ -76,6 +77,66 @@ struct File {
     keys: Vec<Keys>,
 }
 
+/// What a question's own file is pooled with.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PoolKind {
+    /// A shared background of random files: easy negatives.
+    Random,
+    /// The files the scan ranks highest for the question: hard negatives.
+    Scanned,
+}
+
+/// Every reading of `words` over `pool` (own file first): one value a file
+/// per reading, in [`FUSED`]'s order.
+fn readings(words: &[WideQSig], pool: &[&File]) -> candle::Result<Vec<Vec<f32>>> {
+    let both: &'static [usize] = &[0, 1, 2, 3];
+    let rows: Vec<f32> = words.iter().flat_map(signs).collect();
+    debug_assert_eq!(rows.len(), words.len() * LH * HEAD_DIM);
+    let q = Queries::new(&rows, words.len())?;
+    let attn: Vec<FileAttn> = pool
+        .par_iter()
+        .map(|f| attend(&q, &f.keys.iter().collect::<Vec<_>>()))
+        .collect::<candle::Result<_>>()?;
+    let refs: Vec<&FileAttn> = attn.iter().collect();
+    let mut values = Vec::new();
+    for (_, kind, agg, temp) in ATTENTION {
+        let r = Reading {
+            dims: 0,
+            temp,
+            lhs: both,
+        };
+        values.push(
+            token_values(&refs, kind, r)
+                .iter()
+                .map(|t| aggregate(t, agg))
+                .collect(),
+        );
+    }
+    // The scan's signature readings over the same pool.
+    values.push(
+        pool.par_iter()
+            .map(|f| reach(words, &f.sigs).whole)
+            .collect(),
+    );
+    values.push(
+        pool.par_iter()
+            .map(|f| {
+                f.sigs
+                    .iter()
+                    .map(|s| locks(words, s).peak)
+                    .fold(f32::MIN, f32::max)
+            })
+            .collect(),
+    );
+    // The file's length alone: what a length-biased reading leans on.
+    values.push(
+        pool.iter()
+            .map(|f| f.keys.iter().map(|k| k.tokens).sum::<usize>() as f32)
+            .collect(),
+    );
+    Ok(values)
+}
+
 /// Own-file hits at 1, 5 and 10 and the median rank, from each question's
 /// rank.
 fn summary(ranks: &mut [usize]) -> (f32, f32, f32, usize) {
@@ -96,6 +157,7 @@ pub fn run(
     n_questions: usize,
     background: usize,
     seed: u64,
+    pool_kind: PoolKind,
     daemon: &Daemon,
 ) -> anyhow::Result<()> {
     // Every content section, by path, with its signatures.
@@ -168,92 +230,101 @@ pub fn run(
     picks.retain(|p| seen.insert(p.1.clone()));
     picks.truncate(n_questions);
     let asked_paths: HashSet<&str> = picks.iter().map(|p| p.1.as_str()).collect();
-    let mut others: Vec<&String> = by_path
-        .keys()
-        .filter(|p| !asked_paths.contains(p.as_str()))
-        .collect();
-    // A file's place in the seeded order is its first section's stream's.
-    others.sort_by_key(|p| seeded(seed, by_path[p.as_str()][0].0.stream.0));
-    others.truncate(background);
-    println!(
-        "{} questions, each among its own file and {} background files",
-        picks.len(),
-        others.len()
-    );
 
-    // The pool's files, read once.
-    let mut files: HashMap<&str, File> = HashMap::new();
-    let mut buf = Vec::new();
-    let wanted: Vec<&str> = picks
-        .iter()
-        .map(|p| p.1.as_str())
-        .chain(others.iter().map(|p| p.as_str()))
-        .collect();
-    for path in &wanted {
-        let mut f = File {
-            sigs: Vec::new(),
-            keys: Vec::new(),
-        };
-        for (s, sigs) in &by_path[*path] {
-            let (k, t) = read_keys(sp, sub, s, &mut buf)?;
-            f.keys.push(Keys::new(&k, t)?);
-            f.sigs.push(sigs.clone());
-        }
-        files.insert(path, f);
-    }
-    println!("read {} files' keys", files.len());
-
-    // Each question against its pool: own file first, then the background.
-    let both: &'static [usize] = &[0, 1, 2, 3];
-    let per_question: Vec<Vec<Vec<f32>>> = picks
-        .par_iter()
-        .map(|(_, own, words)| -> candle::Result<Vec<Vec<f32>>> {
-            let pool: Vec<&File> = once(&files[own.as_str()])
-                .chain(others.iter().map(|p| &files[p.as_str()]))
+    // Each question's pool after its own file: the shared random background,
+    // or the files the scan ranks highest for it.
+    let pools: Vec<Vec<String>> = match pool_kind {
+        PoolKind::Random => {
+            let mut others: Vec<&String> = by_path
+                .keys()
+                .filter(|p| !asked_paths.contains(p.as_str()))
                 .collect();
-            let rows: Vec<f32> = words.iter().flat_map(signs).collect();
-            debug_assert_eq!(rows.len(), words.len() * LH * HEAD_DIM);
-            let q = Queries::new(&rows, words.len())?;
-            let attn: Vec<FileAttn> = pool
+            // A file's place in the seeded order is its first section's stream's.
+            others.sort_by_key(|p| seeded(seed, by_path[p.as_str()][0].0.stream.0));
+            others.truncate(background);
+            let others: Vec<String> = others.into_iter().cloned().collect();
+            vec![others; picks.len()]
+        }
+        PoolKind::Scanned => {
+            let probes: Vec<Probe> = picks
                 .iter()
-                .map(|f| attend(&q, &f.keys.iter().collect::<Vec<_>>()))
-                .collect::<candle::Result<_>>()?;
-            let refs: Vec<&FileAttn> = attn.iter().collect();
-            let mut values = Vec::new();
-            for (_, kind, agg, temp) in ATTENTION {
-                let r = Reading {
-                    dims: 0,
-                    temp,
-                    lhs: both,
-                };
-                values.push(
-                    token_values(&refs, kind, r)
-                        .iter()
-                        .map(|t| aggregate(t, agg))
-                        .collect(),
-                );
-            }
-            // The scan's signature readings over the same pool.
-            values.push(pool.iter().map(|f| reach(words, &f.sigs).whole).collect());
-            let peak: Vec<f32> = pool
-                .iter()
-                .map(|f| {
-                    f.sigs
-                        .iter()
-                        .map(|s| locks(words, s).peak)
-                        .fold(f32::MIN, f32::max)
+                .enumerate()
+                .map(|(qi, p)| Probe {
+                    question: qi,
+                    part: Part::Question,
+                    sigs: p.2.clone(),
                 })
                 .collect();
-            values.push(peak);
-            // The file's length alone: what a length-biased reading leans on.
-            values.push(
-                pool.iter()
-                    .map(|f| f.keys.iter().map(|k| k.tokens).sum::<usize>() as f32)
-                    .collect(),
-            );
-            Ok(values)
-        })
-        .collect::<candle::Result<_>>()?;
+            let scores = phase_one(daemon, &agent, &probes, picks.len())?;
+            scores
+                .iter()
+                .zip(&picks)
+                .map(|(files, (_, own, _))| {
+                    ranked(files)
+                        .into_iter()
+                        .map(|(p, ..)| p)
+                        .filter(|p| p != own && by_path.contains_key(p))
+                        .take(background)
+                        .collect()
+                })
+                .collect()
+        }
+    };
+    println!(
+        "{} questions, each among its own file and {} {} files",
+        picks.len(),
+        background,
+        match pool_kind {
+            PoolKind::Random => "random background",
+            PoolKind::Scanned => "of the scan's own top",
+        }
+    );
+
+    // Each question against its pool, own file first. Files are read once
+    // and kept while later questions still pool them.
+    let mut remaining: HashMap<&str, usize> = HashMap::new();
+    for (qi, (_, own, _)) in picks.iter().enumerate() {
+        for p in once(own).chain(&pools[qi]) {
+            *remaining.entry(p.as_str()).or_default() += 1;
+        }
+    }
+    let mut files: HashMap<&str, File> = HashMap::new();
+    let mut buf = Vec::new();
+    let mut per_question: Vec<Vec<Vec<f32>>> = Vec::with_capacity(picks.len());
+    for (qi, (_, own, words)) in picks.iter().enumerate() {
+        let wanted: Vec<&str> = once(own.as_str())
+            .chain(pools[qi].iter().map(String::as_str))
+            .collect();
+        for path in &wanted {
+            if files.contains_key(path) {
+                continue;
+            }
+            let mut f = File {
+                sigs: Vec::new(),
+                keys: Vec::new(),
+            };
+            for (s, sigs) in &by_path[*path] {
+                let (k, t) = read_keys(sp, sub, s, &mut buf)?;
+                f.keys.push(Keys::new(&k, t)?);
+                f.sigs.push(sigs.clone());
+            }
+            files.insert(path, f);
+        }
+        let pool: Vec<&File> = wanted.iter().map(|p| &files[p]).collect();
+        per_question.push(readings(words, &pool)?);
+        for path in &wanted {
+            let left = remaining
+                .get_mut(path)
+                .expect("every pooled file is counted");
+            *left -= 1;
+            if *left == 0 {
+                files.remove(path);
+            }
+        }
+        if qi % 50 == 49 {
+            println!("  {} of {} questions", qi + 1, picks.len());
+        }
+    }
 
     // Each reading alone, then fused by reciprocal rank.
     let names: Vec<String> = ATTENTION
@@ -286,7 +357,7 @@ pub fn run(
             single.chain(fused).collect()
         })
         .collect();
-    let pool = others.len() + 1;
+    let pool = background + 1;
     println!(
         "own file among {pool} (chance: top 1 {:.0}%, top 10 {:.0}%):",
         100.0 / pool as f32,

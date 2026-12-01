@@ -143,7 +143,7 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> qk-self [sections] [seed]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
-//!     <workspace dir> cal-attend [questions] [background files] [seed] \
+//!     <workspace dir> cal-attend [questions] [background files] [seed] [random|scanned] \
 //!     --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> momentum [candidates] [questions] [out.csv] --daemon <url> --node <hex>
@@ -430,7 +430,12 @@ fn main() -> anyhow::Result<()> {
         let n = arg(2).map(str::parse).transpose()?.unwrap_or(150);
         let background = arg(3).map(str::parse).transpose()?.unwrap_or(99);
         let seed = arg(4).map(str::parse).transpose()?.unwrap_or(1);
-        return cal_attend::run(&sub, &mut sp, n, background, seed, daemon()?);
+        let pool = match arg(5).unwrap_or("random") {
+            "random" => cal_attend::PoolKind::Random,
+            "scanned" => cal_attend::PoolKind::Scanned,
+            other => anyhow::bail!("no pool `{other}`: random or scanned"),
+        };
+        return cal_attend::run(&sub, &mut sp, n, background, seed, pool, daemon()?);
     }
     if command == "qk-self" {
         let n = args.get(2).map(|a| a.parse()).transpose()?.unwrap_or(60);
