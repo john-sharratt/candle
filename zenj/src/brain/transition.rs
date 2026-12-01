@@ -33,8 +33,10 @@ const HIGH_OUT: f32 = 0.2;
 const MID_OUT: f32 = 0.3;
 
 /// The tempo gap past which a pair is not blended: one of them would be
-/// stretched audibly for the length of the blend.
-const TEMPO_BLEND: f32 = 0.04;
+/// stretched audibly for the length of the blend. Real mixes stay inside
+/// it — 94.5% of tempo changes under 10% (Kim et al., ISMIR 2020) — and the
+/// next is key locked, so its key holds while its tempo moves.
+const TEMPO_BLEND: f32 = 0.08;
 /// The energy rise past which the next comes in on a cut.
 const ENERGY_CUT: f32 = 0.25;
 
@@ -457,6 +459,17 @@ mod tests {
         assert!(tempo_gap(128.0, 64.0) < 1e-6);
         assert!(tempo_gap(87.0, 174.0) < 1e-6);
         assert!(tempo_gap(128.0, 100.0) > 0.2);
+    }
+
+    /// **Tracks up to 8% apart are blended**: 128 into 120 BPM is a blend,
+    /// the next key locked so its key holds.
+    #[test]
+    fn a_pair_eight_percent_apart_blends() {
+        let a = club("a", 128.0, "8A", 0.6);
+        let b = club("b", 120.0, "8A", 0.6);
+        let p = plan(&pair(&a, &b, 0.0));
+        assert_eq!(p.style, Style::Blend);
+        assert!(moves(&p).contains(&(208.0, Move::KeyLock { deck: 2 })));
     }
 
     /// **A blend of two club tracks**: the outro over the intro, 32 beats,

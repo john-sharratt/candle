@@ -417,14 +417,16 @@ impl Brain {
             .decks
             .iter()
             .map(|d| {
-                let t = d.track.as_ref().and_then(|t| self.night.track(t));
+                // Whatever is loaded, ZenJ's track or rekordbox's.
+                let t = d.track.as_ref().and_then(|t| self.known.profile(t));
                 DeckView {
                     number: d.number,
-                    title: t.map(|t| t.title.clone()).unwrap_or_default(),
-                    artist: t.map(|t| t.artist_line()).unwrap_or_default(),
+                    title: t.as_ref().map(|t| t.title.clone()).unwrap_or_default(),
+                    artist: t.as_ref().map(|t| t.artist_line()).unwrap_or_default(),
                     bpm: d.bpm,
                     beat: d.beat,
                     bars_left: t
+                        .as_ref()
                         .zip(d.beat)
                         .map(|(t, b)| (t.beats() as f64 - b).max(0.0) / 4.0),
                     playing: d.playing,
@@ -494,7 +496,7 @@ impl Brain {
                     .decks
                     .iter()
                     .filter_map(|d| {
-                        let t = self.night.track(d.track.as_ref()?)?;
+                        let t = self.known.profile(d.track.as_ref()?)?;
                         Some((d.number, t.grid, t.duration_ms))
                     })
                     .collect();

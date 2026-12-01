@@ -406,7 +406,9 @@ research agree on:
   down. Once A is stopped its EQ goes back to rest for the track after.
 - **Tempo and key barely move.** In those mixes 86.1% of tempo changes were under 5% and only 2.5% of
   tracks were transposed. The next is synced and key locked (`Move::KeyLock`, pressed only when
-  rekordbox's lamp says it is off), and a pair more than 4% apart in tempo is not blended but swept.
+  rekordbox's lamp says it is off). A pair up to 8% apart in tempo is blended: 94.5% of those tempo
+  changes were under 10%, and key lock keeps the stretched track's key. A pair further apart is not
+  blended but swept.
 
 `zenj_mix` mixes whatever waits on the other deck into the track on air, now: the plan for the pair
 as rekordbox's collection knows them, armed, with ZenJ holding the decks until a touch hands them
