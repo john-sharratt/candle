@@ -8,6 +8,9 @@
 //! members, every probe in one launch, each section one case. Only the
 //! normalization is left to the caller, which is what a fit replaces.
 
+use std::mem::replace;
+
+use super::super::belief_files::FileScan;
 use super::super::belief_members::{assemble_member_scans, section_of};
 use super::super::files_kinds::kind_records;
 use super::*;
@@ -40,15 +43,23 @@ pub fn with_band(raw: &[f32], normalize: impl Fn(&[f32]) -> Vec<f32>) -> Vec<Sec
 
 impl Conversation {
     /// Each of `probes` scored against every section of `kind` — one of
-    /// `kinds`, the knowledge base's kinds, which decide what it draws — and
-    /// the sections, in the order each probe's scores follow.
+    /// `kinds`, the knowledge base's kinds, which decide what it draws — the
+    /// sections, in the order each probe's scores follow, and how many probes
+    /// found the calibration they leave out.
+    ///
+    /// `exclude[i]`, when present, is the turn stream of a calibration that
+    /// probe `i` IS — a calibration question scored as a live question — and
+    /// that one window is left out of its section's gallery for that probe, so
+    /// the question does not find itself. Its section keeps its other
+    /// calibrations, as it does for a live question.
     pub fn section_scores(
         &self,
         kinds: &[&GroupSchema],
         kind: &GroupSchema,
         probes: &[Vec<WideQSig>],
+        exclude: &[Option<StreamId>],
         arena: Option<&dyn BeliefArena>,
-    ) -> (Vec<SampledSection>, Vec<Vec<SectionScore>>) {
+    ) -> (Vec<SampledSection>, Vec<Vec<SectionScore>>, usize) {
         let records = self.files_records();
         let held = kind_records(kind, kinds, &records);
         let mut members: Vec<(SectionKey, StreamId)> = Vec::new();
@@ -77,17 +88,61 @@ impl Conversation {
             })
             .collect();
         if scans.is_empty() || probes.is_empty() {
-            return (sections, Vec::new());
+            return (sections, Vec::new(), 0);
         }
-        let probe_refs: Vec<&[WideQSig]> = probes.iter().map(Vec::as_slice).collect();
-        let scanned = scan_file_scans(
-            &scans,
-            kind,
-            &probe_refs,
-            arena,
-            Holder::Shared,
-            &ScanPlans::default(),
-        );
+        let raws = |scans: &[FileScan], probes: &[&[WideQSig]]| -> Vec<Vec<f32>> {
+            scan_file_scans(
+                scans,
+                kind,
+                probes,
+                arena,
+                Holder::Shared,
+                &ScanPlans::default(),
+            )
+            .iter()
+            .map(|per_file| {
+                per_file
+                    .iter()
+                    .map(|(fused, _)| fused.first().copied().unwrap_or(0.0))
+                    .collect()
+            })
+            .collect()
+        };
+        // Probes that leave nothing out share one launch; each that names a
+        // calibration of its own is scanned with that one window gone from its
+        // section, every other section as it is.
+        let mut raw_of: Vec<Vec<f32>> = vec![Vec::new(); probes.len()];
+        let shared: Vec<usize> = (0..probes.len())
+            .filter(|&i| exclude.get(i).copied().flatten().is_none())
+            .collect();
+        if !shared.is_empty() {
+            let refs: Vec<&[WideQSig]> = shared.iter().map(|&i| probes[i].as_slice()).collect();
+            for (&i, raw) in shared.iter().zip(raws(&scans, &refs)) {
+                raw_of[i] = raw;
+            }
+        }
+        let mut holder: HashMap<StreamId, usize> = HashMap::new();
+        for (j, f) in scans.iter().enumerate() {
+            for &(k, _, _) in &f.cal_windows {
+                holder.insert(f.sid(k), j);
+            }
+        }
+        let mut scans = scans;
+        let mut excluded = 0usize;
+        for (i, probe) in probes.iter().enumerate() {
+            let Some(sid) = exclude.get(i).copied().flatten() else {
+                continue;
+            };
+            let held = holder.get(&sid).map(|&j| {
+                let (left, dropped) = scans[j].without_calibration(sid);
+                excluded += usize::from(dropped);
+                (j, replace(&mut scans[j], left))
+            });
+            raw_of[i] = raws(&scans, &[probe.as_slice()]).remove(0);
+            if let Some((j, whole)) = held {
+                scans[j] = whole;
+            }
+        }
         let extensions: Vec<String> = scans
             .iter()
             .map(|f| {
@@ -97,15 +152,11 @@ impl Conversation {
             .collect();
         let by_kind = kind.policy.scan.normalize == ScanNorm::KindZ;
         let pool_scope = ScopeKey::pool(kind.id.raw() as u64);
-        let scores: Vec<Vec<SectionScore>> = scanned
+        let scores: Vec<Vec<SectionScore>> = raw_of
             .iter()
             .zip(probes)
-            .map(|(per_file, probe)| {
-                let raw: Vec<f32> = per_file
-                    .iter()
-                    .map(|(fused, _)| fused.first().copied().unwrap_or(0.0))
-                    .collect();
-                with_band(&raw, |raw| {
+            .map(|(raw, probe)| {
+                with_band(raw, |raw| {
                     if by_kind {
                         kind_z_band(raw, &extensions)
                     } else {
@@ -139,7 +190,7 @@ impl Conversation {
                     .collect()
             })
             .collect();
-        (sections, scores)
+        (sections, scores, excluded)
     }
 }
 

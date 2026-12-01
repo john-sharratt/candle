@@ -43,6 +43,16 @@
 //! - **Sample** (`sample`): a seeded pick of calibrated files, every one of
 //!   their questions scored once against every file, written out labelled —
 //!   the data a normalization is fitted to.
+//! - **Battery sample** (`battery-sample`): the dependency battery's questions
+//!   and the reasoning the model decodes after them, scored against every
+//!   section, labelled by the files the battery says answer them — held-out
+//!   data no gallery holds.
+//! - **Battery common** (`battery-common`): the same probes with their
+//!   commonest tokens taken out — measured against a background of calibration
+//!   questions and one of code-reading sections — and scored again for each
+//!   count of rarest tokens kept.
+//! - **Hit map** (`hit-map`): one battery probe against one file's best
+//!   section, the agreement of every token pair written out to be drawn.
 //! - **Lab** (`lab`): the dependency battery's questions, probed once as a
 //!   chat's opening probes them, ranked against the files that answer them
 //!   under a formula read from a YAML file — re-ranked on every save with
@@ -88,6 +98,13 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> sample [files] [seed] [out.csv] --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> battery-sample [files] [seed] [out.csv] [questions] --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> battery-common [files] [seed] [out.csv] [questions] [agreement] \
+//!     --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> hit-map <question id> <part> <file path> [out.csv] --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> scan-loop [passes] --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> dedup [sample files] [questions per file] --daemon <url> --node <hex>
@@ -98,6 +115,8 @@
 mod anomaly;
 mod attribution;
 mod background;
+mod battery_common;
+mod battery_sample;
 mod boilerplate;
 mod calibration_cut;
 mod chunk_factor;
@@ -106,6 +125,7 @@ mod competitions;
 mod corpus;
 mod dedup_gate;
 mod density;
+mod hit_map;
 mod judge;
 mod lab;
 mod lab_formula;
@@ -127,7 +147,7 @@ mod stats;
 mod sweep;
 mod thinking_gate;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use candle_conversation::persistence::SubstratePersistence;
@@ -184,6 +204,28 @@ fn main() -> anyhow::Result<()> {
         })
     };
 
+    // The battery sample reads nothing from the substrate: its questions are
+    // the battery's, probed and scored on the daemon.
+    if command == "battery-sample" {
+        let count = args.get(2).map(|a| a.parse()).transpose()?.unwrap_or(600);
+        let seed = args.get(3).map(|a| a.parse()).transpose()?.unwrap_or(1);
+        let out = PathBuf::from(
+            args.get(4)
+                .map(String::as_str)
+                .unwrap_or("target/provenance-sample/battery.csv"),
+        );
+        let limit = args
+            .get(5)
+            .map(|a| a.parse())
+            .transpose()?
+            .unwrap_or(usize::MAX);
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return battery_sample::run(&batteries, limit, count, seed, &out, daemon()?);
+    }
+
     let t = Instant::now();
     let mut sub = Substrate::new();
     let mut sp = SubstratePersistence::open_in_with_substrate_read_only(&dir, &mut sub)?;
@@ -207,6 +249,52 @@ fn main() -> anyhow::Result<()> {
                 .unwrap_or("target/provenance-sample/scores.csv"),
         );
         return sample_gate::run(&corpus::questions(&sub), count, seed, &out, daemon()?);
+    }
+    if command == "hit-map" {
+        let arg = |i: usize| args.get(i).map(String::as_str);
+        let (Some(id), Some(part), Some(path)) = (arg(2), arg(3), arg(4)) else {
+            anyhow::bail!("hit-map needs <question id> <part> <file path> [out.csv]");
+        };
+        let part = battery_sample::Part::named(part).ok_or_else(|| {
+            anyhow::anyhow!("no part `{part}`: question, early, thinking or whole")
+        })?;
+        let out = PathBuf::from(arg(5).unwrap_or("target/provenance-sample/hit_map.csv"));
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return hit_map::run(hit_map::HitMap {
+            batteries: &batteries,
+            id,
+            part,
+            path,
+            out: &out,
+            sub: &sub,
+            daemon: daemon()?,
+        });
+    }
+    if command == "battery-common" {
+        let arg = |i: usize| args.get(i).map(String::as_str);
+        let count = arg(2).map(str::parse).transpose()?.unwrap_or(600);
+        let seed = arg(3).map(str::parse).transpose()?.unwrap_or(1);
+        let out = PathBuf::from(arg(4).unwrap_or("target/provenance-sample/battery_common.csv"));
+        let limit = arg(5).map(str::parse).transpose()?.unwrap_or(usize::MAX);
+        let at = arg(6).map(str::parse).transpose()?.unwrap_or(0.75);
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return battery_common::run(battery_common::CommonRun {
+            batteries: &batteries,
+            limit,
+            count,
+            seed,
+            at,
+            out: &out,
+            asked: &corpus::questions(&sub),
+            sub: &sub,
+            daemon: daemon()?,
+        });
     }
     let triggers: Vec<String> = REPROJECT_TRIGGER_TEXTS.map(String::from).to_vec();
     let rule = BoundaryRule::from_tokenizer(&tokenizer, &triggers, REPROJECT_EVERY_N_TOKENS);
@@ -362,7 +450,8 @@ fn main() -> anyhow::Result<()> {
             anyhow::bail!(
                 "unknown command `{other}`: files, retrieval, sweep, paper, questions, \
                  normalization, chunk-factor, density, question-cut, competitions, thinking, \
-                 calibration-cut, momentum, layers, sample, scan-loop, dedup or lab"
+                 calibration-cut, momentum, layers, sample, battery-sample, battery-common, \
+                 hit-map, scan-loop, dedup or lab"
             )
         }
     }

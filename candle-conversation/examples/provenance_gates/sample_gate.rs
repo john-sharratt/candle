@@ -5,6 +5,11 @@
 //! question's score against every section of every sampled file written out
 //! with whether it is the question's own section, or own file.
 //!
+//! A section's gallery holds its calibration questions, so each question is
+//! scored with its own calibration window left out (`exclude`): it meets its
+//! section as a new question would, the section's other calibrations still
+//! there, instead of matching itself on every token.
+//!
 //! One row per (question, sampled section): the raw score, and the band value
 //! today's normalization reads it as, so a fitted normalization and today's
 //! are judged on the same rows.
@@ -32,25 +37,27 @@ const GROUP: &str = "scopes";
 const BATCH: usize = 64;
 
 #[derive(Deserialize)]
-struct SectionView {
-    section: String,
-    path: String,
+pub struct SectionView {
+    pub section: String,
+    pub path: String,
 }
 
 #[derive(Deserialize)]
-struct ProbeScores {
-    raw: Vec<f32>,
-    band: Vec<f32>,
+pub struct ProbeScores {
+    pub raw: Vec<f32>,
+    pub band: Vec<f32>,
 }
 
 #[derive(Deserialize)]
-struct View {
-    sections: Vec<SectionView>,
-    probes: Vec<ProbeScores>,
+pub struct View {
+    pub sections: Vec<SectionView>,
+    pub probes: Vec<ProbeScores>,
+    #[serde(default)]
+    pub excluded: usize,
 }
 
-/// The daemon's answer to `body`.
-fn ask(daemon: &Daemon, agent: &ureq::Agent, body: &serde_json::Value) -> anyhow::Result<View> {
+/// The daemon's `section-scores` answer to `body`.
+pub fn ask(daemon: &Daemon, agent: &ureq::Agent, body: &serde_json::Value) -> anyhow::Result<View> {
     let mut req = agent
         .post(&format!("{}/v1/substrate/zend/section-scores", daemon.url))
         .set("x-tokera-node", &daemon.node)
@@ -111,6 +118,9 @@ pub fn calibrated_files(
 pub struct Asked<'a> {
     pub section: u64,
     pub path: String,
+    /// Its calibration turn's stream, which its scan leaves out of its
+    /// section's gallery: the question must not find itself there.
+    pub stream: u64,
     pub sigs: &'a [WideQSig],
 }
 
@@ -147,7 +157,7 @@ impl Row {
 }
 
 /// `s` as one CSV field.
-fn quoted(s: &str) -> String {
+pub fn quoted(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }
 
@@ -213,6 +223,7 @@ pub fn run(
                     questions.push(Asked {
                         section: *id,
                         path: p.clone(),
+                        stream: q.stream,
                         sigs,
                     });
                 }
@@ -230,13 +241,16 @@ pub fn run(
         "question,sigs,own_section,own_path,section,path,raw,band,own_file,own_section_hit"
     )?;
     let (mut written, mut own_raw, mut other_raw) = (0usize, Vec::new(), Vec::new());
+    let mut excluded = 0usize;
     for (b, batch) in questions.chunks(BATCH).enumerate() {
         let body = json!({
             "group": GROUP,
             "files": picked,
             "probes": batch.iter().map(|a| STANDARD.encode(encode_wide_sigs(a.sigs))).collect::<Vec<_>>(),
+            "exclude": batch.iter().map(|a| a.stream.to_string()).collect::<Vec<_>>(),
         });
         let view = ask(daemon, &agent, &body)?;
+        excluded += view.excluded;
         let sections: Vec<(u64, String)> = view
             .sections
             .iter()
@@ -260,6 +274,10 @@ pub fn run(
         );
     }
     println!("wrote {written} rows to {}", out.display());
+    println!(
+        "{excluded} of {} questions scored without their own calibration window",
+        questions.len()
+    );
     for (name, v) in [("own file", &mut own_raw), ("other", &mut other_raw)] {
         v.sort_by(f32::total_cmp);
         let q = |f: f32| {
@@ -289,6 +307,7 @@ mod tests {
         Question {
             timeline: 1,
             turn: 0,
+            stream: 0,
             sigs: Vec::new(),
             body: 0..0,
             answer: 0..0,
@@ -330,6 +349,7 @@ mod tests {
         let asked = [Asked {
             section: 2,
             path: "a.rs".into(),
+            stream: 0,
             sigs: &[],
         }];
         let sections = vec![

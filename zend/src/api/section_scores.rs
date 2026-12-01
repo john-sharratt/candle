@@ -9,7 +9,10 @@
 //! host. With no probes it lists the kind's sections — each by its scan id,
 //! which its calibrations name — so the harness can pick a sample; with
 //! `files`, only those files' sections are reported, while every section of
-//! the kind still competes in the scan.
+//! the kind still competes in the scan. A section's gallery holds its own
+//! calibration questions, so a calibration question sent as a probe names its
+//! turn stream in `exclude` and is scored without itself — as a new question
+//! would be, its section's other calibrations still there.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -19,6 +22,7 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 
+use candle_conversation::persistence::streams::StreamId;
 use candle_conversation::projection::{SampledSection, SectionScore};
 use candle_conversation::provenance::{decode_wide_sigs, WideQSig};
 use candle_conversation::ScanRefused;
@@ -37,6 +41,11 @@ pub struct SectionScoresReq {
     /// kind's sections alone.
     #[serde(default)]
     pub probes: Vec<String>,
+    /// Beside each probe, the turn stream (decimal) of the calibration it is,
+    /// left out of its section's gallery for that probe; an empty string, or
+    /// no entry, leaves nothing out.
+    #[serde(default)]
+    pub exclude: Vec<String>,
     /// The files whose sections are reported, by path; none reports every
     /// section of the kind.
     #[serde(default)]
@@ -62,6 +71,9 @@ pub struct ProbeScores {
 pub struct SectionScoresView {
     pub sections: Vec<SectionView>,
     pub probes: Vec<ProbeScores>,
+    /// How many probes' `exclude` named a calibration window that was there
+    /// to leave out.
+    pub excluded: usize,
 }
 
 /// `sections` and `scores` cut to the sections of `files` — every one when
@@ -70,6 +82,7 @@ pub fn reported(
     sections: &[SampledSection],
     scores: &[Vec<SectionScore>],
     files: &[String],
+    excluded: usize,
 ) -> SectionScoresView {
     let wanted: HashSet<&str> = files.iter().map(String::as_str).collect();
     let keep: Vec<bool> = sections
@@ -101,7 +114,25 @@ pub fn reported(
                 }
             })
             .collect(),
+        excluded,
     }
+}
+
+/// Each probe's calibration to leave out, from decimal stream ids; an empty
+/// entry is none.
+fn decode_exclude(exclude: &[String]) -> Result<Vec<Option<StreamId>>, String> {
+    exclude
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            if s.is_empty() {
+                return Ok(None);
+            }
+            s.parse::<u64>()
+                .map(|v| Some(StreamId(v)))
+                .map_err(|e| format!("exclude {i} is not a stream id: {e}"))
+        })
+        .collect()
 }
 
 /// Each probe's signatures, from base64 of `encode_wide_sigs`.
@@ -124,6 +155,7 @@ pub async fn section_scores(
 ) -> Result<Json<SectionScoresView>, (StatusCode, String)> {
     let bad = |e: String| (StatusCode::BAD_REQUEST, e);
     let probes = decode_probes(&req.probes).map_err(bad)?;
+    let exclude = decode_exclude(&req.exclude).map_err(bad)?;
     let id = session
         .projection_builder()
         .id_for_group(&req.group)
@@ -147,7 +179,7 @@ pub async fn section_scores(
             ));
         };
         scanner
-            .section_scores(&kinds, kind, &probes)
+            .section_scores(&kinds, kind, &probes, &exclude)
             .map_err(|e| match e {
                 ScanRefused::NoArena => "this daemon has no GPU gallery arena".to_string(),
                 ScanRefused::Gone => "the scheduler has shut down".to_string(),
@@ -156,8 +188,8 @@ pub async fn section_scores(
     .await
     .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
     .map_err(|e| (StatusCode::BAD_REQUEST, e))?;
-    let (sections, scores) = out;
-    Ok(Json(reported(&sections, &scores, &req.files)))
+    let (sections, scores, excluded) = out;
+    Ok(Json(reported(&sections, &scores, &req.files, excluded)))
 }
 
 #[cfg(test)]
@@ -181,7 +213,8 @@ mod tests {
         let sections = [section(5, "a.rs"), section(6, "b.rs"), section(7, "a.rs")];
         let s = |raw, band| SectionScore { raw, band };
         let scores = vec![vec![s(1.0, 10.0), s(2.0, 20.0), s(3.0, 30.0)]];
-        let view = reported(&sections, &scores, &["a.rs".into()]);
+        let view = reported(&sections, &scores, &["a.rs".into()], 1);
+        assert_eq!(view.excluded, 1);
         assert_eq!(
             view.sections,
             vec![
@@ -202,7 +235,21 @@ mod tests {
                 band: vec![10.0, 30.0]
             }]
         );
-        assert_eq!(reported(&sections, &scores, &[]).sections.len(), 3);
-        assert!(reported(&sections, &[], &[]).probes.is_empty());
+        assert_eq!(reported(&sections, &scores, &[], 0).sections.len(), 3);
+        assert!(reported(&sections, &[], &[], 0).probes.is_empty());
+    }
+
+    /// **Each probe names its calibration by stream id, or none**; anything
+    /// else is refused, by its place.
+    #[test]
+    fn each_probe_names_its_calibration_or_none() {
+        assert_eq!(
+            decode_exclude(&["17".into(), String::new()]),
+            Ok(vec![Some(StreamId(17)), None])
+        );
+        assert_eq!(
+            decode_exclude(&["x".into()]).unwrap_err(),
+            "exclude 0 is not a stream id: invalid digit found in string"
+        );
     }
 }

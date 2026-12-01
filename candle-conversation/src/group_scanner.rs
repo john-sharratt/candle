@@ -66,12 +66,13 @@ impl GroupScanner {
         kinds: &[&GroupSchema],
         kind: &GroupSchema,
         probes: &[Vec<WideQSig>],
-    ) -> Result<(Vec<SampledSection>, Vec<Vec<SectionScore>>), ScanRefused> {
+        exclude: &[Option<StreamId>],
+    ) -> Result<(Vec<SampledSection>, Vec<Vec<SectionScore>>, usize), ScanRefused> {
         let arena =
             RemoteArena::connect_background(&self.scheduler_tx).ok_or(ScanRefused::NoArena)?;
         Ok(self
             .conversation
-            .section_scores(kinds, kind, probes, Some(&arena)))
+            .section_scores(kinds, kind, probes, exclude, Some(&arena)))
     }
 
     /// `probes`' raw votes against every active file of `group` — see
