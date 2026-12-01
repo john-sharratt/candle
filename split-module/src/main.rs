@@ -1,4 +1,7 @@
-//! Split an oversized Rust file into a module folder by a plan.
+//! Split an oversized Rust file into a module folder by a plan — or a kernel
+//! source into headers it includes (`cuda`), a page's inline scripts and
+//! styles into files it loads (`html`), or a long document's sections into
+//! appendix documents it links (`markdown`).
 //!
 //! ```text
 //! split-module map   <file>          # the items a plan places, one a line
@@ -24,8 +27,10 @@ mod assemble;
 mod assign;
 mod cuda;
 mod digest;
+mod html;
 mod layout;
 mod map;
+mod markdown;
 mod plan;
 mod redoc;
 mod rewrite;
@@ -95,6 +100,84 @@ fn run_kernel(
     Ok(report)
 }
 
+/// `map`, `check` and `apply` for an HTML page.
+fn run_page(
+    cmd: &str,
+    file: &Path,
+    source: &str,
+    plan_path: Option<&String>,
+) -> Result<String, String> {
+    let elements = html::layout::layout(source)?;
+    if cmd == "map" {
+        return Ok(html::layout::render(source, &elements));
+    }
+    let (dir, _, stem) = html::split::targets(file)?;
+    let plan_path = plan_path.ok_or("check and apply take a plan")?;
+    let plan_text = fs::read_to_string(plan_path).map_err(|e| format!("{plan_path}: {e}"))?;
+    let plan = plan::parse(&plan_text)?;
+    let outputs = html::split::split(source, &elements, &plan, &stem)?;
+    let mut report = String::new();
+    match cmd {
+        "check" => {
+            report.push_str(&format!(
+                "{} parts; the parts put back give the page\n{}\t{}\n",
+                outputs.parts.len(),
+                outputs.file.len(),
+                file.display()
+            ));
+            for (name, text) in &outputs.parts {
+                report.push_str(&format!("{}\t{}\n", text.len(), dir.join(name).display()));
+            }
+        }
+        "apply" => {
+            for (path, size) in html::split::write(file, &outputs)? {
+                report.push_str(&format!("{size}\t{}\n", path.display()));
+            }
+        }
+        other => return Err(format!("unknown command `{other}`")),
+    }
+    Ok(report)
+}
+
+/// `map`, `check` and `apply` for a markdown document.
+fn run_document(
+    cmd: &str,
+    file: &Path,
+    source: &str,
+    plan_path: Option<&String>,
+) -> Result<String, String> {
+    let sections = markdown::layout::layout(source);
+    if cmd == "map" {
+        return Ok(markdown::layout::render(&sections));
+    }
+    let (dir, _, stem) = markdown::split::targets(file)?;
+    let plan_path = plan_path.ok_or("check and apply take a plan")?;
+    let plan_text = fs::read_to_string(plan_path).map_err(|e| format!("{plan_path}: {e}"))?;
+    let plan = plan::parse(&plan_text)?;
+    let outputs = markdown::split::split(source, &sections, &plan, &stem)?;
+    let mut report = String::new();
+    match cmd {
+        "check" => {
+            report.push_str(&format!(
+                "{} appendices; the sections put back give the document\n{}\t{}\n",
+                outputs.parts.len(),
+                outputs.file.len(),
+                file.display()
+            ));
+            for (name, text) in &outputs.parts {
+                report.push_str(&format!("{}\t{}\n", text.len(), dir.join(name).display()));
+            }
+        }
+        "apply" => {
+            for (path, size) in markdown::split::write(file, &outputs)? {
+                report.push_str(&format!("{size}\t{}\n", path.display()));
+            }
+        }
+        other => return Err(format!("unknown command `{other}`")),
+    }
+    Ok(report)
+}
+
 fn run(args: &[String]) -> Result<String, String> {
     let (cmd, file) = match args {
         [cmd, file, ..] => (cmd.as_str(), Path::new(file)),
@@ -134,6 +217,12 @@ fn run(args: &[String]) -> Result<String, String> {
         _ => {}
     }
     let source = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    if html::is_page(file) {
+        return run_page(cmd, file, &source, args.get(2));
+    }
+    if markdown::is_document(file) {
+        return run_document(cmd, file, &source, args.get(2));
+    }
     if cuda::is_kernel(file) {
         return run_kernel(cmd, file, &source, args.get(2));
     }

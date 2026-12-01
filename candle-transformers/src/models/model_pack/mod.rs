@@ -10,7 +10,8 @@
 //! ```
 //!
 //! A twinned pack has no section: its GGUF part stores each matmul weight as
-//! its KO twin ([`twins`]), so a loader copies every tensor as it is.
+//! its KO twin ([`twins`]), so a loader copies every tensor as it is. A guest
+//! names one with a [`PinnedPack`] ([`pinned`]).
 //!
 //! A GGUF reader opens the file as an ordinary GGUF and never sees the sections
 //! after it. The loaders read the GGUF part through a mapping and the sections
@@ -33,6 +34,7 @@ pub mod keys;
 #[cfg(feature = "cuda")]
 pub mod local;
 pub mod open;
+pub mod pinned;
 pub mod provenance;
 pub mod request;
 #[cfg(feature = "cuda")]
@@ -45,6 +47,7 @@ pub use hub::HubFetch;
 #[cfg(feature = "cuda")]
 pub use local::{local_label, local_rev, LocalFetch};
 pub use open::{ModelPack, SectionRef};
+pub use pinned::{PinnedFile, PinnedPack, PinnedTokenizer};
 pub use provenance::SourceRecord;
 pub use request::{PackFamily, PackRequest, SourceRef};
 #[cfg(feature = "cuda")]
