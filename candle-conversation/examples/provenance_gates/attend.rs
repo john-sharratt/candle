@@ -147,7 +147,7 @@ fn window_queries(
 }
 
 /// `dir`'s captured Q for question `id`, when it holds one.
-fn read_captured(dir: &Path, id: &str) -> anyhow::Result<Option<(ProbeQ, usize)>> {
+pub fn read_captured(dir: &Path, id: &str) -> anyhow::Result<Option<(ProbeQ, usize)>> {
     let path = dir.join(format!("{id}.json"));
     let Ok(text) = fs::read_to_string(&path) else {
         return Ok(None);

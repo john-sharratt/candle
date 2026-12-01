@@ -9,6 +9,9 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::Context;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use candle_conversation::provenance::decode_wide_sigs;
 use candle_conversation::REPROJECT_MAX_PROBE_TOKENS;
 use serde_json::json;
 
@@ -42,15 +45,25 @@ pub fn run(batteries: &[&Path], limit: usize, dir: &Path, daemon: &Daemon) -> an
             Err(e) => return Err(e).context("reaching the daemon"),
         };
         let v: serde_json::Value = serde_json::from_str(&answer).context("parsing the answer")?;
-        let tokens = v["tokens"].as_u64().unwrap_or(0);
+        let tokens = v["tokens"].as_u64().unwrap_or(0) as usize;
+        let question = v["question"].as_u64().unwrap_or(0) as usize;
         anyhow::ensure!(tokens > 0, "{}: the daemon captured no Q", q.id);
+        anyhow::ensure!(
+            tokens >= question,
+            "{}: Q for {tokens} tokens, short of the question's {question}",
+            q.id
+        );
+        let sigs = v["sigs"]
+            .as_str()
+            .and_then(|s| STANDARD.decode(s).ok())
+            .and_then(|b| decode_wide_sigs(&b))
+            .map_or(0, |s| s.len());
         fs::write(&path, &answer).with_context(|| format!("writing {}", path.display()))?;
         println!(
-            "  captured {} ({} of {}): {tokens} tokens, {} the question's",
+            "  captured {} ({} of {}): Q for {tokens} of the turn's {sigs} tokens, {question} the question's",
             q.id,
             i + 1,
             questions.len(),
-            v["question"]
         );
     }
     Ok(())

@@ -68,6 +68,9 @@
 //!   each among its own file and a background of random files, read by real
 //!   attention over their keys and by the scan's signature readings — the
 //!   readings measured on many questions and apart from phase 1.
+//! - **Layer sweep** (`layer-sweep`): the battery's captured raw Q attending
+//!   over its candidates' keys at each of the model's attention layers, each
+//!   layer and group of layers read alone and fused with phase 1 + locks.
 //! - **Capture Q** (`capture-q`): each battery question's raw Q from a
 //!   running daemon's probe, kept for `attend`.
 //! - **Calibration compare** (`cal-compare`): one battery question beside the
@@ -141,6 +144,9 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> capture-q [dir] [questions] --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> layer-sweep [candidates] [questions] [out.csv] [captured Q dir] \
+//!     --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> qk-self [sections] [seed]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> cal-attend [questions] [background files] [seed] [random|scanned] \
@@ -189,6 +195,7 @@ mod lab;
 mod lab_formula;
 mod lab_probes;
 mod lab_runs;
+mod layer_sweep;
 mod layers_gate;
 mod momentum;
 mod momentum_gate;
@@ -441,6 +448,27 @@ fn main() -> anyhow::Result<()> {
         let n = args.get(2).map(|a| a.parse()).transpose()?.unwrap_or(60);
         let seed = args.get(3).map(|a| a.parse()).transpose()?.unwrap_or(1);
         return qk_self::run(&sub, &mut sp, n, seed);
+    }
+    if command == "layer-sweep" {
+        let arg = |i: usize| args.get(i).map(String::as_str);
+        let candidates = arg(2).map(str::parse).transpose()?.unwrap_or(100);
+        let limit = arg(3).map(str::parse).transpose()?.unwrap_or(usize::MAX);
+        let out = PathBuf::from(arg(4).unwrap_or("target/provenance-sample/layer_sweep.csv"));
+        let captured = PathBuf::from(arg(5).unwrap_or("target/provenance-sample/captured-q"));
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return layer_sweep::run(layer_sweep::LayerSweep {
+            batteries: &batteries,
+            limit,
+            candidates,
+            out: &out,
+            captured: &captured,
+            sub: &sub,
+            sp: &mut sp,
+            daemon: daemon()?,
+        });
     }
     if command == "attend" {
         let arg = |i: usize| args.get(i).map(String::as_str);
