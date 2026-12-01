@@ -170,6 +170,21 @@ impl Owner {
         }
     }
 
+    /// Another agent took `key`: when it is the key of the world whose show
+    /// plays here, the show stops here at once, putting nothing back — the
+    /// agent holding the key is its only sender. Two agents a call each
+    /// reached at once can both have taken the key before either heard the
+    /// other; the claims' epochs decide which keeps it, and this is how the
+    /// other learns.
+    pub fn lost(key: &[u8]) {
+        let Some(world) = stage().playing() else {
+            return;
+        };
+        if key == lights_key(&world).as_bytes() && stage().hand_back().is_some() {
+            tracing::info!(world, "the lights are another agent's: this one stops");
+        }
+    }
+
     /// Hand the lights back: stop the show here at once, putting nothing
     /// back, and let the claim go, so the next call is another agent's.
     pub fn hand_back(&self) {
@@ -306,6 +321,69 @@ mod tests {
             .key()
             .unwrap_err()
             .starts_with("the home's key: "));
+    }
+
+    /// **The lights taken by another agent stop here at once**: another
+    /// world's key, or none, changes nothing.
+    #[test]
+    fn lights_taken_elsewhere_stop_here() {
+        use effector_bridge::proto::wiz::SigningKey;
+        use effector_bridge::proto::wiz_sim::{Behaviour, SimBulb};
+        use effector_bridge::show::arrange::Planned;
+        use effector_bridge::show::conductor::When;
+        use effector_bridge::show::light::Light;
+        use effector_bridge::show::stage::{now_ms, Placed};
+        use effector_bridge::show::transition::Transition;
+
+        let sim = SimBulb::start(Behaviour::new("a8bb5000f001")).unwrap();
+        let placed = vec![Placed {
+            light: Light {
+                name: "wiz_f001".into(),
+                angle: 0.0,
+                depth: 0.0,
+                run: "a".into(),
+            },
+            address: sim.addr().to_string(),
+        }];
+        let mut timeline = Timeline::default();
+        let lights: Vec<Light> = placed.iter().map(|p| p.light.clone()).collect();
+        timeline
+            .ask(
+                now_ms(),
+                &Planned {
+                    name: "red".into(),
+                    score: "tempo 120\n1 bar: wash red".into(),
+                    when: When::Now,
+                    repeat: true,
+                    transition: Transition::Cut,
+                },
+                &lights,
+            )
+            .unwrap();
+        let show = Show {
+            world: "harbour".into(),
+            version: 1,
+            lights: placed,
+            timeline,
+            before: None,
+        };
+        stage()
+            .take_on(
+                show,
+                Key::Given(None::<SigningKey>),
+                vec![sim.addr()],
+                |_| {},
+            )
+            .unwrap();
+        Owner::lost(b"lights/moon");
+        Owner::lost(b"conversation/7");
+        assert_eq!(
+            stage().playing().as_deref(),
+            Some("harbour"),
+            "not this show's key"
+        );
+        Owner::lost(b"lights/harbour");
+        assert_eq!(stage().playing(), None, "taken elsewhere: it stops here");
     }
 
     /// **A refusal names the agent holding the lights**, read back by node.
