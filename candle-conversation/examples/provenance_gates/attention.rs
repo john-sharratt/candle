@@ -18,7 +18,7 @@
 //! The dim sets: every dim, and the position-free ones (`nope`) — the rotary
 //! slots of the kernels' dim order zeroed in the query.
 
-use candle::{Device, Tensor};
+use candle::{DType, Device, Tensor};
 
 use crate::qk_score::{HEAD_DIM, N_KV_HEAD};
 
@@ -182,6 +182,131 @@ pub fn attend(queries: &Queries, sections: &[&Keys]) -> candle::Result<FileAttn>
     })
 }
 
+/// Keys a chunk holds, for the chunk prefilter.
+pub const CHUNK: usize = 32;
+
+/// A file's 32-token chunks as a prefilter reads them, every dim, averaged
+/// over the layer-heads, per query token: `[chunk][query token]`.
+///
+/// - `centroid`: the query's logit against the chunk's mean key — the mean of
+///   its keys' logits, so one dot product per chunk where the full read takes
+///   32.
+/// - `sign`: the chunk's best key by `sign(q)·sign(k)` — a popcount, no
+///   multiply.
+/// - `best`: the chunk's best key by its true logit, scaled `1/√d` — what an
+///   exact read of the chunk finds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChunkScores {
+    pub n: usize,
+    pub chunks: usize,
+    pub centroid: Vec<f32>,
+    pub sign: Vec<f32>,
+    pub best: Vec<f32>,
+}
+
+/// `queries` against a file's `sections`, chunk by chunk.
+pub fn chunk_scores(queries: &Queries, sections: &[&Keys]) -> candle::Result<ChunkScores> {
+    let n = queries.n;
+    let scale = 1.0 / (HEAD_DIM as f32).sqrt();
+    let (mut centroid, mut sign, mut best) = (Vec::new(), Vec::new(), Vec::new());
+    let mut chunks = 0usize;
+    for keys in sections {
+        let t = keys.tokens;
+        if t == 0 {
+            continue;
+        }
+        let c = t.div_ceil(CHUNK);
+        let at = chunks * n;
+        chunks += c;
+        centroid.resize(chunks * n, 0f32);
+        sign.resize(chunks * n, 0f32);
+        best.resize(chunks * n, 0f32);
+        for lh in 0..LH {
+            let q = &queries.full[lh];
+            let logits: Vec<Vec<f32>> = q.matmul(&keys.per_lh[lh])?.to_vec2()?;
+            let k_sign = keys.per_lh[lh]
+                .ge(0f32)?
+                .to_dtype(DType::F32)?
+                .affine(2.0, -1.0)?;
+            let q_sign = q.ge(0f32)?.to_dtype(DType::F32)?.affine(2.0, -1.0)?;
+            let agree: Vec<Vec<f32>> = q_sign.matmul(&k_sign)?.to_vec2()?;
+            for i in 0..n {
+                for ci in 0..c {
+                    let r = ci * CHUNK..((ci + 1) * CHUNK).min(t);
+                    let len = r.len() as f32;
+                    let row = &logits[i][r.clone()];
+                    let mean = row.iter().sum::<f32>() / len;
+                    let top = row.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                    let s = agree[i][r]
+                        .iter()
+                        .copied()
+                        .fold(f32::NEG_INFINITY, f32::max);
+                    let o = at + ci * n + i;
+                    centroid[o] += mean * scale / LH as f32;
+                    best[o] += top * scale / LH as f32;
+                    sign[o] += s / LH as f32;
+                }
+            }
+        }
+    }
+    Ok(ChunkScores {
+        n,
+        chunks,
+        centroid,
+        sign,
+        best,
+    })
+}
+
+/// How the prefilter ranks chunks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Prefilter {
+    Centroid,
+    Sign,
+}
+
+/// Each of `pool`'s files' value per query token when each query token reads
+/// only the `keep` chunks of the whole pool its prefilter ranks highest: the
+/// best of those chunks' best keys that the file holds, or `None` when none
+/// of them is its. `[file][query token]`.
+pub fn prefiltered(pool: &[&ChunkScores], by: Prefilter, keep: usize) -> Vec<Vec<Option<f32>>> {
+    let Some(n) = pool.first().map(|f| f.n) else {
+        return Vec::new();
+    };
+    // One column a query token, `[query token][file]`, then laid file-major.
+    let columns: Vec<Vec<Option<f32>>> = (0..n)
+        .map(|i| {
+            let mut column: Vec<Option<f32>> = vec![None; pool.len()];
+            let mut ranked: Vec<(f32, usize, usize)> = pool
+                .iter()
+                .enumerate()
+                .flat_map(|(fi, f)| {
+                    (0..f.chunks).map(move |c| {
+                        let s = match by {
+                            Prefilter::Centroid => f.centroid[c * n + i],
+                            Prefilter::Sign => f.sign[c * n + i],
+                        };
+                        (s, fi, c)
+                    })
+                })
+                .collect();
+            let keep = keep.min(ranked.len());
+            if keep < ranked.len() {
+                ranked.select_nth_unstable_by(keep, |a, b| b.0.total_cmp(&a.0));
+            }
+            for &(_, fi, c) in &ranked[..keep] {
+                let v = pool[fi].best[c * n + i];
+                let o = &mut column[fi];
+                *o = Some(o.map_or(v, |x: f32| x.max(v)));
+            }
+            column
+        })
+        .collect();
+    (0..pool.len())
+        .map(|fi| columns.iter().map(|c| c[fi]).collect())
+        .collect()
+}
+
 /// What a file's mass is read over: its dim set, temperature and the
 /// layer-heads averaged.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -252,6 +377,26 @@ pub fn aggregate(values: &[f32], agg: Agg) -> f32 {
     }
 }
 
+/// `values` (`[file][query token]`) standardised per query token across the
+/// files: each token's values less their mean, over their standard
+/// deviation. A query token that meets every file alike — chat framing, a
+/// function word — then counts for nothing, and one that singles a file out
+/// counts by how far. A token whose values do not vary reads 0 everywhere.
+pub fn standardise_tokens(values: &mut [Vec<f32>]) {
+    let Some(n) = values.first().map(Vec::len) else {
+        return;
+    };
+    let files = values.len() as f32;
+    for i in 0..n {
+        let mean = values.iter().map(|v| v[i]).sum::<f32>() / files;
+        let var = values.iter().map(|v| (v[i] - mean).powi(2)).sum::<f32>() / files;
+        let sd = var.sqrt();
+        for v in values.iter_mut() {
+            v[i] = if sd > 0.0 { (v[i] - mean) / sd } else { 0.0 };
+        }
+    }
+}
+
 /// Each of `pool`'s files' attention mass under `r`, averaged over query
 /// tokens and layer-heads.
 pub fn masses(pool: &[&FileAttn], r: Reading) -> Vec<f32> {
@@ -281,6 +426,37 @@ mod tests {
             q[lh * HEAD_DIM + d] = 1.0;
         }
         Queries::new(&q, 1).unwrap()
+    }
+
+    /// **A chunk's centroid logit is its keys' mean logit, its best its
+    /// hardest key's; the prefilter reads only the chunks it keeps.** One key
+    /// of 16 along the query's dim at token 3 of 40 on layer-head 0: chunk 0
+    /// reads a centroid of (16 / 32) / 16 / 4 and a best of 16 / 16 / 4; chunk
+    /// 1 reads nothing. Kept to one chunk over this file and an empty one, the
+    /// file holding it reads its best and the other nothing.
+    #[test]
+    fn a_chunks_centroid_is_its_mean_logit() {
+        let a = keys(&[(3, 40, 16.0)], 40);
+        let empty = keys(&[], 40);
+        let s = chunk_scores(&query(40), &[&a]).unwrap();
+        assert_eq!(s.chunks, 2);
+        assert_eq!(s.centroid, vec![0.0078125, 0.0]);
+        assert_eq!(s.best, vec![0.25, 0.0]);
+        let e = chunk_scores(&query(40), &[&empty]).unwrap();
+        assert_eq!(
+            prefiltered(&[&s, &e], Prefilter::Centroid, 1),
+            vec![vec![Some(0.25)], vec![None]]
+        );
+    }
+
+    /// **Standardising a query token removes what it gives every file
+    /// alike.** Token 0 reads 1, 3 over two files (mean 2, sd 1): −1, 1.
+    /// Token 1 reads 5 for both: 0.
+    #[test]
+    fn standardising_removes_what_a_token_gives_every_file() {
+        let mut v = vec![vec![1.0, 5.0], vec![3.0, 5.0]];
+        standardise_tokens(&mut v);
+        assert_eq!(v, vec![vec![-1.0, 0.0], vec![1.0, 0.0]]);
     }
 
     /// **A top-k aggregate is the mean of the k largest**; a mean, of all.

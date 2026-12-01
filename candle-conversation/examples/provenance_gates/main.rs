@@ -64,6 +64,10 @@
 //! - **Query–key self-check** (`qk-self`): sampled sections' own stored
 //!   query signs attended over a pool of sections, whether each draws to its
 //!   own keys — that stored queries and keys are read in one space.
+//! - **Calibration attend** (`cal-attend`): sampled calibration questions,
+//!   each among its own file and a background of random files, read by real
+//!   attention over their keys and by the scan's signature readings — the
+//!   readings measured on many questions and apart from phase 1.
 //! - **Capture Q** (`capture-q`): each battery question's raw Q from a
 //!   running daemon's probe, kept for `attend`.
 //! - **Calibration compare** (`cal-compare`): one battery question beside the
@@ -139,6 +143,9 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> qk-self [sections] [seed]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> cal-attend [questions] [background files] [seed] \
+//!     --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> momentum [candidates] [questions] [out.csv] --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> region-profile <question id> <needle> --daemon <url> --node <hex>
@@ -163,6 +170,7 @@ mod background;
 mod battery_common;
 mod battery_sample;
 mod boilerplate;
+mod cal_attend;
 mod cal_compare;
 mod calibration_cut;
 mod capture_q;
@@ -416,6 +424,13 @@ fn main() -> anyhow::Result<()> {
             sp: &mut sp,
             daemon: daemon()?,
         });
+    }
+    if command == "cal-attend" {
+        let arg = |i: usize| args.get(i).map(String::as_str);
+        let n = arg(2).map(str::parse).transpose()?.unwrap_or(150);
+        let background = arg(3).map(str::parse).transpose()?.unwrap_or(99);
+        let seed = arg(4).map(str::parse).transpose()?.unwrap_or(1);
+        return cal_attend::run(&sub, &mut sp, n, background, seed, daemon()?);
     }
     if command == "qk-self" {
         let n = args.get(2).map(|a| a.parse()).transpose()?.unwrap_or(60);

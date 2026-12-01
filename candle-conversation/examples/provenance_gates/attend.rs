@@ -40,7 +40,8 @@ use rayon::prelude::*;
 use serde::Deserialize;
 
 use crate::attention::{
-    aggregate, attend, token_values, Agg, FileAttn, Keys, Kind, Queries, Reading, DIMS, LH, TEMPS,
+    aggregate, attend, chunk_scores, prefiltered, standardise_tokens, token_values, Agg,
+    ChunkScores, FileAttn, Keys, Kind, Prefilter, Queries, Reading, CHUNK, DIMS, LH, TEMPS,
 };
 use crate::battery_sample::{is_answer, probe_parts, read_questions, Part};
 use crate::fusion::{hit_rates, Candidate};
@@ -70,15 +71,26 @@ enum Read {
     Max,
 }
 
-/// How the query tokens' values become one.
-const AGGS: [(&str, Agg); 3] = [
-    ("mean", Agg::Mean),
-    ("top3", Agg::Top(3)),
-    ("top1", Agg::Top(1)),
+/// How the query tokens' values become one, and whether each token is first
+/// standardised across the pool's files ([`standardise_tokens`]).
+const AGGS: [(&str, Agg, bool); 6] = [
+    ("mean", Agg::Mean, false),
+    ("top3", Agg::Top(3), false),
+    ("top1", Agg::Top(1), false),
+    ("z-mean", Agg::Mean, true),
+    ("z-top3", Agg::Top(3), true),
+    ("z-top1", Agg::Top(1), true),
 ];
 
 /// Readings shown per column; every one is in the CSV.
 const TOP_SHOWN: usize = 8;
+
+/// Chunks each query token keeps under the prefilter, of the whole pool's.
+const PREFILTER_KEEPS: [usize; 6] = [4, 16, 64, 256, 1024, usize::MAX];
+
+/// A query token's value for a file none of whose chunks it kept: below any
+/// logit.
+const UNREAD: f32 = -1.0e6;
 
 /// A question's captured Q as the probe-q route answers it.
 #[derive(Deserialize)]
@@ -254,6 +266,7 @@ pub fn run(a: Attend) -> anyhow::Result<()> {
         *tokens_of.entry(s.path.as_str()).or_default() += s.tokens;
     }
     let mut attn: Vec<Option<FileAttn>> = vec![None; jobs.len()];
+    let mut chunked: Vec<Option<ChunkScores>> = vec![None; jobs.len()];
     let (mut read_s, mut score_s, mut failed) = (0f64, 0f64, 0usize);
     let mut buf = Vec::new();
     for (b, batch) in files.chunks(KEY_BATCH).enumerate() {
@@ -288,18 +301,23 @@ pub fn run(a: Attend) -> anyhow::Result<()> {
             .flatten()
             .copied()
             .collect();
-        let done: Vec<(usize, FileAttn)> = batch_jobs
+        let done: Vec<(usize, FileAttn, ChunkScores)> = batch_jobs
             .par_iter()
             .map(|&j| {
                 let (qi, k) = jobs[j];
                 let secs = of_file
                     .get(rows[qi][k].0.as_str())
                     .map_or(&[][..], Vec::as_slice);
-                Ok((j, attend(&queries[qi], secs)?))
+                Ok((
+                    j,
+                    attend(&queries[qi], secs)?,
+                    chunk_scores(&queries[qi], secs)?,
+                ))
             })
             .collect::<candle::Result<_>>()?;
-        for (j, f) in done {
+        for (j, f, c) in done {
             attn[j] = Some(f);
+            chunked[j] = Some(c);
         }
         score_s += t.elapsed().as_secs_f64();
         if b % 20 == 0 {
@@ -317,11 +335,11 @@ pub fn run(a: Attend) -> anyhow::Result<()> {
     );
 
     // Every reading, every pool.
-    let mut readings: Vec<(String, Read, Agg, Reading)> = Vec::new();
+    let mut readings: Vec<(String, Read, (Agg, bool), Reading)> = Vec::new();
     for dims in 0..DIMS {
         let dn = if dims == 0 { "all" } else { "nope" };
         for (ln, lhs) in LAYER_SETS {
-            for (an, agg) in AGGS {
+            for (an, agg, z) in AGGS {
                 for (ti, temp) in TEMPS.iter().enumerate() {
                     let r = Reading {
                         dims,
@@ -332,13 +350,13 @@ pub fn run(a: Attend) -> anyhow::Result<()> {
                         readings.push((
                             format!("{kn} {ln} {dn} {an} t×{temp}"),
                             Read::Tokens(kind),
-                            agg,
+                            (agg, z),
                             r,
                         ));
                     }
                 }
                 let r = Reading { dims, temp: 0, lhs };
-                readings.push((format!("max {ln} {dn} {an}"), Read::Max, agg, r));
+                readings.push((format!("max {ln} {dn} {an}"), Read::Max, (agg, z), r));
             }
         }
     }
@@ -396,12 +414,12 @@ pub fn run(a: Attend) -> anyhow::Result<()> {
         );
         let results: Vec<(&String, [Vec<f32>; 3])> = readings
             .par_iter()
-            .map(|(name, read, agg, r)| {
+            .map(|(name, read, (agg, z), r)| {
                 let per: Vec<Vec<Candidate>> = (0..questions.len())
                     .map(|qi| {
                         let files: Vec<&FileAttn> =
                             pools[qi].iter().filter_map(|&j| attn[j].as_ref()).collect();
-                        let values: Vec<Vec<f32>> = match read {
+                        let mut values: Vec<Vec<f32>> = match read {
                             Read::Tokens(kind) => token_values(&files, *kind, *r),
                             Read::Max => files
                                 .iter()
@@ -418,6 +436,9 @@ pub fn run(a: Attend) -> anyhow::Result<()> {
                                 })
                                 .collect(),
                         };
+                        if *z {
+                            standardise_tokens(&mut values);
+                        }
                         let at: HashMap<usize, f32> = pools[qi]
                             .iter()
                             .copied()
@@ -469,6 +490,72 @@ pub fn run(a: Attend) -> anyhow::Result<()> {
                     pct(&r[1]),
                     pct(&r[2])
                 );
+            }
+        }
+
+        // The chunk prefilter: each query token reads exactly only the chunks
+        // of the pool its prefilter ranks highest; a file reads the best key
+        // of those it holds, over the top 3 query tokens. Unbounded, it is
+        // the hardest-key reading over every chunk.
+        let pool_chunks: usize = pools
+            .iter()
+            .flatten()
+            .filter_map(|&j| chunked[j].as_ref())
+            .map(|c| c.chunks)
+            .sum::<usize>()
+            / questions.len().max(1);
+        println!(
+            "  chunk prefilter (≈{pool_chunks} chunks a question; a query token reads its kept chunks' {CHUNK} keys each):"
+        );
+        for (pn, by) in [("centroid", Prefilter::Centroid), ("sign", Prefilter::Sign)] {
+            for keep in PREFILTER_KEEPS {
+                let per: Vec<Vec<Candidate>> = (0..questions.len())
+                    .map(|qi| {
+                        let files: Vec<&ChunkScores> = pools[qi]
+                            .iter()
+                            .filter_map(|&j| chunked[j].as_ref())
+                            .collect();
+                        let values = prefiltered(&files, by, keep);
+                        let at: HashMap<usize, f32> = pools[qi]
+                            .iter()
+                            .copied()
+                            .zip(values.iter().map(|v| {
+                                let v: Vec<f32> = v.iter().map(|x| x.unwrap_or(UNREAD)).collect();
+                                aggregate(&v, Agg::Top(3))
+                            }))
+                            .collect();
+                        base(qi, &|j| at[&j])
+                    })
+                    .collect();
+                let alone = hit_rates(&per, &[3], &[1, 5, 10]);
+                let p1 = hit_rates(&per, &[0, 3], &[1, 5, 10]);
+                let locked = hit_rates(&per, &[0, 1, 2, 3], &[1, 5, 10]);
+                let read = keep.saturating_mul(CHUNK).min(pool_chunks * CHUNK);
+                let kept = if keep == usize::MAX {
+                    "all".to_string()
+                } else {
+                    keep.to_string()
+                };
+                println!(
+                    "    {pn:<8} keep {kept:>5} ({:>6.2}% of keys read exactly)  alone {}   + p1 {}   + p1 + locks {}",
+                    100.0 * read as f64 / (pool_chunks * CHUNK).max(1) as f64,
+                    pct(&alone),
+                    pct(&p1),
+                    pct(&locked)
+                );
+                writeln!(
+                    w,
+                    "{pool},{per_question},prefilter {pn} keep {kept},{},{},{},{},{},{},{},{},{}",
+                    alone[0],
+                    alone[1],
+                    alone[2],
+                    p1[0],
+                    p1[1],
+                    p1[2],
+                    locked[0],
+                    locked[1],
+                    locked[2]
+                )?;
             }
         }
     }
