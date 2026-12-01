@@ -402,6 +402,37 @@ questions, each set at its best reading:
   when fused. The groups are scored apart already (late fusion), so L15's group should carry
   more weight than L43's and L47's, not an equal share.
 
+### 5.4 What a signature could keep beside the signs
+
+`layer-sweep … L15 forms` compares query forms built from L15's raw Q, per head vector, all
+against L15's keys on one pool. `m` is the vector's mean |q_d|. The forms:
+- **sign:** ±1.
+- **sign·norm:** ±m, one magnitude a vector.
+- **ternary τ:** ±1 where |q_d| ≥ τm, else 0: a second bit marking the dims that count.
+- **ternary·norm:** the ternary form times m.
+- **two-level τ:** ±2m where |q_d| ≥ τm, else ±m: two magnitudes a dim, still 2 bits.
+
+| L15 query form | bits/dim | pool 100: alone | pool 100: + phase 1 + locks | pool 30: alone |
+|---|---|---|---|---|
+| raw (F16) | 16 | 11/23/41% | 36/59/66% | 18/43/61% |
+| sign | 1 | 4/27/39% | 27/50/64% | 9/43/59% |
+| sign·norm | 1 + one scalar | 5/27/39% | 29/54/64% | 12/43/59% |
+| ternary τ0.5 | 2 | 7/25/38% | 27/55/66% | 14/43/61% |
+| ternary τ1 | 2 | 9/21/32% | 32/50/66% | 12/41/59% |
+| ternary τ1.5 | 2 | 5/21/32% | 29/55/64% | 9/34/57% |
+| **two-level τ1** | **2** | 5/30/39% | **38/55/66%** | **20/50/59%** |
+| **two-level τ1.5** | **2** | 7/29/36% | **36/59/66%** | 14/45/61% |
+| baseline: phase 1 + locks | | | 29/48/61% | |
+
+- **Two magnitudes a dim recover the raw Q.** Two-level at τ1.5 fuses to 36/59/66%, as raw F16
+  does, at 2 bits a dim against 16. τ1 trades a little top 5 for top 1 (38%).
+- **One magnitude a vector barely helps.** A scalar on the vector changes no ranking within a
+  query token, and the readings that work best hardly aggregate across tokens.
+- **Masking the small dims (ternary) helps a little at low τ and hurts at high τ.** The small
+  dims carry information; two levels keep them, weighted down.
+- Neighbouring rows differ by 1–2 points, within the noise of 56 questions. The order holds
+  across thresholds and both pools: two-level ≈ raw > ternary > sign·norm ≈ sign.
+
 ## 6. Reproduction
 
 ```bash

@@ -74,6 +74,9 @@
 //! - **Scan by attention** (`scan-attend`): one layer's query (raw or its
 //!   signs) against every file's keys at that layer, as phase 1 by recall
 //!   and fused with the scan, then phase 2 on each phase 1's top 100.
+//! - **Reverse attention** (`reverse-attend`): every file's stored content
+//!   `sign(Q)` against the question's captured keys — no key read from disk —
+//!   judged as phase 1 and phase 2.
 //! - **Capture Q** (`capture-q`): each battery question's raw Q from a
 //!   running daemon's probe, kept for `attend`.
 //! - **Calibration compare** (`cal-compare`): one battery question beside the
@@ -148,10 +151,13 @@
 //!     <workspace dir> capture-q [dir] [questions] --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> layer-sweep [candidates] [questions] [out.csv] [captured Q dir] \
-//!     [all|L<n>] [raw|sign] \
+//!     [all|L<n>] [raw|sign|forms] \
 //!     --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> scan-attend [L<n>] [raw|sign] [questions] [captured Q dir] \
+//!     --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> reverse-attend [questions] [captured Q+K dir] [seed] \
 //!     --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> qk-self [sections] [seed]
@@ -219,6 +225,7 @@ mod regions;
 mod remote_gallery;
 mod rerank;
 mod retrieval;
+mod reverse_attend;
 mod rules;
 mod sample_gate;
 mod scan_attend;
@@ -226,6 +233,7 @@ mod scan_loop;
 mod stats;
 mod sweep;
 mod thinking_gate;
+mod whole_kind;
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -457,6 +465,24 @@ fn main() -> anyhow::Result<()> {
         let seed = args.get(3).map(|a| a.parse()).transpose()?.unwrap_or(1);
         return qk_self::run(&sub, &mut sp, n, seed);
     }
+    if command == "reverse-attend" {
+        let arg = |i: usize| args.get(i).map(String::as_str);
+        let limit = arg(2).map(str::parse).transpose()?.unwrap_or(56);
+        let captured = PathBuf::from(arg(3).unwrap_or("target/provenance-sample/captured-qk"));
+        let seed = arg(4).map(str::parse).transpose()?.unwrap_or(1);
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return reverse_attend::run(reverse_attend::ReverseAttend {
+            batteries: &batteries,
+            limit,
+            captured: &captured,
+            seed,
+            sub: &sub,
+            daemon: daemon()?,
+        });
+    }
     if command == "scan-attend" {
         let arg = |i: usize| args.get(i).map(String::as_str);
         let model: usize = arg(2).unwrap_or("L15").trim_start_matches('L').parse()?;
@@ -498,10 +524,11 @@ fn main() -> anyhow::Result<()> {
                 Some((model - 3) / 4)
             }
         };
-        let sign = match arg(7).unwrap_or("raw") {
-            "raw" => false,
-            "sign" => true,
-            other => anyhow::bail!("no query `{other}`: raw or sign"),
+        let (sign, forms) = match arg(7).unwrap_or("raw") {
+            "raw" => (false, false),
+            "sign" => (true, false),
+            "forms" => (false, true),
+            other => anyhow::bail!("no query `{other}`: raw, sign or forms"),
         };
         let batteries = [
             Path::new("zend/examples/dependency_battery/battery.yaml"),
@@ -515,6 +542,7 @@ fn main() -> anyhow::Result<()> {
             captured: &captured,
             layer,
             sign,
+            forms,
             sub: &sub,
             sp: &mut sp,
             daemon: daemon()?,

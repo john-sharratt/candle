@@ -26,7 +26,7 @@ use std::time::Instant;
 use anyhow::Context;
 use candle::{Device, Tensor};
 use candle_conversation::persistence::SubstratePersistence;
-use candle_conversation::provenance::{ProbeQ, WideQSig};
+use candle_conversation::provenance::{ProbeBand, WideQSig};
 use candle_conversation::substrate::Substrate;
 use rayon::prelude::*;
 
@@ -77,7 +77,7 @@ pub struct LayerQueries {
 
 impl LayerQueries {
     /// Tokens `start..start + n` of `q`.
-    pub fn new(q: &ProbeQ, start: usize, n: usize) -> candle::Result<Self> {
+    pub fn new(q: &ProbeBand, start: usize, n: usize) -> candle::Result<Self> {
         let w = q.width();
         let per = (0..q.layers * q.n_kv_head)
             .map(|lh| {
@@ -190,15 +190,128 @@ pub struct LayerSweep<'a> {
     /// Whether the query is the captured Q's signs (±1, as a signature keeps
     /// them) rather than its values.
     pub sign: bool,
+    /// Whether to compare the query forms ([`FORMS`]) on the one named
+    /// layer instead of reading layers.
+    pub forms: bool,
     pub sub: &'a Substrate,
     pub sp: &'a mut SubstratePersistence,
     pub daemon: &'a Daemon,
 }
 
+/// What a query keeps of the raw Q, per head vector — the forms a signature
+/// could store. `m` is the vector's mean |q_d|; `τ` scales it into a
+/// threshold for the dims that count.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum QueryForm {
+    /// The values themselves.
+    Raw,
+    /// ±1: a signature's one bit a dim.
+    Sign,
+    /// ±m: the bits and one magnitude for the vector.
+    SignNorm,
+    /// ±1 where |q_d| ≥ τm, else 0: a second bit a dim marking the dims
+    /// that count, so the near-zero ones' coin-flip signs drop out.
+    Ternary(f32),
+    /// The ternary form times m.
+    TernaryNorm(f32),
+    /// ±2m where |q_d| ≥ τm, else ±m: two levels a dim.
+    TwoLevel(f32),
+    /// Four levels a dim, ±m to ±4m, by |q_d| against 0.5m, m and 1.5m: a
+    /// two-bit magnitude beside the sign.
+    FourLevel,
+}
+
+impl QueryForm {
+    /// `v`, one head's vector, in this form.
+    pub fn apply(self, v: &[f32]) -> Vec<f32> {
+        let m = v.iter().map(|x| x.abs()).sum::<f32>() / v.len().max(1) as f32;
+        let s = |x: f32| if x >= 0.0 { 1.0 } else { -1.0 };
+        v.iter()
+            .map(|&x| match self {
+                QueryForm::Raw => x,
+                QueryForm::Sign => s(x),
+                QueryForm::SignNorm => s(x) * m,
+                QueryForm::Ternary(t) => {
+                    if x.abs() >= t * m {
+                        s(x)
+                    } else {
+                        0.0
+                    }
+                }
+                QueryForm::TernaryNorm(t) => {
+                    if x.abs() >= t * m {
+                        s(x) * m
+                    } else {
+                        0.0
+                    }
+                }
+                QueryForm::TwoLevel(t) => s(x) * m * if x.abs() >= t * m { 2.0 } else { 1.0 },
+                QueryForm::FourLevel => {
+                    let a = x.abs();
+                    let level =
+                        1.0 + f32::from(a >= 0.5 * m) + f32::from(a >= m) + f32::from(a >= 1.5 * m);
+                    s(x) * m * level
+                }
+            })
+            .collect()
+    }
+
+    pub fn name(self) -> String {
+        match self {
+            QueryForm::Raw => "raw".into(),
+            QueryForm::Sign => "sign".into(),
+            QueryForm::SignNorm => "sign·norm".into(),
+            QueryForm::Ternary(t) => format!("ternary τ{t}"),
+            QueryForm::TernaryNorm(t) => format!("ternary·norm τ{t}"),
+            QueryForm::TwoLevel(t) => format!("two-level τ{t}"),
+            QueryForm::FourLevel => "four-level".into(),
+        }
+    }
+}
+
+/// The forms a forms run compares: the raw Q and the signs, one magnitude a
+/// vector, the masked forms, then the two-bit codes around the threshold
+/// that kept the raw Q's quality (two-level at τ1–τ1.5), then three bits.
+pub const FORMS: [QueryForm; 10] = [
+    QueryForm::Raw,
+    QueryForm::Sign,
+    QueryForm::SignNorm,
+    QueryForm::Ternary(0.5),
+    QueryForm::TernaryNorm(0.5),
+    QueryForm::TwoLevel(1.0),
+    QueryForm::TwoLevel(1.25),
+    QueryForm::TwoLevel(1.5),
+    QueryForm::TwoLevel(2.0),
+    QueryForm::FourLevel,
+];
+
+/// One layer's band `q` (from [`select`]) as one pseudo-layer per form: each
+/// token's row is every form of every head vector, form-major, so a sweep
+/// over the "layers" compares the forms on one set of keys.
+pub fn as_forms(q: &ProbeBand, forms: &[QueryForm]) -> ProbeBand {
+    let w = q.width();
+    let values = q
+        .values
+        .chunks_exact(w)
+        .flat_map(|row| {
+            forms.iter().flat_map(move |f| {
+                row.chunks_exact(q.head_dim)
+                    .flat_map(move |head| f.apply(head))
+            })
+        })
+        .collect();
+    ProbeBand {
+        layers: q.layers * forms.len(),
+        n_kv_head: q.n_kv_head,
+        head_dim: q.head_dim,
+        values,
+    }
+}
+
 /// `q` cut to KV layer `layer` alone, when one is named, and taken as its
 /// signs (`≥ 0` → +1, else −1, as `WideQSig::from_band` reads a bit) when
 /// `sign`.
-pub fn select(q: &ProbeQ, layer: Option<usize>, sign: bool) -> ProbeQ {
+pub fn select(q: &ProbeBand, layer: Option<usize>, sign: bool) -> ProbeBand {
     let per_layer = q.n_kv_head * q.head_dim;
     let (layers, values): (usize, Vec<f32>) = match layer {
         Some(l) => (
@@ -218,7 +331,7 @@ pub fn select(q: &ProbeQ, layer: Option<usize>, sign: bool) -> ProbeQ {
     } else {
         values
     };
-    ProbeQ {
+    ProbeBand {
         layers,
         n_kv_head: q.n_kv_head,
         head_dim: q.head_dim,
@@ -254,11 +367,22 @@ pub fn run(a: LayerSweep) -> anyhow::Result<()> {
     }
     // The layers read, from KV layer `first`, and the query each takes.
     let first = a.layer.unwrap_or(0);
-    let captures: Vec<(ProbeQ, usize)> = captures
+    anyhow::ensure!(
+        !a.forms || a.layer.is_some(),
+        "a forms run compares the forms on one named layer"
+    );
+    let captures: Vec<(ProbeBand, usize)> = captures
         .iter()
-        .map(|(q, question)| (select(q, a.layer, a.sign), *question))
+        .map(|(q, question)| {
+            let one = select(q, a.layer, a.sign);
+            let q = if a.forms { as_forms(&one, &FORMS) } else { one };
+            (q, *question)
+        })
         .collect();
+    // Layers of the query: real layers, or one pseudo-layer per form.
     let layers = captures[0].0.layers;
+    // Layers of keys read: the forms all read the one named layer.
+    let read_layers = if a.forms { 1 } else { layers };
     println!(
         "{} questions with captured Q at {captured_layers} layers; reading {layers} from KV layer {first}, {}",
         questions.len(),
@@ -342,7 +466,7 @@ pub fn run(a: LayerSweep) -> anyhow::Result<()> {
                         "{}: {total} KV layers",
                         s.path
                     );
-                    read_layer_keys(a.sp, a.sub, s, first..first + layers, &mut buf)
+                    read_layer_keys(a.sp, a.sub, s, first..first + read_layers, &mut buf)
                 });
                 match read {
                     Ok((k, n)) => raw.push((f, k, n)),
@@ -359,7 +483,11 @@ pub fn run(a: LayerSweep) -> anyhow::Result<()> {
         let t = Instant::now();
         let keys: Vec<(&str, LayerKeys)> = raw
             .into_par_iter()
-            .map(|(f, k, n)| Ok((f, LayerKeys::new(&k, layers, n)?)))
+            .map(|(f, k, n)| {
+                // A forms run reads one layer, the same keys for every form.
+                let k = if a.forms { k.repeat(layers) } else { k };
+                Ok((f, LayerKeys::new(&k, layers, n)?))
+            })
             .collect::<candle::Result<_>>()?;
         let mut of_file: HashMap<&str, Vec<&LayerKeys>> = HashMap::new();
         for (f, k) in &keys {
@@ -400,11 +528,24 @@ pub fn run(a: LayerSweep) -> anyhow::Result<()> {
     );
 
     // The layer sets read: each layer alone, then groups.
-    let mut sets: Vec<(String, Vec<usize>)> = (0..layers)
-        .map(|l| (format!("L{}", 4 * (first + l) + 3), vec![l]))
-        .collect();
-    if layers > 2 {
+    let mut sets: Vec<(String, Vec<usize>)> = if a.forms {
+        FORMS
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (format!("L{} {}", 4 * first + 3, f.name()), vec![i]))
+            .collect()
+    } else {
+        (0..layers)
+            .map(|l| (format!("L{}", 4 * (first + l) + 3), vec![l]))
+            .collect()
+    };
+    if !a.forms && layers > 2 {
         sets.push(("top two".into(), vec![layers - 2, layers - 1]));
+        // L15 with the top two: a signature whose first group is L15's own
+        // sign(Q) rather than the fold of the lower layers.
+        if first == 0 && layers > 3 {
+            sets.push(("L15+L43+L47".into(), vec![3, layers - 2, layers - 1]));
+        }
         sets.push(("upper half".into(), (layers / 2..layers).collect()));
         sets.push(("lower half".into(), (0..layers / 2).collect()));
         sets.push(("all layers".into(), (0..layers).collect()));
@@ -533,7 +674,7 @@ mod tests {
     /// two tokens of two layers, layer 1 cut out and signed (0 reads +1).
     #[test]
     fn a_selected_layer_is_its_values_signed_when_asked() {
-        let q = ProbeQ {
+        let q = ProbeBand {
             layers: 2,
             n_kv_head: 1,
             head_dim: 2,
@@ -548,6 +689,39 @@ mod tests {
         assert_eq!(select(&q, None, false), q);
     }
 
+    /// **Each form keeps what it names of a vector.** `[4, −1, 0.5, −2.5]`
+    /// has mean |q| 2: signs ±1; sign·norm ±2; ternary at τ1 keeps the dims
+    /// of |q| ≥ 2; two-level at τ1 doubles them.
+    #[test]
+    fn each_form_keeps_what_it_names() {
+        let v = [4.0, -1.0, 0.5, -2.5];
+        assert_eq!(QueryForm::Raw.apply(&v), v.to_vec());
+        assert_eq!(QueryForm::Sign.apply(&v), vec![1.0, -1.0, 1.0, -1.0]);
+        assert_eq!(QueryForm::SignNorm.apply(&v), vec![2.0, -2.0, 2.0, -2.0]);
+        assert_eq!(QueryForm::Ternary(1.0).apply(&v), vec![1.0, 0.0, 0.0, -1.0]);
+        assert_eq!(
+            QueryForm::TernaryNorm(1.0).apply(&v),
+            vec![2.0, 0.0, 0.0, -2.0]
+        );
+        assert_eq!(
+            QueryForm::TwoLevel(1.0).apply(&v),
+            vec![4.0, -2.0, 2.0, -4.0]
+        );
+        // |q| 4, 1, 0.5, 2.5 against 1, 2, 3: levels 4, 2, 1, 3.
+        assert_eq!(QueryForm::FourLevel.apply(&v), vec![8.0, -4.0, 2.0, -6.0]);
+        // Two forms of a one-head, one-layer band: each token's row is the
+        // forms one after the other.
+        let q = ProbeBand {
+            layers: 1,
+            n_kv_head: 1,
+            head_dim: 4,
+            values: v.to_vec(),
+        };
+        let f = as_forms(&q, &[QueryForm::Raw, QueryForm::Sign]);
+        assert_eq!(f.layers, 2);
+        assert_eq!(f.values, vec![4.0, -1.0, 0.5, -2.5, 1.0, -1.0, 1.0, -1.0]);
+    }
+
     /// **Each layer reads its own keys, and a file's value averages the
     /// heads.** One query token, `+1` on dim 40 at every layer-head; two
     /// layers of one key each, logit 16 / 16 = 1 at layer 0 head 0 and 0
@@ -556,7 +730,7 @@ mod tests {
     #[test]
     fn each_layer_reads_its_own_keys() {
         let layers = 2;
-        let q = ProbeQ {
+        let q = ProbeBand {
             layers,
             n_kv_head: N_KV_HEAD,
             head_dim: HEAD_DIM,
