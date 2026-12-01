@@ -82,7 +82,7 @@ use crate::config::{SamplingConfig, SequenceConfig};
 use crate::error::ConversationError;
 use candle::DType;
 pub use candle_transformers::models::hit_layers::HitPercentiles;
-use candle_transformers::models::qwen_vision::VisionTowerSource;
+use candle_transformers::models::model_pack::PinnedPack;
 pub use candle_transformers::models::rope_schedule::RopePreset;
 pub use candle_transformers::models::selection_strata::{Recent, StrataTokens};
 use std::path::Path;
@@ -504,7 +504,7 @@ pub struct ModelSpec {
     /// (`docs/vision_models.md` §2.2). Naming it registers the vision guest
     /// with the engine, so the model's turns take images; `None` is a model
     /// that reads text alone, whose image turns are refused.
-    pub vision: Option<&'static VisionTowerSource>,
+    pub vision: Option<&'static PinnedPack>,
 }
 
 // ────────────────────────────────────────────────────────────────────────────

@@ -398,8 +398,17 @@ impl Scheduler {
                 }
                 if self.ephemeral_slots.contains(&seal_slot) {
                     let bc = self.session.sequence_block_count(seal_slot.0).unwrap_or(0);
-                    let sigs = self.gather_wide_sigs(seal_slot, (seal_block_from, bc));
-                    self.ephemeral_sigs.insert(seal_slot, sigs);
+                    let range = (seal_block_from, bc);
+                    let sigs = self.gather_wide_sigs(seal_slot, range);
+                    // The raw Q too, when the slot was made to capture it: the
+                    // same blocks, read before anything quantizes them.
+                    let q = self
+                        .ephemeral_q_slots
+                        .contains(&seal_slot)
+                        .then(|| self.gather_probe_q(seal_slot, range))
+                        .flatten();
+                    self.ephemeral_sigs
+                        .insert(seal_slot, ProbeCapture { sigs, q });
                 }
 
                 // Harvest the turn's final belief onto the conversation's parent

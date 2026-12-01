@@ -941,5 +941,7 @@ What this design settled, and where:
   persona webhook.
 - **People without Discord** keep the console, which stays a full way in: it reads and
   writes the same threads.
-- **Out of scope:** Discord voice channels, slash commands, and replaying Discord edits
-  and deletions into the world (§5.2).
+- **Voice channels** are `docs/npcd_discord_voice.md`'s: a character with its own bot
+  joins a call by its own act and speaks there in real time.
+- **Out of scope:** slash commands, and replaying Discord edits and deletions into the
+  world (§5.2).
