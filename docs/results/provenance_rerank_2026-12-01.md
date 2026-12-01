@@ -220,6 +220,14 @@ against the step's new reasoning after that.
 
 ## 8. Phase 2 by the candidates' stored keys
 
+> **Void as measured: the keys were read at the wrong layers.** A section stream holds 13 KV
+> layers: the 12 capture layers, then the MTP draft head's. "The top two" read layer 11 against
+> group 1 and the draft head against group 2. `provenance_gates qk-self` shows the pairing: a
+> section's own query signs draw attention to its own keys first (median rank 1 of 40) at
+> exactly group 1 ↔ KV layer 10 and group 2 ↔ KV layer 11, and at chance at every other layer.
+> The figures below are from the wrong pairing and are kept only as the record of it. The
+> corrected run is in `provenance_attention_2026-12-02.md`.
+
 Phase 1 meets intent with intent: Q signatures against Q signatures. This reads the candidate as
 attention addresses it: the probe's `sign(Q)` against each section's own stored K. It runs on the
 host, from the log, so no VRAM is spent.

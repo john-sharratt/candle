@@ -57,6 +57,15 @@
 //!   over every section, every file ranked, each question's top candidates
 //!   read again by their phase locks and by their stored keys against the
 //!   question's `sign(Q)`, both phases timed, each formula's hit rates.
+//! - **Attend** (`attend`): phase 2 as real attention — each question's
+//!   queries (its signature bits, or its captured Q) softmaxed over every
+//!   key of a pool of candidate files from the log, each file scored by the
+//!   mass it draws, under every pool size, layer set, dim set and temperature.
+//! - **Query–key self-check** (`qk-self`): sampled sections' own stored
+//!   query signs attended over a pool of sections, whether each draws to its
+//!   own keys — that stored queries and keys are read in one space.
+//! - **Capture Q** (`capture-q`): each battery question's raw Q from a
+//!   running daemon's probe, kept for `attend`.
 //! - **Calibration compare** (`cal-compare`): one battery question beside the
 //!   calibration questions of its answer files — their words, and how their
 //!   signatures meet the real question's — against other files' calibrations.
@@ -123,6 +132,13 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> cal-compare <question id> --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> attend [candidates] [questions] [out.csv] [window] [captured Q dir] \
+//!     --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> capture-q [dir] [questions] --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> qk-self [sections] [seed]
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> momentum [candidates] [questions] [out.csv] --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> region-profile <question id> <needle> --daemon <url> --node <hex>
@@ -140,6 +156,8 @@
 //!     --daemon <url> --node <hex>
 
 mod anomaly;
+mod attend;
+mod attention;
 mod attribution;
 mod background;
 mod battery_common;
@@ -147,6 +165,7 @@ mod battery_sample;
 mod boilerplate;
 mod cal_compare;
 mod calibration_cut;
+mod capture_q;
 mod chunk_factor;
 mod codebook;
 mod competitions;
@@ -169,6 +188,7 @@ mod norm_probe;
 mod paper;
 mod phase_lock;
 mod qk_score;
+mod qk_self;
 mod question_cut;
 mod questions_gate;
 mod ranking;
@@ -261,6 +281,24 @@ fn main() -> anyhow::Result<()> {
             Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
         ];
         return battery_sample::run(&batteries, limit, count, seed, &out, daemon()?);
+    }
+    // Capturing Q reads nothing from the substrate either.
+    if command == "capture-q" {
+        let dir = PathBuf::from(
+            args.get(2)
+                .map(String::as_str)
+                .unwrap_or("target/provenance-sample/captured-q"),
+        );
+        let limit = args
+            .get(3)
+            .map(|a| a.parse())
+            .transpose()?
+            .unwrap_or(usize::MAX);
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return capture_q::run(&batteries, limit, &dir, daemon()?);
     }
 
     let t = Instant::now();
@@ -374,6 +412,35 @@ fn main() -> anyhow::Result<()> {
             limit,
             candidates,
             out: &out,
+            sub: &sub,
+            sp: &mut sp,
+            daemon: daemon()?,
+        });
+    }
+    if command == "qk-self" {
+        let n = args.get(2).map(|a| a.parse()).transpose()?.unwrap_or(60);
+        let seed = args.get(3).map(|a| a.parse()).transpose()?.unwrap_or(1);
+        return qk_self::run(&sub, &mut sp, n, seed);
+    }
+    if command == "attend" {
+        let arg = |i: usize| args.get(i).map(String::as_str);
+        let candidates = arg(2).map(str::parse).transpose()?.unwrap_or(300);
+        let limit = arg(3).map(str::parse).transpose()?.unwrap_or(usize::MAX);
+        let out = PathBuf::from(arg(4).unwrap_or("target/provenance-sample/attend.csv"));
+        let window = battery_sample::Part::named(arg(5).unwrap_or("question"))
+            .ok_or_else(|| anyhow::anyhow!("no window `{}`", arg(5).unwrap_or_default()))?;
+        let captured = arg(6).map(PathBuf::from);
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return attend::run(attend::Attend {
+            batteries: &batteries,
+            limit,
+            candidates,
+            out: &out,
+            window,
+            captured: captured.as_deref(),
             sub: &sub,
             sp: &mut sp,
             daemon: daemon()?,

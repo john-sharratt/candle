@@ -3,14 +3,16 @@
 //! A section stream's chunk records are laid `chunk_index = layer ×
 //! chunks_per_layer + chunk`, one record a KV layer's 32-token chunk holding
 //! every head's bands. Its chunks per layer are the records it takes to cover
-//! the section's tokens; its layer count is its records over that. The read
+//! the section's tokens; its layer count is its records over that — the
+//! capture layers, then the MTP draft head's ([`DRAFT_LAYERS`]). The read
 //! groups ([`qk_score::GROUPS`]) are the stack's top two capture layers, so
-//! their records are one run of indices at the end of the stream — read in
+//! their records are one run of indices just below the draft head's — read in
 //! one ranged, stripe-coalesced pass (`read_stream_chunks_batched`), never
 //! mapped, then decoded for every format the arenas store
 //! (`decode_cold_keys`).
 
 use std::collections::HashSet;
+use std::ops::Range;
 
 use anyhow::Context;
 use candle_conversation::persistence::record::ChunkPayload;
@@ -77,40 +79,78 @@ pub fn chunks_per_layer(token_counts: &[u64], tokens: usize) -> Option<usize> {
     None
 }
 
-/// The read groups' keys of one section, `[group][head][token][dim]`, and
-/// its token count — the tokens the records hold, which is the section's own
-/// count when the stream is whole.
-pub fn read_keys(
-    sp: &mut SubstratePersistence,
-    sub: &Substrate,
-    s: &SectionStream,
-    buf: &mut Vec<u8>,
-) -> anyhow::Result<(Vec<f32>, usize)> {
+/// A section stream's chunks per layer and layer count, as its records lay
+/// them out.
+pub fn layout(sub: &Substrate, s: &SectionStream) -> anyhow::Result<(usize, usize)> {
     let stream = sub
         .stream_of(s.stream)
         .with_context(|| format!("{}: no stream", s.path))?;
     let counts: Vec<u64> = stream.chunks.values().map(|l| l.token_count).collect();
     let cpl = chunks_per_layer(&counts, s.tokens)
         .with_context(|| format!("{}: chunks never cover its {} tokens", s.path, s.tokens))?;
+    Ok((cpl, counts.len() / cpl))
+}
+
+/// KV layers a stream holds past its capture layers: the MTP draft head's,
+/// last. Its keys describe the head's speculative continuation, not the
+/// content, and no signature group is folded from it
+/// (`Scheduler::gather_wide_sigs`).
+pub const DRAFT_LAYERS: usize = 1;
+
+/// The read groups' keys of one section, `[group][head][token][dim]`, and
+/// its token count — the stream's top two capture layers, below the draft
+/// head's. `qk-self` measures the pairing: each group's own section ranks
+/// first by attention at exactly these layers and at chance at every other.
+pub fn read_keys(
+    sp: &mut SubstratePersistence,
+    sub: &Substrate,
+    s: &SectionStream,
+    buf: &mut Vec<u8>,
+) -> anyhow::Result<(Vec<f32>, usize)> {
+    let (_, layers) = layout(sub, s)?;
     anyhow::ensure!(
-        counts.len().is_multiple_of(cpl),
-        "{}: {} records are not whole layers of {cpl}",
-        s.path,
-        counts.len()
+        layers >= GROUPS.len() + DRAFT_LAYERS,
+        "{}: {layers} layers",
+        s.path
     );
-    let layers = counts.len() / cpl;
-    anyhow::ensure!(layers >= GROUPS.len(), "{}: {layers} layers", s.path);
-    let first = (layers - GROUPS.len()) * cpl;
-    let read =
-        sp.read_stream_chunks_batched(sub, s.stream, first as u64..(layers * cpl) as u64, buf)?;
+    let top = layers - DRAFT_LAYERS;
+    read_layer_keys(sp, sub, s, top - GROUPS.len()..top, buf)
+}
+
+/// One section's keys at KV layers `layers`, `[layer][head][token][dim]`,
+/// and its token count — the tokens the records hold, which is the section's
+/// own count when the stream is whole.
+pub fn read_layer_keys(
+    sp: &mut SubstratePersistence,
+    sub: &Substrate,
+    s: &SectionStream,
+    layers: Range<usize>,
+    buf: &mut Vec<u8>,
+) -> anyhow::Result<(Vec<f32>, usize)> {
+    let stream = sub
+        .stream_of(s.stream)
+        .with_context(|| format!("{}: no stream", s.path))?;
+    let counts: Vec<u64> = stream.chunks.values().map(|l| l.token_count).collect();
+    let (cpl, total) = layout(sub, s)?;
     anyhow::ensure!(
-        read.len() == GROUPS.len() * cpl,
+        counts.len() == cpl * total && layers.end <= total,
+        "{}: {} records are not {total} whole layers of {cpl}, or hold no layer {}",
+        s.path,
+        counts.len(),
+        layers.end - 1
+    );
+    let n_layers = layers.len();
+    let first = layers.start * cpl;
+    let read =
+        sp.read_stream_chunks_batched(sub, s.stream, first as u64..(layers.end * cpl) as u64, buf)?;
+    anyhow::ensure!(
+        read.len() == n_layers * cpl,
         "{}: read {} of {} records",
         s.path,
         read.len(),
-        GROUPS.len() * cpl
+        n_layers * cpl
     );
-    let mut out = vec![0f32; GROUPS.len() * N_KV_HEAD * s.tokens * HEAD_DIM];
+    let mut out = vec![0f32; n_layers * N_KV_HEAD * s.tokens * HEAD_DIM];
     for (g, layer) in read.chunks(cpl).enumerate() {
         let mut at = 0usize;
         let layer_counts = &counts[first + g * cpl..first + (g + 1) * cpl];

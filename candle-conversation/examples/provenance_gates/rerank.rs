@@ -65,7 +65,7 @@ const LOCK_WINDOWS: [Part; 2] = [Part::Question, Part::Thinking];
 
 /// Each file's phase-1 score for each question: its best section's sum, over
 /// the windows, of raw ÷ √(window signatures).
-fn phase_one(
+pub fn phase_one(
     daemon: &Daemon,
     agent: &ureq::Agent,
     probes: &[Probe],
