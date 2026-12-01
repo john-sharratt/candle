@@ -215,6 +215,7 @@ mod momentum_gate;
 mod norm_probe;
 mod paper;
 mod phase_lock;
+mod q_stats;
 mod qk_score;
 mod qk_self;
 mod question_cut;
@@ -330,6 +331,15 @@ fn main() -> anyhow::Result<()> {
             Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
         ];
         return capture_q::run(&batteries, limit, &dir, daemon()?);
+    }
+    // The captured Q's statistics read only the captures.
+    if command == "q-stats" {
+        let dir = PathBuf::from(
+            args.get(2)
+                .map(String::as_str)
+                .unwrap_or("target/provenance-sample/captured-q"),
+        );
+        return q_stats::run(&dir);
     }
 
     let t = Instant::now();
