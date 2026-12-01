@@ -118,6 +118,8 @@ pub struct Asked<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub question: usize,
+    /// The question's signature count: how many probe tokens its scan fused.
+    pub sigs: usize,
     pub own_section: u64,
     pub own_path: String,
     pub section: u64,
@@ -129,8 +131,9 @@ pub struct Row {
 impl Row {
     fn csv(&self) -> String {
         format!(
-            "{},{},{},{},{},{},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{}",
             self.question,
+            self.sigs,
             self.own_section,
             quoted(&self.own_path),
             self.section,
@@ -161,6 +164,7 @@ pub fn rows(
         for (j, (id, path)) in sections.iter().enumerate() {
             out.push(Row {
                 question: first + i,
+                sigs: a.sigs.len(),
                 own_section: a.section,
                 own_path: a.path.clone(),
                 section: *id,
@@ -223,7 +227,7 @@ pub fn run(
     let mut w = fs::File::create(out).with_context(|| format!("creating {}", out.display()))?;
     writeln!(
         w,
-        "question,own_section,own_path,section,path,raw,band,own_file,own_section_hit"
+        "question,sigs,own_section,own_path,section,path,raw,band,own_file,own_section_hit"
     )?;
     let (mut written, mut own_raw, mut other_raw) = (0usize, Vec::new(), Vec::new());
     for (b, batch) in questions.chunks(BATCH).enumerate() {
@@ -336,8 +340,8 @@ mod tests {
         let scores = vec![(vec![1.0, 5.0, 0.0], vec![100.0, 900.0, 0.0])];
         let r = rows(10, &asked, &sections, &scores);
         assert_eq!(r.len(), 3);
-        assert_eq!(r[1].csv(), "10,2,\"a.rs\",2,\"a.rs\",5,900,1,1");
-        assert_eq!(r[0].csv(), "10,2,\"a.rs\",1,\"a.rs\",1,100,1,0");
-        assert_eq!(r[2].csv(), "10,2,\"a.rs\",9,\"b.rs\",0,0,0,0");
+        assert_eq!(r[1].csv(), "10,0,2,\"a.rs\",2,\"a.rs\",5,900,1,1");
+        assert_eq!(r[0].csv(), "10,0,2,\"a.rs\",1,\"a.rs\",1,100,1,0");
+        assert_eq!(r[2].csv(), "10,0,2,\"a.rs\",9,\"b.rs\",0,0,0,0");
     }
 }
