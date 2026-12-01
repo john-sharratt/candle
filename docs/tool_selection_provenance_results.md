@@ -1,7 +1,7 @@
 # Tool-selection provenance — results
 
 **Status:** shipped, 2026-07-06. Live harness: the `belief-*` subcommands of
-`candle-conversation/examples/substrate_inspect.rs` (`belief-eval`, `belief-probe`,
+`candle-conversation/examples/substrate_inspect/` (`belief-eval`, `belief-probe`,
 `belief-dissect`, `belief-sweep`, `belief-decay`) — load-once, model-free, run on CPU against
 the workspace `substrate/substrate.log`. Companion to the idea catalogue in
 [`tool_selection_provenance_ideas.md`](tool_selection_provenance_ideas.md). §§1–22 are the
@@ -63,7 +63,7 @@ labelled code-section corpus.
 > late-fusion + needle gate + `RelLeak` belief above (§23–§24.8). Kept for the record.
 
 **The locked, production-validated mechanism.** Measured 2026-06-28, harness
-`zend/examples/calibrate_alignment.rs` (`S21_ONLY=1 S74=1`). Full detail in [§22](#22-the-pivot--decodedecode-qq-retrieval-the-product-path).
+`zend/examples/calibrate_alignment/` (`S21_ONLY=1 S74=1`). Full detail in [§22](#22-the-pivot--decodedecode-qq-retrieval-the-product-path).
 
 **What it answers:** at the projection boundary, *which past decoded context should be
 pulled into scope?* — blind (no labels, no tuning), from a query the model generates
@@ -732,7 +732,7 @@ $E belief-decay   --chunk 64                # §82: recency decay vs quality wei
 ```
 
 **Research record (§1–§22)** was produced by `zend/examples/tool_provenance_research.rs` and
-`calibrate_alignment.rs`. The former (a coordinate-ascent sweep over the `ScoreConfig` space below)
+`calibrate_alignment/`. The former (a coordinate-ascent sweep over the `ScoreConfig` space below)
 was retired when the design locked; the harness loaded the substrate once (~seconds for 8.5 GB),
 cached all probes + defs in RAM, and ran the reference scorers, family table, oracles, controls,
 confusion, and lock-on simulation in one rayon-parallel pass with a deterministic xorshift seed.
@@ -757,7 +757,7 @@ GCC-PHAT) are the documented §9 extension.
 > **per-probe** — each call on its own, which is the cold-start production path —
 > using §16's *own* code on a single-copy catalog gives **Top-1 ~76 % / Top-5 ~88 %**
 > (d=160 r=32: 75.9 / 87.9, n = 116). This is independently reproduced by
-> `zend/examples/calibrate_alignment.rs` (k-fold per-probe **74 / 84**). The two
+> `zend/examples/calibrate_alignment/` (k-fold per-probe **74 / 84**). The two
 > levers between the figures: **per-tool averaging** buys ~7–14 pt by smoothing
 > call-noise across a tool's calls, and the **second def copy** buys ~5–7 pt of Top-1
 > (item-side CCA rank 186 vs 98). **Read every "90 / 95" in §16 as the per-tool /
@@ -923,7 +923,7 @@ zero approximation and can pay the O(N) cost.
 
 ## 18. The mixture-of-rotations — making the gather map relation-general
 
-**Status:** measured, 2026-06-25. Harness: `zend/examples/calibrate_alignment.rs`
+**Status:** measured, 2026-06-25. Harness: `zend/examples/calibrate_alignment/`
 (load-once, model-free, CPU, against the rebuilt 15 GB substrate carrying the 200-case
 calibration corpus, 99 tool defs, and 217 tool-call probes). This section supersedes the
 "cold-start from generic content" premise of §16.3 and replaces it with a **bank of
@@ -1105,7 +1105,7 @@ tool numbers here use the weaker mean-whole recipe for an apples-to-apples 2×2)
 
 ## 19. Two retrieval modes — the semantic bridge and the copy lane
 
-**Status:** measured, 2026-06-25. Harness: `zend/examples/calibrate_alignment.rs`
+**Status:** measured, 2026-06-25. Harness: `zend/examples/calibrate_alignment/`
 (windowed-probe lanes; production `WhitenedK` for the memory lane). §16–18 built the
 **cross-domain** map (call → definition). This section adds the **second model** the
 codebase already ships — [`WhitenedK`](../candle-conversation/src/provenance/gather/memory.rs),
@@ -1204,7 +1204,7 @@ calls per tool) reaches far more.
 
 ## 20. The calibration model through the tool test — 3-phase parse of the 186 tool conversations
 
-**Status:** measured, 2026-06-26. Harness: `zend/examples/calibrate_alignment.rs`
+**Status:** measured, 2026-06-26. Harness: `zend/examples/calibrate_alignment/`
 (`§20` block). This runs the calibration model through the *tool-routing* eval — route each
 held-out tool **conversation** to its tool's **definition** (call→def, the
 `tool_provenance_research` final test) — but with the tool conversations parsed into the
@@ -1273,7 +1273,7 @@ the call is formed — which is also the moment a gather is most useful (cold, p
 
 ## 21. Back to basics — does raw attention select the definition? The weighted sign-XOR-pop diagnostic
 
-**Status:** measured, **frozen 2026-06-27**. Harness: `zend/examples/calibrate_alignment.rs`
+**Status:** measured, **frozen 2026-06-27**. Harness: `zend/examples/calibrate_alignment/`
 (`§21`–`§31` blocks; run with `S21_ONLY=1 S31=1`, against the 15 GB substrate — 186 tool
 conversations, 93 tool defs, with **live-captured per-token Q** from the decode). **This is a
 single-token diagnostic checkpoint, not a generalization result** — read §21.5 before quoting
@@ -1401,7 +1401,7 @@ the probe at its important dims), so it lands at the bottom of the disagreement 
 
 ## 22. The pivot — decode→decode Q·Q retrieval (the product path)
 
-**Status:** measured 2026-06-28. Harness: `zend/examples/calibrate_alignment.rs`
+**Status:** measured 2026-06-28. Harness: `zend/examples/calibrate_alignment/`
 (`S21_ONLY=1 S73=1` / `S74=1`). 185 tool-call decodes, ~93 tools (~2 instances each),
 chance ≈ **Top-1 0.5 % / Top-5 2.7 %**.
 
@@ -2207,7 +2207,7 @@ unchanged; full test matrix green except the six pre-existing CUDA numeric-band 
 ## 26. The phase lens, measured — and why the corpus, not the lens, is the lever
 
 **Status:** measured 2026-08-31. Harness:
-`candle-conversation/examples/substrate_inspect.rs` (`belief-eval --probe-phase
+`candle-conversation/examples/substrate_inspect/` (`belief-eval --probe-phase
 --gallery-phase`), leave-one-out over the live 766-exemplar tool corpus, 93 tools,
 normalization ON, `min_score 800 / budget 1..4`.
 
