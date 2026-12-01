@@ -74,8 +74,10 @@ use zenj::rekordbox::binary::explain::explain;
 use zenj::rekordbox::binary::sign::sign_block;
 use zenj::rekordbox::binary::{offsets_for, Pe};
 use zenj::rekordbox::collection::Collection;
-use zenj::rekordbox::control::Rekordbox;
+use zenj::rekordbox::control::{put_in, Rekordbox};
+use zenj::rekordbox::mapping::{self, Mapping};
 use zenj::rekordbox::masterdb::{contents, decrypt_to};
+use zenj::rekordbox::process::running;
 use zenj::room::capture;
 use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::{Screens, Shared};
@@ -451,7 +453,10 @@ fn monitor(config: &Config) -> anyhow::Result<()> {
 fn port(config: &Config) -> anyhow::Result<()> {
     let map = Map::load(&config.midi.hands).map_err(|e| anyhow!(e))?;
     let held = service::port(&config.state, &map.port).map_err(|e| anyhow!(e))?;
-    println!("made the {} port", map.port);
+    match held {
+        Some(_) => println!("made the {} port", map.port),
+        None => println!("the {} port stands already", map.port),
+    }
     println!(
         "MIDI outputs: {:?}",
         ports::output_names().map_err(|e| anyhow!(e))?
@@ -602,9 +607,13 @@ fn night(config: Config) -> anyhow::Result<()> {
     let hands_map = Map::load(&config.midi.hands).map_err(|e| anyhow!(e))?;
     // The virtual controller's port, made by zenj and held while it runs.
     let _port = match service::port(&config.state, &hands_map.port) {
-        Ok(p) => {
+        Ok(Some(p)) => {
             tracing::info!(port = %p.name, send = %p.send, "the virtual controller's port is made");
             Some(p)
+        }
+        Ok(None) => {
+            tracing::info!(port = %hands_map.port, "the virtual controller's port stands already");
+            None
         }
         Err(e) => {
             events.push(
@@ -843,12 +852,23 @@ async fn serve(
 
     // rekordbox itself, opened and closed for the house: by Zen's tool, and
     // by the house's mode switch over the gateway's bus.
+    // The ZenJ port's mapping: put in now if rekordbox is closed, and before
+    // every open.
+    let mapping = Mapping {
+        source: config.midi.mapping.clone(),
+        folder: mapping::folder(&config.rekordbox.dir),
+        port: Map::load(&config.midi.hands).map_err(|e| anyhow!(e))?.port,
+    };
+    if !running(EXE) {
+        put_in(&mapping, &events);
+    }
     let rekordbox = Arc::new(Rekordbox::new(
         config.rekordbox.program.clone(),
         EXE,
         live.clone(),
         events.clone(),
         rekordbox_running.clone(),
+        Some(mapping),
     ));
     match fs::read_to_string(&config.zen.key_file) {
         Ok(key) => {

@@ -69,6 +69,8 @@ rekordbox:
 midi:
   flx4: zenj/maps/ddj-flx4.yaml
   hands: zenj/maps/rekordbox-7.yaml
+  # rekordbox's mapping of the ZenJ port, put in before rekordbox opens.
+  mapping: zenj/maps/ZenJ.midi.csv
   lead_ms: 8
   # More ZenJ is asked for on the pads (§6.3): the last two hot-cue pads of
   # a deck held together.

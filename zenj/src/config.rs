@@ -81,6 +81,10 @@ pub struct MidiCfg {
     pub flx4: PathBuf,
     /// The virtual controller's (`maps/rekordbox-7.yaml`).
     pub hands: PathBuf,
+    /// rekordbox's mapping of the virtual controller's port
+    /// (`maps/ZenJ.midi.csv`), put in before rekordbox opens
+    /// (`rekordbox::mapping`).
+    pub mapping: PathBuf,
     /// How far ahead of the beat a move is sent, for the MIDI path.
     #[serde(default = "default_lead")]
     pub lead_ms: f64,

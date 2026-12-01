@@ -315,7 +315,14 @@ impl Runtime {
         match self.reach_terminal(hosted, &name).await {
             Ok(terminal) => {
                 hosted.with_sim(|s| s.terminals.connect(body, &terminal.name));
-                (true, hosted.sim(|s| welcome(&terminal, s)))
+                let welcomed = hosted.sim(|s| welcome(&terminal, s));
+                match terminal.kind {
+                    Kind::Decks => (
+                        true,
+                        format!("{welcomed}\n\n{}", self.decks_connected().await),
+                    ),
+                    _ => (true, welcomed),
+                }
             }
             Err(why) => (false, why),
         }

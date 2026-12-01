@@ -290,6 +290,7 @@ pub mod fixture {
                     live.clone(),
                     events.clone(),
                     Arc::new(AtomicBool::new(false)),
+                    None,
                 )),
                 live,
                 events,

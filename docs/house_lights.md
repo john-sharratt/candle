@@ -174,6 +174,8 @@ lights are doing is the same for everyone in the house — so the link is the wo
 (`sim::terminals`), not a session's:
 
 - **The decks are a terminal** (`Kind::Decks`, `the decks`, `npcd::authority::decks`, built):
+  connecting to it, a mind's `terminal_connect` and a person's `home_terminal_connect` alike, has
+  `zenj` open rekordbox, so the decks are up for whoever connected, and says how that went;
   `dj_start` has `zenj` open rekordbox (the bus's `dj/rekordbox`) and links the lights to the
   decks; `dj_stop` unlinks them, hands the room back and has `zenj` close rekordbox — which it
   refuses while a deck plays; `dj_status` reads what plays now from the music's feed

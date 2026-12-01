@@ -84,6 +84,17 @@ async fn now_playing(member: &AppMember) -> Result<(Feed, Option<DecksSeen>), St
 }
 
 impl Runtime {
+    /// What connecting to the decks does: rekordbox opened through `zenj`, as
+    /// `dj_start` opens it, so the decks are up for whoever connected. The
+    /// lights follow them only once `dj_start` says so.
+    pub(super) async fn decks_connected(&self) -> String {
+        let opened = ask_decks(self.standing.member().cloned(), "open").await;
+        match opened {
+            Decks::Done(line) => line,
+            other => format!("rekordbox was not opened: {}", decks_line(&other)),
+        }
+    }
+
     /// One of the decks' verbs.
     pub(super) async fn decks(&self, hosted: &Hosted, act: &Act) -> (bool, String) {
         let member: Option<Arc<AppMember>> = self.standing.member().cloned();

@@ -12,7 +12,8 @@ use arc_swap::ArcSwap;
 use tokio::sync::Mutex;
 use tokio::task::spawn_blocking;
 
-use super::process::{close, open, refuse_close};
+use super::mapping::Mapping;
+use super::process::{close, open, refuse_close, running};
 use crate::events::{Events, Kind};
 use crate::live::Live;
 
@@ -49,6 +50,8 @@ pub struct Rekordbox {
     /// close is done, so the lights let go of the bulbs before the house's
     /// own table sets them.
     pub running: Arc<AtomicBool>,
+    /// The ZenJ port's mapping, put in before rekordbox is opened.
+    pub mapping: Option<Mapping>,
     /// One open or close at a time.
     one: Mutex<()>,
 }
@@ -60,6 +63,7 @@ impl Rekordbox {
         live: Arc<ArcSwap<Live>>,
         events: Arc<Events>,
         running: Arc<AtomicBool>,
+        mapping: Option<Mapping>,
     ) -> Rekordbox {
         Rekordbox {
             program,
@@ -67,6 +71,7 @@ impl Rekordbox {
             live,
             events,
             running,
+            mapping,
             one: Mutex::new(()),
         }
     }
@@ -79,9 +84,18 @@ impl Rekordbox {
                 return Err(why);
             }
         }
-        let (program, exe) = (self.program.clone(), self.exe.clone());
+        let (program, exe, mapping) =
+            (self.program.clone(), self.exe.clone(), self.mapping.clone());
+        let events = self.events.clone();
         let done = spawn_blocking(move || match act {
-            Act::Open => open(&program, &exe),
+            Act::Open => {
+                // rekordbox reads its mappings as it starts: the ZenJ port's
+                // is put in while it is still closed.
+                if let Some(m) = mapping.filter(|_| !running(&exe)) {
+                    put_in(&m, &events);
+                }
+                open(&program, &exe)
+            }
             Act::Close { .. } => close(&exe),
         })
         .await
@@ -94,6 +108,29 @@ impl Rekordbox {
             Err(why) => self.events.push(Kind::Fault, why.clone()),
         };
         done
+    }
+}
+
+/// Put `mapping` in, saying so on the record when it changed or failed.
+pub fn put_in(mapping: &Mapping, events: &Events) {
+    match mapping.install() {
+        Ok(true) => {
+            events.push(
+                Kind::Rekordbox,
+                format!(
+                    "the {} port's mapping was put in {}",
+                    mapping.port,
+                    mapping.target().display()
+                ),
+            );
+        }
+        Ok(false) => {}
+        Err(e) => {
+            events.push(
+                Kind::Fault,
+                format!("the {} port's mapping was not put in: {e}", mapping.port),
+            );
+        }
     }
 }
 
@@ -114,6 +151,7 @@ mod tests {
             Arc::new(ArcSwap::from_pointee(live)),
             Arc::new(Events::new()),
             Arc::new(AtomicBool::new(true)),
+            None,
         )
     }
 

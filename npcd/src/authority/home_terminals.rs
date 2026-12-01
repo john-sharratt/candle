@@ -21,7 +21,7 @@ use serde_json::{Map, Value};
 use crate::engine::act::Act;
 use crate::engine::runtime::Runtime;
 use crate::engine::terminal::verbs::{self, verbs};
-use crate::engine::terminal::{welcome, Terminal};
+use crate::engine::terminal::{welcome, Kind, Terminal};
 use crate::engine::tools::by_name;
 use crate::world::Hosted;
 
@@ -78,8 +78,13 @@ impl Runtime {
     ) -> Result<(String, String), String> {
         let hosted = self.home(world)?;
         let t = self.reach_terminal(&hosted, terminal).await?;
+        // Connecting to the decks brings rekordbox up.
+        let opened = match t.kind {
+            Kind::Decks => format!("\n\n{}", self.decks_connected().await),
+            _ => String::new(),
+        };
         let told = format!(
-            "{}\n\n{}",
+            "{}{opened}\n\n{}",
             hosted.sim(|s| welcome(&t, s)),
             verbs::render(&self.home_verbs(&hosted, Some(t.clone())))
         );
