@@ -34,8 +34,10 @@ stripe-coalesced reads (no mapping) and decoded on the CPU for every band format
   - Dims: the position-free dims do as well as all of them.
   - Chunks: a centroid or sign prefilter keeps each query token to 64–256 chunks, 0.06–0.24% of
     the keys read exactly, with no loss (§4).
-- **The raw Q is captured but not deployed.** Its route is on `main`; BlackWorld was reserved
-  all night (§5).
+- **With the raw Q, the middle layers answer the battery (§5.1).** Layer 7 alone beats phase 1
+  (top 5 48% against 38%). Layers 15 and 27, fused with phase 1 + locks, lift 29/50/61% to
+  34–36/54–59/66%. The signatures' own top two layers are among the weakest; the mid layers that
+  answer are folded away in group 0.
 
 ## 1. Method
 
@@ -305,6 +307,59 @@ Two things the raw Q could change:
 - **The magnitudes.** A real logit is dominated by a few large dims; signs weight every dim alike.
 - **The temperature.** At unit temperature the raw Q's own scale applies, where the signs needed
   ×8–×16 to read hard.
+
+### 5.1 With the raw Q, layer by layer
+
+The raw Q route was deployed on the morning of 2026-12-02, once the decks no longer reserved
+BlackWorld. Two changes were needed:
+- `f9e0b15eb`: an open rekordbox no longer reserves BlackWorld.
+- `bb84a466f`: a capture probe leaves its turn native, so the gap does not convert the blocks
+  whose Q it gathers.
+
+`capture-q` then held every token of every battery turn, all 12 attention layers.
+`provenance_gates layer-sweep` reads each question's raw Q against its candidates' keys at each
+of the 12 layers. Each layer is taken alone, and the KV layers' model indices are 3, 7, …, 47. It
+uses the 56 questions, the pool is phase 1's top 100, and each layer is shown at its best of 15
+readings (per key at ×1–×8 or the hardest key, mean, top 3 or top 1 query tokens):
+
+| Layer | alone (top 1/5/10) | + phase 1 + locks |
+|---|---|---|
+| baselines | phase 1 7/38/50% | phase 1 + locks 29/50/61% |
+| L3 | 2/4/7% | 7/30/48% |
+| **L7** | **9/48/61%** | 27/55/62% |
+| L11 | 2/21/34% | 21/43/59% |
+| **L15** | 11/23/45% | **36/59/66%** |
+| L19 | 7/27/45% | 34/52/62% |
+| L23 | 5/25/39% | 30/54/62% |
+| **L27** | 9/30/38% | **34/54/66%** |
+| L31 | 16/30/39% | 25/52/66% |
+| L35 | 9/29/34% | 14/39/61% |
+| L39 | 7/30/39% | 20/48/59% |
+| L43 | 9/25/34% | 21/43/59% |
+| L47 | 4/25/32% | 18/45/59% |
+| all 12, averaged | 14/34/46% | 29/48/62% |
+
+Pool 30 agrees: L15 fused reads 34/57/62% against phase 1 + locks' 21/48/61%, and L7 alone
+16/48/57%.
+
+- **The battery's questions are answered in the middle of the stack.**
+  - L7 alone puts an answer in the top 5 for 48% and the top 10 for 61%, against phase 1's
+    38/50%. This is the first reading of any kind to beat phase 1 on the battery.
+  - L15 and L27, fused with phase 1 and the locks, lift 29/50/61% to 34–36/54–59/66%.
+- **The two layers the signatures keep apart (L43, L47) are among the weakest here.**
+  - The mid layers that answer are XOR-folded into group 0 in a signature, the group that agrees
+    at chance.
+  - The fold keeps the layers that find a question's own file (§3.1, measured with their signs),
+    and loses the layers that find the files a cross-file question is about.
+- **The pattern across layers is more trustworthy than any one row.** About 240 readings a pool
+  were tried on 56 questions, so the best of them flatter it. What holds across them:
+  - L7–L31 lead;
+  - L3 and L35–L47 trail;
+  - the hardest key reads best.
+- **Phase 1 itself read 7/38/50% in this run**, against 9/39/54% before. The daemon was a new
+  build and the substrate is live.
+- **The cost is the keys, not the attention.** Reading 2,495 files at 12 layers took 445 s; the
+  attention took 159 s. One or two mid layers would read a sixth of that.
 
 ## 6. Reproduction
 
