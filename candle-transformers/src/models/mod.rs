@@ -99,6 +99,7 @@ pub mod host_embedding;
 pub mod jina_bert;
 pub mod kv_cache_utils;
 pub mod kv_collect_utils;
+pub mod kyutai_stt;
 // The sparse-latent MoE engine: paged latent attention, the provenance gallery
 // and the wave scheduler are all kernel wrappers.
 #[cfg(any(test, feature = "hub"))]
@@ -129,6 +130,8 @@ pub mod mobileone;
 pub mod model_pack;
 pub mod modernbert;
 pub mod moondream;
+/// The voice parasite's front end, PersonaPlex-7B (Moshi).
+pub mod moshi;
 pub mod mpt;
 /// Same-pass checkpoints that capture and panic at the first corruption —
 /// `tensor-assert` only.
@@ -273,6 +276,7 @@ pub mod trocr;
 pub mod verify_wave;
 pub mod vgg;
 pub mod vit;
+pub mod voice;
 pub mod voxtral;
 // Admits/rolls back a wave's KV across the batched forward — both callers are
 // the CUDA batched path.

@@ -217,7 +217,9 @@ impl RmsNorm {
         Self::from_arc(Arc::new(weight), eps)
     }
 
-    fn from_arc(src: Arc<QTensor>, eps: f64) -> Result<Self> {
+    /// From a weight a var builder shares, under whatever name its model gives
+    /// it.
+    pub fn from_arc(src: Arc<QTensor>, eps: f64) -> Result<Self> {
         let device = src.device();
         let weights = [
             dequantize_as(&src, DType::F32, &device)?,

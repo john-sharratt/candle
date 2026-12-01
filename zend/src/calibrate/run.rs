@@ -427,9 +427,15 @@ fn calibrated(engine: &ConversationEngine, marker: &str) -> bool {
         .any(|(_, m)| m == marker)
 }
 
-/// Every section of every file of the knowledge base: ready when its file's
-/// members are sealed in this process — what its draft places — and its own
-/// failures have not run out.
+/// Every section of every file of the knowledge base that is asked anything:
+/// ready when its file's members are sealed in this process — what its draft
+/// places — and its own failures have not run out.
+///
+/// **A section asked nothing is no unit.** A file asked only as a whole — a
+/// guide, under the guidance prompt — asks its later sections no question; a
+/// draft of none has no part to write, and as a unit such a section failed
+/// every pass and stayed owed, so the memory never settled (`mcp/src/guides/
+/// image.md`, BlackWorld, 2026-12-01).
 fn units_of(conversation: &Conversation, spec: &CalibrateSpec) -> Vec<Unit> {
     let mut units = Vec::new();
     for record in records::all(conversation) {
@@ -437,7 +443,11 @@ fn units_of(conversation: &Conversation, spec: &CalibrateSpec) -> Vec<Unit> {
             continue;
         }
         let placeable = records::placeable(conversation, &record);
+        let asks = spec.asks_for(&record.path);
         for (i, c) in record.chunks.iter().enumerate() {
+            if counts_for(asks, &record, i).iter().all(|&n| n == 0) {
+                continue;
+            }
             let key = format!("{}#{}-{}", record.content_key, c.lines.first, c.lines.last);
             let marker = spec.marker(&key, &record.path);
             let prior_failures = failures::recorded(conversation, &key);
@@ -1118,6 +1128,34 @@ mod tests {
             Some(units[1].key.as_str())
         );
         assert_eq!(by_file(&units).len(), 2);
+    }
+
+    /// **A section asked nothing is no unit**: under a spec that asks only of
+    /// the file as a whole, a file's first section is a unit and its later
+    /// ones are not, so none is drafted with no part, or owed.
+    #[test]
+    fn a_section_asked_nothing_is_no_unit() {
+        let conv = Conversation::new();
+        let mut spec = spec();
+        spec.profiles = vec![Profile::of(RawProfile {
+            name: "default".into(),
+            files: Vec::new(),
+            prompts: vec![RawAsk {
+                name: "purpose".into(),
+                questions: QuestionCount {
+                    per_tokens: 2_000,
+                    min: 1,
+                    max: 4,
+                },
+                per: AskScope::File,
+                prompt: "ask <<n>>".into(),
+            }],
+        })
+        .unwrap()];
+        let r = record_of_sections("candle/guide.md", FileUnit::File, &[300, 300, 300]);
+        records::put(&conv, &r).unwrap();
+        let units = units_of(&conv, &spec);
+        assert_eq!(units.iter().map(|u| u.section).collect::<Vec<_>>(), vec![0]);
     }
 
     /// **A section is asked by its own tokens; a prompt of the file as a
