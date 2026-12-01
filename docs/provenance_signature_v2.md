@@ -134,9 +134,19 @@ Mobile and Blackwell all run the IMMA scan (selection §9.6).
 ## 6. Migration
 
 A version-2 signature is a different fold. Its record is stamped with its parameters, and a
-scorer refuses a mismatch, as `FoldParams` refuses one today (`wide_sig.rs`). The switch is a
-re-ingest: every section, turn and calibration is re-signed at seal, with its tokens kept. There
-is no dual path: the old fold is removed with the switch.
+scorer refuses a mismatch, as `FoldParams` refuses one today (`wide_sig.rs`).
+
+**The switch is a wipe and a re-ingest** (decided 2026-12-02):
+- The substrate starts fresh.
+- The knowledge base is re-ingested, and every section is signed in version 2 at seal.
+- Every unit is re-calibrated. Its questions are generated again and signed with their tokens
+  kept.
+- Conversations and npcd's minds start fresh.
+  - A sealed turn keeps its tokens but not its Q, so re-signing one in place would mean
+    re-prefilling it.
+  - Today's calibrations have lost their tokens and could not be re-signed at all.
+
+There is no dual path: the old fold is removed with the switch.
 
 ## 7. To measure before it is built
 

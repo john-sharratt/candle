@@ -28,6 +28,11 @@ decode tokens. Each run has four steps:
    These three are fused into one ranking.
 4. **Placement** (§8). Momentum at λ ≈ 0.5 decides what enters the working set.
 
+**Every selection runs this pipeline:** the knowledge base's kinds, the tool catalog, dialogue,
+repo_map and npcd's groups. There is one selection, not one per group. A group's own settings
+(its `VoteLaw`, its pool bounds, its weights) are parameters of the one pipeline, each measured
+on that group's own held-out probes.
+
 Every step runs on the GPU against the resident gallery arena. The host issues launches. It reads
 back one thing, the pool's final ranking: a few hundred file ids and scores, once per selection
 (§9.5).
@@ -345,6 +350,10 @@ Measured within a turn (rerank §6), against the last reprojection's top 10 alon
 
 Momentum is host state over the read-back ranking: a few hundred numbers.
 
+**Momentum lives within a turn.** Each turn starts from zero, as it was measured. Carrying it
+across turns waits for multi-turn questions with known answers, which can show whether a file
+the conversation stays on should stay placed.
+
 ## 9. Kernels
 
 **The aim is adjustments, not new machinery.**
@@ -487,3 +496,9 @@ Settled on 2026-12-02:
 - The byte layout scales the level bits down to 128 a layer, so that every part is a multiple of
   16 B (§9.7). The groups are 64 singles, 32 pairs and 32 fours, in a per-model importance order
   applied at capture. The header holds six head scales and the token id.
+- Every group runs the two-phase pipeline, with its own measured parameters (§1).
+- The switch is a wipe and a re-ingest (`docs/provenance_signature_v2.md` §6).
+- Momentum lives within a turn (§8).
+
+Open:
+- Where the per-model dim order comes from, and by what criterion.
