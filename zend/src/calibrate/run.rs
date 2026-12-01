@@ -296,7 +296,7 @@ pub fn calibrate_layer(
                 // the vote names asks for them, and a calibration handed back
                 // is looked for again before it is asked for twice.
                 let _lease = match ingest_lease::share_calibration(&units[0].content_key) {
-                    Share::Theirs => {
+                    Share::Left(_) => {
                         elsewhere.fetch_add(units.len(), Ordering::Relaxed);
                         for _ in units.iter() {
                             owed::global().committed(&spec.layer);

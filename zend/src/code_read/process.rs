@@ -45,15 +45,17 @@ pub(super) fn process_one_file(
         return Ok(());
     }
     // Another member that planned this same unread file holds its lease and is
-    // the one that seals it. The record replicates, so this pass leaves the
-    // file. A lease just handed back is sealed here only when that member's
-    // record has arrived and the key is still absent.
+    // the one that seals it; or this machine is reserved, or its ingest held
+    // off. The record replicates, so this pass leaves the file, and says why.
+    // A lease just handed back is sealed here only when that member's record
+    // has arrived and the key is still absent.
     let hold = match ingest_lease::share(job.key) {
-        Share::Theirs => {
+        Share::Left(left) => {
             tracing::info!(
                 target: "zend::code_read::ingest",
                 file = %file.path,
-                "left to the member holding its ingest lease",
+                why = left.why(),
+                "file left for a later pass",
             );
             job.left.store(true, Ordering::Relaxed);
             return Ok(());
