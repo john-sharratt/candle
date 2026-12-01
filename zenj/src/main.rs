@@ -42,25 +42,28 @@ use zenj::brain::budget::Budget;
 use zenj::brain::curve::Curve;
 use zenj::brain::night::Night;
 use zenj::brain::run::{Ask, Brain};
-use zenj::bus::{Bus, Music};
+use zenj::bus::{music_answer, Bus, Music};
 use zenj::conductor::{Command, Conductor, State as ConductorState};
 use zenj::config::Config;
 use zenj::control::Control;
 use zenj::deck::offsets;
 use zenj::deck::reader::{self, EXE};
-use zenj::deck::Snapshot;
+use zenj::deck::{Known, Snapshot, Tracks};
 use zenj::events::{Events, Kind};
 use zenj::hands::Hands;
 use zenj::http::router;
 use zenj::library::crates::{crates_of, BUILD, LIVE, NEXT, PEAK};
 use zenj::library::sync::{analyse, build, file_crates, Person};
 use zenj::library::{tags, Library};
+use zenj::lights::decks::view;
 use zenj::lights::feed::feed;
 use zenj::live::Live;
 use zenj::midi::{ports, Map, Out, Reading};
+use zenj::mixer::Mixer;
 use zenj::music::{Profile, TrackId};
 use zenj::oauth::{login, Account};
 use zenj::presence;
+use zenj::rekordbox::collection::Collection;
 use zenj::rekordbox::control::Rekordbox;
 use zenj::rekordbox::masterdb::{contents, decrypt_to};
 use zenj::room::capture;
@@ -419,6 +422,12 @@ fn night(config: Config) -> anyhow::Result<()> {
     );
     let events = Arc::new(Events::recorded_at(&config.record_path()).map_err(|e| anyhow!(e))?);
 
+    // The tracks the decks can name: ZenJ's library, then rekordbox's whole
+    // collection, its rows read on a thread of their own.
+    let collection = Arc::new(Collection::new(&config.rekordbox.dir, &config.state));
+    collection.keep_reading();
+    let known = Arc::new(Known::new(library.clone(), collection));
+
     // The deck reader, which also says whether rekordbox runs.
     let snapshot = Arc::new(ArcSwap::from_pointee(Snapshot::blind("not read yet")));
     let rekordbox_running = Arc::new(AtomicBool::new(false));
@@ -431,11 +440,11 @@ fn night(config: Config) -> anyhow::Result<()> {
         )
     })?;
     {
-        let (snap, running, stop, tracks, decks) = (
+        let tracks: Arc<dyn Tracks + Send + Sync> = known.clone();
+        let (snap, running, stop, decks) = (
             snapshot.clone(),
             rekordbox_running.clone(),
             stop.clone(),
-            Arc::new(library.clone()),
             config.rekordbox.decks,
         );
         thread::Builder::new()
@@ -465,7 +474,8 @@ fn night(config: Config) -> anyhow::Result<()> {
         }
     };
 
-    // The conductor.
+    // The conductor, which also keeps the mixer as the hands leave it.
+    let mixer = Arc::new(ArcSwap::from_pointee(Mixer::default()));
     let conductor_state = Arc::new(ArcSwap::from_pointee(ConductorState::default()));
     let (cmd_tx, cmd_rx) = mpsc::channel();
     {
@@ -481,6 +491,7 @@ fn night(config: Config) -> anyhow::Result<()> {
             // At ~125 BPM a beat is 480 ms: the lead in beats is near enough
             // constant across the night's tempos.
             lead_beats: config.midi.lead_ms / 480.0,
+            mixer: mixer.clone(),
         };
         let stop = stop.clone();
         thread::Builder::new()
@@ -562,6 +573,8 @@ fn night(config: Config) -> anyhow::Result<()> {
                 if let Err(e) = rt.block_on(serve(
                     config,
                     library,
+                    known,
+                    mixer,
                     live,
                     events,
                     snapshot,
@@ -603,6 +616,8 @@ fn night(config: Config) -> anyhow::Result<()> {
 async fn serve(
     config: Arc<Config>,
     library: Library,
+    known: Arc<Known>,
+    mixer: Arc<ArcSwap<Mixer>>,
     live: Arc<ArcSwap<Live>>,
     events: Arc<Events>,
     snapshot: Arc<ArcSwap<Snapshot>>,
@@ -612,13 +627,23 @@ async fn serve(
     rekordbox_running: Arc<AtomicBool>,
     heard: Arc<Mutex<Option<Mood>>>,
 ) -> anyhow::Result<()> {
-    // The music's feed the house's lights ask for over the bus: the track on
-    // air as the decks know it, or the room's music as it is heard.
+    // What plays, as the house's lights and the decks' terminal ask for it
+    // over the bus: the music's feed — the track on air as the decks know
+    // it, or the room's music as it is heard — and the decks' view beside it.
     let music: Music = {
-        let (snapshot, tracks) = (snapshot.clone(), Arc::new(library.clone()));
+        let (snapshot, live) = (snapshot.clone(), live.clone());
         Arc::new(move || {
             let mood = heard.lock().unwrap_or_else(|e| e.into_inner()).clone();
-            feed(&snapshot.load(), &tracks, mood, now_ms())
+            let snap = snapshot.load();
+            let zenj_next = live
+                .load()
+                .next
+                .as_ref()
+                .map(|n| format!("{} — {} (ZenJ's next)", n.artist, n.title));
+            music_answer(
+                &feed(&snap, &known, mood, now_ms()),
+                &view(&snap, &known, &mixer.load(), zenj_next),
+            )
         })
     };
     let curve = Curve::of(config.night, &config.curve).map_err(|e| anyhow!(e))?;

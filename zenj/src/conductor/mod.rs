@@ -33,6 +33,7 @@ use crate::deck::Snapshot;
 use crate::events::{Events, Kind};
 use crate::hands::{Change, Hands, Holder};
 use crate::midi::{Map, Message, Out, Touch};
+use crate::mixer::Mixer;
 use crate::music::{Grid, TrackId};
 use crate::plan::{Move, Plan, Step as PlanStep, Style};
 
@@ -96,6 +97,8 @@ pub struct Conductor {
     pub hands: Hands,
     /// Beats sends lead the beat by, for the MIDI path's latency.
     pub lead_beats: f64,
+    /// The mixer as the FLX4's hands leave it, published as they move.
+    pub mixer: Arc<ArcSwap<Mixer>>,
 }
 
 struct Pending {
@@ -153,7 +156,11 @@ impl Conductor {
             let beat = on_air.as_ref().and_then(|d| d.beat);
 
             // The hands first: a touch outranks every plan.
+            let mut mixed: Option<Mixer> = None;
             while let Ok(t) = self.touches.pop() {
+                mixed
+                    .get_or_insert_with(|| (**self.mixer.load()).clone())
+                    .touch(&t);
                 match self.hands.touch(&t) {
                     Some(Change::TookBack(k)) => {
                         self.events.push(
@@ -179,6 +186,9 @@ impl Conductor {
                     }
                     None => {}
                 }
+            }
+            if let Some(m) = mixed {
+                self.mixer.store(Arc::new(m));
             }
 
             loop {

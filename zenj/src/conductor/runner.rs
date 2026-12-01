@@ -174,6 +174,7 @@ mod tests {
             position_ms: 0.0,
             beat: None,
             playing,
+            looping: None,
         };
         Snapshot {
             decks: vec![deck(1, a_playing, 128.0), deck(2, b_playing, b_bpm)],

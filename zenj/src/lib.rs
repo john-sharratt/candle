@@ -11,10 +11,11 @@
 //! | [`hands`] | A person and ZenJ on one mixer: who holds it, taking back, the walk back |
 //! | [`events`] | What happened, in order |
 //! | [`midi`] | The wire, controller maps, the ports |
-//! | [`deck`] | rekordbox's live deck state, read from its memory |
-//! | [`rekordbox`] | rekordbox's library and analysis files; opening and closing it |
-//! | [`bus`] | The house's asks of rekordbox, over the gateway's bus |
-//! | [`lights`] | The WiZ bulbs on the beat: fixtures, scenes, the rate gate, the thread |
+//! | [`mixer`] | The mixer as the FLX4's hands left it, and how much of each deck the room hears |
+//! | [`deck`] | rekordbox's live deck state, read from its memory, and the tracks it can name |
+//! | [`rekordbox`] | rekordbox's library and analysis files, its collection; opening and closing it |
+//! | [`bus`] | The house's asks of rekordbox and of the music, over the gateway's bus |
+//! | [`lights`] | What plays, for the house's lights: the music's feed and the decks' view |
 //! | [`room`] | The FLX4's output captured, its levels, how it is landing |
 //! | [`oauth`] | Signing in to Spotify and TIDAL |
 //! | [`spotify`] | Taste and requests |
@@ -42,6 +43,7 @@ pub mod library;
 pub mod lights;
 pub mod live;
 pub mod midi;
+pub mod mixer;
 pub mod music;
 pub mod oauth;
 pub mod plan;

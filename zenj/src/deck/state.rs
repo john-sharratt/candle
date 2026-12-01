@@ -16,6 +16,15 @@ pub const SAMPLE_RATE: f64 = 44_100.0;
 pub const PLAYING_HOLD: Duration = Duration::from_millis(300);
 /// The tempos a loaded deck may report.
 pub const BPM_RANGE: std::ops::RangeInclusive<f32> = 40.0..=250.0;
+/// The loops a deck is believed to play: from a sixteenth at the fastest to
+/// a minute, in milliseconds of the track.
+pub const LOOP_MS: std::ops::RangeInclusive<f64> = 50.0..=60_000.0;
+/// Two jumps are one loop's when their lengths are this close, as a share of
+/// the loop.
+pub const LOOP_MATCH: f64 = 0.1;
+/// How long past one time round a loop's next jump may come before the loop
+/// is believed let go.
+pub const LOOP_SLACK: Duration = Duration::from_millis(300);
 
 /// One deck as read, before it is checked.
 #[derive(Debug, Clone, PartialEq)]
@@ -37,6 +46,18 @@ pub struct Deck {
     /// Its beat on the track's grid, when the track is known.
     pub beat: Option<f64>,
     pub playing: bool,
+    /// The loop it plays, when it plays one.
+    pub looping: Option<Looping>,
+}
+
+/// A loop a deck plays: its position jumping back by one length, again and
+/// again, while it plays — a loop set by hand, an auto loop or a pad's alike.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Looping {
+    /// One time round, in milliseconds of the track.
+    pub length_ms: f64,
+    /// How long it has looped.
+    pub for_ms: f64,
 }
 
 /// All decks at one instant.
@@ -85,11 +106,55 @@ pub trait Tracks {
     fn by_anlz(&self, key: &str) -> Option<(TrackId, Grid)>;
 }
 
-/// One deck's history between samples: where it last moved.
+/// One deck's history between samples: where it last moved, and the jumps
+/// back a loop is heard by.
 #[derive(Debug, Default, Clone)]
 struct Seen {
     samples: Option<i64>,
     moved: Option<Instant>,
+    /// The last jump back: when, and how far, in milliseconds.
+    jump: Option<(Instant, f64)>,
+    /// When the run of matching jumps began; set once a second matches the
+    /// first, which is what tells a loop from one jump to a cue.
+    looped_since: Option<Instant>,
+}
+
+impl Seen {
+    /// Take in a jump back of `ms` at `now`.
+    fn jumped(&mut self, ms: f64, now: Instant) {
+        let matches = self
+            .jump
+            .filter(|(at, len)| {
+                (ms - len).abs() <= len * LOOP_MATCH && now.duration_since(*at) <= loop_window(*len)
+            })
+            .map(|(at, _)| at);
+        self.looped_since = match (matches, self.looped_since) {
+            (Some(_), Some(since)) => Some(since),
+            (Some(first), None) => Some(first),
+            (None, _) => None,
+        };
+        self.jump = Some((now, ms));
+    }
+
+    /// The loop playing at `now`, if one is.
+    fn looping(&mut self, now: Instant) -> Option<Looping> {
+        let (at, len) = self.jump?;
+        let since = self.looped_since?;
+        if now.duration_since(at) > loop_window(len) {
+            self.looped_since = None;
+            return None;
+        }
+        Some(Looping {
+            length_ms: len,
+            for_ms: now.duration_since(since).as_secs_f64() * 1000.0,
+        })
+    }
+}
+
+/// How long after one jump back of `len_ms` the next must come for the deck
+/// to still be looping: one time round, and the slack.
+fn loop_window(len_ms: f64) -> Duration {
+    Duration::from_secs_f64(len_ms / 1000.0) + LOOP_SLACK
 }
 
 /// The check every sample passes (§4.2), and what the reader keeps between
@@ -147,7 +212,14 @@ impl Judge {
                 return Snapshot::blind(format!("deck {number}: a position of {}", raw.samples));
             }
             let seen = &mut self.seen[i];
-            if seen.samples.is_some_and(|s| s != raw.samples) {
+            let was_playing = seen
+                .moved
+                .is_some_and(|m| now.duration_since(m) < PLAYING_HOLD);
+            if let Some(before) = seen.samples.filter(|s| *s != raw.samples) {
+                let back_ms = (before - raw.samples) as f64 / SAMPLE_RATE * 1000.0;
+                if was_playing && LOOP_MS.contains(&back_ms) {
+                    seen.jumped(back_ms, now);
+                }
                 seen.moved = Some(now);
             }
             seen.samples = Some(raw.samples);
@@ -155,6 +227,7 @@ impl Judge {
                 && seen
                     .moved
                     .is_some_and(|m| now.duration_since(m) < PLAYING_HOLD);
+            let looping = if playing { seen.looping(now) } else { None };
             let position_ms = raw.samples as f64 / SAMPLE_RATE * 1000.0;
             decks.push(Deck {
                 number,
@@ -163,6 +236,7 @@ impl Judge {
                 bpm: raw.bpm,
                 position_ms,
                 playing,
+                looping,
             });
         }
         // rekordbox counts its master from 0, and past its decks before one
@@ -262,6 +336,62 @@ mod tests {
         );
         assert!(!stopped.deck(1).unwrap().playing);
         assert_eq!(stopped.on_air(), None);
+    }
+
+    /// **A deck whose position jumps back by one length, again, is looping**:
+    /// one jump is a cue, a second the same length is a loop, timed from the
+    /// first; a loop the deck plays past is let go; stopping ends it.
+    #[test]
+    fn a_deck_that_jumps_back_again_and_again_is_looping() {
+        let lib = lib();
+        let mut j = Judge::new();
+        let t0 = Instant::now();
+        let step = Duration::from_millis(5);
+        let per_step = (SAMPLE_RATE * 0.005) as i64;
+        // A one-second loop from sample 44 100: play to its end, jump back.
+        let start = 44_100i64;
+        let mut samples = start;
+        let mut now = t0;
+        let mut seen = Vec::new();
+        for _ in 0..(3 * 200 + 50) {
+            now += step;
+            samples += per_step;
+            if samples >= start + 44_100 {
+                samples -= 44_100;
+            }
+            let s = j.judge(&[raw(120.0, samples, PATH)], 0, now, &lib);
+            seen.push(s.deck(1).unwrap().looping);
+        }
+        assert_eq!(seen[150], None, "before any jump");
+        assert_eq!(seen[250], None, "one jump is a cue, not yet a loop");
+        let l = seen[450].expect("a second jump the same length");
+        assert!((l.length_ms - 1000.0).abs() < 10.0, "{l:?}");
+        assert!(
+            (l.for_ms - 1250.0).abs() < 20.0,
+            "timed from the first jump: {l:?}"
+        );
+        // Played on past the loop's end: let go after one time round and the
+        // slack.
+        for _ in 0..300 {
+            now += step;
+            samples += per_step;
+            let s = j.judge(&[raw(120.0, samples, PATH)], 0, now, &lib);
+            seen.push(s.deck(1).unwrap().looping);
+        }
+        assert_eq!(*seen.last().unwrap(), None, "played past the loop");
+        // A single jump back to a cue is never a loop.
+        let mut k = Judge::new();
+        let mut at = t0;
+        let mut pos = 441_000i64;
+        for n in 0..200 {
+            at += step;
+            pos += per_step;
+            if n == 100 {
+                pos -= 220_500;
+            }
+            let s = k.judge(&[raw(120.0, pos, PATH)], 0, at, &lib);
+            assert_eq!(s.deck(1).unwrap().looping, None, "step {n}");
+        }
     }
 
     /// **What cannot be believed blinds the reader**, naming the deck: an

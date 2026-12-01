@@ -2,15 +2,28 @@
 //! (`docs/house_lights.md` §6.9): the track on air as the decks know it —
 //! its live tempo, its first beat placed on the house's clock, its key, its
 //! genre and its phrase map from rekordbox — or, with no deck on air, the
-//! room's music as it is heard, or silence. Pure: the decks, the library and
-//! the room's mood in, a feed out.
+//! room's music as it is heard, or silence. Any track rekordbox holds is
+//! known ([`Known`]), ZenJ's library or not.
+//!
+//! **A loop is one section, held.** A deck looping jumps back every time
+//! round, which to the house would be the track moving on its grid and its
+//! arrangement made again each time. So while it loops the map is the looped
+//! phrase alone, from the instant the loop began and open-ended, under the
+//! track's own name marked as a loop: one arrangement for as long as the loop
+//! runs. Let go, the track's map comes back, and the house lights it from
+//! where it is — a drop it lands in with the drop's hit.
+//!
+//! Pure: the decks, the tracks they name and the room's mood in, a feed out.
 
 use effector_bridge::show::arrange::{Feed, Mood, SectionMap, SongMap};
 use effector_bridge::show::library::Genre;
 
-use crate::deck::{Deck, Snapshot};
-use crate::library::Library;
+use super::decks::section_at;
+use crate::deck::{Deck, Known, Looping, Snapshot};
 use crate::music::{PhraseKind, Profile};
+
+/// How many beats a held loop's section lasts: longer than any loop is held.
+pub const HELD: f64 = 4096.0;
 
 /// What a section of a track is called in a map, by its phrase and the
 /// track's energy: a high-energy track's chorus is its drop.
@@ -79,19 +92,44 @@ pub fn song(deck: &Deck, profile: &Profile, beat: f64, now_ms: f64) -> SongMap {
     }
 }
 
-/// The music now: the track on air when the decks know it, else the room's
-/// `mood` as heard, else silence.
-pub fn feed(snapshot: &Snapshot, library: &Library, mood: Option<Mood>, now_ms: f64) -> Feed {
+/// The map of `profile` while `deck` loops `l`, at `now_ms`: the phrase it
+/// loops in, from the instant the loop began, held.
+pub fn held(deck: &Deck, profile: &Profile, beat: f64, l: Looping, now_ms: f64) -> SongMap {
+    let energy = profile.energy.clamp(0.0, 1.0);
+    let phrase = section_at(profile, beat).unwrap_or(PhraseKind::Chorus);
+    SongMap {
+        bpm: f64::from(deck.bpm.max(1.0)),
+        first_beat_ms: now_ms - l.for_ms,
+        genre: genre(profile),
+        key: profile.key.map(|k| k.to_string()),
+        track: Some(format!("{}#loop", profile.id)),
+        transitions: Default::default(),
+        sections: vec![SectionMap {
+            kind: kind(phrase, energy).to_string(),
+            beat: 0.0,
+            beats: Some(HELD),
+            energy: Some(phrase.weight() * (0.5 + 0.5 * energy)),
+            transition: None,
+        }],
+    }
+}
+
+/// The music now: the track on air when the decks know it — held while it
+/// loops — else the room's `mood` as heard, else silence.
+pub fn feed(snapshot: &Snapshot, known: &Known, mood: Option<Mood>, now_ms: f64) -> Feed {
     let on_air = (snapshot.blind.is_none())
         .then(|| snapshot.on_air())
         .flatten()
         .and_then(|d| {
-            let profile = library.get(d.track.as_ref()?)?;
+            let profile = known.profile(d.track.as_ref()?)?;
             Some((d, profile, d.beat?))
         });
     match (on_air, mood) {
         (Some((deck, profile, beat)), _) => Feed::Song {
-            song: song(deck, profile, beat, now_ms),
+            song: match deck.looping {
+                Some(l) => held(deck, &profile, beat, l, now_ms),
+                None => song(deck, &profile, beat, now_ms),
+            },
         },
         (None, Some(mood)) => Feed::Mood { mood },
         (None, None) => Feed::Silent,
@@ -100,11 +138,22 @@ pub fn feed(snapshot: &Snapshot, library: &Library, mood: Option<Mood>, now_ms: 
 
 #[cfg(test)]
 mod tests {
-    use effector_bridge::show::arrange::arrange;
+    use std::sync::Arc;
+
+    use effector_bridge::show::arrange::{arrange, new_song};
     use serde_json::json;
 
     use super::*;
+    use crate::library::Library;
     use crate::music::{Camelot, TrackId};
+    use crate::rekordbox::collection::Collection;
+
+    /// What the decks can name: `tracks` in ZenJ's library, and a
+    /// rekordbox with nothing in it.
+    fn known(tracks: Vec<Profile>) -> Known {
+        let dir = std::env::temp_dir().join("zenj-feed-tests-empty");
+        Known::new(Library::new(tracks), Arc::new(Collection::new(&dir, &dir)))
+    }
 
     fn profile() -> Profile {
         let mut p: Profile = serde_json::from_value(json!({
@@ -135,6 +184,7 @@ mod tests {
             position_ms: 0.0,
             beat,
             playing,
+            looping: None,
         }
     }
 
@@ -151,7 +201,7 @@ mod tests {
     /// its tags, and its phrases — a high-energy chorus a drop.
     #[test]
     fn the_track_on_air_is_its_map() {
-        let lib = Library::new(vec![profile()]);
+        let lib = known(vec![profile()]);
         let Feed::Song { song } = feed(&decks(deck(Some(130.0), true)), &lib, None, 1_000_000.0)
         else {
             panic!("a song")
@@ -172,7 +222,7 @@ mod tests {
     /// silence**; a blind reader's decks are not believed.
     #[test]
     fn no_deck_is_the_rooms_mood_or_silence() {
-        let lib = Library::new(vec![profile()]);
+        let lib = known(vec![profile()]);
         let mood = Mood {
             bpm: Some(90.0),
             energy: 0.4,
@@ -188,10 +238,56 @@ mod tests {
         let mut blind = decks(deck(Some(10.0), true));
         blind.blind = Some("rekordbox moved".into());
         assert_eq!(feed(&blind, &lib, None, 0.0), Feed::Silent);
-        let unknown = Library::new(Vec::new());
+        let unknown = known(Vec::new());
         assert_eq!(
             feed(&decks(deck(Some(10.0), true)), &unknown, None, 0.0),
             Feed::Silent
+        );
+    }
+
+    /// **A loop is one section, held**: the phrase it loops in, from the
+    /// instant the loop began, under the track's name marked as a loop — the
+    /// same map every time round, so the house arranges it once; let go, the
+    /// track's own map is new again.
+    #[test]
+    fn a_loop_is_one_section_held() {
+        let lib = known(vec![profile()]);
+        let looping = |for_ms: f64, beat: f64| {
+            let mut d = deck(Some(beat), true);
+            d.looping = Some(Looping {
+                length_ms: 1904.76,
+                for_ms,
+            });
+            decks(d)
+        };
+        // Looping in the chorus (beats 128–256), 3 s in and 3.5 s in, the
+        // position back where it was.
+        let Feed::Song { song: first } = feed(&looping(3_000.0, 140.0), &lib, None, 10_000.0)
+        else {
+            panic!("a song")
+        };
+        let Feed::Song { song: later } = feed(&looping(3_500.0, 140.0), &lib, None, 10_500.0)
+        else {
+            panic!("a song")
+        };
+        assert_eq!(first.track.as_deref(), Some("isrc-1#loop"));
+        assert_eq!(first.first_beat_ms, 7_000.0, "when the loop began");
+        assert_eq!(first.sections.len(), 1);
+        assert_eq!(first.sections[0].kind, "drop", "the looped phrase");
+        assert_eq!(first.sections[0].beats, Some(HELD));
+        assert!(
+            !new_song(Some(&first), &later),
+            "the same arrangement round and round"
+        );
+        assert!(arrange(&first).is_ok());
+        let Feed::Song { song: let_go } =
+            feed(&decks(deck(Some(150.0), true)), &lib, None, 11_000.0)
+        else {
+            panic!("a song")
+        };
+        assert!(
+            new_song(Some(&later), &let_go),
+            "let go: the track's own map"
         );
     }
 

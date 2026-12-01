@@ -18,6 +18,7 @@ use effector_bridge::show::transition::Transition;
 use host::cluster::bus::ask;
 use serde_json::json;
 
+use super::decks_seen::{decks_of, decks_said, DecksSeen};
 use super::light_show::{feed_of, SONG_TOPIC};
 use crate::engine::act::Act;
 use crate::engine::runtime::Runtime;
@@ -70,14 +71,16 @@ fn unix_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-/// Ask `zenj` what plays.
-async fn now_playing(member: &AppMember) -> Result<Feed, String> {
+/// Ask `zenj` what plays: the music's feed, and the decks as it reads them
+/// when it sends them.
+async fn now_playing(member: &AppMember) -> Result<(Feed, Option<DecksSeen>), String> {
     let id = format!("{:x}", unix_ms());
     let reply = format!("{SONG_TOPIC}/result/{id}");
     let answer = ask(member, SONG_TOPIC, json!({"id": id}), &reply, FEED_WAIT)
         .await
         .map_err(|e| format!("zenj did not say what plays: {e:?}"))?;
-    feed_of(&answer).ok_or_else(|| format!("zenj answered no feed: {answer}"))
+    let feed = feed_of(&answer).ok_or_else(|| format!("zenj answered no feed: {answer}"))?;
+    Ok((feed, decks_of(&answer)))
 }
 
 impl Runtime {
@@ -129,7 +132,12 @@ impl Runtime {
                     false => "The lights do not follow the decks.",
                 };
                 match now_playing(&member).await {
-                    Ok(feed) => (true, format!("{} {lights}", feed_line(&feed))),
+                    Ok((feed, decks)) => {
+                        let decks = decks
+                            .map(|d| format!("\n{}", decks_said(&d)))
+                            .unwrap_or_default();
+                        (true, format!("{} {lights}{decks}", feed_line(&feed)))
+                    }
                     Err(why) => (false, format!("{why} {lights}")),
                 }
             }

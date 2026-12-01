@@ -214,14 +214,36 @@ phrase, and which deck is on air. Upstream `rkbx_link` ships offsets for 7.2.2 a
 an unofficial fork (`BA-24/rkbx_link`, 2026-11-02) publishes Windows offsets for **7.2.19**, checked
 on decks 1–2 for beat, BPM and master across restarts, with track titles still empty and decks 3–4
 extrapolated. Upstream issue #63 reports wrong phrase data for local files on 7.2.19. `zenj` has its
-own reader, starting from those offsets and the fork's offset-finding method, and reads the track
-id rather than the title (the title then comes from the library, §4.1).
+own reader, starting from those offsets and the fork's offset-finding method, and reads the loaded
+track's analysis file rather than its title.
+
+**Any track rekordbox holds is known** (`deck::Known`, built 2026-12-01). The analysis file names
+the track: ZenJ's library first (§4.1), for what it alone knows of a track, then rekordbox's whole
+collection (`rekordbox::collection`) — the grid, phrases and cues read from the analysis files under
+`share`, the title, artist and key from `master.db`'s row, which a thread of its own decrypts and
+reads every five minutes. So a person loading their own music is read like ZenJ's crates.
+
+**A loop is heard from the position** (`deck::state`): a playing deck whose position jumps back by
+the same length a second time is looping — set by hand, an auto loop or a pad's alike — timed from
+the first jump, and let go once a jump fails to come round in time. One jump back is a cue, not a
+loop.
+
+**The mixer is heard from the FLX4** (`mixer`): every message it sends, observed beside rekordbox,
+leaves each knob and fader where the hand left it and the buttons held; from them how much of each
+deck the room hears. A control not touched since ZenJ started is not known, and a fader not known is
+taken as up.
+
+**What plays goes on the bus** (`lights::decks`, `bus::music_answer`): each deck's track, tempo,
+key, time, bar and phrase, whether it plays, loops or is on air and its air, and what is next — the
+track cued on a deck not on air, else ZenJ's own next — answered with the music's feed on
+`dj/song`, which the house's lights (`docs/house_lights.md` §6.9) and the decks' terminal (§5 there)
+read.
 
 **rekordbox takes its updates until the freeze, and is held from then.** An update moves the memory
 layout, so after each one the reader's offsets are found again with the offset-finding method above,
 about an hour a release. From 2026-12-20 the version that was rehearsed on is held, with rekordbox's
 update check off, so nothing moves under the reader before the night. The reader validates what it
-reads every sample (a track id that exists in the library, a BPM in
+reads every sample (an analysis file that names a known track, a BPM in
 range, a beat position that advances with time) and reports itself `blind` rather than guess. A
 blind reader drops ZenJ to Automix (§7.4).
 

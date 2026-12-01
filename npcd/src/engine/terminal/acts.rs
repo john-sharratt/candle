@@ -530,8 +530,9 @@ pub const DJ_STOP: Tool = bare!(
 pub const DJ_STATUS: Tool = bare!(
     "dj_status",
     "Decks",
-    "What the decks are playing now — the track on air with its tempo and key, or the room's \
-     music as heard, or nothing — and whether the lights follow them.",
+    "What the decks are playing now: each deck's track — title, artist, tempo and key — where \
+     it is in it (its time, bar and phrase), whether it plays, loops or is on air and how much \
+     the room hears it, what is cued next, and whether the lights follow them.",
     "Someone asks what is on.",
     "The answer is the decks' own, read now."
 );

@@ -102,6 +102,7 @@ mod tests {
                 position_ms: 0.0,
                 beat: Some(0.0),
                 playing: false,
+                looping: None,
             }],
             master: None,
             blind: None,

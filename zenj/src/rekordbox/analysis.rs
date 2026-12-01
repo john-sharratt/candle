@@ -16,6 +16,10 @@ pub struct Analysis {
     pub cues: Vec<HotCue>,
     /// The phrase analysis's mood: 1 high, 2 mid, 3 low.
     pub mood: Option<u16>,
+    /// The audio file it analyses, as rekordbox wrote it.
+    pub path: Option<String>,
+    /// Where its last beat falls, in milliseconds: how long the track runs.
+    pub last_beat_ms: u32,
 }
 
 /// The file `anlz` — as the library writes it, `/PIONEER/USBANLZ/…` — names
@@ -51,6 +55,8 @@ pub fn analyse(dat: &Path) -> Result<Analysis, String> {
         cues: main.hot_cues(first_ms, grid.ms_per_beat()),
         mood: phrases.as_ref().map(|p| p.mood),
         phrases: phrases.map(|p| p.folded()).unwrap_or_default(),
+        last_beat_ms: main.beats.last().map_or(0, |b| b.ms),
+        path: main.path,
     })
 }
 
@@ -84,6 +90,8 @@ mod tests {
         );
         assert_eq!(only_dat.cues, vec![HotCue { pad: 2, beat: 8.0 }]);
         assert!(only_dat.phrases.is_empty() && only_dat.mood.is_none());
+        assert_eq!(only_dat.last_beat_ms, 1000);
+        assert_eq!(only_dat.path, None);
 
         fs::write(
             dat.with_extension("EXT"),

@@ -415,6 +415,7 @@ mod tests {
                 position_ms,
                 beat: Some(position_ms / 468.75),
                 playing: true,
+                looping: None,
             }],
             master: Some(1),
             blind: None,

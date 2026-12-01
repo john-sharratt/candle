@@ -24,6 +24,7 @@
 //! | [`home_terminals`] | the house's terminals, worked by a person through the MCP |
 //! | [`light_show`] | the lights terminal's show, kept in the world and sent to the agent owning the lights |
 //! | [`decks`] | the decks' terminal: rekordbox opened and closed through `zenj`, the lights linked to it |
+//! | [`decks_seen`] | the decks as `zenj` reads them, said for the decks' terminal |
 //! | [`forward`] | an act as the call line it travels as |
 //! | [`pulse`] | what the world is doing, as pulses |
 //! | [`told`] | what the world tells characters that run elsewhere |
@@ -37,12 +38,13 @@ pub mod beat;
 pub mod beyond;
 pub mod building;
 pub mod cast;
+pub mod decks;
+pub mod decks_seen;
 pub mod driver;
 pub mod follow;
 pub mod forward;
 pub mod home_terminals;
 pub mod house;
-pub mod decks;
 pub mod light_show;
 pub mod npc_lease;
 pub mod ops;

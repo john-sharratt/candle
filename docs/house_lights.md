@@ -177,7 +177,10 @@ lights are doing is the same for everyone in the house — so the link is the wo
   `dj_start` has `zenj` open rekordbox (the bus's `dj/rekordbox`) and links the lights to the
   decks; `dj_stop` unlinks them, hands the room back and has `zenj` close rekordbox — which it
   refuses while a deck plays; `dj_status` reads what plays now from the music's feed
-  (`dj/song`). It is listed on a member that is on the cluster, the bus `zenj` answers on.
+  (`dj/song`) and the decks' view `zenj` sends with it (`docs/zenj.md` §4.2): each deck's track,
+  tempo and key, its time, bar and phrase, whether it plays, loops or is on air, how much the room
+  hears it, and what is cued next (`npcd::authority::decks_seen`). It is listed on a member that
+  is on the cluster, the bus `zenj` answers on.
 - **The link is the world's; the feed is not.** What the link decides — the lights follow the
   decks — is shared state; the beat, the phrases and the mixer flow from the deck reader and the
   controller to the lights inside `zenj`, never through the world, so a fader moved is in the
@@ -424,10 +427,15 @@ answers at once with the music's feed (`zenj::lights::feed`): the track on air �
 its first beat on the house's clock, its key, a genre from its tags, its phrase map, a
 high-energy track's chorus as its drop — or, with no deck on air, the room's mood as heard
 (`zenj::room::listen`: loudness, low end and how strongly it beats over eight seconds, its tempo
-from the low end's onsets), or silence. A track is arranged when it is new or has moved on its
-grid — a loop, a jump, the tempo pushed — and only then; a mood plays when it moves; silence after
-music hands the room back. The room is heard through `zenj`'s capture of the room's sound: the
-FLX4's output today, the microphone once it is in.
+from the low end's onsets), or silence. Any track rekordbox holds is lit, ZenJ's library or not
+(`docs/zenj.md` §4.2). A track is arranged when it is new or has moved on its grid — a jump, the
+tempo pushed — and only then; a mood plays when it moves; silence after music hands the room back.
+**A loop is one section, held** (`zenj::lights::feed::held`): while the deck on air loops, the map
+is the phrase it loops in alone, from the instant the loop began and open-ended, under the track's
+name marked as a loop, so it is arranged once however many times round it goes; let go, the
+track's own map comes back and is lit from where it is — into a drop with the drop's hit. The room
+is heard through `zenj`'s capture of the room's sound: the FLX4's output today, the microphone once
+it is in.
 
 **Tested as the house is**: the conductor, the arrangement and the library are pure and tested
 on their own; the player is tested end to end against simulated bulbs over real UDP

@@ -56,6 +56,7 @@ mod tests {
                 position_ms,
                 beat: None,
                 playing: true,
+                looping: None,
             }],
             master: Some(1),
             blind: None,

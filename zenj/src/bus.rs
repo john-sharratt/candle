@@ -1,9 +1,10 @@
 //! The house's asks over the gateway's bus (`docs/house_modes.md` §3). The
 //! mode switch asks [`TOPIC`] to open or close rekordbox, naming an `id`, and
 //! `zenj` answers on [`reply_topic`] of that id: `{ok, line}`. The lights,
-//! following the music (`docs/house_lights.md` §6.9), ask [`SONG_TOPIC`] what
-//! plays, and `zenj` answers at once with the music's feed: the track on air
-//! as the decks know it, the room's music as it is heard, or silence. It
+//! following the music (`docs/house_lights.md` §6.9), and the decks'
+//! terminal ask [`SONG_TOPIC`] what plays, and `zenj` answers at once with
+//! the music's feed — the track on air as the decks know it, the room's music
+//! as it is heard, or silence — and the decks' view beside it. It
 //! subscribes over the gateway's `/gateway/events` WebSocket as the service
 //! `zenj`, with its key. With `zenj` not running nothing is subscribed, and
 //! the gateway tells the asker at once that nothing listens — the house is
@@ -22,6 +23,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use effector_bridge::show::arrange::Feed;
 
+use crate::lights::decks::DecksView;
 use crate::rekordbox::control::{Act, Rekordbox};
 
 /// What the house asks rekordbox on.
@@ -30,8 +32,20 @@ pub const TOPIC: &str = "dj/rekordbox";
 /// What the lights ask the music on.
 pub const SONG_TOPIC: &str = "dj/song";
 
-/// What answers the lights: the music's feed now.
-pub type Music = Arc<dyn Fn() -> Feed + Send + Sync>;
+/// What answers the lights: the music's feed now, with the decks' view
+/// ([`music_answer`]).
+pub type Music = Arc<dyn Fn() -> Value + Send + Sync>;
+
+/// The answer to an ask on [`SONG_TOPIC`]: the music's `feed`, which the
+/// house's lights follow, with the `decks` beside it under `decks`, which
+/// the decks' terminal reads.
+pub fn music_answer(feed: &Feed, decks: &DecksView) -> Value {
+    let mut v = serde_json::to_value(feed).unwrap_or_else(|_| json!({"feed": "silent"}));
+    if let (Some(o), Ok(d)) = (v.as_object_mut(), serde_json::to_value(decks)) {
+        o.insert("decks".into(), d);
+    }
+    v
+}
 
 /// How long a dropped socket waits before connecting again.
 const AGAIN: Duration = Duration::from_secs(5);
@@ -59,9 +73,9 @@ pub fn song_asked(frame: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The frame answering song ask `id` with `feed`.
-pub fn song_frame(id: &str, feed: &Feed) -> String {
-    json!({"op": "publish", "topic": format!("{SONG_TOPIC}/result/{id}"), "payload": feed})
+/// The frame answering song ask `id` with `answer` ([`music_answer`]).
+pub fn song_frame(id: &str, answer: &Value) -> String {
+    json!({"op": "publish", "topic": format!("{SONG_TOPIC}/result/{id}"), "payload": answer})
         .to_string()
 }
 
@@ -255,10 +269,27 @@ mod tests {
         );
         assert_eq!(song_asked(&frame(SONG_TOPIC, json!({}))), None);
         assert_eq!(song_asked(&frame(TOPIC, json!({"id": "7"}))), None);
+        let answer = music_answer(&Feed::Silent, &DecksView::default());
         assert_eq!(
-            song_frame("7", &Feed::Silent),
-            r#"{"op":"publish","topic":"dj/song/result/7","payload":{"feed":"silent"}}"#
+            song_frame("7", &answer),
+            r#"{"op":"publish","topic":"dj/song/result/7","payload":{"feed":"silent","decks":{"decks":[],"next":null,"blind":null,"mixer_heard":false}}}"#
         );
+    }
+
+    /// **The answer is the feed, read back as itself, with the decks beside
+    /// it**: the lights read the feed and pass over the decks.
+    #[test]
+    fn the_answer_is_the_feed_with_the_decks() {
+        let decks = DecksView {
+            next: Some("Next One (cued on deck 2)".into()),
+            ..DecksView::default()
+        };
+        let v = music_answer(&Feed::Silent, &decks);
+        assert_eq!(
+            serde_json::from_value::<Feed>(v.clone()).unwrap(),
+            Feed::Silent
+        );
+        assert_eq!(v["decks"]["next"], "Next One (cued on deck 2)");
     }
 
     #[test]
