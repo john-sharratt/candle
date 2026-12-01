@@ -192,6 +192,8 @@ impl Agent {
         let owner = Owner::new(&member, &jobs);
         let handing = owner.clone();
         jobs.on_hold(Arc::new(move || handing.hand_back()));
+        // The lights taken by another agent stop here.
+        member.on_release(Box::new(Owner::lost));
         let router = routes::router(
             jobs,
             Arc::new(move |lineage: &str| {
