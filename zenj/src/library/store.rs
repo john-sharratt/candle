@@ -9,7 +9,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use super::matching::normal;
-use crate::deck::{anlz_key, Tracks};
+use crate::deck::anlz_key;
 use crate::music::{Grid, Profile, TrackId};
 
 /// A track that could not be matched, kept so it is listed, not lost.
@@ -128,10 +128,9 @@ impl Library {
             .cloned()
             .collect()
     }
-}
 
-impl Tracks for Library {
-    fn by_anlz(&self, key: &str) -> Option<(TrackId, Grid)> {
+    /// The track whose analysis file is `key` ([`anlz_key`]), and its grid.
+    pub fn by_anlz(&self, key: &str) -> Option<(TrackId, Grid)> {
         let t = &self.tracks[*self.by_anlz.get(key)?];
         Some((t.id.clone(), t.grid))
     }
