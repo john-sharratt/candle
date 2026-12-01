@@ -391,7 +391,7 @@ importance order as the gallery stores it, plus a scale per (token, layer).
 
 | Part | Today | Version 2 |
 |---|---|---|
-| Gallery (B) operand | sign bits expanded to 0/1 bytes in registers, once per chunk | sign + level bits expanded to {−2, −1, 1, 2} in the same once-per-chunk expansion. A K-step's level bits sit at a fixed shift (singles in steps 0–1, pairs in 2–3, fours in 4–7), so it is one more shift-and-mask per nibble |
+| Gallery (B) operand | sign bits expanded to 0/1 bytes in registers, once per chunk | sign + level bits expanded to {−2, −1, 1, 2} in the same once-per-chunk expansion. A K-step's level bits sit at a fixed shift (rotary pairs in steps 0–1, singles in 2–3, fours in 4–7), so it is one more shift-and-mask per nibble |
 | Probe (A) operand | sign bits expanded to 0/1 into shared, once per tile | int8 rows copied into shared in the same fragment image: no expansion. 16 KB a tile, as now |
 | Accumulator | `m11 = popc(q ∧ t)`, agreement by the identity `512 − pq − pt + 2·m11` | the dot itself. The per-row popcounts and the identity are removed |
 | Group axis (`blockIdx.y`) | 3 fold groups | 3 signature layers: the same axis, so one accumulator per layer needs no change |
@@ -494,11 +494,13 @@ Settled on 2026-12-02:
 - Reverse attention competes per section, and a file takes its best (§6.3).
 
 - The byte layout scales the level bits down to 128 a layer, so that every part is a multiple of
-  16 B (§9.7). The groups are 64 singles, 32 pairs and 32 fours, in a per-model importance order
-  applied at capture. The header holds six head scales and the token id.
+  16 B (§9.7). The header holds six head scales and the token id.
 - Every group runs the two-phase pipeline, with its own measured parameters (§1).
 - The switch is a wipe and a re-ingest (`docs/provenance_signature_v2.md` §6).
 - Momentum lives within a turn (§8).
-
-Open:
-- Where the per-model dim order comes from, and by what criterion.
+- The dim grouping comes from the literature, not a sweep (`docs/provenance_signature_v2.md`
+  §2):
+  - the 32 rotary pairs are one level each;
+  - the 64 most informative dims without RoPE are singles, scored by `E|q| · p(1 − p)` from the
+    captured questions' Q;
+  - the other 128 dims are in fours.

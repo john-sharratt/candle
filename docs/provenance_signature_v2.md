@@ -56,18 +56,49 @@ signatures: sections, turns, calibration windows and anything distilled to prove
 - A calibration keeps its signatures, and with them its tokens, only: no K/V. Distillation drops
   the K/V, never the tokens.
 
-**Dim groups (per model, stored once).** Each layer's 256 dims form 128 groups, ordered by
-importance, the mean |q| of a dim over the model's tokens:
-- the 64 most important dims get a group each;
-- the next 64 form 32 pairs;
-- the last 128 form 32 groups of four.
+**Dim groups (per model, stored once).** Each layer's 256 dims form 128 groups. The structure
+comes from what is known about Q and K, not from a sweep:
+- **Large magnitudes sit in fixed channels.** They appear in the same channels from token to
+  token, and in the same positions across heads (Jin et al. 2025, *Massive Values in
+  Self-Attention Modules*, arXiv:2502.01563; KIVI, arXiv:2402.02750).
+  - So one static order per model and layer is enough.
+  - The two heads can share their levels.
+- **The channels are cleanest before RoPE.** RoPE mixes each rotary pair by an angle set by the
+  position (KVQuant, arXiv:2401.18079). The capture takes Q un-rotated, which is where the
+  channel structure holds.
+- **A rotary pair is one unit.** A rotation keeps a pair's norm, so a level shared by the pair
+  means the same at any position. RoPE's massive values gather in its low-frequency pairs, which
+  carry meaning rather than position (Jin et al.).
 
-So 64 + 32 + 32 = 128 groups, and 64 + 64 + 128 = 256 dims.
+The grouping that follows, on Qwen4Exp (64 rotary dims, so 32 pairs, and 192 dims without
+RoPE):
+
+| Groups | Dims | What they are |
+|---|---|---|
+| 32 pairs | 64 | the rotary pairs, each pair one level |
+| 64 singles | 64 | the most informative of the 192 dims without RoPE |
+| 32 fours | 128 | the other 128 dims without RoPE |
+| **128** | **256** | |
+
+The structure fits the 128-group budget exactly. On another model the rotary pairs come first,
+and the remaining groups are split over the remaining dims in the same proportion.
+
+**Which dims are "most informative" is a statistic, not an experiment.** It is a dim's
+contribution to the dot product times how often its level changes:
+`E|q_d| · p_d(1 − p_d)`, with `p_d` the share of tokens whose level bit is set.
+- A massive channel that is large on every token has `p_d ≈ 1`. Its bit would carry nothing, so
+  it goes in a four, and the head scale carries its size.
+- The fours are formed in rank order of the same score.
+- The statistic is taken once from Q the model has already produced: the 152 battery questions'
+  captured raw Q at every layer. It is computed when the model's provenance parameters are made.
+- A model with no captured Q takes the expected `|q_d|` from its query weights and norm gains.
+  That is the size term only, with `p_d` at ½.
 
 **The dims are stored in importance order.** At capture each layer's dims are permuted by the
 model's order, and the probe's Q and K are permuted the same way, so a dot product is unchanged.
 - Every group then lies on contiguous dims.
-- Each boundary falls on a 32-dim MMA step: singles in steps 0–1, pairs in 2–3, fours in 4–7.
+- Each boundary falls on a 32-dim MMA step: pairs in steps 0–1 (the two halves of a pair 32
+  apart), singles in 2–3, fours in 4–7.
 - Unpacking a group's level is a fixed shift for each step, with no lookup table on the device.
 
 The order is a property of the model, computed once from captured Q and kept with the model's
@@ -155,8 +186,8 @@ at the same bit count:
 
 1. **Level bits shared by the two heads, against per head.** Per-head levels were what was
    measured (two-level, §5.4 of the results).
-2. **The 64/32/32 importance grouping** against one level per dim, and against 128 plain pairs.
-   If the dims that dominate are the same from token to token, the per-model order does most of
-   the level bits' work.
+2. **The grouping, as a check only**, against one level per dim, on the captured questions'
+   raw Q. The grouping is taken from the literature (§2). The check is there to catch a model
+   whose channels do not behave as described, not to choose a grouping.
 3. **Layer weights from r_{l,h} against equal votes.**
 4. **The Q·Q scan with this format.** It needs content signed in version 2, the switch itself.
