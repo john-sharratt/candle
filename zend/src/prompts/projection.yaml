@@ -1039,19 +1039,37 @@ layers:
             - name: definitions
               questions: { per_tokens: 600, min: 2, max: 14 }
               prompt: |
-                Write up to <<n>> questions someone working in this workspace might ask about `<<path>>` — the part of it that is in the knowledge base above. If the file defines fewer names than that, write fewer rather than ask about a name again. Each one names, exactly as written there, a function, type, trait, constant, field or setting it defines, and asks one thing about it: what it is, what it does or returns, what its arguments or fields mean, or where it is defined. For about a third of the names, the one thing asked is where it is defined. Spread them across as many different names as the file has, and ask about each name only once — never a second question about a name already asked about. Ask as different developers would: some short, like "where's `tier_fits` defined?", some longer. Never ask about module visibility, test names or formatting.
+                Write up to <<n>> questions someone working in this workspace might ask about `<<path>>` — the part of it that is in the knowledge base above. If the file defines fewer names than that, write fewer rather than ask about a name again. Each one names, exactly as written there, a function, type, trait, constant, field or setting it defines, and asks one thing about it: what it is, what it does or returns, what its arguments or fields mean, or where it is defined. For about a third of the names, the one thing asked is where it is defined. Spread them across as many different names as the file has, and ask about each name only once — never a second question about a name already asked about. Ask as different developers would: some short, like "where's `tier_fits` defined?", some longer. Scope some of them the way a developer narrows a question, by the crate, package or folder `<<path>>` is in — "in the kv_cache code, …", "over in candle-nn, …" — worded differently each time, and leave the rest unscoped. Never ask about module visibility, test names or formatting.
             # "what calls `tier_fits`?", "what breaks if it changes?" — the
             # transitive questions.
             - name: uses
               questions: { per_tokens: 800, min: 1, max: 10 }
               prompt: |
                 Now write up to <<n>> more questions, about how what `<<path>>` defines is used and connected. Each one names, exactly as written there, a function, type, constant, field or setting it defines or uses, and asks what calls or reads it, what it calls or depends on, what depends on it, what breaks or has to change if it changes, or where a change to it has to be made. Ask only about connections the file shows; write fewer rather than invent one. Ask nothing you asked above.
+            # "which files call `system_prompt_token_ids`?" asked by a file
+            # that calls it. A question asking where a function is defined and
+            # what calls it is answered by its callers as much as by its
+            # definition, and the definitions and uses prompts ask from the
+            # defining side, so a caller had only its own content to be found
+            # by. Never "where is it defined": that would vote against the file
+            # that defines it (docs/provenance_selection_v2.md §11).
+            - name: calls
+              questions: { per_tokens: 1000, min: 0, max: 8 }
+              prompt: |
+                Now write up to <<n>> questions about what `<<path>>` uses from elsewhere in the workspace. Each one names, exactly as written there, a function, method, type, macro or constant the file calls or uses that is defined in another file, and asks which files call or use it — "what else calls `x`?", "which modules use `Y`?". Never ask where it is defined. Scope some of them, as above, by the crate or folder it lives in, worded differently each time. Ask only about names the file shows it using, and ask about each only once; if it uses none from elsewhere, write none. Ask nothing you asked above.
             # "where is 'admission split' logged?" — asked only as far as the
             # file has them.
             - name: messages
               questions: { per_tokens: 3000, min: 0, max: 4 }
               prompt: |
                 Now write up to <<n>> questions someone reading a log, an error or a command's output would ask that `<<path>>` answers: each quotes a log line, error message, panic, metric or command-line option it writes or reads, exactly as written there, and asks where it comes from, what it means or what causes it. If the file has fewer, write fewer; if it has none, write none. Ask nothing you asked above.
+            # "what else assumes `CHUNK_SIZE` is 32?" — an assumption several
+            # components share with no single call path between them, a third
+            # of the §9.12 battery's questions, which no other code prompt asks.
+            - name: assumptions
+              questions: { per_tokens: 3000, min: 0, max: 4 }
+              prompt: |
+                Now write up to <<n>> questions about assumptions `<<path>>` shares with other parts of the workspace. Each one names, exactly as written there, a constant, size, layout, ordering, unit or convention the file relies on, and asks what else relies on the same assumption or has to stay in step with it. Ask only about assumptions the file itself shows; write fewer rather than invent one, and none if it shows none. Ask nothing you asked above.
             - name: purpose
               questions: { per_tokens: 3000, min: 2, max: 6 }
               per: file

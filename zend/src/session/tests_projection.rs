@@ -294,7 +294,8 @@ pub(super) mod projection_schema_tests {
         // Each section of a file is calibrated with the questions it answers,
         // each opening the thinking it starts, asked by what was read: a
         // manifest what it declares, a test what it proves, a kernel what it
-        // computes, code what it defines and who uses it, a document what it
+        // computes, code what it defines, who uses it, what it calls from
+        // elsewhere and what it assumes in common with others, a document what it
         // states — each prompt on its own budget, per section, and the file's
         // purpose once per file (docs/placed_section_layout.md §3.5d).
         let calibrate = CalibrateSpec::of(layer("code_reading"))
@@ -354,7 +355,9 @@ pub(super) mod projection_schema_tests {
                 &[
                     ("definitions", rule(600, 2, 14), section),
                     ("uses", rule(800, 1, 10), section),
+                    ("calls", rule(1000, 0, 8), section),
                     ("messages", rule(3000, 0, 4), section),
+                    ("assumptions", rule(3000, 0, 4), section),
                     ("purpose", rule(3000, 2, 6), file),
                 ]
             )

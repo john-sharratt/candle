@@ -617,3 +617,27 @@ From the design review on 2026-12-02, each checked against the code and the capt
 - Placement is the existing selector: leaky belief (`beta = 1 − λ`), a hysteresis gate on the
   band, and budgets (§8).
 - The chunk exclusion runs on version-2 records and is relearned in the re-ingest (§9.8).
+
+On the calibration questions, 2026-12-02. The code profile (`zend/src/prompts/projection.yaml`)
+asks three more things, landing before the wipe so its re-calibration asks them:
+- **`calls`**: a file that calls a name defined elsewhere asks which files call or use it,
+  never where it is defined.
+  - A direct question ("where is `f` defined, and which files call it?") is answered by its
+    callers as much as by the definition.
+  - Direct questions were phase 1's weakest category: a median best rank of 15, against 4 for
+    transitive ones.
+- **Scoped phrasing**: some definition and call questions name the crate or folder, as a live
+  question does ("in the kv_cache code, …").
+  - They are worded differently each time, never in the battery's template, which stays held
+    out.
+  - Signatures carry little of an identifier's identity, so the words around it carry the match
+    and the locks.
+- **`assumptions`**: a file asks what else relies on a constant, layout or convention it shows.
+  The battery's architectural third asks exactly this, and no code prompt did.
+
+The dim-importance statistic (`docs/provenance_signature_v2.md` §2) is taken from the battery
+questions' captured Q, by the user's decision. It is per-dim magnitude statistics only.
+
+Conversation journals (`@zen/conversations/…`) stay out of ingest, as today
+(`branch_ingest/filter.rs`). Every other journal entry is a signed section: about 2,180 on
+BlackWorld, every zen thread entry in the repository among them.
