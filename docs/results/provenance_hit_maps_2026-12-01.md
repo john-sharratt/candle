@@ -7,6 +7,8 @@ them noise. This records the measurements made while redesigning its score norma
 - what dropping common probe tokens does;
 - what a real hit and a spurious one look like token by token.
 
+The last measurement asks whether the scan should match tokens in order (§5).
+
 The data are BlackWorld's substrate (10,596 code-reading files, 18,508 sections) scanned on its
 GPU gallery by the daemon at build 5919 (`86ab62c46`).
 
@@ -229,7 +231,109 @@ signatures:
 - leave out heads 0–1;
 - mask the bits that never differ.
 
-## 5. Reproduction
+## 5. Phase-locked matches
+
+The scan matches every probe token against every section token. Each probe token votes for its
+best token per case (top-k cases, `z × margin`), and the votes are summed. Order plays no part:
+shuffle either sequence and the score is the same. A **phase-locked** match is the other kind:
+consecutive question tokens agreeing with consecutive section tokens, a diagonal in the map.
+
+### 5.1 The map by fold group
+
+X is the section's tokens and Y the question's. Each pixel is one pair, coloured by fold group:
+- red: heads 0–1;
+- green: heads 2–3;
+- blue: heads 4–5.
+
+Each channel's brightness is its group's agreement (matching bits summed over its heads) above
+the group's median, saturating at its top 0.1%.
+
+![A — t05's question against policy.rs, by fold group](provenance_hit_maps_2026-12-01/rgb_A.png)
+![A — code tokens 200–500, 4×](provenance_hit_maps_2026-12-01/rgb_A_zoom.png)
+
+- **Group 0 is speckle everywhere.** Median agreement 0.500, best 0.60: chance.
+- **Groups 1 and 2 carry the structure.**
+
+In the zoom, one clean cyan diagonal crosses question tokens ~10–19 and code tokens ~348–357,
+groups 1 and 2 agreeing together: a phase lock.
+
+Diagonal runs beat the same matrix read along the anti-diagonal, which has the same smoothness
+and no order. Mean strength per token on groups 1+2, best 6-token run:
+
+| Case | diagonal: best (top-5 mean) | anti-diagonal: best (top-5) | same code token down the question |
+|---|---|---|---|
+| A: t05, its answer | 2.17 (1.98) | 1.46 (1.38) | 1.59 |
+| B: t11, an unrelated file | 2.42 (2.17) | 1.44 (1.39) | 1.77 |
+| C: t11, its answer | 1.56 (1.43) | 1.27 (1.23) | 1.46 |
+
+Ordered runs are real. The unrelated file B has one too, so a single best run is not enough.
+
+### 5.2 An anti-noise filter that keeps only phase locks
+
+The filter assumes phase locks are the signal. Each group's map (normalized as above) is
+filtered with a 7-token diagonal kernel minus the same kernel along the anti-diagonal, floored
+at 0:
+
+`F(i, j) = max(0, mean_k z(i+k, j+k) − mean_k z(i+k, j−k))`, k = −3..3
+
+Horizontal and vertical stripes, and plain smoothness, cancel; only ordered runs survive. On
+noise it leaves a fine criss-cross texture (the noise less its own mirror); a real lock is a
+long unbroken stroke.
+
+Ten cases, all on the question window:
+- **five true hits:** the battery sample's strongest answer scores;
+- **five false hits:** non-answer sections that outscore every answer file of their question.
+
+Each row is cropped to the 240 code tokens around the case's strongest diagonal: raw on the
+left, filtered on the right.
+
+True hits (t05 `policy.rs`, d37 `workflow.rs`, t02 `replay.rs`, d09 `metadata.rs`, d43
+`edit.rs`):
+
+![Five true hits, raw and filtered](provenance_hit_maps_2026-12-01/montage_hit.png)
+
+False hits (t11 `failure.rs`, t10 `recurrent_gates.rs`, d33 `projection_turns.rs`, d14
+`tests_kv_path.rs`, t03 `candle-kernels/src/lib.rs`):
+
+![Five false hits, raw and filtered](provenance_hit_maps_2026-12-01/montage_miss.png)
+
+The hits show long cyan strokes: groups 1 and 2 locked over several tokens. The misses are
+mostly criss-cross texture.
+
+Measured on the filtered groups 1+2, against a threshold shared by all ten:
+
+| | t05 | d37 | t02 | d09 | d43 | t11 | t10 | d33 | d14 | t03 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| | hit | hit | hit | hit | hit | miss | miss | miss | miss | miss |
+| strongest filtered pixel | 1.36 | 1.52 | 1.11 | 1.61 | 1.41 | 1.27 | 1.09 | 1.13 | 1.15 | 0.99 |
+| longest diagonal run above p99 | 8 | 11 | 9 | 10 | 11 | 8 | 6 | 9 | 5 | 6 |
+| runs reaching 8 tokens, above p99 | 3 | 3 | 1 | 4 | 1 | 1 | 0 | 2 | 0 | 0 |
+
+- **Every true hit has a run of at least 8 locked tokens; three of the five misses never reach
+  8.** The raw score could not separate these ten: every miss here outscores its question's real
+  answer.
+- **The strongest filtered pixel orders hits above misses but one** (t02's 1.11 against t11's
+  1.27).
+- **t11 and d33 are the confounders.** Each holds a locked run as long as a hit's.
+
+The likely reason is a stretch of wording a section shares with the question without sharing its
+subject, such as a doc comment phrased like it. Telling the two apart needs the decoded words
+under each run.
+
+**Limits.**
+- n = 5 + 5, and the misses were chosen as the worst false hits, so this is the hard end of the
+  noise.
+- The threshold, the kernel length and the 8-token run were read off these ten maps, not fitted
+  and held out.
+- Whether the runs are topical or merely shared phrasing is not yet known.
+
+**What it suggests.** A phase-locked lane beside the bag-of-tokens vote: a section's longest
+ordered run, or its count of runs past a length, after the diagonal filter. It would be computed
+on the scan's candidates (the cut subset), where per-pair work is affordable, as a second-phase
+discriminator. The next test is all 56 questions: every answer section against the cut's wrong
+sections. That tells whether run length lifts answers over noise beyond these ten.
+
+## 6. Reproduction
 
 ```bash
 # held-out battery sample (probes are cached under target/provenance-probe-cache)
@@ -240,11 +344,18 @@ cargo run -p candle-conversation --release --example provenance_gates -- \
 cargo run -p candle-conversation --release --example provenance_gates -- \
   D:/prog battery-common 600 1 target/provenance-sample/battery_common.csv 56 0.75 \
   --daemon http://192.168.1.2:8081 --node 5a001edcba750e15
-# hit maps
+# hit maps, any number of <question>:<file> cases in one run
 cargo run -p candle-conversation --release --example provenance_gates -- \
-  D:/prog hit-map t05 question candle/candle-transformers/src/models/expert_lre/cache/policy.rs \
-  target/provenance-sample/hit_A.csv --daemon http://192.168.1.2:8081 --node 5a001edcba750e15
+  D:/prog hit-map question target/provenance-sample/maps \
+  t05:candle/candle-transformers/src/models/expert_lre/cache/policy.rs \
+  t11:candle/candle-conversation/src/scheduler/decode/failure.rs \
+  --daemon http://192.168.1.2:8081 --node 5a001edcba750e15
 ```
 
-The images were drawn from those CSVs. The analyses in §2–§4.1 were run over the CSVs; the
+Each case writes three files:
+- `<id>_<file>.csv`: every pair's agreement;
+- `.pairs.csv`: each probe token's best match, its per-head agreement and its XOR;
+- `.groups.csv`: every pair's agreement per fold group.
+
+The images were drawn from those CSVs. The analyses in §2–§5 were run over the CSVs; the
 battery CSV is 272,160 rows and the common-token CSV 3,470,040.

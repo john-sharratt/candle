@@ -10,16 +10,16 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use candle_conversation::persistence::streams::StreamDecl;
-use candle_conversation::provenance::{decode_wide_sigs, WideQSig};
+use candle_conversation::provenance::{decode_wide_sigs, WideQSig, FOLD_GROUPS};
 use candle_conversation::substrate::Substrate;
 use candle_conversation::REPROJECT_MAX_PROBE_TOKENS;
 
 use crate::battery_common::{agreement, section_path};
-use crate::battery_sample::{read_questions, Part};
+use crate::battery_sample::{read_questions, BatteryQuestion, Part};
 use crate::lab_probes::probed;
 use crate::remote_gallery::Daemon;
 
@@ -49,6 +49,19 @@ pub fn head_agreements(a: &WideQSig, b: &WideQSig) -> Vec<f32> {
         .collect()
 }
 
+/// The agreement of `a` and `b` within each fold group: its heads' matching
+/// bits summed, over its heads' bits.
+pub fn group_agreements(a: &WideQSig, b: &WideQSig) -> [f32; FOLD_GROUPS] {
+    let heads = head_agreements(a, b);
+    let per = (heads.len() / FOLD_GROUPS).max(1);
+    let mut out = [0.0; FOLD_GROUPS];
+    for (g, o) in out.iter_mut().enumerate() {
+        let hs = &heads[(g * per).min(heads.len())..((g + 1) * per).min(heads.len())];
+        *o = hs.iter().sum::<f32>() / hs.len().max(1) as f32;
+    }
+    out
+}
+
 /// How well a matrix's probe matches its section: each probe token's best
 /// agreement, summed.
 pub fn fit(m: &[Vec<f32>]) -> f32 {
@@ -57,22 +70,50 @@ pub fn fit(m: &[Vec<f32>]) -> f32 {
         .sum()
 }
 
+/// One map to draw: a battery question against one file, written to `out`.
+pub struct Case {
+    pub id: String,
+    pub path: String,
+    pub out: PathBuf,
+}
+
+impl Case {
+    /// A case from `<question id>:<file path>`, written under `dir` as
+    /// `<id>_<file name>.csv`.
+    pub fn parse(spec: &str, dir: &Path) -> anyhow::Result<Case> {
+        let (id, path) = spec
+            .split_once(':')
+            .with_context(|| format!("`{spec}` is not <question id>:<file path>"))?;
+        let name = path.rsplit('/').next().unwrap_or(path);
+        Ok(Case {
+            id: id.to_string(),
+            path: path.to_string(),
+            out: dir.join(format!("{id}_{name}.csv")),
+        })
+    }
+}
+
 pub struct HitMap<'a> {
     pub batteries: &'a [&'a Path],
-    pub id: &'a str,
     pub part: Part,
-    pub path: &'a str,
-    pub out: &'a Path,
+    pub cases: &'a [Case],
     pub sub: &'a Substrate,
     pub daemon: &'a Daemon,
 }
 
 pub fn run(r: HitMap) -> anyhow::Result<()> {
     let questions = read_questions(r.batteries, usize::MAX)?;
+    for case in r.cases {
+        one(&r, &questions, case)?;
+    }
+    Ok(())
+}
+
+fn one(r: &HitMap, questions: &[BatteryQuestion], case: &Case) -> anyhow::Result<()> {
     let q = questions
         .iter()
-        .find(|q| q.id == r.id)
-        .with_context(|| format!("no battery question `{}`", r.id))?;
+        .find(|q| q.id == case.id)
+        .with_context(|| format!("no battery question `{}`", case.id))?;
     let p = probed(r.daemon, &q.question, REPROJECT_MAX_PROBE_TOKENS)?;
     let probe = &p.probe[r.part.span(p.question, p.probe.len())];
 
@@ -82,7 +123,7 @@ pub fn run(r: HitMap) -> anyhow::Result<()> {
         let Some(StreamDecl::PromptSection(d)) = e.decl.as_ref() else {
             continue;
         };
-        if section_path(&d.debug_name) != r.path {
+        if section_path(&d.debug_name) != case.path {
             continue;
         }
         let Some(sigs) = e
@@ -101,18 +142,19 @@ pub fn run(r: HitMap) -> anyhow::Result<()> {
         }
     }
     let (f, name, m, section) =
-        best.with_context(|| format!("no section stream of `{}`", r.path))?;
+        best.with_context(|| format!("no section stream of `{}`", case.path))?;
     println!(
         "{} {} ({} probe tokens) against {name}: best of {sections} sections, fit {f:.1}",
-        r.id,
+        case.id,
         r.part.name(),
         probe.len()
     );
-    if let Some(dir) = r.out.parent() {
+    let out = &case.out;
+    if let Some(dir) = out.parent() {
         fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
     }
-    let mut w = fs::File::create(r.out).with_context(|| format!("creating {}", r.out.display()))?;
-    writeln!(w, "# {} {} vs {name}", r.id, r.part.name())?;
+    let mut w = fs::File::create(out).with_context(|| format!("creating {}", out.display()))?;
+    writeln!(w, "# {} {} vs {name}", case.id, r.part.name())?;
     for row in &m {
         let cells: Vec<String> = row.iter().map(|a| format!("{a:.4}")).collect();
         writeln!(w, "{}", cells.join(","))?;
@@ -120,7 +162,7 @@ pub fn run(r: HitMap) -> anyhow::Result<()> {
 
     // Each probe token's best section token: where, how well, how well in
     // each head, and the bits they differ in.
-    let pairs = r.out.with_extension("pairs.csv");
+    let pairs = out.with_extension("pairs.csv");
     let mut w =
         fs::File::create(&pairs).with_context(|| format!("creating {}", pairs.display()))?;
     writeln!(
@@ -153,7 +195,34 @@ pub fn run(r: HitMap) -> anyhow::Result<()> {
             xor.join(" ")
         )?;
     }
-    println!("wrote {} and {}", r.out.display(), pairs.display());
+    // Every pair's agreement in each fold group: a row per probe token, a
+    // cell per section token, the groups space-separated.
+    let groups = out.with_extension("groups.csv");
+    let mut w =
+        fs::File::create(&groups).with_context(|| format!("creating {}", groups.display()))?;
+    writeln!(
+        w,
+        "# a row per probe token, a cell per section token: each fold group's agreement, space-separated"
+    )?;
+    for p in probe {
+        let cells: Vec<String> = section
+            .iter()
+            .map(|s| {
+                group_agreements(p, s)
+                    .iter()
+                    .map(|a| format!("{a:.4}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect();
+        writeln!(w, "{}", cells.join(","))?;
+    }
+    println!(
+        "wrote {}, {} and {}",
+        out.display(),
+        pairs.display(),
+        groups.display()
+    );
     Ok(())
 }
 
@@ -192,5 +261,32 @@ mod tests {
             words: vec![0, 0xFFFF_FFFF],
         };
         assert_eq!(head_agreements(&a, &b), vec![1.0, 0.5]);
+    }
+
+    /// **A case names its question and file, and is written under the
+    /// directory by both**; a spec without a colon is refused.
+    #[test]
+    fn a_case_is_its_question_and_file() {
+        let c = Case::parse("t05:candle/zend/src/a.rs", Path::new("out")).unwrap();
+        assert_eq!(
+            (c.id.as_str(), c.path.as_str()),
+            ("t05", "candle/zend/src/a.rs")
+        );
+        assert_eq!(c.out, Path::new("out").join("t05_a.rs.csv"));
+        assert!(Case::parse("t05", Path::new("out")).is_err());
+    }
+
+    /// **A fold group is the mean of its heads.**
+    #[test]
+    fn a_fold_group_is_the_mean_of_its_heads() {
+        let a = WideQSig {
+            n_heads: 6,
+            words: vec![0; 6],
+        };
+        let b = WideQSig {
+            n_heads: 6,
+            words: vec![0, 0, u64::MAX, 0, 0xFFFF_FFFF, 0xFFFF_FFFF],
+        };
+        assert_eq!(group_agreements(&a, &b), [1.0, 0.5, 0.5]);
     }
 }

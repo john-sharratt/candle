@@ -103,7 +103,8 @@
 //!     <workspace dir> battery-common [files] [seed] [out.csv] [questions] [agreement] \
 //!     --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
-//!     <workspace dir> hit-map <question id> <part> <file path> [out.csv] --daemon <url> --node <hex>
+//!     <workspace dir> hit-map <part> <out dir> <question id>:<file path>... \
+//!     --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> scan-loop [passes] --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
@@ -251,24 +252,29 @@ fn main() -> anyhow::Result<()> {
         return sample_gate::run(&corpus::questions(&sub), count, seed, &out, daemon()?);
     }
     if command == "hit-map" {
-        let arg = |i: usize| args.get(i).map(String::as_str);
-        let (Some(id), Some(part), Some(path)) = (arg(2), arg(3), arg(4)) else {
-            anyhow::bail!("hit-map needs <question id> <part> <file path> [out.csv]");
+        let (Some(part), Some(dir)) = (args.get(2), args.get(3)) else {
+            anyhow::bail!("hit-map needs <part> <out dir> <question id>:<file path>...");
         };
         let part = battery_sample::Part::named(part).ok_or_else(|| {
             anyhow::anyhow!("no part `{part}`: question, early, thinking or whole")
         })?;
-        let out = PathBuf::from(arg(5).unwrap_or("target/provenance-sample/hit_map.csv"));
+        let dir = PathBuf::from(dir);
+        let cases = args[4..]
+            .iter()
+            .map(|s| hit_map::Case::parse(s, &dir))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        anyhow::ensure!(
+            !cases.is_empty(),
+            "hit-map needs at least one <question id>:<file path>"
+        );
         let batteries = [
             Path::new("zend/examples/dependency_battery/battery.yaml"),
             Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
         ];
         return hit_map::run(hit_map::HitMap {
             batteries: &batteries,
-            id,
             part,
-            path,
-            out: &out,
+            cases: &cases,
             sub: &sub,
             daemon: daemon()?,
         });
