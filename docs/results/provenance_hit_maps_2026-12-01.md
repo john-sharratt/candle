@@ -521,6 +521,8 @@ The learnings across this document, `provenance_rerank_2026-12-01.md` and
 - The scan stays one int8 GEMM. The values are {−2, −1, 1, 2} instead of ±1, with an
   accumulator per layer and the scales applied in the epilogue.
 - The question's side runs at full int8 resolution.
+- Every signature keeps the token it was taken at, distilled records included. Today a
+  calibration drops its tokens, so the text behind a match on it cannot be read.
 
 ## 7. Reproduction
 

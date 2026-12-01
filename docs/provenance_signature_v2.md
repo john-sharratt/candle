@@ -38,6 +38,16 @@ capture). No layer is folded.
 | head | `s_{l,h,d}`: the sign of every dim of every head | 1,536 |
 | **total** | | **2,048** |
 
+**Every signature keeps its token.** The token id each signature was taken at is stored with it,
+1:1, for every record that holds signatures: sections, turns, calibration windows and anything
+distilled to provenance.
+- Today a distilled record (a calibration) keeps its signatures and drops its tokens. A match
+  then names a position whose text can no longer be read, so the questions a calibration asked
+  and the words a lock ran along cannot be shown or checked.
+- The ids cost 4 bytes a token (u32; the vocabulary needs 18 bits), against the signature's 256:
+  about 1.6% more.
+- Distillation drops the K/V, never the tokens.
+
 **Dim groups (per model, stored once).** Each layer's 256 dims form 160 groups:
 - the 96 dims of largest mean |q| over the model's tokens get a group each;
 - the other 160 are paired, so 96 + 64 = 160.
@@ -87,6 +97,8 @@ come from the same pass.
 
 - **Gallery:** about 870 MB for about 3.4 M content tokens, against 650 MB today (+33%),
   resident on the card. On disk it is about 4% of a token's stored K/V.
+- **Tokens:** 4 bytes a token, on disk beside the signatures and not in the resident gallery: a
+  match reads the text of the positions it names when it needs them.
 - **Scan:** the same int8 GEMM, plus unpacking 2 bits a dim, plus three accumulators. On the
   scale measured (3.4 M tokens × 256 probe tokens, about 18 ms today) it stays the same order.
   - The kernel is already instruction-bound on unpacking, so that is where the extra cost lands.
@@ -98,8 +110,8 @@ come from the same pass.
 
 A version-2 signature is a different fold. Its record is stamped with its parameters, and a
 scorer refuses a mismatch, as `FoldParams` refuses one today (`wide_sig.rs`). The switch is a
-re-ingest: every section and turn re-signed at seal. There is no dual path: the old fold is
-removed with the switch.
+re-ingest: every section, turn and calibration is re-signed at seal, with its tokens kept. There
+is no dual path: the old fold is removed with the switch.
 
 ## 7. To measure before it is built
 
