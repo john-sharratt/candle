@@ -221,11 +221,15 @@ impl ExpertCache {
         PipelineStats::snapshot(&self.stats).zone_cedeable_bytes
     }
 
-    /// The weight zone's slots now, less the permanently resident layers'.
+    /// The weight zone's slots now that may hold an expert, less the
+    /// permanently resident layers' — a lent guest block holds none.
     #[cfg(feature = "cuda")]
     pub(super) fn evictable_slots(&self) -> Option<usize> {
         let s = PipelineStats::snapshot(&self.stats);
-        let slots = s.zone_bytes.checked_div(s.expert_slot_bytes)?;
+        let slots = s
+            .zone_bytes
+            .saturating_sub(s.zone_lent_bytes)
+            .checked_div(s.expert_slot_bytes)?;
         Some(slots.saturating_sub(self.pinned_slots))
     }
 }
