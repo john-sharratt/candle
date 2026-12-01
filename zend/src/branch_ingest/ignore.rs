@@ -76,6 +76,19 @@ mod tests {
         assert!(!ignore.matches("other/candle/docs/results/dependency_battery_x.md"));
     }
 
+    /// **A model's reference fixtures are kept out and its source is not**:
+    /// `motherd.yaml`'s pattern for the JSON a test compares against.
+    #[test]
+    fn a_models_fixture_json_is_ignored_and_its_source_is_not() {
+        let ignore = Ignore::new(&["candle/candle-transformers/src/models/*/fixtures/*.json"]);
+        assert!(ignore
+            .matches("candle/candle-transformers/src/models/moshi/fixtures/speech_dialogue.json"));
+        assert!(!ignore
+            .matches("candle/candle-transformers/src/models/moshi/fixtures/gen_forward_train.py"));
+        assert!(!ignore.matches("candle/candle-transformers/src/models/moshi/forcing.rs"));
+        assert!(!ignore.matches("candle/candle-transformers/src/models/moshi/config.json.rs"));
+    }
+
     /// Surrounding `/` and empty patterns change nothing; no pattern ignores
     /// nothing.
     #[test]

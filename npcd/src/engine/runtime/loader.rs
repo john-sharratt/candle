@@ -130,7 +130,7 @@ pub(super) fn load(
         drop(download);
         resolved?
     };
-    let mut builder = engine_asks(MODEL.builder())
+    let mut builder = engine_asks(MODEL.builder(), plan.voice)
         .model_path(pack)
         .guests(guests)
         .corrupt_turn_policies(corrupt_turn)
