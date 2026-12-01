@@ -82,10 +82,10 @@ looks like the biggest consumer part in the fleet:
   machines. `docs/expert_cache_design.md`'s link table names its machine per
   row; keep it that way.
 - **sm_86 has no native FP8** (`device_caps.cuh` gates `has_native_fp8` at
-  `sm >= 890`). The sm_89 b1 BMMA and Blackwell INT8 IMMA provenance backends
-  also do not apply; both degrade to the next rung, so it runs — just not on
-  the fast path. Do not benchmark provenance scan here and compare to the
-  4090 Mobile without accounting for it.
+  `sm >= 890`). The INT8 IMMA provenance scan does run here (it needs sm_80,
+  and `KERNEL_ARCHES` ships sm_86 SASS), but Ampere's int8 tensor rate is
+  below Ada's and Blackwell's. Do not compare a provenance scan benchmark
+  here with the 4090 Mobile's without accounting for it.
 
 Every daemon runs the one prescribed model whatever the card — `host::MODEL`
 (`host/src/model.rs`), so a substrate written on one machine opens on the

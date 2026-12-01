@@ -1,7 +1,8 @@
 # Provenance signatures, version 2: three layers, hierarchical magnitude
 
 **Status: designed, not built (2026-12-02).** It replaces the folded three-group signature
-(`provenance/wide_sig.rs`, `FoldParams::derive`) on the next re-ingest. The evidence is
+(`provenance/wide_sig.rs`, `FoldParams::derive`) on the next re-ingest. The selection that reads
+it is `docs/provenance_selection_v2.md`. The evidence is
 `docs/results/provenance_attention_2026-12-02.md` (§2, §5.1–§5.6), and the learnings are
 gathered in `docs/results/provenance_hit_maps_2026-12-01.md` §6.
 
@@ -22,7 +23,9 @@ measurements found three problems with it:
 
 ## 2. The layout
 
-A signature is **2,048 bits, 256 bytes, a token**, spread evenly over three single layers:
+A signature is **2,048 bits, 256 bytes, a token**, spread evenly over three single layers. The
+layers are integers set per model, approximated when a model has none (selection §2). On
+Qwen4Exp they are:
 - L15, where cross-file questions are answered;
 - L43 and L47, the top layers, where a question finds the one file it is about (§3.1 of the
   results).
@@ -73,26 +76,30 @@ For token t, layer l, KV head h, dim d, with g(d) its group:
 
 ## 4. Scoring
 
-Every reading is an **integer dot product per layer**, with float scales applied once per token
-pair in the epilogue.
+Every reading is an **integer dot product per layer** on the int8 IMMA scan. Any float scale is
+applied in the epilogue. How the readings make a selection is
+`docs/provenance_selection_v2.md`.
 
-- **Against another signature (the scan).** Per layer:
-  `acc_l = Σ_h Σ_d (1+L^a_g)(1+L^b_g)(1 − 2·(s^a ⊕ s^b))`.
-  The stored value per dim, s·(1+L), lies in {−2, −1, +1, +2}, so the product runs on the int8
-  IMMA path the scan already uses. The values are unpacked from 2 bits instead of 1, and the
-  tensor-core work is unchanged. On the popcount path it expands to about five masked popcounts
-  a word.
-- **Combining layers.** `score = Σ_l w_l · r_l^a · r_l^b · acc_l`, with G^a·G^b where a token's
-  weight across tokens matters. The weights w_l are the scorer's, so L15 is not averaged down by
-  L43/L47 (§5.3 of the results). The GEMM keeps one accumulator per layer: the inner dimension is
-  split L15 | L43 | L47.
-- **The query side is not limited to 2 bits.** Only the gallery is stored. A live question's
-  query is taken at full resolution, the raw Q quantised to int8 with its layer scales folded in,
-  against the 2-bit content.
-- **Against keys (attention), where used.** `q̂ · k` per layer, combined the same way.
+- **The stored value per dim**, `s · (1 + L)`, lies in {−2, −1, +1, +2}. The gallery operand is
+  unpacked from 2 bits a dim instead of 1, in the same once-per-chunk expansion, and the
+  tensor-core work is unchanged.
+- **The probe side is int8 at full resolution.** Only the gallery is stored. A live probe's Q
+  (or K) is quantised to int8 with one scale per (token, layer). A stored probe is expanded to
+  its {−2, −1, 1, 2} values.
+- **One accumulator per layer.** The scan's group axis becomes the layer axis, so `acc_l` comes
+  from the same pass with no change to the grid. Layers combine with the scorer's weights `w_l`,
+  so L15 is not averaged down by L43/L47 (§5.3 of the results).
+- **Against another signature (phase 1, the scan):**
+  `acc_l = Σ_{h,d} q₈ · s · (1 + L)`, read **without the gallery token's scales**. Phase 1 reads
+  shape, and the normaliser fights loudness (selection §4.2).
+- **Against keys (phase 2, reverse attention):** the content's `q̂ = G · r_l · (1 + L) · s` against
+  the question's int8 K, per head, with `G · r_l` applied per element. Here the content's
+  magnitude is the query's temperature (selection §6).
+- **Phase locks** read the per-pair phase-1 readings of the question window against a pool file's
+  sections, in a lock epilogue of the same kernel (selection §5).
 
-The z-score votes, the late-fusion groups and the phase locks read the per-pair outputs, so they
-come from the same pass.
+The b1 BMMA backend cannot carry level bits and is removed with the switch. The 3090, the 4090
+Mobile and Blackwell all run the IMMA scan (selection §9.6).
 
 ## 5. Cost
 
@@ -105,7 +112,8 @@ come from the same pass.
   - The kernel is already instruction-bound on unpacking, so that is where the extra cost lands.
   - Three accumulators raise the epilogue's register use. That is checked against occupancy
     when built.
-- **The RTX 3090 (sm_86)** has neither fast backend. It takes the next rung, as today.
+- **Every machine runs it.** INT8 MMA needs sm_80, and the build ships sm_86, sm_89 and sm_120
+  SASS, so the RTX 3090 runs the same IMMA scan as the others.
 
 ## 6. Migration
 

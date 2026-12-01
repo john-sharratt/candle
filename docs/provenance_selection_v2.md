@@ -1,0 +1,450 @@
+# Provenance selection, version 2: two phases, entirely on the GPU
+
+**Status: designed, not built (2026-12-02).** It is built on the version-2 signature
+(`docs/provenance_signature_v2.md`) and replaces today's one-phase scan, host tally and host
+re-rank. The evidence:
+- `docs/results/provenance_hit_maps_2026-12-01.md` (§6 gathers the learnings);
+- `docs/results/provenance_rerank_2026-12-01.md`;
+- `docs/results/provenance_attention_2026-12-02.md`.
+
+The open decisions are listed in §11.
+
+## 1. The pipeline
+
+A selection runs at a turn's opening (the question) and again at each reprojection, every 64
+decode tokens. Each run has four steps:
+
+1. **Capture the probe** (§3). The live slot's Q and K at the model's three signature layers are
+   read from its R16 blocks and quantised to int8.
+2. **Phase 1, the scan** (§4). Every probe window is scored against every section of the kind:
+   the content's signatures and its calibration windows' signatures. File scores are normalised
+   at runtime and cut to a **pool**.
+3. **Phase 2, the re-rank** (§5, §6, §7). Each pool file is read by:
+   - its **phase locks** with the question window;
+   - **reverse attention**: its content and calibration signatures attending to the question's
+     keys;
+   - its phase-1 rank.
+
+   These three are fused into one ranking.
+4. **Placement** (§8). Momentum at λ ≈ 0.5 decides what enters the working set.
+
+Every step runs on the GPU against the resident gallery arena. The host issues launches. It reads
+back one thing, the pool's final ranking: a few hundred file ids and scores, once per selection
+(§9.5).
+
+What each phase is for, as measured:
+
+| | Phase 1 | Phase 2 |
+|---|---|---|
+| Question it answers | which files could this be? | which of these is it? |
+| Reads | every section of the kind | the pool, 30–300 files |
+| Evidence | Q·Q agreement, a bag of tokens | ordered runs (locks), content attending to the question (reverse) |
+| Layers that carry it | the top layers, L43/L47: a question finds its own file there (attention §3.1) | the middle layers, L15: cross-file answers live there (attention §5.1) |
+| Measured | answer in the top 300 for 84%, top 1,000 for 93% | top 1/5/10: 9/39/54% → 29/54/59% with locks |
+
+## 2. Signature layers, per model
+
+A model's provenance parameters name **three signature layers** as model layer indices, and
+three weight vectors over them:
+- `w¹`: phase 1's layer weights (§4.3);
+- `wᴸ`: the lock weights (§5.2);
+- `w²`: reverse attention's weights (§6.4).
+
+They live beside the model's KV factors, keyed by the model's identity (`ModelKey.file`).
+
+- **Every signature layer is a capture layer.** On a hybrid model that means an attention layer,
+  because only attention layers have a Q. The MTP draft head is never one: a section stream's
+  last KV layer is the draft head (`key_reads::DRAFT_LAYERS`).
+- **A model with no entry gets an approximation** from its capture layers `C`, sorted, the draft
+  head excluded:
+  - the answer layer is `C[round(0.3 · (|C| − 1))]`;
+  - the top layers are `C[|C| − 2]` and `C[|C| − 1]`.
+
+  On Qwen4Exp (`C` = 3, 7, …, 47) that gives L15, L43 and L47, which is the measured choice.
+- **The layers are stamped into every record** (`SigParams`, which replaces `FoldParams`). A
+  scorer refuses a record taken under other layers, so a change of layers is a re-ingest, never a
+  silent mismatch.
+- **Defaults until the sweep:**
+  - `w¹ = (1, 1, 1)`;
+  - `wᴸ = (0, 1, 1)`, the layers the locks were measured on;
+  - `w² = (1, 0, 0)`, L15 alone.
+
+  The sweep sets the weights per model, never per provenance configuration (§10).
+
+## 3. The probe
+
+### 3.1 Windows
+
+A probe has three windows, as phase 1 is measured:
+1. **question**: the user's words;
+2. **early reasoning**: the first 64 reasoning tokens;
+3. **reasoning**: up to the last 256 reasoning tokens.
+
+At the opening only the question window exists. Phase 2 reads the **question window only**:
+- locks read against reasoning are noise, because prose locks with prose (rerank §3);
+- reverse attention was measured against the question's keys.
+
+### 3.2 What is captured
+
+For each probe token and signature layer, the Q and the K of the layer's two KV heads (the first
+Q head of each KV group, as the R16 capture holds it) are captured as **int8 rows with one scale
+per (token, layer)**:
+- `scale = max|x| / 127` over the layer's 512 values;
+- `x₈ = round(x / scale)`.
+
+One kernel reads them in place from the slot's R16 blocks through a descriptor table, with no
+gather and no host copy (`prov_probe_int8`, §9.2). Q and K sit side by side in every R16 dim
+group (K at byte 0, Q at byte 64), so the kernel serves both by an offset.
+
+- The question window's K is **held on the GPU for the turn** and never stored. Locks and
+  reverse attention read it at the opening and whenever a new file enters the pool.
+- A **stored probe**, such as a tool's exemplar or an ingest self-probe in a warm-up, is a
+  version-2 record. It is expanded to int8 rows of `s · (1 + L)`, values {−2, −1, 1, 2}, with
+  scale 1. Live and stored probes then meet the scan in one format.
+
+## 4. Phase 1: the scan
+
+### 4.1 What it scores
+
+Each probe window is scored against **every section of the kind**: a section's gallery holds its
+content tokens' signatures and its calibration windows' signatures, one case per section. Its own
+calibration window is left out when the probe *is* one (`exclude`, as the section-scores route
+does today).
+
+### 4.2 The per-layer reading
+
+For probe token `i`, gallery token `t` and signature layer `l`:
+
+`acc_l(i, t) = Σ_{h,d} q₈[i, l, h, d] · v[t, l, h, d]`, where `v = s · (1 + L_{g(d)})` ∈ {−2, −1, 1, 2}.
+
+This is one int8 MMA over the layer's 512 dims, the same instruction and the same K-depth as
+today's 0/1 IMMA scan. The integer accumulator is exact.
+
+**Phase 1 reads shape, not loudness.** The gallery token's scales `G · r_l` are not applied in
+phase 1. Loudness is what the normaliser exists to fight: a token whose Q is large everywhere
+would otherwise win every comparison by magnitude. The level bits still weight the dims that
+dominate the token, which is where the two-level gain was measured (attention §5.4). The scales
+are spent where magnitude is the meaning: reverse attention, where the content's Q *is* the
+query (§6).
+
+### 4.3 Votes and the tally
+
+Per (probe token, layer, case), the kernel keeps the integer max, sum and sum of squares of
+`acc_l` over the case's tokens, exactly as today (now signed, §9.3). A token's votes in a
+competition follow the group's `VoteLaw`:
+- **code reading:** top 8, power 0.5;
+- **tools:** a single `z × margin` vote.
+
+A section's raw score is `Σ_l w¹_l · Σ_i raise(vote)`, tallied **on the GPU** (§9.4). Today the
+needle gate and tally run on the host.
+
+### 4.4 From sections to files
+
+- A window's section score is read **per √(window tokens)**, and the windows' scores are summed.
+- A file takes its **best section**.
+- This is the phase 1 measured in rerank §2.
+
+### 4.5 Runtime normalisation and the cut
+
+The pool is cut on a **normalised score computed from this probe's own scores**, at runtime.
+Nothing is learned ahead of it, and nothing comes from calibration time.
+- Each file's score is read as a **robust z among the files of its kind** (its extension) on
+  this probe: `(x − median) / (1.4826 · MAD)` over the kind's files that scored above zero.
+  - This is §3.3b of `docs/provenance_score_normalization.md` (`kind_z`), with a median and MAD
+    in place of the mean and SD, so a handful of loud files does not move the bar.
+  - A file that scored zero reads zero.
+- The pool is every file with `z ≥ z_cut`, bounded:
+  - **at least `P_min`**: the top `P_min` by z if fewer pass;
+  - **at most `P_max`**: the top `P_max` if more pass.
+
+  A flat distribution never yields three candidates, and a spiky one never yields three
+  thousand.
+- **Defaults:** `P_min = 30`, `P_max = 300` (84% of questions hold an answer there); `z_cut`
+  from the sweep.
+- The median, MAD, threshold and top-`P_max` selection are one small device pass over the file
+  scores (§9.4). The pool, as file ids, stays on the device.
+
+## 5. Phase 2a: phase locks, the lock-on logic
+
+### 5.1 What a lock is
+
+The scan scores a bag of tokens. A true hit's strongest evidence is an **ordered run**:
+consecutive question tokens agreeing with consecutive section tokens, a diagonal in the
+(question token × section token) agreement matrix. A false hit's strongest point is a lone spike
+(hit maps §5).
+
+### 5.2 The matrix
+
+For each pool file, each of its content sections is read against the question window, with the
+pair score at each signature layer taken as in §4.2.
+- Each layer's pair scores are **standardised over the pool**, at runtime:
+  `z_l = (acc_l − μ_l) / σ_l`, with `μ_l` and `σ_l` over every (question token, section token)
+  pair of the pool at that layer. The pass accumulates them itself.
+- The pair's score is `z(i, j) = Σ_l wᴸ_l · z_l(i, j)`.
+
+Calibration windows are not read for locks. Locks were measured on content, and a calibration
+window is a question, not the code it is about.
+
+### 5.3 The filter
+
+At each pair at least `HALF = 3` from every edge:
+- `D` is the mean of the 7 pairs on the diagonal through it, `(i − 3, j − 3)` … `(i + 3, j + 3)`;
+- `A` is the mean of the 7 pairs on the anti-diagonal through it;
+- the filtered value is `f(i, j) = max(0, D − A)`.
+
+Pairs nearer an edge read zero: the filter sees too little of them.
+
+A loud row or a loud column lies on the diagonal and the anti-diagonal alike, so it cancels, and
+so does plain smoothness. Only an ordered run survives. A lone spike is smeared along its diagonal
+for at most 7 pairs, so **only a run of 8 or more is evidence of order** (the tests of
+`phase_lock.rs`).
+
+### 5.4 Runs and the features
+
+A pair is **locked** when `f ≥ θ`, and a **run** is consecutive locked pairs along one diagonal.
+- **θ is the pool's 99th percentile of `f`**, from a histogram the same pass fills, at runtime.
+  - The harness takes each matrix's own 99th percentile instead.
+  - One pool-wide θ is cheaper on the device and keeps matrices on one scale. It is measured
+    against the per-matrix θ before it replaces it (§10).
+- A section yields four numbers:
+  - **peak**: the largest `f`;
+  - **run at peak**: the locked run through the peak;
+  - **longest**: the longest locked run;
+  - **long runs**: the runs of 8 or more.
+- A file takes the section with the strongest peak.
+- Phase 2 fuses **peak** and **long runs** (rerank §3).
+
+### 5.5 When locks are read
+
+The question window is fixed for the turn, so a file's locks are read **once per turn**:
+- at the opening, for the opening pool;
+- at a reprojection, only for files new to the pool.
+
+The features are cached per (turn, file) on the device.
+
+## 6. Phase 2b: reverse attention
+
+### 6.1 The idea
+
+Forward attention, the question's Q against the content's keys, needs the pool's K. That is
+3.4 M keys a question, read from disk (attention §4). Reverse attention turns it around:
+- **the content attends to the question**: every stored signature of a pool file, its content
+  and its calibration windows, is a query;
+- **the question's keys**, held on the GPU since capture, are the keys.
+
+Nothing is read from disk: the queries are the resident gallery.
+
+### 6.2 The logit
+
+For a content token `t` (query) and a question token `j` (key), at layer `l` and KV head `h`:
+
+`x(t, j, l, h) = G_t · r_{l,t} · scale_{j,l} · Σ_d (1 + L_{t,l,g(d)}) · s_{t,l,h,d} · k₈[j, l, h, d] / √256`.
+
+- This is §4.2's int8 MMA with the question's K in place of its Q.
+- It splits its K-loop at the head boundary, so each head's 256 dims accumulate apart: attention
+  is per head.
+- The gallery token's scales `G_t · r_{l,t}` are applied per element in the epilogue. Here the
+  content's magnitude is the query's own temperature, so it is meaning, not loudness.
+
+### 6.3 Density per question key
+
+The reading that worked for forward attention was **per key, hard, and free of length**
+(attention §3, §3.1). Mirrored, for question key `j` and file `f`, over the file's content
+tokens `T_f`:
+
+`D(j, f) = (1/T) · (lse_{t ∈ f}(T · x(t, j)) − ln |T_f|)`, at T = 8.
+
+As T grows this becomes `max_{t ∈ f} x(t, j)`, the hardest content token, which is the
+statistic the scan kernel already keeps per (row, case).
+- **The max is built first.** It is exact, it is one pass, and its forward twin measured
+  alongside lse.
+- **The lse is a second pass, built only if it measures better.** The same kernel again, with
+  the epilogue adding `exp(T · (x − max))` against the first pass's max. That is exact and
+  cannot overflow, because `x ≤ max`.
+
+The **case is the file**: every section and calibration window of a pool file is one case for
+this scan, so `T_f` is the file's whole signature set.
+
+### 6.4 From keys to a file score
+
+- Per (file, layer, head), the file's reading is the mean of its **best 3 question keys'**
+  `D(j, f)`. The best 1–3 query tokens carried forward attention; the mean over every token was
+  at chance.
+- Each (layer, head) reading is **standardised across the pool**, at runtime.
+- The heads are averaged within a layer, and the layers combined with `w²`.
+- The result is the file's **reverse score**.
+
+### 6.5 What is known and what is not
+
+Measured at L43/L47, with signs only and aggregated over content tokens rather than question
+keys:
+- **weak alone:** top 10 for 21–23%, 2–3× chance;
+- **fused with phase 1, it deepens recall**: 98% at 1,000 against 93%.
+
+The mirrored formula (per question key, hard, length-free) and L15 with magnitudes are both
+unmeasured. Measuring them is the first job once the version-2 signatures exist (§10).
+- The mirrored formula can be refined on L43/L47 before then, with today's captured question
+  keys.
+- If reverse attention at L15 does not carry phase 2, the fallback is **forward attention over
+  the pool**, which is measured (L15 fused 36/59/66%). It is held behind the chunk prefilter
+  (centroid or `sign(K)` popcount, 0.06–0.24% of keys read, no loss). It is a fallback because
+  it reads the pool's K from disk.
+
+## 7. Fusion
+
+Per pool file, phase 2 has four features:
+1. its phase-1 rank within the pool;
+2. its lock peak;
+3. its lock long runs;
+4. its reverse score.
+
+They are fused by **reciprocal rank fusion**, `Σ 1 / (60 + rank)`, the formula measured
+(rerank §3). Fusing by rank beat fusing by score at the top. Per-feature weights replace the
+equal votes once swept, per model.
+
+The fused ranking is computed on the device and is what the host reads back (§9.5).
+
+## 8. Placement: momentum
+
+The fused score finds the answer, and **momentum decides what is placed**:
+`M_t = λ · M_{t−1} + s_t` per file, with λ = 0.5. A file that spikes in one reprojection must keep
+scoring to enter the working set.
+
+Measured within a turn (rerank §6), against the last reprojection's top 10 alone:
+- 13.1 wrong files placed a turn against 16.2;
+- 1.5 swaps a reprojection against 2.9;
+- for 4 points of recall.
+
+Momentum is host state over the read-back ranking: a few hundred numbers.
+
+## 9. Kernels
+
+**The aim is adjustments, not new machinery.**
+- The scan stays the IMMA kernel (`bdp_imma.cu`): the same tiling, the same chunk grid, the same
+  ballot dense-ranking, rank windows and global per-case accumulators.
+- What changes is how its operands are loaded and what its epilogue keeps. Five epilogues share
+  one main loop.
+
+### 9.1 Capture: `prov_sign_pack` → `prov_sig_pack`
+
+Today it reads one sub-band's Q from an R16 chunk and writes a u64 of signs per token. Version
+2:
+- **Pass 1** runs per (32-token block, signature layer). A CTA of 8 warps covers the layer's 2
+  heads × 4 palette bands. It writes:
+  - the signs;
+  - `Σ|q|` per dim group, into 20 KB of shared memory (160 groups × 32 tokens);
+  - the level bits against the layer mean;
+  - the layer's RMS `S_l` per token, to scratch.
+- **Pass 2** runs one thread per token: `G = √(mean_l S_l²)`, then the bytes `e_G` and `e_l`.
+
+The dim → group table is the model's, in constant memory. Same reads as today; about two more
+small passes over data already in registers. Capture is at seal, off the decode loop.
+
+### 9.2 Probe: `prov_probe_int8` (new, small)
+
+It reads Q or K (by offset) of the probe tokens at the signature layers from the slot's R16
+blocks, through a descriptor table, and writes int8 rows plus a scale per (token, layer).
+- One launch per selection.
+- A sibling expands stored version-2 records to int8 rows for stored probes.
+
+### 9.3 The scan: `bdp_imma_accum_kernel`
+
+| Part | Today | Version 2 |
+|---|---|---|
+| Gallery (B) operand | sign bits expanded to 0/1 bytes in registers, once per chunk | sign + level bits expanded to {−2, −1, 1, 2}: one more shift-and-mask per nibble, in the same once-per-chunk expansion |
+| Probe (A) operand | sign bits expanded to 0/1 into shared, once per tile | int8 rows copied into shared in the same fragment image: no expansion. 16 KB a tile, as now |
+| Accumulator | `m11 = popc(q ∧ t)`, agreement by the identity `512 − pq − pt + 2·m11` | the dot itself. The per-row popcounts and the identity are removed |
+| Group axis (`blockIdx.y`) | 3 fold groups | 3 signature layers: the same axis, so one accumulator per layer needs no change |
+| Statistics | u32 max, u32 shared sums | i32 max, i32 sum, u64 shared sum of squares (`|acc| ≤ 127 · 2 · 512`, so its square needs 34 bits) |
+
+The epilogue is a template parameter:
+1. **Votes:** phase 1 (§4.3), as today, signed.
+2. **Stats:** the statistics mode, as today, signed.
+3. **Scaled max:** reverse attention (§6.3). Each element is scaled by the gallery token's
+   `G · r_l` from the page's scale strip, then max-reduced per (key row, head, case). The float
+   max uses the order-preserving int encoding for `atomicMax`.
+4. **Scaled exp-sum:** the optional lse pass (§6.3), with float `atomicAdd`.
+5. **Lock:** phase locks (§5). The CTA's 32 × 128 pair scores, standardised and layer-weighted,
+   go to shared memory (16 KB). The tile is filtered there and its runs walked along its
+   diagonals. Each case gets peak, run at peak, longest and long runs, merged into the case's
+   global record:
+   - peak by max, run at peak with the peak, longest by max, long runs by sum.
+
+   Tiles overlap their neighbours by 16 tokens on both axes, and a tile owns the runs that
+   start in its own region. A run of up to 13 pairs is therefore exact. A longer run counts
+   once, with its length capped at 16 (`long runs` counts ≥ 8, so it is unaffected).
+
+The finalize (`bdp_bmma_finalize_kernel`, `bdp_vote`) takes signed statistics. Its math is
+unchanged.
+
+### 9.4 Reductions (new, small)
+
+- **Tally:** per (probe, case), `Σ_l w¹_l Σ_i raise(vote)`; per window per √tokens; windows
+  summed; a file's best section.
+- **Cut:** median and MAD per kind, z, threshold, then top `P_max` with `P_min` as the floor.
+- **Reverse aggregate:** per (file, layer, head), the mean of the best 3 keys' D; standardised
+  across the pool; combined with `w²`.
+- **Fusion:** ranks per feature and reciprocal rank fusion.
+
+Each is a reduction over at most (files × layers × heads) numbers.
+
+### 9.5 What leaves the device
+
+Only the fused ranking of the pool: file ids and scores, a few KB per selection. Today the host
+reads every probe token's votes and tallies them.
+
+### 9.6 Removed
+
+- **`bdp_bmma.cu`** (b1 BMMA): one-bit MMA cannot carry the level bits.
+- **`bdp_scan.cu`**, the scalar scan.
+- The host fold (`fold_provenance` and its family).
+
+INT8 MMA runs on sm_80 and later, and the build ships SASS for every machine in the fleet
+(`KERNEL_ARCHES` = 86, 89, 120), so the 3090, the 4090 Mobile and Blackwell all run the IMMA
+scan. A CPU reference of each epilogue stays in the tests, as the oracle the kernels are checked
+against bit for bit on the integers. It is not a runtime path.
+
+### 9.7 The gallery's pages
+
+A page keeps `PAGE_TOKENS` = 32 tokens, group-major as now. Its strips are:
+
+| Strip | Per token |
+|---|---|
+| 3 sign strips | 64 B a layer, as today's groups |
+| 3 level strips | 20 B a layer, padded to 32 B in the page |
+| 1 scale strip | `e_G` and `e_l`, 4 B |
+
+- `page_ptr` holds one address per (page, strip).
+- Signatures are 256 B a token, plus 36 B of page padding (+14%).
+- Packing two layers' levels into one 64 B strip removes the padding. The kernel's level read is
+  then one 16 B load per two layers. A choice for the build, measured.
+
+## 10. Measuring and sweeping
+
+Every measurement is on **held-out battery questions**, never calibration questions.
+- Calibration questions find themselves (hit maps §1).
+- The 56 questions measured so far are the development set.
+- The battery's other ~96 are the check, run unchanged.
+
+In order, once version-2 signatures exist:
+1. **Reverse attention at L15:** max against lse, best 1/3/10 keys, the heads averaged against
+   taken apart.
+2. **`w²` and `w¹`**, per model; then `wᴸ`, including whether L15 locks.
+3. **`z_cut` and `P_min`/`P_max`** against end-to-end top 1/5/10 and phase 2's cost.
+4. **Pool-wide θ against per-matrix θ** for the locks.
+5. **The vote law on signed dots**: top 8 at power 0.5 was fitted on sign agreement.
+6. **The fusion's weights**, and whether reverse attention subsumes the locks.
+7. The signature's own questions (`docs/provenance_signature_v2.md` §7).
+
+## 11. Open decisions
+
+Listed in the order they are being settled with the user. Each settled one is written into the
+section it belongs to.
+
+1. Remove the b1 BMMA and scalar scan backends; IMMA everywhere (§9.6).
+2. Phase 1 without gallery scales (§4.2).
+3. Robust z by extension for the runtime cut; `P_min` and `P_max` (§4.5).
+4. A pool-wide lock threshold (§5.4).
+5. Locks over content only, not calibration windows (§5.2).
+6. Defaults for `w¹`, `wᴸ` and `w²` until the sweep (§2).
+7. Level strips padded or packed in the page (§9.7).
