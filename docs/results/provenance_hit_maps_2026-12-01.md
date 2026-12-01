@@ -368,6 +368,93 @@ All three were read off these ten maps. The next test is all 56 questions: every
 against the cut's wrong sections. That tells whether they lift answers over noise beyond these
 ten.
 
+### 5.4 The same on the reasoning
+
+The same maps, filter and measures, with the probe now the reasoning.
+
+**Battery.** Each battery question's reasoning window: up to 256 tokens the model decoded after
+the question, 100–255 here. Cases are chosen as before, on reasoning scores:
+- **true hits:** the five questions with the strongest answer sections;
+- **false hits:** five non-answer sections, on distinct files, that outscore every answer of
+  their question.
+
+The reasoning's false hits are dominated by loud prose and YAML (`git_log.yaml`,
+`tool-system.md`, `http_request.yaml`), the extension loudness of §2.
+
+**Calibration.** A calibration turn's own reasoning (its kept thinking span, 28–66 tokens),
+against:
+- **true hits:** its own section's content;
+- **false hits:** the wrong file that scored highest on that section's questions in the
+  calibration sample.
+
+`hit-map` reads only a section's content stream, never its calibration windows, so a
+calibration's reasoning does not meet itself. A case is named `cal<section scan id>:<file>`.
+
+The filter sees edges badly. Within 3 tokens of either end of the window it averages fewer
+points, so it is noisier. With them left in, several peaks landed on the window's first or last
+token. The measures below leave those rows out, each against a p99 threshold shared within its
+source.
+
+| Battery reasoning | t09 | d05 | d37 | t10 | t13 | t06 | d26 | d25 | d07 | d28 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| | hit | hit | hit | hit | hit | miss | miss | miss | miss | miss |
+| file | `device_info.rs` | `retire_replies.rs` | `error_surface.rs` | `transfers.rs` | `chat.rs` | `git_log.yaml` | `tool-system.md` | `incremental.rs` | `http_request.yaml` | `backprop.rs` |
+| reasoning tokens | 255 | 150 | 100 | 255 | 249 | 155 | 178 | 112 | 255 | 159 |
+| strongest filtered point | 1.17 | 1.00 | 1.36 | 1.07 | 1.58 | 1.07 | 1.14 | 1.32 | 1.18 | 0.70 |
+| run through it | **9** | **9** | **11** | **12** | **11** | 7 | 7 | 9 | 8 | 4 |
+| longest run | 11 | 9 | 12 | 12 | 11 | 15 | 11 | 9 | 11 | 6 |
+| runs of 8+, per 100 tokens | 8.2 | 2.0 | 11.0 | 0.4 | 1.6 | 7.7 | 6.2 | 8.9 | 3.9 | 0.0 |
+
+| Calibration reasoning | `guard.rs` | `tests_cuda_match.rs` | `render_stockpile.rs` | `causal_mask_cache.rs` | `startup.rs` | `switch.rs` | `causal_mask_cache.rs` | `transfer_inventory.rs` | `indexing.cu` | `stream_turn.rs` |
+|---|---|---|---|---|---|---|---|---|---|---|
+| | hit | hit | hit | hit | hit | miss | miss | miss | miss | miss |
+| reasoning tokens | 41 | 42 | 28 | 33 | 66 | 41 | 42 | 28 | 33 | 66 |
+| strongest filtered point | 0.84 | 1.05 | 1.49 | 1.29 | 0.98 | 0.91 | 0.89 | 0.81 | 0.79 | 0.90 |
+| run through it | 3 | 6 | **9** | **9** | 3 | 2 | 2 | 2 | 2 | 3 |
+| longest run | 3 | 9 | 9 | 10 | 7 | 5 | 8 | 6 | 4 | 5 |
+| runs of 8+, per 100 tokens | 0.0 | 2.4 | 14.3 | 24.2 | 0.0 | 0.0 | 2.4 | 0.0 | 0.0 | 0.0 |
+
+Each miss column is the same calibration reasoning as the hit column five to its left, against
+the wrong file.
+
+**The run through the strongest point carries over to the reasoning. Counting runs does not.**
+
+- **Calibration reasoning keeps the question's pattern, more cleanly.**
+  - The strongest point is higher in every hit than in its own miss but one (`guard.rs` 0.84
+    against `switch.rs` 0.91): 1.13 mean against 0.86.
+  - The run through it is 3–9 in the hits and 2–3 in every miss.
+  - Locked runs of 8 or more appear in three hits and one miss.
+- **Battery reasoning separates only on the run through the strongest point:** 9–12 in every hit
+  against 4–9 in the misses (d25 9, d07 8 overlap).
+  - The longest run and the count of runs do not separate at all. The loud prose and YAML
+    misses hold as many locked runs as the hits, and the longest of all (15, `git_log.yaml`).
+  - A long reasoning window, in the model's own prose, gives prose files many chances to share
+    an ordered phrase with it.
+
+Run counts therefore need the same per-extension treatment as the score (§2).
+
+Battery reasoning, true hits then false hits (raw left, filtered right; question tokens down):
+
+![Battery reasoning, true hits](provenance_hit_maps_2026-12-01/montage_battery_reasoning_hit.png)
+![Battery reasoning, false hits](provenance_hit_maps_2026-12-01/montage_battery_reasoning_miss.png)
+
+Calibration reasoning, true hits then false hits:
+
+![Calibration reasoning, true hits](provenance_hit_maps_2026-12-01/montage_calibration_reasoning_hit.png)
+![Calibration reasoning, false hits](provenance_hit_maps_2026-12-01/montage_calibration_reasoning_miss.png)
+
+These montages were cropped before the edge rows were left out. t09's and t10's crops are
+centred on a peak at their window's last token, and their locked strokes lie off-centre.
+
+**What it adds to the phase-locked lane.**
+- Its measure is the run through a section's strongest filtered point, taken away from the
+  window's edges.
+- It holds on the question, the calibration reasoning and the battery reasoning.
+- Counts of runs are kept out of it unless they are read against the section's extension.
+
+The question, the calibration reasoning and the battery reasoning are the three windows the
+56-question test runs on.
+
 ## 6. Reproduction
 
 ```bash

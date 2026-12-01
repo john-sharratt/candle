@@ -3,11 +3,15 @@
 //! scan's votes are cast from, written out to be drawn.
 //!
 //! The probe is a battery question's part as `battery_sample` cuts it (from
-//! the probe cache); the section is the file's section whose tokens the
-//! probe matches best — each probe token's best agreement, summed — since
-//! a file is several sections and the sample names a section by its scan
-//! id, not its stream.
+//! the probe cache), or — for a case named `cal<section scan id>` — that
+//! section's first calibration question that kept its reasoning, cut the same
+//! way from its own turn. The section is the file's section whose tokens the
+//! probe matches best — each probe token's best agreement, summed — since a
+//! file is several sections and the sample names a section by its scan id,
+//! not its stream. Only the section's own content stream is read, never its
+//! calibrations, so a calibration question does not meet itself.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -16,10 +20,11 @@ use anyhow::Context;
 use candle_conversation::persistence::streams::StreamDecl;
 use candle_conversation::provenance::{decode_wide_sigs, WideQSig, FOLD_GROUPS};
 use candle_conversation::substrate::Substrate;
-use candle_conversation::REPROJECT_MAX_PROBE_TOKENS;
+use candle_conversation::{REPROJECT_EVERY_N_TOKENS, REPROJECT_MAX_PROBE_TOKENS};
 
 use crate::battery_common::{agreement, section_path};
 use crate::battery_sample::{read_questions, BatteryQuestion, Part};
+use crate::corpus::Question;
 use crate::lab_probes::probed;
 use crate::remote_gallery::Daemon;
 
@@ -93,10 +98,33 @@ impl Case {
     }
 }
 
+/// The section a case id names when it is a calibration's: `cal<scan id>`.
+pub fn calibrated_section(id: &str) -> Option<u64> {
+    id.strip_prefix("cal")?.parse().ok()
+}
+
+/// A calibration question's `part`: its words, its reasoning (the thinking
+/// its turn kept, as much as a live probe holds) or both.
+pub fn calibration_part(q: &Question, part: Part) -> Vec<WideQSig> {
+    let think = q.answer.start
+        ..q.answer
+            .end
+            .min(q.answer.start + REPROJECT_MAX_PROBE_TOKENS);
+    let span = match part {
+        Part::Question => q.body.clone(),
+        Part::Early => think.start..think.end.min(think.start + REPROJECT_EVERY_N_TOKENS),
+        Part::Thinking => think,
+        Part::Whole => q.body.start..think.end.max(q.body.end),
+    };
+    q.sigs[span].to_vec()
+}
+
 pub struct HitMap<'a> {
     pub batteries: &'a [&'a Path],
     pub part: Part,
     pub cases: &'a [Case],
+    /// The calibration questions, by the section they calibrate.
+    pub asked: &'a HashMap<u64, Vec<Question>>,
     pub sub: &'a Substrate,
     pub daemon: &'a Daemon,
 }
@@ -109,13 +137,36 @@ pub fn run(r: HitMap) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn one(r: &HitMap, questions: &[BatteryQuestion], case: &Case) -> anyhow::Result<()> {
+/// `case`'s probe: a battery question's part as a live turn probed it, or a
+/// calibration question's own.
+fn probe_of(
+    r: &HitMap,
+    questions: &[BatteryQuestion],
+    case: &Case,
+) -> anyhow::Result<Vec<WideQSig>> {
+    if let Some(section) = calibrated_section(&case.id) {
+        let q = r
+            .asked
+            .get(&section)
+            .into_iter()
+            .flatten()
+            .find(|q| !q.answer.is_empty() && !q.body.is_empty())
+            .with_context(|| {
+                format!("section {section} has no calibration question that kept its reasoning")
+            })?;
+        return Ok(calibration_part(q, r.part));
+    }
     let q = questions
         .iter()
         .find(|q| q.id == case.id)
         .with_context(|| format!("no battery question `{}`", case.id))?;
     let p = probed(r.daemon, &q.question, REPROJECT_MAX_PROBE_TOKENS)?;
-    let probe = &p.probe[r.part.span(p.question, p.probe.len())];
+    Ok(p.probe[r.part.span(p.question, p.probe.len())].to_vec())
+}
+
+fn one(r: &HitMap, questions: &[BatteryQuestion], case: &Case) -> anyhow::Result<()> {
+    let probe = &probe_of(r, questions, case)?[..];
+    anyhow::ensure!(!probe.is_empty(), "{}: the probe is empty", case.id);
 
     let mut best: Option<(f32, String, Vec<Vec<f32>>, Vec<WideQSig>)> = None;
     let mut sections = 0usize;
@@ -274,6 +325,34 @@ mod tests {
         );
         assert_eq!(c.out, Path::new("out").join("t05_a.rs.csv"));
         assert!(Case::parse("t05", Path::new("out")).is_err());
+    }
+
+    /// **A calibration case names its section by scan id**; a battery id
+    /// names none.
+    #[test]
+    fn a_calibration_case_names_its_section() {
+        assert_eq!(calibrated_section("cal1234"), Some(1234));
+        assert_eq!(calibrated_section("t05"), None);
+        assert_eq!(calibrated_section("calx"), None);
+    }
+
+    /// **A calibration's parts are its words, its reasoning and both**, the
+    /// reasoning held to a live probe's length.
+    #[test]
+    fn a_calibrations_parts_are_its_words_and_reasoning() {
+        let q = Question {
+            timeline: 1,
+            turn: 0,
+            stream: 0,
+            sigs: (0..400).map(|i| sig(i as u64)).collect(),
+            body: 3..10,
+            answer: 12..400,
+        };
+        let first = |v: Vec<WideQSig>| (v.len(), v[0].words[0]);
+        assert_eq!(first(calibration_part(&q, Part::Question)), (7, 3));
+        assert_eq!(first(calibration_part(&q, Part::Early)), (64, 12));
+        assert_eq!(first(calibration_part(&q, Part::Thinking)), (256, 12));
+        assert_eq!(first(calibration_part(&q, Part::Whole)), (265, 3));
     }
 
     /// **A fold group is the mean of its heads.**

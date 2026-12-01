@@ -103,7 +103,7 @@
 //!     <workspace dir> battery-common [files] [seed] [out.csv] [questions] [agreement] \
 //!     --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
-//!     <workspace dir> hit-map <part> <out dir> <question id>:<file path>... \
+//!     <workspace dir> hit-map <part> <out dir> <question id | cal<section id>>:<file path>... \
 //!     --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> scan-loop [passes] --daemon <url> --node <hex>
@@ -275,6 +275,7 @@ fn main() -> anyhow::Result<()> {
             batteries: &batteries,
             part,
             cases: &cases,
+            asked: &corpus::questions(&sub),
             sub: &sub,
             daemon: daemon()?,
         });
