@@ -327,11 +327,46 @@ under each run.
   and held out.
 - Whether the runs are topical or merely shared phrasing is not yet known.
 
-**What it suggests.** A phase-locked lane beside the bag-of-tokens vote: a section's longest
-ordered run, or its count of runs past a length, after the diagonal filter. It would be computed
-on the scan's candidates (the cut subset), where per-pair work is affordable, as a second-phase
-discriminator. The next test is all 56 questions: every answer section against the cut's wrong
-sections. That tells whether run length lifts answers over noise beyond these ten.
+### 5.3 In a hit, the strongest point is a locked run
+
+Each row of the montages is cropped around its case's strongest filtered point. That point
+lands at the centre of the crop.
+
+In the hit montage, the bright strokes sit at the centre: the strongest point is part of a long
+locked run. In the miss montage they sit off-centre: the strongest point is a short isolated
+blob, and the runs are elsewhere.
+
+Measured, with runs above the shared p99 threshold:
+
+| | t05 | d37 | t02 | d09 | d43 | t11 | t10 | d33 | d14 | t03 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| | hit | hit | hit | hit | hit | miss | miss | miss | miss | miss |
+| length of the run the strongest point sits on | **8** | **11** | 3 | **10** | **11** | **8** | 5 | 2 | 3 | 1 |
+| question token of the strongest point | 17 | 17 | 5 | 20 | 15 | 15 | 31 | 0 | 20 | 46 |
+
+- **The peak sits on a run of 8–11 tokens in 4 of 5 hits.** t05's and d37's runs are as long as
+  each case's longest.
+- **In 4 of 5 misses the peak is a spike on a run of 1–5.** t11 is again the exception.
+- **The hits lock on question tokens ~8–22**, the middle of the question where its content
+  words are. Two misses peak at token 0 and token 46, the first and last of the question window,
+  which hold chat framing rather than the question's words.
+
+**In a real hit the strongest evidence comes with order; in a false hit it is a lone spike.**
+The scan's bag-of-tokens vote rewards a lone spike as fully as an ordered run.
+
+**What it suggests.** A phase-locked lane beside the bag-of-tokens vote, computed on the scan's
+candidates (the cut subset), where per-pair work is affordable, as a second-phase discriminator.
+Its candidates, in the order this section and §5.2 found them:
+- the length of the locked run through a section's strongest filtered point;
+- its longest ordered run;
+- its count of runs past a length.
+
+In each case only locks on the question's content tokens count, the framing at either end left
+out.
+
+All three were read off these ten maps. The next test is all 56 questions: every answer section
+against the cut's wrong sections. That tells whether they lift answers over noise beyond these
+ten.
 
 ## 6. Reproduction
 
