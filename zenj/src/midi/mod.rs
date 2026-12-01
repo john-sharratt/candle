@@ -4,6 +4,7 @@
 
 pub mod map;
 pub mod ports;
+pub mod service;
 pub mod wire;
 
 pub use map::{Binding, Map, Reading};

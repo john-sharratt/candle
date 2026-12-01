@@ -10,6 +10,7 @@
 //! | `zenj library analyse` | rekordbox's analysis into the library, once it has analysed the crates |
 //! | `zenj library tag` | what Zen knows of each track: singalong, classic, its year |
 //! | `zenj midi monitor` | each FLX4 message as the map names it, to check the map on the wire |
+//! | `zenj midi port` | make the virtual controller's port and list the ports MIDI 1.0 applications see |
 //! | `zenj learn` | send each virtual control on Enter, for rekordbox's MIDI LEARN |
 //! | `zenj offsets explain` | the code in rekordbox's executable reaching each global the deck reader starts from |
 //! | `zenj offsets sign` | this release's offsets block with signatures of that code, for `offsets/rekordbox.txt` |
@@ -63,7 +64,7 @@ use zenj::library::{tags, Library};
 use zenj::lights::decks::view;
 use zenj::lights::feed::feed;
 use zenj::live::Live;
-use zenj::midi::{ports, Map, Out, Reading};
+use zenj::midi::{ports, service, Map, Message, Out, Reading};
 use zenj::mixer::Mixer;
 use zenj::music::{Profile, TrackId};
 use zenj::oauth::{login, Account};
@@ -137,6 +138,9 @@ enum LibraryCmd {
 #[derive(Subcommand)]
 enum MidiCmd {
     Monitor,
+    /// Make the virtual controller's port, and list the ports MIDI 1.0
+    /// applications such as rekordbox see while it is held.
+    Port,
 }
 
 fn logging(state: &Path) {
@@ -174,6 +178,7 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Library(LibraryCmd::Analyse)) => analyse_library(&config),
         Some(Cmd::Library(LibraryCmd::Tag)) => runtime()?.block_on(tag(&config)),
         Some(Cmd::Midi(MidiCmd::Monitor)) => monitor(&config),
+        Some(Cmd::Midi(MidiCmd::Port)) => port(&config),
         Some(Cmd::Learn) => learn(&config),
         Some(Cmd::Offsets(cmd)) => offsets_cmd(&config, cmd),
     }
@@ -434,13 +439,51 @@ fn monitor(config: &Config) -> anyhow::Result<()> {
     }
 }
 
-fn learn(config: &Config) -> anyhow::Result<()> {
+fn port(config: &Config) -> anyhow::Result<()> {
     let map = Map::load(&config.midi.hands).map_err(|e| anyhow!(e))?;
+    let held = service::port(&config.state, &map.port).map_err(|e| anyhow!(e))?;
+    println!("made the {} port", map.port);
     println!(
         "MIDI outputs: {:?}",
         ports::output_names().map_err(|e| anyhow!(e))?
     );
-    let mut out = Out::open(&map.port).map_err(|e| anyhow!(e))?;
+    println!(
+        "MIDI inputs: {:?}",
+        ports::input_names().map_err(|e| anyhow!(e))?
+    );
+    // What zenj sends arrives where rekordbox listens.
+    let (tx, rx) = mpsc::channel();
+    let listening = ports::listen(&map.port, tx).map_err(|e| anyhow!(e))?;
+    let mut out = Out::open(&service::send_name(&map.port)).map_err(|e| anyhow!(e))?;
+    let probe = Message::Control {
+        channel: 15,
+        control: 127,
+        value: 64,
+    };
+    let sent = probe.encode();
+    out.send(&[probe]).map_err(|e| anyhow!(e))?;
+    match rx.recv_timeout(Duration::from_secs(2)) {
+        Ok(bytes) => println!("sent {sent:02X?}, heard {bytes:02X?} on {}", map.port),
+        Err(_) => println!("sent {sent:02X?}, heard nothing on {} in 2 s", map.port),
+    }
+    // Its ports closed before the port is removed under them.
+    drop((listening, out));
+    drop(held);
+    println!("removed the {} port", map.port);
+    Ok(())
+}
+
+fn learn(config: &Config) -> anyhow::Result<()> {
+    let map = Map::load(&config.midi.hands).map_err(|e| anyhow!(e))?;
+    // A running zenj holds the port already; otherwise it is made here.
+    let _port = service::port(&config.state, &map.port)
+        .map_err(|e| println!("The {} port is not made here: {e}", map.port))
+        .ok();
+    println!(
+        "MIDI outputs: {:?}",
+        ports::output_names().map_err(|e| anyhow!(e))?
+    );
+    let mut out = Out::open(&service::send_name(&map.port)).map_err(|e| anyhow!(e))?;
     println!(
         "In rekordbox: MIDI → the {} port → LEARN. For each control, choose its function, \
          then press Enter here to send it.",
@@ -526,7 +569,18 @@ fn night(config: Config) -> anyhow::Result<()> {
         }
     };
     let hands_map = Map::load(&config.midi.hands).map_err(|e| anyhow!(e))?;
-    let out = match Out::open(&hands_map.port) {
+    // The virtual controller's port, made by zenj and held while it runs.
+    let _port = match service::port(&config.state, &hands_map.port) {
+        Ok(p) => Some(p),
+        Err(e) => {
+            events.push(
+                Kind::Fault,
+                format!("the {} port is not made: {e}", hands_map.port),
+            );
+            None
+        }
+    };
+    let out = match Out::open(&service::send_name(&hands_map.port)) {
         Ok(o) => Some(o),
         Err(e) => {
             events.push(

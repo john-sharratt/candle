@@ -22,12 +22,42 @@ pub struct Touch {
     pub at: Instant,
 }
 
-/// The first port whose name contains `part`, ignoring case, among `names`.
+/// The port named `part` among `names`, else the first whose name contains
+/// it, ignoring case: "ZenJ" is the port of that name, not "ZenJ send".
 pub fn find(names: &[String], part: &str) -> Option<usize> {
     let part = part.to_ascii_lowercase();
-    names
+    let lower: Vec<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
+    lower
         .iter()
-        .position(|n| n.to_ascii_lowercase().contains(&part))
+        .position(|n| *n == part)
+        .or_else(|| lower.iter().position(|n| n.contains(&part)))
+}
+
+/// Every message arriving on the input port `part`, as raw bytes, pushed
+/// to `heard` until the answer is dropped.
+pub fn listen(
+    part: &str,
+    heard: std::sync::mpsc::Sender<Vec<u8>>,
+) -> Result<MidiInputConnection<()>, String> {
+    let mut input = MidiInput::new("zenj-listen").map_err(|e| e.to_string())?;
+    input.ignore(midir::Ignore::None);
+    let ports = input.ports();
+    let names: Vec<String> = ports
+        .iter()
+        .map(|p| input.port_name(p).unwrap_or_default())
+        .collect();
+    let i = find(&names, part)
+        .ok_or_else(|| format!("no MIDI input named like `{part}` among {names:?}"))?;
+    input
+        .connect(
+            &ports[i],
+            "zenj-listen",
+            move |_stamp, bytes, _| {
+                let _ = heard.send(bytes.to_vec());
+            },
+            (),
+        )
+        .map_err(|e| e.to_string())
 }
 
 /// Every MIDI input port's name, in the order midir lists them.
@@ -131,10 +161,13 @@ mod tests {
         let names = vec![
             "Microsoft GS Wavetable Synth".to_string(),
             "DDJ-FLX4".to_string(),
-            "ZenJ Loopback A".to_string(),
+            "ZenJ send".to_string(),
+            "ZenJ".to_string(),
         ];
         assert_eq!(find(&names, "ddj-flx4"), Some(1));
-        assert_eq!(find(&names, "zenj"), Some(2));
+        assert_eq!(find(&names, "zenj"), Some(3));
+        assert_eq!(find(&names, "ZenJ send"), Some(2));
+        assert_eq!(find(&names, "wavetable"), Some(0));
         assert_eq!(find(&names, "launchpad"), None);
     }
 }

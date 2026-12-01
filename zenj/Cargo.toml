@@ -70,8 +70,12 @@ url          = "2"
 web          = { path = "../web" }
 wgpu         = "30"
 winit        = "0.30"
+# Windows MIDI Services' published package, unpacked (`midi::service::sdk`).
+zip          = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
+# Windows MIDI Services' API (`midi::service`), bound by `build.rs`.
+windows-core = "=0.100.0"
 # rekordbox's live deck state, read from its memory (§4.2).
 windows-sys  = { version = "0.59", features = [
     "Win32_Foundation",
@@ -83,7 +87,12 @@ windows-sys  = { version = "0.59", features = [
     # rekordbox's window pictured (`rekordbox::shot`): PrintWindow is in Xps.
     "Win32_Graphics_Gdi",
     "Win32_Storage_Xps",
+    # Where Windows MIDI Services' API is loaded from (`midi::service::sdk`).
+    "Win32_System_LibraryLoader",
 ] }
+
+[target.'cfg(windows)'.build-dependencies]
+windows-bindgen = "=0.100.0"
 
 [dev-dependencies]
 tempfile     = "3"
