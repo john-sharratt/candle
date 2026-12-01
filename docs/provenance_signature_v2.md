@@ -116,6 +116,11 @@ For token t, layer l, KV head h, dim d, with g(d) its group:
 3. **Dim group level:** a_{l,g} = mean over (h, d ∈ g) of |q| ÷ mean over (h, d) of |q|;
    `L_{l,g} = [a_{l,g} ≥ τ]`, with τ = 1.5. Any τ from 1 to 2 measured alike (§5.5 of the
    results).
+   - The reference is the layer's mean |q|, the form the two-level result was measured in.
+   - On Qwen4Exp's captured questions (`provenance_gates q-stats`) it leaves no dim always set
+     at L15 or L43, two at L47, and 0–8 a layer never set.
+   - A median reference carries about 23% more information a bit (mean `p(1 − p)` 0.163 → 0.200
+     at L15). It is checked before the build (§7).
 4. **Head sign:** `s_{l,h,d} = +1 if q ≥ 0 else −1`, as today.
 
 Here `d` is a dim in the model's importance order (§2).
@@ -154,11 +159,13 @@ Mobile and Blackwell all run the IMMA scan (selection §9.6).
 - **Gallery:** about 870 MB for about 3.4 M content tokens, against 650 MB today (+33%),
   resident on the card, with no padding. On disk it is about 4% of a token's stored K/V.
 - **Tokens:** inside the 256 bytes (the header), so they cost nothing more.
-- **Scan:** the same int8 GEMM, plus unpacking 2 bits a dim, plus three accumulators. On the
-  scale measured (3.4 M tokens × 256 probe tokens, about 18 ms today) it stays the same order.
+- **Scan:** the same int8 GEMM, plus unpacking 2 bits a dim. On the scale measured (3.4 M
+  tokens × 256 probe tokens, about 18 ms today) it stays the same order.
   - The kernel is already instruction-bound on unpacking, so that is where the extra cost lands.
-  - Three accumulators raise the epilogue's register use. That is checked against occupancy
-    when built.
+  - **Accumulators:** a layer is one block of the grid, as a fold group is today. The scaled and
+    reverse epilogues split the K-loop at the head boundary, so they hold two accumulators where
+    today's holds one, six over the three layers. That raises register use, which is checked
+    against occupancy when built.
 - **Every machine runs it.** INT8 MMA needs sm_80, and the build ships sm_86, sm_89 and sm_120
   SASS, so the RTX 3090 runs the same IMMA scan as the others.
 
@@ -198,5 +205,7 @@ at the same bit count:
 2. **The grouping, as a check only**, against one level per dim, on the captured questions'
    raw Q. The grouping is taken from the literature (§2). The check is there to catch a model
    whose channels do not behave as described, not to choose a grouping.
-3. **Layer weights from r_{l,h} against equal votes.**
-4. **The Q·Q scan with this format.** It needs content signed in version 2, the switch itself.
+3. **The level's reference: the layer's mean |q| against its median |q|**, on the same forms
+   sweep. The median carries more information a bit (§3), and the mean is what was measured.
+4. **Layer weights from r_{l,h} against equal votes.**
+5. **The Q·Q scan with this format.** It needs content signed in version 2, the switch itself.

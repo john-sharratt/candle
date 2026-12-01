@@ -26,7 +26,8 @@ decode tokens. Each run has four steps:
    - its phase-1 rank.
 
    These three are fused into one ranking.
-4. **Placement** (§8). Momentum at λ ≈ 0.5 decides what enters the working set.
+4. **Placement** (§8). The existing selector decides what enters the working set: a leaky belief
+   (momentum at λ ≈ 0.5), a gate with hysteresis, and the group's budgets.
 
 **Every selection runs this pipeline:** the knowledge base's kinds, the tool catalog, dialogue,
 repo_map and npcd's groups. There is one selection, not one per group. A group's own settings
@@ -98,8 +99,23 @@ At the opening only the question window exists. Phase 2 reads the **question win
 For each probe token and signature layer, the Q and the K of the layer's two KV heads (the first
 Q head of each KV group, as the R16 capture holds it) are captured as **int8 rows with one scale
 per (token, layer)**:
-- `scale = max|x| / 127` over the layer's 512 values;
-- `x₈ = round(x / scale)`.
+- `scale = max|x| / 127` over the layer's ordinary dims, the model's massive dims left out;
+- `x₈ = round(x / scale)`, clamped to ±127, so a massive dim saturates.
+
+The massive dims are a list in the model's provenance parameters, beside its dim order: the dims
+whose mean |x| is past 4× the median dim's. Measured on Qwen4Exp's captured questions
+(`provenance_gates q-stats`):
+- L15 and L43 have none; the largest dim is 2.2–2.8× the median.
+- L47 has three, at 9×, all rotary (slots 18, 146 and 147: the pairs 18↔146 and 19↔147). That
+  is where the literature puts them (`docs/provenance_signature_v2.md` §2).
+- The max-abs scale's relative error on the ordinary dims is 6e-5 at L15 and L43 and 3e-4 at
+  L47. Leaving the massive dims out of the scale brings L47 to 8e-5.
+
+**Q and K are both un-rotated.** The R16 blocks hold K before RoPE: a sealed sequence keeps K
+un-rotated and the attention kernel rotates it at read (`SealedSequence`). The R16 Q capture is
+un-rotated too, and the probe-q route reads both in that frame. Every reading in this document,
+phase 1, the locks and reverse attention, is therefore position-free on both sides, and no
+rotation is applied or undone.
 
 One kernel reads them in place from the slot's R16 blocks through a descriptor table, with no
 gather and no host copy (`prov_probe_int8`, §9.2). Q and K sit side by side in every R16 dim
@@ -107,9 +123,13 @@ group (K at byte 0, Q at byte 64), so the kernel serves both by an offset.
 
 - The question window's K is **held on the GPU for the turn** and never stored. Locks and
   reverse attention read it at the opening and whenever a new file enters the pool.
-- A **stored probe**, such as a tool's exemplar or an ingest self-probe in a warm-up, is a
-  version-2 record. It is expanded to int8 rows of `s · (1 + L)`, values {−2, −1, 1, 2}, with
-  scale 1. Live and stored probes then meet the scan in one format.
+- A **stored probe** is a version-2 record used as the question. The incremental chunk
+  exclusion's sample of calibration questions is one (§9.8), and so is a caller of the group
+  votes route.
+  - It is expanded to int8 rows of `s · (1 + L)`, values {−2, −1, 1, 2}.
+  - Its row scale is the record's own `G · r_{l,h}`, so the scaled reading (§4.2) treats it as it
+    treats a live question.
+  - Live and stored probes then meet the scan in one format.
 
 ## 4. Phase 1: the scan
 
@@ -177,6 +197,14 @@ Nothing is learned ahead of it, and nothing comes from calibration time.
   - A file that scored zero reads zero.
   - A group whose candidates have no extension (tools, dialogue, npcd) reads each candidate's
     robust z among all of the group's candidates on this probe.
+  - **A kind too small to have a spread is read against every kind**, as `kind_z` does today
+    (`MIN_KIND_SAMPLE` = 8). A kind with fewer than 8 scoring files is read against the scoring
+    files of every kind together.
+  - **A whole group with fewer than 8 scoring candidates has no z.** Its cut is the top `P_min`
+    by raw score, and its band value (§8) is 0. Too little evidence clears no gate.
+  - The z goes onto the band through the normal tail, `1000 × −ln P(Z ≥ z) / ln 100`, as
+    `kind_z_band` puts it today. So 1000 still reads "1 in 100", and the selection's thresholds
+    keep their meaning (§8).
 - **This is the only normalisation, in every group.** The backgrounds learned from traffic
   (`docs/provenance_score_normalization.md` §3.1) are removed with the switch: the seal-time
   `observe`, the warm-ups and the rebuild on load. The tool gate's thresholds, which were set on
@@ -211,7 +239,7 @@ For each pool file, each of its content sections is read against the question wi
 pair score at each signature layer taken as in §4.2.
 - Each layer's pair scores are **standardised over the pool**, at runtime:
   `z_l = (acc_l − μ_l) / σ_l`, with `μ_l` and `σ_l` over every (question token, section token)
-  pair of the pool at that layer. The pass accumulates them itself.
+  pair of the pool at that layer. They come from a pass of their own before the filter (§5.6).
 - The pair's score is `z(i, j) = Σ_l wᴸ_l · z_l(i, j)`.
 
 **Content locks and calibration locks are measured both ways.** Locks were measured on content.
@@ -240,11 +268,15 @@ for at most 7 pairs, so **only a run of 8 or more is evidence of order** (the te
 ### 5.4 Runs and the features
 
 A pair is **locked** when `f ≥ θ`, and a **run** is consecutive locked pairs along one diagonal.
-- **θ is the pool's 99th percentile of `f`**, from a histogram the same pass fills, at runtime.
+- **θ is the pool's 99th percentile of `f`**, from a histogram filled by the filter's pass, at
+  runtime.
   - The harness takes each matrix's own 99th percentile instead.
   - One pool-wide θ is cheaper on the device and keeps matrices on one scale.
   - The harness measures it against the per-matrix θ on the battery before the kernel is built
     on it (§10).
+  - **θ, `μ_l` and `σ_l` are fixed for the turn** at the opening pool's values. A file that
+    enters the pool at a reprojection is read against the same scale and the same threshold as
+    the files it is ranked with.
 - A section yields four numbers:
   - **peak**: the largest `f`;
   - **run at peak**: the locked run through the peak;
@@ -260,6 +292,20 @@ The question window is fixed for the turn, so a file's locks are read **once per
 - at a reprojection, only for files new to the pool.
 
 The features are cached per (turn, file) on the device.
+
+### 5.6 The three passes
+
+Each step needs the one before it complete, so the locks run as three launches of the scan
+kernel over the pool, each small:
+1. **Statistics** (the stats epilogue): `Σ acc_l` and `Σ acc_l²` per layer over every pair of
+   the pool, which give `μ_l` and `σ_l`.
+2. **Filter** (the lock epilogue): the standardised, weighted pair scores, the filter, each
+   case's peak, and the pool's histogram of `f`, which gives θ.
+3. **Runs** (the lock epilogue again, θ given): the runs along each tile's diagonals, and each
+   case's run at peak, longest and long runs.
+
+At a reprojection, passes 2 and 3 run on the new files alone, with the turn's `μ_l`, `σ_l` and
+θ (§5.4).
 
 ## 6. Phase 2b: reverse attention
 
@@ -316,6 +362,11 @@ statistic the scan kernel already keeps per (row, case).
 - The heads are averaged within a layer, and the layers combined with `w²`.
 - The result is the file's **reverse score**.
 
+**What is cached is the raw reading.** A file's per-(layer, head) readings are cached per
+(turn, file), as the locks are. The standardisation across the pool and the fusion run again at
+every selection, over the pool as it is then, so a file's score never carries a scale from a pool
+that has changed.
+
 ### 6.5 What is known and what is not
 
 Measured at L43/L47, with signs only and aggregated over content tokens rather than question
@@ -334,11 +385,15 @@ unmeasured. Measuring them is the first job once the version-2 signatures exist 
 
 ## 7. Fusion
 
-Per pool file, phase 2 has four features:
+Per pool file, phase 2 has six features:
 1. its phase-1 rank within the pool;
-2. its lock peak;
-3. its lock long runs;
-4. its reverse score.
+2. its content lock peak;
+3. its content lock long runs;
+4. its calibration lock peak;
+5. its calibration lock long runs;
+6. its reverse score.
+
+The calibration lock features stay only if the battery shows they earn their place (§5.2).
 
 They are fused by **reciprocal rank fusion**, `Σ 1 / (60 + rank)`, the formula measured
 (rerank §3). Fusing by rank beat fusing by score at the top. Per-feature weights replace the
@@ -346,20 +401,35 @@ equal votes once swept, per model.
 
 The fused ranking is computed on the device and is what the host reads back (§9.5).
 
-## 8. Placement: momentum
+## 8. Placement: the selector
 
-The fused score finds the answer, and **momentum decides what is placed**:
-`M_t = λ · M_{t−1} + s_t` per file, with λ = 0.5. A file that spikes in one reprojection must keep
-scoring to enter the working set.
+The fused score finds the answer, and **the selection's existing selector decides what is
+placed** (`provenance/selection.rs`, `SectionSelector`). It already has the three parts placement
+needs:
+- **a leaky belief per member**, which is momentum. The leak `beta` is `1 − λ`, so λ = 0.5 is
+  `beta = 0.5`. A file that spikes in one reprojection must keep scoring to build belief.
+- **a gate with hysteresis**: a member is selected when its belief reaches `min_score` and
+  evicted when it falls below `evict_score`, so a selection can be empty. The tools gate is
+  800/600 today.
+- **group budgets**: `max` evicts the weakest, and `min` force-fills from the top.
 
-Measured within a turn (rerank §6), against the last reprojection's top 10 alone:
+What it is fed:
+- **The belief accumulates a band value**: the file's phase-1 robust z on the band (§4.5). That
+  keeps "1000 = 1 in 100" as the meaning the thresholds were set on, and a file with no evidence
+  reads 0 and clears nothing.
+- **The order among the members the gate admits** is the fused ranking (§7), which is what phase
+  2 measured. The budget's `max` keeps the best by fused rank, and its `min` fills from the top of
+  the fused rank.
+- The thresholds and `beta` are re-measured per group on the robust z (§10).
+
+Momentum within a turn was measured in rerank §6, against the last reprojection's top 10 alone:
 - 13.1 wrong files placed a turn against 16.2;
 - 1.5 swaps a reprojection against 2.9;
 - for 4 points of recall.
 
-Momentum is host state over the read-back ranking: a few hundred numbers.
+The selector is host state over the read-back ranking and bands: a few hundred numbers.
 
-**Momentum lives within a turn.** Each turn starts from zero, as it was measured. Carrying it
+**Belief lives within a turn.** Each turn starts from zero, as it was measured. Carrying it
 across turns waits for multi-turn questions with known answers, which can show whether a file
 the conversation stays on should stay placed.
 
@@ -394,7 +464,8 @@ It reads Q or K (by offset) of the probe tokens at the signature layers from the
 blocks, through a descriptor table. It writes int8 rows, each dim at its place in the model's
 importance order as the gallery stores it, plus a scale per (token, layer).
 - One launch per selection.
-- A sibling expands stored version-2 records to int8 rows for stored probes.
+- A sibling expands stored version-2 records to int8 rows for stored probes, with each record's
+  own scales (§3.2). The chunk exclusion's sample is its main user (§9.8).
 
 ### 9.3 The scan: `bdp_imma_accum_kernel`
 
@@ -414,10 +485,13 @@ The epilogue is a template parameter:
    `G · r_{l,h}` from the page's header strip, then max-reduced per (key row, head, case). The float
    max uses the order-preserving int encoding for `atomicMax`.
 4. **Scaled exp-sum:** the optional lse pass (§6.3), with float `atomicAdd`.
-5. **Lock:** phase locks (§5). The CTA's 32 × 128 pair scores, standardised and layer-weighted,
-   go to shared memory (16 KB). The tile is filtered there and its runs walked along its
-   diagonals. Each case gets peak, run at peak, longest and long runs, merged into the case's
-   global record:
+5. **Lock:** phase locks (§5), run twice after a statistics pass (§5.6). The CTA's 32 × 128
+   pair scores, standardised and layer-weighted, go to shared memory (16 KB). The tile is
+   filtered there.
+   - The first run keeps each case's peak and fills the pool's histogram of `f`.
+   - The second, with θ given, walks the runs along the tile's diagonals.
+
+   Each case gets peak, run at peak, longest and long runs, merged into the case's global record:
    - peak by max, run at peak with the peak, longest by max, long runs by sum.
 
    Tiles overlap their neighbours by 16 tokens on both axes, and a tile owns the runs that
@@ -468,6 +542,18 @@ A page keeps `PAGE_TOKENS` = 32 tokens, group-major as now. Its strips are:
 - Every strip is a whole number of 16 B loads, so a page is exactly 256 B a token, with no
   padding.
 
+### 9.8 The chunk exclusion
+
+The anomalous-chunk exclusion (`docs/incremental_chunk_exclusion.md`) is learned by scanning a
+fixed sample of 4,000 calibration questions, as stored probes, against slices of the gallery.
+Each sample token's statistics are kept as a mergeable summary.
+- It keeps running on version-2 records: the stats epilogue (§9.3) over stored probes expanded by
+  §9.2. Its summaries are the per-layer statistics, signed, in place of the fold groups'.
+- The wipe starts it from nothing, so its sample and cut are learned again during the re-ingest,
+  as it learns today after a fresh substrate.
+- Its cut rule and constants are re-measured on version-2 statistics before the exclusion is
+  trusted. Today's were fitted on sign agreement.
+
 ## 10. Measuring and sweeping
 
 Every measurement is on **held-out battery questions**, never calibration questions.
@@ -485,23 +571,20 @@ In order, once version-2 signatures exist:
 5. **Pool-wide θ against per-matrix θ** for the locks.
 6. **The vote law on signed dots**: top 8 at power 0.5 was fitted on sign agreement.
 7. **The fusion's weights**, and whether reverse attention subsumes the locks.
-8. The signature's own questions (`docs/provenance_signature_v2.md` §7).
+8. **The selector's thresholds and `beta` per group** on the robust-z band (§8), and the chunk
+   exclusion's cut on version-2 statistics (§9.8).
+9. The signature's own questions (`docs/provenance_signature_v2.md` §7).
 
-## 11. Open decisions
+## 11. Decisions
 
-Listed in the order they are being settled with the user. Each settled one is written into the
-section it belongs to.
-
-Settled on 2026-12-02:
+Settled with the user on 2026-12-02, each written into the section it belongs to:
 - IMMA everywhere; the b1 BMMA and scalar scans are removed (§9.6).
 - Phase 1 sweeps shape alone against scales on both sides (§4.2).
 - Robust z by extension for the cut, starting at a pool of 30–300 and lowered with data (§4.5).
 - A pool-wide lock threshold, measured against per-matrix first (§5.4).
-
 - Content locks and calibration locks, both measured as separate features (§5.2).
 - Starting weights from a quick sweep on about 16 questions (§2).
 - Reverse attention competes per section, and a file takes its best (§6.3).
-
 - The byte layout scales the level bits down to 128 a layer, so that every part is a multiple of
   16 B (§9.7). The header holds six head scales and the token id.
 - Every group runs the two-phase pipeline, with its own measured parameters (§1).
@@ -520,3 +603,17 @@ Settled on 2026-12-02:
   (`docs/provenance_signature_v2.md` §6).
 - The question window is the turn's user text in every group, and in npcd the inbound event
   (§3.1).
+
+From the design review on 2026-12-02, each checked against the code and the captured Q:
+- Q and K are both un-rotated in the R16 blocks, so every reading is position-free and nothing
+  is rotated (§3.2).
+- The int8 scale leaves the model's massive dims out, and they saturate (§3.2).
+- A stored probe is expanded with its record's own scales (§3.2).
+- The robust z keeps `kind_z`'s small-sample rule. A group with fewer than 8 scoring candidates
+  has no z (§4.5).
+- The locks run as three passes, with their scale and threshold fixed for the turn (§5.4, §5.6).
+- Phase 2 caches raw readings and re-standardises at every selection (§6.4).
+- Fusion has six features (§7).
+- Placement is the existing selector: leaky belief (`beta = 1 − λ`), a hysteresis gate on the
+  band, and budgets (§8).
+- The chunk exclusion runs on version-2 records and is relearned in the re-ingest (§9.8).
