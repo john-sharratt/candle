@@ -236,6 +236,7 @@ impl RegionPool {
             dense_capable: measured,
             dense_frozen: false,
             weight_floor: scratch_base,
+            weight_lent: 0,
             total,
             next: 0,
             free: BinaryHeap::new(),

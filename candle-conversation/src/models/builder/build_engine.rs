@@ -294,6 +294,7 @@ impl ModelBuilder {
             max_concurrent: self.max_concurrent,
             thinking: self.thinking,
             guests: std::mem::take(&mut self.guests),
+            guest_block_bytes: self.guest_block_bytes,
         }
     }
 
@@ -308,6 +309,7 @@ impl ModelBuilder {
         self.max_concurrent = merged.max_concurrent;
         self.thinking = merged.thinking;
         self.guests = merged.guests;
+        self.guest_block_bytes = merged.guest_block_bytes;
     }
 
     /// Rank this builder's substrate as tenant `rank` — [`Self::tenant_rank`]

@@ -3,6 +3,7 @@
 //! The generic pricing does not account for this stack's hybrid of gated DeltaNet and full attention, its shared experts or its draft head, so each method here prices or rewinds one part the generic one misses. A wave's tier is priced by the same `select_layer_bytes` the wave is placed by, with decodes counted as they lay out, so admission and placement agree on one figure. The sparse selection's carve follows context depth past the pre-stage's key-chunk bound, and the widest prefill is bounded by the ground this card can place together with the KV its rows write. Rewinds restore all three recurrences exactly for the targets they accept and refuse any they cannot roll back.
 
 use super::*;
+use std::ops::Range;
 
 impl ManagedBatchedModel for Qwen4ExpBatched {
     fn wave_geometry(&self, wave_dtype: DType) -> ModelGeometry {
@@ -1178,6 +1179,18 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
 
     fn restore_serving_floor(&self) -> bool {
         self.model.experts.restore_serving_floor()
+    }
+
+    fn guest_block(&self) -> Option<Range<u64>> {
+        self.model.experts.guest_block()
+    }
+
+    fn lend_guest_block(&self) -> bool {
+        self.model.experts.lend_guest_block()
+    }
+
+    fn return_guest_block(&self) {
+        self.model.experts.return_guest_block()
     }
 
     /// The expert pipeline thread's spans — where its time goes serving each

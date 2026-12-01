@@ -83,6 +83,8 @@ pub struct File {
 pub struct Question {
     pub timeline: u64,
     pub turn: u32,
+    /// The turn's stream: what its section's gallery holds it as.
+    pub stream: u64,
     pub sigs: Vec<WideQSig>,
     /// The question's own words in `sigs`: its turn's user span, without the
     /// chat framing every calibration turn shares.
@@ -108,7 +110,7 @@ pub fn questions(sub: &Substrate) -> HashMap<u64, Vec<Question>> {
         }
     }
     let mut out: HashMap<u64, Vec<Question>> = HashMap::new();
-    for (_, e) in sub.all_streams() {
+    for (sid, e) in sub.all_streams() {
         let Some(StreamDecl::Turn(d)) = e.decl.as_ref() else {
             continue;
         };
@@ -143,6 +145,7 @@ pub fn questions(sub: &Substrate) -> HashMap<u64, Vec<Question>> {
         out.entry(unit).or_default().push(Question {
             timeline: d.timeline_id,
             turn: d.turn_index,
+            stream: sid.0,
             sigs,
             body,
             answer,
