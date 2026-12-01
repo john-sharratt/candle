@@ -25,32 +25,35 @@
 # 7.2.19 (Windows), from the BA-24 fork of rkbx_link: found by memory scan
 # 2026-11-02, master fixed 2026-11-03. BPM, position, ANLZ and master survived
 # 5 restarts on decks 1-2; decks 3-4 extrapolated by stride 8. The track line
-# repeats the analysis chain: no title chain survives a restart, and zenj
-# names the track by its analysis file instead (`deck::reader`).
+# is the loaded db::RowDataTrack's audio file path (+68), found 2026-12-02 by
+# `zenj offsets map` with tracks loaded: browse::LoadedContentsManager holds
+# deck 1's row at +8 and deck 2's at +10. zenj names the track by its audio
+# file through rekordbox's library (`deck::reader`); the analysis line's +3F0
+# no longer leads to the analysis path and is not read.
 7.2.19
 05F19B48 20 0 280 124
 
 05E09790 0 2C0 1A0
 05E09790 0 2C0 130
-05F53DA8 8 3F0 0
+05F53DA8 8 68 0
 05F53DA8 8 3F0 0
 #uuid 05F53DA8 8 10 0
 
 05E09790 8 2C0 1A0
 05E09790 8 2C0 130
-05F53DA8 10 3F0 0
+05F53DA8 10 68 0
 05F53DA8 10 3F0 0
 #uuid 05F53DA8 10 10 0
 
 05E09790 10 2C0 1A0
 05E09790 10 2C0 130
-05F53DA8 18 3F0 0
+05F53DA8 18 68 0
 05F53DA8 18 3F0 0
 #uuid 05F53DA8 18 10 0
 
 05E09790 18 2C0 1A0
 05E09790 18 2C0 130
-05F53DA8 20 3F0 0
+05F53DA8 20 68 0
 05F53DA8 20 3F0 0
 #uuid 05F53DA8 20 10 0
 

@@ -211,10 +211,14 @@ an unofficial fork (`BA-24/rkbx_link`, 2026-11-02) publishes Windows offsets for
 on decks 1–2 for beat, BPM and master across restarts, with track titles still empty and decks 3–4
 extrapolated. Upstream issue #63 reports wrong phrase data for local files on 7.2.19. `zenj` has its
 own reader, starting from those offsets and the fork's offset-finding method, and reads the loaded
-track's analysis file rather than its title.
+track's audio file path. In 7.2.19, `browse::LoadedContentsManager` (the global at `05F53DA8`) holds
+each deck's `db::RowDataTrack` (deck 1 at `+8`, deck 2 at `+10`), whose `+68` is the audio file's
+path (2026-12-02, `zenj offsets map` with tracks loaded). The analysis path the fork's chain once
+reached at `+3F0` is no longer there.
 
-**Any track rekordbox holds is known** (`deck::Known`, built 2026-12-01). The analysis file names
-the track: ZenJ's library first (§4.1), for what it alone knows of a track, then rekordbox's whole
+**Any track rekordbox holds is known** (`deck::Known`, built 2026-12-01). The audio file names the
+track: `master.db`'s row for that path gives its analysis file, and ZenJ's library first (§4.1),
+for what it alone knows of a track, then rekordbox's whole
 collection (`rekordbox::collection`) — the grid, phrases and cues read from the analysis files under
 `share`, the title, artist and key from `master.db`'s row, which a thread of its own decrypts and
 reads every five minutes. So a person loading their own music is read like ZenJ's crates.

@@ -303,7 +303,6 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::deck::Tracks;
     use crate::music::track::fixture::club;
     use crate::rekordbox::anlz::build as anlz_build;
 

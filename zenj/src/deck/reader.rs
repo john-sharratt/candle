@@ -24,19 +24,20 @@ pub const PERIOD: Duration = Duration::from_millis(5);
 const REOPEN: Duration = Duration::from_secs(1);
 /// The executable read.
 pub const EXE: &str = "rekordbox.exe";
-/// The longest analysis path read.
+/// The longest audio file path read.
 const PATH_MAX: usize = 500;
 
-/// One reading of every deck through `offsets`: tempo, position and loaded
-/// track. What rekordbox says on the ZenJ port — playing, loops, the master
-/// — is its own (`deck::lamps`), and the block's master chain is not read.
+/// One reading of every deck through `offsets`: tempo, position and the
+/// loaded track's audio file, by the block's track chain. What rekordbox says
+/// on the ZenJ port — playing, loops, the master — is its own
+/// (`deck::lamps`), and the block's master and analysis chains are not read.
 pub fn read(mem: &dyn Memory, offsets: &Offsets, decks: usize) -> Result<Vec<Raw>, MemError> {
     let mut raws = Vec::with_capacity(decks);
     for d in offsets.decks.iter().take(decks) {
         raws.push(Raw {
             bpm: mem.f32_at(&d.bpm)?,
             samples: mem.i64_at(&d.samples)?,
-            anlz: mem.text_at(&d.anlz, PATH_MAX)?,
+            path: mem.text_at(&d.info, PATH_MAX)?,
         });
     }
     Ok(raws)
@@ -107,23 +108,23 @@ mod tests {
         Chain { hops: vec![], last }
     }
 
-    /// **One reading takes every deck's chains in order**, through the same
-    /// image a running rekordbox would present.
+    /// **One reading takes every deck's chains in order** — tempo, position,
+    /// and the track's audio file by the track chain — through the same image
+    /// a running rekordbox would present.
     #[test]
     fn a_reading_takes_each_decks_chains() {
         let mut m = Image::default();
-        m.write(0x10, &[1]);
         m.write(0x100, &124.0f32.to_le_bytes());
         m.write(0x200, &88_200i64.to_le_bytes());
         // A path is read at its longest: the region holds that many bytes.
-        let mut padded = b"/PIONEER/USBANLZ/x/ANLZ0000.DAT\0".to_vec();
+        let mut padded = b"C:/Music/Demo Track 1.mp3\0".to_vec();
         padded.resize(PATH_MAX, 0);
         m.write(0x300, &padded);
         let deck = DeckChains {
             bpm: chain(0x100),
             samples: chain(0x200),
             info: chain(0x300),
-            anlz: chain(0x300),
+            anlz: chain(0x900),
             uuid: None,
         };
         let o = Offsets {
@@ -138,7 +139,7 @@ mod tests {
             vec![Raw {
                 bpm: 124.0,
                 samples: 88_200,
-                anlz: "/PIONEER/USBANLZ/x/ANLZ0000.DAT".into()
+                path: "C:/Music/Demo Track 1.mp3".into()
             }]
         );
         assert!(parse("").unwrap().is_empty());

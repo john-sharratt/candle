@@ -36,6 +36,12 @@ pub fn track_id(key: &str, row: Option<&Content>) -> TrackId {
     }
 }
 
+/// An audio file's path as rekordbox's library and its memory both name it:
+/// forward slashes, lower case.
+pub fn path_key(path: &str) -> String {
+    path.trim().replace('\\', "/").to_lowercase()
+}
+
 /// The name of the audio file at `path`, without its folder or extension.
 fn file_name(path: &str) -> String {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
@@ -95,6 +101,9 @@ enum Kept {
 struct State {
     /// rekordbox's rows, by their analysis file's key ([`anlz_key`]).
     rows: HashMap<String, Content>,
+    /// Each row's analysis file's key, by its audio file's path
+    /// ([`path_key`]).
+    by_path: HashMap<String, String>,
     kept: HashMap<String, Kept>,
     by_id: HashMap<TrackId, String>,
 }
@@ -132,6 +141,11 @@ impl Collection {
         s.rows = rows
             .into_iter()
             .filter_map(|c| Some((anlz_key(c.anlz.as_deref()?)?, c)))
+            .collect();
+        s.by_path = s
+            .rows
+            .iter()
+            .map(|(key, c)| (path_key(&c.folder_path), key.clone()))
             .collect();
         let unnamed: Vec<String> = s
             .kept
@@ -205,6 +219,12 @@ impl Collection {
         }
     }
 
+    /// The analysis file's key of the track whose audio file is `path`, once
+    /// rekordbox's library rows are read.
+    pub fn anlz_of(&self, path: &str) -> Option<String> {
+        self.state().by_path.get(&path_key(path)).cloned()
+    }
+
     /// The track read before under `id`.
     pub fn by_id(&self, id: &TrackId) -> Option<Profile> {
         let s = self.state();
@@ -274,6 +294,12 @@ mod tests {
         assert_eq!(c.by_id(&p.id), Some(p.clone()));
 
         c.take_rows(vec![row(REL)]);
+        assert_eq!(
+            c.anlz_of("C:\\Music\\One More Time.mp3").as_deref(),
+            Some(key.as_str()),
+            "found by its audio file, whichever way its path is written"
+        );
+        assert_eq!(c.anlz_of("C:/music/another.mp3"), None);
         let named = c.profile(&key).unwrap();
         assert_eq!(named.title, "One More Time");
         assert_eq!(named.artists, ["Daft Punk"]);

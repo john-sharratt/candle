@@ -36,10 +36,13 @@ impl Known {
 }
 
 impl Tracks for Known {
-    fn by_anlz(&self, key: &str) -> Option<(TrackId, Grid)> {
+    /// The track whose audio file is `path`: rekordbox's library names its
+    /// analysis file, and ZenJ's library or rekordbox's collection the track.
+    fn by_path(&self, path: &str) -> Option<(TrackId, Grid)> {
+        let key = self.collection.anlz_of(path)?;
         self.library
-            .by_anlz(key)
-            .or_else(|| self.collection.profile(key).map(|p| (p.id, p.grid)))
+            .by_anlz(&key)
+            .or_else(|| self.collection.profile(&key).map(|p| (p.id, p.grid)))
     }
 }
 
@@ -48,13 +51,15 @@ mod tests {
     use std::fs;
 
     use super::*;
-    use crate::deck::anlz_key;
     use crate::music::track::fixture::club;
     use crate::rekordbox::analysis::file;
     use crate::rekordbox::anlz::build;
+    use crate::rekordbox::Content;
 
-    /// **The library names a track first, rekordbox's collection after**: a
-    /// track only rekordbox holds is still a track the decks can name.
+    /// **A deck's audio file names its track**: rekordbox's library gives its
+    /// analysis file, ZenJ's library names it first and rekordbox's
+    /// collection after — a track only rekordbox holds is still a track the
+    /// decks can name.
     #[test]
     fn the_library_first_then_rekordbox() {
         let dir = tempfile::tempdir().unwrap();
@@ -71,14 +76,26 @@ mod tests {
         }
         let mut mine = club("mine", 124.0, "8A", 0.7);
         mine.anlz = Some(ours.into());
-        let known = Known::new(
-            Library::new(vec![mine.clone()]),
-            Arc::new(Collection::new(dir.path(), dir.path())),
-        );
-        let (id, grid) = known.by_anlz(&anlz_key(ours).unwrap()).unwrap();
+        let collection = Arc::new(Collection::new(dir.path(), dir.path()));
+        let row = |id: &str, anlz: &str| Content {
+            id: id.into(),
+            title: String::new(),
+            artist: String::new(),
+            bpm: 0.0,
+            key: None,
+            length_s: 0,
+            isrc: None,
+            folder_path: format!("C:/music/{id}.mp3"),
+            anlz: Some(anlz.into()),
+            year: None,
+        };
+        collection.take_rows(vec![row("1", ours), row("2", theirs)]);
+        let known = Known::new(Library::new(vec![mine.clone()]), collection);
+        let (id, grid) = known.by_path("C:/music/1.mp3").unwrap();
         assert_eq!(id, mine.id, "the library's own");
         assert_eq!(grid, mine.grid);
-        let (theirs_id, theirs_grid) = known.by_anlz(&anlz_key(theirs).unwrap()).unwrap();
+        assert_eq!(known.by_path("C:/music/3.mp3"), None);
+        let (theirs_id, theirs_grid) = known.by_path("C:\\Music\\2.mp3").unwrap();
         assert!(theirs_id.0.starts_with("rekordbox:"));
         assert_eq!(theirs_grid.bpm, 128.0);
         assert_eq!(known.profile(&theirs_id).unwrap().grid.bpm, 128.0);

@@ -25,8 +25,8 @@ pub const LOOP_MS: std::ops::RangeInclusive<f64> = 50.0..=60_000.0;
 pub struct Raw {
     pub bpm: f32,
     pub samples: i64,
-    /// The loaded track's analysis file, empty with none loaded.
-    pub anlz: String,
+    /// The loaded track's audio file, empty with none loaded.
+    pub path: String,
 }
 
 /// One deck as believed.
@@ -97,10 +97,10 @@ pub fn anlz_key(path: &str) -> Option<String> {
     Some(p[at..].to_string())
 }
 
-/// What the reader needs of the library: the track an analysis file is, and
-/// its grid.
+/// What the reader needs of the library: the track an audio file is, and its
+/// grid.
 pub trait Tracks {
-    fn by_anlz(&self, key: &str) -> Option<(TrackId, Grid)>;
+    fn by_path(&self, path: &str) -> Option<(TrackId, Grid)>;
 }
 
 /// One deck's history between samples: its last position, when its loop
@@ -141,19 +141,14 @@ impl Judge {
         let mut decks = Vec::with_capacity(raws.len());
         for (i, raw) in raws.iter().enumerate() {
             let number = i as u8 + 1;
-            let loaded = !raw.anlz.is_empty();
+            let loaded = !raw.path.is_empty();
             let track = if loaded {
-                let Some(key) = anlz_key(&raw.anlz) else {
-                    return Snapshot::blind(format!(
-                        "deck {number}: `{}` is no analysis file",
-                        raw.anlz
-                    ));
-                };
-                match tracks.by_anlz(&key) {
+                match tracks.by_path(&raw.path) {
                     Some(t) => Some(t),
                     None => {
                         return Snapshot::blind(format!(
-                            "deck {number}: {key} is in no library track"
+                            "deck {number}: {} is in no library track",
+                            raw.path
                         ))
                     }
                 }
@@ -228,14 +223,14 @@ mod tests {
     struct Lib(HashMap<String, (TrackId, Grid)>);
 
     impl Tracks for Lib {
-        fn by_anlz(&self, key: &str) -> Option<(TrackId, Grid)> {
-            self.0.get(key).cloned()
+        fn by_path(&self, path: &str) -> Option<(TrackId, Grid)> {
+            self.0.get(path).cloned()
         }
     }
 
     fn lib() -> Lib {
         Lib(HashMap::from([(
-            "pioneer/usbanlz/a1b/2c3d/anlz0000.dat".to_string(),
+            PATH.to_string(),
             (
                 TrackId("t1".into()),
                 Grid {
@@ -246,25 +241,27 @@ mod tests {
         )]))
     }
 
-    fn raw(bpm: f32, samples: i64, anlz: &str) -> Raw {
+    fn raw(bpm: f32, samples: i64, path: &str) -> Raw {
         Raw {
             bpm,
             samples,
-            anlz: anlz.into(),
+            path: path.into(),
         }
     }
 
-    const PATH: &str = "C:\\Users\\j\\AppData\\Roaming\\Pioneer\\rekordbox\\share\\PIONEER\\USBANLZ\\a1b\\2c3d\\ANLZ0000.DAT";
+    /// The loaded track's audio file.
+    const PATH: &str = "C:/Users/j/Music/A Song.mp3";
+    const ANLZ: &str = "C:\\Users\\j\\AppData\\Roaming\\Pioneer\\rekordbox\\share\\PIONEER\\USBANLZ\\a1b\\2c3d\\ANLZ0000.DAT";
 
     #[test]
     fn an_analysis_path_has_one_name_whoever_wrote_it() {
         assert_eq!(
-            anlz_key(PATH).as_deref(),
+            anlz_key(ANLZ).as_deref(),
             Some("pioneer/usbanlz/a1b/2c3d/anlz0000.dat")
         );
         assert_eq!(
             anlz_key("/PIONEER/USBANLZ/a1b/2c3d/ANLZ0000.DAT"),
-            anlz_key(PATH)
+            anlz_key(ANLZ)
         );
         assert_eq!(anlz_key("C:/music/song.mp3"), None);
     }
@@ -377,19 +374,18 @@ mod tests {
     }
 
     /// **What cannot be believed blinds the reader**, naming the deck: an
-    /// analysis file in no library track, a tempo out of range, a position
-    /// a minute before the track.
+    /// audio file in no library track, a tempo out of range, a position a
+    /// minute before the track.
     #[test]
     fn what_cannot_be_believed_blinds_the_reader() {
         let lib = lib();
         let mut j = Judge::new();
         let now = Instant::now();
-        let other = "/PIONEER/USBANLZ/fff/0000/ANLZ0000.DAT";
         assert_eq!(
-            j.judge(&[raw(120.0, 0, other)], &[], now, &lib)
+            j.judge(&[raw(120.0, 0, "C:/music/other.mp3")], &[], now, &lib)
                 .blind
                 .as_deref(),
-            Some("deck 1: pioneer/usbanlz/fff/0000/anlz0000.dat is in no library track")
+            Some("deck 1: C:/music/other.mp3 is in no library track")
         );
         assert_eq!(
             j.judge(&[raw(900.0, 0, PATH)], &[], now, &lib)
@@ -402,12 +398,6 @@ mod tests {
                 .blind
                 .as_deref(),
             Some("deck 1: a position of -2690100")
-        );
-        assert_eq!(
-            j.judge(&[raw(0.0, 0, "garbage")], &[], now, &lib)
-                .blind
-                .as_deref(),
-            Some("deck 1: `garbage` is no analysis file")
         );
     }
 }
