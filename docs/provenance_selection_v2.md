@@ -70,8 +70,7 @@ They live beside the model's KV factors, keyed by the model's identity (`ModelKe
   scorer refuses a record taken under other layers, so a change of layers is a re-ingest, never a
   silent mismatch.
 - **The starting weights come from a quick sweep on a small subset**, not from priors:
-  - about 16 battery questions;
-  - their phase-1 pools re-signed in version 2 ahead of the full re-ingest;
+  - about 16 battery questions, on the re-ingested substrate;
   - each weight vector on a coarse grid over the three layers.
 
   The full sweep on the 56 questions, checked on the other ~96, then sets them per model, never
@@ -85,6 +84,10 @@ A probe has three windows, as phase 1 is measured:
 1. **question**: the user's words;
 2. **early reasoning**: the first 64 reasoning tokens;
 3. **reasoning**: up to the last 256 reasoning tokens.
+
+The question window is the turn's **user text** in every group:
+- in code reading, tools and dialogue, the user's message;
+- in npcd, the inbound event or message the character is answering.
 
 At the opening only the question window exists. Phase 2 reads the **question window only**:
 - locks read against reasoning are noise, because prose locks with prose (rerank §3);
@@ -172,6 +175,12 @@ Nothing is learned ahead of it, and nothing comes from calibration time.
   - This is §3.3b of `docs/provenance_score_normalization.md` (`kind_z`), with a median and MAD
     in place of the mean and SD, so a handful of loud files does not move the bar.
   - A file that scored zero reads zero.
+  - A group whose candidates have no extension (tools, dialogue, npcd) reads each candidate's
+    robust z among all of the group's candidates on this probe.
+- **This is the only normalisation, in every group.** The backgrounds learned from traffic
+  (`docs/provenance_score_normalization.md` §3.1) are removed with the switch: the seal-time
+  `observe`, the warm-ups and the rebuild on load. The tool gate's thresholds, which were set on
+  backgrounds, are re-measured on the robust z against the catalog's held-out probes.
 - The pool is every file with `z ≥ z_cut`, bounded:
   - **at least `P_min`**: the top `P_min` by z if fewer pass;
   - **at most `P_max`**: the top `P_max` if more pass.
@@ -504,3 +513,10 @@ Settled on 2026-12-02:
   - the 64 most informative dims without RoPE are singles, scored by `E|q| · p(1 − p)` from the
     captured questions' Q;
   - the other 128 dims are in fours.
+- The per-probe robust z is the only normalisation, in every group. The learned backgrounds are
+  removed (§4.5).
+- The build runs capture and phase-1 scan first, then the wipe (a rename of the substrate folder,
+  kept as the backup) and the re-ingest. Phase 2 is built while the re-ingest runs
+  (`docs/provenance_signature_v2.md` §6).
+- The question window is the turn's user text in every group, and in npcd the inbound event
+  (§3.1).

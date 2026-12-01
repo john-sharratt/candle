@@ -1,5 +1,9 @@
 # Provenance Score Normalization
 
+> **Superseded by `docs/provenance_selection_v2.md` §4.5 at the version-2 switch.** There, every
+> group reads a per-probe robust z, and the learned backgrounds below are removed with their
+> warm-ups and seal-time `observe`. This document describes the engine until that switch.
+
 **Status:** built (`candle-conversation/src/normalization/`). Supersedes the
 per-node absolute threshold tuning for provenance selection. Since 2026-11-11 a
 score is read against the candidate's **background** (§3.1); the hit-level EWMA

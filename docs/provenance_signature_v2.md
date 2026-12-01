@@ -168,6 +168,8 @@ A version-2 signature is a different fold. Its record is stamped with its parame
 scorer refuses a mismatch, as `FoldParams` refuses one today (`wide_sig.rs`).
 
 **The switch is a wipe and a re-ingest** (decided 2026-12-02):
+- **The wipe renames the substrate folder; nothing is deleted.** The version-1 substrate stays
+  whole beside the new one as the backup.
 - The substrate starts fresh.
 - The knowledge base is re-ingested, and every section is signed in version 2 at seal.
 - Every unit is re-calibrated. Its questions are generated again and signed with their tokens
@@ -178,6 +180,13 @@ scorer refuses a mismatch, as `FoldParams` refuses one today (`wide_sig.rs`).
   - Today's calibrations have lost their tokens and could not be re-signed at all.
 
 There is no dual path: the old fold is removed with the switch.
+
+**Build order.** The wipe needs only what writes and reads a signature:
+1. Build the version-2 capture, the record and page layout, and the IMMA phase-1 scan.
+2. Wipe (rename) and re-ingest.
+3. While the re-ingest runs, which takes hours, build phase 2: the locks, reverse attention, the
+   reductions and the fusion (`docs/provenance_selection_v2.md` §9).
+4. Run the quick sweep on about 16 questions, then the full sweep.
 
 ## 7. To measure before it is built
 
