@@ -43,7 +43,7 @@ use candle_conversation::projection::{
     NO_THINK_SELECTOR, TOOLS_ENABLED_SELECTOR,
 };
 use candle_conversation::stencil::{TriggerRegistry, TurnGrammar};
-use candle_conversation::substrate::Substrate;
+use candle_conversation::substrate::{calibration_questions_value, Substrate};
 use candle_conversation::{ConversationEngine, FinishOrder, Sequence, SequenceConfig, TurnOptions};
 
 use super::ask::{Ask, AskScope};
@@ -636,6 +636,11 @@ fn calibrate_section(
         .collect();
     let mut meta = calibration_meta(unit.timeline, &unit.subject);
     meta.insert(MARKER_KEY.to_string(), unit.marker.clone());
+    // The words it asked, in turn order: the distill drops its turns' tokens.
+    meta.insert(
+        Substrate::CALIBRATION_QUESTIONS_KEY.to_string(),
+        calibration_questions_value(&found),
+    );
     seal_framed(
         engine,
         base,

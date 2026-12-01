@@ -106,7 +106,7 @@ pub fn rarest(sigs: &[WideQSig], common: &[Commonness], n: usize) -> Vec<WideQSi
 }
 
 /// `key`'s rank under `seed`: a pick takes the lowest.
-fn seeded(seed: u64, key: u64) -> u128 {
+pub fn seeded(seed: u64, key: u64) -> u128 {
     let mut h = ContentHasher::new();
     h.update(&seed.to_le_bytes());
     h.update(&key.to_le_bytes());

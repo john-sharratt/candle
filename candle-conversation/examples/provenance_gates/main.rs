@@ -56,6 +56,9 @@
 //! - **Rerank** (`rerank`): the two-phase selection on the battery — the scan
 //!   over every section, every file ranked, each question's top candidates
 //!   read again by their phase locks, both phases timed.
+//! - **Calibration compare** (`cal-compare`): one battery question beside the
+//!   calibration questions of its answer files — their words, and how their
+//!   signatures meet the real question's — against other files' calibrations.
 //! - **Lab** (`lab`): the dependency battery's questions, probed once as a
 //!   chat's opening probes them, ranked against the files that answer them
 //!   under a formula read from a YAML file — re-ranked on every save with
@@ -108,6 +111,8 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> rerank [candidates] [questions] [out.csv] --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> cal-compare <question id> --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> hit-map <part> <out dir> <question id | cal<section id>>:<file path>... \
 //!     --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
@@ -124,6 +129,7 @@ mod background;
 mod battery_common;
 mod battery_sample;
 mod boilerplate;
+mod cal_compare;
 mod calibration_cut;
 mod chunk_factor;
 mod codebook;
@@ -257,6 +263,25 @@ fn main() -> anyhow::Result<()> {
                 .unwrap_or("target/provenance-sample/scores.csv"),
         );
         return sample_gate::run(&corpus::questions(&sub), count, seed, &out, daemon()?);
+    }
+    if command == "cal-compare" {
+        let id = args
+            .get(2)
+            .ok_or_else(|| anyhow::anyhow!("cal-compare needs <question id>"))?;
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        let asked = corpus::questions(&sub);
+        return cal_compare::run(cal_compare::CalCompare {
+            batteries: &batteries,
+            id,
+            asked: &asked,
+            sub: &sub,
+            sp: &mut sp,
+            tokenizer: &tokenizer,
+            daemon: daemon()?,
+        });
     }
     if command == "rerank" {
         let arg = |i: usize| args.get(i).map(String::as_str);
@@ -483,7 +508,7 @@ fn main() -> anyhow::Result<()> {
                 "unknown command `{other}`: files, retrieval, sweep, paper, questions, \
                  normalization, chunk-factor, density, question-cut, competitions, thinking, \
                  calibration-cut, momentum, layers, sample, battery-sample, battery-common, \
-                 hit-map, rerank, scan-loop, dedup or lab"
+                 hit-map, rerank, cal-compare, scan-loop, dedup or lab"
             )
         }
     }
