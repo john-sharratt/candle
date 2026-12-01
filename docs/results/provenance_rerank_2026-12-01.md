@@ -132,13 +132,67 @@ Measured on BlackWorld (RTX PRO 5000) with the harness:
   - the fused GPU phase-lock pass would make phase 2 over the whole kind about one more scan a
     question, removing the cut's recall ceiling (93% at 1,000, 100% only at all).
 
-## 5. Reproduction
+## 6. Momentum within a turn
+
+`provenance_gates momentum` replays each question's turn reprojection by reprojection:
+- **step 0:** the question, the opening projection;
+- **step k:** the question and the reasoning to token 64·k, trimmed to a probe's 256.
+
+Both phases are scored at every step. That is 205 steps over the 56 turns: phase 1 in 48.9 s,
+124,028 (step, file) lock reads in 523 s. Momentum is then simulated offline as
+M_t = λ·M_{t−1} + s_t.
+
+| Design (final top 1 / 5 / 10 over 56 questions) | λ = 0 (last step) | λ = 0.7 | λ = 1 (running sum) |
+|---|---|---|---|
+| momentum over phase 1 alone | 5 / 36 / 48% | 9 / 43 / 50% | 9 / 45 / 50% |
+| momentum over each step's fused two-phase score, locks against the step's new 64 reasoning tokens | 2 / 11 / 23% | 5 / 34 / 39% | 11 / 38 / 52% |
+| phase 1 and locks carried apart, fused at the read | — | 7 / 27 / 39% | 9 / 32 / 41% |
+| momentum over phase 1, the question's locks fixed from the opening, fused over momentum's top 100 | 20 / 50 / 59% | 21 / 46 / 55% | 23 / 46 / 55% |
+
+At an equal budget of files held at the turn's end:
+
+| Selection | 5 files | 10 files | 20 files |
+|---|---|---|---|
+| **the last reprojection's top, two-phase, question locks** | **50%** | **59%** | **66%** |
+| running sum of the fused score | 41% | 52% | 55% |
+| sticky: each step adds its top 3 until the budget is full | 45% | 46% | 46% |
+| sticky: each step adds its top 5 | 32% | 52% | 54% |
+
+- **Within a turn, momentum does not raise the hit rate; the last reprojection's two-phase score
+  is best.**
+  - The steps share the question and overlapping reasoning, so summing them adds little
+    independent evidence. Decay barely matters.
+  - Holding what earlier steps chose spends the budget on files the reasoning has moved past.
+  - Locks read against each step's new reasoning are noise (§5.4 of the hit maps), and momentum
+    accumulates it: that design is best at step 0 (54% top 10) and degrades step by step.
+- **An answer surfaces at some step more often than it ends there.** It is in some step's top 10
+  for 61–66% of questions, against 55–59% at the end. But holding every step's picks costs more
+  than it recovers at an equal budget.
+- This repeats the 2026-08 negative (F13, momentum never raised target top-1) on the two-phase
+  score.
+- **What it does not test is momentum across turns.** Every battery question is a single
+  opening turn. Keeping a file while a conversation stays on it, and letting it go when the
+  topic moves, needs multi-turn conversations with known answers.
+
+The within-turn design this leaves:
+- each reprojection scores phase 1 afresh;
+- the question's locks are read once, at the opening;
+- the latest reprojection's fused score decides.
+
+## 7. Reproduction
 
 ```bash
 cargo run -p candle-conversation --release --example provenance_gates -- \
   D:/prog rerank 300 56 target/provenance-sample/rerank.csv \
   --daemon http://192.168.1.2:8081 --node 5a001edcba750e15
+cargo run -p candle-conversation --release --example provenance_gates -- \
+  D:/prog momentum 300 56 target/provenance-sample/momentum.csv \
+  --daemon http://192.168.1.2:8081 --node 5a001edcba750e15
 ```
+
+`momentum` writes one row per (question, step, file): `step`, `phase1`, `rank`, and the step's
+locks `peak`, `run`, `longest`, `long`. The locks are read against the question at step 0 and
+against the step's new reasoning after that.
 
 One row per (question, file):
 - `phase1`, `rank`;

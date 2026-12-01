@@ -105,7 +105,10 @@ pub fn ranked(files: &HashMap<String, f32>) -> Vec<(String, f32, usize)> {
 
 /// The sections of `paths`, each file's stored signatures section by
 /// section, read from `sub`.
-fn sections_of(sub: &Substrate, paths: &HashSet<String>) -> HashMap<String, Vec<Vec<WideQSig>>> {
+pub fn sections_of(
+    sub: &Substrate,
+    paths: &HashSet<String>,
+) -> HashMap<String, Vec<Vec<WideQSig>>> {
     let mut out: HashMap<String, Vec<Vec<WideQSig>>> = HashMap::new();
     for (_, e) in sub.all_streams() {
         let Some(StreamDecl::PromptSection(d)) = e.decl.as_ref() else {

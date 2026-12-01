@@ -59,6 +59,9 @@
 //! - **Calibration compare** (`cal-compare`): one battery question beside the
 //!   calibration questions of its answer files — their words, and how their
 //!   signatures meet the real question's — against other files' calibrations.
+//! - **Momentum** (`momentum`): each battery turn replayed reprojection by
+//!   reprojection, both phases scored at every step, for momentum to be
+//!   simulated over.
 //! - **Lab** (`lab`): the dependency battery's questions, probed once as a
 //!   chat's opening probes them, ranked against the files that answer them
 //!   under a formula read from a YAML file — re-ranked on every save with
@@ -113,6 +116,8 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> cal-compare <question id> --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     <workspace dir> momentum [candidates] [questions] [out.csv] --daemon <url> --node <hex>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     <workspace dir> hit-map <part> <out dir> <question id | cal<section id>>:<file path>... \
 //!     --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
@@ -144,6 +149,7 @@ mod lab_formula;
 mod lab_probes;
 mod lab_runs;
 mod layers_gate;
+mod momentum;
 mod momentum_gate;
 mod norm_probe;
 mod paper;
@@ -263,6 +269,24 @@ fn main() -> anyhow::Result<()> {
                 .unwrap_or("target/provenance-sample/scores.csv"),
         );
         return sample_gate::run(&corpus::questions(&sub), count, seed, &out, daemon()?);
+    }
+    if command == "momentum" {
+        let arg = |i: usize| args.get(i).map(String::as_str);
+        let candidates = arg(2).map(str::parse).transpose()?.unwrap_or(300);
+        let limit = arg(3).map(str::parse).transpose()?.unwrap_or(usize::MAX);
+        let out = PathBuf::from(arg(4).unwrap_or("target/provenance-sample/momentum.csv"));
+        let batteries = [
+            Path::new("zend/examples/dependency_battery/battery.yaml"),
+            Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
+        ];
+        return momentum::run(momentum::Momentum {
+            batteries: &batteries,
+            limit,
+            candidates,
+            out: &out,
+            sub: &sub,
+            daemon: daemon()?,
+        });
     }
     if command == "cal-compare" {
         let id = args
@@ -508,7 +532,7 @@ fn main() -> anyhow::Result<()> {
                 "unknown command `{other}`: files, retrieval, sweep, paper, questions, \
                  normalization, chunk-factor, density, question-cut, competitions, thinking, \
                  calibration-cut, momentum, layers, sample, battery-sample, battery-common, \
-                 hit-map, rerank, cal-compare, scan-loop, dedup or lab"
+                 hit-map, rerank, cal-compare, momentum, scan-loop, dedup or lab"
             )
         }
     }
