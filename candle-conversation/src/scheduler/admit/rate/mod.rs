@@ -134,6 +134,11 @@ pub struct WaveRate {
     /// what a caller that names no depth is priced at ([`Self::forward_secs`]),
     /// which is what `c` held before attention was priced apart from it.
     context_per_row: f64,
+    /// The share of the card a realtime guest takes while it runs beside the
+    /// engine: its step time over its frame ([`Self::set_duty`]). Zero with no
+    /// guest awake. Learning divides it out of a measured forward, projection
+    /// multiplies it back in, so the model learns the card and prices it shared.
+    duty: f64,
     // ── the wave being composed ────────────────────────────────────────────
     /// Resident weights as the wave stands: the reset figure, then each
     /// admission's `weights_after`.
@@ -174,6 +179,7 @@ mod cost;
 mod cost_fit;
 mod decode;
 mod decode_fit;
+mod duty;
 mod judge;
 mod learn;
 mod models;

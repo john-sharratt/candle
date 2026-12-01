@@ -72,11 +72,12 @@ pub(crate) fn run_dir_pool(
                         Ok(())
                     } else {
                         match ingest_lease::share(&job.unit.key) {
-                            Share::Theirs => {
+                            Share::Left(why) => {
                                 tracing::info!(
                                     target: "zend::repo_scan",
                                     dir = %job.unit.dir,
-                                    "left to the member holding its ingest lease",
+                                    why = why.why(),
+                                    "folder left for a later pass",
                                 );
                                 left = true;
                                 Ok(())
@@ -127,7 +128,7 @@ pub(crate) fn run_dir_pool(
         tracing::info!(
             target: "zend::repo_scan",
             dirs = again.len(),
-            "coming back to the folders left to another member's lease",
+            "coming back to the folders an earlier pass left (each left one is logged with why)",
         );
     }
     round(&again, true);

@@ -291,7 +291,7 @@ async fn pass(state: &Arc<InferenceState>) {
         let lease = tokio::task::spawn_blocking(move || share_prewarm(&key)).await;
         let guard = match lease {
             Ok(Share::Mine(guard)) => guard,
-            Ok(Share::Theirs) => continue,
+            Ok(Share::Left(_)) => continue,
             Err(e) => {
                 tracing::warn!("the prewarm lease panicked: {e}");
                 complete = false;
