@@ -361,6 +361,27 @@ Pool 30 agrees: L15 fused reads 34/57/62% against phase 1 + locks' 21/48/61%, an
 - **The cost is the keys, not the attention.** Reading 2,495 files at 12 layers took 445 s; the
   attention took 159 s. One or two mid layers would read a sixth of that.
 
+### 5.2 L15 with signs only
+
+To keep L15 in a signature, its own `sign(Q)` would be stored, not its values.
+`layer-sweep … L15 sign` reads the captured Q's signs at L15 (a set bit, `Q ≥ 0`, as +1, as a
+signature reads it) against the real L15 keys. The control is the raw Q at L15 in the same run:
+the 56 questions, pool 100, phase 1 + locks 29/50/61%.
+
+| L15 reading | raw Q fused (alone) | sign(Q) fused (alone) |
+|---|---|---|
+| hardest key, mean | 36/59/66% (11/23/45%) | 25/54/66% (4/23/32%) |
+| per key ×8, mean | 38/55/64% (14/27/38%) | 30/52/64% (7/23/36%) |
+| hardest key, top 3 | 27/48/64% (7/18/39%) | 27/54/64% (5/27/38%) |
+| per key ×8, top 1 | 29/57/62% (2/14/23%) | 29/54/64% (0/20/32%) |
+
+- **Signs keep most of L15's gain at top 5 and top 10** (fused 54% and 64–66%, against
+  50/61%).
+- **They lose the sharpest picks.** Fused top 1 falls from 36–38% to 25–30%, below phase 1 +
+  locks' 29%. The magnitudes carry the first place.
+- **Pool 30 agrees.** Hardest key, mean reads 16/43/61% alone and 34/57/61% fused with the raw
+  Q, against 12/43/59% and 30/50/61% with signs.
+
 ## 6. Reproduction
 
 ```bash
