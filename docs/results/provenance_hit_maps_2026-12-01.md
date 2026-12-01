@@ -522,7 +522,8 @@ The learnings across this document, `provenance_rerank_2026-12-01.md` and
   accumulator per layer and the scales applied in the epilogue.
 - The question's side runs at full int8 resolution.
 - Every signature keeps the token it was taken at, distilled records included. Today a
-  calibration drops its tokens, so the text behind a match on it cannot be read.
+  calibration drops its tokens, so the text behind a match on it cannot be read. A calibration
+  keeps its tokens only, not its K/V.
 
 ## 7. Reproduction
 

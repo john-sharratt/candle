@@ -46,7 +46,8 @@ distilled to provenance.
   and the words a lock ran along cannot be shown or checked.
 - The ids cost 4 bytes a token (u32; the vocabulary needs 18 bits), against the signature's 256:
   about 1.6% more.
-- Distillation drops the K/V, never the tokens.
+- A calibration keeps its signatures and its tokens only: no K/V. Distillation drops the K/V,
+  never the tokens.
 
 **Dim groups (per model, stored once).** Each layer's 256 dims form 160 groups:
 - the 96 dims of largest mean |q| over the model's tokens get a group each;
