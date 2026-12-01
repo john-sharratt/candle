@@ -105,7 +105,11 @@ impl WaveRate {
         let copy = self.non_resident_bytes(self.resident_now) as f64 / self.bw_bytes_per_s;
         let compute = rows as f64 * self.model.compute_secs_per_token;
         let attend = rows as f64 * self.context_per_row * self.model.attend_secs_per_pair;
-        let total = self.forward_secs(rows, self.resident_now);
+        let total = self.own_forward_secs_attending(
+            rows,
+            rows as f64 * self.context_per_row,
+            self.resident_now,
+        );
         if total > 0.0 {
             (copy / total, compute / total, attend / total)
         } else {
@@ -115,7 +119,15 @@ impl WaveRate {
 
     /// [`Self::forward_secs`] for rows that attend `pairs` query×key pairs
     /// between them — a cohort at a known depth.
+    ///
+    /// At the card's share a realtime guest leaves (`duty`).
     pub fn forward_secs_attending(&self, tokens: usize, pairs: f64, resident: u64) -> f64 {
+        self.shared_secs(self.own_forward_secs_attending(tokens, pairs, resident))
+    }
+
+    /// [`Self::forward_secs_attending`] on the card alone: the model's terms,
+    /// and the shares [`Self::forward_shares`] divides.
+    fn own_forward_secs_attending(&self, tokens: usize, pairs: f64, resident: u64) -> f64 {
         self.model.fixed_secs
             + self.model.overhead_secs
             + self.non_resident_bytes(resident) as f64 / self.bw_bytes_per_s

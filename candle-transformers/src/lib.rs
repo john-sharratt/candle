@@ -36,4 +36,6 @@ pub mod object_detection;
 pub mod pipelines;
 pub mod quantized_nn;
 pub mod quantized_var_builder;
+/// A SentencePiece `.model` read and written out as a `tokenizer.json`.
+pub mod sentencepiece;
 pub mod utils;
