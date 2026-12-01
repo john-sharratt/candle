@@ -433,6 +433,47 @@ against L15's keys on one pool. `m` is the vector's mean |q_d|. The forms:
 - Neighbouring rows differ by 1–2 points, within the noise of 56 questions. The order holds
   across thresholds and both pools: two-level ≈ raw > ternary > sign·norm ≈ sign.
 
+### 5.5 The level threshold, and a third bit
+
+A second forms run on L15, the same 56 questions. The baselines drifted with the live substrate:
+phase 1 + locks read 23/45/59% at pool 100.
+
+| L15 form, pool 100 | alone | + phase 1 + locks |
+|---|---|---|
+| raw | 14/30/41% | 30/54/62% |
+| sign | 7/32/39% | 25/48/59% |
+| two-level τ1 / τ1.25 / τ1.5 / τ2 | 9–11/30–34/39–43% | 29–30/54–55/62–64% |
+| four-level (3 bits) | 16/30/41% | 32/55/64% |
+
+- **The threshold does not matter.** Every τ from 1 to 2 matches the raw Q.
+- **A third bit adds 1–2 points of top 1, within noise.** Two bits are enough.
+
+### 5.6 Reverse attention: the content's queries against the question's keys
+
+`provenance_gates reverse-attend` reads every file's stored content `sign(Q)` against the
+question's captured keys at the same layers, over all 10,650 files. No key is read from disk.
+- The content side is a signature's groups 1 and 2, L43 and L47, the only layers stored unfolded.
+- Per content token, its best question key. The keys are taken three ways: raw, unit-norm, and
+  z-standardised per key over a sample of the corpus.
+- A file is its tokens aggregated by mean, or by the mean of its top 3, 10 or 32.
+
+| Phase 1: recall within the top K | 1 | 5 | 10 | 30 | 100 | 300 | 1000 |
+|---|---|---|---|---|---|---|---|
+| the scan | 5% | 43% | 48% | 66% | 71% | 84% | 93% |
+| reverse, z keys, top 32 tokens | 2% | 4% | 5% | 14% | 25% | 54% | 82% |
+| scan + reverse, z keys, top 3 | 4% | 16% | 30% | 52% | 70% | 84% | **98%** |
+| scan + reverse, unit keys, top 3 | 7% | 23% | 30% | 55% | 73% | 80% | 93% |
+
+- **Alone, reverse attention at L43/L47 is far weaker than the scan.**
+- **Fused, it deepens recall.** At a cut of 1,000 an answer survives for 98% of questions,
+  against 93%; the top of the list gets worse.
+- **Phase 2:** no reverse reading lifted the scan + locks (18/48/55% in this run).
+- **The key form decides whether it reads at all.** Raw keys are dominated by a few keys of large
+  norm and read nothing; unit and z keys read, best over the top few content tokens.
+- **What it could not test is L15 reversed.** The content's L15 query exists only inside the
+  fold. Forward attention at L43/L47 was weak on the battery too (§5.1). Reversed attention at
+  L15 is measurable once content is signed in version 2 (`docs/provenance_signature_v2.md`).
+
 ## 6. Reproduction
 
 ```bash

@@ -455,7 +455,74 @@ centred on a peak at their window's last token, and their locked strokes lie off
 The question, the calibration reasoning and the battery reasoning are the three windows the
 56-question test runs on.
 
-## 6. Reproduction
+## 6. What 1–2 December established, and where it leads
+
+The learnings across this document, `provenance_rerank_2026-12-01.md` and
+`provenance_attention_2026-12-02.md`, in order. The design they lead to is
+`docs/provenance_signature_v2.md`.
+
+**Measuring.**
+1. **Only held-out questions measure retrieval.** A calibration question's own window sits in
+   the gallery, so it finds itself (§1). The battery's questions, with their probes cached, are
+   the test set (§2).
+2. **The score must be normalised per probe length** (raw ÷ √signatures). Dropping "common"
+   probe tokens hurts at every count (§3).
+
+**What a hit looks like (the signatures, Q·Q).**
+3. **The scan is a bag of tokens.** It scores every pair and ignores order. A true hit's strongest
+   evidence is an ordered run, a phase lock along a diagonal; a false hit's is a lone spike
+   (§4, §5).
+4. **The match lives in fold groups 1 and 2.** Group 0, the XOR of the lower layers, agrees at
+   chance (§5.1).
+5. **Two phases.**
+   - Phase 1, the scan, holds an answer in its top 300 for 84% of questions and its top 1,000
+     for 93%.
+   - Phase 2, the scan rank, the question window's lock peak and its long runs fused by
+     reciprocal rank, lifts end-to-end top 1/5/10 from 9/39/54% to 29/54/59%.
+   - The reasoning window's locks are noise: prose locks with prose (rerank §3, §5.4 here).
+6. **Momentum within a turn finds nothing new but filters noise.** At λ ≈ 0.5 it places about
+   20% fewer wrong files and halves the swaps per reprojection (rerank §6).
+
+**Attention over the content's own keys (Q·K).**
+7. **A section stream holds 13 KV layers, the draft head last.** Group 1 is the `sign(Q)` of KV
+   layer 10 (L43), group 2 of KV layer 11 (L47). At exactly those pairings a section's own
+   queries put its own keys first; everywhere else they are at chance (attention §2).
+8. **Hard attention reads it, soft attention dilutes it.**
+   - Per-key mass (free of file length), a sharp temperature or the hardest key, and the best
+     1–3 query tokens all work.
+   - Raw mass leans on length; the mean over every query token is at chance (attention §3, §3.1).
+9. **Attention separates a question's file from the scan's confusions.**
+   - Calibration questions among the scan's own top 99: top 10 for 44–50% against the
+     signatures' 38–39%.
+   - Fused with them, top 5 rises from 29–32% to 39–44% (attention §3.2).
+10. **The battery is answered in the middle of the stack.**
+    - With the raw Q, layer by layer: L7 alone beats phase 1 (top 5 48% against 38%).
+    - L15 and L27 fused lift phase 1 + locks from 29/50/61% to 34–36/54–59/66%.
+    - L43/L47, the layers a signature keeps, are among the weakest (attention §5.1).
+11. **L15 is the better first group than the fold** at every cut. Averaged equally with L43/L47
+    it is diluted, so the groups must be weighted (attention §5.3).
+12. **Two bits a dim recover the raw Q.**
+    - A sign and a "large" bit (|q_d| ≥ τ·mean|q|), any τ from 1 to 2, matches F16 at L15.
+    - One magnitude a vector adds nothing; a third bit adds within noise (attention §5.4, §5.5).
+13. **Signs alone keep L15's fused top 5 and top 10, not its top 1.** The magnitudes carry the
+    first place (attention §5.2).
+14. **The cost of reading keys is the disk, not the attention.** A 300-file pool is 3.4 M keys a
+    question; reading them is most of the time. A chunk prefilter (centroid, or a `sign(K)`
+    popcount) reads 0.06–0.24% of them exactly with no loss (attention §4).
+15. **Reverse attention (content queries against question keys) at L43/L47 is weak alone, and
+    deepens phase 1's recall to 98% at 1,000 when fused.** At L15 it waits on version-2 signatures
+    (attention §5.6).
+
+**The design that follows** (`docs/provenance_signature_v2.md`).
+- 256 bytes a token, spread evenly over L15, L43 and L47, with nothing folded:
+  - a token scale and three layer scales (32 bits);
+  - 160 shared level bits a layer, grouped per model by dim importance (480 bits);
+  - every head's signs (1,536 bits).
+- The scan stays one int8 GEMM. The values are {−2, −1, 1, 2} instead of ±1, with an
+  accumulator per layer and the scales applied in the epilogue.
+- The question's side runs at full int8 resolution.
+
+## 7. Reproduction
 
 ```bash
 # held-out battery sample (probes are cached under target/provenance-probe-cache)

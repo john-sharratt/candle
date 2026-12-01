@@ -1,0 +1,114 @@
+# Provenance signatures, version 2: three layers, hierarchical magnitude
+
+**Status: designed, not built (2026-12-02).** It replaces the folded three-group signature
+(`provenance/wide_sig.rs`, `FoldParams::derive`) on the next re-ingest. The evidence is
+`docs/results/provenance_attention_2026-12-02.md` (§2, §5.1–§5.6), and the learnings are
+gathered in `docs/results/provenance_hit_maps_2026-12-01.md` §6.
+
+## 1. Why
+
+Today's signature keeps one bit a dim of `sign(Q)` for three groups: `[n − 2, 1, 1]` over the
+capture layers. On Qwen4Exp that is the XOR fold of L3–L39, then L43, then L47. The raw-Q
+measurements found three problems with it:
+
+- **The fold discards the layers that answer.** Read against the content's own keys, the layers
+  that find the files a cross-file question is about are L7–L31. L15 fuses best, L7 is best
+  alone, and L43/L47 are among the weakest. The fold XORs L7–L39 into a group that agrees at
+  chance and meets no layer's keys.
+- **One bit a dim loses the dims that dominate.** Two magnitudes a dim (a "large" bit beside the
+  sign) recover the raw Q's quality at L15. One magnitude a vector does not help.
+- **Averaging the groups equally dilutes the strong one.** L15 alone beat L15 + L43 + L47
+  averaged.
+
+## 2. The layout
+
+A signature is **2,048 bits, 256 bytes, a token**, spread evenly over three single layers:
+- L15, where cross-file questions are answered;
+- L43 and L47, the top layers, where a question finds the one file it is about (§3.1 of the
+  results).
+
+Each layer has two KV heads, and its query is the first query head of each KV group (the R16 Q
+capture). No layer is folded.
+
+| Level | Stored per token | Bits |
+|---|---|---|
+| token | `e_G`: the token's overall scale G (the RMS of all six head vectors), log₂ in 1/16 octave, 8-bit | 8 |
+| layer | `e_l`: each layer's RMS relative to G, log₂ in 1/16 octave, 8-bit; 3 layers | 24 |
+| dim group | `L_{l,g}`: one level bit per dim group, shared by the layer's two heads; 160 groups a layer | 480 |
+| head | `s_{l,h,d}`: the sign of every dim of every head | 1,536 |
+| **total** | | **2,048** |
+
+**Dim groups (per model, stored once).** Each layer's 256 dims form 160 groups:
+- the 96 dims of largest mean |q| over the model's tokens get a group each;
+- the other 160 are paired, so 96 + 64 = 160.
+
+The grouping is a property of the model, computed once from captured Q and kept with the model's
+calibration. A token stores only the 160 bits.
+
+## 3. The formula
+
+For token t, layer l, KV head h, dim d, with g(d) its group:
+
+1. **Token scale:** G = RMS over all 3 × 2 × 256 values of q.
+   `e_G = clamp(round(16·log₂ G) + 128, 0, 255)`.
+2. **Layer scale:** r_l = S_l / G, where S_l is the layer's RMS.
+   `e_l = clamp(round(16·log₂ r_l) + 128, 0, 255)`.
+3. **Dim group level:** a_{l,g} = mean over (h, d ∈ g) of |q| ÷ mean over (h, d) of |q|;
+   `L_{l,g} = [a_{l,g} ≥ τ]`, with τ = 1.5. Any τ from 1 to 2 measured alike (§5.5 of the
+   results).
+4. **Head sign:** `s_{l,h,d} = +1 if q ≥ 0 else −1`, as today.
+
+**Reconstruction:** `q̂[l,h,d] = G · r_l · (1 + L_{l,g(d)}) · s_{l,h,d}`.
+
+## 4. Scoring
+
+Every reading is an **integer dot product per layer**, with float scales applied once per token
+pair in the epilogue.
+
+- **Against another signature (the scan).** Per layer:
+  `acc_l = Σ_h Σ_d (1+L^a_g)(1+L^b_g)(1 − 2·(s^a ⊕ s^b))`.
+  The stored value per dim, s·(1+L), lies in {−2, −1, +1, +2}, so the product runs on the int8
+  IMMA path the scan already uses. The values are unpacked from 2 bits instead of 1, and the
+  tensor-core work is unchanged. On the popcount path it expands to about five masked popcounts
+  a word.
+- **Combining layers.** `score = Σ_l w_l · r_l^a · r_l^b · acc_l`, with G^a·G^b where a token's
+  weight across tokens matters. The weights w_l are the scorer's, so L15 is not averaged down by
+  L43/L47 (§5.3 of the results). The GEMM keeps one accumulator per layer: the inner dimension is
+  split L15 | L43 | L47.
+- **The query side is not limited to 2 bits.** Only the gallery is stored. A live question's
+  query is taken at full resolution, the raw Q quantised to int8 with its layer scales folded in,
+  against the 2-bit content.
+- **Against keys (attention), where used.** `q̂ · k` per layer, combined the same way.
+
+The z-score votes, the late-fusion groups and the phase locks read the per-pair outputs, so they
+come from the same pass.
+
+## 5. Cost
+
+- **Gallery:** about 870 MB for about 3.4 M content tokens, against 650 MB today (+33%),
+  resident on the card. On disk it is about 4% of a token's stored K/V.
+- **Scan:** the same int8 GEMM, plus unpacking 2 bits a dim, plus three accumulators. On the
+  scale measured (3.4 M tokens × 256 probe tokens, about 18 ms today) it stays the same order.
+  - The kernel is already instruction-bound on unpacking, so that is where the extra cost lands.
+  - Three accumulators raise the epilogue's register use. That is checked against occupancy
+    when built.
+- **The RTX 3090 (sm_86)** has neither fast backend. It takes the next rung, as today.
+
+## 6. Migration
+
+A version-2 signature is a different fold. Its record is stamped with its parameters, and a
+scorer refuses a mismatch, as `FoldParams` refuses one today (`wide_sig.rs`). The switch is a
+re-ingest: every section and turn re-signed at seal. There is no dual path: the old fold is
+removed with the switch.
+
+## 7. To measure before it is built
+
+Each is measurable in phase 2 with the captured raw Q (`provenance_gates layer-sweep`, forms),
+at the same bit count:
+
+1. **Level bits shared by the two heads, against per head.** Per-head levels were what was
+   measured (two-level, §5.4 of the results).
+2. **Static-importance grouping against plain pairs.** If the dims that dominate are the same
+   from token to token, the per-model table does most of the level bits' work.
+3. **Layer weights from r_l against equal votes.**
+4. **The Q·Q scan with this format.** It needs content signed in version 2, the switch itself.
