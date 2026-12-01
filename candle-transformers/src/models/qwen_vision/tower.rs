@@ -357,7 +357,9 @@ impl VisionTower {
 }
 
 #[cfg(all(test, feature = "cuda"))]
-use super::source::{VisionTowerSource, VISION_TOWER_MODE};
+use super::source::VISION_TOWER_MODE;
+#[cfg(all(test, feature = "cuda"))]
+use crate::models::model_pack::PinnedPack;
 #[cfg(all(test, feature = "cuda"))]
 use crate::models::quantized_qwen36_moe::QWEN36_VISION;
 #[cfg(all(test, feature = "cuda"))]
@@ -365,7 +367,7 @@ use crate::models::quantized_qwen38_moe::FLASH_NEXT_VISION;
 
 /// Every model's pinned tower, and the width its rows must be: the trunk's.
 #[cfg(all(test, feature = "cuda"))]
-fn pinned_towers() -> [(&'static VisionTowerSource, usize); 2] {
+fn pinned_towers() -> [(&'static PinnedPack, usize); 2] {
     [(&FLASH_NEXT_VISION, 2560), (&QWEN36_VISION, 2048)]
 }
 
@@ -424,7 +426,7 @@ mod tests {
     /// `source`'s tower on the card, from its twinned pack — every projection
     /// uploaded as the KO twin it is stored as — or `None` on a machine
     /// without a card.
-    fn tower(source: &'static VisionTowerSource) -> Option<(Device, VisionTower)> {
+    fn tower(source: &'static PinnedPack) -> Option<(Device, VisionTower)> {
         let dev = Device::new_cuda(0).ok()?;
         let path = source.pack(VISION_TOWER_MODE).unwrap();
         let vb = VarBuilder::from_gguf(&path, &dev).unwrap();

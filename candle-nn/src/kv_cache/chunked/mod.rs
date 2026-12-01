@@ -258,7 +258,7 @@ pub use region_pool::{
     forget_recent_tiers, freeze_dense, held_ground_next_claim, held_ground_sites,
     held_ground_stats, held_ground_top_rank, initial_weight_bytes, kv_spare_regions,
     provision_held_ground, quiesce_wait_ns, reclaim_empty_arenas, region_ground, region_stats,
-    set_ground_broker, set_kv_free_target, set_prompts_waiting, set_weight_floor,
+    set_ground_broker, set_kv_free_target, set_prompts_waiting, set_weight_floor, set_weight_lent,
     settle_held_ground, span_end, span_layout, span_partition, span_partition_now,
     span_region_refusal, spare_tally, weight_capacity_bytes, weight_floor_after, RegionGround,
     RegionStats, SpanClaims, SpanLayout, SpanPartition, SpanRegion, REGION_BYTES,

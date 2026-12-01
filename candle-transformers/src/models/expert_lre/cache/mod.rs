@@ -114,6 +114,7 @@ pub struct ExpertCacheInner {
 }
 
 mod bookkeeping;
+mod lend;
 mod policy;
 #[cfg(test)]
 mod tests_distance;
