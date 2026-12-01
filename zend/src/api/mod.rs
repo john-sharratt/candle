@@ -54,6 +54,7 @@ pub mod resume;
 pub mod scan;
 pub mod sealed_fresh;
 pub mod sealed_fresh_sweep;
+pub mod section_scores;
 pub mod substrate;
 pub mod tuning;
 pub mod worker_continue;
@@ -314,6 +315,14 @@ fn table(roles: Roles) -> Api<Arc<ZendSession>> {
             Role::Admin,
             Dispatch::Best,
             post(scan::scan).body_limit(scan::BODY_LIMIT),
+        )
+        // The knowledge base's sections scored for a fit, likewise on any one
+        // member's arena.
+        .route(
+            "/v1/substrate/zend/section-scores",
+            Role::Admin,
+            Dispatch::Best,
+            post(section_scores::section_scores).body_limit(section_scores::BODY_LIMIT),
         )
         // One question decoded sealed and fresh over the same tokens, on the
         // member asked: its card does both. A user's, as the diagnostic
@@ -605,6 +614,7 @@ mod tests {
                 ("/v1/substrate/zend/timeline/:tl/selection", "admin"),
                 ("/v1/substrate/zend/project", "admin"),
                 ("/v1/substrate/zend/scan", "admin"),
+                ("/v1/substrate/zend/section-scores", "admin"),
                 ("/v1/substrate/zend/sealed-fresh", "user"),
                 ("/v1/substrate/zend/sealed-fresh/anchors", "user"),
                 ("/v1/agents", "admin"),
@@ -725,6 +735,7 @@ mod tests {
             ),
             ("DELETE", "/v1/substrate/zend/timeline/7", Dispatch::Best),
             ("POST", "/v1/substrate/zend/scan", Dispatch::Best),
+            ("POST", "/v1/substrate/zend/section-scores", Dispatch::Best),
             ("POST", "/v1/substrate/zend/sealed-fresh", Dispatch::Best),
             (
                 "POST",

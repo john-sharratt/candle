@@ -374,6 +374,7 @@ impl ZendSession {
                         let wake = Arc::new(Notify::new());
                         if !read_only_substrate {
                             let pass_state = Arc::clone(&state);
+                            let retry_wake = Arc::clone(&wake);
                             let pass: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || {
                                 let changed = match pass_state.refresh_ingest_layers() {
                                     Ok(true) => {
@@ -396,6 +397,14 @@ impl ZendSession {
                                 // branch move or layer clock, and what it did
                                 // write is folded now rather than then.
                                 pass_state.fold_chunk_exclusions_behind();
+                                // What the calibration pass left owed is taken
+                                // up again on its own, not at the next commit.
+                                if crate::calibrate::owed::global().total() > 0 {
+                                    crate::ingest_worker::wake_after(
+                                        Arc::clone(&retry_wake),
+                                        crate::ingest_worker::OWED_RETRY_AFTER,
+                                    );
+                                }
                                 changed
                             });
                             let warm_state = Arc::clone(&state);

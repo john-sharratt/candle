@@ -268,6 +268,9 @@ pub struct PipelineStats {
     pub zone_bytes: usize,
     pub zone_min_bytes: usize,
     pub zone_max_bytes: usize,
+    /// **Gauge**: of `zone_bytes`, the bytes lent to a guest
+    /// ([`BoundaryAsk::LendBlock`]), which hold no expert while lent.
+    pub zone_lent_bytes: usize,
     /// **Gauge**: bytes one expert slot occupies — the unit every figure above
     /// is a multiple of, and the grain the rate model prices a routed expert in.
     pub expert_slot_bytes: usize,
@@ -661,6 +664,13 @@ pub enum BoundaryAsk {
     /// [`Self::RestoreFloor`], which puts every byte back at the address it
     /// left before anything else moves.
     StashPinned,
+    /// Lend the zone's guest block (`WeightZone::lend`): trade its experts out
+    /// as a retraction would, and leave its slots a gap for the guest. The
+    /// boundary does not move. Answers the bytes lent.
+    LendBlock,
+    /// Take the lent block back (`WeightZone::return_lent`): its slots are the
+    /// cache's again. Answers zero.
+    ReturnBlock,
 }
 
 /// Message sent to the pipeline thread.

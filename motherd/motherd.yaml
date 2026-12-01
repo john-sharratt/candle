@@ -67,8 +67,9 @@ host:
 # vendored text is kept out too (docs/placed_section_layout.md §3.5d): at a
 # calibration count per section, one generated file is a large share of the
 # corpus — the Llama tokenizer JSON alone is 6,255 sections — so the tokenizer
-# JSON, the tracked virtualenv, the generated CUDA bindings and every lockfile
-# are never read.
+# JSON, the tracked virtualenv, the generated CUDA bindings, every lockfile and
+# the models' reference fixtures — numbers a test compares against, ~1 MB and
+# 57K lines for the voice front end's speech dialogue — are never read.
 zend:
   working_dir: ..
   max_depth: 5
@@ -85,6 +86,7 @@ zend:
     - battle-cities/docs/lore/*/*
     - battle-cities/assets/*/*
     - candle/candle-transformers/src/models/quantized_llama_tokenizer.json
+    - candle/candle-transformers/src/models/*/fixtures/*.json
     - candle/candle-nn/tests/.venv/*
     - candle/third_party/cudarc/src/*/sys/*
     - "*/Cargo.lock"
