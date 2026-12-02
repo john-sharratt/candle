@@ -526,14 +526,30 @@ to stand for "agrees with nothing".
   - A case's best is kept as `x ^ 0x8000_0000`, an order-preserving word in which 0 still means
     "no token".
   - Sums are two's complement in u64.
+  - Speed is measured in the micro harness `candle-kernels/microbench/bdp_v2_bench.cu`. At 1M
+    gallery slots × 256 probe tokens × 3 layers on the RTX PRO 5000 Blackwell it takes 2.30 ms,
+    against 2.74 ms for the v1 IMMA scan. The scan's 100.7M IMMAs need 1.43 ms at the card's
+    measured peak (about 70 G IMMA/s), and the tensor pipe is busy about 69% of the scan.
+  - Each 16-row query block's MMAs run in one straight-line block with the previous block's
+    epilogue, whose reductions are predicated. The gallery expands through a 256-entry table of
+    stored values.
+  - The remaining loss is twofold. The first warp of a CTA to read a probe tile misses L1, because
+    the 128 KB fragment image streams through it once per CTA. Each chunk also waits at its
+    staging and flush barriers. Both are bounded by the 128-register budget of two CTAs per SM,
+    since a warp's 16 gallery tokens hold 64 registers on their own. Tried and dropped, all no
+    faster or slower:
+    - persistent CTAs with double-buffered staging;
+    - prefetching probe tiles into L1;
+    - carrying the next block's first fragment across, which spills;
+    - 32 tokens a warp, which needs 184 registers.
 - `bdp_v2_heads.cu`: the per-head passes, scaled, reverse max and reverse exp-sum.
   - The K-loop is split at the head boundary.
   - A gallery token's head scales come through a 256-entry table the host builds with the
     reference's own decoding, so every element's value is the reference's, operation for
     operation.
   - Each case's best is exact; float sums follow the atomics' order.
+- `bdp_v2_pairs.cu` and `prov_lock.cu`: the lock passes (epilogue 5) over the whole pair matrix.
 - Each is held to its CPU reference on hand-built pages (`sig_v2::gpu_scan_tests`).
-- The lock passes (epilogue 5) are still to come.
 
 ### 9.4 Reductions (new, small)
 

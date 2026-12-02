@@ -71,8 +71,11 @@ __device__ __forceinline__ float bdp2_scale(unsigned int e) {
     return exp2f(((float)e - 128.0f) * 0.0625f);
 }
 
-// One CTA chunk's staged gallery and its case ranking.
+// One CTA chunk's staged gallery, its case ranking, and the stored-value
+// table the expansion reads: entry `s | l << 4` is four places' s8 values
+// for sign nibble `s` and level nibble `l` (bit i → byte i).
 struct V2Chunk {
+    unsigned int vlut[256];
     unsigned int sign[V2_TC * V2_SIGN_WORDS];
     unsigned int lvl[V2_TC * V2_LEVEL_WORDS];
     unsigned int scase[V2_TC];
@@ -99,19 +102,28 @@ __device__ __forceinline__ unsigned int bdp2_values(unsigned int sign4, unsigned
     return __vsub4(mag ^ neg, neg);
 }
 
-// The magnitudes of four consecutive places from in-head place `p` (a
-// multiple of 4), from the token's 4 level words.
-__device__ __forceinline__ unsigned int bdp2_mags(const unsigned int *lvl, int p) {
-    if (p < 64) {             // rotary pairs: group p mod 32
-        const int g = p & 31;
-        return 0x01010101u + bdp2_expand4((lvl[0] >> g) & 0xFu);
+// The level nibble of four consecutive places at in-head place
+// `kk · 32 + off` (`off` a multiple of 4, below 32), from the token's 4 level
+// words. Rotary pairs (kk 0, 1) are groups `place mod 32` of word 0; singles
+// (kk 2, 3) groups 32 + (place − 64), words 1 and 2; fours (kk ≥ 4) one bit
+// of word 3 for all four places.
+__device__ __forceinline__ unsigned int bdp2_level4(const unsigned int (&lvl)[4], int kk, int off) {
+    if (kk < 2) {
+        return (lvl[0] >> off) & 0xFu;
     }
-    if (p < 128) {            // singles: group 32 + (p − 64)
-        const int g = p - 32;
-        return 0x01010101u + bdp2_expand4((lvl[g >> 5] >> (g & 31)) & 0xFu);
+    if (kk < 4) {
+        return (lvl[kk - 1] >> off) & 0xFu;
     }
-    const int g = 96 + ((p - 128) >> 2); // fours: one bit for all four
-    return ((lvl[3] >> (g - 96)) & 1u) ? 0x02020202u : 0x01010101u;
+    return (0u - ((lvl[3] >> ((kk - 4) * 8 + (off >> 2))) & 1u)) & 0xFu;
+}
+
+// Fill the stored-value table: magnitude 1 + level, negated where the sign
+// bit is clear.
+__device__ __forceinline__ void v2_fill_vlut(V2Chunk &c) {
+    for (int e = threadIdx.x; e < 256; e += blockDim.x) {
+        c.vlut[e] = bdp2_values((unsigned int)e & 0xFu,
+                                0x01010101u + bdp2_expand4((unsigned int)e >> 4));
+    }
 }
 
 // Stage chunk `j0` of group `g` and rank its cases. Every thread returns the
@@ -125,6 +137,7 @@ __device__ __forceinline__ int v2_stage_chunk(
     const unsigned int *__restrict__ entry_slots)
 {
     const int tid = threadIdx.x;
+    v2_fill_vlut(c);
     if (tid < V2_CHUNK_ENTRIES) {
         const int e = (j0 >> 5) + tid;
         const bool live = e * V2_PAGE_TOKENS < n_slots;
@@ -201,6 +214,10 @@ __device__ __forceinline__ int v2_stage_chunk(
 
 // Expand warp `tq`'s `NT × 8` gallery tokens into B fragments: b0 = (klo, n),
 // b1 = (khi, n), klo = ks·32 + tig·4, khi = klo + 16, place = klo mod 256.
+// Each fragment is one table read, indexed by the four places' sign and
+// level nibbles. (Built from the nibbles in registers it was a dozen
+// instructions a word, `__vsub4` emulated among them, and the expansion was
+// a third of the scan's instructions.)
 template <int NT>
 __device__ __forceinline__ void v2_expand_b(const V2Chunk &c, int tq, int grp, int tig,
                                             unsigned int (&bfrag)[NT][V2_KSTEPS][2]) {
@@ -208,7 +225,8 @@ __device__ __forceinline__ void v2_expand_b(const V2Chunk &c, int tq, int grp, i
     for (int tile = 0; tile < NT; tile++) {
         const int t = tq * (NT * 8) + tile * 8 + grp;
         const unsigned int *sw = &c.sign[t * V2_SIGN_WORDS];
-        const unsigned int *lw = &c.lvl[t * V2_LEVEL_WORDS];
+        const uint4 lv = *reinterpret_cast<const uint4 *>(&c.lvl[t * V2_LEVEL_WORDS]);
+        const unsigned int lw[4] = {lv.x, lv.y, lv.z, lv.w};
 #pragma unroll
         for (int ks = 0; ks < V2_KSTEPS; ks++) {
             const int head = ks >> 3;
@@ -217,7 +235,8 @@ __device__ __forceinline__ void v2_expand_b(const V2Chunk &c, int tq, int grp, i
 #pragma unroll
             for (int half = 0; half < 2; half++) {
                 const int off = tig * 4 + 16 * half;
-                bfrag[tile][ks][half] = bdp2_values((word >> off) & 0xFu, bdp2_mags(lw, kk * 32 + off));
+                bfrag[tile][ks][half] =
+                    c.vlut[((word >> off) & 0xFu) | (bdp2_level4(lw, kk, off) << 4)];
             }
         }
     }

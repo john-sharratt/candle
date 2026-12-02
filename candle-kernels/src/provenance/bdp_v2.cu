@@ -37,6 +37,8 @@
 #define V2_SHAPE_RANKS V2_CHUNK_ENTRIES
 #define V2_SHAPE_ROWS 256 // probe rows a launch
 #define V2_SHAPE_STRIDE (V2_SHAPE_RANKS + 1)
+// One accumulator plane (best, sum, low and high square counters), in bytes.
+#define V2_SHAPE_PLANE_BYTES (V2_SHAPE_ROWS * V2_SHAPE_STRIDE * 4)
 // A sum of squares is kept in shared memory as two 32-bit counters — its
 // low `V2_SQ_LO_BITS` bits and the rest — each added with a native atomic. A
 // 64-bit shared atomicAdd has no instruction of its own: it compiles to a
@@ -75,6 +77,130 @@ extern "C" __global__ void bdp_v2_swizzle_kernel(const signed char *__restrict__
     }
 }
 
+#if BDP2_DEVICE_OK && defined(__CUDA_ARCH__)
+// The MMAs of one 16-row query block against the warp's token tiles: `f` is
+// this lane's fragment of the block's first K-step; each K-step's fragment is
+// loaded a step ahead of the MMAs that take it. (Carrying the next block's
+// first fragment across as well needs four more registers than the 128 the
+// two-CTA occupancy allows, and spills.)
+__device__ __forceinline__ void v2_shape_block(const uint4 *__restrict__ f,
+                                               const unsigned int (&b)[V2_SHAPE_NT][V2_KSTEPS][2],
+                                               int (&acc)[V2_SHAPE_NT][4]) {
+#pragma unroll
+    for (int tile = 0; tile < V2_SHAPE_NT; tile++) {
+        acc[tile][0] = acc[tile][1] = acc[tile][2] = acc[tile][3] = 0;
+    }
+    uint4 a = __ldg(&f[0]);
+#pragma unroll
+    for (int ks = 0; ks < V2_KSTEPS; ks++) {
+        uint4 an;
+        if (ks + 1 < V2_KSTEPS) {
+            an = __ldg(&f[(ks + 1) * 32]);
+        }
+#pragma unroll
+        for (int tile = 0; tile < V2_SHAPE_NT; tile++) {
+            // Not volatile: the MMA has outputs and no side effect, so the
+            // scheduler may interleave it with the epilogue around it.
+            asm("mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 "
+                "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+                : "+r"(acc[tile][0]), "+r"(acc[tile][1]), "+r"(acc[tile][2]), "+r"(acc[tile][3])
+                : "r"(a.x), "r"(a.y), "r"(a.z), "r"(a.w), "r"(b[tile][ks][0]), "r"(b[tile][ks][1]));
+        }
+        if (ks + 1 < V2_KSTEPS) {
+            a = an;
+        }
+    }
+}
+
+// A block's statistics when the warp's 16 tokens are one case. Each lane's
+// partials for its two rows (grp, grp + 8) are reduced over the group's four
+// lanes as a reduce-scatter: lanes with tig bit 0 clear keep row grp, set keep
+// row grp + 8, and the first exchange carries only the row given away. Lanes
+// with tig bit 1 clear then add the row into the accumulators at shared
+// address `at` (best, sum, then the square counters a plane apart), as
+// predicated reductions: no branch, so the scheduler interleaves this block
+// with the next block's MMAs.
+__device__ __forceinline__ void v2_shape_epi_one(const int (&acc)[V2_SHAPE_NT][4], int tig,
+                                                 unsigned int at) {
+    int mx[2] = {INT_MIN, INT_MIN}, sm[2] = {0, 0};
+    unsigned long long sq[2] = {0ull, 0ull};
+#pragma unroll
+    for (int half = 0; half < 2; half++) {
+#pragma unroll
+        for (int tile = 0; tile < V2_SHAPE_NT; tile++) {
+#pragma unroll
+            for (int i = 0; i < 2; i++) {
+                const int x = acc[tile][half * 2 + i];
+                mx[half] = x > mx[half] ? x : mx[half];
+                sm[half] += x;
+                sq[half] += (unsigned long long)((long long)x * x);
+            }
+        }
+    }
+    const int keep = tig & 1;
+    const int gmx = keep ? mx[0] : mx[1];
+    const int gsm = keep ? sm[0] : sm[1];
+    const unsigned long long gsq = keep ? sq[0] : sq[1];
+    const int omx = __shfl_xor_sync(0xFFFFFFFFu, gmx, 1);
+    int kmx = keep ? mx[1] : mx[0];
+    kmx = omx > kmx ? omx : kmx;
+    int ksm = (keep ? sm[1] : sm[0]) + __shfl_xor_sync(0xFFFFFFFFu, gsm, 1);
+    unsigned long long ksq = (keep ? sq[1] : sq[0]) + __shfl_xor_sync(0xFFFFFFFFu, gsq, 1);
+    const int omx2 = __shfl_xor_sync(0xFFFFFFFFu, kmx, 2);
+    kmx = omx2 > kmx ? omx2 : kmx;
+    ksm += __shfl_xor_sync(0xFFFFFFFFu, ksm, 2);
+    ksq += __shfl_xor_sync(0xFFFFFFFFu, ksq, 2);
+    asm volatile(
+        "{\n\t.reg .pred p;\n\t"
+        "setp.eq.u32 p, %0, 0;\n\t"
+        "@p red.shared.max.u32 [%1], %2;\n\t"
+        "@p red.shared.add.u32 [%1+%6], %3;\n\t"
+        "@p red.shared.add.u32 [%1+%7], %4;\n\t"
+        "@p red.shared.add.u32 [%1+%8], %5;\n\t}"
+        ::"r"((unsigned int)(tig & 2)), "r"(at), "r"(bdp2_enc(kmx)), "r"((unsigned int)ksm),
+          "r"((unsigned int)(ksq & V2_SQ_LO_MASK)), "r"((unsigned int)(ksq >> V2_SQ_LO_BITS)),
+          "n"(V2_SHAPE_PLANE_BYTES), "n"(2 * V2_SHAPE_PLANE_BYTES), "n"(3 * V2_SHAPE_PLANE_BYTES));
+}
+
+// A block's statistics when the warp's tokens span cases (or run past the
+// chunk's scanned slots): each reading into its own token's rank, if that
+// rank is in the window.
+__device__ __forceinline__ void v2_shape_epi_mixed(const int (&acc)[V2_SHAPE_NT][4],
+                                                   const V2Chunk &ch, int row0, int tok0, int grp,
+                                                   int tig, int rw, int wcount,
+                                                   unsigned int (*sh_acc)[V2_SHAPE_ROWS * V2_SHAPE_STRIDE]) {
+#pragma unroll
+    for (int tile = 0; tile < V2_SHAPE_NT; tile++) {
+        const int n0 = tok0 + tile * 8 + tig * 2;
+        const unsigned short rk0 = ch.rank[n0];
+        const unsigned short rk1 = ch.rank[n0 + 1];
+        const bool ok0 = (unsigned int)((int)rk0 - rw) < (unsigned int)wcount;
+        const bool ok1 = (unsigned int)((int)rk1 - rw) < (unsigned int)wcount;
+#pragma unroll
+        for (int half = 0; half < 2; half++) {
+            const int row = row0 + grp + half * 8;
+            const int xa = acc[tile][half * 2];
+            const int xb = acc[tile][half * 2 + 1];
+            const int base = row * V2_SHAPE_STRIDE - rw;
+            if (ok0) {
+                const unsigned long long s2 = (unsigned long long)((long long)xa * xa);
+                atomicMax(&sh_acc[0][base + rk0], bdp2_enc(xa));
+                atomicAdd(&sh_acc[1][base + rk0], (unsigned int)xa);
+                atomicAdd(&sh_acc[2][base + rk0], (unsigned int)(s2 & V2_SQ_LO_MASK));
+                atomicAdd(&sh_acc[3][base + rk0], (unsigned int)(s2 >> V2_SQ_LO_BITS));
+            }
+            if (ok1) {
+                const unsigned long long s2 = (unsigned long long)((long long)xb * xb);
+                atomicMax(&sh_acc[0][base + rk1], bdp2_enc(xb));
+                atomicAdd(&sh_acc[1][base + rk1], (unsigned int)xb);
+                atomicAdd(&sh_acc[2][base + rk1], (unsigned int)(s2 & V2_SQ_LO_MASK));
+                atomicAdd(&sh_acc[3][base + rk1], (unsigned int)(s2 >> V2_SQ_LO_BITS));
+            }
+        }
+    }
+}
+#endif
+
 extern "C" __global__ void __launch_bounds__(V2_SHAPE_THREADS, 2) bdp_v2_accum_kernel(
     const unsigned int *__restrict__ gallery_case,
     const uint4 *__restrict__ probe_frag,         // [layer][tile][V2_TILE_FRAGS]
@@ -103,12 +229,14 @@ extern "C" __global__ void __launch_bounds__(V2_SHAPE_THREADS, 2) bdp_v2_accum_k
     const int tq = tid >> 5;
     const int grp = lane >> 2;
     const int tig = lane & 3;
+    const int layer = group_layer[g];
+    const uint4 *layer_frag = probe_frag + ((size_t)layer * frag_tiles + tile0) * V2_TILE_FRAGS;
 
     __shared__ V2Chunk ch;
-    __shared__ unsigned int sh_max[V2_SHAPE_ROWS * V2_SHAPE_STRIDE];
-    __shared__ int sh_sum[V2_SHAPE_ROWS * V2_SHAPE_STRIDE];
-    __shared__ unsigned int sh_sql[V2_SHAPE_ROWS * V2_SHAPE_STRIDE];
-    __shared__ unsigned int sh_sqh[V2_SHAPE_ROWS * V2_SHAPE_STRIDE];
+    // The accumulators, one array so every reduction addresses off one base:
+    // [0] best (order-preserving word), [1] sum (two's complement), [2] and
+    // [3] the sum of squares' low and high counters.
+    __shared__ unsigned int sh_acc[4][V2_SHAPE_ROWS * V2_SHAPE_STRIDE];
 
     const int nranks = v2_stage_chunk(ch, j0, g, n_slots, n_groups, gallery_case, page_ptr,
                                       nullptr, entry_page, entry_slots);
@@ -118,8 +246,7 @@ extern "C" __global__ void __launch_bounds__(V2_SHAPE_THREADS, 2) bdp_v2_accum_k
     unsigned int bfrag[V2_SHAPE_NT][V2_KSTEPS][2];
     v2_expand_b<V2_SHAPE_NT>(ch, tq, grp, tig, bfrag);
 
-    const int layer = group_layer[g];
-    const uint4 *layer_frag = probe_frag + ((size_t)layer * frag_tiles + tile0) * V2_TILE_FRAGS;
+    const uint4 *lane_frag = layer_frag + lane;
     const int n_qtiles = (n_probe_tokens + V2_QT - 1) / V2_QT;
     const int tok0 = tq * (V2_SHAPE_NT * 8);
     // A chunk's ranks are at most one a page, so this runs once; the loop
@@ -127,10 +254,10 @@ extern "C" __global__ void __launch_bounds__(V2_SHAPE_THREADS, 2) bdp_v2_accum_k
     for (int rw = 0; rw < nranks; rw += V2_SHAPE_RANKS) {
         const int wcount = (nranks - rw) < V2_SHAPE_RANKS ? (nranks - rw) : V2_SHAPE_RANKS;
         for (int idx = tid; idx < n_probe_tokens * V2_SHAPE_STRIDE; idx += blockDim.x) {
-            sh_max[idx] = 0u;
-            sh_sum[idx] = 0;
-            sh_sql[idx] = 0u;
-            sh_sqh[idx] = 0u;
+            sh_acc[0][idx] = 0u;
+            sh_acc[1][idx] = 0u;
+            sh_acc[2][idx] = 0u;
+            sh_acc[3][idx] = 0u;
         }
         __syncthreads();
 
@@ -138,161 +265,59 @@ extern "C" __global__ void __launch_bounds__(V2_SHAPE_THREADS, 2) bdp_v2_accum_k
         const bool one_case = __all_sync(0xFFFFFFFFu, ch.rank[tok0 + (lane & 15)] == rq) &&
                               (unsigned int)((int)rq - rw) < (unsigned int)wcount;
 
-        for (int qt = 0; qt < n_qtiles; qt++) {
-            const int q0 = qt * V2_QT;
-            const uint4 *tile_frag = layer_frag + (size_t)qt * V2_TILE_FRAGS;
-
-            // Both 16-row query blocks of the tile at once: four independent
-            // accumulator chains a warp (two blocks × two token tiles), so the
-            // tensor pipe is not left waiting on one chain's previous MMA. A
-            // block past the probe's end multiplies zero rows; they are never
-            // flushed.
-            int acc4[2][V2_SHAPE_NT][4];
-#pragma unroll
-            for (int qb = 0; qb < 2; qb++) {
-#pragma unroll
-                for (int tile = 0; tile < V2_SHAPE_NT; tile++) {
-                    acc4[qb][tile][0] = acc4[qb][tile][1] = acc4[qb][tile][2] =
-                        acc4[qb][tile][3] = 0;
-                }
+        // Both 16-row query blocks of a tile in two accumulator sets. A
+        // block past the probe's end multiplies zero rows; they are never
+        // flushed.
+        int accx[V2_SHAPE_NT][4], accy[V2_SHAPE_NT][4];
+        if (one_case) {
+            // Software-pipelined a block deep: each block's MMAs are issued
+            // in one straight run with the previous block's epilogue, so the
+            // epilogue's wait on its MMAs' last results and its two rounds of
+            // shuffles overlap tensor work instead of stalling the warp.
+            const unsigned int row_bytes = V2_SHAPE_STRIDE * 4;
+            const unsigned int at0 =
+                (unsigned int)__cvta_generic_to_shared(&sh_acc[0][0]) +
+                (unsigned int)((grp + (tig & 1) * 8) * V2_SHAPE_STRIDE + (int)rq - rw) * 4u;
+            v2_shape_block(lane_frag, bfrag, accx);
+            int qt = 0;
+            for (; qt + 1 < n_qtiles; qt++) {
+                const uint4 *tf = lane_frag + (size_t)qt * V2_TILE_FRAGS;
+                const unsigned int at = at0 + (unsigned int)(qt * V2_QT) * row_bytes;
+                v2_shape_block(tf + V2_KSTEPS * 32, bfrag, accy);
+                v2_shape_epi_one(accx, tig, at);
+                v2_shape_block(tf + V2_TILE_FRAGS, bfrag, accx);
+                v2_shape_epi_one(accy, tig, at + 16u * row_bytes);
             }
-            // The fragments are loaded a K-step ahead of the MMAs that take
-            // them, so an MMA never waits out its operand's L1 latency.
-            uint4 a_cur[2], a_nxt[2];
-#pragma unroll
-            for (int qb = 0; qb < 2; qb++) {
-                a_cur[qb] = __ldg(&tile_frag[(qb * V2_KSTEPS) * 32 + lane]);
-            }
-#pragma unroll
-            for (int ks = 0; ks < V2_KSTEPS; ks++) {
-                if (ks + 1 < V2_KSTEPS) {
-#pragma unroll
-                    for (int qb = 0; qb < 2; qb++) {
-                        a_nxt[qb] = __ldg(&tile_frag[(qb * V2_KSTEPS + ks + 1) * 32 + lane]);
-                    }
-                }
-#pragma unroll
-                for (int tile = 0; tile < V2_SHAPE_NT; tile++) {
-#pragma unroll
-                    for (int qb = 0; qb < 2; qb++) {
-                        const uint4 a = a_cur[qb];
-                        // Not volatile: the MMA has outputs and no side
-                        // effect, so the scheduler may interleave it with the
-                        // loads and moves around it.
-                        asm(
-                            "mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 "
-                            "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
-                            : "+r"(acc4[qb][tile][0]), "+r"(acc4[qb][tile][1]),
-                              "+r"(acc4[qb][tile][2]), "+r"(acc4[qb][tile][3])
-                            : "r"(a.x), "r"(a.y), "r"(a.z), "r"(a.w), "r"(bfrag[tile][ks][0]),
-                              "r"(bfrag[tile][ks][1]));
-                    }
-                }
-                if (ks + 1 < V2_KSTEPS) {
-                    a_cur[0] = a_nxt[0];
-                    a_cur[1] = a_nxt[1];
-                }
-            }
-
-#pragma unroll
-            for (int qb = 0; qb < 2; qb++) {
-                const int(&acc)[V2_SHAPE_NT][4] = acc4[qb];
-                if (one_case) {
-                    // Each lane's partials for its two rows (grp, grp + 8)...
-                    int mx[2] = {INT_MIN, INT_MIN}, sm[2] = {0, 0};
-                    unsigned long long sq[2] = {0ull, 0ull};
-#pragma unroll
-                    for (int half = 0; half < 2; half++) {
-#pragma unroll
-                        for (int tile = 0; tile < V2_SHAPE_NT; tile++) {
-#pragma unroll
-                            for (int i = 0; i < 2; i++) {
-                                const int x = acc[tile][half * 2 + i];
-                                mx[half] = x > mx[half] ? x : mx[half];
-                                sm[half] += x;
-                                sq[half] += (unsigned long long)((long long)x * x);
-                            }
-                        }
-                    }
-                    // ...reduced over the group's four lanes as a
-                    // reduce-scatter: lanes with tig bit 0 clear keep row
-                    // grp, set keep row grp + 8, and the first exchange
-                    // carries only the row given away. Both rows in two
-                    // rounds of four shuffles, where reducing each row on
-                    // its own took twice that.
-                    const int keep = tig & 1;
-                    const int gmx = keep ? mx[0] : mx[1];
-                    const int gsm = keep ? sm[0] : sm[1];
-                    const unsigned long long gsq = keep ? sq[0] : sq[1];
-                    const int omx = __shfl_xor_sync(0xFFFFFFFFu, gmx, 1);
-                    int kmx = keep ? mx[1] : mx[0];
-                    kmx = omx > kmx ? omx : kmx;
-                    int ksm = (keep ? sm[1] : sm[0]) + __shfl_xor_sync(0xFFFFFFFFu, gsm, 1);
-                    unsigned long long ksq =
-                        (keep ? sq[1] : sq[0]) + __shfl_xor_sync(0xFFFFFFFFu, gsq, 1);
-                    const int omx2 = __shfl_xor_sync(0xFFFFFFFFu, kmx, 2);
-                    kmx = omx2 > kmx ? omx2 : kmx;
-                    ksm += __shfl_xor_sync(0xFFFFFFFFu, ksm, 2);
-                    ksq += __shfl_xor_sync(0xFFFFFFFFu, ksq, 2);
-                    if ((tig & 2) == 0) {
-                        const int at =
-                            (q0 + qb * 16 + grp + keep * 8) * V2_SHAPE_STRIDE - rw + rq;
-                        atomicMax(&sh_max[at], bdp2_enc(kmx));
-                        atomicAdd(&sh_sum[at], ksm);
-                        atomicAdd(&sh_sql[at], (unsigned int)(ksq & V2_SQ_LO_MASK));
-                        atomicAdd(&sh_sqh[at], (unsigned int)(ksq >> V2_SQ_LO_BITS));
-                    }
-                } else {
-#pragma unroll
-                    for (int tile = 0; tile < V2_SHAPE_NT; tile++) {
-                        const int n0 = tok0 + tile * 8 + tig * 2;
-                        const unsigned short rk0 = ch.rank[n0];
-                        const unsigned short rk1 = ch.rank[n0 + 1];
-                        const bool ok0 = (unsigned int)((int)rk0 - rw) < (unsigned int)wcount;
-                        const bool ok1 = (unsigned int)((int)rk1 - rw) < (unsigned int)wcount;
-#pragma unroll
-                        for (int half = 0; half < 2; half++) {
-                            const int row = q0 + qb * 16 + grp + half * 8;
-                            const int xa = acc[tile][half * 2];
-                            const int xb = acc[tile][half * 2 + 1];
-                            const int base = row * V2_SHAPE_STRIDE - rw;
-                            if (ok0) {
-                                const unsigned long long s2 =
-                                    (unsigned long long)((long long)xa * xa);
-                                atomicMax(&sh_max[base + rk0], bdp2_enc(xa));
-                                atomicAdd(&sh_sum[base + rk0], xa);
-                                atomicAdd(&sh_sql[base + rk0], (unsigned int)(s2 & V2_SQ_LO_MASK));
-                                atomicAdd(&sh_sqh[base + rk0], (unsigned int)(s2 >> V2_SQ_LO_BITS));
-                            }
-                            if (ok1) {
-                                const unsigned long long s2 =
-                                    (unsigned long long)((long long)xb * xb);
-                                atomicMax(&sh_max[base + rk1], bdp2_enc(xb));
-                                atomicAdd(&sh_sum[base + rk1], xb);
-                                atomicAdd(&sh_sql[base + rk1], (unsigned int)(s2 & V2_SQ_LO_MASK));
-                                atomicAdd(&sh_sqh[base + rk1], (unsigned int)(s2 >> V2_SQ_LO_BITS));
-                            }
-                        }
-                    }
-                }
-                __syncwarp();
+            const unsigned int at = at0 + (unsigned int)(qt * V2_QT) * row_bytes;
+            v2_shape_block(lane_frag + (size_t)qt * V2_TILE_FRAGS + V2_KSTEPS * 32, bfrag, accy);
+            v2_shape_epi_one(accx, tig, at);
+            v2_shape_epi_one(accy, tig, at + 16u * row_bytes);
+        } else {
+            for (int qt = 0; qt < n_qtiles; qt++) {
+                const uint4 *tf = lane_frag + (size_t)qt * V2_TILE_FRAGS;
+                v2_shape_block(tf, bfrag, accx);
+                v2_shape_block(tf + V2_KSTEPS * 32, bfrag, accy);
+                v2_shape_epi_mixed(accx, ch, qt * V2_QT, tok0, grp, tig, rw, wcount, sh_acc);
+                v2_shape_epi_mixed(accy, ch, qt * V2_QT + 16, tok0, grp, tig, rw, wcount, sh_acc);
             }
         }
         __syncthreads();
 
-        for (int idx = tid; idx < n_probe_tokens * wcount; idx += blockDim.x) {
-            const int q = idx / wcount;
-            const int r = idx % wcount;
-            const int sbase = q * V2_SHAPE_STRIDE + r;
-            if (sh_max[sbase] == 0u) {
-                continue; // no token of this rank was read
+        // A probe row a thread (a launch has at most `V2_SHAPE_ROWS`, one a
+        // thread), each of its ranks in turn.
+        for (int q = tid; q < n_probe_tokens; q += blockDim.x) {
+            for (int r = 0; r < wcount; r++) {
+                const int sbase = q * V2_SHAPE_STRIDE + r;
+                if (sh_acc[0][sbase] == 0u) {
+                    continue; // no token of this rank was read
+                }
+                const unsigned int c = ch.rank_case[rw + r];
+                const size_t gbase = ((size_t)q * n_groups + g) * n_cases + c;
+                atomicMax(&case_max[gbase], sh_acc[0][sbase]);
+                atomicAdd(&case_sum[gbase], (unsigned long long)(long long)(int)sh_acc[1][sbase]);
+                atomicAdd(&case_sumsq[gbase],
+                          ((unsigned long long)sh_acc[3][sbase] << V2_SQ_LO_BITS) + sh_acc[2][sbase]);
             }
-            const unsigned int c = ch.rank_case[rw + r];
-            const size_t gbase = ((size_t)q * n_groups + g) * n_cases + c;
-            atomicMax(&case_max[gbase], sh_max[sbase]);
-            atomicAdd(&case_sum[gbase], (unsigned long long)(long long)sh_sum[sbase]);
-            atomicAdd(&case_sumsq[gbase],
-                      ((unsigned long long)sh_sqh[sbase] << V2_SQ_LO_BITS) + sh_sql[sbase]);
         }
         __syncthreads();
     }
