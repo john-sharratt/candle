@@ -36,6 +36,11 @@
 #define V2_RANK_INVALID 0xFFFFu
 #define V2_RANK_CAP 32
 #define V2_ACC_STRIDE (V2_RANK_CAP + 1)
+// The probe's fragment image: for each layer and 32-row tile, the A
+// fragments every lane hands the MMA, `[layer][tile][qb][ks][lane]` uint4 —
+// a tile is 1024 uint4, 16 KB, contiguous. Built once a launch
+// (`bdp_v2_swizzle_kernel`), so a CTA copies a tile with 16-byte loads.
+#define V2_TILE_FRAGS (2 * V2_KSTEPS * 32)
 
 // The order-preserving unsigned word of a signed reading.
 __host__ __device__ __forceinline__ unsigned int bdp2_enc(int x) {
@@ -190,13 +195,14 @@ __device__ __forceinline__ int v2_stage_chunk(
     return c.nranks;
 }
 
-// Expand warp `tq`'s 16 gallery tokens into B fragments: b0 = (klo, n), b1 =
-// (khi, n), klo = ks·32 + tig·4, khi = klo + 16, place = klo mod 256.
+// Expand warp `tq`'s `NT × 8` gallery tokens into B fragments: b0 = (klo, n),
+// b1 = (khi, n), klo = ks·32 + tig·4, khi = klo + 16, place = klo mod 256.
+template <int NT>
 __device__ __forceinline__ void v2_expand_b(const V2Chunk &c, int tq, int grp, int tig,
-                                            unsigned int (&bfrag)[2][V2_KSTEPS][2]) {
+                                            unsigned int (&bfrag)[NT][V2_KSTEPS][2]) {
 #pragma unroll
-    for (int tile = 0; tile < 2; tile++) {
-        const int t = tq * 16 + tile * 8 + grp;
+    for (int tile = 0; tile < NT; tile++) {
+        const int t = tq * (NT * 8) + tile * 8 + grp;
         const unsigned int *sw = &c.sign[t * V2_SIGN_WORDS];
         const unsigned int *lw = &c.lvl[t * V2_LEVEL_WORDS];
 #pragma unroll

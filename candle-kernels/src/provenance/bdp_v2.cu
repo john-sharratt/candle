@@ -25,9 +25,59 @@
 #include "bdp_vote.cuh"
 #include "../grow_scratch.cuh"
 
-extern "C" __global__ void __launch_bounds__(256) bdp_v2_accum_kernel(
+// Each warp holds 16 gallery tokens (two 8-token MMA tiles) in registers and
+// streams every probe tile against them, reading the probe's fragments from
+// its global image (L1/L2-resident, 16 KB a tile). A chunk spans four pages,
+// one case each, so it holds at most four case ranks: the accumulators cover
+// every probe row of the launch at once, zeroed and flushed once a chunk,
+// and the tile loop runs with no barrier at all. (Staged a tile at a time,
+// each tile cost four barriers, and the scan was latency-bound behind them.)
+#define V2_SHAPE_NT 2
+#define V2_SHAPE_THREADS 256
+#define V2_SHAPE_RANKS V2_CHUNK_ENTRIES
+#define V2_SHAPE_ROWS 256 // probe rows a launch
+#define V2_SHAPE_STRIDE (V2_SHAPE_RANKS + 1)
+// A sum of squares is kept in shared memory as two 32-bit counters — its
+// low `V2_SQ_LO_BITS` bits and the rest — each added with a native atomic. A
+// 64-bit shared atomicAdd has no instruction of its own: it compiles to a
+// compare-and-swap loop, and with the chunk's warps on the same rows it spun,
+// the warps drifted apart, and the tile loop's closing barrier waited them
+// out. Exact: a slot takes at most 8 warp partials of < 2^38 (or 128 single
+// squares < 2^35), so the low counter stays under 2^27 and the high under 2^22.
+#define V2_SQ_LO_BITS 20
+#define V2_SQ_LO_MASK ((1ull << V2_SQ_LO_BITS) - 1ull)
+
+// The probe's fragment image (`V2_TILE_FRAGS` a tile): rows past the probe's
+// end are zero.
+extern "C" __global__ void bdp_v2_swizzle_kernel(const signed char *__restrict__ probe_rows,
+                                                 int row_stride, int n_probe_tokens,
+                                                 int n_qtiles, uint4 *__restrict__ frag) {
+    const size_t total = (size_t)3 * n_qtiles * V2_TILE_FRAGS;
+    for (size_t idx = (size_t)blockIdx.x * blockDim.x + threadIdx.x; idx < total;
+         idx += (size_t)gridDim.x * blockDim.x) {
+        const int e = (int)(idx % V2_TILE_FRAGS);
+        const int qt = (int)((idx / V2_TILE_FRAGS) % n_qtiles);
+        const int layer = (int)(idx / ((size_t)V2_TILE_FRAGS * n_qtiles));
+        const int eb = e >> 9;
+        const int ks = (e >> 5) & 15;
+        const int el = e & 31;
+        const int r0 = qt * V2_QT + eb * 16 + (el >> 2);
+        const int r1 = r0 + 8;
+        const int k = ks * 32 + (el & 3) * 4;
+        const unsigned int *row0 = reinterpret_cast<const unsigned int *>(
+            probe_rows + (size_t)r0 * row_stride + (size_t)layer * V2_K);
+        const unsigned int *row1 = reinterpret_cast<const unsigned int *>(
+            probe_rows + (size_t)r1 * row_stride + (size_t)layer * V2_K);
+        const bool ok0 = r0 < n_probe_tokens;
+        const bool ok1 = r1 < n_probe_tokens;
+        frag[idx] = make_uint4(ok0 ? row0[k >> 2] : 0u, ok1 ? row1[k >> 2] : 0u,
+                               ok0 ? row0[(k + 16) >> 2] : 0u, ok1 ? row1[(k + 16) >> 2] : 0u);
+    }
+}
+
+extern "C" __global__ void __launch_bounds__(V2_SHAPE_THREADS, 2) bdp_v2_accum_kernel(
     const unsigned int *__restrict__ gallery_case,
-    const signed char *__restrict__ probe_rows,   // n_probe * row_stride bytes
+    const uint4 *__restrict__ probe_frag,         // [layer][tile][V2_TILE_FRAGS]
     const int *__restrict__ group_layer,          // n_groups: each group's layer in a row
     const unsigned long long *__restrict__ page_ptr,
     const unsigned int *__restrict__ entry_page,
@@ -36,7 +86,8 @@ extern "C" __global__ void __launch_bounds__(256) bdp_v2_accum_kernel(
     int n_probe_tokens,
     int n_groups,
     int n_cases,
-    int row_stride,
+    int frag_tiles,                               // tiles a layer of `probe_frag` holds
+    int tile0,                                    // this launch's first tile
     unsigned int *__restrict__ case_max,
     unsigned long long *__restrict__ case_sum,
     unsigned long long *__restrict__ case_sumsq)
@@ -54,57 +105,85 @@ extern "C" __global__ void __launch_bounds__(256) bdp_v2_accum_kernel(
     const int tig = lane & 3;
 
     __shared__ V2Chunk ch;
-    __shared__ uint4 sh_afrag[2 * V2_KSTEPS * 32];
-    __shared__ unsigned int sh_max[V2_QT * V2_ACC_STRIDE];
-    __shared__ int sh_sum[V2_QT * V2_ACC_STRIDE];
-    __shared__ unsigned long long sh_sq[V2_QT * V2_ACC_STRIDE];
+    __shared__ unsigned int sh_max[V2_SHAPE_ROWS * V2_SHAPE_STRIDE];
+    __shared__ int sh_sum[V2_SHAPE_ROWS * V2_SHAPE_STRIDE];
+    __shared__ unsigned int sh_sql[V2_SHAPE_ROWS * V2_SHAPE_STRIDE];
+    __shared__ unsigned int sh_sqh[V2_SHAPE_ROWS * V2_SHAPE_STRIDE];
 
     const int nranks = v2_stage_chunk(ch, j0, g, n_slots, n_groups, gallery_case, page_ptr,
                                       nullptr, entry_page, entry_slots);
     if (nranks == 0) {
         return;
     }
-    unsigned int bfrag[2][V2_KSTEPS][2];
-    v2_expand_b(ch, tq, grp, tig, bfrag);
+    unsigned int bfrag[V2_SHAPE_NT][V2_KSTEPS][2];
+    v2_expand_b<V2_SHAPE_NT>(ch, tq, grp, tig, bfrag);
 
     const int layer = group_layer[g];
+    const uint4 *layer_frag = probe_frag + ((size_t)layer * frag_tiles + tile0) * V2_TILE_FRAGS;
     const int n_qtiles = (n_probe_tokens + V2_QT - 1) / V2_QT;
-    for (int qt = 0; qt < n_qtiles; qt++) {
-        const int q0 = qt * V2_QT;
-        const int nmb = (n_probe_tokens - q0) > 16 ? 2 : 1;
+    const int tok0 = tq * (V2_SHAPE_NT * 8);
+    // A chunk's ranks are at most one a page, so this runs once; the loop
+    // keeps the bound honest all the same.
+    for (int rw = 0; rw < nranks; rw += V2_SHAPE_RANKS) {
+        const int wcount = (nranks - rw) < V2_SHAPE_RANKS ? (nranks - rw) : V2_SHAPE_RANKS;
+        for (int idx = tid; idx < n_probe_tokens * V2_SHAPE_STRIDE; idx += blockDim.x) {
+            sh_max[idx] = 0u;
+            sh_sum[idx] = 0;
+            sh_sql[idx] = 0u;
+            sh_sqh[idx] = 0u;
+        }
         __syncthreads();
-        v2_stage_a(sh_afrag, probe_rows, layer, q0, nmb, n_probe_tokens, row_stride);
 
-        for (int rw = 0; rw < nranks; rw += V2_RANK_CAP) {
-            const int wcount = (nranks - rw) < V2_RANK_CAP ? (nranks - rw) : V2_RANK_CAP;
-            for (int idx = tid; idx < nmb * 16 * wcount; idx += blockDim.x) {
-                const int base = (idx / wcount) * V2_ACC_STRIDE + (idx % wcount);
-                sh_max[base] = 0u;
-                sh_sum[base] = 0;
-                sh_sq[base] = 0ull;
-            }
-            __syncthreads();
+        const unsigned short rq = ch.rank[tok0];
+        const bool one_case = __all_sync(0xFFFFFFFFu, ch.rank[tok0 + (lane & 15)] == rq) &&
+                              (unsigned int)((int)rq - rw) < (unsigned int)wcount;
 
-            const unsigned short rq = ch.rank[tq * 16];
-            const bool one_case = __all_sync(0xFFFFFFFFu, ch.rank[tq * 16 + (lane & 15)] == rq) &&
-                                  (unsigned int)((int)rq - rw) < (unsigned int)wcount;
+        for (int qt = 0; qt < n_qtiles; qt++) {
+            const int q0 = qt * V2_QT;
+            const uint4 *tile_frag = layer_frag + (size_t)qt * V2_TILE_FRAGS;
 
-            for (int qb = 0; qb < nmb; qb++) {
-                int acc[2][4];
-                const uint4 *afrag = &sh_afrag[qb * V2_KSTEPS * 32];
+            // Both 16-row query blocks of the tile at once: four independent
+            // accumulator chains a warp (two blocks × two token tiles), so the
+            // tensor pipe is not left waiting on one chain's previous MMA. A
+            // block past the probe's end multiplies zero rows; they are never
+            // flushed.
+            int acc4[2][V2_SHAPE_NT][4];
 #pragma unroll
-                for (int tile = 0; tile < 2; tile++) {
-                    acc[tile][0] = acc[tile][1] = acc[tile][2] = acc[tile][3] = 0;
-                    v2_mma(afrag, lane, bfrag[tile], 0, V2_KSTEPS, acc[tile]);
+            for (int qb = 0; qb < 2; qb++) {
+#pragma unroll
+                for (int tile = 0; tile < V2_SHAPE_NT; tile++) {
+                    acc4[qb][tile][0] = acc4[qb][tile][1] = acc4[qb][tile][2] =
+                        acc4[qb][tile][3] = 0;
                 }
+            }
+#pragma unroll
+            for (int ks = 0; ks < V2_KSTEPS; ks++) {
+#pragma unroll
+                for (int qb = 0; qb < 2; qb++) {
+                    const uint4 a = __ldg(&tile_frag[(qb * V2_KSTEPS + ks) * 32 + lane]);
+#pragma unroll
+                    for (int tile = 0; tile < V2_SHAPE_NT; tile++) {
+                        asm volatile(
+                            "mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 "
+                            "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+                            : "+r"(acc4[qb][tile][0]), "+r"(acc4[qb][tile][1]),
+                              "+r"(acc4[qb][tile][2]), "+r"(acc4[qb][tile][3])
+                            : "r"(a.x), "r"(a.y), "r"(a.z), "r"(a.w), "r"(bfrag[tile][ks][0]),
+                              "r"(bfrag[tile][ks][1]));
+                    }
+                }
+            }
 
+#pragma unroll
+            for (int qb = 0; qb < 2; qb++) {
+                const int(&acc)[V2_SHAPE_NT][4] = acc4[qb];
                 if (one_case) {
 #pragma unroll
                     for (int half = 0; half < 2; half++) {
                         int mx = INT_MIN, sm = 0;
                         unsigned long long sq = 0ull;
 #pragma unroll
-                        for (int tile = 0; tile < 2; tile++) {
+                        for (int tile = 0; tile < V2_SHAPE_NT; tile++) {
 #pragma unroll
                             for (int i = 0; i < 2; i++) {
                                 const int x = acc[tile][half * 2 + i];
@@ -121,69 +200,72 @@ extern "C" __global__ void __launch_bounds__(256) bdp_v2_accum_kernel(
                             sq += __shfl_xor_sync(0xFFFFFFFFu, sq, off);
                         }
                         if (tig == 0) {
-                            const int at = (qb * 16 + grp + half * 8) * V2_ACC_STRIDE - rw + rq;
+                            const int at =
+                                (q0 + qb * 16 + grp + half * 8) * V2_SHAPE_STRIDE - rw + rq;
                             atomicMax(&sh_max[at], bdp2_enc(mx));
                             atomicAdd(&sh_sum[at], sm);
-                            atomicAdd(&sh_sq[at], sq);
+                            atomicAdd(&sh_sql[at], (unsigned int)(sq & V2_SQ_LO_MASK));
+                            atomicAdd(&sh_sqh[at], (unsigned int)(sq >> V2_SQ_LO_BITS));
                         }
                     }
                 } else {
 #pragma unroll
-                    for (int tile = 0; tile < 2; tile++) {
-                        const int n0 = tq * 16 + tile * 8 + tig * 2;
+                    for (int tile = 0; tile < V2_SHAPE_NT; tile++) {
+                        const int n0 = tok0 + tile * 8 + tig * 2;
                         const unsigned short rk0 = ch.rank[n0];
                         const unsigned short rk1 = ch.rank[n0 + 1];
                         const bool ok0 = (unsigned int)((int)rk0 - rw) < (unsigned int)wcount;
                         const bool ok1 = (unsigned int)((int)rk1 - rw) < (unsigned int)wcount;
 #pragma unroll
                         for (int half = 0; half < 2; half++) {
-                            const int row = qb * 16 + grp + half * 8;
+                            const int row = q0 + qb * 16 + grp + half * 8;
                             const int xa = acc[tile][half * 2];
                             const int xb = acc[tile][half * 2 + 1];
-                            const int base = row * V2_ACC_STRIDE - rw;
+                            const int base = row * V2_SHAPE_STRIDE - rw;
                             if (ok0) {
+                                const unsigned long long s2 =
+                                    (unsigned long long)((long long)xa * xa);
                                 atomicMax(&sh_max[base + rk0], bdp2_enc(xa));
                                 atomicAdd(&sh_sum[base + rk0], xa);
-                                atomicAdd(&sh_sq[base + rk0],
-                                          (unsigned long long)((long long)xa * xa));
+                                atomicAdd(&sh_sql[base + rk0], (unsigned int)(s2 & V2_SQ_LO_MASK));
+                                atomicAdd(&sh_sqh[base + rk0], (unsigned int)(s2 >> V2_SQ_LO_BITS));
                             }
                             if (ok1) {
+                                const unsigned long long s2 =
+                                    (unsigned long long)((long long)xb * xb);
                                 atomicMax(&sh_max[base + rk1], bdp2_enc(xb));
                                 atomicAdd(&sh_sum[base + rk1], xb);
-                                atomicAdd(&sh_sq[base + rk1],
-                                          (unsigned long long)((long long)xb * xb));
+                                atomicAdd(&sh_sql[base + rk1], (unsigned int)(s2 & V2_SQ_LO_MASK));
+                                atomicAdd(&sh_sqh[base + rk1], (unsigned int)(s2 >> V2_SQ_LO_BITS));
                             }
                         }
                     }
                 }
                 __syncwarp();
             }
-            __syncthreads();
-
-            for (int idx = tid; idx < V2_QT * wcount; idx += blockDim.x) {
-                const int qq = idx / wcount;
-                const int r = idx % wcount;
-                const int q = q0 + qq;
-                if (q >= n_probe_tokens || qq >= nmb * 16) {
-                    continue;
-                }
-                const int sbase = qq * V2_ACC_STRIDE + r;
-                if (sh_max[sbase] == 0u) {
-                    continue; // no token of this rank was read in this tile
-                }
-                const unsigned int c = ch.rank_case[rw + r];
-                const size_t gbase = ((size_t)q * n_groups + g) * n_cases + c;
-                atomicMax(&case_max[gbase], sh_max[sbase]);
-                atomicAdd(&case_sum[gbase], (unsigned long long)(long long)sh_sum[sbase]);
-                atomicAdd(&case_sumsq[gbase], sh_sq[sbase]);
-            }
-            __syncthreads();
         }
+        __syncthreads();
+
+        for (int idx = tid; idx < n_probe_tokens * wcount; idx += blockDim.x) {
+            const int q = idx / wcount;
+            const int r = idx % wcount;
+            const int sbase = q * V2_SHAPE_STRIDE + r;
+            if (sh_max[sbase] == 0u) {
+                continue; // no token of this rank was read
+            }
+            const unsigned int c = ch.rank_case[rw + r];
+            const size_t gbase = ((size_t)q * n_groups + g) * n_cases + c;
+            atomicMax(&case_max[gbase], sh_max[sbase]);
+            atomicAdd(&case_sum[gbase], (unsigned long long)(long long)sh_sum[sbase]);
+            atomicAdd(&case_sumsq[gbase],
+                      ((unsigned long long)sh_sqh[sbase] << V2_SQ_LO_BITS) + sh_sql[sbase]);
+        }
+        __syncthreads();
     }
 #else
-    (void)gallery_case; (void)probe_rows; (void)group_layer; (void)page_ptr; (void)entry_page;
+    (void)gallery_case; (void)probe_frag; (void)group_layer; (void)page_ptr; (void)entry_page;
     (void)entry_slots; (void)n_slots; (void)n_probe_tokens; (void)n_groups; (void)n_cases;
-    (void)row_stride; (void)case_max; (void)case_sum; (void)case_sumsq;
+    (void)frag_tiles; (void)tile0; (void)case_max; (void)case_sum; (void)case_sumsq;
 #endif
 }
 
@@ -372,22 +454,34 @@ extern "C" int run_bdp_v2_scan(
     }
     cudaStream_t s = (cudaStream_t)stream;
     (void)cudaGetLastError();
-    const int chunk = bdp_probe_chunk(n_groups, n_cases);
+    // A pass takes whole 32-row tiles of the fragment image.
+    int chunk = bdp_probe_chunk(n_groups, n_cases);
+    chunk = chunk < V2_SHAPE_ROWS ? chunk : V2_SHAPE_ROWS;
+    chunk = chunk < V2_QT ? V2_QT : chunk - chunk % V2_QT;
     const size_t nc = (size_t)chunk * n_groups * n_cases;
+    const int frag_tiles = (n_probe_tokens + V2_QT - 1) / V2_QT;
     static void *s_block = nullptr;
     static size_t s_cap = 0;
     static unsigned long long s_epoch = 0;
     const size_t max_bytes = (nc * sizeof(unsigned int) + 255) & ~(size_t)255;
     const size_t acc_bytes = (nc * sizeof(unsigned long long) + 255) & ~(size_t)255;
+    const size_t frag_bytes = (size_t)3 * frag_tiles * V2_TILE_FRAGS * sizeof(uint4);
     unsigned int *d_max = nullptr;
     unsigned long long *d_sum = nullptr;
     unsigned long long *d_sq = nullptr;
+    uint4 *d_frag = nullptr;
     int stage = V2_STAGE_ALLOC;
-    cudaError_t err = grow_scratch(&s_block, &s_cap, &s_epoch, max_bytes + 2 * acc_bytes);
+    cudaError_t err =
+        grow_scratch(&s_block, &s_cap, &s_epoch, max_bytes + 2 * acc_bytes + frag_bytes);
     if (err == cudaSuccess) {
         d_max = (unsigned int *)s_block;
         d_sum = (unsigned long long *)((char *)s_block + max_bytes);
         d_sq = (unsigned long long *)((char *)s_block + max_bytes + acc_bytes);
+        d_frag = (uint4 *)((char *)s_block + max_bytes + 2 * acc_bytes);
+        stage = V2_STAGE_ACCUM;
+        bdp_v2_swizzle_kernel<<<256, 256, 0, s>>>(probe_rows, row_stride, n_probe_tokens,
+                                                  frag_tiles, d_frag);
+        err = cudaGetLastError();
     }
     for (int q0 = 0; err == cudaSuccess && q0 < n_probe_tokens; q0 += chunk) {
         const int nq = (n_probe_tokens - q0) < chunk ? (n_probe_tokens - q0) : chunk;
@@ -405,10 +499,9 @@ extern "C" int run_bdp_v2_scan(
         if (err == cudaSuccess) {
             stage = V2_STAGE_ACCUM;
             const dim3 grid((n_slots + V2_TC - 1) / V2_TC, n_groups);
-            bdp_v2_accum_kernel<<<grid, 256, 0, s>>>(
-                gallery_case, probe_rows + (size_t)q0 * row_stride, group_layer, page_ptr,
-                entry_page, entry_slots, n_slots, nq, n_groups, n_cases, row_stride, d_max,
-                d_sum, d_sq);
+            bdp_v2_accum_kernel<<<grid, V2_SHAPE_THREADS, 0, s>>>(
+                gallery_case, d_frag, group_layer, page_ptr, entry_page, entry_slots, n_slots,
+                nq, n_groups, n_cases, frag_tiles, q0 / V2_QT, d_max, d_sum, d_sq);
             err = cudaGetLastError();
         }
         if (err == cudaSuccess) {
