@@ -101,6 +101,8 @@ windows-sys  = { version = "0.59", features = [
     "Win32_Storage_Xps",
     # Keys posted to rekordbox's window (`rekordbox::screen::input`).
     "Win32_UI_Input_KeyboardAndMouse",
+    # rekordbox's windows seen in real pixels (`rekordbox::screen::desktop`).
+    "Win32_UI_HiDpi",
     # Where Windows MIDI Services' API is loaded from (`midi::service::sdk`).
     "Win32_System_LibraryLoader",
 ] }

@@ -75,7 +75,8 @@ fn lines(read: &Read) -> String {
         .join("\n")
 }
 
-fn act(exe: &str, args: &Value) -> Result<Answer, String> {
+/// The act `args` names, on the screen of the rekordbox running as `exe`.
+pub fn act(exe: &str, args: &Value) -> Result<Answer, String> {
     let what = args.get("act").and_then(Value::as_str).unwrap_or("");
     let screen = capture(exe)?;
     let at_point = || point(args).ok_or_else(|| format!("{what} needs x and y"));

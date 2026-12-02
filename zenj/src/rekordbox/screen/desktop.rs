@@ -54,7 +54,12 @@ pub fn composite(windows: &[(Rect, Shot)]) -> Screen {
 
 #[cfg(windows)]
 mod windows_desktop {
+    use std::sync::Once;
+
     use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+    use windows_sys::Win32::UI::HiDpi::{
+        SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
     };
@@ -95,9 +100,26 @@ mod windows_desktop {
         1
     }
 
+    static AWARE: Once = Once::new();
+
+    /// This process told Windows it sees the screen in real pixels, once:
+    /// unaware, it is given windows scaled down by the display's scaling,
+    /// and a window drawn at that size is its top left alone. A process that
+    /// said so already (the screens' windowing does) keeps what it said.
+    pub fn real_pixels() {
+        AWARE.call_once(|| {
+            // SAFETY: a process-wide setting with no pointers; it fails,
+            // harmlessly, when the process set it before.
+            unsafe {
+                SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            }
+        });
+    }
+
     /// Process `pid`'s visible windows, the topmost first, each with where
     /// it stands on screen.
     pub fn windows_of(pid: u32) -> Vec<(HWND, Rect)> {
+        real_pixels();
         let mut listing = Listing {
             pid,
             found: Vec::new(),
@@ -111,7 +133,7 @@ mod windows_desktop {
 }
 
 #[cfg(windows)]
-pub use windows_desktop::windows_of;
+pub use windows_desktop::{real_pixels, windows_of};
 
 /// rekordbox's windows as they show, if `exe` runs.
 #[cfg(windows)]

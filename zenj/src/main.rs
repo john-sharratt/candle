@@ -88,7 +88,7 @@ use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::{Screens, Shared};
 use zenj::spotify::{Decks, Spotify, Watch};
 use zenj::tidal::Tidal;
-use zenj::tools::Dj;
+use zenj::tools::{screen, Dj};
 use zenj::zen::Zen;
 
 /// The offsets for each rekordbox release, shipped in the binary: the
@@ -129,6 +129,10 @@ enum Cmd {
     /// Each tagged section of rekordbox analysis files: its code, lengths and
     /// first bytes.
     Anlz { files: Vec<PathBuf> },
+    /// `zenj_screen`'s act, here: its arguments as JSON, e.g.
+    /// `{"act":"read"}`; a picture is written to `screen.png` in the state
+    /// folder.
+    Screen { args: String },
 }
 
 /// The deck reader's offsets, studied in rekordbox's executable and memory.
@@ -208,7 +212,22 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Offsets(cmd)) => offsets_cmd(&config, cmd),
         Some(Cmd::Link { seconds }) => link_watch(seconds),
         Some(Cmd::Anlz { files }) => anlz_sections(&files),
+        Some(Cmd::Screen { args }) => screen_act(&config, &args),
     }
+}
+
+/// `zenj screen`: one of `zenj_screen`'s acts on this machine's rekordbox,
+/// its text said and its picture written beside the state.
+fn screen_act(config: &Config, args: &str) -> anyhow::Result<()> {
+    let args: serde_json::Value = serde_json::from_str(args).context("the arguments' JSON")?;
+    let answer = screen::act(EXE, &args).map_err(|e| anyhow!(e))?;
+    println!("{}", answer.text);
+    if let Some(png) = answer.png {
+        let path = config.state.join("screen.png");
+        fs::write(&path, png).with_context(|| path.display().to_string())?;
+        println!("picture: {}", path.display());
+    }
+    Ok(())
 }
 
 /// `zenj anlz`: each section of each file, its first 48 bytes after the
