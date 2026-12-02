@@ -520,8 +520,25 @@ The epilogue is a template parameter:
    start in its own region. A run of up to 13 pairs is therefore exact. A longer run counts
    once, with its length capped at 16 (`long runs` counts ≥ 8, so it is unaffected).
 
-The finalize (`bdp_bmma_finalize_kernel`, `bdp_vote`) takes signed statistics. Its math is
-unchanged.
+The finalize takes signed statistics. Its math is unchanged, with one rule: a vote whose runner-up
+case is absent takes its margin over the segment's mean, since a signed reading has no least value
+to stand for "agrees with nothing".
+
+**As built** (`candle-kernels/src/provenance/`):
+- `bdp_v2_chunk.cuh`: the shared chunk staging, case ranking, gallery expansion and probe
+  fragments.
+- `bdp_v2.cu`: the shape readings, with the vote and statistics finalizes.
+  - A case's best is kept as `x ^ 0x8000_0000`, an order-preserving word in which 0 still means
+    "no token".
+  - Sums are two's complement in u64.
+- `bdp_v2_heads.cu`: the per-head passes, scaled, reverse max and reverse exp-sum.
+  - The K-loop is split at the head boundary.
+  - A gallery token's head scales come through a 256-entry table the host builds with the
+    reference's own decoding, so every element's value is the reference's, operation for
+    operation.
+  - Each case's best is exact; float sums follow the atomics' order.
+- Each is held to its CPU reference on hand-built pages (`sig_v2::gpu_scan_tests`).
+- The lock passes (epilogue 5) are still to come.
 
 ### 9.4 Reductions (new, small)
 

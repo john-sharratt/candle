@@ -7,12 +7,14 @@ use core::ffi::c_void;
 use candle::cuda_backend::cudarc::driver::{CudaSlice, DevicePtr, DevicePtrMut};
 use candle::cuda_backend::{stream_alloc, stream_memcpy_stod};
 use candle::Device;
-use candle_kernels::provenance::{run_bdp_v2_scan, BdpStats};
+use candle_kernels::provenance::{run_bdp_v2_heads, run_bdp_v2_scan, BdpStats};
 
 use super::capture::sign_token;
+use super::dot::{reverse_logit, scaled};
 use super::models::qwen4exp;
 use super::probe::{live_rows, ProbeRows};
 use super::record::{SigRecord, LEVELS_AT, SIGNS_AT};
+use super::scale::decode_scale;
 use super::scan_ref::{case_stats, enc, CaseStats};
 use super::SigParams;
 
@@ -21,6 +23,8 @@ const PAGE: usize = 32;
 const REGION: usize = PAGE * 64 + PAGE * 16;
 const LAYERS: usize = 3;
 const ROW: usize = 3 * 512;
+/// A page: each layer's region, then the header strip (16 bytes a slot).
+const PAGE_BYTES: usize = LAYERS * REGION + PAGE * 16;
 
 /// A value in multiples of ⅛ from −8 to 8, from a hash.
 fn value(a: usize, b: usize, c: usize) -> f32 {
@@ -62,8 +66,10 @@ fn lay_out(cases: &[Vec<SigRecord>]) -> Pages {
     };
     for (c, toks) in cases.iter().enumerate() {
         for chunk in toks.chunks(PAGE) {
-            let mut page = vec![0u8; LAYERS * REGION];
+            let mut page = vec![0u8; PAGE_BYTES];
             for (slot, rec) in chunk.iter().enumerate() {
+                let head = LAYERS * REGION + slot * 16;
+                page[head..head + 16].copy_from_slice(&rec.0[..16]);
                 for l in 0..LAYERS {
                     let region = l * REGION;
                     page[region + slot * 64..region + slot * 64 + 64]
@@ -125,7 +131,7 @@ fn the_scan_matches_the_reference() {
         p
     };
     let page_ptr: Vec<u64> = (0..n_entries)
-        .flat_map(|e| (0..LAYERS).map(move |g| base + ((e * LAYERS + g) * REGION) as u64))
+        .flat_map(|e| (0..LAYERS).map(move |g| base + (e * PAGE_BYTES + g * REGION) as u64))
         .collect();
     let entry_page: Vec<u32> = (0..n_entries as u32).collect();
     let group_layer: Vec<i32> = vec![0, 1, 2];
@@ -255,6 +261,188 @@ fn the_scan_matches_the_reference() {
                     (gv - v).abs() <= 1e-3 * v.abs().max(1.0),
                     "probe {q} layer {l} vote {r}: {gv} against {v}"
                 );
+            }
+        }
+    }
+}
+
+/// The order-preserving word of a float, as the kernels keep a best value.
+fn fenc(f: f32) -> u32 {
+    let u = f.to_bits();
+    if u & 0x8000_0000 != 0 {
+        !u
+    } else {
+        u | 0x8000_0000
+    }
+}
+
+fn fdec(e: u32) -> f32 {
+    f32::from_bits(if e & 0x8000_0000 != 0 {
+        e & 0x7FFF_FFFF
+    } else {
+        !e
+    })
+}
+
+/// **The per-head passes match the reference**: phase 1's scaled reading
+/// (each case's best exact, its sums to float tolerance), reverse attention's
+/// largest logit per (case, head) exactly, and its exp-sum at T = 8 to float
+/// tolerance — the probe rows standing as keys.
+#[test]
+fn the_per_head_passes_match_the_reference() {
+    let Ok(device) = Device::new_cuda(0) else {
+        return;
+    };
+    let Device::Cuda(dev) = &device else {
+        return;
+    };
+    let params = qwen4exp::params();
+    let sizes = [40usize, 70, 18];
+    let cases: Vec<Vec<SigRecord>> = sizes
+        .iter()
+        .enumerate()
+        .map(|(c, &n)| {
+            (0..n)
+                .map(|t| record(&params, 20_000 * (c + 1) + t))
+                .collect()
+        })
+        .collect();
+    let probes: Vec<ProbeRows> = (0..21).map(|t| rows(&params, 3_000 + t)).collect();
+    let pages = lay_out(&cases);
+    let n_entries = pages.entry_case.len();
+    let n_cases = cases.len();
+    let n_q = probes.len();
+    let probe_bytes: Vec<i8> = probes
+        .iter()
+        .flat_map(|r| r.values.iter().flat_map(|v| v.iter().copied()))
+        .collect();
+    let probe_scales: Vec<f32> = probes
+        .iter()
+        .flat_map(|r| r.scales.iter().flat_map(|v| v.iter().copied()))
+        .collect();
+    let lut: Vec<f32> = (0..=255u8).map(decode_scale).collect();
+
+    let stream = dev.cuda_stream();
+    let d_pages = stream_memcpy_stod(&stream, &pages.bytes).unwrap();
+    let base = {
+        let (p, _g) = d_pages.device_ptr(&stream);
+        p
+    };
+    let page_ptr: Vec<u64> = (0..n_entries)
+        .flat_map(|e| (0..LAYERS).map(move |g| base + (e * PAGE_BYTES + g * REGION) as u64))
+        .collect();
+    let page_head: Vec<u64> = (0..n_entries)
+        .map(|e| base + (e * PAGE_BYTES + LAYERS * REGION) as u64)
+        .collect();
+    let entry_page: Vec<u32> = (0..n_entries as u32).collect();
+    let group_layer: Vec<i32> = vec![0, 1, 2];
+    let d_case = stream_memcpy_stod(&stream, &pages.entry_case).unwrap();
+    let d_rows = stream_memcpy_stod(&stream, &probe_bytes).unwrap();
+    let d_scales = stream_memcpy_stod(&stream, &probe_scales).unwrap();
+    let d_layer = stream_memcpy_stod(&stream, &group_layer).unwrap();
+    let d_page_ptr = stream_memcpy_stod(&stream, &page_ptr).unwrap();
+    let d_page_head = stream_memcpy_stod(&stream, &page_head).unwrap();
+    let d_entry_page = stream_memcpy_stod(&stream, &entry_page).unwrap();
+    let d_entry_slots = stream_memcpy_stod(&stream, &pages.entry_slots).unwrap();
+    let d_lut = stream_memcpy_stod(&stream, &lut).unwrap();
+
+    let per_case = n_q * LAYERS * n_cases;
+    let temp = 8.0f32;
+    let run = |mode: i32, max_in: Option<&CudaSlice<u32>>, width: usize| {
+        let mut d_max = stream_memcpy_stod(&stream, &vec![0u32; per_case * width]).unwrap();
+        let mut d_sum = stream_memcpy_stod(&stream, &vec![0f32; per_case * width]).unwrap();
+        let mut d_sq = stream_memcpy_stod(&stream, &vec![0f32; per_case * width]).unwrap();
+        {
+            let (p_case, _a) = d_case.device_ptr(&stream);
+            let (p_rows, _b) = d_rows.device_ptr(&stream);
+            let (p_scales, _c) = d_scales.device_ptr(&stream);
+            let (p_layer, _d) = d_layer.device_ptr(&stream);
+            let (p_page_ptr, _e) = d_page_ptr.device_ptr(&stream);
+            let (p_page_head, _f) = d_page_head.device_ptr(&stream);
+            let (p_entry_page, _g) = d_entry_page.device_ptr(&stream);
+            let (p_entry_slots, _h) = d_entry_slots.device_ptr(&stream);
+            let (p_lut, _i) = d_lut.device_ptr(&stream);
+            let max_in_ptr = max_in.map(|m| m.device_ptr(&stream));
+            let (p_max, _j) = d_max.device_ptr_mut(&stream);
+            let (p_sum, _k) = d_sum.device_ptr_mut(&stream);
+            let (p_sq, _l) = d_sq.device_ptr_mut(&stream);
+            // SAFETY: every array is sized as the launcher's contract states.
+            let rc = unsafe {
+                run_bdp_v2_heads(
+                    mode,
+                    p_case as *const u32,
+                    p_rows as *const i8,
+                    p_scales as *const f32,
+                    p_layer as *const i32,
+                    p_page_ptr as *const u64,
+                    p_page_head as *const u64,
+                    p_entry_page as *const u32,
+                    p_entry_slots as *const u32,
+                    p_lut as *const f32,
+                    max_in_ptr
+                        .as_ref()
+                        .map_or(std::ptr::null(), |(p, _)| *p as *const u32),
+                    temp,
+                    (n_entries * PAGE) as i32,
+                    n_q as i32,
+                    LAYERS as i32,
+                    n_cases as i32,
+                    ROW as i32,
+                    p_max as *mut u32,
+                    p_sum as *mut f32,
+                    p_sq as *mut f32,
+                    stream.cu_stream() as *mut c_void,
+                )
+            };
+            assert_eq!(rc, 0, "mode {mode} launch");
+            stream.synchronize().unwrap();
+        }
+        (d_max, d_sum, d_sq)
+    };
+
+    let (s_max, s_sum, s_sq) = run(0, None, 1);
+    let (r_max, _, _) = run(1, None, 2);
+    let (_, e_sum, _) = run(2, Some(&r_max), 2);
+    let s_max = stream.memcpy_dtov(&s_max).unwrap();
+    let s_sum = stream.memcpy_dtov(&s_sum).unwrap();
+    let s_sq = stream.memcpy_dtov(&s_sq).unwrap();
+    let r_max = stream.memcpy_dtov(&r_max).unwrap();
+    let e_sum = stream.memcpy_dtov(&e_sum).unwrap();
+
+    let close = |got: f32, want: f64, what: &str| {
+        assert!(
+            (got as f64 - want).abs() <= 1e-4 * want.abs().max(1.0),
+            "{what}: {got} against {want}"
+        );
+    };
+    for (q, row) in probes.iter().enumerate() {
+        for l in 0..LAYERS {
+            for (c, toks) in cases.iter().enumerate() {
+                let at = (q * LAYERS + l) * n_cases + c;
+                let xs: Vec<f32> = toks.iter().map(|r| scaled(&params, row, r, l)).collect();
+                let best = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                assert_eq!(s_max[at], fenc(best), "scaled best q {q} l {l} c {c}");
+                close(s_sum[at], xs.iter().map(|&x| x as f64).sum(), "scaled sum");
+                close(
+                    s_sq[at],
+                    xs.iter().map(|&x| (x * x) as f64).sum(),
+                    "scaled sum of squares",
+                );
+                for h in 0..2 {
+                    let ys: Vec<f32> = toks
+                        .iter()
+                        .map(|r| reverse_logit(&params, r, row, l, h))
+                        .collect();
+                    let m = ys.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+                    assert_eq!(
+                        r_max[at * 2 + h],
+                        fenc(m),
+                        "reverse max q {q} l {l} c {c} h {h}"
+                    );
+                    assert_eq!(fdec(r_max[at * 2 + h]), m);
+                    let want: f64 = ys.iter().map(|&y| ((temp * (y - m)) as f64).exp()).sum();
+                    close(e_sum[at * 2 + h], want, "reverse exp-sum");
+                }
             }
         }
     }

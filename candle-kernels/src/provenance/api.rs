@@ -171,6 +171,46 @@ extern "C" {
         stream: *mut c_void,
     ) -> i32;
 
+    /// Launch one per-head pass of the version-2 scan (`bdp_v2_heads.cu`,
+    /// docs/provenance_selection_v2.md §4.2, §6.2–§6.3). `mode` 0 is phase 1's
+    /// scaled reading, 1 reverse attention's largest logit per (case, head),
+    /// 2 its exp-sum against `max_in` (a mode-1 output) at temperature `temp`.
+    ///
+    /// - `probe_scales`: `n_probe_tokens × 3 × 2` f32 — each row's head
+    ///   scales per layer.
+    /// - `page_head[page]`: the page's header strip, 16 bytes a slot.
+    /// - `scale_lut`: 256 f32, a scale byte's magnitude.
+    /// - Outputs are accumulators the caller zeroes: mode 0 writes `out_max`
+    ///   (order-preserving float words), `out_sum`, `out_sq`, each
+    ///   `[probe][group][case]`; mode 1 `out_max` and mode 2 `out_sum`, each
+    ///   `[probe][group][case][head]`.
+    ///
+    /// Returns 0 on launch, 1 when the device or geometry cannot run it, or
+    /// a negated cudaError.
+    pub fn run_bdp_v2_heads(
+        mode: i32,
+        gallery_case: *const u32,
+        probe_rows: *const i8,
+        probe_scales: *const f32,
+        group_layer: *const i32,
+        page_ptr: *const u64,
+        page_head: *const u64,
+        entry_page: *const u32,
+        entry_slots: *const u32,
+        scale_lut: *const f32,
+        max_in: *const u32,
+        temp: f32,
+        n_slots: i32,
+        n_probe_tokens: i32,
+        n_groups: i32,
+        n_cases: i32,
+        row_stride: i32,
+        out_max: *mut u32,
+        out_sum: *mut f32,
+        out_sq: *mut f32,
+        stream: *mut c_void,
+    ) -> i32;
+
     /// Launch the INT8 tensor-core (IMMA) BDP scan — the Blackwell-portable
     /// twin of [`run_bmma_bdp_scan`]: identical inputs, contract, and integer
     /// statistics (0/1-encoded operands accumulate `m11 = popc(q AND t)`, and
