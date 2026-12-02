@@ -144,6 +144,32 @@ fn columns_in(read: &Read, y: i32) -> Vec<Column> {
     out
 }
 
+/// The columns that are pictures, whose words are no track's.
+const PICTURES: [&str; 2] = ["Preview", "Artwork"];
+
+/// How the explicit badge drawn at a title's end reads: a word of its own,
+/// or a glyph run into a closing bracket (`Simple Things (Remix)ß` on
+/// BlackWorld).
+const BADGES: [&str; 5] = ["E", "El", "[E]", "ß", "IE"];
+
+/// `title` without the explicit badge rekordbox draws after it.
+fn unbadged(title: &str) -> String {
+    let t = title.trim();
+    if let Some((rest, last)) = t.rsplit_once(' ') {
+        if BADGES.contains(&last) {
+            return rest.trim_end().to_string();
+        }
+    }
+    for b in ["ß", "E", "El"] {
+        if let Some(rest) = t.strip_suffix(b) {
+            if rest.ends_with([')', ']']) {
+                return rest.to_string();
+            }
+        }
+    }
+    t.to_string()
+}
+
 /// The column a word at `x` falls in: the last header beginning at or left of
 /// it, with a little slack for a centred number.
 fn column_at(columns: &[Column], x: i32) -> Option<&'static str> {
@@ -184,18 +210,29 @@ impl Browser {
             .filter(|l| l.at.x + l.at.w <= list_left)
             .cloned()
             .collect();
-        // Every word right of the tree and below the headers, by row.
+        // Every word right of the tree and below the headers, by row — but
+        // none drawn in a picture: an album's art carries words of its own
+        // (`A STATE OF TRANCE`) at a height between two rows.
         let mut words: Vec<&Word> = read
             .lines
             .iter()
             .flat_map(|l| l.words.iter())
             .filter(|w| w.at.x >= list_left && w.at.y > head_y + ROW_SLACK)
+            .filter(|w| !PICTURES.contains(&column_at(&columns, w.at.x).unwrap_or("")))
             .collect();
         words.sort_by_key(|w| (w.at.y, w.at.x));
         let mut rows: Vec<Vec<&Word>> = Vec::new();
+        // A word joins the row whose top is near its own, or whose height
+        // holds its middle: a lone `-` is boxed lower than the words around
+        // it.
+        let joins = |first: &Word, w: &Word| {
+            let middle = w.at.y + w.at.h / 2;
+            (first.at.y - w.at.y).abs() <= ROW_SLACK
+                || (first.at.y..=first.at.y + first.at.h).contains(&middle)
+        };
         for w in words {
             match rows.last_mut() {
-                Some(r) if (r[0].at.y - w.at.y).abs() <= ROW_SLACK => r.push(w),
+                Some(r) if joins(r[0], w) => r.push(w),
                 _ => rows.push(vec![w]),
             }
         }
@@ -217,6 +254,7 @@ impl Browser {
                     )
                 };
                 let (title, boxes) = cell("Track Title");
+                let title = unbadged(&title);
                 (!title.is_empty()).then(|| Row {
                     y: ws[0].at.y,
                     title,
@@ -420,6 +458,77 @@ mod tests {
         assert_eq!(b.list_left, 468);
         assert_eq!(b.open(), Some(("Tidal".into(), None)));
         assert_eq!(b.item("Tidal").map(|l| l.at.y), Some(595));
+    }
+
+    /// **A picture's words are no row, and the explicit badge is no part of a
+    /// title**: NYE 2027 on BlackWorld, 2026-12-03 — the art of row 16 reads
+    /// `ARMIN VAN BUUREN'S` and `A STATE OF TRANCE` across two heights, and
+    /// row 14's badge ran into its title as `ß`.
+    #[test]
+    fn pictures_and_badges_are_no_part_of_rows() {
+        let read = Read {
+            lines: vec![
+                line(&[
+                    ("NYE", 478, 843, 30),
+                    ("2027", 512, 843, 34),
+                    ("(38", 550, 843, 24),
+                    ("Tracks)", 578, 843, 50),
+                ]),
+                line(&[("Preview", 690, 878, 47)]),
+                line(&[("Artwork", 1041, 878, 64)]),
+                line(&[("Track", 1181, 878, 40), ("Title", 1225, 878, 41)]),
+                line(&[("Artist", 1405, 878, 43)]),
+                line(&[("BPM", 2078, 878, 39)]),
+                line(&[("Simple", 1179, 1268, 50), ("Things", 1233, 1268, 50)]),
+                line(&[("(Remix)ß", 1287, 1268, 70)]),
+                line(&[("Miguel,", 1403, 1268, 60)]),
+                line(&[("81.00", 2149, 1268, 46)]),
+                line(&[("Feels", 1179, 1294, 45), ("E", 1370, 1294, 10)]),
+                line(&[("Kiiara", 1403, 1294, 50)]),
+                line(&[
+                    ("ARMIN", 1030, 1316, 30),
+                    ("VAN", 1063, 1316, 20),
+                    ("BUUREN'S", 1086, 1316, 50),
+                ]),
+                line(&[("Promises", 1179, 1320, 70), ("My", 1330, 1320, 20)]),
+                Line {
+                    text: "-".into(),
+                    at: Rect::new(1312, 1327, 6, 2),
+                    words: vec![Word {
+                        text: "-".into(),
+                        at: Rect::new(1312, 1327, 6, 2),
+                    }],
+                },
+                line(&[("A", 1030, 1327, 8), ("STATE", 1040, 1327, 30)]),
+                line(&[("Andain,", 1403, 1320, 60)]),
+                line(&[("133.00", 2140, 1320, 55)]),
+            ],
+        };
+        let b = Browser::of(&read);
+        let t: Vec<(&str, &str)> = b
+            .rows
+            .iter()
+            .map(|r| (r.title.as_str(), r.artist.as_str()))
+            .collect();
+        assert_eq!(
+            t,
+            [
+                ("Simple Things (Remix)", "Miguel,"),
+                ("Feels", "Kiiara"),
+                ("Promises - My", "Andain,")
+            ]
+        );
+    }
+
+    /// **A badge is only a badge at the title's end**: a title that merely
+    /// holds an `E` keeps it.
+    #[test]
+    fn a_badge_is_only_at_the_end() {
+        assert_eq!(unbadged("The Worst E"), "The Worst");
+        assert_eq!(unbadged("Simple Things (Remix)ß"), "Simple Things (Remix)");
+        assert_eq!(unbadged("E Street Shuffle"), "E Street Shuffle");
+        assert_eq!(unbadged("Plan E"), "Plan");
+        assert_eq!(unbadged("Groß"), "Groß");
     }
 
     /// **No headers, no list**: every line is the tree's.
