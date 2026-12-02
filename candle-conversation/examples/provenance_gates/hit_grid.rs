@@ -128,6 +128,16 @@ fn next(state: &mut u64) -> u64 {
     *state
 }
 
+/// The tile the hit takes for `seed`: splitmix64's finaliser over the seed,
+/// so neighbouring small seeds land far apart.
+fn hit_place(seed: u64) -> usize {
+    let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z % (SIDE * SIDE) as u64) as usize
+}
+
 /// `k` distinct indices below `n`, drawn from `seed`.
 fn draw_distinct(n: usize, k: usize, seed: u64) -> Vec<usize> {
     let mut state = seed | 1;
@@ -214,7 +224,7 @@ pub fn run(
         let section = records_of(&sub, s, &params)?;
         tiles.push(tile(&s.path, false, &question, &section, &params, n)?);
     }
-    let at = (next(&mut (seed.rotate_left(32) | 1)) % (SIDE * SIDE) as u64) as usize;
+    let at = hit_place(seed);
     tiles.insert(at, hit);
 
     // One colour scale over every tile's crop.
@@ -306,6 +316,15 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **Seeds spread the hit over the grid**: the first sixteen seeds put it
+    /// on at least eight different tiles, every one on the grid.
+    #[test]
+    fn seeds_spread_the_hit_over_the_grid() {
+        let places: HashSet<usize> = (1..=16).map(hit_place).collect();
+        assert!(places.len() >= 8, "{places:?}");
+        assert!(places.iter().all(|&p| p < SIDE * SIDE));
+    }
 
     /// **The draw gives `k` distinct indices below `n`, the same for a seed.**
     #[test]
