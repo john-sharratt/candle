@@ -92,7 +92,7 @@ fn readings(params: &SigParams, question: &[ProbeRows], section: &[SigRecord]) -
 }
 
 /// `m` standardised over itself.
-fn standardise(m: &[f32]) -> Vec<f32> {
+pub(crate) fn standardise(m: &[f32]) -> Vec<f32> {
     let n = m.len().max(1) as f32;
     let mean = m.iter().sum::<f32>() / n;
     let sd = (m.iter().map(|x| (x - mean).powi(2)).sum::<f32>() / n)
@@ -102,7 +102,7 @@ fn standardise(m: &[f32]) -> Vec<f32> {
 }
 
 /// The `q` quantile of `v`.
-fn quantile(v: &[f32], q: f64) -> f32 {
+pub(crate) fn quantile(v: &[f32], q: f64) -> f32 {
     let mut s = v.to_vec();
     s.sort_by(f32::total_cmp);
     s[((s.len() - 1) as f64 * q).round() as usize]
@@ -117,7 +117,7 @@ fn channel(v: f32, lo: f32, hi: f32) -> u8 {
 /// each scaled from `lo[c]` to `hi[c]`: section tokens along X — `per_col`
 /// to a column, each channel its largest — question tokens down Y.
 #[allow(clippy::too_many_arguments)]
-fn draw(
+pub(crate) fn draw(
     maps: &[Vec<f32>],
     n_q: usize,
     t_range: Range<usize>,
@@ -168,7 +168,7 @@ fn locked_run(f: &[f32], n_q: usize, t: usize, i: usize, theta: f32) -> (usize, 
 }
 
 /// `top` over `bottom`, 8 px apart.
-fn above(top: &RgbImage, bottom: &RgbImage) -> RgbImage {
+pub(crate) fn above(top: &RgbImage, bottom: &RgbImage) -> RgbImage {
     let gap = 8;
     let mut img = RgbImage::from_pixel(
         top.width().max(bottom.width()),

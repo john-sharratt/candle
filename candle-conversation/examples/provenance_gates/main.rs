@@ -18,6 +18,9 @@
 //! - **Hit maps** (`hit-map`): a captured question against its answer file's
 //!   best section, token by token at each signed layer, raw and phase-lock
 //!   filtered, drawn as PNGs.
+//! - **Hit grid** (`hit-grid`): a captured question against its answer and
+//!   fifteen random sections, signatures with their magnitudes on both sides,
+//!   drawn as one 4 × 4 picture.
 //!
 //! Run, from the repository root:
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
@@ -32,6 +35,8 @@
 //!     reverse <dir> <questions.yaml> <workspace> [out.csv]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     hit-map <dir> <questions.yaml> <workspace> <out dir> [question id...]
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     hit-grid <dir> <questions.yaml> <workspace> <out dir> <question id> [seed]
 //!
 //! A questions file is the dependency battery's shape: `questions:` of `id`,
 //! `question` and the answer `files`.
@@ -42,6 +47,7 @@ mod battery;
 mod capture_q;
 mod captured;
 mod daemon;
+mod hit_grid;
 mod hit_map;
 mod key_reads;
 mod q_stats;
@@ -135,6 +141,14 @@ fn main() -> anyhow::Result<()> {
             let out = Path::new(arg(&args, 4, "the output directory")?);
             hit_map::run(workspace, &dir, questions, out, &args[5..])
         }
+        "hit-grid" => {
+            let questions = Path::new(arg(&args, 2, "the questions file")?);
+            let workspace = Path::new(arg(&args, 3, "the workspace")?);
+            let out = Path::new(arg(&args, 4, "the output directory")?);
+            let id = arg(&args, 5, "the question id")?;
+            let seed = args.get(6).map(|a| a.parse()).transpose()?.unwrap_or(1);
+            hit_grid::run(workspace, &dir, questions, out, id, seed)
+        }
         "reverse" => {
             let questions = Path::new(arg(&args, 2, "the questions file")?);
             let workspace = Path::new(arg(&args, 3, "the workspace")?);
@@ -147,7 +161,7 @@ fn main() -> anyhow::Result<()> {
         }
         other => {
             anyhow::bail!(
-                "unknown command `{other}`: capture-q, q-stats, sig-params, attend, reverse or hit-map"
+                "unknown command `{other}`: capture-q, q-stats, sig-params, attend, reverse, hit-map or hit-grid"
             )
         }
     }
