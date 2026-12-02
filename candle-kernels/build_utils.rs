@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 // (`src/simple/quantized_dispatcher.cu` — the seal-time quantize/select
 // kernels — compiles in its own group under the bit-exact mirror contract
 // flags; see the `quantize_dispatch` group below.)
-const SIMPLE_KERNELS: [&str; 75] = [
+const SIMPLE_KERNELS: [&str; 76] = [
     "src/api.cu", // FFI wrapper functions for all simple kernels
     "src/simple/nvtx.cu",
     "src/simple/tensor_assert.cu",
@@ -37,6 +37,7 @@ const SIMPLE_KERNELS: [&str; 75] = [
     "src/simple/image_rope_rows.cu",
     "src/simple/prov_sign_pack.cu",
     "src/simple/prov_sig_layer.cu",
+    "src/simple/prov_probe_rows.cu",
     "src/simple/kv_migrate.cu",
     "src/simple/warm_lift.cu",
     "src/simple/fletcher32.cu",

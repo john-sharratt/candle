@@ -72,6 +72,10 @@ pub mod prov_sign_pack;
 /// (block, signed layer).
 pub mod prov_sig_layer;
 
+/// A live probe's version-2 int8 rows, Q or K at its signed layers, read in
+/// place from its R16 blocks.
+pub mod prov_probe_rows;
+
 // KV tier-migration scatter/gather (kv_pack / kv_unpack primitive)
 pub mod kv_migrate;
 

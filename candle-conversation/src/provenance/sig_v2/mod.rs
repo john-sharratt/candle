@@ -10,6 +10,7 @@
 //! - [`record`]: the 256-byte record and a stamped history.
 //! - [`capture`]: a token's record from its Q, the capture kernel's reference.
 //! - [`gpu_capture`]: the capture kernel's launcher.
+//! - [`gpu_probe`]: the probe rows kernel's launcher, Q or K in place.
 //! - [`probe`]: a probe token's int8 rows, live or stored.
 //! - [`dot`]: the scan's readings, its kernels' reference.
 //! - [`scan_ref`]: the scan's per-case statistics, the scan kernel's reference.
@@ -18,6 +19,7 @@ pub mod capture;
 pub mod derive;
 pub mod dot;
 pub mod gpu_capture;
+pub mod gpu_probe;
 pub mod models;
 pub mod params;
 pub mod probe;
