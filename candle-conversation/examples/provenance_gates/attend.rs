@@ -34,6 +34,7 @@ use crate::captured::{read_captured, read_captured_sigs};
 use crate::key_reads::{read_signed_keys, section_streams, SectionStream};
 use crate::queries::{raw_rows, signature_rows};
 use crate::readings::{answer_rank, Reading};
+use crate::summary::Record;
 
 /// Files whose keys are held at once.
 const KEY_BATCH: usize = 32;
@@ -131,6 +132,8 @@ pub fn run(
     println!();
 
     let readings = Reading::all();
+    // `[query][reading]`: the answer's rank on each question.
+    let mut ranks: Vec<Vec<Vec<usize>>> = vec![vec![Vec::new(); readings.len()]; QUERIES.len()];
     let mut csv = String::from("question,query,reading,answer_rank,top_file\n");
     for (qi, probe) in probes.iter().enumerate() {
         let answers: HashSet<String> = probe.question.files.iter().map(|f| kb_path(f)).collect();
@@ -153,7 +156,8 @@ pub fn run(
                     (rank, *r, scores)
                 })
                 .collect();
-            for (rank, r, scores) in &ranked {
+            for (ri, (rank, r, scores)) in ranked.iter().enumerate() {
+                ranks[vi][ri].push(*rank);
                 let top = argmax(scores).map_or("", |i| paths[i].as_str());
                 csv.push_str(&format!(
                     "{},{query},{},{rank},{top}\n",
@@ -178,6 +182,32 @@ pub fn run(
                 let mark = if is_answer[i] { "*" } else { " " };
                 println!("    {mark} {:>10.4}  {}", scores[i], paths[i]);
             }
+        }
+    }
+    for (vi, query) in QUERIES.iter().enumerate() {
+        let mut records: Vec<(Record, &Reading)> = readings
+            .iter()
+            .zip(&ranks[vi])
+            .filter(|(_, r)| !r.is_empty())
+            .map(|(reading, r)| (Record::of(r), reading))
+            .collect();
+        let Some(questions) = ranks[vi].first().map(Vec::len) else {
+            continue;
+        };
+        records.sort_by(|a, b| b.0.mrr.total_cmp(&a.0.mrr));
+        println!(
+            "\n{query} over {questions} question(s), the best readings by mean reciprocal rank:"
+        );
+        println!("  top1 top5 top10   MRR   reading");
+        for (rec, reading) in records.iter().take(TOP_SHOWN) {
+            println!(
+                "  {:>4} {:>4} {:>5}  {:.3}  {}",
+                rec.top1,
+                rec.top5,
+                rec.top10,
+                rec.mrr,
+                reading.name()
+            );
         }
     }
     fs::write(out_csv, csv).with_context(|| format!("writing {}", out_csv.display()))?;

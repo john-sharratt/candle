@@ -1,11 +1,13 @@
 # The depth-2 questions: the knowledge base at `max_depth: 2` — each
 # repository's root files and the files one folder below it — asked with none
-# of the answer file's title words, so a hit cannot be word overlap. The format
-# is `battery.yaml`'s; answer files are relative to the candle checkout.
+# of the answer file's title words, so a hit cannot be word overlap. Every
+# answer is a file the depth-2 ingest sealed, and every expected item was read
+# from it. The format is `battery.yaml`'s; answer files are relative to the
+# candle checkout.
 #
 #   direct — one file answers it
 
-categories: { direct: 1 }
+categories: { direct: 16 }
 
 questions:
   - id: e01
@@ -14,3 +16,108 @@ questions:
       With two GPUs in the cluster and two dozen conversations decoding, is it better to split them evenly across the cards or pile them onto one, and why?
     expect: ["linear", "one card"]
     files: [docs/cooperative_admission.md]
+
+  - id: e02
+    category: direct
+    question: >-
+      When the front room is set up for watching television, what should the bulbs do, and why does only one process ever send the fast beat-locked commands to them?
+    expect: ["brightest", "one owner"]
+    files: [docs/house_lights.md]
+
+  - id: e03
+    category: direct
+    question: >-
+      Who decides what a stranger signing in with a Google account may do, and which permission level sits below an ordinary signed-in person?
+    expect: ["roles.yaml", "below User"]
+    files: [docs/guest_access.md]
+
+  - id: e04
+    category: direct
+    question: >-
+      Why is the page-locked part of the host memory that holds model experts fixed at load, while only the swappable part grows and shrinks as the machine's free RAM changes?
+    expect: ["cuMemFreeHost", "pageable"]
+    files: [docs/elastic_warm_tier.md]
+
+  - id: e05
+    category: direct
+    question: >-
+      What became of the fixed block of about 1,280 MiB reserved at the left end of the GPU reservation for scratch buffers, and why was a fixed size the wrong shape for it?
+    expect: ["two homes", "scale with the workload"]
+    files: [docs/held_ground_elimination.md]
+
+  - id: e06
+    category: direct
+    question: >-
+      Where on the card do the speech models — Mimi and the transcriber — get their memory when they are loaded, and what is that stretch used for while they are not?
+    expect: ["expert zone", "6.6 GiB"]
+    files: [docs/voice_ground_compaction.md]
+
+  - id: e07
+    category: direct
+    question: >-
+      Which outside service answers the assistant's internet queries, and where does the daemon read that service's credential from?
+    expect: ["Tavily", "secrets.yaml"]
+    files: [docs/web_search_design.md]
+
+  - id: e08
+    category: direct
+    question: >-
+      How do a repository's objects and refs reach a cluster member without a working copy or any version-control program on that machine?
+    expect: ["packs", "replicated records"]
+    files: [docs/substrate_git.md]
+
+  - id: e09
+    category: direct
+    question: >-
+      Why can a character's private thoughts not be written into its main conversation, and where do they go instead?
+    expect: ["leak", "conversation of its own"]
+    files: [docs/reflection_and_dreams.md]
+
+  - id: e10
+    category: direct
+    question: >-
+      Once the repacked file is built, why is the original GGUF checkpoint no longer needed at run time, and what makes that file go stale?
+    expect: ["whole model", "per format"]
+    files: [docs/self_contained_model_packs.md]
+
+  - id: e11
+    category: direct
+    question: >-
+      When several prompts wait to be processed in one group, how is the processing budget divided between them, and why is background file ingestion divided differently from chat?
+    expect: ["shortest remaining", "decode ran one row wide"]
+    files: [docs/prefill_gangs.md]
+
+  - id: e12
+    category: direct
+    question: >-
+      Which turns' signatures stay loaded on the GPU for every conversation to read, and why are they not loaded at start on a card smaller than 64 GiB?
+    expect: ["shared", "expert zone"]
+    files: [docs/gallery_residency.md]
+
+  - id: e13
+    category: direct
+    question: >-
+      From claude.ai, how can one word on a page of Yen's apps be changed without starting a whole task, and what happens to every such change?
+    expect: ["file_edit_and_commit", "one commit"]
+    files: [docs/mcp_file_tools.md]
+
+  - id: e14
+    category: direct
+    question: >-
+      What do Flash-Next and Qwen3.6-35B-A3B share in how they take pictures, and what is the one difference between them there?
+    expect: ["Qwen3-VL", "out_hidden_size"]
+    files: [docs/vision_models.md]
+
+  - id: e15
+    category: direct
+    question: >-
+      Why does the concentration of predictive capability in a few organisations matter to a free press or a small company, and what is proposed in response?
+    expect: ["means of prediction", "construction"]
+    files: [docs/democratic-ai.md]
+
+  - id: e16
+    category: direct
+    question: >-
+      Which computer takes conversations first and how many does it hold at most, and which one hosts the whole cast of characters?
+    expect: ["BlackWorld", "max: 8", "WhiteWorld"]
+    files: [host/machines.yaml]

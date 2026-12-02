@@ -37,6 +37,7 @@ mod q_stats;
 mod queries;
 mod readings;
 mod sig_params;
+mod summary;
 
 use std::path::{Path, PathBuf};
 
