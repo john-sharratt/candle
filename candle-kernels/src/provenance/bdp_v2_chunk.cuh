@@ -31,8 +31,11 @@
 #define V2_SIGN_BYTES 64        // a token's signs at one layer
 #define V2_LEVEL_BYTES 16       // a token's level bits at one layer
 #define V2_HEAD_BYTES 16        // a token's header
-#define V2_SIGN_WORDS 17        // 16 + 1 pad (u32)
-#define V2_LEVEL_WORDS 5        // 4 + 1 pad (u32)
+// Row strides of the staged chunk, in u32: whole 16-byte units, as the
+// asynchronous copies need, and spread so the 8 rows a warp's lanes read at
+// once fall in 8 different banks (20·r and 4·r mod 32, r < 8, are distinct).
+#define V2_SIGN_WORDS 20        // 16 + 4 pad
+#define V2_LEVEL_WORDS 4
 #define V2_RANK_INVALID 0xFFFFu
 #define V2_RANK_CAP 32
 #define V2_ACC_STRIDE (V2_RANK_CAP + 1)
@@ -134,25 +137,26 @@ __device__ __forceinline__ int v2_stage_chunk(
         c.entry_case[tid] = live ? gallery_case[e] : 0xFFFFFFFFu;
     }
     __syncthreads();
+    // Every 16-byte piece is an asynchronous copy, all in flight at once and
+    // waited for once: a loop of loads each stored before the next was issued
+    // waited a DRAM round trip per piece. An unscanned slot's copy reads
+    // nothing and fills zeros (source size 0, from a valid address).
     for (int idx = tid; idx < V2_TC * 5; idx += blockDim.x) {
         const int t = idx / 5;
         const int h = idx % 5;
         const int ce = t >> 5;
         const int sl = t & (V2_PAGE_TOKENS - 1);
-        uint4 w = make_uint4(0u, 0u, 0u, 0u);
-        if ((c.entry_slots[ce] >> sl) & 1u) {
-            const unsigned char *strip = c.entry_strip[ce];
-            const unsigned char *src = h < 4
-                ? strip + (size_t)sl * V2_SIGN_BYTES + 16 * h
-                : strip + (size_t)V2_PAGE_TOKENS * V2_SIGN_BYTES + (size_t)sl * V2_LEVEL_BYTES;
-            w = *reinterpret_cast<const uint4 *>(src);
-        }
+        const bool live = (c.entry_slots[ce] >> sl) & 1u;
+        const unsigned char *strip = live ? c.entry_strip[ce] : (const unsigned char *)page_ptr;
+        const unsigned char *src = !live ? strip
+            : h < 4 ? strip + (size_t)sl * V2_SIGN_BYTES + 16 * h
+                    : strip + (size_t)V2_PAGE_TOKENS * V2_SIGN_BYTES + (size_t)sl * V2_LEVEL_BYTES;
         unsigned int *dst = h < 4 ? &c.sign[t * V2_SIGN_WORDS + 4 * h] : &c.lvl[t * V2_LEVEL_WORDS];
-        dst[0] = w.x;
-        dst[1] = w.y;
-        dst[2] = w.z;
-        dst[3] = w.w;
+        const unsigned int saddr = (unsigned int)__cvta_generic_to_shared(dst);
+        asm volatile("cp.async.ca.shared.global [%0], [%1], 16, %2;\n" ::"r"(saddr), "l"(src),
+                     "r"(live ? 16 : 0));
     }
+    asm volatile("cp.async.commit_group;\ncp.async.wait_group 0;\n" ::);
     for (int t = tid; t < V2_TC; t += blockDim.x) {
         const int ce = t >> 5;
         c.scase[t] = ((c.entry_slots[ce] >> (t & 31)) & 1u) ? c.entry_case[ce] : 0xFFFFFFFFu;

@@ -156,14 +156,30 @@ extern "C" __global__ void __launch_bounds__(V2_SHAPE_THREADS, 2) bdp_v2_accum_k
                         acc4[qb][tile][3] = 0;
                 }
             }
+            // The fragments are loaded a K-step ahead of the MMAs that take
+            // them, so an MMA never waits out its operand's L1 latency.
+            uint4 a_cur[2], a_nxt[2];
+#pragma unroll
+            for (int qb = 0; qb < 2; qb++) {
+                a_cur[qb] = __ldg(&tile_frag[(qb * V2_KSTEPS) * 32 + lane]);
+            }
 #pragma unroll
             for (int ks = 0; ks < V2_KSTEPS; ks++) {
+                if (ks + 1 < V2_KSTEPS) {
 #pragma unroll
-                for (int qb = 0; qb < 2; qb++) {
-                    const uint4 a = __ldg(&tile_frag[(qb * V2_KSTEPS + ks) * 32 + lane]);
+                    for (int qb = 0; qb < 2; qb++) {
+                        a_nxt[qb] = __ldg(&tile_frag[(qb * V2_KSTEPS + ks + 1) * 32 + lane]);
+                    }
+                }
 #pragma unroll
-                    for (int tile = 0; tile < V2_SHAPE_NT; tile++) {
-                        asm volatile(
+                for (int tile = 0; tile < V2_SHAPE_NT; tile++) {
+#pragma unroll
+                    for (int qb = 0; qb < 2; qb++) {
+                        const uint4 a = a_cur[qb];
+                        // Not volatile: the MMA has outputs and no side
+                        // effect, so the scheduler may interleave it with the
+                        // loads and moves around it.
+                        asm(
                             "mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 "
                             "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
                             : "+r"(acc4[qb][tile][0]), "+r"(acc4[qb][tile][1]),
@@ -172,41 +188,59 @@ extern "C" __global__ void __launch_bounds__(V2_SHAPE_THREADS, 2) bdp_v2_accum_k
                               "r"(bfrag[tile][ks][1]));
                     }
                 }
+                if (ks + 1 < V2_KSTEPS) {
+                    a_cur[0] = a_nxt[0];
+                    a_cur[1] = a_nxt[1];
+                }
             }
 
 #pragma unroll
             for (int qb = 0; qb < 2; qb++) {
                 const int(&acc)[V2_SHAPE_NT][4] = acc4[qb];
                 if (one_case) {
+                    // Each lane's partials for its two rows (grp, grp + 8)...
+                    int mx[2] = {INT_MIN, INT_MIN}, sm[2] = {0, 0};
+                    unsigned long long sq[2] = {0ull, 0ull};
 #pragma unroll
                     for (int half = 0; half < 2; half++) {
-                        int mx = INT_MIN, sm = 0;
-                        unsigned long long sq = 0ull;
 #pragma unroll
                         for (int tile = 0; tile < V2_SHAPE_NT; tile++) {
 #pragma unroll
                             for (int i = 0; i < 2; i++) {
                                 const int x = acc[tile][half * 2 + i];
-                                mx = x > mx ? x : mx;
-                                sm += x;
-                                sq += (unsigned long long)((long long)x * x);
+                                mx[half] = x > mx[half] ? x : mx[half];
+                                sm[half] += x;
+                                sq[half] += (unsigned long long)((long long)x * x);
                             }
                         }
-#pragma unroll
-                        for (int off = 1; off < 4; off <<= 1) {
-                            const int omx = __shfl_xor_sync(0xFFFFFFFFu, mx, off);
-                            mx = omx > mx ? omx : mx;
-                            sm += __shfl_xor_sync(0xFFFFFFFFu, sm, off);
-                            sq += __shfl_xor_sync(0xFFFFFFFFu, sq, off);
-                        }
-                        if (tig == 0) {
-                            const int at =
-                                (q0 + qb * 16 + grp + half * 8) * V2_SHAPE_STRIDE - rw + rq;
-                            atomicMax(&sh_max[at], bdp2_enc(mx));
-                            atomicAdd(&sh_sum[at], sm);
-                            atomicAdd(&sh_sql[at], (unsigned int)(sq & V2_SQ_LO_MASK));
-                            atomicAdd(&sh_sqh[at], (unsigned int)(sq >> V2_SQ_LO_BITS));
-                        }
+                    }
+                    // ...reduced over the group's four lanes as a
+                    // reduce-scatter: lanes with tig bit 0 clear keep row
+                    // grp, set keep row grp + 8, and the first exchange
+                    // carries only the row given away. Both rows in two
+                    // rounds of four shuffles, where reducing each row on
+                    // its own took twice that.
+                    const int keep = tig & 1;
+                    const int gmx = keep ? mx[0] : mx[1];
+                    const int gsm = keep ? sm[0] : sm[1];
+                    const unsigned long long gsq = keep ? sq[0] : sq[1];
+                    const int omx = __shfl_xor_sync(0xFFFFFFFFu, gmx, 1);
+                    int kmx = keep ? mx[1] : mx[0];
+                    kmx = omx > kmx ? omx : kmx;
+                    int ksm = (keep ? sm[1] : sm[0]) + __shfl_xor_sync(0xFFFFFFFFu, gsm, 1);
+                    unsigned long long ksq =
+                        (keep ? sq[1] : sq[0]) + __shfl_xor_sync(0xFFFFFFFFu, gsq, 1);
+                    const int omx2 = __shfl_xor_sync(0xFFFFFFFFu, kmx, 2);
+                    kmx = omx2 > kmx ? omx2 : kmx;
+                    ksm += __shfl_xor_sync(0xFFFFFFFFu, ksm, 2);
+                    ksq += __shfl_xor_sync(0xFFFFFFFFu, ksq, 2);
+                    if ((tig & 2) == 0) {
+                        const int at =
+                            (q0 + qb * 16 + grp + keep * 8) * V2_SHAPE_STRIDE - rw + rq;
+                        atomicMax(&sh_max[at], bdp2_enc(kmx));
+                        atomicAdd(&sh_sum[at], ksm);
+                        atomicAdd(&sh_sql[at], (unsigned int)(ksq & V2_SQ_LO_MASK));
+                        atomicAdd(&sh_sqh[at], (unsigned int)(ksq >> V2_SQ_LO_BITS));
                     }
                 } else {
 #pragma unroll
