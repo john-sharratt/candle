@@ -54,7 +54,10 @@ const SATURATE: f64 = 0.001;
 
 /// `records` rebuilt as Q, one `[token][dim]` matrix a signed layer, both KV
 /// heads side by side.
-fn layer_matrices(records: &[SigRecord], params: &SigParams) -> candle::Result<Vec<Tensor>> {
+pub(crate) fn layer_matrices(
+    records: &[SigRecord],
+    params: &SigParams,
+) -> candle::Result<Vec<Tensor>> {
     let rows = signature_rows(records, params);
     let n = records.len();
     (0..SIG_LAYERS)
@@ -152,7 +155,7 @@ fn draw_distinct(n: usize, k: usize, seed: u64) -> Vec<usize> {
 }
 
 /// A section's records, decoded from the substrate.
-fn records_of(
+pub(crate) fn records_of(
     sub: &Substrate,
     s: &SectionStream,
     params: &SigParams,

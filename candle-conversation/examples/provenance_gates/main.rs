@@ -15,6 +15,9 @@
 //! - **Reverse attention** (`reverse`): every section's stored signatures,
 //!   rebuilt as Q, attending to each captured question's K
 //!   (`docs/provenance_selection_v2.md` §6).
+//! - **Phase-lock score** (`lock-score`): every captured question's signatures
+//!   against every section's, scored by `sig_v2::lock_score`, and where each
+//!   answer ranks.
 //! - **Hit maps** (`hit-map`): a captured question against its answer file's
 //!   best section, token by token at each signed layer, raw and phase-lock
 //!   filtered, drawn as PNGs.
@@ -34,6 +37,8 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     reverse <dir> <questions.yaml> <workspace> [out.csv]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     lock-score <dir> <questions.yaml> <workspace> [out.csv]
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     hit-map <dir> <questions.yaml> <workspace> <out dir> [question id...]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     hit-grid <dir> <questions.yaml> <workspace> <out dir> <question id> [seed]
@@ -50,6 +55,7 @@ mod daemon;
 mod hit_grid;
 mod hit_map;
 mod key_reads;
+mod lock_score;
 mod q_stats;
 mod queries;
 mod readings;
@@ -159,9 +165,19 @@ fn main() -> anyhow::Result<()> {
             );
             reverse::run(workspace, &dir, questions, &out)
         }
+        "lock-score" => {
+            let questions = Path::new(arg(&args, 2, "the questions file")?);
+            let workspace = Path::new(arg(&args, 3, "the workspace")?);
+            let out = PathBuf::from(
+                args.get(4)
+                    .map(String::as_str)
+                    .unwrap_or("target/provenance-sample/lock_score.csv"),
+            );
+            lock_score::run(workspace, &dir, questions, &out)
+        }
         other => {
             anyhow::bail!(
-                "unknown command `{other}`: capture-q, q-stats, sig-params, attend, reverse, hit-map or hit-grid"
+                "unknown command `{other}`: capture-q, q-stats, sig-params, attend, reverse, lock-score, hit-map or hit-grid"
             )
         }
     }

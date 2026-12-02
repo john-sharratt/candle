@@ -720,6 +720,62 @@ of 4.42 against the answer's 6.06: wording the question shares with a section th
 subject, §5.2's confounder. The answer's stroke is the longest and the brightest in all four
 pictures, not the only one.
 
+### 7.5 The observations as a score: 16 of 16 first
+
+§7.4's observations, made into one score (`sig_v2::lock_score`, the CPU reference the fused
+kernel is held to) and run over the whole knowledge base (`provenance_gates lock-score`):
+- all 16 questions, 617 question tokens;
+- every section of all 390 files, 785 sections and 2.82 M tokens;
+- signatures with their magnitudes on both sides, nothing else.
+
+Per section and question, in order:
+1. **Each question row standardised over the pool.** Each layer's readings `x_l(t, i)` become
+   `(x − μ_{i,l}) / σ_{i,l}`, with the row's mean and spread over every section token. A framing
+   token that agrees with everything (observation 5) reads near 0.
+2. **Each layer filtered for phase locks** (§5.2).
+3. **The layers combined**: the weakest layer (`min`, observation 1), L15 required with the late
+   layers as support (`l15+`: `min(f₀, ½(f₁ + f₂))`, observation 4), or their sum.
+4. **The best ordered run** (observation 2): consecutive pairs along one diagonal, each at least
+   θ, scored by their sum.
+5. **Lifted by its patch** (observation 3): `E = sum · (1 + λ · max(0, patch))`. The patch is the
+   mean, over the section tokens the run crosses, of each token's column mean of `z`.
+
+A file takes its best section's `E`. That is 45 readings (3 combines × θ ∈ {0.5, 1, 1.5, 2, 3}
+× λ ∈ {0, 0.5, 1}). The two passes took 8 s and 18 s on BlackWorld's CPU.
+
+| Reading | Top 1 | Top 5 | Top 10 | MRR |
+|---|---|---|---|---|
+| `min`, θ 2 or 3, any λ | **16** | **16** | 16 | **1.000** |
+| `l15+`, θ 3, any λ | **16** | 16 | 16 | 1.000 |
+| `l15+`, θ 2, any λ | 15 | 16 | 16 | 0.969 |
+| `min`, θ 1.5, λ 1 | 15 | 16 | 16 | 0.953 |
+| `sum`, best (θ 1, λ 0.5) | 11 | 12 | 13 | 0.720 |
+| `min`, θ 0.5, λ 1 | 10 | 11 | 13 | 0.676 |
+| forward attention, raw Q (§7.1) | 14 | 16 | 16 | 0.917 |
+| forward attention, signature Q (§7.1) | 13 | 15 | 16 | 0.881 |
+
+1. **The answer file is first on every question.** Nine of the 45 readings put all 16 answers
+   first among 390 files. They are the `min` combine at θ 2 and 3, and `l15+` at θ 3, each at
+   every λ. Forward attention over every stored key, with the full raw Q, managed 14.
+2. **The combine is the decision; the sum fails.** Summing the layers lets a stroke one or two
+   layers carry stand up: its best is 11 of 16, with misses at rank 38 and beyond. The weakest
+   layer, observation 1 made a rule, takes all 16. A stroke only counts where all three layers
+   share it.
+3. **The threshold is the second decision.** Below θ 1.5 the run walks through noise and every
+   combine falls apart: `min` at θ 1 is 8 of 16. From θ 2 the run is the stroke alone. The
+   perfect readings are a region, not one point: `min` at θ 2 and 3 and every λ.
+4. **The patch decides nothing here.** Within each perfect reading, λ 0, 0.5 and 1 give the
+   same ranks. It lifts `min` at θ 1.5 from 14 to 15 and no more. It is kept for the calibration,
+   where the margin it adds may matter, and is otherwise a candidate to drop.
+5. **Two questions sit at the edge.** e04 (`elastic_warm_tier.md`) ranks 4 at θ 1.5 under both
+   `min` and `l15+`. e14 (`vision_models.md`) ranks 3 at θ 1.5 and 2 under `l15+` at θ 2. Both
+   are first from θ 2 under `min`.
+
+**Caveat**, as §7.2's: sixteen prose questions with one clear answer each, readings chosen and
+scored on the same questions. The perfect region spans two θ and every λ, so it is not one lucky
+setting. The margin between the answer's `E` and the next file's, which the 0–1000 calibration
+needs, is the next measurement, and the battery's code questions are the harder test.
+
 ## 8. Reproduction
 
 The version-1 commands below were removed with the version-2 switch (`d1b906b13`), with the
@@ -746,6 +802,11 @@ cargo run -p candle-conversation --release --example provenance_gates -- \
   reverse target/provenance-sample/captured-v2 \
   zend/examples/dependency_battery/battery_depth2.yaml D:/prog \
   target/provenance-sample/reverse_v2.csv
+# §7.5: the phase-lock score over the whole knowledge base
+cargo run -p candle-conversation --release --example provenance_gates -- \
+  lock-score target/provenance-sample/captured-v2 \
+  zend/examples/dependency_battery/battery_depth2.yaml D:/prog \
+  target/provenance-sample/lock_score.csv
 ```
 
 `attend` prints each question's best readings and the files above the answer, then each query's
