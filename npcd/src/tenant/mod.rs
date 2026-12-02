@@ -196,6 +196,14 @@ pub struct NpcdArgs {
     #[arg(long = "no-ingest", action = ArgAction::SetFalse)]
     pub ingest: bool,
 
+    /// Whether this member hosts the voice parasite — `--voice`, or
+    /// `voice: true` in `motherd.yaml` (`docs/npcd_discord_voice.md` §4.4,
+    /// BlackWorld). The engine's expert zone sets the parasite's ground aside
+    /// at boot, directly above its pinned rows, and lends it while a call is
+    /// mounted (`docs/voice_ground_compaction.md`). Off, the zone has no block.
+    #[arg(long)]
+    pub voice: bool,
+
     /// From how many invalid answers (`401`/`403`/`429`) from Discord in
     /// the last ten minutes every request to it is spaced out
     /// (`discord::limit`). Discord bans the public address past 10,000, for
@@ -249,7 +257,7 @@ impl NpcdArgs {
     /// one built beside npcd. Its guests stay out — co-resident models only a
     /// running npcd calls.
     pub fn engine_requests(&self) -> CoreRequests {
-        engine_asks(MODEL.builder()).take_core_requests()
+        engine_asks(MODEL.builder(), self.voice).take_core_requests()
     }
 }
 
@@ -269,6 +277,7 @@ impl Default for NpcdArgs {
             characters: true,
             host_worlds: false,
             ingest: true,
+            voice: false,
             discord_invalid_throttle: limit::THROTTLE,
             discord_invalid_ceiling: limit::CEILING,
         }
