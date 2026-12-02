@@ -11,6 +11,8 @@
 //! base weights, in the width the stack computes in.
 
 use super::*;
+use candle::DeviceLocation;
+use candle_transformers::models::expert_lre::set_guest_block_bytes;
 
 /// A model [`ModelBuilder::load_model`] loaded, with the int8 mode it was
 /// loaded in — the value a report on the model names, never re-derived.
@@ -80,6 +82,12 @@ impl ModelBuilder {
         // the bus idle, and its landing window is the driver's, not the span's
         // — which does not exist yet. Every later ask reads the cached figure.
         link_rate(device);
+        // Before the expert zone is built: the cache sets the guest block aside
+        // as it opens, on the device it opens on. Stated every load, so a load
+        // that asks for none leaves no block behind from an earlier one.
+        if let DeviceLocation::Cuda { gpu_id } = device.location() {
+            set_guest_block_bytes(gpu_id, self.guest_block_bytes);
+        }
         let int8_mode = ModelPack::open(&weights.pack)
             .map_err(ConversationError::Model)?
             .int8_mode;
