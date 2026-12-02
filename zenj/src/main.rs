@@ -18,6 +18,7 @@
 //! | `zenj offsets sign` | this release's offsets block with signatures of that code, for `offsets/rekordbox.txt` |
 //! | `zenj offsets map` | rekordbox's live objects along each chain, by class and field |
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, BufRead, Write as _};
 use std::net::SocketAddr;
@@ -52,8 +53,9 @@ use zenj::bus::{music_answer, Bus, Music};
 use zenj::conductor::{Command, Conductor, State as ConductorState};
 use zenj::config::Config;
 use zenj::control::Control;
+use zenj::deck::find::{data_areas, find};
 use zenj::deck::lamps::{Feedback, Outputs};
-use zenj::deck::map::map;
+use zenj::deck::map::{fields, map};
 use zenj::deck::memory::Process as MemProcess;
 use zenj::deck::offsets::{self, Offsets};
 use zenj::deck::reader::{self, EXE};
@@ -148,6 +150,13 @@ enum OffsetsCmd {
     /// The live objects along each chain, by class and field (rekordbox
     /// running).
     Map,
+    /// Every global pointing at a live object whose class's name holds
+    /// `pattern`, each laid out `depth` objects deep (rekordbox running).
+    Find {
+        pattern: String,
+        #[arg(default_value_t = 1)]
+        depth: usize,
+    },
 }
 
 #[derive(Subcommand)]
@@ -333,6 +342,25 @@ fn offsets_cmd(config: &Config, cmd: OffsetsCmd) -> anyhow::Result<()> {
         OffsetsCmd::Map => {
             let process = MemProcess::open(EXE).map_err(|e| anyhow!(e.to_string()))?;
             map(&process, &off)
+        }
+        OffsetsCmd::Find { pattern, depth } => {
+            let process = MemProcess::open(EXE).map_err(|e| anyhow!(e.to_string()))?;
+            let pe = executable(config)?;
+            let sections: Vec<(u32, usize, bool)> = pe
+                .sections
+                .iter()
+                .map(|s| (s.rva, s.bytes.len(), s.executable))
+                .collect();
+            let mut lines = Vec::new();
+            for f in find(&process, &data_areas(&sections), &pattern) {
+                lines.push(format!(
+                    "global {:08X} → {:#x} {}",
+                    f.global, f.object, f.class
+                ));
+                let mut seen = BTreeSet::new();
+                fields(&process, f.object, depth, 1, &mut seen, &mut lines);
+            }
+            lines
         }
     };
     let mut out = io::stdout().lock();
@@ -1044,6 +1072,10 @@ async fn serve(
         live: live.clone(),
         zen,
         next: nye_next,
+        exe: EXE.to_string(),
+        source: config.rekordbox.source,
+        prepared: Arc::new(Mutex::new(None)),
+        preparing: Arc::new(AtomicBool::new(false)),
         landing,
         rekordbox: rekordbox_running.clone(),
         known: known.clone(),

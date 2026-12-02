@@ -3,8 +3,10 @@
 //! sample is believed to say ([`state`]), the tracks a deck can name
 //! ([`known`]), what rekordbox itself says of each deck on the ZenJ port
 //! ([`lamps`]), the thread that reads it ([`reader`]), and what rekordbox's
-//! objects are, by their classes ([`rtti`]) and fields ([`map`]).
+//! objects are, by their classes ([`rtti`]) and fields ([`map`]), and where
+//! its globals point at objects of a class ([`find`]).
 
+pub mod find;
 pub mod known;
 pub mod lamps;
 pub mod map;

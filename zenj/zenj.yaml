@@ -46,7 +46,7 @@ curve:
 spotify:
   authorize: https://accounts.spotify.com/authorize
   token: https://accounts.spotify.com/api/token
-  client_id: ""
+  client_id: "b535a33aab0745f6922b1ebeb6b6357a"
   scopes: [playlist-read-private, playlist-read-collaborative, user-library-read, playlist-modify-private]
   redirect: "http://127.0.0.1:43821/callback"
   # The shared *ZenJ Requests* playlist's id, from its share link.
