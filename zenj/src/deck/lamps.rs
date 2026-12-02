@@ -39,6 +39,8 @@ pub struct Lamps {
     pub level: u8,
     /// Which of hot cues 1–8 are set.
     pub hot_cues: [bool; 8],
+    /// Each stem's lamp: vocal, instruments, bass, drums.
+    pub stems: [bool; 4],
 }
 
 impl Lamps {
@@ -63,6 +65,10 @@ impl Lamps {
             "EndWarningIndicator" => self.end_warning = on,
             "OnAirIndicator" => self.on_air = on,
             "ChannelLevel" => self.level = value,
+            "ActivePartVocal" => self.stems[0] = on,
+            "ActivePartInst" => self.stems[1] = on,
+            "ActivePartBass" => self.stems[2] = on,
+            "ActivePartDrums" => self.stems[3] = on,
             other => {
                 if let Some(n) = other
                     .strip_prefix("PAD")

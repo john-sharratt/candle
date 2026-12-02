@@ -307,6 +307,7 @@ impl Brain {
             to: &to,
             to_deck: next.number,
             now: beat,
+            night: self.night.curve.target(Local::now()),
         });
         let line = format!(
             "{} → {}: {} from beat {:.0} to {:.0}, in {:.0} s — {}",
@@ -590,7 +591,12 @@ impl Brain {
                 {
                     let air = on_air.and_then(|d| snap.deck(d));
                     if let Some((beat, bpm)) = air.and_then(|d| d.beat.map(|b| (b, d.bpm))) {
-                        if let Some(p) = self.night.plan_next(idle, beat, bpm, now) {
+                        let sound = self
+                            .known
+                            .profile(&next.track)
+                            .map(|p| p.sound)
+                            .unwrap_or_default();
+                        if let Some(p) = self.night.plan_next(idle, beat, bpm, now, sound) {
                             self.events.push_at(
                                 now,
                                 Kind::Transition,

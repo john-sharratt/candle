@@ -1,0 +1,214 @@
+//! What a track sounds like beat by beat (§5.3), from rekordbox's three-band
+//! waveform: each beat's low, mid and high, and how much of its mids are
+//! held. What an entry point is chosen by.
+//!
+//! Voices and instruments hold the mids; drums only strike them — a clap or a
+//! snare is a few columns of a beat. So a beat's held mids, the median of its
+//! columns' mids, carry what plays over the drums, and its mean bands carry
+//! whether it sounds at all. A beat is clean when it sounds and holds its mids
+//! well under the track's fullest; a track arrives — its voice or its melody
+//! comes in — at the first bar whose every beat holds them.
+//!
+//! Levels are judged against the track's own: a quiet master and a loud one
+//! have the same clean intro.
+
+use serde::{Deserialize, Serialize};
+
+use super::Grid;
+
+/// Columns of the waveform a second.
+pub const COLUMNS_PER_SECOND: f64 = 150.0;
+/// A beat this far under the track's typical loudness is silence.
+const SILENT: f32 = 0.25;
+/// A beat holding this share of the track's fullest mids carries voice or
+/// instruments.
+const FULL: f32 = 0.6;
+
+/// One beat: its bands' means, `0..=255`, and its mids held — their median.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct BeatSound {
+    pub low: u8,
+    pub mid: u8,
+    pub high: u8,
+    pub held: u8,
+}
+
+/// One column of the waveform: each band's height.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Column {
+    pub low: u8,
+    pub mid: u8,
+    pub high: u8,
+}
+
+/// A track's sound, beat by beat from its first beat.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Sound {
+    pub beats: Vec<BeatSound>,
+    /// The track's typical loudness: its beats' median of the bands' sum.
+    loud: f32,
+    /// The track's fullest held mids: the 90th percentile of its beats'.
+    fullest: f32,
+}
+
+fn percentile(mut v: Vec<f32>, p: f32) -> f32 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    v.sort_by(f32::total_cmp);
+    v[((v.len() - 1) as f32 * p).round() as usize]
+}
+
+impl Sound {
+    /// The sound of a track on `grid` from its waveform `columns`.
+    pub fn of(columns: &[Column], grid: &Grid) -> Sound {
+        let column = |beat: f64| {
+            (grid.ms_at(beat) / 1000.0 * COLUMNS_PER_SECOND)
+                .max(0.0)
+                .round() as usize
+        };
+        let mut beats = Vec::new();
+        for b in 0.. {
+            let (from, to) = (column(b as f64), column(b as f64 + 1.0));
+            let Some(cols) = columns.get(from..to.min(columns.len())) else {
+                break;
+            };
+            if cols.is_empty() {
+                break;
+            }
+            let n = cols.len() as u32;
+            let mean = |f: fn(&Column) -> u8| {
+                (cols.iter().map(|c| u32::from(f(c))).sum::<u32>() / n) as u8
+            };
+            let mut mids: Vec<u8> = cols.iter().map(|c| c.mid).collect();
+            mids.sort_unstable();
+            beats.push(BeatSound {
+                low: mean(|c| c.low),
+                mid: mean(|c| c.mid),
+                high: mean(|c| c.high),
+                held: mids[mids.len() / 2],
+            });
+        }
+        Sound::from_beats(beats)
+    }
+
+    /// The sound of `beats`, judged against their own levels.
+    pub fn from_beats(beats: Vec<BeatSound>) -> Sound {
+        let loud = percentile(
+            beats
+                .iter()
+                .map(|b| f32::from(b.low) + f32::from(b.mid) + f32::from(b.high))
+                .collect(),
+            0.5,
+        );
+        let fullest = percentile(beats.iter().map(|b| f32::from(b.held)).collect(), 0.9);
+        Sound {
+            beats,
+            loud,
+            fullest,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.beats.is_empty()
+    }
+
+    /// Whether beat `b` is near silence; past the track's end, it is.
+    pub fn silent(&self, b: u32) -> bool {
+        self.beats.get(b as usize).is_none_or(|s| {
+            f32::from(s.low) + f32::from(s.mid) + f32::from(s.high) < SILENT * self.loud
+        })
+    }
+
+    /// Whether beat `b` holds its mids: voice or instruments over the drums.
+    pub fn full(&self, b: u32) -> bool {
+        self.beats
+            .get(b as usize)
+            .is_some_and(|s| f32::from(s.held) >= FULL * self.fullest)
+    }
+
+    /// Whether the `beats` from `at` are all clean: sounding, mids not held.
+    pub fn clean(&self, at: u32, beats: u32) -> bool {
+        (at..at + beats).all(|b| !self.silent(b) && !self.full(b))
+    }
+
+    /// Where the track arrives at or after `from`: the first beat of the
+    /// first bar on the grid whose every beat holds its mids.
+    pub fn arrives(&self, from: u32) -> Option<u32> {
+        let first_bar = from.div_ceil(4) * 4;
+        (first_bar..self.beats.len() as u32)
+            .step_by(4)
+            .find(|&b| (b..b + 4).all(|x| self.full(x)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn beat(low: u8, mid: u8, high: u8, held: u8) -> BeatSound {
+        BeatSound {
+            low,
+            mid,
+            high,
+            held,
+        }
+    }
+
+    /// **Each beat is judged against the track**: silence under a quarter
+    /// of its typical loudness, full from 60% of its fullest held mids;
+    /// clean is neither, and a clap's struck mids are not held.
+    #[test]
+    fn each_beat_is_judged_against_the_track() {
+        let mut beats = vec![beat(30, 70, 30, 70); 10];
+        beats.extend([beat(2, 2, 2, 2), beat(30, 60, 40, 15), beat(30, 50, 30, 45)]);
+        let s = Sound::from_beats(beats);
+        assert!(s.silent(10) && !s.silent(11));
+        assert!(s.full(12) && !s.full(11), "45 against 70's 60%: 42");
+        assert!(s.clean(11, 1), "a clap's mean is high, its held mids low");
+        assert!(!s.clean(10, 2), "a silent beat in it");
+        assert!(!s.clean(11, 2), "a full beat in it");
+        assert!(s.silent(99) && !s.clean(99, 1), "past the end is silence");
+    }
+
+    /// **A track arrives on its first full bar**: one full beat is not an
+    /// arrival; four on a bar are; and only from the bar on or after `from`.
+    #[test]
+    fn a_track_arrives_on_its_first_full_bar() {
+        let drums = beat(30, 20, 30, 10);
+        let full = beat(30, 70, 30, 70);
+        let mut beats = vec![drums; 16];
+        beats[6] = full;
+        beats.extend(vec![full; 8]);
+        beats.extend(vec![drums; 4]);
+        beats.extend(vec![full; 4]);
+        let s = Sound::from_beats(beats);
+        assert_eq!(s.arrives(0), Some(16));
+        assert_eq!(s.arrives(17), Some(20), "from the next bar on");
+        assert_eq!(s.arrives(25), Some(28));
+        assert_eq!(s.arrives(29), None);
+    }
+
+    /// **A beat's held mids are its columns' median**: two claps' columns in
+    /// a beat of quiet mids leave it quiet; its mean is moved by them.
+    #[test]
+    fn held_mids_are_the_columns_median() {
+        let grid = Grid {
+            bpm: 120.0,
+            first_beat_ms: 0.0,
+        };
+        let mut cols = vec![
+            Column {
+                low: 40,
+                mid: 10,
+                high: 30
+            };
+            75
+        ];
+        for c in cols.iter_mut().take(12) {
+            c.mid = 200;
+        }
+        let s = Sound::of(&cols, &grid);
+        assert_eq!(s.beats, vec![beat(40, 40, 30, 10)]);
+    }
+}

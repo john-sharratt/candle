@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::key::Camelot;
+use super::sound::Sound;
 
 /// A track's id in the library: its ISRC when it has one, which every service
 /// agrees on, else its TIDAL id as `tidal:<id>`.
@@ -144,6 +145,10 @@ pub struct Profile {
     /// analysed it: how a deck names the track it holds.
     #[serde(default)]
     pub anlz: Option<String>,
+    /// What it sounds like beat by beat, from rekordbox's waveform: read
+    /// from its analysis each time, never stored in the library.
+    #[serde(skip)]
+    pub sound: Sound,
 }
 
 impl Profile {
@@ -234,6 +239,7 @@ pub mod fixture {
             liked: Vec::new(),
             crate_name: None,
             anlz: None,
+            sound: Sound::default(),
         }
     }
 

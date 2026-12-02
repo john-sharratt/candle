@@ -73,6 +73,8 @@ use zenj::mixer::Mixer;
 use zenj::music::{Profile, TrackId};
 use zenj::oauth::{login, Account};
 use zenj::presence;
+use zenj::rekordbox::analyse as read_analysis;
+use zenj::rekordbox::anlz::sections;
 use zenj::rekordbox::binary::explain::explain;
 use zenj::rekordbox::binary::sign::sign_block;
 use zenj::rekordbox::binary::{offsets_for, Pe};
@@ -124,6 +126,9 @@ enum Cmd {
         #[arg(default_value_t = 30)]
         seconds: u64,
     },
+    /// Each tagged section of rekordbox analysis files: its code, lengths and
+    /// first bytes.
+    Anlz { files: Vec<PathBuf> },
 }
 
 /// The deck reader's offsets, studied in rekordbox's executable and memory.
@@ -202,7 +207,81 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Learn) => learn(&config),
         Some(Cmd::Offsets(cmd)) => offsets_cmd(&config, cmd),
         Some(Cmd::Link { seconds }) => link_watch(seconds),
+        Some(Cmd::Anlz { files }) => anlz_sections(&files),
     }
+}
+
+/// `zenj anlz`: each section of each file, its first 48 bytes after the
+/// tag's code and lengths in hex; and for a `.DAT`, the track's sound bar by
+/// bar — each beat's bands' means and held mids, and what the entry point
+/// takes it for: `.` silent, `F` full, `c` clean — and where it arrives.
+fn anlz_sections(files: &[PathBuf]) -> anyhow::Result<()> {
+    let mut out = io::stdout().lock();
+    for path in files {
+        let bytes = fs::read(path).with_context(|| path.display().to_string())?;
+        writeln!(out, "{} ({} bytes)", path.display(), bytes.len())?;
+        for s in sections(&bytes).map_err(|e| anyhow!("{}: {e}", path.display()))? {
+            let body = &bytes[s.at + 12..(s.at + s.len).min(s.at + 60)];
+            let hex: Vec<String> = body.iter().map(|b| format!("{b:02x}")).collect();
+            writeln!(
+                out,
+                "  {} at {:#x}: header {}, length {}: {}",
+                String::from_utf8_lossy(&s.fourcc),
+                s.at,
+                s.header,
+                s.len,
+                hex.join(" ")
+            )?;
+        }
+        if !path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("DAT"))
+        {
+            continue;
+        }
+        let a = match read_analysis(path) {
+            Ok(a) => a,
+            Err(e) => {
+                writeln!(out, "  no sound: {e}")?;
+                continue;
+            }
+        };
+        for (i, p) in a.phrases.iter().enumerate() {
+            writeln!(
+                out,
+                "  phrase {i}: {:?} beats {}..{}",
+                p.kind, p.start, p.end
+            )?;
+        }
+        let s = &a.sound;
+        for (bar, beats) in s.beats.chunks(4).enumerate() {
+            let line: Vec<String> = beats
+                .iter()
+                .enumerate()
+                .map(|(i, b)| {
+                    let n = (bar * 4 + i) as u32;
+                    let verdict = match () {
+                        _ if s.silent(n) => '.',
+                        _ if s.full(n) => 'F',
+                        _ => 'c',
+                    };
+                    format!(
+                        "{verdict} {:3} {:3} {:3} {:3}",
+                        b.low, b.mid, b.high, b.held
+                    )
+                })
+                .collect();
+            writeln!(
+                out,
+                "  bar {:3} (beat {:4}): {}",
+                bar + 1,
+                bar * 4,
+                line.join(" | ")
+            )?;
+        }
+        writeln!(out, "  arrives at beat {:?}", s.arrives(0))?;
+    }
+    Ok(())
 }
 
 /// rekordbox's executable, as the config names it.

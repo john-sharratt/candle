@@ -396,9 +396,39 @@ research agree on:
 - **Phrases.** House and techno are built in 8-, 16- and 32-bar blocks, and changes land on their
   boundaries. Real mixes show it: across 20,765 transitions in 1,557 DJ mixes, transition lengths
   peak at every 32 beats (Kim et al., *A Computational Analysis of Real-World DJ Mixes*, ISMIR 2020,
-  arXiv 2008.10267). A blend starts on a phrase of the playing track and runs as long as the shorter
-  of its outro and the next one's intro, from 4 bars up to 32, in whole 16-beat phrases once it is two
-  phrases long; with no phrases to go by, 16 bars.
+  arXiv 2008.10267). A blend starts on a phrase of the playing track and runs as long as its outro,
+  from 4 bars up to 32, in whole 16-beat phrases once it is two phrases long; with no phrases to go
+  by, 16 bars. A loop of the incoming track is a bar or two of drums, started on a downbeat; DJs hold
+  the incoming drums over the outgoing outro for a phrase and bring vocals and melody in once the
+  blend has settled (Digital DJ Tips, *The Ultimate Guide To Mixing House Music*).
+- **The entry point.** Where the next comes in is the choice that matters most (`brain::entry`). It
+  enters before it arrives — before its voice or its melody — on a loop of one or two bars that is
+  clean, drums and little else, so the loop lays under the outro without a clash. Each beat is judged
+  from the three-band waveform of rekordbox's `.2EX` (`PWV7`, 150 columns a second, low, mid and
+  high; `music::sound`) against the track's own levels. Voices and instruments hold the mids, drums
+  only strike them — a clap or a snare is a few columns of a beat — so a beat's held mids, the
+  median of its columns' mids, carry what plays over the drums. A beat is silent under a quarter of
+  the track's typical loudness, full from 60% of its fullest held mids, clean when neither; the
+  track arrives on the first bar whose every beat is full. rekordbox's own vocal positions are not
+  stored: it draws its vocal line at display time (`VocalPositionFullBuilder`) against per-track
+  thresholds kept in `PWVC`, three values rising together across tracks — sensitivities, not bands;
+  measured on the library's tracks, mids over them fire on claps and stay quiet through whole bars
+  of held mids, so zenj does not use them. `zenj anlz <ANLZ0000.DAT>` prints a track's sound bar by bar with each beat's
+  verdict. Entry points fall every four bars and on every phrase, up to the arrival — or, with no
+  sound read, the end of the intro. Warming up, the earliest clean point is taken,
+  the track's whole lead-in under the outro; at the peak (the night's target energy 0.7 or more)
+  the latest, the shortest run to where the track arrives. A silent lead-in is never looped. With no
+  sound read, a point inside the intro counts as clean. A track with no clean point enters at the
+  last phrase before it arrives with its vocal and instrument stems muted for the loop
+  (`ActivePartVocal`, `ActivePartInst`, rekordbox's ACTIVE STEM set to MUTE), leaving its drums.
+- **The entry loop.** The cued deck is moved to the entry point by its beat jumps (`Move::Seek`,
+  `conductor::seek`, pressed until the reader sees it there, the first jump measuring the jump's
+  size), its loop set there — rekordbox's 4-beat auto loop, doubled to two bars when they are clean
+  (`Move::Loop`) — before the deck is synced and its tempo matched. It plays the loop so many passes
+  more that, once left, the run from the entry point to its arrival ends as the blend does, and is
+  left half way through its last pass (`Move::ExitLoop`, pressed only while the loop lamp is lit,
+  since the same button relooped a deck not looping), its stems back with it. The blend lasts the
+  playing track's outro, however short the next one's lead-in.
 - **One bassline at a time.** The next comes in with its bass out, and the bass swaps in one move,
   A's out and B's in together, on the phrase boundary nearest half way. Two basslines at once is the
   common way a blend turns to mud.
@@ -409,6 +439,21 @@ research agree on:
   rekordbox's lamp says it is off). A pair up to 8% apart in tempo is blended: 94.5% of those tempo
   changes were under 10%, and key lock keeps the stretched track's key. A pair further apart is not
   blended but swept.
+- **Meet in the middle.** A pair a BPM or more apart is not stretched by the whole gap: the two meet
+  at the midpoint (`Move::Ride`, `conductor::ride`). The playing deck rides to it over the beats before
+  the blend, arriving as the next starts; the next, synced, plays at the midpoint through the blend;
+  once alone it rides back to its own tempo. A ride moves a BPM every eight bars, slow enough that a
+  dancefloor does not notice — or as fast as the beats left before the start allow. It steps
+  rekordbox's tempo up and down (`TempoIncMedium`, `TempoDecMedium`), so it needs no knowledge of the
+  deck's tempo range: pressed whenever the tempo the reader sees falls behind a straight line to the
+  target in wall time, the first press measuring rekordbox's step so the ride holds within it and
+  never wobbles. A deck synced but not master is made master before it is ridden, since a follower's
+  tempo is the master's. A ride that does not arrive within 4 s of its time is let go; a touch on
+  that deck's tempo takes it back. 128 into 120: 128 → 124 over 32 bars, the blend at 124, then 124
+  → 120 over 32 bars — each track at most 3.1% off its own tempo, against 6.25% for one synced to the
+  other. Since each track moves only half the gap, a ridden pair blends up to 12% apart — each within
+  6% of its own tempo, short of where a stretch is heard — when the playing deck has the beats before
+  the blend to ride its half at that pace; otherwise the 8% bound holds.
 
 `zenj_mix` mixes whatever waits on the other deck into the track on air, now: the plan for the pair
 as rekordbox's collection knows them, armed, with ZenJ holding the decks until a touch hands them

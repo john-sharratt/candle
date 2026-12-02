@@ -87,6 +87,15 @@ pub enum Button {
     TrackNext(u8),
     /// The deck in the headphones.
     HeadphoneCue(u8),
+    /// The deck's tempo a step up, or down: what a tempo ride presses.
+    TempoUp(u8),
+    TempoDown(u8),
+    /// One of the deck's stems — its vocal, its instruments, its bass, its
+    /// drums — muted, or back: what makes any loop a clean one.
+    StemVocal(u8),
+    StemInst(u8),
+    StemBass(u8),
+    StemDrums(u8),
     /// The browser into the folder selected, or back out.
     BrowseForward,
     BrowseBack,
@@ -158,7 +167,13 @@ impl Button {
             | Button::JumpForward(d)
             | Button::TrackPrev(d)
             | Button::TrackNext(d)
-            | Button::HeadphoneCue(d) => Some(d),
+            | Button::HeadphoneCue(d)
+            | Button::TempoUp(d)
+            | Button::TempoDown(d)
+            | Button::StemVocal(d)
+            | Button::StemInst(d)
+            | Button::StemBass(d)
+            | Button::StemDrums(d) => Some(d),
             Button::BrowseUp
             | Button::BrowseDown
             | Button::BrowseForward
@@ -233,7 +248,7 @@ impl fmt::Display for Control {
 type DeckButton = fn(u8) -> Button;
 
 /// The name each of a deck's further buttons goes by after `deckN.`.
-const DECK_BUTTONS: [(&str, DeckButton); 20] = [
+const DECK_BUTTONS: [(&str, DeckButton); 26] = [
     ("master", Button::Master),
     ("jump_start", Button::JumpToStart),
     ("reloop", Button::Reloop),
@@ -254,6 +269,12 @@ const DECK_BUTTONS: [(&str, DeckButton); 20] = [
     ("track_prev", Button::TrackPrev),
     ("track_next", Button::TrackNext),
     ("headphone_cue", Button::HeadphoneCue),
+    ("tempo_up", Button::TempoUp),
+    ("tempo_down", Button::TempoDown),
+    ("stem_vocal", Button::StemVocal),
+    ("stem_inst", Button::StemInst),
+    ("stem_bass", Button::StemBass),
+    ("stem_drums", Button::StemDrums),
 ];
 
 /// The name `b` goes by after `deckN.`, when it is one of [`DECK_BUTTONS`].

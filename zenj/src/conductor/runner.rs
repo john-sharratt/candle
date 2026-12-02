@@ -5,7 +5,10 @@
 //! a test against a recorded trace with no rekordbox.
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
+use super::ride::Ride;
+use super::seek::Seek;
 use crate::control::{Button, Knob};
 use crate::deck::Snapshot;
 use crate::hands::{Hands, Holder};
@@ -39,6 +42,10 @@ pub struct Runner {
     /// Steps at or before this beat have run.
     ran_to: f64,
     ramps: Vec<Ramp>,
+    /// The tempo rides under way.
+    rides: Vec<Ride>,
+    /// The seeks under way.
+    seeks: Vec<Seek>,
     /// What each knob was last sent.
     sent: BTreeMap<Knob, f32>,
 }
@@ -50,13 +57,18 @@ impl Runner {
             plan,
             ran_to: now,
             ramps: Vec::new(),
+            rides: Vec::new(),
+            seeks: Vec::new(),
             sent: BTreeMap::new(),
         }
     }
 
-    /// Whether every step has run and every ramp arrived.
+    /// Whether every step has run, and every ramp, ride and seek arrived.
     pub fn done(&self) -> bool {
-        self.ran_to >= self.plan.end && self.ramps.is_empty()
+        self.ran_to >= self.plan.end
+            && self.ramps.is_empty()
+            && self.rides.is_empty()
+            && self.seeks.is_empty()
     }
 
     /// Where `knob` is: where it was last sent, else where the hardware
@@ -86,6 +98,18 @@ impl Runner {
     /// The sends due as the playing deck reaches `beat`, `lead` beats early
     /// to meet the MIDI path's latency.
     pub fn tick(&mut self, beat: f64, lead: f64, deck: &Snapshot, hands: &mut Hands) -> Vec<Send> {
+        self.tick_at(beat, lead, deck, hands, Instant::now())
+    }
+
+    /// [`Runner::tick`] at the clock's `now`, which tempo rides are timed by.
+    pub fn tick_at(
+        &mut self,
+        beat: f64,
+        lead: f64,
+        deck: &Snapshot,
+        hands: &mut Hands,
+        now: Instant,
+    ) -> Vec<Send> {
         let mut out = Vec::new();
         let to = beat + lead;
         let due: Vec<(f64, Move)> = self
@@ -126,6 +150,41 @@ impl Runner {
                         out.push(Send::Press(Button::Play(d)));
                     }
                 }
+                Move::Ride {
+                    deck: d,
+                    bpm,
+                    seconds,
+                } if zenj => {
+                    // A synced deck follows the master's tempo, so the one
+                    // ridden leads.
+                    if deck
+                        .deck(d)
+                        .is_some_and(|x| x.lamps.sync && !x.lamps.master)
+                    {
+                        out.push(Send::Press(Button::Master(d)));
+                    }
+                    self.rides.retain(|r| r.deck != d);
+                    self.rides.push(Ride::new(d, bpm, seconds, now));
+                }
+                Move::Seek { deck: d, beat } if zenj => {
+                    self.seeks.retain(|s| s.deck != d);
+                    self.seeks.push(Seek::new(d, beat as f64, now));
+                }
+                Move::Loop { deck: d, beats } if zenj => {
+                    if deck.deck(d).is_some_and(|x| !x.lamps.loop_active) {
+                        out.push(Send::Press(Button::AutoLoop(d)));
+                        let mut n = 4;
+                        while n < beats {
+                            out.push(Send::Press(Button::LoopDouble(d)));
+                            n *= 2;
+                        }
+                    }
+                }
+                Move::ExitLoop { deck: d } if zenj => {
+                    if deck.deck(d).is_some_and(|x| x.lamps.loop_active) {
+                        out.push(Send::Press(Button::Reloop(d)));
+                    }
+                }
                 Move::KeyLock { deck: d } if zenj => {
                     if deck.deck(d).is_some_and(|x| !x.lamps.key_lock) {
                         out.push(Send::Press(Button::KeyLock(d)));
@@ -155,13 +214,42 @@ impl Runner {
                 self.ramps.push(r);
             }
         }
+        // A ride goes on while ZenJ has the decks and the person has not
+        // taken that deck's tempo back.
+        let rides = std::mem::take(&mut self.rides);
+        for mut r in rides {
+            let Some(d) = deck.deck(r.deck) else { continue };
+            if !zenj || !hands.may_move(Knob::Tempo(r.deck)) {
+                continue;
+            }
+            let (press, over) = r.look(d.bpm, now);
+            out.extend(press.map(Send::Press));
+            if !over {
+                self.rides.push(r);
+            }
+        }
+        // A seek goes on while ZenJ has the decks and the deck's beat is read.
+        let seeks = std::mem::take(&mut self.seeks);
+        for mut s in seeks {
+            let Some(at) = deck.deck(s.deck).and_then(|d| d.beat) else {
+                continue;
+            };
+            if !zenj {
+                continue;
+            }
+            let (press, over) = s.look(at, now);
+            out.extend(press.map(Send::Press));
+            if !over {
+                self.seeks.push(s);
+            }
+        }
         out
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use super::*;
     use crate::brain::transition::{plan, Pair};
@@ -171,6 +259,7 @@ mod tests {
     use crate::hands::Combos;
     use crate::midi::{Reading, Touch};
     use crate::music::track::fixture::club;
+    use crate::plan::Step;
 
     fn snapshot(a_playing: bool, b_playing: bool, b_bpm: f32) -> Snapshot {
         let deck = |n, playing, bpm| Deck {
@@ -209,6 +298,7 @@ mod tests {
             to: &b,
             to_deck: 2,
             now: 100.0,
+            night: 0.5,
         });
         let mut r = Runner::new(p, 100.0);
         let mut h = mixing();
@@ -222,6 +312,8 @@ mod tests {
             prep,
             vec![
                 Send::Press(Button::KeyLock(2)),
+                Send::Press(Button::AutoLoop(2)),
+                Send::Press(Button::LoopDouble(2)),
                 Send::Press(Button::Sync(2)),
                 Send::Set(Knob::Fader(2), 0.0),
                 Send::Set(Knob::Filter(2), 0.5),
@@ -250,7 +342,97 @@ mod tests {
             end.contains(&Send::Press(Button::Play(1))),
             "stopped: it was playing"
         );
+        assert!(!r.done(), "the next rides back to its own tempo");
+        let later = Instant::now() + Duration::from_secs(20);
+        let s = snapshot(false, true, 126.0);
+        assert!(r.tick_at(256.0, 0.0, &s, &mut h, later).is_empty());
         assert!(r.done());
+    }
+
+    /// **An entry loop is the auto loop doubled to length**, set only when
+    /// no loop is lit, and left only when one is.
+    #[test]
+    fn an_entry_loop_is_set_and_left() {
+        let a = club("a", 128.0, "8A", 0.6);
+        let mut p = plan(&Pair {
+            from: &a,
+            from_deck: 1,
+            to: &a,
+            to_deck: 2,
+            now: 100.0,
+            night: 0.5,
+        });
+        let step = |at, act| Step { at, act };
+        p.steps = vec![
+            step(104.0, Move::Loop { deck: 2, beats: 32 }),
+            step(108.0, Move::ExitLoop { deck: 2 }),
+            step(112.0, Move::ExitLoop { deck: 2 }),
+        ];
+        p.end = 112.0;
+        let mut r = Runner::new(p, 100.0);
+        let mut h = mixing();
+        let mut s = snapshot(true, false, 128.0);
+        assert_eq!(
+            r.tick(104.0, 0.0, &s, &mut h),
+            vec![
+                Send::Press(Button::AutoLoop(2)),
+                Send::Press(Button::LoopDouble(2)),
+                Send::Press(Button::LoopDouble(2)),
+                Send::Press(Button::LoopDouble(2)),
+            ],
+            "4 beats doubled to 32"
+        );
+        s.decks[1].lamps.loop_active = true;
+        assert_eq!(
+            r.tick(108.0, 0.0, &s, &mut h),
+            vec![Send::Press(Button::Reloop(2))]
+        );
+        s.decks[1].lamps.loop_active = false;
+        assert!(
+            r.tick(112.0, 0.0, &s, &mut h).is_empty(),
+            "no loop: a press would reloop"
+        );
+    }
+
+    /// **A ride steps the tempo to its line**, making a synced deck the
+    /// master first so its tempo is its own.
+    #[test]
+    fn a_ride_presses_toward_its_line() {
+        let a = club("a", 128.0, "8A", 0.6);
+        let b = club("b", 128.0, "8A", 0.6);
+        let mut p = plan(&Pair {
+            from: &a,
+            from_deck: 1,
+            to: &b,
+            to_deck: 2,
+            now: 100.0,
+            night: 0.5,
+        });
+        p.steps = vec![Step {
+            at: 104.0,
+            act: Move::Ride {
+                deck: 2,
+                bpm: 120.0,
+                seconds: 10.0,
+            },
+        }];
+        p.end = 104.0;
+        let mut r = Runner::new(p, 100.0);
+        let mut h = mixing();
+        let mut s = snapshot(true, true, 128.0);
+        s.decks[1].lamps.sync = true;
+        let t0 = Instant::now();
+        assert_eq!(
+            r.tick_at(104.0, 0.0, &s, &mut h, t0),
+            vec![Send::Press(Button::Master(2))]
+        );
+        let half = t0 + Duration::from_secs(5);
+        assert_eq!(
+            r.tick_at(105.0, 0.0, &s, &mut h, half),
+            vec![Send::Press(Button::TempoDown(2))],
+            "behind its line half way"
+        );
+        assert!(!r.done());
     }
 
     /// **A control the person took back is left alone**, ramps and all;
@@ -265,6 +447,7 @@ mod tests {
             to: &b,
             to_deck: 2,
             now: 100.0,
+            night: 0.5,
         });
         let mut r = Runner::new(p, 100.0);
         let mut h = mixing();
