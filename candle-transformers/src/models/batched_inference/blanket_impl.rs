@@ -9,6 +9,7 @@
 //! disk, and the one that does implements the trait directly.
 
 use super::*;
+use std::ops::Range;
 
 /// Blanket implementation of `ManagedBatchedModel` for `BatchedInference<M>`.
 ///
@@ -182,6 +183,18 @@ impl<M: BatchedModelCore> ManagedBatchedModel for BatchedInference<M> {
 
     fn restore_serving_floor(&self) -> bool {
         self.model().restore_serving_floor()
+    }
+
+    fn guest_block(&self) -> Option<Range<u64>> {
+        self.model().guest_block()
+    }
+
+    fn lend_guest_block(&self) -> bool {
+        self.model().lend_guest_block()
+    }
+
+    fn return_guest_block(&self) {
+        self.model().return_guest_block()
     }
 
     fn resident_weight_bytes(&self) -> Option<usize> {
