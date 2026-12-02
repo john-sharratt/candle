@@ -52,7 +52,12 @@ async fn taste_of(p: &Person) -> Result<Taste, String> {
                 fill(h, &saved.track.name, &saved.track.artists);
             }
         }
+        let me = s.me().await?.id;
         for pl in s.playlists().await? {
+            if !pl.readable_by(&me) {
+                tracing::info!(playlist = %pl.name, "library: not the person's own, its items unread");
+                continue;
+            }
             for item in s.items(&pl.id).await? {
                 let Some(track) = item.track else { continue };
                 let Some(id) = track.id.clone() else { continue };

@@ -76,6 +76,19 @@ pub struct Playlist {
     pub id: String,
     pub name: String,
     pub snapshot_id: String,
+    #[serde(default)]
+    pub owner: Option<User>,
+    #[serde(default)]
+    pub collaborative: bool,
+}
+
+impl Playlist {
+    /// Whether a development-mode app may read its items for the user `me`:
+    /// only a playlist the user owns or collaborates on — Spotify's own and
+    /// other people's answer 403 (BlackWorld, 2026-12-03).
+    pub fn readable_by(&self, me: &str) -> bool {
+        self.collaborative || self.owner.as_ref().is_some_and(|o| o.id == me)
+    }
 }
 
 /// A saved track.
@@ -284,6 +297,33 @@ impl Spotify {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **Only the person's own and collaborative playlists are read**: one
+    /// of Spotify's own (*This Is …*) and one another person made answer 403
+    /// to a development-mode app, and a playlist with no owner said is not
+    /// taken for the person's.
+    #[test]
+    fn only_own_and_collaborative_playlists_are_read() {
+        let page: Page<Playlist> = serde_json::from_str(
+            r#"{"items": [
+                {"id": "1", "name": "NYE 2027", "snapshot_id": "s", "collaborative": false,
+                 "owner": {"id": "john"}},
+                {"id": "2", "name": "This Is Nicki Minaj", "snapshot_id": "s",
+                 "collaborative": false, "owner": {"id": "spotify"}},
+                {"id": "3", "name": "Party", "snapshot_id": "s", "collaborative": true,
+                 "owner": {"id": "yen"}},
+                {"id": "4", "name": "Bare", "snapshot_id": "s"}
+            ], "next": null}"#,
+        )
+        .unwrap();
+        let read: Vec<&str> = page
+            .items
+            .iter()
+            .filter(|p| p.readable_by("john"))
+            .map(|p| p.name.as_str())
+            .collect();
+        assert_eq!(read, ["NYE 2027", "Party"]);
+    }
 
     /// **A playlist item reads under either name** the API has given its
     /// track — `track`, or `item` on the `/items` path — and a removed one
