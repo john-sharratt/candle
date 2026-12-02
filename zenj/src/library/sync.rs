@@ -1,7 +1,10 @@
 //! Building the library ahead of the night (§4.1): each person's taste from
-//! their export and their Spotify, the tracks they like most found on TIDAL,
-//! filed into crates there — and, once rekordbox has analysed them, each
-//! track's grid, phrases, cues and key taken from its analysis.
+//! their export and their Spotify, the tracks they like most found on TIDAL
+//! when ZenJ is signed in to it, filed into crates on the service rekordbox
+//! plays from (`library::crates`'s names, on TIDAL here or on Spotify by
+//! `library::spotify_crates`) — and, once rekordbox has analysed them, each
+//! track's grid, phrases, cues and key taken from its analysis, matched by
+//! ISRC, TIDAL id or Spotify id.
 //!
 //! `zenj library sync` runs [`build`] and [`file_crates`]; `zenj library
 //! analyse` runs [`analyse`] after rekordbox has analysed the crates.
@@ -20,7 +23,7 @@ use crate::rekordbox::{analyse as read_analysis, Content};
 use crate::spotify::api::Artist;
 use crate::spotify::export::{read_dir, Heard, Taste};
 use crate::spotify::Spotify;
-use crate::tidal::Tidal;
+use crate::tidal::{Tidal, Track as TidalTrack};
 
 /// One person whose taste the library is built from.
 pub struct Person {
@@ -102,8 +105,14 @@ pub fn candidates(
     out
 }
 
-/// The library built from `people`'s taste, matched on `tidal`.
-pub async fn build(people: &[Person], tidal: &Tidal, limit: usize) -> Result<Library, String> {
+/// The library built from `people`'s taste, matched on `tidal` when ZenJ is
+/// signed in to it; without, each track is Spotify's alone, its tempo and key
+/// waiting for rekordbox's analysis of the stream.
+pub async fn build(
+    people: &[Person],
+    tidal: Option<&Tidal>,
+    limit: usize,
+) -> Result<Library, String> {
     let mut tastes = Vec::new();
     for p in people {
         let t = taste_of(p).await?;
@@ -127,43 +136,41 @@ pub async fn build(people: &[Person], tidal: &Tidal, limit: usize) -> Result<Lib
             isrc: t.external_ids.isrc.clone(),
             duration_ms: t.duration_ms,
         };
-        let found = match &w.isrc {
-            Some(isrc) => by_isrc(&w, &tidal.by_isrc(isrc).await?),
+        let found = match tidal {
+            Some(tidal) => match on_tidal(&w, tidal).await? {
+                Ok(f) => Some(f),
+                Err(why) => {
+                    lib.unmatched.push(Unmatched {
+                        title: w.title.clone(),
+                        artist: w.artists.join(", "),
+                        why,
+                    });
+                    continue;
+                }
+            },
             None => None,
         };
-        let found = match found {
-            Some(f) => Ok(f),
-            None => by_search(&w, &tidal.search(&query(&w)).await?),
+        let bpm = found.as_ref().and_then(|f| f.bpm).unwrap_or(UNANALYSED_BPM);
+        let id = match (&w.isrc, &found) {
+            (Some(isrc), _) => isrc.clone(),
+            (None, Some(f)) => format!("tidal:{}", f.id),
+            (None, None) => format!("spotify:{sid}"),
         };
-        let found = match found {
-            Ok(f) => f,
-            Err(why) => {
-                lib.unmatched.push(Unmatched {
-                    title: w.title.clone(),
-                    artist: w.artists.join(", "),
-                    why,
-                });
-                continue;
-            }
-        };
-        let bpm = found.bpm.unwrap_or(UNANALYSED_BPM);
         let mut p = Profile {
-            id: TrackId(
-                w.isrc
-                    .clone()
-                    .unwrap_or_else(|| format!("tidal:{}", found.id)),
-            ),
+            id: TrackId(id),
             title: w.title.clone(),
             artists: w.artists.clone(),
             isrc: w.isrc.clone(),
-            tidal_id: Some(found.id.clone()),
+            tidal_id: found.as_ref().map(|f| f.id.clone()),
             spotify_id: Some(sid.clone()),
-            duration_ms: found.duration_ms.max(w.duration_ms),
+            duration_ms: found
+                .as_ref()
+                .map_or(w.duration_ms, |f| f.duration_ms.max(w.duration_ms)),
             grid: Grid {
                 bpm,
                 first_beat_ms: 0.0,
             },
-            key: found.key,
+            key: found.as_ref().and_then(|f| f.key),
             energy: estimate(bpm, None, &[]),
             phrases: Vec::new(),
             cues: Vec::new(),
@@ -186,6 +193,17 @@ pub async fn build(people: &[Person], tidal: &Tidal, limit: usize) -> Result<Lib
         lib.put(p);
     }
     Ok(lib)
+}
+
+/// The TIDAL track `w` is: by its ISRC, else by searching; why none, when no
+/// track agrees.
+async fn on_tidal(w: &Wanted, tidal: &Tidal) -> Result<Result<TidalTrack, String>, String> {
+    if let Some(isrc) = &w.isrc {
+        if let Some(f) = by_isrc(w, &tidal.by_isrc(isrc).await?) {
+            return Ok(Ok(f));
+        }
+    }
+    Ok(by_search(w, &tidal.search(&query(w)).await?))
 }
 
 /// Each crate's playlist on TIDAL made if it is missing, and every track
@@ -239,7 +257,8 @@ pub struct Analysed {
 }
 
 /// Each library track's analysis from rekordbox's `contents` and the
-/// analysis files under `share`, matched by ISRC, then by TIDAL id.
+/// analysis files under `share`, matched by ISRC, then by TIDAL id, then by
+/// Spotify id.
 pub fn analyse(
     lib: &mut Library,
     contents: &[Content],
@@ -254,6 +273,10 @@ pub fn analyse(
         .iter()
         .filter_map(|c| Some((c.tidal_id()?, c)))
         .collect();
+    let by_spotify: HashMap<&str, &Content> = contents
+        .iter()
+        .filter_map(|c| Some((c.spotify_id()?, c)))
+        .collect();
     let mut out = Analysed::default();
     let ids: Vec<TrackId> = lib.tracks.iter().map(|t| t.id.clone()).collect();
     for id in ids {
@@ -264,7 +287,8 @@ pub fn analyse(
             .isrc
             .as_deref()
             .and_then(|i| by_isrc.get(i))
-            .or_else(|| t.tidal_id.as_ref().and_then(|i| by_tidal.get(i)));
+            .or_else(|| t.tidal_id.as_ref().and_then(|i| by_tidal.get(i)))
+            .or_else(|| t.spotify_id.as_deref().and_then(|i| by_spotify.get(i)));
         let Some(c) = content else {
             out.waiting
                 .push(format!("{} — {}", t.artist_line(), t.title));

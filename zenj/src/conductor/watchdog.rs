@@ -54,6 +54,7 @@ mod tests {
         Snapshot {
             decks: vec![Deck {
                 number: 1,
+                loaded: true,
                 track: None,
                 bpm: 120.0,
                 position_ms,

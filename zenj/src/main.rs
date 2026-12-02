@@ -69,7 +69,7 @@ use zenj::hands::Hands;
 use zenj::http::router;
 use zenj::library::crates::{crates_of, BUILD, LIVE, PEAK};
 use zenj::library::sync::{analyse, build, file_crates, Person};
-use zenj::library::{tags, Library};
+use zenj::library::{spotify_crates, tags, Library};
 use zenj::lights::decks::view;
 use zenj::lights::feed::feed;
 use zenj::link::{self, LinkView};
@@ -77,7 +77,7 @@ use zenj::live::Live;
 use zenj::midi::{ports, service, Map, Message, Out, Reading};
 use zenj::mixer::Mixer;
 use zenj::music::{Profile, TrackId};
-use zenj::next::{self, Next};
+use zenj::next::{self, Next, Source};
 use zenj::oauth::{login, Account};
 use zenj::presence;
 use zenj::rekordbox::analyse as read_analysis;
@@ -520,11 +520,16 @@ async fn sign_in(config: &Config, name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `zenj library sync`: the library built from everyone's taste — matched on
+/// TIDAL when ZenJ is signed in to it, Spotify's alone when not — and its
+/// crates filed on the service rekordbox plays from.
 async fn sync(config: &Config) -> anyhow::Result<()> {
-    let tidal = Tidal::new(
-        account(config, Config::TIDAL_ACCOUNT)?,
-        &config.tidal.country,
-    );
+    let tidal = account(config, Config::TIDAL_ACCOUNT)
+        .ok()
+        .map(|a| Tidal::new(a, &config.tidal.country));
+    if tidal.is_none() {
+        println!("Not signed in to TIDAL: the library is Spotify's alone.");
+    }
     let people: Vec<Person> = config
         .people
         .iter()
@@ -536,7 +541,7 @@ async fn sync(config: &Config) -> anyhow::Result<()> {
                 .map(Spotify::new),
         })
         .collect();
-    let mut lib = build(&people, &tidal, PER_PERSON)
+    let mut lib = build(&people, tidal.as_ref(), PER_PERSON)
         .await
         .map_err(|e| anyhow!(e))?;
     // What was analysed before is kept: a sync does not undo an analysis.
@@ -550,7 +555,37 @@ async fn sync(config: &Config) -> anyhow::Result<()> {
             }
         }
     }
-    file_crates(&mut lib, &tidal, &config.names())
+    if let Some(tidal) = &tidal {
+        tidal_crates(&mut lib, tidal, &config.names()).await?;
+    }
+    if config.rekordbox.source == Source::Spotify {
+        let spotify = people
+            .iter()
+            .find_map(|p| p.spotify.as_ref())
+            .ok_or_else(|| anyhow!("the decks play from Spotify, and no one is signed in to it"))?;
+        for (name, n) in spotify_crates::file(&lib, spotify, &config.names())
+            .await
+            .map_err(|e| anyhow!(e))?
+        {
+            println!("  {name}: {n} tracks");
+        }
+    }
+    lib.save(&config.library_path()).map_err(|e| anyhow!(e))?;
+    println!(
+        "{} tracks, {} unmatched:",
+        lib.tracks.len(),
+        lib.unmatched.len()
+    );
+    for u in &lib.unmatched {
+        println!("  {} — {}: {}", u.artist, u.title, u.why);
+    }
+    Ok(())
+}
+
+/// The crates, *NYE Next* and *NYE Live* on ZenJ's TIDAL: Automix's playlist,
+/// should ZenJ step down, holds the build and peak crates.
+async fn tidal_crates(lib: &mut Library, tidal: &Tidal, people: &[String]) -> anyhow::Result<()> {
+    file_crates(lib, tidal, people)
         .await
         .map_err(|e| anyhow!(e))?;
     for name in [next::NAME, LIVE] {
@@ -562,7 +597,6 @@ async fn sync(config: &Config) -> anyhow::Result<()> {
             lib.playlists.insert(name.to_string(), id);
         }
     }
-    // Automix's playlist, should ZenJ step down: the build and peak crates.
     let live = lib.playlists[LIVE].clone();
     let have: Vec<String> = tidal
         .items(&live)
@@ -578,20 +612,7 @@ async fn sync(config: &Config) -> anyhow::Result<()> {
         .filter_map(|t| t.tidal_id.clone())
         .filter(|t| !have.contains(t))
         .collect();
-    tidal
-        .add(&live, &want, None)
-        .await
-        .map_err(|e| anyhow!(e))?;
-    lib.save(&config.library_path()).map_err(|e| anyhow!(e))?;
-    println!(
-        "{} tracks, {} unmatched:",
-        lib.tracks.len(),
-        lib.unmatched.len()
-    );
-    for u in &lib.unmatched {
-        println!("  {} — {}: {}", u.artist, u.title, u.why);
-    }
-    Ok(())
+    tidal.add(&live, &want, None).await.map_err(|e| anyhow!(e))
 }
 
 fn analyse_library(config: &Config) -> anyhow::Result<()> {

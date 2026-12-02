@@ -11,6 +11,8 @@ use serde::Deserialize;
 use crate::oauth::Account;
 
 pub const API: &str = "https://api.spotify.com/v1";
+/// The most tracks one call puts in a playlist.
+pub const PER_CALL: usize = 100;
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Artist {
@@ -196,6 +198,29 @@ impl Spotify {
         )
         .await
         .map(|_| ())
+    }
+
+    /// The tracks `ids` added at the end of `playlist`'s items (at most 100).
+    pub async fn add(&self, playlist: &str, ids: &[String]) -> Result<(), String> {
+        self.send(
+            reqwest::Method::POST,
+            &format!("{API}/playlists/{playlist}/items"),
+            &uris(ids),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `playlist`'s items made exactly `ids`, in order, however many: the
+    /// first hundred replace what is there, the rest are added a hundred at
+    /// a time.
+    pub async fn set(&self, playlist: &str, ids: &[String]) -> Result<(), String> {
+        let mut chunks = ids.chunks(PER_CALL);
+        self.replace(playlist, chunks.next().unwrap_or(&[])).await?;
+        for chunk in chunks {
+            self.add(playlist, chunk).await?;
+        }
+        Ok(())
     }
 
     /// The track with ISRC `isrc`, if Spotify has one.

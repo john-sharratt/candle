@@ -180,6 +180,7 @@ mod tests {
     fn deck(beat: Option<f64>, playing: bool) -> Deck {
         Deck {
             number: 1,
+            loaded: true,
             track: Some(TrackId("isrc-1".into())),
             bpm: 126.0,
             position_ms: 0.0,

@@ -9,6 +9,9 @@ use crate::hands::Holder;
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct DeckView {
     pub number: u8,
+    /// Whether a track is loaded; its title is empty when no library names
+    /// it.
+    pub loaded: bool,
     pub title: String,
     pub artist: String,
     pub bpm: f32,

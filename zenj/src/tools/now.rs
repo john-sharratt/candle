@@ -34,7 +34,12 @@ pub fn say(l: &Live) -> String {
     );
     for d in &l.decks {
         if d.title.is_empty() {
-            let _ = writeln!(s, "Deck {}: empty", d.number);
+            let held = match (d.loaded, d.playing) {
+                (false, _) => "empty",
+                (true, false) => "a track no library names, stopped",
+                (true, true) => "a track no library names, PLAYING",
+            };
+            let _ = writeln!(s, "Deck {}: {held}", d.number);
             continue;
         }
         let air = if d.on_air { "ON AIR " } else { "" };
@@ -111,6 +116,7 @@ mod tests {
             decks: vec![
                 DeckView {
                     number: 1,
+                    loaded: true,
                     title: "One More Time".into(),
                     artist: "Daft Punk".into(),
                     bpm: 122.0,
@@ -121,6 +127,17 @@ mod tests {
                 },
                 DeckView {
                     number: 2,
+                    ..DeckView::default()
+                },
+                DeckView {
+                    number: 3,
+                    loaded: true,
+                    ..DeckView::default()
+                },
+                DeckView {
+                    number: 4,
+                    loaded: true,
+                    playing: true,
                     ..DeckView::default()
                 },
             ],
@@ -141,6 +158,8 @@ mod tests {
             "Hands: zenj\n\
              Deck 1: ON AIR Daft Punk — One More Time (122.0 BPM, 40 bars left)\n\
              Deck 2: empty\n\
+             Deck 3: a track no library names, stopped\n\
+             Deck 4: a track no library names, PLAYING\n\
              Next: ABBA — Dancing Queen — yen's request. Why: Yen's mum is here\n\
              Armed: a → b (blend)\n\
              Target energy 0.72, the room 0.60; 1:20:30 to midnight"

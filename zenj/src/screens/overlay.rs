@@ -74,6 +74,7 @@ mod tests {
         let l = Live {
             holder: Holder::Zenj,
             decks: vec![DeckView {
+                loaded: true,
                 number: 1,
                 title: "Waterloo".into(),
                 artist: "ABBA".into(),
