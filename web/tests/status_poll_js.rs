@@ -10,6 +10,20 @@ use serde_json::{json, Value};
 const POLL: &str = include_str!("../../zend/web/status-poll.js");
 const PAGE: &str = include_str!("../../zend/web/index.html");
 const LIVE: &str = include_str!("../../zend/web/zend-api.live.js");
+/// The console's own code, the classic scripts the page loads in order.
+const CONSOLE: [(&str, &str); 5] = [
+    (
+        "content.js",
+        include_str!("../../zend/web/index/content.js"),
+    ),
+    (
+        "actions.js",
+        include_str!("../../zend/web/index/actions.js"),
+    ),
+    ("center.js", include_str!("../../zend/web/index/center.js")),
+    ("panes.js", include_str!("../../zend/web/index/panes.js")),
+    ("boot.js", include_str!("../../zend/web/index/boot.js")),
+];
 
 fn call(args: Value) -> Value {
     call_export("decideStatus", &[args])
@@ -170,15 +184,27 @@ fn the_unreachable_reason_is_readable() {
     );
 }
 
-/// The console module still parses. A syntax slip there is a blank page.
+/// The console still parses: its inline module, and each of its scripts in
+/// the order the page loads them. A syntax slip in any is a blank page.
 #[test]
-fn the_console_module_parses() {
+fn the_console_parses() {
     let tag = "<script type=\"module\">";
     let open = PAGE.find(tag).expect("an inline module") + tag.len();
     let close = PAGE[open..].find("</script>").expect("a closed module") + open;
     let mut ctx = Context::default();
     if let Err(e) = Module::parse(Source::from_bytes(&PAGE[open..close]), None, &mut ctx) {
         panic!("the console module does not parse: {e}");
+    }
+    let mut at = close;
+    for (name, text) in CONSOLE {
+        let tag = format!("<script defer src=\"index/{name}\"></script>");
+        at = PAGE[at..]
+            .find(&tag)
+            .unwrap_or_else(|| panic!("the page does not load {name} after what precedes it"))
+            + at;
+        if let Err(e) = Script::parse(Source::from_bytes(text), None, &mut ctx) {
+            panic!("index/{name} does not parse: {e}");
+        }
     }
 }
 

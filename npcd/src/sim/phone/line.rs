@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 pub enum Origin {
     /// A Discord message: its id, and the channel it was written in.
     Discord { message: u64, channel: u64 },
+    /// Heard on a voice call in channel `channel` of server `guild`
+    /// (`docs/npcd_discord_voice.md` §7.1): a transcribed line.
+    Voice { guild: u64, channel: u64 },
 }
 
 /// One thing said on a thread.
