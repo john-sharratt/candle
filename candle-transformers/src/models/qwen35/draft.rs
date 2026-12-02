@@ -431,10 +431,14 @@ pub fn draft_cohort(
     // is [`draft_walk`], which is the same for every drafter. What is the
     // model's own is the rope tables and the head's block, and that is all this
     // closure holds.
+    // Roped at the offset, as this model's trunk ropes every row
+    // (`forward::layer_sweep`), and it has no indexer measured in positions —
+    // so the walk's `positions` are not this step's to read.
     let mut step = |ids: &Tensor,
                     h: &Tensor,
                     caches: &mut [&mut KvCache],
                     at: &[usize],
+                    _positions: &[usize],
                     headers: (&GpuBuf, u64),
                     generation: &Generation|
      -> Result<(Tensor, Tensor)> {

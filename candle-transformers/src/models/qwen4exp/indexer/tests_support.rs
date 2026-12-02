@@ -315,7 +315,7 @@ pub(super) mod tests {
             let tail: Vec<u32> = qpos
                 .iter()
                 .map(|&p| cache.tail_len(p, self.ratio))
-                .collect();
+                .collect::<Result<_>>()?;
             let prompt = vec![cache.prompt_blocks(self.ratio) as u32; t];
             let pins = vec![cache.pin_row(self.ratio, self.cfg.strata.pin_blocks); t];
             table.fill_rows(

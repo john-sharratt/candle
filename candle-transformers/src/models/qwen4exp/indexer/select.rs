@@ -677,7 +677,9 @@ pub fn select_layer(
                     .iter()
                     .enumerate()
                 {
-                    tail[at + r] = cache.tail_len(p, compress_ratio);
+                    tail[at + r] = cache.tail_len(p, compress_ratio).map_err(|e| {
+                        candle::Error::Msg(format!("kv layer {kv}, seq {}: {e}", span.seq))
+                    })?;
                 }
                 prompt[at..at + span.len].fill(cache.prompt_blocks(compress_ratio) as u32);
                 pins[at..at + span.len]

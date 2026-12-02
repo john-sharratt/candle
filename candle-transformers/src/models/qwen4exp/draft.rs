@@ -407,6 +407,7 @@ impl Qwen4ExpBatched {
         caches: &mut [&mut KvCache],
         seqs: &[usize],
         at: &[usize],
+        positions: &[usize],
         params: &BatchedAttentionParams<'_>,
         idx_map: &mut HashMap<usize, Vec<IndexCache>>,
         index_rope: &FactoredRope,
@@ -467,6 +468,11 @@ impl Qwen4ExpBatched {
         let g_sel = gpu_span("q4e:draft:select", dev);
         // Decode rows only: every span's pages stay at their positions.
         let token_runs: Vec<Option<Vec<[u32; 2]>>> = vec![None; spans.len()];
+        // **At the rows' positions, never their offsets.** The index cache is
+        // laid out in positions, holes included, and its live tail opens past
+        // every one of them. An offset falls short of the tail by the slot's
+        // holes and can land inside one, where the query has no block of its
+        // own (`IndexCache::tail_len`).
         let sel = self.layer_selection(
             kv_layer,
             *compress_ratio,
@@ -474,7 +480,7 @@ impl Qwen4ExpBatched {
             index_rope,
             &h,
             &spans,
-            at,
+            positions,
             &token_runs,
             idx_map,
             // A draft walk is rolled back whole, so it has nothing to rewind
@@ -734,10 +740,10 @@ impl Qwen4ExpBatched {
         let _covering = if let candle::Device::Cuda(d) = dev {
             let plan = WavePlan::new(self.wave_geometry(DType::F32));
             // The head's selection at the walk's deepest position, which is the
-            // widest any of its steps scores.
+            // widest any of its steps scores — a position, as its steps select.
             let deepest: Vec<usize> = seqs
                 .iter()
-                .map(|&s| session.sequence_offset(s).unwrap_or(0) + max_len - 1)
+                .map(|&s| session.sequence_position(s).unwrap_or(0) + max_len - 1)
                 .collect();
             let num_layers = m.cfg.num_layers;
             let width = WaveWidth {
@@ -833,14 +839,17 @@ impl Qwen4ExpBatched {
         }
         drop(seed_rows);
 
+        // Each row ropes and selects at its position and attends and writes at
+        // its offset, as the trunk's decode rows do (`wave_sweep`).
         let mut step = |ids: &Tensor,
                         h: &Tensor,
                         caches: &mut [&mut KvCache],
                         at: &[usize],
+                        positions: &[usize],
                         headers: (&GpuBuf, u64),
                         generation: &Generation|
          -> Result<(Tensor, Tensor)> {
-            let pos: Vec<u32> = at.iter().map(|&p| p as u32).collect();
+            let pos: Vec<u32> = positions.iter().map(|&p| p as u32).collect();
             let model_rope =
                 LazyRope::new(|| m.rotary.rope_cos_sin(&pos, theta, DType::F32, dev, None));
             let pm: RefCell<Option<SharedPm>> = RefCell::new(None);
@@ -870,6 +879,7 @@ impl Qwen4ExpBatched {
                 caches,
                 seqs,
                 at,
+                positions,
                 &params,
                 &mut idx_map,
                 &index_rope,

@@ -36,6 +36,55 @@ pub(super) mod tests {
         assert_eq!(paged.capacity_blocks(), PAGE_BLOCKS);
     }
 
+    /// **A query in a hole has no tail, and is refused rather than wrapped.**
+    /// A 12-token page, then a hole to 40 where the live tail opens. A query
+    /// at a position resolves its own block's cells; one at a token count that
+    /// lands in the hole — 20, the 12 tokens plus 8 forwarded, where the
+    /// sequence's position is 48 — would have computed `21 - 40` and handed the
+    /// kernel 4,294,967,277 cells.
+    #[test]
+    fn a_query_in_a_hole_is_refused_rather_than_wrapped() {
+        let ratio = 4;
+        let mut c = caged(&[12], ratio);
+        c.skip_to(40).unwrap();
+        assert_eq!(
+            c.tail_len(5, ratio).unwrap(),
+            2,
+            "inside the page: cells 4 and 5"
+        );
+        assert_eq!(
+            c.tail_len(10, ratio).unwrap(),
+            3,
+            "cells 8 to 10 of the page"
+        );
+        assert_eq!(c.tail_len(40, ratio).unwrap(), 1, "the tail's first cell");
+        assert_eq!(
+            c.tail_len(47, ratio).unwrap(),
+            0,
+            "block 44..47 is complete, so the query's own block has no cells yet — \
+             the uniform `(pos + 1) % ratio`"
+        );
+        assert_eq!(c.tail_len(48, ratio).unwrap(), 1);
+        // 11 completes the page, so its own block is the next one — which opens
+        // at the tail, past the hole.
+        for pos in [11, 12, 20, 38] {
+            assert!(
+                c.tail_len(pos, ratio).is_err(),
+                "position {pos} is in the hole between the page and the tail"
+            );
+        }
+        // Between two pages too: 12 tokens at 0, a hole, 8 tokens at 30.
+        let mut two = caged(&[12], ratio);
+        let page = zero_page(2, ratio, 4, &Device::Cpu);
+        two.push_page(page, 30, ratio).unwrap();
+        assert!(two.tail_len(20, ratio).is_err());
+        assert_eq!(
+            two.tail_len(30, ratio).unwrap(),
+            1,
+            "the second page's first cell"
+        );
+    }
+
     /// **A compaction pass moves buffers, never their contents.** Three caches
     /// across several key pages, the middle one dropped to leave holes, plus a
     /// cache holding a resident page shared with a fork of it, then a pass: every

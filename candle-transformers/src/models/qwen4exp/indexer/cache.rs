@@ -142,9 +142,29 @@ impl IndexCache {
     /// What the selection kernel is handed instead of deriving `pos % ratio`:
     /// a block's width belongs to the page it is in, and at a page boundary the
     /// last block is short.
-    pub fn tail_len(&self, pos: usize, ratio: usize) -> u32 {
+    ///
+    /// **Refused for a position no block holds.** A query in a hole — between
+    /// two placed pages, or between the last one and the live tail — counts
+    /// every block below it, and the next block opens past it, so it has no
+    /// cells of its own. The difference would wrap to a near-`u32::MAX` length
+    /// that the kernel reads as a negative tail, widening the row's selection
+    /// past its entry stride: the attention behind it then walks block entries
+    /// the slot never held, an out-of-range address that poisons the context.
+    /// A query sits at its sequence's position, past every hole; one that lands
+    /// in a hole was handed a token count where a position belongs.
+    pub fn tail_len(&self, pos: usize, ratio: usize) -> Result<u32> {
         let block = self.candidates_at(pos, ratio);
-        (pos + 1 - self.block_start(block, ratio)) as u32
+        let start = self.block_start(block, ratio);
+        match (pos + 1).checked_sub(start) {
+            Some(cells) => Ok(cells as u32),
+            None => candle::bail!(
+                "qsa index: a query at position {pos} lands in a hole — block {block} \
+                 opens at {start}, past it, and the live tail at {} — so it has no block \
+                 of its own; a query is placed at its sequence's position, holes included, \
+                 never at its token count",
+                self.tail_base
+            ),
+        }
     }
 
     /// This cache's page layout as `{tokens_before, blocks_before}` pairs,

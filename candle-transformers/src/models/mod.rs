@@ -58,6 +58,8 @@ pub mod draft_ladder;
 /// `batched_inference`'s gate.
 #[cfg(feature = "cuda")]
 pub mod draft_walk;
+#[cfg(all(test, feature = "cuda"))]
+mod draft_walk_tests;
 // The DeepSeek-V4 arch descriptor names `latent_moe`'s geometry and weights, so
 // it shares that engine's gating.
 #[cfg(feature = "cuda")]

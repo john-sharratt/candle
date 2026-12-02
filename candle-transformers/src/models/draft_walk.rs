@@ -52,6 +52,15 @@ use super::wave_buffers::upload_into;
 /// runs on a hyper-connection stream passes the wide residual, and the walk
 /// never looks inside it.
 ///
+/// The step is handed each row's place twice, because a slot with holes in its
+/// position space holds fewer tokens than the position it reads at
+/// (`docs/placed_section_layout.md` §4.1). `at` is the **offset** — the tokens
+/// the slot holds before the row, what attention's key counts and the KV write
+/// are measured in. `positions` is where the row is **read** — the offset plus
+/// the holes before it, what RoPE, a QSA indexer and its index caches are
+/// measured in. They are equal for a slot with no holes. A step uses each where
+/// its model's trunk does.
+///
 /// `headers` is the head layer's slot-header buffer and its stride, already
 /// built for `at`; each header names its sequence's RoPE rung. The model-side
 /// rotation belongs to the step, not the walk — it is the one part of a
@@ -60,6 +69,7 @@ pub type DraftStep<'f> = dyn FnMut(
         &Tensor,
         &Tensor,
         &mut [&mut KvCache],
+        &[usize],
         &[usize],
         (&GpuBuf, u64),
         &Generation,
@@ -111,13 +121,17 @@ pub fn draft_walk(
         return Ok(vec![Vec::new(); n]);
     }
 
-    // The head ropes on ABSOLUTE sequence positions, like every trunk layer:
-    // its history is the sequence's, one row per token, so a drafted position
-    // is `offset + step` and the verify wave that replaces it ropes the same
-    // token at the same place.
+    // Step `j` writes the head's K/V at `offset + j` and reads at
+    // `position + j`, as the verify wave that replaces it writes and reads the
+    // same token. A drafted row extends the live tail, so the holes before it
+    // do not change across the walk and the two advance together.
     let base: Vec<usize> = seqs
         .iter()
         .map(|&s| session.sequence_offset(s).unwrap_or(0))
+        .collect();
+    let base_pos: Vec<usize> = seqs
+        .iter()
+        .map(|&s| session.sequence_position(s).unwrap_or(0))
         .collect();
 
     // Pre-ensure the whole walk's write chunks — see the module docs and
@@ -171,6 +185,7 @@ pub fn draft_walk(
     let drafted = (|| -> Result<()> {
         for j in 0..max_len {
             let at: Vec<usize> = base.iter().map(|&b| b + j).collect();
+            let positions: Vec<usize> = base_pos.iter().map(|&p| p + j).collect();
             let overrides: Vec<(usize, usize)> =
                 seqs.iter().copied().zip(at.iter().copied()).collect();
             // The head's layer alone: the trunk's layers are not being written
@@ -238,7 +253,15 @@ pub fn draft_walk(
                     .iter_mut()
                     .map(|(_, _, c)| &mut c.caches[kv_layer])
                     .collect();
-                let out = step(&ids, &h, &mut caches, &at, (&headers, stride), &generation)?;
+                let out = step(
+                    &ids,
+                    &h,
+                    &mut caches,
+                    &at,
+                    &positions,
+                    (&headers, stride),
+                    &generation,
+                )?;
                 // The decode kernel commits its write on the device; the host
                 // block table is advanced here, the way the wave driver advances
                 // every layer of a decode row. The next step's metadata is built
@@ -288,6 +311,7 @@ pub fn draft_walk(
         tracing::warn!(
             seqs = ?seqs,
             base = ?base,
+            position = ?base_pos,
             depth = max_len,
             kv_layer,
             "draft walk failed: {e}"

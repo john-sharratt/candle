@@ -123,7 +123,10 @@ pub(super) mod tests {
         let cand = cache.score_rows(
             &q_all, &qpos, &cfg, ratio, &rope_gpu, 0, &scores, widest, 0, None,
         )?;
-        let tail: Vec<u32> = qpos.iter().map(|&p| cache.tail_len(p, ratio)).collect();
+        let tail: Vec<u32> = qpos
+            .iter()
+            .map(|&p| cache.tail_len(p, ratio))
+            .collect::<Result<_>>()?;
         let prompt = vec![0u32; t];
         let pins = vec![PinRow::EMPTY; t];
         table.fill_rows(
