@@ -40,6 +40,28 @@ fn plain(s: &str) -> String {
         .collect()
 }
 
+/// `r` read off a picture OCR straightened by `angle` degrees about the
+/// middle of its `width` × `height`, placed back where it is in the picture
+/// as it was: its middle turned back by the angle.
+pub fn unturned(r: Rect, angle: f64, width: f64, height: f64) -> Rect {
+    if angle == 0.0 {
+        return r;
+    }
+    let (cx, cy) = (width / 2.0, height / 2.0);
+    let (mx, my) = (
+        f64::from(r.x) + f64::from(r.w) / 2.0 - cx,
+        f64::from(r.y) + f64::from(r.h) / 2.0 - cy,
+    );
+    let (s, c) = (-angle).to_radians().sin_cos();
+    let (x, y) = (mx * c - my * s + cx, mx * s + my * c + cy);
+    Rect {
+        x: (x - f64::from(r.w) / 2.0).round() as i32,
+        y: (y - f64::from(r.h) / 2.0).round() as i32,
+        w: r.w,
+        h: r.h,
+    }
+}
+
 /// The box holding every one of `rects`.
 pub fn union(rects: &[Rect]) -> Rect {
     let x0 = rects.iter().map(|r| r.x).min().unwrap_or(0);
@@ -114,19 +136,28 @@ mod windows_ocr {
 
     use super::super::super::shot::Shot;
     use super::super::pixels::{enlarge, Rect};
-    use super::{union, Line, Read, Word};
+    use super::{union, unturned, Line, Read, Word};
 
     /// How many times larger a picture is made before it is read, when OCR
     /// takes it so large: rekordbox's smallest labels are about ten pixels
     /// high, under what OCR reads well.
     const ENLARGE: usize = 2;
 
-    fn rect(r: windows::Foundation::Rect, f: f32) -> Rect {
+    /// A word's box in the picture's pixels: turned back by the angle OCR
+    /// straightened the enlarged picture by, then brought down by `f`.
+    fn rect(r: windows::Foundation::Rect, angle: f64, big: &Shot, f: f32) -> Rect {
+        let turned = Rect {
+            x: r.X.round() as i32,
+            y: r.Y.round() as i32,
+            w: r.Width.round() as i32,
+            h: r.Height.round() as i32,
+        };
+        let u = unturned(turned, angle, big.width as f64, big.height as f64);
         Rect {
-            x: (r.X / f).round() as i32,
-            y: (r.Y / f).round() as i32,
-            w: (r.Width / f).round() as i32,
-            h: (r.Height / f).round() as i32,
+            x: (u.x as f32 / f).round() as i32,
+            y: (u.y as f32 / f).round() as i32,
+            w: (u.w as f32 / f).round() as i32,
+            h: (u.h as f32 / f).round() as i32,
         }
     }
 
@@ -164,13 +195,20 @@ mod windows_ocr {
             .join()
             .map_err(e)?;
         let f = factor as f32;
+        // OCR straightens a picture it finds skewed and gives the boxes in
+        // the straightened one.
+        let angle = result
+            .TextAngle()
+            .ok()
+            .and_then(|a| a.Value().ok())
+            .unwrap_or(0.0);
         let mut lines = Vec::new();
         for line in result.Lines().map_err(e)? {
             let mut words = Vec::new();
             for w in line.Words().map_err(e)? {
                 words.push(Word {
                     text: w.Text().map_err(e)?.to_string_lossy(),
-                    at: rect(w.BoundingRect().map_err(e)?, f),
+                    at: rect(w.BoundingRect().map_err(e)?, angle, &big, f),
                 });
             }
             let at = union(&words.iter().map(|w| w.at).collect::<Vec<_>>());
@@ -240,6 +278,20 @@ mod tests {
             lines: vec![line(&[("TrackTitle", 10), ("Artist", 60)])],
         };
         assert_eq!(r.find("Track Title"), vec![r.lines[0].at]);
+    }
+
+    /// **A box read off a straightened picture is turned back**: a word
+    /// read 2.3° turned about the middle of a 700×800 picture lands where it
+    /// is, as measured on rekordbox's browser (read at (77, 23), seen at
+    /// (63, 34)); no angle leaves it.
+    #[test]
+    fn a_straightened_box_is_turned_back() {
+        let read = Rect::new(77, 23, 58, 10);
+        let back = unturned(read, 2.3, 700.0, 800.0);
+        let near = (back.x - 63).abs() <= 1 && (back.y - 34).abs() <= 1;
+        assert!(near, "{back:?}");
+        assert_eq!((back.w, back.h), (58, 10));
+        assert_eq!(unturned(read, 0.0, 700.0, 800.0), read);
     }
 
     /// **What is read off a part is placed back where the part is**.
