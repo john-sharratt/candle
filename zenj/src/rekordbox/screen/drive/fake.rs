@@ -98,6 +98,9 @@ pub struct Fake {
     pub signed_out: Vec<Source>,
     /// How many tree rows show; the rest are scrolled to.
     pub visible: usize,
+    /// Whether the selected tree row reads garbled, as white on blue did on
+    /// BlackWorld (`Playlists` read as `ay IS`).
+    pub garble: bool,
     pub scroll: usize,
     pub clicks: u32,
 }
@@ -143,6 +146,7 @@ impl Fake {
             link: true,
             signed_out: Vec::new(),
             visible: 30,
+            garble: false,
             scroll: 0,
             clicks: 0,
         }
@@ -250,9 +254,13 @@ impl Fake {
         let signed_out = self.on.is_some_and(|s| self.signed_out.contains(&s));
         for (x, y, n) in self.showing() {
             let root = x == TREE_X && self.on.is_some();
-            let text = match root && self.expanded.contains(&n) {
-                true => format!("V {n}"),
-                false => n.clone(),
+            let text = match (
+                root && self.expanded.contains(&n),
+                self.garble && self.focus.as_ref() == Some(&n),
+            ) {
+                (_, true) => "ay IS".to_string(),
+                (true, false) => format!("V {n}"),
+                (false, false) => n.clone(),
             };
             lines.push(line(&text, x, y));
             if root && signed_out {

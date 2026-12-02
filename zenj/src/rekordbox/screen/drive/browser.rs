@@ -25,8 +25,17 @@ pub const HEADERS: [&str; 13] = [
     "Date Added",
 ];
 
-/// How far left of the leftmost column header the list begins.
+/// How far left of the leftmost column header the list begins, with no title
+/// read.
 const LIST_MARGIN: i32 = 100;
+/// How far left of the leftmost header the list's title may be.
+const TITLE_REACH: i32 = 200;
+/// How far in from the list's left its title begins.
+const TITLE_INSET: i32 = 12;
+/// How far above the headers the list's title lies (25 on BlackWorld); the
+/// tree's first rows, and a source's `Log in` beside its root, lie 40 and
+/// more above.
+const TITLE_ABOVE: (i32, i32) = (15, 32);
 /// Words this close in height are on one row.
 const ROW_SLACK: i32 = 5;
 
@@ -151,19 +160,30 @@ impl Browser {
             };
         };
         let head_y = header.at.y;
-        let list_left = columns.first().map_or(0, |c| c.x) - LIST_MARGIN;
+        // The list's title — its playlist's or its source's name — begins at
+        // the list's left, a little in; the headers' leftmost may be missed
+        // (`#` is one glyph), so the title says where the list begins when it
+        // is read.
+        let near = columns.first().map_or(0, |c| c.x) - TITLE_REACH;
+        let title = read
+            .lines
+            .iter()
+            .filter(|l| {
+                let above = head_y - l.at.y;
+                l.at.x >= near && (TITLE_ABOVE.0..=TITLE_ABOVE.1).contains(&above)
+            })
+            .min_by_key(|l| l.at.x)
+            .cloned();
+        let list_left = match &title {
+            Some(t) => t.at.x - TITLE_INSET,
+            None => columns.first().map_or(0, |c| c.x) - LIST_MARGIN,
+        };
         let tree: Vec<Line> = read
             .lines
             .iter()
             .filter(|l| l.at.x + l.at.w <= list_left)
             .cloned()
             .collect();
-        let title = read
-            .lines
-            .iter()
-            .filter(|l| l.at.x >= list_left && l.at.y < head_y - ROW_SLACK && l.at.y > head_y - 60)
-            .min_by_key(|l| l.at.x)
-            .cloned();
         // Every word right of the tree and below the headers, by row.
         let mut words: Vec<&Word> = read
             .lines
@@ -347,7 +367,7 @@ mod tests {
             "the list's Date Added, not the tree's"
         );
         assert_eq!(b.open(), Some(("Collection".into(), Some(32))));
-        assert_eq!(b.list_left, 452);
+        assert_eq!(b.list_left, 469, "the title's left, a little out");
         let t: Vec<(&str, &str, &str)> = b
             .rows
             .iter()
@@ -381,6 +401,25 @@ mod tests {
         assert_eq!(b.item("Spotify").map(|l| l.at.y), Some(625));
         assert!(b.item("Collection").is_none());
         assert_eq!(b.item("my collection").map(|l| l.at.y), Some(675));
+    }
+
+    /// **The list begins at its title when `#` is not read**: TIDAL on
+    /// BlackWorld, its `#` header missed, the list at 468 as drawn.
+    #[test]
+    fn the_list_begins_at_its_title() {
+        let read = Read {
+            lines: vec![
+                line(&[("V", 69, 595, 8), ("Tidal", 80, 595, 38)]),
+                line(&[("Tidal", 480, 614, 28)]),
+                line(&[("Preview", 627, 639, 47)]),
+                line(&[("Track", 977, 639, 30), ("Title", 1010, 639, 27)]),
+                line(&[("Artist", 1137, 639, 31)]),
+            ],
+        };
+        let b = Browser::of(&read);
+        assert_eq!(b.list_left, 468);
+        assert_eq!(b.open(), Some(("Tidal".into(), None)));
+        assert_eq!(b.item("Tidal").map(|l| l.at.y), Some(595));
     }
 
     /// **No headers, no list**: every line is the tree's.
