@@ -14,7 +14,7 @@
 //! ground.
 //!
 //! One guest for every model with this tower: it runs the tower its model's
-//! [`VisionTowerSource`] names (`docs/vision_models.md` §2).
+//! [`PinnedPack`] names (`docs/vision_models.md` §2).
 //!
 //! Design: `docs/flash_next_vision.md` §3.
 
@@ -24,8 +24,9 @@ use std::sync::{Arc, Mutex};
 use candle::quantized::Int8Mode;
 use candle::{DType, Device};
 use candle_nn::kv_cache::{close_guest_arena, open_guest_arena};
+use candle_transformers::models::model_pack::PinnedPack;
 use candle_transformers::models::qwen_vision::tower::{ACTIVATION_BYTES_PER_PATCH, LOAD_BYTES};
-use candle_transformers::models::qwen_vision::{VisionTower, VisionTowerSource, VISION_TOWER_MODE};
+use candle_transformers::models::qwen_vision::{VisionTower, VISION_TOWER_MODE};
 
 use super::gguf_pick::Pick;
 use super::ground::GuestGround;
@@ -49,12 +50,12 @@ const PLACEMENT: Int8Mode = Int8Mode::Off;
 /// caller before it queues a job ([`crate::vision::encode`]), so a drain —
 /// every wave stopped — never waits on the network or a build.
 pub struct VisionGuest {
-    source: &'static VisionTowerSource,
+    source: &'static PinnedPack,
     loaded: Option<(Device, VisionTower)>,
 }
 
 impl VisionGuest {
-    pub fn new(source: &'static VisionTowerSource) -> Self {
+    pub fn new(source: &'static PinnedPack) -> Self {
         Self {
             source,
             loaded: None,

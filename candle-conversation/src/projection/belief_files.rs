@@ -85,6 +85,27 @@ impl FileScan {
         }
     }
 
+    /// This file with the calibration window held in stream `sid` taken out,
+    /// and whether there was one: a probe that IS that calibration question,
+    /// scored against it, finds the file's other calibrations but not itself.
+    /// The windows are shared handles, so this copies no signature.
+    pub fn without_calibration(&self, sid: StreamId) -> (FileScan, bool) {
+        let cal_windows: Vec<(usize, usize, usize)> = self
+            .cal_windows
+            .iter()
+            .copied()
+            .filter(|&(k, _, _)| self.sid(k) != sid)
+            .collect();
+        let dropped = cal_windows.len() != self.cal_windows.len();
+        (
+            FileScan {
+                cal_windows,
+                ..self.clone()
+            },
+            dropped,
+        )
+    }
+
     /// Arcs the file's windows can name: its own, then its calibrations'.
     pub fn n_arcs(&self) -> usize {
         self.arcs_kept.len() + self.cal.as_ref().map_or(0, |c| c.sigs.len())
@@ -921,6 +942,25 @@ layers:
         let before = files[0].windows.clone();
         cut_excluded(&mut files, &ChunkExclusion::default());
         assert_eq!(files[0].windows, before);
+    }
+
+    /// **A calibration question scored as a probe leaves only itself out.**
+    /// Of a file's three calibration windows, the one in the named stream
+    /// goes and the other two stay, its own windows untouched; a stream the
+    /// file does not calibrate with drops nothing.
+    #[test]
+    fn a_calibration_question_leaves_only_itself_out() {
+        let q: Vec<Vec<WideQSig>> = (0..3)
+            .map(|i| (0..8).map(|t| sig(80_000 + i * 100 + t)).collect())
+            .collect();
+        let f = calibrated_file(1, 1, 2, 16, &q);
+        let (left, dropped) = f.without_calibration(f.arc_sids[3]);
+        assert!(dropped);
+        assert_eq!(left.cal_windows, vec![(2, 0, 8), (4, 0, 8)]);
+        assert_eq!(left.windows, f.windows);
+        let (same, dropped) = f.without_calibration(f.arc_sids[0]);
+        assert!(!dropped);
+        assert_eq!(same.cal_windows, f.cal_windows);
     }
 
     /// **The calibration competition's votes land on their files.** Votes
