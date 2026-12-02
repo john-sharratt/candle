@@ -69,9 +69,10 @@ static void report(const char *name, const void *fn, int threads) {
            100.0 * blocks * (threads / 32) / warps_sm);
 }
 
-static float median(std::vector<float> v) {
-    std::sort(v.begin(), v.end());
-    return v[v.size() / 2];
+// The fastest run: on a card another process is using, the runs its work
+// overlapped are slower, never faster, so the minimum is the kernel's own time.
+static float fastest(const std::vector<float> &v) {
+    return *std::min_element(v.begin(), v.end());
 }
 
 int main(int argc, char **argv) {
@@ -197,7 +198,7 @@ int main(int argc, char **argv) {
                 ms.push_back(t);
             }
         }
-        return median(ms);
+        return fastest(ms);
     };
     const float ts = time_kernel(2);
     const float t1 = time_kernel(0);
