@@ -1,0 +1,405 @@
+//! rekordbox driven through its screen by higher commands (§6.4), for the
+//! setup and the recovery MIDI and memory cannot do: a source chosen, a
+//! playlist opened, a list refreshed, a track's row selected, Link switched
+//! on, a dialog read and closed. Each command reads the screen after it acts
+//! and is satisfied only by what it sees; an action that did not take is
+//! tried once more; what cannot be done is a [`Fault`] that names what was
+//! missing — never a click on a guess. A dialog is closed only by Escape or
+//! by a button that cancels or confirms: never `Exit`.
+//!
+//! | Module | Concern |
+//! |---|---|
+//! | [`browser`] | the tree, the open list's title and its rows, from one reading |
+//! | [`strip`] | the source icons' column, from the picture |
+//! | [`lit`] | whether a label is drawn lit |
+//! | [`ui`] | the screen the commands read and work |
+
+pub mod browser;
+pub mod lit;
+pub mod strip;
+pub mod ui;
+
+#[cfg(test)]
+mod fake;
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashMap;
+use std::fmt;
+
+use serde::Serialize;
+
+use self::browser::{plain, Browser, Row};
+use self::lit::lit;
+use self::strip::strip;
+use self::ui::{Ui, View};
+use super::dialogs::{dialogs, main_of, Shown};
+use super::input::Key;
+use super::ocr::Line;
+use super::pixels::Rect;
+use crate::next::Source;
+
+/// How long rekordbox is given to act on a click, in milliseconds.
+const SETTLE_MS: u64 = 400;
+/// How long a playlist is given to open.
+const OPEN_MS: u64 = 900;
+/// How many times the tree is scrolled looking for a name.
+const SCROLLS: u32 = 10;
+/// Notches turned each scroll.
+const NOTCHES: i32 = 3;
+/// The words of a dialog's buttons that close it without harm.
+const SAFE: [&str; 7] = ["OK", "Close", "Cancel", "Later", "Not now", "Skip", "No"];
+/// The share of the window's height the top bar lies in.
+const TOP_BAR: f32 = 0.12;
+/// How far left of the list the source's refresh button is.
+const REFRESH_LEFT: i32 = 22;
+
+/// Why a command could not be done.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub enum Fault {
+    /// rekordbox is not running, or shows no window.
+    NotRunning(String),
+    /// rekordbox is still starting: its main window titled thus.
+    Starting(String),
+    /// A dialog is in front: its title and what it says.
+    Dialog { title: String, text: Vec<String> },
+    /// What was looked for and not found.
+    NotFound(String),
+    /// rekordbox is not signed in to the service.
+    SignedOut(String),
+    /// What was done and did not take, twice.
+    NoEffect(String),
+    /// The screen could not be read or worked.
+    Ui(String),
+}
+
+impl fmt::Display for Fault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Fault::NotRunning(why) => write!(f, "rekordbox is not running: {why}"),
+            Fault::Starting(title) => write!(f, "rekordbox is still starting ({title})"),
+            Fault::Dialog { title, text } => {
+                write!(
+                    f,
+                    "rekordbox shows a dialog \"{title}\": {}",
+                    text.join(" / ")
+                )
+            }
+            Fault::NotFound(what) => write!(f, "{what} is not on rekordbox's screen"),
+            Fault::SignedOut(service) => write!(f, "rekordbox is not signed in to {service}"),
+            Fault::NoEffect(what) => write!(f, "{what} did not take, twice"),
+            Fault::Ui(why) => write!(f, "rekordbox's screen could not be worked: {why}"),
+        }
+    }
+}
+
+/// The name a source's root reads as in the tree.
+pub fn root(source: Source) -> &'static str {
+    match source {
+        Source::Spotify => "Spotify",
+        Source::Tidal => "Tidal",
+    }
+}
+
+/// The folders from a source's root down to its playlists.
+pub fn folders(source: Source) -> &'static [&'static str] {
+    match source {
+        Source::Spotify => &["Spotify", "Your Library"],
+        Source::Tidal => &["Tidal", "My Collection", "Playlists"],
+    }
+}
+
+/// The lines read inside `r`, top to bottom.
+fn text_in(view: &View, r: Rect) -> Vec<String> {
+    view.read
+        .lines
+        .iter()
+        .filter(|l| {
+            l.at.x >= r.x
+                && l.at.y >= r.y
+                && l.at.x + l.at.w <= r.x + r.w
+                && l.at.y + l.at.h <= r.y + r.h
+        })
+        .map(|l| l.text.clone())
+        .collect()
+}
+
+/// The middle of a line, to click.
+fn centre(l: &Line) -> (i32, i32) {
+    l.at.centre()
+}
+
+/// The commands, on screen `U`, with what has been learned of its layout.
+pub struct Drive<U: Ui> {
+    pub ui: U,
+    /// Where each source's icon was found, so it is clicked first next time.
+    icons: HashMap<Source, (i32, i32)>,
+}
+
+impl<U: Ui> Drive<U> {
+    pub fn new(ui: U) -> Drive<U> {
+        Drive {
+            ui,
+            icons: HashMap::new(),
+        }
+    }
+
+    fn view(&mut self) -> Result<View, Fault> {
+        self.ui.look().map_err(
+            |e| match e.contains("not running") || e.contains("no window") {
+                true => Fault::NotRunning(e),
+                false => Fault::Ui(e),
+            },
+        )
+    }
+
+    fn click(&mut self, (x, y): (i32, i32)) -> Result<(), Fault> {
+        self.ui.click(x, y).map_err(Fault::Ui)
+    }
+
+    /// The screen, with rekordbox started and no dialog in front.
+    pub fn ready(&mut self) -> Result<View, Fault> {
+        let v = self.view()?;
+        let main = main_of(&v.windows).ok_or_else(|| Fault::NotRunning("no window".into()))?;
+        if main.title != "rekordbox" {
+            return Err(Fault::Starting(main.title.clone()));
+        }
+        if let Some(d) = dialogs(&v.windows).first() {
+            return Err(Fault::Dialog {
+                title: d.title.clone(),
+                text: text_in(&v, d.at),
+            });
+        }
+        Ok(v)
+    }
+
+    /// Every dialog in front closed — by Escape, else by a button that
+    /// closes without harm; their titles. A dialog with neither is a fault.
+    pub fn dismiss(&mut self) -> Result<Vec<String>, Fault> {
+        let mut closed = Vec::new();
+        for _ in 0..4 {
+            let v = self.view()?;
+            let Some(d): Option<Shown> = dialogs(&v.windows).first().map(|d| (*d).clone()) else {
+                return Ok(closed);
+            };
+            let (cx, cy) = d.at.centre();
+            self.ui.key(cx, cy, Key::Escape).map_err(Fault::Ui)?;
+            self.ui.wait(SETTLE_MS);
+            let after = self.view()?;
+            if !dialogs(&after.windows).iter().any(|x| **x == d) {
+                closed.push(d.title.clone());
+                continue;
+            }
+            // A button is a line of its own, its words those of a safe one
+            // exactly: "No" is not found inside another word.
+            let inside = |r: Rect| {
+                r.x >= d.at.x && r.y >= d.at.y && r.x < d.at.x + d.at.w && r.y < d.at.y + d.at.h
+            };
+            let button = after
+                .read
+                .lines
+                .iter()
+                .filter(|l| inside(l.at))
+                .find(|l| SAFE.iter().any(|w| plain(w) == plain(&l.text)))
+                .map(|l| l.at);
+            let Some(b) = button else {
+                return Err(Fault::Dialog {
+                    title: d.title.clone(),
+                    text: text_in(&after, d.at),
+                });
+            };
+            self.click(b.centre())?;
+            self.ui.wait(SETTLE_MS);
+            if dialogs(&self.view()?.windows).iter().any(|x| **x == d) {
+                return Err(Fault::NoEffect(format!(
+                    "closing the dialog \"{}\"",
+                    d.title
+                )));
+            }
+            closed.push(d.title.clone());
+        }
+        Err(Fault::NoEffect("closing rekordbox's dialogs".into()))
+    }
+
+    /// Whether `view` shows `source`'s tree; signed out is a fault.
+    fn shows(view: &View, source: Source) -> Result<bool, Fault> {
+        let b = Browser::of(&view.read);
+        let Some(r) = b.item(root(source)) else {
+            return Ok(false);
+        };
+        let signed_out = b
+            .tree
+            .iter()
+            .any(|l| (l.at.y - r.at.y).abs() <= 6 && plain(&l.text).contains("login"));
+        match signed_out {
+            true => Err(Fault::SignedOut(root(source).into())),
+            false => Ok(true),
+        }
+    }
+
+    /// The browser on `source`: its icon clicked — where it was found before,
+    /// else each of the strip's in turn until the tree is the source's.
+    pub fn source(&mut self, source: Source) -> Result<View, Fault> {
+        let v = self.ready()?;
+        if Self::shows(&v, source)? {
+            return Ok(v);
+        }
+        let mut tries: Vec<(i32, i32)> = self.icons.get(&source).copied().into_iter().collect();
+        tries.extend(strip(&v.shot));
+        let mut before = Browser::of(&v.read).tree;
+        for at in tries {
+            // An icon whose click did not take — the tree unchanged — gets a
+            // second; one that showed another source is passed.
+            for _ in 0..2 {
+                self.click(at)?;
+                self.ui.wait(SETTLE_MS);
+                let v = self.ready()?;
+                if Self::shows(&v, source)? {
+                    self.icons.insert(source, at);
+                    return Ok(v);
+                }
+                let after = Browser::of(&v.read).tree;
+                let took = after != before;
+                before = after;
+                if took {
+                    break;
+                }
+            }
+        }
+        Err(Fault::NotFound(format!(
+            "the {} source's icon",
+            root(source)
+        )))
+    }
+
+    /// The tree line `name`, scrolled to if it is below or above what shows.
+    fn reveal(&mut self, name: &str) -> Result<(View, Line), Fault> {
+        let mut v = self.ready()?;
+        for turn in 0..SCROLLS * 2 {
+            if let Some(l) = Browser::of(&v.read).item(name).cloned() {
+                return Ok((v, l));
+            }
+            let b = Browser::of(&v.read);
+            let Some(top) = b.tree.first() else { break };
+            let (x, y) = (b.list_left.max(200) / 2, top.at.y + 200);
+            // Down first; past that, back up from the top.
+            let notches = match turn < SCROLLS {
+                true => -NOTCHES,
+                false => NOTCHES,
+            };
+            self.ui.wheel(x, y, notches).map_err(Fault::Ui)?;
+            self.ui.wait(SETTLE_MS / 2);
+            v = self.ready()?;
+        }
+        Err(Fault::NotFound(format!("\"{name}\" in the browser's tree")))
+    }
+
+    /// `child` shown under `parent`: the parent selected and opened by the
+    /// right arrow, once more if the first did not take.
+    fn expand(&mut self, parent: &str, child: &str) -> Result<(), Fault> {
+        for _ in 0..2 {
+            let (v, p) = self.reveal(parent)?;
+            if Browser::of(&v.read).item(child).is_some() {
+                return Ok(());
+            }
+            let (x, y) = centre(&p);
+            self.click((x, y))?;
+            self.ui.key(x, y, Key::Right).map_err(Fault::Ui)?;
+            self.ui.wait(SETTLE_MS);
+            if Browser::of(&self.ready()?.read).item(child).is_some() {
+                return Ok(());
+            }
+        }
+        // Not shown: scrolled to, or not there at all.
+        self.reveal(child).map(|_| ())
+    }
+
+    /// The playlist `name` of `source` open in the list; how many tracks it
+    /// says it holds.
+    pub fn open_playlist(&mut self, source: Source, name: &str) -> Result<Option<u32>, Fault> {
+        self.source(source)?;
+        let path = folders(source);
+        for w in path.windows(2) {
+            self.expand(w[0], w[1])?;
+        }
+        self.expand(path[path.len() - 1], name)?;
+        for _ in 0..2 {
+            let (_, l) = self.reveal(name)?;
+            self.click(centre(&l))?;
+            self.ui.wait(OPEN_MS);
+            let v = self.ready()?;
+            if let Some((open, n)) = Browser::of(&v.read).open() {
+                if plain(&open) == plain(name) {
+                    return Ok(n);
+                }
+            }
+        }
+        Err(Fault::NoEffect(format!("opening the playlist \"{name}\"")))
+    }
+
+    /// `source`'s lists read again from the service: its refresh button,
+    /// beside its root in the tree.
+    pub fn refresh(&mut self, source: Source) -> Result<(), Fault> {
+        let v = self.source(source)?;
+        let b = Browser::of(&v.read);
+        let r = b
+            .item(root(source))
+            .ok_or_else(|| Fault::NotFound(format!("the {} root", root(source))))?;
+        self.click((b.list_left - REFRESH_LEFT, centre(r).1))?;
+        self.ui.wait(OPEN_MS);
+        self.ready().map(|_| ())
+    }
+
+    /// The open list's rows as they show.
+    pub fn rows(&mut self) -> Result<Vec<Row>, Fault> {
+        Ok(Browser::of(&self.ready()?.read).rows)
+    }
+
+    /// The open list's row `title` — by `artist` too, when given — selected.
+    pub fn select(&mut self, title: &str, artist: Option<&str>) -> Result<Row, Fault> {
+        let v = self.ready()?;
+        let row = Browser::of(&v.read)
+            .row(title, artist)
+            .cloned()
+            .ok_or_else(|| Fault::NotFound(format!("the row \"{title}\" in the open list")))?;
+        self.click(row.at.centre())?;
+        self.ui.wait(SETTLE_MS / 2);
+        Ok(row)
+    }
+
+    /// Where the top bar's `LINK` is, and whether it is lit.
+    fn link_state(&mut self) -> Result<(Rect, bool), Fault> {
+        let v = self.ready()?;
+        let bar = (v.shot.height as f32 * TOP_BAR) as i32;
+        let r = v
+            .read
+            .find("LINK")
+            .into_iter()
+            .find(|r| r.y < bar)
+            .ok_or_else(|| Fault::NotFound("the LINK button".into()))?;
+        let on =
+            lit(&v.shot, r).ok_or_else(|| Fault::NotFound("the LINK button's label".into()))?;
+        Ok((r, on))
+    }
+
+    /// Whether rekordbox's Ableton Link is on, by its button.
+    pub fn link(&mut self) -> Result<bool, Fault> {
+        self.link_state().map(|(_, on)| on)
+    }
+
+    /// Ableton Link on: its button clicked only if it is off.
+    pub fn link_on(&mut self) -> Result<(), Fault> {
+        for _ in 0..2 {
+            let (r, on) = self.link_state()?;
+            if on {
+                return Ok(());
+            }
+            self.click(r.centre())?;
+            self.ui.wait(SETTLE_MS);
+        }
+        match self.link()? {
+            true => Ok(()),
+            false => Err(Fault::NoEffect("switching Link on".into())),
+        }
+    }
+}

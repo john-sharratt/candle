@@ -9,12 +9,16 @@
 //! | Module | Concern |
 //! |---|---|
 //! | [`desktop`] | every rekordbox window, pictured where it stands |
+//! | [`dialogs`] | rekordbox's dialogs, from the window list, no picture read |
+//! | [`drive`] | the higher commands: a source, a playlist, a refresh, a row, Link, a dialog |
 //! | [`ocr`] | the words read off a picture, each with its box |
 //! | [`find`] | a reference picture found in rekordbox's |
 //! | [`input`] | clicks, the wheel, text and keys, as real input |
 //! | [`pixels`] | crops, enlargement, brightness, PNG references |
 
 pub mod desktop;
+pub mod dialogs;
+pub mod drive;
 pub mod find;
 pub mod input;
 pub mod ocr;

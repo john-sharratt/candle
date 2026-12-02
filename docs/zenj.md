@@ -586,9 +586,38 @@ Automation tree names a few buttons and the browser's column headers but no row,
   foreground window's input joined for that moment, since a background process is not let take the
   front by itself); a point still covered after that is refused, naming the window that covers it.
 
-`zenj_screen` exposes all of it: `read` and `look` (a region at full size), `click` at a point or on
-words named, `wheel`, `type` and `key`; `zenj screen '<json>'` runs the same acts from the command
-line. zenj declares itself per-monitor DPI aware before it measures, draws or clicks a window: a
+On those primitives stand the commands (`rekordbox::screen::drive`), each satisfied only by what
+the screen shows after it acts, an action that did not take tried once more, and what cannot be done
+a fault naming what was missing — never a click on a guess:
+
+| Command | Does | Checked by |
+|---|---|---|
+| `ready` | rekordbox up, no dialog in front | the main window titled `rekordbox` (not the splash's `welcom`), no other window but tooltips (`dialogs`, from Windows' window list, no picture read) |
+| `dismiss` | every dialog closed: Escape, else a button that cancels or confirms (OK, Close, Cancel, Later, Not now, Skip, No — a line of its own) | the dialog gone; one whose only way out is `Exit` is left and said, since that quits rekordbox |
+| `source` | the browser on Spotify or TIDAL | the tree's root reads the source (`▼ Spotify` read as `V Spotify` counts); found by clicking the source strip's icons in turn — the longest run at one pitch down the browser's left edge — and remembered; a root beside `Log in` is the source signed out |
+| `open` | a playlist open: Spotify → Your Library → it; TIDAL → My Collection → Playlists → it | each folder opened by selecting it and the right arrow, the tree scrolled to a name not showing; the list's title `NAME (N Tracks)` |
+| `refresh` | the source's lists read again | its refresh button, right of its root, left of the list |
+| `rows`, `select` | the open list's rows; one selected by title and artist | rows parsed under the column headers, the list told from the tree by the headers no tree item is named (`#`, `Preview`, `Artwork`, `Track Title`) |
+| `link`, `link_on` | Ableton Link's state; on | the top bar's `LINK` drawn blue; clicked only when it is not — rekordbox keeps no setting for it |
+
+The fake rekordbox the commands are tested against (`drive::fake`) lays itself out as BlackWorld's
+does and has a real one's faults: a click that does not take, a dialog that comes up mid-way, a source
+signed out, a tree too long to show, a track the service has that the list shows only once refreshed.
+
+`zenj_screen` exposes all of it: the commands by name, and the primitives `read` and `look` (a region
+at full size), `click` at a point or on words named, `wheel`, `type` and `key`; `zenj screen
+'<json>'` runs the same acts from the command line.
+
+rekordbox's preferences are a plain XML file (`rekordbox6/rekordbox3.settings`, `<VALUE name="…"
+val="…"/>` lines) that ZenJ sets while rekordbox is closed (`rekordbox::settings`), as it puts its
+MIDI mapping in: stems on (`TrackSeparationEnable`, off on BlackWorld as found, which the stem
+fallback of §5.3 needs). Ableton Link's switch is not among them, so it is the screen's.
+
+For the browser in memory — where its source, its tree's selection and its list's rows are kept, so a
+night needs no screen at all — `zenj offsets find <class> [depth]` lists every global of rekordbox's
+pointing at a live object whose class's name holds the pattern, each laid out by its fields: the way
+the deck reader's chains were started (`browse::BrowseListManager`, `browse::BrowseTreeManager`,
+`BrowseMediaSelect`, `db::ListDataPlaylist`). zenj declares itself per-monitor DPI aware before it measures, draws or clicks a window: a
 process that is not is given windows scaled down by the display's scaling, and pictures their top
 left alone. OCR straightens a picture it finds skewed and gives its boxes in the straightened one, so
 each box is turned back by the angle it reports (`TextAngle`).

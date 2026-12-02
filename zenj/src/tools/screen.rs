@@ -8,6 +8,9 @@ use serde_json::{json, Value};
 use tokio::task;
 
 use super::{Answer, Dj, Tool};
+use crate::next::Source;
+use crate::rekordbox::screen::drive::ui::Screen as DriveScreen;
+use crate::rekordbox::screen::drive::{root, Drive, Fault};
 use crate::rekordbox::screen::input::{click, press, type_text, wheel, Key};
 use crate::rekordbox::screen::ocr::{recognize, Read};
 use crate::rekordbox::screen::pixels::{crop, Rect};
@@ -21,15 +24,18 @@ impl Tool for ScreenTool {
     fn definition() -> Value {
         json!({
             "name": Self::NAME,
-            "description": "rekordbox's screen on BlackWorld, read and worked for what MIDI and its memory do not reach (the Link button, the browser's sources and playlists, the search field). `read` gives the words on it, each with its box; `look` pictures it, or a part of it at full size; `click` clicks a point or the words named; `wheel` turns the mouse wheel at a point; `type` types text into the field at a point; `key` presses a key there. Points and boxes are the picture's pixels, rekordbox's windows together as they show. Clicks, the wheel and keys are real input: the pointer moves to the point for the click and back at once, and a point another window covers is refused.",
+            "description": "rekordbox's screen on BlackWorld, read and worked for what MIDI and its memory do not reach (the Link button, the browser's sources and playlists, the search field). The commands, each checked on the screen after it acts: `ready` (rekordbox up, no dialog in front), `dismiss` (close dialogs by Escape or a harmless button, never Exit), `source` (the browser on `source`: spotify or tidal), `open` (the `playlist` of `source` open), `refresh` (the source's lists read again), `rows` (the open list's rows), `select` (the row `text`, by `artist` too), `link` and `link_on` (Ableton Link's button, clicked only when off). The primitives: `read` gives the words on it, each with its box; `look` pictures it, or a part of it at full size; `click` clicks a point or the words named; `wheel` turns the mouse wheel at a point; `type` types text into the field at a point; `key` presses a key there. Points and boxes are the picture's pixels, rekordbox's windows together as they show. Clicks, the wheel and keys are real input: the pointer moves to the point for the click and back at once, and a point another window covers is refused.",
             "inputSchema": {"type": "object", "properties": {
-                "act": {"type": "string", "enum": ["read", "look", "click", "wheel", "type", "key"]},
+                "act": {"type": "string", "enum": ["ready", "dismiss", "source", "open", "refresh", "rows", "select", "link", "link_on", "read", "look", "click", "wheel", "type", "key"]},
+                "source": {"type": "string", "enum": ["spotify", "tidal"], "description": "For source, open and refresh: the service."},
+                "playlist": {"type": "string", "description": "For open: the playlist's name."},
+                "artist": {"type": "string", "description": "For select: the row's artist, to tell titles apart."},
                 "region": {"type": "object", "description": "For read and look: the part of the screen, {x, y, w, h}.", "properties": {
                     "x": {"type": "integer"}, "y": {"type": "integer"}, "w": {"type": "integer"}, "h": {"type": "integer"}
                 }},
                 "x": {"type": "integer"},
                 "y": {"type": "integer"},
-                "text": {"type": "string", "description": "For click: the words to click, as read (the first, top to bottom, or the `nth`). For type: the text typed."},
+                "text": {"type": "string", "description": "For click: the words to click, as read (the first, top to bottom, or the `nth`). For type: the text typed. For select: the row's title."},
                 "nth": {"type": "integer", "description": "For click by text: which of the places the words were read, from 1."},
                 "double": {"type": "boolean", "description": "For click: a double click."},
                 "notches": {"type": "integer", "description": "For wheel: notches turned, up when positive."},
@@ -75,9 +81,83 @@ fn lines(read: &Read) -> String {
         .join("\n")
 }
 
+/// The service `args` names in `source`: Spotify unless TIDAL.
+fn source_of(args: &Value) -> Source {
+    match args
+        .get("source")
+        .and_then(Value::as_str)
+        .map(str::to_lowercase)
+    {
+        Some(s) if s == "tidal" => Source::Tidal,
+        _ => Source::Spotify,
+    }
+}
+
+/// One of the higher commands (`rekordbox::screen::drive`), if `what` names
+/// one: its answer, or the fault that stopped it as an error.
+fn command(exe: &str, what: &str, args: &Value) -> Option<Answer> {
+    let mut d = Drive::new(DriveScreen::new(exe));
+    let text = |k: &str| {
+        args.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let done: Result<String, Fault> = match what {
+        "ready" => d
+            .ready()
+            .map(|v| format!("rekordbox ready: {} windows", v.windows.len())),
+        "dismiss" => d.dismiss().map(|t| match t.is_empty() {
+            true => "no dialog was in front".into(),
+            false => format!("closed: {}", t.join(", ")),
+        }),
+        "source" => d
+            .source(source_of(args))
+            .map(|_| format!("the browser is on {}", root(source_of(args)))),
+        "open" => {
+            let name = text("playlist");
+            d.open_playlist(source_of(args), &name).map(|n| match n {
+                Some(n) => format!("{name} is open: {n} tracks"),
+                None => format!("{name} is open"),
+            })
+        }
+        "refresh" => d
+            .refresh(source_of(args))
+            .map(|_| format!("{} refreshed", root(source_of(args)))),
+        "rows" => d.rows().map(|rows| {
+            rows.iter()
+                .map(|r| format!("{} — {} — {} BPM — {}", r.title, r.artist, r.bpm, r.time))
+                .collect::<Vec<_>>()
+                .join("\n")
+        }),
+        "select" => {
+            let artist = text("artist");
+            let artist = (!artist.is_empty()).then_some(artist.as_str());
+            d.select(&text("text"), artist).map(|r| {
+                format!(
+                    "selected {} — {} at {},{}",
+                    r.title, r.artist, r.at.x, r.at.y
+                )
+            })
+        }
+        "link" => d
+            .link()
+            .map(|on| format!("Link is {}", if on { "on" } else { "off" })),
+        "link_on" => d.link_on().map(|_| "Link is on".into()),
+        _ => return None,
+    };
+    Some(match done {
+        Ok(t) => Answer::ok(t),
+        Err(f) => Answer::error(f.to_string()),
+    })
+}
+
 /// The act `args` names, on the screen of the rekordbox running as `exe`.
 pub fn act(exe: &str, args: &Value) -> Result<Answer, String> {
     let what = args.get("act").and_then(Value::as_str).unwrap_or("");
+    if let Some(a) = command(exe, what, args) {
+        return Ok(a);
+    }
     let screen = capture(exe)?;
     let at_point = || point(args).ok_or_else(|| format!("{what} needs x and y"));
     match what {

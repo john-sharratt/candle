@@ -6,7 +6,7 @@
 //! desktop.
 
 /// A picture, four bytes a pixel, red first, rows top to bottom.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Shot {
     pub width: usize,
     pub height: usize,

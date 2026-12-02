@@ -6,9 +6,12 @@ dist/
 target/
 
 # keep records which promotion worked, and holds the stable and staged executables
+# and each release it unpacked (`release-<count>/`, about 1 GB each): none is a
+# build input, and the version stamp hashes every untracked file under a crate
 keep/state/
 keep/stable/
 keep/stage/
+keep/release-*/
 
 # the mcp app's MCP sessions
 mcp/state/

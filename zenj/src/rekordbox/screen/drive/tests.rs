@@ -1,0 +1,244 @@
+//! The commands against the fake rekordbox: every scenario of §6.4's list
+//! the screen covers, the faults among them — each command must end where it
+//! says or name what stopped it.
+
+use super::fake::{Dialog, Fake};
+use super::*;
+
+fn drive() -> Drive<Fake> {
+    Drive::new(Fake::new())
+}
+
+/// **A TIDAL playlist opens from the collection**: the source found on the
+/// strip, Tidal, My Collection and Playlists opened in turn, NYE Next open
+/// with its one track (§6.4 C17, D23, D32).
+#[test]
+fn a_tidal_playlist_opens_from_the_collection() {
+    let mut d = drive();
+    assert_eq!(d.open_playlist(Source::Tidal, "NYE Next"), Ok(Some(1)));
+    assert_eq!(d.ui.on, Some(Source::Tidal));
+    assert_eq!(d.ui.open.as_deref(), Some("NYE Next"));
+}
+
+/// **A Spotify playlist opens through Your Library** (D22).
+#[test]
+fn a_spotify_playlist_opens_through_your_library() {
+    let mut d = drive();
+    assert_eq!(d.open_playlist(Source::Spotify, "NYE 2027"), Ok(Some(1)));
+    assert_eq!(d.ui.open.as_deref(), Some("NYE 2027"));
+}
+
+/// **A source already on, or found before, costs no search** (C18): the
+/// second time, its icon is clicked at once.
+#[test]
+fn a_source_found_before_is_clicked_at_once() {
+    let mut d = drive();
+    d.source(Source::Tidal).unwrap();
+    let first = d.ui.clicks;
+    assert_eq!(d.source(Source::Tidal).map(|_| ()), Ok(()), "already on");
+    assert_eq!(d.ui.clicks, first, "nothing clicked");
+    d.ui.on = None;
+    d.source(Source::Tidal).unwrap();
+    assert_eq!(d.ui.clicks, first + 1, "its icon, remembered");
+}
+
+/// **A click that does not take is made again** (C19, I57): the first click
+/// on each of two icons and on a folder is lost; the playlist still opens.
+#[test]
+fn a_click_that_does_not_take_is_made_again() {
+    let mut d = drive();
+    d.ui.drop = 3;
+    assert_eq!(d.open_playlist(Source::Tidal, "NYE Next"), Ok(Some(1)));
+}
+
+/// **Clicks that never take are a fault, not a loop** (I57): every click
+/// lost, opening Link says so.
+#[test]
+fn clicks_that_never_take_are_a_fault() {
+    let mut d = drive();
+    d.ui.link = false;
+    d.ui.drop = u32::MAX;
+    assert_eq!(
+        d.link_on(),
+        Err(Fault::NoEffect("switching Link on".into()))
+    );
+}
+
+/// **A playlist below what shows is scrolled to** (D27): only four rows show.
+#[test]
+fn a_playlist_below_what_shows_is_scrolled_to() {
+    let mut d = drive();
+    d.ui.visible = 4;
+    assert_eq!(d.open_playlist(Source::Tidal, "NYE Next"), Ok(Some(1)));
+}
+
+/// **A playlist that is not there is named, not guessed** (D31).
+#[test]
+fn a_playlist_not_there_is_named() {
+    let mut d = drive();
+    assert_eq!(
+        d.open_playlist(Source::Tidal, "NYE Never"),
+        Err(Fault::NotFound(
+            "\"NYE Never\" in the browser's tree".into()
+        ))
+    );
+    assert_eq!(d.ui.open, None, "nothing opened on a guess");
+}
+
+/// **A source signed out says so** (C20).
+#[test]
+fn a_source_signed_out_says_so() {
+    let mut d = drive();
+    d.ui.signed_out = vec![Source::Spotify];
+    assert_eq!(
+        d.open_playlist(Source::Spotify, "NYE Next"),
+        Err(Fault::SignedOut("Spotify".into()))
+    );
+}
+
+/// **A strip with no such source is a fault** (C17).
+#[test]
+fn a_strip_without_the_source_is_a_fault() {
+    let mut d = drive();
+    d.ui.strip.retain(|s| *s != Some(Source::Tidal));
+    assert_eq!(
+        d.source(Source::Tidal).map(|_| ()),
+        Err(Fault::NotFound("the Tidal source's icon".into()))
+    );
+}
+
+/// **rekordbox not running, or still starting, is said** (A4, A5).
+#[test]
+fn not_running_or_starting_is_said() {
+    let mut d = drive();
+    d.ui.title = "welcom".into();
+    assert_eq!(d.ready().map(|_| ()), Err(Fault::Starting("welcom".into())));
+    d.ui.running = false;
+    assert!(matches!(d.ready(), Err(Fault::NotRunning(_))));
+}
+
+/// **A dialog in front is read, and closed by Escape** (A6, A7, I58).
+#[test]
+fn a_dialog_is_read_and_closed_by_escape() {
+    let mut d = drive();
+    d.ui.dialogs.push(Dialog::new(
+        "Update",
+        &["A new version is out"],
+        true,
+        &["Later"],
+    ));
+    assert_eq!(
+        d.ready().map(|_| ()),
+        Err(Fault::Dialog {
+            title: "Update".into(),
+            text: vec![
+                "Update".into(),
+                "A new version is out".into(),
+                "Later".into()
+            ]
+        })
+    );
+    assert_eq!(d.dismiss(), Ok(vec!["Update".to_string()]));
+    assert_eq!(d.open_playlist(Source::Tidal, "NYE Next"), Ok(Some(1)));
+}
+
+/// **A dialog Escape leaves is closed by a button that harms nothing**.
+#[test]
+fn a_dialog_is_closed_by_a_safe_button() {
+    let mut d = drive();
+    d.ui.dialogs.push(Dialog::new(
+        "Analysis",
+        &["Analysing 3 tracks"],
+        false,
+        &["OK"],
+    ));
+    assert_eq!(d.dismiss(), Ok(vec!["Analysis".to_string()]));
+    assert!(d.ui.dialogs.is_empty());
+}
+
+/// **A dialog whose only way out is Exit is left, and said** (A6): rekordbox
+/// is never quit to close a dialog.
+#[test]
+fn a_dialog_with_only_exit_is_left_and_said() {
+    let mut d = drive();
+    d.ui.dialogs.push(Dialog::new(
+        "Error",
+        &["Communication with rekordboxAgent failed."],
+        false,
+        &["Exit"],
+    ));
+    assert!(matches!(d.dismiss(), Err(Fault::Dialog { title, .. }) if title == "Error"));
+    assert_eq!(d.ui.dialogs.len(), 1, "Exit not pressed");
+}
+
+/// **A dialog that comes up mid-way stops the command** (I58): it comes up
+/// at the second click; the command says it, and does not click on.
+#[test]
+fn a_dialog_mid_way_stops_the_command() {
+    let mut d = drive();
+    d.ui.dialog_at_click = Some((
+        2,
+        Dialog::new("Sign in", &["Sign in to TIDAL"], true, &["Cancel"]),
+    ));
+    let r = d.open_playlist(Source::Tidal, "NYE Next");
+    assert!(
+        matches!(r, Err(Fault::Dialog { ref title, .. }) if title == "Sign in"),
+        "{r:?}"
+    );
+    let clicks = d.ui.clicks;
+    assert!(d.ready().is_err());
+    assert_eq!(d.ui.clicks, clicks);
+    d.dismiss().unwrap();
+    assert_eq!(
+        d.open_playlist(Source::Tidal, "NYE Next"),
+        Ok(Some(1)),
+        "and recovers"
+    );
+}
+
+/// **A refresh brings in what the service added** (E33): a track stocked
+/// through the API shows only after the source's refresh button.
+#[test]
+fn a_refresh_brings_in_what_the_service_added() {
+    let mut d = drive();
+    d.open_playlist(Source::Tidal, "NYE Next").unwrap();
+    d.ui.pending
+        .push(("NYE Next".into(), ("The Pact".into(), "Anyma".into())));
+    assert!(d.rows().unwrap().iter().all(|r| r.title != "The Pact"));
+    d.refresh(Source::Tidal).unwrap();
+    let rows = d.rows().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[1].title, "The Pact");
+}
+
+/// **A row is selected by its title and artist; one not there is said**
+/// (F38).
+#[test]
+fn a_row_is_selected_by_title_and_artist() {
+    let mut d = drive();
+    d.open_playlist(Source::Tidal, "NYE Next").unwrap();
+    let r = d.select("Voices In My Head", Some("Anyma")).unwrap();
+    assert_eq!(r.artist, "Anyma");
+    assert_eq!(d.ui.selected.as_deref(), Some("Voices In My Head"));
+    assert_eq!(
+        d.select("Voices In My Head", Some("Somebody Else"))
+            .map(|r| r.title),
+        Err(Fault::NotFound(
+            "the row \"Voices In My Head\" in the open list".into()
+        ))
+    );
+}
+
+/// **Link is switched on only when off** (H51): on, nothing is clicked; off,
+/// it is clicked once and checked lit.
+#[test]
+fn link_is_switched_on_only_when_off() {
+    let mut d = drive();
+    assert_eq!(d.link(), Ok(true));
+    d.link_on().unwrap();
+    assert_eq!(d.ui.clicks, 0);
+    d.ui.link = false;
+    d.link_on().unwrap();
+    assert!(d.ui.link);
+    assert_eq!(d.ui.clicks, 1);
+}

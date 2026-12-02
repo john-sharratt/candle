@@ -1,0 +1,441 @@
+//! A rekordbox for the commands' tests: the browser's strip, each source's
+//! tree, the open list, the top bar's LINK and modal dialogs, drawn as a
+//! reading and a picture laid out as rekordbox lays them out on BlackWorld —
+//! and the faults a real one has: a click that does not take, a dialog that
+//! comes up mid-way, a source signed out, a tree too long to show, a track
+//! the service has that the list shows only once refreshed.
+
+use std::collections::BTreeSet;
+
+use super::super::super::shot::Shot;
+use super::super::dialogs::Shown;
+use super::super::input::Key;
+use super::super::ocr::{union, Line, Read, Word};
+use super::super::pixels::Rect;
+use super::ui::{Ui, View};
+use crate::next::Source;
+
+const W: usize = 600;
+const H: usize = 1000;
+const STRIP_X: i32 = 29;
+const STRIP_Y: i32 = 607;
+const PITCH: i32 = 25;
+const TREE_X: i32 = 60;
+const TREE_Y: i32 = 600;
+const ROW: i32 = 19;
+const INDENT: i32 = 25;
+const HASH_X: i32 = 555;
+const TITLE_X: i32 = 977;
+const ARTIST_X: i32 = 1137;
+const LIST_Y: i32 = 658;
+const LIST_LEFT: i32 = HASH_X - 100;
+const LINK_AT: Rect = Rect::new(515, 74, 35, 11);
+const DIALOG_AT: Rect = Rect::new(800, 500, 866, 336);
+
+/// A line of `text` at (`x`, `y`), its words eight pixels a letter.
+fn line(text: &str, x: i32, y: i32) -> Line {
+    let mut words = Vec::new();
+    let mut at = x;
+    for w in text.split_whitespace() {
+        let width = 8 * w.chars().count() as i32;
+        words.push(Word {
+            text: w.into(),
+            at: Rect::new(at, y, width, 10),
+        });
+        at += width + 5;
+    }
+    Line {
+        text: text.into(),
+        at: union(&words.iter().map(|w| w.at).collect::<Vec<_>>()),
+        words,
+    }
+}
+
+/// A dialog in front of rekordbox.
+#[derive(Debug, Clone)]
+pub struct Dialog {
+    pub title: String,
+    pub says: Vec<String>,
+    /// Whether Escape closes it.
+    pub escape: bool,
+    pub buttons: Vec<String>,
+}
+
+impl Dialog {
+    pub fn new(title: &str, says: &[&str], escape: bool, buttons: &[&str]) -> Dialog {
+        Dialog {
+            title: title.into(),
+            says: says.iter().map(|s| s.to_string()).collect(),
+            escape,
+            buttons: buttons.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+}
+
+/// A playlist of a source: its name and its tracks, title and artist.
+type Playlist = (Source, String, Vec<(String, String)>);
+
+pub struct Fake {
+    pub running: bool,
+    pub title: String,
+    /// The strip's icons: the source each shows, or another view.
+    pub strip: Vec<Option<Source>>,
+    /// The source the browser is on; none, the collection.
+    pub on: Option<Source>,
+    pub expanded: BTreeSet<String>,
+    pub playlists: Vec<Playlist>,
+    /// Tracks the service has that the list shows once refreshed.
+    pub pending: Vec<(String, (String, String))>,
+    pub open: Option<String>,
+    pub focus: Option<String>,
+    pub selected: Option<String>,
+    pub dialogs: Vec<Dialog>,
+    /// A dialog that comes up at the given click.
+    pub dialog_at_click: Option<(u32, Dialog)>,
+    /// How many clicks to come do not take.
+    pub drop: u32,
+    pub link: bool,
+    pub signed_out: Vec<Source>,
+    /// How many tree rows show; the rest are scrolled to.
+    pub visible: usize,
+    pub scroll: usize,
+    pub clicks: u32,
+}
+
+impl Fake {
+    /// rekordbox on its collection: the strip of BlackWorld's (Collection,
+    /// Playlists, Spotify, TIDAL, …), Spotify's Your Library and TIDAL's
+    /// playlists holding a few lists, NYE Next among them.
+    pub fn new() -> Fake {
+        let nye = vec![("Voices In My Head".to_string(), "Anyma".to_string())];
+        Fake {
+            running: true,
+            title: "rekordbox".into(),
+            strip: vec![
+                None,
+                None,
+                None,
+                Some(Source::Spotify),
+                None,
+                None,
+                Some(Source::Tidal),
+                None,
+            ],
+            on: None,
+            expanded: BTreeSet::new(),
+            playlists: vec![
+                (
+                    Source::Spotify,
+                    "NYE 2027".into(),
+                    vec![("Odyssey".into(), "Alfa Romero".into())],
+                ),
+                (Source::Spotify, "NYE Next".into(), nye.clone()),
+                (Source::Tidal, "Warm Up".into(), vec![]),
+                (Source::Tidal, "NYE Next".into(), nye),
+            ],
+            pending: Vec::new(),
+            open: None,
+            focus: None,
+            selected: None,
+            dialogs: Vec::new(),
+            dialog_at_click: None,
+            drop: 0,
+            link: true,
+            signed_out: Vec::new(),
+            visible: 30,
+            scroll: 0,
+            clicks: 0,
+        }
+    }
+
+    /// The tree as it stands open: each row's depth and name.
+    fn rows(&self) -> Vec<(i32, String)> {
+        let open = |n: &str| self.expanded.contains(n);
+        let mut out = Vec::new();
+        let lists = |s: Source, depth: i32, out: &mut Vec<(i32, String)>| {
+            for (src, name, _) in &self.playlists {
+                if *src == s {
+                    out.push((depth, name.clone()));
+                }
+            }
+        };
+        match self.on {
+            None => {
+                out.push((0, "Collection".into()));
+                out.push((1, "All".into()));
+            }
+            Some(Source::Spotify) => {
+                out.push((0, "Spotify".into()));
+                if !self.signed_out.contains(&Source::Spotify) && open("Spotify") {
+                    out.push((1, "Your Library".into()));
+                    if open("Your Library") {
+                        lists(Source::Spotify, 2, &mut out);
+                    }
+                }
+            }
+            Some(Source::Tidal) => {
+                out.push((0, "Tidal".into()));
+                if open("Tidal") {
+                    out.push((1, "Search Tracks".into()));
+                    out.push((1, "My Collection".into()));
+                    if open("My Collection") {
+                        out.push((2, "Tracks".into()));
+                        out.push((2, "Playlists".into()));
+                        if open("Playlists") {
+                            lists(Source::Tidal, 3, &mut out);
+                        }
+                    }
+                    out.push((1, "Recommend".into()));
+                }
+            }
+        }
+        out
+    }
+
+    /// The rows showing, with where each is.
+    fn showing(&self) -> Vec<(i32, i32, String)> {
+        self.rows()
+            .into_iter()
+            .skip(self.scroll)
+            .take(self.visible)
+            .enumerate()
+            .map(|(i, (d, n))| (TREE_X + d * INDENT, TREE_Y + i as i32 * ROW, n))
+            .collect()
+    }
+
+    fn tracks(&self) -> Vec<(String, String)> {
+        let Some(open) = &self.open else {
+            return Vec::new();
+        };
+        self.playlists
+            .iter()
+            .find(|(s, n, _)| Some(*s) == self.on && n == open)
+            .map(|p| p.2.clone())
+            .unwrap_or_default()
+    }
+
+    fn picture(&self) -> Shot {
+        let mut rgba = [18u8, 18, 18, 255].repeat(W * H);
+        let mut fill = |r: Rect, rgb: [u8; 3]| {
+            for y in r.y.max(0)..(r.y + r.h).min(H as i32) {
+                for x in r.x.max(0)..(r.x + r.w).min(W as i32) {
+                    let p = (y as usize * W + x as usize) * 4;
+                    rgba[p..p + 3].copy_from_slice(&rgb);
+                }
+            }
+        };
+        for i in 0..self.strip.len() as i32 {
+            fill(
+                Rect::new(STRIP_X - 8, STRIP_Y + i * PITCH - 8, 16, 16),
+                [220, 220, 220],
+            );
+        }
+        let label = match self.link {
+            true => [59, 130, 246],
+            false => [150, 150, 150],
+        };
+        fill(Rect::new(LINK_AT.x, LINK_AT.y + 3, LINK_AT.w, 5), label);
+        Shot {
+            width: W,
+            height: H,
+            rgba,
+        }
+    }
+
+    fn read(&self) -> Read {
+        let mut lines = vec![
+            line("PERFORMANCE", 30, 78),
+            line("LINK", LINK_AT.x, LINK_AT.y),
+        ];
+        let signed_out = self.on.is_some_and(|s| self.signed_out.contains(&s));
+        for (x, y, n) in self.showing() {
+            let root = x == TREE_X && self.on.is_some();
+            let text = match root && self.expanded.contains(&n) {
+                true => format!("V {n}"),
+                false => n.clone(),
+            };
+            lines.push(line(&text, x, y));
+            if root && signed_out {
+                lines.push(line("Log in", 390, y));
+            }
+        }
+        let title = match (&self.open, self.on) {
+            (Some(o), _) => format!("{o} ({} Tracks)", self.tracks().len()),
+            (None, Some(s)) => super::root(s).to_string(),
+            (None, None) => "Collection (2 Tracks)".into(),
+        };
+        lines.push(line(&title, 480, 614));
+        lines.push(line("#", HASH_X, 639));
+        lines.push(line("Preview", 627, 639));
+        lines.push(line("Track Title", TITLE_X, 639));
+        lines.push(line("Artist", ARTIST_X, 639));
+        for (i, (t, a)) in self.tracks().iter().enumerate() {
+            let y = LIST_Y + i as i32 * ROW;
+            lines.push(line(t, TITLE_X, y));
+            lines.push(line(a, ARTIST_X, y));
+        }
+        // A dialog hides what lies behind it.
+        if !self.dialogs.is_empty() {
+            let d = DIALOG_AT;
+            lines.retain(|l| {
+                l.at.x + l.at.w < d.x
+                    || l.at.x > d.x + d.w
+                    || l.at.y + l.at.h < d.y
+                    || l.at.y > d.y + d.h
+            });
+        }
+        for d in &self.dialogs {
+            lines.push(line(&d.title, DIALOG_AT.x + 400, DIALOG_AT.y + 20));
+            for (i, s) in d.says.iter().enumerate() {
+                lines.push(line(s, DIALOG_AT.x + 100, DIALOG_AT.y + 70 + 30 * i as i32));
+            }
+            for (i, b) in d.buttons.iter().enumerate() {
+                lines.push(line(
+                    b,
+                    DIALOG_AT.x + 300 + 150 * i as i32,
+                    DIALOG_AT.y + 290,
+                ));
+            }
+        }
+        Read { lines }
+    }
+
+    fn windows(&self) -> Vec<Shown> {
+        let mut out: Vec<Shown> = self
+            .dialogs
+            .iter()
+            .rev()
+            .map(|d| Shown {
+                title: d.title.clone(),
+                class: "JUCE".into(),
+                at: DIALOG_AT,
+            })
+            .collect();
+        out.push(Shown {
+            title: self.title.clone(),
+            class: "JUCE".into(),
+            at: Rect::new(0, 0, 2575, 1388),
+        });
+        out
+    }
+
+    /// What a click at (`x`, `y`) does, when it takes.
+    fn act(&mut self, x: i32, y: i32) {
+        if let Some(d) = self.dialogs.last() {
+            let hit = d.buttons.iter().enumerate().find(|(i, b)| {
+                let r = line(b, DIALOG_AT.x + 300 + 150 * *i as i32, DIALOG_AT.y + 290).at;
+                x >= r.x && x <= r.x + r.w && (y - r.y).abs() <= 8
+            });
+            if hit.is_some() {
+                self.dialogs.pop();
+            }
+            return;
+        }
+        if (x - STRIP_X).abs() <= 10 {
+            for (i, s) in self.strip.clone().into_iter().enumerate() {
+                if (y - (STRIP_Y + i as i32 * PITCH)).abs() <= 10 {
+                    self.on = s;
+                    self.open = None;
+                    self.focus = None;
+                    self.scroll = 0;
+                }
+            }
+            return;
+        }
+        if (x - (LIST_LEFT - 22)).abs() <= 10 && (y - (TREE_Y + 5)).abs() <= 8 {
+            let on = self.on;
+            for (list, track) in std::mem::take(&mut self.pending) {
+                if let Some(p) = self
+                    .playlists
+                    .iter_mut()
+                    .find(|(s, n, _)| Some(*s) == on && *n == list)
+                {
+                    p.2.push(track);
+                }
+            }
+            return;
+        }
+        if (x - LINK_AT.x - LINK_AT.w / 2).abs() <= 20 && (y - LINK_AT.y - 5).abs() <= 8 {
+            self.link = !self.link;
+            return;
+        }
+        if x >= TITLE_X - 10 {
+            for (i, (t, _)) in self.tracks().iter().enumerate() {
+                if (y - (LIST_Y + i as i32 * ROW + 5)).abs() <= 8 {
+                    self.selected = Some(t.clone());
+                }
+            }
+            return;
+        }
+        for (rx, ry, n) in self.showing() {
+            if (y - (ry + 5)).abs() <= 8 && x >= rx - 20 && x <= rx + 300 {
+                self.focus = Some(n.clone());
+                if self
+                    .playlists
+                    .iter()
+                    .any(|(s, p, _)| Some(*s) == self.on && *p == n)
+                {
+                    self.open = Some(n);
+                }
+            }
+        }
+    }
+}
+
+impl Ui for Fake {
+    fn look(&mut self) -> Result<View, String> {
+        if !self.running {
+            return Err("rekordbox is not running".into());
+        }
+        Ok(View {
+            shot: self.picture(),
+            read: self.read(),
+            windows: self.windows(),
+            origin: (0, 0),
+        })
+    }
+
+    fn click(&mut self, x: i32, y: i32) -> Result<(), String> {
+        self.clicks += 1;
+        if self.drop > 0 {
+            self.drop -= 1;
+        } else {
+            self.act(x, y);
+        }
+        if let Some((n, _)) = &self.dialog_at_click {
+            if *n == self.clicks {
+                let (_, d) = self.dialog_at_click.take().expect("checked");
+                self.dialogs.push(d);
+            }
+        }
+        Ok(())
+    }
+
+    fn key(&mut self, x: i32, y: i32, key: Key) -> Result<(), String> {
+        self.click(x, y)?;
+        match key {
+            Key::Escape => {
+                if self.dialogs.last().is_some_and(|d| d.escape) {
+                    self.dialogs.pop();
+                }
+            }
+            Key::Right if self.dialogs.is_empty() => {
+                if let Some(f) = self.focus.clone() {
+                    self.expanded.insert(f);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn wheel(&mut self, x: i32, _y: i32, notches: i32) -> Result<(), String> {
+        if x < LIST_LEFT {
+            let max = self.rows().len().saturating_sub(self.visible);
+            self.scroll = (self.scroll as i32 - notches).clamp(0, max as i32) as usize;
+        }
+        Ok(())
+    }
+
+    fn wait(&mut self, _ms: u64) {}
+}
