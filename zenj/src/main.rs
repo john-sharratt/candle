@@ -206,6 +206,20 @@ enum OffsetsCmd {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+    /// The heap's places holding the `i32`s `values` (comma-separated, one
+    /// after another), narrowed after each `every` milliseconds to those
+    /// holding the next `then` — for a hand or a click on the screen to
+    /// change between — and said with the objects they lie in.
+    Narrow {
+        #[arg(long)]
+        values: String,
+        #[arg(long)]
+        then: Vec<String>,
+        #[arg(long, default_value_t = 12000)]
+        every: u64,
+        #[arg(long, default_value_t = 20_000_000)]
+        limit: usize,
+    },
     /// Who in rekordbox's heap points at `address` (hex), each with the
     /// object it lies in.
     Refs {
@@ -443,6 +457,34 @@ fn offsets_cmd(config: &Config, cmd: OffsetsCmd) -> anyhow::Result<()> {
                 for r in heap::words(&process, at as u64, 5) {
                     lines.push(format!("  ← {r:#x} {}", owner_line(&process, r)));
                 }
+            }
+            lines
+        }
+        OffsetsCmd::Narrow {
+            values,
+            then,
+            every,
+            limit,
+        } => {
+            let process = MemProcess::open(EXE).map_err(|e| anyhow!(e.to_string()))?;
+            let parse = |s: &str| -> anyhow::Result<Vec<u8>> {
+                let v = s
+                    .split(',')
+                    .map(|x| x.trim().parse::<i32>())
+                    .collect::<Result<Vec<i32>, _>>()
+                    .map_err(|e| anyhow!("{s}: {e}"))?;
+                Ok(heap::i32s(&v))
+            };
+            let mut at = heap::places(&process, &parse(&values)?, limit);
+            let mut lines = vec![format!("{values}: {} places", at.len())];
+            for next in &then {
+                eprintln!("narrow: {} places; next look in {every} ms", at.len());
+                thread::sleep(Duration::from_millis(every));
+                at = heap::narrow(&process, &at, &parse(next)?);
+                lines.push(format!("then {next}: {} places", at.len()));
+            }
+            for a in at.iter().take(50) {
+                lines.push(format!("{a:#x} {}", owner_line(&process, *a)));
             }
             lines
         }
