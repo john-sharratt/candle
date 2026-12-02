@@ -55,13 +55,14 @@ use zenj::bus::{music_answer, Bus, Music};
 use zenj::conductor::{Command, Conductor, State as ConductorState};
 use zenj::config::Config;
 use zenj::control::Control;
+use zenj::deck::browse::Browse;
 use zenj::deck::find::{data_areas, find};
 use zenj::deck::lamps::{Feedback, Outputs};
 use zenj::deck::map::{fields, map};
 use zenj::deck::memory::{Memory as _, Process as MemProcess};
 use zenj::deck::offsets::{self, Offsets};
 use zenj::deck::probe::{changes, take};
-use zenj::deck::reader::{self, EXE};
+use zenj::deck::reader::{self, Published, EXE};
 use zenj::deck::rtti::class_of;
 use zenj::deck::{Known, Snapshot, Tracks};
 use zenj::events::{Events, Kind};
@@ -796,6 +797,7 @@ fn night(config: Config) -> anyhow::Result<()> {
 
     // The deck reader, which also says whether rekordbox runs.
     let snapshot = Arc::new(ArcSwap::from_pointee(Snapshot::blind("not read yet")));
+    let browser: Arc<ArcSwap<Option<Browse>>> = Arc::new(ArcSwap::from_pointee(None));
     let rekordbox_running = Arc::new(AtomicBool::new(false));
     let off = offsets_of(&config)?;
     let shipped = offsets::parse(OFFSETS).map_err(|e| anyhow!(e))?;
@@ -817,16 +819,15 @@ fn night(config: Config) -> anyhow::Result<()> {
     )));
     {
         let tracks: Arc<dyn Tracks + Send + Sync> = known.clone();
-        let (snap, running, stop, decks, lamps) = (
-            snapshot.clone(),
-            rekordbox_running.clone(),
-            stop.clone(),
-            config.rekordbox.decks,
-            feedback.clone(),
-        );
+        let out = Published {
+            snapshot: snapshot.clone(),
+            browse: browser.clone(),
+            running: rekordbox_running.clone(),
+        };
+        let (stop, decks, lamps) = (stop.clone(), config.rekordbox.decks, feedback.clone());
         thread::Builder::new()
             .name("zenj-deck-reader".into())
-            .spawn(move || reader::run(off, decks, tracks, lamps, snap, running, stop))?;
+            .spawn(move || reader::run(off, decks, tracks, lamps, out, stop))?;
     }
 
     // The hands: the FLX4 observed, the virtual controller opened.
@@ -891,6 +892,7 @@ fn night(config: Config) -> anyhow::Result<()> {
             touches: touch_rx,
             commands: cmd_rx,
             snapshot: snapshot.clone(),
+            browse: browser.clone(),
             state: conductor_state.clone(),
             events: events.clone(),
             hands: Hands::new(config.midi.combos.clone()),
@@ -1129,6 +1131,8 @@ async fn serve(
         next: nye_next,
         exe: EXE.to_string(),
         source: config.rekordbox.source,
+        placed: Arc::new(AtomicBool::new(false)),
+        stocked: Arc::new(Mutex::new(None)),
         prepared: Arc::new(Mutex::new(None)),
         preparing: Arc::new(AtomicBool::new(false)),
         landing,

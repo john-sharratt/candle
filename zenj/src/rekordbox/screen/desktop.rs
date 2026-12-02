@@ -140,7 +140,10 @@ pub use windows_desktop::{real_pixels, windows_of};
 pub fn capture(exe: &str) -> Result<Screen, String> {
     use super::super::process::id_of;
     use super::super::shot::picture;
+    use super::session::present;
     let pid = id_of(exe).ok_or("rekordbox is not running")?;
+    // A picture of a session not drawn is an old frame passed off as now.
+    present()?;
     let mut drawn = Vec::new();
     for (hwnd, r) in windows_of(pid).into_iter().rev() {
         drawn.push((r, picture(hwnd)?));

@@ -105,6 +105,10 @@ windows-sys  = { version = "0.59", features = [
     "Win32_UI_HiDpi",
     # Where Windows MIDI Services' API is loaded from (`midi::service::sdk`).
     "Win32_System_LibraryLoader",
+    # Whether rekordbox's screen is drawn: the session connected, its desktop
+    # unlocked (`rekordbox::screen::session`).
+    "Win32_System_RemoteDesktop",
+    "Win32_System_StationsAndDesktops",
 ] }
 
 [target.'cfg(windows)'.build-dependencies]

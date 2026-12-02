@@ -15,6 +15,7 @@
 //! | [`find`] | a reference picture found in rekordbox's |
 //! | [`input`] | clicks, the wheel, text and keys, as real input |
 //! | [`pixels`] | crops, enlargement, brightness, PNG references |
+//! | [`session`] | whether the screen is drawn and takes input: connected, unlocked |
 
 pub mod desktop;
 pub mod dialogs;
@@ -23,6 +24,7 @@ pub mod find;
 pub mod input;
 pub mod ocr;
 pub mod pixels;
+pub mod session;
 
 pub use desktop::{capture, Screen};
 pub use pixels::Rect;

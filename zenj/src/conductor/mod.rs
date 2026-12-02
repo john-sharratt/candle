@@ -1,6 +1,7 @@
 //! The conductor (§2, §6): the per-beat loop. It runs the armed plan through
-//! the virtual controller, loads tracks and confirms them through the deck
-//! reader, fires samples on the beat, hands the mixer back without a jump,
+//! the virtual controller, loads tracks — the browser steered by what its
+//! memory says — and confirms them through the deck reader, fires samples on
+//! the beat, hands the mixer back without a jump,
 //! and every bar asks the watchdog whether Automix must take over. It never
 //! calls a model and never waits on the network: it reads the reader's latest
 //! snapshot, the hands' touches and the brain's commands, each from a queue.
@@ -33,6 +34,7 @@ use self::loader::{Load, Step};
 use self::runner::{Runner, Send};
 use self::watchdog::{fault, Watched};
 use crate::control::{Button, Control};
+use crate::deck::browse::Browse;
 use crate::deck::Snapshot;
 use crate::events::{Events, Kind};
 use crate::hands::{Change, Hands, Holder};
@@ -60,7 +62,8 @@ pub enum Quant {
 pub enum Command {
     /// Run `plan` from the playing deck's next steps.
     Arm(Plan),
-    /// Load `track` to `deck` and confirm it.
+    /// Load `track` to `deck` from *NYE Next*, where the browser's tree was
+    /// left, and confirm it.
     Load { deck: u8, track: TrackId },
     /// The grid and length of the track on each deck, for the beat and the
     /// watchdog.
@@ -83,6 +86,8 @@ pub struct State {
     pub loading: Option<String>,
     /// The deck each confirmed load put its track on.
     pub loaded: Vec<(u8, TrackId)>,
+    /// The track whose last load failed, until another load is asked for.
+    pub failed: Option<TrackId>,
     pub automix: bool,
     pub fault: Option<String>,
     /// Whether the virtual controller's port is open.
@@ -96,6 +101,8 @@ pub struct Conductor {
     pub touches: Consumer<Touch>,
     pub commands: Receiver<Command>,
     pub snapshot: Arc<ArcSwap<Snapshot>>,
+    /// rekordbox's browser, as the deck reader last read it.
+    pub browse: Arc<ArcSwap<Option<Browse>>>,
     pub state: Arc<ArcSwap<State>>,
     pub events: Arc<Events>,
     pub hands: Hands,
@@ -206,7 +213,10 @@ impl Conductor {
                     Ok(Command::Load { deck, track }) => {
                         let line = format!("{track} to deck {deck}");
                         load = Some(Load::new(deck, track));
-                        self.publish(|s| s.loading = Some(line));
+                        self.publish(|s| {
+                            s.loading = Some(line);
+                            s.failed = None;
+                        });
                     }
                     Ok(Command::Tracks(t)) => tracks = t,
                     Ok(Command::Hand(m)) => {
@@ -262,7 +272,8 @@ impl Conductor {
             }
 
             if let Some(l) = load.as_mut() {
-                match l.step(Instant::now(), &snap) {
+                let browse = self.browse.load();
+                match l.step(Instant::now(), &snap, browse.as_ref().as_ref()) {
                     Step::Press(buttons) => {
                         let sends: Vec<Send> = buttons.into_iter().map(Send::Press).collect();
                         self.send(&sends);
@@ -282,8 +293,10 @@ impl Conductor {
                     Step::Failed(why) => {
                         self.events
                             .push(Kind::Fault, format!("a load failed: {why}"));
+                        let track = l.track.clone();
                         self.publish(|s| {
                             s.loading = None;
+                            s.failed = Some(track);
                             s.fault = Some(why);
                         });
                         load = None;
