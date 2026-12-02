@@ -9,12 +9,14 @@
 //! - [`scale`]: the scale bytes.
 //! - [`record`]: the 256-byte record and a stamped history.
 //! - [`capture`]: a token's record from its Q, the capture kernel's reference.
+//! - [`gpu_capture`]: the capture kernel's launcher.
 //! - [`probe`]: a probe token's int8 rows, live or stored.
 //! - [`dot`]: the scan's readings, its kernels' reference.
 
 pub mod capture;
 pub mod derive;
 pub mod dot;
+pub mod gpu_capture;
 pub mod models;
 pub mod params;
 pub mod probe;

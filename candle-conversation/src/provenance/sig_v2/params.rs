@@ -141,8 +141,9 @@ impl SigParams {
                 return Some(format!("layer {l}'s order has {} places", order.len()));
             }
         }
-        if !(self.tau.is_finite() && self.tau > 0.0) {
-            return Some(format!("τ {} is not positive", self.tau));
+        // The capture compares integer sums, with τ in quarters.
+        if !(self.tau.is_finite() && self.tau > 0.0 && (self.tau * 4.0).fract() == 0.0) {
+            return Some(format!("τ {} is not a positive multiple of ¼", self.tau));
         }
         None
     }

@@ -454,8 +454,27 @@ Today it reads one sub-band's Q from an R16 chunk and writes a u64 of signs per 
   - `Σ|q|` per dim group, into 16 KB of shared memory (128 groups × 32 tokens);
   - the level bits against the layer mean;
   - each head's RMS `S_{l,h}` per token, to scratch.
-- **Pass 2** runs one thread per token. It computes `G = √(mean_{l,h} S_{l,h}²)`, then writes the
-  header: `e_G`, the six `e_{l,h}` and the token id.
+- **Pass 2 runs on the host, at seal** (`sig_v2::capture::assemble`). It computes
+  `G = √(mean_{l,h} S_{l,h}²)`, then writes the header: `e_G`, the six `e_{l,h}` and the token id.
+  - A block's parts come from two places: the kernel reading a block still native, and the
+    parts the gap saved for a block it converted (§9.1a).
+  - Joining them is a few float operations a token, off the decode loop, on parts already on the
+    host.
+
+**Deterministic, bit for bit with the CPU reference** (`prov_sig_layer.cu`, `sig_v2::capture`):
+- **A level compares integer sums.** Each |q| is rounded to a multiple of 2⁻¹², and τ is held in
+  quarters, so the device's order of addition cannot move a bit.
+- **A head's sum of squares is taken a palette band at a time** and the bands added in order, with
+  no fused multiply-add.
+- The kernel's parity test checks every byte of every part against the reference on Qwen4Exp's
+  own orders (`gpu_capture::tests`).
+
+### 9.1a The gap
+
+The gap converts a block's R16 bands before seal, and Q lives inside them. So for a job on a signed
+layer, the gap runs the same kernel before its convert and keeps the 88-byte layer parts on the
+host for the catch-up to hand to the installed chunk, as it keeps the sign bits today. A job on a
+layer that is not signed captures nothing.
 
 The model's importance order (dim → place) is in constant memory. Reordering costs nothing: each
 dim's sign and level are written to its place. The reads are the same as today, plus about two

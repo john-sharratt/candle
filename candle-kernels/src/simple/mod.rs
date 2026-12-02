@@ -67,6 +67,11 @@ pub mod image_rope_rows;
 // Provenance sign(Q) bit-pack: GPU read+sign+pack, one launch for all layers
 pub mod prov_sign_pack;
 
+/// A signed layer's part of every token's version-2 provenance signature:
+/// signs at the model's places, level bits and head RMS, one launch for every
+/// (block, signed layer).
+pub mod prov_sig_layer;
+
 // KV tier-migration scatter/gather (kv_pack / kv_unpack primitive)
 pub mod kv_migrate;
 
