@@ -186,6 +186,9 @@ pub fn show(me: &str, t: &Thread, mapped: Option<&str>, limit: usize) -> String 
                 Some(Origin::Discord { message, channel }) => {
                     format!("discord {message} in {channel}")
                 }
+                Some(Origin::Voice { guild, channel }) => {
+                    format!("voice call in {channel} of {guild}")
+                }
                 None => "world".into(),
             };
             let reached = match (m.from == me, m.seq <= told) {

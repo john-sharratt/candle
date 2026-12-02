@@ -11,6 +11,7 @@
 //! room, so queued turns do not take the ground that guest is waiting for.
 
 use super::*;
+use crate::guest::duty::duty;
 
 /// How long prefill throughput must be COMPLETELY silent (no forward
 /// completing) under surviving VRAM pressure before the promote path halves
@@ -245,6 +246,8 @@ impl Scheduler {
             }
             return;
         };
+        // The pass is priced at the card's share a realtime guest leaves now.
+        rate.set_duty(duty());
         let t_setup = Instant::now();
         let mut pass = AdmitPass::new(self);
         let setup = t_setup.elapsed();
