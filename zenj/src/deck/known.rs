@@ -44,8 +44,11 @@ const SPOTIFY: &str = "spotify:track:";
 
 impl Tracks for Known {
     /// The track whose audio file is `path`: a Spotify stream's by its id in
-    /// ZenJ's library; a file's by its analysis file, which rekordbox's
-    /// library names, and ZenJ's library or rekordbox's collection the track.
+    /// ZenJ's library; otherwise by its analysis file, which rekordbox's
+    /// library names — ZenJ's library's track holding that analysis, else the
+    /// one that is the same song by title and artist (a stream rekordbox
+    /// knows by another id), with rekordbox's grid, else rekordbox's own
+    /// track.
     fn by_path(&self, path: &str) -> Option<(TrackId, Grid)> {
         if let Some(id) = path.strip_prefix(SPOTIFY) {
             if let Some(t) = self.library.by_spotify(id) {
@@ -53,9 +56,16 @@ impl Tracks for Known {
             }
         }
         let key = self.collection.anlz_of(path)?;
+        if let Some(t) = self.library.by_anlz(&key) {
+            return Some(t);
+        }
+        // rekordbox's own row of the stream, named by title and artist
+        // until the library's analysis pass has recorded its analysis file.
+        let theirs = self.collection.profile(&key)?;
         self.library
-            .by_anlz(&key)
-            .or_else(|| self.collection.profile(&key).map(|p| (p.id, p.grid)))
+            .named(&theirs.title, &theirs.artist_line())
+            .map(|(id, _)| (id, theirs.grid))
+            .or(Some((theirs.id, theirs.grid)))
     }
 }
 

@@ -167,19 +167,23 @@ enum OffsetsCmd {
         depth: usize,
     },
     /// What moves in the object at the global `global` (hex, from the
-    /// module's base), through the field offsets `hops` (hex), and in the
-    /// objects it points to `depth` deep, as `press` is sent `times` over
-    /// MIDI (rekordbox running): `offsets probe 05F38738 238 --press
-    /// browser.down`.
+    /// module's base; `@<hex>` for an object's own address), through the
+    /// field offsets `hops` (hex), and in the objects it points to `depth`
+    /// deep, as `press` is sent `times` over MIDI — or, with no press, as
+    /// `every` milliseconds pass `times` over, for a hand or a click on the
+    /// screen to act between (rekordbox running): `offsets probe 05F38738
+    /// 238 --press browser.down`.
     Probe {
         global: String,
         hops: Vec<String>,
         #[arg(long)]
-        press: String,
+        press: Option<String>,
         #[arg(long, default_value_t = 3)]
         times: usize,
         #[arg(long, default_value_t = 1)]
         depth: usize,
+        #[arg(long, default_value_t = 5000)]
+        every: u64,
     },
     /// Every C++ class of rekordbox's executable whose name holds
     /// `pattern`, with its vtables' RVAs and their offsets into an object.
@@ -474,14 +478,19 @@ fn offsets_cmd(config: &Config, cmd: OffsetsCmd) -> anyhow::Result<()> {
             press,
             times,
             depth,
+            every,
         } => {
             let process = MemProcess::open(EXE).map_err(|e| anyhow!(e.to_string()))?;
             let hex = |s: &str| {
                 usize::from_str_radix(s.trim_start_matches("0x"), 16)
                     .map_err(|e| anyhow!("{s} is no hex offset: {e}"))
             };
-            let slot = process.base() + hex(&global)?;
-            let mut obj = process.read_u64(slot).map_err(|e| anyhow!(e.to_string()))? as usize;
+            let mut obj = match global.strip_prefix('@') {
+                Some(at) => hex(at)?,
+                None => process
+                    .read_u64(process.base() + hex(&global)?)
+                    .map_err(|e| anyhow!(e.to_string()))? as usize,
+            };
             for h in &hops {
                 obj = process
                     .read_u64(obj + hex(h)?)
@@ -489,13 +498,25 @@ fn offsets_cmd(config: &Config, cmd: OffsetsCmd) -> anyhow::Result<()> {
             }
             let class = class_of(&process, obj).unwrap_or_else(|| "-".into());
             let mut series = vec![take(&process, obj, depth)];
-            for _ in 0..times {
-                send(config, &press, None)?;
-                thread::sleep(Duration::from_millis(PROBE_SETTLE_MS));
+            for i in 0..times {
+                match &press {
+                    Some(p) => {
+                        send(config, p, None)?;
+                        thread::sleep(Duration::from_millis(PROBE_SETTLE_MS));
+                    }
+                    None => {
+                        eprintln!("probe: taken {}; next in {every} ms", i + 1);
+                        thread::sleep(Duration::from_millis(every));
+                    }
+                }
                 series.push(take(&process, obj, depth));
             }
+            let how = match &press {
+                Some(p) => format!("{p} sent {times} times"),
+                None => format!("taken {} times, {every} ms apart", times + 1),
+            };
             let mut lines = vec![format!(
-                "{obj:#x} {class}: {} objects, {press} sent {times} times",
+                "{obj:#x} {class}: {} objects, {how}",
                 series[0].objects.len()
             )];
             lines.extend(changes(&series));

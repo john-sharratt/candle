@@ -38,6 +38,23 @@ pub fn normal(s: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Whether rekordbox's row — `title` by the artists named in `artist` — is
+/// the track `ours`, titled `our_title` by `our_artists`: the same title
+/// once normalized, and one of ours named among the row's artists. What a
+/// Spotify stream is matched by, as rekordbox and Spotify's Web API give the
+/// same song different track ids (BlackWorld, 2026-12-03: `05y9EY…` and
+/// `7pS1ts9…` for one recording).
+pub fn same_song(title: &str, artist: &str, our_title: &str, our_artists: &[String]) -> bool {
+    let theirs = normal(artist);
+    let t = normal(title);
+    !t.is_empty()
+        && t == normal(our_title)
+        && our_artists
+            .iter()
+            .map(|a| normal(a))
+            .any(|a| !a.is_empty() && theirs.contains(&a))
+}
+
 /// Whether `t` is `w`: some artist in common, the titles one within the
 /// other, and the lengths within the slack when both are known.
 pub fn agrees(w: &Wanted, t: &Track) -> bool {
@@ -123,6 +140,33 @@ mod tests {
             bpm: None,
             key: None,
         }
+    }
+
+    /// **rekordbox's row is our track by title and an artist named among
+    /// its artists**, whatever ids the two give it; another artist's song of
+    /// the same title is not.
+    #[test]
+    fn a_row_is_our_song_by_title_and_artist() {
+        let ours = vec!["Anyma".to_string(), "Argy".to_string()];
+        assert!(same_song(
+            "Voices In My Head",
+            "Anyma, Argy, Son of Son",
+            "Voices In My Head",
+            &ours
+        ));
+        assert!(same_song(
+            "The Pact - Extended Mix",
+            "Anyma",
+            "The Pact",
+            &["Anyma".into()]
+        ));
+        assert!(!same_song(
+            "Voices In My Head",
+            "Someone Else",
+            "Voices In My Head",
+            &ours
+        ));
+        assert!(!same_song("", "Anyma", "", &ours));
     }
 
     #[test]
