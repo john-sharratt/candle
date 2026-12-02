@@ -1,8 +1,9 @@
 # Provenance selection, version 2: two phases, entirely on the GPU
 
 **Status: phase 1 built and switched; phase 2 in progress (2026-12-02).** The capture, the
-record, the pages and the IMMA scan run in production (§9.9); the reductions, locks, reverse
-attention and fusion are built while the re-ingest runs. It is built on the version-2 signature
+record, the pages, the IMMA scan and the robust-z normalisation with its pool cut run in
+production (§9.9); the device reductions, locks, reverse attention and fusion are built while
+the re-ingest runs. It is built on the version-2 signature
 (`docs/provenance_signature_v2.md`) and replaces today's one-phase scan, host tally and host
 re-rank. The evidence:
 - `docs/results/provenance_hit_maps_2026-12-01.md` (§6 gathers the learnings);
@@ -630,8 +631,17 @@ Each sample token's statistics are kept as a mergeable summary.
   (`sig_v2::stored_rows`) — a few hundred tokens a selection.
 - **The scan is the GPU's alone.** With no arena a scorer scores every file zero; there is no
   host scan, and a failed launch is logged. The tally is still the host's (§9.4 moves it to the device in phase 2).
-- **The learned backgrounds stay until phase 2** replaces them with the robust z (§4.5); a
-  warm-up without the arena teaches nothing.
+- **The normalisation is the robust z (§4.5), and the learned backgrounds are gone**
+  (`normalization::robust_z`). Every competition reads its candidates on the probe at hand:
+  the tool catalog among its members, a turn group among its exchanges (or files, under
+  `cases: file`), the knowledge base's kinds by extension (`normalize: kind`). The tail and the
+  question window are read apart and max-fused on the band, and the fused band is cut to the
+  pool, `Pool::START` (`z_cut` 0, 30–300); a candidate outside the pool reads 0. The seal-time
+  `observe`, the collection, dialogue and ingest warm-ups, their load step and their status bars
+  were removed with the cache. The pool, cut on the host until §9.4 moves it to the device, is
+  phase 2's input once the locks and reverse attention are built; until then it bounds what the
+  selector is offered. The tool gate's 800/600 keeps its meaning on the band ("1 in 100") and is
+  re-measured with the rest of §10 step 8.
 - **Storage keeps its names.** The record type and the substrate's accessors are still
   `WideQSig` / `wide_q_sigs`; only the payload changed, to the PSV2 history.
 - **The tools.** `provenance_gates` keeps `capture-q`, `q-stats` and `sig-params`; the

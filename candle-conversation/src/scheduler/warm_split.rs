@@ -1,7 +1,6 @@
 //! What a window's `warm` band was spent on: the background launches the loop
-//! runs one per pass (`norm_warm`) — a replayed dialogue turn, a raw group
-//! scan, a held launch from the chunk-exclusion learner, an ingest warm-up
-//! slice.
+//! runs one per pass (`background_scans`) — a raw group scan, or a held launch
+//! from the chunk-exclusion learner.
 //!
 //! The phase chart draws warm as one band, and a live turn waits on at most
 //! one of its launches a pass; which kind costs it, and how long its longest
@@ -12,19 +11,15 @@ use std::time::Duration;
 
 /// The kinds of background launch, in the order [`WarmSplit::parts_ms`]
 /// reports them.
-pub(super) const WARM_KINDS: [&str; 4] = ["replay", "scan", "held", "ingest"];
+pub(super) const WARM_KINDS: [&str; 2] = ["scan", "held"];
 
 /// A kind of background launch, as an index into [`WARM_KINDS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum WarmKind {
-    /// A replayed dialogue turn of the normalization warm-up.
-    Replay,
     /// A raw group-vote scan.
     Scan,
     /// A held launch sent from another thread — the chunk-exclusion learner's.
     Held,
-    /// One slice of an ingest group's per-file warm-up.
-    Ingest,
 }
 
 /// One window's background launches, by kind: how many, their total time and
@@ -77,11 +72,11 @@ mod tests {
         let mut s = WarmSplit::default();
         s.add(WarmKind::Held, ms(270));
         s.add(WarmKind::Held, ms(30));
-        s.add(WarmKind::Replay, ms(45));
-        assert_eq!(s.count, [1, 0, 2, 0]);
-        assert_eq!(s.us, [45_000, 0, 300_000, 0]);
-        assert_eq!(s.max_us, [45_000, 0, 270_000, 0]);
-        assert_eq!(s.parts_ms(), "replay=1/45/45 held=2/300/270");
+        s.add(WarmKind::Scan, ms(45));
+        assert_eq!(s.count, [1, 2]);
+        assert_eq!(s.us, [45_000, 300_000]);
+        assert_eq!(s.max_us, [45_000, 270_000]);
+        assert_eq!(s.parts_ms(), "scan=1/45/45 held=2/300/270");
         assert_eq!(WarmSplit::default().parts_ms(), "");
     }
 }

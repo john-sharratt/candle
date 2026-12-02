@@ -57,7 +57,8 @@ pub struct ScanPolicy {
     /// cleanly, and spreading the vote dilutes it
     /// (`docs/results/provenance_scoring_lab_2026-11-16.md`).
     pub law: VoteLaw,
-    /// How a file-scored group's pooled scores meet the band.
+    /// Which candidates a group's scores are read among
+    /// (`normalization::robust_band`).
     pub normalize: ScanNorm,
     /// Leave the target's own lineage — the priming chain's documents, which
     /// every conversation opens on already — out of the group's candidates.
@@ -65,16 +66,16 @@ pub struct ScanPolicy {
     pub exclude_lineage: bool,
 }
 
-/// How a file-scored group's pooled scores meet the band.
+/// Which candidates a group's scores are read among, each as a robust z on
+/// the same probe (`docs/provenance_selection_v2.md` §4.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ScanNorm {
-    /// Each file against its own learned background
-    /// (`docs/provenance_score_normalization.md`).
+    /// Every candidate of the group, together: a group whose candidates have
+    /// no extension — dialogue, tools, npcd's groups.
     #[default]
-    Background,
-    /// Each file as a z-score among the scoring files of its own kind (its
-    /// extension) on the same probe (`normalization::kind_z_band`).
-    KindZ,
+    Group,
+    /// Each file among the scoring files of its own kind (its extension).
+    Kind,
 }
 
 /// What a turn group's scan scores as one case
@@ -107,7 +108,7 @@ impl Default for ScanPolicy {
             gallery_keep: Keep::All,
             calibration_gallery_keep: Keep::All,
             law: VoteLaw::SINGLE,
-            normalize: ScanNorm::Background,
+            normalize: ScanNorm::Group,
             exclude_lineage: false,
         }
     }

@@ -72,8 +72,8 @@ pub(super) struct YamlPolicy {
     /// inherit.
     #[serde(default)]
     pub(super) vote_power: Option<f32>,
-    /// How a file-scored group's scores meet the band: `background` |
-    /// `kind_z`. Omitted ⇒ inherit.
+    /// Which candidates a group's scores are read among: `group` | `kind`.
+    /// Omitted ⇒ inherit.
     #[serde(default)]
     pub(super) normalize: Option<String>,
     /// Leave the target's lineage out of the group's candidates. Omitted ⇒
@@ -248,12 +248,12 @@ pub(super) fn parse_policy(
     }
     if let Some(n) = &yp.normalize {
         scan.normalize = match n.as_str() {
-            "background" => ScanNorm::Background,
-            "kind_z" => ScanNorm::KindZ,
+            "group" => ScanNorm::Group,
+            "kind" => ScanNorm::Kind,
             other => {
                 return Err(ConstructionError::InvalidPolicy {
                     name: name.to_string(),
-                    reason: format!("unknown normalize {other:?} (background | kind_z)"),
+                    reason: format!("unknown normalize {other:?} (group | kind)"),
                 })
             }
         };
@@ -306,8 +306,8 @@ pub(super) fn validate_scan(name: &str, s: &ScanPolicy) -> Result<(), Constructi
     }
     // A file's kind is read once per file, and an exchange-scored file is
     // several cases.
-    if s.normalize == ScanNorm::KindZ && s.cases != ScanCases::File {
-        return Err(bad("normalize: kind_z needs cases: file"));
+    if s.normalize == ScanNorm::Kind && s.cases != ScanCases::File {
+        return Err(bad("normalize: kind needs cases: file"));
     }
     Ok(())
 }

@@ -9,7 +9,7 @@
 //! - `belief_collections`: scores section collections against their galleries.
 //! - `belief_gallery`: the gallery each collection votes with, and its preload.
 //! - `belief_groups`: scores a layer's belief-driven turn groups.
-//! - `belief_scoring`: which scopes a scoring pass teaches, and the belief scans.
+//! - `belief_scoring`: the belief scans a projection selects from.
 //! - `conv_state`: archived flag, branch choices, debug id and sidebar record.
 //! - `handle`: creating and opening the conversation handle.
 //! - `lifecycle`: tombstones, releases and storage-shedding marks.
@@ -22,22 +22,15 @@
 //! - `targeted_read`: what a projection may select for one target.
 //! - `turn_log`: recording turns, declarations and summary nodes.
 //! - `turn_storage`: key-value state across device, RAM and the log.
-//! - `warm_collection`: warm-up of section collection backgrounds.
-//! - `warm_ingest`: warm-up of ingest file and cluster backgrounds.
-//! - `warm_replay`: replay of recent dialogue turns at load.
-//! - `warm_replay_progress`: how far that replay has been scored.
-//! - `tests_belief`: belief rules, scope segmentation and policy parsing.
+//! - `tests_belief`: belief rules and policy parsing.
 //! - `tests_persistence`: directory cleanup, reopen and read-only behaviour.
 //! - `tests_recurrent_snapshot`: snapshot reads while compaction holds the owner.
 //! - `tests_turns`: lineage, metadata visibility and adopted index pages.
-//! - `tests_warm`: which groups and collections warm-up may teach.
 
 use candle::engine_events::note;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::iter::repeat_n;
 use std::ops::Range;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -65,17 +58,16 @@ use super::scan_census;
 use super::scan_plans::ScanPlans;
 use super::scan_stats::{scan_stats, GroupScan};
 use super::schema::{
-    CorruptTurnPolicy, GatherScope, GroupSchema, LayerSchema, Recency, Schema, SectionCollection,
-    SystemPromptItem, SystemPromptSchema,
+    CorruptTurnPolicy, GatherScope, GroupSchema, LayerSchema, Recency, Schema, SystemPromptItem,
+    SystemPromptSchema,
 };
-use super::warm_pool;
 use super::working_set_observe::{working_set_config, working_set_fresh};
 use super::working_set_pick::{SlotBoundary, WorkingSetMembers};
 use crate::cancel::CancelToken;
 use crate::conversation::section_end_state;
 use crate::error::ConversationError;
 use crate::index_pages::StoredPages;
-use crate::normalization::{kind_z_band, path_kind, ChildKey, NormalizationCache, ScopeKey};
+use crate::normalization::{path_kind, pooled_band, robust_band, Pool};
 use crate::persistence::chunk_window_integrity::{first_divergent_chunk, WindowDivergence};
 use crate::persistence::content_hash::{
     branch_checkpoint_stream_id, section_end_state_stream_id, snapshot_stream_id, turn_stream_id,
@@ -103,10 +95,7 @@ use crate::projection::adaptive::attention_mass;
 use crate::provenance::gallery_arena::{
     scan_split, BeliefArena, GroupSet, Holder, Keep, PagedSegment, PagedWindow,
 };
-use crate::provenance::sig_v2::stored_probe;
-use crate::provenance::{
-    decode_history_for_scoring, FusionMode, GalleryArena, ProbeRows, SigWindow,
-};
+use crate::provenance::{FusionMode, GalleryArena, ProbeRows, SigWindow};
 use crate::scheduler::exported_state::SharedState;
 use crate::scheduler::profile;
 use crate::substrate::pcoll::POrdMap;
@@ -168,20 +157,6 @@ pub struct Conversation {
     /// mints here first, so the value and its record carry one identity
     /// (`docs/replicated_substrate.md` §6.2).
     pub(super) minter: Minter,
-    /// Runtime, in-memory score normalization (per-scope backgrounds). NOT
-    /// persisted — rebuilt from the substrate's existing turns on first use, then
-    /// evolved as new turns seal. Shared across clones of this handle so learning
-    /// pools over all sessions. See `docs/provenance_score_normalization.md`.
-    normalization: Arc<NormalizationCache>,
-    /// Whether the dialogue warm-up replay has been handed out since it was last
-    /// armed — once per process, and again after each
-    /// [`Self::reset_normalization_warm`]. See [`Self::take_warm_replay`].
-    normalization_warm: Arc<AtomicBool>,
-    /// How far the replay [`Self::take_warm_replay`] handed out has been
-    /// scored — the `/v1/status` warm-up bar.
-    warm_replay_progress: Arc<WarmReplayProgress>,
-    /// The ingest files whose backgrounds are warmed, and the warm-up running.
-    ingest_warm: Arc<IngestWarmState>,
     /// The `/v1/status` maintenance indicator: `(segment_count, last_op,
     /// running)`. `running` is `true` only while a maintenance op's relocation
     /// is in flight, so the sidebar can show a live spinner (vs. a settled ✓
@@ -321,17 +296,8 @@ pub use belief_files_sample::{SampledSection, SectionScore};
 mod belief_gallery;
 mod belief_groups;
 mod belief_scoring;
-mod handle;
-mod ingest_warm_state;
-pub use ingest_warm_state::IngestWarmState;
-mod warm_collection;
-mod warm_ingest;
-mod warm_replay;
-mod warm_replay_progress;
-#[cfg(test)]
-use warm_ingest::*;
-use warm_replay_progress::WarmReplayProgress;
 mod conv_state;
+mod handle;
 mod lifecycle;
 mod log_read;
 mod log_reconstruct;
@@ -348,15 +314,10 @@ mod tests_persistence;
 mod tests_recurrent_snapshot;
 #[cfg(test)]
 mod tests_turns;
-#[cfg(test)]
-mod tests_warm;
 mod turn_log;
 mod turn_storage;
 
 pub use belief_gallery::*;
-pub use belief_scoring::*;
 pub(crate) use handle::*;
 pub use sections::*;
 pub use targeted_read::*;
-pub use warm_collection::*;
-pub use warm_replay::*;

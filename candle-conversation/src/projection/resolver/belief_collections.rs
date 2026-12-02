@@ -1,13 +1,13 @@
 //! Scores a conversation's belief-driven section collections against their
 //! tag-scoped galleries.
 //!
-//! Each collection member is read against its own background, and a warm-up pass
-//! skips collections it cannot teach, since the probe's tags fall outside the
-//! scope it would learn. The loop returns the fused scores and an ungated mass,
-//! because the gate that removes a scan's spikes also removes the concentration
-//! signal the attention mass is keyed on. An empty gallery is the steady state of
-//! an uncalibrated workspace, so its warning is logged once per collection and
-//! repeats drop to trace.
+//! Each collection member is read as a robust z among the collection's members
+//! on the same probe, and the collection is cut to its pool
+//! (`docs/provenance_selection_v2.md` §4.5). The loop returns the fused scores
+//! and an ungated mass, because the gate that removes a scan's spikes also
+//! removes the concentration signal the attention mass is keyed on. An empty
+//! gallery is the steady state of an uncalibrated workspace, so its warning is
+//! logged once per collection and repeats drop to trace.
 
 use super::*;
 
@@ -33,17 +33,13 @@ impl Conversation {
     /// (`content_gated` = full score gated by a one-hot gate-group scan, so the
     /// GPU arena serves both scans); **F** — with `question_pin` and a
     /// `probe_q`, the pinned question window scans separately and the
-    /// per-section score is the max of the two normalized scans; **A** — every
-    /// collection reads its members against their backgrounds
-    /// (`ScopeKey::Collection`), `observe` teaching them only on the
-    /// once-per-turn seal scan; **B** — the collection's attention mass rides
-    /// on the returned scores.
+    /// per-section score is the max of the two normalized scans; **B** — the
+    /// collection's attention mass rides on the returned scores.
     pub fn score_belief_collections(
         &self,
         sp: &SystemPromptSchema,
         probe: &[ProbeRows],
         probe_q: Option<&[ProbeRows]>,
-        observe: Observe<'_>,
         arena: Option<&dyn BeliefArena>,
     ) -> ProjectionScores {
         let mut scores = ProjectionScores::new();
@@ -56,22 +52,6 @@ impl Conversation {
             };
             let n = coll.sections.len();
             if n == 0 {
-                continue;
-            }
-            // **A warm-up pass skips the collections it cannot teach.**
-            //
-            // The dialogue replay (`score_warm_probe`) hands the
-            // WHOLE system prompt to this loop, so every collection is scanned —
-            // and `teaches` then discards the observation for any collection the
-            // probe's tags are not inside. The caller drops the returned scores
-            // (`let _ = …`), so that scan produces nothing at all: on the tool
-            // corpus it is up to 512 probes against ~3,000 exemplars, at load.
-            //
-            // Only a teaching pass may be skipped this way. `Observe::No` is the
-            // LIVE reprojection, whose scores are the whole point — `teaches` is
-            // false for every collection there, so gating on `teaches` alone
-            // would silently disable tool selection.
-            if matches!(observe, Observe::Yes { .. }) && !observe.teaches(&coll.policy.tags) {
                 continue;
             }
             let members: Vec<String> = coll.sections.iter().map(|s| s.name.clone()).collect();
@@ -225,46 +205,27 @@ impl Conversation {
             };
             let scan_us = t_scan.elapsed().as_micros() as u64;
             let t_normalize = Instant::now();
-            // Concept A: read each member's score against its background on the
-            // collection's band, learned from the TAIL scan's raw scores (the
-            // stored whole-turn signature, matching the turn-group learn path).
-            // `observe` runs at seal only: a turn teaches every member's
-            // background but the member it was for ([`Observe::answer`]).
-            let scope = ScopeKey::collection(coll.id.raw() as u64, coll.name.as_str());
-            let pairs = |v: &[f32]| -> Vec<(ChildKey, f32)> {
-                coll.sections
-                    .iter()
-                    .zip(v)
-                    .map(|(s, &v)| (ChildKey::named(s.name.clone()), v))
-                    .collect()
-            };
-            let raw_pairs = pairs(&fresh);
-            // Each scan's own probe length: a raw score is a SUM over probe
-            // tokens, and the tail and question windows differ by an order of
-            // magnitude, so the band has to be told which probe produced which
-            // scores. See `NormConfig::probe_t_ref`.
-            let t_tail = probe.len();
-            let t_q = probe_q.map_or(1, |q| q.len());
-            let (normed, normed_q) = {
-                let cache = &*self.normalization;
-                let normed = cache.normalize(&scope, &raw_pairs, t_tail);
-                let normed_q = fresh_q
-                    .as_deref()
-                    .map(|fq| cache.normalize(&scope, &pairs(fq), t_q));
-                // Segmentation: this collection learns only from a probe inside
-                // its own gather scope. `tags: [tool]` means tool traffic teaches
-                // the tool band and dialogue traffic does not — the band stays a
-                // view of its own world, and learning is never switched off to
-                // achieve that.
-                if let (true, Some(source)) = (observe.teaches(&coll.policy.tags), observe.source())
-                {
-                    let answer = observe
-                        .answer(coll.sections.iter().map(|s| s.name.as_str()))
-                        .map(ChildKey::named);
-                    cache.observe(&scope, source, &raw_pairs, answer.as_ref(), t_tail);
-                }
-                (normed, normed_q)
-            };
+            // Each member's score as a robust z among the collection's members
+            // on this probe — the tail and the question window each read
+            // against their own scan's scores, so the two probes' lengths never
+            // meet — on the band (`docs/provenance_selection_v2.md` §4.5).
+            let normed = robust_band::<&str>(&fresh, None);
+            let normed_q: Option<Vec<f32>> =
+                fresh_q.as_deref().map(|fq| robust_band::<&str>(fq, None));
+            // Fuse, don't filter: both lenses are on the same 0–1000 band, so
+            // the strongest evidence for a section wins and no lens can veto
+            // another. The fused band is then cut to the collection's pool.
+            let fused: Vec<f32> = (0..n)
+                .map(|i| {
+                    let t = normed.get(i).copied().unwrap_or(0.0);
+                    let q = normed_q
+                        .as_ref()
+                        .and_then(|q| q.get(i).copied())
+                        .unwrap_or(0.0);
+                    t.max(q)
+                })
+                .collect();
+            let finals = pooled_band(&fused, &fresh, Pool::START);
             // Where one collection's scan time went — assembling its gallery
             // (host, walks the substrate's streams), scoring it (the arena
             // launches), and normalizing — the collection-side counterpart of
@@ -274,36 +235,19 @@ impl Conversation {
                 target: "candle_conversation::provenance",
                 collection = %coll.name,
                 windows = windows.len(),
-                seal = observe.source().is_some(),
                 gallery_us,
                 scan_us,
                 normalize_us = t_normalize.elapsed().as_micros() as u64,
                 "belief collection scan"
             );
-            // Fuse, don't filter: every lens is on the same 0–1000 band, so the
-            // strongest evidence for a section wins and no lens can veto another.
-            let finals: Vec<f32> = (0..n)
-                .map(|i| {
-                    let at = |v: &Option<Vec<(ChildKey, f32)>>| {
-                        v.as_ref()
-                            .and_then(|x| x.get(i).map(|(_, v)| *v))
-                            .unwrap_or(0.0)
-                    };
-                    let t = normed.get(i).map(|(_, v)| *v).unwrap_or(0.0);
-                    t.max(at(&normed_q))
-                })
-                .collect();
             if tracing::enabled!(tracing::Level::DEBUG) {
                 let nonzero = finals.iter().filter(|&&s| s != 0.0).count();
                 // The strongest members with every figure that made them: the
-                // tail scan's raw score and its normalized reading, the question
-                // window's normalized reading, and the fused final. Which lens
-                // carried a member is the first question a wrong pick asks.
+                // tail scan's raw score and its band, the question window's raw
+                // score and band, and the pooled final. Which lens carried a
+                // member is the first question a wrong pick asks.
                 let mut order: Vec<usize> = (0..n).collect();
                 order.sort_by(|&a, &b| finals[b].total_cmp(&finals[a]));
-                let lens = |v: &Option<Vec<(ChildKey, f32)>>, i: usize| {
-                    v.as_ref().and_then(|x| x.get(i)).map_or(0.0, |(_, s)| *s)
-                };
                 let top = order
                     .iter()
                     .take(6)
@@ -313,13 +257,17 @@ impl Conversation {
                             coll.sections[i].name,
                             finals[i],
                             fresh[i],
-                            normed.get(i).map_or(0.0, |(_, s)| *s),
+                            normed.get(i).copied().unwrap_or(0.0),
                             fresh_q
                                 .as_ref()
                                 .and_then(|q| q.get(i))
                                 .copied()
                                 .unwrap_or(0.0),
-                            lens(&normed_q, i),
+                            normed_q
+                                .as_ref()
+                                .and_then(|q| q.get(i))
+                                .copied()
+                                .unwrap_or(0.0),
                         )
                     })
                     .collect::<Vec<_>>()

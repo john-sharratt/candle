@@ -42,9 +42,9 @@ use crate::persistence::record::BranchCheckpointPayload;
 use crate::persistence::streams::ContentAddress;
 use crate::projection::{
     decode_events, decode_points, from_projection_with_origins, runs_are_empty, Builder,
-    Conversation, DecodePriority, Observe, PrefixItem, ProjectionEvent, ProjectionMode,
-    ProjectionPoint, ProjectionTarget, RangeFill, SectionId, SectionTree, SelectionState,
-    SystemPromptItem, TimelineId, TokenRun, TurnIndex, TurnKey,
+    Conversation, DecodePriority, PrefixItem, ProjectionEvent, ProjectionMode, ProjectionPoint,
+    ProjectionTarget, RangeFill, SectionId, SectionTree, SelectionState, SystemPromptItem,
+    TimelineId, TokenRun, TurnIndex, TurnKey,
 };
 use crate::provenance::gallery_arena::BeliefArena;
 use crate::provenance::sig_v2::stored_probe;
@@ -64,7 +64,6 @@ use crate::tree::{ConversationTree, TurnType};
 use crate::turn::{Role, Turn, TurnOptions};
 use crate::turn_group::{plan_cases, CaseGrid};
 use crate::turn_layout::TurnLayout;
-use crate::working_set::marks::gather_tags;
 use candle_nn::kv_cache::{SealedChunk, SealedSequence};
 use candle_transformers::models::batched_inference::ModelCoreProperties;
 use candle_transformers::models::dialect::Dialect;

@@ -181,7 +181,7 @@ impl Scheduler {
             settle_owed: false,
             settled_ground: None,
             settle_waiters: Vec::new(),
-            norm_warm: NormWarm::default(),
+            background: BackgroundScans::default(),
             last_kv_compaction: None,
             kv_compaction_stall: compaction_stall::CompactionStall::default(),
             kv_gap: kv_gap::KvGapLine::default(),

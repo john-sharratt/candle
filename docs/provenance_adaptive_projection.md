@@ -222,17 +222,16 @@ everywhere, (b) Concept B can compare attention *across* layers and collections.
 
 ### A.1 Normalize the collection path
 
-`ScopeKey::Collection{group, name}` sits in the normalization keyspace
-(`normalization/mod.rs`), and `score_belief_collections` mirrors the turn-group
-path:
+> As built since the version-2 switch, every competition — the collection path
+> and the turn groups alike — reads its candidates as a robust z among
+> themselves on the probe at hand (`normalization::robust_z`,
+> `docs/provenance_selection_v2.md` §4.5). Nothing is learned, so there is no
+> seal-time observation and no warm-up. The learned-background design this
+> section first specified is recorded in `docs/provenance_score_normalization.md`.
 
-- scope = `ScopeKey::collection(group, collection_name)`, child =
-  `ChildKey::Named(section name)`;
-- `normalize` on every reprojection, `observe` only at seal (same
-  read/learn split as turn groups, `projection/resolver/belief_groups.rs`);
-- warm replay (`Conversation::take_warm_replay`, `projection/resolver/warm_replay.rs`;
-  `warm_collection_normalization` for the tool catalog's exemplars) covers
-  collection scopes so a daemon restart does not reset tool scoring to priors.
+`score_belief_collections` mirrors the turn-group path: the tail and the
+question window are each read as a robust z on the band, max-fused, and the
+fused band is cut to the collection's pool.
 
 **Threshold migration.** `committed_tool_scope` min 800 / evict 600 are raw-scale;
 under normalization a *sustained strong* match sits near 1000 by construction —

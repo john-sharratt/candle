@@ -1,18 +1,16 @@
-//! Tests the belief scoring rules: what a tool turn teaches, how scopes are
-//! segmented, and how gallery and vote policy parse.
+//! Tests the belief scoring rules: how gallery and vote policy parse, which
+//! files calibration questions vote for, and how long a file's gallery is kept.
 //!
-//! These pin the failures that cost the most measured accuracy. Dialogue teaching
-//! the tool lens cut the correct-answer rate from 67% to 17% across 24
-//! conversations, so a probe may teach only the scopes it sits inside. Gallery
-//! keeps, vote law and normalization must parse from the policy, and a law the scan
-//! cannot run is refused. Calibration questions must vote for the file they
-//! calibrate, and a file's gallery is kept until something it reads changes.
+//! Gallery keeps, vote law and normalization must parse from the policy, and a
+//! law the scan cannot run is refused. Calibration questions must vote for the
+//! file they calibrate, and a file's gallery is kept until something it reads
+//! changes.
 
 use super::*;
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::{Conversation, Observe, ScanPlans};
+    use super::{Conversation, ScanPlans};
 
     use std::sync::Arc;
 
@@ -25,72 +23,6 @@ pub(super) mod tests {
     use crate::turn::Role;
 
     use crate::projection::Builder;
-
-    use super::super::tests_turns::tests::tags;
-
-    /// **A sealed tool turn is about the tool its tags name**, and a pass that
-    /// teaches nothing, or names no member, is about none.
-    #[test]
-    fn a_tool_turn_is_about_the_tool_its_tags_name() {
-        let members = ["datetime", "file_read", "git_grep"];
-        let turn = tags(&["tool", "file_read"]);
-        let seal = Observe::Yes {
-            tags: &turn,
-            source: 7,
-        };
-        assert_eq!(seal.answer(members), Some("file_read"));
-        let dialogue = tags(&["tool"]);
-        let none = Observe::Yes {
-            tags: &dialogue,
-            source: 8,
-        };
-        assert_eq!(none.answer(members), None);
-        assert_eq!(Observe::No.answer(members), None);
-    }
-
-    /// The segmentation rule: a scope learns from a probe only when the probe is
-    /// inside it. This is what stops dialogue traffic degrading the tool lens
-    /// WITHOUT switching learning off — the failure mode that took the measured
-    /// correct-answer rate from 67% to 17% across 24 conversations.
-    #[test]
-    fn a_scope_learns_only_from_probes_inside_it() {
-        let tools = tags(&["tool"]);
-        let unscoped: Vec<String> = Vec::new();
-
-        // A tool-tagged turn teaches the tool lens.
-        let from_tool = Observe::Yes {
-            tags: &tags(&["tool", "datetime"]),
-            source: 1,
-        };
-        assert!(from_tool.teaches(&tools));
-
-        // An ordinary dialogue turn does NOT — this is the whole fix.
-        let from_dialogue = Observe::Yes {
-            tags: &[],
-            source: 2,
-        };
-        assert!(
-            !from_dialogue.teaches(&tools),
-            "dialogue must not teach a tag-scoped lens",
-        );
-
-        // …but it still teaches the unscoped scopes, so learning continues.
-        assert!(
-            from_dialogue.teaches(&unscoped),
-            "dialogue must still teach unscoped turn groups",
-        );
-
-        // A turn tagged for a DIFFERENT scope does not leak across.
-        let from_other = Observe::Yes {
-            tags: &tags(&["memory"]),
-            source: 3,
-        };
-        assert!(!from_other.teaches(&tools));
-
-        // And a read-only pass teaches nothing at all.
-        assert!(!Observe::No.teaches(&tools));
-        assert!(!Observe::No.teaches(&unscoped));
-    }
 
     /// **A group's gallery keeps parse**: a count per code, `all`, the default
     /// when omitted, and `0` or another word refused.
@@ -151,8 +83,8 @@ layers:
     }
 
     /// **A group's vote law, normalization and lineage parse from its
-    /// policy**, default to today's single vote against each file's background,
-    /// and a law the scan cannot run is refused with its reason.
+    /// policy**, default to a single vote read among the whole group, and a
+    /// law the scan cannot run is refused with its reason.
     #[test]
     fn a_vote_law_and_kind_normalization_parse_from_the_policy() {
         use crate::projection::ScanNorm;
@@ -191,7 +123,7 @@ layers:
             Builder::from_yaml(&yaml(policy)).map(|b| b.schema().layers[0].groups[0].policy.scan)
         };
         let lab = scan(
-            "cases: file, vote_top_k: 8, vote_power: 0.5, normalize: kind_z, \
+            "cases: file, vote_top_k: 8, vote_power: 0.5, normalize: kind, \
              exclude_lineage: true",
         )
         .unwrap();
@@ -202,11 +134,11 @@ layers:
                 power: 0.5
             }
         );
-        assert_eq!(lab.normalize, ScanNorm::KindZ);
+        assert_eq!(lab.normalize, ScanNorm::Kind);
         assert!(lab.exclude_lineage);
         let plain = scan("cases: file").unwrap();
         assert_eq!(plain.law, VoteLaw::SINGLE);
-        assert_eq!(plain.normalize, ScanNorm::Background);
+        assert_eq!(plain.normalize, ScanNorm::Group);
         assert!(!plain.exclude_lineage);
 
         let reason = |policy: &str| scan(policy).err().unwrap().to_string();
@@ -215,8 +147,8 @@ layers:
         assert!(reason("vote_power: 0").contains("vote_power a positive number"));
         assert!(reason("vote_top_k: 2, fusion: { mode: content_gated }")
             .contains("needs fusion: additive"));
-        assert!(reason("normalize: kind_z").contains("needs cases: file"));
-        assert!(reason("normalize: kind").contains("unknown normalize"));
+        assert!(reason("normalize: kind").contains("needs cases: file"));
+        assert!(reason("normalize: background").contains("unknown normalize"));
     }
 
     /// **A calibration's questions vote for the file they calibrate.** Two

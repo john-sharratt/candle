@@ -4,10 +4,8 @@
 //! launch over the resident gallery arena.
 //!
 //! Shared by the live belief scan (`Conversation::score_belief_groups`, one
-//! probe plus its question window) and the ingest normalization warm-up, which
-//! scores a file's own turns against it: assembling a file is host work
-//! proportional to its turns, so the warm-up assembles it once for all of its
-//! self-probes instead of once per probe.
+//! probe plus its question window) and the knowledge base's kinds
+//! (`Conversation::score_belief_files`), whose sections are assembled as files.
 
 use std::mem::take;
 use std::ops::Deref;
@@ -17,9 +15,9 @@ use std::time::{Duration, Instant};
 use super::adaptive::ScanCases;
 use super::belief_scan_split::add_to_split;
 use super::ids::{TimelineId, TurnIndex};
-use super::resolver::subwindow_bounds;
 use super::scan_plans::{PlanParams, ScanPlans};
 use super::schema::GroupSchema;
+use super::subwindow::subwindow_bounds;
 use crate::persistence::content_hash::turn_stream_id;
 use crate::persistence::streams::StreamId;
 use crate::provenance::chunk_exclusion::{uncut, ChunkExclusion};
@@ -64,22 +62,6 @@ impl Deref for FileScan {
 }
 
 impl FileScan {
-    /// This file with exchange `slot`'s windows taken out of its gallery, every
-    /// exchange still a case: a probe about `slot` scored against it shows what
-    /// the OTHER exchanges score on it, with nothing of its own to self-match.
-    /// The windows are shared handles, so this copies no signature.
-    pub fn without_exchange(&self, slot: usize) -> FileScan {
-        FileScan {
-            windows: self
-                .windows
-                .iter()
-                .copied()
-                .filter(|&(_, _, _, s)| s != slot)
-                .collect(),
-            ..self.clone()
-        }
-    }
-
     /// This file with the calibration window held in stream `sid` taken out,
     /// and whether there was one: a probe that IS that calibration question,
     /// scored against it, finds the file's other calibrations but not itself.

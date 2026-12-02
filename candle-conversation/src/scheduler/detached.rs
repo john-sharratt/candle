@@ -141,10 +141,7 @@ impl SchedulerRequest {
             | Self::ReconstructSubstrate { .. }
             | Self::AttachSubstrate { .. }
             | Self::DetachSubstrate { .. }
-            | Self::WarmCollectionNormalization { .. }
-            | Self::WarmDialogueNormalization { .. }
             | Self::PreloadGalleries { .. }
-            | Self::WarmIngestSlice { .. }
             | Self::ScanGroupVotes { .. }
             | Self::DemoteTimelinesHot { .. }
             | Self::ElevateTurns { .. }
@@ -170,10 +167,7 @@ impl SchedulerRequest {
             | Self::RetireSections { conversation, .. }
             | Self::OffloadCollectionMembers { conversation, .. }
             | Self::ReconstructSubstrate { conversation, .. }
-            | Self::WarmCollectionNormalization { conversation, .. }
-            | Self::WarmDialogueNormalization { conversation, .. }
             | Self::PreloadGalleries { conversation, .. }
-            | Self::WarmIngestSlice { conversation, .. }
             | Self::ScanGroupVotes { conversation, .. }
             | Self::DemoteTimelinesHot { conversation, .. }
             | Self::ElevateTurns { conversation, .. } => Some(conversation),

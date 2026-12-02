@@ -32,7 +32,6 @@ impl Conversation {
         probe: &[ProbeRows],
         probe_q: Option<&[ProbeRows]>,
         scores: &mut ProjectionScores,
-        observe: Observe<'_>,
         arena: Option<&dyn BeliefArena>,
     ) -> Vec<(GroupId, Vec<(TurnKey, f32)>)> {
         let mut per_group: Vec<(GroupId, Vec<(TurnKey, f32)>)> = Vec::new();
@@ -107,8 +106,8 @@ impl Conversation {
             // anyway so the invariant holds if that ever changes.
             // A scoped group offers only what the target's own scope names —
             // `Substrate::scoped_timelines_for_group` — so an out-of-scope
-            // conversation is never scanned, and never teaches the group's
-            // backgrounds on this target's behalf.
+            // conversation is never scanned, and never competes with the
+            // conversations this target's scope names.
             // A layer the target compounds on is scored across conversations
             // like a dialogue's, its own layer still self-local.
             let self_local = self_local && sub.is_self_local_group(target.layer, group.id);
@@ -124,7 +123,7 @@ impl Conversation {
             // The group's files as this target reads them: kept from an earlier
             // scan while nothing they were gathered from has moved
             // (`group_assembly`), gathered afresh otherwise.
-            let by_kind = group.policy.scan.normalize == ScanNorm::KindZ;
+            let by_kind = group.policy.scan.normalize == ScanNorm::Kind;
             // A masked scan, and a compounded one that leaves the target's
             // lineage out, are the target's own; any other is every target's
             // whose scope of the group names the same conversations.
@@ -178,8 +177,8 @@ impl Conversation {
                     // A tagged group reads only the conversations carrying its
                     // tags — the same scope projection applies to its
                     // candidates, applied here so an out-of-scope conversation
-                    // is neither scanned nor allowed to teach the group's
-                    // backgrounds. See `Builder::set_group_tags`. Never the
+                    // is neither scanned nor read in the group's competition.
+                    // See `Builder::set_group_tags`. Never the
                     // target's own group, which is its own timeline already —
                     // the same exemption projection makes.
                     if !group.policy.tags.is_empty() && group.id != target.group {
@@ -192,10 +191,7 @@ impl Conversation {
                     tags_us = t_tags.elapsed().as_micros() as u64;
                     // ── Phase A: assemble every file's exchanges + gallery
                     // windows. All files in the group are built first so the
-                    // whole group can be scored in ONE batched GPU launch
-                    // (per-file z), or file-by-file on the CPU fallback — the two
-                    // paths are numerically equivalent up to fast-math ULP (same
-                    // ranking; see `examples/gpu_belief_parity.rs`).
+                    // whole group is scored in ONE batched GPU launch.
                     let n_timelines = timelines.len();
                     let (mut files, turns_walked) = assemble_file_scans(&sub, timelines);
                     let t_exclude = Instant::now();
@@ -289,132 +285,66 @@ impl Conversation {
             let mass_base_per_file: Vec<Vec<f32>> =
                 tail_scan.into_iter().map(|(_, base)| base).collect();
 
-            // Phase B ends here. Split from Phase C because the boundary scan is
-            // the only one that also observes into the normalization levels
-            // under a shared lock, so scoring time and lock time are reported
-            // apart.
+            // Phase B ends here; Phase C's normalizing is timed apart.
             let score_us = t_scan.elapsed().as_micros() as u64;
             let t_normalize = Instant::now();
-            // ── Phase C: per-file normalize → Q-fuse → locality → stamp ──────────
-            // Read the raw scores against each EXCHANGE's learned background so
-            // selection compares candidates on a common band, not a shared
-            // absolute scale (docs/provenance_score_normalization.md). Scope =
-            // group@timeline — a re-scan mints a new timeline, hence a fresh scope,
-            // resetting learning for the regenerated clusters; child = the exchange's
-            // head-turn index (stable across scans). Concept F max-fuses the
-            // normalized question scan; Concept C drags neighbors afterwards.
+            // ── Phase C: robust z → Q-fuse → pool → locality → stamp ────────────
+            // The group's candidates are one competition read on this probe
+            // alone (`docs/provenance_selection_v2.md` §4.5): each file under
+            // `cases: file` — its one score standing for every exchange of it —
+            // and each exchange otherwise. A candidate reads as a robust z among
+            // the group's candidates, or among the files of its own kind when
+            // the group reads by kind; the question window is read the same way
+            // against its own scan's scores and max-fused; the fused band is cut
+            // to the pool. Concept C drags neighbors afterwards.
             let mut cands: Vec<(TurnKey, f32)> = Vec::new();
             // Concept B: mass rides on the RAW fused scores (pre-normalization)
             // — measured (results doc §25): the normalized band compresses
             // genuine concentration away, while the raw top-1-share² formula
             // keeps the code-vs-history contrast.
             let mut group_raw: Vec<f32> = Vec::new();
-            // As on the collection path above: the tail and question scans are
-            // sums over probes of very different lengths, so each is normalized
-            // against the reference on its own length. Learning fires only on
-            // the once-per-turn seal scan, not on every reprojection, and folds
-            // the TAIL scan's raw scores (the stored whole-turn probe).
-            let t_tail = probe.len();
-            let t_q = probe_q.map_or(1, |q| q.len());
-            // `belief_files::competitions` pools exactly the files of one
-            // exchange — or, scored by file, every file.
-            let in_pool =
-                |f: &FileScan| f.n_slots == 1 || group.policy.scan.cases == ScanCases::File;
-            // The pooled documents are one competition, so one scope, normalized
-            // in one call — a document too new for a background of its own is
-            // read against the others — and folded together (`observe` folds a
-            // source into a scope once, so per-document folds would teach only
-            // the first).
-            let pool_scope = ScopeKey::pool(group.id.raw() as u64);
-            let pool_pairs = |per_file: &[Vec<f32>]| -> Vec<(ChildKey, f32)> {
-                files
-                    .iter()
-                    .zip(per_file)
-                    .filter(|(f, _)| in_pool(f))
-                    .flat_map(|(f, scores)| {
-                        (0..f.n_slots).map(move |slot| {
-                            (
-                                ChildKey::timeline(f.timeline.raw()),
-                                scores.get(slot).copied().unwrap_or(0.0),
-                            )
-                        })
-                    })
-                    .collect()
-            };
-            let pool_raw = pool_pairs(&fresh_per_file);
-            let band = |out: Vec<(ChildKey, f32)>| out.into_iter().map(|(_, s)| s);
-            // Under `kind_z` every file is pooled (`cases: file`), its one
-            // score standing for each of its exchanges.
-            let by_kind = |per_file: &[Vec<f32>], kinds: &[String]| -> Vec<f32> {
-                let raw: Vec<f32> = per_file
-                    .iter()
-                    .map(|s| s.first().copied().unwrap_or(0.0))
-                    .collect();
-                files
-                    .iter()
-                    .zip(kind_z_band(&raw, kinds))
-                    .flat_map(|(f, b)| repeat_n(b, f.n_slots))
-                    .collect()
-            };
-            let pool_band = |per_file: &[Vec<f32>], pairs: &[(ChildKey, f32)], t: usize| {
-                match &kinds {
-                    Some(kinds) => by_kind(per_file, kinds),
-                    None => band(self.normalization.normalize(&pool_scope, pairs, t)).collect(),
-                }
-                .into_iter()
-            };
-            let mut pool_normed = pool_band(&fresh_per_file, &pool_raw, t_tail);
-            let mut pool_normed_q = fresh_q_per_file
-                .as_ref()
-                .map(|per_file| pool_band(per_file, &pool_pairs(per_file), t_q));
-            for (fi, (f, fresh)) in files.iter().zip(&fresh_per_file).enumerate() {
-                let timeline = f.timeline;
-                let (normed, normed_q): (Vec<f32>, Option<Vec<f32>>) = if in_pool(f) {
-                    (
-                        pool_normed.by_ref().take(f.n_slots).collect(),
-                        pool_normed_q
-                            .as_mut()
-                            .map(|q| q.by_ref().take(f.n_slots).collect()),
-                    )
+            let by_file = group.policy.scan.cases == ScanCases::File;
+            let unit_raw = |per_file: &[Vec<f32>]| -> Vec<f32> {
+                if by_file {
+                    per_file
+                        .iter()
+                        .map(|s| s.first().copied().unwrap_or(0.0))
+                        .collect()
                 } else {
-                    let scope = ScopeKey::turn_group(group.id.raw() as u64, timeline.raw());
-                    let pairs = |scores: &[f32]| -> Vec<(ChildKey, f32)> {
-                        (0..f.n_slots)
-                            .map(|slot| {
-                                (
-                                    ChildKey::turn(f.arc_turn[f.ex_ranges[slot].start].0 as u64),
-                                    scores.get(slot).copied().unwrap_or(0.0),
-                                )
-                            })
-                            .collect()
-                    };
-                    let raw_pairs = pairs(fresh);
-                    let cache = &*self.normalization;
-                    let normed = band(cache.normalize(&scope, &raw_pairs, t_tail)).collect();
-                    let normed_q = fresh_q_per_file.as_ref().map(|per_file| {
-                        band(cache.normalize(&scope, &pairs(&per_file[fi]), t_q)).collect()
-                    });
-                    // A turn group's retrieval target IS the turn, so its gather
-                    // scope is the group's own; `tags` on the group route the
-                    // same way collections are routed above. A live turn is
-                    // about no known exchange, so it teaches them all.
-                    if let (true, Some(source)) =
-                        (observe.teaches(&group.policy.tags), observe.source())
-                    {
-                        cache.observe(&scope, source, &raw_pairs, None, t_tail);
-                    }
-                    (normed, normed_q)
+                    files
+                        .iter()
+                        .zip(per_file)
+                        .flat_map(|(f, s)| {
+                            (0..f.n_slots).map(move |slot| s.get(slot).copied().unwrap_or(0.0))
+                        })
+                        .collect()
+                }
+            };
+            let band_of = |raw: &[f32]| robust_band(raw, kinds.as_deref());
+            let tail_raw = unit_raw(&fresh_per_file);
+            let tail_band = band_of(&tail_raw);
+            let q_band: Option<Vec<f32>> = fresh_q_per_file
+                .as_ref()
+                .map(|per_file| band_of(&unit_raw(per_file)));
+            let fused_units: Vec<f32> = tail_band
+                .iter()
+                .enumerate()
+                .map(|(i, &t)| {
+                    let q = q_band
+                        .as_ref()
+                        .and_then(|q| q.get(i).copied())
+                        .unwrap_or(0.0);
+                    t.max(q)
+                })
+                .collect();
+            let mut units = pooled_band(&fused_units, &tail_raw, Pool::START).into_iter();
+            for (fi, f) in files.iter().enumerate() {
+                let timeline = f.timeline;
+                let mut fused: Vec<f32> = if by_file {
+                    vec![units.next().unwrap_or(0.0); f.n_slots]
+                } else {
+                    units.by_ref().take(f.n_slots).collect()
                 };
-                let mut fused: Vec<f32> = (0..f.n_slots)
-                    .map(|slot| {
-                        let t = normed.get(slot).copied().unwrap_or(0.0);
-                        let q = normed_q
-                            .as_ref()
-                            .and_then(|nq| nq.get(slot).copied())
-                            .unwrap_or(0.0);
-                        t.max(q)
-                    })
-                    .collect();
                 // A link of the target's lineage competed in the scan and is not
                 // offered: the target opens on it already.
                 if lineage.contains(&timeline) {
@@ -447,15 +377,6 @@ impl Conversation {
                 }
                 group_raw.extend_from_slice(&mass_base_per_file[fi]);
             }
-            // A kind-read pool keeps no background: there is nothing to teach.
-            if let (false, true, Some(source)) = (
-                pool_raw.is_empty() || kinds.is_some(),
-                observe.teaches(&group.policy.tags),
-                observe.source(),
-            ) {
-                self.normalization
-                    .observe(&pool_scope, source, &pool_raw, None, t_tail);
-            }
             if cands.is_empty() {
                 continue;
             }
@@ -480,11 +401,8 @@ impl Conversation {
             }
             // Where this group's scan time went, and what it walked to spend it.
             // `assemble_us` is host work proportional to the group's turns;
-            // `score_us` is the batched launch (plus the CPU fallback when the
-            // arena declines); `normalize_us` is Phase C, which takes the
-            // normalization lock and — on the seal scan only — observes into the
-            // backgrounds. The counts say whether a phase grew because the corpus
-            // did.
+            // `score_us` is the batched launch; `normalize_us` is Phase C. The
+            // counts say whether a phase grew because the corpus did.
             //
             // `trace!`, because this is per group and there are ~17 of them per
             // scan: it was 1,262 lines of a 4,315-line daemon log, and the
@@ -499,7 +417,6 @@ impl Conversation {
                 timelines = n_timelines,
                 turns = turns_walked,
                 windows = n_windows,
-                seal = observe.source().is_some(),
                 select_us,
                 assemble_us,
                 score_us,

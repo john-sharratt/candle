@@ -23,8 +23,6 @@ pub(crate) const CENSUS_EVERY: Duration = Duration::from_secs(60);
 pub(crate) enum Part {
     /// The wide-Q probe gathered from the view.
     Probe,
-    /// The normalization warm-up queued before the scan.
-    Warm,
     /// The belief scan.
     Score,
     /// The selection's hits read and folded into the round momentum.
@@ -72,9 +70,8 @@ pub(crate) enum Part {
 }
 
 impl Part {
-    const ALL: [Part; 24] = [
+    const ALL: [Part; 23] = [
         Part::Probe,
-        Part::Warm,
         Part::Score,
         Part::Hits,
         Part::WorkingSet,
@@ -102,7 +99,6 @@ impl Part {
     fn name(self) -> &'static str {
         match self {
             Part::Probe => "probe",
-            Part::Warm => "warm",
             Part::Score => "score",
             Part::Hits => "hits",
             Part::WorkingSet => "ws",
@@ -252,7 +248,7 @@ mod tests {
         assert_eq!(
             prepare,
             "window_s=60 rebuilt=2 rebuilt_ms=370.0 kept=1 kept_ms=14.0 declined=0 \
-             declined_ms=0.0 probe_ms=0.0 warm_ms=0.0 score_ms=260.5 hits_ms=18.3 \
+             declined_ms=0.0 probe_ms=0.0 score_ms=260.5 hits_ms=18.3 \
              ws_ms=0.0 pool_ms=0.0 challenger_ms=0.0 project_ms=0.0 identity_ms=0.0 \
              lift_ms=0.0 gap_ms=0.0 snapshot_ms=0.0 seal_ms=0.0 move_ms=0.0 \
              free_view_ms=0.0 release_ms=0.0 truncate_ms=0.0"

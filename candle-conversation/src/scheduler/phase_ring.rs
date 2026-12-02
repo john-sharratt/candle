@@ -160,12 +160,11 @@ pub enum PhaseKind {
     /// the VRAM bands, the arena mix, the summary line. Measured after the window
     /// it closes, so it is charged to the next one.
     Telemetry,
-    /// The background scans the loop runs one a pass between waves
-    /// (`step_norm_warm`): the normalization warm-ups' replayed turns and
-    /// ingest slices, and the group-vote scans an offline harness asks for.
-    /// Scheduler-thread work outside every quantum, so without its own band
-    /// it read as [`PhaseKind::Blocked`] — on BlackWorld (2026-11-16) up to 51
-    /// s of a minute after a restart.
+    /// The background launches the loop runs one a pass between waves
+    /// (`step_background`): the group-vote scans an offline harness asks for
+    /// and the chunk-exclusion learner's held launches. Scheduler-thread work
+    /// outside every quantum, so without its own band it read as
+    /// [`PhaseKind::Blocked`].
     Warm,
     /// The launches the window's reprojection batches' belief scans asked of
     /// the gallery arena (`tokens`) against those it ran (`count`) — fewer by

@@ -98,7 +98,6 @@ pub(super) struct PrepareTimes {
     pub(super) probe_ms: u64,
     pub(super) scan_ms: u64,
     pub(super) project_ms: u64,
-    pub(super) warm_us: u64,
     pub(super) score_us: u64,
     pub(super) observe_us: u64,
     /// Tokens the probe covered.

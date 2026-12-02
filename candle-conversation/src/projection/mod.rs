@@ -237,8 +237,8 @@ mod schema;
 mod score;
 mod script;
 mod selection;
+mod subwindow;
 mod swap_cap;
-pub mod warm_pool;
 pub(crate) mod working_set_observe;
 mod working_set_pick;
 mod yaml;
@@ -303,8 +303,8 @@ pub use project::{
 pub use reconcile::{EPSILON_TOKENS, MAX_ITERATIONS};
 pub(crate) use resolver::SubstrateRef;
 pub use resolver::{
-    CollectionWarm, Conversation, GalleryPreload, MaintenanceOp, Observe, SampledSection,
-    SectionLoads, SectionScore, TargetedRead, WarmProbe,
+    Conversation, GalleryPreload, MaintenanceOp, SampledSection, SectionLoads, SectionScore,
+    TargetedRead,
 };
 pub use schema::{
     collection_of, node_options_tokens, node_slot, section_slot, summary_points, tree_prefix,

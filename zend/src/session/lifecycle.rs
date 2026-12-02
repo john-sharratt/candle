@@ -284,23 +284,13 @@ impl ZendSession {
                         tracing::info!("inference engine ready");
                         // A stop asked since the load's last boundary: the engine
                         // is published, so `ZendSession::shutdown` drains it —
-                        // skip the warm-ups, the worker and the resumed turns, and
+                        // skip the preload, the worker and the resumed turns, and
                         // release whatever waits on the load.
                         if crate::ingest_cancel::cancelled() {
                             ready_tx.send(true).ok();
                             return;
                         }
-                        // The last load step: the tool catalog's normalization hit
-                        // levels, relearned from its corpus in batch on the GPU.
-                        // Before `ready`, so no query is ever scored against cold
-                        // levels — and no live turn competes with the warm-up.
-                        load_progress.set_step(LoadStep::Normalizing);
                         let schema = state.refresh_builder.schema().clone();
-                        state.engine.warm_collection_normalization(&schema);
-                        if crate::ingest_cancel::cancelled() {
-                            ready_tx.send(true).ok();
-                            return;
-                        }
                         load_progress.set_step(LoadStep::Preloading);
                         let t_preload = Instant::now();
                         let preload = state.engine.preload_galleries(&schema);
@@ -312,17 +302,6 @@ impl ZendSession {
                             ms = t_preload.elapsed().as_millis() as u64,
                             "projection galleries preloaded"
                         );
-                        // The dialogue normalization replay, queued now rather
-                        // than at the first reprojection: the backgrounds are
-                        // runtime-only, so without it every conversation after a
-                        // restart scores against cold levels until one asks. It
-                        // drains in the background, a turn per scheduler pass,
-                        // and `/v1/status` reports it as `normalizing`.
-                        let queued = state.engine.warm_dialogue_normalization(
-                            &state.refresh_builder,
-                            state.refresh_config.reproject_max_probe_tokens,
-                        );
-                        tracing::info!(queued, "normalization replay queued at load");
                         status_tx.send(String::new()).ok();
                         // The memory's writer, when this zend serves the
                         // memory and may write: summaries, folds and closes,
@@ -365,9 +344,7 @@ impl ZendSession {
 
                         // The single background ingest worker. Its pass at
                         // startup reads every branch as the tracking refs hold
-                        // it (`crate::branch_ingest`); it and every later pass
-                        // that changes a layer are followed by the ingest
-                        // normalization warm-up. After that it runs when
+                        // it (`crate::branch_ingest`). After that it runs when
                         // an origin watcher fetched a moved branch, or a tool
                         // round published one — and on a clock while a layer
                         // changes with time.
@@ -388,7 +365,7 @@ impl ZendSession {
                                     Err(e) => {
                                         tracing::warn!("ingest pass failed: {e:#}");
                                         // What a failed pass did commit is
-                                        // still new, and is warmed.
+                                        // still new.
                                         true
                                     }
                                 };
@@ -407,25 +384,7 @@ impl ZendSession {
                                 }
                                 changed
                             });
-                            let warm_state = Arc::clone(&state);
-                            let warm: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-                                // A pass is now DONE, so warm the per-file
-                                // normalization backgrounds of the files not
-                                // warmed before HERE — off the load path and,
-                                // crucially, with no concurrent ingest writer
-                                // to starve (running the heavy self-match scan
-                                // during ingest freezes the scheduler). Covers
-                                // the first-run ingest, every restart's
-                                // reconcile, and every later pass that read a
-                                // file. It scores on the scheduler's GPU arena
-                                // a slice of files at a time. The tool
-                                // catalog's own levels are already warmed by
-                                // the load's `Normalizing` step, before ready.
-                                let warmer = warm_state.engine.ingest_warmer();
-                                let schema = warm_state.refresh_builder.schema().clone();
-                                warmer.run(&schema);
-                            });
-                            let worker = crate::ingest_worker::spawn(Arc::clone(&wake), pass, warm);
+                            let worker = crate::ingest_worker::spawn(Arc::clone(&wake), pass);
                             // The startup handoff: the initial backlog — first-ever
                             // ingest, or whatever drifted while the daemon was down
                             // — starts NOW, in the background, while the lines

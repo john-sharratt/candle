@@ -206,9 +206,6 @@
     // `ingest_backlog`) — `{ processed, total, last_item }`, or null when
     // there is none to show.
     ingestBacklog: null,
-    // The score-normalization replay draining after a load (GET /v1/status
-    // `normalizing`) — `{ scored, total }`, or null once it is warm.
-    normalizing: null,
     // `connecting` until the daemon first answers (a quiet splash); the startup
     // card only when it reports that it is actually loading.
     boot: { state: 'connecting' },

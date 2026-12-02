@@ -1232,7 +1232,7 @@ layers:
           # every kept vote is square-rooted; the calibration keeps one vote a
           # token (spreading it diluted a clean match, 0.53 -> 0.40), weighed
           # alike with the content, every fold group alike in both; a file
-          # reads as a z-score among the scoring files of its own extension, so
+          # reads as a robust z among the scoring files of its own extension, so
           # documents compete with code with no weight set by hand; and the
           # priming chain the dialogue opens on is not offered. On the same
           # decoded probes, MRR 0.235 under the previous formula -> 0.663.
@@ -1242,7 +1242,7 @@ layers:
           calibration_weight: 1.0
           vote_top_k: 8
           vote_power: 0.5
-          normalize: kind_z
+          normalize: kind
           exclude_lineage: true
       - id: guidance
         persisted_id: 13

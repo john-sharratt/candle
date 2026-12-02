@@ -850,23 +850,13 @@ impl InferenceState {
         let ingest_layers =
             crate::ingest::ingest_layers(proj_builder_refresh.schema(), &root, &ingest_dirs);
         // Mark EVERY enabled ingest layer append-only UP FRONT — deterministically,
-        // before any ingest AND before `warm_ingest_normalization` runs — using
-        // the SAME builder (`proj_builder_refresh`) whose layer ids the warm-up
-        // checks. Marking via any other builder's id leaves the warm seeing 0
-        // append-only layers, every code scope COLD, and the most promiscuous
-        // file topping every query at an un-normalized score (the observed 0%
-        // retrieval after a re-ingest). Marking here, once, from the warm's own
-        // builder keeps the append-only set consistent on every load path.
+        // before any ingest — using the SAME builder (`proj_builder_refresh`)
+        // whose layer ids every projection checks, so the append-only set is
+        // consistent on every load path: a projection targeting one of these
+        // layers is scored self-local.
         //
-        // That consistency is what the mark buys, and it is expensive to lose: it
-        // is what `warm_ingest_normalization` recognises a layer by, and without it
-        // every code scope stays unwarmed — a cold scope once put a repo_map file
-        // listing, the most promiscuous member in the corpus, at the top of an
-        // unrelated dialogue's context at a score of 13,315,007 against the live
-        // conversation's 0.
-        //
-        // `--disable-layer` means "this layer is out of service". No mark, so no
-        // normalization warm; `gathered = false` (set before the builder was
+        // `--disable-layer` means "this layer is out of service". No mark;
+        // `gathered = false` (set before the builder was
         // cloned, far above), so no gather; and no sweep, because sweeping
         // tombstones turns, which is a MUTATION — the one thing an out-of-service
         // layer must not suffer. Its substrate is left exactly as it stands, so

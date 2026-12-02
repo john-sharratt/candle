@@ -136,9 +136,8 @@ const MAX_SENTENCES: usize = 5;
 /// past this has stopped being one dream.
 const MAX_PASSAGES: usize = 12;
 
-/// The tag one character's dreams are written with — and every turn it takes
-/// in the room, so that its own traffic teaches its dreams' hit levels (see
-/// `Minds::warm_dreams`).
+/// The tag one character's dreams are written with, and every turn it takes in
+/// the room — what marks a dream, or a turn, as this character's.
 pub fn tag(npc_id: u64) -> String {
     format!("{CLOSED}{npc_id}")
 }
@@ -543,14 +542,6 @@ pub async fn keep(
         return Err(e);
     }
     drop(sequence);
-    // **On the normalized band from its first recall.** A passage is scored
-    // against its own hit level. The character's own turns teach it from
-    // here on; this is the start they teach from — see `Minds::warm_dreams`.
-    // Left cold, a new dream would divide by the bare prior and be the one
-    // scored on a different scale from all the others.
-    if !engine.warm_timeline_normalization(projected.builder.schema(), timeline) {
-        tracing::warn!("{name}: not put on the normalized score band — its recall is unscaled");
-    }
     // Give the arena back — the same reason every ingest does.
     if let Err(e) = engine.demote_timelines_hot(&[timeline], true) {
         tracing::debug!("{name}: demote failed — {e}");

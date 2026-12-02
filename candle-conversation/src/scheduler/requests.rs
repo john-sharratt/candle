@@ -292,7 +292,7 @@ pub(crate) enum SchedulerRequest {
     ///
     /// A `background` launch — a chunk-exclusion learner's — is not run as it
     /// arrives but queued with the loop's other background scans, one a pass
-    /// (`norm_warm`), so a run of them never stands between two waves.
+    /// (`background_scans`), so a run of them never stands between two waves.
     ArenaScan {
         scan: HeldScan,
         response_tx: Sender<ScanReply>,
@@ -715,26 +715,6 @@ pub(crate) enum SchedulerRequest {
         response_tx: Sender<()>,
     },
 
-    /// Warm the belief-driven section collections' backgrounds from their own
-    /// tag-scoped corpus — on this thread, because the GPU gallery arena that
-    /// scores the corpus in batch lives here. Replies with what was warmed.
-    WarmCollectionNormalization {
-        conversation: Conversation,
-        schema: Box<Schema>,
-        response_tx: Sender<CollectionWarm>,
-    },
-
-    /// Queue the dialogue normalization replay ([`Conversation::take_warm_replay`])
-    /// for `target` when it is armed, so a load re-learns the score backgrounds
-    /// without waiting for a first reprojection to ask. Scored in the gaps a
-    /// dialogue leaves, one turn per loop iteration (`norm_warm`); no reply.
-    WarmDialogueNormalization {
-        conversation: Conversation,
-        projection: Arc<Builder>,
-        target: ProjectionTarget,
-        max_probe_tokens: usize,
-    },
-
     /// Decode and place on this thread's GPU gallery arena everything a
     /// projection's belief scan reads ([`Conversation::preload_galleries`]),
     /// so the first projection after a start finds it all resident.
@@ -744,25 +724,11 @@ pub(crate) enum SchedulerRequest {
         response_tx: Sender<GalleryPreload>,
     },
 
-    /// Warm one slice of an ingest group's per-file backgrounds on this thread's
-    /// GPU gallery arena ([`Conversation::warm_ingest_timelines`]). Sent a slice
-    /// at a time by [`crate::IngestWarmer`], and scored at ingest priority — in
-    /// the gaps a dialogue leaves, one slice per loop iteration (`norm_warm`).
-    /// Replies with the timelines warmed, or `None` when this scheduler has no
-    /// arena and the caller must score on the host.
-    WarmIngestSlice {
-        conversation: Conversation,
-        schema: Arc<Schema>,
-        layer: LayerId,
-        group: GroupId,
-        timelines: Vec<TimelineId>,
-        response_tx: Sender<Option<usize>>,
-    },
-
     /// Score a batch of probes raw against every file of a belief group on
     /// this thread's GPU gallery arena ([`Conversation::scan_group_votes`]),
-    /// at the same priority as an ingest slice. Replies with the votes, or
-    /// `None` when this scheduler has no arena.
+    /// as background work, one launch per loop iteration
+    /// (`background_scans`). Replies with the votes, or `None` when this
+    /// scheduler has no arena.
     ScanGroupVotes {
         conversation: Conversation,
         group: GroupId,
@@ -875,10 +841,7 @@ impl SchedulerRequest {
             Self::ReconstructSubstrate { .. } => "req:reconstruct_substrate",
             Self::AttachSubstrate { .. } => "req:attach_substrate",
             Self::DetachSubstrate { .. } => "req:detach_substrate",
-            Self::WarmCollectionNormalization { .. } => "req:warm_collection_normalization",
-            Self::WarmDialogueNormalization { .. } => "req:warm_dialogue_normalization",
             Self::PreloadGalleries { .. } => "req:preload_galleries",
-            Self::WarmIngestSlice { .. } => "req:warm_ingest_slice",
             Self::ScanGroupVotes { .. } => "req:scan_group_votes",
             Self::DemoteTimelinesHot { .. } => "req:demote_timelines_hot",
             Self::ElevateTurns { .. } => "req:elevate_turns",

@@ -641,37 +641,13 @@
       itemTxt: item.length > INGEST_ITEM_MAX ? '…' + item.slice(-(INGEST_ITEM_MAX - 1)) : item,
     };
   }
-  // The score-normalization replay a load queues (GET /v1/status
-  // `normalizing`: `{ scored, total }` turns): retrieval ranks against cold
-  // backgrounds until it drains, so the strip says so. It shares the ingest
-  // strip's place and look, and shows only when nothing else is drawing a
-  // bar — no ingest backlog, and no tool output being read in the open
-  // conversation — so the bottom of the page carries one bar at a time.
-  function normalizingView(n) {
-    const total = n.total || 0;
-    const processed = Math.min(n.scored || 0, total);
-    return {
-      total, processed,
-      pct: total > 0 ? Math.round((processed / total) * 100) : 0,
-      label: 'Normalizing',
-      left: Math.max(0, total - processed).toLocaleString() + ' turns left',
-      item: '',
-      itemTxt: 'Warming retrieval scores',
-    };
-  }
-  function prefillShowing() {
-    const c = activeConv();
-    const last = c && c.history && c.history[c.history.length - 1];
-    return !!(last && last.streaming && last.prefill);
-  }
   // Which strip the bottom of the page shows, if any: `{ kind, v }`.
   function bottomBar() {
     if (S.ingestBacklog) return { kind: 'ingest', v: ingestView(S.ingestBacklog) };
-    if (S.normalizing && !prefillShowing()) return { kind: 'normalizing', v: normalizingView(S.normalizing) };
     return null;
   }
   function barAria(kind, v) {
-    return kind === 'ingest' ? 'Workspace ' + v.label.toLowerCase() + ' backlog' : 'Retrieval score warm-up';
+    return 'Workspace ' + v.label.toLowerCase() + ' backlog';
   }
   function buildIngestBar() {
     const bar = bottomBar();

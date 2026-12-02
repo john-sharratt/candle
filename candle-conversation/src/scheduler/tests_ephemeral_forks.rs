@@ -29,6 +29,8 @@ pub(super) mod tests {
 
     use candle::Tensor;
 
+    use crate::projection::LayerId;
+
     use super::super::tests_fixtures::tests::{
         create_scratch_slot, make_test_scheduler, make_test_scheduler_recurrent,
     };

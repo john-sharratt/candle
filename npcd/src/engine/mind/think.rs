@@ -91,11 +91,8 @@ impl Minds {
                 .opening(identity::Deliberation::default(), turn_grammar.is_some()),
             turn_grammar: turn_grammar.map(TurnGrammar::of),
             sampling: Some(self.sampling_for(identity::Deliberation::default())),
-            // **Inside its own dreams' scope.** A turn teaches the hit levels of
-            // the scopes its tags name, and the dream group is scoped to this
-            // character's tag — so without it a character's own turns, the only
-            // traffic its dreams are ever read against, would teach them
-            // nothing. See `Minds::warm_dreams`.
+            // **Marked as this character's**, with the tag its dreams' scope is
+            // drawn by (`dreams::tag`).
             tags: vec![dreams::tag(npc_id)],
             ..Default::default()
         };

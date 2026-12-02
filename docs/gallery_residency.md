@@ -58,7 +58,7 @@ every character scans. Each resident turn carries a holder:
 
 | A read by | Holder it gives |
 |---|---|
-| a scan (or a normalization warm-up) masked to one timeline `T`, of a `conversation`-scoped layer | `Conversation(T)` |
+| a scan masked to one timeline `T`, of a `conversation`-scoped layer | `Conversation(T)` |
 | the same, of a `shared` layer | `Shared` — every conversation will read it next |
 | any group scan across conversations, a collection scan, a preload | `Shared` |
 

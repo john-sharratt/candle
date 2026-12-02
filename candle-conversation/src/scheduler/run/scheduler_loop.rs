@@ -218,10 +218,10 @@ impl Scheduler {
                 set_prompts_waiting(gpu_id, self.pending_prefill_tokens() > 0);
             }
 
-            // 2a. One background scan (see `norm_warm`): a warm-up's replayed
-            // turn or ingest slice, or a group-vote scan — its own band.
+            // 2a. One background launch (see `background_scans`): a group-vote
+            // scan or a held launch — its own band.
             let t_warm = Instant::now();
-            let ran = self.step_norm_warm();
+            let ran = self.step_background();
             let took = t_warm.elapsed();
             self.step_census
                 .spend(super::super::step_census::Activity::Warm, took);
@@ -299,11 +299,11 @@ impl Scheduler {
                 // after it — so it isn't mislabeled as Blocked in the GUI — and it
                 // closes the wave window each time one falls due (`recv_idle`).
                 //
-                // A queued warm-up is work too: wait only as long as it allows,
-                // then go round to score its next replayed turn. So is a guest
-                // job waiting for room — the drain at the top of the loop is
-                // what tries it again, and nothing arrives to wake it.
-                let wait = match (self.norm_warm_wait(), self.guests.queue.retry_wait()) {
+                // A queued background launch is work too: wait only as long as
+                // it allows, then go round to run it. So is a guest job waiting
+                // for room — the drain at the top of the loop is what tries it
+                // again, and nothing arrives to wake it.
+                let wait = match (self.background_wait(), self.guests.queue.retry_wait()) {
                     (Some(a), Some(b)) => Some(a.min(b)),
                     (a, b) => a.or(b),
                 };

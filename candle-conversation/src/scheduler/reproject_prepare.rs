@@ -210,16 +210,6 @@ impl Scheduler {
         //    `project()`. No provenance scan, no persisted scores — projection-local.
         //    `group_candidates` carries each turn group's freshly-scored turns for
         //    the turn-boundary challenger below.
-        let t_scan = Instant::now();
-        let warm_span = profile::span("reproject:queue_norm_warm");
-        self.queue_norm_warm(
-            &policy.substrate,
-            &policy.projection,
-            policy.target,
-            policy.max_probe_tokens,
-        );
-        warm_span.end();
-        let warm_us = t_scan.elapsed().as_micros() as u64;
         Ok(Some(ReprojectFront {
             view_id,
             policy,
@@ -230,7 +220,6 @@ impl Scheduler {
             probe,
             probe_q,
             probe_ms,
-            warm_us,
         }))
     }
 
@@ -255,7 +244,6 @@ impl Scheduler {
             probe,
             probe_q: _,
             probe_ms,
-            warm_us,
         } = front;
         let Scored {
             scores: mut projection_scores,
@@ -395,7 +383,6 @@ impl Scheduler {
         observe_span.end();
         let observe_us = t_observe.elapsed().as_micros() as u64;
         for (part, us) in [
-            (ReprojectPart::Warm, warm_us),
             (ReprojectPart::Score, score_us),
             (ReprojectPart::Hits, hits_us),
             (ReprojectPart::WorkingSet, ws_us),
@@ -534,7 +521,6 @@ impl Scheduler {
             probe_ms,
             probe_tokens: probe.len(),
             scan_ms,
-            warm_us,
             score_us,
             observe_us,
         }
@@ -570,7 +556,6 @@ impl Scheduler {
                 probe_ms: observed.probe_ms,
                 scan_ms: observed.scan_ms,
                 project_ms,
-                warm_us: observed.warm_us,
                 score_us: observed.score_us,
                 observe_us: observed.observe_us,
                 probe_tokens: observed.probe_tokens,
@@ -745,7 +730,6 @@ impl Scheduler {
             probe_ms,
             scan_ms,
             project_ms,
-            warm_us,
             score_us,
             observe_us,
             probe_tokens,
@@ -1150,7 +1134,7 @@ impl Scheduler {
         // per phase: which part of `scan_ms` / `swap_ms` / `apply_ms` the time is.
         note("reproject prepare split", || {
             format!(
-                "view={} warm_us={warm_us} score_us={score_us} observe_us={observe_us} \
+                "view={} score_us={score_us} observe_us={observe_us} \
                  identity_us={identity_us} snapshot_us={snapshot_us} seal_us={seal_us} \
                  free_us={free_us} (move_us={move_us} free_view_us={free_view_us} \
                  release_us={release_us} truncate_us={truncate_us}) build_us={} \

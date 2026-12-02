@@ -171,7 +171,6 @@ impl Scheduler {
                 probe_ms: 0,
                 scan_ms: 0,
                 project_ms,
-                warm_us: 0,
                 score_us: 0,
                 observe_us: 0,
                 probe_tokens: 0,

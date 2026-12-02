@@ -1,84 +1,16 @@
-//! Decides which normalization scopes a scoring pass teaches, and runs the belief
-//! scans a projection selects from.
+//! Runs the belief scans a projection selects from.
 //!
-//! Normalization is per scope, so an observation teaches only the scopes its tags
-//! place it in. Tool traffic teaches the tool lens and dialogue does not, which
-//! keeps dialogue from degrading tool ranking. A read-only pass scores without
-//! teaching. Each probe's answer is left out of its own member's background, so a
-//! tool's own hits do not read it low. The reproject scan covers every layer, since
-//! selection needs the non-target groups' scores, while a focused projection scans
-//! none of them.
+//! Every competition reads its scores against the other candidates' scores on
+//! the same probe (`normalization::robust_band`), so a scan teaches nothing and
+//! a probe scores the same however many times it is run. The reproject scan
+//! covers every layer, since selection needs the non-target groups' scores,
+//! while a focused projection scans none of them.
 
 use super::*;
 
 /// A belief scan longer than this, collections and groups together, is logged
 /// with its whole phase split.
 pub(super) const SLOW_SCAN_US: u64 = 1_000_000;
-
-/// Whether a scoring pass teaches the normalization levels, and — when it does —
-/// which lens the observation belongs to.
-///
-/// Normalization is per-scope by construction, so an observation is only
-/// meaningful *inside the scope it came from*. The tag set carried here is what
-/// routes it: a scope learns from a probe only when the probe belongs to that
-/// scope. A tag-scoped collection (the tool catalog scores its members against a
-/// gallery of `tool`-tagged exemplars) therefore learns from tool traffic and is
-/// untouched by dialogue traffic — which is the segmentation that keeps one lens
-/// from degrading another WITHOUT switching learning off.
-///
-/// Getting this wrong is not a small error. Attributing dialogue turns to the
-/// tool lens re-ordered its ranking rather than merely blurring it, and
-/// compounded: across 24 measured conversations the correct-answer rate fell
-/// 67% → 17% and provenance Top-1 fell 4/6 → 1/6.
-#[derive(Clone, Copy, Debug)]
-pub enum Observe<'a> {
-    /// Read-only: score without teaching anything. Live reprojection and the
-    /// interactive probe, neither of which is new evidence about a scope.
-    No,
-    /// Teach the scopes this probe belongs to. `tags` are the observed turn's
-    /// gather-scope tags; a tag-scoped node learns only when they intersect its
-    /// own. An empty slice is ordinary dialogue — it teaches the untagged
-    /// (turn-group) scopes and no tag-scoped collection.
-    ///
-    /// `source` identifies the evidence — the turn's stream id — so a scope
-    /// folds it exactly once however many times it is replayed.
-    Yes { tags: &'a [String], source: u64 },
-}
-
-impl Observe<'_> {
-    /// The evidence id to fold under, when this pass teaches anything.
-    pub(super) fn source(&self) -> Option<u64> {
-        match self {
-            Observe::No => None,
-            Observe::Yes { source, .. } => Some(*source),
-        }
-    }
-
-    /// Whether a node whose gather scope is `scope_tags` learns from this pass.
-    /// An untagged node (`scope_tags` empty) is unscoped and learns from any
-    /// observing pass; a tag-scoped node learns only from a probe inside it.
-    pub(super) fn teaches(&self, scope_tags: &[String]) -> bool {
-        match self {
-            Observe::No => false,
-            Observe::Yes { tags, .. } => {
-                scope_tags.is_empty() || scope_tags.iter().any(|s| tags.contains(s))
-            }
-        }
-    }
-
-    /// The one of `members` this pass is about: the member its tags name. A
-    /// tool turn is tagged with the tool it called, as the warm-up's exemplars
-    /// are, so its seal leaves that tool out of the tool's own background — a
-    /// tool called on many turns would otherwise carry its own hits as
-    /// background and read lower the more it is used. `None` when the pass
-    /// teaches nothing, or its tags name no member.
-    pub(super) fn answer<'m>(&self, members: impl IntoIterator<Item = &'m str>) -> Option<&'m str> {
-        match self {
-            Observe::No => None,
-            Observe::Yes { tags, .. } => members.into_iter().find(|m| tags.iter().any(|t| t == m)),
-        }
-    }
-}
 
 impl Conversation {
     /// Fold one reprojection's scan into `target`'s working-set momentum
@@ -146,23 +78,17 @@ impl Conversation {
     /// target layer alone leaves every non-target turn group on all-zero scores
     /// (a degenerate index tie-break instead of relevance). An empty probe scores
     /// nothing.
-    /// `observe` folds this probe's raw turn-group scores into the normalization
-    /// backgrounds: `true` only on the once-per-turn seal scan
-    /// ([`crate::conversation`]'s `last_turn_belief_scores`), `false` on every
-    /// live reprojection (which only reads the levels to normalize). See
-    /// `docs/provenance_score_normalization.md` §4.2.
     /// `probe_q` is the Concept F pinned question window (the current turn's
     /// user span); nodes whose policy sets `question_pin` scan it as a second
     /// probe and take the per-member max of the two normalized scans. `None`
-    /// (seal-time / warm replay / hosts without a live turn) scans the tail
-    /// alone, exactly as before.
+    /// (the seal-time scan, a typed probe, hosts without a live turn) scans the
+    /// tail alone.
     pub fn score_beliefs(
         &self,
         schema: &Schema,
         target: ProjectionTarget,
         probe: &[ProbeRows],
         probe_q: Option<&[ProbeRows]>,
-        observe: Observe<'_>,
         arena: Option<&dyn BeliefArena>,
     ) -> (ProjectionScores, Vec<(GroupId, Vec<(TurnKey, f32)>)>) {
         let mut scores = ProjectionScores::new();
@@ -170,14 +96,11 @@ impl Conversation {
         if probe.is_empty() {
             return (scores, candidates);
         }
-        // The once-per-turn seal scan observes; a live reprojection only reads.
-        let seal = u8::from(observe.source().is_some());
         // Collections (the tool catalog) live in the shared system prompt.
         scan_split::take();
         let t_coll = Instant::now();
         let coll_span = profile::span("beliefs:collections");
-        scores =
-            self.score_belief_collections(&schema.system_prompt, probe, probe_q, observe, arena);
+        scores = self.score_belief_collections(&schema.system_prompt, probe, probe_q, arena);
         coll_span.end();
         let coll_us = t_coll.elapsed().as_micros() as u64;
         // Belief-driven turn groups live across every layer.
@@ -186,8 +109,8 @@ impl Conversation {
         GROUP_SCAN_SPLIT.take();
         // A focused projection scans no other layer (`Schema::focus`): it takes
         // nothing from them but locked working-set members, and a scan would
-        // feed their momentum and backgrounds from a question that is not the
-        // conversation's own.
+        // feed their momentum from a question that is not the conversation's
+        // own.
         for layer in schema
             .layers
             .iter()
@@ -199,7 +122,6 @@ impl Conversation {
                 probe,
                 probe_q,
                 &mut scores,
-                observe,
                 arena,
             ));
         }
@@ -215,7 +137,7 @@ impl Conversation {
                 .filter(|g| g.is_working_set())
                 .collect();
             if !kinds.is_empty() {
-                let fresh = self.score_belief_files(&kinds, probe, probe_q, observe, arena);
+                let fresh = self.score_belief_files(&kinds, probe, probe_q, arena);
                 self.update(|s| {
                     s.files_observe(target.timeline, &fresh, cfg.beta, cfg.min_momentum)
                 });
@@ -254,7 +176,7 @@ impl Conversation {
                  group_windows={} group_turns={} select_us={} assemble_us={} score_us={} \
                  normalize_us={} files={} galleries_built={} walk_us={} exchange_us={} \
                  cal_built={} cal_windows={} cal_us={} segments_us={} \
-                 seal={seal} scope_us={} tags_us={} files_us={} exclude_us={} kinds_us={} \
+                 scope_us={} tags_us={} files_us={} exclude_us={} kinds_us={} \
                  lineage_us={} release_us={} assemblies_reused={}",
                 probe.len(),
                 groups_us,

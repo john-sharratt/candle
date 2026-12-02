@@ -108,8 +108,8 @@ pub(super) struct WaveStats {
     /// Compaction phase this window: KV pool compaction between forwards,
     /// drawn apart from the rest of the housekeeping. Microseconds.
     pub(super) compaction_us: u64,
-    /// Warm phase this window: the background scan the loop runs a pass
-    /// (`step_norm_warm`), outside every quantum. Microseconds.
+    /// Warm phase this window: the background launch the loop runs a pass
+    /// (`step_background`), outside every quantum. Microseconds.
     pub(super) warm_us: u64,
     /// What the warm band was spent on, by kind of launch, logged at the
     /// window's close.

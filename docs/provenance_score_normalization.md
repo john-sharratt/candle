@@ -1,13 +1,14 @@
 # Provenance Score Normalization
 
-> **Superseded by `docs/provenance_selection_v2.md` §4.5 at the version-2 switch.** There, every
-> group reads a per-probe robust z, and the learned backgrounds below are removed with their
-> warm-ups and seal-time `observe`. This document describes the engine until that switch.
+> **Superseded by `docs/provenance_selection_v2.md` §4.5, and removed (2026-12-02).** Every
+> group reads a per-probe robust z (`candle-conversation/src/normalization/robust_z.rs`), cut to
+> a bounded pool; the learned backgrounds below, their warm-ups and the seal-time `observe` are
+> gone from the code. This document is the record of the version-1 engine and what it learned.
 
-**Status:** built (`candle-conversation/src/normalization/`). Supersedes the
-per-node absolute threshold tuning for provenance selection. Since 2026-11-11 a
-score is read against the candidate's **background** (§3.1); the hit-level EWMA
-it replaced is recorded in §3.1a.
+**Status:** removed. It superseded the per-node absolute threshold tuning for
+provenance selection; from 2026-11-11 to the version-2 switch a score was read
+against the candidate's **background** (§3.1); the hit-level EWMA it replaced is
+recorded in §3.1a.
 
 This document captures what we learned diagnosing repo_map retrieval and specifies
 the **score-normalization module** that fixes it. It is authoritative for that

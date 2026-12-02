@@ -4,12 +4,10 @@
 //! Each reflection and each dream decodes in a timeline of its own, so a
 //! character mid-turn is not waited on and nothing it shares is touched. Both
 //! open against the mind's schema, so their prompts are built by the same code
-//! as a live turn and cannot drift from it section by section. Dream lines are
-//! scored against a learned hit level, which starts from a cold-start value and
-//! is lifted by the traffic that reads them, so a line that matches every turn
-//! is discounted. A dream is due twelve hours after the last one kept, or when
-//! the character has never dreamt. Reflection is unavailable when the mind
-//! declares no reflection turns, and that is said once at load.
+//! as a live turn and cannot drift from it section by section. A dream is due
+//! twelve hours after the last one kept, or when the character has never
+//! dreamt. Reflection is unavailable when the mind declares no reflection turns,
+//! and that is said once at load.
 
 use super::*;
 
@@ -32,35 +30,6 @@ impl Minds {
         }
         self.reflection = turns;
         self
-    }
-
-    /// Put every dream already kept on the normalized score band.
-    ///
-    /// A recalled line is scored against its own **hit level** — the score it
-    /// reaches when it is the answer — so the dream group's gate means what the
-    /// same numbers mean on `repo_map`. The levels are learned from the traffic
-    /// that reads them: every turn a character takes carries its own dreams tag,
-    /// so its seal teaches its own dreams, and a line that matches every turn
-    /// ends up with a high level and is discounted.
-    ///
-    /// **This is the cold start, not the level.** A dream is probed by its own
-    /// lines, and the vote is a sum over a probe's strongest tokens — a line is
-    /// one sentence where a turn probes with its whole tail, so self-match lands
-    /// well below what the room reaches and live traffic lifts it within a few
-    /// turns. It still beats the bare prior, which multiplies the raw vote rather
-    /// than normalizing it: recalled lines scored anywhere from four thousand to
-    /// a million on it.
-    ///
-    /// Dreams kept after this are warmed as they are written — see
-    /// [`dreams::keep`].
-    pub(super) fn warm_dreams(&self, projected: &Projected) {
-        let Some(group) = projected.builder.id_for_group(dreams::GROUP) else {
-            return;
-        };
-        let warmed = self
-            .engine
-            .warm_group_normalization(projected.builder.schema(), group);
-        tracing::info!("dreams: {warmed} dream(s) put on the normalized score band");
     }
 
     /// Retire every dream this character has kept — see [`dreams::forget`].

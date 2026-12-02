@@ -653,7 +653,7 @@ impl Scheduler {
                 background,
             } => {
                 if background {
-                    self.queue_held_scan(norm_warm::HeldJob { scan, response_tx });
+                    self.queue_held_scan(background_scans::HeldJob { scan, response_tx });
                     return true;
                 }
                 let reply = match self.gallery_arena.as_deref() {
@@ -1082,29 +1082,6 @@ impl Scheduler {
                 true
             }
 
-            SchedulerRequest::WarmCollectionNormalization {
-                conversation,
-                schema,
-                response_tx,
-            } => {
-                let warm = conversation
-                    .warm_collection_normalization(&schema, self.gallery_arena.as_deref());
-                let _ = response_tx.send(warm);
-                true
-            }
-
-            SchedulerRequest::WarmDialogueNormalization {
-                conversation,
-                projection,
-                target,
-                max_probe_tokens,
-            } => {
-                // Background work: queued here, scored from the loop top
-                // (`step_norm_warm`) one turn at a time.
-                self.queue_norm_warm(&conversation, &projection, target, max_probe_tokens);
-                true
-            }
-
             SchedulerRequest::PreloadGalleries {
                 conversation,
                 schema,
@@ -1113,27 +1090,6 @@ impl Scheduler {
                 let preload =
                     conversation.preload_galleries(&schema, self.gallery_arena.as_deref());
                 let _ = response_tx.send(preload);
-                true
-            }
-
-            SchedulerRequest::WarmIngestSlice {
-                conversation,
-                schema,
-                layer,
-                group,
-                timelines,
-                response_tx,
-            } => {
-                // Background work: scored at ingest priority from the loop top
-                // (`step_norm_warm`), never inside the drain that received it.
-                self.queue_ingest_warm_slice(norm_warm::IngestSliceJob {
-                    conversation,
-                    schema,
-                    layer,
-                    group,
-                    timelines,
-                    response_tx,
-                });
                 true
             }
 
@@ -1148,9 +1104,9 @@ impl Scheduler {
                 keep,
                 response_tx,
             } => {
-                // Background work, like an ingest slice: run from the loop top
-                // (`step_norm_warm`), never inside the drain that received it.
-                self.queue_group_scan(norm_warm::ScanVotesJob {
+                // Background work: run from the loop top (`step_background`),
+                // never inside the drain that received it.
+                self.queue_group_scan(background_scans::ScanVotesJob {
                     conversation,
                     group,
                     calibrations,

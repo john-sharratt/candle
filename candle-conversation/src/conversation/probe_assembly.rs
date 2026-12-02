@@ -208,9 +208,6 @@ impl ProbeCtx {
             self.target,
             &rows,
             None,
-            // A probe writes nothing to the substrate and must teach nothing
-            // either: it is a question being asked, not evidence about a scope.
-            Observe::No,
             arena.as_ref().map(|a| a as &dyn BeliefArena),
         );
         let resolver = self.substrate.read_for_scored(self.target, &scores);

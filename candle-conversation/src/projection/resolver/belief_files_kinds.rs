@@ -5,11 +5,12 @@
 //! Each kind's sections are assembled from their members
 //! ([`super::super::belief_members`]) and scored as a turn group's files are:
 //! one batched launch with the pinned question window as a second probe, each
-//! section one case (`cases: section`), read against its kind — `kind_z` over
-//! the sections of files of its own extension — or the kind's learned
-//! background, the tail and the question max-fused after normalization. The
-//! result is each section's fresh score with its file, what the knowledge
-//! base's working set builds its momentum from.
+//! section one case (`cases: section`), read as a robust z among the kind's
+//! sections — by file extension when the kind reads by kind — the tail and the
+//! question max-fused after normalization, and the kind cut to its pool
+//! (`docs/provenance_selection_v2.md` §4.5). The result is each section's fresh
+//! score with its file, what the knowledge base's working set builds its
+//! momentum from.
 
 use super::super::belief_members::{assemble_member_scans, section_of};
 use super::super::files_kinds::kind_records;
@@ -31,7 +32,6 @@ impl Conversation {
         kinds: &[&GroupSchema],
         probe: &[ProbeRows],
         probe_q: Option<&[ProbeRows]>,
-        observe: Observe<'_>,
         arena: Option<&dyn BeliefArena>,
     ) -> Vec<(GroupId, Vec<FreshSection>)> {
         let mut out = Vec::new();
@@ -62,96 +62,74 @@ impl Conversation {
             if sections.is_empty() {
                 continue;
             }
-            let scores = self.score_kind(kind, &sections, &of, probe, probe_q, observe, arena);
+            let scores = score_kind(kind, &sections, &of, probe, probe_q, arena);
             out.push((kind.id, scores));
         }
         out
     }
+}
 
-    /// One kind's assembled `sections` scored and normalized.
-    #[allow(clippy::too_many_arguments)]
-    fn score_kind(
-        &self,
-        kind: &GroupSchema,
-        files: &[FileScan],
-        of: &HashMap<SectionKey, (FileKey, &str)>,
-        probe: &[ProbeRows],
-        probe_q: Option<&[ProbeRows]>,
-        observe: Observe<'_>,
-        arena: Option<&dyn BeliefArena>,
-    ) -> Vec<FreshSection> {
-        let plans = ScanPlans::default();
-        let question = match probe_q {
-            Some(q) if kind.policy.scan.question_pin && !q.is_empty() => Some(q),
-            _ => None,
-        };
-        let mut scanned = match question {
-            Some(q) => scan_file_scans(files, kind, &[probe, q], arena, Holder::Shared, &plans),
-            None => scan_file_scans(files, kind, &[probe], arena, Holder::Shared, &plans),
-        };
-        let question_scan = question.and_then(|_| scanned.pop());
-        let tail_scan = scanned.pop().unwrap_or_default();
-        let raw = |per_file: &[(Vec<f32>, Vec<f32>)]| -> Vec<f32> {
-            per_file
-                .iter()
-                .map(|(fused, _)| fused.first().copied().unwrap_or(0.0))
-                .collect()
-        };
-        let tail_raw = raw(&tail_scan);
-        let question_raw = question_scan.as_deref().map(raw);
-        let by_kind = kind.policy.scan.normalize == ScanNorm::KindZ;
-        let extensions: Vec<String> = files
+/// One kind's assembled `sections` scored, read as robust z-scores on the
+/// band, and cut to the kind's pool.
+fn score_kind(
+    kind: &GroupSchema,
+    files: &[FileScan],
+    of: &HashMap<SectionKey, (FileKey, &str)>,
+    probe: &[ProbeRows],
+    probe_q: Option<&[ProbeRows]>,
+    arena: Option<&dyn BeliefArena>,
+) -> Vec<FreshSection> {
+    let plans = ScanPlans::default();
+    let question = match probe_q {
+        Some(q) if kind.policy.scan.question_pin && !q.is_empty() => Some(q),
+        _ => None,
+    };
+    let mut scanned = match question {
+        Some(q) => scan_file_scans(files, kind, &[probe, q], arena, Holder::Shared, &plans),
+        None => scan_file_scans(files, kind, &[probe], arena, Holder::Shared, &plans),
+    };
+    let question_scan = question.and_then(|_| scanned.pop());
+    let tail_scan = scanned.pop().unwrap_or_default();
+    let raw = |per_file: &[(Vec<f32>, Vec<f32>)]| -> Vec<f32> {
+        per_file
             .iter()
-            .map(|f| {
-                of.get(&section_of(f.timeline))
-                    .map_or(String::new(), |(_, p)| path_kind(p).to_string())
-            })
-            .collect();
-        let pool_scope = ScopeKey::pool(kind.id.raw() as u64);
-        let pairs = |scores: &[f32]| -> Vec<(ChildKey, f32)> {
+            .map(|(fused, _)| fused.first().copied().unwrap_or(0.0))
+            .collect()
+    };
+    let tail_raw = raw(&tail_scan);
+    let question_raw = question_scan.as_deref().map(raw);
+    let extensions: Option<Vec<String>> =
+        (kind.policy.scan.normalize == ScanNorm::Kind).then(|| {
             files
                 .iter()
-                .zip(scores)
-                .map(|(f, &s)| (ChildKey::timeline(f.timeline.raw()), s))
+                .map(|f| {
+                    of.get(&section_of(f.timeline))
+                        .map_or(String::new(), |(_, p)| path_kind(p).to_string())
+                })
                 .collect()
-        };
-        let normalize = |scores: &[f32], t: usize| -> Vec<f32> {
-            if by_kind {
-                kind_z_band(scores, &extensions)
-            } else {
-                self.normalization
-                    .normalize(&pool_scope, &pairs(scores), t)
-                    .into_iter()
-                    .map(|(_, s)| s)
-                    .collect()
-            }
-        };
-        let t_tail = probe.len();
-        let t_q = probe_q.map_or(1, |q| q.len());
-        let tail_normed = normalize(&tail_raw, t_tail);
-        let question_normed = question_raw.as_ref().map(|q| normalize(q, t_q));
-        // A kind read against its extensions keeps no background to teach.
-        if let (false, true, Some(source)) = (
-            by_kind,
-            observe.teaches(&kind.policy.tags),
-            observe.source(),
-        ) {
-            self.normalization
-                .observe(&pool_scope, source, &pairs(&tail_raw), None, t_tail);
-        }
-        files
-            .iter()
-            .enumerate()
-            .filter_map(|(i, f)| {
-                let t = tail_normed.get(i).copied().unwrap_or(0.0);
-                let q = question_normed
-                    .as_ref()
-                    .and_then(|q| q.get(i).copied())
-                    .unwrap_or(0.0);
-                let section = section_of(f.timeline);
-                let &(file, _) = of.get(&section)?;
-                Some((section, file, t.max(q)))
-            })
-            .collect()
-    }
+        });
+    let band_of = |scores: &[f32]| robust_band(scores, extensions.as_deref());
+    let tail_band = band_of(&tail_raw);
+    let question_band = question_raw.as_deref().map(band_of);
+    let fused: Vec<f32> = tail_band
+        .iter()
+        .enumerate()
+        .map(|(i, &t)| {
+            let q = question_band
+                .as_ref()
+                .and_then(|q| q.get(i).copied())
+                .unwrap_or(0.0);
+            t.max(q)
+        })
+        .collect();
+    let pooled = pooled_band(&fused, &tail_raw, Pool::START);
+    files
+        .iter()
+        .zip(pooled)
+        .filter_map(|(f, score)| {
+            let section = section_of(f.timeline);
+            let &(file, _) = of.get(&section)?;
+            Some((section, file, score))
+        })
+        .collect()
 }

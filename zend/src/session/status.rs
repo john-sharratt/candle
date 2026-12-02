@@ -10,7 +10,7 @@
 
 use super::*;
 use crate::calibrate::owed;
-use crate::ingest_worker::first_pass_warmed;
+use crate::ingest_worker::first_pass_done;
 use crate::settled::{settled, Drains, Settled};
 
 /// The last maintenance operation the redo log ran: `(op_name, unix_millis)`.
@@ -33,9 +33,6 @@ pub struct StatusSnapshot {
     /// uploads, which share the same per-file pool). `None` when the queue is
     /// empty — the GUI hides its bar on this.
     pub ingest_backlog: Option<crate::ingest_backlog::BacklogSnapshot>,
-    /// `(scored, total)` of the dialogue normalization replay while it drains
-    /// after a load or a re-arm; `None` once the score backgrounds are warm.
-    pub normalizing: Option<(usize, usize)>,
     /// Units the calibration passes set out to calibrate and no pass has
     /// committed since ([`crate::calibrate::owed`]).
     pub calibration_owed: usize,
@@ -43,9 +40,6 @@ pub struct StatusSnapshot {
     /// a broken chain, a turn not held, failures past the limit. Reported, and
     /// not waited on.
     pub calibration_waiting: usize,
-    /// `(warmed, total)` of the ingest files' normalization warm-up while it
-    /// runs; `None` when none is.
-    pub warming: Option<(usize, usize)>,
 }
 
 impl StatusSnapshot {
@@ -53,11 +47,9 @@ impl StatusSnapshot {
     pub fn settled(&self) -> Settled {
         settled(&Drains {
             loading: self.loading.is_some(),
-            first_pass_warmed: first_pass_warmed(),
+            first_pass_done: first_pass_done(),
             backlog: self.ingest_backlog.as_ref(),
             calibration_owed: self.calibration_owed,
-            warming: self.warming,
-            normalizing: self.normalizing,
         })
     }
 }
@@ -75,16 +67,8 @@ impl ZendSession {
             detail: self.status_rx.borrow().clone(),
             started_at_ms: self.started_at_ms,
             ingest_backlog: crate::ingest_backlog::snapshot(),
-            normalizing: self
-                .inference
-                .load_full()
-                .and_then(|state| state.engine.warm_replay_progress()),
             calibration_owed: owed::global().total(),
             calibration_waiting: owed::global().waiting(),
-            warming: self
-                .inference
-                .load_full()
-                .and_then(|state| state.engine.ingest_warm_progress()),
         }
     }
 

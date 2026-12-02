@@ -77,7 +77,6 @@ pub mod guest;
 mod handle;
 pub mod index_page_cache;
 pub mod index_pages;
-mod ingest_warmer;
 mod line_ends;
 pub mod models;
 pub mod narrator;
@@ -164,7 +163,6 @@ pub use error::{is_stall_message, ConversationError};
 pub use finish_order::{FinishOrder, Finished};
 pub use group_scanner::{GroupScanner, ScanRefused};
 pub use handle::{TokenDecoder, TurnEvent, TurnHandle, TurnResponse};
-pub use ingest_warmer::IngestWarmer;
 pub use projection::{
     BucketKind, OptionalState, ProjectionBucket, ProjectionEvent, ProjectionLevel, ProjectionPoint,
     ReprojectionMode, SelectionState, NO_THINK_SELECTOR, TOOL_ROUND_SELECTOR,

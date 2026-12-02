@@ -58,6 +58,7 @@ use crate::tuning::PREFILL_WIDTH;
 mod admit;
 mod admit_ground;
 mod answered;
+mod background_scans;
 mod band;
 mod block_guard;
 mod census_stage;
@@ -93,7 +94,6 @@ mod kv_gap;
 pub(crate) mod kv_zero_check;
 pub mod memory_report;
 mod named_tool;
-mod norm_warm;
 mod page_cut;
 mod paused_creep;
 mod pending_ranges;
@@ -202,13 +202,13 @@ use crate::projection::scan_census::take as take_scan_census;
 use crate::projection::Content;
 use crate::projection::{
     decode_events, encode_events, prefix_sections, runs_are_empty, summary_node_event, Builder,
-    CompressionPrompt, Conversation, GroupKey, Observe, PrefixItem, PriorBelief, ProjectionMode,
+    CompressionPrompt, Conversation, GroupKey, PrefixItem, PriorBelief, ProjectionMode,
     ProjectionSegment, ProjectionTarget, ResolvedSection, ResolvedTurn, SealedKind, SectionId,
     SelectionState, SystemPromptItem, TimelineId, TokenRun, TurnId, TurnIndex, TurnKey,
 };
 use crate::projection::{
-    CollectionWarm, DecodePriority, GalleryPreload, GroupId, GroupVotes, LayerId, Schema,
-    SelectionRule, SubstrateRef, LINEAGE_BASE,
+    DecodePriority, GalleryPreload, GroupId, GroupVotes, Schema, SelectionRule, SubstrateRef,
+    LINEAGE_BASE,
 };
 use crate::provenance::gallery_arena::keep_price::KeepPrice;
 use crate::provenance::gallery_arena::{BeliefArena, GroupSet, HeldScan, Keep, ScanReply};
@@ -258,8 +258,8 @@ use candle_transformers::models::piece_key::PieceKey;
 use candle_transformers::models::residual_rows::CreepResidual;
 use candle_transformers::models::sealed_injection::reconcile_sealed_prefix;
 
+use self::background_scans::BackgroundScans;
 use self::exported_state::{ExportedState, SharedState};
-use self::norm_warm::NormWarm;
 use self::projection_identity::{
     section_content_stamp, segments_identity, submit_identity, turn_start_identity,
 };
@@ -419,9 +419,9 @@ pub(crate) struct Scheduler {
     /// Callers waiting on that settle ([`SchedulerRequest::Settle`]), each sent
     /// its report when the idle branch runs it.
     pub(super) settle_waiters: Vec<Sender<SettleReport>>,
-    /// The dialogue normalization warm-up's replayed turns, scored one per loop
-    /// iteration (see [`norm_warm`]).
-    norm_warm: NormWarm,
+    /// Background launches on the gallery arena, run one per loop iteration
+    /// (see [`background_scans`]).
+    background: BackgroundScans,
     /// When the last KV compaction pass ran, so the cheap per-wave gate can hold a
     /// floor on the interval. `None` before the first pass.
     pub(super) last_kv_compaction: Option<std::time::Instant>,

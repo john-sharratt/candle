@@ -236,7 +236,7 @@ impl Scheduler {
         }
         let freed_count = freed.len();
         self.detached.record(conversation, freed);
-        self.forget_norm_warm(conversation);
+        self.forget_background(conversation);
         self.section_positional.forget(conversation);
         self.pending_section_quantize
             .retain(|p| !p.substrate.is(conversation));

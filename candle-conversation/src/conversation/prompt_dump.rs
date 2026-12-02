@@ -248,7 +248,7 @@ impl Sequence {
     /// [`Self::prompt_dump`] under `selection`: what a turn submitted with
     /// `selection` would be projected onto, before it is submitted.
     pub fn prompt_dump_with(&self, selection: &SelectionState) -> Option<PromptDump> {
-        let scores = self.last_turn_belief_scores(true);
+        let scores = self.last_turn_belief_scores();
         let resolver = self.substrate.read_for_scored(self.target, &scores);
         let (segments, selection_scores) = if self.config.disable_reprojection {
             let sections = self.frame.as_ref()?;

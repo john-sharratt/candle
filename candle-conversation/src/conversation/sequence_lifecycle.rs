@@ -327,10 +327,10 @@ impl Sequence {
     /// galleries + scorer, but the probe is the finished turn's stored signature
     /// rather than a live gather. Empty when the turn has no signature (nothing
     /// to score against).
-    pub(super) fn last_turn_belief_scores(&self, observe: bool) -> ProjectionScores {
+    pub(super) fn last_turn_belief_scores(&self) -> ProjectionScores {
         let empty = ProjectionScores::new();
         let timeline = self.target.timeline;
-        let (probe, q_span, tags, source) = {
+        let (probe, q_span) = {
             let read = self.substrate.read();
             let count = read.turn_count(timeline);
             if count == 0 {
@@ -358,28 +358,16 @@ impl Sequence {
             // Concept F: the sealed turn's question window is its persisted
             // user span — the sig grid is 1:1 with the real-KV layout.
             let q_span = read.user_sig_span(timeline, idx);
-            // The turn's own gather-scope tags, which route the observation below
-            // to the scopes this turn belongs to. A working-set mark is not
-            // scope, so a dialogue turn carrying one still observes as dialogue.
-            let tags: Vec<String> = gather_tags(&read.turn_tags(timeline, idx))
-                .cloned()
-                .collect();
-            // The turn's own stream id keys the observation, so a later replay of
-            // this turn folds nothing a second time.
-            let source = turn_stream_id(timeline.raw(), idx.0).0;
-            (probe, q_span, tags, source)
+            (probe, q_span)
         };
         let probe_q: Vec<ProbeRows> = q_span
             .and_then(|r| probe.get(r))
             .map(<[ProbeRows]>::to_vec)
             .unwrap_or_default();
-        // The seal scan is the once-per-turn learning point for the
-        // score-normalization backgrounds — and it teaches only the scopes this
-        // turn is inside, so a dialogue turn cannot rewrite a tag-scoped
-        // collection's lens. It runs here, on this conversation's thread: the
-        // galleries, the turn groups' files and the normalization are substrate
-        // work any thread may do, and only the launches go to the scheduler's
-        // wave thread, the one thread that may scan the gallery arena
+        // The scan runs here, on this conversation's thread: the galleries, the
+        // turn groups' files and the normalization are substrate work any
+        // thread may do, and only the launches go to the scheduler's wave
+        // thread, the one thread that may scan the gallery arena
         // (`RemoteArena`). With no arena nothing scores.
         let arena = RemoteArena::connect(&self.scheduler_tx);
         let (scores, _) = self.substrate.score_beliefs(
@@ -387,14 +375,6 @@ impl Sequence {
             self.target,
             &probe,
             (!probe_q.is_empty()).then_some(probe_q.as_slice()),
-            if observe {
-                Observe::Yes {
-                    tags: &tags,
-                    source,
-                }
-            } else {
-                Observe::No
-            },
             arena.as_ref().map(|a| a as &dyn BeliefArena),
         );
         scores
@@ -421,7 +401,7 @@ impl Sequence {
         if self.config.disable_reprojection {
             return None;
         }
-        Some(self.projection_event_scored(stats, &self.last_turn_belief_scores(true)))
+        Some(self.projection_event_scored(stats, &self.last_turn_belief_scores()))
     }
 
     /// What a one-turn ingest unit's just-sealed turn drew in — the
@@ -430,13 +410,12 @@ impl Sequence {
     /// signature scored each candidate conversation at (its best turn),
     /// highest first, the whole field the selection kept its few from.
     ///
-    /// One scan, read-only: it is a record of the turn, not evidence about any
-    /// scope, so it teaches no score level the dialogue's retrieval reads.
+    /// One scan, read-only.
     pub fn unit_projection(
         &self,
         stats: &crate::stats::TurnStats,
     ) -> (ProjectionEvent, Vec<(TimelineId, f32)>) {
-        let scores = self.last_turn_belief_scores(false);
+        let scores = self.last_turn_belief_scores();
         let mut best: std::collections::HashMap<TimelineId, f32> = std::collections::HashMap::new();
         for (key, score) in scores.turn_scores() {
             let e = best.entry(key.timeline).or_insert(f32::MIN);

@@ -476,8 +476,7 @@ reprojections.
 **Marks are not gather scope.** Dialogue turns written while locks existed
 carry `working_set:` tags. A turn's tags also name the tag-scoped galleries it
 belongs to, and a turn with no tags is what ordinary dialogue is: the untagged
-belief gallery, the normalization warm-up's dialogue replay and the seal-time
-observation all select on it. Every such reader goes through
+belief gallery selects on it. Every such reader goes through
 `marks::gather_tags` / `marks::is_dialogue`, so a turn carrying only those
 marks stays dialogue.
 

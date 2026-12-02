@@ -179,20 +179,12 @@ impl Scheduler {
                     "first reading: view {view_id} captured no probe of its question"
                 ))
             })?;
-        self.queue_norm_warm(
-            &policy.substrate,
-            &policy.projection,
-            policy.target,
-            policy.max_probe_tokens,
-        );
         let schema = policy.projection.schema();
         let (scores, group_candidates) = policy.substrate.score_beliefs(
             schema,
             policy.target,
             &probe.probe,
             (!probe.question.is_empty()).then_some(probe.question.as_slice()),
-            // Read, not taught: the turn teaches the levels once, at seal.
-            Observe::No,
             self.gallery_arena.as_deref().map(|a| a as &dyn BeliefArena),
         );
         // The reading's hits are read, so the counters start the second

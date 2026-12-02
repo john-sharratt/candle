@@ -15,8 +15,7 @@
 //!    calibrate them.
 //! 6. **Self-check** — with `--self-check`, ask every stored conversation
 //!    whether it is intact (`crate::self_check`).
-//! 7. **Normalizing** — relearn the tool catalog's score-normalization levels.
-//! 8. **Preloading** — decode and place on the GPU what a projection's belief
+//! 7. **Preloading** — decode and place on the GPU what a projection's belief
 //!    scan reads, so the first question asked does not pay for it.
 //!
 //! `LoadProgress` is the single source of truth; the daemon advances it
@@ -65,11 +64,6 @@ pub enum LoadStep {
     /// Skipped unless the flag is set. Before every ingest, so a conversation
     /// it tombstones is read again by them.
     SelfCheck,
-    /// The tool catalog's score-normalization hit levels, relearned from its
-    /// corpus. They are runtime-only, so every start pays this — last, once the
-    /// corpus is complete, and before `ready`, because a query scored against
-    /// cold levels ranks the tools differently rather than merely lower.
-    Normalizing,
     /// Everything a projection's belief scan reads — the ingested files' and
     /// folders' signatures and the tool catalog's gallery — decoded and resident
     /// on the GPU (`ConversationEngine::preload_galleries`). Before `ready`,
@@ -94,7 +88,6 @@ impl LoadStep {
         LoadStep::Sections,
         LoadStep::CalibratingSections,
         LoadStep::SelfCheck,
-        LoadStep::Normalizing,
         LoadStep::Preloading,
     ];
 
@@ -115,7 +108,7 @@ impl LoadStep {
             | LoadStep::Repositories
             | LoadStep::Sections
             | LoadStep::CalibratingSections => false,
-            LoadStep::SelfCheck | LoadStep::Normalizing | LoadStep::Preloading => true,
+            LoadStep::SelfCheck | LoadStep::Preloading => true,
         }
     }
 
@@ -134,7 +127,6 @@ impl LoadStep {
             LoadStep::Sections => "sections",
             LoadStep::CalibratingSections => "calibrating_sections",
             LoadStep::SelfCheck => "self_check",
-            LoadStep::Normalizing => "normalizing",
             LoadStep::Preloading => "preloading",
         }
     }
@@ -154,7 +146,6 @@ impl LoadStep {
             LoadStep::Sections => "Prefilling tool sections",
             LoadStep::CalibratingSections => "Calibrating sections",
             LoadStep::SelfCheck => "Checking conversations",
-            LoadStep::Normalizing => "Normalizing scores",
             LoadStep::Preloading => "Preloading projections",
         }
     }
@@ -184,7 +175,6 @@ impl LoadStep {
             LoadStep::Sections => "",
             LoadStep::CalibratingSections => "",
             LoadStep::SelfCheck => "conversations",
-            LoadStep::Normalizing => "",
             LoadStep::Preloading => "",
         }
     }
@@ -603,7 +593,7 @@ mod tests {
         p.add_prefill_tokens(300);
         p.add_prefill_tokens(200);
         assert_eq!(p.snapshot().unwrap().prefill_tokens, 500);
-        p.set_step(LoadStep::Normalizing);
+        p.set_step(LoadStep::Preloading);
         assert_eq!(p.snapshot().unwrap().prefill_tokens, 0);
     }
 
@@ -669,7 +659,6 @@ mod tests {
                 "sections",
                 "calibrating_sections",
                 "self_check",
-                "normalizing",
                 "preloading",
             ]
         );

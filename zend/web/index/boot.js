@@ -494,7 +494,6 @@
         // poll that unlocked the chat, so the bar is there on the first real
         // paint instead of up to a cadence later.
         S.ingestBacklog = zendLine(st).ingest_backlog || null;
-        S.normalizing = zendLine(st).normalizing || null;
         // The chat is already on screen and this is the same process: put it
         // back. Re-fetching every conversation here is the freeze after a
         // status blip.
@@ -622,7 +621,6 @@
       // so appearing or clearing needs the full rebuild; a counter tick does
       // not.
       S.ingestBacklog = zendLine(st).ingest_backlog || null;
-      S.normalizing = zendLine(st).normalizing || null;
       // The sidebar keeps its own 5s cadence even when the status poll runs
       // at 1s for the backlog bar: it is a second endpoint per tick, and
       // the conversation list has not started changing any faster.
@@ -673,7 +671,7 @@
   function scheduleSync(delay) {
     clearTimeout(syncTimer);
     if (document.hidden) return;
-    const wait = delay != null ? delay : (S.ingestBacklog || S.normalizing ? SYNC_BUSY_MS : SYNC_IDLE_MS);
+    const wait = delay != null ? delay : (S.ingestBacklog ? SYNC_BUSY_MS : SYNC_IDLE_MS);
     syncTimer = setTimeout(() => { Promise.resolve(periodicSync()).then(scheduleSync, scheduleSync); }, wait);
   }
   function onPageHidden() {

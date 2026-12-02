@@ -325,9 +325,10 @@ charged a 144 MiB scratch it never took. On BlackWorld (72 GB, eight answers in
 flight), 75 of 241 prefill forwards in 27 minutes carried nine rows or fewer,
 each beside six to eight waiting decodes.
 
-The normalization warm-up replay (`scheduler/norm_warm.rs`) is the one piece of
-background work that does not ride a forward: it runs on the loop thread, one
-replayed turn per loop iteration, which a decode quantum bounds to one per
+The background launches (`scheduler/background_scans.rs`) — raw group-vote
+scans and the chunk-exclusion learner's held launches — are the one piece of
+background work that does not ride a forward: they run on the loop thread, one
+launch per loop iteration, which a decode quantum bounds to one per
 `WAVE_SLICE`.
 
 ## 4. Glue rides with prefill

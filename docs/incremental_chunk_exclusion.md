@@ -25,7 +25,7 @@ Measured on BlackWorld, 2026-11-16 (`code_reading`, 6,729 files):
   22:03 restart it started at 22:05:36 and was still running at 22:17.
 - **It runs on the wave thread, in front of live turns.** Each of its ~1,672 jobs
   (`ScanGroupVotes`, 16 questions each, two competitions) is one background job the
-  scheduler runs to completion between waves (`step_norm_warm`). The step census
+  scheduler runs to completion between waves (`step_background`). The step census
   put the `warm` activity at 51.2 s of the minute to 22:08:17 and 170 s of the three
   minutes to 22:16:19; the phase timeline, which does not time it, drew it as
   `blocked`, and a seal scan's launches waited 1.97 s for the wave thread.
@@ -217,9 +217,9 @@ once the learner moves on, it idles out of the cache like any other.
 - **A job is background work on the wave thread, one a pass.** The learner runs
   on zend's own thread and sends each job there as a background held launch
   (`HeldScan::stats` over `SchedulerRequest::ArenaScan` with `background`), which
-  the loop queues with its other background scans — the normalization warm-ups,
-  the offline harness's group-vote scans — and serves one a pass
-  (`step_norm_warm`), between waves, in the `warm` band. The merging and the cut
+  the loop queues with its other background scans — the offline harness's
+  group-vote scans — and serves one a pass (`step_background`), between waves,
+  in the `warm` band. The merging and the cut
   stay on the learner's thread. Served as requests the moment they arrived, a
   learner's run of jobs went back to back between two waves: 19 questions
   entering the sample held decode at ~60 t/s for ~10 s (BlackWorld, 2026-11-17).
@@ -315,6 +315,6 @@ from their definitions on the host.
 | Cut from state | `projection/chunk_exclusion/cut.rs` |
 | The learner, its load and its writes | `projection/chunk_exclusion/learner.rs` |
 | Statistics-mode kernel | `candle-kernels/src/provenance/bdp_vote.cuh`, `bdp_scan.cu`, `bdp_bmma.cu`, `bdp_imma.cu`, `gallery_arena/scan/scan_api.rs` |
-| A job sent to the wave thread, one a pass | `gallery_arena/held_scan.rs`, `scheduler/remote_arena.rs` (`connect_background`), `scheduler/norm_warm.rs`, `group_scanner.rs` |
+| A job sent to the wave thread, one a pass | `gallery_arena/held_scan.rs`, `scheduler/remote_arena.rs` (`connect_background`), `scheduler/background_scans.rs`, `group_scanner.rs` |
 | The `warm` band | `scheduler/phase_ring.rs`, `scheduler/mod.rs`, `web/content/common/lib/perf.js` |
 | Learner and lease | `zend/src/session/ingesting.rs`, `zend/src/ingest_lease.rs` |

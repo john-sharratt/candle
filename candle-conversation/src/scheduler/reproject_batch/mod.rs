@@ -31,7 +31,7 @@ use std::time::Instant;
 
 use super::*;
 use crate::projection::scan_census::{self, ScanCensus};
-use crate::projection::{Observe, ProjectionEvent};
+use crate::projection::ProjectionEvent;
 use crate::provenance::gallery_arena::BeliefArena;
 
 mod cooloff;
@@ -57,7 +57,6 @@ pub(in crate::scheduler) struct ReprojectFront {
     pub(in crate::scheduler) probe: Vec<ProbeRows>,
     pub(in crate::scheduler) probe_q: Vec<ProbeRows>,
     pub(in crate::scheduler) probe_ms: u64,
-    pub(in crate::scheduler) warm_us: u64,
 }
 
 /// What a front's belief scan scored, and the census of the scan — taken on
@@ -80,7 +79,6 @@ pub(in crate::scheduler) struct Observed {
     pub(in crate::scheduler) probe_ms: u64,
     pub(in crate::scheduler) probe_tokens: usize,
     pub(in crate::scheduler) scan_ms: u64,
-    pub(in crate::scheduler) warm_us: u64,
     pub(in crate::scheduler) score_us: u64,
     pub(in crate::scheduler) observe_us: u64,
 }
@@ -95,13 +93,8 @@ pub(in crate::scheduler) struct Projected {
 }
 
 /// A front's belief scan: every belief node its projection will consult,
-/// read-only.
-///
-/// A live reprojection only READS the normalization levels; the turn teaches
-/// them once, at seal, where its tags are known. The scan runs on the GPU when
-/// `arena` is there — paged segmented BDP over the resident gallery arena, per
-/// file z — numerically equivalent to the CPU per-file scan up to fast-math
-/// ULP (`examples/gpu_belief_parity.rs`).
+/// read-only. The scan runs on the GPU gallery arena when `arena` is there;
+/// with none, every belief scores zero.
 pub(in crate::scheduler) fn score_front(
     front: &ReprojectFront,
     arena: Option<&dyn BeliefArena>,
@@ -115,7 +108,6 @@ pub(in crate::scheduler) fn score_front(
         front.policy.target,
         &front.probe,
         (!front.probe_q.is_empty()).then_some(front.probe_q.as_slice()),
-        Observe::No,
         arena,
     );
     span.end();
@@ -162,8 +154,6 @@ impl Scheduler {
     /// [`Self::prepare_fronts`] for one part.
     fn prepare_part(&mut self, fronts: Vec<ReprojectFront>) -> Prepared {
         let t_scan = Instant::now();
-        // The fronts' own warm-ups ran before the batch, one after another.
-        let warm_us: u64 = fronts.iter().map(|f| f.warm_us).sum();
         let (scored, served) = in_parallel(&fronts, self.gallery_arena.as_deref(), score_front);
         let observed: Vec<Observed> = fronts
             .into_iter()
@@ -175,7 +165,7 @@ impl Scheduler {
             .collect();
         // The scan band, once for the batch: its wall-clock, not the sum of
         // scans that ran side by side.
-        REPROJ_SCAN_US.fetch_add(t_scan.elapsed().as_micros() as u64 + warm_us, Relaxed);
+        REPROJ_SCAN_US.fetch_add(t_scan.elapsed().as_micros() as u64, Relaxed);
         let t_layout = Instant::now();
         let tokenizer = &self.tokenizer;
         let (projected, _) = in_parallel(&observed, None, |o, _| {

@@ -285,7 +285,7 @@ pub(super) mod projection_schema_tests {
                 power: 0.5
             }
         );
-        assert_eq!(g.policy.scan.normalize, ScanNorm::KindZ);
+        assert_eq!(g.policy.scan.normalize, ScanNorm::Kind);
         assert!(g.policy.scan.exclude_lineage);
         assert_eq!(
             layer("repo_map").groups[0].policy.scan.cases,

@@ -1,12 +1,12 @@
-//! The knowledge base's sections scored for a normalization to be fitted to
-//! (`docs/provenance_score_normalization.md`): each of a batch of probes
-//! against every section of one kind, as [`Conversation::score_belief_files`]
-//! scores a live probe, each section's raw score kept beside the band value
-//! today's normalization reads it as.
+//! The knowledge base's sections scored for measurement: each of a batch of
+//! probes against every section of one kind, as
+//! [`Conversation::score_belief_files`] scores a live probe, each section's raw
+//! score kept beside the band value the live selection reads it as — its
+//! robust z on the band, cut to the kind's pool
+//! (`docs/provenance_selection_v2.md` §4.5).
 //!
 //! The scan is production's: the kind's sections assembled from their
-//! members, every probe in one launch, each section one case. Only the
-//! normalization is left to the caller, which is what a fit replaces.
+//! members, every probe in one launch, each section one case.
 
 use std::mem::replace;
 
@@ -25,7 +25,7 @@ pub struct SampledSection {
     pub path: String,
 }
 
-/// One probe's score for one section: raw, and on today's band.
+/// One probe's score for one section: raw, and on the band selection reads.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SectionScore {
     pub raw: f32,
@@ -143,34 +143,22 @@ impl Conversation {
                 scans[j] = whole;
             }
         }
-        let extensions: Vec<String> = scans
-            .iter()
-            .map(|f| {
-                of.get(&section_of(f.timeline))
-                    .map_or(String::new(), |(_, p)| path_kind(p).to_string())
-            })
-            .collect();
-        let by_kind = kind.policy.scan.normalize == ScanNorm::KindZ;
-        let pool_scope = ScopeKey::pool(kind.id.raw() as u64);
+        let extensions: Option<Vec<String>> =
+            (kind.policy.scan.normalize == ScanNorm::Kind).then(|| {
+                scans
+                    .iter()
+                    .map(|f| {
+                        of.get(&section_of(f.timeline))
+                            .map_or(String::new(), |(_, p)| path_kind(p).to_string())
+                    })
+                    .collect()
+            });
         let scores: Vec<Vec<SectionScore>> = raw_of
             .iter()
-            .zip(probes)
-            .map(|(raw, probe)| {
+            .map(|raw| {
                 with_band(raw, |raw| {
-                    if by_kind {
-                        kind_z_band(raw, &extensions)
-                    } else {
-                        let pairs: Vec<(ChildKey, f32)> = scans
-                            .iter()
-                            .zip(raw)
-                            .map(|(f, &s)| (ChildKey::timeline(f.timeline.raw()), s))
-                            .collect();
-                        self.normalization
-                            .normalize(&pool_scope, &pairs, probe.len())
-                            .into_iter()
-                            .map(|(_, s)| s)
-                            .collect()
-                    }
+                    let band = robust_band(raw, extensions.as_deref());
+                    pooled_band(&band, raw, Pool::START)
                 })
             })
             .collect();

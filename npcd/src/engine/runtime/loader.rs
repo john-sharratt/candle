@@ -684,12 +684,6 @@ pub(super) fn load(
                 shared_groups.push(shelf);
             }
 
-            // The shared layers are not warmed by self-match. Every document is
-            // one exchange, so a group's documents compete as one pool, and a
-            // document probed by its own signature is a ceiling no query
-            // reaches (`docs/provenance_score_normalization.md` §2). Their hit
-            // levels are learned from the characters' turns, at each seal.
-
             // ── the lives ──────────────────────────────────────────────────
             //
             // After the world, because a life is lived against it: an episode's

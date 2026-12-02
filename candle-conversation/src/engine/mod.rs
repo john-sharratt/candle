@@ -30,7 +30,6 @@ use crate::group_scanner::GroupScanner;
 use crate::guest::reach;
 use crate::guest::Guest;
 use crate::handle::{TokenDecoder, TurnEvent};
-use crate::ingest_warmer::IngestWarmer;
 use crate::models::identity::ModelKey;
 use crate::models::Dialect;
 use crate::persistence::manifest::ConvState;
@@ -42,9 +41,8 @@ use crate::persistence::warm_ledger::WarmLedger;
 use crate::persistence::BoundSubstrate;
 use crate::projection::CorruptTurnPolicy;
 use crate::projection::{
-    Builder, CollectionWarm, Conversation, DecodePriority, GalleryPreload, GroupId, LayerId,
-    PlainPromptFrames, ProjectionTarget, Reserved, Schema, SectionId, TimelineId, TurnIndex,
-    WorkingSetShare,
+    Builder, Conversation, DecodePriority, GalleryPreload, GroupId, LayerId, PlainPromptFrames,
+    ProjectionTarget, Reserved, Schema, SectionId, TimelineId, TurnIndex, WorkingSetShare,
 };
 use crate::scheduler::{Scheduler, SchedulerRequest, SettleReport};
 use crate::sequence_handle::SequenceId;

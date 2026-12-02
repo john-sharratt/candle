@@ -243,7 +243,6 @@ impl Minds {
              acts and identity selected per turn",
             projected.prompt.len()
         );
-        self.warm_dreams(&projected);
         self.close_conversations(&projected);
         self.projection.store(Some(Arc::new(projected)));
     }
