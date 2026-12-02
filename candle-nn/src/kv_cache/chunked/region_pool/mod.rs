@@ -163,6 +163,9 @@ struct RegionPool {
     /// The leftmost byte the weight side occupies: **the moving boundary**.
     /// `span_end` until an expert cache installs a zone.
     weight_floor: u64,
+    /// Bytes of the weight side lent to a guest ([`set_weight_lent`]): inside
+    /// `[weight_floor, span_end)`, and holding no expert while lent.
+    weight_lent: usize,
     /// Regions that fit between [`Self::region_base`] and the transient tier:
     /// the KV side is `[0, total)`.
     total: usize,
