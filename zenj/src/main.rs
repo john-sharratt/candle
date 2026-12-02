@@ -17,6 +17,8 @@
 //! | `zenj offsets explain` | the code in rekordbox's executable reaching each global the deck reader starts from |
 //! | `zenj offsets sign` | this release's offsets block with signatures of that code, for `offsets/rekordbox.txt` |
 //! | `zenj offsets map` | rekordbox's live objects along each chain, by class and field |
+//! | `zenj offsets find <pattern> [depth]` | every global pointing at an object of a class |
+//! | `zenj offsets probe <global> [hops…] --press <control>` | what moves in an object as a control is pressed |
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -56,9 +58,11 @@ use zenj::control::Control;
 use zenj::deck::find::{data_areas, find};
 use zenj::deck::lamps::{Feedback, Outputs};
 use zenj::deck::map::{fields, map};
-use zenj::deck::memory::Process as MemProcess;
+use zenj::deck::memory::{Memory as _, Process as MemProcess};
 use zenj::deck::offsets::{self, Offsets};
+use zenj::deck::probe::{changes, take};
 use zenj::deck::reader::{self, EXE};
+use zenj::deck::rtti::class_of;
 use zenj::deck::{Known, Snapshot, Tracks};
 use zenj::events::{Events, Kind};
 use zenj::hands::Hands;
@@ -98,6 +102,9 @@ use zenj::zen::Zen;
 /// The offsets for each rekordbox release, shipped in the binary: the
 /// release is held from the freeze (§4.2), and the binary with it.
 const OFFSETS: &str = include_str!("../offsets/rekordbox.txt");
+/// How long rekordbox is given to act on a probe's press before its objects
+/// are read again.
+const PROBE_SETTLE_MS: u64 = 400;
 const LOG_NAME: &str = "zenj.log";
 /// Tracks taken from each person's taste.
 const PER_PERSON: usize = 1500;
@@ -155,6 +162,21 @@ enum OffsetsCmd {
     Find {
         pattern: String,
         #[arg(default_value_t = 1)]
+        depth: usize,
+    },
+    /// What moves in the object at the global `global` (hex, from the
+    /// module's base), through the field offsets `hops` (hex), and in the
+    /// objects it points to `depth` deep, as `press` is sent `times` over
+    /// MIDI (rekordbox running): `offsets probe 05F38738 238 --press
+    /// browser.down`.
+    Probe {
+        global: String,
+        hops: Vec<String>,
+        #[arg(long)]
+        press: String,
+        #[arg(long, default_value_t = 3)]
+        times: usize,
+        #[arg(long, default_value_t = 1)]
         depth: usize,
     },
 }
@@ -360,6 +382,39 @@ fn offsets_cmd(config: &Config, cmd: OffsetsCmd) -> anyhow::Result<()> {
                 let mut seen = BTreeSet::new();
                 fields(&process, f.object, depth, 1, &mut seen, &mut lines);
             }
+            lines
+        }
+        OffsetsCmd::Probe {
+            global,
+            hops,
+            press,
+            times,
+            depth,
+        } => {
+            let process = MemProcess::open(EXE).map_err(|e| anyhow!(e.to_string()))?;
+            let hex = |s: &str| {
+                usize::from_str_radix(s.trim_start_matches("0x"), 16)
+                    .map_err(|e| anyhow!("{s} is no hex offset: {e}"))
+            };
+            let slot = process.base() + hex(&global)?;
+            let mut obj = process.read_u64(slot).map_err(|e| anyhow!(e.to_string()))? as usize;
+            for h in &hops {
+                obj = process
+                    .read_u64(obj + hex(h)?)
+                    .map_err(|e| anyhow!(e.to_string()))? as usize;
+            }
+            let class = class_of(&process, obj).unwrap_or_else(|| "-".into());
+            let mut series = vec![take(&process, obj, depth)];
+            for _ in 0..times {
+                send(config, &press, None)?;
+                thread::sleep(Duration::from_millis(PROBE_SETTLE_MS));
+                series.push(take(&process, obj, depth));
+            }
+            let mut lines = vec![format!(
+                "{obj:#x} {class}: {} objects, {press} sent {times} times",
+                series[0].objects.len()
+            )];
+            lines.extend(changes(&series));
             lines
         }
     };

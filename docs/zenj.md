@@ -622,7 +622,15 @@ For the browser in memory — where its source, its tree's selection and its lis
 night needs no screen at all — `zenj offsets find <class> [depth]` lists every global of rekordbox's
 pointing at a live object whose class's name holds the pattern, each laid out by its fields: the way
 the deck reader's chains were started (`browse::BrowseListManager`, `browse::BrowseTreeManager`,
-`BrowseMediaSelect`, `db::ListDataPlaylist`). zenj declares itself per-monitor DPI aware before it measures, draws or clicks a window: a
+`BrowseMediaSelect`, `db::ListDataPlaylist`). On rekordbox 7.2.19 no global points at those
+directly: they hang one object below the global `05F38738`, a `browse::BrowseBasicView` — its +220
+the `BrowseMain`, +238 the `BrowseListManager`, +240 the `BrowseTreeManager`, +5F0 the
+`BrowseTreeViewer`, +5F8 the `BrowseMediaSelectView` (BlackWorld, 2026-12-03). Which of their fields
+is the list's cursor or the tree's selection is found by what moves, not by a guess:
+`zenj offsets probe <global> [hops…] --press <control>` reads an object and those it points to, sends
+the control over MIDI a few times, and says every field that moved, with its values in turn — one
+that steps by one with each `browser.down` is a cursor. MIDI reaches rekordbox with its desktop locked,
+where the screen's input does not. zenj declares itself per-monitor DPI aware before it measures, draws or clicks a window: a
 process that is not is given windows scaled down by the display's scaling, and pictures their top
 left alone. OCR straightens a picture it finds skewed and gives its boxes in the straightened one, so
 each box is turned back by the angle it reports (`TextAngle`).
