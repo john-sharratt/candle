@@ -71,6 +71,7 @@ use zenj::live::Live;
 use zenj::midi::{ports, service, Map, Message, Out, Reading};
 use zenj::mixer::Mixer;
 use zenj::music::{Profile, TrackId};
+use zenj::next::{self, Next};
 use zenj::oauth::{login, Account};
 use zenj::presence;
 use zenj::rekordbox::analyse as read_analysis;
@@ -87,6 +88,7 @@ use zenj::room::capture;
 use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::{Screens, Shared};
 use zenj::spotify::{Decks, Spotify, Watch};
+use zenj::tidal::decks::Decks as TidalDecks;
 use zenj::tidal::Tidal;
 use zenj::tools::{screen, Dj};
 use zenj::zen::Zen;
@@ -468,12 +470,14 @@ async fn sync(config: &Config) -> anyhow::Result<()> {
     file_crates(&mut lib, &tidal, &config.names())
         .await
         .map_err(|e| anyhow!(e))?;
-    if !lib.playlists.contains_key(LIVE) {
-        let id = tidal
-            .create_playlist(LIVE, "Kept by ZenJ for New Year's Eve")
-            .await
-            .map_err(|e| anyhow!(e))?;
-        lib.playlists.insert(LIVE.to_string(), id);
+    for name in [next::NAME, LIVE] {
+        if !lib.playlists.contains_key(name) {
+            let id = tidal
+                .create_playlist(name, "Kept by ZenJ for New Year's Eve")
+                .await
+                .map_err(|e| anyhow!(e))?;
+            lib.playlists.insert(name.to_string(), id);
+        }
     }
     // Automix's playlist, should ZenJ step down: the build and peak crates.
     let live = lib.playlists[LIVE].clone();
@@ -974,6 +978,7 @@ async fn serve(
             .collect(),
         config.request_share,
     );
+    let tidal_next_id = library.playlists.get(next::NAME).cloned();
     let night = Night::new(
         library,
         curve,
@@ -990,21 +995,45 @@ async fn serve(
             None
         }
     };
-    // NYE Next, through the first person's Spotify.
-    let decks = config
+    // NYE Next, on the first person's Spotify and on ZenJ's TIDAL.
+    let spotify_next = config
         .people
         .first()
         .map(|p| Config::spotify_account(&p.name))
         .ok_or_else(|| "no person is named".to_string())
         .and_then(|n| account(&config, &n).map_err(|e| e.to_string()))
-        .map(|a| Arc::new(Decks::new(Spotify::new(a))))
+        .map(|a| Decks::new(Spotify::new(a)))
         .map_err(|e| {
             events.push(
                 Kind::Fault,
-                format!("NYE Next is not kept: Spotify is not signed in: {e}"),
+                format!("NYE Next is not kept on Spotify: not signed in: {e}"),
             )
         })
         .ok();
+    let tidal_next = match (account(&config, Config::TIDAL_ACCOUNT), &tidal_next_id) {
+        (Ok(a), Some(id)) => Some(TidalDecks::new(
+            Arc::new(Tidal::new(a, &config.tidal.country)),
+            id.clone(),
+        )),
+        (Err(e), _) => {
+            events.push(
+                Kind::Fault,
+                format!("NYE Next is not kept on TIDAL: not signed in: {e}"),
+            );
+            None
+        }
+        (Ok(_), None) => {
+            events.push(
+                Kind::Fault,
+                "NYE Next is not kept on TIDAL: the library has no such playlist; run `zenj library sync`",
+            );
+            None
+        }
+    };
+    let nye_next = Arc::new(Next {
+        spotify: spotify_next,
+        tidal: tidal_next,
+    });
     let (ask_tx, ask_rx) = tokio::sync::mpsc::channel::<Ask>(256);
     let brain = Brain {
         night,
@@ -1014,7 +1043,7 @@ async fn serve(
         events: events.clone(),
         live: live.clone(),
         zen,
-        decks,
+        next: nye_next,
         landing,
         rekordbox: rekordbox_running.clone(),
         known: known.clone(),
