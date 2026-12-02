@@ -306,7 +306,17 @@ reports itself `blind` rather than guess. A blind reader drops ZenJ to Automix (
 a track neither library knows is no reason to disbelieve the rest: it is a deck loaded with something
 unnamed, and a stopped deck reading a tempo of 0 is one rekordbox has not analysed yet — what a
 Spotify stream just loaded shows (BlackWorld, 2026-12-03). A stream is named by its path,
-`spotify:track:<id>`, through the library's Spotify ids; a file by its analysis file.
+`spotify:track:<id>`, through the library's Spotify ids and aliases; a file by its analysis file.
+
+**What each deck holds, as rekordbox shows it** (`deck::players`): every deck is a
+`djplay::UiPlayer`, found on the heap by its class's vtable — the class named in the executable's
+run-time type information (`rekordbox::binary::classes`), so found by name in any release — whose
++4D0 points at a `djplay::SongInfo`: the song's title (+10), artist (+18), album (+20), tempo
+(+28), artwork URL (+30) and path (+38), each text a pointer to its UTF-8 (BlackWorld, 7.2.19). A
+thread of its own reads them four times a second; each song is matched to its deck by its path,
+the one the deck's chain reads, and a deck whose path no library names is named by its song's
+title and artist. What is read is checked: a player that is no longer a `UiPlayer` sends the
+thread back to the heap, a song that is not a `SongInfo` is no song.
 
 ### 4.3 Track profiles
 

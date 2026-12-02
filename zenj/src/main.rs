@@ -20,7 +20,7 @@
 //! | `zenj offsets find <pattern> [depth]` | every global pointing at an object of a class |
 //! | `zenj offsets probe <global> [hops…] --press <control>` | what moves in an object as a control is pressed |
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io::{self, BufRead, Write as _};
 use std::net::SocketAddr;
@@ -61,6 +61,7 @@ use zenj::deck::lamps::{Feedback, Outputs};
 use zenj::deck::map::{fields, map};
 use zenj::deck::memory::{Memory as _, Process as MemProcess};
 use zenj::deck::offsets::{self, Offsets};
+use zenj::deck::players::{self, PLAYER};
 use zenj::deck::probe::{changes, take};
 use zenj::deck::reader::{self, Published, EXE};
 use zenj::deck::rtti::class_of;
@@ -1015,10 +1016,32 @@ fn night(config: Config) -> anyhow::Result<()> {
             snapshot: snapshot.clone(),
             running: rekordbox_running.clone(),
         };
+        // Each deck's song, as rekordbox's players show it: the players
+        // found by their class's vtable, named in the executable.
+        let songs = Arc::new(ArcSwap::from_pointee(HashMap::new()));
+        match classes(&executable(&config)?, PLAYER)
+            .into_iter()
+            .find(|c| c.name == PLAYER && c.offset == 0)
+        {
+            Some(c) => {
+                let (songs, stop) = (songs.clone(), stop.clone());
+                thread::Builder::new()
+                    .name("zenj-players".into())
+                    .spawn(move || players::run(c.vtable, songs, stop))?;
+            }
+            None => {
+                events.push(
+                    Kind::Fault,
+                    format!(
+                        "rekordbox's executable names no {PLAYER}: the decks' songs are unread"
+                    ),
+                );
+            }
+        }
         let (stop, decks, lamps) = (stop.clone(), config.rekordbox.decks, feedback.clone());
         thread::Builder::new()
             .name("zenj-deck-reader".into())
-            .spawn(move || reader::run(off, decks, tracks, lamps, out, stop))?;
+            .spawn(move || reader::run(off, decks, tracks, lamps, songs, out, stop))?;
     }
 
     // The hands: the FLX4 observed, the virtual controller opened.

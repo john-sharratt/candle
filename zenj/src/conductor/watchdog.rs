@@ -55,6 +55,7 @@ mod tests {
             decks: vec![Deck {
                 number: 1,
                 loaded: true,
+                song: None,
                 track: None,
                 bpm: 120.0,
                 position_ms,

@@ -418,6 +418,7 @@ mod tests {
             decks: vec![Deck {
                 number: 1,
                 loaded: true,
+                song: None,
                 track: Some(TrackId(track.into())),
                 bpm: 128.0,
                 position_ms,

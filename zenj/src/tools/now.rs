@@ -119,6 +119,7 @@ mod tests {
                     loaded: true,
                     title: "One More Time".into(),
                     artist: "Daft Punk".into(),
+                    artwork: String::new(),
                     bpm: 122.0,
                     beat: Some(100.0),
                     bars_left: Some(40.0),

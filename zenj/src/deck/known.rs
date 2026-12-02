@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use super::players::Song;
 use super::state::Tracks;
 use crate::library::Library;
 use crate::music::{Grid, Profile, TrackId};
@@ -66,6 +67,11 @@ impl Tracks for Known {
             .named(&theirs.title, &theirs.artist_line())
             .map(|(id, _)| (id, theirs.grid))
             .or(Some((theirs.id, theirs.grid)))
+    }
+
+    /// The library's one track that is `song` by title and artist.
+    fn by_song(&self, song: &Song) -> Option<(TrackId, Grid)> {
+        self.library.named(&song.title, &song.artist)
     }
 }
 

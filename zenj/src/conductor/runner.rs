@@ -265,6 +265,7 @@ mod tests {
         let deck = |n, playing, bpm| Deck {
             number: n,
             loaded: true,
+            song: None,
             track: None,
             bpm,
             position_ms: 0.0,

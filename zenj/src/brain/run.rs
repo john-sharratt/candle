@@ -482,13 +482,24 @@ impl Brain {
             .decks
             .iter()
             .map(|d| {
-                // Whatever is loaded, ZenJ's track or rekordbox's.
+                // Whatever is loaded, ZenJ's track or rekordbox's; what
+                // rekordbox's player shows of it when no library names it.
                 let t = d.track.as_ref().and_then(|t| self.known.profile(t));
+                let song = d.song.as_ref();
                 DeckView {
                     number: d.number,
                     loaded: d.loaded,
-                    title: t.as_ref().map(|t| t.title.clone()).unwrap_or_default(),
-                    artist: t.as_ref().map(|t| t.artist_line()).unwrap_or_default(),
+                    title: t
+                        .as_ref()
+                        .map(|t| t.title.clone())
+                        .or_else(|| song.map(|s| s.title.clone()))
+                        .unwrap_or_default(),
+                    artist: t
+                        .as_ref()
+                        .map(|t| t.artist_line())
+                        .or_else(|| song.map(|s| s.artist.clone()))
+                        .unwrap_or_default(),
+                    artwork: song.map(|s| s.artwork.clone()).unwrap_or_default(),
                     bpm: d.bpm,
                     beat: d.beat,
                     bars_left: t

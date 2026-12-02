@@ -2,7 +2,8 @@
 //! release ([`offsets`]), reading another process ([`memory`]), what a
 //! sample is believed to say ([`state`]), the tracks a deck can name
 //! ([`known`]), what rekordbox itself says of each deck on the ZenJ port
-//! ([`lamps`]), the thread that reads it ([`reader`]), and what rekordbox's
+//! ([`lamps`]), each deck's song as rekordbox's player shows it
+//! ([`players`]), the thread that reads it ([`reader`]), and what rekordbox's
 //! objects are, by their classes ([`rtti`]) and fields ([`map`]), and where
 //! its globals point at objects of a class ([`find`]), where its heap holds a
 //! class's objects, a pointer or a text ([`heap`]), and what in them moves as
@@ -15,6 +16,7 @@ pub mod lamps;
 pub mod map;
 pub mod memory;
 pub mod offsets;
+pub mod players;
 pub mod probe;
 pub mod reader;
 pub mod rtti;
