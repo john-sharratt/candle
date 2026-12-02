@@ -187,6 +187,12 @@ enum LibraryCmd {
     Analyse,
     /// Ask Zen what it knows of each track not yet tagged.
     Tag,
+    /// rekordbox's library rows whose title or artist holds `words`, as the
+    /// analysis pass reads them, and what ZenJ's library has under each
+    /// one's ISRC or service id.
+    Rows {
+        words: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -238,6 +244,7 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Library(LibraryCmd::Sync)) => runtime()?.block_on(sync(&config)),
         Some(Cmd::Library(LibraryCmd::Analyse)) => analyse_library(&config),
         Some(Cmd::Library(LibraryCmd::Tag)) => runtime()?.block_on(tag(&config)),
+        Some(Cmd::Library(LibraryCmd::Rows { words })) => library_rows(&config, &words),
         Some(Cmd::Midi(MidiCmd::Monitor)) => monitor(&config),
         Some(Cmd::Midi(MidiCmd::Port)) => port(&config),
         Some(Cmd::Midi(MidiCmd::Send { control, at })) => send(&config, &control, at),
@@ -613,6 +620,56 @@ async fn tidal_crates(lib: &mut Library, tidal: &Tidal, people: &[String]) -> an
         .filter(|t| !have.contains(t))
         .collect();
     tidal.add(&live, &want, None).await.map_err(|e| anyhow!(e))
+}
+
+/// `zenj library rows`: rekordbox's rows matching `words`, each field the
+/// analysis pass matches on, and ZenJ's library track it would land on.
+fn library_rows(config: &Config, words: &str) -> anyhow::Result<()> {
+    let lib = Library::load(&config.library_path()).unwrap_or_default();
+    let plain = config.state.join("master.plain.db");
+    decrypt_to(&config.rekordbox.dir.join("master.db"), &plain).map_err(|e| anyhow!(e))?;
+    let want = words.to_lowercase();
+    for c in contents(&plain).map_err(|e| anyhow!(e))? {
+        let hay = format!("{} {}", c.title, c.artist).to_lowercase();
+        if !hay.contains(&want) {
+            continue;
+        }
+        println!("row {}: {} — {}", c.id, c.artist, c.title);
+        println!("  path: {}", c.folder_path);
+        println!("  analysis: {}", c.anlz.as_deref().unwrap_or("(none)"));
+        println!(
+            "  bpm {} · key {} · isrc {} · tidal {} · spotify {}",
+            c.bpm,
+            c.key.as_deref().unwrap_or("-"),
+            c.isrc.as_deref().unwrap_or("-"),
+            c.tidal_id().as_deref().unwrap_or("-"),
+            c.spotify_id().unwrap_or("-"),
+        );
+        let ours = lib.tracks.iter().find(|t| {
+            (c.isrc.is_some() && t.isrc == c.isrc)
+                || (c.spotify_id().is_some() && t.spotify_id.as_deref() == c.spotify_id())
+        });
+        match ours {
+            Some(t) => println!(
+                "  ZenJ's: {} (isrc {}, spotify {})",
+                t.id,
+                t.isrc.as_deref().unwrap_or("-"),
+                t.spotify_id.as_deref().unwrap_or("-")
+            ),
+            None => println!("  ZenJ's: none by ISRC or Spotify id"),
+        }
+    }
+    for t in lib.search(words) {
+        println!(
+            "ZenJ's library: {} — {} (id {}, isrc {}, spotify {})",
+            t.artist_line(),
+            t.title,
+            t.id,
+            t.isrc.as_deref().unwrap_or("-"),
+            t.spotify_id.as_deref().unwrap_or("-")
+        );
+    }
+    Ok(())
 }
 
 fn analyse_library(config: &Config) -> anyhow::Result<()> {
