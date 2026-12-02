@@ -4,10 +4,12 @@
 //! ([`known`]), what rekordbox itself says of each deck on the ZenJ port
 //! ([`lamps`]), the thread that reads it ([`reader`]), and what rekordbox's
 //! objects are, by their classes ([`rtti`]) and fields ([`map`]), and where
-//! its globals point at objects of a class ([`find`]), and what in them
-//! moves as a control is pressed ([`probe`]).
+//! its globals point at objects of a class ([`find`]), where its heap holds a
+//! class's objects, a pointer or a text ([`heap`]), and what in them moves as
+//! a control is pressed ([`probe`]).
 
 pub mod find;
+pub mod heap;
 pub mod known;
 pub mod lamps;
 pub mod map;

@@ -30,6 +30,9 @@ pub trait Memory {
     /// The address the module's chains start from.
     fn base(&self) -> usize;
     fn read_into(&self, at: usize, out: &mut [u8]) -> Result<(), MemError>;
+    /// The process's committed, writable private regions — its heaps, where
+    /// live objects are — each a start and a length, in address order.
+    fn regions(&self) -> Vec<(usize, usize)>;
 
     fn read_u64(&self, at: usize) -> Result<u64, MemError> {
         let mut b = [0u8; 8];
@@ -84,6 +87,9 @@ mod windows {
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, MODULEENTRY32W, TH32CS_SNAPMODULE,
         TH32CS_SNAPMODULE32,
+    };
+    use windows_sys::Win32::System::Memory::{
+        VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT, MEM_PRIVATE, PAGE_READWRITE,
     };
     use windows_sys::Win32::System::Threading::{
         OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
@@ -181,6 +187,37 @@ mod windows {
             }
             Ok(())
         }
+
+        fn regions(&self) -> Vec<(usize, usize)> {
+            let mut out = Vec::new();
+            let mut at = 0usize;
+            loop {
+                // SAFETY: Windows fills `info`, sized for it; a query past the
+                // address space's end answers 0 and ends the walk.
+                let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+                let n = unsafe {
+                    VirtualQueryEx(
+                        self.handle,
+                        at as *const c_void,
+                        &mut info,
+                        size_of::<MEMORY_BASIC_INFORMATION>(),
+                    )
+                };
+                if n == 0 || info.RegionSize == 0 {
+                    return out;
+                }
+                if info.State == MEM_COMMIT
+                    && info.Type == MEM_PRIVATE
+                    && info.Protect == PAGE_READWRITE
+                {
+                    out.push((info.BaseAddress as usize, info.RegionSize));
+                }
+                match (info.BaseAddress as usize).checked_add(info.RegionSize) {
+                    Some(next) if next > at => at = next,
+                    _ => return out,
+                }
+            }
+        }
     }
 }
 
@@ -206,6 +243,10 @@ impl Memory for Process {
 
     fn read_into(&self, at: usize, _out: &mut [u8]) -> Result<(), MemError> {
         Err(MemError::Read { at })
+    }
+
+    fn regions(&self) -> Vec<(usize, usize)> {
+        Vec::new()
     }
 }
 
@@ -258,6 +299,11 @@ pub mod fake {
                 .ok_or(MemError::Read { at })?;
             out.copy_from_slice(src);
             Ok(())
+        }
+
+        /// Every region written, as the heap a test scans.
+        fn regions(&self) -> Vec<(usize, usize)> {
+            self.regions.iter().map(|(at, b)| (*at, b.len())).collect()
         }
     }
 }
