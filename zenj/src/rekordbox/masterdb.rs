@@ -4,11 +4,13 @@
 //! folder and the copy opened, so rekordbox's own file is never touched.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags};
 
-use super::sqlcipher::{decrypt, REKORDBOX_KEY, ROUNDS};
+use super::sqlcipher::{decrypt, PAGE, REKORDBOX_KEY, ROUNDS};
+use super::wal::apply;
 
 /// One track as rekordbox lists it.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,9 +60,18 @@ pub fn library_dir(appdata: &Path) -> PathBuf {
     appdata.join("Pioneer").join("rekordbox")
 }
 
-/// `master.db` decrypted to `copy`, which is replaced.
+/// `master.db`, with the changes its WAL holds, decrypted to `copy`, which
+/// is replaced.
 pub fn decrypt_to(master: &Path, copy: &Path) -> Result<(), String> {
     let enc = fs::read(master).map_err(|e| format!("{}: {e}", master.display()))?;
+    let mut wal_path = master.as_os_str().to_owned();
+    wal_path.push("-wal");
+    let wal = match fs::read(&wal_path) {
+        Ok(w) => w,
+        Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("{}: {e}", Path::new(&wal_path).display())),
+    };
+    let enc = apply(&enc, &wal, PAGE)?;
     let plain = decrypt(&enc, REKORDBOX_KEY.as_bytes(), ROUNDS)?;
     let tmp = copy.with_extension("tmp");
     fs::write(&tmp, plain).map_err(|e| format!("{}: {e}", tmp.display()))?;

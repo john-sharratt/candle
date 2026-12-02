@@ -1,5 +1,6 @@
 //! rekordbox: its own records, read-only (§4.1, step 5) — the library
-//! ([`masterdb`], decrypted by [`sqlcipher`]) and each track's analysis
+//! ([`masterdb`], its uncheckpointed changes laid over it by [`wal`],
+//! decrypted by [`sqlcipher`]) and each track's analysis
 //! ([`anlz`]), its grid, phrases and cues, read into what a profile needs
 //! ([`analysis`]); any track a deck loads, read from those two
 //! ([`collection`]); the application itself, opened and closed for the
@@ -22,6 +23,7 @@ pub mod screen;
 pub mod settings;
 pub mod shot;
 pub mod sqlcipher;
+pub mod wal;
 
 pub use analysis::{analyse, Analysis};
 pub use masterdb::Content;
