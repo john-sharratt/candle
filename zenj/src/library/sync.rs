@@ -20,7 +20,7 @@ use super::taste::weight;
 use crate::music::{Camelot, Grid, Liked, Profile, Sound, TrackId};
 use crate::rekordbox::analysis::file;
 use crate::rekordbox::{analyse as read_analysis, Content};
-use crate::spotify::api::Artist;
+use crate::spotify::api::{Artist, Track};
 use crate::spotify::export::{read_dir, Heard, Taste};
 use crate::spotify::Spotify;
 use crate::tidal::{Tidal, Track as TidalTrack};
@@ -38,18 +38,22 @@ pub struct Person {
 const UNANALYSED_BPM: f32 = 120.0;
 
 /// One person's taste: their export, then their liked tracks and their
-/// playlists from the API.
-async fn taste_of(p: &Person) -> Result<Taste, String> {
+/// playlists from the API; and every track object the API gave on the way,
+/// by id — what the library is made from, since a development-mode app is
+/// refused Spotify's lookup of several tracks at once.
+async fn taste_of(p: &Person) -> Result<(Taste, HashMap<String, Track>), String> {
     let mut t = match &p.export {
         Some(dir) => read_dir(dir)?,
         None => Taste::new(),
     };
+    let mut seen = HashMap::new();
     if let Some(s) = &p.spotify {
         for saved in s.liked().await? {
             if let Some(id) = saved.track.id.clone() {
-                let h = t.entry(id).or_default();
+                let h = t.entry(id.clone()).or_default();
                 h.liked = true;
                 fill(h, &saved.track.name, &saved.track.artists);
+                seen.insert(id, saved.track);
             }
         }
         let me = s.me().await?.id;
@@ -61,15 +65,16 @@ async fn taste_of(p: &Person) -> Result<Taste, String> {
             for item in s.items(&pl.id).await? {
                 let Some(track) = item.track else { continue };
                 let Some(id) = track.id.clone() else { continue };
-                let h = t.entry(id).or_default();
+                let h = t.entry(id.clone()).or_default();
                 if !h.playlists.contains(&pl.name) {
                     h.playlists.push(pl.name.clone());
                 }
                 fill(h, &track.name, &track.artists);
+                seen.insert(id, track);
             }
         }
     }
-    Ok(t)
+    Ok((t, seen))
 }
 
 fn fill(h: &mut Heard, title: &str, artists: &[Artist]) {
@@ -119,21 +124,37 @@ pub async fn build(
     limit: usize,
 ) -> Result<Library, String> {
     let mut tastes = Vec::new();
+    let mut seen: HashMap<String, Track> = HashMap::new();
     for p in people {
-        let t = taste_of(p).await?;
+        let (t, objects) = taste_of(p).await?;
         tracing::info!(person = %p.name, tracks = t.len(), "library: taste read");
         tastes.push((p.name.clone(), t));
+        seen.extend(objects);
     }
     let wanted = candidates(&tastes, limit);
     let api = people
         .iter()
         .find_map(|p| p.spotify.as_ref())
         .ok_or("no one is signed in to Spotify: the tracks' ISRCs come from its API")?;
-    let ids: Vec<String> = wanted.keys().cloned().collect();
-    let tracks = api.tracks(&ids).await?;
     let names: Vec<String> = people.iter().map(|p| p.name.clone()).collect();
     let mut lib = Library::default();
-    for t in tracks {
+    for id in wanted.keys() {
+        // A track known only from an export is looked up on its own.
+        let t = match seen.remove(id) {
+            Some(t) => t,
+            None => match api.track(id).await {
+                Ok(t) => t,
+                Err(why) => {
+                    let h = tastes.iter().find_map(|(_, t)| t.get(id));
+                    lib.unmatched.push(Unmatched {
+                        title: h.map(|h| h.title.clone()).unwrap_or_else(|| id.clone()),
+                        artist: h.map(|h| h.artist.clone()).unwrap_or_default(),
+                        why: format!("Spotify would not give the track: {why}"),
+                    });
+                    continue;
+                }
+            },
+        };
         let Some(sid) = t.id.clone() else { continue };
         let w = Wanted {
             title: t.name.clone(),

@@ -1,6 +1,6 @@
 //! The Spotify Web API as ZenJ uses it, in development mode (§4.1): the
 //! signed-in person's playlists and liked tracks, a playlist's items when its
-//! `snapshot_id` moved, and tracks by id for their ISRC; and the playlist
+//! `snapshot_id` moved, and a track by id for its ISRC; and the playlist
 //! ZenJ keeps for the decks (§6.2), made once and its items replaced, with a
 //! track found by its ISRC. Responses page at 50 (`next`). Playlists' items
 //! are at `/items`, as the API has named them since February 2026.
@@ -116,11 +116,6 @@ struct Page<T> {
     items: Vec<T>,
     #[serde(default)]
     next: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Tracks {
-    tracks: Vec<Option<Track>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -294,17 +289,10 @@ impl Spotify {
             .await
     }
 
-    /// The tracks with `ids`, up to 50 at a time; an id Spotify has no
-    /// track for is left out.
-    pub async fn tracks(&self, ids: &[String]) -> Result<Vec<Track>, String> {
-        let mut out = Vec::new();
-        for chunk in ids.chunks(50) {
-            let t: Tracks = self
-                .get(&format!("{API}/tracks?ids={}", chunk.join(",")))
-                .await?;
-            out.extend(t.tracks.into_iter().flatten());
-        }
-        Ok(out)
+    /// The track with `id`. Spotify refuses a development-mode app its
+    /// lookup of several at once (BlackWorld, 2026-12-03), so one at a time.
+    pub async fn track(&self, id: &str) -> Result<Track, String> {
+        self.get(&format!("{API}/tracks/{id}")).await
     }
 }
 
