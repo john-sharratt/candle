@@ -647,6 +647,79 @@ its best section, and each layer-head is read standardised across the 390 files 
 §6.3–§6.4 of `docs/provenance_selection_v2.md` are revised by this: the density is soft and
 averaged over the question's keys, and the hard, best-3 reading is withdrawn.
 
+### 7.4 Q·Q on signatures alone: the answer among fifteen random sections
+
+The phase-lock maps of §4–§5, redrawn on version-2 signatures with **nothing but the stored
+signatures on both sides** (`provenance_gates hit-grid`):
+- the question's own 256-byte records and each section's, rebuilt as Q: each place's sign times
+  `1 + level`, times its head's scale `G · r`, at the dim the place names;
+- a pair's reading at a signed layer is the two rebuilt vectors' dot, both KV heads summed;
+- each layer is standardised over its section and filtered for phase locks as §5.2 has it (a
+  7-token diagonal less its anti-diagonal, floored at 0).
+
+Each picture is one question against sixteen sections: the best section of its answer file,
+**framed in white and magenta**, and fifteen sections of other files drawn at random from the
+390. Each tile is the 160 section tokens around that section's strongest lock: section tokens
+along X, question tokens down Y, each pixel coloured by layer — **red L15, green L43, blue L47**
+— the readings above and the filtered locks below. All sixteen tiles share one colour scale, so
+no random section is brightened by being scaled on its own.
+
+| | Question | Answer, framed | Its strongest lock | The strongest random section's |
+|---|---|---|---|---|
+| e14 | what Flash-Next and Qwen3.6-35B-A3B share in taking pictures | `vision_models.md`, row 2 col 4 | 6.06 | 4.42 (`moe_live_dispatch_design.md`) |
+| e05 | what became of the fixed 1,280 MiB block | `held_ground_elimination.md`, row 4 col 2 | 5.37 | 3.95 (`mcp_file_tools.md`) |
+| e11 | how a prompt group's budget is divided | `prefill_gangs.md`, row 3 col 3 | 6.69 | 3.57 (`build_agent.md`) |
+| e13 | a one-word edit from claude.ai | `mcp_file_tools.md`, row 4 col 3 | 6.44 | 3.15 (`provenance_system_collection.md`) |
+
+Across the four, the answer's lock is 1.4–2.0× the strongest of its fifteen random sections.
+
+![e14 against its answer and fifteen random sections](provenance_hit_maps_2026-12-01/e14_grid.png)
+![e05 against its answer and fifteen random sections](provenance_hit_maps_2026-12-01/e05_grid.png)
+![e11 against its answer and fifteen random sections](provenance_hit_maps_2026-12-01/e11_grid.png)
+![e13 against its answer and fifteen random sections](provenance_hit_maps_2026-12-01/e13_grid.png)
+
+The locked runs decode (each record keeps its token) to the section's wording that mirrors the
+question's: e05 locks on "…properties made a fixed block **the wrong shape**", for "why was a
+fixed size the wrong shape"; e11 on "**why background ingest is divided differently from**
+dialogue", for "why is background file ingestion divided differently from chat"; e14 on the
+table header "| Flash-Next | Qwen3.6-35B-A3B |", the two models the question names.
+
+**What is common to all four.** These are read from the pictures; the measurements that test
+them are listed after.
+
+1. **The answer's lock is white.** White is all three layers locked on the same diagonal at
+   the same place. The texture in the random tiles is single colours, red, green or blue alone,
+   or two of them. A stroke in all three layers at once marks the hit.
+2. **It runs down and to the right, at 45°.** Consecutive question tokens meet consecutive
+   section tokens in order: the question's phrasing lining up with the section's own. Nothing in
+   a random tile runs as long unbroken.
+3. **In the readings, the lock cuts through a bright patch.** Above each answer's stroke the
+   raw map holds a lit block — a stretch of the section that many question tokens agree with —
+   and the diagonal runs through it: a broad hot region and an ordered line. Random tiles carry
+   vertical and horizontal stripes and no line through them.
+4. **The ground is green and blue; red is the hit.** L43 and L47 are bright everywhere, in
+   every tile, answer or not: broad stripes and blocks, and the whole of the top rows. L15 is
+   mostly dark in the random tiles, a few lone specks; at each answer's lock it lights together
+   with the other two, and that is what makes the stroke white. The answer's patch leans warm
+   (pink and magenta where red joins blue, e05 and e11) while the random tiles stay cool. So
+   **L43/L47 say "the same kind of text", and L15 says "this is the place"**, the reading the
+   version-1 attention measurements gave (attention §5.1: L15 the better first group, L43/L47
+   among the weakest alone), and the reason the version-2 signature took L15.
+5. **The top rows are bright in every tile.** They are the question's first tokens, the chat
+   framing, and they agree with everything: §4's row effect, to be masked rather than scored.
+
+**What tests them**, on the sixteen questions, answers against the random and the confounding
+sections:
+- per layer, the answer's lock against the others', to see whether L15 separates best;
+- a lock read by its **weakest layer** (the minimum over L15, L43 and L47 of the filtered value)
+  in place of their sum, so that only a stroke all three share counts;
+- L15 weighted up in the lock's sum, or a stroke required to hold L15.
+
+**Not every random tile is flat.** In e14, `moe_live_dispatch_design.md` holds a short stroke
+of 4.42 against the answer's 6.06: wording the question shares with a section that is not its
+subject, §5.2's confounder. The answer's stroke is the longest and the brightest in all four
+pictures, not the only one.
+
 ## 8. Reproduction
 
 The version-1 commands below were removed with the version-2 switch (`d1b906b13`), with the
@@ -662,6 +735,12 @@ cargo run -p candle-conversation --release --example provenance_gates -- \
   attend target/provenance-sample/captured-v2 \
   zend/examples/dependency_battery/battery_depth2.yaml D:/prog \
   target/provenance-sample/attend_v2.csv
+# §7.4: one question against its answer and fifteen random sections (the last argument the
+# seed; e14 7, e05 3, e11 5 and e13 2 drew the four pictures)
+cargo run -p candle-conversation --release --example provenance_gates -- \
+  hit-grid target/provenance-sample/captured-v2 \
+  zend/examples/dependency_battery/battery_depth2.yaml D:/prog \
+  docs/results/provenance_hit_maps_2026-12-01 e14 7
 # §7.3: reverse attention on the same captures
 cargo run -p candle-conversation --release --example provenance_gates -- \
   reverse target/provenance-sample/captured-v2 \
