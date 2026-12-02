@@ -241,81 +241,74 @@ consecutive question tokens agreeing with consecutive section tokens, a diagonal
 
 ### 5.2 The matrix
 
-For each pool file, each of its content sections is read against the question window, with the
-pair score at each signature layer taken as in §4.2.
-- Each layer's pair scores are **standardised over the pool**, at runtime:
-  `z_l = (acc_l − μ_l) / σ_l`, with `μ_l` and `σ_l` over every (question token, section token)
-  pair of the pool at that layer. They come from a pass of their own before the filter (§5.6).
-- The pair's score is `z(i, j) = Σ_l wᴸ_l · z_l(i, j)`.
+For each pool section, every (section token `t`, question token `i`) pair is read at each
+signed layer, **both sides signatures with their magnitudes**: `x_l(t, i) = Σ_h (qs_h · gs_h) ·
+acc_h`, each head's integer dot product of the two sides' stored values `s · (1 + L)`, times the
+question token's and the section token's head scales `G · r_{l,h}` (§4.2's scaled reading, the
+question being its own stored signatures).
 
-**Content locks and calibration locks are measured both ways.** Locks were measured on content.
-A calibration window is a question, not the code it is about, so a lock with one is a
-question-to-question lock, a different signal.
-- Both are read by the same lock pass, the calibration windows as cases of their own.
-- They are kept as **two fused features**: content locks, and calibration locks, each a peak and
-  long runs.
-- The battery decides whether the calibration feature earns its place (§10). If it does not, it is
-  removed.
+Each **question row is standardised by its own spread** over the pool: `σ_l(i)`, the standard
+deviation of `x_l(·, i)` over every pool token. A question token that agrees with everything —
+the chat framing — then reads near 0 everywhere (hit maps §7.4, observation 5). The row's mean
+need not be subtracted: the filter (§5.3) adds each pair and subtracts its anti-diagonal partner
+in the same row, so a mean cancels. The kernel holds each reading as a **level**, an integer:
+`y_l = round(x_l · 1024 / σ_l(i))`, clamped to ±2^19.
 
 ### 5.3 The filter
 
-At each pair at least `HALF = 3` from every edge:
-- `D` is the mean of the 7 pairs on the diagonal through it, `(i − 3, j − 3)` … `(i + 3, j + 3)`;
-- `A` is the mean of the 7 pairs on the anti-diagonal through it;
-- the filtered value is `f(i, j) = max(0, D − A)`.
+At each pair at least `HALF = 3` from every edge of its section and of the question:
+- `D` is the sum of the 7 levels on the diagonal through it, `(t − 3, i − 3)` … `(t + 3, i + 3)`;
+- `A` is the sum of the 7 levels on the anti-diagonal through it;
+- the filtered value is `f_l = max(0, D − A)`, per layer.
 
 Pairs nearer an edge read zero: the filter sees too little of them.
 
 A loud row or a loud column lies on the diagonal and the anti-diagonal alike, so it cancels, and
-so does plain smoothness. Only an ordered run survives. A lone spike is smeared along its diagonal
-for at most 7 pairs, so **only a run of 8 or more is evidence of order** (the tests of
-`phase_lock.rs`).
+so does plain smoothness. Only an ordered run survives.
 
-### 5.4 Runs and the features
+### 5.4 The score
 
-A pair is **locked** when `f ≥ θ`, and a **run** is consecutive locked pairs along one diagonal.
-- **θ is the pool's 99th percentile of `f`**, from a histogram filled by the filter's pass, at
-  runtime.
-  - The harness takes each matrix's own 99th percentile instead.
-  - One pool-wide θ is cheaper on the device and keeps matrices on one scale.
-  - The harness measures it against the per-matrix θ on the battery before the kernel is built
-    on it (§10).
-  - **θ, `μ_l` and `σ_l` are fixed for the turn** at the opening pool's values. A file that
-    enters the pool at a reprojection is read against the same scale and the same threshold as
-    the files it is ranked with.
-- A section yields four numbers:
-  - **peak**: the largest `f`;
-  - **run at peak**: the locked run through the peak;
-  - **longest**: the longest locked run;
-  - **long runs**: the runs of 8 or more.
-- A file takes the section with the strongest peak.
-- Phase 2 fuses **peak** and **long runs** (rerank §3).
+- **The weakest layer**: `w = min(f_15, f_43, f_47)`. A lock counts only where all three layers
+  hold it — the white stroke of hit maps §7.4: the late layers agree with whole topics, L15 with
+  the place, and only the answer has both on one diagonal.
+- **A run** is consecutive pairs along one diagonal with `w ≥ θ`, **θ = 2 standard deviations**
+  of the 7-pair mean, `7 · 2 · 1024` in levels.
+- **A section's score is its largest run sum**; a file takes its best section.
+
+Measured (hit maps §7.5–§7.6): over the depth-2 knowledge base — 16 questions, 390 files, 2.8 M
+tokens — the answer file is first on all 16, where forward attention over every stored key puts
+it first on 14. Summing the layers instead of taking the weakest puts it first on 11; θ 2 and 3
+both put it first on all 16; a run's patch support changed no ranking and is not part of the
+score.
 
 ### 5.5 When locks are read
 
 The question window is fixed for the turn, so a file's locks are read **once per turn**:
 - at the opening, for the opening pool;
-- at a reprojection, only for files new to the pool.
+- at a reprojection, only for files new to the pool, against the turn's spreads.
 
-The features are cached per (turn, file) on the device.
+### 5.6 The kernel
 
-### 5.6 The passes
+`prov_lock_score.cu` (`run_prov_lock_score`), one launch for a batch of questions against the
+pool, its score exactly `sig_v2::lock_score`'s given the same spreads:
+1. **Statistics** (`prov_ls_stats_kernel`): every question row's readings over every pool token,
+   at each layer, summed — INT8 MMA on the scan's chunk machinery (`bdp_v2_chunk.cuh`), f32 within
+   a warp, f64 past it, in an order the shape alone fixes (a fixed grid of CTAs, each warp's sums
+   added in order), so a launch's spreads are the same every time. `prov_ls_spread_kernel` turns
+   the sums into `σ_l(i)`.
+2. **Score** (`prov_ls_score_kernel`): a CTA per (question, segment of up to 1,024 columns of a
+   section), reading its segment in chunks of 128 tokens, 122 filtered columns each:
+   - each layer's levels from the MMA into shared memory, filtered, folded into the weakest;
+   - L15 first. A pair already below θ is not filtered again, and a chunk with no pair left at θ
+     reads no further layer — L15 locks least, so most chunks stop after it;
+   - one thread a diagonal for the runs, each diagonal's open run carried from chunk to chunk;
+   - a segment's CTA starts reading a question's length and the filter's reach before its
+     columns, so every run that ends in it is whole there; a run it sees cut is a part of one
+     that is whole elsewhere, never larger.
 
-Each step needs the one before it complete. The pool is small (300 files of about 2,400 tokens
-against a question of a few dozen), so the locks keep the whole pair matrix and run as plain
-passes over it. No tile edge cuts a run.
-1. **Statistics.** One launch of the shape scan in its statistics mode
-   (`bdp_v2.cu`), with the question window as the probe and the pool as the gallery, one
-   segment. Its per-row sums over the pool give `μ_l` and `σ_l` exactly. No new kernel.
-2. **Pairs** (`bdp_v2_pairs`). The same MMA, every layer the lock weighs, each pair written as
-   `z(i, t) = Σ_l wᴸ_l · (acc_l − μ_l) / σ_l`, token-major, f32.
-3. **Filter** (`prov_lock_filter`). Each pair at least `HALF` from its section's edges and the
-   question's: `f = max(0, D − A)`; its histogram, from which one small pass takes θ.
-4. **Runs** (`prov_lock_runs`). One thread a diagonal of each section's matrix: the locked runs
-   along it, folded into the section's peak, run at peak, longest and long runs.
-
-At a reprojection, passes 2–4 run on the new files alone, with the turn's `μ_l`, `σ_l` and θ
-(§5.4).
+Past the levels everything is integer, exact in any order. Measured on BlackWorld (RTX PRO 5000):
+16 questions (617 rows) against 2.9 M tokens in 43 ms a launch, every one of 12,784 section scores
+equal to the reference's (`provenance_gates lock-score-gpu`).
 
 ## 6. Phase 2b: reverse attention
 
@@ -559,7 +552,8 @@ to stand for "agrees with nothing".
     reference's own decoding, so every element's value is the reference's, operation for
     operation.
   - Each case's best is exact; float sums follow the atomics' order.
-- `bdp_v2_pairs.cu` and `prov_lock.cu`: the lock passes (epilogue 5) over the whole pair matrix.
+- `prov_lock_score.cu`: the phase-lock score, fused — statistics, levels, filter, weakest layer
+  and runs in one launch, on the same chunk machinery (§5.6).
 - Each is held to its CPU reference on hand-built pages (`sig_v2::gpu_scan_tests`).
 
 ### 9.4 Reductions (new, small)

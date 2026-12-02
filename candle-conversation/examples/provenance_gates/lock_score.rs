@@ -1,6 +1,6 @@
-//! The phase-lock score over the whole knowledge base: every captured
-//! question against every section of every file, scored by the CPU reference
-//! (`candle_conversation::provenance::sig_v2::lock_score`), and where each
+//! The phase-lock score's sweep over the whole knowledge base: every captured
+//! question against every section of every file, scored under each combine,
+//! threshold and patch weight ([`crate::lock_sweep`]), and where each
 //! question's answer file ranks.
 //!
 //! Both sides are signatures with their magnitudes, rebuilt as Q
@@ -26,9 +26,7 @@ use std::time::Instant;
 use anyhow::Context;
 use candle::Tensor;
 use candle_conversation::persistence::SubstratePersistence;
-use candle_conversation::provenance::sig_v2::lock_score::{
-    best_run, column_means, combine, evidence, standardise, Combine, RowStats,
-};
+use candle_conversation::provenance::sig_v2::lock_score::RowStats;
 use candle_conversation::provenance::sig_v2::locks_ref::filter;
 use candle_conversation::provenance::sig_v2::models::qwen4exp;
 use candle_conversation::provenance::sig_v2::{SigParams, SigRecord, SIG_LAYERS};
@@ -39,6 +37,7 @@ use crate::battery::{kb_path, read_questions, BatteryQuestion};
 use crate::captured::{read_captured, read_captured_sigs};
 use crate::hit_grid::{layer_matrices, records_of};
 use crate::key_reads::section_streams;
+use crate::lock_sweep::{best_run, column_means, combine, evidence, standardise, Combine};
 use crate::readings::answer_rank;
 use crate::summary::Record;
 
@@ -67,10 +66,10 @@ fn name(r: usize) -> String {
 
 /// A captured question: where its tokens start among every question's, and
 /// how many.
-struct Question {
-    question: BatteryQuestion,
-    at: usize,
-    n: usize,
+pub(crate) struct Question {
+    pub(crate) question: BatteryQuestion,
+    pub(crate) at: usize,
+    pub(crate) n: usize,
 }
 
 /// Each signed layer's readings of a section (`[layer]` of `[t × 512]`)
@@ -85,7 +84,7 @@ fn readings(section: &[Tensor], questions_t: &[Tensor]) -> candle::Result<Vec<Ve
 }
 
 /// Columns `at..at + n` of `x` (`[t][j]`, `total` columns): `[t][i]`.
-fn columns(x: &[f32], total: usize, at: usize, n: usize) -> Vec<f32> {
+pub(crate) fn columns(x: &[f32], total: usize, at: usize, n: usize) -> Vec<f32> {
     x.chunks_exact(total)
         .flat_map(|row| row[at..at + n].iter().copied())
         .collect()
@@ -312,7 +311,7 @@ fn pool_stats(
 
 /// The captured questions of `questions_file` with signatures, and every
 /// question's records side by side.
-fn read_question_sigs(
+pub(crate) fn read_question_sigs(
     captured: &Path,
     questions_file: &Path,
 ) -> anyhow::Result<(Vec<Question>, Vec<SigRecord>)> {

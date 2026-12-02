@@ -51,7 +51,7 @@ suspected stale.
 | `src/quantized/`, `src/quantized/impl/` | Quantized batched matmul dispatcher + per-format GEMM instantiations (Q2_K…Q8_K, AWQ) × {F16, BF16, F32} output |
 | `src/quantize/` | GPU-side KV quantize kernels — the on-GPU counterpart to `candle-nn`'s `CompressionPolicy` format conversion |
 | `src/dequant/`, `src/convert/` | Per-format dequantize/block-convert device headers shared across kernels |
-| `src/provenance/` | The version-2 provenance kernels (INT8 tensor-core, sm_80+ incl. Blackwell): `bdp_v2.cu` (the paged scan), `bdp_v2_heads.cu` (per-head passes), `bdp_v2_pairs.cu` + `prov_lock.cu` (phase locks), sharing `bdp_v2_chunk.cuh` and `bdp_vote.cuh` |
+| `src/provenance/` | The version-2 provenance kernels (INT8 tensor-core, sm_80+ incl. Blackwell): `bdp_v2.cu` (the paged scan), `bdp_v2_heads.cu` (per-head passes), `prov_lock_score.cu` (the fused phase-lock score), sharing `bdp_v2_chunk.cuh` and `bdp_vote.cuh` |
 | `src/paged-decode/` | Paged-attention decode kernels, dispatched per dtype (fp16/bf16) and head dim |
 | `src/paged-prefill/` | INT8 prefix-attention prefill kernels |
 | `src/paged-glue/` | Reprojection "glue" forward — a decode-derivative kernel for the small structural-token islands assembled between sealed chunks at reproject time |

@@ -118,8 +118,10 @@ __device__ __forceinline__ unsigned int bdp2_level4(const unsigned int (&lvl)[4]
 }
 
 // Fill the stored-value table: magnitude 1 + level, negated where the sign
-// bit is clear.
-__device__ __forceinline__ void v2_fill_vlut(V2Chunk &c) {
+// bit is clear. `C` is any staging with `vlut`, `sign` and `lvl` as
+// `V2Chunk` lays them.
+template <typename C>
+__device__ __forceinline__ void v2_fill_vlut(C &c) {
     for (int e = threadIdx.x; e < 256; e += blockDim.x) {
         c.vlut[e] = bdp2_values((unsigned int)e & 0xFu,
                                 0x01010101u + bdp2_expand4((unsigned int)e >> 4));
@@ -218,8 +220,8 @@ __device__ __forceinline__ int v2_stage_chunk(
 // level nibbles. (Built from the nibbles in registers it was a dozen
 // instructions a word, `__vsub4` emulated among them, and the expansion was
 // a third of the scan's instructions.)
-template <int NT>
-__device__ __forceinline__ void v2_expand_b(const V2Chunk &c, int tq, int grp, int tig,
+template <int NT, typename C>
+__device__ __forceinline__ void v2_expand_b(const C &c, int tq, int grp, int tig,
                                             unsigned int (&bfrag)[NT][V2_KSTEPS][2]) {
 #pragma unroll
     for (int tile = 0; tile < NT; tile++) {

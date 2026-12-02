@@ -15,7 +15,9 @@
 //! - [`probe`]: a probe token's int8 rows, live or stored.
 //! - [`dot`]: the scan's readings, its kernels' reference.
 //! - [`scan_ref`]: the scan's per-case statistics, the scan kernel's reference.
-//! - [`locks_ref`]: phase locks, the lock kernels' reference.
+//! - [`locks_ref`]: the phase-lock filter, and a filtered map's features.
+//! - [`lock_score`]: a section's phase-lock score, the fused lock kernel's
+//!   reference.
 //! - [`fixtures`]: records, histories and probes from a fill or a seed, for
 //!   tests and offline harnesses.
 

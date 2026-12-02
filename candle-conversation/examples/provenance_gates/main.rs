@@ -16,8 +16,11 @@
 //!   rebuilt as Q, attending to each captured question's K
 //!   (`docs/provenance_selection_v2.md` §6).
 //! - **Phase-lock score** (`lock-score`): every captured question's signatures
-//!   against every section's, scored by `sig_v2::lock_score`, and where each
-//!   answer ranks.
+//!   against every section's under each combine, threshold and patch weight,
+//!   and where each answer ranks.
+//! - **Fused lock kernel** (`lock-score-gpu`): the same questions through
+//!   `prov_lock_score.cu` over the whole knowledge base, timed, every score
+//!   checked exactly against `sig_v2::lock_score`.
 //! - **Hit maps** (`hit-map`): a captured question against its answer file's
 //!   best section, token by token at each signed layer, raw and phase-lock
 //!   filtered, drawn as PNGs.
@@ -39,6 +42,8 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     lock-score <dir> <questions.yaml> <workspace> [out.csv]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     lock-score-gpu <dir> <questions.yaml> <workspace> [reps]
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     hit-map <dir> <questions.yaml> <workspace> <out dir> [question id...]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     hit-grid <dir> <questions.yaml> <workspace> <out dir> <question id> [seed]
@@ -52,10 +57,13 @@ mod battery;
 mod capture_q;
 mod captured;
 mod daemon;
+mod gallery_pages;
 mod hit_grid;
 mod hit_map;
 mod key_reads;
 mod lock_score;
+mod lock_score_gpu;
+mod lock_sweep;
 mod q_stats;
 mod queries;
 mod readings;
@@ -175,9 +183,15 @@ fn main() -> anyhow::Result<()> {
             );
             lock_score::run(workspace, &dir, questions, &out)
         }
+        "lock-score-gpu" => {
+            let questions = Path::new(arg(&args, 2, "the questions file")?);
+            let workspace = Path::new(arg(&args, 3, "the workspace")?);
+            let reps = args.get(4).map(|a| a.parse()).transpose()?.unwrap_or(20);
+            lock_score_gpu::run(workspace, &dir, questions, reps)
+        }
         other => {
             anyhow::bail!(
-                "unknown command `{other}`: capture-q, q-stats, sig-params, attend, reverse, lock-score, hit-map or hit-grid"
+                "unknown command `{other}`: capture-q, q-stats, sig-params, attend, reverse, lock-score, lock-score-gpu, hit-map or hit-grid"
             )
         }
     }

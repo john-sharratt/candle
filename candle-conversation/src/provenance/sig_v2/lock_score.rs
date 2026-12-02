@@ -1,34 +1,42 @@
-//! A section's phase-lock evidence for a question, on the CPU — the reference
-//! the fused lock kernel is held to (`docs/results/provenance_hit_maps_2026-12-01.md`
-//! §7.4, `docs/provenance_selection_v2.md` §5).
+//! A section's phase-lock score for a question, on the CPU — the reference
+//! the fused lock kernel (`prov_lock_score.cu`) is held to, exactly
+//! (`docs/provenance_selection_v2.md` §5,
+//! `docs/results/provenance_hit_maps_2026-12-01.md` §7.5).
 //!
 //! From each signed layer's readings `x_l(t, i)` of section token `t` against
-//! question token `i`:
-//! 1. **Standardise per question row.** `z_l = (x_l − μ_{i,l}) / σ_{i,l}`, the
-//!    row's statistics over the pool ([`RowStats`]). A question token that
-//!    agrees with everything — the chat framing — reads near 0 everywhere.
-//! 2. **Filter each layer for phase locks** (`locks_ref::filter`): a 7-pair
-//!    diagonal less its anti-diagonal, floored at 0.
-//! 3. **Combine the layers** ([`Combine`]): a lock all three layers share is the
-//!    hit's mark, so the weakest layer is the default reading.
-//! 4. **The best ordered run** ([`best_run`]): consecutive pairs along one
-//!    diagonal with the combined value at least θ, scored by their sum. Its
-//!    patch is the mean, over the section tokens it crosses, of each token's
-//!    column mean of `z` (every layer, every question row).
-//! 5. **Evidence**: `E = sum · (1 + λ · max(0, patch))`.
+//! question token `i` (`super::dot::scaled`, both sides' magnitudes):
+//! 1. **Level each reading by its row's spread** over the pool ([`RowStats`],
+//!    [`levels`]): `y_l = round(x_l · k_l(i))`, `k_l(i) = (1 / σ_l(i)) ·`
+//!    [`LEVEL`], clamped to ±[`LEVEL_MAX`] — the reading in 1/1024ths of a
+//!    standard deviation, an integer. The row's mean is not subtracted: the
+//!    filter adds each pair and subtracts its anti-diagonal partner in the
+//!    same row, so a mean cancels.
+//! 2. **Filter each layer for phase locks** ([`filter`]): at a pair at least
+//!    3 from every edge, `f = max(0, D − A)`, `D` the 7 levels on its diagonal
+//!    and `A` on its anti-diagonal; elsewhere 0.
+//! 3. **The weakest layer** ([`weakest`]): a lock counts only where all three
+//!    layers hold it.
+//! 4. **The best run** ([`best_run`]): consecutive pairs along one diagonal,
+//!    each at least [`THETA`], their values added; the largest sum is the
+//!    section's score.
+//!
+//! Past the levels every step is integer arithmetic, exact in any order: the
+//! kernel can add in whatever order its threads take and still agree to the
+//! last unit.
 
+use super::locks_ref::HALF;
 use super::params::SIG_LAYERS;
 
-/// How the layers' filtered values make one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Combine {
-    /// The weakest layer: a stroke counts only where all three share it.
-    Min,
-    /// L15 required, the late layers as support: `min(f₀, ½(f₁ + f₂))`.
-    FirstRequired,
-    /// Their sum.
-    Sum,
-}
+/// Levels a standard deviation.
+pub const LEVEL: f32 = 1024.0;
+
+/// A level's magnitude, at most.
+pub const LEVEL_MAX: i32 = 1 << 19;
+
+/// A run's threshold on the weakest layer's `D − A`: 2 standard deviations
+/// of the mean over the filter's 7 pairs, `7 · 2 ·` [`LEVEL`] (§7.5's
+/// plateau: 2 and 3 both put every answer first).
+pub const THETA: i32 = 7 * 2 * 1024;
 
 /// One question row's readings over a pool, summed for its mean and spread.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -63,64 +71,65 @@ impl RowStats {
     }
 }
 
-/// `x` (`[t][i]`, `n_q` question tokens) standardised by each question row's
-/// mean and spread.
-pub fn standardise(x: &[f32], n_q: usize, mean_sd: &[(f32, f32)]) -> Vec<f32> {
+/// A row's level factor from its spread: `(1 / σ) ·` [`LEVEL`].
+pub fn level_factor(sd: f32) -> f32 {
+    (1.0 / sd) * LEVEL
+}
+
+/// A reading's level under factor `k`: `round(x · k)`, ties to even, clamped
+/// to ±[`LEVEL_MAX`].
+pub fn level(x: f32, k: f32) -> i32 {
+    let m = LEVEL_MAX as f32;
+    (x * k).round_ties_even().clamp(-m, m) as i32
+}
+
+/// `x` (`[t][i]`, `n_q` question tokens) levelled by each question row's
+/// spread `sd`.
+pub fn levels(x: &[f32], n_q: usize, sd: &[f32]) -> Vec<i32> {
+    let k: Vec<f32> = sd.iter().map(|&s| level_factor(s)).collect();
     x.iter()
         .enumerate()
-        .map(|(k, &v)| {
-            let (m, s) = mean_sd[k % n_q];
-            (v - m) / s
-        })
+        .map(|(j, &v)| level(v, k[j % n_q]))
         .collect()
 }
 
-/// Each section token's column mean of `z` over every layer and question row:
-/// `[t]`.
-pub fn column_means(z: [&[f32]; SIG_LAYERS], n_q: usize) -> Vec<f32> {
-    let n_t = z[0].len() / n_q.max(1);
-    let per = (SIG_LAYERS * n_q).max(1) as f32;
-    (0..n_t)
-        .map(|t| {
-            z.iter()
-                .map(|zl| zl[t * n_q..(t + 1) * n_q].iter().sum::<f32>())
-                .sum::<f32>()
-                / per
-        })
-        .collect()
+/// The filtered levels of a section (`[t][i]`, `n_q` question tokens).
+pub fn filter(y: &[i32], n_q: usize) -> Vec<i32> {
+    let n_t = y.len() / n_q.max(1);
+    let at = |t: usize, i: usize| y[t * n_q + i];
+    let mut f = vec![0i32; y.len()];
+    if n_t <= 2 * HALF || n_q <= 2 * HALF {
+        return f;
+    }
+    for t in HALF..n_t - HALF {
+        for i in HALF..n_q - HALF {
+            let (mut d, mut a) = (0i32, 0i32);
+            for k in 0..=2 * HALF {
+                d += at(t + k - HALF, i + k - HALF);
+                a += at(t + HALF - k, i + k - HALF);
+            }
+            f[t * n_q + i] = (d - a).max(0);
+        }
+    }
+    f
 }
 
-/// The layers' filtered values `f` made one under `how`.
-pub fn combine(f: [&[f32]; SIG_LAYERS], how: Combine) -> Vec<f32> {
+/// The layers' filtered values made one: the smallest.
+pub fn weakest(f: [&[i32]; SIG_LAYERS]) -> Vec<i32> {
     (0..f[0].len())
-        .map(|k| match how {
-            Combine::Min => f[0][k].min(f[1][k]).min(f[2][k]),
-            Combine::FirstRequired => f[0][k].min(0.5 * (f[1][k] + f[2][k])),
-            Combine::Sum => f[0][k] + f[1][k] + f[2][k],
-        })
+        .map(|k| f[0][k].min(f[1][k]).min(f[2][k]))
         .collect()
 }
 
-/// A section's best ordered run.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct Run {
-    /// Its pairs' combined values, summed.
-    pub sum: f32,
-    /// Its pairs.
-    pub len: u32,
-    /// The mean column mean of the section tokens it crosses.
-    pub patch: f32,
-}
-
-/// The best run of `w` (`[t][i]`, `n_q` question tokens): consecutive pairs
-/// along one diagonal, each at least `theta`, the largest sum — the first in
-/// diagonal order on a tie. A section with none has the empty run.
-pub fn best_run(w: &[f32], col_mean: &[f32], n_q: usize, theta: f32) -> Run {
+/// The largest run sum of `w` (`[t][i]`, `n_q` question tokens), a run being
+/// consecutive pairs along one diagonal each at least `theta`. 0 when no pair
+/// reaches it.
+pub fn best_run(w: &[i32], n_q: usize, theta: i32) -> u32 {
     let n_t = w.len() / n_q.max(1);
-    let mut best = Run::default();
-    // Diagonal `d = t − i + (n_q − 1)`, walked by increasing `i`.
+    let mut best = 0u32;
+    // Diagonal `d = t − i + (n_q − 1)`.
     for d in 0..n_t + n_q.saturating_sub(1) {
-        let (mut sum, mut len, mut patch) = (0f32, 0u32, 0f32);
+        let mut sum = 0u32;
         for i in 0..n_q {
             let Some(t) = (d + i).checked_sub(n_q - 1) else {
                 continue;
@@ -130,27 +139,28 @@ pub fn best_run(w: &[f32], col_mean: &[f32], n_q: usize, theta: f32) -> Run {
             }
             let v = w[t * n_q + i];
             if v >= theta {
-                sum += v;
-                len += 1;
-                patch += col_mean[t];
-                if sum > best.sum {
-                    best = Run {
-                        sum,
-                        len,
-                        patch: patch / len as f32,
-                    };
-                }
+                sum += v as u32;
+                best = best.max(sum);
             } else {
-                (sum, len, patch) = (0.0, 0, 0.0);
+                sum = 0;
             }
         }
     }
     best
 }
 
-/// A run's evidence: its sum, lifted by its patch at weight `lambda`.
-pub fn evidence(run: &Run, lambda: f32) -> f32 {
-    run.sum * (1.0 + lambda * run.patch.max(0.0))
+/// A section's score from its readings `x` (`[layer]` of `[t][i]`) and the
+/// question rows' spreads `sd` (`[layer]` of `[i]`).
+pub fn section_score(
+    x: [&[f32]; SIG_LAYERS],
+    n_q: usize,
+    sd: [&[f32]; SIG_LAYERS],
+    theta: i32,
+) -> u32 {
+    let f: Vec<Vec<i32>> = (0..SIG_LAYERS)
+        .map(|l| filter(&levels(x[l], n_q, sd[l]), n_q))
+        .collect();
+    best_run(&weakest([&f[0], &f[1], &f[2]]), n_q, theta)
 }
 
 #[cfg(test)]
@@ -171,72 +181,90 @@ mod tests {
         let (m, s) = a.mean_sd();
         assert_eq!(m, 3.0);
         assert_eq!(s, (8.0f64 / 3.0).sqrt() as f32);
+        assert_eq!(RowStats::default().mean_sd(), (0.0, f32::EPSILON));
     }
 
-    /// **Each value is standardised by its own row**: two rows, means 1 and
-    /// 10, spreads 2 and 5.
+    /// **A level is the reading in 1/1024ths of its row's spread**, rounded
+    /// to even and clamped: rows of spread 2 and 0.5.
     #[test]
-    fn each_value_is_standardised_by_its_row() {
-        let x = [3.0, 20.0, 1.0, 0.0];
-        let z = standardise(&x, 2, &[(1.0, 2.0), (10.0, 5.0)]);
-        assert_eq!(z, vec![1.0, 2.0, 0.0, -2.0]);
+    fn a_level_is_the_reading_over_its_rows_spread() {
+        let x = [3.0, 1.0, -0.0009765625, 1.0e9];
+        assert_eq!(levels(&x, 2, &[2.0, 0.5]), vec![1536, 2048, 0, LEVEL_MAX]);
+        // 2.5 / 1024 of a spread of 1 is level 2.5: ties go to even.
+        assert_eq!(level(2.5 / 1024.0, level_factor(1.0)), 2);
+        assert_eq!(level(-1.0e9, 1.0), -LEVEL_MAX);
     }
 
-    /// **The combines read the same three values three ways**: 3, 1, 2 is 1
-    /// under the minimum, min(3, 1.5) = 1.5 with L15 required, 6 summed.
+    /// **An ordered line survives the filter and a row's mean cancels**: a
+    /// 9 × 9 map with one line of 4s, then each row lifted by its own
+    /// constant.
     #[test]
-    fn the_combines_read_three_values_three_ways() {
-        let (a, b, c) = ([3.0f32], [1.0f32], [2.0f32]);
-        assert_eq!(combine([&a, &b, &c], Combine::Min), vec![1.0]);
-        assert_eq!(combine([&a, &b, &c], Combine::FirstRequired), vec![1.5]);
-        assert_eq!(combine([&a, &b, &c], Combine::Sum), vec![6.0]);
+    fn a_line_survives_and_a_rows_mean_cancels() {
+        let n = 9;
+        let mut y = vec![0i32; n * n];
+        for k in 0..n {
+            y[k * n + k] = 4;
+        }
+        let f = filter(&y, n);
+        // Mid-line: 7 on the line, less the 1 the anti-diagonal shares.
+        assert_eq!(f[4 * n + 4], 24);
+        assert_eq!(f[4 * n + 5], 0);
+        let lifted: Vec<i32> = y
+            .iter()
+            .enumerate()
+            .map(|(j, &v)| v + 1000 * (j % n) as i32)
+            .collect();
+        assert_eq!(filter(&lifted, n), f);
     }
 
-    /// **A column mean is over every layer and every question row**: one
-    /// section token, two rows, layer values 1+3, 2+2, 0+4: 12 over 6.
+    /// **The weakest layer is the smallest of the three.**
     #[test]
-    fn a_column_mean_is_over_layers_and_rows() {
-        let (a, b, c) = ([1.0f32, 3.0], [2.0f32, 2.0], [0.0f32, 4.0]);
-        assert_eq!(column_means([&a, &b, &c], 2), vec![2.0]);
+    fn the_weakest_layer_is_the_smallest() {
+        let (a, b, c) = ([3, 0], [1, 5], [2, 4]);
+        assert_eq!(weakest([&a, &b, &c]), vec![1, 0]);
     }
 
     /// **The best run follows one diagonal while it holds θ.** A 5 × 3 map
     /// (`[t][i]`) with a run of three along `t = i + 1` (values 2, 3, 4) and a
-    /// lone 6 off it: the run sums 9 over 3 pairs and beats the lone 6 until θ
-    /// cuts the run below it.
+    /// lone 6 off it: the run sums 9 and beats the lone 6 until θ cuts the run
+    /// below it.
     #[test]
     fn the_best_run_follows_one_diagonal() {
         let n_q = 3;
-        let mut w = vec![0f32; 5 * n_q];
-        w[n_q] = 2.0; // (t 1, i 0)
-        w[2 * n_q + 1] = 3.0; // (t 2, i 1)
-        w[3 * n_q + 2] = 4.0; // (t 3, i 2)
-        w[4 * n_q] = 6.0; // (t 4, i 0): alone
-        let col: Vec<f32> = (0..5).map(|t| t as f32).collect();
-        let r = best_run(&w, &col, n_q, 1.0);
-        assert_eq!((r.sum, r.len), (9.0, 3));
-        assert_eq!(r.patch, (1.0 + 2.0 + 3.0) / 3.0);
+        let mut w = vec![0i32; 5 * n_q];
+        w[n_q] = 2; // (t 1, i 0)
+        w[2 * n_q + 1] = 3; // (t 2, i 1)
+        w[3 * n_q + 2] = 4; // (t 3, i 2)
+        w[4 * n_q] = 6; // (t 4, i 0): alone
+        assert_eq!(best_run(&w, n_q, 1), 9);
         // At θ 3 the run breaks at its first pair: 3 + 4 = 7 still beats 6.
-        let r = best_run(&w, &col, n_q, 3.0);
-        assert_eq!((r.sum, r.len), (7.0, 2));
-        // At θ 5 only the lone 6 holds.
-        let r = best_run(&w, &col, n_q, 5.0);
-        assert_eq!((r.sum, r.len, r.patch), (6.0, 1, 4.0));
-        assert_eq!(best_run(&w, &col, n_q, 10.0), Run::default());
+        assert_eq!(best_run(&w, n_q, 3), 7);
+        assert_eq!(best_run(&w, n_q, 5), 6);
+        assert_eq!(best_run(&w, n_q, 10), 0);
     }
 
-    /// **Evidence is the run's sum lifted by its patch**, a negative patch
-    /// lifting nothing.
+    /// **A section's score is the steps composed**: a 12 × 9 section whose
+    /// readings carry the same ordered line on all three layers, at 7 spreads
+    /// of 1, scores the line's three locked pairs; with one layer flat it
+    /// scores 0.
     #[test]
-    fn evidence_is_the_sum_lifted_by_the_patch() {
-        let r = Run {
-            sum: 10.0,
-            len: 4,
-            patch: 0.5,
-        };
-        assert_eq!(evidence(&r, 2.0), 20.0);
-        assert_eq!(evidence(&r, 0.0), 10.0);
-        let low = Run { patch: -1.0, ..r };
-        assert_eq!(evidence(&low, 2.0), 10.0);
+    fn a_sections_score_needs_every_layer() {
+        let (n_t, n_q) = (12, 9);
+        let mut line = vec![0.0f32; n_t * n_q];
+        for k in 0..n_q {
+            line[(k + 2) * n_q + k] = 7.0;
+        }
+        let ones = vec![1.0f32; n_q];
+        // A pair on the line levels to 7168; D − A = 6 · 7168 = 43008 at the
+        // three interior pairs (rows 3 to 5).
+        assert_eq!(
+            section_score([&line, &line, &line], n_q, [&ones, &ones, &ones], THETA),
+            3 * 43_008
+        );
+        let flat = vec![0.0f32; n_t * n_q];
+        assert_eq!(
+            section_score([&line, &flat, &line], n_q, [&ones, &ones, &ones], THETA),
+            0
+        );
     }
 }

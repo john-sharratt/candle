@@ -204,14 +204,14 @@ const FLASH_KERNELS: [&str; 25] = [
 ];
 
 /// The version-2 provenance kernels (INT8 tensor cores, sm_80+ incl.
-/// Blackwell): the paged scan, its per-head passes, and the phase locks' pair
-/// matrix and runs. All compile with the sampling args (fast-math): the scan
-/// result is a relevance ranking.
-const PROVENANCE_KERNELS: [&str; 4] = [
+/// Blackwell): the paged scan, its per-head passes, and the fused phase-lock
+/// score. All compile with the sampling args (fast-math): the scan result is
+/// a relevance ranking, and the lock score spells every rounding it must
+/// share with its CPU reference.
+const PROVENANCE_KERNELS: [&str; 3] = [
     "src/provenance/bdp_v2.cu",
     "src/provenance/bdp_v2_heads.cu",
-    "src/provenance/bdp_v2_pairs.cu",
-    "src/provenance/prov_lock.cu",
+    "src/provenance/prov_lock_score.cu",
 ];
 
 // ============================================================================

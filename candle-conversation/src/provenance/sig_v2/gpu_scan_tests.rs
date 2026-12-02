@@ -1,7 +1,6 @@
 //! The version-2 scan kernels (`bdp_v2.cu`, `bdp_v2_heads.cu`,
-//! `bdp_v2_pairs.cu`, `prov_lock.cu`) against their CPU references
-//! ([`super::scan_ref`], [`super::dot`], [`super::locks_ref`]), on pages laid
-//! out by hand.
+//! `prov_lock_score.cu`) against their CPU references ([`super::scan_ref`],
+//! [`super::dot`], [`super::lock_score`]), on pages laid out by hand.
 
 use core::ffi::c_void;
 
@@ -9,14 +8,14 @@ use candle::cuda_backend::cudarc::driver::{CudaSlice, DevicePtr, DevicePtrMut};
 use candle::cuda_backend::{stream_alloc, stream_memcpy_stod};
 use candle::Device;
 use candle_kernels::provenance::{
-    run_bdp_v2_heads, run_bdp_v2_pairs, run_bdp_v2_scan, run_prov_lock, BdpStats,
+    run_bdp_v2_heads, run_bdp_v2_scan, run_prov_lock_score, BdpStats,
 };
 
 use super::capture::sign_token;
-use super::dot::{reverse_logit, scaled, shape};
-use super::locks_ref::{bin, features, filter, interior, pairs, theta, LockFeatures, BINS};
+use super::dot::{reverse_logit, scaled};
+use super::lock_score::{section_score, RowStats, THETA};
 use super::models::qwen4exp;
-use super::probe::{live_rows, ProbeRows};
+use super::probe::{live_rows, stored_rows, ProbeRows};
 use super::record::{SigRecord, LEVELS_AT, SIGNS_AT};
 use super::scale::decode_scale;
 use super::scan_ref::{case_stats, enc, CaseStats};
@@ -452,13 +451,26 @@ fn the_per_head_passes_match_the_reference() {
     }
 }
 
-/// **The lock passes match the reference exactly**: every pair, every
-/// filtered value, θ and every section's features. A question of 20 tokens
-/// against three sections — one that repeats the question's own tokens in
-/// order (a long locked run), one of others, one too short to have an
-/// interior — on the lock's layers L43 and L47.
+/// `n` records from seeds `seed ..`.
+fn records(params: &SigParams, seed: usize, n: usize) -> Vec<SigRecord> {
+    (0..n).map(|t| record(params, seed + t)).collect()
+}
+
+/// **The fused lock score matches the reference exactly**, given the spreads
+/// it measured, and its spreads match the reference's to f32 rounding.
+///
+/// Two questions (20 and 12 tokens, their rows the stored signatures of their
+/// own records) against four sections:
+/// - one that echoes question A across the first chunk's edge (columns 110 to
+///   130 of 300), so a run is carried from chunk to chunk;
+/// - one of 700 tokens that echoes question B across a segment's edge (at
+///   250 with segments of 64) and question A near its end;
+/// - one of other tokens, and one too short for the filter.
+///
+/// Run with segments of 64 and of 1024: a run cut by a segment's edge is
+/// whole in the next segment's CTA, so both give the reference's scores.
 #[test]
-fn the_lock_passes_match_the_reference() {
+fn the_fused_lock_score_matches_the_reference() {
     let Ok(device) = Device::new_cuda(0) else {
         return;
     };
@@ -466,39 +478,46 @@ fn the_lock_passes_match_the_reference() {
         return;
     };
     let params = qwen4exp::params();
-    let q_seeds: Vec<usize> = (0..20).map(|t| 50_000 + t).collect();
-    let question: Vec<ProbeRows> = q_seeds.iter().map(|&s| rows(&params, s)).collect();
-    let mut echo: Vec<SigRecord> = (0..7).map(|t| record(&params, 60_000 + t)).collect();
-    echo.extend(q_seeds.iter().map(|&s| record(&params, s)));
-    echo.extend((0..9).map(|t| record(&params, 61_000 + t)));
-    let other: Vec<SigRecord> = (0..41).map(|t| record(&params, 62_000 + t)).collect();
-    let short: Vec<SigRecord> = (0..6).map(|t| record(&params, 63_000 + t)).collect();
-    let sections = vec![echo, other, short];
+    let qa = records(&params, 50_000, 20);
+    let qb = records(&params, 51_000, 12);
+    let mut echo_a = records(&params, 60_000, 110);
+    echo_a.extend(qa.iter().cloned());
+    echo_a.extend(records(&params, 61_000, 170));
+    let mut long = records(&params, 62_000, 250);
+    long.extend(qb.iter().cloned());
+    long.extend(records(&params, 63_000, 400));
+    long.extend(qa.iter().cloned());
+    long.extend(records(&params, 64_000, 18));
+    let other = records(&params, 65_000, 41);
+    let short = records(&params, 66_000, 6);
+    let sections = vec![echo_a, long, other, short];
+    let questions = [qa, qb];
+
     let pages = lay_out(&sections);
     let n_entries = pages.entry_case.len();
-    let n_q = question.len();
-
-    // μ and σ per layer over every pair of the pool, as pass 1 measures them.
-    let w = [0.0f32, 1.0, 1.0];
-    let mut mu = [0.0f32; LAYERS];
-    let mut sigma = [1.0f32; LAYERS];
-    let p = &params;
-    for l in 0..LAYERS {
-        let xs: Vec<f64> = sections
-            .iter()
-            .flatten()
-            .flat_map(|r| question.iter().map(move |q| shape(p, q, r, l) as f64))
-            .collect();
-        let m = xs.iter().sum::<f64>() / xs.len() as f64;
-        let v = xs.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / xs.len() as f64;
-        mu[l] = m as f32;
-        sigma[l] = v.sqrt() as f32;
-    }
-
-    let probe_bytes: Vec<i8> = question
+    let q_rows: Vec<i32> = questions.iter().map(|q| q.len() as i32).collect();
+    let rows: Vec<ProbeRows> = questions
+        .iter()
+        .flatten()
+        .map(|r| stored_rows(&params, r))
+        .collect();
+    let probe_bytes: Vec<i8> = rows
         .iter()
         .flat_map(|r| r.values.iter().flat_map(|v| v.iter().copied()))
         .collect();
+    let probe_scales: Vec<f32> = rows
+        .iter()
+        .flat_map(|r| r.scales.iter().flat_map(|v| v.iter().copied()))
+        .collect();
+    let lut: Vec<f32> = (0..=255u8).map(decode_scale).collect();
+    let mut sec_slot = Vec::new();
+    let mut first_page = 0usize;
+    for s in &sections {
+        sec_slot.push((first_page * PAGE) as i32);
+        first_page += s.len().div_ceil(PAGE);
+    }
+    let sec_len: Vec<i32> = sections.iter().map(|s| s.len() as i32).collect();
+
     let stream = dev.cuda_stream();
     let d_pages = stream_memcpy_stod(&stream, &pages.bytes).unwrap();
     let base = {
@@ -508,142 +527,124 @@ fn the_lock_passes_match_the_reference() {
     let page_ptr: Vec<u64> = (0..n_entries)
         .flat_map(|e| (0..LAYERS).map(move |g| base + (e * PAGE_BYTES + g * REGION) as u64))
         .collect();
+    let page_head: Vec<u64> = (0..n_entries)
+        .map(|e| base + (e * PAGE_BYTES + LAYERS * REGION) as u64)
+        .collect();
     let entry_page: Vec<u32> = (0..n_entries as u32).collect();
-    // A section starts on its first page: its slot is that page's × 32.
-    let mut sec_slot = Vec::new();
-    let mut first_page = 0usize;
-    for s in &sections {
-        sec_slot.push((first_page * PAGE) as i32);
-        first_page += s.len().div_ceil(PAGE);
-    }
-    let sec_len: Vec<i32> = sections.iter().map(|s| s.len() as i32).collect();
-    let n_slots = n_entries * PAGE;
-    let max_len = *sec_len.iter().max().unwrap();
-
-    let d_case = stream_memcpy_stod(&stream, &pages.entry_case).unwrap();
-    let d_rows = stream_memcpy_stod(&stream, &probe_bytes).unwrap();
     let d_page_ptr = stream_memcpy_stod(&stream, &page_ptr).unwrap();
+    let d_page_head = stream_memcpy_stod(&stream, &page_head).unwrap();
     let d_entry_page = stream_memcpy_stod(&stream, &entry_page).unwrap();
     let d_entry_slots = stream_memcpy_stod(&stream, &pages.entry_slots).unwrap();
-    let d_sec_slot = stream_memcpy_stod(&stream, &sec_slot).unwrap();
-    let d_sec_len = stream_memcpy_stod(&stream, &sec_len).unwrap();
-    let mut d_z = stream_memcpy_stod(&stream, &vec![0f32; n_slots * n_q]).unwrap();
-    let mut d_f = stream_memcpy_stod(&stream, &vec![0f32; n_slots * n_q]).unwrap();
-    let mut d_hist = stream_memcpy_stod(&stream, &vec![0u32; BINS]).unwrap();
-    let mut d_theta = stream_memcpy_stod(&stream, &[0f32]).unwrap();
-    let n_sec = sections.len();
-    let mut d_peak = stream_memcpy_stod(&stream, &vec![0u64; n_sec]).unwrap();
-    let mut d_at_peak = stream_memcpy_stod(&stream, &vec![0u32; n_sec]).unwrap();
-    let mut d_longest = stream_memcpy_stod(&stream, &vec![0u32; n_sec]).unwrap();
-    let mut d_long = stream_memcpy_stod(&stream, &vec![0u32; n_sec]).unwrap();
-    {
-        let (p_case, _a) = d_case.device_ptr(&stream);
-        let (p_rows, _b) = d_rows.device_ptr(&stream);
-        let (p_page_ptr, _c) = d_page_ptr.device_ptr(&stream);
-        let (p_entry_page, _d) = d_entry_page.device_ptr(&stream);
-        let (p_entry_slots, _e) = d_entry_slots.device_ptr(&stream);
-        let (p_sec_slot, _f) = d_sec_slot.device_ptr(&stream);
-        let (p_sec_len, _g) = d_sec_len.device_ptr(&stream);
-        let (p_z, _h) = d_z.device_ptr_mut(&stream);
-        let (p_f, _i) = d_f.device_ptr_mut(&stream);
-        let (p_hist, _j) = d_hist.device_ptr_mut(&stream);
-        let (p_theta, _k) = d_theta.device_ptr_mut(&stream);
-        let (p_peak, _l) = d_peak.device_ptr_mut(&stream);
-        let (p_at_peak, _m) = d_at_peak.device_ptr_mut(&stream);
-        let (p_longest, _n) = d_longest.device_ptr_mut(&stream);
-        let (p_long, _o) = d_long.device_ptr_mut(&stream);
-        // SAFETY: every array is sized as the launchers' contracts state.
-        let rc = unsafe {
-            run_bdp_v2_pairs(
-                p_case as *const u32,
-                p_rows as *const i8,
-                p_page_ptr as *const u64,
-                p_entry_page as *const u32,
-                p_entry_slots as *const u32,
-                w.as_ptr(),
-                mu.as_ptr(),
-                sigma.as_ptr(),
-                n_slots as i32,
-                n_q as i32,
-                ROW as i32,
-                p_z as *mut f32,
-                stream.cu_stream() as *mut c_void,
-            )
-        };
-        assert_eq!(rc, 0, "pairs launch");
-        // SAFETY: as above.
-        let rc = unsafe {
-            run_prov_lock(
-                p_z as *const f32,
-                p_sec_slot as *const i32,
-                p_sec_len as *const i32,
-                n_sec as i32,
-                max_len,
-                n_q as i32,
-                p_f as *mut f32,
-                p_hist as *mut u32,
-                p_theta as *mut f32,
-                p_peak as *mut u64,
-                p_at_peak as *mut u32,
-                p_longest as *mut u32,
-                p_long as *mut u32,
-                stream.cu_stream() as *mut c_void,
-            )
-        };
-        assert_eq!(rc, 0, "lock launch");
-        stream.synchronize().unwrap();
-    }
-    let z = stream.memcpy_dtov(&d_z).unwrap();
-    let f = stream.memcpy_dtov(&d_f).unwrap();
-    let got_theta = stream.memcpy_dtov(&d_theta).unwrap()[0];
-    let peak = stream.memcpy_dtov(&d_peak).unwrap();
-    let at_peak = stream.memcpy_dtov(&d_at_peak).unwrap();
-    let longest = stream.memcpy_dtov(&d_longest).unwrap();
-    let long = stream.memcpy_dtov(&d_long).unwrap();
+    let d_lut = stream_memcpy_stod(&stream, &lut).unwrap();
+    let d_rows = stream_memcpy_stod(&stream, &probe_bytes).unwrap();
+    let d_scales = stream_memcpy_stod(&stream, &probe_scales).unwrap();
 
-    let mut hist = vec![0u64; BINS];
-    let mut filtered = Vec::new();
-    for (s, sec) in sections.iter().enumerate() {
-        let want_z = pairs(&params, &question, sec, w, mu, sigma);
-        let base = sec_slot[s] as usize * n_q;
-        assert_eq!(
-            &z[base..base + want_z.len()],
-            &want_z[..],
-            "section {s} pairs"
-        );
-        let want_f = filter(&want_z, n_q);
-        assert_eq!(
-            &f[base..base + want_f.len()],
-            &want_f[..],
-            "section {s} filter"
-        );
-        for t in 0..sec.len() {
-            for i in 0..n_q {
-                if interior(t, i, sec.len(), n_q) {
-                    hist[bin(want_f[t * n_q + i])] += 1;
+    let launch = |seg_tokens: i32| -> (Vec<f32>, Vec<u32>) {
+        // SAFETY: both outputs are written whole by the launch.
+        let mut d_sd = unsafe { stream_alloc::<f32>(&stream, rows.len() * LAYERS) }.unwrap();
+        let mut d_score =
+            unsafe { stream_alloc::<u32>(&stream, questions.len() * sections.len()) }.unwrap();
+        {
+            let (p_page_ptr, _a) = d_page_ptr.device_ptr(&stream);
+            let (p_page_head, _b) = d_page_head.device_ptr(&stream);
+            let (p_entry_page, _c) = d_entry_page.device_ptr(&stream);
+            let (p_entry_slots, _d) = d_entry_slots.device_ptr(&stream);
+            let (p_lut, _e) = d_lut.device_ptr(&stream);
+            let (p_rows, _f) = d_rows.device_ptr(&stream);
+            let (p_scales, _g) = d_scales.device_ptr(&stream);
+            let (p_sd, _h) = d_sd.device_ptr_mut(&stream);
+            let (p_score, _i) = d_score.device_ptr_mut(&stream);
+            // SAFETY: every array is sized as the launcher's contract states.
+            let rc = unsafe {
+                run_prov_lock_score(
+                    p_page_ptr as *const u64,
+                    p_page_head as *const u64,
+                    p_entry_page as *const u32,
+                    p_entry_slots as *const u32,
+                    (n_entries * PAGE) as i32,
+                    p_lut as *const f32,
+                    p_rows as *const i8,
+                    ROW as i32,
+                    p_scales as *const f32,
+                    q_rows.as_ptr(),
+                    q_rows.len() as i32,
+                    sec_slot.as_ptr(),
+                    sec_len.as_ptr(),
+                    sections.len() as i32,
+                    seg_tokens,
+                    THETA,
+                    p_sd as *mut f32,
+                    p_score as *mut u32,
+                    stream.cu_stream() as *mut c_void,
+                )
+            };
+            assert_eq!(rc, 0, "launch, segments of {seg_tokens}");
+            stream.synchronize().unwrap();
+        }
+        (
+            stream.memcpy_dtov(&d_sd).unwrap(),
+            stream.memcpy_dtov(&d_score).unwrap(),
+        )
+    };
+    let (sd, score) = launch(64);
+    let (sd_wide, score_wide) = launch(1024);
+    assert_eq!(sd, sd_wide, "spreads, whatever the segments");
+    assert_eq!(score, score_wide, "scores, whatever the segments");
+
+    // Each question's readings against each section, `[layer][t][i]`.
+    let p = &params;
+    let readings = |q: &[ProbeRows], sec: &[SigRecord]| -> Vec<Vec<f32>> {
+        (0..LAYERS)
+            .map(|l| {
+                sec.iter()
+                    .flat_map(|r| q.iter().map(move |row| scaled(p, row, r, l)))
+                    .collect()
+            })
+            .collect()
+    };
+    let mut row0 = 0usize;
+    for (qi, q) in questions.iter().enumerate() {
+        let qr = &rows[row0..row0 + q.len()];
+        let maps: Vec<Vec<Vec<f32>>> = sections.iter().map(|s| readings(qr, s)).collect();
+        // The spreads: every pool token, every layer.
+        let got_sd: Vec<Vec<f32>> = (0..LAYERS)
+            .map(|l| (0..q.len()).map(|i| sd[(row0 + i) * LAYERS + l]).collect())
+            .collect();
+        for l in 0..LAYERS {
+            for i in 0..q.len() {
+                let mut st = RowStats::default();
+                for m in &maps {
+                    for t in 0..m[l].len() / q.len() {
+                        st.add(m[l][t * q.len() + i]);
+                    }
                 }
+                let want = st.mean_sd().1;
+                let got = got_sd[l][i];
+                assert!(
+                    (got - want).abs() <= 1e-5 * want,
+                    "question {qi} row {i} layer {l}: spread {got} against {want}"
+                );
             }
         }
-        filtered.push(want_f);
+        for (s, m) in maps.iter().enumerate() {
+            let want = section_score(
+                [&m[0], &m[1], &m[2]],
+                q.len(),
+                [&got_sd[0], &got_sd[1], &got_sd[2]],
+                THETA,
+            );
+            assert_eq!(
+                score[qi * sections.len() + s],
+                want,
+                "question {qi} section {s}"
+            );
+        }
+        row0 += q.len();
     }
-    let want_theta = theta(&hist);
-    assert_eq!(got_theta, want_theta, "θ");
-    for (s, want_f) in filtered.iter().enumerate() {
-        let want = features(want_f, n_q, want_theta);
-        let got = LockFeatures {
-            peak: if peak[s] == 0 {
-                0.0
-            } else {
-                fdec((peak[s] >> 32) as u32)
-            },
-            run_at_peak: at_peak[s],
-            longest: longest[s],
-            long_runs: long[s],
-        };
-        assert_eq!(got, want, "section {s} features");
-    }
-    // The echo of the question holds the pool's strongest lock; the section
-    // too short for the filter has none.
-    assert!(peak[0] > peak[1], "the echo's peak over the other's");
-    assert_eq!((peak[2], longest[2]), (0, 0), "no interior, no lock");
+    let at = |q: usize, s: usize| score[q * sections.len() + s];
+    // A's echo, carried across a chunk's edge, outscores the other section;
+    // B's, across a segment's edge, scores; nothing locks in the short one.
+    assert!(at(0, 0) > at(0, 2), "question A: its echo over the other");
+    assert!(at(1, 1) > at(1, 2), "question B: its echo over the other");
+    assert_eq!((at(0, 3), at(1, 3)), (0, 0), "no interior, no lock");
 }

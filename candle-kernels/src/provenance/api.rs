@@ -1,6 +1,6 @@
 //! FFI bindings for the version-2 provenance scan kernels
 //! (`docs/provenance_selection_v2.md` §9.3): the paged scan, its per-head
-//! passes, and the phase locks.
+//! passes, and the fused phase-lock score.
 //!
 //! One scan launch scores a wave of probes against the resident gallery,
 //! emitting per-(query token, signed layer, SEGMENT) votes. A segment is a
@@ -125,49 +125,50 @@ extern "C" {
         stream: *mut c_void,
     ) -> i32;
 
-    /// Phase locks' pair matrix (`bdp_v2_pairs.cu`, docs/provenance_selection_v2.md
-    /// §5.6): `z_out[slot × n_q + i] = Σ_l w_l · (acc_l − μ_l) / σ_l` for every
-    /// scanned slot of the pool, the probe rows being the question window.
-    /// `page_ptr` is `[page][3]` (every signed layer); `w`, `mu`, `sigma` are
-    /// HOST arrays of 3. Returns 0, 1 when the device or geometry cannot run
-    /// it, or a negated cudaError.
-    pub fn run_bdp_v2_pairs(
-        gallery_case: *const u32,
-        probe_rows: *const i8,
+    /// The phase-lock score, fused (`prov_lock_score.cu`,
+    /// docs/provenance_selection_v2.md §5): each question's best ordered run
+    /// in each section of the pool, from both sides' signatures with their
+    /// magnitudes — `sig_v2::lock_score`'s score, exactly, given the same
+    /// spreads.
+    ///
+    /// - `page_ptr[page × 3 + l]`, `page_head[page]`, `entry_page`,
+    ///   `entry_slots`, `n_slots`: the gallery, as `run_bdp_v2_heads` reads it.
+    /// - `scale_lut`: 256 f32, a scale byte's magnitude.
+    /// - `probe_rows`: every question's rows back to back, `row_stride` bytes
+    ///   each (three layers of 512 int8); `probe_scales`: `rows × 3 × 2` f32.
+    /// - `q_rows`: HOST, `n_questions` — each question's rows, 1 to 128, and
+    ///   2048 rows in all at most.
+    /// - `sec_slot`, `sec_len`: HOST, `n_sections` — each section's slots, a
+    ///   contiguous range of scanned slots in token order. Every scanned slot
+    ///   is in one section: the sections are the pool the spreads are over.
+    /// - `seg_tokens`: the columns one CTA scores of a section.
+    /// - `theta`: a run's threshold on the weakest layer's `D − A`, in levels
+    ///   (1/1024ths of a row's spread), above 0.
+    /// - `out_sd`: `rows × 3` f32 (device) — each row's spread at each layer.
+    /// - `out_score`: `n_questions × n_sections` u32 (device) — each section's
+    ///   largest run sum in levels, 0 where no pair reaches `theta`.
+    ///
+    /// Returns 0, 1 when the device or the shape cannot run it, or a negative
+    /// stage-encoded cudaError.
+    pub fn run_prov_lock_score(
         page_ptr: *const u64,
+        page_head: *const u64,
         entry_page: *const u32,
         entry_slots: *const u32,
-        w: *const f32,
-        mu: *const f32,
-        sigma: *const f32,
         n_slots: i32,
-        n_q: i32,
+        scale_lut: *const f32,
+        probe_rows: *const i8,
         row_stride: i32,
-        z_out: *mut f32,
-        stream: *mut c_void,
-    ) -> i32;
-
-    /// Phase locks' filter, threshold and runs (`prov_lock.cu`) over the pair
-    /// matrix, section `s` the slots `[sec_slot[s], sec_slot[s] + sec_len[s])`.
-    /// `hist` (1024), `sec_peak`, `run_at_peak`, `longest`, `long_runs`
-    /// (`n_sections` each) are accumulators the caller zeroes; `f_out` is
-    /// written whole and `theta` receives θ. A section's peak word is the
-    /// order-preserving word of its peak above the complement of its row-order
-    /// index. Returns 0, 1 on an empty launch, or a negated cudaError.
-    pub fn run_prov_lock(
-        z: *const f32,
+        probe_scales: *const f32,
+        q_rows: *const i32,
+        n_questions: i32,
         sec_slot: *const i32,
         sec_len: *const i32,
         n_sections: i32,
-        max_len: i32,
-        n_q: i32,
-        f_out: *mut f32,
-        hist: *mut u32,
-        theta: *mut f32,
-        sec_peak: *mut u64,
-        run_at_peak: *mut u32,
-        longest: *mut u32,
-        long_runs: *mut u32,
+        seg_tokens: i32,
+        theta: i32,
+        out_sd: *mut f32,
+        out_score: *mut u32,
         stream: *mut c_void,
     ) -> i32;
 }

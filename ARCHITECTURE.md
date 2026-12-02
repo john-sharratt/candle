@@ -320,8 +320,8 @@ The version-2 scan (`bdp_v2.cu`, [`docs/provenance_selection_v2.md`](docs/proven
 Blackwell) multiply each probe token's int8 row against the gallery's stored
 values `s · (1 + L)`, signed statistics per case — 2.30 ms at 1M slots × 256
 probes × 3 layers on the RTX PRO 5000. `bdp_v2_heads.cu` runs the per-head
-passes (phase 1's scaled reading, reverse attention), and `bdp_v2_pairs.cu` +
-`prov_lock.cu` the phase locks. Each is held to its CPU reference exactly
+passes (phase 1's scaled reading, reverse attention), and `prov_lock_score.cu`
+the fused phase-lock score. Each is held to its CPU reference exactly
 (`sig_v2::gpu_scan_tests`); the ranking of a segment's cases is
 `bdp_vote.cuh`'s.
 
@@ -425,7 +425,7 @@ the build treats a mismatch as a correctness bug, not a tuning knob.
 | `paged-latent/` | Latent (K≡V) attention for the sparse-latent MoE family (`latent_moe/`) |
 | `delta-net/` | DeltaNet decode-step, conv-step and fused prefill-scan kernels for the hybrid recurrent models |
 | `quantized/` | Native quantized matmul (GEMV/GEMM ladder, greedy decomposition), `impl/` and `loader/` subtrees |
-| `provenance/` | The version-2 provenance kernels — `bdp_v2.cu` (the INT8 tensor-core scan), `bdp_v2_heads.cu` (per-head passes), `bdp_v2_pairs.cu` + `prov_lock.cu` (phase locks), shared `bdp_v2_chunk.cuh` and `bdp_vote.cuh` |
+| `provenance/` | The version-2 provenance kernels — `bdp_v2.cu` (the INT8 tensor-core scan), `bdp_v2_heads.cu` (per-head passes), `prov_lock_score.cu` (the fused phase-lock score), shared `bdp_v2_chunk.cuh` and `bdp_vote.cuh` |
 | `sampling/` | The fused all-modifier sampling kernel |
 | `simple/` | Small utility kernels, including `kv_migrate.cu` (the tier-migration copy kernel) |
 | `dequant/`, `quantize/`, `convert/`, `mma/` | Format conversion and MMA building blocks shared across the above |
