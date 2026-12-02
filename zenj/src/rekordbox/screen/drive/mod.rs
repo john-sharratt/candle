@@ -53,8 +53,9 @@ const NOTCHES: i32 = 3;
 const SAFE: [&str; 7] = ["OK", "Close", "Cancel", "Later", "Not now", "Skip", "No"];
 /// The share of the window's height the top bar lies in.
 const TOP_BAR: f32 = 0.12;
-/// How far left of the list the source's refresh button is.
-const REFRESH_LEFT: i32 = 22;
+/// How far left of the list the source's refresh button is (BlackWorld: the
+/// list at 468, the button at 433).
+const REFRESH_LEFT: i32 = 35;
 
 /// Why a command could not be done.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -297,14 +298,15 @@ impl<U: Ui> Drive<U> {
     }
 
     /// `child` shown under `parent`: the parent selected and opened by the
-    /// right arrow, once more if the first did not take.
+    /// right arrow, once more if the first did not take — at the place it was
+    /// found, since a selected row is drawn white on blue and reads poorly.
     fn expand(&mut self, parent: &str, child: &str) -> Result<(), Fault> {
+        let (v, p) = self.reveal(parent)?;
+        if Browser::of(&v.read).item(child).is_some() {
+            return Ok(());
+        }
+        let (x, y) = centre(&p);
         for _ in 0..2 {
-            let (v, p) = self.reveal(parent)?;
-            if Browser::of(&v.read).item(child).is_some() {
-                return Ok(());
-            }
-            let (x, y) = centre(&p);
             self.click((x, y))?;
             self.ui.key(x, y, Key::Right).map_err(Fault::Ui)?;
             self.ui.wait(SETTLE_MS);

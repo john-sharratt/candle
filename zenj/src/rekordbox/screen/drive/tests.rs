@@ -72,6 +72,20 @@ fn a_playlist_below_what_shows_is_scrolled_to() {
     assert_eq!(d.open_playlist(Source::Tidal, "NYE Next"), Ok(Some(1)));
 }
 
+/// **A selected row that reads garbled is still opened** (D29): white on
+/// blue read as `ay IS` on BlackWorld; each folder is opened where it was
+/// found, and a first click lost on the way.
+#[test]
+fn a_selected_row_that_reads_garbled_is_still_opened() {
+    let mut d = drive();
+    d.ui.garble = true;
+    assert_eq!(d.open_playlist(Source::Tidal, "NYE Next"), Ok(Some(1)));
+    let mut d = drive();
+    d.ui.garble = true;
+    d.ui.drop = 1;
+    assert_eq!(d.open_playlist(Source::Spotify, "NYE 2027"), Ok(Some(1)));
+}
+
 /// **A playlist that is not there is named, not guessed** (D31).
 #[test]
 fn a_playlist_not_there_is_named() {
