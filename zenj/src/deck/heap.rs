@@ -56,6 +56,29 @@ pub fn words(mem: &dyn Memory, value: u64, limit: usize) -> Vec<usize> {
     search(mem, &value.to_le_bytes(), 8, limit)
 }
 
+/// The bytes of `values`, each a little-endian `i32`, one after another.
+pub fn i32s(values: &[i32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// The heap's 4-aligned places holding `needle`, at most `limit` of them:
+/// the first look of a narrowing (`narrow`).
+pub fn places(mem: &dyn Memory, needle: &[u8], limit: usize) -> Vec<usize> {
+    search(mem, needle, 4, limit)
+}
+
+/// Of `places`, those that hold `needle` now: each look after a change
+/// narrows the places to those that followed it, as a value that moves with
+/// what is done on the screen is found.
+pub fn narrow(mem: &dyn Memory, places: &[usize], needle: &[u8]) -> Vec<usize> {
+    let mut b = vec![0u8; needle.len()];
+    places
+        .iter()
+        .copied()
+        .filter(|&at| mem.read_into(at, &mut b).is_ok() && b == needle)
+        .collect()
+}
+
 /// How a text was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Encoding {
@@ -133,6 +156,20 @@ mod tests {
         assert_eq!(words(&m, VT as u64, 10), vec![0x2000_0000, 0x2000_1000]);
         assert_eq!(words(&m, VT as u64, 1), vec![0x2000_0000]);
         assert_eq!(words(&m, 0x2000_0000, 10), vec![0x2000_2000]);
+    }
+
+    /// **Places are narrowed to those that follow a change**: of the two
+    /// places holding the range 29..30, only the one that now holds 20..21
+    /// is kept.
+    #[test]
+    fn places_are_narrowed_to_those_that_follow() {
+        let mut m = Image::at(BASE);
+        m.write(0x3000_0000, &i32s(&[7, 29, 30, 7]));
+        m.write(0x3100_0000, &i32s(&[29, 30]));
+        let first = places(&m, &i32s(&[29, 30]), 100);
+        assert_eq!(first, vec![0x3000_0004, 0x3100_0000]);
+        m.write(0x3100_0000, &i32s(&[20, 21]));
+        assert_eq!(narrow(&m, &first, &i32s(&[20, 21])), vec![0x3100_0000]);
     }
 
     /// **A text is found as Windows keeps it, and said with the object it
