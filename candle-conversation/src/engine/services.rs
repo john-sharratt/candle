@@ -144,7 +144,7 @@ impl ConversationEngine {
 
     /// The vision tower this engine's model reads images with, or `None` for a
     /// model that reads text alone (`docs/vision_models.md` §2.2).
-    pub fn vision(&self) -> Option<&'static VisionTowerSource> {
+    pub fn vision(&self) -> Option<&'static PinnedPack> {
         self.core.guests.registry.vision()
     }
 

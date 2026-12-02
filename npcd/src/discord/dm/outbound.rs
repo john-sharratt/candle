@@ -158,10 +158,11 @@ fn waiting(hosted: &Hosted, person: &str, body: &str, through: u64) -> Waiting {
 }
 
 /// Person `by`'s line `m` as a bot posts it to their DM: quoted, with where
-/// it was written — the console, or the character's channel `#own`.
+/// it was said — the console, the character's channel `#own`, or a call.
 fn quoted(by: &str, m: &Message, own: &str) -> String {
     match m.origin {
         Some(Origin::Discord { .. }) => format!("> {by} (#{own}): {}", m.text),
+        Some(Origin::Voice { .. }) => format!("> {by} (on a call): {}", m.text),
         None => format!("> {by} (console): {}", m.text),
     }
 }

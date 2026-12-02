@@ -106,16 +106,12 @@ Apps are a fixed list in the `cluster` crate, and that is where the change is:
 Requests reach it only on routes it declares (`Registry::declaring`,
 `cluster/src/gateway/registry/pick.rs`; MCP invariant 5, `AGENTS.md`).
 
-**The reservation.** `MemberState` has no "live" and `Capacity` no field to carry one
-(`MemberState`, `cluster/src/frame/types.rs`; `Capacity`, `cluster/src/frame/membership.rs`). `zenj` says so on
-its listener's `/v1/status` instead, with `refuse: "<why>"` **while rekordbox is open** — playing
-or between tracks, since a build begun in a pause is still running when the music starts again
-(`zenj/src/http.rs`). keep and motherd read it as one of the machine's **guards** (`guards:` in
-`keep.yaml` and in motherd's `host:`) and reserve BlackWorld: no switch, accept, restart, stop or
-cluster trial goes ahead unless forced; the agent runs no builds or tests; the tenants read and
-calibrate nothing; and the member drains while another member serves every app it does. Zen is
-never taken down for it — a party is run by Zen. The reservation ends ten minutes after the guard
-last refused (`cluster/src/reserve/`). The whole of it is `docs/house_modes.md` §4.
+**No reservation.** `MemberState` has no "live" and `Capacity` no field to carry one
+(`MemberState`, `cluster/src/frame/types.rs`; `Capacity`, `cluster/src/frame/membership.rs`). `zenj`
+reports the decks' state on its listener's `/v1/status`, which keep and motherd read as one of
+the machine's **guards** (`guards:` in `keep.yaml` and in motherd's `host:`). It never refuses: the
+decks do not reserve BlackWorld, so builds, deploys, ingest and calibration run beside an open
+rekordbox (`zenj/src/http.rs`; `docs/house_modes.md` §4).
 
 ### 3.2 The machine and the session
 
@@ -700,7 +696,7 @@ music.
 | A load cannot be confirmed (§6.2) | Automix takes that transition |
 | Zen does not answer in time | The shortlist's top entry is taken (§5.2) |
 | `zenj` crashes | `zenj watch` starts it again; rekordbox keeps playing the loaded track and Automix continues |
-| rekordbox crashes | Opened again by Zen (`zenj_rekordbox`) or by hand; the crates live in TIDAL and the offline store, so nothing is lost. The reservation outlasts it by ten minutes, so motherd is not started under the gap |
+| rekordbox crashes | Opened again by Zen (`zenj_rekordbox`) or by hand; the crates live in TIDAL and the offline store, so nothing is lost |
 | motherd is busy or restarting | No effect: `zenj` needs Zen only for choices, and falls back to the shortlist. The lights' owner moves to another agent and the show goes on (§9) |
 
 ### 7.3 Watchdog
@@ -743,10 +739,9 @@ if the card's outputs are DisplayPort) — not cast, which adds seconds of delay
   `end/beats` schedule on the gateway's bus, the last words on an exact beat, and the stamped
   stream; the interface and dates are in `docs/gameplay/the-end-plan.md` there.
 
-While rekordbox is open BlackWorld is reserved (§3.1): no builds, no ingest or calibration, and its
-member drained while another serves every app, so the cores and the card's work are the decks' and
-the screens'. Zen's choices are served by the other members while they are up, and by BlackWorld's
-own member when they are not.
+BlackWorld is not reserved while rekordbox is open (§3.1): its builds, ingest and calibration share
+the cores and the card with the decks and the screens. Keeping heavy work off it during a set is a
+choice made at the time.
 
 ## 9. Lights
 
@@ -813,10 +808,9 @@ runs during the set.
 
 ## 11. The night
 
-- **The house in Party** (`docs/house_modes.md`): rekordbox open, so BlackWorld is reserved for
-  as long as it is — nothing deployed there, no builds, no ingest or calibration, and its member
-  drained while another serves every app. Zen runs on the other members for the night, and on
-  BlackWorld's when no other is ready.
+- **The house in Party** (`docs/house_modes.md`): rekordbox open. BlackWorld is not reserved for
+  it; whether to hold deploys, builds and ingest off BlackWorld for the night is decided on the
+  night.
 - **Freeze, 2026-12-20**: the rekordbox version rehearsed on is held with its update check off; `zenj`
   and the map file are frozen with it, and so are the room's plan and the bulbs themselves —
   §16.5 asks whether their internet access is cut at the same moment.
