@@ -121,9 +121,13 @@ fn command(exe: &str, what: &str, args: &Value) -> Option<Answer> {
                 None => format!("{name} is open"),
             })
         }
-        "refresh" => d
-            .refresh(source_of(args))
-            .map(|_| format!("{} refreshed", root(source_of(args)))),
+        "refresh" => {
+            let name = text("playlist");
+            d.refresh(source_of(args), &name).map(|n| match n {
+                Some(n) => format!("{name} read again: {n} tracks"),
+                None => format!("{name} read again"),
+            })
+        }
         "rows" => d.rows().map(|rows| {
             rows.iter()
                 .map(|r| format!("{} — {} — {} BPM — {}", r.title, r.artist, r.bpm, r.time))

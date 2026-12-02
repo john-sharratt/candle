@@ -53,9 +53,6 @@ const NOTCHES: i32 = 3;
 const SAFE: [&str; 7] = ["OK", "Close", "Cancel", "Later", "Not now", "Skip", "No"];
 /// The share of the window's height the top bar lies in.
 const TOP_BAR: f32 = 0.12;
-/// How far left of the list the source's refresh button is (BlackWorld: the
-/// list at 468, the button at 433).
-const REFRESH_LEFT: i32 = 35;
 
 /// Why a command could not be done.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -341,17 +338,18 @@ impl<U: Ui> Drive<U> {
         Err(Fault::NoEffect(format!("opening the playlist \"{name}\"")))
     }
 
-    /// `source`'s lists read again from the service: its refresh button,
-    /// beside its root in the tree.
-    pub fn refresh(&mut self, source: Source) -> Result<(), Fault> {
-        let v = self.source(source)?;
-        let b = Browser::of(&v.read);
-        let r = b
-            .item(root(source))
-            .ok_or_else(|| Fault::NotFound(format!("the {} root", root(source))))?;
-        self.click((b.list_left - REFRESH_LEFT, centre(r).1))?;
+    /// The playlist `name` of `source` read again from the service: its
+    /// folder opened, then it — a streaming list is fetched as it is opened.
+    /// The two buttons beside a source's root are its account's, not a
+    /// refresh: the circular one asks to log in with another account and
+    /// logs the source out (BlackWorld, 2026-12-02), so neither is clicked.
+    pub fn refresh(&mut self, source: Source, name: &str) -> Result<Option<u32>, Fault> {
+        self.open_playlist(source, name)?;
+        let folder = folders(source)[folders(source).len() - 1];
+        let (_, f) = self.reveal(folder)?;
+        self.click(centre(&f))?;
         self.ui.wait(OPEN_MS);
-        self.ready().map(|_| ())
+        self.open_playlist(source, name)
     }
 
     /// The open list's rows as they show.

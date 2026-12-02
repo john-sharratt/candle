@@ -84,7 +84,7 @@ pub struct Fake {
     pub on: Option<Source>,
     pub expanded: BTreeSet<String>,
     pub playlists: Vec<Playlist>,
-    /// Tracks the service has that the list shows once refreshed.
+    /// Tracks the service has that the list shows once opened afresh.
     pub pending: Vec<(String, (String, String))>,
     pub open: Option<String>,
     pub focus: Option<String>,
@@ -350,16 +350,12 @@ impl Fake {
             }
             return;
         }
+        // The account button beside the root logs the source out, as a real
+        // one's did.
         if (x - (LIST_LEFT - 22)).abs() <= 10 && (y - (TREE_Y + 5)).abs() <= 8 {
-            let on = self.on;
-            for (list, track) in std::mem::take(&mut self.pending) {
-                if let Some(p) = self
-                    .playlists
-                    .iter_mut()
-                    .find(|(s, n, _)| Some(*s) == on && *n == list)
-                {
-                    p.2.push(track);
-                }
+            if let Some(s) = self.on {
+                self.signed_out.push(s);
+                self.expanded.clear();
             }
             return;
         }
@@ -383,7 +379,25 @@ impl Fake {
                     .iter()
                     .any(|(s, p, _)| Some(*s) == self.on && *p == n)
                 {
+                    // A streaming list is fetched as it is opened afresh:
+                    // what the service has, the list shows.
+                    if self.open.as_ref() != Some(&n) {
+                        let on = self.on;
+                        let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending)
+                            .into_iter()
+                            .partition(|(list, _)| *list == n);
+                        self.pending = later;
+                        if let Some(p) = self
+                            .playlists
+                            .iter_mut()
+                            .find(|(s, l, _)| Some(*s) == on && *l == n)
+                        {
+                            p.2.extend(now.into_iter().map(|(_, t)| t));
+                        }
+                    }
                     self.open = Some(n);
+                } else {
+                    self.open = None;
                 }
             }
         }

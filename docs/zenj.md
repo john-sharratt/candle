@@ -600,13 +600,14 @@ a fault naming what was missing — never a click on a guess:
 | `dismiss` | every dialog closed: Escape, else a button that cancels or confirms (OK, Close, Cancel, Later, Not now, Skip, No — a line of its own) | the dialog gone; one whose only way out is `Exit` is left and said, since that quits rekordbox |
 | `source` | the browser on Spotify or TIDAL | the tree's root reads the source (`▼ Spotify` read as `V Spotify` counts); found by clicking the source strip's icons in turn — the longest run at one pitch down the browser's left edge — and remembered; a root beside `Log in` is the source signed out |
 | `open` | a playlist open: Spotify → Your Library → it; TIDAL → My Collection → Playlists → it | each folder opened by selecting it and the right arrow, the tree scrolled to a name not showing; the list's title `NAME (N Tracks)` |
-| `refresh` | the source's lists read again | its refresh button, right of its root, left of the list |
+| `refresh` | a playlist read again from the service | its folder opened, then it again — a streaming list is fetched as it is opened; the two buttons beside a source's root are its account's, and the circular one asks to log in with another account, so neither is clicked |
 | `rows`, `select` | the open list's rows; one selected by title and artist | rows parsed under the column headers, the list told from the tree by the headers no tree item is named (`#`, `Preview`, `Artwork`, `Track Title`) |
 | `link`, `link_on` | Ableton Link's state; on | the top bar's `LINK` drawn blue; clicked only when it is not — rekordbox keeps no setting for it |
 
 The fake rekordbox the commands are tested against (`drive::fake`) lays itself out as BlackWorld's
 does and has a real one's faults: a click that does not take, a dialog that comes up mid-way, a source
-signed out, a tree too long to show, a track the service has that the list shows only once refreshed.
+signed out, a tree too long to show, a track the service has that the list shows only once opened afresh, and an account button that logs
+the source out.
 
 `zenj_screen` exposes all of it: the commands by name, and the primitives `read` and `look` (a region
 at full size), `click` at a point or on words named, `wheel`, `type` and `key`; `zenj screen

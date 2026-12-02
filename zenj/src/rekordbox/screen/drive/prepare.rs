@@ -29,9 +29,8 @@ pub fn prepare<U: Ui>(
         match d.select(title, artist) {
             Ok(_) => return Ok(()),
             Err(Fault::NotFound(_)) if i < REFRESHES => {
-                d.refresh(source)?;
-                d.open_playlist(source, NAME)?;
                 d.ui.wait(BETWEEN_MS);
+                d.refresh(source, NAME)?;
             }
             Err(Fault::NotFound(_)) => break,
             Err(f) => return Err(f),

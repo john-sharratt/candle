@@ -211,7 +211,8 @@ fn a_dialog_mid_way_stops_the_command() {
 }
 
 /// **A refresh brings in what the service added** (E33): a track stocked
-/// through the API shows only after the source's refresh button.
+/// through the API shows only once the list is opened afresh — and the
+/// refresh never touches the account buttons beside the root.
 #[test]
 fn a_refresh_brings_in_what_the_service_added() {
     let mut d = drive();
@@ -219,10 +220,11 @@ fn a_refresh_brings_in_what_the_service_added() {
     d.ui.pending
         .push(("NYE Next".into(), ("The Pact".into(), "Anyma".into())));
     assert!(d.rows().unwrap().iter().all(|r| r.title != "The Pact"));
-    d.refresh(Source::Tidal).unwrap();
+    assert_eq!(d.refresh(Source::Tidal, "NYE Next"), Ok(Some(2)));
     let rows = d.rows().unwrap();
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[1].title, "The Pact");
+    assert!(d.ui.signed_out.is_empty(), "still signed in");
 }
 
 /// **A row is selected by its title and artist; one not there is said**
