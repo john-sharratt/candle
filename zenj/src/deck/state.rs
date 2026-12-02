@@ -10,6 +10,7 @@ use std::time::Instant;
 use serde::Serialize;
 
 use super::lamps::Lamps;
+use super::players::Song;
 use crate::music::{Grid, TrackId};
 
 /// rekordbox's sample position runs at this rate whatever the track's.
@@ -27,6 +28,8 @@ pub struct Raw {
     pub samples: i64,
     /// The loaded track's audio file, empty with none loaded.
     pub path: String,
+    /// The loaded song as rekordbox's player shows it (`deck::players`).
+    pub song: Option<Song>,
 }
 
 /// One deck as believed.
@@ -37,6 +40,9 @@ pub struct Deck {
     pub loaded: bool,
     /// The loaded track, when a library names it.
     pub track: Option<TrackId>,
+    /// The loaded song as rekordbox shows it: its title, artist, album and
+    /// artwork, whether a library names it or not.
+    pub song: Option<Song>,
     /// The tempo it plays at now.
     pub bpm: f32,
     pub position_ms: f64,
@@ -104,6 +110,9 @@ pub fn anlz_key(path: &str) -> Option<String> {
 /// grid.
 pub trait Tracks {
     fn by_path(&self, path: &str) -> Option<(TrackId, Grid)>;
+    /// The track rekordbox's player shows as `song`, when its path names
+    /// none.
+    fn by_song(&self, song: &Song) -> Option<(TrackId, Grid)>;
 }
 
 /// One deck's history between samples: its last position, when its loop
@@ -149,7 +158,13 @@ impl Judge {
             // A track neither library knows is a deck holding something
             // unnamed — a stream rekordbox has not written into its library
             // yet — not a reading to disbelieve.
-            let track = loaded.then(|| tracks.by_path(&raw.path)).flatten();
+            let track = loaded
+                .then(|| {
+                    tracks
+                        .by_path(&raw.path)
+                        .or_else(|| raw.song.as_ref().and_then(|s| tracks.by_song(s)))
+                })
+                .flatten();
             // A stopped deck reads a tempo of 0 until rekordbox has analysed
             // what was just loaded on it.
             let unanalysed = raw.bpm == 0.0 && !lit.playing;
@@ -192,6 +207,7 @@ impl Judge {
             decks.push(Deck {
                 number,
                 loaded,
+                song: raw.song.clone(),
                 beat: track.as_ref().map(|(_, g)| g.beat_at(position_ms)),
                 track: track.map(|(id, _)| id),
                 bpm: raw.bpm,
@@ -224,6 +240,19 @@ mod tests {
         fn by_path(&self, path: &str) -> Option<(TrackId, Grid)> {
             self.0.get(path).cloned()
         }
+
+        /// The library knows "Voices In My Head" by its title alone.
+        fn by_song(&self, song: &Song) -> Option<(TrackId, Grid)> {
+            (song.title == "Voices In My Head").then(|| {
+                (
+                    TrackId("voices".into()),
+                    Grid {
+                        bpm: 128.0,
+                        first_beat_ms: 0.0,
+                    },
+                )
+            })
+        }
     }
 
     fn lib() -> Lib {
@@ -244,6 +273,7 @@ mod tests {
             bpm,
             samples,
             path: path.into(),
+            song: None,
         }
     }
 
@@ -407,6 +437,24 @@ mod tests {
             Some("deck 1: a tempo of 0"),
             "a playing deck at tempo 0 is no reading"
         );
+    }
+
+    /// **A stream its path names no track of is named by the song rekordbox's
+    /// player shows**, and the deck carries that song — its artwork among it.
+    #[test]
+    fn a_stream_is_named_by_its_song() {
+        let song = Song {
+            title: "Voices In My Head".into(),
+            artist: "Anyma, Argy, Son of Son".into(),
+            album: "Voices In My Head".into(),
+            artwork: "https://i.scdn.co/image/ab67".into(),
+        };
+        let mut r = raw(128.0, 0, "spotify:track:05y9EYjVL7lcxesRLAKkvb");
+        r.song = Some(song.clone());
+        let s = Judge::new().judge(&[r], &[], Instant::now(), &lib());
+        let d = s.deck(1).unwrap();
+        assert_eq!(d.track, Some(TrackId("voices".into())));
+        assert_eq!(d.song, Some(song));
     }
 
     /// **What cannot be believed blinds the reader**, naming the deck: a

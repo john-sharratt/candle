@@ -14,6 +14,8 @@ pub struct DeckView {
     pub loaded: bool,
     pub title: String,
     pub artist: String,
+    /// The artwork's URL, as rekordbox's player shows it; empty when none.
+    pub artwork: String,
     pub bpm: f32,
     pub beat: Option<f64>,
     pub bars_left: Option<f64>,

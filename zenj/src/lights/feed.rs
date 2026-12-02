@@ -181,6 +181,7 @@ mod tests {
         Deck {
             number: 1,
             loaded: true,
+            song: None,
             track: Some(TrackId("isrc-1".into())),
             bpm: 126.0,
             position_ms: 0.0,

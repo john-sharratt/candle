@@ -182,6 +182,7 @@ mod tests {
         Deck {
             number,
             loaded: true,
+            song: None,
             track: Some(TrackId(track.into())),
             bpm: 128.0,
             position_ms: beat * 468.75,

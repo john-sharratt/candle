@@ -2,10 +2,12 @@
 //! tempo, position and loaded track read out of rekordbox's memory through
 //! the offsets for its release, judged with what rekordbox says on the ZenJ
 //! port (`state::Judge`, `lamps`), and published for
-//! the conductor, the brain and the screens. rekordbox restarted or not yet
+//! the conductor, the brain and the screens, each deck with its song as
+//! rekordbox's player shows it (`players`). rekordbox restarted or not yet
 //! running is a blind reader, retried each second; whether it runs at all is
 //! what reserves the machine (`http::keep_status`).
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -16,6 +18,7 @@ use arc_swap::ArcSwap;
 use super::lamps::Feedback;
 use super::memory::{MemError, Memory, Process};
 use super::offsets::Offsets;
+use super::players::Song;
 use super::state::{Judge, Raw, Snapshot, Tracks};
 
 /// How often the decks are read.
@@ -31,13 +34,20 @@ const PATH_MAX: usize = 500;
 /// loaded track's audio file, by the block's track chain. What rekordbox says
 /// on the ZenJ port — playing, loops, the master — is its own
 /// (`deck::lamps`), and the block's master and analysis chains are not read.
-pub fn read(mem: &dyn Memory, offsets: &Offsets, decks: usize) -> Result<Vec<Raw>, MemError> {
+pub fn read(
+    mem: &dyn Memory,
+    offsets: &Offsets,
+    decks: usize,
+    songs: &HashMap<String, Song>,
+) -> Result<Vec<Raw>, MemError> {
     let mut raws = Vec::with_capacity(decks);
     for d in offsets.decks.iter().take(decks) {
+        let path = mem.text_at(&d.info, PATH_MAX)?;
         raws.push(Raw {
             bpm: mem.f32_at(&d.bpm)?,
             samples: mem.i64_at(&d.samples)?,
-            path: mem.text_at(&d.info, PATH_MAX)?,
+            song: songs.get(&path).cloned(),
+            path,
         });
     }
     Ok(raws)
@@ -51,12 +61,15 @@ pub struct Published {
     pub running: Arc<AtomicBool>,
 }
 
-/// Run the reader until `stop`, publishing to `out`.
+/// Run the reader until `stop`, publishing to `out`; each deck's song, as
+/// rekordbox's players show it, taken from `songs` by its path
+/// (`deck::players`).
 pub fn run(
     offsets: Offsets,
     decks: usize,
     tracks: Arc<dyn Tracks + Send + Sync>,
     lamps: Arc<Mutex<Feedback>>,
+    songs: Arc<ArcSwap<HashMap<String, Song>>>,
     out: Published,
     stop: Arc<AtomicBool>,
 ) {
@@ -79,7 +92,7 @@ pub fn run(
         tracing::info!(version = %offsets.version, "deck reader: reading rekordbox");
         let mut next = Instant::now();
         while !stop.load(Ordering::Relaxed) {
-            match read(&process, &offsets, decks) {
+            match read(&process, &offsets, decks, &songs.load()) {
                 Ok(raws) => {
                     let lit = lamps
                         .lock()
@@ -142,13 +155,21 @@ mod tests {
             decks: vec![deck],
             sigs: Vec::new(),
         };
-        let raws = read(&m, &o, 2).unwrap();
+        let song = Song {
+            title: "Demo Track 1".into(),
+            artist: "Loopmasters".into(),
+            album: String::new(),
+            artwork: String::new(),
+        };
+        let songs = HashMap::from([("C:/Music/Demo Track 1.mp3".to_string(), song.clone())]);
+        let raws = read(&m, &o, 2, &songs).unwrap();
         assert_eq!(
             raws,
             vec![Raw {
                 bpm: 124.0,
                 samples: 88_200,
-                path: "C:/Music/Demo Track 1.mp3".into()
+                path: "C:/Music/Demo Track 1.mp3".into(),
+                song: Some(song),
             }]
         );
         assert!(parse("").unwrap().is_empty());
