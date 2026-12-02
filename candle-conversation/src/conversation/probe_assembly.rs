@@ -198,7 +198,11 @@ impl ProbeCtx {
         let (ProbeCapture { sigs, rows, .. }, question) =
             self.probe_wide_q(text, decode.max(1), false)?;
         // The typed probe IS the question, so a separate Q-window would be
-        // identical to the tail scan — `None` scans it once.
+        // identical to the tail scan — `None` scans it once. The scan runs on
+        // the scheduler's gallery arena, the only scan there is
+        // (`docs/provenance_selection_v2.md` §9.6): without it every belief
+        // scores zero.
+        let arena = RemoteArena::connect(&self.scheduler_tx);
         let (scores, _) = self.substrate.score_beliefs(
             self.projection.schema(),
             self.target,
@@ -207,7 +211,7 @@ impl ProbeCtx {
             // A probe writes nothing to the substrate and must teach nothing
             // either: it is a question being asked, not evidence about a scope.
             Observe::No,
-            None,
+            arena.as_ref().map(|a| a as &dyn BeliefArena),
         );
         let resolver = self.substrate.read_for_scored(self.target, &scores);
         let projection = self.projection.project_with_selection(
