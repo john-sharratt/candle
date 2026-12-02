@@ -486,6 +486,7 @@ impl Brain {
                 let t = d.track.as_ref().and_then(|t| self.known.profile(t));
                 DeckView {
                     number: d.number,
+                    loaded: d.loaded,
                     title: t.as_ref().map(|t| t.title.clone()).unwrap_or_default(),
                     artist: t.as_ref().map(|t| t.artist_line()).unwrap_or_default(),
                     bpm: d.bpm,

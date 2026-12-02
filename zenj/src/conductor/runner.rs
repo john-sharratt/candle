@@ -264,6 +264,7 @@ mod tests {
     fn snapshot(a_playing: bool, b_playing: bool, b_bpm: f32) -> Snapshot {
         let deck = |n, playing, bpm| Deck {
             number: n,
+            loaded: true,
             track: None,
             bpm,
             position_ms: 0.0,

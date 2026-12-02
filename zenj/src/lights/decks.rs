@@ -181,6 +181,7 @@ mod tests {
     fn deck(number: u8, track: &str, beat: f64, playing: bool) -> Deck {
         Deck {
             number,
+            loaded: true,
             track: Some(TrackId(track.into())),
             bpm: 128.0,
             position_ms: beat * 468.75,

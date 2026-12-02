@@ -99,6 +99,7 @@ mod tests {
         Snapshot {
             decks: vec![Deck {
                 number: 2,
+                loaded: true,
                 track: track.map(|t| TrackId(t.into())),
                 bpm: 120.0,
                 position_ms: 0.0,

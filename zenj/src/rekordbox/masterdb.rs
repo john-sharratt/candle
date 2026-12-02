@@ -43,6 +43,14 @@ impl Content {
             .collect();
         (!digits.is_empty()).then(|| digits.chars().rev().collect())
     }
+
+    /// The Spotify track id, when the audio is a Spotify stream:
+    /// rekordbox names one `spotify:track:<id>`.
+    pub fn spotify_id(&self) -> Option<&str> {
+        self.folder_path
+            .strip_prefix("spotify:track:")
+            .filter(|id| !id.is_empty())
+    }
 }
 
 /// Where rekordbox keeps its library on Windows: `%APPDATA%/Pioneer/rekordbox`.
@@ -203,5 +211,12 @@ mod tests {
         assert_eq!(c[0].tidal_id().as_deref(), Some("1234567"));
         assert_eq!((c[1].isrc.clone(), c[1].anlz.clone()), (None, None));
         assert_eq!(c[1].tidal_id(), None, "a local file");
+        assert_eq!(c[1].spotify_id(), None, "a local file");
+        let stream = Content {
+            folder_path: "spotify:track:43r2SAjisIVS2gcTwwWD8N".into(),
+            ..c[1].clone()
+        };
+        assert_eq!(stream.spotify_id(), Some("43r2SAjisIVS2gcTwwWD8N"));
+        assert_eq!(stream.tidal_id(), None);
     }
 }

@@ -33,6 +33,9 @@ pub struct Raw {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Deck {
     pub number: u8,
+    /// Whether a track is loaded, named or not.
+    pub loaded: bool,
+    /// The loaded track, when a library names it.
     pub track: Option<TrackId>,
     /// The tempo it plays at now.
     pub bpm: f32,
@@ -188,6 +191,7 @@ impl Judge {
             let position_ms = raw.samples as f64 / SAMPLE_RATE * 1000.0;
             decks.push(Deck {
                 number,
+                loaded,
                 beat: track.as_ref().map(|(_, g)| g.beat_at(position_ms)),
                 track: track.map(|(id, _)| id),
                 bpm: raw.bpm,
@@ -388,7 +392,10 @@ mod tests {
         assert_eq!(s.blind, None);
         assert_eq!(s.deck(1).unwrap().track, Some(TrackId("t1".into())));
         let d2 = s.deck(2).unwrap();
-        assert_eq!((d2.track.as_ref(), d2.beat, d2.bpm), (None, None, 0.0));
+        assert_eq!(
+            (d2.loaded, d2.track.as_ref(), d2.beat, d2.bpm),
+            (true, None, None, 0.0)
+        );
         let playing = Lamps {
             playing: true,
             ..Lamps::default()
