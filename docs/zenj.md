@@ -575,8 +575,10 @@ Automation tree names a few buttons and the browser's column headers but no row,
   rekordbox's windows act only on input through Windows' input queue — a mouse message posted to
   them is taken and does nothing (tried 2026-12-02 on BlackWorld). The pointer is moved to the
   point, the button pressed, and the pointer put back, in one batch; text and keys follow a click
-  that gives rekordbox the keyboard. A point another window covers is refused, since the click would
-  land on that window.
+  that gives rekordbox the keyboard. Real input lands on whatever window shows at the point, so
+  rekordbox's window is brought to the front first, as a click on its taskbar button would (the
+  foreground window's input joined for that moment, since a background process is not let take the
+  front by itself); a point still covered after that is refused, naming the window that covers it.
 
 `zenj_screen` exposes all of it: `read` and `look` (a region at full size), `click` at a point or on
 words named, `wheel`, `type` and `key`; `zenj screen '<json>'` runs the same acts from the command
