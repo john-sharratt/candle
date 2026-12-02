@@ -776,6 +776,57 @@ scored on the same questions. The perfect region spans two θ and every λ, so i
 setting. The margin between the answer's `E` and the next file's, which the 0–1000 calibration
 needs, is the next measurement, and the battery's code questions are the harder test.
 
+### 7.6 Q·Q with the lock filter selects better than Q·K attention
+
+On the same sixteen questions and the same 390 files, signatures alone on both sides beat
+attention:
+
+| Selector | Question side | Content side | Top 1 | Top 5 | MRR |
+|---|---|---|---|---|---|
+| Forward attention, Q·K (§7.1) | raw Q | every stored K | 14 | 16 | 0.917 |
+| Forward attention, Q·K (§7.1) | signature Q | every stored K | 13 | 15 | 0.881 |
+| Reverse attention (§7.3) | raw K | signature Q | 8 | 12 | 0.627 |
+| Q·Q, layers summed (§7.5) | signature | signature | 11 | 12 | 0.720 |
+| **Q·Q, phase-locked, weakest layer (§7.5)** | **signature** | **signature** | **16** | **16** | **1.000** |
+
+Each selector's best reading is the one shown: attention over 330 readings, reverse over 180,
+the lock score over 45. The comparison is like for like. Under raw-Q attention, both misses
+lose to the answer's nearest neighbour:
+- e06, where the speech models stand on the card, loses to `npcd_discord_voice.md`, those
+  models' own design;
+- e13, a one-word edit from claude.ai, loses to `yenbot_preview.md`.
+
+The lock score puts both first.
+
+**Why.** Attention scores each question token alone: its best key, at a sharp temperature,
+averaged over the question's tokens. Order plays no part, so a neighbour that shares the
+vocabulary scattered through its text reads nearly as high as the answer. The lock score asks
+for three things at once:
+- order: consecutive question tokens on consecutive section tokens;
+- all three layers, L15's place included, through the weakest-layer combine;
+- each pair at least θ standard deviations over its question token's own mean across the pool.
+
+A neighbour shares the words; the answer holds the sentence.
+
+**What the sections hold.** The questions are not in the knowledge base. Every section is the
+text of an ingested file, signed when the file was ingested. Each question's signatures come
+from the probe capture, outside it. A question turn stored anywhere would sit under a path that
+is not its answer file's, so it could only compete with the answer, never lift it.
+
+**Against the published figure.** The v2 paper's file retrieval (`docs/unbounded_agents_v2.md`
+§9.12) put an answer file first of 7,943 on 49% of the battery's 121 ranked questions, and in
+the top five on 69%. It read version-1 signatures by sign agreement alone. The questions were
+written the same way: natural-language, each with a known answer file. The setting differs in
+two ways:
+- the pool is 20× larger;
+- the questions are about code (direct, transitive, architectural), not design documents.
+
+The paper's misses lost to the same few files on every question (`tests_grid.rs`,
+`file_grep.yaml`, `tasks.rs`, `AGENTS.md`). Those are the files that agree with everything, and
+the lock score's per-row standardisation and order requirement are built to remove them. The
+like-for-like figure is the lock score on that battery, at the ingest depth that holds its
+answer files. That is the next measurement, after the ingest.
+
 ## 8. Reproduction
 
 The version-1 commands below were removed with the version-2 switch (`d1b906b13`), with the

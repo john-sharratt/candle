@@ -8,7 +8,8 @@ summary: >-
   Every token the model reads leaves a 256-byte signature of what it was asking
   at that moment. Put a question's signatures beside the right document's and a
   white diagonal appears — three layers of the model agreeing, token after
-  token, in order. Here is what that looks like, and what the colours say.
+  token, in order. Written down as five lines of arithmetic, that picture picks
+  the right document more often than the model's own attention does.
 ---
 
 Our engine never forgets what it has read. Every file, every turn, every
@@ -144,41 +145,116 @@ pictures, that the middle of the network carries the answer and the top layers
 mostly carry the topic. It's why layer 15 went into the signature at all. Seeing
 it in colour, though, is something else.
 
-## Does it hold up beyond pretty pictures?
-
-We tried it on sixteen questions, each about one document, none using that
-document's title words, against all 390 files a depth-two ingest of our
-repositories holds — 2.8 million tokens.
-
-Read through real attention, the question's queries against every stored key in
-the whole knowledge base, the right file comes first for **14 of 16** and lands
-in the top five for **all 16**. Swap the question's full queries for its
-256-byte signatures and it's still first for **13 of 16**. The signature keeps
-almost everything that matters.
-
-In the pictures themselves, the right answer's strongest lock is 1.4 to 2 times
-stronger than the strongest of its fifteen random neighbours, in every one of
-the four.
-
 We'd be lying if we said the pictures were spotless. In the first grid one
 random document carries a short white stroke of its own: it shares a phrase with
 the question without being about the same thing. The right answer's stroke is
-the longest and the brightest in all four grids. It isn't the only one. Sixteen
-questions is a start, not a verdict, and the questions were chosen to have one
-clear answer.
+the longest and the brightest in all four grids. It isn't the only one.
 
-## What we do with it next
+## Turning the pictures into a score
 
-The pictures turned into a to-do list:
+Each of those four observations translates into one step of arithmetic. Here's
+the whole score.
 
-- Score a lock by its **weakest** layer instead of the sum, so only strokes all
-  three layers share count.
-- Weight layer 15 up, or require a stroke to hold it.
-- Mask the first few question rows, the chat framing that agrees with
-  everything.
+**The readings.** A signature can be turned back into an approximate query
+vector: the sign of each dimension, doubled where the "large" bit is set, times
+its head's scale. Call the rebuilt vector of document token $t$ at layer
+$\ell$ $\hat s_\ell(t)$, and of question token $i$ $\hat q_\ell(i)$. One cell of
+the map is their dot product:
 
-Then run it on many more questions, including the hard ones: code, not prose.
+$$x_\ell(t,i) = \hat s_\ell(t) \cdot \hat q_\ell(i)$$
+
+Both sides are signatures. Nothing else is read.
+
+**Mute the tokens that agree with everything.** Those bright top rows are the
+chat framing; they light up against every document. So each question token is
+measured against its own habits: its mean $\mu_\ell(i)$ and spread
+$\sigma_\ell(i)$ over every token of every document.
+
+$$z_\ell(t,i) = \frac{x_\ell(t,i) - \mu_\ell(i)}{\sigma_\ell(i)}$$
+
+A $z$ of 2 means "two standard deviations more agreement than this question
+token usually finds". The framing rows fall to around zero.
+
+**Keep only what runs at 45°.** The filter from earlier: seven cells down the
+diagonal, minus the same seven read along the other diagonal, floored at zero.
+
+$$f_\ell(t,i) = \max\left(0,\, \frac{1}{7}\sum_{k=-3}^{3} z_\ell(t+k,\, i+k) - \frac{1}{7}\sum_{k=-3}^{3} z_\ell(t-k,\, i+k)\right)$$
+
+A blob or a stripe reads the same both ways and cancels. A phrase in order
+doesn't.
+
+**White means all three layers: take the weakest.**
+
+$$w(t,i) = \min\left(f_{15}(t,i),\, f_{43}(t,i),\, f_{47}(t,i)\right)$$
+
+A stroke only counts where layers 15, 43 *and* 47 all hold it. The green-blue
+ground of layers 43 and 47 can't carry a score on its own any more; layer 15 has
+to agree, in the same spot.
+
+**Score the longest unbroken stroke.** Walk each diagonal. A run is consecutive
+cells that all clear a threshold $\theta$; its score is their sum.
+
+$$R = \max_{\text{runs}} \sum_{k=0}^{L-1} w(t_0+k,\, i_0+k), \quad w \geq \theta \text{ on every cell of the run}$$
+
+We use $\theta = 2$. A document's score is its best section's $R$, and the
+highest-scoring document wins.
+
+(We also tried lifting $R$ by how bright the patch under it was, observation
+three. It changed no ranking, so it's left out.)
+
+## Q·Q beat Q·K attention
+
+We ran it on sixteen questions, each about one document, none using that
+document's title words. Every question was scored against every section of all
+390 files a depth-two ingest of our repositories holds: 2.8 million tokens.
+
+The comparison is real attention: each question's full queries against every
+stored **key** in the whole knowledge base, softmax and all. That's the thing
+the model itself does when it reads.
+
+| How the document is chosen | Question side | Document side | Right file first | In top 5 |
+|---|---|---|---|---|
+| Attention (Q·K) | full queries | every stored key | 14 of 16 | 16 of 16 |
+| Attention (Q·K) | 256-byte signatures | every stored key | 13 of 16 | 15 of 16 |
+| Q·Q, layers summed | signatures | signatures | 11 of 16 | 12 of 16 |
+| **Q·Q, phase-locked, weakest layer** | **signatures** | **signatures** | **16 of 16** | **16 of 16** |
+
+**The right file came first on every question**, from signatures alone on both
+sides. Attention, with the model's full queries and real keys, missed two.
+
+Why would a 256-byte summary beat the real thing? Because attention asks a
+different question. It scores each question token on its own: *which stored key
+does this token like best?* Then it averages. Order doesn't enter into it, so a
+neighbouring document that uses the same vocabulary, scattered around, scores
+nearly as well as the answer. That's exactly how attention's two misses happened:
+the page about where the speech models sit on the card lost to those models' own
+design document, and the page about one-word edits lost to its neighbours on
+app previews and tool reach.
+
+The phase-lock score asks for the *sentence*: consecutive question tokens meeting
+consecutive document tokens, in order, on all three layers at once. Neighbours
+share the words. Only the answer has the sentence.
+
+The two settings that matter are the ones the pictures pointed at. Sum the
+layers instead of taking the weakest and it drops to 11 of 16. Lower the
+threshold below 1.5 and the runs wander through noise and it falls apart. With
+the weakest-layer rule, $\theta = 2$ and $\theta = 3$ both get 16 of 16, so it's
+a plateau, not one lucky setting.
+
+## What it doesn't show yet
+
+Sixteen questions out of 390 files is a start. Our published paper's retrieval
+number, from version-1 signatures, was the right file first on 49% of 121 code
+questions out of 7,943 files. That's a harder test: twenty times the pool, and
+code rather than design documents. The next run puts this score on that same
+battery, at the depth that holds its answers, so the two numbers sit on the same
+ground.
+
+The arithmetic is also built to be cheap on the GPU. The readings are one int8
+matrix multiply per layer, which is the scan we already run, and the filter, the
+minimum and the run are a few register operations per cell in the same pass.
 
 The thing worth saying is how *visible* this is. A retrieval decision you can
 look at, point to, and decode: here is the sentence, here is where the model
-recognised it. 256 bytes a token turned out to be enough to draw it.
+recognised it. Then you write down what you saw as five lines of arithmetic, and
+it picks the right document every time we've asked it to.

@@ -343,6 +343,23 @@ mod tests {
     }
 
     #[test]
+    fn the_phase_lock_scores_expressions_convert() {
+        // Verbatim from web/content/tokera/blog/the-diagonal.md: the score's
+        // five steps, with `\hat`, `\left( … \right)`, sums with both limits,
+        // thin spaces and `\text` beside a relation.
+        for src in [
+            r"x_\ell(t,i) = \hat s_\ell(t) \cdot \hat q_\ell(i)",
+            r"z_\ell(t,i) = \frac{x_\ell(t,i) - \mu_\ell(i)}{\sigma_\ell(i)}",
+            r"f_\ell(t,i) = \max\left(0,\, \frac{1}{7}\sum_{k=-3}^{3} z_\ell(t+k,\, i+k) - \frac{1}{7}\sum_{k=-3}^{3} z_\ell(t-k,\, i+k)\right)",
+            r"w(t,i) = \min\left(f_{15}(t,i),\, f_{43}(t,i),\, f_{47}(t,i)\right)",
+            r"R = \max_{\text{runs}} \sum_{k=0}^{L-1} w(t_0+k,\, i_0+k), \quad w \geq \theta \text{ on every cell of the run}",
+        ] {
+            let html = display(src);
+            assert!(!html.contains("math-raw"), "did not convert: {src} -> {html}");
+        }
+    }
+
+    #[test]
     fn the_k_side_error_metric_converts() {
         // Verbatim from docs/palquant.md §3.3 — the definition the paper turns
         // on, and the one `\big[` used to send to the fallback.
