@@ -16,6 +16,7 @@
 //! | [`thread`] | one thread: members by id, every cursor a seq |
 //! | [`direct`] | one thread per pair, for ever |
 //! | [`channel`] | the world's channel, Discord channels, groups |
+//! | [`call`] | a voice call's thread, under its seat's id |
 //! | [`read`] | what waits, unread and untold, for whom |
 //!
 //! **Direct threads are conversations' and groups are the main loop's.** A
@@ -23,6 +24,7 @@
 //! (`engine::talk`); the main loop reads, answers and leaves only groups and
 //! channels, so its acts never touch a thread a conversation is answering.
 
+pub mod call;
 pub mod channel;
 pub mod direct;
 pub mod line;
@@ -35,6 +37,7 @@ use serde::{Deserialize, Serialize};
 
 use super::unread::Reminded;
 
+pub use call::call_id;
 pub use channel::{CHANNEL, KEEP_GROUPS};
 pub use direct::{direct_id, other_of};
 pub use line::{Message, Origin, Said};

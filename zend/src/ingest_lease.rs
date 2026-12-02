@@ -142,8 +142,34 @@ pub enum Share {
     /// Read it. The guard is dropped when the reading finishes or is abandoned,
     /// which hands the lease back.
     Mine(Guard),
-    /// Another member holds it.
-    Theirs,
+    /// Leave it, for the reason given.
+    Left(Left),
+}
+
+/// Why a unit is left. A unit left for any of them waits for a later pass, or
+/// for a member elsewhere — but the log says which, because "another member
+/// holds it" on a machine that is only reserved sends whoever reads it after
+/// a lease no member holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Left {
+    /// Another member holds its lease, or the vote for it was not won.
+    Held,
+    /// This machine is reserved (`docs/house_modes.md` §4): it reads nothing.
+    Reserved,
+    /// This member's ingest is off, or cooling down after a failure
+    /// ([`crate::ingest_holdoff`]).
+    HeldOff,
+}
+
+impl Left {
+    /// The reason, for a log line.
+    pub fn why(self) -> &'static str {
+        match self {
+            Left::Held => "another member holds its ingest lease",
+            Left::Reserved => "this machine is reserved",
+            Left::HeldOff => "this member's ingest is held off",
+        }
+    }
 }
 
 /// Holds an ingest lease until dropped, or nothing when this member is reading
@@ -286,7 +312,7 @@ pub fn share_face(content_key: &str) -> Share {
 /// machine leaves it.
 pub fn share_exclusion(group: &str) -> Share {
     if reservation().holds() {
-        return Share::Theirs;
+        return Share::Left(Left::Reserved);
     }
     let seat = SEAT.lock().unwrap_or_else(|e| e.into_inner()).clone();
     match seat {
@@ -305,7 +331,7 @@ pub fn share_prewarm(scope: &str) -> Share {
 
 /// Lease the turns of the worker conversation `conv_id`. [`Share::Mine`] when
 /// this member should run them, having waited for the turns the last holder
-/// wrote; [`Share::Theirs`] too when it cannot propose. Blocks for the vote, so
+/// wrote; [`Share::Left`] too when it cannot propose. Blocks for the vote, so
 /// it is not called on the runtime.
 pub fn share_worker(conv_id: &str) -> Share {
     let seat = SEAT.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -327,8 +353,11 @@ fn share_key(key: Vec<u8>) -> Share {
 /// a member elsewhere, whose pass finds it unread. A worker's turns are not
 /// leased here: they are Zen doing what someone asked of it.
 fn share_on(key: Vec<u8>, reservation: &Reservation, holdoff: &Holdoff, now: Instant) -> Share {
-    if reservation.holds() || holdoff.leaves(now) {
-        return Share::Theirs;
+    if reservation.holds() {
+        return Share::Left(Left::Reserved);
+    }
+    if holdoff.leaves(now) {
+        return Share::Left(Left::HeldOff);
     }
     let seat = SEAT.lock().unwrap_or_else(|e| e.into_inner()).clone();
     match seat {
@@ -344,7 +373,7 @@ fn claim(seat: Arc<dyn LeaseSeat>, key: Vec<u8>) -> Share {
 
 /// [`ask`] for a worker's turns, which are left alone when it cannot propose.
 fn claim_worker(seat: Arc<dyn LeaseSeat>, key: Vec<u8>) -> Share {
-    ask(seat, key).unwrap_or(Share::Theirs)
+    ask(seat, key).unwrap_or(Share::Left(Left::Held))
 }
 
 /// Put `key` to the vote, and what came of it. `None` when this member may not
@@ -370,8 +399,8 @@ fn voted(seat: Arc<dyn LeaseSeat>, key: Vec<u8>, events: &mut Receiver<LeaseEven
                 let recheck = wait_applied(&seat, &key);
                 return Share::Mine(held(seat, key, recheck));
             }
-            Ok(LeaseEvent::Busy { key: got, .. }) if got == key => return Share::Theirs,
-            Ok(LeaseEvent::Lost { key: got }) if got == key => return Share::Theirs,
+            Ok(LeaseEvent::Busy { key: got, .. }) if got == key => return Share::Left(Left::Held),
+            Ok(LeaseEvent::Lost { key: got }) if got == key => return Share::Left(Left::Held),
             Ok(_) => {}
             Err(broadcast::error::TryRecvError::Empty) => {
                 if Instant::now() >= deadline {
@@ -379,7 +408,7 @@ fn voted(seat: Arc<dyn LeaseSeat>, key: Vec<u8>, events: &mut Receiver<LeaseEven
                         let recheck = wait_applied(&seat, &key);
                         Share::Mine(held(seat, key, recheck))
                     } else {
-                        Share::Theirs
+                        Share::Left(Left::Held)
                     };
                 }
                 thread::sleep(Duration::from_millis(10));
@@ -390,7 +419,7 @@ fn voted(seat: Arc<dyn LeaseSeat>, key: Vec<u8>, events: &mut Receiver<LeaseEven
                     let recheck = wait_applied(&seat, &key);
                     Share::Mine(held(seat, key, recheck))
                 } else {
-                    Share::Theirs
+                    Share::Left(Left::Held)
                 };
             }
         }
@@ -615,8 +644,8 @@ mod tests {
         assert_ne!(a[..8], b[..8], "the first ones in each member's own order");
     }
 
-    /// **A reserved machine leaves every unit**, as one another member holds,
-    /// and asks no seat for it; an unreserved one with no seat reads it.
+    /// **A reserved machine leaves every unit, and says so**: it asks no seat
+    /// for it, and the reason is the reservation, not another member's lease.
     #[test]
     fn a_reserved_machine_leaves_every_unit() {
         let reserved = Reservation::new();
@@ -625,12 +654,13 @@ mod tests {
         let now = Instant::now();
         assert!(matches!(
             share_on(calibration_key("m"), &reserved, &free, now),
-            Share::Theirs
+            Share::Left(Left::Reserved)
         ));
         assert!(matches!(
             share_on(lease_key("k"), &reserved, &free, now),
-            Share::Theirs
+            Share::Left(Left::Reserved)
         ));
+        assert_eq!(Left::Reserved.why(), "this machine is reserved");
     }
 
     /// **A member with ingest off, or cooling down after a failure, leaves
@@ -644,17 +674,17 @@ mod tests {
         off.set_enabled(false);
         assert!(matches!(
             share_on(lease_key("k"), &unreserved, &off, now),
-            Share::Theirs
+            Share::Left(Left::HeldOff)
         ));
         assert!(matches!(
             share_on(face_key("k"), &unreserved, &off, now),
-            Share::Theirs
+            Share::Left(Left::HeldOff)
         ));
         let cooling = Holdoff::new();
         let end = cooling.cool_down(now);
         assert!(matches!(
             share_on(calibration_key("m"), &unreserved, &cooling, now),
-            Share::Theirs
+            Share::Left(Left::HeldOff)
         ));
         assert!(matches!(
             share_on(lease_key("k"), &unreserved, &cooling, end),
@@ -705,7 +735,7 @@ mod tests {
             panic!("the first member should read the unit");
         };
         assert!(!guard.recheck());
-        assert!(matches!(claim(b, key), Share::Theirs));
+        assert!(matches!(claim(b, key), Share::Left(Left::Held)));
         drop(guard);
         assert!(held.lock().unwrap().is_empty());
     }
@@ -730,7 +760,7 @@ mod tests {
                 Arc::clone(&b) as Arc<dyn LeaseSeat>,
                 calibration_key(marker)
             ),
-            Share::Theirs
+            Share::Left(Left::Held)
         ));
         assert!(matches!(
             claim(Arc::clone(&b) as Arc<dyn LeaseSeat>, lease_key(marker)),
@@ -764,7 +794,7 @@ mod tests {
         };
         assert!(matches!(
             claim(Arc::clone(&sweep) as Arc<dyn LeaseSeat>, key.clone()),
-            Share::Theirs
+            Share::Left(Left::Held)
         ));
         drop(running);
         *sweep.applied.lock().unwrap() = 7;
@@ -826,7 +856,7 @@ mod tests {
         let key = worker_key("mcp:owner:thread/task");
         assert!(matches!(
             claim_worker(rejoining, key.clone()),
-            Share::Theirs
+            Share::Left(Left::Held)
         ));
         let Share::Mine(_running) = claim_worker(a, key) else {
             panic!("a member that can propose takes it");

@@ -248,32 +248,13 @@ impl ExpertCacheInner {
         // the engine forwards again. The pinned set stays either way.
         let floor = match within {
             ZoneFloor::Serving => self.zone.min_capacity(),
-            ZoneFloor::Paused => self.pinned_slots().min(self.zone.capacity()),
+            ZoneFloor::Paused => self.paused_floor(),
         };
         debug_assert!(
             target.max(floor) >= self.pinned_slots().min(self.zone.capacity()),
             "retraction target is below the fixed pinned set"
         );
-        // Keep key: a pinned-row expert above everything — it has nowhere to
-        // reload from, and a zone retracted to the pinned set holds exactly it —
-        // then the eviction key without its position: the score scaled by the
-        // reload-cost tilt, so a hot warm-backed expert outlasts a pack-only one
-        // nobody routes. The same key decides which survivor below the frontier
-        // a hotter doomed expert displaces; a pinned-row expert is never
-        // displaced.
-        let keep: Vec<(bool, f32)> = (0..self.zone.capacity())
-            .map(|i| {
-                self.slot_to_key[i].map_or((false, 0.0), |k| {
-                    (
-                        self.is_pinned(k),
-                        Self::protected_by(self.score(k), tier_protection(self.reload_tier(k))),
-                    )
-                })
-            })
-            .collect();
-        let evictable: Vec<bool> = (0..self.zone.capacity())
-            .map(|i| self.slot_to_key[i].is_some_and(|k| !self.is_pinned(k)))
-            .collect();
+        let (keep, evictable) = self.keep_keys();
         let before = self.zone.capacity();
         let plan = self
             .zone
@@ -298,6 +279,39 @@ impl ExpertCacheInner {
             );
         }
         plan
+    }
+
+    /// The floor a guest drain's concession stops at ([`ZoneFloor::Paused`]):
+    /// the pinned rows, which have no copy anywhere else, and the guest block
+    /// above them, which no retraction reaches.
+    pub(crate) fn paused_floor(&self) -> usize {
+        (self.pinned_slots() + self.zone.block().len()).min(self.zone.capacity())
+    }
+
+    /// The keep key a retraction and a lend trade by, per slot, and which slots
+    /// may be displaced.
+    ///
+    /// A pinned-row expert above everything — it has nowhere to reload from,
+    /// and a zone retracted to the pinned set holds exactly it — then the
+    /// eviction key without its position: the score scaled by the reload-cost
+    /// tilt, so a hot warm-backed expert outlasts a pack-only one nobody routes.
+    /// The same key decides which survivor a hotter doomed expert displaces; a
+    /// pinned-row expert is never displaced.
+    pub(crate) fn keep_keys(&self) -> (Vec<(bool, f32)>, Vec<bool>) {
+        let keep = (0..self.zone.capacity())
+            .map(|i| {
+                self.slot_to_key[i].map_or((false, 0.0), |k| {
+                    (
+                        self.is_pinned(k),
+                        Self::protected_by(self.score(k), tier_protection(self.reload_tier(k))),
+                    )
+                })
+            })
+            .collect();
+        let evictable = (0..self.zone.capacity())
+            .map(|i| self.slot_to_key[i].is_some_and(|k| !self.is_pinned(k)))
+            .collect();
+        (keep, evictable)
     }
 
     /// Drop the per-slot tables to the zone's current capacity.
