@@ -20,6 +20,7 @@
 //! | [`oauth`] | Signing in to Spotify and TIDAL |
 //! | [`spotify`] | Taste and requests |
 //! | [`tidal`] | The audio's catalogue and ZenJ's playlists |
+//! | [`next`] | *NYE Next*, the next track, on Spotify and TIDAL |
 //! | [`library`] | The tracks ZenJ plays from, built ahead of the night |
 //! | [`live`] | What the night looks like now, for the tools and screens |
 //! | [`tools`] | The tools on the `/mcp` surface |
@@ -46,6 +47,7 @@ pub mod live;
 pub mod midi;
 pub mod mixer;
 pub mod music;
+pub mod next;
 pub mod oauth;
 pub mod plan;
 pub mod presence;

@@ -8,9 +8,8 @@ use tokio::sync::OnceCell;
 
 use super::api::Spotify;
 use crate::music::Profile;
+use crate::next::NAME;
 
-/// The playlist's name, as rekordbox lists it.
-pub const NAME: &str = "NYE Next";
 const DESCRIPTION: &str = "ZenJ's next track, for the decks";
 
 /// *NYE Next*, kept through one person's Spotify.

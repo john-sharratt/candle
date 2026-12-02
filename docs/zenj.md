@@ -516,12 +516,15 @@ The FLX4's message map is taken from Pioneer's published MIDI message list and c
 
 ### 6.2 Closed-loop loading
 
-The next track sits alone on *NYE Next*, a private Spotify playlist of the first person's that
-ZenJ keeps (`spotify::decks`): found by its name or made the first time, its items replaced with the
-next track whenever the brain chooses one (`PUT /playlists/{id}/items`), a track with no Spotify id
-found by its ISRC. rekordbox shows it under its Spotify source. Writing it needs the
-`playlist-modify-private` scope, so the person signs in once more after it was added
-(`zenj login spotify-<person>`). To load, the conductor moves the browser to that playlist's first
+The next track sits alone on *NYE Next*, kept on both services so the decks can play from either
+(`next`): a private Spotify playlist of the first person's (`spotify::decks`), found by its name or
+made the first time, its items replaced with the next track (`PUT /playlists/{id}/items`); and
+ZenJ's TIDAL playlist of the same name (`tidal::decks`), made by the library's sync, emptied and the
+next track added. Each is stocked whenever the brain chooses a track, a track with no id on that
+service found by its ISRC, and a service not signed in is said once at start and left out. Which one
+rekordbox's browser takes the next track from is the config's `rekordbox.source` (`spotify`, the
+default, or `tidal`). Writing the Spotify one needs the `playlist-modify-private` scope, so the
+person signs in once more after it was added (`zenj login spotify-<person>`). To load, the conductor moves the browser to that playlist's first
 row and sends "load to deck *n*", then **reads the deck state** (§4.2) to confirm the loaded track is
 the one intended, and retries — at most twice — if not. A load that cannot be confirmed falls back
 to Automix for that transition.

@@ -24,8 +24,7 @@ use crate::events::{Events, Kind};
 use crate::hands::Holder;
 use crate::live::{DeckView, Live, NextView};
 use crate::music::{Grid, Profile, TrackId};
-use crate::spotify::decks::NAME as NEXT;
-use crate::spotify::Decks;
+use crate::next::{Next, NAME as NEXT};
 use crate::zen::Zen;
 
 /// How often the brain looks.
@@ -98,8 +97,8 @@ pub struct Brain {
     pub events: Arc<Events>,
     pub live: Arc<ArcSwap<Live>>,
     pub zen: Option<Arc<Zen>>,
-    /// *NYE Next* on Spotify, when a person is signed in to it.
-    pub decks: Option<Arc<Decks>>,
+    /// *NYE Next* on each service signed in.
+    pub next: Arc<Next>,
     /// The room's landing, `0..=1`, as `f32` bits (`room::Room::landing`).
     pub landing: Arc<AtomicU32>,
     /// Whether rekordbox runs, as the deck reader last found it.
@@ -383,15 +382,15 @@ impl Brain {
 
     /// Put `track` alone on *NYE Next*, for the loader to find at its top.
     fn stock(&self, track: &TrackId) {
-        let Some(decks) = self.decks.clone() else {
+        if !self.next.kept() {
             return;
-        };
+        }
         let Some(profile) = self.known.profile(track) else {
             return;
         };
-        let events = self.events.clone();
+        let (next, events) = (self.next.clone(), self.events.clone());
         tokio::spawn(async move {
-            if let Err(e) = decks.stock(&profile).await {
+            for e in next.stock(&profile).await {
                 events.push(Kind::Fault, format!("{NEXT} could not be stocked: {e}"));
             }
         });

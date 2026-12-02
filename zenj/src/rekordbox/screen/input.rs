@@ -75,8 +75,9 @@ mod windows_input {
         MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, GetCursorPos, GetSystemMetrics, GetWindowThreadProcessId, WindowFromPoint,
-        GA_ROOT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+        GetAncestor, GetClassNameW, GetCursorPos, GetSystemMetrics, GetWindowTextW,
+        GetWindowThreadProcessId, WindowFromPoint, GA_ROOT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+        SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
     };
 
     use super::super::super::process::id_of;
@@ -102,18 +103,28 @@ mod windows_input {
     fn shows(exe: &str, x: i32, y: i32) -> Result<(), String> {
         real_pixels();
         let pid = id_of(exe).ok_or("rekordbox is not running")?;
-        // SAFETY: lookups by point and handle; a window gone meanwhile gives
-        // a null handle or pid 0, which are refused.
-        let owner = unsafe {
+        // SAFETY: lookups by point and handle, into buffers sized for them;
+        // a window gone meanwhile gives a null handle, pid 0 or no text,
+        // which are refused or left empty.
+        let (owner, title, class) = unsafe {
             let top = GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT);
             let mut owner = 0u32;
             GetWindowThreadProcessId(top, &mut owner);
-            owner
+            let mut t = [0u16; 128];
+            let tn = GetWindowTextW(top, t.as_mut_ptr(), t.len() as i32).max(0) as usize;
+            let mut c = [0u16; 128];
+            let cn = GetClassNameW(top, c.as_mut_ptr(), c.len() as i32).max(0) as usize;
+            (
+                owner,
+                String::from_utf16_lossy(&t[..tn]),
+                String::from_utf16_lossy(&c[..cn]),
+            )
         };
         match owner == pid {
             true => Ok(()),
             false => Err(format!(
-                "{x},{y} shows another window than rekordbox's: it is covered there"
+                "{x},{y} shows another window than rekordbox's — \"{title}\" ({class}, process \
+                 {owner}): rekordbox is covered there"
             )),
         }
     }
