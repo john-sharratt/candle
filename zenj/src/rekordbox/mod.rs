@@ -5,8 +5,9 @@
 //! ([`collection`]); the application itself, opened and closed for the
 //! house ([`process`], [`control`]) with the ZenJ port's mapping put in
 //! first ([`mapping`]); and its executable read as code, where
-//! the deck reader's globals are found in each release ([`binary`]), and its
-//! window pictured ([`shot`]).
+//! the deck reader's globals are found in each release ([`binary`]), its
+//! window pictured ([`shot`]), and its screen read and clicked for what
+//! neither MIDI nor its memory reaches ([`screen`]).
 
 pub mod analysis;
 pub mod anlz;
@@ -16,6 +17,7 @@ pub mod control;
 pub mod mapping;
 pub mod masterdb;
 pub mod process;
+pub mod screen;
 pub mod shot;
 pub mod sqlcipher;
 

@@ -22,10 +22,10 @@ use crate::conductor::{Command, Quant, State as ConductorState};
 use crate::deck::{Known, Snapshot};
 use crate::events::{Events, Kind};
 use crate::hands::Holder;
-use crate::library::crates::NEXT;
 use crate::live::{DeckView, Live, NextView};
 use crate::music::{Grid, Profile, TrackId};
-use crate::tidal::Tidal;
+use crate::spotify::decks::NAME as NEXT;
+use crate::spotify::Decks;
 use crate::zen::Zen;
 
 /// How often the brain looks.
@@ -98,7 +98,8 @@ pub struct Brain {
     pub events: Arc<Events>,
     pub live: Arc<ArcSwap<Live>>,
     pub zen: Option<Arc<Zen>>,
-    pub tidal: Option<Arc<Tidal>>,
+    /// *NYE Next* on Spotify, when a person is signed in to it.
+    pub decks: Option<Arc<Decks>>,
     /// The room's landing, `0..=1`, as `f32` bits (`room::Room::landing`).
     pub landing: Arc<AtomicU32>,
     /// Whether rekordbox runs, as the deck reader last found it.
@@ -382,27 +383,16 @@ impl Brain {
 
     /// Put `track` alone on *NYE Next*, for the loader to find at its top.
     fn stock(&self, track: &TrackId) {
-        let (Some(tidal), Some(list)) = (
-            self.tidal.clone(),
-            self.night.library.playlists.get(NEXT).cloned(),
-        ) else {
+        let Some(decks) = self.decks.clone() else {
             return;
         };
-        let Some(id) = self.night.track(track).and_then(|t| t.tidal_id.clone()) else {
+        let Some(profile) = self.known.profile(track) else {
             return;
         };
         let events = self.events.clone();
         tokio::spawn(async move {
-            let result = async {
-                let items = tidal.items(&list).await?;
-                if !items.is_empty() {
-                    tidal.remove(&list, &items).await?;
-                }
-                tidal.add(&list, &[id], None).await
-            }
-            .await;
-            if let Err(e) = result {
-                events.push(Kind::Fault, format!("NYE Next could not be stocked: {e}"));
+            if let Err(e) = decks.stock(&profile).await {
+                events.push(Kind::Fault, format!("{NEXT} could not be stocked: {e}"));
             }
         });
     }

@@ -1,7 +1,9 @@
-//! The Spotify Web API as ZenJ reads it, in development mode (§4.1): the
+//! The Spotify Web API as ZenJ uses it, in development mode (§4.1): the
 //! signed-in person's playlists and liked tracks, a playlist's items when its
-//! `snapshot_id` moved, and tracks by id for their ISRC. Responses page at 50
-//! (`next`).
+//! `snapshot_id` moved, and tracks by id for their ISRC; and the playlist
+//! ZenJ keeps for the decks (§6.2), made once and its items replaced, with a
+//! track found by its ISRC. Responses page at 50 (`next`). Playlists' items
+//! are at `/items`, as the API has named them since February 2026.
 
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -97,6 +99,23 @@ struct Snapshot {
     snapshot_id: String,
 }
 
+/// A search's tracks.
+#[derive(Debug, Deserialize)]
+struct Found {
+    tracks: Page<Track>,
+}
+
+/// The body that makes a private playlist.
+pub fn new_playlist(name: &str, description: &str) -> serde_json::Value {
+    serde_json::json!({"name": name, "description": description, "public": false})
+}
+
+/// The body that names tracks `ids` by their URIs.
+pub fn uris(ids: &[String]) -> serde_json::Value {
+    let uris: Vec<String> = ids.iter().map(|id| format!("spotify:track:{id}")).collect();
+    serde_json::json!({ "uris": uris })
+}
+
 /// One person's Spotify.
 pub struct Spotify {
     pub account: Account,
@@ -126,6 +145,65 @@ impl Spotify {
             return Err(format!("{url}: {status}: {text}"));
         }
         serde_json::from_str(&text).map_err(|e| format!("{url}: {e}"))
+    }
+
+    /// `body` sent to `url` by `method`; the answer read when there is one.
+    async fn send(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+        body: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let token = self.account.access().await?;
+        let res = self
+            .http
+            .request(method, url)
+            .bearer_auth(token)
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| format!("{url}: {e}"))?;
+        let status = res.status();
+        let text = res.text().await.map_err(|e| e.to_string())?;
+        if !status.is_success() {
+            return Err(format!("{url}: {status}: {text}"));
+        }
+        match text.trim().is_empty() {
+            true => Ok(serde_json::Value::Null),
+            false => serde_json::from_str(&text).map_err(|e| format!("{url}: {e}")),
+        }
+    }
+
+    /// A new private playlist of the signed-in person's, named `name`.
+    pub async fn make(&self, name: &str, description: &str) -> Result<Playlist, String> {
+        let made = self
+            .send(
+                reqwest::Method::POST,
+                &format!("{API}/me/playlists"),
+                &new_playlist(name, description),
+            )
+            .await?;
+        serde_json::from_value(made).map_err(|e| format!("a new playlist: {e}"))
+    }
+
+    /// `playlist`'s items replaced by the tracks `ids`, in order (at most
+    /// 100).
+    pub async fn replace(&self, playlist: &str, ids: &[String]) -> Result<(), String> {
+        self.send(
+            reqwest::Method::PUT,
+            &format!("{API}/playlists/{playlist}/items"),
+            &uris(ids),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// The track with ISRC `isrc`, if Spotify has one.
+    pub async fn by_isrc(&self, isrc: &str) -> Result<Option<Track>, String> {
+        let found: Found = self
+            .get(&format!("{API}/search?type=track&limit=1&q=isrc:{isrc}"))
+            .await?;
+        Ok(found.tracks.items.into_iter().next())
     }
 
     async fn all<T: DeserializeOwned>(&self, first: String) -> Result<Vec<T>, String> {
@@ -208,5 +286,24 @@ mod tests {
         );
         assert_eq!(page.items[2].track, None);
         assert_eq!(page.next, None);
+    }
+
+    /// **The decks' playlist is written as the API reads it**: a private
+    /// playlist, its tracks by URI; a search's first track.
+    #[test]
+    fn the_decks_playlist_is_written_as_the_api_reads_it() {
+        assert_eq!(
+            new_playlist("NYE Next", "ZenJ's next tracks").to_string(),
+            r#"{"name":"NYE Next","description":"ZenJ's next tracks","public":false}"#
+        );
+        assert_eq!(
+            uris(&["T1".into(), "T2".into()]).to_string(),
+            r#"{"uris":["spotify:track:T1","spotify:track:T2"]}"#
+        );
+        let f: Found = serde_json::from_str(
+            r#"{"tracks": {"items": [{"id": "T9", "name": "x"}], "next": null}}"#,
+        )
+        .unwrap();
+        assert_eq!(f.tracks.items[0].id.as_deref(), Some("T9"));
     }
 }
