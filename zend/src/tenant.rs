@@ -381,7 +381,8 @@ mod tests {
     /// **The console polls only while it is seen**, so a hidden tab does not
     /// load the server: every timed poll goes through `/common/lib/visible.js`. The only
     /// files that start an interval of their own are the agents page, which
-    /// gates on visibility itself, the console's retry tick, and the mock.
+    /// gates on visibility itself, the console's retry tick in its boot
+    /// script, and the mock.
     #[test]
     fn the_console_polls_only_through_the_visibility_helper() {
         let mut files = Vec::new();
@@ -395,7 +396,7 @@ mod tests {
             .map(|f| f.path().to_string_lossy().replace('\\', "/"))
             .collect();
         timed.sort();
-        assert_eq!(timed, ["agents.html", "index.html", "zend-api.mock.js"]);
+        assert_eq!(timed, ["agents.html", "index/boot.js", "zend-api.mock.js"]);
     }
 
     #[test]

@@ -6,10 +6,11 @@
 //! said. Each thread is bounded by what it keeps ([`super::thread::KEEP_GROUP`]);
 //! the groups characters open, which a character may open on any turn, are
 //! bounded in number too — the quietest goes past [`KEEP_GROUPS`]. Nothing
-//! permanent, and no direct thread, is ever a candidate.
+//! permanent, no direct thread, and no open call's thread is ever a candidate.
 
 use std::slice;
 
+use super::call::is_call;
 use super::thread::{Kind, Thread};
 use super::{Threads, Who};
 
@@ -26,6 +27,17 @@ impl Threads {
     fn new_group(&mut self, name: &str, members: &[Who], permanent: bool) -> String {
         self.next += 1;
         let id = format!("th{}", self.next);
+        self.insert_group(id, name, members, permanent)
+    }
+
+    /// A new group thread `id`, named `name`, with `members`.
+    pub(super) fn insert_group(
+        &mut self,
+        id: String,
+        name: &str,
+        members: &[Who],
+        permanent: bool,
+    ) -> String {
         let mut t = Thread::new(id.clone(), name, Kind::Group, Vec::new());
         for m in members {
             t.add(&m.id, &m.name);
@@ -69,11 +81,12 @@ impl Threads {
     /// Drop the groups characters opened that went quiet longest ago, down to
     /// [`KEEP_GROUPS`]. The one just opened is the most recent, so it is never
     /// the one dropped.
-    fn forget_quiet_groups(&mut self) {
+    pub(super) fn forget_quiet_groups(&mut self) {
         let mut age: Vec<(u64, String)> = self
             .threads
             .values()
             .filter(|t| t.kind() == Kind::Group && !t.permanent)
+            .filter(|t| !(t.open && is_call(&t.id)))
             .map(|t| (t.touched, t.id.clone()))
             .collect();
         let Some(over) = age.len().checked_sub(KEEP_GROUPS).filter(|o| *o > 0) else {

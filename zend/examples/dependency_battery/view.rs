@@ -131,6 +131,21 @@ pub fn of_point(detail: &Value, files: &[String], expect: &[String]) -> View {
         all_text.push_str(s.get("content").and_then(Value::as_str).unwrap_or_default());
         all_text.push('\n');
     }
+    // The knowledge base's files the point placed sections of, with the text
+    // placed: a placed section is no reading's turn.
+    for f in arr(detail.get("files")) {
+        let text = f.get("text").and_then(Value::as_str).unwrap_or_default();
+        let answer_file = f
+            .get("path")
+            .and_then(Value::as_str)
+            .is_some_and(|path| files.iter().any(|a| is_file(path, a)));
+        if answer_file {
+            files_text.push_str(text);
+            files_text.push('\n');
+        }
+        all_text.push_str(text);
+        all_text.push('\n');
+    }
     let (in_files, anywhere) = looked_up(expect, &files_text, &all_text);
     let share = |f: &String| {
         pieces
@@ -237,6 +252,23 @@ mod tests {
                 placed: 2
             }]
         );
+    }
+
+    /// **A placed section's text is in view**: an answer file the knowledge
+    /// base placed counts for `in_files`, another file's for `anywhere` only.
+    #[test]
+    fn a_placed_files_text_is_in_view() {
+        let detail = json!({
+            "files": [
+                {"key": "0a", "path": "candle/nn/carve.rs", "layer": "code_reading",
+                 "text": "fn carve() { work_dtype() }"},
+                {"key": "0b", "path": "candle/nn/other.rs", "layer": "code_reading",
+                 "text": "absent"},
+            ],
+        });
+        let v = of_point(&detail, &["nn/carve.rs".to_string()], &expect());
+        assert_eq!(v.in_files, vec![false, true, false]);
+        assert_eq!(v.anywhere, vec![false, true, true]);
     }
 
     /// An answer file the point never weighed shares nothing.
