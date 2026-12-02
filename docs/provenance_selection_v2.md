@@ -296,19 +296,23 @@ The question window is fixed for the turn, so a file's locks are read **once per
 
 The features are cached per (turn, file) on the device.
 
-### 5.6 The three passes
+### 5.6 The passes
 
-Each step needs the one before it complete, so the locks run as three launches of the scan
-kernel over the pool, each small:
-1. **Statistics** (the stats epilogue): `Σ acc_l` and `Σ acc_l²` per layer over every pair of
-   the pool, which give `μ_l` and `σ_l`.
-2. **Filter** (the lock epilogue): the standardised, weighted pair scores, the filter, each
-   case's peak, and the pool's histogram of `f`, which gives θ.
-3. **Runs** (the lock epilogue again, θ given): the runs along each tile's diagonals, and each
-   case's run at peak, longest and long runs.
+Each step needs the one before it complete. The pool is small (300 files of about 2,400 tokens
+against a question of a few dozen), so the locks keep the whole pair matrix and run as plain
+passes over it. No tile edge cuts a run.
+1. **Statistics.** One launch of the shape scan in its statistics mode
+   (`bdp_v2.cu`), with the question window as the probe and the pool as the gallery, one
+   segment. Its per-row sums over the pool give `μ_l` and `σ_l` exactly. No new kernel.
+2. **Pairs** (`bdp_v2_pairs`). The same MMA, every layer the lock weighs, each pair written as
+   `z(i, t) = Σ_l wᴸ_l · (acc_l − μ_l) / σ_l`, token-major, f32.
+3. **Filter** (`prov_lock_filter`). Each pair at least `HALF` from its section's edges and the
+   question's: `f = max(0, D − A)`; its histogram, from which one small pass takes θ.
+4. **Runs** (`prov_lock_runs`). One thread a diagonal of each section's matrix: the locked runs
+   along it, folded into the section's peak, run at peak, longest and long runs.
 
-At a reprojection, passes 2 and 3 run on the new files alone, with the turn's `μ_l`, `σ_l` and
-θ (§5.4).
+At a reprojection, passes 2–4 run on the new files alone, with the turn's `μ_l`, `σ_l` and θ
+(§5.4).
 
 ## 6. Phase 2b: reverse attention
 
@@ -507,18 +511,9 @@ The epilogue is a template parameter:
    `G · r_{l,h}` from the page's header strip, then max-reduced per (key row, head, case). The float
    max uses the order-preserving int encoding for `atomicMax`.
 4. **Scaled exp-sum:** the optional lse pass (§6.3), with float `atomicAdd`.
-5. **Lock:** phase locks (§5), run twice after a statistics pass (§5.6). The CTA's 32 × 128
-   pair scores, standardised and layer-weighted, go to shared memory (16 KB). The tile is
-   filtered there.
-   - The first run keeps each case's peak and fills the pool's histogram of `f`.
-   - The second, with θ given, walks the runs along the tile's diagonals.
-
-   Each case gets peak, run at peak, longest and long runs, merged into the case's global record:
-   - peak by max, run at peak with the peak, longest by max, long runs by sum.
-
-   Tiles overlap their neighbours by 16 tokens on both axes, and a tile owns the runs that
-   start in its own region. A run of up to 13 pairs is therefore exact. A longer run counts
-   once, with its length capped at 16 (`long runs` counts ≥ 8, so it is unaffected).
+5. **Pairs:** phase locks (§5.6). Every weighed layer's dot for every (question token, pool
+   token) pair, standardised and layer-weighted, written out whole. The filter and the runs are
+   their own small kernels over that matrix, so no tile edge cuts a run.
 
 The finalize takes signed statistics. Its math is unchanged, with one rule: a vote whose runner-up
 case is absent takes its margin over the segment's mean, since a signed reading has no least value

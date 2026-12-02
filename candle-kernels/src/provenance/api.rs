@@ -211,6 +211,52 @@ extern "C" {
         stream: *mut c_void,
     ) -> i32;
 
+    /// Phase locks' pair matrix (`bdp_v2_pairs.cu`, docs/provenance_selection_v2.md
+    /// §5.6): `z_out[slot × n_q + i] = Σ_l w_l · (acc_l − μ_l) / σ_l` for every
+    /// scanned slot of the pool, the probe rows being the question window.
+    /// `page_ptr` is `[page][3]` (every signed layer); `w`, `mu`, `sigma` are
+    /// HOST arrays of 3. Returns 0, 1 when the device or geometry cannot run
+    /// it, or a negated cudaError.
+    pub fn run_bdp_v2_pairs(
+        gallery_case: *const u32,
+        probe_rows: *const i8,
+        page_ptr: *const u64,
+        entry_page: *const u32,
+        entry_slots: *const u32,
+        w: *const f32,
+        mu: *const f32,
+        sigma: *const f32,
+        n_slots: i32,
+        n_q: i32,
+        row_stride: i32,
+        z_out: *mut f32,
+        stream: *mut c_void,
+    ) -> i32;
+
+    /// Phase locks' filter, threshold and runs (`prov_lock.cu`) over the pair
+    /// matrix, section `s` the slots `[sec_slot[s], sec_slot[s] + sec_len[s])`.
+    /// `hist` (1024), `sec_peak`, `run_at_peak`, `longest`, `long_runs`
+    /// (`n_sections` each) are accumulators the caller zeroes; `f_out` is
+    /// written whole and `theta` receives θ. A section's peak word is the
+    /// order-preserving word of its peak above the complement of its row-order
+    /// index. Returns 0, 1 on an empty launch, or a negated cudaError.
+    pub fn run_prov_lock(
+        z: *const f32,
+        sec_slot: *const i32,
+        sec_len: *const i32,
+        n_sections: i32,
+        max_len: i32,
+        n_q: i32,
+        f_out: *mut f32,
+        hist: *mut u32,
+        theta: *mut f32,
+        sec_peak: *mut u64,
+        run_at_peak: *mut u32,
+        longest: *mut u32,
+        long_runs: *mut u32,
+        stream: *mut c_void,
+    ) -> i32;
+
     /// Launch the INT8 tensor-core (IMMA) BDP scan — the Blackwell-portable
     /// twin of [`run_bmma_bdp_scan`]: identical inputs, contract, and integer
     /// statistics (0/1-encoded operands accumulate `m11 = popc(q AND t)`, and

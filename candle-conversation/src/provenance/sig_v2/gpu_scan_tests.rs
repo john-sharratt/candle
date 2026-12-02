@@ -1,16 +1,20 @@
-//! The version-2 scan kernel (`bdp_v2.cu`) against the CPU reference
-//! ([`super::scan_ref`]), on pages laid out by hand: every statistic exact,
-//! every vote's case exact and its value to float tolerance.
+//! The version-2 scan kernels (`bdp_v2.cu`, `bdp_v2_heads.cu`,
+//! `bdp_v2_pairs.cu`, `prov_lock.cu`) against their CPU references
+//! ([`super::scan_ref`], [`super::dot`], [`super::locks_ref`]), on pages laid
+//! out by hand.
 
 use core::ffi::c_void;
 
 use candle::cuda_backend::cudarc::driver::{CudaSlice, DevicePtr, DevicePtrMut};
 use candle::cuda_backend::{stream_alloc, stream_memcpy_stod};
 use candle::Device;
-use candle_kernels::provenance::{run_bdp_v2_heads, run_bdp_v2_scan, BdpStats};
+use candle_kernels::provenance::{
+    run_bdp_v2_heads, run_bdp_v2_pairs, run_bdp_v2_scan, run_prov_lock, BdpStats,
+};
 
 use super::capture::sign_token;
-use super::dot::{reverse_logit, scaled};
+use super::dot::{reverse_logit, scaled, shape};
+use super::locks_ref::{bin, features, filter, interior, pairs, theta, LockFeatures, BINS};
 use super::models::qwen4exp;
 use super::probe::{live_rows, ProbeRows};
 use super::record::{SigRecord, LEVELS_AT, SIGNS_AT};
@@ -446,4 +450,200 @@ fn the_per_head_passes_match_the_reference() {
             }
         }
     }
+}
+
+/// **The lock passes match the reference exactly**: every pair, every
+/// filtered value, θ and every section's features. A question of 20 tokens
+/// against three sections — one that repeats the question's own tokens in
+/// order (a long locked run), one of others, one too short to have an
+/// interior — on the lock's layers L43 and L47.
+#[test]
+fn the_lock_passes_match_the_reference() {
+    let Ok(device) = Device::new_cuda(0) else {
+        return;
+    };
+    let Device::Cuda(dev) = &device else {
+        return;
+    };
+    let params = qwen4exp::params();
+    let q_seeds: Vec<usize> = (0..20).map(|t| 50_000 + t).collect();
+    let question: Vec<ProbeRows> = q_seeds.iter().map(|&s| rows(&params, s)).collect();
+    let mut echo: Vec<SigRecord> = (0..7).map(|t| record(&params, 60_000 + t)).collect();
+    echo.extend(q_seeds.iter().map(|&s| record(&params, s)));
+    echo.extend((0..9).map(|t| record(&params, 61_000 + t)));
+    let other: Vec<SigRecord> = (0..41).map(|t| record(&params, 62_000 + t)).collect();
+    let short: Vec<SigRecord> = (0..6).map(|t| record(&params, 63_000 + t)).collect();
+    let sections = vec![echo, other, short];
+    let pages = lay_out(&sections);
+    let n_entries = pages.entry_case.len();
+    let n_q = question.len();
+
+    // μ and σ per layer over every pair of the pool, as pass 1 measures them.
+    let w = [0.0f32, 1.0, 1.0];
+    let mut mu = [0.0f32; LAYERS];
+    let mut sigma = [1.0f32; LAYERS];
+    let p = &params;
+    for l in 0..LAYERS {
+        let xs: Vec<f64> = sections
+            .iter()
+            .flatten()
+            .flat_map(|r| question.iter().map(move |q| shape(p, q, r, l) as f64))
+            .collect();
+        let m = xs.iter().sum::<f64>() / xs.len() as f64;
+        let v = xs.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / xs.len() as f64;
+        mu[l] = m as f32;
+        sigma[l] = v.sqrt() as f32;
+    }
+
+    let probe_bytes: Vec<i8> = question
+        .iter()
+        .flat_map(|r| r.values.iter().flat_map(|v| v.iter().copied()))
+        .collect();
+    let stream = dev.cuda_stream();
+    let d_pages = stream_memcpy_stod(&stream, &pages.bytes).unwrap();
+    let base = {
+        let (p, _g) = d_pages.device_ptr(&stream);
+        p
+    };
+    let page_ptr: Vec<u64> = (0..n_entries)
+        .flat_map(|e| (0..LAYERS).map(move |g| base + (e * PAGE_BYTES + g * REGION) as u64))
+        .collect();
+    let entry_page: Vec<u32> = (0..n_entries as u32).collect();
+    // A section starts on its first page: its slot is that page's × 32.
+    let mut sec_slot = Vec::new();
+    let mut first_page = 0usize;
+    for s in &sections {
+        sec_slot.push((first_page * PAGE) as i32);
+        first_page += s.len().div_ceil(PAGE);
+    }
+    let sec_len: Vec<i32> = sections.iter().map(|s| s.len() as i32).collect();
+    let n_slots = n_entries * PAGE;
+    let max_len = *sec_len.iter().max().unwrap();
+
+    let d_case = stream_memcpy_stod(&stream, &pages.entry_case).unwrap();
+    let d_rows = stream_memcpy_stod(&stream, &probe_bytes).unwrap();
+    let d_page_ptr = stream_memcpy_stod(&stream, &page_ptr).unwrap();
+    let d_entry_page = stream_memcpy_stod(&stream, &entry_page).unwrap();
+    let d_entry_slots = stream_memcpy_stod(&stream, &pages.entry_slots).unwrap();
+    let d_sec_slot = stream_memcpy_stod(&stream, &sec_slot).unwrap();
+    let d_sec_len = stream_memcpy_stod(&stream, &sec_len).unwrap();
+    let mut d_z = stream_memcpy_stod(&stream, &vec![0f32; n_slots * n_q]).unwrap();
+    let mut d_f = stream_memcpy_stod(&stream, &vec![0f32; n_slots * n_q]).unwrap();
+    let mut d_hist = stream_memcpy_stod(&stream, &vec![0u32; BINS]).unwrap();
+    let mut d_theta = stream_memcpy_stod(&stream, &[0f32]).unwrap();
+    let n_sec = sections.len();
+    let mut d_peak = stream_memcpy_stod(&stream, &vec![0u64; n_sec]).unwrap();
+    let mut d_at_peak = stream_memcpy_stod(&stream, &vec![0u32; n_sec]).unwrap();
+    let mut d_longest = stream_memcpy_stod(&stream, &vec![0u32; n_sec]).unwrap();
+    let mut d_long = stream_memcpy_stod(&stream, &vec![0u32; n_sec]).unwrap();
+    {
+        let (p_case, _a) = d_case.device_ptr(&stream);
+        let (p_rows, _b) = d_rows.device_ptr(&stream);
+        let (p_page_ptr, _c) = d_page_ptr.device_ptr(&stream);
+        let (p_entry_page, _d) = d_entry_page.device_ptr(&stream);
+        let (p_entry_slots, _e) = d_entry_slots.device_ptr(&stream);
+        let (p_sec_slot, _f) = d_sec_slot.device_ptr(&stream);
+        let (p_sec_len, _g) = d_sec_len.device_ptr(&stream);
+        let (p_z, _h) = d_z.device_ptr_mut(&stream);
+        let (p_f, _i) = d_f.device_ptr_mut(&stream);
+        let (p_hist, _j) = d_hist.device_ptr_mut(&stream);
+        let (p_theta, _k) = d_theta.device_ptr_mut(&stream);
+        let (p_peak, _l) = d_peak.device_ptr_mut(&stream);
+        let (p_at_peak, _m) = d_at_peak.device_ptr_mut(&stream);
+        let (p_longest, _n) = d_longest.device_ptr_mut(&stream);
+        let (p_long, _o) = d_long.device_ptr_mut(&stream);
+        // SAFETY: every array is sized as the launchers' contracts state.
+        let rc = unsafe {
+            run_bdp_v2_pairs(
+                p_case as *const u32,
+                p_rows as *const i8,
+                p_page_ptr as *const u64,
+                p_entry_page as *const u32,
+                p_entry_slots as *const u32,
+                w.as_ptr(),
+                mu.as_ptr(),
+                sigma.as_ptr(),
+                n_slots as i32,
+                n_q as i32,
+                ROW as i32,
+                p_z as *mut f32,
+                stream.cu_stream() as *mut c_void,
+            )
+        };
+        assert_eq!(rc, 0, "pairs launch");
+        // SAFETY: as above.
+        let rc = unsafe {
+            run_prov_lock(
+                p_z as *const f32,
+                p_sec_slot as *const i32,
+                p_sec_len as *const i32,
+                n_sec as i32,
+                max_len,
+                n_q as i32,
+                p_f as *mut f32,
+                p_hist as *mut u32,
+                p_theta as *mut f32,
+                p_peak as *mut u64,
+                p_at_peak as *mut u32,
+                p_longest as *mut u32,
+                p_long as *mut u32,
+                stream.cu_stream() as *mut c_void,
+            )
+        };
+        assert_eq!(rc, 0, "lock launch");
+        stream.synchronize().unwrap();
+    }
+    let z = stream.memcpy_dtov(&d_z).unwrap();
+    let f = stream.memcpy_dtov(&d_f).unwrap();
+    let got_theta = stream.memcpy_dtov(&d_theta).unwrap()[0];
+    let peak = stream.memcpy_dtov(&d_peak).unwrap();
+    let at_peak = stream.memcpy_dtov(&d_at_peak).unwrap();
+    let longest = stream.memcpy_dtov(&d_longest).unwrap();
+    let long = stream.memcpy_dtov(&d_long).unwrap();
+
+    let mut hist = vec![0u64; BINS];
+    let mut filtered = Vec::new();
+    for (s, sec) in sections.iter().enumerate() {
+        let want_z = pairs(&params, &question, sec, w, mu, sigma);
+        let base = sec_slot[s] as usize * n_q;
+        assert_eq!(
+            &z[base..base + want_z.len()],
+            &want_z[..],
+            "section {s} pairs"
+        );
+        let want_f = filter(&want_z, n_q);
+        assert_eq!(
+            &f[base..base + want_f.len()],
+            &want_f[..],
+            "section {s} filter"
+        );
+        for t in 0..sec.len() {
+            for i in 0..n_q {
+                if interior(t, i, sec.len(), n_q) {
+                    hist[bin(want_f[t * n_q + i])] += 1;
+                }
+            }
+        }
+        filtered.push(want_f);
+    }
+    let want_theta = theta(&hist);
+    assert_eq!(got_theta, want_theta, "θ");
+    for (s, want_f) in filtered.iter().enumerate() {
+        let want = features(want_f, n_q, want_theta);
+        let got = LockFeatures {
+            peak: if peak[s] == 0 {
+                0.0
+            } else {
+                fdec((peak[s] >> 32) as u32)
+            },
+            run_at_peak: at_peak[s],
+            longest: longest[s],
+            long_runs: long[s],
+        };
+        assert_eq!(got, want, "section {s} features");
+    }
+    // The echo of the question holds the pool's strongest lock; the section
+    // too short for the filter has none.
+    assert!(peak[0] > peak[1], "the echo's peak over the other's");
+    assert_eq!((peak[2], longest[2]), (0, 0), "no interior, no lock");
 }

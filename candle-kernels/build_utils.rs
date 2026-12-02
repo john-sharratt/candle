@@ -209,12 +209,14 @@ const FLASH_KERNELS: [&str; 25] = [
 /// Blackwell). All compile with the sampling args (fast-math): the scan result
 /// is a relevance ranking, and the backends share `bdp_vote.cuh` so their float
 /// finalize is one code path.
-const PROVENANCE_KERNELS: [&str; 5] = [
+const PROVENANCE_KERNELS: [&str; 7] = [
     "src/provenance/bdp_scan.cu",
     "src/provenance/bdp_bmma.cu",
     "src/provenance/bdp_imma.cu",
     "src/provenance/bdp_v2.cu",
     "src/provenance/bdp_v2_heads.cu",
+    "src/provenance/bdp_v2_pairs.cu",
+    "src/provenance/prov_lock.cu",
 ];
 
 // ============================================================================

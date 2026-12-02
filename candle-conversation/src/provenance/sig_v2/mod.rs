@@ -14,12 +14,14 @@
 //! - [`probe`]: a probe token's int8 rows, live or stored.
 //! - [`dot`]: the scan's readings, its kernels' reference.
 //! - [`scan_ref`]: the scan's per-case statistics, the scan kernel's reference.
+//! - [`locks_ref`]: phase locks, the lock kernels' reference.
 
 pub mod capture;
 pub mod derive;
 pub mod dot;
 pub mod gpu_capture;
 pub mod gpu_probe;
+pub mod locks_ref;
 pub mod models;
 pub mod params;
 pub mod probe;
