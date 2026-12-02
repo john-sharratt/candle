@@ -69,6 +69,7 @@ use zenj::events::{Events, Kind};
 use zenj::hands::Hands;
 use zenj::http::router;
 use zenj::library::crates::{crates_of, BUILD, LIVE, PEAK};
+use zenj::library::streams::analyse_streams;
 use zenj::library::sync::{analyse, build, file_crates, Person};
 use zenj::library::{spotify_crates, tags, Library};
 use zenj::lights::decks::view;
@@ -274,7 +275,7 @@ fn main() -> anyhow::Result<()> {
         None => night(config),
         Some(Cmd::Login { account }) => runtime()?.block_on(sign_in(&config, &account)),
         Some(Cmd::Library(LibraryCmd::Sync)) => runtime()?.block_on(sync(&config)),
-        Some(Cmd::Library(LibraryCmd::Analyse)) => analyse_library(&config),
+        Some(Cmd::Library(LibraryCmd::Analyse)) => runtime()?.block_on(analyse_library(&config)),
         Some(Cmd::Library(LibraryCmd::Tag)) => runtime()?.block_on(tag(&config)),
         Some(Cmd::Library(LibraryCmd::Rows { words })) => library_rows(&config, &words),
         Some(Cmd::Midi(MidiCmd::Monitor)) => monitor(&config),
@@ -778,28 +779,37 @@ fn library_rows(config: &Config, words: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn analyse_library(config: &Config) -> anyhow::Result<()> {
+/// `zenj library analyse`: rekordbox's analysis landed on the library — by
+/// its rows for files and TIDAL streams, by its analysis files for Spotify
+/// streams, which it keeps no row of.
+async fn analyse_library(config: &Config) -> anyhow::Result<()> {
     let mut lib = Library::load(&config.library_path()).map_err(|e| anyhow!(e))?;
     let plain = config.state.join("master.plain.db");
     decrypt_to(&config.rekordbox.dir.join("master.db"), &plain).map_err(|e| anyhow!(e))?;
     let c = contents(&plain).map_err(|e| anyhow!(e))?;
-    let r = analyse(
-        &mut lib,
-        &c,
-        &config.rekordbox.dir.join("share"),
-        &config.names(),
-    );
+    let share = config.rekordbox.dir.join("share");
+    let names = config.names();
+    let rows = analyse(&mut lib, &c, &share, &names);
+    let spotify = names
+        .iter()
+        .find_map(|n| account(config, &Config::spotify_account(n)).ok())
+        .map(Spotify::new);
+    let streams = analyse_streams(&mut lib, &share, spotify.as_ref(), &names).await;
     lib.save(&config.library_path()).map_err(|e| anyhow!(e))?;
     println!(
-        "{} analysed; {} waiting for rekordbox; {} failed",
-        r.analysed,
-        r.waiting.len(),
-        r.failed.len()
+        "{} analysed by rekordbox's rows, {} waiting, {} failed; {} Spotify streams analysed, {} \
+         not placed, {} failed",
+        rows.analysed,
+        rows.waiting.len(),
+        rows.failed.len(),
+        streams.analysed,
+        streams.waiting.len(),
+        streams.failed.len()
     );
-    for w in r.waiting.iter().take(50) {
-        println!("  waiting: {w}");
+    for w in streams.waiting.iter().take(20) {
+        println!("  stream not placed: {w}");
     }
-    for f in &r.failed {
+    for f in rows.failed.iter().chain(&streams.failed) {
         println!("  failed: {f}");
     }
     Ok(())

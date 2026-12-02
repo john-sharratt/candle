@@ -28,6 +28,11 @@ pub struct Library {
     /// Each crate's TIDAL playlist id, by crate name.
     #[serde(default)]
     pub playlists: HashMap<String, String>,
+    /// The library track each Spotify id rekordbox streams by is, where it
+    /// is not the track's own: rekordbox and Spotify's Web API can give one
+    /// recording different ids (`library::streams`).
+    #[serde(default)]
+    pub aliases: HashMap<String, TrackId>,
     #[serde(skip)]
     by_id: HashMap<TrackId, usize>,
     #[serde(skip)]
@@ -155,9 +160,13 @@ impl Library {
         hits.next().is_none().then(|| (t.id.clone(), t.grid))
     }
 
-    /// The track whose Spotify id is `id`, and its grid.
+    /// The track whose Spotify id is `id` — its own, or an alias rekordbox
+    /// streams it by — and its grid.
     pub fn by_spotify(&self, id: &str) -> Option<(TrackId, Grid)> {
-        let t = &self.tracks[*self.by_spotify.get(id)?];
+        let t = match self.by_spotify.get(id) {
+            Some(&i) => &self.tracks[i],
+            None => self.get(self.aliases.get(id)?)?,
+        };
         Some((t.id.clone(), t.grid))
     }
 }
@@ -199,6 +208,9 @@ mod tests {
         let (id, _) = l.by_spotify("43r2SAjisIVS2gcTwwWD8N").unwrap();
         assert_eq!(id.as_str(), "c");
         assert_eq!(l.by_spotify("nobody"), None);
+        let mut l = l;
+        l.aliases.insert("05y9EY".into(), TrackId("a".into()));
+        assert_eq!(l.by_spotify("05y9EY").map(|(id, _)| id.0), Some("a".into()));
         assert_eq!(
             l.named("Waterloo", "ABBA").map(|(id, _)| id.0),
             Some("c".into())
