@@ -110,14 +110,11 @@ pub struct Brain {
     pub zen: Option<Arc<Zen>>,
     /// *NYE Next* on each service signed in.
     pub next: Arc<Next>,
-    /// rekordbox's process, whose browser is made ready on its screen when
-    /// the loader cannot find its way by memory.
+    /// rekordbox's process, whose browser is made ready on its screen before
+    /// each load.
     pub exe: String,
     /// The service rekordbox's browser takes *NYE Next* from.
     pub source: Source,
-    /// Whether the screen has left the browser's tree on *NYE Next*, where
-    /// the loader finds it by MIDI for every load after.
-    pub placed: Arc<AtomicBool>,
     /// The track *NYE Next* was last stocked with, once the services answered.
     pub stocked: Arc<Mutex<Option<TrackId>>>,
     /// The track the screen last made the browser ready for, until a load
@@ -407,18 +404,16 @@ impl Brain {
     }
 
     /// What the loader is sent for `track` now, if anything (`steer`).
-    fn steer(&self, track: &TrackId, failed: bool) -> Steer {
+    fn steer(&self, track: &TrackId) -> Steer {
         let stocked = locked(&self.stocked).as_ref() == Some(track);
-        let placed = self.placed.load(Ordering::SeqCst);
         let prepared = locked(&self.prepared).as_ref() == Some(track);
-        steer(stocked, placed, failed, prepared)
+        steer(stocked, prepared)
     }
 
     /// rekordbox's browser made ready to load `track`, on its screen, unless
-    /// that is under way: *NYE Next* open on the source, read again until the
-    /// track shows, its row selected — which leaves the tree on *NYE Next*
-    /// for every load after. A fault is said, and the next look tries again
-    /// after [`PREPARE_AGAIN`].
+    /// that is under way: dialogs closed, *NYE Next* open on the source, read
+    /// again until the track shows, its row selected. A fault is said, and
+    /// the next look tries again after [`PREPARE_AGAIN`].
     fn prepare(&self, track: &TrackId) {
         if self.preparing.swap(true, Ordering::SeqCst) {
             return;
@@ -428,11 +423,10 @@ impl Brain {
             return;
         };
         let (exe, source) = (self.exe.clone(), self.source);
-        let (prepared, preparing, events, placed) = (
+        let (prepared, preparing, events) = (
             self.prepared.clone(),
             self.preparing.clone(),
             self.events.clone(),
-            self.placed.clone(),
         );
         let track = track.clone();
         tokio::task::spawn_blocking(move || {
@@ -440,7 +434,6 @@ impl Brain {
             let artist = p.artists.first().map(String::as_str);
             match prepare(&mut d, source, &p.title, artist) {
                 Ok(()) => {
-                    placed.store(true, Ordering::SeqCst);
                     *locked(&prepared) = Some(track);
                     events.push(
                         Kind::Transition,
@@ -652,8 +645,7 @@ impl Brain {
                     .any(|(d, t)| *d == idle && *t == next.track);
                 let ours = matches!(cond.holder, Holder::Assist | Holder::Zenj);
                 if ours && !loaded && cond.loading.is_none() && !sent {
-                    let failed = cond.failed.as_ref() == Some(&next.track);
-                    match self.steer(&next.track, failed) {
+                    match self.steer(&next.track) {
                         Steer::Wait => {}
                         Steer::Load => {
                             *locked(&self.prepared) = None;

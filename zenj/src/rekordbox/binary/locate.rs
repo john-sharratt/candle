@@ -17,8 +17,7 @@ fn newer(a: &str, b: &str) -> Ordering {
 }
 
 /// Where each of `from`'s signed globals is in `pe`: every signature that
-/// matches once must agree, and each global of the decks needs one that does
-/// — the browser's, missing, leaves only the browser unread.
+/// matches once must agree, and each global needs one that does.
 pub fn find_globals(from: &Offsets, pe: &Pe) -> Result<BTreeMap<usize, usize>, String> {
     let mut found: BTreeMap<usize, usize> = BTreeMap::new();
     for (global, sig) in &from.sigs {
@@ -36,11 +35,7 @@ pub fn find_globals(from: &Offsets, pe: &Pe) -> Result<BTreeMap<usize, usize>, S
             }
         }
     }
-    if let Some(lost) = from
-        .deck_globals()
-        .into_iter()
-        .find(|g| !found.contains_key(g))
-    {
+    if let Some(lost) = from.globals().into_iter().find(|g| !found.contains_key(g)) {
         return Err(format!(
             "{}'s global {lost:08X} is not found in this release: its offsets must be found again \
              (`zenj offsets sign` on a release that reads)",
@@ -168,22 +163,6 @@ mod tests {
             "7.0.9's global 00005000 is not found in this release: its offsets must be found \
              again (`zenj offsets sign` on a release that reads)"
         );
-    }
-
-    /// **A browser no signature finds leaves the browser unread, not the
-    /// decks**: the new release reads, without a browser.
-    #[test]
-    fn an_unsigned_browser_is_left_unread() {
-        let text = OFFSETS.replace(
-            "\n#sig 00005000",
-            "#browse 00008000 238 240 5F8 E8\n#sig 00005000",
-        );
-        let all = parse(&text).unwrap();
-        assert!(all["7.0.9"].browse.is_some());
-        let new = Pe::parse(&release((0x0007_0001, 0x0002_0000), 0x7340)).unwrap();
-        let o = offsets_for(&all, &new).unwrap();
-        assert_eq!(o.decks[0].bpm.hops, vec![0x7340, 0x0]);
-        assert_eq!(o.browse, None);
     }
 
     #[test]

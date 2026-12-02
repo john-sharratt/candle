@@ -55,7 +55,6 @@ use zenj::bus::{music_answer, Bus, Music};
 use zenj::conductor::{Command, Conductor, State as ConductorState};
 use zenj::config::Config;
 use zenj::control::Control;
-use zenj::deck::browse::Browse;
 use zenj::deck::find::{data_areas, find};
 use zenj::deck::lamps::{Feedback, Outputs};
 use zenj::deck::map::{fields, map};
@@ -797,7 +796,6 @@ fn night(config: Config) -> anyhow::Result<()> {
 
     // The deck reader, which also says whether rekordbox runs.
     let snapshot = Arc::new(ArcSwap::from_pointee(Snapshot::blind("not read yet")));
-    let browser: Arc<ArcSwap<Option<Browse>>> = Arc::new(ArcSwap::from_pointee(None));
     let rekordbox_running = Arc::new(AtomicBool::new(false));
     let off = offsets_of(&config)?;
     let shipped = offsets::parse(OFFSETS).map_err(|e| anyhow!(e))?;
@@ -821,7 +819,6 @@ fn night(config: Config) -> anyhow::Result<()> {
         let tracks: Arc<dyn Tracks + Send + Sync> = known.clone();
         let out = Published {
             snapshot: snapshot.clone(),
-            browse: browser.clone(),
             running: rekordbox_running.clone(),
         };
         let (stop, decks, lamps) = (stop.clone(), config.rekordbox.decks, feedback.clone());
@@ -892,7 +889,6 @@ fn night(config: Config) -> anyhow::Result<()> {
             touches: touch_rx,
             commands: cmd_rx,
             snapshot: snapshot.clone(),
-            browse: browser.clone(),
             state: conductor_state.clone(),
             events: events.clone(),
             hands: Hands::new(config.midi.combos.clone()),
@@ -1131,7 +1127,6 @@ async fn serve(
         next: nye_next,
         exe: EXE.to_string(),
         source: config.rekordbox.source,
-        placed: Arc::new(AtomicBool::new(false)),
         stocked: Arc::new(Mutex::new(None)),
         prepared: Arc::new(Mutex::new(None)),
         preparing: Arc::new(AtomicBool::new(false)),

@@ -142,20 +142,15 @@ impl Judge {
         for (i, raw) in raws.iter().enumerate() {
             let number = i as u8 + 1;
             let loaded = !raw.path.is_empty();
-            let track = if loaded {
-                match tracks.by_path(&raw.path) {
-                    Some(t) => Some(t),
-                    None => {
-                        return Snapshot::blind(format!(
-                            "deck {number}: {} is in no library track",
-                            raw.path
-                        ))
-                    }
-                }
-            } else {
-                None
-            };
-            if loaded && !BPM_RANGE.contains(&raw.bpm) {
+            let lit = lamps.get(i).copied().unwrap_or_default();
+            // A track neither library knows is a deck holding something
+            // unnamed — a stream rekordbox has not written into its library
+            // yet — not a reading to disbelieve.
+            let track = loaded.then(|| tracks.by_path(&raw.path)).flatten();
+            // A stopped deck reads a tempo of 0 until rekordbox has analysed
+            // what was just loaded on it.
+            let unanalysed = raw.bpm == 0.0 && !lit.playing;
+            if loaded && !BPM_RANGE.contains(&raw.bpm) && !unanalysed {
                 return Snapshot::blind(format!("deck {number}: a tempo of {}", raw.bpm));
             }
             // A cue before the first beat sits a little before zero; a minute
@@ -163,7 +158,6 @@ impl Judge {
             if loaded && raw.samples < -(SAMPLE_RATE as i64) * 60 {
                 return Snapshot::blind(format!("deck {number}: a position of {}", raw.samples));
             }
-            let lit = lamps.get(i).copied().unwrap_or_default();
             let seen = &mut self.seen[i];
             let playing = loaded && lit.playing;
             match (lit.loop_active && playing, seen.loop_since) {
@@ -373,20 +367,48 @@ mod tests {
         }
     }
 
-    /// **What cannot be believed blinds the reader**, naming the deck: an
-    /// audio file in no library track, a tempo out of range, a position a
-    /// minute before the track.
+    /// **A track no library knows, and a stopped deck not yet analysed, are
+    /// believed**: the deck is loaded with something unnamed, its tempo 0 —
+    /// what rekordbox shows of a Spotify stream just loaded (BlackWorld,
+    /// 2026-12-03). The other decks read on.
+    #[test]
+    fn an_unknown_or_unanalysed_track_is_believed() {
+        let lib = lib();
+        let mut j = Judge::new();
+        let now = Instant::now();
+        let s = j.judge(
+            &[
+                raw(120.0, 0, PATH),
+                raw(0.0, 0, "spotify:track:43r2SAjisIVS2gcTwwWD8N"),
+            ],
+            &[],
+            now,
+            &lib,
+        );
+        assert_eq!(s.blind, None);
+        assert_eq!(s.deck(1).unwrap().track, Some(TrackId("t1".into())));
+        let d2 = s.deck(2).unwrap();
+        assert_eq!((d2.track.as_ref(), d2.beat, d2.bpm), (None, None, 0.0));
+        let playing = Lamps {
+            playing: true,
+            ..Lamps::default()
+        };
+        assert_eq!(
+            j.judge(&[raw(0.0, 0, PATH)], &[playing], now, &lib)
+                .blind
+                .as_deref(),
+            Some("deck 1: a tempo of 0"),
+            "a playing deck at tempo 0 is no reading"
+        );
+    }
+
+    /// **What cannot be believed blinds the reader**, naming the deck: a
+    /// tempo out of range, a position a minute before the track.
     #[test]
     fn what_cannot_be_believed_blinds_the_reader() {
         let lib = lib();
         let mut j = Judge::new();
         let now = Instant::now();
-        assert_eq!(
-            j.judge(&[raw(120.0, 0, "C:/music/other.mp3")], &[], now, &lib)
-                .blind
-                .as_deref(),
-            Some("deck 1: C:/music/other.mp3 is in no library track")
-        );
         assert_eq!(
             j.judge(&[raw(900.0, 0, PATH)], &[], now, &lib)
                 .blind

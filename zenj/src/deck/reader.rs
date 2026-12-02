@@ -4,9 +4,7 @@
 //! port (`state::Judge`, `lamps`), and published for
 //! the conductor, the brain and the screens. rekordbox restarted or not yet
 //! running is a blind reader, retried each second; whether it runs at all is
-//! what reserves the machine (`http::keep_status`). The browser's panes are
-//! read with them (`browse`), for the loader to steer by; a browser that
-//! cannot be read is none, and blinds no deck.
+//! what reserves the machine (`http::keep_status`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,7 +13,6 @@ use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
 
-use super::browse::{self, Browse};
 use super::lamps::Feedback;
 use super::memory::{MemError, Memory, Process};
 use super::offsets::Offsets;
@@ -50,8 +47,6 @@ pub fn read(mem: &dyn Memory, offsets: &Offsets, decks: usize) -> Result<Vec<Raw
 pub struct Published {
     /// Each snapshot, with what rekordbox has said on the ZenJ port.
     pub snapshot: Arc<ArcSwap<Snapshot>>,
-    /// The browser, read with each snapshot.
-    pub browse: Arc<ArcSwap<Option<Browse>>>,
     /// Whether rekordbox runs at all — open, whether or not its memory reads.
     pub running: Arc<AtomicBool>,
 }
@@ -67,7 +62,6 @@ pub fn run(
 ) {
     let Published {
         snapshot: out,
-        browse: browser,
         running,
     } = out;
     let mut judge = Judge::new();
@@ -77,7 +71,6 @@ pub fn run(
             Err(e) => {
                 running.store(e != MemError::NotRunning, Ordering::Relaxed);
                 out.store(Arc::new(Snapshot::blind(e.to_string())));
-                browser.store(Arc::new(None));
                 thread::sleep(REOPEN);
                 continue;
             }
@@ -95,13 +88,10 @@ pub fn run(
                         .clone();
                     let s = judge.judge(&raws, &lit, Instant::now(), tracks.as_ref());
                     out.store(Arc::new(s));
-                    let b = offsets.browse.and_then(|c| browse::read(&process, &c).ok());
-                    browser.store(Arc::new(b));
                 }
                 Err(e) => {
                     tracing::warn!("deck reader: {e}");
                     out.store(Arc::new(Snapshot::blind(e.to_string())));
-                    browser.store(Arc::new(None));
                     break;
                 }
             }
@@ -150,7 +140,6 @@ mod tests {
             version: "t".into(),
             master: chain(0x10),
             decks: vec![deck],
-            browse: None,
             sigs: Vec::new(),
         };
         let raws = read(&m, &o, 2).unwrap();
