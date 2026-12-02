@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use super::matching::normal;
+use super::matching::{normal, same_song};
 use crate::deck::anlz_key;
 use crate::music::{Grid, Profile, TrackId};
 
@@ -143,6 +143,18 @@ impl Library {
         Some((t.id.clone(), t.grid))
     }
 
+    /// The one track that is the song `title` by the artists named in
+    /// `artist` (`matching::same_song`), and its grid; none when no track,
+    /// or more than one, is.
+    pub fn named(&self, title: &str, artist: &str) -> Option<(TrackId, Grid)> {
+        let mut hits = self
+            .tracks
+            .iter()
+            .filter(|t| same_song(title, artist, &t.title, &t.artists));
+        let t = hits.next()?;
+        hits.next().is_none().then(|| (t.id.clone(), t.grid))
+    }
+
     /// The track whose Spotify id is `id`, and its grid.
     pub fn by_spotify(&self, id: &str) -> Option<(TrackId, Grid)> {
         let t = &self.tracks[*self.by_spotify.get(id)?];
@@ -187,6 +199,16 @@ mod tests {
         let (id, _) = l.by_spotify("43r2SAjisIVS2gcTwwWD8N").unwrap();
         assert_eq!(id.as_str(), "c");
         assert_eq!(l.by_spotify("nobody"), None);
+        assert_eq!(
+            l.named("Waterloo", "ABBA").map(|(id, _)| id.0),
+            Some("c".into())
+        );
+        assert_eq!(
+            l.named("Dancing Queen", "ABBA"),
+            None,
+            "two versions: not one"
+        );
+        assert_eq!(l.named("Waterloo", "Someone"), None);
     }
 
     #[test]
