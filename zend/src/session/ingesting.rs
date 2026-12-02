@@ -150,10 +150,11 @@ impl InferenceState {
             };
             let _lease = match ingest_lease::share_exclusion(&il.group) {
                 ingest_lease::Share::Mine(lease) => lease,
-                ingest_lease::Share::Theirs => {
-                    // Another member folds it: what this one held would only
-                    // pin signatures the substrate has let go, and goes stale
-                    // the moment the other folds.
+                ingest_lease::Share::Left(_) => {
+                    // Another member folds it, or this machine is reserved:
+                    // what this one held would only pin signatures the
+                    // substrate has let go, and goes stale the moment the
+                    // other folds.
                     self.exclusion_learners
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())

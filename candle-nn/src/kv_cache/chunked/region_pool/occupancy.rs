@@ -91,6 +91,9 @@ pub struct RegionStats {
     pub refusals_during_wave: usize,
     /// Bytes of the span the weight side is permitted to hold.
     pub weight_bytes: usize,
+    /// Of [`Self::weight_bytes`], the bytes lent to a guest, which hold no
+    /// expert while lent ([`set_weight_lent`]).
+    pub weight_lent_bytes: usize,
     /// Bytes of the span nothing has been able to use — the tail left over when
     /// the region count rounds down.
     pub slack_bytes: usize,
@@ -155,13 +158,15 @@ pub(super) fn watermark_of(next: usize, free: impl Iterator<Item = usize>) -> us
 }
 
 /// What admission reads of a device's KV side, and nothing else: the regions
-/// there are, those live, the arena frontier, and the weight side's bytes.
+/// there are, those live, the arena frontier, the weight side's bytes, and the
+/// part of them lent to a guest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RegionGround {
     pub total: usize,
     pub live: usize,
     pub live_watermark: usize,
     pub weight_bytes: usize,
+    pub weight_lent_bytes: usize,
 }
 
 /// [`region_stats`]'s four figures admission reads per offer, without the free
@@ -175,6 +180,7 @@ pub fn region_ground(ordinal: usize) -> Option<RegionGround> {
         live: pool.live,
         live_watermark: pool.live_watermark(),
         weight_bytes: (pool.span_end() - pool.weight_floor) as usize,
+        weight_lent_bytes: pool.weight_lent,
     })
 }
 
@@ -193,6 +199,7 @@ pub fn region_stats(ordinal: usize) -> Option<RegionStats> {
         fresh_claims_during_wave: pool.fresh_claims_during_wave,
         refusals_during_wave: pool.refusals_during_wave,
         weight_bytes: (pool.span_end() - pool.weight_floor) as usize,
+        weight_lent_bytes: pool.weight_lent,
         slack_bytes: layout_span(
             pool.span_base,
             pool.persist_bytes,

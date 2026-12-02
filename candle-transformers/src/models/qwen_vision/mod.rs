@@ -8,7 +8,7 @@
 //! | `tower` | the ViT and merger, from an mmproj GGUF |
 //! | `registry` | rows waiting to be read, by the virtual token ids that name them |
 //! | `rotation` | an image row's Q and K turned by its place in the image (a CUDA kernel) |
-//! | `source` | where a model's tower comes from, and its pack |
+//! | `source` | the mode and verbatim tensors of a tower's pinned pack |
 //! | `wave_images` | what a wave does with the virtual ids it was handed |
 //!
 //! Design: `docs/flash_next_vision.md`; the surface a model plugs into,
@@ -27,5 +27,5 @@ pub use geometry::{image_delta, smart_resize, trunk_axis, Grid};
 pub use registry::{ImageHandle, ImageRows, VIRTUAL_BASE};
 #[cfg(feature = "cuda")]
 pub use rotation::{rotation_tables, ImageRotation, ImageRun, RotationTables};
-pub use source::{VisionTowerSource, VISION_TOWER_MODE};
+pub use source::{VISION_TOWER_MODE, VISION_VERBATIM};
 pub use tower::{VisionInput, VisionTower};
