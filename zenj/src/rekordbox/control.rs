@@ -14,6 +14,7 @@ use tokio::task::spawn_blocking;
 
 use super::mapping::Mapping;
 use super::process::{close, open, refuse_close, running};
+use super::settings::{beside, put, WANTED};
 use crate::events::{Events, Kind};
 use crate::live::Live;
 
@@ -129,6 +130,23 @@ pub fn put_in(mapping: &Mapping, events: &Events) {
             events.push(
                 Kind::Fault,
                 format!("the {} port's mapping was not put in: {e}", mapping.port),
+            );
+        }
+    }
+    // Its preferences too, while it is closed: it writes them as it closes.
+    let file = beside(&mapping.folder);
+    match put(&file, &WANTED) {
+        Ok(changed) if !changed.is_empty() => {
+            events.push(
+                Kind::Rekordbox,
+                format!("rekordbox's preferences set: {}", changed.join(", ")),
+            );
+        }
+        Ok(_) => {}
+        Err(e) => {
+            events.push(
+                Kind::Fault,
+                format!("rekordbox's preferences were not set: {e}"),
             );
         }
     }

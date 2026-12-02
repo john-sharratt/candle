@@ -9,9 +9,17 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The settings file under rekordbox's `%APPDATA%/Pioneer` folder.
-pub fn file(pioneer: &Path) -> PathBuf {
-    pioneer.join("rekordbox6").join("rekordbox3.settings")
+/// What ZenJ has rekordbox open with: its stems on, which the entry loop's
+/// stem mutes need (§5.3).
+pub const WANTED: [(&str, &str); 1] = [("TrackSeparationEnable", "1")];
+
+/// The settings file beside rekordbox's MIDI mappings folder
+/// (`rekordbox6/MidiMappings`).
+pub fn beside(mappings: &Path) -> PathBuf {
+    mappings
+        .parent()
+        .unwrap_or(mappings)
+        .join("rekordbox3.settings")
 }
 
 fn line_of(name: &str) -> String {
@@ -104,6 +112,15 @@ mod tests {
             .ends_with("  </VALUE>\n  <VALUE name=\"LinkEnable\" val=\"1\"/>\n</PROPERTIES>\n"));
         assert_eq!(get(&after, "LinkEnable"), Some("1"));
         assert!(set("<x/>", "A", "1").is_err());
+    }
+
+    #[test]
+    fn the_settings_lie_beside_the_mappings() {
+        let m = Path::new("C:/Users/x/AppData/Roaming/Pioneer/rekordbox6/MidiMappings");
+        assert_eq!(
+            beside(m),
+            Path::new("C:/Users/x/AppData/Roaming/Pioneer/rekordbox6/rekordbox3.settings")
+        );
     }
 
     /// **The file is written only when a value changes**, and says what did.
