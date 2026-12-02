@@ -574,7 +574,9 @@ Automation tree names a few buttons and the browser's column headers but no row,
 - **Worked.** Clicks, the wheel, typed text and keys are real input (`SendInput`, `input`):
   rekordbox's windows act only on input through Windows' input queue — a mouse message posted to
   them is taken and does nothing (tried 2026-12-02 on BlackWorld). The pointer is moved to the
-  point, the button pressed, and the pointer put back, in one batch; text and keys follow a click
+  point and rests there 60 ms, the button is held 40 ms, and the pointer stays 120 ms more before
+  it goes back: rekordbox asks where the pointer is as it handles a click, and a pointer already sent
+  home in the same batch clicked there instead (seen on BlackWorld); text and keys follow a click
   that gives rekordbox the keyboard. Real input lands on whatever window shows at the point, so
   rekordbox's window is brought to the front first, as a click on its taskbar button would (the
   foreground window's input joined for that moment, since a background process is not let take the

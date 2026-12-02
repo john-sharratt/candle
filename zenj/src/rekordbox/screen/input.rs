@@ -1,8 +1,10 @@
 //! rekordbox clicked, scrolled and typed into as a person would (§6.4), by
 //! real input (`SendInput`): rekordbox's windows act only on input that
 //! comes through Windows' input queue — a mouse message posted to one is
-//! taken and does nothing. So the pointer is moved to the point, the button
-//! pressed there, and the pointer put back where it was, in one batch; a key
+//! taken and does nothing. So the pointer is moved to the point and rests
+//! there, the button is pressed and let go, and the pointer stays until
+//! rekordbox has handled the click — it asks where the pointer is as it does,
+//! so a pointer already gone home clicks there — then goes back; a key
 //! goes to rekordbox once a click has given it the keyboard. Real input lands
 //! on whatever window shows at the point, so rekordbox is brought to the front
 //! first, and a point still covered after that is refused.
@@ -219,9 +221,18 @@ mod windows_input {
         }
     }
 
-    /// The moves to screen point (`x`, `y`), `between` done there, and the
-    /// pointer back where it was.
-    fn at(x: i32, y: i32, between: &[INPUT]) -> Result<(), String> {
+    /// How long the pointer rests at the point before the button, so
+    /// rekordbox sees it arrive.
+    const SETTLE: Duration = Duration::from_millis(60);
+    /// How long the button is held.
+    const HELD: Duration = Duration::from_millis(40);
+    /// How long the pointer stays after the button: rekordbox asks where the
+    /// pointer is as it handles a click, so it stays until it has.
+    const HANDLED: Duration = Duration::from_millis(120);
+
+    /// The pointer moved to screen point (`x`, `y`), each of `steps` done
+    /// there in turn with `gap` between, and the pointer back where it was.
+    fn at(x: i32, y: i32, steps: &[INPUT], gap: Duration) -> Result<(), String> {
         let mut was = POINT { x: 0, y: 0 };
         // SAFETY: writes the pointer's position into `was`.
         unsafe { GetCursorPos(&mut was) };
@@ -229,10 +240,21 @@ mod windows_input {
         let place = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
         let (ax, ay) = absolute(x, y, d);
         let (bx, by) = absolute(was.x, was.y, d);
-        let mut all = vec![mouse(ax, ay, 0, place)];
-        all.extend_from_slice(between);
-        all.push(mouse(bx, by, 0, place));
-        send(&all)
+        send(&[mouse(ax, ay, 0, place)])?;
+        thread::sleep(SETTLE);
+        let mut done = Ok(());
+        for (i, s) in steps.iter().enumerate() {
+            if i > 0 {
+                thread::sleep(gap);
+            }
+            done = send(std::slice::from_ref(s));
+            if done.is_err() {
+                break;
+            }
+        }
+        thread::sleep(HANDLED);
+        send(&[mouse(bx, by, 0, place)])?;
+        done
     }
 
     /// A left click at screen point (`x`, `y`) — twice over for `double`.
@@ -246,14 +268,15 @@ mod windows_input {
             true => [press, press].concat(),
             false => press.to_vec(),
         };
-        at(x, y, &presses)
+        at(x, y, &presses, HELD)
     }
 
     /// The wheel turned `notches` at screen point (`x`, `y`): up when
     /// positive.
     pub fn wheel(exe: &str, x: i32, y: i32, notches: i32) -> Result<(), String> {
         raise(exe, x, y)?;
-        at(x, y, &[mouse(0, 0, notches * NOTCH, MOUSEEVENTF_WHEEL)])
+        let turn = [mouse(0, 0, notches * NOTCH, MOUSEEVENTF_WHEEL)];
+        at(x, y, &turn, HELD)
     }
 
     /// `text` typed into the field at screen point (`x`, `y`), clicked first
