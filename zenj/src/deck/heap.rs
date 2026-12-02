@@ -1,0 +1,152 @@
+//! rekordbox's heap searched (`zenj offsets instances|text|refs`): the live
+//! objects of a class, found by its vtable's address in their first word
+//! (`rekordbox::binary::classes`); the places that hold a value — a pointer
+//! to an object, who refers to it; and the places a text sits, UTF-8 or
+//! UTF-16 as Windows code keeps it — a known title, to find the object
+//! holding it. Each hit is said with the object it lies in, the nearest
+//! object start before it that names a class, so a field is known by its
+//! class and offset rather than by an address that changes every run.
+
+use super::memory::Memory;
+use super::rtti::class_of;
+
+/// How much of a region is read at once.
+const CHUNK: usize = 0x10_0000;
+/// How far back from a hit an owning object's start is looked for.
+pub const OWNER_SPAN: usize = 0x800;
+
+/// Every `align`-aligned place in the heap where `needle` lies, at most
+/// `limit` of them.
+fn search(mem: &dyn Memory, needle: &[u8], align: usize, limit: usize) -> Vec<usize> {
+    let mut out = Vec::new();
+    if needle.is_empty() {
+        return out;
+    }
+    let mut buf = vec![0u8; CHUNK + needle.len()];
+    for (start, len) in mem.regions() {
+        let end = start + len;
+        let mut at = start;
+        while at < end {
+            // Each chunk overlaps the next by the needle, so one across the
+            // seam is still found; a region's tail reads short.
+            let n = (CHUNK + needle.len()).min(end - at);
+            if mem.read_into(at, &mut buf[..n]).is_err() {
+                at += CHUNK;
+                continue;
+            }
+            let mut i = 0;
+            while i + needle.len() <= n && i < CHUNK {
+                if buf[i..i + needle.len()] == *needle {
+                    out.push(at + i);
+                    if out.len() >= limit {
+                        return out;
+                    }
+                }
+                i += align;
+            }
+            at += CHUNK;
+        }
+    }
+    out
+}
+
+/// The heap's 8-aligned words holding `value`: the objects of a class when
+/// it is a vtable's address, the referrers of an object when it is one's.
+pub fn words(mem: &dyn Memory, value: u64, limit: usize) -> Vec<usize> {
+    search(mem, &value.to_le_bytes(), 8, limit)
+}
+
+/// How a text was found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Encoding {
+    Utf8,
+    Utf16,
+}
+
+/// The heap's places holding `text`, UTF-8 or UTF-16 little-endian.
+pub fn text(mem: &dyn Memory, text: &str, limit: usize) -> Vec<(usize, Encoding)> {
+    let mut out: Vec<(usize, Encoding)> = search(mem, text.as_bytes(), 1, limit)
+        .into_iter()
+        .map(|a| (a, Encoding::Utf8))
+        .collect();
+    let wide: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    out.extend(
+        search(mem, &wide, 2, limit)
+            .into_iter()
+            .map(|a| (a, Encoding::Utf16)),
+    );
+    out.sort();
+    out.truncate(limit);
+    out
+}
+
+/// The object `at` lies in: the nearest 8-aligned start at or before it,
+/// within [`OWNER_SPAN`], whose first word is a vtable naming a class; that
+/// start, its class, and `at`'s offset into it.
+pub fn owner(mem: &dyn Memory, at: usize) -> Option<(usize, String, usize)> {
+    let top = at - at % 8;
+    (0..=OWNER_SPAN / 8).find_map(|i| {
+        let start = top.checked_sub(i * 8)?;
+        class_of(mem, start).map(|c| (start, c, at - start))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::deck::memory::fake::Image;
+    use crate::deck::rtti::build::object;
+
+    const BASE: usize = 0x1_4000_0000;
+    const VT: usize = 0x1_4500_0010;
+
+    /// Two `db::RowDataTrack` objects on the heap, the second holding the
+    /// title "The Pact" in UTF-16 at +0x40, and a third word elsewhere
+    /// pointing at the first.
+    fn heap() -> Image {
+        let mut m = Image::at(BASE);
+        object(
+            &mut m,
+            ".?AVRowDataTrack@db@@",
+            0x700_0000,
+            0x1_4600_0000,
+            VT,
+            0x2000_0000,
+        );
+        let mut second = vec![0u8; 0x80];
+        second[..8].copy_from_slice(&(VT as u64).to_le_bytes());
+        let title: Vec<u8> = "The Pact"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        second[0x40..0x40 + title.len()].copy_from_slice(&title);
+        m.write(0x2000_1000, &second);
+        m.pointer(0x2000_2000, 0x2000_0000);
+        m
+    }
+
+    /// **A class's objects are the words holding its vtable**; an object's
+    /// referrers are the words holding its address; a limit stops the walk.
+    #[test]
+    fn objects_and_referrers_are_words() {
+        let m = heap();
+        assert_eq!(words(&m, VT as u64, 10), vec![0x2000_0000, 0x2000_1000]);
+        assert_eq!(words(&m, VT as u64, 1), vec![0x2000_0000]);
+        assert_eq!(words(&m, 0x2000_0000, 10), vec![0x2000_2000]);
+    }
+
+    /// **A text is found as Windows keeps it, and said with the object it
+    /// lies in and where**: "The Pact" in UTF-16 at +0x40 of the second row.
+    #[test]
+    fn a_text_is_found_in_its_object() {
+        let m = heap();
+        let hits = text(&m, "The Pact", 10);
+        assert_eq!(hits, vec![(0x2000_1040, Encoding::Utf16)]);
+        assert_eq!(
+            owner(&m, hits[0].0),
+            Some((0x2000_1000, "db::RowDataTrack".into(), 0x40))
+        );
+        assert!(text(&m, "Absent", 10).is_empty());
+        assert_eq!(owner(&m, 0x2000_2000), None, "no object before it");
+    }
+}

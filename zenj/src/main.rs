@@ -56,6 +56,7 @@ use zenj::conductor::{Command, Conductor, State as ConductorState};
 use zenj::config::Config;
 use zenj::control::Control;
 use zenj::deck::find::{data_areas, find};
+use zenj::deck::heap;
 use zenj::deck::lamps::{Feedback, Outputs};
 use zenj::deck::map::{fields, map};
 use zenj::deck::memory::{Memory as _, Process as MemProcess};
@@ -82,6 +83,7 @@ use zenj::oauth::{login, Account};
 use zenj::presence;
 use zenj::rekordbox::analyse as read_analysis;
 use zenj::rekordbox::anlz::sections;
+use zenj::rekordbox::binary::classes::classes;
 use zenj::rekordbox::binary::explain::explain;
 use zenj::rekordbox::binary::sign::sign_block;
 use zenj::rekordbox::binary::{offsets_for, Pe};
@@ -178,6 +180,32 @@ enum OffsetsCmd {
         times: usize,
         #[arg(long, default_value_t = 1)]
         depth: usize,
+    },
+    /// Every C++ class of rekordbox's executable whose name holds
+    /// `pattern`, with its vtables' RVAs and their offsets into an object.
+    Classes { pattern: String },
+    /// The live objects of each class whose name holds `pattern` (rekordbox
+    /// running), at most `limit` a class, each laid out `depth` deep.
+    Instances {
+        pattern: String,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+        #[arg(long, default_value_t = 0)]
+        depth: usize,
+    },
+    /// Where rekordbox's heap holds `text`, UTF-8 or UTF-16, each with the
+    /// object it lies in, and who points at the text.
+    Text {
+        text: String,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Who in rekordbox's heap points at `address` (hex), each with the
+    /// object it lies in.
+    Refs {
+        address: String,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
     },
 }
 
@@ -372,6 +400,55 @@ fn offsets_cmd(config: &Config, cmd: OffsetsCmd) -> anyhow::Result<()> {
             let process = MemProcess::open(EXE).map_err(|e| anyhow!(e.to_string()))?;
             map(&process, &off)
         }
+        OffsetsCmd::Classes { pattern } => classes(&executable(config)?, &pattern)
+            .into_iter()
+            .map(|c| format!("{} vtable {:08X} offset {:X}", c.name, c.vtable, c.offset))
+            .collect(),
+        OffsetsCmd::Instances {
+            pattern,
+            limit,
+            depth,
+        } => {
+            let process = MemProcess::open(EXE).map_err(|e| anyhow!(e.to_string()))?;
+            let mut lines = Vec::new();
+            for c in classes(&executable(config)?, &pattern)
+                .into_iter()
+                .filter(|c| c.offset == 0)
+            {
+                let vt = process.base() as u64 + u64::from(c.vtable);
+                let found = heap::words(&process, vt, limit);
+                lines.push(format!(
+                    "{} (vtable {vt:#x}): {} found",
+                    c.name,
+                    found.len()
+                ));
+                for o in found {
+                    lines.push(format!("  object {o:#x}"));
+                    fields(&process, o, depth, 2, &mut BTreeSet::new(), &mut lines);
+                }
+            }
+            lines
+        }
+        OffsetsCmd::Text { text, limit } => {
+            let process = MemProcess::open(EXE).map_err(|e| anyhow!(e.to_string()))?;
+            let mut lines = Vec::new();
+            for (at, enc) in heap::text(&process, &text, limit) {
+                lines.push(format!("{at:#x} {enc:?} {}", owner_line(&process, at)));
+                for r in heap::words(&process, at as u64, 5) {
+                    lines.push(format!("  ← {r:#x} {}", owner_line(&process, r)));
+                }
+            }
+            lines
+        }
+        OffsetsCmd::Refs { address, limit } => {
+            let process = MemProcess::open(EXE).map_err(|e| anyhow!(e.to_string()))?;
+            let target = u64::from_str_radix(address.trim_start_matches("0x"), 16)
+                .map_err(|e| anyhow!("{address} is no hex address: {e}"))?;
+            heap::words(&process, target, limit)
+                .into_iter()
+                .map(|r| format!("{r:#x} {}", owner_line(&process, r)))
+                .collect()
+        }
         OffsetsCmd::Find { pattern, depth } => {
             let process = MemProcess::open(EXE).map_err(|e| anyhow!(e.to_string()))?;
             let pe = executable(config)?;
@@ -430,6 +507,14 @@ fn offsets_cmd(config: &Config, cmd: OffsetsCmd) -> anyhow::Result<()> {
         writeln!(out, "{l}")?;
     }
     Ok(())
+}
+
+/// The object `at` lies in, as `in <class> +<offset> (object <start>)`.
+fn owner_line(mem: &MemProcess, at: usize) -> String {
+    match heap::owner(mem, at) {
+        Some((start, class, off)) => format!("in {class} +{off:X} (object {start:#x})"),
+        None => "in no object with a class".into(),
+    }
 }
 
 /// `zenj link`: the Link session, said once a second.

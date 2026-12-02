@@ -93,6 +93,8 @@ windows-sys  = { version = "0.59", features = [
     "Win32_Foundation",
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
+    # rekordbox's heap walked for its objects (`deck::heap`).
+    "Win32_System_Memory",
     "Win32_System_Threading",
     # rekordbox asked to close through its windows (`rekordbox::process`).
     "Win32_UI_WindowsAndMessaging",

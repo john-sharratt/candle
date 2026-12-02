@@ -668,6 +668,18 @@ says which pane the encoder moves — the panes' words at +E8 traded a 0x100 bit
 but showed none on the source strip while it held the encoder — and no field stepped by one with the
 tree's selection or the list's cursor. So the browser is read and moved on the screen alone (§6.2).
 
+What else rekordbox keeps — every deck's full state, the playlists, the selected row — is mapped by
+class, so the map holds across releases. MSVC's run-time type information names each C++ class with
+virtual functions and links the name to its objects' vtables: `zenj offsets classes <pattern>` lists
+every class of the executable whose name holds the pattern with its vtables
+(`rekordbox::binary::classes`, by name, never by address); `offsets instances <pattern>` finds the
+live objects of those classes on rekordbox's heap by the vtable in their first word and lays them out
+(`deck::heap`); `offsets text <words>` finds where the heap holds a known text — a title on a deck —
+in UTF-8 or UTF-16, with the object and field it lies in and who points at it; and `offsets refs
+<address>` who points at an object. A field is then recorded by its class, its offset and the shape
+of what it holds — a pointer to an object of a named class, a string — so a release that moves it is
+caught by the shape not holding, and the field found again in the same object by its shape.
+
 The screen is worked only while it is there: before every picture and every input zenj checks that
 its Windows session is connected and unlocked, and its input desktop its own, not the sign-in
 screen's (`screen::session`). A session whose remote connection dropped is not drawn — Windows hands
