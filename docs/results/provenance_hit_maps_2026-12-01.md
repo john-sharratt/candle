@@ -7,7 +7,8 @@ them noise. This records the measurements made while redesigning its score norma
 - what dropping common probe tokens does;
 - what a real hit and a spurious one look like token by token.
 
-The last measurement asks whether the scan should match tokens in order (§5).
+The last measurement asks whether the scan should match tokens in order (§5). §7 repeats the
+attention measurement on version-2 captures, against the knowledge base a depth-2 ingest holds.
 
 The data are BlackWorld's substrate (10,596 code-reading files, 18,508 sections) scanned on its
 GPU gallery by the daemon at build 5919 (`86ab62c46`).
@@ -527,7 +528,108 @@ The learnings across this document, `provenance_rerank_2026-12-01.md` and
   calibration drops its tokens, so the text behind a match on it cannot be read. A calibration
   keeps its tokens only, not its K/V.
 
-## 7. Reproduction
+## 7. Version 2: real attention over the depth-2 knowledge base, 2026-12-02
+
+The first measurement on version-2 data. BlackWorld's substrate was wiped for the version-2
+switch and re-ingested at `max_depth: 2`: each repository's root files and the files one folder
+below them, **390 files in 785 sections, 2.82 M tokens**.
+
+**The questions** (`zend/examples/dependency_battery/battery_depth2.yaml`, e01–e16). Sixteen
+held-out questions, each answered by one file that ingest sealed: fifteen documents under
+`candle/docs/` and `candle/host/machines.yaml`. None uses its answer file's title words, so a
+hit cannot be word overlap. Every expected item was read from the file.
+
+**The captures** (`provenance_gates capture-q`). Each question was put to the live daemon's
+`probe-q` route on BlackWorld: prefilled as a chat's opening, the reasoning decoded after it.
+Each capture holds every token's raw R16 Q and K at all 12 capture layers, and the turn's
+version-2 signature records with their scales. The questions run 30–49 tokens.
+
+**The read** (`provenance_gates attend`). Each question's tokens attend to every key of every
+section of all 390 files, at the three signed layers (L15, L43, L47, KV layers 3, 10 and 11),
+the keys read from the log and decoded on the host. The softmax for each query token and
+layer-head runs over the whole knowledge base, 2.8 M keys. Each question attends twice:
+- with its **raw Q**;
+- with its **signature Q**: its own 256-byte records rebuilt as Q, each place's sign doubled by
+  its level bit and times its head's scale (`G · r`), at the kernel-order dim the place names.
+  Nothing of the raw Q is used.
+
+A file is read three ways: the attention **mass** it draws, its mass **per key** (its
+log-sum-exp less `ln T`, free of its length), and its **hardest key**. Each is read at five
+temperatures (×1–×16 on `1/√d`), over five layer sets, with each query token's value
+aggregated by mean, top 3 or top 1, raw or standardised per token across the files. That is
+330 readings a query. The whole pass, 16 questions × 2 queries over 2.8 M keys, took 28 s on
+BlackWorld's CPU, most of it reading the keys.
+
+### 7.1 The answer is found
+
+The best readings over the 16 questions, among all 390 files:
+
+| Query | Best reading | Top 1 | Top 5 | Top 10 | MRR |
+|---|---|---|---|---|---|
+| Raw Q | per key, ×16, all three layers, z-mean | **14** | **16** | 16 | 0.917 |
+| Raw Q | per key, ×16, all three layers, mean | 14 | 16 | 16 | 0.911 |
+| Raw Q | mass, ×16, all three layers, mean | 12 | 16 | 16 | 0.875 |
+| Signature Q | per key, ×8, all three layers, mean | **13** | 15 | 16 | 0.881 |
+| Signature Q | per key, ×8, L43 + L47, mean | 12 | 15 | 16 | 0.841 |
+
+The misses, under each query's best reading:
+
+| Question | Raw Q | Signature Q | The file above it |
+|---|---|---|---|
+| e06 — where the speech models stand on the card | 3 | 2 | `npcd_discord_voice.md`, the same models' own design |
+| e11 — how a prompt group's budget is divided | 1 | 2 | `continuous_fair_waves.md` |
+| e13 — a one-word edit from claude.ai | 3 | 10 | `yenbot_preview.md` / `zen_tool_reach.md` |
+
+### 7.2 What it establishes
+
+1. **Attention over the content's keys finds a file among a whole knowledge base**: the raw Q
+   puts the answer first on 14 of 16 questions and in the top 5 on every one, with no phase 1
+   in front of it.
+2. **The 256-byte signature keeps nearly all of it.** Rebuilt as Q from its signs, levels and
+   scales alone, it puts the answer first on 13 of 16 and in the top 5 on 15. The signature is
+   enough to be the query side of phase 2.
+3. **Per key, at a sharp temperature, is the reading.** Mass leans on a file's length: under
+   the reading that won on e01 alone (mass ×2, top 3) the answer is first on 6 of 16, and one
+   broad document, `zenj.md`, stands above it on five. Per key at ×1 puts no answer first: a
+   soft softmax spreads over every key. Per key at ×8–×16 is the hard attention item 8 of §6 named,
+   now over every file rather than a phase-1 pool.
+4. **The three layers together beat any one.** Under the best raw reading, L15 alone puts 9
+   answers first, L43 8, L47 9; all three 14. The mean over every query token wins here, where
+   the battery's code questions wanted the top few (attention §3): these questions are prose
+   about prose, and every token of them is about the answer.
+5. **The misses are near ones.** Each wrong file above an answer is its closest neighbour in the
+   repository, not noise.
+
+**Caveat.** The sixteen questions were chosen to have one clear answer file, and the readings
+are chosen and scored on the same questions. A wider set will read lower. These questions are
+documents asked in prose; the battery's code questions, which this depth does not hold, are
+the harder test.
+
+**Next.** The same captures run the other way (§6 of `docs/provenance_selection_v2.md`, reverse
+attention): each section's stored signature queries against the question's captured K. That
+reads no K from the log, which is the direction production runs.
+
+## 8. Reproduction
+
+The version-1 commands below were removed with the version-2 switch (`d1b906b13`), with the
+scorer they read signatures through. §7's are the version-2 harness:
+
+```bash
+# §7: capture each question's Q, K and signatures, then attend over the knowledge base
+cargo run -p candle-conversation --release --example provenance_gates -- \
+  capture-q target/provenance-sample/captured-v2 \
+  zend/examples/dependency_battery/battery_depth2.yaml \
+  --daemon http://192.168.1.2:8081 --node 8f493d302853e184
+cargo run -p candle-conversation --release --example provenance_gates -- \
+  attend target/provenance-sample/captured-v2 \
+  zend/examples/dependency_battery/battery_depth2.yaml D:/prog \
+  target/provenance-sample/attend_v2.csv
+```
+
+`attend` prints each question's best readings and the files above the answer, then each query's
+best readings over every question; the CSV holds every reading's rank on every question.
+
+The version-1 commands of §2–§5:
 
 ```bash
 # held-out battery sample (probes are cached under target/provenance-probe-cache)
