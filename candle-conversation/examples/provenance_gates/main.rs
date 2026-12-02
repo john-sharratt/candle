@@ -15,6 +15,9 @@
 //! - **Reverse attention** (`reverse`): every section's stored signatures,
 //!   rebuilt as Q, attending to each captured question's K
 //!   (`docs/provenance_selection_v2.md` §6).
+//! - **Hit maps** (`hit-map`): a captured question against its answer file's
+//!   best section, token by token at each signed layer, raw and phase-lock
+//!   filtered, drawn as PNGs.
 //!
 //! Run, from the repository root:
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
@@ -27,6 +30,8 @@
 //!     attend <dir> <questions.yaml> <workspace> [out.csv]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     reverse <dir> <questions.yaml> <workspace> [out.csv]
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     hit-map <dir> <questions.yaml> <workspace> <out dir> [question id...]
 //!
 //! A questions file is the dependency battery's shape: `questions:` of `id`,
 //! `question` and the answer `files`.
@@ -37,6 +42,7 @@ mod battery;
 mod capture_q;
 mod captured;
 mod daemon;
+mod hit_map;
 mod key_reads;
 mod q_stats;
 mod queries;
@@ -123,6 +129,12 @@ fn main() -> anyhow::Result<()> {
             );
             attend::run(workspace, &dir, questions, &out)
         }
+        "hit-map" => {
+            let questions = Path::new(arg(&args, 2, "the questions file")?);
+            let workspace = Path::new(arg(&args, 3, "the workspace")?);
+            let out = Path::new(arg(&args, 4, "the output directory")?);
+            hit_map::run(workspace, &dir, questions, out, &args[5..])
+        }
         "reverse" => {
             let questions = Path::new(arg(&args, 2, "the questions file")?);
             let workspace = Path::new(arg(&args, 3, "the workspace")?);
@@ -135,7 +147,7 @@ fn main() -> anyhow::Result<()> {
         }
         other => {
             anyhow::bail!(
-                "unknown command `{other}`: capture-q, q-stats, sig-params, attend or reverse"
+                "unknown command `{other}`: capture-q, q-stats, sig-params, attend, reverse or hit-map"
             )
         }
     }
