@@ -36,6 +36,7 @@ pub mod probe_windows;
 pub mod raw_store;
 pub mod scan;
 pub mod selection;
+pub mod sig_v2;
 pub mod sig_window;
 pub mod vote_law;
 pub mod wide_sig;

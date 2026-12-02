@@ -98,8 +98,10 @@ At the opening only the question window exists. Phase 2 reads the **question win
 
 For each probe token and signature layer, the Q and the K of the layer's two KV heads (the first
 Q head of each KV group, as the R16 capture holds it) are captured as **int8 rows with one scale
-per (token, layer)**:
-- `scale = max|x| / 127` over the layer's ordinary dims, the model's massive dims left out;
+per (token, layer, head)**:
+- `scale = max|x| / 127` over the head's ordinary dims, the model's massive dims left out;
+- a scale a head, as the record stores a scale a head (`docs/provenance_signature_v2.md` §2),
+  so a stored probe carries its record's scales exactly and every scaled reading is per head;
 - `x₈ = round(x / scale)`, clamped to ±127, so a massive dim saturates.
 
 The massive dims are a list in the model's provenance parameters, beside its dim order: the dims
@@ -154,11 +156,12 @@ one phase 1 keeps.
 - **Shape:** `acc_l` as above, no scales. The level bits still weight the dims that dominate the
   token, which is where the two-level gain was measured (attention §5.4). Loudness is left to the
   normaliser: a token whose Q is large everywhere cannot win by magnitude.
-- **Scaled, on both sides:** `x_l = scale_{i,l} · G_t · Σ_h r_{l,h,t} · acc_{l,h}`. Each head's
+- **Scaled, on both sides:** `x_l = Σ_h scale_{i,l,h} · G_t · r_{l,h,t} · acc_{l,h}`. Each head's
   scale is the signature's own (`docs/provenance_signature_v2.md` §2), so the K-loop splits at
   the head boundary, as it does for reverse attention.
-  - The probe token's scale is a constant per row, so it leaves a row's ranking of cases
-    unchanged. It weighs the row's vote in the tally: a large-Q probe token counts for more.
+  - The probe token's scales are constants of its row, so they leave a row's ranking of cases
+    nearly unchanged (exactly so when its two heads' scales are equal). They weigh the row's
+    vote in the tally: a large-Q probe token counts for more.
   - The gallery token's scales change which token of a case is its best.
   - This is the scaled-max epilogue of reverse attention (§9.3) feeding the vote epilogue's
     statistics in float. One multiply per pair.
@@ -323,7 +326,7 @@ Nothing is read from disk: the queries are the resident gallery.
 
 For a content token `t` (query) and a question token `j` (key), at layer `l` and KV head `h`:
 
-`x(t, j, l, h) = G_t · r_{l,h,t} · scale_{j,l} · Σ_d (1 + L_{t,l,g(d)}) · s_{t,l,h,d} · k₈[j, l, h, d] / √256`.
+`x(t, j, l, h) = G_t · r_{l,h,t} · scale_{j,l,h} · Σ_d (1 + L_{t,l,g(d)}) · s_{t,l,h,d} · k₈[j, l, h, d] / √256`.
 
 - This is §4.2's int8 MMA with the question's K in place of its Q.
 - It splits its K-loop at the head boundary, so each head's 256 dims accumulate apart: attention

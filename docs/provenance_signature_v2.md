@@ -137,8 +137,8 @@ applied in the epilogue. How the readings make a selection is
   unpacked from 2 bits a dim instead of 1, in the same once-per-chunk expansion, and the
   tensor-core work is unchanged.
 - **The probe side is int8 at full resolution.** Only the gallery is stored. A live probe's Q
-  (or K) is quantised to int8 with one scale per (token, layer). A stored probe is expanded to
-  its {−2, −1, 1, 2} values.
+  (or K) is quantised to int8 with one scale per (token, layer, head). A stored probe is
+  expanded to its {−2, −1, 1, 2} values with its record's head scales.
 - **One accumulator per layer.** The scan's group axis becomes the layer axis, so `acc_l` comes
   from the same pass with no change to the grid. Layers combine with the scorer's weights `w_l`,
   so L15 is not averaged down by L43/L47 (§5.3 of the results).

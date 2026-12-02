@@ -231,6 +231,7 @@ mod rules;
 mod sample_gate;
 mod scan_attend;
 mod scan_loop;
+mod sig_params;
 mod stats;
 mod sweep;
 mod thinking_gate;
@@ -340,6 +341,15 @@ fn main() -> anyhow::Result<()> {
                 .unwrap_or("target/provenance-sample/captured-q"),
         );
         return q_stats::run(&dir);
+    }
+    // The signature order from captured Q reads only the captures.
+    if command == "sig-params" {
+        let dir = PathBuf::from(
+            args.get(2)
+                .map(String::as_str)
+                .unwrap_or("target/provenance-sample/captured-q"),
+        );
+        return sig_params::run(&dir);
     }
 
     let t = Instant::now();
