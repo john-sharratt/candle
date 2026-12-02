@@ -1,0 +1,396 @@
+//! rekordbox's browser as one reading of the screen shows it (§6.4): the
+//! tree of sources and playlists on the left, the open list's title, and its
+//! rows under the column headers. The list is told from the tree by its
+//! column headers — `#`, `Preview`, `Track Title`, … — whose leftmost lies
+//! right of every tree item; a row's words fall under the header whose column
+//! they start in.
+
+use super::super::ocr::{union, Line, Read, Word};
+use super::super::pixels::Rect;
+
+/// The list's column headers rekordbox draws, as they read.
+pub const HEADERS: [&str; 13] = [
+    "#",
+    "Preview",
+    "Artwork",
+    "Track Title",
+    "Artist",
+    "Album",
+    "Genre",
+    "BPM",
+    "Rating",
+    "Time",
+    "Key",
+    "Grouping",
+    "Date Added",
+];
+
+/// How far left of the leftmost column header the list begins.
+const LIST_MARGIN: i32 = 100;
+/// Words this close in height are on one row.
+const ROW_SLACK: i32 = 5;
+
+/// `s` as names are compared: lower case, letters and digits alone.
+pub fn plain(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// One column header and where its column begins.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Column {
+    pub name: &'static str,
+    pub x: i32,
+}
+
+/// One row of the open list: its words by column.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub y: i32,
+    pub title: String,
+    pub artist: String,
+    pub bpm: String,
+    pub time: String,
+    /// Where its title is, to click.
+    pub at: Rect,
+}
+
+/// The browser as one reading shows it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Browser {
+    /// The tree's lines, top to bottom.
+    pub tree: Vec<Line>,
+    /// The open list's title line: `NYE 2027 (38 Tracks)`, or a source's name.
+    pub title: Option<Line>,
+    pub columns: Vec<Column>,
+    pub rows: Vec<Row>,
+    /// Where the list begins: right of every tree item.
+    pub list_left: i32,
+}
+
+/// The headers no tree item is named: where the list begins is told by them,
+/// since the collection's tree holds items named `Genre`, `Artist`, `Album`
+/// and `Date Added`, at the headers' height.
+const LIST_ONLY: [&str; 4] = ["#", "Preview", "Artwork", "Track Title"];
+
+/// The column headers' line: the one holding the most of them, those left of
+/// the first that only the list has dropped as the tree's.
+fn header_line(read: &Read) -> Option<(&Line, Vec<Column>)> {
+    read.lines
+        .iter()
+        .map(|l| {
+            let mut c = columns_in(read, l.at.y);
+            let anchor = c
+                .iter()
+                .filter(|c| LIST_ONLY.contains(&c.name))
+                .map(|c| c.x)
+                .min();
+            match anchor {
+                Some(a) => c.retain(|c| c.x >= a - 10),
+                None => c.clear(),
+            }
+            // Each header once, its leftmost left of the tree's dropped.
+            let mut seen = Vec::new();
+            c.retain(|c| match seen.contains(&c.name) {
+                true => false,
+                false => {
+                    seen.push(c.name);
+                    true
+                }
+            });
+            (l, c)
+        })
+        .filter(|(_, c)| c.len() >= 3)
+        .max_by_key(|(_, c)| c.len())
+}
+
+/// The headers read at height `y`, by where each begins.
+fn columns_in(read: &Read, y: i32) -> Vec<Column> {
+    let mut out = Vec::new();
+    for l in read
+        .lines
+        .iter()
+        .filter(|l| (l.at.y - y).abs() <= ROW_SLACK)
+    {
+        // `#` has no letter or digit to compare: it is its word.
+        if let Some(w) = l.words.iter().find(|w| w.text.trim() == "#") {
+            out.push(Column {
+                name: "#",
+                x: w.at.x,
+            });
+        }
+        for name in HEADERS.into_iter().filter(|n| *n != "#") {
+            for r in (Read {
+                lines: vec![l.clone()],
+            })
+            .find(name)
+            {
+                out.push(Column { name, x: r.x });
+            }
+        }
+    }
+    out.sort_by_key(|c| c.x);
+    out
+}
+
+/// The column a word at `x` falls in: the last header beginning at or left of
+/// it, with a little slack for a centred number.
+fn column_at(columns: &[Column], x: i32) -> Option<&'static str> {
+    columns.iter().rev().find(|c| x + 12 >= c.x).map(|c| c.name)
+}
+
+impl Browser {
+    /// The browser in `read`.
+    pub fn of(read: &Read) -> Browser {
+        let Some((header, columns)) = header_line(read) else {
+            return Browser {
+                tree: read.lines.clone(),
+                ..Browser::default()
+            };
+        };
+        let head_y = header.at.y;
+        let list_left = columns.first().map_or(0, |c| c.x) - LIST_MARGIN;
+        let tree: Vec<Line> = read
+            .lines
+            .iter()
+            .filter(|l| l.at.x + l.at.w <= list_left)
+            .cloned()
+            .collect();
+        let title = read
+            .lines
+            .iter()
+            .filter(|l| l.at.x >= list_left && l.at.y < head_y - ROW_SLACK && l.at.y > head_y - 60)
+            .min_by_key(|l| l.at.x)
+            .cloned();
+        // Every word right of the tree and below the headers, by row.
+        let mut words: Vec<&Word> = read
+            .lines
+            .iter()
+            .flat_map(|l| l.words.iter())
+            .filter(|w| w.at.x >= list_left && w.at.y > head_y + ROW_SLACK)
+            .collect();
+        words.sort_by_key(|w| (w.at.y, w.at.x));
+        let mut rows: Vec<Vec<&Word>> = Vec::new();
+        for w in words {
+            match rows.last_mut() {
+                Some(r) if (r[0].at.y - w.at.y).abs() <= ROW_SLACK => r.push(w),
+                _ => rows.push(vec![w]),
+            }
+        }
+        let rows = rows
+            .into_iter()
+            .filter_map(|ws| {
+                let cell = |name: &str| -> (String, Vec<Rect>) {
+                    let mut ws: Vec<&&Word> = ws
+                        .iter()
+                        .filter(|w| column_at(&columns, w.at.x) == Some(name))
+                        .collect();
+                    ws.sort_by_key(|w| w.at.x);
+                    (
+                        ws.iter()
+                            .map(|w| w.text.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" "),
+                        ws.iter().map(|w| w.at).collect(),
+                    )
+                };
+                let (title, boxes) = cell("Track Title");
+                (!title.is_empty()).then(|| Row {
+                    y: ws[0].at.y,
+                    title,
+                    artist: cell("Artist").0,
+                    bpm: cell("BPM").0,
+                    time: cell("Time").0,
+                    at: union(&boxes),
+                })
+            })
+            .collect();
+        Browser {
+            tree,
+            title,
+            columns,
+            rows,
+            list_left,
+        }
+    }
+
+    /// The tree line that is `name` alone — a source's root, `▼ Spotify`
+    /// read as `V Spotify`, counted as its name — or else holds it as a
+    /// whole line, top to bottom.
+    pub fn item(&self, name: &str) -> Option<&Line> {
+        let want = plain(name);
+        let bare = |l: &Line| {
+            let t = l.text.trim();
+            let t = t
+                .strip_prefix("V ")
+                .or_else(|| t.strip_prefix("> "))
+                .or_else(|| t.strip_prefix("▼ "))
+                .or_else(|| t.strip_prefix("▶ "))
+                .unwrap_or(t);
+            plain(t)
+        };
+        self.tree.iter().find(|l| bare(l) == want)
+    }
+
+    /// The open list's name and how many tracks it says it holds, from its
+    /// title `NAME (N Tracks)`.
+    pub fn open(&self) -> Option<(String, Option<u32>)> {
+        let t = self.title.as_ref()?.text.trim();
+        match t.rsplit_once('(') {
+            Some((name, rest)) if rest.to_lowercase().contains("track") => {
+                let n = rest
+                    .chars()
+                    .filter(char::is_ascii_digit)
+                    .collect::<String>();
+                Some((name.trim().to_string(), n.parse().ok()))
+            }
+            _ => Some((t.to_string(), None)),
+        }
+    }
+
+    /// The row whose title is `title`, its artist `artist` when given.
+    pub fn row(&self, title: &str, artist: Option<&str>) -> Option<&Row> {
+        let (t, a) = (plain(title), artist.map(plain));
+        self.rows.iter().find(|r| {
+            plain(&r.title) == t && a.as_ref().is_none_or(|a| plain(&r.artist).starts_with(a))
+        })
+    }
+}
+
+#[cfg(test)]
+pub mod fixture {
+    //! Readings as Windows' OCR gave them on BlackWorld's rekordbox.
+
+    use super::super::super::ocr::{union, Line, Read, Word};
+    use super::super::super::pixels::Rect;
+
+    /// A line of words, each `(text, x, y, w)`, ten pixels high.
+    pub fn line(words: &[(&str, i32, i32, i32)]) -> Line {
+        let words: Vec<Word> = words
+            .iter()
+            .map(|&(t, x, y, w)| Word {
+                text: t.into(),
+                at: Rect::new(x, y, w, 10),
+            })
+            .collect();
+        Line {
+            text: words
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" "),
+            at: union(&words.iter().map(|w| w.at).collect::<Vec<_>>()),
+            words,
+        }
+    }
+
+    /// The collection open, as read 2026-12-02: the tree — its `Date Added`
+    /// at the headers' height — the title, the headers and three rows.
+    pub fn collection() -> Read {
+        Read {
+            lines: vec![
+                line(&[("Collection", 62, 594, 58)]),
+                line(&[("All", 64, 613, 14)]),
+                line(&[("Date", 65, 635, 30), ("Added", 98, 635, 38)]),
+                line(&[("Genre", 64, 658, 37)]),
+                line(&[("Date", 2015, 639, 30), ("Added", 2048, 639, 38)]),
+                line(&[
+                    ("Collection", 481, 614, 70),
+                    ("(32", 555, 614, 20),
+                    ("Tracks)", 578, 614, 40),
+                ]),
+                line(&[("Preview", 552, 639, 47)]),
+                line(&[("Artwork", 801, 639, 46)]),
+                line(&[("Track", 902, 639, 30), ("Title", 935, 639, 27)]),
+                line(&[("Artist", 1061, 639, 31)]),
+                line(&[("BPM", 1542, 639, 28)]),
+                line(&[("Time", 1754, 639, 29)]),
+                line(&[("Techno", 899, 658, 40), ("1", 943, 658, 8)]),
+                line(&[("rekordbox", 1060, 658, 59)]),
+                line(&[("136.00", 1587, 658, 39)]),
+                line(&[("00:01", 1806, 658, 31)]),
+                line(&[("HORN", 900, 1033, 38)]),
+                line(&[("HORN", 900, 1052, 38)]),
+                line(&[
+                    ("Demo", 900, 1070, 35),
+                    ("Track", 938, 1070, 30),
+                    ("2", 972, 1070, 8),
+                ]),
+                line(&[("Loopmasters", 1060, 1070, 76)]),
+                line(&[("120.00", 1587, 1070, 39)]),
+                line(&[("0208", 1806, 1070, 33)]),
+            ],
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixture::{collection, line};
+    use super::*;
+
+    /// **The collection reads to its tree, its title and its rows**: the
+    /// tree's three items left of the list, `Collection (32 Tracks)`, and
+    /// each row's title, artist, tempo and time under their headers.
+    #[test]
+    fn the_collection_reads_to_its_tree_title_and_rows() {
+        let b = Browser::of(&collection());
+        assert_eq!(
+            b.tree.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(),
+            ["Collection", "All", "Date Added", "Genre"]
+        );
+        assert_eq!(
+            b.columns.last().map(|c| (c.name, c.x)),
+            Some(("Date Added", 2015)),
+            "the list's Date Added, not the tree's"
+        );
+        assert_eq!(b.open(), Some(("Collection".into(), Some(32))));
+        assert_eq!(b.list_left, 452);
+        let t: Vec<(&str, &str, &str)> = b
+            .rows
+            .iter()
+            .map(|r| (r.title.as_str(), r.artist.as_str(), r.bpm.as_str()))
+            .collect();
+        assert_eq!(
+            t,
+            [
+                ("Techno 1", "rekordbox", "136.00"),
+                ("HORN", "", ""),
+                ("HORN", "", ""),
+                ("Demo Track 2", "Loopmasters", "120.00")
+            ]
+        );
+        let demo = b.row("demo track 2", Some("Loopmasters")).unwrap();
+        assert_eq!((demo.at.x, demo.at.y), (900, 1070));
+        assert_eq!(b.row("Demo Track 9", None), None);
+    }
+
+    /// **A tree item is its whole line**: `V Spotify` is the Spotify root,
+    /// and `Collection` is not found in `My Collection`.
+    #[test]
+    fn a_tree_item_is_its_whole_line() {
+        let b = Browser {
+            tree: vec![
+                line(&[("V", 69, 625, 8), ("Spotify", 80, 625, 51)]),
+                line(&[("My", 134, 675, 20), ("Collection", 158, 675, 60)]),
+            ],
+            ..Browser::default()
+        };
+        assert_eq!(b.item("Spotify").map(|l| l.at.y), Some(625));
+        assert!(b.item("Collection").is_none());
+        assert_eq!(b.item("my collection").map(|l| l.at.y), Some(675));
+    }
+
+    /// **No headers, no list**: every line is the tree's.
+    #[test]
+    fn no_headers_no_list() {
+        let read = Read {
+            lines: vec![line(&[("Tidal", 90, 600, 30)])],
+        };
+        let b = Browser::of(&read);
+        assert_eq!(b.tree.len(), 1);
+        assert!(b.rows.is_empty() && b.open().is_none());
+    }
+}

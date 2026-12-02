@@ -17,7 +17,7 @@ use crate::tidal::decks::Decks as TidalDecks;
 pub const NAME: &str = "NYE Next";
 
 /// The service rekordbox's browser takes *NYE Next* from.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     #[default]

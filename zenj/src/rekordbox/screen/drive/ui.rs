@@ -1,0 +1,96 @@
+//! What the commands drive (§6.4): rekordbox's screen as one look sees it —
+//! its picture, the words on it, its windows — and the hands that work it.
+//! [`Screen`] is rekordbox's own on this machine; the tests drive a fake one
+//! that can drop a click, raise a dialog or load slowly.
+
+use std::thread;
+use std::time::Duration;
+
+use super::super::super::shot::Shot;
+use super::super::desktop::{capture, Screen as Pictured};
+use super::super::dialogs::{shown, Shown};
+use super::super::input::{click, press, wheel, Key};
+use super::super::ocr::{recognize, Read};
+
+/// rekordbox's screen at one moment: its picture, the words read off it, and
+/// its windows. Points are the picture's pixels.
+#[derive(Debug, Clone, Default)]
+pub struct View {
+    pub shot: Shot,
+    pub read: Read,
+    pub windows: Vec<Shown>,
+    /// Where the picture's top left is on the screen.
+    pub origin: (i32, i32),
+}
+
+/// rekordbox's screen, read and worked.
+pub trait Ui {
+    /// The screen as it is now.
+    fn look(&mut self) -> Result<View, String>;
+    /// A click at the picture's (`x`, `y`) of the last look.
+    fn click(&mut self, x: i32, y: i32) -> Result<(), String>;
+    /// A key, to what holds the keyboard, after a click at (`x`, `y`).
+    fn key(&mut self, x: i32, y: i32, key: Key) -> Result<(), String>;
+    /// The wheel turned `notches` at (`x`, `y`): up when positive.
+    fn wheel(&mut self, x: i32, y: i32, notches: i32) -> Result<(), String>;
+    /// Time for rekordbox to act on what it was given.
+    fn wait(&mut self, ms: u64);
+}
+
+/// The rekordbox running as `exe` on this machine.
+pub struct Screen {
+    pub exe: String,
+    origin: (i32, i32),
+}
+
+impl Screen {
+    pub fn new(exe: impl Into<String>) -> Screen {
+        Screen {
+            exe: exe.into(),
+            origin: (0, 0),
+        }
+    }
+
+    fn on_screen(&self, x: i32, y: i32) -> (i32, i32) {
+        (self.origin.0 + x, self.origin.1 + y)
+    }
+}
+
+impl Ui for Screen {
+    fn look(&mut self) -> Result<View, String> {
+        let Pictured { left, top, shot } = capture(&self.exe)?;
+        self.origin = (left, top);
+        let read = recognize(&shot)?;
+        let mut windows = shown(&self.exe)?;
+        // The windows' places, as the picture's.
+        for w in &mut windows {
+            w.at.x -= left;
+            w.at.y -= top;
+        }
+        Ok(View {
+            shot,
+            read,
+            windows,
+            origin: (left, top),
+        })
+    }
+
+    fn click(&mut self, x: i32, y: i32) -> Result<(), String> {
+        let (sx, sy) = self.on_screen(x, y);
+        click(&self.exe, sx, sy, false)
+    }
+
+    fn key(&mut self, x: i32, y: i32, key: Key) -> Result<(), String> {
+        let (sx, sy) = self.on_screen(x, y);
+        press(&self.exe, sx, sy, key)
+    }
+
+    fn wheel(&mut self, x: i32, y: i32, notches: i32) -> Result<(), String> {
+        let (sx, sy) = self.on_screen(x, y);
+        wheel(&self.exe, sx, sy, notches)
+    }
+
+    fn wait(&mut self, ms: u64) {
+        thread::sleep(Duration::from_millis(ms));
+    }
+}
