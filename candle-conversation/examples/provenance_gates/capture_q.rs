@@ -1,9 +1,10 @@
-//! Each battery question's raw Q, captured once from a running daemon's
+//! Each question's raw Q, captured once from a running daemon's
 //! `POST /v1/substrate/zend/probe-q`: the question prefilled as a chat's
-//! opening prefills it, the reasoning decoded after it, and every token's R16
-//! Q (and K) at every capture layer. One `<question id>.json` a question is
-//! written to `dir`, as the daemon answered it, for `q-stats` and
-//! `sig-params` to read; a question already there is not asked again.
+//! opening prefills it, the reasoning decoded after it, every token's R16 Q
+//! and K at every capture layer, and the turn's version-2 signatures. One
+//! `<question id>.json` a question is written to `dir`, as the daemon answered
+//! it, for `q-stats`, `sig-params` and `attend` to read; a question already
+//! there is not asked again.
 
 use std::fs;
 use std::path::Path;

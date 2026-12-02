@@ -1,5 +1,6 @@
 //! A question's capture as `capture-q` wrote it: the probe-q route's answer,
-//! read back as its Q (and K, where the capture holds it) per token.
+//! read back as its Q (and K, where the capture holds it) per token, and the
+//! turn's version-2 signature records.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -7,6 +8,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
+use candle_conversation::provenance::sig_v2::{decode_records, SigRecord};
 use candle_conversation::provenance::ProbeBand;
 use serde::Deserialize;
 
@@ -21,6 +23,8 @@ struct CapturedQ {
     q: String,
     #[serde(default)]
     k: String,
+    #[serde(default)]
+    sigs: String,
 }
 
 /// `dir`'s capture for question `id`, when it holds one.
@@ -59,4 +63,19 @@ pub fn read_captured_k(dir: &Path, id: &str) -> anyhow::Result<Option<ProbeBand>
         return Ok(None);
     }
     Ok(Some(band(&c, &c.k, &path)?))
+}
+
+/// `dir`'s captured signature records for question `id`, one a token of the
+/// turn from its first, when it holds a capture made with them.
+pub fn read_captured_sigs(dir: &Path, id: &str) -> anyhow::Result<Option<Vec<SigRecord>>> {
+    let Some((c, path)) = read_capture(dir, id)? else {
+        return Ok(None);
+    };
+    if c.sigs.is_empty() {
+        return Ok(None);
+    }
+    let bytes = STANDARD.decode(&c.sigs)?;
+    let records = decode_records(&bytes)
+        .map_err(|e| anyhow::anyhow!("{}: the signatures: {e:?}", path.display()))?;
+    Ok(Some(records))
 }

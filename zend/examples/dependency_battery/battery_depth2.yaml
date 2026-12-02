@@ -1,0 +1,16 @@
+# The depth-2 questions: the knowledge base at `max_depth: 2` — each
+# repository's root files and the files one folder below it — asked with none
+# of the answer file's title words, so a hit cannot be word overlap. The format
+# is `battery.yaml`'s; answer files are relative to the candle checkout.
+#
+#   direct — one file answers it
+
+categories: { direct: 1 }
+
+questions:
+  - id: e01
+    category: direct
+    question: >-
+      With two GPUs in the cluster and two dozen conversations decoding, is it better to split them evenly across the cards or pile them onto one, and why?
+    expect: ["linear", "one card"]
+    files: [docs/cooperative_admission.md]

@@ -1,27 +1,41 @@
 //! The provenance signature's offline measurements, from captured Q
-//! (`docs/provenance_signature_v2.md`, `docs/provenance_selection_v2.md` §3.2).
+//! (`docs/provenance_signature_v2.md`, `docs/provenance_selection_v2.md`).
 //!
-//! - **Capture Q** (`capture-q`): each battery question's raw Q and K from a
-//!   running daemon's probe, written one file a question.
+//! - **Capture Q** (`capture-q`): each question's raw Q and K and its turn's
+//!   version-2 signatures from a running daemon's probe, written one file a
+//!   question.
 //! - **Q statistics** (`q-stats`): per-dim statistics of the captured Q and K
 //!   at the signed layers — the level threshold's and the probe scale's data.
 //! - **Signature parameters** (`sig-params`): a model's signature order and
 //!   massive dims, derived from the captured Q, printed as the rows of its
 //!   parameters file.
+//! - **Attention** (`attend`): each captured question's window attending, by
+//!   its raw Q and by its signature, to every key the knowledge base holds at
+//!   the signed layers, and where its answer ranks under each reading.
 //!
 //! Run, from the repository root:
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
-//!     capture-q [dir] [questions] --daemon <url> --node <hex>
+//!     capture-q <dir> <questions.yaml> [limit] --daemon <url> --node <hex>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     q-stats [dir]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     sig-params [dir]
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     attend <dir> <questions.yaml> <workspace> [out.csv]
+//!
+//! A questions file is the dependency battery's shape: `questions:` of `id`,
+//! `question` and the answer `files`.
 
+mod attend;
+mod attention;
 mod battery;
 mod capture_q;
 mod captured;
 mod daemon;
+mod key_reads;
 mod q_stats;
+mod queries;
+mod readings;
 mod sig_params;
 
 use std::path::{Path, PathBuf};
@@ -64,6 +78,13 @@ fn split_daemon(args: Vec<String>) -> anyhow::Result<(Vec<String>, Option<Daemon
     Ok((rest, daemon))
 }
 
+/// Argument `i` of `args`, named `what` when it is missing.
+fn arg<'a>(args: &'a [String], i: usize, what: &str) -> anyhow::Result<&'a str> {
+    args.get(i)
+        .map(String::as_str)
+        .ok_or_else(|| anyhow::anyhow!("missing {what}"))
+}
+
 fn main() -> anyhow::Result<()> {
     let (args, daemon) = split_daemon(std::env::args().skip(1).collect())?;
     let command = args.first().map(String::as_str).unwrap_or("q-stats");
@@ -75,20 +96,29 @@ fn main() -> anyhow::Result<()> {
                     "`capture-q` asks a running daemon: give --daemon <url> --node <hex>"
                 )
             })?;
+            let questions = Path::new(arg(&args, 2, "the questions file")?);
             let limit = args
-                .get(2)
+                .get(3)
                 .map(|a| a.parse())
                 .transpose()?
                 .unwrap_or(usize::MAX);
-            let batteries = [
-                Path::new("zend/examples/dependency_battery/battery.yaml"),
-                Path::new("zend/examples/dependency_battery/battery_depth1.yaml"),
-            ];
-            capture_q::run(&batteries, limit, &dir, &daemon)
+            capture_q::run(&[questions], limit, &dir, &daemon)
         }
         "q-stats" => q_stats::run(&dir),
         "sig-params" => sig_params::run(&dir),
-        other => anyhow::bail!("unknown command `{other}`: capture-q, q-stats or sig-params"),
+        "attend" => {
+            let questions = Path::new(arg(&args, 2, "the questions file")?);
+            let workspace = Path::new(arg(&args, 3, "the workspace")?);
+            let out = PathBuf::from(
+                args.get(4)
+                    .map(String::as_str)
+                    .unwrap_or("target/provenance-sample/attend.csv"),
+            );
+            attend::run(workspace, &dir, questions, &out)
+        }
+        other => {
+            anyhow::bail!("unknown command `{other}`: capture-q, q-stats, sig-params or attend")
+        }
     }
 }
 
@@ -99,9 +129,11 @@ mod tests {
     #[test]
     fn the_daemon_flags_come_out_of_the_arguments_anywhere() {
         let args = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
-        let (rest, daemon) =
-            split_daemon(args("capture-q --daemon http://h:8081/ dir 1 --node 00ab")).unwrap();
-        assert_eq!(rest, args("capture-q dir 1"));
+        let (rest, daemon) = split_daemon(args(
+            "capture-q --daemon http://h:8081/ dir q.yaml --node 00ab",
+        ))
+        .unwrap();
+        assert_eq!(rest, args("capture-q dir q.yaml"));
         let daemon = daemon.unwrap();
         assert_eq!(
             (daemon.url.as_str(), daemon.node.as_str()),
