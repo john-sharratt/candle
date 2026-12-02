@@ -939,6 +939,7 @@ mod live_state;
 mod loading;
 mod marking_dead;
 mod metadata;
+pub use metadata::{calibration_questions_value, parse_calibration_questions};
 mod registry;
 mod resolver;
 mod scored;
