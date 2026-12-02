@@ -14,7 +14,7 @@ use super::energy::estimate;
 use super::matching::{by_isrc, by_search, query, Wanted};
 use super::store::{Library, Unmatched};
 use super::taste::weight;
-use crate::music::{Camelot, Grid, Liked, Profile, TrackId};
+use crate::music::{Camelot, Grid, Liked, Profile, Sound, TrackId};
 use crate::rekordbox::analysis::file;
 use crate::rekordbox::{analyse as read_analysis, Content};
 use crate::spotify::api::Artist;
@@ -180,6 +180,7 @@ pub async fn build(people: &[Person], tidal: &Tidal, limit: usize) -> Result<Lib
                 .collect(),
             crate_name: None,
             anlz: None,
+            sound: Sound::default(),
         };
         p.crate_name = crates_of(&p, &names).first().map(|c| c.to_string());
         lib.put(p);

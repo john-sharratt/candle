@@ -26,12 +26,16 @@ impl Known {
         }
     }
 
-    /// The track `id`, from whichever knows it.
+    /// The track `id`, from whichever knows it; a library track with its
+    /// sound from rekordbox's analysis of it.
     pub fn profile(&self, id: &TrackId) -> Option<Profile> {
-        self.library
-            .get(id)
-            .cloned()
-            .or_else(|| self.collection.by_id(id))
+        let Some(mut p) = self.library.get(id).cloned() else {
+            return self.collection.by_id(id);
+        };
+        if let Some(read) = p.anlz.as_deref().and_then(|k| self.collection.profile(k)) {
+            p.sound = read.sound;
+        }
+        Some(p)
     }
 }
 

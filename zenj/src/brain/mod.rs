@@ -1,11 +1,13 @@
 //! The brain (§5): the night's energy curve ([`curve`]) and balance
 //! ([`budget`]), the midnight run-in ([`midnight`]), the shortlist
 //! ([`shortlist`]), Zen's choice among it ([`choose`]), and the transition
-//! plan for the pair ([`transition`]).
+//! plan for the pair ([`transition`]) with the point the next enters from
+//! ([`entry`]).
 
 pub mod budget;
 pub mod choose;
 pub mod curve;
+pub mod entry;
 pub mod midnight;
 pub mod night;
 pub mod run;

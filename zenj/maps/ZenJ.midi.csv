@@ -24,11 +24,19 @@ MasterTempo,MasterTempo,Button,901A,0,1,,,901A,0,1,,,,deck.key_lock
 KeySync,KeySync,Button,901B,0,1,,,901B,0,1,,,,deck.key_sync
 KeyReset,KeyReset,Button,901C,0,1,,,,,,,,,deck.key_reset
 TempoReset,TempoReset,Button,901D,0,1,,,,,,,,,deck.tempo_reset
+TempoIncMedium,TempoIncMedium,Button,9022,0,1,,,,,,,,Fast,deck.tempo_up
+TempoDecMedium,TempoDecMedium,Button,9023,0,1,,,,,,,,Fast,deck.tempo_down
 Jump4Prev,Jump4Prev,Button,901E,0,1,,,,,,,,Fast,deck.jump_back
 Jump4Fwd,Jump4Fwd,Button,901F,0,1,,,,,,,,Fast,deck.jump_forward
 TrackPrev,TrackPrev,Button,9020,0,1,,,,,,,,,deck.track_prev
 TrackNext,TrackNext,Button,9021,0,1,,,,,,,,,deck.track_next
 HeadphoneCue,HeadphoneCue,Button,9054,0,1,,,9054,0,1,,,,deck.headphone_cue
+,,,,,,,,,,,,,,
+# Stems: each part muted or back (ACTIVE STEM set to MUTE); lit while it plays,,,,,,,,,,,,,,
+ActivePartVocal,ActivePartVocal,Button,9024,0,1,,,9024,0,1,,,,deck.stem_vocal
+ActivePartInst,ActivePartInst,Button,9025,0,1,,,9025,0,1,,,,deck.stem_inst
+ActivePartBass,ActivePartBass,Button,9026,0,1,,,9026,0,1,,,,deck.stem_bass
+ActivePartDrums,ActivePartDrums,Button,9027,0,1,,,9027,0,1,,,,deck.stem_drums
 ,,,,,,,,,,,,,,
 # Hot cues: a pad is lit while its hot cue is set,,,,,,,,,,,,,,
 PAD1_HotCue,PAD1_HotCue,Pad,9030,0,1,,,9030,0,1,,,Fast,deck.hotcue1
