@@ -131,6 +131,46 @@ extern "C" {
     /// `cudaFuncGetAttributes`, so the answer tracks the build's arch set).
     pub fn bdp_imma_supported() -> i32;
 
+    /// Launch the version-2 scan (`bdp_v2.cu`, docs/provenance_selection_v2.md
+    /// §9.3): INT8 MMA of each probe token's int8 row at a launch group's
+    /// signed layer against the gallery's stored values `s · (1 + L)`, signed
+    /// statistics per case.
+    ///
+    /// - `probe_rows`: `n_probe_tokens × row_stride` bytes (device), a token's
+    ///   three layers of 512 int8 values, each layer at `layer × 512`.
+    /// - `group_layer`: `n_groups` (device) — each launch group's layer in a
+    ///   row.
+    /// - `page_ptr[page × n_groups + g]`: group `g`'s region in the page — its
+    ///   32 slots' signs (64 bytes each), then their level bits (16 each).
+    /// - Everything else as [`run_imma_bdp_scan`]. Votes rank cases by their
+    ///   best reading; statistics carry it as `x ^ 0x8000_0000` and the sums
+    ///   in two's complement.
+    ///
+    /// Returns 0 on success, 1 when this device or geometry cannot run it, or
+    /// a negative stage-encoded cudaError.
+    pub fn run_bdp_v2_scan(
+        gallery_case: *const u32,
+        probe_rows: *const i8,
+        group_layer: *const i32,
+        seg_tok_count: *const i32,
+        seg_case_start: *const i32,
+        page_ptr: *const u64,
+        entry_page: *const u32,
+        entry_slots: *const u32,
+        seg_top_k: *const i32,
+        n_slots: i32,
+        n_probe_tokens: i32,
+        n_groups: i32,
+        n_segments: i32,
+        n_cases: i32,
+        row_stride: i32,
+        max_k: i32,
+        out_case: *mut i32,
+        out_vote: *mut f32,
+        out_stats: *mut BdpStats,
+        stream: *mut c_void,
+    ) -> i32;
+
     /// Launch the INT8 tensor-core (IMMA) BDP scan — the Blackwell-portable
     /// twin of [`run_bmma_bdp_scan`]: identical inputs, contract, and integer
     /// statistics (0/1-encoded operands accumulate `m11 = popc(q AND t)`, and

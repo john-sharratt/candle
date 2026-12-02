@@ -12,6 +12,7 @@
 //! - [`gpu_capture`]: the capture kernel's launcher.
 //! - [`probe`]: a probe token's int8 rows, live or stored.
 //! - [`dot`]: the scan's readings, its kernels' reference.
+//! - [`scan_ref`]: the scan's per-case statistics, the scan kernel's reference.
 
 pub mod capture;
 pub mod derive;
@@ -22,6 +23,10 @@ pub mod params;
 pub mod probe;
 pub mod record;
 pub mod scale;
+pub mod scan_ref;
+
+#[cfg(test)]
+mod gpu_scan_tests;
 
 pub use capture::sign_token;
 pub use params::{GroupLayout, SigParams, LEVEL_GROUPS, SIG_LAYERS};
