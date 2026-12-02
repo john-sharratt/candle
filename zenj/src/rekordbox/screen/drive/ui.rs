@@ -11,6 +11,7 @@ use super::super::desktop::{capture, Screen as Pictured};
 use super::super::dialogs::{shown, Shown};
 use super::super::input::{click, press, wheel, Key};
 use super::super::ocr::{recognize, Read};
+use super::super::pixels::{crop, Rect};
 
 /// rekordbox's screen at one moment: its picture, the words read off it, and
 /// its windows. Points are the picture's pixels.
@@ -35,6 +36,10 @@ pub trait Ui {
     fn wheel(&mut self, x: i32, y: i32, notches: i32) -> Result<(), String>;
     /// Time for rekordbox to act on what it was given.
     fn wait(&mut self, ms: u64);
+    /// The words inside `r` of `view`'s picture, read on their own and so
+    /// enlarged further: small text a whole look misses, as the boxed
+    /// `Log in` beside a signed-out source's root was on BlackWorld.
+    fn read_closely(&mut self, view: &View, r: Rect) -> Result<Read, String>;
 }
 
 /// The rekordbox running as `exe` on this machine.
@@ -92,5 +97,13 @@ impl Ui for Screen {
 
     fn wait(&mut self, ms: u64) {
         thread::sleep(Duration::from_millis(ms));
+    }
+
+    fn read_closely(&mut self, view: &View, r: Rect) -> Result<Read, String> {
+        let r = r.within(view.shot.width, view.shot.height);
+        if r.w == 0 || r.h == 0 {
+            return Ok(Read::default());
+        }
+        recognize(&crop(&view.shot, r)).map(|read| read.shifted(r.x, r.y))
     }
 }

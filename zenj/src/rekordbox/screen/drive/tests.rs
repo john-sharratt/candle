@@ -110,6 +110,21 @@ fn a_source_signed_out_says_so() {
     );
 }
 
+/// **A signed-out source whose `Log in` a whole look misses still says so**
+/// (C20): BlackWorld's TIDAL showed the boxed button and the whole screen's
+/// reading had no word of it; the strip beside the root, read on its own,
+/// does.
+#[test]
+fn a_faint_log_in_is_still_read() {
+    let mut d = drive();
+    d.ui.signed_out = vec![Source::Tidal];
+    d.ui.faint = true;
+    assert_eq!(
+        d.open_playlist(Source::Tidal, "NYE Next"),
+        Err(Fault::SignedOut("Tidal".into()))
+    );
+}
+
 /// **A strip with no such source is a fault** (C17).
 #[test]
 fn a_strip_without_the_source_is_a_fault() {

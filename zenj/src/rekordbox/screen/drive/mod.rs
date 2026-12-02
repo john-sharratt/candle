@@ -37,7 +37,7 @@ use self::strip::strip;
 use self::ui::{Ui, View};
 use super::dialogs::{dialogs, main_of, Shown};
 use super::input::Key;
-use super::ocr::Line;
+use super::ocr::{Line, Read};
 use super::pixels::Rect;
 use crate::next::Source;
 
@@ -221,16 +221,28 @@ impl<U: Ui> Drive<U> {
         Err(Fault::NoEffect("closing rekordbox's dialogs".into()))
     }
 
-    /// Whether `view` shows `source`'s tree; signed out is a fault.
-    fn shows(view: &View, source: Source) -> Result<bool, Fault> {
+    /// Whether `view` shows `source`'s tree; signed out is a fault. The
+    /// `Log in` beside a signed-out root is small and boxed, and a whole look
+    /// can miss it, so the strip between the root and the list is read again
+    /// on its own when the look did not show it.
+    fn shows(&mut self, view: &View, source: Source) -> Result<bool, Fault> {
         let b = Browser::of(&view.read);
-        let Some(r) = b.item(root(source)) else {
+        let Some(r) = b.item(root(source)).cloned() else {
             return Ok(false);
         };
-        let signed_out = b
-            .tree
-            .iter()
-            .any(|l| (l.at.y - r.at.y).abs() <= 6 && plain(&l.text).contains("login"));
+        let beside = |read: &Read| {
+            read.lines
+                .iter()
+                .any(|l| (l.at.y - r.at.y).abs() <= 6 && plain(&l.text).contains("login"))
+        };
+        let strip = Rect::new(
+            r.at.x + r.at.w,
+            r.at.y - 8,
+            b.list_left - (r.at.x + r.at.w),
+            r.at.h + 16,
+        );
+        let signed_out =
+            beside(&view.read) || beside(&self.ui.read_closely(view, strip).map_err(Fault::Ui)?);
         match signed_out {
             true => Err(Fault::SignedOut(root(source).into())),
             false => Ok(true),
@@ -241,7 +253,7 @@ impl<U: Ui> Drive<U> {
     /// else each of the strip's in turn until the tree is the source's.
     pub fn source(&mut self, source: Source) -> Result<View, Fault> {
         let v = self.ready()?;
-        if Self::shows(&v, source)? {
+        if self.shows(&v, source)? {
             return Ok(v);
         }
         let mut tries: Vec<(i32, i32)> = self.icons.get(&source).copied().into_iter().collect();
@@ -254,7 +266,7 @@ impl<U: Ui> Drive<U> {
                 self.click(at)?;
                 self.ui.wait(SETTLE_MS);
                 let v = self.ready()?;
-                if Self::shows(&v, source)? {
+                if self.shows(&v, source)? {
                     self.icons.insert(source, at);
                     return Ok(v);
                 }

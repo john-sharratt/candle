@@ -96,6 +96,9 @@ pub struct Fake {
     pub drop: u32,
     pub link: bool,
     pub signed_out: Vec<Source>,
+    /// Whether a whole look misses the boxed `Log in` beside a signed-out
+    /// root, as one did on BlackWorld; read on its own, it shows.
+    pub faint: bool,
     /// How many tree rows show; the rest are scrolled to.
     pub visible: usize,
     /// Whether the selected tree row reads garbled, as white on blue did on
@@ -145,6 +148,7 @@ impl Fake {
             drop: 0,
             link: true,
             signed_out: Vec::new(),
+            faint: false,
             visible: 30,
             garble: false,
             scroll: 0,
@@ -246,7 +250,9 @@ impl Fake {
         }
     }
 
-    fn read(&self) -> Read {
+    /// The words on the screen; `closely`, read part by part, which finds the
+    /// faint ones a whole look misses.
+    fn read(&self, closely: bool) -> Read {
         let mut lines = vec![
             line("PERFORMANCE", 30, 78),
             line("LINK", LINK_AT.x, LINK_AT.y),
@@ -263,7 +269,7 @@ impl Fake {
                 (false, false) => n.clone(),
             };
             lines.push(line(&text, x, y));
-            if root && signed_out {
+            if root && signed_out && (closely || !self.faint) {
                 lines.push(line("Log in", 390, y));
             }
         }
@@ -411,7 +417,7 @@ impl Ui for Fake {
         }
         Ok(View {
             shot: self.picture(),
-            read: self.read(),
+            read: self.read(false),
             windows: self.windows(),
             origin: (0, 0),
         })
@@ -460,4 +466,15 @@ impl Ui for Fake {
     }
 
     fn wait(&mut self, _ms: u64) {}
+
+    fn read_closely(&mut self, _view: &View, r: Rect) -> Result<Read, String> {
+        let mut read = self.read(true);
+        read.lines.retain(|l| {
+            l.at.x >= r.x
+                && l.at.y >= r.y
+                && l.at.x + l.at.w <= r.x + r.w
+                && l.at.y + l.at.h <= r.y + r.h
+        });
+        Ok(read)
+    }
 }
