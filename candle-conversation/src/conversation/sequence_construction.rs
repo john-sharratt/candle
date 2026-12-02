@@ -250,7 +250,7 @@ impl Sequence {
         config: SequenceConfig,
         chunk_size: usize,
         model_core: ModelCoreProperties,
-        vision: Option<&'static VisionTowerSource>,
+        vision: Option<&'static PinnedPack>,
         substrate: Conversation,
         section_progress: Option<&dyn Fn(u64, u64)>,
     ) -> crate::Result<(Self, Option<PendingBranchState>)> {
