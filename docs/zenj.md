@@ -524,18 +524,34 @@ next track added. Each is stocked whenever the brain chooses a track, a track wi
 service found by its ISRC, and a service not signed in is said once at start and left out. Which one
 rekordbox's browser takes the next track from is the config's `rekordbox.source` (`spotify`, the
 default, or `tidal`). Writing the Spotify one needs the `playlist-modify-private` scope, so the
-person signs in once more after it was added (`zenj login spotify-<person>`). To load, the conductor moves the browser to that playlist's first
-row and sends "load to deck *n*", then **reads the deck state** (§4.2) to confirm the loaded track is
-the one intended, and retries — at most twice — if not. A load that cannot be confirmed falls back
-to Automix for that transition.
+person signs in once more after it was added (`zenj login spotify-<person>`).
 
-Getting rekordbox's browser onto *NYE Next* — its Spotify source chosen, the playlist opened — and
-seeing a change made through the API is done on its screen (§6.4): rekordbox has no MIDI function for
-either. While ZenJ or Assist holds the decks, the brain makes the browser ready once for each next
-track before it sends the loader (`drive::prepare`): dialogs closed, *NYE Next* open on
-`rekordbox.source`, the list refreshed until the service's change shows, the track's row selected so
-the list holds the keyboard. A fault is said and tried again on the next look; the loader is never
-sent for a browser not made ready. With a person on the decks the screen is not touched.
+**A load runs by MIDI and memory, with no picture of the screen** (`conductor::loader`), so it works
+while rekordbox's Windows session is disconnected or locked — the night needs no window open. The
+browser's memory says which pane the browse encoder moves (`deck::browse`, the offsets file's
+`#browse` line): each of `browse::BrowseBasicView`'s list, tree and source-strip objects carries a
+focus word whose 0x100 bit is set while it holds the encoder (BlackWorld, 7.2.19, 2026-12-03). From
+wherever the encoder is, the loader presses back until the tree has it (a back from the strip goes to
+the list, one from the list to the tree); moves the tree's selection up and down again, which leaves
+*NYE Next* and comes back to it, so the service fetches the playlist afresh — *NYE Next* sits in a
+folder, so a row is always above it; waits 2 s for the fetch; presses forward, which on a playlist
+gives the list the encoder; presses up to the list's first row and "load to deck *n*". Then it
+**reads the deck state** (§4.2) to confirm the loaded track is the one intended — the only proof it
+takes — and, if not, takes the whole way again, at most twice. A browser whose focus does not follow
+eight presses, or that cannot be read, fails the load at once. The tree's selected row is not read:
+no field of the tree's objects steps with it, so the loader relies on the tree having been left on
+*NYE Next*, and a tree moved elsewhere — by a hand on the FLX4's browse encoder — shows as a wrong
+track on the idle deck and a failed load.
+
+The tree is left on *NYE Next* by the screen (§6.4): rekordbox has no MIDI function for choosing a
+source or a playlist by name. While ZenJ or Assist holds the decks, the brain (`brain::steer`) waits
+until *NYE Next* is stocked with the next track, then sends the loader if the screen has placed the
+tree, and otherwise makes the browser ready on the screen first (`drive::prepare`): dialogs closed,
+*NYE Next* open on `rekordbox.source`, the list refreshed until the service's change shows, the
+track's row selected. That happens once a night, and again after a load by MIDI fails; the load is
+then sent again. A screen preparation that fails — the session disconnected, say — is said and tried
+again 30 s later. With a person on the decks the screen is not touched. A load that cannot be
+confirmed either way falls back to Automix for that transition (§7.4).
 
 ### 6.3 A person and ZenJ on the same mixer
 
@@ -630,13 +646,17 @@ is the list's cursor or the tree's selection is found by what moves, not by a gu
 `zenj offsets probe <global> [hops…] --press <control>` reads an object and those it points to, sends
 the control over MIDI a few times, and says every field that moved, with its values in turn — one
 that steps by one with each `browser.down` is a cursor. MIDI reaches rekordbox with its desktop locked,
-where the screen's input does not.
+where the screen's input does not. Probed so (2026-12-03), the panes' focus words at +E8 are what
+the loader reads (§6.2); no field within two objects of the view stepped by one with the tree's
+selection or the list's cursor, so neither is read.
 
 The screen is worked only while it is there: before every picture and every input zenj checks that
 its Windows session is connected and its input desktop is its own, not the lock screen's
 (`screen::session`). A session whose remote connection dropped is not drawn — Windows hands back its
 last frame, minutes old, which reads as now (BlackWorld, 2026-12-03) — and takes no input; either is
-said as a fault, never read through. For a night, BlackWorld's console is signed in and left so.
+said as a fault, never read through. The screen is needed only to place the browser's tree on *NYE
+Next* (§6.2) — once a night, and after a load by MIDI fails — so a session signed in when the night
+starts may be disconnected after; everything else runs by MIDI and memory.
 
 zenj declares itself per-monitor DPI aware before it measures, draws or clicks a window: a
 process that is not is given windows scaled down by the display's scaling, and pictures their top
