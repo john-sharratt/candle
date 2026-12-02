@@ -31,7 +31,7 @@ pub(super) mod band_iteration_tests {
             k_fmt: Arc::new(vec![k_tag; N_PALETTE]),
             v_fmt: Arc::new(vec![v_tag; N_PALETTE]),
             meta: None,
-            q_sign: None,
+            sig_parts: None,
         }
     }
 
@@ -86,7 +86,7 @@ pub(super) mod band_iteration_tests {
             v_fmt: w.v_fmt.clone(),
             byte_size: 0,
             meta: None,
-            q_sign: None,
+            sig_parts: None,
         };
         let from_window: Vec<ArenaFormatTag> = w.bands().map(|(_, t)| t).collect();
         let from_sealed: Vec<ArenaFormatTag> = sealed.bands().map(|(_, t)| t).collect();

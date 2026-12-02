@@ -1,10 +1,11 @@
-//! Builds the scheduler: derives its provenance fold, binds its thread to the
-//! device context, and rebuilds the substrate from the redo log on startup.
+//! Builds the scheduler: takes its model's signature parameters, binds its
+//! thread to the device context, and rebuilds the substrate from the redo log on
+//! startup.
 //!
-//! The provenance fold is derived once from the model's geometry, because every
-//! stored signature is comparable only to one folded the same way, and the
-//! substrate's read paths refuse a record stamped with a different fold. The
-//! thread binds to the device context before it allocates pinned host memory,
+//! The signature parameters are set once ([`Scheduler::set_signature`]),
+//! because every stored signature is comparable only to one signed under the
+//! same parameters, and the substrate's read paths refuse a history stamped
+//! with others. The thread binds to the device context before it allocates pinned host memory,
 //! since a failed allocation silently falls back to pageable memory and turns
 //! every cold load into a synchronous copy. Startup replays each persisted turn
 //! stream in turn order and leaves every turn cold until a projection needs it,
@@ -32,23 +33,7 @@ impl Scheduler {
         guests: Arc<Guests>,
     ) -> Self {
         let device = model.device().clone();
-
-        // Derive this process's provenance fold from the model's own geometry,
-        // once. Every stored signature is comparable only to one folded the same
-        // way, so this single value both folds the captures and stamps the
-        // records, and the substrate read paths check a record's stamp against
-        // it and refuse a mismatch rather than scoring incomparable bits into a
-        // confident number.
-        let (prov_fold, prov_capture_layers) = {
-            let props = model.model_core_properties();
-            let f = crate::provenance::FoldParams::derive(
-                props.n_kv_heads,
-                props.provenance_capture_layers,
-                props.head_dim,
-            );
-            crate::provenance::set_active_fold(f);
-            (f, props.provenance_capture_layers)
-        };
+        let prov_capture_layers = model.model_core_properties().provenance_capture_layers;
 
         // Force this thread to bind to the device's CUDA context
         // BEFORE we allocate pinned host memory below. The model and
@@ -63,13 +48,9 @@ impl Scheduler {
             let _ = d.cuda_context().bind_to_thread();
         }
 
-        // Resident gallery arena for the paged belief scan, built for this
-        // model's fold (`prov_fold`): `words_per_token` u64 per token across its
-        // layer-groups. It must match the signatures the captures produce — a
-        // fixed Qwen3-30B width (24) here dropped every token of any other
-        // geometry (Qwen2-0.5B folds to 6) and zeroed the scan without a word.
-        // `new` errors (→ None) on a non-CUDA device; it allocates no VRAM until
-        // the first turn is made resident.
+        // Resident gallery arena for the paged belief scan, over the version-2
+        // signature's three signed layers. `new` errors (→ None) on a non-CUDA
+        // device; it allocates no VRAM until the first turn is made resident.
         //
         // The arena used to register an eviction closure with the VRAM
         // governor, at a cheap relief rung, so the governor would shed resident
@@ -110,13 +91,7 @@ impl Scheduler {
             "decode capabilities at load (draft_budget 0 ⇒ NO speculation: one token per forward)"
         );
 
-        let gallery_arena = GalleryArena::new(
-            &device,
-            prov_fold.words_per_token(),
-            prov_fold.group_sizes.len(),
-        )
-        .map(Arc::new)
-        .ok();
+        let gallery_arena = GalleryArena::new(&device).map(Arc::new).ok();
         // The tokens the tokenizer can name; a checkpoint pads its logits row
         // past them, and the padded tail must carry no probability.
         let live_vocab = tokenizer
@@ -260,7 +235,7 @@ impl Scheduler {
             ),
             warm_lift_ring: None,
             boundary_markers,
-            prov_fold,
+            sig_params: None,
             prov_capture_layers,
             wave_stats: WaveStats::new(),
             compression_jobs: HashMap::new(),
@@ -339,6 +314,47 @@ impl Scheduler {
             timeline_projections: HashMap::new(),
             workspace_projection: None,
         }
+    }
+
+    /// Take this process's model's signature parameters, before the first
+    /// forward: the scheduler signs and probes under them, the substrate's
+    /// read paths admit only histories stamped with them
+    /// ([`set_active_params`]), and the session's capture
+    /// and its gap read the signed layers' parts by them. `None` for a model
+    /// that signs nothing.
+    pub fn set_signature(&mut self, params: Option<SigParams>) -> candle::Result<()> {
+        let capture = params.as_ref().map(|p| {
+            let n_layers = self.session.backings().len();
+            let mut table_of = vec![None; n_layers];
+            for (t, &c) in p.capture.iter().enumerate() {
+                if let Some(slot) = table_of.get_mut(c as usize) {
+                    *slot = Some(t as u8);
+                }
+            }
+            Arc::new(SigCapture {
+                table_of,
+                places: place_tables(p),
+                n_kv_head: p.n_kv_head,
+                head_dim: p.head_dim,
+                pairs: p.layout.pairs,
+                singles: p.layout.singles,
+                tau_q: (p.tau * 4.0).round() as i32,
+            })
+        });
+        if let Some(p) = &params {
+            set_active_params(p.clone());
+            tracing::info!(
+                target: "candle_conversation::provenance",
+                layers = ?p.layers,
+                capture = ?p.capture,
+                stamp = format!("{:016x}", p.stamp()),
+                "signature parameters: signing the model's layers {:?}",
+                p.layers
+            );
+        }
+        self.session.set_sig_capture(capture)?;
+        self.sig_params = params;
+        Ok(())
     }
 
     /// Record `conversation`'s substrate as attached to this core, once.

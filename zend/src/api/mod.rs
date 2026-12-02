@@ -46,6 +46,7 @@ pub mod kept_objects;
 pub mod kv_census;
 pub mod models;
 pub mod placements;
+pub mod probe_wire;
 pub mod projections;
 pub mod prompt_tokens;
 mod repo_map;

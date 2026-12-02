@@ -33,7 +33,6 @@
 //! - `tests_warm`: which groups and collections warm-up may teach.
 
 use candle::engine_events::note;
-use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::iter::repeat_n;
 use std::ops::Range;
@@ -104,10 +103,9 @@ use crate::projection::adaptive::attention_mass;
 use crate::provenance::gallery_arena::{
     scan_split, BeliefArena, GroupSet, Holder, Keep, PagedSegment, PagedWindow,
 };
-use crate::provenance::heads_per_group;
+use crate::provenance::sig_v2::stored_probe;
 use crate::provenance::{
-    decode_wide_sigs_for_scoring, score_slots_fused, score_slots_grouped, score_slots_weighted,
-    FusionMode, GalleryArena, SigWindow, WideQSig,
+    decode_history_for_scoring, FusionMode, GalleryArena, ProbeRows, SigWindow,
 };
 use crate::scheduler::exported_state::SharedState;
 use crate::scheduler::profile;

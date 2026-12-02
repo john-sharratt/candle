@@ -27,7 +27,7 @@ use candle::cuda_backend::cudarc::driver::{CudaEvent, CudaStream, DevicePtr};
 use candle::cuda_backend::kernels::simple::kv_gap_claim::{
     claim_status_words, run_kv_gap_claim, run_kv_gap_complete, MAX_CLASS, MAX_KV_HEAD, NO_OVERRIDE,
 };
-use candle::cuda_backend::kernels::simple::prov_sign_pack;
+use candle::cuda_backend::kernels::simple::prov_sig_layer::run_prov_sig_layer;
 use candle::cuda_backend::staged::{segment, SEGMENT_ALIGN};
 use candle::cuda_backend::{CudaDevice, Held, WrapErr};
 use candle::quantized::cuda::{
@@ -44,6 +44,7 @@ use super::super::band_addrs::BandAddrs;
 use super::super::compress::{head_source, policy_selection};
 use super::super::compression_policy::CompressionPolicy;
 use super::super::head_gids::{ChunkBands, GIDS_PER_HEAD};
+use super::super::sig_capture::SigCapture;
 use super::super::size_class::{elems_per_chunk, SizeClass, GID_STRIDE};
 use super::codes::CodeTables;
 use super::lease::StackImage;
@@ -149,12 +150,13 @@ impl GapScratch {
         let bands = heads * BANDS_PER_HEAD;
         let lease = SizeClass::COUNT * (bands * 8 + 3 * 4);
         let tables = heads * (PerHeadEntry::COLS + GIDS_PER_HEAD) * 8;
-        // The sign-pack's Q addresses: one a head and palette.
-        let q_ptrs = heads * N_PALETTE * 8;
+        // The signature capture's Q addresses, one a head and palette, each
+        // job's place table, and the place tables themselves.
+        let q_ptrs = heads * N_PALETTE * 8 + jobs + PLACE_TABLES_ROOM;
         // Each group's candidates and windows: its sections, and a word a job.
         let words = SCRATCH_GROUPS * 3 * 4 * SECTION_PAD_WORDS + jobs * 4;
         let codes = 2 * 256;
-        let segments = (7 + 3 * SCRATCH_GROUPS) * SEGMENT_ALIGN;
+        let segments = (9 + 3 * SCRATCH_GROUPS) * SEGMENT_ALIGN;
         Self {
             select,
             convert,
@@ -169,6 +171,10 @@ impl GapScratch {
 
 /// The words a selection section may be padded by.
 const SECTION_PAD_WORDS: usize = 64;
+
+/// The room the scratch keeps for the signature capture's place tables: three
+/// signed layers' tables of 256 dims, `u16` a dim, with margin.
+const PLACE_TABLES_ROOM: usize = 4096;
 
 /// The most jobs a table may hold for its scratch to fit `budget` bytes, at
 /// `n_kv_head` heads of `head_dim`: the gap's cut (§3.1), from the scratch it
@@ -254,9 +260,12 @@ pub(crate) struct GapDevice {
     outstanding: Option<u32>,
     /// The job count of the gap launched and not yet read by a catch-up.
     unread: Option<usize>,
-    /// That gap's jobs' sign slots in the summary: where each job's
-    /// provenance `sign(Q)` bits were written, `None` for a job with no Q.
-    sign_slots: Vec<Option<u32>>,
+    /// That gap's jobs' part slots in the summary: where each job's
+    /// signature layer parts were written, `None` for a job on a layer that is
+    /// not signed or with no Q.
+    part_slots: Vec<Option<u32>>,
+    /// The model's signature capture, `None` for a model that signs nothing.
+    capture: Option<Arc<SigCapture>>,
     /// Events on the stream around that gap's work, from its first upload to
     /// its completion word: its device time, read once it has completed.
     timing: Option<(CudaEvent, CudaEvent)>,
@@ -264,13 +273,31 @@ pub(crate) struct GapDevice {
 
 impl GapDevice {
     /// The gap's device state for tables of up to `max_jobs` jobs of
-    /// `n_kv_head` heads at `head_dim`.
+    /// `n_kv_head` heads at `head_dim`, saving the signature layer parts of
+    /// the jobs `capture` signs.
     pub(crate) fn new(
         dev: &CudaDevice,
         n_kv_head: usize,
         head_dim: usize,
         max_jobs: usize,
+        capture: Option<Arc<SigCapture>>,
     ) -> Result<Self> {
+        if let Some(cap) = &capture {
+            if cap.n_kv_head != n_kv_head || cap.head_dim != head_dim {
+                candle::bail!(
+                    "gap: a signature capture of {} heads × {}, the layers are {n_kv_head} × \
+                     {head_dim}",
+                    cap.n_kv_head,
+                    cap.head_dim
+                );
+            }
+            if cap.places.len() * 2 > PLACE_TABLES_ROOM {
+                candle::bail!(
+                    "gap: {} bytes of place tables, the scratch keeps {PLACE_TABLES_ROOM}",
+                    cap.places.len() * 2
+                );
+            }
+        }
         if !kvhead_supported_head_dim(head_dim) || !head_dim.is_multiple_of(N_PALETTE) {
             candle::bail!("gap: head_dim {head_dim} has no convert record");
         }
@@ -337,7 +364,8 @@ impl GapDevice {
             host: HostImage::default(),
             outstanding: None,
             unread: None,
-            sign_slots: Vec::new(),
+            part_slots: Vec::new(),
+            capture,
             timing: None,
         })
     }
@@ -372,9 +400,9 @@ impl GapDevice {
             .and_then(|(start, end)| start.elapsed_ms(&end).ok())
             .map_or(0.0, f64::from);
         // SAFETY: `poll` saw this gap's completion word, and no later gap has
-        // been armed: `launch` refuses while a summary is unread. The sign
+        // been armed: `launch` refuses while a summary is unread. The part
         // slots are the ones that gap's launch recorded.
-        Some(unsafe { Finished::new(&self.summary, jobs, device_ms, &self.sign_slots) })
+        Some(unsafe { Finished::new(&self.summary, jobs, device_ms, &self.part_slots) })
     }
 
     /// Order the compute stream after everything the gap's stream has queued:
@@ -452,16 +480,8 @@ impl GapDevice {
             .collect::<Result<Vec<_>>>()?;
         let n_heads = jobs.len() * n_kv_head;
         let convert = Palette4ConvertLayout::new(head_dim, n_heads);
-        let sources = source_records(jobs, backings, head_dim, n_kv_head)?;
-        let n_sign_warps = sources.q_ptrs.len();
-        let sub_head_dim = head_dim / N_PALETTE;
-        if n_sign_warps > 0 && sub_head_dim > prov_sign_pack::MAX_SUB_HEAD_DIM {
-            candle::bail!(
-                "gap {seq}: a {sub_head_dim}-dim band is wider than the sign-pack's \
-                 {}-bit word",
-                prov_sign_pack::MAX_SUB_HEAD_DIM
-            );
-        }
+        let sources = source_records(jobs, backings, head_dim, n_kv_head, self.capture.as_deref())?;
+        let n_capture_jobs = sources.job_table.len();
 
         // ── Device room ──
         let mut select_at = Vec::with_capacity(plans.len());
@@ -496,6 +516,15 @@ impl GapDevice {
         } else {
             &sources.q_ptrs
         };
+        let job_table: &[u8] = if sources.job_table.is_empty() {
+            &[0]
+        } else {
+            &sources.job_table
+        };
+        let places: &[u16] = match &self.capture {
+            Some(cap) if n_capture_jobs > 0 => &cap.places,
+            _ => &[0],
+        };
         let mut segments: Vec<&[u8]> = vec![
             &sources.records,
             segment(&sources.ranges),
@@ -511,9 +540,12 @@ impl GapDevice {
             segments.push(segment(&p.head_gids));
             segments.push(segment(&p.inputs.words));
         }
-        // Last: the sign-pack's Q addresses, after every group's inputs.
+        // Last: the signature capture's Q addresses, job tables and place
+        // tables, after every group's inputs.
         let q_ptrs_seg = segments.len() - INPUTS_FROM;
         segments.push(segment(q_ptrs));
+        segments.push(job_table);
+        segments.push(segment(places));
         let (offsets, image_len) = segment_offsets(&segments);
         // The inputs start at the third segment, on a segment boundary; the
         // device block is block-aligned, so every segment keeps its alignment.
@@ -566,29 +598,44 @@ impl GapDevice {
         let status = self.status.device_ptr(&stream).0;
         let sink = self.sink.device_ptr(&stream).0;
         let summary = &self.summary;
+        let capture = self.capture.as_deref();
         let epoch = &mut self.epoch;
         let launched = (|| -> Result<()> {
             let at = &at;
             let [class_at, fmt_at, lease_at, stack_at, off_at, taken_at] =
                 [at[0], at[1], at[2], at[3], at[4], at[5]];
-            // **The provenance signs first: Q is read before anything else of
+            // **The signature parts first: Q is read before anything else of
             // the gap's.** Q lives inside the R16 K band the convert reads and
             // the catch-up then frees, so the gap is the last reader of it; the
-            // bits go to the summary for the catch-up to hand to the installed
-            // chunk. The bands stay native throughout the gap, so the order is
-            // not what keeps them readable — this is.
-            if n_sign_warps > 0 {
-                candle::set_kernel_breadcrumb("gap prov_sign_pack", file!(), line!());
-                // SAFETY: the Q addresses are in the staging inputs, uploaded
-                // above in stream order, one per warp; the summary's sign
-                // section holds a job's warps for every job of the table.
-                unsafe {
-                    prov_sign_pack::run_prov_sign_pack(
+            // parts go to the summary for the catch-up to hand to the
+            // installed chunk. The bands stay native throughout the gap, so the
+            // order is not what keeps them readable — this is.
+            if let (Some(cap), true) = (capture, n_capture_jobs > 0) {
+                candle::set_kernel_breadcrumb("gap prov_sig_layer", file!(), line!());
+                // SAFETY: the Q addresses, job tables and place tables are in
+                // the staging inputs, uploaded above in stream order; the
+                // summary's parts section holds a job's parts for every job of
+                // the table.
+                let declined = unsafe {
+                    run_prov_sig_layer(
                         at[q_ptrs_seg] as *const i64,
-                        summary.dev_at(layout.signs_off()) as *mut c_void,
-                        n_sign_warps as i32,
-                        sub_head_dim as i32,
+                        at[q_ptrs_seg + 2] as *const u16,
+                        at[q_ptrs_seg + 1] as *const u8,
+                        summary.dev_at(layout.parts_off()) as *mut c_void,
+                        n_capture_jobs as i32,
+                        n_kv_head as i32,
+                        N_PALETTE as i32,
+                        head_dim as i32,
+                        cap.pairs as i32,
+                        cap.singles as i32,
+                        cap.tau_q,
                         stream.cu_stream() as *mut c_void,
+                    )
+                };
+                if declined != 0 {
+                    candle::bail!(
+                        "gap {seq}: the signature capture holds no geometry of {n_kv_head} \
+                         heads × {head_dim}"
                     );
                 }
             }
@@ -686,7 +733,7 @@ impl GapDevice {
         self.timing = Some((started, ended));
         self.outstanding = Some(completion_word(seq));
         self.unread = Some(jobs.len());
-        self.sign_slots = sources.sign_slots;
+        self.part_slots = sources.part_slots;
         Ok(())
     }
 }
@@ -844,32 +891,37 @@ struct Sources {
     records: Vec<u8>,
     /// Every head's token window, in table order.
     ranges: Vec<i32>,
-    /// The Q addresses of every job whose K bands are all R16 — one per head
-    /// and palette, job by job — for the provenance sign-pack.
+    /// The Q addresses of every job on a signed layer whose K bands are all
+    /// R16 — one per head and palette, job by job — for the signature capture.
     q_ptrs: Vec<i64>,
-    /// Each job's place among those jobs, `None` for a job with no Q.
-    sign_slots: Vec<Option<u32>>,
+    /// Each of those jobs' place table.
+    job_table: Vec<u8>,
+    /// Each job's place among those jobs, `None` for a job whose parts are not
+    /// taken.
+    part_slots: Vec<Option<u32>>,
 }
 
 /// Every head's source KvHead record — the job's native bands as they lie, at
-/// the identity map and unit scales — its token window, and where its Q lies
-/// when its K bands are R16 (Q is held in the R16 K band, so the band's own
-/// address is what the sign-pack reads). In table order. One read of a
-/// layer's storage per run of its jobs, each arena looked up once per run,
-/// and every record written into one buffer sized up front.
+/// the identity map and unit scales — its token window, and, for a job on a
+/// layer `capture` signs, where its Q lies when its K bands are R16 (Q is held
+/// in the R16 K band, so the band's own address is what the capture reads).
+/// In table order. One read of a layer's storage per run of its jobs, each
+/// arena looked up once per run, and every record written into one buffer
+/// sized up front.
 fn source_records(
     jobs: &[GapJob],
     backings: &[&ChunkedKvBacking],
     head_dim: usize,
     n_kv_head: usize,
+    capture: Option<&SigCapture>,
 ) -> Result<Sources> {
     let ident = identity_pal_map(head_dim);
     let record_bytes = Palette4ConvertLayout::new(head_dim, 1).record_bytes;
     let mut records = vec![0u8; jobs.len() * n_kv_head * record_bytes];
     let mut ranges = Vec::with_capacity(jobs.len() * n_kv_head);
     let mut q_ptrs = Vec::new();
-    let mut sign_slots = Vec::with_capacity(jobs.len());
-    let mut signed = 0u32;
+    let mut job_table = Vec::new();
+    let mut part_slots = Vec::with_capacity(jobs.len());
     let r16 = KvFormat::Quantized(QuantFormat::R16).to_tag();
     let mut out = records.chunks_exact_mut(record_bytes);
     for run in layer_runs(jobs) {
@@ -884,9 +936,10 @@ fn source_records(
                     .map_err(|e| e.context(format!("gap: a job on layer {layer}")))?;
                 let has_q = (0..n_kv_head)
                     .all(|h| (0..N_PALETTE).all(|p| job.bands.band_tags(h, p).0 == r16));
-                sign_slots.push(has_q.then(|| {
-                    signed += 1;
-                    signed - 1
+                let table = capture.and_then(|c| c.table(layer)).filter(|_| has_q);
+                part_slots.push(table.map(|t| {
+                    job_table.push(t);
+                    job_table.len() as u32 - 1
                 }));
                 for h in 0..n_kv_head {
                     for p in 0..N_PALETTE {
@@ -900,7 +953,7 @@ fn source_records(
                         }
                     }
                     let src = head_source(&mut addrs, &job.bands, h)?;
-                    if has_q {
+                    if table.is_some() {
                         q_ptrs.extend(src.k_ptrs.iter().map(|&a| a as i64));
                     }
                     write_kvhead_bytes(
@@ -925,7 +978,8 @@ fn source_records(
         records,
         ranges,
         q_ptrs,
-        sign_slots,
+        job_table,
+        part_slots,
     })
 }
 
@@ -955,7 +1009,7 @@ mod tests {
         let budget = 64 << 20;
         let n = gap_jobs_within(budget, 4, 128);
         // The production budget's cut at the geometries the fleet runs.
-        assert_eq!(n, 3838);
+        assert_eq!(n, 3837);
         assert_eq!(gap_jobs_within(budget, 2, 256), 4739);
         assert_eq!(gap_jobs_within(budget, 8, 128), 1919);
         assert!(GapScratch::for_jobs(n, 4, 128).total() <= budget);

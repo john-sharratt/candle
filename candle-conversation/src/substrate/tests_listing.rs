@@ -19,6 +19,7 @@ pub(super) mod tests {
     use crate::persistence::streams::TurnDecl;
 
     use crate::projection::{TimelineAllocator, TimelineId};
+    use crate::provenance::sig_v2::fixtures::{history, record};
 
     use super::super::tests_working_set::tests::make_timeline;
 
@@ -79,14 +80,10 @@ pub(super) mod tests {
     /// and an absent or empty window is `None`.
     #[test]
     fn wide_sig_window_reads_the_stored_blob() {
-        use crate::provenance::{encode_wide_sigs, WideQSig};
         let mut sub = Substrate::new();
         let sid = turn_stream_id(1, 0);
-        let sig_a = WideQSig {
-            n_heads: 12,
-            words: vec![0xAAAA_AAAA_AAAA_AAAA; 24],
-        };
-        sub.set_wide_q_sigs_blob(sid, encode_wide_sigs(std::slice::from_ref(&sig_a)));
+        let sig_a = record(0xAA);
+        sub.set_wide_q_sigs_blob(sid, history(std::slice::from_ref(&sig_a)));
 
         let w1 = sub.wide_sig_window(sid).expect("window");
         assert_eq!(w1.decode(), vec![sig_a]);
@@ -97,11 +94,8 @@ pub(super) mod tests {
             "one blob, one fingerprint"
         );
 
-        let sig_b = WideQSig {
-            n_heads: 12,
-            words: vec![0x5555_5555_5555_5555; 24],
-        };
-        sub.set_wide_q_sigs_blob(sid, encode_wide_sigs(std::slice::from_ref(&sig_b)));
+        let sig_b = record(0x55);
+        sub.set_wide_q_sigs_blob(sid, history(std::slice::from_ref(&sig_b)));
         let w3 = sub.wide_sig_window(sid).expect("window");
         assert_eq!(
             w3.decode(),
@@ -119,7 +113,7 @@ pub(super) mod tests {
             "absent"
         );
         let empty = turn_stream_id(1, 1);
-        sub.set_wide_q_sigs_blob(empty, encode_wide_sigs(&[]));
+        sub.set_wide_q_sigs_blob(empty, history(&[]));
         assert!(sub.wide_sig_window(empty).is_none(), "empty");
     }
 
@@ -129,17 +123,10 @@ pub(super) mod tests {
     /// the card; a write that moved it would only cost a sweep.
     #[test]
     fn the_tombstone_epoch_moves_on_every_tombstone_and_only_then() {
-        use crate::provenance::{encode_wide_sigs, WideQSig};
         let (_, _, timeline, mut sub) = make_timeline();
         let sid = turn_stream_id(timeline.raw(), 0);
         let start = sub.tombstone_epoch();
-        sub.set_wide_q_sigs_blob(
-            sid,
-            encode_wide_sigs(&[WideQSig {
-                n_heads: 12,
-                words: vec![1; 24],
-            }]),
-        );
+        sub.set_wide_q_sigs_blob(sid, history(&[record(1)]));
         sub.set_projection_events_blob(sid, b"[]".to_vec());
         assert_eq!(sub.tombstone_epoch(), start, "a write is not a tombstone");
 
@@ -179,13 +166,9 @@ pub(super) mod tests {
     /// turn still voting, or a new exemplar missing — silently.
     #[test]
     fn the_gallery_epoch_moves_on_every_change_and_never_on_a_read() {
-        use crate::provenance::{encode_wide_sigs, WideQSig};
         let (_, _, timeline, mut sub) = make_timeline();
         let sid = turn_stream_id(timeline.raw(), 0);
-        let sig = WideQSig {
-            n_heads: 12,
-            words: vec![0xAAAA_AAAA_AAAA_AAAA; 24],
-        };
+        let sig = record(0xAA);
         let mut last = sub.gallery_epoch();
         let mut moved = |sub: &Substrate, what: &str| {
             let now = sub.gallery_epoch();
@@ -193,7 +176,7 @@ pub(super) mod tests {
             last = now;
         };
 
-        sub.set_wide_q_sigs_blob(sid, encode_wide_sigs(std::slice::from_ref(&sig)));
+        sub.set_wide_q_sigs_blob(sid, history(std::slice::from_ref(&sig)));
         moved(&sub, "a signature write");
         sub.set_projection_events_blob(sid, b"[]".to_vec());
         moved(&sub, "a projection-events write");
@@ -325,20 +308,15 @@ pub(super) mod tests {
     /// a single seal re-uploads one window rather than the whole gallery.
     #[test]
     fn a_rewrite_changes_only_its_own_windows_fingerprint() {
-        use crate::provenance::{encode_wide_sigs, WideQSig};
-        let sig = |fill: u64| WideQSig {
-            n_heads: 12,
-            words: vec![fill; 24],
-        };
         let mut sub = Substrate::new();
         let sid_a = turn_stream_id(1, 0);
         let sid_b = turn_stream_id(1, 1);
-        sub.set_wide_q_sigs_blob(sid_a, encode_wide_sigs(&[sig(0xAAAA_AAAA_AAAA_AAAA)]));
-        sub.set_wide_q_sigs_blob(sid_b, encode_wide_sigs(&[sig(0x5555_5555_5555_5555)]));
+        sub.set_wide_q_sigs_blob(sid_a, history(&[record(0xAA)]));
+        sub.set_wide_q_sigs_blob(sid_b, history(&[record(0x55)]));
         let fp = |sub: &Substrate, sid| sub.wide_sig_window(sid).expect("window").fingerprint();
         let (a1, b1) = (fp(&sub, sid_a), fp(&sub, sid_b));
 
-        sub.set_wide_q_sigs_blob(sid_a, encode_wide_sigs(&[sig(0xFFFF_FFFF_FFFF_FFFF)]));
+        sub.set_wide_q_sigs_blob(sid_a, history(&[record(0xFF)]));
         assert_ne!(a1, fp(&sub, sid_a), "A's rewrite must re-upload A");
         assert_eq!(b1, fp(&sub, sid_b), "B is untouched by A's rewrite");
     }

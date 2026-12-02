@@ -9,19 +9,19 @@
 
 use candle::Result;
 
-use super::super::WideQSig;
+use super::super::ProbeRows;
 use super::{GalleryArena, PagedSegment, ScanPlan, TokenStats, TokenVotes};
 
 /// The gallery as a belief scan reads it. See the module documentation.
 pub trait BeliefArena {
-    /// Fold groups the gallery's pages are laid out in.
+    /// Signed layers the gallery's pages are laid out in.
     fn n_groups(&self) -> usize;
 
     /// [`GalleryArena::scan_weighted`].
     fn scan_weighted(
         &self,
         segments: &[PagedSegment],
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
         group_weights: &[f32],
     ) -> Result<Vec<Vec<f32>>>;
 
@@ -29,7 +29,7 @@ pub trait BeliefArena {
     fn scan_segment_weighted(
         &self,
         segments: &[PagedSegment],
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
         segment_weights: &[&[f32]],
     ) -> Result<Vec<Vec<f32>>>;
 
@@ -40,17 +40,17 @@ pub trait BeliefArena {
         &self,
         _plan: &ScanPlan,
         build: &dyn Fn() -> Vec<PagedSegment<'s>>,
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
         segment_weights: &[&[f32]],
     ) -> Result<Vec<Vec<f32>>> {
         self.scan_segment_weighted(&build(), probes, segment_weights)
     }
 
     /// [`GalleryArena::scan_votes`].
-    fn scan_votes(&self, segments: &[PagedSegment], probes: &[&[WideQSig]]) -> Result<TokenVotes>;
+    fn scan_votes(&self, segments: &[PagedSegment], probes: &[&[ProbeRows]]) -> Result<TokenVotes>;
 
     /// [`GalleryArena::scan_stats`].
-    fn scan_stats(&self, segments: &[PagedSegment], probes: &[&[WideQSig]]) -> Result<TokenStats>;
+    fn scan_stats(&self, segments: &[PagedSegment], probes: &[&[ProbeRows]]) -> Result<TokenStats>;
 }
 
 impl BeliefArena for GalleryArena {
@@ -61,7 +61,7 @@ impl BeliefArena for GalleryArena {
     fn scan_weighted(
         &self,
         segments: &[PagedSegment],
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
         group_weights: &[f32],
     ) -> Result<Vec<Vec<f32>>> {
         GalleryArena::scan_weighted(self, segments, probes, group_weights)
@@ -70,7 +70,7 @@ impl BeliefArena for GalleryArena {
     fn scan_segment_weighted(
         &self,
         segments: &[PagedSegment],
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
         segment_weights: &[&[f32]],
     ) -> Result<Vec<Vec<f32>>> {
         GalleryArena::scan_segment_weighted(self, segments, probes, segment_weights)
@@ -80,17 +80,17 @@ impl BeliefArena for GalleryArena {
         &self,
         plan: &ScanPlan,
         build: &dyn Fn() -> Vec<PagedSegment<'s>>,
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
         segment_weights: &[&[f32]],
     ) -> Result<Vec<Vec<f32>>> {
         GalleryArena::scan_keyed(self, plan, build, probes, segment_weights)
     }
 
-    fn scan_votes(&self, segments: &[PagedSegment], probes: &[&[WideQSig]]) -> Result<TokenVotes> {
+    fn scan_votes(&self, segments: &[PagedSegment], probes: &[&[ProbeRows]]) -> Result<TokenVotes> {
         GalleryArena::scan_votes(self, segments, probes)
     }
 
-    fn scan_stats(&self, segments: &[PagedSegment], probes: &[&[WideQSig]]) -> Result<TokenStats> {
+    fn scan_stats(&self, segments: &[PagedSegment], probes: &[&[ProbeRows]]) -> Result<TokenStats> {
         GalleryArena::scan_stats(self, segments, probes)
     }
 }

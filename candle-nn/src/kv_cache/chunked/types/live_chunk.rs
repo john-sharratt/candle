@@ -123,9 +123,9 @@ pub(crate) struct ChunkWindow {
     /// freshly-allocated float writer chunk. Cloned with the window so every
     /// slot referencing the chunk shares one record. See [`super::meta_pool`].
     pub(crate) meta: Option<MetaGid>,
-    /// The block's provenance `sign(Q)` bits once its R16 bands are gone — see
-    /// [`QSign`]. Travels with the window as `meta` does.
-    pub(crate) q_sign: Option<QSign>,
+    /// The block's signature layer parts once its R16 bands are gone — see
+    /// [`SigParts`]. Travels with the window as `meta` does.
+    pub(crate) sig_parts: Option<SigParts>,
 }
 
 impl ChunkWindow {

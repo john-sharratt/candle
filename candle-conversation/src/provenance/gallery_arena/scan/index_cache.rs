@@ -38,7 +38,7 @@ impl GalleryArena {
         &self,
         plan: &ScanPlan,
         build: &dyn Fn() -> Vec<PagedSegment<'s>>,
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
         segment_weights: &[&[f32]],
     ) -> Result<Vec<Vec<f32>>> {
         if segment_weights.len() != plan.weighed.len() {
@@ -52,7 +52,7 @@ impl GalleryArena {
             plan,
             0,
             |cover| self.build_index(&build(), cover),
-            |idx, weighed| self.launch_paged(idx, weighed, probes, segment_weights, None),
+            |idx, weighed| self.launch_paged(idx, weighed, probes, segment_weights),
         )
     }
 
@@ -64,7 +64,7 @@ impl GalleryArena {
     pub fn scan_reused(
         &self,
         plan: &ScanPlan,
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
         segment_weights: &[&[f32]],
     ) -> Option<Result<Vec<Vec<f32>>>> {
         if segment_weights.len() != plan.weighed.len() {
@@ -78,7 +78,7 @@ impl GalleryArena {
             plan,
             0,
             |_| None,
-            |idx, weighed| self.launch_paged(idx, weighed, probes, segment_weights, None),
+            |idx, weighed| self.launch_paged(idx, weighed, probes, segment_weights),
         )
     }
 

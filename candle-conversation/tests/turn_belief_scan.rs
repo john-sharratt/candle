@@ -1,21 +1,32 @@
-//! Phase 2 turn-level wide-Q scan: `score_belief_groups` scores a belief-driven
-//! turn group's own turns by self-match (identity slot map), so a probe that
-//! matches one turn's stored `WideQSig` window scores that turn highest.
+//! The turn-level signature scan: `score_belief_groups` scores a belief-driven
+//! turn group's own turns by self-match (identity slot map), so a probe drawn
+//! from one turn's stored signature scores that turn highest.
 //!
 //! This is the turn-axis analogue of the tool-catalog belief scan: where a
 //! collection scans a tag gallery of past turns → section slots, a turn group's
 //! retrieval target IS the turn, so each candidate turn is its own slot.
+//!
+//! The scan is the GPU's alone, so every test that scores runs on the card and
+//! skips without one. A turn's signature is a seeded record
+//! ([`seeded_record`]); the probe drawn from it is the same seed's live rows
+//! ([`seeded_rows`]).
 
+use candle::Device;
 use candle_conversation::normalization::{ChildKey, NormalizationCache, ScopeKey};
 use candle_conversation::persistence::content_hash::turn_stream_id;
-use candle_conversation::projection::TurnIndex;
+use candle_conversation::persistence::streams::StreamId;
 use candle_conversation::projection::{
-    Builder, CollectionWarm, Conversation, GalleryPreload, Observe, ProjectionTarget, TimelineId,
+    Builder, CollectionWarm, Conversation, GalleryPreload, GroupId, LayerId, Observe,
+    ProjectionTarget, TimelineId, TurnIndex,
 };
-use candle_conversation::provenance::gallery_arena::BeliefArena;
-use candle_conversation::provenance::{
-    encode_wide_sigs, score_slots_weighted, GalleryArena, WideQSig,
+use candle_conversation::provenance::gallery_arena::{
+    BeliefArena, GroupSet, Holder, Keep, PagedSegment, PagedWindow,
 };
+use candle_conversation::provenance::sig_v2::fixtures::{
+    activate, history, seeded_record, seeded_rows,
+};
+use candle_conversation::provenance::sig_v2::stored_probe;
+use candle_conversation::provenance::{GalleryArena, ProbeRows, SigRecord, VoteLaw, SIG_LAYERS};
 use candle_conversation::substrate::{ProjectionScores, TurnPartWrite};
 use candle_conversation::turn::Role;
 
@@ -47,72 +58,72 @@ layers:
         selection: { kind: top_k, k: 2 }
 "#;
 
-/// A folded `WideQSig`: 12 heads (3 layer-groups × 4 kv-heads), head_dim 128 →
-/// 24 u64 words, all set to `fill`. Mirrors the provenance scan's own fixture so
-/// the `z × margin` late-fusion produces a real vote (a sub-group-width signature
-/// is gated to zero).
-fn sig(fill: u64) -> WideQSig {
-    WideQSig {
-        n_heads: 12,
-        words: vec![fill; 24],
-    }
-}
-
-/// Eleven signature fills a warm-up can learn from: `n` leading one bits for
-/// `n` of 64, 63, 61, 58, 54, 49, 43, 36, 28, 19 and 9, so the gaps between
-/// neighbours (1 to 10 bits) all differ. With its own exchange left out every
-/// probe has ONE nearest other exchange, and turn 1 is the nearest for turns 0
-/// and 2. Late fusion gives each probe's vote to that one exchange and a
-/// sample of no evidence teaches nothing, so each probe teaches one scoring
-/// sample: eleven are past the eight a background needs, where six fell short
-/// of it and the warmed read stayed the cold one.
 /// How many of a file's exchanges the ingest warm-up probes.
 const WARM_INGEST_PROBES: usize = 8;
 
-fn graded_fills() -> [u64; 11] {
-    [64u32, 63, 61, 58, 54, 49, 43, 36, 28, 19, 9].map(|n| !0u64 << (64 - n))
+/// Seeds of three distinct one-token turns.
+const SEEDS: [u64; 3] = [0xA0, 0xB0, 0xC0];
+
+/// Eleven one-token turns' seeds: enough self-probes that the ingest warm-up
+/// teaches a background past the eight samples it needs.
+fn warm_seeds() -> [u64; 11] {
+    std::array::from_fn(|i| 0x3000 + i as u64)
+}
+
+/// A gallery arena on the card; `None` without one.
+fn arena() -> Option<GalleryArena> {
+    let device = Device::new_cuda(0).ok()?;
+    activate();
+    Some(GalleryArena::new(&device).expect("a gallery arena"))
+}
+
+/// Record one user turn on `timeline` whose signature is `sigs`.
+fn write_turn(
+    conv: &Conversation,
+    timeline: TimelineId,
+    tags: &[&str],
+    sigs: &[SigRecord],
+) -> StreamId {
+    let idx = conv
+        .record_turn(
+            timeline,
+            Role::User,
+            TurnPartWrite {
+                token_count: 4,
+                tags: tags.iter().map(|t| t.to_string()).collect(),
+                ..Default::default()
+            },
+            |seqs| Ok(seqs.to_vec()),
+        )
+        .expect("record_turn");
+    let sid = turn_stream_id(timeline.raw(), idx.0);
+    conv.persist_wide_q_sigs(sid, &history(sigs))
+        .expect("persist sigs");
+    sid
+}
+
+/// One one-token turn a seed, in order.
+fn write_seeded(conv: &Conversation, timeline: TimelineId, tags: &[&str], seeds: &[u64]) {
+    for &s in seeds {
+        write_turn(conv, timeline, tags, &[seeded_record(s)]);
+    }
 }
 
 #[test]
 fn score_belief_groups_self_matches_the_probed_turn() {
+    let Some(arena) = arena() else { return };
     let dir = tempfile::tempdir().unwrap();
     let conv = open_conversation(dir.path());
 
     let builder = Builder::from_yaml(SCAN_YAML).unwrap();
     let layer = builder.id_for_layer("mem").unwrap();
     let group = builder.id_for_group("clusters").unwrap();
-
-    let timeline = candle_conversation::projection::TimelineId::from_raw(7).expect("timeline id");
+    let timeline = TimelineId::from_raw(7).expect("timeline id");
     conv.register_timeline(timeline, layer, group);
+    write_seeded(&conv, timeline, &["repo_map"], &SEEDS);
 
-    // Three turns with distinct sign patterns: turn 1's `0x5555…` is the bitwise
-    // complement of turn 0's `0xAAAA…`, so a probe matching turn 1 agrees fully
-    // with it and not at all with turn 0.
-    let fills = [
-        0xAAAA_AAAA_AAAA_AAAAu64, // turn 0
-        0x5555_5555_5555_5555u64, // turn 1
-        0xFFFF_FFFF_FFFF_FFFFu64, // turn 2
-    ];
-    for fill in fills {
-        let idx = conv
-            .record_turn(
-                timeline,
-                Role::User,
-                TurnPartWrite {
-                    token_count: 4,
-                    tags: vec!["repo_map".to_string()],
-                    ..Default::default()
-                },
-                |seqs| Ok(seqs.to_vec()),
-            )
-            .expect("record_turn");
-        let stream_id = turn_stream_id(timeline.raw(), idx.0);
-        conv.persist_wide_q_sigs(stream_id, &encode_wide_sigs(&[sig(fill)]))
-            .expect("persist sigs");
-    }
-
-    // Probe = turn 1's own window: the self-match must rank turn 1 highest.
-    let probe = vec![sig(fills[1])];
+    // Probe = turn 1's own token: the self-match must rank turn 1 highest.
+    let probe = vec![seeded_rows(SEEDS[1])];
     let mut scores = ProjectionScores::new();
     let target = ProjectionTarget {
         layer,
@@ -126,15 +137,12 @@ fn score_belief_groups_self_matches_the_probed_turn() {
         None,
         &mut scores,
         Observe::No,
-        None,
+        Some(&arena),
     );
 
-    // The scan reported all three candidate turns for the group.
     assert_eq!(candidates.len(), 1, "one belief-driven group scanned");
     assert_eq!(candidates[0].0, group);
     assert_eq!(candidates[0].1.len(), 3, "all three turns are candidates");
-
-    use candle_conversation::projection::TurnIndex;
     let s0 = scores.turn(timeline, TurnIndex(0));
     let s1 = scores.turn(timeline, TurnIndex(1));
     let s2 = scores.turn(timeline, TurnIndex(2));
@@ -153,29 +161,7 @@ fn preload_fixture(dir: &std::path::Path) -> (Conversation, Builder) {
     let group = builder.id_for_group("clusters").unwrap();
     let timeline = TimelineId::from_raw(7).expect("timeline id");
     conv.register_timeline(timeline, layer, group);
-    for fill in [
-        0xAAAA_AAAA_AAAA_AAAAu64,
-        0x5555_5555_5555_5555,
-        0xFFFF_FFFF_FFFF_FFFF,
-    ] {
-        let idx = conv
-            .record_turn(
-                timeline,
-                Role::User,
-                TurnPartWrite {
-                    token_count: 4,
-                    tags: vec!["repo_map".to_string()],
-                    ..Default::default()
-                },
-                |seqs| Ok(seqs.to_vec()),
-            )
-            .expect("record_turn");
-        conv.persist_wide_q_sigs(
-            turn_stream_id(timeline.raw(), idx.0),
-            &encode_wide_sigs(&[sig(fill)]),
-        )
-        .expect("persist sigs");
-    }
+    write_seeded(&conv, timeline, &["repo_map"], &SEEDS);
     (conv, builder)
 }
 
@@ -201,13 +187,12 @@ fn a_preload_without_an_arena_walks_the_scanned_turns() {
 /// what it reads. Skips without CUDA.
 #[test]
 fn a_card_under_64_gib_preloads_nothing() {
-    let device = match candle::Device::new_cuda(0) {
-        Ok(d) => d,
-        Err(_) => return,
+    let Ok(device) = Device::new_cuda(0) else {
+        return;
     };
     let dir = tempfile::tempdir().unwrap();
     let (conv, builder) = preload_fixture(dir.path());
-    let arena = GalleryArena::sized_for(&device, 24, 3, 24 << 30).unwrap();
+    let arena = GalleryArena::sized_for(&device, 24 << 30).unwrap();
     assert_eq!(
         conv.preload_galleries(builder.schema(), Some(&arena)),
         GalleryPreload {
@@ -224,9 +209,8 @@ fn a_card_under_64_gib_preloads_nothing() {
 /// preloaded into. Skips without CUDA.
 #[test]
 fn the_first_scan_after_a_preload_uploads_nothing_and_scores_the_same() {
-    let device = match candle::Device::new_cuda(0) {
-        Ok(d) => d,
-        Err(_) => return,
+    let Ok(device) = Device::new_cuda(0) else {
+        return;
     };
     let dir = tempfile::tempdir().unwrap();
     let (conv, builder) = preload_fixture(dir.path());
@@ -235,7 +219,7 @@ fn the_first_scan_after_a_preload_uploads_nothing_and_scores_the_same() {
         group: builder.id_for_group("clusters").unwrap(),
         timeline: TimelineId::from_raw(7).unwrap(),
     };
-    let probe = vec![sig(0x5555_5555_5555_5555)];
+    let probe = vec![seeded_rows(SEEDS[1])];
     let scan = |arena: &GalleryArena| {
         let mut scores = ProjectionScores::new();
         conv.score_belief_groups(
@@ -253,7 +237,7 @@ fn the_first_scan_after_a_preload_uploads_nothing_and_scores_the_same() {
     };
 
     // On the 72 GB card, whatever card runs the test: the preload's own.
-    let preloaded = GalleryArena::sized_for(&device, 24, 3, 72 << 30).unwrap();
+    let preloaded = GalleryArena::sized_for(&device, 72 << 30).unwrap();
     assert_eq!(
         conv.preload_galleries(builder.schema(), Some(&preloaded)),
         GalleryPreload {
@@ -277,7 +261,7 @@ fn the_first_scan_after_a_preload_uploads_nothing_and_scores_the_same() {
         "and uploaded nothing"
     );
 
-    let fresh = GalleryArena::new(&device, 24, 3).unwrap();
+    let fresh = GalleryArena::new(&device).unwrap();
     assert_eq!(got, scan(&fresh));
 }
 
@@ -287,13 +271,11 @@ fn the_first_scan_after_a_preload_uploads_nothing_and_scores_the_same() {
 /// earlier turns via self-local belief scoring. Before the fix,
 /// `score_belief_groups` declined this layer's candidates unconditionally on
 /// `!layer.gathered`, with no exemption for the layer scoring itself as its
-/// own projection target — so a turn several rounds into its own conversation
-/// could not see any of its own earlier turns, and (with `warm_ingest_normalization`
-/// also skipping a non-gathered layer even when it is append-only) never would,
-/// on any later pass either. Same fixture and probe as
-/// `score_belief_groups_self_matches_the_probed_turn`, with `gathered` turned off.
+/// own projection target. Same fixture and probe as
+/// `score_belief_groups_self_matches_the_probed_turn`, with `gathered` off.
 #[test]
 fn score_belief_groups_still_scores_its_own_target_layer_when_not_gathered() {
+    let Some(arena) = arena() else { return };
     let dir = tempfile::tempdir().unwrap();
     let conv = open_conversation(dir.path());
 
@@ -301,34 +283,11 @@ fn score_belief_groups_still_scores_its_own_target_layer_when_not_gathered() {
     let layer = builder.id_for_layer("mem").unwrap();
     let group = builder.id_for_group("clusters").unwrap();
     assert!(builder.set_layer_gathered("mem", false));
-
-    let timeline = candle_conversation::projection::TimelineId::from_raw(7).expect("timeline id");
+    let timeline = TimelineId::from_raw(7).expect("timeline id");
     conv.register_timeline(timeline, layer, group);
+    write_seeded(&conv, timeline, &["repo_map"], &SEEDS);
 
-    let fills = [
-        0xAAAA_AAAA_AAAA_AAAAu64, // turn 0
-        0x5555_5555_5555_5555u64, // turn 1
-        0xFFFF_FFFF_FFFF_FFFFu64, // turn 2
-    ];
-    for fill in fills {
-        let idx = conv
-            .record_turn(
-                timeline,
-                Role::User,
-                TurnPartWrite {
-                    token_count: 4,
-                    tags: vec!["repo_map".to_string()],
-                    ..Default::default()
-                },
-                |seqs| Ok(seqs.to_vec()),
-            )
-            .expect("record_turn");
-        let stream_id = turn_stream_id(timeline.raw(), idx.0);
-        conv.persist_wide_q_sigs(stream_id, &encode_wide_sigs(&[sig(fill)]))
-            .expect("persist sigs");
-    }
-
-    let probe = vec![sig(fills[1])];
+    let probe = vec![seeded_rows(SEEDS[1])];
     let mut scores = ProjectionScores::new();
     let target = ProjectionTarget {
         layer,
@@ -342,7 +301,7 @@ fn score_belief_groups_still_scores_its_own_target_layer_when_not_gathered() {
         None,
         &mut scores,
         Observe::No,
-        None,
+        Some(&arena),
     );
 
     assert_eq!(
@@ -356,8 +315,6 @@ fn score_belief_groups_still_scores_its_own_target_layer_when_not_gathered() {
         3,
         "all three of its own turns are candidates"
     );
-
-    use candle_conversation::projection::TurnIndex;
     let s0 = scores.turn(timeline, TurnIndex(0));
     let s1 = scores.turn(timeline, TurnIndex(1));
     let s2 = scores.turn(timeline, TurnIndex(2));
@@ -368,18 +325,16 @@ fn score_belief_groups_still_scores_its_own_target_layer_when_not_gathered() {
     );
 }
 
-/// Regression, the other half of the same fix: `warm_ingest_normalization`
-/// used to skip any layer with `gathered = false` before it ever checked
-/// whether the layer was an append-only ingest layer — so `code_reading` /
-/// `repo_map`, the ONLY layers this warm-up ever actually warms, matched that
-/// skip unconditionally the moment they were taken out of cross-layer gather.
-/// Their own turns went cold forever: no later pass ever warmed them, because
-/// the flag that was supposed to mean "no one else reads this" was read as
-/// "no one reads this." Proven by effect, not by structure: the SAME probe
-/// against the SAME turn must score differently once warming has taught the
-/// layer's hit level, which only happens if the warm-up actually ran.
+/// Regression, the other half of the same fix: the ingest warm-up used to skip
+/// any layer with `gathered = false` before it ever checked whether the layer
+/// was an append-only ingest layer — so `code_reading` / `repo_map`, the ONLY
+/// layers it ever warms, matched that skip the moment they were taken out of
+/// cross-layer gather. Proven by effect: the warm-up's work names the layer,
+/// and the SAME probe against the SAME turn scores differently once warming
+/// has taught the layer's level.
 #[test]
-fn warm_ingest_normalization_still_warms_an_append_only_layer_when_not_gathered() {
+fn the_ingest_warm_up_still_warms_an_append_only_layer_when_not_gathered() {
+    let Some(arena) = arena() else { return };
     let dir = tempfile::tempdir().unwrap();
     let conv = open_conversation(dir.path());
 
@@ -388,30 +343,12 @@ fn warm_ingest_normalization_still_warms_an_append_only_layer_when_not_gathered(
     let group = builder.id_for_group("clusters").unwrap();
     conv.mark_layer_append_only(layer);
     assert!(builder.set_layer_gathered("mem", false));
-
-    let timeline = candle_conversation::projection::TimelineId::from_raw(7).expect("timeline id");
+    let timeline = TimelineId::from_raw(7).expect("timeline id");
     conv.register_timeline(timeline, layer, group);
+    let seeds = warm_seeds();
+    write_seeded(&conv, timeline, &["repo_map"], &seeds);
 
-    let fills = graded_fills();
-    for fill in fills {
-        let idx = conv
-            .record_turn(
-                timeline,
-                Role::User,
-                TurnPartWrite {
-                    token_count: 4,
-                    tags: vec!["repo_map".to_string()],
-                    ..Default::default()
-                },
-                |seqs| Ok(seqs.to_vec()),
-            )
-            .expect("record_turn");
-        let stream_id = turn_stream_id(timeline.raw(), idx.0);
-        conv.persist_wide_q_sigs(stream_id, &encode_wide_sigs(&[sig(fill)]))
-            .expect("persist sigs");
-    }
-
-    let probe = vec![sig(fills[1])];
+    let probe = vec![seeded_rows(seeds[1])];
     let target = ProjectionTarget {
         layer,
         group,
@@ -426,36 +363,75 @@ fn warm_ingest_normalization_still_warms_an_append_only_layer_when_not_gathered(
             None,
             &mut scores,
             Observe::No,
-            None,
+            Some(&arena),
         );
-        use candle_conversation::projection::TurnIndex;
         scores.turn(timeline, TurnIndex(1))
     };
 
     let cold = score_of(&conv);
-    conv.warm_ingest_normalization(builder.schema());
-    let warmed = score_of(&conv);
-
+    let work = conv.ingest_warm_work(builder.schema());
+    assert_eq!(
+        work,
+        vec![(layer, group, vec![timeline])],
+        "the not-gathered ingest layer is warm work"
+    );
+    let warmed = conv.warm_ingest_timelines(builder.schema(), layer, group, &[timeline], &arena);
+    assert_eq!(warmed, 1);
+    let after = score_of(&conv);
     assert_ne!(
-        cold, warmed,
-        "warm_ingest_normalization must have taught this layer's hit level \
-         despite gathered = false, changing the same probe's normalized score \
-         (cold={cold}, warmed={warmed})"
+        cold, after,
+        "the warm-up must have taught this layer's level despite gathered = false \
+         (cold={cold}, warmed={after})"
     );
 }
 
+/// The raw scores `query` takes against `exchanges` with the exchanges at
+/// `left_out` dropped, one case an exchange, on `arena` — the scan the ingest
+/// warm-up and the live read make of one file, built from the public pieces.
+fn file_scan(
+    arena: &GalleryArena,
+    timeline: TimelineId,
+    exchanges: &[Vec<SigRecord>],
+    query: &[ProbeRows],
+    left_out: Option<usize>,
+) -> Vec<f32> {
+    let n = exchanges.len();
+    let segment = PagedSegment {
+        windows: (0..n)
+            .filter(|&j| Some(j) != left_out)
+            .map(|j| PagedWindow {
+                sid: turn_stream_id(timeline.raw(), j as u32),
+                fingerprint: j as u64,
+                turn: (&exchanges[j]).into(),
+                start: 0,
+                end: exchanges[j].len(),
+                case: j,
+            })
+            .collect(),
+        n_cases: n,
+        holder: Holder::Shared,
+        groups: GroupSet::all(SIG_LAYERS),
+        keep: Keep::All,
+        law: VoteLaw::SINGLE,
+    };
+    arena
+        .scan_weighted(&[segment], &[query], &[])
+        .expect("the reference scan")
+        .remove(0)
+}
+
 /// **The ingest warm-up scores each self-probe without its own exchange** —
-/// bit for bit what the scorer gives over the file's other exchanges, folded
+/// bit for bit what the arena gives over the file's other exchanges, folded
 /// with the probe's exchange as its answer.
 ///
 /// A self-probe scored against a gallery that holds it matches itself on every
 /// token, so every other exchange's background sample is exactly 0 and a live
-/// hit reads past the whole background. The reference is built from the public
-/// scorer and a fresh cache, then read with a probe that is none of the turns
-/// (58 leading ones, nearest turn 1), so a warm-up that left the exchange in
-/// reads a different level.
+/// hit reads past the whole background. The reference is built from the
+/// arena's own scan and a fresh cache, then read with a probe that is none of
+/// the turns, so a warm-up that left the exchange in reads a different level.
 #[test]
 fn the_ingest_warm_up_scores_each_probe_without_its_own_exchange() {
+    let Some(arena) = arena() else { return };
     let dir = tempfile::tempdir().unwrap();
     let conv = open_conversation(dir.path());
     let builder = Builder::from_yaml(SCAN_YAML).unwrap();
@@ -464,53 +440,37 @@ fn the_ingest_warm_up_scores_each_probe_without_its_own_exchange() {
     conv.mark_layer_append_only(layer);
     let timeline = TimelineId::from_raw(9).expect("timeline id");
     conv.register_timeline(timeline, layer, group);
-    let fills = graded_fills();
-    let mut sources = Vec::new();
-    for fill in fills {
-        let idx = conv
-            .record_turn(
-                timeline,
-                Role::User,
-                TurnPartWrite {
-                    token_count: 4,
-                    ..Default::default()
-                },
-                |seqs| Ok(seqs.to_vec()),
-            )
-            .expect("record_turn");
-        let sid = turn_stream_id(timeline.raw(), idx.0);
-        conv.persist_wide_q_sigs(sid, &encode_wide_sigs(&[sig(fill)]))
-            .expect("persist sigs");
-        sources.push(sid.0);
-    }
+    let seeds = warm_seeds();
+    let exchanges: Vec<Vec<SigRecord>> = seeds.iter().map(|&s| vec![seeded_record(s)]).collect();
+    let sources: Vec<u64> = exchanges
+        .iter()
+        .map(|sigs| write_turn(&conv, timeline, &[], sigs).0)
+        .collect();
 
-    let windows: Vec<Vec<WideQSig>> = fills.iter().map(|&f| vec![sig(f)]).collect();
-    let n = windows.len();
-    let scored = |query: &[WideQSig], left_out: Option<usize>| -> Vec<(ChildKey, f32)> {
-        let kept: Vec<usize> = (0..n).filter(|&j| Some(j) != left_out).collect();
-        let gallery: Vec<&[WideQSig]> = kept.iter().map(|&j| windows[j].as_slice()).collect();
-        let raw = score_slots_weighted(query, &gallery, &kept, n, &[]);
+    let n = exchanges.len();
+    let scored = |query: &[ProbeRows], left_out: Option<usize>| -> Vec<(ChildKey, f32)> {
+        let raw = file_scan(&arena, timeline, &exchanges, query, left_out);
         (0..n).map(|j| ChildKey::turn(j as u64)).zip(raw).collect()
     };
     let reference = NormalizationCache::default();
     let scope = ScopeKey::turn_group(group.raw() as u64, timeline.raw());
-    // The warm-up self-probes a file's first `WARM_INGEST_PROBES` exchanges
-    // (`resolver.rs`'s `WARM_INGEST_PROBES_PER_TIMELINE`), each teaching every
-    // other exchange; the rest are taught, never probed.
-    for (k, window) in windows.iter().enumerate().take(WARM_INGEST_PROBES) {
-        let answer = ChildKey::turn(k as u64);
+    // The warm-up self-probes a file's first `WARM_INGEST_PROBES` exchanges,
+    // each teaching every other exchange; the rest are taught, never probed.
+    for (k, sigs) in exchanges.iter().enumerate().take(WARM_INGEST_PROBES) {
+        let query = stored_probe(sigs);
         reference.observe(
             &scope,
             sources[k],
-            &scored(window, Some(k)),
-            Some(&answer),
-            1,
+            &scored(&query, Some(k)),
+            Some(&ChildKey::turn(k as u64)),
+            query.len(),
         );
     }
-    let probe = vec![sig(!0u64 << 6)];
+    let probe = vec![seeded_rows(0xD00D)];
     let want = reference.normalize(&scope, &scored(&probe, None), probe.len());
 
-    conv.warm_ingest_normalization(builder.schema());
+    let warmed = conv.warm_ingest_timelines(builder.schema(), layer, group, &[timeline], &arena);
+    assert_eq!(warmed, 1);
     let mut scores = ProjectionScores::new();
     conv.score_belief_groups(
         &builder.schema().layers[0],
@@ -523,7 +483,7 @@ fn the_ingest_warm_up_scores_each_probe_without_its_own_exchange() {
         None,
         &mut scores,
         Observe::No,
-        None,
+        Some(&arena),
     );
     for (k, (_, want)) in want.iter().enumerate() {
         let got = scores.turn(timeline, TurnIndex(k as u32));
@@ -535,56 +495,29 @@ fn the_ingest_warm_up_scores_each_probe_without_its_own_exchange() {
     }
 }
 
-/// A coupled tool round-trip (a code-read scope) must be scored as ONE exchange:
-/// the call turn and its response turn share a single normalized score, so
-/// provenance selecting either half brings in the whole pair. Turn 0 is coupled
-/// to turn 1 (its response); a probe matching turn 0 must lift BOTH to the same
-/// score, above the uncoupled turn 2.
+/// A coupled tool round-trip (a code-read scope) must be scored as ONE
+/// exchange: the call turn and its response turn share a single normalized
+/// score, so provenance selecting either half brings in the whole pair. Turn 0
+/// is coupled to turn 1 (its response); a probe drawn from turn 0 must lift
+/// BOTH to the same score, above the uncoupled turn 2.
 #[test]
 fn score_belief_groups_scores_a_coupled_pair_as_one_exchange() {
-    use candle_conversation::projection::TurnIndex;
-
+    let Some(arena) = arena() else { return };
     let dir = tempfile::tempdir().unwrap();
     let conv = open_conversation(dir.path());
-
     let builder = Builder::from_yaml(SCAN_YAML).unwrap();
     let layer = builder.id_for_layer("mem").unwrap();
     let group = builder.id_for_group("clusters").unwrap();
-    let timeline = candle_conversation::projection::TimelineId::from_raw(13).expect("timeline id");
+    let timeline = TimelineId::from_raw(13).expect("timeline id");
     conv.register_timeline(timeline, layer, group);
-
-    // Turn 0 = the call (0xAAAA…), turn 1 = its response (0x5555…, the bitwise
-    // complement — so it does NOT self-match the probe on its own), turn 2 = an
-    // uncoupled turn (0xFFFF…).
-    let fills = [
-        0xAAAA_AAAA_AAAA_AAAAu64,
-        0x5555_5555_5555_5555u64,
-        0xFFFF_FFFF_FFFF_FFFFu64,
-    ];
-    for fill in fills {
-        let idx = conv
-            .record_turn(
-                timeline,
-                Role::User,
-                TurnPartWrite {
-                    token_count: 4,
-                    tags: vec!["repo_map".to_string()],
-                    ..Default::default()
-                },
-                |seqs| Ok(seqs.to_vec()),
-            )
-            .expect("record_turn");
-        let stream_id = turn_stream_id(timeline.raw(), idx.0);
-        conv.persist_wide_q_sigs(stream_id, &encode_wide_sigs(&[sig(fill)]))
-            .expect("persist sigs");
-    }
+    write_seeded(&conv, timeline, &["repo_map"], &SEEDS);
     // Couple turn 0 → turn 1: they are the two halves of one round-trip.
     conv.couple_turn(timeline, 0)
         .expect("couple turn 0 to its response");
 
-    // Probe = the CALL turn's window. Its response (turn 1) is the complement, so
-    // pre-exchange it would score near zero; grouping must lift it to turn 0's.
-    let probe = vec![sig(fills[0])];
+    // Probe = the CALL turn's token. Its response is another token, so on its
+    // own it would score near zero; grouping must lift it to turn 0's.
+    let probe = vec![seeded_rows(SEEDS[0])];
     let mut scores = ProjectionScores::new();
     let target = ProjectionTarget {
         layer,
@@ -598,13 +531,11 @@ fn score_belief_groups_scores_a_coupled_pair_as_one_exchange() {
         None,
         &mut scores,
         Observe::No,
-        None,
+        Some(&arena),
     );
 
-    // Every member turn is still reported (both halves + the singleton).
     assert_eq!(candidates.len(), 1);
     assert_eq!(candidates[0].1.len(), 3, "both halves + the uncoupled turn");
-
     let s0 = scores.turn(timeline, TurnIndex(0));
     let s1 = scores.turn(timeline, TurnIndex(1));
     let s2 = scores.turn(timeline, TurnIndex(2));
@@ -660,61 +591,50 @@ layers:
         selection: { kind: conversation, recent: 4, historical_top_k: 8 }
 "#;
 
+/// The `clusters` group and the `dialogue` target of [`TWO_LAYER_YAML`]:
+/// `(builder, mem layer, clusters, dialogue layer, convo)`.
+fn two_layers() -> (Builder, LayerId, GroupId, LayerId, GroupId) {
+    let builder = Builder::from_yaml(TWO_LAYER_YAML).unwrap();
+    let mem = builder.id_for_layer("mem").unwrap();
+    let clusters = builder.id_for_group("clusters").unwrap();
+    let dialogue = builder.id_for_layer("dialogue").unwrap();
+    let convo = builder.id_for_group("convo").unwrap();
+    (builder, mem, clusters, dialogue, convo)
+}
+
 /// Regression: `score_beliefs` must score belief-driven turn groups in EVERY
 /// layer, not just the target layer. The `clusters` group lives in the `mem`
-/// layer while the projection target is the `dialogue` layer; before the fix the
-/// scan only covered the target layer, leaving `clusters` on all-zero scores (a
-/// degenerate index tie-break instead of relevance).
+/// layer while the projection target is the `dialogue` layer; before the fix
+/// the scan only covered the target layer, leaving `clusters` on all-zero
+/// scores.
 #[test]
 fn score_beliefs_scores_a_group_in_a_non_target_layer() {
-    use candle_conversation::projection::TurnIndex;
-
+    let Some(arena) = arena() else { return };
     let dir = tempfile::tempdir().unwrap();
     let conv = open_conversation(dir.path());
-    let builder = Builder::from_yaml(TWO_LAYER_YAML).unwrap();
-    let mem_layer = builder.id_for_layer("mem").unwrap();
-    let clusters = builder.id_for_group("clusters").unwrap();
-    let dialogue_layer = builder.id_for_layer("dialogue").unwrap();
-    let convo = builder.id_for_group("convo").unwrap();
+    let (builder, mem_layer, clusters, dialogue_layer, convo) = two_layers();
 
-    // The clusters group's turns live on their own (mem) timeline.
-    let mem_tl = candle_conversation::projection::TimelineId::from_raw(11).unwrap();
+    let mem_tl = TimelineId::from_raw(11).unwrap();
     conv.register_timeline(mem_tl, mem_layer, clusters);
-    let fills = [
-        0xAAAA_AAAA_AAAA_AAAAu64,
-        0x5555_5555_5555_5555u64,
-        0xFFFF_FFFF_FFFF_FFFFu64,
-    ];
-    for fill in fills {
-        let idx = conv
-            .record_turn(
-                mem_tl,
-                Role::User,
-                TurnPartWrite {
-                    token_count: 4,
-                    ..Default::default()
-                },
-                |seqs| Ok(seqs.to_vec()),
-            )
-            .expect("record_turn");
-        let sid = turn_stream_id(mem_tl.raw(), idx.0);
-        conv.persist_wide_q_sigs(sid, &encode_wide_sigs(&[sig(fill)]))
-            .expect("persist sigs");
-    }
+    write_seeded(&conv, mem_tl, &[], &SEEDS);
 
-    // Target is the DIALOGUE layer (a different layer than `clusters`).
-    let dlg_tl = candle_conversation::projection::TimelineId::from_raw(22).unwrap();
+    let dlg_tl = TimelineId::from_raw(22).unwrap();
     conv.register_timeline(dlg_tl, dialogue_layer, convo);
     let target = ProjectionTarget {
         layer: dialogue_layer,
         group: convo,
         timeline: dlg_tl,
     };
-    let probe = vec![sig(fills[1])];
-    let (scores, cands) =
-        conv.score_beliefs(builder.schema(), target, &probe, None, Observe::No, None);
+    let probe = vec![seeded_rows(SEEDS[1])];
+    let (scores, cands) = conv.score_beliefs(
+        builder.schema(),
+        target,
+        &probe,
+        None,
+        Observe::No,
+        Some(&arena),
+    );
 
-    // The non-target clusters group was scored, and the probed turn wins.
     let s0 = scores.turn(mem_tl, TurnIndex(0));
     let s1 = scores.turn(mem_tl, TurnIndex(1));
     let s2 = scores.turn(mem_tl, TurnIndex(2));
@@ -728,70 +648,42 @@ fn score_beliefs_scores_a_group_in_a_non_target_layer() {
     );
 }
 
-/// Self-local ingest gate: when the projection TARGET is on an append-only ingest
-/// layer, every belief group — including non-target cross-layer ones — is masked
-/// to the target's own timeline, so a scope-summary is grounded in its own scope
-/// and never pulls cross-file/cross-group turns. Same setup as
-/// `score_beliefs_scores_a_group_in_a_non_target_layer`, but the target layer is
-/// marked append-only, so the clusters group (which HAS matching turns on `mem_tl`)
-/// scores NOTHING — its turns are masked away because the target timeline has none.
+/// Self-local ingest gate: when the projection TARGET is on an append-only
+/// ingest layer, every belief group — including non-target cross-layer ones —
+/// is masked to the target's own timeline, so the clusters group (which HAS
+/// matching turns on `mem_tl`) scores NOTHING.
 #[test]
 fn append_only_target_masks_belief_groups_self_local() {
-    use candle_conversation::projection::TurnIndex;
-
+    let Some(arena) = arena() else { return };
     let dir = tempfile::tempdir().unwrap();
     let conv = open_conversation(dir.path());
-    let builder = Builder::from_yaml(TWO_LAYER_YAML).unwrap();
-    let mem_layer = builder.id_for_layer("mem").unwrap();
-    let clusters = builder.id_for_group("clusters").unwrap();
-    let dialogue_layer = builder.id_for_layer("dialogue").unwrap();
-    let convo = builder.id_for_group("convo").unwrap();
+    let (builder, mem_layer, clusters, dialogue_layer, convo) = two_layers();
 
-    let mem_tl = candle_conversation::projection::TimelineId::from_raw(11).unwrap();
+    let mem_tl = TimelineId::from_raw(11).unwrap();
     conv.register_timeline(mem_tl, mem_layer, clusters);
-    let fills = [
-        0xAAAA_AAAA_AAAA_AAAAu64,
-        0x5555_5555_5555_5555u64,
-        0xFFFF_FFFF_FFFF_FFFFu64,
-    ];
-    for fill in fills {
-        let idx = conv
-            .record_turn(
-                mem_tl,
-                Role::User,
-                TurnPartWrite {
-                    token_count: 4,
-                    ..Default::default()
-                },
-                |seqs| Ok(seqs.to_vec()),
-            )
-            .expect("record_turn");
-        conv.persist_wide_q_sigs(
-            turn_stream_id(mem_tl.raw(), idx.0),
-            &encode_wide_sigs(&[sig(fill)]),
-        )
-        .expect("persist sigs");
-    }
+    write_seeded(&conv, mem_tl, &[], &SEEDS);
 
-    let dlg_tl = candle_conversation::projection::TimelineId::from_raw(22).unwrap();
+    let dlg_tl = TimelineId::from_raw(22).unwrap();
     conv.register_timeline(dlg_tl, dialogue_layer, convo);
-    // Mark the TARGET layer append-only — this is the whole difference from the
-    // base test (where clusters scores across its timelines).
     conv.mark_layer_append_only(dialogue_layer);
     let target = ProjectionTarget {
         layer: dialogue_layer,
         group: convo,
         timeline: dlg_tl,
     };
-    let probe = vec![sig(fills[1])];
-    let (scores, cands) =
-        conv.score_beliefs(builder.schema(), target, &probe, None, Observe::No, None);
+    let probe = vec![seeded_rows(SEEDS[1])];
+    let (scores, cands) = conv.score_beliefs(
+        builder.schema(),
+        target,
+        &probe,
+        None,
+        Observe::No,
+        Some(&arena),
+    );
 
-    // The clusters group's turns (on mem_tl) are masked to the target timeline
-    // (dlg_tl), which has none — so nothing is scored and no candidates surface.
-    assert_eq!(scores.turn(mem_tl, TurnIndex(0)), 0.0);
-    assert_eq!(scores.turn(mem_tl, TurnIndex(1)), 0.0);
-    assert_eq!(scores.turn(mem_tl, TurnIndex(2)), 0.0);
+    for i in 0..3 {
+        assert_eq!(scores.turn(mem_tl, TurnIndex(i)), 0.0);
+    }
     assert!(
         !cands.iter().any(|(gid, _)| *gid == clusters),
         "append-only target: cross-layer clusters group must NOT be scored",
@@ -799,59 +691,24 @@ fn append_only_target_masks_belief_groups_self_local() {
 }
 
 /// Regression: a belief-driven group holding MANY conversations
-/// (`code_reading` declares one timeline per file) must have EVERY conversation
-/// scored, not just the first-registered one. Before the fix, the scan resolved
-/// the group to a single timeline, so every file but the first sat at score 0 —
-/// structurally unreachable no matter how well it matched the query.
+/// (`code_reading` declares one timeline per file) must have EVERY
+/// conversation scored, not just the first-registered one. Both files carry
+/// the same three tokens, so their turn indices collide — the ambiguity the
+/// (timeline, index) key resolves.
 #[test]
 fn score_belief_groups_scores_every_conversation_in_a_multi_file_group() {
-    use candle_conversation::projection::{TimelineId, TurnIndex};
-
+    let Some(arena) = arena() else { return };
     let dir = tempfile::tempdir().unwrap();
     let conv = open_conversation(dir.path());
-    let builder = Builder::from_yaml(TWO_LAYER_YAML).unwrap();
-    let mem_layer = builder.id_for_layer("mem").unwrap();
-    let clusters = builder.id_for_group("clusters").unwrap();
-    let dialogue_layer = builder.id_for_layer("dialogue").unwrap();
-    let convo = builder.id_for_group("convo").unwrap();
+    let (builder, mem_layer, clusters, dialogue_layer, convo) = two_layers();
 
-    // Two "files", each its own conversation under the `clusters` group. Both
-    // carry the same three signatures — crucially their turn indices COLLIDE
-    // (each file has turns 0/1/2), the ambiguity the (timeline, index) key
-    // resolves. Turn 1 (`0x5555…`) is the probe target in BOTH files.
     let file_a = TimelineId::from_raw(201).unwrap();
     let file_b = TimelineId::from_raw(202).unwrap();
-    conv.register_timeline(file_a, mem_layer, clusters);
-    conv.register_timeline(file_b, mem_layer, clusters);
-    let fills = [
-        0xAAAA_AAAA_AAAA_AAAAu64,
-        0x5555_5555_5555_5555u64,
-        0xFFFF_FFFF_FFFF_FFFFu64,
-    ];
     for tl in [file_a, file_b] {
-        for fill in fills {
-            let idx = conv
-                .record_turn(
-                    tl,
-                    Role::User,
-                    TurnPartWrite {
-                        token_count: 4,
-                        tags: vec!["repo_map".to_string()],
-                        ..Default::default()
-                    },
-                    |seqs| Ok(seqs.to_vec()),
-                )
-                .expect("record_turn");
-            conv.persist_wide_q_sigs(
-                turn_stream_id(tl.raw(), idx.0),
-                &encode_wide_sigs(&[sig(fill)]),
-            )
-            .expect("persist sigs");
-        }
+        conv.register_timeline(tl, mem_layer, clusters);
+        write_seeded(&conv, tl, &["repo_map"], &SEEDS);
     }
 
-    // Target the DIALOGUE group, so `clusters` is a non-target group and its
-    // conversations aren't masked to a single timeline.
     let dlg_tl = TimelineId::from_raw(299).unwrap();
     conv.register_timeline(dlg_tl, dialogue_layer, convo);
     let target = ProjectionTarget {
@@ -859,12 +716,16 @@ fn score_belief_groups_scores_every_conversation_in_a_multi_file_group() {
         group: convo,
         timeline: dlg_tl,
     };
-    let probe = vec![sig(fills[1])];
-    let (scores, cands) =
-        conv.score_beliefs(builder.schema(), target, &probe, None, Observe::No, None);
+    let probe = vec![seeded_rows(SEEDS[1])];
+    let (scores, cands) = conv.score_beliefs(
+        builder.schema(),
+        target,
+        &probe,
+        None,
+        Observe::No,
+        Some(&arena),
+    );
 
-    // The probed turn (index 1) wins in EVERY file — including `file_b`, the
-    // second-registered one, which the old collapse never scored.
     for (label, tl) in [("file_a", file_a), ("file_b", file_b)] {
         let s0 = scores.turn(tl, TurnIndex(0));
         let s1 = scores.turn(tl, TurnIndex(1));
@@ -875,9 +736,6 @@ fn score_belief_groups_scores_every_conversation_in_a_multi_file_group() {
              s0={s0}, s1={s1}, s2={s2}",
         );
     }
-
-    // The challenger candidates carry turns from BOTH conversations, keyed by
-    // (timeline, index) so the colliding indices stay distinct.
     let cluster_cands = cands
         .iter()
         .find(|(g, _)| *g == clusters)
@@ -886,54 +744,25 @@ fn score_belief_groups_scores_every_conversation_in_a_multi_file_group() {
     assert_eq!(
         cluster_cands.len(),
         6,
-        "three turns from each of the two files",
+        "three turns from each of the two files"
     );
     assert!(cluster_cands.iter().any(|(k, _)| k.timeline == file_a));
     assert!(cluster_cands.iter().any(|(k, _)| k.timeline == file_b));
 }
 
-/// **A group's assembled files are kept between scans and gathered afresh once
-/// the substrate moves.** A second scan with nothing changed scores every turn
-/// exactly as the first did. A file registered between scans is scored by the
-/// next one: the kept assembly is stamped with its group's content epoch
-/// (`Substrate::group_epoch`), which the new file's turns move.
+/// **A group's assembled files are kept between scans and gathered afresh
+/// once the substrate moves.** A second scan with nothing changed scores every
+/// turn exactly as the first did. A file registered between scans is scored by
+/// the next one.
 #[test]
 fn a_kept_group_assembly_scores_alike_and_a_new_file_is_seen() {
-    use candle_conversation::projection::{TimelineId, TurnIndex};
-
+    let Some(arena) = arena() else { return };
     let dir = tempfile::tempdir().unwrap();
     let conv = open_conversation(dir.path());
-    let builder = Builder::from_yaml(TWO_LAYER_YAML).unwrap();
-    let mem_layer = builder.id_for_layer("mem").unwrap();
-    let clusters = builder.id_for_group("clusters").unwrap();
-    let dialogue_layer = builder.id_for_layer("dialogue").unwrap();
-    let convo = builder.id_for_group("convo").unwrap();
-    let fills = [
-        0xAAAA_AAAA_AAAA_AAAAu64,
-        0x5555_5555_5555_5555u64,
-        0xFFFF_FFFF_FFFF_FFFFu64,
-    ];
+    let (builder, mem_layer, clusters, dialogue_layer, convo) = two_layers();
     let write_file = |tl: TimelineId| {
         conv.register_timeline(tl, mem_layer, clusters);
-        for fill in fills {
-            let idx = conv
-                .record_turn(
-                    tl,
-                    Role::User,
-                    TurnPartWrite {
-                        token_count: 4,
-                        tags: vec!["repo_map".to_string()],
-                        ..Default::default()
-                    },
-                    |seqs| Ok(seqs.to_vec()),
-                )
-                .expect("record_turn");
-            conv.persist_wide_q_sigs(
-                turn_stream_id(tl.raw(), idx.0),
-                &encode_wide_sigs(&[sig(fill)]),
-            )
-            .expect("persist sigs");
-        }
+        write_seeded(&conv, tl, &["repo_map"], &SEEDS);
     };
     let file_a = TimelineId::from_raw(211).unwrap();
     write_file(file_a);
@@ -944,8 +773,17 @@ fn a_kept_group_assembly_scores_alike_and_a_new_file_is_seen() {
         group: convo,
         timeline: dlg_tl,
     };
-    let probe = vec![sig(fills[1])];
-    let scan = || conv.score_beliefs(builder.schema(), target, &probe, None, Observe::No, None);
+    let probe = vec![seeded_rows(SEEDS[1])];
+    let scan = || {
+        conv.score_beliefs(
+            builder.schema(),
+            target,
+            &probe,
+            None,
+            Observe::No,
+            Some(&arena),
+        )
+    };
     let (first, _) = scan();
     let (second, _) = scan();
     for i in 0..3 {
@@ -971,50 +809,23 @@ fn a_kept_group_assembly_scores_alike_and_a_new_file_is_seen() {
 }
 
 /// **Documents of one exchange compete with each other.** A group of
-/// one-turn conversations — a world's entries, one era each — is one score
-/// competition: the document a probe is drawn from wins, and a document it is
-/// not drawn from scores nothing. Scored each against itself alone, every one
-/// has no runner-up, its margin is its raw agreement — half the bits for any
-/// pair — and every document scored well against every probe, so the same
-/// generic entries came top for every query.
+/// one-turn conversations is one score competition: the document a probe is
+/// drawn from wins, and a document it is not drawn from scores nothing —
+/// scored, taught at seal, and scored again on the levels the pool learned.
 #[test]
 fn one_exchange_documents_compete_as_one_pool() {
+    let Some(arena) = arena() else { return };
     let dir = tempfile::tempdir().unwrap();
     let conv = open_conversation(dir.path());
-    let builder = Builder::from_yaml(TWO_LAYER_YAML).unwrap();
-    let mem_layer = builder.id_for_layer("mem").unwrap();
-    let clusters = builder.id_for_group("clusters").unwrap();
-    let dialogue_layer = builder.id_for_layer("dialogue").unwrap();
-    let convo = builder.id_for_group("convo").unwrap();
+    let (builder, mem_layer, clusters, dialogue_layer, convo) = two_layers();
 
-    let fills = [
-        0xAAAA_AAAA_AAAA_AAAAu64,
-        0x5555_5555_5555_5555u64,
-        0x0F0F_0F0F_0F0F_0F0Fu64,
-        0x3333_3333_3333_3333u64,
-    ];
-    let docs: Vec<TimelineId> = (0..fills.len())
+    let seeds = [0x10u64, 0x20, 0x30, 0x40];
+    let docs: Vec<TimelineId> = (0..seeds.len())
         .map(|i| TimelineId::from_raw(301 + i as u64).unwrap())
         .collect();
-    for (tl, fill) in docs.iter().zip(fills) {
+    for (tl, &seed) in docs.iter().zip(&seeds) {
         conv.register_timeline(*tl, mem_layer, clusters);
-        let idx = conv
-            .record_turn(
-                *tl,
-                Role::User,
-                TurnPartWrite {
-                    token_count: 4,
-                    tags: vec!["repo_map".to_string()],
-                    ..Default::default()
-                },
-                |seqs| Ok(seqs.to_vec()),
-            )
-            .expect("record_turn");
-        conv.persist_wide_q_sigs(
-            turn_stream_id(tl.raw(), idx.0),
-            &encode_wide_sigs(&[sig(fill)]),
-        )
-        .expect("persist sigs");
+        write_seeded(&conv, *tl, &["repo_map"], &[seed]);
     }
     let dlg_tl = TimelineId::from_raw(399).unwrap();
     conv.register_timeline(dlg_tl, dialogue_layer, convo);
@@ -1024,9 +835,7 @@ fn one_exchange_documents_compete_as_one_pool() {
         timeline: dlg_tl,
     };
 
-    // Drawn from the third document; scored, then taught at seal, then scored
-    // again on the levels the pool learned.
-    let probe = vec![sig(fills[2])];
+    let probe = vec![seeded_rows(seeds[2])];
     for observe in [
         Observe::No,
         Observe::Yes {
@@ -1035,7 +844,14 @@ fn one_exchange_documents_compete_as_one_pool() {
         },
         Observe::No,
     ] {
-        let (scores, _) = conv.score_beliefs(builder.schema(), target, &probe, None, observe, None);
+        let (scores, _) = conv.score_beliefs(
+            builder.schema(),
+            target,
+            &probe,
+            None,
+            observe,
+            Some(&arena),
+        );
         let got: Vec<f32> = docs
             .iter()
             .map(|tl| scores.turn(*tl, TurnIndex(0)))
@@ -1053,63 +869,23 @@ fn one_exchange_documents_compete_as_one_pool() {
     }
 }
 
-/// The wired reproject path (`device = Some`) must produce the SAME per-turn
-/// scores as the CPU per-file scan (`device = None`) — the GPU segmented scan is
-/// a proven-equivalent accelerator, not a behaviour change. This drives the
-/// resolver's actual GPU branch (build → cache → segmented `scan_weighted` →
-/// per-file split → normalize) rather than the raw primitive, and calls it TWICE
-/// so the second call exercises the resident-gallery cache-hit branch. Skips
-/// cleanly when no CUDA device is present.
+/// **A rescan reads the resident gallery and scores bit for bit alike.** The
+/// resolver's whole path — build, cache, segmented scan, per-file split,
+/// normalize — twice: the second scan finds all six turns resident and
+/// uploads nothing. Skips without CUDA.
 #[test]
-fn score_belief_groups_gpu_matches_cpu_and_caches() {
-    use candle_conversation::projection::{TimelineId, TurnIndex};
-
-    let device = match candle::Device::new_cuda(0) {
-        Ok(d) => d,
-        Err(_) => return, // no GPU here — skip
-    };
-
+fn a_rescan_reads_the_resident_gallery_and_scores_alike() {
+    let Some(arena) = arena() else { return };
     let dir = tempfile::tempdir().unwrap();
     let conv = open_conversation(dir.path());
-    let builder = Builder::from_yaml(TWO_LAYER_YAML).unwrap();
-    let mem_layer = builder.id_for_layer("mem").unwrap();
-    let clusters = builder.id_for_group("clusters").unwrap();
-    let dialogue_layer = builder.id_for_layer("dialogue").unwrap();
-    let convo = builder.id_for_group("convo").unwrap();
+    let (builder, mem_layer, clusters, dialogue_layer, convo) = two_layers();
 
-    // Two files under `clusters`, three turns each with distinct sign patterns.
     let file_a = TimelineId::from_raw(401).unwrap();
     let file_b = TimelineId::from_raw(402).unwrap();
-    conv.register_timeline(file_a, mem_layer, clusters);
-    conv.register_timeline(file_b, mem_layer, clusters);
-    let fills = [
-        0xAAAA_AAAA_AAAA_AAAAu64,
-        0x5555_5555_5555_5555u64,
-        0xF0F0_F0F0_0F0F_0F0Fu64,
-    ];
     for tl in [file_a, file_b] {
-        for fill in fills {
-            let idx = conv
-                .record_turn(
-                    tl,
-                    Role::User,
-                    TurnPartWrite {
-                        token_count: 4,
-                        tags: vec!["repo_map".to_string()],
-                        ..Default::default()
-                    },
-                    |seqs| Ok(seqs.to_vec()),
-                )
-                .expect("record_turn");
-            conv.persist_wide_q_sigs(
-                turn_stream_id(tl.raw(), idx.0),
-                &encode_wide_sigs(&[sig(fill)]),
-            )
-            .expect("persist sigs");
-        }
+        conv.register_timeline(tl, mem_layer, clusters);
+        write_seeded(&conv, tl, &["repo_map"], &SEEDS);
     }
-
-    // Non-target group so both files are scored (not masked to one timeline).
     let dlg_tl = TimelineId::from_raw(499).unwrap();
     conv.register_timeline(dlg_tl, dialogue_layer, convo);
     let target = ProjectionTarget {
@@ -1117,12 +893,8 @@ fn score_belief_groups_gpu_matches_cpu_and_caches() {
         group: convo,
         timeline: dlg_tl,
     };
-    let probe = vec![sig(fills[1]), sig(fills[2])];
-
-    // The paged gallery arena (folded geometry: wpt 24, 3 groups).
-    let arena = candle_conversation::provenance::GalleryArena::new(&device, 24, 3).unwrap();
-
-    let all_scores = |arena: Option<&dyn BeliefArena>| {
+    let probe = vec![seeded_rows(SEEDS[1]), seeded_rows(SEEDS[2])];
+    let all_scores = |arena: &dyn BeliefArena| {
         let mut scores = ProjectionScores::new();
         conv.score_belief_groups(
             &builder.schema().layers[0],
@@ -1131,40 +903,26 @@ fn score_belief_groups_gpu_matches_cpu_and_caches() {
             None,
             &mut scores,
             Observe::No,
-            arena,
+            Some(arena),
         );
         let mut v = Vec::new();
         for tl in [file_a, file_b] {
             for i in 0..3 {
-                v.push(scores.turn(tl, TurnIndex(i)));
+                v.push(scores.turn(tl, TurnIndex(i)).to_bits());
             }
         }
         v
     };
 
-    let cpu = all_scores(None);
-    let gpu1 = all_scores(Some(&arena)); // first: makes the turns resident + scans
-    let gpu2 = all_scores(Some(&arena)); // second: all-resident hit (no upload)
-
-    // Same normalized scores on the CPU and paged-GPU paths (fast-math ⇒ ~ULP).
-    for (i, (c, g)) in cpu.iter().zip(&gpu1).enumerate() {
-        assert!(
-            (c - g).abs() <= 1e-3 * (1.0 + c.abs().max(g.abs())),
-            "turn {i}: CPU {c} vs paged-GPU {g} exceeds tolerance"
-        );
-    }
-    // The resident-hit scan is bit-identical to the first (same resident pages).
-    assert_eq!(gpu1, gpu2, "resident-hit scan must equal the first scan");
-    // The second scan must not have grown residency (all turns already resident).
-    assert_eq!(
-        arena.resident_turns(),
-        6,
-        "six turns resident, no re-upload"
-    );
-    // Sanity: the scored turns aren't all zero (the scan actually ran on GPU).
+    let first = all_scores(&arena);
+    let bytes = arena.resident_bytes();
+    let second = all_scores(&arena);
+    assert_eq!(first, second, "the resident-hit scan equals the first");
+    assert_eq!(arena.resident_turns(), 6, "six turns resident");
+    assert_eq!(arena.resident_bytes(), bytes, "and nothing re-uploaded");
     assert!(
-        gpu1.iter().any(|&s| s > 0.0),
-        "paged-GPU scan produced non-zero scores"
+        first.iter().any(|&s| f32::from_bits(s) > 0.0),
+        "the scan scored something"
     );
 }
 
@@ -1206,94 +964,56 @@ layers:
         selection: { kind: top_k, k: 2 }
 "#;
 
-/// The COLLECTION belief scan (tools/moods/responses — the reproject's other
-/// scan besides the turn groups) must produce the same per-section scores on
-/// the GPU arena path as on the CPU `score_slots_weighted` path. The gallery is
-/// tag-scoped turns whose tag names a section; the arena scans it as one
-/// global-z segment. Skips without CUDA.
-#[test]
-fn score_belief_collections_gpu_matches_cpu() {
-    let device = match candle::Device::new_cuda(0) {
-        Ok(d) => d,
-        Err(_) => return, // no GPU here — skip
-    };
+/// A window of `len` seeded tokens from `from` on.
+fn run(from: u64, len: usize) -> Vec<SigRecord> {
+    (0..len as u64).map(|t| seeded_record(from + t)).collect()
+}
 
+/// **The collection scan ranks the member a probe is drawn from first.** The
+/// gallery is tag-scoped turns whose tag names a section — windows of 40, 17,
+/// 33 and 8 tokens, across arena pages; a probe drawn from an alpha exemplar
+/// puts alpha first, and gamma, with no exemplar, reads zero. A second scan
+/// hits the arena's index cache and scores bit for bit alike.
+#[test]
+fn the_collection_scan_ranks_the_member_a_probe_is_drawn_from_first() {
+    let Some(arena) = arena() else { return };
     let dir = tempfile::tempdir().unwrap();
     let conv = open_conversation(dir.path());
     let builder = Builder::from_yaml(COLLECTION_YAML).unwrap();
     let layer = builder.id_for_layer("mem").unwrap();
     let group = builder.id_for_group("clusters").unwrap();
-    let timeline = candle_conversation::projection::TimelineId::from_raw(21).expect("timeline id");
+    let timeline = TimelineId::from_raw(21).expect("timeline id");
     conv.register_timeline(timeline, layer, group);
-
-    // Gallery: turns tagged with a section name become that section's exemplars.
-    // Multi-token windows (40 tokens = two arena pages; 17 = partial page).
-    let fills: [(&str, u64, usize); 4] = [
-        ("alpha", 0xAAAA_AAAA_AAAA_AAAA, 40),
-        ("alpha", 0xABAB_ABAB_ABAB_ABAB, 17),
-        ("beta", 0x5555_5555_5555_5555, 33),
-        ("beta", 0x1234_5678_9ABC_DEF0, 8),
+    let exemplars: [(&str, u64, usize); 4] = [
+        ("alpha", 0x1_0000, 40),
+        ("alpha", 0x2_0000, 17),
+        ("beta", 0x3_0000, 33),
+        ("beta", 0x4_0000, 8),
     ];
-    for (tag, fill, len) in fills {
-        let idx = conv
-            .record_turn(
-                timeline,
-                Role::User,
-                TurnPartWrite {
-                    token_count: 4,
-                    tags: vec![tag.to_string()],
-                    ..Default::default()
-                },
-                |seqs| Ok(seqs.to_vec()),
-            )
-            .expect("record_turn");
-        let window: Vec<WideQSig> = (0..len).map(|_| sig(fill)).collect();
-        conv.persist_wide_q_sigs(
-            turn_stream_id(timeline.raw(), idx.0),
-            &encode_wide_sigs(&window),
-        )
-        .expect("persist sigs");
+    for (tag, from, len) in exemplars {
+        write_turn(&conv, timeline, &[tag], &run(from, len));
     }
 
-    // Probe matching the alpha pattern → alpha must win on both paths.
-    let probe: Vec<WideQSig> = (0..6).map(|_| sig(0xAAAA_AAAA_AAAA_AAAA)).collect();
+    let probe: Vec<ProbeRows> = (0..6).map(|t| seeded_rows(0x1_0000 + 3 * t)).collect();
     let sp = &builder.schema().system_prompt;
     let coll = sp.collection_named("tools").expect("tools collection");
-
-    let arena = candle_conversation::provenance::GalleryArena::new(&device, 24, 3).unwrap();
-    let cpu = conv.score_belief_collections(sp, &probe, None, Observe::No, None);
-    let gpu = conv.score_belief_collections(sp, &probe, None, Observe::No, Some(&arena));
-
-    let mut cpu_scores = Vec::new();
-    let mut gpu_scores = Vec::new();
-    for s in &coll.sections {
-        let c = cpu.section(s.id);
-        let g = gpu.section(s.id);
-        assert!(
-            (c - g).abs() <= 1e-3 * (1.0 + c.abs().max(g.abs())),
-            "section {}: CPU {c} vs GPU {g} exceeds tolerance",
-            s.name
-        );
-        cpu_scores.push((s.name.clone(), c));
-        gpu_scores.push((s.name.clone(), g));
-    }
-    // Alpha dominates on both paths; gamma (no gallery) reads zero.
-    for scores in [&cpu_scores, &gpu_scores] {
-        let alpha = scores.iter().find(|(n, _)| n == "alpha").unwrap().1;
-        let beta = scores.iter().find(|(n, _)| n == "beta").unwrap().1;
-        let gamma = scores.iter().find(|(n, _)| n == "gamma").unwrap().1;
-        assert!(
-            alpha > beta && alpha > 0.0,
-            "alpha must dominate: alpha={alpha}, beta={beta}"
-        );
-        assert_eq!(gamma, 0.0, "gamma has no gallery exemplars");
-    }
-    // A second GPU scan hits the arena's index cache and must be identical.
-    let gpu2 = conv.score_belief_collections(sp, &probe, None, Observe::No, Some(&arena));
+    let scores = conv.score_belief_collections(sp, &probe, None, Observe::No, Some(&arena));
+    let of = |name: &str| {
+        let s = coll.sections.iter().find(|s| s.name == name).unwrap();
+        scores.section(s.id)
+    };
+    assert!(
+        of("alpha") > of("beta") && of("alpha") > 0.0,
+        "alpha must dominate: alpha={}, beta={}",
+        of("alpha"),
+        of("beta")
+    );
+    assert_eq!(of("gamma"), 0.0, "gamma has no gallery exemplars");
+    let again = conv.score_belief_collections(sp, &probe, None, Observe::No, Some(&arena));
     for s in &coll.sections {
         assert_eq!(
-            gpu.section(s.id).to_bits(),
-            gpu2.section(s.id).to_bits(),
+            scores.section(s.id).to_bits(),
+            again.section(s.id).to_bits(),
             "cached collection scan must be bit-identical"
         );
     }
@@ -1339,89 +1059,91 @@ layers:
         selection: { kind: top_k, k: 2 }
 "#;
 
-/// Record [`WARM_YAML`]'s corpus: two exemplars each for `alpha` and `beta`,
+/// Record [`WARM_YAML`]'s corpus: five exemplars each for `alpha` and `beta`,
 /// none for `gamma`, windows of different lengths. Returns each exemplar's
-/// member, stream id and window in the order the warm-up plan folds them —
-/// members by name, then turns by index — which is recording order here.
+/// member, stream id and window in recording order.
 fn record_warm_corpus(
     conv: &Conversation,
     builder: &Builder,
-) -> Vec<(&'static str, u64, Vec<WideQSig>)> {
+) -> Vec<(&'static str, StreamId, Vec<SigRecord>)> {
     let layer = builder.id_for_layer("mem").unwrap();
     let group = builder.id_for_group("clusters").unwrap();
     let timeline = TimelineId::from_raw(31).expect("timeline id");
     conv.register_timeline(timeline, layer, group);
     // Five exemplars a member: each is scored without its own member, so it
     // can teach only the other one, and ten probes teach the scope's pooled
-    // background past the eight scoring samples it needs; four taught four,
-    // and the warmed read stayed the cold one.
-    let exemplars: [(&str, u64, usize); 10] = [
-        ("alpha", 0xAAAA_AAAA_AAAA_AAAA, 40),
-        ("alpha", 0xABAB_ABAB_ABAB_ABAB, 17),
-        ("alpha", 0xAAAA_AAAA_0000_FFFF, 25),
-        ("alpha", 0xAAAB_AAAB_AAAB_AAAB, 12),
-        ("alpha", 0xEAEA_EAEA_EAEA_EAEA, 30),
-        ("beta", 0x5555_5555_5555_5555, 33),
-        ("beta", 0x1234_5678_9ABC_DEF0, 8),
-        ("beta", 0x5555_5555_FFFF_0000, 21),
-        ("beta", 0x5455_5455_5455_5455, 14),
-        ("beta", 0x1515_1515_1515_1515, 27),
+    // background past the eight scoring samples it needs.
+    let exemplars: [(&str, usize); 10] = [
+        ("alpha", 40),
+        ("alpha", 17),
+        ("alpha", 25),
+        ("alpha", 12),
+        ("alpha", 30),
+        ("beta", 33),
+        ("beta", 8),
+        ("beta", 21),
+        ("beta", 14),
+        ("beta", 27),
     ];
     exemplars
         .iter()
-        .map(|&(member, fill, len)| {
-            let idx = conv
-                .record_turn(
-                    timeline,
-                    Role::User,
-                    TurnPartWrite {
-                        token_count: 4,
-                        tags: vec!["tool".to_string(), member.to_string()],
-                        ..Default::default()
-                    },
-                    |seqs| Ok(seqs.to_vec()),
-                )
-                .expect("record_turn");
-            let sid = turn_stream_id(timeline.raw(), idx.0);
-            let window: Vec<WideQSig> = (0..len).map(|_| sig(fill)).collect();
-            conv.persist_wide_q_sigs(sid, &encode_wide_sigs(&window))
-                .expect("persist sigs");
-            (member, sid.0, window)
+        .enumerate()
+        .map(|(i, &(member, len))| {
+            let window = run(0x10_0000 * (i as u64 + 1), len);
+            let sid = write_turn(conv, timeline, &["tool", member], &window);
+            (member, sid, window)
         })
         .collect()
 }
 
 /// **The warm-up scores each exemplar against the gallery without its own
-/// member** — bit for bit what the scorer gives over the other members'
+/// member** — bit for bit what the arena gives over the other members'
 /// windows, folded with the exemplar's member as its answer.
 ///
 /// Scored against the whole gallery an exemplar self-matches: its own window
 /// takes nearly every vote, every other member's background sample is ~0, and
 /// a live score then lands past the top of every background. The reference
-/// here is built from the public scorer and a fresh cache, so a warm-up that
-/// left its own member in — or folded in another order, or under another
-/// answer — reads a different level.
+/// here is built from the arena's own scan and a fresh cache, so a warm-up
+/// that left its own member in — or folded under another answer — reads a
+/// different level.
 #[test]
 fn the_collection_warm_up_scores_each_exemplar_without_its_own_member() {
+    let Some(arena) = arena() else { return };
     let builder = Builder::from_yaml(WARM_YAML).unwrap();
     let sp = &builder.schema().system_prompt;
     let coll = sp.collection_named("tools").expect("tools collection");
     let names: Vec<&str> = coll.sections.iter().map(|s| s.name.as_str()).collect();
-    let probe: Vec<WideQSig> = (0..6).map(|_| sig(0xAAAA_AAAA_AAAA_AAAA)).collect();
+    let probe: Vec<ProbeRows> = (0..6).map(|t| seeded_rows(0x10_0000 + 5 * t)).collect();
 
     let dir = tempfile::tempdir().unwrap();
     let conv = open_conversation(dir.path());
     let corpus = record_warm_corpus(&conv, &builder);
     let case = |m: &str| names.iter().position(|n| *n == m).unwrap();
     let weights = &coll.policy.layer_weights;
-    let scored = |query: &[WideQSig], left_out: Option<usize>| -> Vec<(ChildKey, f32)> {
-        let kept: Vec<&(&str, u64, Vec<WideQSig>)> = corpus
-            .iter()
-            .filter(|(m, _, _)| Some(case(m)) != left_out)
-            .collect();
-        let gallery: Vec<&[WideQSig]> = kept.iter().map(|(_, _, w)| w.as_slice()).collect();
-        let cases: Vec<usize> = kept.iter().map(|(m, _, _)| case(m)).collect();
-        let raw = score_slots_weighted(query, &gallery, &cases, names.len(), weights);
+    let scored = |query: &[ProbeRows], left_out: Option<usize>| -> Vec<(ChildKey, f32)> {
+        let segment = PagedSegment {
+            windows: corpus
+                .iter()
+                .filter(|(m, _, _)| Some(case(m)) != left_out)
+                .map(|(m, sid, w)| PagedWindow {
+                    sid: *sid,
+                    fingerprint: sid.0,
+                    turn: w.into(),
+                    start: 0,
+                    end: w.len(),
+                    case: case(m),
+                })
+                .collect(),
+            n_cases: names.len(),
+            holder: Holder::Shared,
+            groups: GroupSet::weighed(weights, SIG_LAYERS),
+            keep: coll.policy.scan.gallery_keep,
+            law: coll.policy.scan.law,
+        };
+        let raw = arena
+            .scan_weighted(&[segment], &[query], weights)
+            .expect("the reference scan")
+            .remove(0);
         names
             .iter()
             .zip(raw)
@@ -1430,26 +1152,32 @@ fn the_collection_warm_up_scores_each_exemplar_without_its_own_member() {
     };
     let reference = NormalizationCache::default();
     let scope = ScopeKey::collection(coll.id.raw() as u64, coll.name.as_str());
-    for (member, source, window) in &corpus {
-        let raw = scored(window, Some(case(member)));
-        let answer = ChildKey::named(*member);
-        reference.observe(&scope, *source, &raw, Some(&answer), window.len());
+    for (member, sid, window) in &corpus {
+        let query = stored_probe(window);
+        let raw = scored(&query, Some(case(member)));
+        reference.observe(
+            &scope,
+            sid.0,
+            &raw,
+            Some(&ChildKey::named(*member)),
+            query.len(),
+        );
     }
     let want = reference.normalize(&scope, &scored(&probe, None), probe.len());
 
-    let cold = conv.score_belief_collections(sp, &probe, None, Observe::No, None);
-    let warm = conv.warm_collection_normalization(builder.schema(), None);
+    let cold = conv.score_belief_collections(sp, &probe, None, Observe::No, Some(&arena));
+    let warm = conv.warm_collection_normalization(builder.schema(), Some(&arena));
     assert_eq!(
         warm,
         CollectionWarm {
             members: 2,
             probes: 10,
-            gpu_probes: 0,
+            gpu_probes: 10,
         },
-        "two members have exemplars; all ten were folded, on the CPU"
+        "two members have exemplars; all ten were folded, on the arena"
     );
 
-    let got = conv.score_belief_collections(sp, &probe, None, Observe::No, None);
+    let got = conv.score_belief_collections(sp, &probe, None, Observe::No, Some(&arena));
     for (s, (_, want)) in coll.sections.iter().zip(&want) {
         assert_eq!(
             got.section(s.id).to_bits(),
@@ -1466,138 +1194,22 @@ fn the_collection_warm_up_scores_each_exemplar_without_its_own_member() {
     );
 }
 
-/// The warm-up on the GPU arena learns the CPU's levels. The arena scan equals
-/// the CPU scorer up to fast-math rounding, so the levels agree to the same
-/// tolerance and the ranking they drive is the same. Skips without CUDA.
+/// **Without an arena the collection warm-up folds nothing**: the scan is the
+/// GPU's alone, so every member's background stays cold.
 #[test]
-fn the_gpu_collection_warm_up_learns_the_cpu_levels() {
-    let device = match candle::Device::new_cuda(0) {
-        Ok(d) => d,
-        Err(_) => return, // no GPU here — skip
-    };
+fn the_collection_warm_up_without_an_arena_folds_nothing() {
     let builder = Builder::from_yaml(WARM_YAML).unwrap();
-    let sp = &builder.schema().system_prompt;
-    let coll = sp.collection_named("tools").expect("tools collection");
-    let probe: Vec<WideQSig> = (0..6).map(|_| sig(0xAAAA_AAAA_AAAA_AAAA)).collect();
-
-    let cpu_dir = tempfile::tempdir().unwrap();
-    let cpu = open_conversation(cpu_dir.path());
-    record_warm_corpus(&cpu, &builder);
-    cpu.warm_collection_normalization(builder.schema(), None);
-
-    let gpu_dir = tempfile::tempdir().unwrap();
-    let gpu = open_conversation(gpu_dir.path());
-    record_warm_corpus(&gpu, &builder);
-    let arena = candle_conversation::provenance::GalleryArena::new(&device, 24, 3).unwrap();
-    let warm = gpu.warm_collection_normalization(builder.schema(), Some(&arena));
+    let dir = tempfile::tempdir().unwrap();
+    let conv = open_conversation(dir.path());
+    activate();
+    record_warm_corpus(&conv, &builder);
     assert_eq!(
-        warm,
+        conv.warm_collection_normalization(builder.schema(), None),
         CollectionWarm {
             members: 2,
             probes: 10,
-            gpu_probes: 10,
-        },
-        "every exemplar is scored on the arena"
-    );
-
-    let from_cpu = cpu.score_belief_collections(sp, &probe, None, Observe::No, None);
-    let from_gpu = gpu.score_belief_collections(sp, &probe, None, Observe::No, None);
-    for s in &coll.sections {
-        let c = from_cpu.section(s.id);
-        let g = from_gpu.section(s.id);
-        assert!(
-            (c - g).abs() <= 1e-3 * (1.0 + c.abs().max(g.abs())),
-            "section {}: CPU-warmed {c} vs GPU-warmed {g} exceeds tolerance",
-            s.name
-        );
-    }
-}
-
-/// The ingest warm-up on the GPU arena learns the host's per-file levels: a
-/// file warmed through `warm_ingest_timelines` scores a probe as the same file
-/// warmed on the warm pool does, to the scan's fast-math tolerance — and both
-/// differ from cold, so each actually taught the level. Skips without CUDA.
-#[test]
-fn the_gpu_ingest_warm_up_learns_the_cpu_levels() {
-    use candle_conversation::projection::{TimelineId, TurnIndex};
-
-    let device = match candle::Device::new_cuda(0) {
-        Ok(d) => d,
-        Err(_) => return, // no GPU here — skip
-    };
-    let builder = Builder::from_yaml(SCAN_YAML).unwrap();
-    let layer = builder.id_for_layer("mem").unwrap();
-    let group = builder.id_for_group("clusters").unwrap();
-    let timeline = TimelineId::from_raw(21).expect("timeline id");
-    let fills = graded_fills();
-    let corpus = |dir: &std::path::Path| -> Conversation {
-        let conv = open_conversation(dir);
-        conv.mark_layer_append_only(layer);
-        conv.register_timeline(timeline, layer, group);
-        for fill in fills {
-            let idx = conv
-                .record_turn(
-                    timeline,
-                    Role::User,
-                    TurnPartWrite {
-                        token_count: 4,
-                        ..Default::default()
-                    },
-                    |seqs| Ok(seqs.to_vec()),
-                )
-                .expect("record_turn");
-            conv.persist_wide_q_sigs(
-                turn_stream_id(timeline.raw(), idx.0),
-                &encode_wide_sigs(&[sig(fill)]),
-            )
-            .expect("persist sigs");
+            gpu_probes: 0,
         }
-        conv
-    };
-    let probe = vec![sig(fills[1])];
-    let target = ProjectionTarget {
-        layer,
-        group,
-        timeline,
-    };
-    let score_of = |conv: &Conversation| {
-        let mut scores = ProjectionScores::new();
-        conv.score_belief_groups(
-            &builder.schema().layers[0],
-            target,
-            &probe,
-            None,
-            &mut scores,
-            Observe::No,
-            None,
-        );
-        scores.turn(timeline, TurnIndex(1))
-    };
-
-    let cpu_dir = tempfile::tempdir().unwrap();
-    let cpu = corpus(cpu_dir.path());
-    let cold = score_of(&cpu);
-    cpu.warm_ingest_normalization(builder.schema());
-    let from_cpu = score_of(&cpu);
-
-    let gpu_dir = tempfile::tempdir().unwrap();
-    let gpu = corpus(gpu_dir.path());
-    let arena = candle_conversation::provenance::GalleryArena::new(&device, 24, 3).unwrap();
-    let work = gpu.ingest_warm_work(builder.schema());
-    assert_eq!(
-        work,
-        vec![(layer, group, vec![timeline])],
-        "one file to warm"
-    );
-    let warmed = gpu.warm_ingest_timelines(builder.schema(), layer, group, &[timeline], &arena);
-    assert_eq!(warmed, 1);
-    let from_gpu = score_of(&gpu);
-
-    assert_ne!(cold, from_cpu, "the host warm-up taught nothing");
-    assert_ne!(cold, from_gpu, "the arena warm-up taught nothing");
-    assert!(
-        (from_cpu - from_gpu).abs() <= 1e-3 * (1.0 + from_cpu.abs().max(from_gpu.abs())),
-        "CPU-warmed {from_cpu} vs GPU-warmed {from_gpu} exceeds tolerance"
     );
 }
 
@@ -1608,7 +1220,7 @@ fn score_belief_groups_ignores_recency_groups_and_empty_probe() {
     let builder = Builder::from_yaml(SCAN_YAML).unwrap();
     let layer = builder.id_for_layer("mem").unwrap();
     let group = builder.id_for_group("clusters").unwrap();
-    let timeline = candle_conversation::projection::TimelineId::from_raw(9).expect("timeline id");
+    let timeline = TimelineId::from_raw(9).expect("timeline id");
     conv.register_timeline(timeline, layer, group);
 
     // An empty probe scores nothing and reports no candidates.

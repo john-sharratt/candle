@@ -1,8 +1,7 @@
 // Micro harness for the version-2 provenance scan (docs/provenance_selection_v2.md
-// §9.3): `bdp_v2_accum_kernel` timed against today's IMMA scan
-// (`bdp_imma_accum_kernel`) on the same synthetic gallery — the same slots,
-// pages, cases and probe tokens — with each kernel's registers, local memory
-// (spills), shared memory and occupancy.
+// §9.3): `bdp_v2_accum_kernel` and the probe swizzle timed on a synthetic
+// gallery, with the accumulator's registers, local memory (spills), shared
+// memory and occupancy.
 //
 // It compiles the kernels' own sources, so what it times is what ships:
 //
@@ -27,8 +26,6 @@ extern "C" candle_kernel_scratch_fn g_candle_kernel_scratch = nullptr;
 extern "C" candle_kernel_scratch_release_fn g_candle_kernel_scratch_release = nullptr;
 extern "C" unsigned long long g_candle_kernel_scratch_epoch = 0;
 
-#include "../src/provenance/bdp_bmma.cu"
-#include "../src/provenance/bdp_imma.cu"
 #include "../src/provenance/bdp_v2.cu"
 
 #define CHECK(x)                                                                         \
@@ -116,28 +113,16 @@ int main(int argc, char **argv) {
             }
         }
     }
-    // v1 pages: per group, 32 slots' 512 sign bits.
-    const size_t region1 = (size_t)page_tokens * 64;
-    std::vector<unsigned char> v1_pages((size_t)n_entries * n_groups * region1);
-    for (auto &b : v1_pages) {
-        b = (unsigned char)rnd();
-    }
     std::vector<signed char> rows((size_t)n_probe * 3 * V2_K);
     for (auto &r : rows) {
         r = (signed char)((int)(rnd() % 255) - 127);
     }
-    std::vector<unsigned long long> words((size_t)n_probe * n_groups * 8);
-    for (auto &w : words) {
-        w = rnd();
-    }
 
     unsigned char *d_v2 = upload(v2_pages);
-    unsigned char *d_v1 = upload(v1_pages);
-    std::vector<unsigned long long> ptr2(n_entries * n_groups), ptr1(n_entries * n_groups);
+    std::vector<unsigned long long> ptr2(n_entries * n_groups);
     for (int e = 0; e < n_entries; e++) {
         for (int g = 0; g < n_groups; g++) {
             ptr2[e * n_groups + g] = (unsigned long long)(d_v2 + ((size_t)e * n_groups + g) * region);
-            ptr1[e * n_groups + g] = (unsigned long long)(d_v1 + ((size_t)e * n_groups + g) * region1);
         }
     }
     std::vector<unsigned int> entry_page(n_entries);
@@ -145,11 +130,10 @@ int main(int argc, char **argv) {
         entry_page[e] = (unsigned int)e;
     }
     std::vector<int> group_layer = {0, 1, 2};
-    unsigned long long *d_ptr2 = upload(ptr2), *d_ptr1 = upload(ptr1);
+    unsigned long long *d_ptr2 = upload(ptr2);
     unsigned int *d_case = upload(entry_case), *d_slots = upload(entry_slots),
                  *d_page = upload(entry_page);
     signed char *d_rows = upload(rows);
-    unsigned long long *d_words = upload(words);
     int *d_layer = upload(group_layer);
 
     const size_t nc = (size_t)n_probe * n_groups * n_cases;
@@ -159,8 +143,7 @@ int main(int argc, char **argv) {
     CHECK(cudaMalloc(&d_sum, nc * 8));
     CHECK(cudaMalloc(&d_sq, nc * 8));
 
-    report("bdp_imma_accum (v1)", (const void *)bdp_imma_accum_kernel, 256);
-    report("bdp_v2_accum (v2)", (const void *)bdp_v2_accum_kernel, V2_SHAPE_THREADS);
+    report("bdp_v2_accum", (const void *)bdp_v2_accum_kernel, V2_SHAPE_THREADS);
 
     // The probe's fragment image, built once as the launcher builds it.
     const int frag_tiles = (n_probe + V2_QT - 1) / V2_QT;
@@ -178,16 +161,12 @@ int main(int argc, char **argv) {
             CHECK(cudaMemset(d_sum, 0, nc * 8));
             CHECK(cudaMemset(d_sq, 0, nc * 8));
             CHECK(cudaEventRecord(a));
-            if (which == 2) {
+            if (which == 0) {
                 bdp_v2_swizzle_kernel<<<256, 256>>>(d_rows, 3 * V2_K, n_probe, frag_tiles, d_frag);
-            } else if (which == 1) {
+            } else {
                 bdp_v2_accum_kernel<<<grid, V2_SHAPE_THREADS>>>(
                     d_case, d_frag, d_layer, d_ptr2, d_page, d_slots, n_slots, n_probe, n_groups,
                     n_cases, frag_tiles, 0, d_max, d_sum, d_sq);
-            } else {
-                bdp_imma_accum_kernel<<<grid, 256>>>(d_case, d_words, d_ptr1, d_page, d_slots,
-                                                     n_slots, n_probe, n_groups, n_cases,
-                                                     n_groups * 8, d_max, d_sum, d_sq);
             }
             CHECK(cudaEventRecord(b));
             CHECK(cudaEventSynchronize(b));
@@ -200,15 +179,11 @@ int main(int argc, char **argv) {
         }
         return fastest(ms);
     };
-    const float ts = time_kernel(2);
-    const float t1 = time_kernel(0);
+    const float ts = time_kernel(0);
     const float t2 = time_kernel(1);
     const double pairs = (double)n_slots * n_probe * n_groups;
-    printf("accum v1 (IMMA, 1-bit)  %8.3f ms   %6.1f Gpair/s\n", t1, pairs / t1 / 1e6);
-    printf("accum v2 (IMMA, int8)   %8.3f ms   %6.1f Gpair/s   v2/v1 %.2fx\n", t2,
-           pairs / t2 / 1e6, t2 / t1);
-    printf("v2 probe swizzle        %8.3f ms (once a launch)\n", ts);
-    printf("full-kind estimate (3.4M slots): v1 %.1f ms, v2 %.1f ms\n",
-           t1 * 3.4e6 / n_slots, t2 * 3.4e6 / n_slots);
+    printf("accum (IMMA, int8)   %8.3f ms   %6.1f Gpair/s\n", t2, pairs / t2 / 1e6);
+    printf("probe swizzle        %8.3f ms (once a launch)\n", ts);
+    printf("full-kind estimate (3.4M slots): %.1f ms\n", t2 * 3.4e6 / n_slots);
     return 0;
 }

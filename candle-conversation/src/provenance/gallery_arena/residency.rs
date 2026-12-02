@@ -66,8 +66,7 @@ impl GalleryArena {
         )?;
         let stride_words = slots[0].stride() / std::mem::size_of::<u64>();
         let t_host = Instant::now();
-        let host_pages =
-            sigs.with_decoded(|sigs| transpose_to_pages(sigs, mask, self.gw, groups, stride_words));
+        let host_pages = transpose_to_pages(&sigs.record_bytes(), mask, groups, stride_words);
         page_io::write_pages(&self.device, &slots, &host_pages)?;
         self.note_upload(
             n_pages as u64 * self.page_bytes_for(groups),
@@ -114,13 +113,6 @@ impl GalleryArena {
         groups: GroupSet,
         keep: Keep,
     ) -> Result<Ensured> {
-        debug_assert!(
-            sigs.first_width().unwrap_or(self.wpt) == self.wpt,
-            "gallery sig width {} != arena wpt {} — folded-geometry mismatch (wrong \
-             head_dim?); every token would be dropped and the scan silently zeroed",
-            sigs.first_width().unwrap_or(0),
-            self.wpt
-        );
         let lru = self.lru_clock.fetch_add(1, Ordering::Relaxed);
         // Addresses are resolved while `res` is still held: evicting or replacing
         // a run needs the residency lock, so its slots can't be freed in this

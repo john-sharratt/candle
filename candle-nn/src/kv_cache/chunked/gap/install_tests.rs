@@ -112,7 +112,7 @@ fn gap_and_catch_up(
         jobs: 0..jobs.len(),
     }];
     let codes = CodeTables::new(l.layers[0].elems_per_chunk()).unwrap();
-    let mut gap = GapDevice::new(&l.cuda, N_KV_HEAD, HEAD_DIM, jobs.len()).unwrap();
+    let mut gap = GapDevice::new(&l.cuda, N_KV_HEAD, HEAD_DIM, jobs.len(), None).unwrap();
     gap.launch(&refs, &jobs, &groups, &stack(lease), 1).unwrap();
     between();
     gap.wait().unwrap();
@@ -353,7 +353,7 @@ fn a_catch_up_refuses_a_table_other_than_its_gaps() {
         jobs: 0..n,
     }];
     let codes = CodeTables::new(l.layers[0].elems_per_chunk()).unwrap();
-    let mut gap = GapDevice::new(&l.cuda, N_KV_HEAD, HEAD_DIM, n).unwrap();
+    let mut gap = GapDevice::new(&l.cuda, N_KV_HEAD, HEAD_DIM, n, None).unwrap();
     gap.launch(&refs, &jobs, &groups, &stack(&lease), 1)
         .unwrap();
     gap.wait().unwrap();

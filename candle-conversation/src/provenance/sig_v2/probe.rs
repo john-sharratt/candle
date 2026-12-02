@@ -53,6 +53,15 @@ pub fn live_rows(params: &SigParams, x: [&[f32]; SIG_LAYERS]) -> ProbeRows {
     ProbeRows { values, scales }
 }
 
+/// The rows of stored signatures used as a probe, under this process's
+/// parameters ([`super::active_params`]). A process with no parameters signs
+/// nothing, so it holds no record to expand: being asked to is a fault.
+pub fn stored_probe(recs: &[SigRecord]) -> Vec<ProbeRows> {
+    let params = super::active_params()
+        .expect("a stored probe needs this process's signature parameters, published first");
+    recs.iter().map(|r| stored_rows(params, r)).collect()
+}
+
 /// The rows of a stored signature used as a probe.
 pub fn stored_rows(params: &SigParams, rec: &SigRecord) -> ProbeRows {
     let (hd, nh) = (params.head_dim, params.n_kv_head);

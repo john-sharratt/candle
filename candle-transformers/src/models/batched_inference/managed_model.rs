@@ -298,6 +298,9 @@ pub trait ManagedBatchedModel {
             // per-sequence memory is a recurrence overrides it.
             // Uniform transformer: every layer attends, so every layer has a Q.
             provenance_capture_layers: self.num_layers(),
+            capture_first: 0,
+            capture_step: 1,
+            rotary_pairs: self.head_dim() / 2,
             can_gap_fill: !self.carries_recurrent_state(),
             carries_recurrent_state: self.carries_recurrent_state(),
         }

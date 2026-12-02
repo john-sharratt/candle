@@ -284,7 +284,7 @@ fn run_gap(
     image: &StackImage,
 ) -> (Vec<HeadRow>, Vec<bool>, bool) {
     let refs: Vec<&ChunkedKvBacking> = backings.iter().collect();
-    let mut gap = GapDevice::new(cuda, N_KV_HEAD, HEAD_DIM, jobs.len().max(4)).unwrap();
+    let mut gap = GapDevice::new(cuda, N_KV_HEAD, HEAD_DIM, jobs.len().max(4), None).unwrap();
     gap.launch(&refs, jobs, groups, image, 7).unwrap();
     gap.wait().unwrap();
     assert!(
@@ -531,7 +531,7 @@ fn one_gap_is_outstanding_at_a_time() {
         jobs: 0..jobs.len(),
     }];
     let refs: Vec<&ChunkedKvBacking> = backings.iter().collect();
-    let mut gap = GapDevice::new(&cuda, N_KV_HEAD, HEAD_DIM, jobs.len()).unwrap();
+    let mut gap = GapDevice::new(&cuda, N_KV_HEAD, HEAD_DIM, jobs.len(), None).unwrap();
     gap.launch(&refs, &jobs, &groups, &image, 1).unwrap();
     // Not yet polled complete: refused whether or not the device has finished.
     assert!(gap.launch(&refs, &jobs, &groups, &image, 2).is_err());
@@ -562,7 +562,7 @@ fn the_gap_runs_on_its_own_stream_behind_the_forward_that_launched_it() {
         policy: &policy,
         jobs: 0..f.jobs.len(),
     }];
-    let mut gap = GapDevice::new(&f.cuda, N_KV_HEAD, HEAD_DIM, f.jobs.len()).unwrap();
+    let mut gap = GapDevice::new(&f.cuda, N_KV_HEAD, HEAD_DIM, f.jobs.len(), None).unwrap();
     assert_ne!(
         gap.stream().cu_stream(),
         f.cuda.cuda_stream().cu_stream(),
@@ -945,7 +945,7 @@ fn a_window_outside_its_chunk_is_refused_before_any_launch() {
         policy: &policy,
         jobs: 0..f.jobs.len(),
     }];
-    let mut gap = GapDevice::new(&f.cuda, N_KV_HEAD, HEAD_DIM, f.jobs.len()).unwrap();
+    let mut gap = GapDevice::new(&f.cuda, N_KV_HEAD, HEAD_DIM, f.jobs.len(), None).unwrap();
     for bad in [0, (8 << 8) | 25, (32 << 8) | 1, 33] {
         let mut jobs = f.jobs.clone();
         jobs[4].valid_range = bad;
@@ -964,7 +964,7 @@ fn a_window_outside_its_chunk_is_refused_before_any_launch() {
 /// the fixture's own table launches straight after.
 fn assert_refused(f: &Fixture, policy: &CompressionPolicy, jobs: &[GapJob], what: &str) {
     let refs: Vec<&ChunkedKvBacking> = f.backings.iter().collect();
-    let mut gap = GapDevice::new(&f.cuda, N_KV_HEAD, HEAD_DIM, f.jobs.len()).unwrap();
+    let mut gap = GapDevice::new(&f.cuda, N_KV_HEAD, HEAD_DIM, f.jobs.len(), None).unwrap();
     let groups = [GapGroup {
         policy,
         jobs: 0..jobs.len(),
@@ -1026,7 +1026,7 @@ fn an_empty_gap_launches_nothing_and_leaves_the_device_free() {
         return;
     };
     let refs: Vec<&ChunkedKvBacking> = f.backings.iter().collect();
-    let mut gap = GapDevice::new(&f.cuda, N_KV_HEAD, HEAD_DIM, f.jobs.len()).unwrap();
+    let mut gap = GapDevice::new(&f.cuda, N_KV_HEAD, HEAD_DIM, f.jobs.len(), None).unwrap();
     gap.launch(&refs, &[], &[], &f.image, 1).unwrap();
     assert!(gap.poll(), "an empty gap is not outstanding");
     let groups = [GapGroup {
@@ -1045,7 +1045,7 @@ fn a_gap_wider_than_its_device_is_refused() {
         return;
     };
     let refs: Vec<&ChunkedKvBacking> = f.backings.iter().collect();
-    let mut gap = GapDevice::new(&f.cuda, N_KV_HEAD, HEAD_DIM, f.jobs.len() - 1).unwrap();
+    let mut gap = GapDevice::new(&f.cuda, N_KV_HEAD, HEAD_DIM, f.jobs.len() - 1, None).unwrap();
     let groups = [GapGroup {
         policy: &policy,
         jobs: 0..f.jobs.len(),
@@ -1066,7 +1066,7 @@ fn a_layer_of_another_geometry_is_refused() {
         jobs: 0..f.jobs.len(),
     }];
     for (nkh, hd) in [(N_KV_HEAD + 1, HEAD_DIM), (N_KV_HEAD, HEAD_DIM * 2)] {
-        let mut gap = GapDevice::new(&f.cuda, nkh, hd, f.jobs.len()).unwrap();
+        let mut gap = GapDevice::new(&f.cuda, nkh, hd, f.jobs.len(), None).unwrap();
         assert!(
             gap.launch(&refs, &f.jobs, &groups, &f.image, 1).is_err(),
             "{nkh} heads at {hd}"
@@ -1090,10 +1090,13 @@ fn the_device_refuses_a_shape_the_claim_and_convert_do_not_take() {
         (4, 128, 0, "a table of no jobs"),
         (4, 128, 65_536, "more jobs than one convert launch"),
     ] {
-        assert!(GapDevice::new(&cuda, nkh, hd, jobs).is_err(), "{what}");
+        assert!(
+            GapDevice::new(&cuda, nkh, hd, jobs, None).is_err(),
+            "{what}"
+        );
     }
     for (nkh, hd) in [(1, 128), (64, 128), (8, 256)] {
-        GapDevice::new(&cuda, nkh, hd, 4).unwrap_or_else(|e| panic!("{nkh} at {hd}: {e}"));
+        GapDevice::new(&cuda, nkh, hd, 4, None).unwrap_or_else(|e| panic!("{nkh} at {hd}: {e}"));
     }
 }
 
@@ -1159,7 +1162,7 @@ fn a_gap_over_no_layers_is_refused() {
         policy: &policy,
         jobs: 0..f.jobs.len(),
     }];
-    let mut gap = GapDevice::new(&f.cuda, N_KV_HEAD, HEAD_DIM, f.jobs.len()).unwrap();
+    let mut gap = GapDevice::new(&f.cuda, N_KV_HEAD, HEAD_DIM, f.jobs.len(), None).unwrap();
     assert!(gap.launch(&[], &f.jobs, &groups, &f.image, 1).is_err());
     assert!(gap.poll());
 }
@@ -1178,7 +1181,7 @@ fn dropping_the_gap_mid_flight_waits_for_it() {
         jobs: 0..f.jobs.len(),
     }];
     for seq in 0..4 {
-        let mut gap = GapDevice::new(&f.cuda, N_KV_HEAD, HEAD_DIM, f.jobs.len()).unwrap();
+        let mut gap = GapDevice::new(&f.cuda, N_KV_HEAD, HEAD_DIM, f.jobs.len(), None).unwrap();
         gap.launch(&refs, &f.jobs, &groups, &f.image, seq).unwrap();
         drop(gap);
     }
@@ -1201,7 +1204,7 @@ fn a_gap_after_the_seq_wrap_is_not_seen_complete_early() {
         policy: &policy,
         jobs: 0..f.jobs.len(),
     }];
-    let mut gap = GapDevice::new(&f.cuda, N_KV_HEAD, HEAD_DIM, f.jobs.len()).unwrap();
+    let mut gap = GapDevice::new(&f.cuda, N_KV_HEAD, HEAD_DIM, f.jobs.len(), None).unwrap();
     gap.launch(&refs, &f.jobs, &groups, &f.image, before)
         .unwrap();
     gap.wait().unwrap();

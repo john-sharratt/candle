@@ -3,6 +3,7 @@
 //! The generic pricing does not account for this stack's hybrid of gated DeltaNet and full attention, its shared experts or its draft head, so each method here prices or rewinds one part the generic one misses. A wave's tier is priced by the same `select_layer_bytes` the wave is placed by, with decodes counted as they lay out, so admission and placement agree on one figure. The sparse selection's carve follows context depth past the pre-stage's key-chunk bound, and the widest prefill is bounded by the ground this card can place together with the KV its rows write. Rewinds restore all three recurrences exactly for the targets they accept and refuse any they cannot roll back.
 
 use super::*;
+use crate::models::batched_inference::capture_spacing;
 use std::ops::Range;
 
 impl ManagedBatchedModel for Qwen4ExpBatched {
@@ -450,14 +451,15 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
     /// trunk is the speculative head's — its Q is about a continuation the head
     /// proposed, not about the conversation.
     ///
-    /// Reporting the trunk's 48 here is not a slow path, it is silence: the
-    /// fold is derived from this number, so it grouped `[46, 1, 1]` over a
-    /// stack that offers 12 KV layers, could not fill its three layer-groups,
-    /// and refused every capture — turns sealed, K/V was written, and only the
-    /// signature was quietly missing, leaving retrieval on recency.
+    /// The capture layers are the attention layers, at their interval, and a
+    /// head's rotary pairs are its partial rope's.
     fn model_core_properties(&self) -> ModelCoreProperties {
         let mut props = ManagedBatchedModel::default_core_properties(self);
-        props.provenance_capture_layers = self.model.cfg.n_attention_layers();
+        let cfg = &self.model.cfg;
+        props.provenance_capture_layers = cfg.n_attention_layers();
+        (props.capture_first, props.capture_step) =
+            capture_spacing(cfg.layer_kinds.iter().map(|k| *k == LayerKind::Attention));
+        props.rotary_pairs = cfg.rope_dim / 2;
         props
     }
 

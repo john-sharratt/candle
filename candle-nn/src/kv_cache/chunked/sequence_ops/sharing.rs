@@ -96,7 +96,7 @@ impl ChunkedKvBacking {
             v_scale: Arc<Vec<f32>>,
             k_fmt: Arc<Vec<u8>>,
             v_fmt: Arc<Vec<u8>>,
-            q_sign: Option<QSign>,
+            sig_parts: Option<SigParts>,
         }
         let donors: Vec<DonorMeta> = chunk_ids
             .iter()
@@ -113,7 +113,7 @@ impl ChunkedKvBacking {
                                 v_scale: cw.v_scale.clone(),
                                 k_fmt: cw.k_fmt.clone(),
                                 v_fmt: cw.v_fmt.clone(),
-                                q_sign: cw.q_sign.clone(),
+                                sig_parts: cw.sig_parts.clone(),
                             });
                             break 'search;
                         }
@@ -130,7 +130,7 @@ impl ChunkedKvBacking {
                     // represent for their fields.
                     k_fmt: self.inner.active_k_fmt.clone(),
                     v_fmt: self.inner.active_v_fmt.clone(),
-                    q_sign: None,
+                    sig_parts: None,
                 })
             })
             .collect();
@@ -154,7 +154,7 @@ impl ChunkedKvBacking {
                 k_fmt: donors[i].k_fmt.clone(),
                 v_fmt: donors[i].v_fmt.clone(),
                 meta: None,
-                q_sign: donors[i].q_sign.clone(),
+                sig_parts: donors[i].sig_parts.clone(),
             });
         }
         if n > 0 {
@@ -170,7 +170,7 @@ impl ChunkedKvBacking {
                 k_fmt: donors[n - 1].k_fmt.clone(),
                 v_fmt: donors[n - 1].v_fmt.clone(),
                 meta: None,
-                q_sign: donors[n - 1].q_sign.clone(),
+                sig_parts: donors[n - 1].sig_parts.clone(),
             });
         }
 
@@ -251,7 +251,7 @@ impl ChunkedKvBacking {
             v_scale: Arc<Vec<f32>>,
             k_fmt: Arc<Vec<u8>>,
             v_fmt: Arc<Vec<u8>>,
-            q_sign: Option<QSign>,
+            sig_parts: Option<SigParts>,
         }
         let mut resolved_blocks: Vec<ResolvedBlock> = Vec::with_capacity(need_blocks);
         for block_ids in chunk_ids.iter() {
@@ -265,7 +265,7 @@ impl ChunkedKvBacking {
             let mut donor_v_scale: Option<Arc<Vec<f32>>> = None;
             let mut donor_k_fmt: Option<Arc<Vec<u8>>> = None;
             let mut donor_v_fmt: Option<Arc<Vec<u8>>> = None;
-            let mut donor_q_sign: Option<QSign> = None;
+            let mut donor_sig_parts: Option<SigParts> = None;
             for (idx, chunk_id) in block_ids.iter().enumerate() {
                 let raw = chunk_id.raw();
                 // Walk every live slot's chunks once to find the donor
@@ -283,7 +283,7 @@ impl ChunkedKvBacking {
                                 donor_v_scale = Some(cw.v_scale.clone());
                                 donor_k_fmt = Some(cw.k_fmt.clone());
                                 donor_v_fmt = Some(cw.v_fmt.clone());
-                                donor_q_sign = cw.q_sign.clone();
+                                donor_sig_parts = cw.sig_parts.clone();
                             }
                             break 'search;
                         }
@@ -305,7 +305,7 @@ impl ChunkedKvBacking {
                 v_scale: donor_v_scale.unwrap_or_else(|| self.inner.identity_scale.clone()),
                 k_fmt: donor_k_fmt.unwrap_or_else(|| self.inner.active_k_fmt.clone()),
                 v_fmt: donor_v_fmt.unwrap_or_else(|| self.inner.active_v_fmt.clone()),
-                q_sign: donor_q_sign,
+                sig_parts: donor_sig_parts,
             });
         }
 
@@ -329,7 +329,7 @@ impl ChunkedKvBacking {
                 k_fmt: rb.k_fmt.clone(),
                 v_fmt: rb.v_fmt.clone(),
                 meta: None,
-                q_sign: rb.q_sign.clone(),
+                sig_parts: rb.sig_parts.clone(),
             });
         }
         if need_blocks > 0 {
@@ -347,7 +347,7 @@ impl ChunkedKvBacking {
                 k_fmt: rb.k_fmt.clone(),
                 v_fmt: rb.v_fmt.clone(),
                 meta: None,
-                q_sign: rb.q_sign.clone(),
+                sig_parts: rb.sig_parts.clone(),
             });
         }
 
@@ -463,7 +463,7 @@ impl ChunkedKvBacking {
                         // Fork shares the source chunk's GIDs (Arc bump), so its
                         // resident record's pointers stay valid — share it too.
                         meta: cw.meta.clone(),
-                        q_sign: cw.q_sign.clone(),
+                        sig_parts: cw.sig_parts.clone(),
                     }
                 })
                 .collect();

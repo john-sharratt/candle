@@ -105,7 +105,7 @@ impl ChunkedKvBacking {
                     // Snapshot shares the live chunk's GIDs, so its record (if
                     // resident) stays valid — propagate the handle.
                     meta: cw.meta.clone(),
-                    q_sign: cw.q_sign.clone(),
+                    sig_parts: cw.sig_parts.clone(),
                 }
             })
             .collect();

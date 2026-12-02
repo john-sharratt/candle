@@ -15,6 +15,7 @@ pub(super) mod tests {
     use super::*;
 
     use crate::persistence::log_file::{read_record_at, MemLog, SUPERBLOCK_SIZE};
+    use crate::provenance::sig_v2::fixtures::{history, record as sig_record};
 
     use super::super::tests_support::tests::{carries_located, has_type, record, NO_EXPIRY};
 
@@ -450,11 +451,7 @@ pub(super) mod tests {
             tags: Vec::new(),
         });
         let sid = 4343u64; // header stream id ties the two records to one stream
-        let wide_payload =
-            crate::provenance::encode_wide_sigs(&[crate::provenance::WideQSig::from_band(
-                &vec![1.0f32; 4 * 128],
-                128,
-            )]);
+        let wide_payload = history(&[sig_record(1)]);
 
         let mut blob = Vec::new();
         blob.extend_from_slice(&record(RecordType::StreamDecl, sid, 0, &decl.encode()));
@@ -504,11 +501,7 @@ pub(super) mod tests {
             tags: vec!["tool".to_string(), "calculator".to_string()],
         });
         let sid = 7777u64;
-        let wide_payload =
-            crate::provenance::encode_wide_sigs(&[crate::provenance::WideQSig::from_band(
-                &vec![1.0f32; 4 * 128],
-                128,
-            )]);
+        let wide_payload = history(&[sig_record(1)]);
 
         let mut blob = Vec::new();
         blob.extend_from_slice(&record(RecordType::StreamDecl, sid, 0, &decl.encode()));
@@ -598,11 +591,7 @@ pub(super) mod tests {
             tags: Vec::new(),
         });
         let sid = 9191u64;
-        let wide_payload =
-            crate::provenance::encode_wide_sigs(&[crate::provenance::WideQSig::from_band(
-                &vec![1.0f32; 4 * 128],
-                128,
-            )]);
+        let wide_payload = history(&[sig_record(1)]);
 
         let mut blob = Vec::new();
         blob.extend_from_slice(&record(RecordType::StreamDecl, sid, 0, &decl.encode()));

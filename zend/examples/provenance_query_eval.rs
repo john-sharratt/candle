@@ -12,9 +12,8 @@
 //! / hit@1 / MRR / per-style / distractor-confusion — to stdout and, optionally,
 //! as a self-contained HTML file.
 //!
-//! Unlike `substrate_inspect belief-eval` (self-match — a scope retrieving its
-//! own file), this measures whether a real natural-language / symbol / task
-//! query hits the right file.
+//! Not self-match — a scope retrieving its own file — but whether a real
+//! natural-language / symbol / task query hits the right file.
 //!
 //! ```text
 //! cargo run -p zend --example provenance_query_eval --release --features cuda -- \

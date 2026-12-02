@@ -113,7 +113,8 @@ pub(super) fn fnv1a_ids(ids: &[u32]) -> u64 {
 
 /// Dump a diffable per-turn calibration baseline keyed by `tool|prompt`.
 pub(super) fn calib_baseline(log: &mut LogFile, tag: &str, out: Option<String>) -> Result<()> {
-    use candle_conversation::provenance::decode_wide_sigs;
+    use candle_conversation::provenance::sig_v2::decode_records;
+    use candle_conversation::provenance::sig_v2::record::SIGNS_AT;
 
     let tok = load_log_tokenizer(log)?
         .context("the log carries no Tokenizer record — cannot decode turns")?;
@@ -164,10 +165,12 @@ pub(super) fn calib_baseline(log: &mut LogFile, tag: &str, out: Option<String>) 
         let (n_sig, wq_hash, mean_pop) = match &s.wq {
             Some(b) => {
                 let wq_hash = fnv1a(b);
-                match decode_wide_sigs(b) {
-                    Some(w) if !w.is_empty() => {
-                        let mp =
-                            w.iter().map(|x| x.popcount() as f64).sum::<f64>() / w.len() as f64;
+                match decode_records(b) {
+                    Ok(w) if !w.is_empty() => {
+                        let pop = |r: &[u8]| -> f64 {
+                            r[SIGNS_AT..].iter().map(|b| b.count_ones() as f64).sum()
+                        };
+                        let mp = w.iter().map(|x| pop(&x.0)).sum::<f64>() / w.len() as f64;
                         (w.len(), wq_hash, mp)
                     }
                     _ => (0, wq_hash, 0.0),

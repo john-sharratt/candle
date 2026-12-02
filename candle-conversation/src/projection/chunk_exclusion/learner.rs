@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use candle::Result;
 
 use super::cut::{cut_of, CompetitionCut};
-use super::fold::{full_width, sample_of, FoldCounts, LearnerState, SampleQuestion};
+use super::fold::{sample_of, FoldCounts, LearnerState, SampleQuestion};
 use super::gallery::{Competition, GalleryStream, GalleryView};
 use super::scan_jobs::ScanShape;
 use crate::persistence::record::CustomObjectPayload;
@@ -21,7 +21,8 @@ use crate::provenance::chunk_exclusion::records::{
 };
 use crate::provenance::chunk_exclusion::sample::SAMPLE;
 use crate::provenance::gallery_arena::{BeliefArena, GroupSet, Keep};
-use crate::provenance::FOLD_GROUPS;
+use crate::provenance::sig_v2::stored_probe;
+use crate::provenance::SIG_LAYERS;
 
 /// Question records written in one commit.
 const RECORDS_PER_COMMIT: usize = 256;
@@ -158,7 +159,6 @@ fn load(conv: &Conversation, group: GroupId, view: &GalleryView) -> LearnerState
     else {
         return LearnerState::default();
     };
-    let width = view.width().unwrap_or(0);
     let questions: HashMap<StreamId, _> = view.questions.iter().map(|q| (q.sid, q)).collect();
     let mut sample: BTreeMap<StreamId, SampleQuestion> = BTreeMap::new();
     let mut orphans: Vec<StreamId> = Vec::new();
@@ -170,8 +170,8 @@ fn load(conv: &Conversation, group: GroupId, view: &GalleryView) -> LearnerState
         // question's tokens, holds nothing a fold can use: it goes.
         let held = questions.get(&sid).and_then(|q| {
             let rec = from_json(&obj.blob).and_then(|b| QuestionRecord::decode(&b))?;
-            let tokens = full_width(q.sig.decode(), width);
-            let want = tokens.len() * FOLD_GROUPS;
+            let tokens = stored_probe(&q.sig.decode());
+            let want = tokens.len() * SIG_LAYERS;
             rec.entries
                 .iter()
                 .all(|e| e.len() == want && want > 0)
@@ -195,7 +195,7 @@ fn load(conv: &Conversation, group: GroupId, view: &GalleryView) -> LearnerState
     // The calibration gallery the records were folded against held no
     // sample question: neither the ones with a record, nor today's sample's
     // others, which a fold takes as entering rather than as removed.
-    let chosen = sample_of(view, width);
+    let chosen = sample_of(view);
     let mut folded: [HashMap<StreamId, GalleryStream>; 2] = [HashMap::new(), HashMap::new()];
     for comp in Competition::BOTH {
         for s in view.streams(comp) {

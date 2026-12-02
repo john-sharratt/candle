@@ -315,13 +315,15 @@ from the substrate's encoded signatures on demand. Archived original design:
 
 ### 5.3 The scan kernels (`candle-kernels/src/provenance/`)
 
-`bdp_scan.cu` is the scalar reference; `bdp_bmma.cu` is a 1-bit tensor-core
-backend (`BMMA.88128.XOR.POPC`, sm_75–sm_89 only — Hopper/Blackwell dropped
-the instruction), ~9.5 ms steady-state on the dev 4090; `bdp_imma.cu` is the
-INT8 tensor-core backend (`mma.m16n8k32.s8`) and the production path on
-Blackwell, projected ~6 ms on one RTX 5090. All three are verified
-**bit-identical** by an adversarial parity test, sharing the leader/
-runner-up vote logic in `bdp_vote.cuh`.
+The version-2 scan (`bdp_v2.cu`, [`docs/provenance_selection_v2.md`](docs/provenance_selection_v2.md)
+§9.3) is the only scan: INT8 tensor cores (`mma.m16n8k32.s8`, sm_80+ incl.
+Blackwell) multiply each probe token's int8 row against the gallery's stored
+values `s · (1 + L)`, signed statistics per case — 2.30 ms at 1M slots × 256
+probes × 3 layers on the RTX PRO 5000. `bdp_v2_heads.cu` runs the per-head
+passes (phase 1's scaled reading, reverse attention), and `bdp_v2_pairs.cu` +
+`prov_lock.cu` the phase locks. Each is held to its CPU reference exactly
+(`sig_v2::gpu_scan_tests`); the ranking of a segment's cases is
+`bdp_vote.cuh`'s.
 
 ### 5.4 Scoring, normalization, and feeding selection
 
@@ -423,7 +425,7 @@ the build treats a mismatch as a correctness bug, not a tuning knob.
 | `paged-latent/` | Latent (K≡V) attention for the sparse-latent MoE family (`latent_moe/`) |
 | `delta-net/` | DeltaNet decode-step, conv-step and fused prefill-scan kernels for the hybrid recurrent models |
 | `quantized/` | Native quantized matmul (GEMV/GEMM ladder, greedy decomposition), `impl/` and `loader/` subtrees |
-| `provenance/` | The BDP scan kernels — `bdp_scan.cu` (scalar), `bdp_bmma.cu` (1-bit tensor-core), `bdp_imma.cu` (INT8 tensor-core), shared `bdp_vote.cuh` |
+| `provenance/` | The version-2 provenance kernels — `bdp_v2.cu` (the INT8 tensor-core scan), `bdp_v2_heads.cu` (per-head passes), `bdp_v2_pairs.cu` + `prov_lock.cu` (phase locks), shared `bdp_v2_chunk.cuh` and `bdp_vote.cuh` |
 | `sampling/` | The fused all-modifier sampling kernel |
 | `simple/` | Small utility kernels, including `kv_migrate.cu` (the tier-migration copy kernel) |
 | `dequant/`, `quantize/`, `convert/`, `mma/` | Format conversion and MMA building blocks shared across the above |

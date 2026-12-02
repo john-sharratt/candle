@@ -165,7 +165,7 @@ pub(super) fn sealed_windows(sealed: &SealedSequence) -> Vec<ChunkWindow> {
             k_fmt: Arc::clone(&sc.k_fmt),
             v_fmt: Arc::clone(&sc.v_fmt),
             meta: sc.meta.clone(),
-            q_sign: sc.q_sign.clone(),
+            sig_parts: sc.sig_parts.clone(),
         })
         .collect()
 }

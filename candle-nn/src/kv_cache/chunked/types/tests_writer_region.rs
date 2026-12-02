@@ -39,7 +39,7 @@ pub(super) mod writer_region_tests {
             k_fmt: Arc::new(vec![tag.as_u8(); N_PALETTE]),
             v_fmt: Arc::new(vec![v.as_u8(); N_PALETTE]),
             meta: None,
-            q_sign: None,
+            sig_parts: None,
         }
     }
 

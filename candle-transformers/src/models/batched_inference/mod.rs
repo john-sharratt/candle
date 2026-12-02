@@ -26,7 +26,7 @@
 //! - `model_core`: static model properties for planning.
 //! - `positions`: the position frontier apart from the token count.
 //! - `prefill_slabs`: slab packing for pure prefills.
-//! - `provenance`: provenance gathering and sign packing.
+//! - `provenance`: provenance gathering and signature parts capture.
 //! - `seal_guard`: refusal of sealed per-layer skew.
 //! - `sequences`: sequence slot lifecycle.
 //! - `snapshot`: sealed per-layer snapshots.
@@ -63,7 +63,8 @@ use candle_nn::kv_cache::{
     fragmentation, launch_scratch_reserve, plan_pool, region_stats, ArenaKey, ArenaLocation,
     ChunkedKvBacking, CompressionPolicy, Fragmentation, GpuArenaClassStats, GroundLost, HeadGids,
     KvCache, KvFormat, ModelGeometry, PrefillKvStageLayout, PrefillLaunchBounds, ProvSource,
-    QuantFormat, SizeClass, WavePlan, WaveWidth, CHUNK_SIZE, REGION_BYTES, WAVE_FFN_BYTES,
+    QuantFormat, SigCapture, SizeClass, WavePlan, WaveWidth, CHUNK_SIZE, REGION_BYTES,
+    SIG_PART_BYTES, WAVE_FFN_BYTES,
 };
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -97,7 +98,7 @@ mod gap_seal;
 pub use gap_seal::GapSeal;
 
 #[cfg(test)]
-mod prov_signs_tests;
+mod prov_parts_tests;
 
 /// Batched inference session that manages KV cache state for multiple sequences.
 ///
@@ -156,6 +157,10 @@ pub struct BatchedInferenceSession {
     /// gap) — see `gap`.
     #[cfg(feature = "cuda")]
     gap: Option<GapCycle>,
+    /// The model's signature capture — which layers are signed and how — set
+    /// once by the session's owner before the first forward
+    /// ([`Self::set_sig_capture`]); `None` for a model that signs nothing.
+    sig_capture: Option<Arc<SigCapture>>,
 }
 
 mod accessors;

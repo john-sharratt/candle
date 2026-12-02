@@ -169,6 +169,13 @@ impl HybridBatched {
     /// the snap always has somewhere to land.
     pub fn model_core_properties(&self) -> ModelCoreProperties {
         let provenance_layer_indices = self.provenance;
+        let (capture_first, capture_step) = capture_spacing(
+            self.model
+                .cfg
+                .layer_kinds
+                .iter()
+                .map(|k| *k == LayerKind::Attention),
+        );
         ModelCoreProperties {
             num_layers: self.model.cfg.num_layers,
             n_kv_heads: self.model.cfg.num_kv_heads,
@@ -187,9 +194,11 @@ impl HybridBatched {
             // hole and there is no way to re-enter it there. The planner has to
             // know before it plans, not discover it from a bail.
             // **Attention layers only.** Three quarters of this stack is
-            // recurrent and has no Q in a KV cache to capture, so the fold's
-            // `[n − 2, 1, 1]` groups over 10 layers here, not 40.
+            // recurrent and has no Q in a KV cache to capture.
             provenance_capture_layers: self.kv_map.num_kv_layers(),
+            capture_first,
+            capture_step,
+            rotary_pairs: self.model.cfg.rope_dim / 2,
             can_gap_fill: false,
             carries_recurrent_state: true,
         }

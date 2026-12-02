@@ -20,9 +20,10 @@ use crate::persistence::streams::StreamId;
 use crate::provenance::chunk_exclusion::anomaly::{outliers, KEEP};
 use crate::provenance::chunk_exclusion::stats::FileId;
 use crate::provenance::chunk_exclusion::CHUNK;
-use crate::provenance::scan::NEEDLE_KEEP_FRAC;
-use crate::provenance::window_score::{gate, Vote};
-use crate::provenance::{WideQSig, FOLD_GROUPS};
+use crate::provenance::sig_v2::dot::shape;
+use crate::provenance::sig_v2::{active_params, SigParams};
+use crate::provenance::tally::{gate, Vote, NEEDLE_KEEP_FRAC};
+use crate::provenance::{ProbeRows, SigRecord, SIG_LAYERS};
 
 /// One competition's cut, and what it was cut from.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -37,7 +38,7 @@ pub struct CompetitionCut {
     pub weakest_cut_votes: Option<u32>,
 }
 
-/// A kept vote to credit: the sample question, its token and fold group, and
+/// A kept vote to credit: the sample question, its token and signed layer, and
 /// its weight.
 struct Kept {
     question: StreamId,
@@ -84,13 +85,13 @@ pub(crate) fn cut_of(
     let mut kept: Vec<Kept> = Vec::new();
     for (&sid, q) in &state.sample {
         let entries = &q.entries[ci];
-        let tagged: Vec<[Option<Vote>; FOLD_GROUPS]> = (0..q.tokens.len())
+        let tagged: Vec<[Option<Vote>; SIG_LAYERS]> = (0..q.tokens.len())
             .map(|t| {
                 from_fn(|g| {
-                    let e = &entries[t * FOLD_GROUPS + g];
+                    let e = &entries[t * SIG_LAYERS + g];
                     let file = *file_index.get(&e.stats.c1)?;
                     (!e.dirty).then_some(Vote {
-                        token: t * FOLD_GROUPS + g,
+                        token: t * SIG_LAYERS + g,
                         file,
                         weight: e.stats.vote(n),
                     })
@@ -104,8 +105,8 @@ pub(crate) fn cut_of(
             }
             kept.push(Kept {
                 question: sid,
-                token: v.token / FOLD_GROUPS,
-                group: v.token % FOLD_GROUPS,
+                token: v.token / SIG_LAYERS,
+                group: v.token % SIG_LAYERS,
                 weight: v.weight,
             });
         }
@@ -114,7 +115,7 @@ pub(crate) fn cut_of(
     // Winning tokens not yet found, a file at a time.
     let mut wanted: BTreeMap<FileId, Vec<(StreamId, usize, usize)>> = BTreeMap::new();
     for k in &kept {
-        let e = &state.sample[&k.question].entries[ci][k.token * FOLD_GROUPS + k.group];
+        let e = &state.sample[&k.question].entries[ci][k.token * SIG_LAYERS + k.group];
         if e.win.is_none() {
             wanted
                 .entry(e.stats.c1)
@@ -122,25 +123,29 @@ pub(crate) fn cut_of(
                 .push((k.question, k.token, k.group));
         }
     }
-    let found: Vec<((StreamId, usize, usize), Option<(StreamId, u32)>)> = wanted
-        .into_par_iter()
-        .flat_map_iter(|(file, asks)| {
-            let ss = by_file.get(&file).map_or(&[][..], Vec::as_slice);
-            let decoded: Vec<(StreamId, &[(usize, usize)], Vec<WideQSig>)> = ss
-                .iter()
-                .map(|s| (s.sid, s.windows.as_slice(), s.sig.decode()))
-                .collect();
-            asks.into_iter()
-                .map(|(qsid, t, g)| {
-                    let token = &state.sample[&qsid].tokens[t];
-                    ((qsid, t, g), best_token(&decoded, token, g))
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect();
+    let params = active_params();
+    let found: Vec<((StreamId, usize, usize), Option<(StreamId, u32)>)> = match params {
+        None => Vec::new(),
+        Some(params) => wanted
+            .into_par_iter()
+            .flat_map_iter(|(file, asks)| {
+                let ss = by_file.get(&file).map_or(&[][..], Vec::as_slice);
+                let decoded: Vec<(StreamId, &[(usize, usize)], Vec<SigRecord>)> = ss
+                    .iter()
+                    .map(|s| (s.sid, s.windows.as_slice(), s.sig.decode()))
+                    .collect();
+                asks.into_iter()
+                    .map(|(qsid, t, g)| {
+                        let token = &state.sample[&qsid].tokens[t];
+                        ((qsid, t, g), best_token(params, &decoded, token, g))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect(),
+    };
     for ((qsid, t, g), win) in found {
         if let Some(q) = state.sample.get_mut(&qsid) {
-            q.entries[ci][t * FOLD_GROUPS + g].win = win;
+            q.entries[ci][t * SIG_LAYERS + g].win = win;
         }
     }
 
@@ -149,7 +154,7 @@ pub(crate) fn cut_of(
     let mut wins = vec![0u32; chunks.len()];
     let mut votes = 0usize;
     for k in &kept {
-        let e = &state.sample[&k.question].entries[ci][k.token * FOLD_GROUPS + k.group];
+        let e = &state.sample[&k.question].entries[ci][k.token * SIG_LAYERS + k.group];
         if let Some((wsid, pos)) = e.win {
             if let Some(&c) = chunk_at.get(&(wsid, pos as usize / CHUNK)) {
                 mass[c] += k.weight;
@@ -176,30 +181,26 @@ pub(crate) fn cut_of(
     }
 }
 
-/// The token of `streams` — each `(stream, windows, decoded tokens)` — agreeing
-/// best with `token` in fold group `group`, as `(stream, position)`: the first
-/// strictly best in stream, window and position order.
+/// The token of `streams` — each `(stream, windows, decoded records)` —
+/// reading highest against `token` at signed layer `layer` (the scan's shape
+/// reading, [`shape`]), as `(stream, position)`: the first strictly best in
+/// stream, window and position order.
 fn best_token(
-    streams: &[(StreamId, &[(usize, usize)], Vec<WideQSig>)],
-    token: &WideQSig,
-    group: usize,
+    params: &SigParams,
+    streams: &[(StreamId, &[(usize, usize)], Vec<SigRecord>)],
+    token: &ProbeRows,
+    layer: usize,
 ) -> Option<(StreamId, u32)> {
-    let gw = token.words.len() / FOLD_GROUPS;
-    let words = group * gw..(group + 1) * gw;
-    let q = token.words.get(words.clone())?;
-    let mut best: Option<(u32, StreamId, usize)> = None;
+    let mut best: Option<(i32, StreamId, usize)> = None;
     for (sid, windows, toks) in streams {
         for &(s, e) in *windows {
             let Some(span) = toks.get(s..e.min(toks.len())) else {
                 continue;
             };
-            for (i, tok) in span.iter().enumerate() {
-                let Some(t) = tok.words.get(words.clone()) else {
-                    continue;
-                };
-                let agree: u32 = q.iter().zip(t).map(|(a, b)| (!(a ^ b)).count_ones()).sum();
-                if best.is_none_or(|(b, _, _)| agree > b) {
-                    best = Some((agree, *sid, s + i));
+            for (i, rec) in span.iter().enumerate() {
+                let reading = shape(params, token, rec, layer);
+                if best.is_none_or(|(b, _, _)| reading > b) {
+                    best = Some((reading, *sid, s + i));
                 }
             }
         }
@@ -210,30 +211,55 @@ fn best_token(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::provenance::sig_v2::models::qwen4exp;
+    use crate::provenance::sig_v2::{sign_token, stored_rows};
 
-    fn sig(fill: u64) -> WideQSig {
-        WideQSig {
-            n_heads: 12,
-            words: vec![fill; 24],
-        }
+    /// A record signed from a Q that is `+v` everywhere, `-v` at every dim of
+    /// layer 1 below `split`.
+    fn rec(params: &SigParams, v: f32, split: usize) -> SigRecord {
+        let n = params.n_kv_head * params.head_dim;
+        let layer = |l: usize| -> Vec<f32> {
+            (0..n)
+                .map(|d| {
+                    if l == 1 && d % params.head_dim < split {
+                        -v
+                    } else {
+                        v
+                    }
+                })
+                .collect()
+        };
+        let (a, b, c) = (layer(0), layer(1), layer(2));
+        sign_token(params, [&a, &b, &c], 7)
     }
 
     /// **The best token is the first strictly best**, in stream, window and
-    /// position order, in the asked fold group only.
+    /// position order, at the asked layer only: the probe is the hub's own
+    /// stored rows, so the hub reads highest at layer 1, while at layer 0
+    /// every token reads alike and the first wins.
     #[test]
     fn the_best_token_is_the_first_strictly_best() {
-        let hub = sig(0xF0F0);
-        let mut a: Vec<WideQSig> = (0..40).map(|_| sig(0)).collect();
+        let params = qwen4exp::params();
+        let hub = rec(&params, 1.0, 128);
+        let other = rec(&params, 1.0, 0);
+        let mut a: Vec<SigRecord> = (0..40).map(|_| other.clone()).collect();
         a[35] = hub.clone();
-        let mut b: Vec<WideQSig> = (0..8).map(|_| sig(0)).collect();
+        let mut b: Vec<SigRecord> = (0..8).map(|_| other.clone()).collect();
         b[2] = hub.clone();
         let streams = vec![
             (StreamId(1), &[(0usize, 40usize)][..], a),
             (StreamId(2), &[(0, 8)][..], b),
         ];
-        assert_eq!(best_token(&streams, &hub, 1), Some((StreamId(1), 35)));
+        let probe = stored_rows(&params, &hub);
+        assert_eq!(
+            best_token(&params, &streams, &probe, 1),
+            Some((StreamId(1), 35))
+        );
         // Outside the windows scanned, a token is not found.
         let narrow = vec![(StreamId(1), &[(0usize, 30usize)][..], streams[0].2.clone())];
-        assert_eq!(best_token(&narrow, &hub, 0), Some((StreamId(1), 0)));
+        assert_eq!(
+            best_token(&params, &narrow, &probe, 0),
+            Some((StreamId(1), 0))
+        );
     }
 }

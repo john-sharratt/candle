@@ -1,10 +1,10 @@
 //! building the metadata substrate from a log and the small helpers every view shares.
 //!
-//! What every view starts from: `build_substrate` and `build_substrate_merged`
-//! rebuild the metadata substrate from one log or every segment, reading only
-//! the payloads the walk needs; `load_log_tokenizer` loads the log's own
-//! tokenizer; and the shared helpers — record type indexes, the manifest,
-//! signature and event bytes, payload rendering and stream ids.
+//! What every view starts from: `build_substrate` rebuilds the metadata
+//! substrate from one log, reading only the payloads the walk needs;
+//! `load_log_tokenizer` loads the log's own tokenizer; and the shared helpers —
+//! record type indexes, the manifest, signature bytes, payload rendering and
+//! stream ids.
 
 use super::*;
 
@@ -149,12 +149,6 @@ pub(super) fn sig_bytes(substrate: &Substrate, e: &StreamRuntime) -> Option<Arc<
     substrate.located_bytes(value, e.ids.wide_q_sigs).ok()
 }
 
-/// `e`'s projection-events bytes, read back through `substrate`.
-pub(super) fn events_bytes(substrate: &Substrate, e: &StreamRuntime) -> Option<Arc<[u8]>> {
-    let value = e.projection_events.as_ref()?;
-    substrate.located_bytes(value, e.ids.projection_events).ok()
-}
-
 /// The single-file log the inspector was pointed at — where
 /// [`build_substrate`]'s substrate reads stored bytes back from.
 pub(super) static INSPECT_LOG: OnceLock<PathBuf> = OnceLock::new();
@@ -174,34 +168,6 @@ pub(super) fn walk_reads_payload(rt: RecordType) -> bool {
             | RecordType::WideQSig
             | RecordType::ProjectionEvents
     )
-}
-
-/// Merged metadata substrate across every segment of a directory store, in
-/// ascending id order so cross-segment last-writer-wins resolves exactly as the
-/// daemon's reload does. Each segment is walked under its own id, so every
-/// location names the file that holds it, and stored bytes are read back from
-/// the store's segment directory.
-pub(super) fn build_substrate_merged(segs: &[(u64, PathBuf, bool)]) -> Result<Substrate> {
-    let mut substrate = Substrate::new();
-    if let Some(dir) = segs.first().and_then(|(_, p, _)| p.parent()) {
-        substrate
-            .payloads()
-            .set_reader(Arc::new(SealedReader::offline(dir.to_path_buf())));
-    }
-    for (id, path, _) in segs {
-        let mut log = LogFile::open_read_only(path)?;
-        let (entries, _) = walker::collect_filtered(
-            &mut log,
-            SegmentId(*id),
-            SUPERBLOCK_SIZE,
-            walk_reads_payload,
-        )?;
-        for e in &entries {
-            substrate.apply_walker_entry(e);
-        }
-        eprintln!("walked seg {id} ({} records)", entries.len());
-    }
-    Ok(substrate)
 }
 
 /// The metadata substrate of one single-file log. Fast: payloads the

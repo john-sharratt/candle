@@ -10,8 +10,10 @@
 //                 + d * 128 + 64 + token * 2           (f16, d < sub)
 // and kernel dim d of band `band` is head dim `band * sub + d`.
 //
-// For every token of the job the kernel writes its LAYER PART, PART_BYTES:
+// For every token of the job the kernel writes every byte of its LAYER PART,
+// PART_BYTES:
 //   [0, 64)   signs: head h's place p at byte 32h + p/8, bit p%8, set ⇔ q ≥ 0
+//             (places past head_dim clear)
 //   [64, 80)  levels: group g at byte g/8, bit g%8
 //   [80, 88)  each head's RMS, f32 little-endian
 // A place is where the model's order puts a dim: `place_of[table][dim]`, the
@@ -116,15 +118,18 @@ __global__ void prov_sig_layer_kernel(
 
     uint8_t* part_base = out + (size_t)job * CHUNK_SIZE * PSV_PART_BYTES;
 
-    // Signs: 64 bytes a token, two heads of head_dim / 8.
-    const int sign_words = head_dim / 32;
+    // Signs: 64 bytes a token, head h's at byte 32h whatever the head's width
+    // — a head of fewer than 256 dims leaves its places past head_dim clear,
+    // so every byte of the part is written.
+    const int sign_words = PSV_MAX_HEAD_DIM / 32;
     for (int i = tid; i < CHUNK_SIZE * PSV_HEADS * sign_words; i += nthreads) {
         const int t = i / (PSV_HEADS * sign_words);
         const int hw = i % (PSV_HEADS * sign_words);
         const int h = hw / sign_words;
         const int w = hw % sign_words;
         const unsigned int bits = sh_sign[h][w][t];
-        uint8_t* dst = part_base + (size_t)t * PSV_PART_BYTES + h * (head_dim / 8) + w * 4;
+        uint8_t* dst =
+            part_base + (size_t)t * PSV_PART_BYTES + h * (PSV_MAX_HEAD_DIM / 8) + w * 4;
         dst[0] = (uint8_t)(bits & 0xFF);
         dst[1] = (uint8_t)((bits >> 8) & 0xFF);
         dst[2] = (uint8_t)((bits >> 16) & 0xFF);

@@ -57,10 +57,11 @@ impl Drop for PhaseTimer {
     }
 }
 
-/// Per-wave accumulators (µs) splitting the scope-ingest provenance sig cost into
+/// Per-wave accumulators (µs) splitting the scope-ingest signature cost into
 /// its three stages, logged in the wave phase breakdown: `resolve` (host-side
-/// per-layer Q-pointer resolution), `kernel` (HtoD + sign-pack launch + D2H), and
-/// `assemble` (host XOR-fold of the packed bits). Reset each wave in `flush`.
+/// per-layer Q-pointer resolution), `kernel` (the capture launches and the
+/// parts' readback), and `assemble` (the host assembling each token's record
+/// from its parts). Reset each wave in `flush`.
 pub(super) static PROV_RESOLVE_US: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
@@ -70,27 +71,15 @@ pub(super) static PROV_KERNEL_US: std::sync::atomic::AtomicU64 =
 pub(super) static PROV_ASSEMBLE_US: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
-/// Provenance captures served by the GPU sign-pack path and by the CPU R16
-/// fallback, since process start. **Never reset** — the timing accumulators
-/// above are swapped to zero each wave, which makes them useless for answering
-/// "which path ran".
-///
-/// The question is worth a counter because the fallback is *correct*: when the
-/// GPU path is unavailable the capture still happens, still stores a signature,
-/// and still scores. What changes is that a per-seal device→host copy of every
-/// layer's R16 Q replaces a few KB of packed bits, and nothing about the output
-/// says so. A geometry that silently demotes therefore costs throughput with no
-/// symptom, which is why the assertion is on the path and not on a duration.
-pub(super) static PROV_PATH_GPU: std::sync::atomic::AtomicU64 =
+/// Signature captures that produced records, since process start. **Never
+/// reset** — the timing accumulators above are swapped to zero each wave,
+/// which makes them useless for answering "did the capture run at all".
+pub(super) static PROV_CAPTURES: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
 
-pub(super) static PROV_PATH_CPU: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(0);
-
-/// `(gpu, cpu)` provenance captures since process start — see [`PROV_PATH_GPU`].
-pub fn provenance_capture_path_counts() -> (u64, u64) {
-    use std::sync::atomic::Ordering::Relaxed;
-    (PROV_PATH_GPU.load(Relaxed), PROV_PATH_CPU.load(Relaxed))
+/// Signature captures since process start — see [`PROV_CAPTURES`].
+pub fn provenance_captures() -> u64 {
+    PROV_CAPTURES.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Prompt branch checkpoints computed by a prefill pass, and installed onto a

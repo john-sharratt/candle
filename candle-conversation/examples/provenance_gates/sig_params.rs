@@ -11,7 +11,7 @@ use candle_conversation::provenance::sig_v2::derive::{derive_layer, kernel_rotar
 use candle_conversation::provenance::sig_v2::GroupLayout;
 use candle_conversation::provenance::ProbeBand;
 
-use crate::attend::read_captured;
+use crate::captured::read_captured;
 use crate::q_stats::{layer_rows, LAYERS};
 
 /// The level threshold the parameters are derived and stored at.

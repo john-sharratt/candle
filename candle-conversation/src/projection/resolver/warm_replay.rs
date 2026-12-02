@@ -22,8 +22,8 @@ pub(super) const WARM_REPLAY_MAX_TURNS: usize = 512;
 pub struct WarmProbe {
     /// The turn's stream id: the observation's source, so a scope folds it once.
     pub source: u64,
-    /// The turn's stored wide-Q signature.
-    pub probe: Vec<WideQSig>,
+    /// The turn's stored signatures, as probe rows.
+    pub probe: Vec<ProbeRows>,
 }
 
 impl Conversation {
@@ -79,7 +79,7 @@ impl Conversation {
             .drain(start..)
             .filter_map(|(tl, idx, value, id)| {
                 let bytes = sub.located_bytes(&value, id).ok()?;
-                let probe = decode_wide_sigs_for_scoring(&bytes)?;
+                let probe = stored_probe(&decode_history_for_scoring(&bytes)?);
                 (!probe.is_empty()).then(|| WarmProbe {
                     source: turn_stream_id(tl, idx).0,
                     probe,

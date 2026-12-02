@@ -44,7 +44,7 @@ fn a_residences_native_chunks_come_back_as_todays_seal() {
             .collect();
         assert!(hot.iter().all(|s| s.chunks.iter().all(|c| c.is_native())));
 
-        let mut cycle = GapCycle::new(&layers, 1024).unwrap();
+        let mut cycle = GapCycle::new(&layers, 1024, None).unwrap();
         let done = cycle
             .quantize_sealed(&layers, &[policy; LAYERS], &hot)
             .unwrap()

@@ -241,7 +241,7 @@ mod tests {
                 v_fmt: Arc::new(Vec::new()),
                 byte_size: 0,
                 meta: None,
-                q_sign: None,
+                sig_parts: None,
             }],
             token_count: 32,
             chunk_size: 32,

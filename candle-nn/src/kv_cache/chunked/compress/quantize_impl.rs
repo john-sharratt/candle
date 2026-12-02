@@ -534,7 +534,7 @@ pub(super) fn quantize_sealed_in_place_impl(
                 byte_size,
                 meta: None,
                 // The source's capture, if it had one: this convert reads no Q.
-                q_sign: src.q_sign.clone(),
+                sig_parts: src.sig_parts.clone(),
             },
         );
         quant_keys.push((seq_idx, chunk_idx));

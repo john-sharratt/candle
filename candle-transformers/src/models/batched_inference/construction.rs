@@ -58,6 +58,7 @@ impl BatchedInferenceSession {
             walk_tokens: None,
             #[cfg(feature = "cuda")]
             gap: None,
+            sig_capture: None,
         };
         // Before any forward: the gap's scratch is allocated with nothing in
         // flight to wait behind.
@@ -176,6 +177,7 @@ impl BatchedInferenceSession {
             walk_tokens: None,
             #[cfg(feature = "cuda")]
             gap: None,
+            sig_capture: None,
         }
     }
 

@@ -117,16 +117,18 @@ mod tests {
     use crate::provenance::gallery_arena::{
         GroupSet, Holder, Keep, PagedSegment, PagedWindow, ScanPlan, TurnSigs,
     };
-    use crate::provenance::{VoteLaw, WideQSig};
+    use crate::provenance::sig_v2::fixtures::{probe, record};
+    use crate::provenance::{ProbeRows, SigRecord, VoteLaw};
 
-    fn sig(fill: u64) -> WideQSig {
-        WideQSig {
-            n_heads: 12,
-            words: vec![fill; 24],
-        }
+    fn sig(fill: u8) -> SigRecord {
+        record(fill)
     }
 
-    fn segment<'a>(sigs: &'a [WideQSig], sid: u64, holder: Holder) -> PagedSegment<'a> {
+    fn rows(fill: i8) -> ProbeRows {
+        probe(fill)
+    }
+
+    fn segment<'a>(sigs: &'a [SigRecord], sid: u64, holder: Holder) -> PagedSegment<'a> {
         PagedSegment {
             windows: vec![PagedWindow {
                 sid: StreamId(sid),
@@ -150,9 +152,9 @@ mod tests {
     #[test]
     fn scans_of_the_same_segments_and_weights_share_a_key() {
         let gallery = vec![sig(1), sig(2)];
-        let (a, b) = (vec![sig(5)], vec![sig(6), sig(7)]);
+        let (a, b) = (vec![rows(5)], vec![rows(6), rows(7)]);
         let seg = segment(&gallery, 9, Holder::Shared);
-        let key = |s: &PagedSegment, p: &[WideQSig], w: f32| {
+        let key = |s: &PagedSegment, p: &[ProbeRows], w: f32| {
             HeldScan::weighted(std::slice::from_ref(s), &[p], &[w]).merge_key()
         };
         assert!(key(&seg, &a, 1.0).is_some());
@@ -175,7 +177,7 @@ mod tests {
     fn a_merged_launch_carries_every_probe_in_order() {
         let gallery = vec![sig(1)];
         let seg = segment(&gallery, 9, Holder::Shared);
-        let (a, b, c) = (vec![sig(5)], vec![sig(6)], vec![sig(7)]);
+        let (a, b, c) = (vec![rows(5)], vec![rows(6)], vec![rows(7)]);
         let mut first = HeldScan::weighted(std::slice::from_ref(&seg), &[&a, &b], &[1.0]);
         let mut second = HeldScan::weighted(std::slice::from_ref(&seg), &[&c], &[1.0]);
         first.hold_us = 10;
@@ -199,7 +201,7 @@ mod tests {
         let gallery = vec![sig(1), sig(2)];
         let seg = segment(&gallery, 9, Holder::Shared);
         let plan = ScanPlan::of(std::slice::from_ref(&seg));
-        let (a, b) = (vec![sig(5)], vec![sig(6)]);
+        let (a, b) = (vec![rows(5)], vec![rows(6)]);
         let bare = HeldScan::keyed(&plan, &[], &[&a], &[&[1.0]]);
         let held = HeldScan::keyed(&plan, std::slice::from_ref(&seg), &[&b], &[&[1.0]]);
         assert!(bare.merge_key().is_some());

@@ -46,7 +46,7 @@ mod ownership_tests;
 #[cfg(all(test, feature = "cuda"))]
 mod seal_tests;
 #[cfg(all(test, feature = "cuda"))]
-mod sign_tests;
+mod sig_parts_tests;
 #[cfg(any(feature = "cuda", test))]
 mod summary;
 mod table;

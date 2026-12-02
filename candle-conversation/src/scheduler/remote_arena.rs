@@ -14,7 +14,7 @@ use crate::provenance::gallery_arena::{
     scan_split, BeliefArena, HeldScan, PagedSegment, ScanAnswer, ScanPlan, ScanReply, TokenStats,
     TokenVotes,
 };
-use crate::provenance::WideQSig;
+use crate::provenance::ProbeRows;
 
 /// See the module documentation.
 pub(crate) struct RemoteArena {
@@ -82,7 +82,7 @@ pub(super) fn scan_keyed_through<'s>(
     ask: impl Fn(HeldScan) -> candle::Result<ScanAnswer>,
     plan: &ScanPlan,
     build: &dyn Fn() -> Vec<PagedSegment<'s>>,
-    probes: &[&[WideQSig]],
+    probes: &[&[ProbeRows]],
     segment_weights: &[&[f32]],
 ) -> candle::Result<Vec<Vec<f32>>> {
     // A plan of no segments has no index to hold; sent bare, it would read as
@@ -143,7 +143,7 @@ impl BeliefArena for RemoteArena {
     fn scan_weighted(
         &self,
         segments: &[PagedSegment],
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
         group_weights: &[f32],
     ) -> candle::Result<Vec<Vec<f32>>> {
         self.scores(HeldScan::weighted(segments, probes, group_weights))
@@ -152,7 +152,7 @@ impl BeliefArena for RemoteArena {
     fn scan_segment_weighted(
         &self,
         segments: &[PagedSegment],
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
         segment_weights: &[&[f32]],
     ) -> candle::Result<Vec<Vec<f32>>> {
         self.scores(HeldScan::segment_weighted(
@@ -166,7 +166,7 @@ impl BeliefArena for RemoteArena {
         &self,
         plan: &ScanPlan,
         build: &dyn Fn() -> Vec<PagedSegment<'s>>,
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
         segment_weights: &[&[f32]],
     ) -> candle::Result<Vec<Vec<f32>>> {
         scan_keyed_through(|s| self.ask(s), plan, build, probes, segment_weights)
@@ -175,7 +175,7 @@ impl BeliefArena for RemoteArena {
     fn scan_votes(
         &self,
         segments: &[PagedSegment],
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
     ) -> candle::Result<TokenVotes> {
         votes_of(self.ask(HeldScan::votes(segments, probes))?)
     }
@@ -183,7 +183,7 @@ impl BeliefArena for RemoteArena {
     fn scan_stats(
         &self,
         segments: &[PagedSegment],
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
     ) -> candle::Result<TokenStats> {
         stats_of(self.ask(HeldScan::stats(segments, probes))?)
     }
@@ -195,12 +195,10 @@ mod tests {
 
     use super::*;
     use crate::provenance::gallery_arena::scan_split::ArenaScanSplit;
+    use crate::provenance::sig_v2::fixtures::probe;
 
-    fn sig(fill: u64) -> WideQSig {
-        WideQSig {
-            n_heads: 12,
-            words: vec![fill; 24],
-        }
+    fn sig(fill: i8) -> ProbeRows {
+        probe(fill)
     }
 
     /// A stand-in wave thread: answers the fold-group count with `groups`, and
@@ -209,7 +207,7 @@ mod tests {
     fn wave(
         groups: Option<usize>,
         kernel_us: u64,
-        answer: fn(&[&[WideQSig]]) -> Result<Vec<Vec<f32>>, String>,
+        answer: fn(&[&[ProbeRows]]) -> Result<Vec<Vec<f32>>, String>,
     ) -> Sender<SchedulerRequest> {
         let (tx, rx) = flume::unbounded::<SchedulerRequest>();
         thread::spawn(move || {
@@ -249,7 +247,7 @@ mod tests {
         let tx = wave(Some(3), 40, |probes| {
             Ok(probes
                 .iter()
-                .map(|p| vec![p.len() as f32, p[0].words[0] as f32])
+                .map(|p| vec![p.len() as f32, p[0].values[0][0] as f32])
                 .collect())
         });
         let arena = RemoteArena::connect(&tx).expect("the wave thread has an arena");

@@ -112,7 +112,7 @@ mod tests {
     use crate::persistence::identity::RecordIdentity;
     use crate::persistence::streams::{StreamDecl, StreamId, TurnDecl};
     use crate::projection::{GroupId, LayerId, TimelineId};
-    use crate::provenance::{encode_wide_sigs, WideQSig};
+    use crate::provenance::sig_v2::fixtures::{history, record};
     use crate::substrate::Substrate;
 
     fn group(raw: u32) -> GroupId {
@@ -151,11 +151,8 @@ mod tests {
     }
 
     /// Write a signature on `sid`'s stream.
-    fn write_sig(sub: &mut Substrate, sid: StreamId, word: u64) {
-        let sig = encode_wide_sigs(&[WideQSig {
-            n_heads: 12,
-            words: vec![word; 24],
-        }]);
+    fn write_sig(sub: &mut Substrate, sid: StreamId, fill: u8) {
+        let sig = history(&[record(fill)]);
         sub.apply_wide_q_sigs(sid, sig, RecordIdentity::NONE);
     }
 

@@ -15,6 +15,7 @@ pub(super) mod tests {
     use super::*;
 
     use crate::persistence::log_file::{MemLog, SUPERBLOCK_SIZE};
+    use crate::provenance::sig_v2::fixtures::{history, record as sig_record};
 
     use super::super::tests_support::tests::{
         carries_located, has_type, record, snapshot_payload, NO_EXPIRY,
@@ -51,11 +52,7 @@ pub(super) mod tests {
             tags: vec!["tool".to_string()],
         });
         let sid = 13131u64;
-        let wide_payload =
-            crate::provenance::encode_wide_sigs(&[crate::provenance::WideQSig::from_band(
-                &vec![1.0f32; 4 * 128],
-                128,
-            )]);
+        let wide_payload = history(&[sig_record(1)]);
         let snap = snapshot_payload(tl, 0, 0xAB);
 
         let mut blob = Vec::new();

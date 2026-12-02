@@ -174,16 +174,21 @@ impl Scheduler {
         // upstream of anything the index did.
         let turn_grid_tokens = turn_content.as_ref().map(|c| c.token_ids.len());
 
-        // Capture the whole turn's wide per-token `sign(Q)` NOW — before
-        // `record_turn` (below) detaches the sealed KV. All heads / all layers,
-        // un-folded: from a block's R16 Q while it has one, and from the signs
-        // the gap captured before it converted the block otherwise.
-        // This is the LIVE turn seal (dialogue + code-read roundtrip turns) — count
-        // it for the GUI's sealing phase, timing the dominant sig-gather cost.
+        // Capture the whole turn's signatures NOW — before `record_turn`
+        // (below) detaches the sealed KV: from a block's R16 Q while it has
+        // one, and from the parts the gap captured before it converted the
+        // block otherwise, each record carrying its token. This is the LIVE
+        // turn seal (dialogue + code-read roundtrip turns) — count it for the
+        // GUI's sealing phase, timing the dominant sig-gather cost.
         let t_sig = Instant::now();
+        let seal_tokens: &[u32] = match (seal_action, &turn_content) {
+            (SealAction::Section { tokens, .. }, _) => tokens,
+            (_, Some(c)) => &c.token_ids,
+            _ => &[],
+        };
         let wide_sigs = {
             let _g = profile::span("seal:wide_sigs");
-            self.gather_wide_sigs(seal_slot, (block_from, block_to))
+            self.gather_sigs(seal_slot, (block_from, block_to), seal_tokens)
         };
         // **The signatures describe what is RETRIEVABLE, and the reasoning is
         // not.** A turn's reasoning is attendable from exactly one subsequent
@@ -317,18 +322,13 @@ impl Scheduler {
                         self.pending_section_quantize.clear();
                     }
                 }
-                // Persist the wide per-token sign(Q) captured above (pre-detach) as the
-                // turn's `WideQSig` record — continuous per-token shape, keyed to the
-                // same turn stream.
-                if !wide_sigs.is_empty() {
+                // Persist the signatures captured above (pre-detach) as the
+                // turn's signature history, keyed to the same turn stream.
+                // Stamped with the parameters that signed it, so a build that
+                // signs differently refuses to score them.
+                if let (Some(params), false) = (&self.sig_params, wide_sigs.is_empty()) {
                     let stream_id = turn_stream_id(target.timeline.raw(), idx.0);
-                    // Stamped with the same fold that produced the bits above, so
-                    // a later build that folds differently refuses to score them
-                    // instead of comparing incomparable bits.
-                    conversation.enqueue_wide_q_sigs(
-                        stream_id,
-                        encode_wide_sigs_with(&wide_sigs, self.prov_fold),
-                    );
+                    conversation.enqueue_wide_q_sigs(stream_id, encode_history(params, &wide_sigs));
                 }
                 // The QSA index rows describing the K/V just sealed. Taken here,
                 // in the one place every turn is written, so a turn cannot be
@@ -716,11 +716,13 @@ impl Scheduler {
                     // signatures, as a turn is, so its seal writes them under
                     // its own stream; no other section is retrieved, and none
                     // carries any.
-                    if is_member_stream_name(debug_name) && !wide_sigs.is_empty() {
-                        conversation.enqueue_wide_q_sigs(
-                            stream_id,
-                            encode_wide_sigs_with(&wide_sigs, self.prov_fold),
-                        );
+                    if let (Some(params), true, false) = (
+                        &self.sig_params,
+                        is_member_stream_name(debug_name),
+                        wide_sigs.is_empty(),
+                    ) {
+                        conversation
+                            .enqueue_wide_q_sigs(stream_id, encode_history(params, &wide_sigs));
                     }
                     self.persist_triggers.fire();
                 }

@@ -24,7 +24,7 @@ use std::path::Path;
 use anyhow::Context;
 use candle_conversation::provenance::ProbeBand;
 
-use crate::attend::{read_captured, read_captured_k};
+use crate::captured::{read_captured, read_captured_k};
 
 /// A dim whose mean |x| is past this many times the median dim's is massive.
 pub const MASSIVE: f32 = 4.0;

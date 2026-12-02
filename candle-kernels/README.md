@@ -51,7 +51,7 @@ suspected stale.
 | `src/quantized/`, `src/quantized/impl/` | Quantized batched matmul dispatcher + per-format GEMM instantiations (Q2_K…Q8_K, AWQ) × {F16, BF16, F32} output |
 | `src/quantize/` | GPU-side KV quantize kernels — the on-GPU counterpart to `candle-nn`'s `CompressionPolicy` format conversion |
 | `src/dequant/`, `src/convert/` | Per-format dequantize/block-convert device headers shared across kernels |
-| `src/provenance/` | Binary Directional Provenance scan: `bdp_scan.cu` (scalar), `bdp_bmma.cu` (b1 tensor-core, sm_75–sm_89), `bdp_imma.cu` (INT8 tensor-core, sm_80+ incl. Blackwell), sharing `bdp_vote.cuh` |
+| `src/provenance/` | The version-2 provenance kernels (INT8 tensor-core, sm_80+ incl. Blackwell): `bdp_v2.cu` (the paged scan), `bdp_v2_heads.cu` (per-head passes), `bdp_v2_pairs.cu` + `prov_lock.cu` (phase locks), sharing `bdp_v2_chunk.cuh` and `bdp_vote.cuh` |
 | `src/paged-decode/` | Paged-attention decode kernels, dispatched per dtype (fp16/bf16) and head dim |
 | `src/paged-prefill/` | INT8 prefix-attention prefill kernels |
 | `src/paged-glue/` | Reprojection "glue" forward — a decode-derivative kernel for the small structural-token islands assembled between sealed chunks at reproject time |
@@ -82,8 +82,9 @@ points — nothing outside `candle-core` calls into `candle-kernels` directly.
 
 - `docs/glue_prefill_kernel.md` — the batched glue-prefill kernel design
   (`src/paged-glue/`, `paged-prefill`'s `GAP_FILL` specialization)
-- `docs/archived/paged_gallery_arena.md` — the provenance scan's resident VRAM gallery
-  and the `bdp_bmma.cu`/`bdp_imma.cu` tensor-core backends (§14)
+- `docs/provenance_selection_v2.md` — the version-2 scan, its per-head passes
+  and the phase locks (§9.3); `docs/archived/paged_gallery_arena.md` — the
+  resident VRAM gallery the scan reads
 - `docs/moe_live_dispatch_design.md` — the live MoE expert dispatch built on
   `src/simple/moe_bucketize.cu` (live-table classification, routing summary)
   and `moe_scatter.cu`

@@ -212,9 +212,13 @@ use crate::projection::{
 };
 use crate::provenance::gallery_arena::keep_price::KeepPrice;
 use crate::provenance::gallery_arena::{BeliefArena, GroupSet, HeldScan, Keep, ScanReply};
+use crate::provenance::sig_v2::capture::{assemble, LayerPart};
+use crate::provenance::sig_v2::gpu_capture::{place_tables, CaptureJob};
+use crate::provenance::sig_v2::gpu_probe::{probe_rows_of, ProbeValue};
+use crate::provenance::sig_v2::{encode_history, stored_rows};
 use crate::provenance::{
-    encode_wide_sigs_with, extract_q_vector_r16, fold_fits, fold_provenance_fitted, FoldParams,
-    GalleryArena, ProbeBand, ProbeCapture, WideQSig,
+    extract_q_vector_r16, set_active_params, GalleryArena, ProbeBand, ProbeCapture, ProbeRows,
+    SigParams, SigRecord, SIG_LAYERS,
 };
 use crate::recorded_reply::{RecordedReply, Replay};
 use crate::recurrent_span::TokenSpan;
@@ -239,10 +243,12 @@ use first_sample::PrefillEnd;
 use candle::cuda_backend::graph::CaptureStats;
 use candle::quantized::pinned_staging::PinnedBuf;
 use candle::{Device, Tensor};
-use candle_nn::kv_cache::{quantize_sealed_in_place, SealedSequence, WarmLiftRing};
+use candle_nn::kv_cache::{
+    quantize_sealed_in_place, ProvSource, SealedSequence, SigCapture, WarmLiftRing, SIG_PART_BYTES,
+};
 use candle_nn::CHUNK_SIZE;
 use candle_transformers::models::batched_inference::{
-    BatchedInferenceSession, ManagedBatchedModel, ProvSignPacked, SequenceStats,
+    BatchedInferenceSession, ManagedBatchedModel, ProvSigParts, SequenceStats,
     WINDOW_DIVERGENCE_MARKER,
 };
 use candle_transformers::models::decode_diag;
@@ -718,26 +724,17 @@ pub(crate) struct Scheduler {
     /// continuing the prompt.
     boundary_markers: projection_assembler::BoundaryMarkers,
 
-    /// The provenance fold this process's model produces, derived once from its
-    /// geometry at construction.
+    /// This process's model's signature parameters
+    /// (`docs/provenance_signature_v2.md` §2), set once by the engine
+    /// ([`Self::set_signature`]); `None` for a model that signs nothing.
     ///
-    /// **One source for both the bits and the stamp.** A signature is
-    /// comparable only to another folded the same way, so the parameters that
-    /// fold a capture and the parameters stamped onto the stored record have to
-    /// be the same value — not two derivations that happen to agree. They did
-    /// not agree: the stamp was derived while the fold ran on the locked
-    /// 48-layer/4-head/128-dim constants, which is an identity on Qwen3-30B and
-    /// silently wrong on anything else. Holding the value here is what makes
-    /// them one thing.
-    prov_fold: crate::provenance::FoldParams,
-    /// KV layers whose Q carries provenance — the model's
-    /// `provenance_capture_layers`, cached beside the fold that was derived
-    /// from it.
-    ///
-    /// Cached together on purpose: the fold's geometry is `layers × kv_heads`,
-    /// so a gather taken over a different count than the fold was built for
-    /// yields different bits, not merely slower ones. One field each, read from
-    /// one place, is what keeps them from drifting.
+    /// **One source for both the bits and the stamp.** A record is comparable
+    /// only to another signed under the same parameters, so the parameters the
+    /// capture runs under and the stamp on the stored history are this one
+    /// value.
+    sig_params: Option<SigParams>,
+    /// KV layers whose Q is captured — the model's
+    /// `provenance_capture_layers`: what a probe's raw Q and K bands span.
     prov_capture_layers: usize,
 
     /// Periodic forward-pass batch-size telemetry (diagnostic; one line / 2 s).

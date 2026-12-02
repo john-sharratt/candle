@@ -1,6 +1,8 @@
 # Provenance selection, version 2: two phases, entirely on the GPU
 
-**Status: designed, not built (2026-12-02).** It is built on the version-2 signature
+**Status: phase 1 built and switched; phase 2 in progress (2026-12-02).** The capture, the
+record, the pages and the IMMA scan run in production (§9.9); the reductions, locks, reverse
+attention and fusion are built while the re-ingest runs. It is built on the version-2 signature
 (`docs/provenance_signature_v2.md`) and replaces today's one-phase scan, host tally and host
 re-rank. The evidence:
 - `docs/results/provenance_hit_maps_2026-12-01.md` (§6 gathers the learnings);
@@ -571,7 +573,9 @@ reads every probe token's votes and tallies them.
 
 - **`bdp_bmma.cu`** (b1 BMMA): one-bit MMA cannot carry the level bits.
 - **`bdp_scan.cu`**, the scalar scan.
-- The host fold (`fold_provenance` and its family).
+- **`bdp_imma.cu`**, the version-1 IMMA scan, which `bdp_v2.cu` replaces.
+- The host fold (`fold_provenance` and its family), the version-1 record, and the CPU scorers
+  (`score_slots*`, `window_score`) with every host fallback that ran them.
 
 INT8 MMA runs on sm_80 and later, and the build ships SASS for every machine in the fleet
 (`KERNEL_ARCHES` = 86, 89, 120), so the 3090, the 4090 Mobile and Blackwell all run the IMMA
@@ -592,6 +596,11 @@ A page keeps `PAGE_TOKENS` = 32 tokens, group-major as now. Its strips are:
 - Every strip is a whole number of 16 B loads, so a page is exactly 256 B a token, with no
   padding.
 
+**As built for the switch:** a page holds each scanned layer's region — 32 tokens' signs
+(64 B each) then their level bits (16 B each), 2,560 B — and `page_ptr` one address per (page,
+layer). The header strip comes with phase 2's per-head passes, which are its only reader; the
+header stays in the stored record meanwhile, so adding the strip needs no re-ingest.
+
 ### 9.8 The chunk exclusion
 
 The anomalous-chunk exclusion (`docs/incremental_chunk_exclusion.md`) is learned by scanning a
@@ -603,6 +612,30 @@ Each sample token's statistics are kept as a mergeable summary.
   as it learns today after a fresh substrate.
 - Its cut rule and constants are re-measured on version-2 statistics before the exclusion is
   trusted. Today's were fitted on sign agreement.
+
+### 9.9 The switch, as built
+
+- **The parameters.** The engine takes them at start (`engine/signature.rs`): a model listed by
+  its GGUF `general.name` (`sig_v2::models`) takes its own; any other takes the approximation,
+  its capture layers from the model's attention spacing (`ModelCoreProperties::capture_first`,
+  `capture_step`) and its order from its rotary pairs. They are published process-wide
+  (`sig_v2::active`), and every read path refuses a history stamped with others.
+- **Capture.** On a signed layer the gap captures a block's parts before its convert (§9.1a,
+  `docs/kv_quantize_in_the_gap.md` §3.3); the seal reads a block still R16 with the same kernel
+  (`ChunkedKvBacking::run_prov_sig_layer`). The parts are assembled on the host with the turn's
+  token ids into the records, stored as one PSV2 history a turn. A record of a token whose id
+  cannot be placed carries `u32::MAX`, and the capture says so once.
+- **Probes.** A live window's rows come from its R16 blocks in place (`prov_probe_rows.cu`); a
+  converted block's, and a stored probe's, are expanded on the host from the records
+  (`sig_v2::stored_rows`) — a few hundred tokens a selection.
+- **The scan is the GPU's alone.** With no arena a scorer scores every file zero; there is no
+  host scan, and a failed launch is logged. The tally is still the host's (§9.4 moves it to the device in phase 2).
+- **The learned backgrounds stay until phase 2** replaces them with the robust z (§4.5); a
+  warm-up without the arena teaches nothing.
+- **Storage keeps its names.** The record type and the substrate's accessors are still
+  `WideQSig` / `wide_q_sigs`; only the payload changed, to the PSV2 history.
+- **The tools.** `provenance_gates` keeps `capture-q`, `q-stats` and `sig-params`; the
+  version-1 harnesses that scored stored signatures on the CPU were removed with their scorer.
 
 ## 10. Measuring and sweeping
 

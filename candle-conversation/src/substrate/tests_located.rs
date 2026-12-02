@@ -9,7 +9,7 @@
 
 use super::*;
 use crate::persistence::segment::SegmentId;
-use crate::provenance::{encode_wide_sigs, WideQSig};
+use crate::provenance::sig_v2::fixtures::{history, record};
 
 fn decl() -> StreamDecl {
     StreamDecl::Turn(TurnDecl {
@@ -50,10 +50,7 @@ fn loc(segment: u64, offset: u64, payload_len: u64) -> RecordLoc {
 }
 
 fn window() -> Vec<u8> {
-    encode_wide_sigs(&[WideQSig {
-        n_heads: 12,
-        words: vec![5; 24],
-    }])
+    history(&[record(5)])
 }
 
 fn declared() -> (Substrate, StreamId) {

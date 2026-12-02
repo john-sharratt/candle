@@ -64,9 +64,6 @@ pub mod embed_gather_dequant;
 /// An image's rows of Q and K turned in place by their place in the image.
 pub mod image_rope_rows;
 
-// Provenance sign(Q) bit-pack: GPU read+sign+pack, one launch for all layers
-pub mod prov_sign_pack;
-
 /// A signed layer's part of every token's version-2 provenance signature:
 /// signs at the model's places, level bits and head RMS, one launch for every
 /// (block, signed layer).

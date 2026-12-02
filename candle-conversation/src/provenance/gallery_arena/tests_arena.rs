@@ -17,16 +17,29 @@ pub(super) mod tests {
     use super::*;
     use crate::card_alone::cuda_alone;
     use crate::projection::TimelineId;
-    use crate::provenance::WideQSig;
+    use crate::provenance::sig_v2::SIG_BYTES;
+    use crate::provenance::SigRecord;
 
-    fn sig(fill: u64) -> WideQSig {
-        WideQSig {
-            n_heads: 12,
-            words: (0..24)
-                .map(|w| fill.wrapping_add((w as u64) << 8))
-                .collect(),
+    /// A record whose word `w` is `fill + (w << 8)`: every word of every
+    /// record distinct, so a page moved or copied wrong reads back changed.
+    fn sig(fill: u64) -> SigRecord {
+        let mut r = [0u8; SIG_BYTES];
+        for (w, b) in r.chunks_exact_mut(8).enumerate() {
+            b.copy_from_slice(&fill.wrapping_add((w as u64) << 8).to_le_bytes());
         }
+        SigRecord(r)
     }
+
+    /// `sigs` as the pages hold them, every layer, every token.
+    fn pages_of(sigs: &[SigRecord]) -> (Vec<u64>, usize) {
+        let pw = page_words(GroupSet::all(3));
+        let bytes = TurnSigs::from(sigs).record_bytes();
+        let pages = transpose_to_pages(&bytes, &KeepMask::all(sigs.len()), GroupSet::all(3), pw);
+        (pages, pw)
+    }
+
+    /// Bytes of a page holding every layer: 3 regions of 32 tokens × 10 words.
+    const PAGE_BYTES: u64 = 7680;
 
     fn sid(n: u64) -> StreamId {
         crate::persistence::content_hash::turn_stream_id(1, n as u32)
@@ -35,17 +48,17 @@ pub(super) mod tests {
     /// A turn made resident as most tests read one: held shared, every fold
     /// group, every token.
     trait Shared {
-        fn shared(&self, sid: StreamId, sigs: &[WideQSig], fp: u64) -> Result<Vec<u64>>;
+        fn shared(&self, sid: StreamId, sigs: &[SigRecord], fp: u64) -> Result<Vec<u64>>;
         /// The same, pinned as a scan pins it.
-        fn pinned(&self, sid: StreamId, sigs: &[WideQSig], fp: u64) -> Result<Ensured>;
+        fn pinned(&self, sid: StreamId, sigs: &[SigRecord], fp: u64) -> Result<Ensured>;
     }
 
     impl Shared for GalleryArena {
-        fn shared(&self, sid: StreamId, sigs: &[WideQSig], fp: u64) -> Result<Vec<u64>> {
+        fn shared(&self, sid: StreamId, sigs: &[SigRecord], fp: u64) -> Result<Vec<u64>> {
             self.ensure_resident(sid, sigs, fp, Holder::Shared, GroupSet::all(3), Keep::All)
         }
 
-        fn pinned(&self, sid: StreamId, sigs: &[WideQSig], fp: u64) -> Result<Ensured> {
+        fn pinned(&self, sid: StreamId, sigs: &[SigRecord], fp: u64) -> Result<Ensured> {
             let wanted = Wanted {
                 sid,
                 sigs: TurnSigs::from(sigs),
@@ -79,16 +92,15 @@ pub(super) mod tests {
             None => return, // no GPU — skip
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
-        let sigs: Vec<WideQSig> = (0..40).map(|t| sig((t as u64) << 40)).collect(); // 2 pages
+        let arena = GalleryArena::new(&device).unwrap();
+        let sigs: Vec<SigRecord> = (0..40).map(|t| sig((t as u64) << 40)).collect(); // 2 pages
         let fp = 0xDEADBEEF;
         let addrs = arena.shared(sid(0), &sigs, fp).unwrap();
         assert_eq!(addrs.len(), 2, "40 tokens → 2 pages");
         assert_eq!(arena.resident_turns(), 1);
 
         // Read pages back and check the transpose token-by-token.
-        let pw = page_words(8, GroupSet::all(3));
-        let expect = transpose_to_pages(&sigs, &KeepMask::all(40), 8, GroupSet::all(3), pw);
+        let (expect, pw) = pages_of(&sigs);
         let res = arena.residency.lock().unwrap();
         let rt = res.get(&sid(0)).unwrap();
         assert_eq!(
@@ -106,8 +118,8 @@ pub(super) mod tests {
         }
     }
 
-    /// A page is one slot of the gallery's own arenas, a 6 KiB stride: 2,730 to
-    /// a region, and none of them in another tenant's arena.
+    /// A page is one slot of the gallery's own arenas, a 7,680-byte stride, and
+    /// none of them in another tenant's arena.
     #[test]
     fn pages_are_gallery_tenant_slots() {
         let device = match cuda_alone(0) {
@@ -115,18 +127,18 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
-        let sigs: Vec<WideQSig> = (0..64).map(|t| sig(t as u64)).collect(); // 2 pages
+        let arena = GalleryArena::new(&device).unwrap();
+        let sigs: Vec<SigRecord> = (0..64).map(|t| sig(t as u64)).collect(); // 2 pages
         arena.shared(sid(0), &sigs, 1).unwrap();
         let res = arena.residency.lock().unwrap();
         let run = &res.get(&sid(0)).unwrap().run;
         assert_eq!(run.slots.len(), 2);
         for slot in &run.slots {
-            assert_eq!(slot.stride(), 6144);
+            assert_eq!(slot.stride() as u64, PAGE_BYTES);
             assert_eq!(slot.tenant(), SlotTenant::Gallery);
         }
         assert!(arena.resident_bytes() >= SpanRegion::bytes() as u64);
-        assert!(arena.page_bytes() >= 2 * 6144);
+        assert!(arena.page_bytes() >= 2 * PAGE_BYTES);
     }
 
     /// A matching fingerprint is a hit: same addresses, no new pages allocated.
@@ -137,8 +149,8 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
-        let sigs: Vec<WideQSig> = (0..10).map(|t| sig(t as u64)).collect();
+        let arena = GalleryArena::new(&device).unwrap();
+        let sigs: Vec<SigRecord> = (0..10).map(|t| sig(t as u64)).collect();
         let a1 = arena.shared(sid(0), &sigs, 7).unwrap();
         let live1 = arena.live_pages();
         let a2 = arena.shared(sid(0), &sigs, 7).unwrap();
@@ -156,12 +168,12 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
-        let sigs: Vec<WideQSig> = (0..10).map(|t| sig(t as u64)).collect();
+        let arena = GalleryArena::new(&device).unwrap();
+        let sigs: Vec<SigRecord> = (0..10).map(|t| sig(t as u64)).collect();
         let _ = arena.shared(sid(0), &sigs, 1).unwrap();
         let live1 = arena.live_pages();
         // Re-seal to a bigger window under a new fingerprint.
-        let sigs2: Vec<WideQSig> = (0..40).map(|t| sig((t + 100) as u64)).collect();
+        let sigs2: Vec<SigRecord> = (0..40).map(|t| sig((t + 100) as u64)).collect();
         let _ = arena.shared(sid(0), &sigs2, 2).unwrap();
         let live2 = arena.live_pages();
         // Old 1 page freed, 2 new pages live → net live == 2.
@@ -180,8 +192,8 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
-        let sigs = |t: u64| -> Vec<WideQSig> { (0..32).map(|k| sig(t * 1000 + k)).collect() };
+        let arena = GalleryArena::new(&device).unwrap();
+        let sigs = |t: u64| -> Vec<SigRecord> { (0..32).map(|k| sig(t * 1000 + k)).collect() };
         arena.shared(sid(0), &sigs(0), 1).unwrap();
         arena.shared(sid(1), &sigs(1), 2).unwrap();
         arena.set_keep_within(Some(Duration::from_nanos(1)));
@@ -205,8 +217,8 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
-        let sigs = |t: u64| -> Vec<WideQSig> { (0..32).map(|k| sig(t * 1000 + k)).collect() };
+        let arena = GalleryArena::new(&device).unwrap();
+        let sigs = |t: u64| -> Vec<SigRecord> { (0..32).map(|k| sig(t * 1000 + k)).collect() };
         arena.shared(sid(0), &sigs(0), 1).unwrap();
         arena.shared(sid(1), &sigs(1), 2).unwrap();
         arena.set_keep_within(Some(Duration::from_nanos(1)));
@@ -237,10 +249,10 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
+        let arena = GalleryArena::new(&device).unwrap();
         let tl = TimelineId::from_raw(7).unwrap();
         let own = Holder::Conversation(tl);
-        let rows: Vec<WideQSig> = (0..32).map(sig).collect();
+        let rows: Vec<SigRecord> = (0..32).map(sig).collect();
         let all = GroupSet::all(3);
         let every = Keep::All;
         let ensure = |s, fp, holder| {
@@ -264,10 +276,14 @@ pub(super) mod tests {
 
         arena.pinned(sid(1), &rows, 3).unwrap();
         let (turns, bytes) = arena.drop_turns(&[sid(0), sid(1), sid(9)]);
-        assert_eq!((turns, bytes), (1, 6144), "only the unpinned turn 0 goes");
+        assert_eq!(
+            (turns, bytes),
+            (1, PAGE_BYTES),
+            "only the unpinned turn 0 goes"
+        );
         assert_eq!(holder_of(sid(0)), None);
         arena.unpin_all(&[sid(1)]);
-        assert_eq!(arena.drop_turns(&[sid(1)]), (1, 6144));
+        assert_eq!(arena.drop_turns(&[sid(1)]), (1, PAGE_BYTES));
         assert_eq!(arena.resident_turns(), 0);
     }
 
@@ -279,14 +295,14 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
+        let arena = GalleryArena::new(&device).unwrap();
         for t in 0..4u64 {
-            let sigs: Vec<WideQSig> = (0..32).map(|k| sig(t * 1000 + k)).collect(); // 1 page each
+            let sigs: Vec<SigRecord> = (0..32).map(|k| sig(t * 1000 + k)).collect(); // 1 page each
             arena.shared(sid(t), &sigs, t + 1).unwrap();
         }
         assert_eq!(arena.resident_turns(), 4);
         // Pin turns 2 and 3 via a scan-style ensure (hit → pins; fp = t+1).
-        let dummy: Vec<WideQSig> = (0..32).map(sig).collect();
+        let dummy: Vec<SigRecord> = (0..32).map(sig).collect();
         arena.pinned(sid(2), &dummy, 3).unwrap();
         arena.pinned(sid(3), &dummy, 4).unwrap();
         // Evict everything possible — the pinned two must survive.
@@ -325,8 +341,8 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
-        let sigs = |t: u64, n: usize| -> Vec<WideQSig> {
+        let arena = GalleryArena::new(&device).unwrap();
+        let sigs = |t: u64, n: usize| -> Vec<SigRecord> {
             (0..n).map(|k| sig((t << 40) + k as u64)).collect()
         };
         // Turns of 64 pages, enough to fill an arena and spill two into the next.
@@ -373,10 +389,7 @@ pub(super) mod tests {
                 assert!(!res.contains_key(&sid(t)), "dropped turn is gone");
                 continue;
             }
-            let pw = page_words(8, GroupSet::all(3));
-            let turn = sigs(t, turn_tokens);
-            let expect =
-                transpose_to_pages(&turn, &KeepMask::all(turn.len()), 8, GroupSet::all(3), pw);
+            let (expect, pw) = pages_of(&sigs(t, turn_tokens));
             let run = &res.get(&sid(t)).expect("survivor").run;
             assert_eq!(run.slots.len() * pw, expect.len());
             for (p, slot) in run.slots.iter().enumerate() {
@@ -399,8 +412,8 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
-        let rows: Vec<WideQSig> = (0..64).map(sig).collect();
+        let arena = GalleryArena::new(&device).unwrap();
+        let rows: Vec<SigRecord> = (0..64).map(sig).collect();
         for t in 0..4u64 {
             arena.shared(sid(t), &rows, t + 1).unwrap();
         }
@@ -442,8 +455,8 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
-        let rows: Vec<WideQSig> = (0..32).map(sig).collect();
+        let arena = GalleryArena::new(&device).unwrap();
+        let rows: Vec<SigRecord> = (0..32).map(sig).collect();
         for t in 0..3u64 {
             arena.shared(sid(t), &rows, t + 1).unwrap();
         }

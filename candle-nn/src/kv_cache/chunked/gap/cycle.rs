@@ -18,6 +18,7 @@
 //! no cursor moves past a block no gap will convert.
 
 use std::ops::Range;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use candle::{CudaDevice, Device, Result};
@@ -27,6 +28,7 @@ use super::super::compress::policy_selection;
 use super::super::compression_policy::CompressionPolicy;
 use super::super::gid_pool::ChunkGid;
 use super::super::head_gids::ChunkBands;
+use super::super::sig_capture::SigCapture;
 use super::super::size_class::{class_for_format, SizeClass};
 use super::super::types::{ChunkWindow, SealedSequence};
 use super::codes::CodeTables;
@@ -188,8 +190,13 @@ pub struct GapCycle {
 
 impl GapCycle {
     /// The gap's state for `backings` — one per layer, over one set of pools —
-    /// with tables of at most `max_jobs` jobs (one per block per layer).
-    pub fn new(backings: &[ChunkedKvBacking], max_jobs: usize) -> Result<Self> {
+    /// with tables of at most `max_jobs` jobs (one per block per layer),
+    /// saving the signature layer parts of the layers `capture` signs.
+    pub fn new(
+        backings: &[ChunkedKvBacking],
+        max_jobs: usize,
+        capture: Option<Arc<SigCapture>>,
+    ) -> Result<Self> {
         let first = backings
             .first()
             .ok_or_else(|| candle::Error::Msg("gap cycle: no layers".into()))?;
@@ -199,7 +206,7 @@ impl GapCycle {
         let dev: &CudaDevice = dev;
         let max_jobs = max_jobs.min(MAX_GAP_JOBS);
         Ok(Self {
-            device: GapDevice::new(dev, first.n_kv_head(), first.head_dim(), max_jobs)?,
+            device: GapDevice::new(dev, first.n_kv_head(), first.head_dim(), max_jobs, capture)?,
             codes: CodeTables::new(first.elems_per_chunk())?,
             shares: PeakShares::default(),
             outstanding: None,

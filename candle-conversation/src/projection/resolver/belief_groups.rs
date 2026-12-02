@@ -19,7 +19,7 @@ impl Conversation {
     /// collection scans a tag-scoped gallery of *other* turns mapped to section
     /// slots, a turn group's retrieval target IS the turn itself, so each
     /// candidate turn is its own slot (identity map) and the probe scores against
-    /// each turn's stored `WideQSig` window directly. A `Sequence` (recency) group
+    /// each turn's stored signature window directly. A `Sequence` (recency) group
     /// is skipped — it is never scanned; a working-set group is scanned, since
     /// its momentum is built from these scores. The group's timeline is resolved the
     /// same way the projection will (`resolve_turn_timeline(Some(target), …)`) and
@@ -29,8 +29,8 @@ impl Conversation {
         &self,
         layer: &LayerSchema,
         target: ProjectionTarget,
-        probe: &[WideQSig],
-        probe_q: Option<&[WideQSig]>,
+        probe: &[ProbeRows],
+        probe_q: Option<&[ProbeRows]>,
         scores: &mut ProjectionScores,
         observe: Observe<'_>,
         arena: Option<&dyn BeliefArena>,
@@ -264,7 +264,7 @@ impl Conversation {
             // schema YAML). Per probe, per file: `(fused, mass_base)`, the tail and
             // question windows riding one launch. ──
             let plans = &assembly.plans;
-            let scan_files = |probes: &[&[WideQSig]]| {
+            let scan_files = |probes: &[&[ProbeRows]]| {
                 scan_file_scans(files, group, probes, arena, holder, plans)
             };
             // Concept F: the pinned question window scans as a second probe,

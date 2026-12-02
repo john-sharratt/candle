@@ -107,7 +107,6 @@ pub(super) mod slice_per_layer_sealed_tests {
 pub(super) mod window_sealed_tokens_tests {
     use super::cap_probe_window;
     use super::window_sealed_tokens;
-    use crate::provenance::WideQSig;
     use candle_nn::kv_cache::{ArenaLocation, SealedChunk, SealedSequence};
 
     /// Build a one-layer sealed turn with the given per-chunk token
@@ -376,10 +375,10 @@ pub(super) mod window_sealed_tokens_tests {
     /// A probe within the window is untouched — the common case is a normal turn.
     #[test]
     fn cap_probe_window_leaves_a_normal_turn_whole() {
-        let probe = vec![WideQSig::default(); 200];
+        let probe = vec![0u8; 200];
         assert_eq!(cap_probe_window(probe.clone(), 256).len(), 200);
         // Exactly at the boundary (HEAD 64 + tail 256) is still whole.
-        let probe = vec![WideQSig::default(); 320];
+        let probe = vec![0u8; 320];
         assert_eq!(cap_probe_window(probe, 256).len(), 320);
     }
 
@@ -387,27 +386,21 @@ pub(super) mod window_sealed_tokens_tests {
     /// head + tail rather than the whole 5.7k-token turn.
     #[test]
     fn cap_probe_window_bounds_an_oversized_turn() {
-        let mut probe: Vec<WideQSig> = (0..5702)
-            .map(|i| WideQSig {
-                n_heads: i as u16,
-                words: Vec::new(),
-            })
-            .collect();
-        probe.truncate(5702);
+        let probe: Vec<usize> = (0..5702).collect();
         let capped = cap_probe_window(probe, 256);
         assert_eq!(capped.len(), 64 + 256);
         // The head is the turn's opening — the query — not the payload's tail.
-        assert_eq!(capped[0].n_heads, 0);
-        assert_eq!(capped[63].n_heads, 63);
+        assert_eq!(capped[0], 0);
+        assert_eq!(capped[63], 63);
         // …followed by the most recent window, ending at the turn's last token.
-        assert_eq!(capped[64].n_heads, (5702 - 256) as u16);
-        assert_eq!(capped.last().unwrap().n_heads, 5701);
+        assert_eq!(capped[64], 5702 - 256);
+        assert_eq!(*capped.last().unwrap(), 5701);
     }
 
     /// A zero cap must not panic or produce an empty probe.
     #[test]
     fn cap_probe_window_tolerates_a_zero_cap() {
-        let probe = vec![WideQSig::default(); 1000];
+        let probe = vec![0u8; 1000];
         assert_eq!(cap_probe_window(probe, 0).len(), 65);
     }
 }

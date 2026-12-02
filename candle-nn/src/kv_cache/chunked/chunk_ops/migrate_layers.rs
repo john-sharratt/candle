@@ -133,7 +133,7 @@ impl ChunkedKvBacking {
                 byte_size: chunk.kv_bytes.len() as u64,
                 meta: None,
                 // Read back from the log: its signature was folded at its seal.
-                q_sign: None,
+                sig_parts: None,
             })
             .collect();
         Ok(SealedSequence {

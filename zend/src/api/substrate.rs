@@ -363,7 +363,7 @@ pub struct ProbeQView {
     /// Signatures (and Q rows) that are the prefilled turn; the rest are the
     /// decoded answer's.
     pub question: usize,
-    /// The turn's wide-Q, as `encode_wide_sigs` writes it, base64.
+    /// The turn's signatures, as `encode_history` writes them, base64.
     pub sigs: String,
     /// Capture layers, KV heads and dims a token's Q row holds.
     pub layers: usize,
@@ -393,14 +393,13 @@ pub async fn probe_q(
 /// `POST /v1/substrate/zend/project` body — what the query would retrieve, as tiles.
 #[derive(Serialize)]
 pub struct ProjectView {
-    /// Query token count (the probe's wide-Q window length).
+    /// Query token count (the probe's signature window length).
     pub query_tokens: usize,
     /// Selected turns + scored section members, sorted by belief score descending.
     pub tiles: Vec<ProjectTile>,
-    /// The probe the query was scored by — its wide-Q, one signature a token,
-    /// as `encode_wide_sigs` writes it, base64 — so a harness can score the
-    /// same question again offline under formulas of its own
-    /// (`candle-conversation/examples/provenance_gates/lab`). Empty when nothing
+    /// The probe the query was scored by — one signature a token, as
+    /// `encode_history` writes them, base64 — so a harness can score the same
+    /// question again offline under formulas of its own. Empty when nothing
     /// was probed.
     pub probe: String,
     /// Signatures of `probe` that are the prefilled turn — its opener, the

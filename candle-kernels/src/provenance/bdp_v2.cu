@@ -1,10 +1,10 @@
 // Version-2 provenance scan, shape readings — INT8 tensor cores over 2-bit
 // signatures (docs/provenance_selection_v2.md §4.2, §9.3).
 //
-// The same scan as the IMMA backend (`bdp_imma.cu`) — the chunk grid, the
-// warp-per-16-tokens tiling, the ballot dense-ranking, the rank windows and
-// the per-case global accumulators — with its operands and its arithmetic
-// changed (the shared machinery is `bdp_v2_chunk.cuh`):
+// A chunk grid over the paged gallery, a warp per 16 tokens, the ballot
+// dense-ranking of each chunk's cases, rank windows and per-case global
+// accumulators (the shared machinery is `bdp_v2_chunk.cuh`), with these
+// operands and this arithmetic:
 //
 //  * The PROBE (A) operand is the probe token's int8 row at the launch
 //    group's signed layer: 512 bytes, the two heads' 256 dims at their places
@@ -477,10 +477,10 @@ static int bdp_v2_supported() {
 #define V2_STAGE_ACCUM 3
 #define V2_STAGE_FINALIZE 4
 
-// The launcher: the same index and return contract as `run_imma_bdp_scan`
-// (0 ok, 1 unsupported, negative stage-encoded cudaError), over int8 probe
-// rows. `row_stride` is a probe row's bytes (3 layers × 512); `group_layer`
-// names each launch group's layer in a row.
+// The launcher: 0 ok, 1 unsupported, or a negative stage-encoded cudaError
+// (`-(stage * 1000 + cudaError)`), over int8 probe rows. `row_stride` is a
+// probe row's bytes (3 layers × 512); `group_layer` names each launch group's
+// layer in a row.
 extern "C" int run_bdp_v2_scan(
     const unsigned int *gallery_case,
     const signed char *probe_rows,

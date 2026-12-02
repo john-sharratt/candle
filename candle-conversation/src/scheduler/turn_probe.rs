@@ -1,6 +1,7 @@
-//! The probe a boundary scores its turn by: the turn's own folded wide-Q, as
-//! the reprojection and a request's first reading both read it
-//! (`docs/hit_driven_projection.md` §7.4).
+//! The probe a boundary scores its turn by: the turn's own Q at the signed
+//! layers as int8 rows, as the reprojection and a request's first reading both
+//! read it (`docs/hit_driven_projection.md` §7.4,
+//! `docs/provenance_selection_v2.md` §3).
 //!
 //! The probe covers the turn's content only — from the block the turn began
 //! at to the slot's end — never the projected prefix ahead of it, the same
@@ -13,8 +14,8 @@ use super::*;
 /// A turn's probe, and its pinned question window — the user half, trimmed to
 /// the token boundary captured at turn open.
 pub(super) struct TurnProbe {
-    pub(super) probe: Vec<WideQSig>,
-    pub(super) question: Vec<WideQSig>,
+    pub(super) probe: Vec<ProbeRows>,
+    pub(super) question: Vec<ProbeRows>,
 }
 
 impl Scheduler {
@@ -37,15 +38,15 @@ impl Scheduler {
         let mut probe = Vec::new();
         if tail_lo > turn_start {
             let head_hi = (turn_start + QUERY_HEAD_CHUNKS).min(tail_lo);
-            probe.extend(self.gather_wide_sigs(view_id, (turn_start, head_hi)));
+            probe.extend(self.gather_probe_rows(view_id, (turn_start, head_hi)));
         }
-        probe.extend(self.gather_wide_sigs(view_id, (tail_lo, cur_chunks)));
+        probe.extend(self.gather_probe_rows(view_id, (tail_lo, cur_chunks)));
         if probe.is_empty() {
             return None;
         }
         let q_tokens = question_tokens.min(cap);
         let q_hi = (turn_start + q_tokens.div_ceil(self.chunk_size)).min(cur_chunks);
-        let mut question = self.gather_wide_sigs(view_id, (turn_start, q_hi));
+        let mut question = self.gather_probe_rows(view_id, (turn_start, q_hi));
         question.truncate(q_tokens);
         Some(TurnProbe { probe, question })
     }

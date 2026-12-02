@@ -173,7 +173,7 @@ pub use recovered_message::RecoveredMessage;
 pub use scheduler::branch_checkpoint_counts;
 pub use scheduler::memory_report;
 pub use scheduler::phase_ring;
-pub use scheduler::provenance_capture_path_counts;
+pub use scheduler::provenance_captures;
 pub use scheduler::recurrent_state_cost;
 pub use scheduler::relief_trace;
 pub use scheduler::SettleReport;

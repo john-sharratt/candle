@@ -22,11 +22,11 @@ impl Conversation {
     /// signature). A collection with an empty gallery or no sections contributes
     /// nothing — its sections read `0.0`.
     ///
-    /// With an `arena`, each collection scans as ONE global-z segment on the GPU
-    /// gallery arena (numerically equivalent to the CPU `score_slots_weighted`
-    /// up to fast-math ULP — same ranking); collection windows are the same turn
-    /// streams the turn-group scan touches, so their arena residency is shared.
-    /// Without one (seal-time learning, non-CUDA), the CPU path runs unchanged.
+    /// Each collection scans as ONE global-z segment on the GPU gallery arena;
+    /// collection windows are the same turn streams the turn-group scan touches,
+    /// so their arena residency is shared. The GPU is the only scan
+    /// (`docs/provenance_selection_v2.md` §9.6): with no arena, or a scan that
+    /// fails, the members score zero.
     ///
     /// Concepts of `docs/provenance_adaptive_projection.md` applied here:
     /// **G** — the collection policy's `fusion` mode drives the scan
@@ -41,8 +41,8 @@ impl Conversation {
     pub fn score_belief_collections(
         &self,
         sp: &SystemPromptSchema,
-        probe: &[WideQSig],
-        probe_q: Option<&[WideQSig]>,
+        probe: &[ProbeRows],
+        probe_q: Option<&[ProbeRows]>,
         observe: Observe<'_>,
         arena: Option<&dyn BeliefArena>,
     ) -> ProjectionScores {
@@ -114,22 +114,15 @@ impl Conversation {
                 }
                 continue;
             }
-            // Per-layer-group weights from the collection's `policy.layer_weights`
+            // Per-layer weights from the collection's `policy.layer_weights`
             // (empty ⇒ uniform — the tool default). Configured in the schema YAML.
-            // GPU: the collection is ONE global-z segment over the resident arena
+            // The collection is ONE global-z segment over the resident arena
             // (windows keyed by their turn stream ids — shared with the group
-            // scan's residency). CPU fallback preserves today's behaviour. The
-            // fusion mode's scan law (`fused_scan`) is identical on both
-            // backends: `content_gated` runs the additive scan twice (full +
-            // one-hot gate group) and gates; consensus modes are CPU-only.
-            // Returns `(fused, mass_base)`: the policy-fused per-section scores
-            // and the UNGATED additive sum the Concept B mass keys on (the gate
-            // deliberately removes the concentrated spike mass must see —
-            // results doc §25).
-            // The host path reads decoded windows: decoded on its first use in
-            // this pass, shared by both probes, and dropped with the pass.
-            let host_windows: OnceCell<Vec<Vec<WideQSig>>> = OnceCell::new();
-            let scan_probe = |p: &[WideQSig]| -> (Vec<f32>, Vec<f32>) {
+            // scan's residency). Returns `(fused, mass_base)`: the policy-fused
+            // per-section scores and the UNGATED additive sum the Concept B mass
+            // keys on (the gate deliberately removes the concentrated spike mass
+            // must see — results doc §25).
+            let scan_probe = |p: &[ProbeRows]| -> (Vec<f32>, Vec<f32>) {
                 let ranged: Vec<(usize, Range<usize>)> = (0..windows.len())
                     .map(|i| (i, 0..windows[i].len()))
                     .collect();
@@ -157,7 +150,7 @@ impl Conversation {
                         keep: coll.policy.scan.gallery_keep,
                         law: coll.policy.scan.law,
                     };
-                    // Every probe token's vote in each fold group, as the needle
+                    // Every probe token's vote in each signed layer, as the needle
                     // gate meets them: which member each token's best match
                     // named, and how strongly. What a wrong pick was built from.
                     if tracing::enabled!(target: "candle_conversation::belief::tokens", tracing::Level::TRACE)
@@ -192,7 +185,7 @@ impl Conversation {
                             Err(e) => {
                                 tracing::warn!(
                                     target: "candle_conversation::provenance",
-                                    "GPU collection scan unavailable, using CPU: {e}"
+                                    "GPU collection scan failed; the members score zero: {e}"
                                 );
                                 None
                             }
@@ -203,28 +196,11 @@ impl Conversation {
                             scan_w(&coll.policy.layer_weights).map(|v| (v.clone(), v))
                         }
                         mode => {
-                            // Non-additive modes: per-group one-hot scans (each
-                            // IS that group's needle-gated tally), weighted,
-                            // then fused per the mode — the same law as the CPU
-                            // `score_slots_fused`. The ungated group sum rides
+                            // Non-additive modes: per-layer one-hot scans (each
+                            // IS that layer's needle-gated tally), weighted, then
+                            // fused per the mode. The ungated layer sum rides
                             // along as the mass base.
-                            // Groups are `n_heads / heads_per_group(n_heads)` —
-                            // i.e. FOLD_GROUPS whenever the signature is
-                            // well-formed. Dividing by the LOCKED
-                            // `PROV_HEADS_PER_LAYER` instead reads 1 group for
-                            // the hybrid's 6-head signatures (3 groups x 2 kv
-                            // heads), collapsing the three-group late fusion to
-                            // a single scan and making every `layer_weights`
-                            // entry past the first address a group that is
-                            // never scanned separately — confident, wrong
-                            // rankings with no error.
-                            let n_groups = p.first().map(|s| {
-                                let n = s.n_heads as usize;
-                                match heads_per_group(n) {
-                                    0 => 1,
-                                    per => (n / per).max(1),
-                                }
-                            })?;
+                            let n_groups = arena.n_groups();
                             let mut grouped: Vec<Vec<f32>> = Vec::with_capacity(n_groups);
                             for g in 0..n_groups {
                                 let mut one_hot = vec![0.0f32; n_groups];
@@ -236,45 +212,7 @@ impl Conversation {
                         }
                     }
                 });
-                gpu_fresh.unwrap_or_else(|| {
-                    // Same narrowing on the CPU path: slice each window to its
-                    // phase range so both backends score the identical region.
-                    let decoded = host_windows
-                        .get_or_init(|| windows.iter().map(SigWindow::decode).collect());
-                    let wref: Vec<&[WideQSig]> = ranged
-                        .iter()
-                        .map(|(i, r)| &decoded[*i][r.clone()])
-                        .collect();
-                    // Shadows the gallery-wide slot list: `wref` holds only the
-                    // windows the lens kept, so its cases must line up with it.
-                    let slots: Vec<usize> = ranged.iter().map(|(i, _)| slots[*i]).collect();
-                    match coll.policy.scan.fusion {
-                        FusionMode::Additive => {
-                            let v = score_slots_weighted(
-                                p,
-                                &wref,
-                                &slots,
-                                n,
-                                &coll.policy.layer_weights,
-                            );
-                            (v.clone(), v)
-                        }
-                        mode => {
-                            let grouped = score_slots_grouped(
-                                p,
-                                &wref,
-                                &slots,
-                                n,
-                                &coll.policy.layer_weights,
-                            );
-                            if grouped.is_empty() {
-                                (vec![0.0; n], vec![0.0; n])
-                            } else {
-                                (mode.fuse(&grouped), FusionMode::Additive.fuse(&grouped))
-                            }
-                        }
-                    }
-                })
+                gpu_fresh.unwrap_or_else(|| (vec![0.0; n], vec![0.0; n]))
             };
 
             let t_scan = Instant::now();

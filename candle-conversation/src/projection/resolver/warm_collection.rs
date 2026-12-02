@@ -5,8 +5,8 @@
 //! collapse so near-ties flip the ranking. Each exemplar is scored against the
 //! gallery without its own member, since a self-match would give that member every
 //! vote and leave the other backgrounds at zero. The exemplars are gathered once and
-//! scored in a few GPU launches. A failed GPU scan ends the warm-up rather than
-//! falling back to a host scan that could stall boot.
+//! scored in a few GPU launches; the scan is the GPU's alone, so a failed scan, or
+//! no arena, leaves the backgrounds cold.
 
 use super::*;
 
@@ -19,11 +19,12 @@ use super::*;
 pub(super) const WARM_COLLECTION_PROBES_PER_MEMBER: usize = 8;
 
 /// One exemplar the collection warm-up folds: its turn stream (the observation's
-/// source), the member it is an exemplar of, and its whole-turn signature.
+/// source), the member it is an exemplar of, and its whole-turn signature as
+/// probe rows.
 pub(super) struct Exemplar {
     pub(super) source: u64,
     pub(super) answer: ChildKey,
-    pub(super) sig: Vec<WideQSig>,
+    pub(super) sig: Vec<ProbeRows>,
 }
 
 /// The collection warm-up's scans: each exemplar's index under the case its
@@ -58,7 +59,7 @@ pub struct CollectionWarm {
     /// Exemplar probes folded into the levels.
     pub probes: usize,
     /// Of the per-collection scans, the probes scored on the GPU gallery arena;
-    /// the rest ran on the CPU.
+    /// the rest were not scored.
     pub gpu_probes: usize,
 }
 
@@ -239,7 +240,7 @@ impl Conversation {
                         sub.wide_sig_window(sid).map(|w| Exemplar {
                             source: sid.0,
                             answer: ChildKey::named(member.clone()),
-                            sig: w.decode(),
+                            sig: stored_probe(&w.decode()),
                         })
                     })
                     .filter(|p| !p.sig.is_empty())
@@ -295,12 +296,11 @@ impl Conversation {
 
     /// Fold `probes` into `taught`'s backgrounds — each probe's raw whole-turn
     /// scores against `taught`'s gallery, observed under the probe's stream id
-    /// as the seal-time scan observes it, its own member left out. `Some(true)` when
-    /// the GPU arena scored them, `Some(false)` for the CPU (no arena, a
-    /// non-additive law the arena does not scan, or an empty gallery — the cases
-    /// that never reach a kernel and are cheap on the host), `None` when it did
-    /// not complete: a shutdown stopped it, or the GPU scan failed on a gallery
-    /// the host cannot finish.
+    /// as the seal-time scan observes it, its own member left out. `Some(true)`
+    /// when the GPU arena scored them, `Some(false)` when nothing was scored —
+    /// no arena, a non-additive law, or an empty gallery: the scan is the GPU's
+    /// alone, so those leave the backgrounds cold — and `None` when it did not
+    /// complete: a shutdown stopped it, or the GPU scan failed.
     pub(super) fn fold_warm_probes(
         &self,
         taught: &SectionCollection,
@@ -321,11 +321,13 @@ impl Conversation {
             gpu = arena.is_some() && taught.policy.scan.fusion == FusionMode::Additive,
             "normalization warm-up: gallery assembled, scoring probes",
         );
+        let Some(arena) = arena.filter(|_| taught.policy.scan.fusion == FusionMode::Additive)
+        else {
+            return Some(false);
+        };
         if windows.is_empty() {
             return Some(false);
         }
-        let weights = &taught.policy.layer_weights;
-        let fusion = taught.policy.scan.fusion;
         // **Each exemplar is scored against the gallery WITHOUT its own member.**
         //
         // The scan is late fusion: every probe token votes for the case of its
@@ -345,9 +347,6 @@ impl Conversation {
         };
         let rounds = leave_out_rounds(probes.iter().map(|p| case_of(&p.answer)));
         let mut raw: Vec<Vec<f32>> = vec![Vec::new(); probes.len()];
-        let on_gpu = arena.is_some() && fusion == FusionMode::Additive;
-        // The host path's decoded windows: decoded once, on first use.
-        let host_windows: OnceCell<Vec<Vec<WideQSig>>> = OnceCell::new();
         for (left_out, at) in &rounds {
             let kept: Vec<usize> = (0..windows.len())
                 .filter(|&i| Some(slots[i]) != *left_out)
@@ -359,28 +358,9 @@ impl Conversation {
                 }
                 continue;
             }
-            let queries: Vec<&[WideQSig]> = at.iter().map(|&p| probes[p].sig.as_slice()).collect();
-            let scored = match arena {
-                Some(arena) if on_gpu => self
-                    .fold_warm_scan_gpu(taught, arena, &windows, &slots, &sids, &kept, &queries)?,
-                _ => {
-                    let decoded = host_windows
-                        .get_or_init(|| windows.iter().map(SigWindow::decode).collect());
-                    let gallery: Vec<&[WideQSig]> =
-                        kept.iter().map(|&i| decoded[i].as_slice()).collect();
-                    let cases: Vec<usize> = kept.iter().map(|&i| slots[i]).collect();
-                    let mut out = Vec::with_capacity(queries.len());
-                    for query in &queries {
-                        if self.ingest_cancelled() {
-                            return None;
-                        }
-                        out.push(score_slots_fused(
-                            query, &gallery, &cases, n, weights, fusion,
-                        ));
-                    }
-                    out
-                }
-            };
+            let queries: Vec<&[ProbeRows]> = at.iter().map(|&p| probes[p].sig.as_slice()).collect();
+            let scored =
+                self.fold_warm_scan_gpu(taught, arena, &windows, &slots, &sids, &kept, &queries)?;
             for (&p, scores) in at.iter().zip(scored) {
                 raw[p] = scores;
             }
@@ -402,7 +382,7 @@ impl Conversation {
                 probe.sig.len(),
             );
         }
-        Some(on_gpu)
+        Some(true)
     }
 
     /// [`Self::fold_warm_probes`]'s arena scan of `queries` against the gallery
@@ -417,7 +397,7 @@ impl Conversation {
         slots: &[usize],
         sids: &[StreamId],
         kept: &[usize],
-        queries: &[&[WideQSig]],
+        queries: &[&[ProbeRows]],
     ) -> Option<Vec<Vec<f32>>> {
         let weights = &taught.policy.layer_weights;
         let segments = [PagedSegment {
@@ -446,31 +426,18 @@ impl Conversation {
             match arena.scan_weighted(&segments, batch, weights) {
                 Ok(out) => raw.extend(out),
                 Err(e) => {
-                    // **A failed GPU scan does NOT fall back to the CPU.**
-                    //
-                    // The host path is a per-query walk of the whole gallery.
-                    // It is the right answer for the cheap cases that never
-                    // reach a kernel (no arena, an empty gallery, a fusion law
-                    // the arena does not scan) — but a gallery big enough to
-                    // want the GPU is one the host cannot finish. Measured: a
-                    // `CUDA_ERROR_INVALID_CONTEXT` here put eight cores at 100%
-                    // with the GPU idle and boot never completed — 900 s and
-                    // still going, which is the same half-hour stall
-                    // `warm_collection_normalization` already records.
-                    //
                     // Warm-up is an optimisation: skipping it leaves this
                     // collection's levels cold for the session, which costs
-                    // ranking quality. Hanging the boot costs everything.
+                    // ranking quality, and nothing else.
                     tracing::warn!(
                         target: "candle_conversation::provenance",
                         collection = %taught.name,
                         windows = kept.len(),
                         probes = queries.len(),
                         "GPU warm-up scan FAILED: {e} — abandoning this \
-                         collection's warm-up rather than falling back to a \
-                         host scan that cannot finish a gallery this size. \
-                         Its backgrounds stay COLD for this session, so its \
-                         members' scores are not comparable to each other."
+                         collection's warm-up. Its backgrounds stay COLD for \
+                         this session, so its members' scores are not \
+                         comparable to each other."
                     );
                     return None;
                 }

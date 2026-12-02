@@ -548,7 +548,8 @@ impl Substrate {
             None => {
                 let head = match value {
                     Located::Held(blob) => SigHead::parse(blob),
-                    Located::Stored(loc) => match self.payloads.read_head(id, *loc, WIDE_HEADER) {
+                    Located::Stored(loc) => match self.payloads.read_head(id, *loc, HISTORY_HEADER)
+                    {
                         Ok(head) => SigHead::parse(&head),
                         Err(e) => {
                             tracing::warn!(

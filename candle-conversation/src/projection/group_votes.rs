@@ -16,9 +16,9 @@ use crate::provenance::chunk_exclusion::uncut;
 use crate::provenance::gallery_arena::{
     GroupSet, Holder, Keep, PagedSegment, PagedWindow, TokenVotes,
 };
-use crate::provenance::{GalleryArena, VoteLaw, WideQSig};
+use crate::provenance::{GalleryArena, ProbeRows, VoteLaw};
 
-/// The votes: each case's file, and every probe token's vote per fold group
+/// The votes: each case's file, and every probe token's vote per signed layer
 /// (`TokenVotes::case` indexes `files`).
 pub struct GroupVotes {
     pub files: Vec<TimelineId>,
@@ -76,9 +76,9 @@ impl Conversation {
     /// `probes`' raw votes against every active file of `group` — its
     /// calibrations' questions in the gallery when `calibrations`, the turns
     /// `masked` names left out, and the token ranges `excluded` names cut from
-    /// the gallery so the scan never sees them — on `arena`, in the fold
-    /// `groups` (`None` for every group of the arena), of the tokens `keep`
-    /// has the card hold.
+    /// the gallery so the scan never sees them — on `arena`, in the signed
+    /// layers `groups` (`None` for every layer of the arena), of the tokens
+    /// `keep` has the card hold.
     #[allow(clippy::too_many_arguments)]
     pub fn scan_group_votes(
         &self,
@@ -86,7 +86,7 @@ impl Conversation {
         calibrations: bool,
         masked: &HashSet<StreamId>,
         excluded: &HashMap<StreamId, Vec<Range<usize>>>,
-        probes: &[Vec<WideQSig>],
+        probes: &[Vec<ProbeRows>],
         groups: Option<GroupSet>,
         keep: Keep,
         arena: &GalleryArena,
@@ -98,7 +98,7 @@ impl Conversation {
         };
         let groups = groups.unwrap_or_else(|| arena.all_groups());
         let segment = group_segment(&files, calibrations, masked, excluded, groups, keep);
-        let probe_refs: Vec<&[WideQSig]> = probes.iter().map(Vec::as_slice).collect();
+        let probe_refs: Vec<&[ProbeRows]> = probes.iter().map(Vec::as_slice).collect();
         let votes = arena.scan_votes(&[segment], &probe_refs)?;
         Ok(GroupVotes {
             files: files.iter().map(|f| f.timeline).collect(),
@@ -117,15 +117,12 @@ mod tests {
     use super::*;
     use crate::persistence::content_hash::turn_stream_id;
     use crate::projection::ids::TurnIndex;
-    use crate::provenance::{encode_wide_sigs, SigWindow};
+    use crate::provenance::sig_v2::fixtures;
+    use crate::provenance::SigWindow;
     use crate::substrate::FileGallery;
 
     fn window(fill: u64) -> SigWindow {
-        let sig = WideQSig {
-            n_heads: 12,
-            words: vec![fill; 24],
-        };
-        SigWindow::new(Arc::from(encode_wide_sigs(&[sig]))).expect("a stored window")
+        fixtures::window(&[fixtures::record(fill as u8)])
     }
 
     /// A file of one turn, plus a calibration's question when `question` names

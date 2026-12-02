@@ -298,7 +298,7 @@ impl ChunkedKvBacking {
             // serializer builds per-forward scratch heads for it.
             meta: None,
             // Its Q is in its bands.
-            q_sign: None,
+            sig_parts: None,
         })
     }
 

@@ -9,7 +9,8 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use super::super::{SigWindow, VoteLaw, WideQSig};
+use super::super::sig_v2::{ProbeRows, SigRecord};
+use super::super::{SigWindow, VoteLaw};
 use super::scan_split::{self, ArenaScanSplit};
 use super::{
     GalleryArena, GroupSet, Holder, Keep, PagedSegment, PagedWindow, ScanPlan, TokenStats,
@@ -20,7 +21,7 @@ use crate::persistence::streams::StreamId;
 /// A turn's signatures, held.
 #[derive(Clone, Debug)]
 pub(super) enum HeldSigs {
-    Decoded(Arc<[WideQSig]>),
+    Decoded(Arc<[SigRecord]>),
     Encoded(SigWindow),
 }
 
@@ -129,7 +130,7 @@ pub(super) enum Launch {
 #[derive(Clone, Debug)]
 pub struct HeldScan {
     pub(super) segments: Vec<HeldSegment>,
-    pub(super) probes: Vec<Vec<WideQSig>>,
+    pub(super) probes: Vec<Vec<ProbeRows>>,
     pub(super) launch: Launch,
     /// When the launch was held, ready to send.
     pub(super) sent: Instant,
@@ -158,7 +159,7 @@ pub struct ScanReply {
 }
 
 impl HeldScan {
-    fn held(segments: &[PagedSegment], probes: &[&[WideQSig]], launch: Launch) -> Self {
+    fn held(segments: &[PagedSegment], probes: &[&[ProbeRows]], launch: Launch) -> Self {
         let t_hold = Instant::now();
         let segments = segments.iter().map(HeldSegment::of).collect();
         let probes = probes.iter().map(|p| p.to_vec()).collect();
@@ -172,14 +173,14 @@ impl HeldScan {
     }
 
     /// [`GalleryArena::scan_weighted`], held.
-    pub fn weighted(segments: &[PagedSegment], probes: &[&[WideQSig]], weights: &[f32]) -> Self {
+    pub fn weighted(segments: &[PagedSegment], probes: &[&[ProbeRows]], weights: &[f32]) -> Self {
         Self::held(segments, probes, Launch::Weighted(weights.to_vec()))
     }
 
     /// [`GalleryArena::scan_segment_weighted`], held.
     pub fn segment_weighted(
         segments: &[PagedSegment],
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
         weights: &[&[f32]],
     ) -> Self {
         Self::held(
@@ -190,12 +191,12 @@ impl HeldScan {
     }
 
     /// [`GalleryArena::scan_votes`], held.
-    pub fn votes(segments: &[PagedSegment], probes: &[&[WideQSig]]) -> Self {
+    pub fn votes(segments: &[PagedSegment], probes: &[&[ProbeRows]]) -> Self {
         Self::held(segments, probes, Launch::Votes)
     }
 
     /// [`GalleryArena::scan_stats`], held.
-    pub fn stats(segments: &[PagedSegment], probes: &[&[WideQSig]]) -> Self {
+    pub fn stats(segments: &[PagedSegment], probes: &[&[ProbeRows]]) -> Self {
         Self::held(segments, probes, Launch::Stats)
     }
 
@@ -205,7 +206,7 @@ impl HeldScan {
     pub fn keyed(
         plan: &ScanPlan,
         segments: &[PagedSegment],
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
         weights: &[&[f32]],
     ) -> Self {
         Self::held(
@@ -224,7 +225,7 @@ impl HeldScan {
     }
 
     /// The probes, as the scan that sent them passed them.
-    pub fn probes(&self) -> Vec<&[WideQSig]> {
+    pub fn probes(&self) -> Vec<&[ProbeRows]> {
         self.probes.iter().map(Vec::as_slice).collect()
     }
 
@@ -299,12 +300,16 @@ impl HeldScan {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provenance::encode_wide_sigs;
+    use crate::provenance::sig_v2::{encode_history, models::qwen4exp, SIG_BYTES};
 
-    fn sig(fill: u64) -> WideQSig {
-        WideQSig {
-            n_heads: 12,
-            words: vec![fill; 24],
+    fn sig(fill: u8) -> SigRecord {
+        SigRecord([fill; SIG_BYTES])
+    }
+
+    fn probe(fill: i8) -> ProbeRows {
+        ProbeRows {
+            values: std::array::from_fn(|_| vec![fill; 512]),
+            scales: std::array::from_fn(|_| vec![1.0; 2]),
         }
     }
 
@@ -315,7 +320,11 @@ mod tests {
     #[test]
     fn a_held_segment_reads_back_as_itself() {
         let decoded = vec![sig(1), sig(2), sig(3)];
-        let stored = SigWindow::new(Arc::from(encode_wide_sigs(&[sig(7), sig(8)]))).unwrap();
+        let stored = SigWindow::new(Arc::from(encode_history(
+            &qwen4exp::params(),
+            &[sig(7), sig(8)],
+        )))
+        .unwrap();
         let segment = PagedSegment {
             windows: vec![
                 PagedWindow {
@@ -368,11 +377,11 @@ mod tests {
             vec![(11, 0xF00D, 1, 3, 0), (12, stored.fingerprint(), 0, 2, 4)]
         );
         assert_eq!(
-            back.windows[0].turn.with_decoded(<[WideQSig]>::to_vec),
+            back.windows[0].turn.with_decoded(<[SigRecord]>::to_vec),
             vec![sig(1), sig(2), sig(3)]
         );
         assert_eq!(
-            back.windows[1].turn.with_decoded(<[WideQSig]>::to_vec),
+            back.windows[1].turn.with_decoded(<[SigRecord]>::to_vec),
             vec![sig(7), sig(8)]
         );
     }
@@ -380,8 +389,8 @@ mod tests {
     /// **A held scan keeps its probes and weights**, in order.
     #[test]
     fn a_held_scan_keeps_its_probes_and_weights() {
-        let tail = vec![sig(1), sig(2)];
-        let question = vec![sig(3)];
+        let tail = vec![probe(1), probe(2)];
+        let question = vec![probe(3)];
         let held = HeldScan::segment_weighted(&[], &[&tail, &question], &[&[1.0, 0.5], &[2.0]]);
         assert_eq!(held.probes(), vec![tail.as_slice(), question.as_slice()]);
         assert!(held.segments().is_empty());
@@ -400,7 +409,7 @@ mod tests {
     /// of the arena's own split.
     #[test]
     fn a_held_launchs_reply_counts_its_hold_wait_and_layout() {
-        let tail = vec![sig(1)];
+        let tail = vec![probe(1)];
         let mut held = HeldScan::weighted(&[], &[&tail], &[1.0]);
         held.hold_us = 40;
         let arena = ArenaScanSplit {

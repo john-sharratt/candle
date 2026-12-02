@@ -1,26 +1,13 @@
-//! The online belief gather — the runtime glue that turns a live probe into a
-//! selected set of sections, carrying belief across a turn's reprojections.
+//! The online belief step — the runtime glue that turns a selection's fresh
+//! per-slot scores into a selected set of sections, carrying belief across a
+//! turn's reprojections.
 //!
-//! Two pieces, split so the risky part is unit-testable without synthesising
-//! signature bit-layouts:
-//!
-//! - [`score_slots`] — scan the probe against a (tag-filtered) gallery of past
-//!   turn windows, each mapped to the section slot it selected, and return the
-//!   fresh per-slot `z × margin` score. A thin wrapper over the already-tested
-//!   [`score_provenance_late_fusion`] (tokens tagged by slot).
-//! - [`belief_step`] — seed the [`SectionSelector`] from the prior projection's
-//!   scores + selected flags, apply the fresh scores under the policy, and read
-//!   out the new per-slot belief + selection. Pure over plain floats.
-//!
-//! See `docs/tool_selection_provenance_results.md` §24.
+//! [`belief_step`] seeds the [`SectionSelector`] from the prior projection's
+//! scores and selected flags, applies the fresh scores under the policy, and
+//! reads out the new per-slot belief and selection. Pure over plain floats; the
+//! scores come from the GPU scan (`gallery_arena`).
 
-use super::fusion::FusionMode;
 use super::selection::{GroupBudget, SectionPolicy, SectionSelector};
-use super::vote_law::VoteLaw;
-use super::{
-    score_provenance_late_fusion_fused, score_provenance_late_fusion_grouped,
-    score_provenance_late_fusion_law, WideQSig,
-};
 
 /// One slot's belief after a step: its confidence and whether it is selected.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -31,121 +18,6 @@ pub struct SlotBelief {
     /// belief this turn (as opposed to being force-filled by the min budget).
     /// Carried across reprojections; gates the early-decode carry floor.
     pub qualified: bool,
-}
-
-/// Scan `query` (the live probe window) against a gallery of past turn windows,
-/// each mapped by `gallery_slot[i]` to the section slot it selected, and return
-/// the fresh per-slot score. Every gallery token is tagged with its window's
-/// **slot** so [`score_provenance_late_fusion`] computes the `z × margin` vote
-/// directly over slots (the margin is tool-vs-tool, not window-vs-window). The
-/// caller assembles `gallery_windows` already restricted to the policy's tag
-/// scope. Windows whose slot is out of range are ignored.
-pub fn score_slots(
-    query: &[WideQSig],
-    gallery_windows: &[&[WideQSig]],
-    gallery_slot: &[usize],
-    n_slots: usize,
-) -> Vec<f32> {
-    score_slots_weighted(query, gallery_windows, gallery_slot, n_slots, &[])
-}
-
-/// [`score_slots`] with a per-layer-group weight on the vote (see
-/// [`score_provenance_late_fusion_weighted`]). `group_weights` empty ⇒ uniform.
-pub fn score_slots_weighted(
-    query: &[WideQSig],
-    gallery_windows: &[&[WideQSig]],
-    gallery_slot: &[usize],
-    n_slots: usize,
-    group_weights: &[f32],
-) -> Vec<f32> {
-    score_slots_fused(
-        query,
-        gallery_windows,
-        gallery_slot,
-        n_slots,
-        group_weights,
-        FusionMode::Additive,
-    )
-}
-
-/// [`score_slots_weighted`] under a [`VoteLaw`] — additive fusion, each token
-/// voting for its best `law.top_k` slots, kept votes raised to `law.power`.
-pub fn score_slots_law(
-    query: &[WideQSig],
-    gallery_windows: &[&[WideQSig]],
-    gallery_slot: &[usize],
-    n_slots: usize,
-    group_weights: &[f32],
-    law: VoteLaw,
-) -> Vec<f32> {
-    let total: usize = gallery_windows.iter().map(|w| w.len()).sum();
-    let mut gtoks: Vec<&WideQSig> = Vec::with_capacity(total);
-    let mut gcase: Vec<u32> = Vec::with_capacity(total);
-    for (wi, w) in gallery_windows.iter().enumerate() {
-        let slot = gallery_slot.get(wi).copied().unwrap_or(usize::MAX);
-        if slot >= n_slots {
-            continue;
-        }
-        for t in w.iter() {
-            gtoks.push(t);
-            gcase.push(slot as u32);
-        }
-    }
-    score_provenance_late_fusion_law(query, &gtoks, &gcase, n_slots, group_weights, law)
-}
-
-/// Per-fold-group slot scores (Concept G): `out[g][slot]` — each group's
-/// independently needle-gated tally, weighted by `group_weights`. The caller
-/// fuses per its policy mode and derives the ungated additive sum for the
-/// Concept B mass from the same tallies.
-pub fn score_slots_grouped(
-    query: &[WideQSig],
-    gallery_windows: &[&[WideQSig]],
-    gallery_slot: &[usize],
-    n_slots: usize,
-    group_weights: &[f32],
-) -> Vec<Vec<f32>> {
-    let total: usize = gallery_windows.iter().map(|w| w.len()).sum();
-    let mut gtoks: Vec<&WideQSig> = Vec::with_capacity(total);
-    let mut gcase: Vec<u32> = Vec::with_capacity(total);
-    for (wi, w) in gallery_windows.iter().enumerate() {
-        let slot = gallery_slot.get(wi).copied().unwrap_or(usize::MAX);
-        if slot >= n_slots {
-            continue;
-        }
-        for t in w.iter() {
-            gtoks.push(t);
-            gcase.push(slot as u32);
-        }
-    }
-    score_provenance_late_fusion_grouped(query, &gtoks, &gcase, n_slots, group_weights)
-}
-
-/// [`score_slots_weighted`] under a Concept G [`FusionMode`] — the policy's
-/// `fusion:` value flows here. `Additive` is bit-identical to the shipped
-/// scorer; the other modes score each fold group separately and combine.
-pub fn score_slots_fused(
-    query: &[WideQSig],
-    gallery_windows: &[&[WideQSig]],
-    gallery_slot: &[usize],
-    n_slots: usize,
-    group_weights: &[f32],
-    mode: FusionMode,
-) -> Vec<f32> {
-    let total: usize = gallery_windows.iter().map(|w| w.len()).sum();
-    let mut gtoks: Vec<&WideQSig> = Vec::with_capacity(total);
-    let mut gcase: Vec<u32> = Vec::with_capacity(total);
-    for (wi, w) in gallery_windows.iter().enumerate() {
-        let slot = gallery_slot.get(wi).copied().unwrap_or(usize::MAX);
-        if slot >= n_slots {
-            continue;
-        }
-        for t in w.iter() {
-            gtoks.push(t);
-            gcase.push(slot as u32);
-        }
-    }
-    score_provenance_late_fusion_fused(query, &gtoks, &gcase, n_slots, group_weights, mode)
 }
 
 /// One online belief update: reseed from the prior projection (`prior_scores` +
@@ -193,62 +65,6 @@ pub fn belief_step(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provenance::wide_sig::PROV_HEADS_PER_LAYER;
-
-    /// A folded signature: `PROV_HEADS_PER_LAYER × 3` heads → 3 fold groups.
-    fn sig(fill: [u64; 3]) -> WideQSig {
-        // 3 groups × PROV_HEADS_PER_LAYER heads × 2 words/head (128-bit heads).
-        let words_per_head = 2;
-        let mut words = Vec::new();
-        for g in fill {
-            for _ in 0..(PROV_HEADS_PER_LAYER * words_per_head) {
-                words.push(g);
-            }
-        }
-        WideQSig {
-            n_heads: (PROV_HEADS_PER_LAYER * 3) as u16,
-            words,
-        }
-    }
-
-    /// The GPU content_gated path (resolver.rs) is per-group one-hot arena scans
-    /// combined by [`FusionMode::fuse`]. Each one-hot scan has proven GPU=CPU
-    /// parity (`examples/gpu_belief_parity.rs`), so the fused result is correct
-    /// BY COMPOSITION iff `score_slots_fused(ContentGated)` equals fusing the
-    /// per-group `score_slots_grouped` tallies. This locks that composition on
-    /// CPU — the GPU path can then rely on it.
-    #[test]
-    fn fused_content_gated_equals_grouped_composition() {
-        let a = 0xAAAA_AAAA_AAAA_AAAAu64;
-        let b = 0x5555_5555_5555_5555u64;
-        // Slot 0: agrees with the probe only in the id groups (1,2), zero in the
-        // content group (0) — the "spike". Slot 1: agrees in every group.
-        let probe = [sig([a, a, a])];
-        let s0 = [sig([b, a, a])];
-        let s1 = [sig([b, b, b])]; // complement-ish, weaker but present everywhere
-        let windows: Vec<&[WideQSig]> = vec![&s0, &s1];
-        let slots = [0usize, 1];
-
-        let grouped = score_slots_grouped(&probe, &windows, &slots, 2, &[]);
-        let manual = FusionMode::ContentGated { gate_group: 0 }.fuse(&grouped);
-        let fused = score_slots_fused(
-            &probe,
-            &windows,
-            &slots,
-            2,
-            &[],
-            FusionMode::ContentGated { gate_group: 0 },
-        );
-        assert_eq!(
-            fused, manual,
-            "score_slots_fused(ContentGated) must equal fuse(score_slots_grouped) — \
-             the GPU path relies on this composition"
-        );
-        // Additive stays the shipped single-pass scorer.
-        let additive = score_slots_fused(&probe, &windows, &slots, 2, &[], FusionMode::Additive);
-        let shipped = score_slots(&probe, &windows, &slots, 2);
-        assert_eq!(additive, shipped);
-    }
 
     fn policy(beta: f32, min: f32, evict: f32) -> SectionPolicy {
         SectionPolicy {
@@ -493,13 +309,5 @@ mod tests {
         let sel: Vec<bool> = out.iter().map(|b| b.selected).collect();
         assert_eq!(sel, vec![false, true, false]);
         assert!(!out[1].qualified, "force-filled, not qualified");
-    }
-
-    #[test]
-    fn score_slots_aggregates_windows_into_their_slot() {
-        // Empty query → the scorer returns zeros; aggregation is still well-formed
-        // (this exercises the slot-mapping plumbing without bit-layout fixtures).
-        let fresh = score_slots(&[], &[], &[], 3);
-        assert_eq!(fresh, vec![0.0, 0.0, 0.0]);
     }
 }

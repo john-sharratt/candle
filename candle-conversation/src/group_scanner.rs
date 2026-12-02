@@ -14,7 +14,7 @@ use crate::projection::{
     SectionScore,
 };
 use crate::provenance::gallery_arena::{GroupSet, Keep};
-use crate::provenance::WideQSig;
+use crate::provenance::ProbeRows;
 use crate::scheduler::{RemoteArena, SchedulerRequest};
 
 /// A handle that scans without holding the engine: the conversation it reads
@@ -41,7 +41,7 @@ impl GroupScanner {
     /// thread, each a small job of its own (`RemoteArena`); the assembly, the
     /// merging and the cut run on the calling thread, holding no lock.
     ///
-    /// Each competition is scanned in the fold groups its live scans weigh, of
+    /// Each competition is scanned in the signed layers its live scans weigh, of
     /// the tokens they keep — `content` for the files' own turns,
     /// `calibration` for their calibrations — so the learner reads what those
     /// scans read, and never widens a turn they keep narrow
@@ -65,7 +65,7 @@ impl GroupScanner {
         &self,
         kinds: &[&GroupSchema],
         kind: &GroupSchema,
-        probes: &[Vec<WideQSig>],
+        probes: &[Vec<ProbeRows>],
         exclude: &[Option<StreamId>],
     ) -> Result<(Vec<SampledSection>, Vec<Vec<SectionScore>>, usize), ScanRefused> {
         let arena =
@@ -76,8 +76,8 @@ impl GroupScanner {
     }
 
     /// `probes`' raw votes against every active file of `group` — see
-    /// [`Conversation::scan_group_votes`] — in `groups` (`None` for every fold
-    /// group), of the tokens `keep` has the card hold. Blocks until the
+    /// [`Conversation::scan_group_votes`] — in `groups` (`None` for every
+    /// signed layer), of the tokens `keep` has the card hold. Blocks until the
     /// scheduler, at ingest priority, has run it.
     #[allow(clippy::too_many_arguments)]
     pub fn scan(
@@ -86,7 +86,7 @@ impl GroupScanner {
         calibrations: bool,
         masked: HashSet<StreamId>,
         excluded: HashMap<StreamId, Vec<Range<usize>>>,
-        probes: Vec<Vec<WideQSig>>,
+        probes: Vec<Vec<ProbeRows>>,
         groups: Option<GroupSet>,
         keep: Keep,
     ) -> Result<candle::Result<GroupVotes>, ScanRefused> {

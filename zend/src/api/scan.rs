@@ -15,20 +15,18 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use axum::{extract::State, http::StatusCode, Json};
-use base64::engine::general_purpose::STANDARD;
-use base64::Engine;
 use serde::{Deserialize, Serialize};
 
 use candle_conversation::persistence::streams::StreamId;
 use candle_conversation::projection::GroupVotes;
 use candle_conversation::provenance::gallery_arena::Keep;
-use candle_conversation::provenance::{decode_wide_sigs, WideQSig};
 use candle_conversation::ScanRefused;
 
+use super::probe_wire::decode_probes;
 use crate::session::ZendSession;
 
 /// The largest request the route reads: a batch of a few thousand probe
-/// tokens at 192 bytes each is megabytes of base64 on its own, and a gallery
+/// tokens at 256 bytes each is megabytes of base64 on its own, and a gallery
 /// cut can name tens of thousands of ranges.
 pub const BODY_LIMIT: usize = 64 << 20;
 
@@ -48,7 +46,7 @@ pub struct ScanReq {
     /// their votes go to whatever agrees next best.
     #[serde(default)]
     pub excluded: Vec<Excluded>,
-    /// Each probe's signatures, base64 of `encode_wide_sigs`.
+    /// Each probe's signatures, base64 of its history (`encode_history`).
     pub probes: Vec<String>,
     /// Tokens of each code within a turn the card holds for the scan
     /// (`docs/gallery_dedup.md`); `0`, or absent, holds every token.
@@ -138,20 +136,6 @@ pub async fn scan(
     }
 }
 
-/// Each probe's signatures, from base64 of `encode_wide_sigs`.
-fn decode_probes(probes: &[String]) -> Result<Vec<Vec<WideQSig>>, String> {
-    probes
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let bytes = STANDARD
-                .decode(p)
-                .map_err(|e| format!("probe {i} is not base64: {e}"))?;
-            decode_wide_sigs(&bytes).ok_or_else(|| format!("probe {i} holds no signatures"))
-        })
-        .collect()
-}
-
 /// The masked turns' stream ids, from decimal strings.
 fn decode_masked(masked: &[String]) -> Result<HashSet<StreamId>, String> {
     masked
@@ -222,34 +206,7 @@ fn view(votes: &GroupVotes) -> ScanView {
 mod tests {
     use super::*;
     use candle_conversation::projection::TimelineId;
-    use candle_conversation::provenance::encode_wide_sigs;
     use candle_conversation::provenance::gallery_arena::TokenVotes;
-
-    /// **A probe goes in as base64 of its encoded signatures and comes out
-    /// whole**; text that is not base64, or bytes that hold no signatures,
-    /// are refused by index.
-    #[test]
-    fn probes_decode_from_base64_and_bad_ones_are_named() {
-        let sigs = vec![
-            WideQSig {
-                n_heads: 12,
-                words: vec![0x0F0F_0F0F_0F0F_0F0F; 24],
-            },
-            WideQSig {
-                n_heads: 12,
-                words: vec![0x3333_3333_3333_3333; 24],
-            },
-        ];
-        let wire = STANDARD.encode(encode_wide_sigs(&sigs));
-        assert_eq!(decode_probes(&[wire]).unwrap(), vec![sigs]);
-        assert!(decode_probes(&["@@".into()])
-            .unwrap_err()
-            .starts_with("probe 0 is not base64"));
-        assert_eq!(
-            decode_probes(&[STANDARD.encode([1u8, 2, 3])]).unwrap_err(),
-            "probe 0 holds no signatures"
-        );
-    }
 
     #[test]
     fn excluded_ranges_gather_by_turn() {

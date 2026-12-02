@@ -28,7 +28,7 @@ pub(super) mod sealed_tail_tests {
             v_fmt: Arc::new(vec![tag; N_PALETTE]),
             byte_size: 0,
             meta: None,
-            q_sign: None,
+            sig_parts: None,
         }
     }
 

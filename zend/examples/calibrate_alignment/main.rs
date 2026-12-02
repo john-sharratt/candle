@@ -121,7 +121,6 @@ fn main() -> anyhow::Result<()> {
     //  from the persisted R16 chunk and reports per-token ||K|| vs ||Q||.
     if std::env::var("KCHECK").is_ok() {
         use candle_conversation::persistence::resume::decode_token_ids;
-        use candle_conversation::provenance::decode_wide_sigs;
         let want = std::env::args().nth(2).unwrap_or_default();
         let norm = |v: &[f32]| -> f32 { v.iter().map(|x| x * x).sum::<f32>().sqrt() };
         let zeros = |v: &[f32]| -> usize { v.iter().filter(|&&x| x == 0.0).count() };
@@ -133,7 +132,7 @@ fn main() -> anyhow::Result<()> {
                 .wide_q_sigs
                 .as_ref()
                 .and_then(|v| substrate.located_bytes(v, e.ids.wide_q_sigs).ok())
-                .and_then(|b| decode_wide_sigs(&b))
+                .and_then(|b| final_wide_window(&b))
             else {
                 continue;
             };
@@ -145,11 +144,10 @@ fn main() -> anyhow::Result<()> {
             else {
                 continue;
             };
-            let full = hist.first().map(|s| s.n_heads as u32 * 128).unwrap_or(0);
             let dead: Vec<usize> = hist
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| s.popcount() == full || s.popcount() == 0)
+                .filter(|(_, s)| signs_dead(s))
                 .map(|(i, _)| i)
                 .collect();
             if dead.is_empty() {
@@ -223,7 +221,6 @@ fn main() -> anyhow::Result<()> {
     //  the block×32 gather mislabels — NOT attention-visible corruption.
     if std::env::var("CHUNKLAYOUT").is_ok() {
         use candle_conversation::persistence::resume::decode_token_ids;
-        use candle_conversation::provenance::decode_wide_sigs;
         let want = std::env::args().nth(2).unwrap_or_default();
         let all_zero = |v: &[f32]| v.iter().all(|&x| x == 0.0);
         for (sid, e) in substrate.all_streams() {
@@ -234,15 +231,14 @@ fn main() -> anyhow::Result<()> {
                 .wide_q_sigs
                 .as_ref()
                 .and_then(|v| substrate.located_bytes(v, e.ids.wide_q_sigs).ok())
-                .and_then(|b| decode_wide_sigs(&b))
+                .and_then(|b| final_wide_window(&b))
             else {
                 continue;
             };
-            let full = hist.first().map(|s| s.n_heads as u32 * 128).unwrap_or(0);
             let dead: Vec<usize> = hist
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| s.popcount() == full || s.popcount() == 0)
+                .filter(|(_, s)| signs_dead(s))
                 .map(|(i, _)| i)
                 .collect();
             if dead.is_empty() {

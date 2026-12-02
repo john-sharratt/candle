@@ -26,7 +26,7 @@ pub(super) mod pin_tests {
             k_fmt: Arc::new(Vec::new()),
             v_fmt: Arc::new(Vec::new()),
             meta,
-            q_sign: None,
+            sig_parts: None,
         }
     }
 

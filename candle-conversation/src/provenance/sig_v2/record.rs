@@ -137,7 +137,20 @@ pub fn decode_history(params: &SigParams, bytes: &[u8]) -> Result<Vec<SigRecord>
     if stamp != expected {
         return Err(HistoryError::OtherParams { stamp, expected });
     }
-    let tokens = u32::from_le_bytes(bytes[4..8].try_into().expect("4 bytes")) as usize;
+    decode_records(bytes)
+}
+
+/// A history's token count, or `None` for bytes that are not one. `bytes`
+/// need hold no more than the header.
+pub fn history_len(bytes: &[u8]) -> Option<usize> {
+    history_stamp(bytes)?;
+    Some(u32::from_le_bytes(bytes[4..8].try_into().expect("4 bytes")) as usize)
+}
+
+/// A history's records, whatever its stamp — for a reader that has checked
+/// the stamp itself.
+pub fn decode_records(bytes: &[u8]) -> Result<Vec<SigRecord>, HistoryError> {
+    let tokens = history_len(bytes).ok_or(HistoryError::NotAHistory)?;
     if bytes.len() < HISTORY_HEADER + tokens * SIG_BYTES {
         return Err(HistoryError::Truncated {
             tokens,

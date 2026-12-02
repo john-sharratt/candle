@@ -22,10 +22,10 @@ pub struct PagedWindow<'a> {
 }
 
 /// One segment (file): its windows, its exchange (case) count, who the turns it
-/// reads are held for (`docs/gallery_residency.md` §2), the fold groups its
-/// scan weighs (§4) — the groups its turns must hold, and the launch scans —
+/// reads are held for (`docs/gallery_residency.md` §2), the signed layers its
+/// scan weighs (§4) — the layers its turns must hold, and the launch scans —
 /// and which of its turns' tokens the card holds (`docs/gallery_dedup.md`),
-/// and how a probe token's agreements become votes in it ([`VoteLaw`]).
+/// and how a probe token's readings become votes in it ([`VoteLaw`]).
 pub struct PagedSegment<'a> {
     pub windows: Vec<PagedWindow<'a>>,
     pub n_cases: usize,
@@ -49,7 +49,6 @@ pub(super) struct DeviceIndex {
     pub(super) entry_page: Held<u32>,
     pub(super) entry_slots: Held<u32>,
     pub(super) entry_case: Held<u32>,
-    pub(super) seg_slot: Held<i32>,
     pub(super) seg_tok: Held<i32>,
     pub(super) seg_case: Held<i32>,
     /// Cases a probe token votes for, per segment.
@@ -80,7 +79,6 @@ pub(in super::super) struct PagedIndex {
     pub(super) seg_tok: Vec<i32>,
     pub(super) n_cases: usize,
     pub(super) n_segments: usize,
-    pub(super) max_seg_cases: usize,
     /// Each segment's vote law; its `top_k` is what the kernel ranks to, its
     /// power what the tally raises by.
     pub(super) seg_law: Vec<VoteLaw>,
@@ -105,8 +103,8 @@ pub(in super::super) struct PagedIndex {
     pub(in super::super) used: AtomicU64,
     /// Every probe token's row a launch over this index has produced, so the
     /// next launch scores only the tokens no earlier one did (see
-    /// [`ProbeRows`]).
-    pub(super) rows: Mutex<ProbeRows>,
+    /// [`RowCache`]).
+    pub(super) rows: Mutex<RowCache>,
 }
 
 impl PagedIndex {
@@ -116,8 +114,7 @@ impl PagedIndex {
         self.device.as_ref().map_or(0, |d| {
             (d.page_ptr.len() * 8
                 + (d.entry_page.len() + d.entry_slots.len() + d.entry_case.len()) * 4
-                + (d.seg_slot.len() + d.seg_tok.len() + d.seg_case.len() + d.seg_top_k.len()) * 4)
-                as u64
+                + (d.seg_tok.len() + d.seg_case.len() + d.seg_top_k.len()) * 4) as u64
         })
     }
 
@@ -141,16 +138,4 @@ impl PagedIndex {
             .map(|(s, w)| self.seg_groups.get(s).map_or(*w, |b| b.union(*w)))
             .collect()
     }
-}
-
-/// One scan backend. The auto ladder resolves per DEVICE, fastest first: b1
-/// BMMA where the hardware has it (sm_75..sm_89), then INT8 IMMA (sm_80+ —
-/// Hopper/Blackwell, which dropped b1), then the scalar kernel. The forced
-/// variants keep every backend first-class for differential testing and
-/// benchmarking — all three produce bit-identical votes.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum PagedBackend {
-    Bmma,
-    Imma,
-    Scalar,
 }

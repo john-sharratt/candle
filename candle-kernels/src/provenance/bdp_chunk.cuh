@@ -1,4 +1,4 @@
-// How many probe tokens one pass of a tensor-core BDP scan takes.
+// How many probe tokens one pass of the tensor-core scan (`bdp_v2.cu`) takes.
 //
 // The scan's global accumulators hold max, sum and sum-of-squares — 20 bytes —
 // for every (probe token, group, case). Sized for the whole probe at once they

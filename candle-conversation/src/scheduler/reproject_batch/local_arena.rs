@@ -13,7 +13,7 @@ use crate::provenance::gallery_arena::{
     scan_split, BeliefArena, HeldScan, PagedSegment, ScanAnswer, ScanPlan, ScanReply, TokenStats,
     TokenVotes,
 };
-use crate::provenance::WideQSig;
+use crate::provenance::ProbeRows;
 
 /// One launch asked of the scheduler thread, and where its answer goes.
 pub(super) type Asked = (HeldScan, Sender<ScanReply>);
@@ -52,7 +52,7 @@ impl BeliefArena for LocalArena {
     fn scan_weighted(
         &self,
         segments: &[PagedSegment],
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
         group_weights: &[f32],
     ) -> candle::Result<Vec<Vec<f32>>> {
         scores_of(self.ask(HeldScan::weighted(segments, probes, group_weights))?)
@@ -61,7 +61,7 @@ impl BeliefArena for LocalArena {
     fn scan_segment_weighted(
         &self,
         segments: &[PagedSegment],
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
         segment_weights: &[&[f32]],
     ) -> candle::Result<Vec<Vec<f32>>> {
         scores_of(self.ask(HeldScan::segment_weighted(
@@ -75,7 +75,7 @@ impl BeliefArena for LocalArena {
         &self,
         plan: &ScanPlan,
         build: &dyn Fn() -> Vec<PagedSegment<'s>>,
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
         segment_weights: &[&[f32]],
     ) -> candle::Result<Vec<Vec<f32>>> {
         scan_keyed_through(|s| self.ask(s), plan, build, probes, segment_weights)
@@ -84,7 +84,7 @@ impl BeliefArena for LocalArena {
     fn scan_votes(
         &self,
         segments: &[PagedSegment],
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
     ) -> candle::Result<TokenVotes> {
         votes_of(self.ask(HeldScan::votes(segments, probes))?)
     }
@@ -92,7 +92,7 @@ impl BeliefArena for LocalArena {
     fn scan_stats(
         &self,
         segments: &[PagedSegment],
-        probes: &[&[WideQSig]],
+        probes: &[&[ProbeRows]],
     ) -> candle::Result<TokenStats> {
         stats_of(self.ask(HeldScan::stats(segments, probes))?)
     }

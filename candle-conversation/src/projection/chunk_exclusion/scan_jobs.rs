@@ -1,15 +1,15 @@
 //! Scanning sample questions against part of a gallery in jobs small in both
 //! directions (`docs/incremental_chunk_exclusion.md` §4.6), merging the
 //! statistics each job hands back into one summary per question token and
-//! fold group.
+//! signed layer.
 //!
 //! A job is up to [`PROBE_CHUNK`] probe tokens against a slice of up to
 //! [`SLICE_TOKENS`] gallery tokens, laid out as segments of at most
 //! [`SEGMENT_FILES`] files: the probe chunk keeps a job's upload and output
-//! inside the scratch the live scans already hold, the slice bounds its kernel,
-//! and the segment bound keeps every backend's per-case table in reach. Files
-//! are cases in ascending id within a segment, so the kernel ranks ties as the
-//! merge does ([`EntryStats::merge`]).
+//! inside the scratch the live scans already hold, the slice bounds its
+//! kernel, and the segment bound keeps a segment's per-case statistics small.
+//! Files are cases in ascending id within a segment, so the kernel ranks ties
+//! as the merge does ([`EntryStats::merge`]).
 
 use std::collections::BTreeMap;
 
@@ -20,46 +20,47 @@ use crate::provenance::chunk_exclusion::stats::{EntryStats, FileId};
 use crate::provenance::gallery_arena::{
     BeliefArena, GroupSet, Holder, Keep, PagedSegment, PagedWindow,
 };
-use crate::provenance::{VoteLaw, WideQSig, FOLD_GROUPS};
+use crate::provenance::{ProbeRows, VoteLaw, SIG_LAYERS};
 
-/// Probe tokens a job scans.
-pub(crate) const PROBE_CHUNK: usize = 8_192;
-/// Gallery tokens a job scans: with [`PROBE_CHUNK`] probe tokens, ~2 × 10⁹
-/// token pairs, ~10 ms of kernel at the measured ~2.5 × 10¹¹ pairs a second.
+/// Probe tokens a job scans: 1,536 bytes of int8 rows each, so a job's probe
+/// is 1.5 MiB.
+pub(crate) const PROBE_CHUNK: usize = 1_024;
+/// Gallery tokens a job scans: with [`PROBE_CHUNK`] probe tokens and three
+/// layers, ~8 × 10⁸ token pairs, ~2.3 ms of kernel at the measured ~3.4 × 10¹¹
+/// pairs a second on the RTX PRO 5000.
 pub(crate) const SLICE_TOKENS: usize = 262_144;
-/// Files a segment holds — under the scalar kernel's shared-memory bound of
-/// 1,536 cases.
+/// Files a segment holds.
 pub(crate) const SEGMENT_FILES: usize = 1_024;
 
-/// How a competition's gallery is scanned: the fold groups it weighs and the
-/// tokens its pages keep.
+/// How a competition's gallery is scanned: the signed layers it weighs and
+/// the tokens its pages keep.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ScanShape {
     pub groups: GroupSet,
     pub keep: Keep,
 }
 
-/// What scanning probes against streams gave: per probe, per token, per fold
-/// group, the merged statistics; and the gallery tokens scanned.
+/// What scanning probes against streams gave: per probe, per token, per signed
+/// layer, the merged statistics; and the gallery tokens scanned.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct Scanned {
-    pub stats: Vec<Vec<[EntryStats; FOLD_GROUPS]>>,
+    pub stats: Vec<Vec<[EntryStats; SIG_LAYERS]>>,
     pub n: u64,
 }
 
-/// Scan `probes` — each one question's full-width tokens — against `streams`
-/// on `arena`, in bounded jobs, merging what each hands back. With no probe
-/// token nothing is scanned and `n` is not known: `0`.
+/// Scan `probes` — each one question's tokens as probe rows — against
+/// `streams` on `arena`, in bounded jobs, merging what each hands back. With
+/// no probe token nothing is scanned and `n` is not known: `0`.
 pub(crate) fn scan(
     arena: &dyn BeliefArena,
     streams: &[&GalleryStream],
-    probes: &[&[WideQSig]],
+    probes: &[&[ProbeRows]],
     shape: ScanShape,
 ) -> Result<Scanned> {
     let mut out = Scanned {
         stats: probes
             .iter()
-            .map(|p| vec![[EntryStats::default(); FOLD_GROUPS]; p.len()])
+            .map(|p| vec![[EntryStats::default(); SIG_LAYERS]; p.len()])
             .collect(),
         n: 0,
     };
@@ -71,11 +72,12 @@ pub(crate) fn scan(
         let (segments, case_files) = segments_of(&slice, shape);
         let mut slice_n: Option<u64> = None;
         for chunk in &chunks {
-            let parts: Vec<&[WideQSig]> = chunk.iter().map(|&(p, s, e)| &probes[p][s..e]).collect();
+            let parts: Vec<&[ProbeRows]> =
+                chunk.iter().map(|&(p, s, e)| &probes[p][s..e]).collect();
             let stats = arena.scan_stats(&segments, &parts)?;
             if stats.per_probe != parts.iter().map(|p| p.len()).collect::<Vec<_>>() {
                 return Err(candle::Error::Msg(
-                    "exclusion scan: a probe token was not scanned at full width".into(),
+                    "exclusion scan: a probe token has no full row at a scanned layer".into(),
                 ));
             }
             slice_n.get_or_insert(stats.seg_tokens.iter().sum());
@@ -103,7 +105,7 @@ pub(crate) fn scan(
 
 /// `probes`' tokens in chunks of at most [`PROBE_CHUNK`]: each part
 /// `(probe, start, end)`.
-fn probe_chunks(probes: &[&[WideQSig]]) -> Vec<Vec<(usize, usize, usize)>> {
+fn probe_chunks(probes: &[&[ProbeRows]]) -> Vec<Vec<(usize, usize, usize)>> {
     let mut chunks: Vec<Vec<(usize, usize, usize)>> = Vec::new();
     let mut cur: Vec<(usize, usize, usize)> = Vec::new();
     let mut room = PROBE_CHUNK;
@@ -194,20 +196,14 @@ fn segments_of<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn sig(fill: u64) -> WideQSig {
-        WideQSig {
-            n_heads: 12,
-            words: vec![fill; 24],
-        }
-    }
+    use crate::provenance::sig_v2::fixtures::probe;
 
     /// **Probe tokens go out in chunks of at most [`PROBE_CHUNK`]**, a probe
     /// split across chunks where it crosses one.
     #[test]
     fn probe_tokens_go_out_in_bounded_chunks() {
-        let a: Vec<WideQSig> = (0..PROBE_CHUNK - 3).map(|_| sig(1)).collect();
-        let b: Vec<WideQSig> = (0..10).map(|_| sig(2)).collect();
+        let a: Vec<ProbeRows> = (0..PROBE_CHUNK - 3).map(|_| probe(1)).collect();
+        let b: Vec<ProbeRows> = (0..10).map(|_| probe(2)).collect();
         let chunks = probe_chunks(&[&a, &b]);
         assert_eq!(
             chunks,

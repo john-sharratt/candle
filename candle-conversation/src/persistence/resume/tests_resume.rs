@@ -336,22 +336,17 @@ pub(super) mod tests {
     #[test]
     fn wide_q_sigs_persist_and_recover() {
         use crate::projection::{TimelineId, TurnIndex};
-        use crate::provenance::{decode_wide_sigs, encode_wide_sigs, WideQSig};
+        use crate::provenance::sig_v2::fixtures::{history as encode, seeded_record};
+        use crate::provenance::sig_v2::record::decode_records;
+        use crate::provenance::SigRecord;
 
         let dir = tmp_dir("wide_q_sigs");
         let decl = turn_decl(9, 0, 3);
         let stream_id = StreamDecl::Turn(decl.clone()).stream_id();
 
-        // A 3-token wide history, 4 heads × head_dim 128, alternating signs per token.
-        let history: Vec<WideQSig> = (0..3)
-            .map(|t| {
-                let band: Vec<f32> = (0..4 * 128)
-                    .map(|i| if (i + t) % 2 == 0 { 1.0 } else { -1.0 })
-                    .collect();
-                WideQSig::from_band(&band, 128)
-            })
-            .collect();
-        let payload = encode_wide_sigs(&history);
+        // A 3-token history of three different tokens.
+        let history: Vec<SigRecord> = (0..3).map(seeded_record).collect();
+        let payload = encode(&history);
 
         {
             let mut sp = SubstratePersistence::open_in(&dir).unwrap();
@@ -372,7 +367,7 @@ pub(super) mod tests {
                 .expect("a recovered record reads back")
                 .expect("wide-Q sigs recovered after restart");
             assert_eq!(&blob[..], payload.as_slice());
-            assert_eq!(decode_wide_sigs(&blob), Some(history.clone()));
+            assert_eq!(decode_records(&blob).ok(), Some(history.clone()));
             // A scan sizes the window from the record's head alone, and reads
             // its tokens back exactly.
             let window = substrate

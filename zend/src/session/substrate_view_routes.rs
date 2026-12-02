@@ -10,6 +10,7 @@
 //! order of the leaders arbitrary.
 
 use super::*;
+use crate::api::probe_wire::encode_probe;
 use crate::files::layer_tree;
 use crate::files::unit_sections::{self, SectionText};
 use host::substrate_views::PathLevel;
@@ -225,7 +226,7 @@ impl ZendSession {
                 return Some(empty);
             }
         };
-        let sigs = STANDARD.encode(encode_wide_sigs(&capture.sigs));
+        let sigs = encode_probe(&capture.sigs);
         Some(match capture.qk {
             Some((q, k)) => ProbeQView {
                 question,
@@ -403,7 +404,7 @@ impl ZendSession {
         Some(ProjectView {
             query_tokens,
             tiles,
-            probe: STANDARD.encode(encode_wide_sigs(&probe)),
+            probe: encode_probe(&probe),
             question,
         })
     }

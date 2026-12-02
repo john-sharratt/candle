@@ -73,7 +73,7 @@ impl GalleryArena {
     pub fn compact(&self, max_moves: usize) -> Result<GalleryCompaction> {
         let regions_before = arena_regions(&self.device, SlotTenant::Gallery);
         let mut by_src: HashMap<u64, ArenaSlot> = HashMap::new();
-        for k in 1..=self.n_groups {
+        for k in 1..=self.n_groups() {
             let left = if max_moves == 0 {
                 0
             } else {

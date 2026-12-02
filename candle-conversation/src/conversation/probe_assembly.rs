@@ -173,11 +173,11 @@ pub struct ProbeCtx {
 }
 
 /// What [`ProbeCtx::probe`] scored: the projection it selects, and the turn's
-/// wide-Q — the prefilled turn's `question` signatures first, then one for
+/// signatures — the prefilled turn's `question` signatures first, then one for
 /// each token the model decoded after it.
 pub struct Probed {
     pub event: ProjectionEvent,
-    pub sigs: Vec<WideQSig>,
+    pub sigs: Vec<SigRecord>,
     /// Signatures of the prefilled turn — its opener, the question and the
     /// assistant header — ahead of the decoded ones.
     pub question: usize,
@@ -195,14 +195,14 @@ impl ProbeCtx {
     /// scores again offline under formulas of its own. Persists NOTHING to the
     /// substrate.
     pub fn probe(&self, text: &str, decode: usize) -> crate::Result<Probed> {
-        let (ProbeCapture { sigs: probe, .. }, question) =
+        let (ProbeCapture { sigs, rows, .. }, question) =
             self.probe_wide_q(text, decode.max(1), false)?;
         // The typed probe IS the question, so a separate Q-window would be
         // identical to the tail scan — `None` scans it once.
         let (scores, _) = self.substrate.score_beliefs(
             self.projection.schema(),
             self.target,
-            &probe,
+            &rows,
             None,
             // A probe writes nothing to the substrate and must teach nothing
             // either: it is a question being asked, not evidence about a scope.
@@ -231,7 +231,7 @@ impl ProbeCtx {
         ev.unpooled = projection.unpooled;
         Ok(Probed {
             event: ev,
-            sigs: probe,
+            sigs,
             question,
         })
     }

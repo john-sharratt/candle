@@ -79,7 +79,7 @@ use candle_conversation::projection::{
     SystemPromptItem, TimelineId, TurnIndex,
 };
 use candle_conversation::provenance::gallery_arena::GroupSet;
-use candle_conversation::provenance::{encode_wide_sigs, FOLD_GROUPS};
+use candle_conversation::provenance::SIG_LAYERS;
 use candle_conversation::stencil::{
     compile_action_loop, ThinkMode, ToolCallEnvelope, ToolSpec, TriggerRegistry,
     MAX_TOOL_CALLS_PER_TURN,

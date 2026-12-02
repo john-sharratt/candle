@@ -224,12 +224,15 @@ layers:
     /// the second holds that question, and one of the first its opposite.
     /// Assembled, each file carries its calibration's question as a window
     /// apart from its own, and the question probe ranks the second first
-    /// through the calibration competition, where the two questions compete.
+    /// through the calibration competition, where the two questions compete —
+    /// scored on the card when there is one.
     #[test]
     fn a_calibrations_questions_vote_for_their_file() {
         use super::super::super::belief_files::{assemble_file_scans, scan_file_scans};
-        use crate::provenance::gallery_arena::Holder;
-        use crate::provenance::{encode_wide_sigs, WideQSig};
+        use crate::card_alone::cuda_alone;
+        use crate::provenance::gallery_arena::{BeliefArena, Holder};
+        use crate::provenance::sig_v2::fixtures::{history, seeded_record, seeded_rows};
+        use crate::provenance::{GalleryArena, SigRecord};
         use crate::substrate::Substrate;
 
         const YAML: &str = r#"
@@ -274,17 +277,14 @@ layers:
       - id: calibration
         selection: { kind: top_k, k: 1 }
 "#;
-        let sig = |fill: u64| WideQSig {
-            n_heads: 12,
-            words: vec![fill; 24],
-        };
+        let sig = seeded_record;
         let builder = Builder::from_yaml(YAML).unwrap();
         let files_layer = builder.id_for_layer("files").unwrap();
         let scopes = builder.id_for_group("scopes").unwrap();
         let hidden = builder.id_for_layer("hidden").unwrap();
         let calibration = builder.id_for_group("calibration").unwrap();
         let conv = Conversation::ephemeral();
-        let write = |tl: TimelineId, sigs: Vec<WideQSig>| {
+        let write = |tl: TimelineId, sigs: Vec<SigRecord>| {
             let idx = conv
                 .record_turn(
                     tl,
@@ -296,7 +296,7 @@ layers:
                     |seqs| Ok(seqs.to_vec()),
                 )
                 .expect("record_turn");
-            conv.persist_wide_q_sigs(turn_stream_id(tl.raw(), idx.0), &encode_wide_sigs(&sigs))
+            conv.persist_wide_q_sigs(turn_stream_id(tl.raw(), idx.0), &history(&sigs))
                 .expect("persist sigs");
         };
         let (x, y, cal, cal_x) = (
@@ -309,19 +309,13 @@ layers:
         conv.register_timeline(y, files_layer, scopes);
         conv.register_timeline(cal, hidden, calibration);
         conv.register_timeline(cal_x, hidden, calibration);
-        write(
-            x,
-            vec![sig(0x0F0F_0F0F_0F0F_0F0F), sig(0x00FF_00FF_00FF_00FF)],
-        );
-        write(
-            y,
-            vec![sig(0x3333_3333_3333_3333), sig(0x0000_FFFF_0000_FFFF)],
-        );
-        let question = 0x5555_5555_5555_5555u64;
+        write(x, vec![sig(0x0F0F), sig(0x00FF)]);
+        write(y, vec![sig(0x3333), sig(0xFFFF)]);
+        let question = 0x5555u64;
         write(cal, vec![sig(question)]);
         conv.set_conversation_metadata(cal, Substrate::CALIBRATES_KEY, &y.raw().to_string())
             .unwrap();
-        write(cal_x, vec![sig(!question)]);
+        write(cal_x, vec![sig(0xAAAA)]);
         conv.set_conversation_metadata(cal_x, Substrate::CALIBRATES_KEY, &x.raw().to_string())
             .unwrap();
 
@@ -343,17 +337,20 @@ layers:
             .flat_map(|l| &l.groups)
             .find(|g| g.id == scopes)
             .unwrap();
-        let probe = vec![sig(question)];
-        let scanned = scan_file_scans(
-            &files,
-            group,
-            &[probe.as_slice()],
-            None,
-            Holder::Shared,
-            &ScanPlans::default(),
-        );
-        let (x_score, y_score) = (scanned[0][0].0[0], scanned[0][1].0[0]);
-        assert!(y_score > x_score, "x {x_score} y {y_score}");
+        if let Some(device) = cuda_alone(0) {
+            let arena = GalleryArena::new(&device).unwrap();
+            let probe = vec![seeded_rows(question)];
+            let scanned = scan_file_scans(
+                &files,
+                group,
+                &[probe.as_slice()],
+                Some(&arena as &dyn BeliefArena),
+                Holder::Shared,
+                &ScanPlans::default(),
+            );
+            let (x_score, y_score) = (scanned[0][0].0[0], scanned[0][1].0[0]);
+            assert!(y_score > x_score, "x {x_score} y {y_score}");
+        }
 
         // **A conversation's calibrations are one record, read again as long
         // as it stands.** Nothing changed, so the second pass walks no turn.
@@ -367,7 +364,7 @@ layers:
         assert!(Arc::ptr_eq(&first, &second), "the record stands");
 
         // A question added shows in the calibration's length.
-        write(cal, vec![sig(!0)]);
+        write(cal, vec![sig(0xFEED)]);
         let grown = assemble();
         assert_eq!(grown[1].cal_windows, vec![(1, 0, 1), (2, 0, 1)]);
         assert_eq!(grown[1].sid(2), turn_stream_id(cal.raw(), 1));
@@ -375,11 +372,8 @@ layers:
         // A stored signature replaced shows in nothing a length can: every
         // record goes, and the next read holds the new window.
         let before = record();
-        conv.persist_wide_q_sigs(
-            turn_stream_id(cal.raw(), 0),
-            &encode_wide_sigs(&[sig(0x7777_7777_7777_7777)]),
-        )
-        .expect("persist sigs");
+        conv.persist_wide_q_sigs(turn_stream_id(cal.raw(), 0), &history(&[sig(0x7777)]))
+            .expect("persist sigs");
         let after = record();
         assert!(!Arc::ptr_eq(&before, &after), "a rewrite drops the record");
         assert_ne!(before.sigs[0].fingerprint(), after.sigs[0].fingerprint());
@@ -394,7 +388,8 @@ layers:
     fn a_files_gallery_is_kept_until_what_it_reads_changes() {
         use super::super::super::belief_files::assemble_file_scans;
         use super::super::super::belief_scan_split::GROUP_SCAN_SPLIT;
-        use crate::provenance::{encode_wide_sigs, WideQSig};
+        use crate::provenance::sig_v2::fixtures::{history, record};
+        use crate::provenance::SigRecord;
 
         const YAML: &str = r#"
 system_prompt:
@@ -421,15 +416,12 @@ layers:
         selection: { kind: top_k, k: 2 }
         policy: { cases: file }
 "#;
-        let sig = |fill: u64| WideQSig {
-            n_heads: 12,
-            words: vec![fill; 24],
-        };
+        let sig = record;
         let builder = Builder::from_yaml(YAML).unwrap();
         let files_layer = builder.id_for_layer("files").unwrap();
         let scopes = builder.id_for_group("scopes").unwrap();
         let conv = Conversation::ephemeral();
-        let write = |tl: TimelineId, sigs: Vec<WideQSig>| {
+        let write = |tl: TimelineId, sigs: Vec<SigRecord>| {
             let idx = conv
                 .record_turn(
                     tl,
@@ -441,7 +433,7 @@ layers:
                     |seqs| Ok(seqs.to_vec()),
                 )
                 .expect("record_turn");
-            conv.persist_wide_q_sigs(turn_stream_id(tl.raw(), idx.0), &encode_wide_sigs(&sigs))
+            conv.persist_wide_q_sigs(turn_stream_id(tl.raw(), idx.0), &history(&sigs))
                 .expect("persist sigs");
         };
         let (x, y) = (
@@ -470,7 +462,7 @@ layers:
 
         conv.persist_wide_q_sigs(
             turn_stream_id(x.raw(), 0),
-            &encode_wide_sigs(&[sig(7), sig(8), sig(9), sig(10)]),
+            &history(&[sig(7), sig(8), sig(9), sig(10)]),
         )
         .expect("persist sigs");
         let (resigned, built) = assemble();
@@ -495,7 +487,7 @@ layers:
     /// left for their own conversation's scans to upload while it is loaded.
     #[test]
     fn a_preload_takes_only_shared_layers() {
-        use crate::provenance::{encode_wide_sigs, WideQSig};
+        use crate::provenance::sig_v2::fixtures::{history, record};
 
         const YAML: &str = r#"
 system_prompt:
@@ -541,12 +533,9 @@ layers:
 "#;
         let builder = Builder::from_yaml(YAML).unwrap();
         let conv = Conversation::ephemeral();
-        let write = |tl: TimelineId, n: u64| {
+        let write = |tl: TimelineId, n: u8| {
             for t in 0..n {
-                let sigs = vec![WideQSig {
-                    n_heads: 12,
-                    words: vec![t; 24],
-                }];
+                let sigs = vec![record(t)];
                 let idx = conv
                     .record_turn(
                         tl,
@@ -558,7 +547,7 @@ layers:
                         |seqs| Ok(seqs.to_vec()),
                     )
                     .expect("record_turn");
-                conv.persist_wide_q_sigs(turn_stream_id(tl.raw(), idx.0), &encode_wide_sigs(&sigs))
+                conv.persist_wide_q_sigs(turn_stream_id(tl.raw(), idx.0), &history(&sigs))
                     .expect("persist sigs");
             }
         };

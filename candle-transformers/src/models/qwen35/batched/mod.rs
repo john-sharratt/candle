@@ -31,7 +31,8 @@ use super::engine::{
 };
 use super::quantized_weights::QuantModel;
 use crate::models::batched_inference::{
-    BatchedConfig, BatchedInferenceSession, ModelCoreProperties, ProvenanceLayerIndices,
+    capture_spacing, BatchedConfig, BatchedInferenceSession, ModelCoreProperties,
+    ProvenanceLayerIndices,
 };
 use crate::models::delta_net::ExportedLayerState;
 use crate::models::delta_net::KvLayerMap;

@@ -47,7 +47,8 @@ use crate::projection::{
     SystemPromptItem, TimelineId, TokenRun, TurnIndex, TurnKey,
 };
 use crate::provenance::gallery_arena::BeliefArena;
-use crate::provenance::{decode_wide_sigs, WideQSig};
+use crate::provenance::sig_v2::stored_probe;
+use crate::provenance::{decode_history_for_scoring, ProbeRows, SigRecord};
 use crate::reply_wait::replied;
 use crate::scheduler::projection_assembler::materialize_conversation;
 use crate::scheduler::{

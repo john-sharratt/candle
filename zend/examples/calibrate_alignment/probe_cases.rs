@@ -1,18 +1,37 @@
-//! per-projection retrieval probes built from the persisted wide-Q signatures.
+//! per-projection retrieval probes built from the persisted signatures.
 //!
 //! One retrieval probe per projection event: `projection_probe_cases` walks
-//! the substrate's projection records and pairs each event's rolling wide
-//! `sign(Q)` window (`ROLLING_BACK` tokens, from `final_wide_window`) with the
-//! tool its selection placed, as a `ProbeCase`.
+//! the substrate's projection records and pairs each event's rolling window of
+//! signature records (`ROLLING_BACK` tokens, from `final_wide_window`) with
+//! the tool its selection placed, as a `ProbeCase`.
 
 use super::*;
+use candle_conversation::provenance::sig_v2::decode_records;
+use candle_conversation::provenance::sig_v2::record::SIGNS_AT;
+use candle_conversation::provenance::SigRecord;
 
-/// A turn's complete per-token wide `sign(Q)` history from its `WideQSig` record —
-/// the widened `Signatures` corpus the §74/§77/§78 retrieval scans.
-pub(super) fn final_wide_window(
-    bytes: &[u8],
-) -> Option<Vec<candle_conversation::provenance::WideQSig>> {
-    candle_conversation::provenance::decode_wide_sigs(bytes)
+/// A turn's complete per-token signature history from its stored record — the
+/// corpus the §77/§78 retrieval scans.
+pub(super) fn final_wide_window(bytes: &[u8]) -> Option<Vec<SigRecord>> {
+    decode_records(bytes).ok()
+}
+
+/// A record's sign bits as words: every head's signs at every signed layer,
+/// the bits the §77/§78 vote counts agreement over.
+pub(super) fn sign_words(r: &SigRecord) -> Vec<u64> {
+    r.0[SIGNS_AT..]
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|w| u64::from_le_bytes(*w))
+        .collect()
+}
+
+/// Whether a record's signs are dead: every sign bit set or none — what a Q
+/// read as all zero gives, and real zero-mean Q never does.
+pub(super) fn signs_dead(r: &SigRecord) -> bool {
+    let signs = &r.0[SIGNS_AT..];
+    signs.iter().all(|&b| b == 0xFF) || signs.iter().all(|&b| b == 0)
 }
 
 /// Rolling wide-Q lookback: how many tokens of live `sign(Q)` immediately
@@ -28,7 +47,7 @@ pub(super) const ROLLING_BACK: usize = 64;
 pub(super) struct ProbeCase {
     pub(super) tool: String,
     pub(super) conv: u64,
-    pub(super) window: Vec<candle_conversation::provenance::WideQSig>,
+    pub(super) window: Vec<SigRecord>,
 }
 
 /// Build per-projection probe cases from the substrate. For every projection

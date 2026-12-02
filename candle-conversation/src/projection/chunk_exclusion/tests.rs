@@ -4,10 +4,9 @@
 //! is cut (`docs/incremental_chunk_exclusion.md` §7).
 
 use std::collections::HashMap;
-use std::sync::Arc;
 
 use super::cut::cut_of;
-use super::fold::{sample_of, LearnerState};
+use super::fold::LearnerState;
 use super::gallery::{Competition, GalleryStream, GalleryView, Question};
 use super::host_arena::HostArena;
 use super::learner::ExclusionLearner;
@@ -20,7 +19,8 @@ use crate::provenance::chunk_exclusion::records::{
     group_key, question_key, questions_prefix, to_json, CutRecord, Entry, QuestionRecord,
 };
 use crate::provenance::gallery_arena::{GroupSet, Keep};
-use crate::provenance::{encode_wide_sigs, SigWindow, WideQSig, FOLD_GROUPS};
+use crate::provenance::sig_v2::fixtures::{activate, history, seeded_record, window};
+use crate::provenance::{SigRecord, SIG_LAYERS};
 use crate::substrate::{Substrate, TurnPartWrite};
 use crate::turn::Role;
 
@@ -33,18 +33,14 @@ fn xorshift(state: &mut u64) -> u64 {
     x
 }
 
-fn rand_sig(state: &mut u64) -> WideQSig {
-    WideQSig {
-        n_heads: 12,
-        words: (0..24).map(|_| xorshift(state)).collect(),
-    }
+/// A record of a random token: the host arena reads its shape against a
+/// probe, which needs the process's parameters published.
+fn rand_sig(state: &mut u64) -> SigRecord {
+    activate();
+    seeded_record(xorshift(state) >> 16)
 }
 
-fn window(tokens: &[WideQSig]) -> SigWindow {
-    SigWindow::new(Arc::from(encode_wide_sigs(tokens))).expect("a stored window")
-}
-
-fn stream(sid: u64, file: u64, tokens: &[WideQSig], hlc: u64) -> GalleryStream {
+fn stream(sid: u64, file: u64, tokens: &[SigRecord], hlc: u64) -> GalleryStream {
     GalleryStream {
         sid: StreamId(sid),
         file,
@@ -56,7 +52,7 @@ fn stream(sid: u64, file: u64, tokens: &[WideQSig], hlc: u64) -> GalleryStream {
 
 fn shapes() -> [ScanShape; 2] {
     let shape = ScanShape {
-        groups: GroupSet::all(FOLD_GROUPS),
+        groups: GroupSet::all(SIG_LAYERS),
         keep: Keep::All,
     };
     [shape, shape]
@@ -69,7 +65,7 @@ fn gallery(seed: u64) -> GalleryView {
     let mut view = GalleryView::default();
     for f in 0..6u64 {
         for t in 0..2u64 {
-            let toks: Vec<WideQSig> = (0..20 + 7 * t as usize)
+            let toks: Vec<SigRecord> = (0..20 + 7 * t as usize)
                 .map(|_| rand_sig(&mut rng))
                 .collect();
             view.content
@@ -77,7 +73,7 @@ fn gallery(seed: u64) -> GalleryView {
         }
     }
     for q in 0..4u64 {
-        let toks: Vec<WideQSig> = (0..6).map(|_| rand_sig(&mut rng)).collect();
+        let toks: Vec<SigRecord> = (0..6).map(|_| rand_sig(&mut rng)).collect();
         let s = stream(5_000 + q, 100 + q, &toks, 50 + q);
         view.questions.push(Question {
             sid: s.sid,
@@ -282,14 +278,14 @@ fn a_hub_chunk_is_cut() {
     let hub = rand_sig(&mut rng);
     let mut view = GalleryView::default();
     for f in 0..30u64 {
-        let mut toks: Vec<WideQSig> = (0..64).map(|_| rand_sig(&mut rng)).collect();
+        let mut toks: Vec<SigRecord> = (0..64).map(|_| rand_sig(&mut rng)).collect();
         if f == 0 {
             toks[40] = hub.clone();
         }
         view.content.push(stream(2_000 + f, 300 + f, &toks, f + 1));
     }
     for q in 0..30u64 {
-        let mut toks: Vec<WideQSig> = (0..12).map(|_| rand_sig(&mut rng)).collect();
+        let mut toks: Vec<SigRecord> = (0..12).map(|_| rand_sig(&mut rng)).collect();
         toks[5] = hub.clone();
         let s = stream(9_000 + q, 300 + q, &toks, 100 + q);
         view.questions.push(Question {
@@ -309,8 +305,8 @@ fn a_hub_chunk_is_cut() {
     assert_eq!(cut.chunks, 60);
     assert!(
         cut.weakest_cut_votes
-            .is_some_and(|v| v >= 29 * FOLD_GROUPS as u32),
-        "every other file's question, in every fold group: {:?}",
+            .is_some_and(|v| v >= 29 * SIG_LAYERS as u32),
+        "every other file's question, at every signed layer: {:?}",
         cut.weakest_cut_votes
     );
 }
@@ -322,7 +318,7 @@ fn calibrated_conversation(files: u64) -> (Conversation, GroupId) {
     let (layer, group) = (LayerId::from_raw(1).unwrap(), GroupId::from_raw(1).unwrap());
     let hidden = (LayerId::from_raw(2).unwrap(), GroupId::from_raw(2).unwrap());
     let mut rng = 0x1EA2_u64;
-    let write = |tl: TimelineId, sigs: &[WideQSig]| {
+    let write = |tl: TimelineId, sigs: &[SigRecord]| {
         let idx = conv
             .record_turn(
                 tl,
@@ -334,7 +330,7 @@ fn calibrated_conversation(files: u64) -> (Conversation, GroupId) {
                 |seqs| Ok(seqs.to_vec()),
             )
             .expect("record_turn");
-        conv.persist_wide_q_sigs(turn_stream_id(tl.raw(), idx.0), &encode_wide_sigs(sigs))
+        conv.persist_wide_q_sigs(turn_stream_id(tl.raw(), idx.0), &history(sigs))
             .expect("persist sigs");
     };
     for f in 0..files {
@@ -360,7 +356,7 @@ fn calibrated_conversation(files: u64) -> (Conversation, GroupId) {
 }
 
 fn every() -> (GroupSet, Keep) {
-    (GroupSet::all(FOLD_GROUPS), Keep::All)
+    (GroupSet::all(SIG_LAYERS), Keep::All)
 }
 
 /// **A learner restarted from the records resumes there**: the first fold
@@ -409,7 +405,7 @@ fn a_restarted_learner_resumes_from_the_records() {
 
     let file = TimelineId::for_test(103);
     let mut rng = 0xA11_u64;
-    let more: Vec<WideQSig> = (0..12).map(|_| rand_sig(&mut rng)).collect();
+    let more: Vec<SigRecord> = (0..12).map(|_| rand_sig(&mut rng)).collect();
     let idx = conv
         .record_turn(
             file,
@@ -421,7 +417,7 @@ fn a_restarted_learner_resumes_from_the_records() {
             |seqs| Ok(seqs.to_vec()),
         )
         .unwrap();
-    conv.persist_wide_q_sigs(turn_stream_id(file.raw(), idx.0), &encode_wide_sigs(&more))
+    conv.persist_wide_q_sigs(turn_stream_id(file.raw(), idx.0), &history(&more))
         .unwrap();
     let grown = second.fold(&conv, &arena, every(), every()).unwrap();
     assert_eq!((grown.counts.appended, grown.counts.removed), (1, 0));
@@ -451,27 +447,6 @@ fn an_orphaned_question_record_is_tombstoned() {
     assert_eq!(report.tombstoned, 1);
     assert!(shared.custom_object(&orphan).is_none());
     assert_eq!(report.sample, 3, "the live questions' records still stand");
-}
-
-/// **A question at another width never takes a place in the sample**: it
-/// has no token to scan.
-#[test]
-fn a_question_at_another_width_takes_no_place() {
-    let mut view = gallery(0x7001);
-    let narrow = WideQSig {
-        n_heads: 8,
-        words: vec![7; 16],
-    };
-    let s = stream(7_777, 100, &[narrow.clone(), narrow], 90);
-    view.questions.push(Question {
-        sid: s.sid,
-        owner: s.file,
-        sig: s.sig.clone(),
-        hlc: s.hlc,
-    });
-    let chosen = sample_of(&view, view.width().unwrap());
-    assert_eq!(chosen.len(), 4);
-    assert!(!chosen.contains(&StreamId(7_777)));
 }
 
 /// **Every member installs a group's cut as it applies the record**, and a

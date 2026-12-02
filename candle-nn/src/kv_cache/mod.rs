@@ -198,8 +198,8 @@ pub use chunked::{
 pub use chunked::{rewrite_sealed, ArenaSet, CompactionMap, Sweep};
 pub use chunked::{DecodeGpuChunkSyncStats, DecodeSlot};
 pub use chunked::{
-    DetachedChunks, LiveChunkRef, MetaGid, ProvSource, QSign, SealedChunk, SealedSequence,
-    WriterTail, CHUNK_SIZE,
+    DetachedChunks, LiveChunkRef, MetaGid, ProvSource, SealedChunk, SealedSequence, SigCapture,
+    SigParts, WriterTail, CHUNK_SIZE, SIG_PART_BYTES,
 };
 pub use rotating::{
     IndicesAndMask, RotatingCache, RotatingKvCache, ScatteredCacheBuilder, ScatteredKvCache,

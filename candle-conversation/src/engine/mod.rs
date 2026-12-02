@@ -65,6 +65,7 @@ use crate::summary_tree::{SelectionDiagnostics, SummariserThread};
 use crate::token_buffer::TokenBuffer;
 use crate::turn_text::literal_tokenizer;
 use crate::working_set::{TypeShares, WorkingSet};
+use signature::signature_params;
 
 use candle::quantized::pinned_staging::release_recycled_wc;
 use candle::Device;
@@ -409,6 +410,17 @@ impl ConversationEngine {
         // the redo-log replay; the daemon polls it for the loading screen.
         let substrate_reload_status = Arc::new(SubstrateReloadStatus::default());
         let reload_status_for_thread = Arc::clone(&substrate_reload_status);
+        // The signature the model signs and probes under, taken before the
+        // substrate is rebuilt so its read paths admit only histories stamped
+        // with it.
+        let sig_params = signature_params(config.substrate.model_key(), &model_core);
+        if sig_params.is_none() {
+            tracing::warn!(
+                model = %config.substrate.model_key().file,
+                "no signature fits this model: its turns are sealed unsigned and \
+                 provenance selection finds nothing"
+            );
+        }
         let handle = std::thread::Builder::new()
             .name("conversation-scheduler".into())
             .spawn(move || {
@@ -432,6 +444,13 @@ impl ConversationEngine {
                     boundary_markers,
                     guests_for_scheduler,
                 );
+                // A capture the card cannot hold is no state to serve from:
+                // the process ends, as on a scheduler panic, for its
+                // supervisor to start again.
+                if let Err(e) = scheduler.set_signature(sig_params) {
+                    tracing::error!(error = %e, "the signature capture's device tables");
+                    exit(SCHEDULER_PANIC_EXIT);
+                }
                 // Localizes the startup gap between "model loaded" and the
                 // substrate progress bar moving: this is the scheduler thread
                 // binding its CUDA context + allocating its buffers, before the
@@ -677,6 +696,7 @@ mod metadata;
 mod raw_decode;
 mod retrieval;
 mod services;
+mod signature;
 #[cfg(test)]
 mod tests_steering;
 mod tiering;

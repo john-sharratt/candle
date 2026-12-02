@@ -348,16 +348,19 @@ Nothing else is written on the device. No record is filled and no block table is
 touched in the gap: both are the host's to change, at the catch-up.
 
 **Provenance signatures are captured before the convert.** A turn's provenance
-signature is `sign(Q)` per token, and Q lives inside the R16 K band, so a block
-converted mid-turn has no Q left for the seal to read. The gap's first launch is
-the provenance sign-pack (`prov_sign_pack`) over every job whose K bands are all
-R16, writing each job's `n_kv_head × N_PALETTE` warps of `CHUNK_SIZE` words into
-the summary (§3.4). The catch-up hands each converted chunk its bits
-(`ChunkWindow::q_sign`, a `QSign`), which travel with the chunk through
+signature is read from each token's Q at the model's signed layers
+(`docs/provenance_signature_v2.md`), and Q lives inside the R16 K band, so a
+block converted mid-turn has no Q left for the seal to read. On a signed layer
+the gap's first launch is the signature capture (`prov_sig_layer`) over every
+job whose K bands are all R16, under that layer's place table, writing each
+token's layer part — its signs, its level bits and each head's RMS,
+`SIG_PART_BYTES` — into the summary (§3.4). The catch-up hands each converted
+chunk its parts (`ChunkWindow::sig_parts`), which travel with the chunk through
 snapshots, re-injection and forks as its record does. The seal's gather and the
-reprojection probe (`ChunkedKvBacking::provenance_sources`) take a block's bits
-from its R16 Q while it has one and from `q_sign` once it does not, so a block's
-signature is the same bits whichever side of the gap it is read on.
+reprojection probe (`ChunkedKvBacking::provenance_sources`) take a block's
+parts from its R16 Q while it has one and from `sig_parts` once it does not, so
+a block's signature is the same bytes whichever side of the gap it is read on.
+A layer the model does not sign takes no parts.
 
 ### 3.4 The summary
 
@@ -367,7 +370,8 @@ It holds:
 - one flag per block: converted or deferred;
 - for each head, its destination record exactly as the convert read it, and
   each of its eight bands' lease index;
-- for each job with R16 Q, its packed `sign(Q)` warps (§3.3);
+- for each signed-layer job with R16 Q, its tokens' signature layer parts
+  (§3.3);
 - a **completion word**, written by the gap's last launch (after the convert),
   holding the gap's sequence number.
 
@@ -917,7 +921,7 @@ Paths and line numbers are as of the current tree.
   does not quantize, a head_dim the convert has no record for, or the
   single-latent layout. The gap's state is made with the session, before any
   forward; a table holds the jobs whose scratch fits `GAP_SCRATCH_BYTES`
-  (64 MiB, `gap_jobs_within`): 3,838 at 4 KV heads of 128, 4,739 at 2 of 256.
+  (64 MiB, `gap_jobs_within`): 3,837 at 4 KV heads of 128, 4,739 at 2 of 256.
 - The `kv_gap` line, `candle-conversation/src/scheduler/kv_gap.rs`: summed per
   second and written while gaps run.
 - `batch_test/gap_tally.rs`, `batch_test/fidelity.rs` and `quantized_qwen38_moe/tests_speculation.rs`:

@@ -2,9 +2,9 @@
 //! every capture layer, as the R16 blocks hold them.
 //!
 //! The R16 K format co-stores, beside each token's K, the Q of the first query
-//! head of its KV group, in F16 — the same values a signature takes the sign
-//! of ([`super::WideQSig::from_band`]). A signature keeps one bit a dim of the
-//! Q; a capture keeps the values of both, so a reader can run attention either
+//! head of its KV group, in F16 — the values a signature is taken from
+//! ([`super::sig_v2::capture`]). A signature keeps two bits a dim of the Q at
+//! three layers; a capture keeps the values of both, so a reader can run attention either
 //! way: the question's queries against the content's keys, or the content's
 //! queries against the question's keys. Each band is laid
 //! `[token][layer][kv head][dim]`, in the kernels' dim order, un-rotated — the
@@ -15,14 +15,15 @@
 
 use half::f16;
 
-use super::WideQSig;
+use super::sig_v2::{ProbeRows, SigRecord};
 
 /// What an ephemeral probe turn gathered at its completion: one signature a
-/// real token, and the same tokens' raw Q and K when the slot was created to
-/// capture them.
+/// real token, the same tokens' int8 probe rows (the scan's query side), and
+/// their raw Q and K when the slot was created to capture them.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProbeCapture {
-    pub sigs: Vec<WideQSig>,
+    pub sigs: Vec<SigRecord>,
+    pub rows: Vec<ProbeRows>,
     /// The Q band, then the K band.
     pub qk: Option<(ProbeBand, ProbeBand)>,
 }

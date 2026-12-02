@@ -67,7 +67,7 @@ fn a_sealed_turn_is_todays_seal_writer_and_partial_chunks_included() {
         let want = todays_seal(&device, &reference, &srcs, &policy);
         let mut layers = Vec::new();
         let slot = live_layers(&device, &policy, TOKENS, 1000, &mut layers);
-        let mut cycle = GapCycle::new(&layers, 1024).unwrap();
+        let mut cycle = GapCycle::new(&layers, 1024, None).unwrap();
         let sealed = cycle
             .seal(&layers, &every_layer(slot, &policy), 0..3)
             .unwrap();
@@ -105,7 +105,7 @@ fn a_seal_catches_up_the_outstanding_gap_and_leaves_no_block_native() {
     let mut layers = Vec::new();
     let slot = live_layers(&device, &policy, TOKENS, 1000, &mut layers);
     let other = live_layers(&device, &policy, 96, 3000, &mut layers);
-    let mut cycle = GapCycle::new(&layers, 1024).unwrap();
+    let mut cycle = GapCycle::new(&layers, 1024, None).unwrap();
     // A gap over both sequences' complete blocks, left outstanding.
     let both = [every_layer(slot, &policy), every_layer(other, &policy)];
     let q = cycle.quantize(&layers, &both, GapKind::Decode).unwrap();

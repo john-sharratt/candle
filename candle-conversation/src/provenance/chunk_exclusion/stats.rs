@@ -1,7 +1,12 @@
-//! One sample token's scan statistics in one fold group of one competition,
+//! One sample token's scan statistics in one signed layer of one competition,
 //! kept as an exact, mergeable summary (`docs/incremental_chunk_exclusion.md`
-//! §3): the leading and runner-up files with their best agreements, and the
-//! agreement sum and sum of squares over every gallery token scanned.
+//! §3): the leading and runner-up files with their best readings, and the
+//! reading sum and sum of squares over every gallery token scanned.
+//!
+//! The readings are the version-2 scan's signed dots
+//! (`docs/provenance_selection_v2.md` §9.3): a best reading is kept as its
+//! order-preserving word `x ^ 0x8000_0000`, so comparing words compares
+//! readings and `0` still means "no token", and the sum is two's complement.
 //!
 //! **The merge is exact.** The sums add. The leading two are the top two of a
 //! max over files, where a file's best only rises as its tokens are added: a
@@ -17,20 +22,25 @@ use candle_kernels::provenance::BdpStats;
 /// file (timeline ids are non-zero).
 pub type FileId = u64;
 
+/// The reading an order-preserving word holds.
+pub fn reading(word: u32) -> i32 {
+    (word ^ 0x8000_0000) as i32
+}
+
 /// See the module documentation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EntryStats {
-    /// The leading file's best agreement.
+    /// The leading file's best reading, as its order-preserving word.
     pub a1: u32,
     /// The leading file; `0` when no file scored.
     pub c1: FileId,
-    /// The runner-up file's best agreement.
+    /// The runner-up file's best reading, as its order-preserving word.
     pub a2: u32,
     /// The runner-up file; `0` when under two scored.
     pub c2: FileId,
-    /// Agreement sum over the gallery tokens scanned.
+    /// Reading sum over the gallery tokens scanned, two's complement.
     pub sum: u64,
-    /// Agreement sum of squares over them.
+    /// Reading sum of squares over them.
     pub sumsq: u64,
 }
 
@@ -50,7 +60,7 @@ impl EntryStats {
     /// Fold `other` — the statistics of more of the gallery — into these.
     pub fn merge(&mut self, other: &EntryStats) {
         self.merge_leaders(other);
-        self.sum += other.sum;
+        self.sum = self.sum.wrapping_add(other.sum);
         self.sumsq += other.sumsq;
     }
 
@@ -87,7 +97,7 @@ impl EntryStats {
 
     /// Take `other`'s sums out of these: a gallery stream removed.
     pub fn subtract_sums(&mut self, other: &EntryStats) {
-        self.sum = self.sum.saturating_sub(other.sum);
+        self.sum = self.sum.wrapping_sub(other.sum);
         self.sumsq = self.sumsq.saturating_sub(other.sumsq);
     }
 
@@ -97,16 +107,24 @@ impl EntryStats {
     }
 
     /// The vote these make over `n` gallery tokens: `z × margin` for the
-    /// leading file, the expression `bdp_vote` computes on the card.
+    /// leading file, the expression `bdp2_vote` computes on the card. An
+    /// absent runner-up takes the margin over the mean: a signed reading has no
+    /// least value to stand for "agrees with nothing".
     pub fn vote(&self, n: u64) -> f32 {
         if self.c1 == 0 || n == 0 {
             return 0.0;
         }
         let n = n as f32;
-        let mean = self.sum as f32 / n;
+        let mean = self.sum as i64 as f32 / n;
         let var = (self.sumsq as f32 / n - mean * mean).max(1e-6);
-        let z = ((self.a1 as f32 - mean) / var.sqrt()).max(0.0);
-        z * (self.a1 - self.a2) as f32
+        let a1 = reading(self.a1) as f32;
+        let z = ((a1 - mean) / var.sqrt()).max(0.0);
+        let margin = if self.a2 != 0 {
+            a1 - reading(self.a2) as f32
+        } else {
+            a1 - mean
+        };
+        z * margin
     }
 }
 
@@ -257,17 +275,52 @@ mod tests {
         );
     }
 
-    /// **The vote is `z × margin`**: two tokens at agreements 100 and 300 —
-    /// mean 200, spread 100 — the leader at 300 over a runner-up at 290 is
-    /// z 1 × margin 10.
+    /// The order-preserving word of a reading.
+    fn word(x: i32) -> u32 {
+        (x as u32) ^ 0x8000_0000
+    }
+
+    /// **The vote is `z × margin`** on decoded readings: two tokens at 100
+    /// and 300 — mean 200, spread 100 — the leader at 300 over a runner-up at
+    /// 290 is z 1 × margin 10.
     #[test]
     fn the_vote_is_z_times_margin() {
         let s = EntryStats {
             sum: 400,
             sumsq: 100_000,
-            ..lead(300, 1, 290, 2)
+            ..lead(word(300), 1, word(290), 2)
         };
         assert_eq!(s.vote(2), 10.0);
         assert_eq!(EntryStats::default().vote(2), 0.0);
+        assert_eq!((reading(word(-7)), reading(word(7))), (-7, 7));
+    }
+
+    /// **Readings are signed, sums two's complement, and an absent runner-up
+    /// takes the margin over the mean.** Two tokens at −100 and 300: sum 200,
+    /// mean 100, spread 200; the leader at 300 with no runner-up is z 1 ×
+    /// margin 200. Taking the −100 token out by its sums leaves the 300.
+    #[test]
+    fn signed_readings_and_an_absent_runner_up() {
+        let mut s = EntryStats {
+            sum: (-100i64 + 300) as u64,
+            sumsq: 10_000 + 90_000,
+            ..lead(word(300), 5, 0, 0)
+        };
+        assert_eq!(s.vote(2), 200.0);
+        s.subtract_sums(&EntryStats {
+            sum: -100i64 as u64,
+            sumsq: 10_000,
+            ..EntryStats::default()
+        });
+        assert_eq!((s.sum as i64, s.sumsq), (300, 90_000));
+        let mut t = EntryStats {
+            sum: -100i64 as u64,
+            ..EntryStats::default()
+        };
+        t.merge(&EntryStats {
+            sum: -50i64 as u64,
+            ..EntryStats::default()
+        });
+        assert_eq!(t.sum as i64, -150);
     }
 }

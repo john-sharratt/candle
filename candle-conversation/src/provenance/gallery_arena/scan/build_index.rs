@@ -6,8 +6,8 @@
 //! does not hold points at the arena's zero page. Each segment's index covers
 //! every group it weighs, and every group an earlier reader of the same segment
 //! weighed, so one index serves both. Windows are emitted in case order, which
-//! the BMMA backend's dense ranking depends on. Pins are released on error, so a
-//! failed build holds nothing.
+//! the scan's dense ranking of a chunk's cases depends on. Pins are released on
+//! error, so a failed build holds nothing.
 
 use super::*;
 
@@ -28,17 +28,23 @@ impl GalleryArena {
         segments: &[PagedSegment],
         seg_groups: &[GroupSet],
     ) -> Result<PagedIndex> {
-        let wpt = self.wpt();
         let launch = seg_groups
             .iter()
             .fold(GroupSet::default(), |g, s| g.union(*s));
-        let gw_bytes = (PAGE_TOKENS * self.gw() * std::mem::size_of::<u64>()) as u64;
+        // Bytes of one layer's region in a page.
+        let gw_bytes = (PAGE_TOKENS * GROUP_WORDS * std::mem::size_of::<u64>()) as u64;
         // What each turn is read for, over every segment that reads it: the
         // widest holder, the union of the groups, and the union of the keeps.
         let mut wants: HashMap<StreamId, (Holder, GroupSet, Keep)> = HashMap::new();
         // Every turn under every keep by code a segment reads it by.
         let mut reads: HashMap<(StreamId, Keep), (TurnSigs<'_>, u64)> = HashMap::new();
+        // A segment weighing no layer reads nothing: its cases keep their
+        // place in the layout, but none of its turns is admitted for it and
+        // it has no entry.
         for (seg, &groups) in segments.iter().zip(seg_groups) {
+            if groups.is_empty() {
+                continue;
+            }
             for w in &seg.windows {
                 wants
                     .entry(w.sid)
@@ -76,7 +82,6 @@ impl GalleryArena {
         let mut entries = IndexEntries::new();
         let mut seg_case = vec![0i32];
         let mut case_off = 0usize;
-        let mut max_seg_cases = 1usize;
 
         // Give up the turns past their keep time before the build admits
         // anything — once per build, not per turn: the pass is O(resident
@@ -90,7 +95,10 @@ impl GalleryArena {
         // order the walk first meets them.
         let mut first_seen: HashMap<StreamId, usize> = HashMap::new();
         let mut wanted: Vec<Wanted<'_>> = Vec::new();
-        for seg in segments {
+        for (seg, groups) in segments.iter().zip(seg_groups) {
+            if groups.is_empty() {
+                continue;
+            }
             for w in seg.windows.iter().filter(|w| w.case < seg.n_cases) {
                 if let Entry::Vacant(e) = first_seen.entry(w.sid) {
                     e.insert(wanted.len());
@@ -121,17 +129,23 @@ impl GalleryArena {
         let all_pinned: Vec<StreamId> = wanted.iter().map(|w| w.sid).collect();
         let mut pinned_sids: Vec<StreamId> = Vec::with_capacity(wanted.len());
         let mut run_ids: Vec<u64> = Vec::with_capacity(wanted.len());
-        for seg in segments {
+        for (seg, groups) in segments.iter().zip(seg_groups) {
+            if groups.is_empty() {
+                case_off += seg.n_cases;
+                entries.end_segment();
+                seg_case.push(case_off as i32);
+                continue;
+            }
             // Emit each segment's windows in CASE order, so gallery case ids are
             // non-decreasing over the scan order. The scan math is order-independent
-            // (per-case max/sum), but the BMMA backend dense-ranks each chunk's
-            // cases with a single monotone walk — this ordering is its invariant.
-            // The resolver's exchange slots already arrive sorted (stable no-op).
+            // (per-case max/sum), but the kernel dense-ranks each chunk's cases
+            // with a single monotone walk — this ordering is its invariant. The
+            // resolver's exchange slots already arrive sorted (stable no-op).
             let mut order: Vec<usize> = (0..seg.windows.len()).collect();
             order.sort_by_key(|&i| seg.windows[i].case);
             for &wi in &order {
                 let w = &seg.windows[wi];
-                // Mirror `PackedGallery::from_windows`: drop an out-of-range case.
+                // A window of a case past the segment's count votes nowhere.
                 if w.case >= seg.n_cases {
                     continue;
                 }
@@ -177,10 +191,9 @@ impl GalleryArena {
                     }))
                 };
                 for t in w.start..w.end.min(w.turn.len()) {
-                    // Uniform width only (mirror the reference's admission guard),
-                    // and only the tokens this segment keeps, at their place
-                    // among the ones the pages hold.
-                    if !w.turn.token_has_width(t, wpt) || !mask.keeps(t) {
+                    // Only the tokens this segment keeps, at their place among
+                    // the ones the pages hold.
+                    if !mask.keeps(t) {
                         continue;
                     }
                     debug_assert!(held.keeps(t), "a reader's kept token the pages lack");
@@ -192,7 +205,6 @@ impl GalleryArena {
             case_off += seg.n_cases;
             entries.end_segment();
             seg_case.push(case_off as i32);
-            max_seg_cases = max_seg_cases.max(seg.n_cases);
         }
 
         let n_tokens = entries.tokens();
@@ -244,7 +256,6 @@ impl GalleryArena {
             seg_tok: entries.seg_tok.clone(),
             n_cases: case_off,
             n_segments: segments.len(),
-            max_seg_cases,
             seg_law,
             max_k,
             members: pinned_sids
@@ -257,7 +268,7 @@ impl GalleryArena {
             hold: ScanHold::default(),
             touched_ms: AtomicU64::new(0),
             used: AtomicU64::new(0),
-            rows: Mutex::new(ProbeRows::new(launch.len() * segments.len() * max_k)),
+            rows: Mutex::new(RowCache::new(launch.len() * segments.len() * max_k)),
         })
     }
 
@@ -279,7 +290,6 @@ impl GalleryArena {
             entry_page: Held::from_host(dev, &entries.page)?,
             entry_slots: Held::from_host(dev, &entries.slots)?,
             entry_case: Held::from_host(dev, &entries.case)?,
-            seg_slot: Held::from_host(dev, &entries.seg_slot)?,
             seg_tok: Held::from_host(dev, &entries.seg_tok)?,
             seg_case: Held::from_host(dev, seg_case)?,
             seg_top_k: Held::from_host(dev, seg_top_k)?,

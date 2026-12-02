@@ -250,7 +250,7 @@ impl ChunkedKvBacking {
                     // resident record handle so the prefill/glue serializer can
                     // emit its `kvheads_ptr` instead of rebuilding heads.
                     meta: cw.meta.clone(),
-                    q_sign: cw.q_sign.clone(),
+                    sig_parts: cw.sig_parts.clone(),
                 }
             })
             .collect();

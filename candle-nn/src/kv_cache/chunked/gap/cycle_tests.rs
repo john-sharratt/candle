@@ -51,7 +51,7 @@ fn a_cycle_quantizes_every_complete_block_as_today() {
     let Some(l) = live(&policy) else {
         return;
     };
-    let mut cycle = GapCycle::new(&l.layers, 1024).unwrap();
+    let mut cycle = GapCycle::new(&l.layers, 1024, None).unwrap();
     let gaps = run_until_quiet(&mut cycle, &l, &policy);
     assert_eq!(gaps, 1, "one gap holds the whole table");
     for blk in 0..3 {
@@ -84,7 +84,7 @@ fn each_sequence_is_quantized_under_its_own_policy() {
     let native = second_slot(3000);
     let mut seqs = under(l.slot, &adaptive);
     seqs.extend(under(other, &forced));
-    let mut cycle = GapCycle::new(&l.layers, 1024).unwrap();
+    let mut cycle = GapCycle::new(&l.layers, 1024, None).unwrap();
     for _ in 0..16 {
         cycle.catch_up(&l.layers).unwrap();
         let q = cycle.quantize(&l.layers, &seqs, GapKind::Prefill).unwrap();
@@ -128,7 +128,7 @@ fn a_table_cut_to_the_gaps_room_takes_the_rest_next_gap() {
         return;
     };
     // Room for one block on every layer.
-    let mut cycle = GapCycle::new(&l.layers, LAYERS).unwrap();
+    let mut cycle = GapCycle::new(&l.layers, LAYERS, None).unwrap();
     let gaps = run_until_quiet(&mut cycle, &l, &policy);
     assert_eq!(gaps, 3, "one block a gap");
     assert_eq!(live_bands(&l, 0..3), l.want);
@@ -142,7 +142,7 @@ fn nothing_is_taken_while_a_gap_is_outstanding() {
         return;
     };
     let seqs = under(l.slot, &policy);
-    let mut cycle = GapCycle::new(&l.layers, LAYERS).unwrap();
+    let mut cycle = GapCycle::new(&l.layers, LAYERS, None).unwrap();
     let first = cycle.quantize(&l.layers, &seqs, GapKind::Prefill).unwrap();
     assert_eq!(first.jobs, LAYERS);
     let again = cycle.quantize(&l.layers, &seqs, GapKind::Prefill).unwrap();
@@ -161,7 +161,7 @@ fn a_block_relocated_under_its_gap_is_quantized_afresh() {
         return;
     };
     let seqs = under(l.slot, &policy);
-    let mut cycle = GapCycle::new(&l.layers, 1024).unwrap();
+    let mut cycle = GapCycle::new(&l.layers, 1024, None).unwrap();
     cycle.quantize(&l.layers, &seqs, GapKind::Prefill).unwrap();
     relocate(&l, 0, 1);
     cycle.wait().unwrap();
@@ -249,7 +249,7 @@ fn relocate(l: &Live, layer: usize, block: usize) {
 /// A gap whose block was relocated under it, caught up: layer 0's block 1
 /// stands deferred, every other block installed.
 fn one_deferred(l: &Live, policy: &CompressionPolicy) -> GapCycle {
-    let mut cycle = GapCycle::new(&l.layers, 1024).unwrap();
+    let mut cycle = GapCycle::new(&l.layers, 1024, None).unwrap();
     cycle
         .quantize(&l.layers, &under(l.slot, policy), GapKind::Prefill)
         .unwrap();
@@ -289,7 +289,7 @@ fn a_pass_refuses_while_a_gap_is_outstanding() {
     let Some(l) = live(&policy) else {
         return;
     };
-    let mut cycle = GapCycle::new(&l.layers, 1024).unwrap();
+    let mut cycle = GapCycle::new(&l.layers, 1024, None).unwrap();
     let q = cycle
         .quantize(&l.layers, &under(l.slot, &policy), GapKind::Prefill)
         .unwrap();

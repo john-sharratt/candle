@@ -1,8 +1,9 @@
 # Provenance signatures, version 2: three layers, hierarchical magnitude
 
-**Status: designed, not built (2026-12-02).** It replaces the folded three-group signature
-(`provenance/wide_sig.rs`, `FoldParams::derive`) on the next re-ingest. The selection that reads
-it is `docs/provenance_selection_v2.md`. The evidence is
+**Status: built and switched (2026-12-02).** It replaced the folded three-group signature
+(`provenance/wide_sig.rs`, `FoldParams::derive`, both removed) for the re-ingest. The code is
+`candle-conversation/src/provenance/sig_v2/`; the selection that reads it is
+`docs/provenance_selection_v2.md`, whose §9.9 records the switch as built. The evidence is
 `docs/results/provenance_attention_2026-12-02.md` (§2, §5.1–§5.6), and the learnings are
 gathered in `docs/results/provenance_hit_maps_2026-12-01.md` §6.
 

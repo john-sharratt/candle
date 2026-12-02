@@ -5,6 +5,7 @@
 //!
 //! - [`params`]: a model's signed layers, dim order and level groups.
 //! - [`models`]: each model's parameters, and the approximation for others.
+//! - [`active`]: this process's parameters, which the read paths check.
 //! - [`derive`]: a layer's order and massive dims from captured Q.
 //! - [`scale`]: the scale bytes.
 //! - [`record`]: the 256-byte record and a stamped history.
@@ -15,10 +16,14 @@
 //! - [`dot`]: the scan's readings, its kernels' reference.
 //! - [`scan_ref`]: the scan's per-case statistics, the scan kernel's reference.
 //! - [`locks_ref`]: phase locks, the lock kernels' reference.
+//! - [`fixtures`]: records, histories and probes from a fill or a seed, for
+//!   tests and offline harnesses.
 
+pub mod active;
 pub mod capture;
 pub mod derive;
 pub mod dot;
+pub mod fixtures;
 pub mod gpu_capture;
 pub mod gpu_probe;
 pub mod locks_ref;
@@ -32,7 +37,11 @@ pub mod scan_ref;
 #[cfg(test)]
 mod gpu_scan_tests;
 
+pub use active::{active_params, admits, decode_history_for_scoring, set_active_params};
 pub use capture::sign_token;
 pub use params::{GroupLayout, SigParams, LEVEL_GROUPS, SIG_LAYERS};
-pub use probe::{live_rows, stored_rows, ProbeRows};
-pub use record::{decode_history, encode_history, HistoryError, SigRecord, SIG_BYTES};
+pub use probe::{live_rows, stored_probe, stored_rows, ProbeRows};
+pub use record::{
+    decode_history, decode_records, encode_history, history_len, history_stamp, HistoryError,
+    SigRecord, HISTORY_HEADER, SIG_BYTES,
+};

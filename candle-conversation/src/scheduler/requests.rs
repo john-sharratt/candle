@@ -605,7 +605,7 @@ pub(crate) enum SchedulerRequest {
     /// Drain the query wide-Q window that an ephemeral probe slot
     /// ([`Self::NewEphemeralSequence`]) gathered at its turn's completion — the
     /// interactive projection probe (`POST /v1/substrate/zend/project`). Fire after the
-    /// probe turn's `Done`; returns the belief-domain [`WideQSig`] window
+    /// probe turn's `Done`; returns its signatures and the probe rows
     /// `score_beliefs` consumes (empty if the turn produced none), with the
     /// turn's raw Q when the slot was created to capture it. Nothing was
     /// written to the substrate.
@@ -769,8 +769,8 @@ pub(crate) enum SchedulerRequest {
         calibrations: bool,
         masked: HashSet<StreamId>,
         excluded: HashMap<StreamId, Vec<Range<usize>>>,
-        probes: Vec<Vec<WideQSig>>,
-        /// The fold groups to scan; `None` for every group.
+        probes: Vec<Vec<ProbeRows>>,
+        /// The signed layers to scan; `None` for every layer.
         groups: Option<GroupSet>,
         /// Which of the turns' tokens the card holds for the scan.
         keep: Keep,

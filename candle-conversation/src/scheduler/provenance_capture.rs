@@ -1,122 +1,70 @@
-//! Captures each turn's per-token provenance signature from the Q values on the
-//! device and folds it into the form that is stored.
+//! Captures each turn's per-token signatures from the Q values on the device
+//! (`docs/provenance_selection_v2.md` §9.1), and reads a live window's Q as the
+//! scan's probe rows (§3.2).
 //!
-//! The GPU path packs the sign bits on the device and XOR-folds them on the host,
-//! and it must agree bit for bit with the CPU path, because both produce the
-//! stored signatures. A capture gathers only the stream layers, since a draft
-//! head's K/V describes a speculative continuation and not the conversation's
-//! history. Each token's signature is taken over its real window in each chunk,
-//! so partial-chunk padding never contributes. A geometry the fold cannot express
-//! is reported once per process rather than once per token. Removing a reasoning
-//! span from a signature run shifts the indices after it, which is safe because
-//! the only positional reader reads the user span that lies before it.
+//! The capture kernel writes each token's part at each signed layer; a block the
+//! gap converted gives the parts it saved before its convert. The parts are
+//! assembled on the host with each token's id into its record. A token is
+//! placed by its chunk's real-token window, so partial-chunk padding never
+//! contributes. Removing a reasoning span from a record run shifts the indices
+//! after it, which is safe because the only positional reader reads the user
+//! span that lies before it.
 
 use super::*;
 
-/// Assemble per-token raw wide `sign(Q)` from the GPU-packed sub-band bits
-/// ([`ProvSignPacked`]) and fold each to the compact provenance signature. This
-/// is the on-CPU tail of the GPU fast path in [`Scheduler::gather_wide_sigs`] and
-/// is **bit-identical** to `fold_provenance_checked(WideQSig::from_band(..), fold)`:
-/// a head's `head_dim` sign bits are its `n_palette` sub-band u64s laid down at
-/// global dims `[p*sub_head_dim, (p+1)*sub_head_dim)` — exactly how `from_band`
-/// packs them (bit `i` → word `i/64`, bit `i%64`). Only real tokens (per the
-/// chunk `layout`) are emitted, skipping partial-chunk padding.
-///
-/// `fold` is the model's own derived fold, not the locked constants: it is what
-/// the record will be stamped with, so folding under anything else stores bits
-/// that disagree with their own description.
-pub(super) fn assemble_folded_prov_sigs(
-    packed: &ProvSignPacked,
-    layout: &[(u16, u16, usize)],
-    head_dim: usize,
-    fold: FoldParams,
-) -> Vec<WideQSig> {
-    let chunk = candle_nn::CHUNK_SIZE;
-    let wph = head_dim.div_ceil(64);
-    let n_layers = packed.n_layers;
-    let n_kv_head = packed.n_kv_head;
-    let n_palette = packed.n_palette;
-    let sub = packed.sub_head_dim;
-    let n_blocks = packed.block_indices.len();
-    let n_raw_heads = n_layers * n_kv_head;
-    if wph == 0 || n_raw_heads == 0 || sub == 0 {
-        return Vec::new();
-    }
-    // Checked once, not per token: every token of this capture has the same
-    // `n_raw_heads` and `wph`, so the verdict cannot differ between them. A fold
-    // that cannot fill all three groups would leave two thirds of every
-    // signature zero, and an all-zero group agrees with everything it is scored
-    // against — store nothing rather than that.
-    if !fold_fits(n_raw_heads, wph, fold) {
-        warn_unfoldable_capture(n_raw_heads, fold);
-        return Vec::new();
-    }
+/// The token id a record carries when the turn's tokens and its captured
+/// records do not line up: no token, rather than a wrong one.
+pub(super) const UNKNOWN_TOKEN: u32 = u32::MAX;
 
-    let mut out = Vec::new();
-    for (block_pos, &block_idx) in packed.block_indices.iter().enumerate() {
+/// Every real token's record from a scope's captured parts, in token order:
+/// each block of `parts` placed by its real-token window in `layout`, the
+/// `i`-th real token taking `tokens[i]` as its id — or [`UNKNOWN_TOKEN`] every
+/// one, when `tokens` is not exactly as long as the run.
+pub(super) fn records_of(
+    parts: &ProvSigParts,
+    layout: &[(u16, u16, usize)],
+    tokens: &[u32],
+) -> Vec<SigRecord> {
+    if parts.n_tables != SIG_LAYERS {
+        return Vec::new();
+    }
+    let chunk = candle_nn::CHUNK_SIZE;
+    let mut layer_parts: Vec<[LayerPart; SIG_LAYERS]> = Vec::new();
+    for (block_pos, &block_idx) in parts.block_indices.iter().enumerate() {
         let Some(&(offset, len, _cum)) = layout.get(block_idx) else {
-            continue; // no metadata — can't place this block's tokens
+            continue; // no metadata — its tokens cannot be placed
         };
-        let offset = offset as usize;
-        for j in 0..len as usize {
-            let t = offset + j; // physical token slot within the chunk
-            if t >= chunk {
-                break;
-            }
-            let mut words = vec![0u64; n_raw_heads * wph];
-            for layer in 0..n_layers {
-                for head in 0..n_kv_head {
-                    let hidx = layer * n_kv_head + head;
-                    for p in 0..n_palette {
-                        let warp =
-                            ((layer * n_blocks + block_pos) * n_kv_head + head) * n_palette + p;
-                        let Some(&bits) = packed.packed.get(warp * chunk + t) else {
-                            continue;
-                        };
-                        // Palette p → global head-dims [p*sub, (p+1)*sub); place its
-                        // `sub` bits at that offset within the head's `wph` words,
-                        // splitting across the word boundary if it straddles one.
-                        let bit_off = p * sub;
-                        let w = bit_off / 64;
-                        let sh = bit_off % 64;
-                        if let Some(word) = words.get_mut(hidx * wph + w) {
-                            *word |= bits << sh;
-                        }
-                        if sh + sub > 64 {
-                            if let Some(word) = words.get_mut(hidx * wph + w + 1) {
-                                *word |= bits >> (64 - sh);
-                            }
-                        }
-                    }
-                }
-            }
-            out.push(fold_provenance_fitted(
-                &WideQSig {
-                    n_heads: n_raw_heads as u16,
-                    words,
-                },
-                fold,
-            ));
+        for t in offset as usize..(offset as usize + len as usize).min(chunk) {
+            layer_parts.push(std::array::from_fn(|l| {
+                let b: &[u8; SIG_PART_BYTES] = parts
+                    .part(l, block_pos, t)
+                    .try_into()
+                    .expect("a part is SIG_PART_BYTES");
+                LayerPart::from_bytes(b)
+            }));
         }
     }
-    out
+    let aligned = tokens.len() == layer_parts.len();
+    if !aligned && !tokens.is_empty() {
+        warn_misaligned_tokens(layer_parts.len(), tokens.len());
+    }
+    layer_parts
+        .iter()
+        .enumerate()
+        .map(|(i, p)| assemble(p, if aligned { tokens[i] } else { UNKNOWN_TOKEN }))
+        .collect()
 }
 
-/// One warning per process for a capture geometry the fold cannot express.
-///
-/// Per-token would be one line per token of every turn; per-turn would still be
-/// a flood. The condition is a property of the model's geometry, so it is the
-/// same answer every time and saying it once is saying it.
-pub(super) fn warn_unfoldable_capture(n_raw_heads: usize, fold: FoldParams) {
+/// One warning per process for a capture whose tokens do not line up with its
+/// records — a property of a code path, the same every time it is taken.
+fn warn_misaligned_tokens(records: usize, tokens: usize) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         tracing::warn!(
-            n_raw_heads,
-            heads_per_layer = fold.heads_per_layer,
-            group_sizes = ?fold.group_sizes,
-            "provenance capture refused: the model's fold cannot fill all three \
-             layer-groups from this stack, so no signature is stored. Retrieval \
-             falls back to recency for these turns."
+            records,
+            tokens,
+            "signature capture: the turn's tokens do not line up with its records; \
+             they are stored with no token id"
         );
     });
 }
@@ -140,10 +88,7 @@ pub(super) fn warn_unfoldable_capture(n_raw_heads: usize, fold: FoldParams) {
 /// independently and reads no index at all.
 ///
 /// A free function so the range arithmetic is testable without a scheduler.
-pub(super) fn sigs_without_span(
-    sigs: Vec<WideQSig>,
-    span: std::ops::Range<usize>,
-) -> Vec<WideQSig> {
+pub(super) fn sigs_without_span<T>(sigs: Vec<T>, span: std::ops::Range<usize>) -> Vec<T> {
     let end = span.end.min(sigs.len());
     if span.start >= end {
         return sigs;
@@ -224,92 +169,166 @@ impl Scheduler {
             .collect()
     }
 
-    /// Capture the turn's per-token provenance signature from R16, one [`WideQSig`] per
-    /// REAL token in token order. It walks each chunk's real-token window
-    /// `[offset, offset+len)` from [`provenance_chunk_layout`] — the exact slots attention
-    /// reads — so interior partial chunks (section / glue / reproject boundaries)
-    /// contribute only their real tokens, never their zero padding; the result is 1:1
-    /// aligned with the turn's `Tokens` record. Every token of each block is captured (no
-    /// structural filter; filtering is a query-time concern). Each token's raw all-heads /
-    /// all-layers `sign(Q)` is folded to the compact signature under this model's own
-    /// derived fold (three layer-groups, heads separate) before storing. A block the gap
-    /// quantized contributes the `sign(Q)` bits the gap captured before its convert; a
-    /// block with neither R16 Q nor captured bits contributes nothing.
-    pub(super) fn gather_wide_sigs(
+    /// The turn's signatures over blocks `range`, one [`SigRecord`] per REAL
+    /// token in token order, the `i`-th carrying `tokens[i]` — the turn's token
+    /// ids, 1:1 with its K/V grid. Each chunk's real-token window `[offset,
+    /// offset+len)` from [`provenance_chunk_layout`] — the exact slots
+    /// attention reads — is walked, so interior partial chunks contribute only
+    /// their real tokens, never their padding. A block the gap quantized
+    /// contributes the parts the gap captured before its convert; a block with
+    /// neither R16 Q nor saved parts contributes nothing. Empty when the model
+    /// signs nothing.
+    pub(super) fn gather_sigs(
         &self,
         seq_id: SequenceId,
         range: (usize, usize),
-    ) -> Vec<WideQSig> {
-        // **The STREAM layers, not every KV layer.** A signature is a statement
-        // about the conversation's own history, and a draft head's K/V is not
-        // that — it is the speculative continuation the head proposed. Folding
-        // it in would describe two histories as one, and on the GPU path it did
-        // worse than that: the capture is all-or-nothing across layers, so the
-        // head's disagreeing block set made every turn's signature come back
-        // empty.
-        //
-        // Both paths take the same bound, because they must produce the same
-        // bits — the fold's geometry is `layers × kv_heads`, so a CPU fallback
-        // counting one more layer than the kernel would not be a slower answer
-        // but a different one. And both take the number the FOLD was derived
-        // from, which is the only way that guarantee holds.
-        let n_layers = self.prov_capture_layers.min(self.session.num_layers());
-        let n_kv_head = self.session.n_kv_head();
-        let head_dim = self.session.head_dim();
-        if n_layers == 0 || n_kv_head == 0 || head_dim == 0 || range.1 <= range.0 {
+        tokens: &[u32],
+    ) -> Vec<SigRecord> {
+        if range.1 <= range.0 || self.session.sig_capture().is_none() {
             return Vec::new();
         }
         let seq_off = self.session.sequence_offset(seq_id.0).unwrap_or(0);
         let layout = self.session.provenance_chunk_layout(seq_id.0, seq_off);
-
-        // GPU fast path: read R16 Q + sign + bit-pack on device in ONE launch
-        // across all layers, then D2H only the packed bits (a few KB) and XOR-fold
-        // them here — bit-identical to the CPU path below. Falls through to the CPU
-        // gather on non-CUDA / unsupported geometry / no R16 blocks. Split into
-        // resolve / kernel / assemble so the wave breakdown shows where the
-        // per-scope cost lives (see the `PROV_*_US` accumulators).
         use std::sync::atomic::Ordering::Relaxed;
-        let sub = self.session.prov_sub_head_dim();
-        if sub > 0 {
-            let t_res = Instant::now();
-            let resolved = self
-                .session
-                .resolve_provenance_sources(seq_id.0, Some(range), n_layers)
-                .ok()
-                .flatten();
-            PROV_RESOLVE_US.fetch_add(t_res.elapsed().as_micros() as u64, Relaxed);
-            if let Some(sources) = resolved {
-                let t_run = Instant::now();
-                let packed = self.session.pack_provenance_signs(&sources).ok().flatten();
-                PROV_KERNEL_US.fetch_add(t_run.elapsed().as_micros() as u64, Relaxed);
-                if let Some(ps) = packed {
-                    let t_asm = Instant::now();
-                    let sigs = assemble_folded_prov_sigs(&ps, &layout, head_dim, self.prov_fold);
-                    PROV_ASSEMBLE_US.fetch_add(t_asm.elapsed().as_micros() as u64, Relaxed);
-                    PROV_PATH_GPU.fetch_add(1, Relaxed);
-                    return sigs;
+        let t_res = Instant::now();
+        let resolved = self
+            .session
+            .resolve_provenance_sources(seq_id.0, Some(range));
+        PROV_RESOLVE_US.fetch_add(t_res.elapsed().as_micros() as u64, Relaxed);
+        let sources = match resolved {
+            Ok(Some(s)) => s,
+            Ok(None) => return Vec::new(),
+            Err(e) => {
+                tracing::warn!("signature capture: resolving the blocks failed: {e}");
+                return Vec::new();
+            }
+        };
+        let t_run = Instant::now();
+        let parts = self.session.capture_sig_parts(&sources);
+        PROV_KERNEL_US.fetch_add(t_run.elapsed().as_micros() as u64, Relaxed);
+        match parts {
+            Ok(parts) => {
+                let t_asm = Instant::now();
+                let sigs = records_of(&parts, &layout, tokens);
+                PROV_ASSEMBLE_US.fetch_add(t_asm.elapsed().as_micros() as u64, Relaxed);
+                PROV_CAPTURES.fetch_add(1, Relaxed);
+                sigs
+            }
+            Err(e) => {
+                tracing::warn!("signature capture: the capture failed: {e}");
+                Vec::new()
+            }
+        }
+    }
+
+    /// A live window's probe rows over blocks `range`, one per REAL token in
+    /// token order (`docs/provenance_selection_v2.md` §3.2): the Q at the
+    /// signed layers as int8, read in place from a block's R16 bands while it
+    /// has them, and a converted block's stored values from the parts the gap
+    /// saved. Empty when the model signs nothing.
+    pub(super) fn gather_probe_rows(
+        &self,
+        seq_id: SequenceId,
+        range: (usize, usize),
+    ) -> Vec<ProbeRows> {
+        let Some(params) = self.sig_params.as_ref() else {
+            return Vec::new();
+        };
+        let Device::Cuda(dev) = self.model.device() else {
+            return Vec::new();
+        };
+        if range.1 <= range.0 {
+            return Vec::new();
+        }
+        let seq_off = self.session.sequence_offset(seq_id.0).unwrap_or(0);
+        let layout = self.session.provenance_chunk_layout(seq_id.0, seq_off);
+        let sources = match self
+            .session
+            .resolve_provenance_sources(seq_id.0, Some(range))
+        {
+            Ok(Some(s)) => s,
+            _ => return Vec::new(),
+        };
+        // Blocks whose Q every signed layer still holds are read live; the
+        // rest go through their records.
+        let n_blocks = sources.blocks.len();
+        let live: Vec<bool> = (0..n_blocks)
+            .map(|b| {
+                sources
+                    .layers
+                    .iter()
+                    .all(|l| matches!(l[b], ProvSource::Q(_)))
+            })
+            .collect();
+        let live_blocks: Vec<usize> = (0..n_blocks).filter(|&b| live[b]).collect();
+        let mut jobs = Vec::new();
+        let mut job_block = Vec::new();
+        for (pos, &b) in live_blocks.iter().enumerate() {
+            for (l, layer) in sources.layers.iter().enumerate() {
+                if let ProvSource::Q(ptrs) = &layer[b] {
+                    jobs.push(CaptureJob {
+                        layer: l,
+                        q_ptrs: ptrs.clone(),
+                    });
+                    job_block.push(pos);
                 }
             }
         }
-
-        // Once per capture, not per token — same shape for every token here.
-        if !fold_fits(n_layers * n_kv_head, head_dim.div_ceil(64), self.prov_fold) {
-            warn_unfoldable_capture(n_layers * n_kv_head, self.prov_fold);
-            return Vec::new();
+        let live_rows = match probe_rows_of(
+            dev,
+            params,
+            &jobs,
+            &job_block,
+            live_blocks.len(),
+            ProbeValue::Q,
+        ) {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::warn!("probe rows: reading the live Q failed: {e}");
+                return Vec::new();
+            }
+        };
+        let stored = if live.iter().all(|&l| l) {
+            None
+        } else {
+            match self.session.capture_sig_parts(&sources) {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    tracing::warn!("probe rows: capturing the converted blocks failed: {e}");
+                    return Vec::new();
+                }
+            }
+        };
+        let chunk = candle_nn::CHUNK_SIZE;
+        let mut out = Vec::new();
+        let mut live_pos = 0usize;
+        for (b, &block_idx) in sources.blocks.iter().enumerate() {
+            let Some(&(offset, len, _)) = layout.get(block_idx) else {
+                if live[b] {
+                    live_pos += 1;
+                }
+                continue;
+            };
+            let window = offset as usize..(offset as usize + len as usize).min(chunk);
+            if live[b] {
+                for t in window {
+                    out.push(live_rows[live_pos * chunk + t].clone());
+                }
+                live_pos += 1;
+            } else if let Some(parts) = &stored {
+                for t in window {
+                    let layer_parts: [LayerPart; SIG_LAYERS] = std::array::from_fn(|l| {
+                        let bytes: &[u8; SIG_PART_BYTES] = parts
+                            .part(l, b, t)
+                            .try_into()
+                            .expect("a part is SIG_PART_BYTES");
+                        LayerPart::from_bytes(bytes)
+                    });
+                    out.push(stored_rows(params, &assemble(&layer_parts, UNKNOWN_TOKEN)));
+                }
+            }
         }
-        let bands = self.raw_bands(seq_id, range, n_layers);
-        if !bands.is_empty() {
-            PROV_PATH_CPU.fetch_add(1, Relaxed);
-        }
-        // Fold the raw all-heads/all-layers sign(Q) into the compact provenance
-        // signature (three layer-groups, per-layer stagger, heads separate)
-        // before storing — 16× smaller than the full wide-Q, and what the z-score
-        // late-fusion retrieval scores. See docs §23. Same fold as the GPU path
-        // above, and the same fold the record is stamped with.
-        bands
-            .iter()
-            .map(|(q, _)| fold_provenance_fitted(&WideQSig::from_band(q, head_dim), self.prov_fold))
-            .collect()
+        out
     }
 
     /// Every real token's raw R16 Q and K over blocks `range`, one band each a

@@ -47,6 +47,21 @@ impl ProvenanceLayerIndices {
     }
 }
 
+/// The capture layers of a stack whose layers `attention` marks, layer by
+/// layer: `(first, step)` as [`ModelCoreProperties::capture_first`] reads
+/// them. `(0, 1)` when no layer attends.
+pub fn capture_spacing(attention: impl IntoIterator<Item = bool>) -> (usize, usize) {
+    let mut at = attention
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, a)| a.then_some(i));
+    match (at.next(), at.next()) {
+        (Some(a), Some(b)) => (a, b - a),
+        (Some(a), None) => (a, 1),
+        _ => (0, 1),
+    }
+}
+
 /// Static model properties that are cheap to copy and independent of any inference session.
 ///
 /// Captured once (before the model moves to the scheduler thread) via
@@ -77,6 +92,16 @@ pub struct ModelCoreProperties {
     /// `[n − 2, 1, 1]` over this, so passing transformer depth on a hybrid
     /// would size the lower group for layers that contribute nothing.
     pub provenance_capture_layers: usize,
+    /// The model layer index of capture layer 0, and the step between capture
+    /// layers: capture layer `i` is model layer `capture_first + i ·
+    /// capture_step`. 0 and 1 on a uniform transformer; on a hybrid, its
+    /// attention layers, which come at a fixed interval.
+    pub capture_first: usize,
+    /// See [`Self::capture_first`].
+    pub capture_step: usize,
+    /// Rotary pairs a head has, in the kernels' half-split order: pair `i` is
+    /// dims `i` and `i + head_dim / 2`. `head_dim / 2` when every dim rotates.
+    pub rotary_pairs: usize,
     /// Whether this model can compute K/V for tokens inserted **mid-sequence**
     /// — a glue island the projection reserves a gap chunk for.
     ///
@@ -106,4 +131,21 @@ pub struct ModelCoreProperties {
     /// question where a `&dyn` model is in hand; this carries it to code that
     /// only has the copied properties.
     pub carries_recurrent_state: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::capture_spacing;
+
+    /// **A hybrid's capture layers are its attention layers, at their
+    /// interval**; a uniform stack's are every layer; a stack with one
+    /// attention layer steps by one from it, and one with none from zero.
+    #[test]
+    fn capture_spacing_reads_the_attention_layers() {
+        let hybrid = (0..48).map(|i| (i + 1) % 4 == 0);
+        assert_eq!(capture_spacing(hybrid), (3, 4));
+        assert_eq!(capture_spacing([true; 8]), (0, 1));
+        assert_eq!(capture_spacing([false, false, true]), (2, 1));
+        assert_eq!(capture_spacing([false; 4]), (0, 1));
+    }
 }

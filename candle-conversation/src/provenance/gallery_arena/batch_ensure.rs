@@ -218,17 +218,8 @@ impl GalleryArena {
                 parts.push((t, part));
                 rest = tail;
             }
-            let (gw, wpt) = (self.gw, self.wpt);
             parts.into_par_iter().for_each(|(t, part)| {
-                transpose_turn(
-                    wanted[t.at].sigs,
-                    &t.mask,
-                    gw,
-                    wpt,
-                    groups,
-                    stride_words,
-                    part,
-                );
+                transpose_turn(wanted[t.at].sigs, &t.mask, groups, stride_words, part);
             });
         }
         let prepared = t_host.elapsed();
@@ -317,34 +308,17 @@ impl GalleryArena {
     }
 }
 
-/// One turn's kept tokens into its slice of the batch's buffer: a stored
-/// window of the arena's width straight from its words, anything else through
-/// its decoded signatures.
+/// One turn's kept tokens into its slice of the batch's buffer, from its
+/// records' bytes — a stored window's read straight from the log, without a
+/// record a token.
 fn transpose_turn(
     sigs: TurnSigs<'_>,
     mask: &KeepMask,
-    gw: usize,
-    wpt: usize,
     groups: GroupSet,
     stride_words: usize,
     out: &mut [u64],
 ) {
-    match sigs {
-        TurnSigs::Encoded(w) if w.width() == wpt => {
-            let words = w.words();
-            transpose_into(words.chunks_exact(wpt), mask, gw, groups, stride_words, out);
-        }
-        _ => sigs.with_decoded(|decoded| {
-            transpose_into(
-                decoded.iter().map(|s| s.words.as_slice()),
-                mask,
-                gw,
-                groups,
-                stride_words,
-                out,
-            );
-        }),
-    }
+    transpose_into(&sigs.record_bytes(), mask, groups, stride_words, out);
 }
 
 #[cfg(test)]
@@ -354,13 +328,15 @@ mod tests {
     use super::*;
     use crate::card_alone::cuda_alone;
     use crate::persistence::content_hash::turn_stream_id;
-    use crate::provenance::{encode_wide_sigs, SigWindow, WideQSig};
+    use crate::provenance::sig_v2::{encode_history, models::qwen4exp, SigRecord, SIG_BYTES};
+    use crate::provenance::SigWindow;
 
-    fn sig(fill: u64) -> WideQSig {
-        WideQSig {
-            n_heads: 12,
-            words: (0..24).map(|w| fill + w as u64).collect(),
-        }
+    fn sig(fill: u32) -> SigRecord {
+        SigRecord(std::array::from_fn(|b| (fill as usize * 31 + b) as u8))
+    }
+
+    fn bytes(sigs: &[SigRecord]) -> Vec<u8> {
+        sigs.iter().flat_map(|s| s.0).collect()
     }
 
     fn sid(n: u32) -> StreamId {
@@ -379,13 +355,14 @@ mod tests {
             return;
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
+        let arena = GalleryArena::new(&device).unwrap();
         let all = GroupSet::all(3);
         let two = GroupSet::default().with(2);
-        let t0: Vec<WideQSig> = (0..10).map(|t| sig(1_000 + 100 * t)).collect();
-        let t1: Vec<WideQSig> = (0..70).map(|t| sig(50_000 + 100 * t)).collect();
-        let t2: Vec<WideQSig> = (0..33).map(|t| sig(900_000 + 100 * t)).collect();
-        let window = SigWindow::new(Arc::from(encode_wide_sigs(&t2))).unwrap();
+        let t0: Vec<SigRecord> = (0..10).map(|t| sig(1_000 + t)).collect();
+        let t1: Vec<SigRecord> = (0..70).map(|t| sig(2_000 + t)).collect();
+        let t2: Vec<SigRecord> = (0..33).map(|t| sig(3_000 + t)).collect();
+        let window = SigWindow::new(Arc::from(encode_history(&qwen4exp::params(), &t2))).unwrap();
+        assert_eq!(bytes(&t2).len(), 33 * SIG_BYTES);
         arena
             .ensure_resident(sid(0), &t0, 10, Holder::Shared, all, Keep::All)
             .unwrap();
@@ -419,9 +396,10 @@ mod tests {
             let rt = res.get(&sid(n as u32)).unwrap();
             assert_eq!(rt.pinned, 1, "turn {n} pinned once");
             assert_eq!((rt.run.addrs(), rt.run_id), (e.addrs.clone(), e.run_id));
-            let pw = page_words(8, groups);
+            let pw = page_words(groups);
             let stride = rt.run.slots[0].stride() / 8;
-            let expect = transpose_to_pages(sigs, &KeepMask::all(sigs.len()), 8, groups, stride);
+            let expect =
+                transpose_to_pages(&bytes(sigs), &KeepMask::all(sigs.len()), groups, stride);
             for (p, slot) in rt.run.slots.iter().enumerate() {
                 assert_eq!(
                     page_io::read_page(&device, slot, pw).unwrap(),

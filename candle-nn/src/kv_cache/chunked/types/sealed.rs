@@ -57,32 +57,37 @@ pub struct SealedChunk {
     /// not-yet-promoted chunk); the host serializer builds per-forward scratch
     /// heads instead. See [`super::meta_pool`].
     pub meta: Option<MetaGid>,
-    /// The block's provenance `sign(Q)` bits, captured from its R16 bands by the
-    /// gap quantize before its convert replaced them ([`QSign`]). `None` while
-    /// the bands are R16 — Q is read from them — or when nothing captured it.
-    pub q_sign: Option<QSign>,
+    /// The block's signature layer parts, captured from its R16 bands by the
+    /// gap quantize before its convert replaced them ([`SigParts`]). `None`
+    /// while the bands are R16 — Q is read from them — on a layer that is not
+    /// signed, or when nothing captured them.
+    pub sig_parts: Option<SigParts>,
 }
 
-/// A block's packed provenance `sign(Q)` bits, one layer's worth: `n_kv_head ×
-/// N_PALETTE` warps of `CHUNK_SIZE` words, `[(head * N_PALETTE + palette) *
-/// CHUNK_SIZE + slot]`, each word bit `d` set iff Q dim `d` of that sub-band is
-/// non-negative — the sign-pack kernel's output for the block, as the
-/// provenance gather would have computed it from the R16 bands.
+/// A block's signature layer parts on one signed layer
+/// (`docs/provenance_selection_v2.md` §9.1): `CHUNK_SIZE` parts of
+/// [`SIG_PART_BYTES`], slot by slot — each slot's signs and levels at the
+/// layer, and its heads' RMS — as the capture kernel writes them from the R16
+/// bands.
 ///
 /// **Q lives inside the R16 K band**, so a block converted to a quantized
-/// format has no Q to read. The gap captures the bits first and the chunk
+/// format has no Q to read. The gap captures the parts first and the chunk
 /// carries them — through snapshots, re-injection and compaction — to the seal
 /// and the reprojection probe that read them.
-pub type QSign = Arc<Vec<u64>>;
+pub type SigParts = Arc<Vec<u8>>;
 
-/// Where one block's provenance `sign(Q)` comes from, for one layer.
+/// Bytes of one slot's signature layer part: 64 of signs, 16 of levels, the
+/// two heads' RMS as f32.
+pub const SIG_PART_BYTES: usize = 88;
+
+/// Where one block's signature layer parts come from, for one signed layer.
 #[derive(Clone, Debug)]
 pub enum ProvSource {
     /// The block's K is R16 and GPU-backed: the Q band base addresses,
-    /// `[head][palette]`, for the sign-pack kernel to read.
+    /// `[head][palette]`, for the capture kernel to read.
     Q(Vec<i64>),
-    /// The block was converted after the gap captured its signs.
-    Signed(QSign),
+    /// The block was converted after the gap captured its parts.
+    Signed(SigParts),
 }
 
 impl SealedChunk {
@@ -163,7 +168,7 @@ impl SealedChunk {
             v_fmt: Arc::new(Vec::new()),
             byte_size: 0,
             meta: None,
-            q_sign: None,
+            sig_parts: None,
         }
     }
 }

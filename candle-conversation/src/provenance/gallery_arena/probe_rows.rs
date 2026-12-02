@@ -25,8 +25,9 @@ struct Row {
     vote: Box<[f32]>,
 }
 
-/// The rows kept for one index, keyed by the probe token's words.
-pub(super) struct ProbeRows {
+/// The rows kept for one index, keyed by the probe token's int8 rows at the
+/// launch's layers, read as words.
+pub(super) struct RowCache {
     rows: HashMap<Box<[u64]>, Row>,
     /// Values per row (`n_groups × n_segments`).
     width: usize,
@@ -39,7 +40,7 @@ pub(super) struct ProbeRows {
 /// tokens — several turns' worth of probes.
 const ROW_BYTES: usize = 64 << 20;
 
-impl ProbeRows {
+impl RowCache {
     /// An empty cache for rows of `width` values.
     pub(super) fn new(width: usize) -> Self {
         Self {
@@ -109,7 +110,7 @@ impl ProbeRows {
 
 #[cfg(test)]
 mod tests {
-    use super::ProbeRows;
+    use super::RowCache;
 
     /// Two-word tokens, rows of three values.
     const WPT: usize = 2;
@@ -127,7 +128,7 @@ mod tests {
     /// scored are asked for, each once.
     #[test]
     fn a_probe_is_assembled_from_the_rows_of_its_tokens() {
-        let mut cache = ProbeRows::new(3);
+        let mut cache = RowCache::new(3);
         let first = [[1, 1], [2, 2]];
         let (case, vote) = rows_for(&first, 10);
         cache.insert(&[&first[0], &first[1]], &case, &vote);
@@ -151,7 +152,7 @@ mod tests {
     /// A token with no row assembles nothing rather than a short output.
     #[test]
     fn a_token_without_a_row_assembles_nothing() {
-        let cache = ProbeRows::new(3);
+        let cache = RowCache::new(3);
         assert!(cache.assemble(&[4, 4], WPT).is_none());
         assert!(cache.assemble(&[], WPT).unwrap().0.is_empty());
     }
@@ -162,7 +163,7 @@ mod tests {
     /// assembles once the launch's rows are in.
     #[test]
     fn a_full_cache_starts_over_and_scores_the_whole_probe() {
-        let mut cache = ProbeRows::new(3);
+        let mut cache = RowCache::new(3);
         cache.cap = 2;
         let a = [[1, 1], [2, 2]];
         let (case, vote) = rows_for(&a, 0);

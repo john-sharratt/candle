@@ -1,4 +1,4 @@
-//! A paged VRAM arena for the wide-Q provenance gallery, keeping each turn's folded
+//! A paged VRAM arena for the provenance gallery, keeping each turn's version-2
 //! signatures resident on the GPU between reprojections.
 //!
 //! A turn's tokens occupy fixed-size pages, each one a slot in the device
@@ -48,7 +48,7 @@ pub use groups::GroupSet;
 pub use held_merge::split_rows;
 pub use held_scan::{HeldScan, ScanAnswer, ScanReply};
 pub use holder::{Holder, HolderKind};
-pub use pages::{page_words, pages_for, transpose_to_pages, PAGE_TOKENS};
+pub use pages::{page_words, pages_for, transpose_to_pages, GROUP_WORDS, PAGE_TOKENS};
 pub use scan::{PagedSegment, PagedWindow};
 pub use scan_plan::ScanPlan;
 pub use token_stats::TokenStats;
@@ -57,7 +57,7 @@ pub use turn_sigs::TurnSigs;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use std::result::Result as StdResult;
@@ -71,6 +71,7 @@ use candle_nn::kv_cache::{
 
 use crate::persistence::streams::StreamId;
 
+use super::sig_v2::SIG_LAYERS;
 use dedup::Dedup;
 use eviction::{index_cache_budget, index_cache_evictions, past_keep, preloads_on, Resident};
 use lease::IndexLease;
@@ -105,11 +106,6 @@ pub struct GalleryArena {
     /// The least host cost of an upload per page byte, microseconds, as `f64`
     /// bits (`evict::fold_upload`).
     upload_us_per_byte: AtomicU64,
-    /// This arena's device tensor capabilities `(b1 BMMA, INT8 IMMA)`, queried
-    /// once on first scan. Cached PER ARENA (not per process) so heterogeneous
-    /// multi-GPU setups — e.g. mixed Ada/Blackwell — resolve each arena's
-    /// backend ladder against its own device.
-    tensor_caps: OnceLock<(bool, bool)>,
     /// Device bytes the cached indices may hold together
     /// ([`index_cache_budget`] of this arena's card).
     index_cache_bytes: u64,
@@ -152,10 +148,6 @@ pub struct GalleryArena {
     /// The dedup overlay: the codebook and every turn's mask.
     dedup: Dedup,
     device: Device,
-    wpt: usize,
-    n_groups: usize,
-    /// Words a token holds per fold group.
-    gw: usize,
 }
 
 mod accounting;

@@ -118,6 +118,9 @@ pub mod seal_gather;
 #[cfg(test)]
 mod selection_batches;
 mod sequence_ops;
+/// The version-2 signature capture: which layers are signed, and the launch
+/// that reads a block's signature layer parts from its R16 Q.
+pub mod sig_capture;
 mod size_class;
 #[cfg(feature = "cuda")]
 pub(crate) mod slot_state_arena;
@@ -208,13 +211,15 @@ pub use migrate_flight::{
     try_hold_chunk_locations, try_migrate_flight, HeldChunks, LocationFreeze, LocationHold,
     MigrateFlight,
 };
+pub use sig_capture::SigCapture;
 pub use size_class::{
     all_kv_formats, class_for_format, class_for_payload, elems_per_chunk, payload_bytes,
     payload_bytes_for_tag, SizeClass, GID_STRIDE, LADDER,
 };
 pub use types::{ChunkMeta, CHUNK_SIZE};
 pub use types::{
-    DetachedChunks, LiveChunkRef, ProvSource, QSign, SealedChunk, SealedSequence, WriterTail,
+    DetachedChunks, LiveChunkRef, ProvSource, SealedChunk, SealedSequence, SigParts, WriterTail,
+    SIG_PART_BYTES,
 };
 #[cfg(feature = "cuda")]
 pub use warm_lift::{lift_warm_to_gpu, LiftSplit, WarmLiftRing, WarmLifted};

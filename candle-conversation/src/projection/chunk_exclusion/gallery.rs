@@ -137,13 +137,8 @@ impl GalleryView {
         }
     }
 
-    /// The signature width the galleries hold — what a question's tokens must
-    /// match to be scanned; `None` with no gallery.
-    pub(crate) fn width(&self) -> Option<usize> {
-        self.content
-            .iter()
-            .chain(&self.calibration)
-            .map(|s| s.sig.width())
-            .next()
+    /// Whether the galleries hold no stream at all.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.content.is_empty() && self.calibration.is_empty()
     }
 }

@@ -134,7 +134,7 @@ impl ChunkedKvBacking {
                         // Fork shares the source chunk's GIDs (Arc bump), so its
                         // resident record's pointers stay valid — share it too.
                         meta: cw.meta.clone(),
-                        q_sign: cw.q_sign.clone(),
+                        sig_parts: cw.sig_parts.clone(),
                     }
                 })
                 .collect();
@@ -189,10 +189,10 @@ impl ChunkedKvBacking {
             };
             // A verbatim R16 copy carries Q with it; a source whose Q is already
             // gone hands its captured bits on, which describe the same tokens.
-            let source_q_sign = state.sequences[source_batch]
+            let source_sig_parts = state.sequences[source_batch]
                 .as_ref()
                 .and_then(|s| s.chunk_at(last_blk))
-                .and_then(|cw| cw.q_sign.clone());
+                .and_then(|cw| cw.sig_parts.clone());
             // The copy stands where the source block stood, hole and all.
             let source_lead = state.sequences[source_batch]
                 .as_ref()
@@ -365,7 +365,7 @@ impl ChunkedKvBacking {
                     // CoW partial: freshly-allocated GIDs (copied data) → no
                     // resident record; falls back to per-forward scratch heads.
                     meta: None,
-                    q_sign: source_q_sign,
+                    sig_parts: source_sig_parts,
                 });
         }
 

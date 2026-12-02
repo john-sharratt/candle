@@ -160,8 +160,8 @@ impl Conversation {
         &self,
         schema: &Schema,
         target: ProjectionTarget,
-        probe: &[WideQSig],
-        probe_q: Option<&[WideQSig]>,
+        probe: &[ProbeRows],
+        probe_q: Option<&[ProbeRows]>,
         observe: Observe<'_>,
         arena: Option<&dyn BeliefArena>,
     ) -> (ProjectionScores, Vec<(GroupId, Vec<(TurnKey, f32)>)>) {

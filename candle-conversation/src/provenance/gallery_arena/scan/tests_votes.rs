@@ -3,9 +3,9 @@
 //!
 //! Votes gated and tallied on the host give the scan's own result, bit for bit. A
 //! deduped scan equals the raw scan of the tokens it keeps. A scan of only the
-//! weighed groups equals the full scan on every backend, from narrower pages. A
-//! launch failure's stage and error code decode exactly. The wide turn-group scan
-//! is an ignored benchmark, timed per backend.
+//! weighed layers equals the full scan, from narrower pages. The statistics mode
+//! equals the CPU reference. A launch failure's stage and error code decode
+//! exactly. The wide turn-group scan is an ignored benchmark.
 
 use super::*;
 
@@ -22,10 +22,21 @@ pub(super) mod tests {
 
     use crate::card_alone::cuda_alone;
     use crate::persistence::content_hash::turn_stream_id;
-
     use crate::projection::TimelineId;
+    use crate::provenance::sig_v2::fixtures::{seeded_record, seeded_rows};
+    use crate::provenance::sig_v2::record::SIGNS_AT;
+    use crate::provenance::SigRecord;
 
-    use super::super::tests_support::tests::{host_stats, rand_sig, sig};
+    use super::super::tests_support::tests::{host_stats, probe, turn, xorshift};
+
+    /// Bytes of one signed layer's region in a page: 32 tokens × 10 words.
+    const REGION: u64 = 2560;
+
+    fn bits(v: &[Vec<f32>]) -> Vec<Vec<u32>> {
+        v.iter()
+            .map(|p| p.iter().map(|x| x.to_bits()).collect())
+            .collect()
+    }
 
     /// The launchers' `-(stage * 1000 + cudaError)` codes, decoded exactly —
     /// and a bare `-cudaError`, which names no stage.
@@ -49,11 +60,11 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
-        let a: Vec<WideQSig> = (0..5).map(|t| sig(0x1000 + t)).collect();
-        let b: Vec<WideQSig> = (0..40).map(|t| sig(0x3000 + t)).collect();
-        let c: Vec<WideQSig> = (0..7).map(|t| sig(0x5000 + t)).collect();
-        fn window(sid: u64, turn: &Vec<WideQSig>, case: usize) -> PagedWindow<'_> {
+        let arena = GalleryArena::new(&device).unwrap();
+        let a = turn(0x1000, 5);
+        let b = turn(0x3000, 40);
+        let c = turn(0x5000, 7);
+        fn window(sid: u64, turn: &Vec<SigRecord>, case: usize) -> PagedWindow<'_> {
             PagedWindow {
                 sid: turn_stream_id(sid, 0),
                 fingerprint: sid,
@@ -81,8 +92,8 @@ pub(super) mod tests {
                 law: VoteLaw::SINGLE,
             },
         ];
-        let p0 = vec![sig(0x1001), sig(0x3000 + 30), sig(0xBEEF)];
-        let p1 = vec![sig(0x5003), sig(0x1004)];
+        let p0 = probe(&[0x1001, 0x3000 + 30, 0xBEEF]);
+        let p1 = probe(&[0x5003, 0x1004]);
         let probes = [p0.as_slice(), p1.as_slice()];
         let weights = [0.5f32, 1.0, 2.0];
 
@@ -101,11 +112,6 @@ pub(super) mod tests {
             &[VoteLaw::SINGLE, VoteLaw::SINGLE],
         );
         let weighted = arena.scan_weighted(&segs, &probes, &weights).unwrap();
-        let bits = |v: &[Vec<f32>]| {
-            v.iter()
-                .map(|p| p.iter().map(|x| x.to_bits()).collect::<Vec<u32>>())
-                .collect::<Vec<_>>()
-        };
         assert_eq!(bits(&tallied), bits(&weighted));
         assert!(
             weighted.iter().flatten().any(|&v| v != 0.0),
@@ -114,11 +120,11 @@ pub(super) mod tests {
     }
 
     /// **A deduped scan is the raw scan of the tokens it keeps, bit for bit.**
-    /// Two turns of near duplicates — three base signatures each, each token
-    /// one of them, every fifth with a bit flipped — scanned keeping the first of each
-    /// code, against a fresh arena scanning every token of windows cut to the
-    /// kept runs. The deduped turns hold fewer pages; a reader keeping every
-    /// token then widens them, and scans as the raw arena does.
+    /// Two turns of near duplicates — three base records each, each token one
+    /// of them, every fifth with a sign bit flipped — scanned keeping the first
+    /// of each code, against a fresh arena scanning every token of windows cut
+    /// to the kept runs. The deduped turns hold fewer pages; a reader keeping
+    /// every token then widens them, and scans as the raw arena does.
     #[test]
     fn a_deduped_scan_is_the_raw_scan_of_its_kept_tokens() {
         let device = match cuda_alone(0) {
@@ -126,22 +132,21 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let mut rng = 0xDEDD_0B5E_u64;
-        let bases: Vec<WideQSig> = (0..6).map(|_| rand_sig(&mut rng)).collect();
-        // Every fifth token one bit off its base; the rest repeat it exactly,
-        // so whatever the codes, a turn holds tokens sharing one.
+        let bases: Vec<SigRecord> = (0..6).map(|i| seeded_record(0xDEDD + i)).collect();
+        // Every fifth token one sign bit off its base; the rest repeat it
+        // exactly, so whatever the codes, a turn holds tokens sharing one.
         let near = |i: usize, from: usize| {
             let mut s = bases[from + i % 3].clone();
             if i.is_multiple_of(5) {
-                s.words[i % 24] ^= 1 << (i % 64);
+                s.0[SIGNS_AT + i % 192] ^= 1 << (i % 8);
             }
             s
         };
-        let leak = |n: usize, from: usize| -> &'static [WideQSig] {
+        let leak = |n: usize, from: usize| -> &'static [SigRecord] {
             Box::leak((0..n).map(|i| near(i, from)).collect::<Box<[_]>>())
         };
         let (a, b) = (leak(90, 0), leak(50, 3));
-        let turns: [(u64, &'static [WideQSig]); 2] = [(81, a), (82, b)];
+        let turns: [(u64, &'static [SigRecord]); 2] = [(81, a), (82, b)];
         let segment = |keep: Keep, windows: Vec<PagedWindow<'static>>| PagedSegment {
             windows,
             n_cases: 2,
@@ -150,7 +155,7 @@ pub(super) mod tests {
             keep,
             law: VoteLaw::SINGLE,
         };
-        let whole = |a: &'static [WideQSig], b: &'static [WideQSig]| {
+        let whole = |a: &'static [SigRecord], b: &'static [SigRecord]| {
             [(81u64, a, 0usize), (82, b, 1)]
                 .into_iter()
                 .map(|(sid, t, case)| PagedWindow {
@@ -163,15 +168,12 @@ pub(super) mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let probe: Vec<WideQSig> = (0..12).map(|i| near(i * 7, 3 * (i % 2))).collect();
+        let probe: Vec<ProbeRows> = (0..12u64)
+            .map(|i| seeded_rows(0xDEDD + 3 * (i % 2) + i % 3))
+            .collect();
         let weights: &[f32] = &[1.0, 1.0, 1.0];
-        let bits = |v: &[Vec<f32>]| {
-            v.iter()
-                .map(|p| p.iter().map(|x| x.to_bits()).collect::<Vec<u32>>())
-                .collect::<Vec<_>>()
-        };
 
-        let deduped = GalleryArena::new(&device, 24, 3).unwrap();
+        let deduped = GalleryArena::new(&device).unwrap();
         let one = Keep::FirstPerCode(1);
         let got = deduped
             .scan_weighted(&[segment(one, whole(a, b))], &[probe.as_slice()], weights)
@@ -214,7 +216,7 @@ pub(super) mod tests {
                 s = e;
             }
         }
-        let raw = GalleryArena::new(&device, 24, 3).unwrap();
+        let raw = GalleryArena::new(&device).unwrap();
         let want = raw
             .scan_weighted(&[segment(Keep::All, cut)], &[probe.as_slice()], weights)
             .unwrap();
@@ -223,7 +225,7 @@ pub(super) mod tests {
             |arena: &GalleryArena| arena.resident_runs().iter().map(|r| r.bytes).sum::<u64>();
         assert_eq!(
             pages(&deduped),
-            kept_pages * 6144,
+            kept_pages * 3 * REGION,
             "pages hold the kept tokens"
         );
         assert!(kept_pages < 5, "90 + 50 tokens are 5 pages raw");
@@ -237,7 +239,7 @@ pub(super) mod tests {
             .scan_weighted(&every(), &[probe.as_slice()], weights)
             .unwrap();
         assert_eq!(bits(&full), bits(&raw_full));
-        assert_eq!(pages(&deduped), 5 * 6144);
+        assert_eq!(pages(&deduped), 5 * 3 * REGION);
         // And a deduped reader of turns held whole still scans only its own
         // kept tokens.
         let again = deduped
@@ -261,8 +263,8 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
-        let a: Vec<WideQSig> = (0..20).map(|t| sig(0xD00 + t)).collect();
+        let arena = GalleryArena::new(&device).unwrap();
+        let a = turn(0xD00, 20);
         let own = Holder::Conversation(TimelineId::from_raw(12).unwrap());
         let segment = |holder| {
             vec![PagedSegment {
@@ -282,7 +284,7 @@ pub(super) mod tests {
             }]
         };
         let holder_now = || arena.resident_runs()[0].holder;
-        let probe = vec![sig(0xD00 + 4)];
+        let probe = probe(&[0xD00 + 4]);
         arena
             .scan_weighted(&segment(own), &[probe.as_slice()], &[])
             .unwrap();
@@ -297,12 +299,12 @@ pub(super) mod tests {
         assert_eq!(holder_now(), Holder::Shared);
     }
 
-    /// **A scan of only the weighed groups is the full scan, bit for bit.**
+    /// **A scan of only the weighed layers is the full scan, bit for bit.**
     /// Two files' content weighed `[0, 1, 1]` and a calibration turn weighed
-    /// `[0, 0, 1]`, one launch — on pages holding only those groups (the
-    /// calibration's group 1 read from the zero page), against an arena whose
-    /// pages hold all three. Every backend the card has must give identical
-    /// votes, and the narrow pages are a third and two thirds smaller.
+    /// `[0, 0, 1]`, one launch — on pages holding only those layers (the
+    /// calibration's layer 1 read from the zero page), against an arena whose
+    /// pages hold all three. The narrow pages are a third and two thirds
+    /// smaller.
     #[test]
     fn a_scan_of_the_weighed_groups_is_the_full_scan() {
         let device = match cuda_alone(0) {
@@ -310,13 +312,12 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let mut rng = 0x6A1E_5EED_u64;
-        let a: Vec<WideQSig> = (0..70).map(|_| rand_sig(&mut rng)).collect();
-        let b: Vec<WideQSig> = (0..33).map(|_| rand_sig(&mut rng)).collect();
-        let c: Vec<WideQSig> = (0..9).map(|_| rand_sig(&mut rng)).collect();
+        let a = turn(0x6A00, 70);
+        let b = turn(0x6B00, 33);
+        let c = turn(0x6C00, 9);
         let content = GroupSet::default().with(1).with(2);
         let calibration = GroupSet::default().with(2);
-        fn w(sid: u64, turn: &[WideQSig], case: usize) -> PagedWindow<'_> {
+        fn w(sid: u64, turn: &[SigRecord], case: usize) -> PagedWindow<'_> {
             PagedWindow {
                 sid: turn_stream_id(sid, 0),
                 fingerprint: sid,
@@ -347,22 +348,17 @@ pub(super) mod tests {
             ]
         };
         let weights: [&[f32]; 2] = [&[0.0, 1.0, 1.0], &[0.0, 0.0, 1.0]];
-        let probe: Vec<WideQSig> = (0..20)
+        let probe: Vec<ProbeRows> = (0..20u64)
             .map(|i| {
                 if i % 4 == 0 {
-                    a[i * 3].clone()
+                    seeded_rows(0x6A00 + i * 3)
                 } else {
-                    rand_sig(&mut rng)
+                    seeded_rows(0x7000 + i)
                 }
             })
             .collect();
-        let narrow = GalleryArena::new(&device, 24, 3).unwrap();
-        let full = GalleryArena::new(&device, 24, 3).unwrap();
-        let bits = |v: &[Vec<f32>]| {
-            v.iter()
-                .map(|p| p.iter().map(|x| x.to_bits()).collect::<Vec<u32>>())
-                .collect::<Vec<_>>()
-        };
+        let narrow = GalleryArena::new(&device).unwrap();
+        let full = GalleryArena::new(&device).unwrap();
         let want = full
             .scan_segment_weighted(
                 &segments(GroupSet::all(3), GroupSet::all(3)),
@@ -371,27 +367,14 @@ pub(super) mod tests {
             )
             .unwrap();
         assert!(want[0].iter().any(|&v| v != 0.0), "nothing scored");
-        let narrow_segments = segments(content, calibration);
         let got = narrow
-            .scan_segment_weighted(&narrow_segments, &[probe.as_slice()], &weights)
+            .scan_segment_weighted(
+                &segments(content, calibration),
+                &[probe.as_slice()],
+                &weights,
+            )
             .unwrap();
-        assert_eq!(bits(&got), bits(&want), "auto backend");
-        let (has_bmma, has_imma) = narrow.tensor_caps();
-        let forced: Vec<Option<PagedBackend>> = [
-            Some(PagedBackend::Scalar),
-            has_bmma.then_some(PagedBackend::Bmma),
-            has_imma.then_some(PagedBackend::Imma),
-        ]
-        .into_iter()
-        .flatten()
-        .map(Some)
-        .collect();
-        for force in forced {
-            let got = narrow
-                .scan_weighted_impl(&narrow_segments, &[probe.as_slice()], &weights, force)
-                .unwrap();
-            assert_eq!(bits(&got), bits(&want), "{force:?}");
-        }
+        assert_eq!(bits(&got), bits(&want));
         let bytes_of = |arena: &GalleryArena, sid: u64| {
             arena
                 .resident_runs()
@@ -399,13 +382,13 @@ pub(super) mod tests {
                 .find(|r| r.sid == turn_stream_id(sid, 0))
                 .map(|r| r.bytes)
         };
-        // 70 tokens are 3 pages: 3 × 4 KiB holding groups 1–2, 3 × 6 KiB all.
-        assert_eq!(bytes_of(&narrow, 91), Some(3 * 4096));
-        assert_eq!(bytes_of(&full, 91), Some(3 * 6144));
+        // 70 tokens are 3 pages: 3 regions of layers 1–2, 3 of all three.
+        assert_eq!(bytes_of(&narrow, 91), Some(3 * 2 * REGION));
+        assert_eq!(bytes_of(&full, 91), Some(3 * 3 * REGION));
         assert_eq!(
             bytes_of(&narrow, 93),
-            Some(2048),
-            "the calibration holds group 2"
+            Some(REGION),
+            "the calibration holds layer 2"
         );
         // A read weighing all three widens the narrow turn, and its scan agrees.
         let wide = narrow
@@ -416,33 +399,84 @@ pub(super) mod tests {
             )
             .unwrap();
         assert_eq!(bits(&wide), bits(&want));
-        assert_eq!(bytes_of(&narrow, 93), Some(6144), "widened to every group");
+        assert_eq!(
+            bytes_of(&narrow, 93),
+            Some(3 * REGION),
+            "widened to every layer"
+        );
     }
 
-    /// **The statistics mode writes, on every backend, what the definitions
-    /// give.** Five segments — empty cases, cases supplied in descending
-    /// order, an out-of-range case that is not scanned — against probes of 1,
-    /// 9 and 70 tokens: every (token, group, segment) row equals the host's
-    /// statistics, its cases global; the segments' `n` are the tokens each
-    /// scanned; and the auto ladder, the scalar kernel and each tensor backend
-    /// the card has write identical rows.
+    /// **A segment weighing no layer reads nothing, and the scan beside it is
+    /// its own.** Two segments in one launch, the first weighed zero at every
+    /// layer: its cases score zero, none of its turns is made resident, and
+    /// the second votes bit for bit as it does in a launch of its own.
     #[test]
-    fn the_statistics_mode_is_the_host_reference_on_every_backend() {
+    fn a_segment_weighing_no_layer_reads_nothing() {
         let device = match cuda_alone(0) {
             Some(d) => d,
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
-        let (has_bmma, has_imma) = arena.tensor_caps();
-        let mut rng = 0x0005_7A75_u64;
+        let arena = GalleryArena::new(&device).unwrap();
+        let a = turn(0x7A00, 40);
+        let b = turn(0x7B00, 20);
+        fn segment(sid: u64, turn: &[SigRecord], groups: GroupSet) -> PagedSegment<'_> {
+            PagedSegment {
+                windows: vec![PagedWindow {
+                    sid: turn_stream_id(sid, 0),
+                    fingerprint: sid,
+                    turn: turn.into(),
+                    start: 0,
+                    end: turn.len(),
+                    case: 0,
+                }],
+                n_cases: 1,
+                holder: Holder::Shared,
+                groups,
+                keep: Keep::All,
+                law: VoteLaw::SINGLE,
+            }
+        }
+        let probe = probe(&[0x7A03, 0x7B05, 0x7B07]);
+        let segs = [
+            segment(71, &a, GroupSet::default()),
+            segment(72, &b, GroupSet::all(3)),
+        ];
+        let got = arena
+            .scan_segment_weighted(&segs, &[probe.as_slice()], &[&[0.0; 3], &[]])
+            .unwrap();
+        assert_eq!(got[0][0], 0.0, "the unweighed segment scores nothing");
+        assert!(got[0][1] > 0.0, "the weighed one scores");
+        assert!(
+            !arena
+                .resident_runs()
+                .iter()
+                .any(|r| r.sid == turn_stream_id(71, 0)),
+            "nothing is resident for a segment that reads nothing"
+        );
+        let alone = GalleryArena::new(&device)
+            .unwrap()
+            .scan_weighted(&segs[1..], &[probe.as_slice()], &[])
+            .unwrap();
+        assert_eq!(bits(&got)[0][1], bits(&alone)[0][0]);
+    }
+
+    /// **The statistics mode writes what the reference gives.** Five segments —
+    /// empty cases, cases supplied in descending order, an out-of-range case
+    /// that is not scanned — against probes of 1, 9 and 70 tokens: every
+    /// (token, layer, segment) row equals the host's statistics, its cases
+    /// global; and the segments' `n` are the tokens each scanned.
+    #[test]
+    fn the_statistics_mode_is_the_host_reference() {
+        let device = match cuda_alone(0) {
+            Some(d) => d,
+            None => return,
+        };
+        let _pool = gallery_pool();
+        let arena = GalleryArena::new(&device).unwrap();
         let lens = [1usize, 7, 32, 33, 65, 100];
-        let turns: Vec<Vec<WideQSig>> = (0..18)
-            .map(|i| {
-                (0..lens[i % lens.len()])
-                    .map(|_| rand_sig(&mut rng))
-                    .collect()
-            })
+        let turns: Vec<Vec<SigRecord>> = (0..18)
+            .map(|i| turn(0x57A7_0000 + i as u64 * 1_000, lens[i % lens.len()]))
             .collect();
         let segs: Vec<PagedSegment> = (0..5usize)
             .map(|s| {
@@ -480,15 +514,20 @@ pub(super) mod tests {
                 }
             })
             .collect();
-        let probes: Vec<Vec<WideQSig>> = [1usize, 9, 70]
+        let mut rng = 0x0005_7A75_u64;
+        let probes: Vec<Vec<ProbeRows>> = [1usize, 9, 70]
             .iter()
-            .map(|&n| (0..n).map(|_| rand_sig(&mut rng)).collect())
+            .map(|&n| {
+                (0..n)
+                    .map(|_| seeded_rows(xorshift(&mut rng) >> 16))
+                    .collect()
+            })
             .collect();
-        let probe_refs: Vec<&[WideQSig]> = probes.iter().map(Vec::as_slice).collect();
+        let probe_refs: Vec<&[ProbeRows]> = probes.iter().map(Vec::as_slice).collect();
 
-        let auto = arena.scan_stats(&segs, &probe_refs).unwrap();
-        assert_eq!(auto.per_probe, vec![1, 9, 70]);
-        assert_eq!(auto.groups, vec![0, 1, 2]);
+        let got = arena.scan_stats(&segs, &probe_refs).unwrap();
+        assert_eq!(got.per_probe, vec![1, 9, 70]);
+        assert_eq!(got.groups, vec![0, 1, 2]);
         let scanned: Vec<u64> = segs
             .iter()
             .map(|s| {
@@ -499,37 +538,28 @@ pub(super) mod tests {
                     .sum()
             })
             .collect();
-        assert_eq!(auto.seg_tokens, scanned);
-        let all: Vec<&WideQSig> = probes.iter().flatten().collect();
+        assert_eq!(got.seg_tokens, scanned);
+        let all: Vec<&ProbeRows> = probes.iter().flatten().collect();
         for (t, q) in all.iter().enumerate() {
-            for g in 0..3 {
+            for l in 0..3 {
                 let mut base = 0i32;
                 for (s, seg) in segs.iter().enumerate() {
                     assert_eq!(
-                        auto.row(t, g, s),
-                        Some(&host_stats(q, g, seg, base)),
-                        "token {t} group {g} segment {s}"
+                        got.row(t, l, s),
+                        Some(&host_stats(q, l, seg, base)),
+                        "token {t} layer {l} segment {s}"
                     );
                     base += seg.n_cases as i32;
                 }
             }
         }
-        let on = |b| arena.scan_stats_on(&segs, &probe_refs, Some(b)).unwrap();
-        assert_eq!(on(PagedBackend::Scalar), auto, "scalar vs auto");
-        if has_bmma {
-            assert_eq!(on(PagedBackend::Bmma), auto, "BMMA vs auto");
-        }
-        if has_imma {
-            assert_eq!(on(PagedBackend::Imma), auto, "IMMA vs auto");
-        }
     }
 
-    /// **The live reprojection's widest scan, timed per backend.** The shape a
-    /// turn group took in zend on `.5` (2026-10-17): 8.08 M index tokens over 9
-    /// segments and 1,041 cases, scored for 66 fresh probe tokens — 16–23 ms a
-    /// launch, the largest single cost in a reprojection — and for a seal's
-    /// whole turn. Fresh probes each repetition, so the row cache never answers.
-    /// Run with the card otherwise idle:
+    /// **The live reprojection's widest scan, timed.** The shape a turn group
+    /// took in zend on `.5` (2026-10-17): 8.08 M index tokens over 9 segments
+    /// and 1,041 cases, scored for fresh probe tokens and for a seal's whole
+    /// turn. Fresh probes each repetition, so the row cache never answers. Run
+    /// with the card otherwise idle:
     ///
     /// `cargo test --release -p candle-conversation --lib bench_wide_turn_group_scan -- --ignored --nocapture`
     #[test]
@@ -537,12 +567,12 @@ pub(super) mod tests {
     fn bench_wide_turn_group_scan() {
         let device = cuda_alone(0).expect("a CUDA card");
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
+        let arena = GalleryArena::new(&device).unwrap();
         let mut rng = 0xBE_4C11_0017_u64;
         // ~1 M distinct tokens: more than L2, as the resident corpus is.
         const TURN_TOKENS: usize = 512;
-        let turns: Vec<Vec<WideQSig>> = (0..2_048)
-            .map(|_| (0..TURN_TOKENS).map(|_| rand_sig(&mut rng)).collect())
+        let turns: Vec<Vec<SigRecord>> = (0..2_048u64)
+            .map(|i| turn(i * TURN_TOKENS as u64, TURN_TOKENS))
             .collect();
         let top_8 = VoteLaw {
             top_k: 8,
@@ -563,15 +593,6 @@ pub(super) mod tests {
             ("1 x 6678, one vote", 1, 6_678, 1, VoteLaw::SINGLE),
             ("1 x 6678, top-8", 1, 6_678, 1, top_8),
         ];
-        let (has_bmma, has_imma) = arena.tensor_caps();
-        let mut backends: Vec<&str> = Vec::new();
-        if has_bmma {
-            backends.push("bmma");
-        }
-        if has_imma {
-            backends.push("imma");
-        }
-        backends.push("auto");
         for (shape, n_segments, n_cases, per_case, law) in shapes {
             let mut next = 0usize;
             let segs: Vec<PagedSegment> = (0..n_segments)
@@ -602,30 +623,26 @@ pub(super) mod tests {
                 })
                 .collect();
             let tokens = n_segments * n_cases * per_case * TURN_TOKENS;
-            let scan = |name: &str, probe: &[WideQSig]| match name {
-                "bmma" => arena.scan_weighted_bmma(&segs, &[probe], &[]),
-                "imma" => arena.scan_weighted_imma(&segs, &[probe], &[]),
-                _ => arena.scan_weighted(&segs, &[probe], &[]),
+            let fresh = |n: usize, rng: &mut u64| -> Vec<ProbeRows> {
+                (0..n).map(|_| seeded_rows(xorshift(rng) >> 16)).collect()
             };
             println!("{shape}: {tokens} index tokens");
             // A live reprojection's launch carries the few tokens decoded since
-            // the last (`ProbeRows`): 1–64 is its common case.
+            // the last: 1–64 is its common case.
             for probe_tokens in [1usize, 6, 16, 32, 66, 256, 1_024] {
-                for name in &backends {
-                    // The first scan builds the index and uploads the pages.
-                    let warm: Vec<WideQSig> =
-                        (0..probe_tokens).map(|_| rand_sig(&mut rng)).collect();
-                    scan(name, &warm).unwrap();
-                    let mut best = f64::MAX;
-                    for _ in 0..5 {
-                        let probe: Vec<WideQSig> =
-                            (0..probe_tokens).map(|_| rand_sig(&mut rng)).collect();
-                        let t = Instant::now();
-                        scan(name, &probe).unwrap();
-                        best = best.min(t.elapsed().as_secs_f64() * 1e3);
-                    }
-                    println!("  {name:>5} probe {probe_tokens:>5}: {best:8.2} ms");
+                // The first scan builds the index and uploads the pages.
+                let warm = fresh(probe_tokens, &mut rng);
+                arena.scan_weighted(&segs, &[warm.as_slice()], &[]).unwrap();
+                let mut best = f64::MAX;
+                for _ in 0..5 {
+                    let probe = fresh(probe_tokens, &mut rng);
+                    let t = Instant::now();
+                    arena
+                        .scan_weighted(&segs, &[probe.as_slice()], &[])
+                        .unwrap();
+                    best = best.min(t.elapsed().as_secs_f64() * 1e3);
                 }
+                println!("  probe {probe_tokens:>5}: {best:8.2} ms");
             }
         }
     }

@@ -18,6 +18,10 @@ pub(super) mod tests {
 
     use crate::persistence::SubstratePersistence;
 
+    use crate::provenance::sig_v2::fixtures::{history, record};
+
+    use crate::provenance::SigRecord;
+
     use crate::substrate::Substrate;
 
     use super::super::tests_support::tests::{sealed_log, snapshot_payload, tmp_dir};
@@ -360,7 +364,6 @@ pub(super) mod tests {
     /// had before the move, so a resident gallery uploads nothing again.
     #[test]
     fn located_signatures_and_events_relocate_byte_for_byte() {
-        use crate::provenance::{encode_wide_sigs, WideQSig};
         use crate::substrate::Located;
 
         let dir = tmp_dir("located_sig_reloc");
@@ -380,13 +383,8 @@ pub(super) mod tests {
             tags: Vec::new(),
         });
         let sid = decl.stream_id();
-        let window: Vec<WideQSig> = (0..5u64)
-            .map(|t| WideQSig {
-                n_heads: 12,
-                words: (0..24).map(|w| t * 1_000 + w).collect(),
-            })
-            .collect();
-        let sigs = encode_wide_sigs(&window);
+        let window: Vec<SigRecord> = (1..=5u8).map(record).collect();
+        let sigs = history(&window);
         let events: Vec<u8> = (0..1_300u32).map(|i| (i % 211) as u8).collect();
         {
             let mut sp = SubstratePersistence::open_in(&dir).unwrap();
@@ -509,7 +507,6 @@ pub(super) mod tests {
     /// it dead (2026-11-23).
     #[test]
     fn a_relocated_window_is_carried_by_the_next_compaction_too() {
-        use crate::provenance::{encode_wide_sigs, WideQSig};
         use crate::substrate::Located;
 
         let dir = tmp_dir("located_sig_reloc_twice");
@@ -529,13 +526,8 @@ pub(super) mod tests {
             tags: Vec::new(),
         });
         let sid = decl.stream_id();
-        let window: Vec<WideQSig> = (0..5u64)
-            .map(|t| WideQSig {
-                n_heads: 12,
-                words: (0..24).map(|w| t * 1_000 + w).collect(),
-            })
-            .collect();
-        let sigs = encode_wide_sigs(&window);
+        let window: Vec<SigRecord> = (1..=5u8).map(record).collect();
+        let sigs = history(&window);
         let events: Vec<u8> = (0..1_300u32).map(|i| (i % 211) as u8).collect();
         {
             let mut sp = SubstratePersistence::open_in(&dir).unwrap();

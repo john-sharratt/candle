@@ -56,7 +56,7 @@ impl Conversation {
         &self,
         kinds: &[&GroupSchema],
         kind: &GroupSchema,
-        probes: &[Vec<WideQSig>],
+        probes: &[Vec<ProbeRows>],
         exclude: &[Option<StreamId>],
         arena: Option<&dyn BeliefArena>,
     ) -> (Vec<SampledSection>, Vec<Vec<SectionScore>>, usize) {
@@ -90,7 +90,7 @@ impl Conversation {
         if scans.is_empty() || probes.is_empty() {
             return (sections, Vec::new(), 0);
         }
-        let raws = |scans: &[FileScan], probes: &[&[WideQSig]]| -> Vec<Vec<f32>> {
+        let raws = |scans: &[FileScan], probes: &[&[ProbeRows]]| -> Vec<Vec<f32>> {
             scan_file_scans(
                 scans,
                 kind,
@@ -116,7 +116,7 @@ impl Conversation {
             .filter(|&i| exclude.get(i).copied().flatten().is_none())
             .collect();
         if !shared.is_empty() {
-            let refs: Vec<&[WideQSig]> = shared.iter().map(|&i| probes[i].as_slice()).collect();
+            let refs: Vec<&[ProbeRows]> = shared.iter().map(|&i| probes[i].as_slice()).collect();
             for (&i, raw) in shared.iter().zip(raws(&scans, &refs)) {
                 raw_of[i] = raw;
             }

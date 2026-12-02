@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 // (`src/simple/quantized_dispatcher.cu` — the seal-time quantize/select
 // kernels — compiles in its own group under the bit-exact mirror contract
 // flags; see the `quantize_dispatch` group below.)
-const SIMPLE_KERNELS: [&str; 76] = [
+const SIMPLE_KERNELS: [&str; 75] = [
     "src/api.cu", // FFI wrapper functions for all simple kernels
     "src/simple/nvtx.cu",
     "src/simple/tensor_assert.cu",
@@ -35,7 +35,6 @@ const SIMPLE_KERNELS: [&str; 76] = [
     "src/simple/gather_rows.cu",
     "src/simple/embed_gather_dequant.cu",
     "src/simple/image_rope_rows.cu",
-    "src/simple/prov_sign_pack.cu",
     "src/simple/prov_sig_layer.cu",
     "src/simple/prov_probe_rows.cu",
     "src/simple/kv_migrate.cu",
@@ -204,15 +203,11 @@ const FLASH_KERNELS: [&str; 25] = [
     "src/dit-attn/dit_attn_int8.cu",
 ];
 
-/// Provenance BDP scan — the scalar backend, the b1 tensor-core (BMMA) backend
-/// (sm_75..sm_89), and the INT8 tensor-core (IMMA) backend (sm_80+, incl.
-/// Blackwell). All compile with the sampling args (fast-math): the scan result
-/// is a relevance ranking, and the backends share `bdp_vote.cuh` so their float
-/// finalize is one code path.
-const PROVENANCE_KERNELS: [&str; 7] = [
-    "src/provenance/bdp_scan.cu",
-    "src/provenance/bdp_bmma.cu",
-    "src/provenance/bdp_imma.cu",
+/// The version-2 provenance kernels (INT8 tensor cores, sm_80+ incl.
+/// Blackwell): the paged scan, its per-head passes, and the phase locks' pair
+/// matrix and runs. All compile with the sampling args (fast-math): the scan
+/// result is a relevance ranking.
+const PROVENANCE_KERNELS: [&str; 4] = [
     "src/provenance/bdp_v2.cu",
     "src/provenance/bdp_v2_heads.cu",
     "src/provenance/bdp_v2_pairs.cu",

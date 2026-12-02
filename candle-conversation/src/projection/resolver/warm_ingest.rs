@@ -292,13 +292,13 @@ impl Conversation {
             // A handful of self-probes: each scores against ALL the file's
             // exchanges and teaches every one but its own, so this caps the warm
             // cost. Only those are decoded.
-            let sigs: Vec<(u64, u32, Vec<WideQSig>)> = (0..count)
+            let sigs: Vec<(u64, u32, Vec<ProbeRows>)> = (0..count)
                 .filter_map(|i| {
                     let sid = turn_stream_id(tl.raw(), i);
                     sub.wide_sig_window(sid).map(|w| (sid.0, i, w))
                 })
                 .take(WARM_INGEST_PROBES_PER_TIMELINE)
-                .map(|(source, i, w)| (source, i, w.decode()))
+                .map(|(source, i, w)| (source, i, stored_probe(&w.decode())))
                 .collect();
             let (files, _) = assemble_file_scans(&sub, vec![tl]);
             (sigs, files)
@@ -306,7 +306,7 @@ impl Conversation {
         let Some(file) = files.first().filter(|f| f.n_slots > 1) else {
             return;
         };
-        let probes: Vec<(u64, u32, &[WideQSig])> = sigs
+        let probes: Vec<(u64, u32, &[ProbeRows])> = sigs
             .iter()
             .filter(|(_, _, sig)| !sig.is_empty())
             .map(|(source, i, sig)| (*source, *i, sig.as_slice()))
@@ -337,7 +337,7 @@ impl Conversation {
                 Some(slot) => vec![file.without_exchange(*slot)],
                 None => files.clone(),
             };
-            let probe_refs: Vec<&[WideQSig]> = at.iter().map(|&p| probes[p].2).collect();
+            let probe_refs: Vec<&[ProbeRows]> = at.iter().map(|&p| probes[p].2).collect();
             let out = scan_file_scans(
                 &without,
                 group,

@@ -368,7 +368,7 @@ pub fn dequantize_sealed_in_place(
                 byte_size,
                 meta: None,
                 // F16 bands hold no Q either: the source's capture stands.
-                q_sign: src.q_sign.clone(),
+                sig_parts: src.sig_parts.clone(),
             },
         );
         float_keys.push((seq_idx, chunk_idx));

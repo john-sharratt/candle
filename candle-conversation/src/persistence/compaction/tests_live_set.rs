@@ -14,6 +14,7 @@ pub(super) mod tests {
     use super::*;
 
     use crate::persistence::identity::RecordIdentity;
+    use crate::provenance::sig_v2::fixtures::{history, record as sig_record};
 
     use crate::persistence::log_file::{read_record_at, LogSource, MemLog, SUPERBLOCK_SIZE};
 
@@ -396,10 +397,7 @@ pub(super) mod tests {
             RecordType::WideQSig,
             live_sid,
             0,
-            &crate::provenance::encode_wide_sigs(&[crate::provenance::WideQSig::from_band(
-                &vec![1.0f32; 4 * 128],
-                128,
-            )]),
+            &history(&[sig_record(1)]),
         ));
         // Per-timeline metadata. `ConvState` is emitted only for a state that
         // differs from an untouched one, so archive this one and give it a

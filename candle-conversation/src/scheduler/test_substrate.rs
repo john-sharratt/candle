@@ -6,7 +6,8 @@ use std::path::Path;
 use crate::persistence::content_hash::turn_stream_id;
 use crate::persistence::SubstratePersistence;
 use crate::projection::{Builder, Conversation, ProjectionTarget, TimelineId};
-use crate::provenance::{encode_wide_sigs, WideQSig};
+use crate::provenance::sig_v2::fixtures::{history, record};
+use crate::provenance::SigRecord;
 use crate::substrate::{Substrate, TurnPartWrite};
 use crate::turn::Role;
 
@@ -48,14 +49,6 @@ layers:
         selection: { kind: top_k, k: 2 }
 "#;
 
-/// A folded 12-head signature, every word `fill`.
-pub(super) fn sig(fill: u64) -> WideQSig {
-    WideQSig {
-        n_heads: 12,
-        words: vec![fill; 24],
-    }
-}
-
 /// A fresh substrate under `dir`.
 pub(super) fn open(dir: &Path) -> Conversation {
     let mut substrate = Substrate::new();
@@ -69,7 +62,7 @@ pub(super) fn open(dir: &Path) -> Conversation {
 pub(super) fn record_turns(
     conv: &Conversation,
     builder: &Builder,
-    turns: &[(&[&str], u64, usize)],
+    turns: &[(&[&str], u8, usize)],
 ) -> ProjectionTarget {
     let layer = builder.id_for_layer("mem").unwrap();
     let group = builder.id_for_group("clusters").unwrap();
@@ -88,12 +81,9 @@ pub(super) fn record_turns(
                 |seqs| Ok(seqs.to_vec()),
             )
             .expect("record_turn");
-        let window: Vec<WideQSig> = (0..len).map(|_| sig(fill)).collect();
-        conv.persist_wide_q_sigs(
-            turn_stream_id(timeline.raw(), idx.0),
-            &encode_wide_sigs(&window),
-        )
-        .expect("persist sigs");
+        let window: Vec<SigRecord> = (0..len).map(|_| record(fill)).collect();
+        conv.persist_wide_q_sigs(turn_stream_id(timeline.raw(), idx.0), &history(&window))
+            .expect("persist sigs");
     }
     ProjectionTarget {
         layer,

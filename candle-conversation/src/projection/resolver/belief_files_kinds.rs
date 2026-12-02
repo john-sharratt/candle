@@ -29,8 +29,8 @@ impl Conversation {
     pub fn score_belief_files(
         &self,
         kinds: &[&GroupSchema],
-        probe: &[WideQSig],
-        probe_q: Option<&[WideQSig]>,
+        probe: &[ProbeRows],
+        probe_q: Option<&[ProbeRows]>,
         observe: Observe<'_>,
         arena: Option<&dyn BeliefArena>,
     ) -> Vec<(GroupId, Vec<FreshSection>)> {
@@ -75,8 +75,8 @@ impl Conversation {
         kind: &GroupSchema,
         files: &[FileScan],
         of: &HashMap<SectionKey, (FileKey, &str)>,
-        probe: &[WideQSig],
-        probe_q: Option<&[WideQSig]>,
+        probe: &[ProbeRows],
+        probe_q: Option<&[ProbeRows]>,
         observe: Observe<'_>,
         arena: Option<&dyn BeliefArena>,
     ) -> Vec<FreshSection> {

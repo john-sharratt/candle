@@ -22,6 +22,7 @@ use rayon::prelude::*;
 
 use crate::persistence::streams::StreamId;
 
+use super::turn_sigs::SIGN_WORDS_PER_TOKEN;
 use super::TurnSigs;
 
 /// Which of a turn's tokens a reader has the gallery hold.
@@ -78,20 +79,22 @@ struct CachedMask {
 /// The arena's overlay state: its codebook, trained once, and every turn's
 /// mask under each keep a reader asks for, computed once per content.
 pub(super) struct Dedup {
-    width: usize,
     book: Mutex<Option<Arc<Codebook>>>,
     masks: Mutex<HashMap<(StreamId, Keep), CachedMask>>,
 }
 
 impl Dedup {
-    /// Overlay state for `width`-word signatures.
-    pub(super) fn new(width: usize) -> Self {
+    /// Overlay state, naming tokens by their signs
+    /// ([`SIGN_WORDS_PER_TOKEN`] words).
+    pub(super) fn new() -> Self {
         Self {
-            width,
             book: Mutex::new(None),
             masks: Mutex::new(HashMap::new()),
         }
     }
+
+    /// Words a token is named by.
+    const WIDTH: usize = SIGN_WORDS_PER_TOKEN;
 
     /// The codebook, trained from `turns` if there is none yet: every
     /// `k`-th turn whole, `k` spreading the sample over all of them, up to
@@ -107,19 +110,24 @@ impl Dedup {
         let every = (total / TRAIN_POINTS).max(1);
         let mut points: Vec<u64> = Vec::new();
         for turn in turns.iter().step_by(every) {
-            if points.len() / self.width >= TRAIN_POINTS {
+            if points.len() / Self::WIDTH >= TRAIN_POINTS {
                 break;
             }
-            points.extend(turn.words(self.width));
+            points.extend(turn.sign_words());
         }
-        points.truncate(TRAIN_POINTS * self.width);
+        points.truncate(TRAIN_POINTS * Self::WIDTH);
         let trained = Arc::new(Codebook::train(
-            &points, self.width, COARSE, FINE, ITERATIONS, SEED,
+            &points,
+            Self::WIDTH,
+            COARSE,
+            FINE,
+            ITERATIONS,
+            SEED,
         ));
         tracing::info!(
             target: "candle_conversation::provenance::gallery_arena",
             turns = turns.len(),
-            points = points.len() / self.width,
+            points = points.len() / Self::WIDTH,
             took_ms = t0.elapsed().as_millis() as u64,
             "trained the gallery dedup codebook"
         );
@@ -144,7 +152,7 @@ impl Dedup {
             return m;
         }
         let mask = Arc::new(KeepMask::first_per_code(
-            &book.codes(&sigs.words(self.width)),
+            &book.codes(&sigs.sign_words()),
             per_code as usize,
         ));
         self.masks.lock().unwrap_or_else(|e| e.into_inner()).insert(
@@ -217,13 +225,10 @@ impl Dedup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provenance::WideQSig;
+    use crate::provenance::sig_v2::{SigRecord, SIG_BYTES};
 
-    fn sig(fill: u64) -> WideQSig {
-        WideQSig {
-            n_heads: 1,
-            words: vec![fill; 2],
-        }
+    fn sig(fill: u8) -> SigRecord {
+        SigRecord([fill; SIG_BYTES])
     }
 
     /// **All covers everything; more per code covers fewer**, and the union
@@ -243,8 +248,8 @@ mod tests {
     /// cached mask, a new fingerprint recomputes, and `All` keeps every token.
     #[test]
     fn masks_keep_the_first_of_each_code_once_per_content() {
-        let dedup = Dedup::new(2);
-        let sigs = vec![sig(0), sig(0), sig(u64::MAX), sig(0), sig(u64::MAX)];
+        let dedup = Dedup::new();
+        let sigs = vec![sig(0), sig(0), sig(0xFF), sig(0), sig(0xFF)];
         let turn = TurnSigs::from(&sigs);
         let book = dedup.book_from(&[turn]);
         assert!(Arc::ptr_eq(&book, &dedup.book_from(&[])), "trained once");

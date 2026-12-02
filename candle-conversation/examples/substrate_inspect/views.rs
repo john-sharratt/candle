@@ -6,6 +6,8 @@
 //! with content address and KV fingerprint, and `tokens` decoded.
 
 use super::*;
+use candle_conversation::provenance::sig_v2::record::SIGNS_AT;
+use candle_conversation::provenance::sig_v2::{decode_records, SIG_BYTES};
 
 // ── Views ───────────────────────────────────────────────────────────────────
 
@@ -139,19 +141,27 @@ pub(super) fn identity_text(id: &RecordIdentity) -> String {
     format!("{:x}/{}@{gen}.{}.{}", id.origin, id.oseq, id.epoch, id.hlc)
 }
 
-/// Summarise a turn's stored wide-Q signature window for the stream listing:
-/// `wsig=<tokens>tok×<heads>h pop=<mean set bits>/<total bits>`. The mean popcount
-/// should sit near half the total bits — that's the signal the signs are real.
+/// Summarise a turn's stored signature history for the stream listing:
+/// `wsig=<tokens>tok pop=<mean set sign bits>/<sign bits>`. The mean popcount
+/// should sit near half the sign bits — that's the signal the signs are real.
 pub(super) fn wide_sig_summary(bytes: Option<&[u8]>) -> String {
     match bytes {
         None => "wsig=n".to_string(),
-        Some(b) => match candle_conversation::provenance::decode_wide_sigs(b) {
-            Some(w) if !w.is_empty() => {
+        Some(b) => match decode_records(b) {
+            Ok(w) if !w.is_empty() => {
                 let toks = w.len();
-                let heads = w[0].n_heads as usize;
-                let total_bits = heads * w[0].words_per_head() * 64;
-                let mean_pop = w.iter().map(|s| s.popcount() as f64).sum::<f64>() / toks as f64;
-                format!("wsig={toks}tok×{heads}h pop={mean_pop:.0}/{total_bits}")
+                let total_bits = (SIG_BYTES - SIGNS_AT) * 8;
+                let mean_pop = w
+                    .iter()
+                    .map(|s| {
+                        s.0[SIGNS_AT..]
+                            .iter()
+                            .map(|b| b.count_ones() as f64)
+                            .sum::<f64>()
+                    })
+                    .sum::<f64>()
+                    / toks as f64;
+                format!("wsig={toks}tok pop={mean_pop:.0}/{total_bits}")
             }
             _ => "wsig=bad".to_string(),
         },

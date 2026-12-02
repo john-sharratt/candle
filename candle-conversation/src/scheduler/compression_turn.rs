@@ -655,14 +655,14 @@ impl Scheduler {
                 return;
             }
         };
-        // Capture the node's wide per-token `sign(Q)` while the slot is still
-        // live — the re-prefill's K/V is freshly R16 here, exactly as at a
-        // normal turn seal. The whole slot is the marker-framed turn
-        // (`reprojection: None`), so the range is 1:1 with the Tokens record.
-        // Live seal (code-read roundtrip summary turns) — count it for the GUI's
-        // sealing phase, timing the dominant sig-gather cost.
+        // Capture the node's signatures while the slot is still live — the
+        // re-prefill's K/V is freshly R16 here, exactly as at a normal turn
+        // seal. The whole slot is the marker-framed turn (`reprojection:
+        // None`), so the range is 1:1 with the Tokens record. Live seal
+        // (code-read roundtrip summary turns) — count it for the GUI's sealing
+        // phase, timing the dominant sig-gather cost.
         let t_sig = Instant::now();
-        let wide_sigs = self.gather_wide_sigs(slot, (0, block_count));
+        let wide_sigs = self.gather_sigs(slot, (0, block_count), &pending.token_ids);
         self.wave_stats
             .add_seal(0, t_sig.elapsed().as_micros() as u64, 0);
         // The slice holds RAII `ChunkGid` clones, so the K/V survives the free.
@@ -730,15 +730,11 @@ impl Scheduler {
         // unrecoverable from the substrate (only its K/V chunks survive).
         let stream_id = turn_stream_id(timeline.raw(), idx.0);
         conversation.enqueue_tokens(stream_id, persist_token_ids.clone());
-        // Persist the node's wide-Q signature under the same stream — the
-        // gallery entry a provenance scan matches against the summary. Stamped
-        // with this process's fold like every other capture: an unstamped record
-        // reads back with group sizes `0`, which the read path treats as "not
-        // stated" and scores without checking, so a summary node written under
-        // one geometry would be compared against turns written under another.
-        if !wide_sigs.is_empty() {
-            conversation
-                .enqueue_wide_q_sigs(stream_id, encode_wide_sigs_with(&wide_sigs, self.prov_fold));
+        // Persist the node's signatures under the same stream — the gallery
+        // entry a provenance scan matches against the summary — stamped with
+        // this process's parameters like every other capture.
+        if let (Some(params), false) = (&self.sig_params, wide_sigs.is_empty()) {
+            conversation.enqueue_wide_q_sigs(stream_id, encode_history(params, &wide_sigs));
         }
         // Synthesize + persist the node's projection event: the mandatory
         // provenance linkage naming the node itself and the turns it covers

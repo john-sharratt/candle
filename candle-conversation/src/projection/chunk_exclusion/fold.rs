@@ -20,7 +20,8 @@ use crate::provenance::chunk_exclusion::records::{CutRecord, Entry};
 use crate::provenance::chunk_exclusion::sample::{bottom_k, SAMPLE};
 use crate::provenance::chunk_exclusion::stats::{EntryStats, FileId};
 use crate::provenance::gallery_arena::BeliefArena;
-use crate::provenance::{WideQSig, FOLD_GROUPS};
+use crate::provenance::sig_v2::stored_probe;
+use crate::provenance::{ProbeRows, SIG_LAYERS};
 
 /// The share of the sample's entries that may wait on a rescan before one
 /// runs: a rescan pass reads the whole gallery, so it is batched.
@@ -30,9 +31,9 @@ pub(crate) const RESCAN_SHARE: f64 = 0.02;
 #[derive(Clone, Debug)]
 pub(crate) struct SampleQuestion {
     pub owner: FileId,
-    /// Its full-width tokens, as scanned.
-    pub tokens: Vec<WideQSig>,
-    /// Per competition, token major, fold group minor.
+    /// Its tokens as probe rows, as scanned.
+    pub tokens: Vec<ProbeRows>,
+    /// Per competition, token major, signed layer minor.
     pub entries: [Vec<Entry>; 2],
     /// The cursor its record was last written at; `None` when it has none
     /// yet — a question that entered the sample this fold.
@@ -73,24 +74,11 @@ pub struct FoldCounts {
     pub caught_up: usize,
 }
 
-/// A question's full-width tokens, at the galleries' `width`.
-pub(crate) fn full_width(tokens: Vec<WideQSig>, width: usize) -> Vec<WideQSig> {
-    tokens
+/// The sample `view` holds: the [`SAMPLE`] questions with the smallest hash.
+pub(crate) fn sample_of(view: &GalleryView) -> HashSet<StreamId> {
+    bottom_k(view.questions.iter().map(|q| q.sid), SAMPLE)
         .into_iter()
-        .filter(|t| t.words.len() == width)
         .collect()
-}
-
-/// The sample `view` holds: the [`SAMPLE`] questions at the galleries' width
-/// with the smallest hash. A question at another width has no token to scan,
-/// so it never takes a place.
-pub(crate) fn sample_of(view: &GalleryView, width: usize) -> HashSet<StreamId> {
-    let at_width = view
-        .questions
-        .iter()
-        .filter(|q| q.sig.width() == width)
-        .map(|q| q.sid);
-    bottom_k(at_width, SAMPLE).into_iter().collect()
 }
 
 impl LearnerState {
@@ -104,10 +92,10 @@ impl LearnerState {
         shapes: [ScanShape; 2],
     ) -> Result<(FoldCounts, Vec<StreamId>)> {
         let mut counts = FoldCounts::default();
-        let Some(width) = view.width() else {
+        if view.is_empty() {
             return Ok((counts, Vec::new()));
-        };
-        let chosen = sample_of(view, width);
+        }
+        let chosen = sample_of(view);
         let left: Vec<StreamId> = self
             .sample
             .keys()
@@ -172,9 +160,9 @@ impl LearnerState {
                 .iter()
                 .filter_map(|sid| {
                     let q = questions.get(sid)?;
-                    let tokens = full_width(q.sig.decode(), width);
+                    let tokens = stored_probe(&q.sig.decode());
                     (!tokens.is_empty()).then(|| {
-                        let blank = vec![Entry::default(); tokens.len() * FOLD_GROUPS];
+                        let blank = vec![Entry::default(); tokens.len() * SIG_LAYERS];
                         (
                             *sid,
                             SampleQuestion {
@@ -189,7 +177,8 @@ impl LearnerState {
                 })
                 .collect();
             counts.entered = fresh.len();
-            let probes: Vec<&[WideQSig]> = fresh.iter().map(|(_, q)| q.tokens.as_slice()).collect();
+            let probes: Vec<&[ProbeRows]> =
+                fresh.iter().map(|(_, q)| q.tokens.as_slice()).collect();
             let mut scanned = Vec::new();
             if probes.is_empty() {
                 return self.finish(view, &chosen, arena, shapes, counts, left);
@@ -205,7 +194,7 @@ impl LearnerState {
                 for ((_, q), per_token) in fresh.iter_mut().zip(per_probe) {
                     for (t, groups) in per_token.into_iter().enumerate() {
                         for (g, stats) in groups.into_iter().enumerate() {
-                            q.entries[ci][t * FOLD_GROUPS + g].stats = stats;
+                            q.entries[ci][t * SIG_LAYERS + g].stats = stats;
                         }
                     }
                 }
@@ -245,7 +234,7 @@ impl LearnerState {
     }
 
     /// The sample's tokens, in sample order, as probes.
-    fn probes(&self) -> (Vec<StreamId>, Vec<&[WideQSig]>) {
+    fn probes(&self) -> (Vec<StreamId>, Vec<&[ProbeRows]>) {
         self.sample
             .iter()
             .map(|(sid, q)| (*sid, q.tokens.as_slice()))
@@ -272,7 +261,7 @@ impl LearnerState {
             let q = self.sample.get_mut(sid).expect("a sample question");
             for (t, groups) in per_token.into_iter().enumerate() {
                 for (g, stats) in groups.into_iter().enumerate() {
-                    let e = &mut q.entries[ci][t * FOLD_GROUPS + g];
+                    let e = &mut q.entries[ci][t * SIG_LAYERS + g];
                     e.stats.subtract_sums(&stats);
                     if files.iter().any(|&f| e.stats.leads(f)) {
                         e.dirty = true;
@@ -307,13 +296,13 @@ impl LearnerState {
         &mut self,
         ci: usize,
         sids: &[StreamId],
-        stats: Vec<Vec<[EntryStats; FOLD_GROUPS]>>,
+        stats: Vec<Vec<[EntryStats; SIG_LAYERS]>>,
     ) {
         for (sid, per_token) in sids.iter().zip(stats) {
             let q = self.sample.get_mut(sid).expect("a sample question");
             for (t, groups) in per_token.into_iter().enumerate() {
                 for (g, s) in groups.into_iter().enumerate() {
-                    let e = &mut q.entries[ci][t * FOLD_GROUPS + g];
+                    let e = &mut q.entries[ci][t * SIG_LAYERS + g];
                     let before = (e.stats.a1, e.stats.c1);
                     e.stats.merge(&s);
                     if (e.stats.a1, e.stats.c1) != before {
@@ -348,7 +337,7 @@ impl LearnerState {
                     continue;
                 }
                 let refs: Vec<&GalleryStream> = above.iter().collect();
-                let probes: Vec<&[WideQSig]> = sids
+                let probes: Vec<&[ProbeRows]> = sids
                     .iter()
                     .map(|s| self.sample[s].tokens.as_slice())
                     .collect();
@@ -407,7 +396,7 @@ impl LearnerState {
             for (sid, q) in &self.sample {
                 let tokens: Vec<usize> = (0..q.tokens.len())
                     .filter(|&t| {
-                        q.entries[ci][t * FOLD_GROUPS..(t + 1) * FOLD_GROUPS]
+                        q.entries[ci][t * SIG_LAYERS..(t + 1) * SIG_LAYERS]
                             .iter()
                             .any(|e| e.dirty)
                     })
@@ -419,7 +408,7 @@ impl LearnerState {
             if at.is_empty() {
                 continue;
             }
-            let owned: Vec<Vec<WideQSig>> = at
+            let owned: Vec<Vec<ProbeRows>> = at
                 .iter()
                 .map(|(sid, ts)| {
                     ts.iter()
@@ -427,14 +416,14 @@ impl LearnerState {
                         .collect()
                 })
                 .collect();
-            let probes: Vec<&[WideQSig]> = owned.iter().map(Vec::as_slice).collect();
+            let probes: Vec<&[ProbeRows]> = owned.iter().map(Vec::as_slice).collect();
             let streams: Vec<&GalleryStream> = self.folded[ci].values().collect();
             let got = scan(arena, &streams, &probes, shapes[ci])?;
             for ((sid, ts), per_token) in at.iter().zip(got.stats) {
                 let q = self.sample.get_mut(sid).expect("a sample question");
                 for (&t, groups) in ts.iter().zip(per_token) {
                     for (g, stats) in groups.into_iter().enumerate() {
-                        let e = &mut q.entries[ci][t * FOLD_GROUPS + g];
+                        let e = &mut q.entries[ci][t * SIG_LAYERS + g];
                         if e.dirty {
                             let sums = (e.stats.sum, e.stats.sumsq);
                             e.stats = EntryStats {

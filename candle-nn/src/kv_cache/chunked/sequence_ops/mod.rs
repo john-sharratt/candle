@@ -28,7 +28,7 @@ use super::band_codec::encode_band;
 use super::gid_pool::ChunkGid;
 use super::head_gids::HeadGids;
 use super::io::read_band_chunk;
-use super::types::{ChunkWindow, DetachedChunks, QSign, SealedChunk, SealedSequence};
+use super::types::{ChunkWindow, DetachedChunks, SealedChunk, SealedSequence, SigParts};
 use super::{ChunkedKvBacking, SequenceState};
 use crate::kv_cache::arena_table::{ArenaFormatTag, N_PALETTE};
 use crate::kv_cache::{active_kv_formats, KvFormat};

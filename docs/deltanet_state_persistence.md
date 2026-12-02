@@ -1261,6 +1261,16 @@ run wrong (§13).
 
 ### 4.8 Provenance signatures: derive the fold, don't hardcode it
 
+> **Superseded by the version-2 signature.** This section records the
+> version-1 fold — `WideQSig`, `FoldParams`, the `prov_sign_pack` kernel and
+> its CPU fallback — as it was derived for the hybrid. All of it was replaced
+> by the 256-byte version-2 record over three unfolded signed layers
+> (`docs/provenance_signature_v2.md`, `docs/provenance_selection_v2.md`): the
+> capture kernel writes each signed layer's part in the gap or at the seal,
+> the scan is GPU-only, and an unlisted model's signed layers come from its
+> capture spacing. The v1 tests named below were removed with it; the
+> real-model check is `zend/tests/provenance_signature_real_model.rs`.
+
 Provenance captures each token's `sign(Q)` and scores a live decode window
 against past turns' signatures. On the hybrid it is attention-only — three
 quarters of the stack has no Q in a KV cache to read — and four constants tuned
@@ -1321,9 +1331,9 @@ the CPU path rather than truncating.
 > band `p` at `p · 32` instead of `p · 64`, dropping half of every signature and
 > permuting the rest, no longer bit-identical to the CPU fold. (`n_palette()`
 > remains a per-backing method for the 16-band latent arenas,
-> `LATENT_N_BANDS`; the R16 provenance path does not use it.) The path is held by
-> `hybrid_capture_takes_the_gpu_sign_pack_path`
-> (`zend/tests/provenance_fold_real_geometry.rs`).
+> `LATENT_N_BANDS`; the R16 provenance path does not use it.) The path was held
+> by `hybrid_capture_takes_the_gpu_sign_pack_path`, removed with the version-1
+> fold.
 
 It also could not be fixed in `prov_sub_head_dim` alone. `pack_provenance_signs`
 stamps `n_palette` into the `ProvSignPacked` it returns beside the

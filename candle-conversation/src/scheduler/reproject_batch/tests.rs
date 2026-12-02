@@ -10,16 +10,18 @@ use crate::provenance::gallery_arena::scan_split::ArenaScanSplit;
 use crate::provenance::gallery_arena::{
     GroupSet, HeldScan, Holder, Keep, PagedSegment, PagedWindow, ScanAnswer, ScanReply, TurnSigs,
 };
-use crate::provenance::VoteLaw;
+use crate::provenance::sig_v2::fixtures::{probe, record};
+use crate::provenance::{SigRecord, VoteLaw};
 
-fn sig(fill: u64) -> WideQSig {
-    WideQSig {
-        n_heads: 12,
-        words: vec![fill; 24],
-    }
+fn sig(fill: u8) -> SigRecord {
+    record(fill)
 }
 
-fn segment(sigs: &[WideQSig], sid: u64) -> PagedSegment<'_> {
+fn rows(fill: i8) -> ProbeRows {
+    probe(fill)
+}
+
+fn segment(sigs: &[SigRecord], sid: u64) -> PagedSegment<'_> {
     PagedSegment {
         windows: vec![PagedWindow {
             sid: StreamId(sid),
@@ -37,7 +39,7 @@ fn segment(sigs: &[WideQSig], sid: u64) -> PagedSegment<'_> {
     }
 }
 
-/// A stand-in arena: each probe's row is its first word, and each launch run
+/// A stand-in arena: each probe's row is its first value, and each launch run
 /// is counted.
 fn rows_of(scan: &HeldScan, runs: &Cell<usize>) -> ScanReply {
     runs.set(runs.get() + 1);
@@ -45,7 +47,7 @@ fn rows_of(scan: &HeldScan, runs: &Cell<usize>) -> ScanReply {
         answer: ScanAnswer::Scores(Ok(scan
             .probes()
             .iter()
-            .map(|p| vec![p[0].words[0] as f32])
+            .map(|p| vec![p[0].values[0][0] as f32])
             .collect())),
         split: ArenaScanSplit {
             scans: 1,
@@ -62,7 +64,7 @@ fn launches_over_the_same_segments_run_as_one() {
     let gallery = vec![sig(1), sig(2)];
     let other = vec![sig(3)];
     let (tx, rx) = flume::unbounded::<Asked>();
-    let ask = |seg: &PagedSegment, probes: &[&[WideQSig]]| {
+    let ask = |seg: &PagedSegment, probes: &[&[ProbeRows]]| {
         let (reply_tx, reply_rx) = flume::bounded(1);
         tx.send((
             HeldScan::weighted(std::slice::from_ref(seg), probes, &[1.0]),
@@ -71,7 +73,7 @@ fn launches_over_the_same_segments_run_as_one() {
         .unwrap();
         reply_rx
     };
-    let (p5, p6, p7, p8) = (vec![sig(5)], vec![sig(6)], vec![sig(7)], vec![sig(8)]);
+    let (p5, p6, p7, p8) = (vec![rows(5)], vec![rows(6)], vec![rows(7)], vec![rows(8)]);
     let first = ask(&segment(&gallery, 9), &[&p5, &p6]);
     let second = ask(&segment(&gallery, 9), &[&p7]);
     let apart = ask(&segment(&other, 10), &[&p8]);
@@ -101,7 +103,7 @@ fn a_merged_launchs_failure_is_every_senders() {
     let gallery = vec![sig(1)];
     let (tx, rx) = flume::unbounded::<Asked>();
     let mut replies = Vec::new();
-    for p in [vec![sig(5)], vec![sig(6)]] {
+    for p in [vec![rows(5)], vec![rows(6)]] {
         let (reply_tx, reply_rx) = flume::bounded(1);
         tx.send((
             HeldScan::weighted(&[segment(&gallery, 9)], &[&p], &[1.0]),

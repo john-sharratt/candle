@@ -22,7 +22,10 @@ pub(super) mod tests {
     use crate::card_alone::cuda_alone;
     use crate::persistence::content_hash::turn_stream_id;
 
-    use super::super::tests_support::tests::{rand_sig, sig};
+    use crate::provenance::sig_v2::fixtures::{seeded_record, seeded_rows};
+    use crate::provenance::SigRecord;
+
+    use super::super::tests_support::tests::{probe, turn};
 
     /// Governor relief path: a scan → evict EVERYTHING (as the cheap-rung relief
     /// closure does under VRAM pressure) → the next scan rebuilds residency from
@@ -34,11 +37,11 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
+        let arena = GalleryArena::new(&device).unwrap();
 
-        let t0: Vec<WideQSig> = (0..50).map(|t| sig(0xA00 + t)).collect(); // 2 pages
-        let t1: Vec<WideQSig> = (0..12).map(|t| sig(0xB00 + t)).collect();
-        let t2: Vec<WideQSig> = (0..7).map(|t| sig(0xC00 + t)).collect();
+        let t0 = turn(0xA00, 50); // 2 pages
+        let t1 = turn(0xB00, 12);
+        let t2 = turn(0xC00, 7);
         let segs = vec![
             PagedSegment {
                 windows: vec![
@@ -81,7 +84,7 @@ pub(super) mod tests {
                 law: VoteLaw::SINGLE,
             },
         ];
-        let probe = vec![sig(0xA00 + 5), sig(0xC00 + 2), sig(0x999)];
+        let probe = probe(&[0xA00 + 5, 0xC00 + 2, 0x999]);
         let weights = [1.0f32, 0.5, 2.0];
 
         let first = arena
@@ -122,11 +125,11 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
+        let arena = GalleryArena::new(&device).unwrap();
 
         // Two distinct "groups" — different turns/files → different fingerprints.
-        let a: Vec<WideQSig> = (0..20).map(|t| sig(0xA00 + t)).collect();
-        let b: Vec<WideQSig> = (0..15).map(|t| sig(0xB00 + t)).collect();
+        let a = turn(0xA00, 20);
+        let b = turn(0xB00, 15);
         let seg_a = vec![PagedSegment {
             windows: vec![PagedWindow {
                 sid: turn_stream_id(7, 0),
@@ -157,7 +160,7 @@ pub(super) mod tests {
             keep: Keep::All,
             law: VoteLaw::SINGLE,
         }];
-        let probe = vec![sig(0xA00 + 3), sig(0xB00 + 3)];
+        let probe = probe(&[0xA00 + 3, 0xB00 + 3]);
 
         // Prime both caches.
         let a1 = arena
@@ -193,8 +196,8 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
-        let a: Vec<WideQSig> = (0..20).map(|t| sig(0xA00 + t)).collect();
+        let arena = GalleryArena::new(&device).unwrap();
+        let a = turn(0xA00, 20);
         let seg_a = vec![PagedSegment {
             windows: vec![PagedWindow {
                 sid: turn_stream_id(7, 0),
@@ -210,7 +213,7 @@ pub(super) mod tests {
             keep: Keep::All,
             law: VoteLaw::SINGLE,
         }];
-        let probe = vec![sig(0xA00 + 3)];
+        let probe = probe(&[0xA00 + 3]);
         let fp = fingerprint_segments(&seg_a);
         arena
             .scan_weighted(&seg_a, &[probe.as_slice()], &[])
@@ -218,7 +221,7 @@ pub(super) mod tests {
 
         // Another conversation's turn uploads: the device churns, this index
         // does not.
-        let other: Vec<WideQSig> = (0..10).map(|t| sig(0xC00 + t)).collect();
+        let other = turn(0xC00, 10);
         let gen = arena.residency_gen();
         arena
             .ensure_resident(
@@ -273,14 +276,13 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let mut rng = 0x5AA2_ED1D_u64;
-        let a: Vec<WideQSig> = (0..45).map(|_| rand_sig(&mut rng)).collect();
-        let probe: Vec<WideQSig> = (0..12)
+        let a = turn(0x5AA2_0000, 45);
+        let probe: Vec<ProbeRows> = (0..12u64)
             .map(|i| {
                 if i % 3 == 0 {
-                    a[i * 3].clone()
+                    seeded_rows(0x5AA2_0000 + i * 3)
                 } else {
-                    rand_sig(&mut rng)
+                    seeded_rows(0x5AA3_0000 + i)
                 }
             })
             .collect();
@@ -311,7 +313,7 @@ pub(super) mod tests {
         };
         // Each reader alone, on an arena of its own.
         let alone = |groups, w: &[f32]| {
-            let arena = GalleryArena::new(&device, 24, 3).unwrap();
+            let arena = GalleryArena::new(&device).unwrap();
             let scored = arena
                 .scan_weighted(&segment(groups), &[probe.as_slice()], w)
                 .unwrap();
@@ -324,7 +326,7 @@ pub(super) mod tests {
         let (want_full, votes_full) = alone(full, &[]);
         assert!(votes_narrow.case.iter().any(|&c| c >= 0), "nothing scored");
 
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
+        let arena = GalleryArena::new(&device).unwrap();
         let fp = fingerprint_segments(&segment(narrow));
         assert_eq!(fp, fingerprint_segments(&segment(full)));
         let probes = [probe.as_slice()];
@@ -367,8 +369,8 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
-        let a: Vec<WideQSig> = (0..20).map(|t| sig(0xB00 + t)).collect();
+        let arena = GalleryArena::new(&device).unwrap();
+        let a = turn(0xB00, 20);
         let seg = vec![PagedSegment {
             windows: vec![PagedWindow {
                 sid: turn_stream_id(8, 0),
@@ -384,7 +386,7 @@ pub(super) mod tests {
             keep: Keep::All,
             law: VoteLaw::SINGLE,
         }];
-        let probe = vec![sig(0xB00 + 5)];
+        let probe = probe(&[0xB00 + 5]);
         let fp = fingerprint_segments(&seg);
         arena.scan_weighted(&seg, &[probe.as_slice()], &[]).unwrap();
         arena.drop_turns(&[turn_stream_id(8, 0)]);
@@ -414,15 +416,19 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
+        let arena = GalleryArena::new(&device).unwrap();
         // Enough 64-page turns to fill an arena and spill into the next, so the
         // pass has an arena it can empty (`plan_slot_moves` moves nothing it
         // cannot empty an arena with).
         let per_arena = candle_nn::kv_cache::REGION_BYTES
             / candle_nn::kv_cache::slot_stride(arena.page_bytes_for(GroupSet::all(3)) as usize);
         let turn_tokens = (64 * super::super::super::PAGE_TOKENS) as u64;
-        let turns: Vec<Vec<WideQSig>> = (0..(per_arena / 64 + 3) as u64)
-            .map(|t| (0..turn_tokens).map(|k| sig((t << 32) + k)).collect())
+        let turns: Vec<Vec<SigRecord>> = (0..(per_arena / 64 + 3) as u64)
+            .map(|t| {
+                (0..turn_tokens)
+                    .map(|k| seeded_record((t << 32) + k))
+                    .collect()
+            })
             .collect();
         let windows: Vec<PagedWindow<'_>> = turns
             .iter()
@@ -444,11 +450,11 @@ pub(super) mod tests {
             keep: Keep::All,
             law: VoteLaw::SINGLE,
         }];
-        let probe = vec![sig(1 << 32), sig((3u64 << 32) + 5), sig(0xFEED)];
+        let probe = probe(&[1 << 32, (3u64 << 32) + 5, 0xFEED]);
 
         // A quiet turn, uploaded first so it sits at the foot of the first
         // arena, below every hole the pass fills: no move touches it.
-        let quiet_turn: Vec<WideQSig> = (0..32u64).map(|k| sig((99u64 << 32) + k)).collect();
+        let quiet_turn = turn(99u64 << 32, 32);
         let quiet_sid = turn_stream_id(39, 0);
         let quiet = vec![PagedSegment {
             windows: vec![PagedWindow {
@@ -531,10 +537,9 @@ pub(super) mod tests {
             None => return,
         };
         let _pool = gallery_pool();
-        let arena = GalleryArena::new(&device, 24, 3).unwrap();
-        let mut rng = 0x4B_E7ED_u64;
-        let turns: Vec<Vec<WideQSig>> = (0..4)
-            .map(|i| (0..(20 + 17 * i)).map(|_| rand_sig(&mut rng)).collect())
+        let arena = GalleryArena::new(&device).unwrap();
+        let turns: Vec<Vec<SigRecord>> = (0..4u64)
+            .map(|i| turn(0x4BE7_0000 + i * 1_000, 20 + 17 * i as usize))
             .collect();
         let segments = || -> Vec<PagedSegment> {
             vec![PagedSegment {
@@ -557,7 +562,9 @@ pub(super) mod tests {
                 law: VoteLaw::SINGLE,
             }]
         };
-        let probe: Vec<WideQSig> = (0..9).map(|_| rand_sig(&mut rng)).collect();
+        let probe: Vec<ProbeRows> = (0..9u64)
+            .map(|i| seeded_rows(0x4BE7_0000 + i * 7))
+            .collect();
         let weights = [0.5f32, 1.0, 2.0];
         let per_segment: [&[f32]; 1] = [&weights];
         let plain = arena

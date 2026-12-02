@@ -1,12 +1,12 @@
 //! Tests for sealing: signature runs with a reasoning span removed, seal ranges,
-//! and the GPU signature assembly matching its CPU fold bit for bit.
+//! and captured signature parts assembling into the records the CPU signs.
 //!
 //! A signature run is checked by identity rather than by length, so a filter that
 //! drops the wrong tokens cannot pass. A seal range clamps to the shorter of the
 //! slot and the snapshot, and it is `None` when empty rather than a zero-width
 //! range. An ephemeral seal skips the state export by design, so only a requested
-//! snapshot can count as missing. The assembled GPU signatures are compared with
-//! the CPU fold under the model's derived fold.
+//! snapshot can count as missing. The records assembled from a scope's captured
+//! parts are compared with the CPU's records of the same Q, byte for byte.
 
 use super::*;
 
@@ -35,26 +35,15 @@ pub(super) mod tests {
     /// pass on a filter that removed the wrong tokens.
     #[test]
     fn sigs_without_span_drops_exactly_the_reasoning_tokens() {
-        let run = |n: usize| -> Vec<WideQSig> {
-            (0..n)
-                .map(|i| WideQSig {
-                    n_heads: 1,
-                    words: vec![i as u64],
-                })
-                .collect()
-        };
-        let ids = |v: &[WideQSig]| -> Vec<u64> { v.iter().map(|s| s.words[0]).collect() };
+        let run = |n: usize| -> Vec<usize> { (0..n).collect() };
 
         // Reasoning at grid [3, 6) of a 10-token turn.
-        assert_eq!(
-            ids(&sigs_without_span(run(10), 3..6)),
-            vec![0, 1, 2, 6, 7, 8, 9]
-        );
+        assert_eq!(sigs_without_span(run(10), 3..6), vec![0, 1, 2, 6, 7, 8, 9]);
         // Abutting the start, and running to the end.
-        assert_eq!(ids(&sigs_without_span(run(5), 0..2)), vec![2, 3, 4]);
-        assert_eq!(ids(&sigs_without_span(run(5), 2..5)), vec![0, 1]);
+        assert_eq!(sigs_without_span(run(5), 0..2), vec![2, 3, 4]);
+        assert_eq!(sigs_without_span(run(5), 2..5), vec![0, 1]);
         // An empty span is a no-op, not an off-by-one.
-        assert_eq!(ids(&sigs_without_span(run(4), 2..2)), vec![0, 1, 2, 3]);
+        assert_eq!(sigs_without_span(run(4), 2..2), vec![0, 1, 2, 3]);
     }
 
     /// A span past the end of the run leaves it untouched.
@@ -65,12 +54,7 @@ pub(super) mod tests {
     /// keeps that from silently eating the answer.
     #[test]
     fn sigs_without_span_clamps_a_span_past_the_run() {
-        let run: Vec<WideQSig> = (0..3)
-            .map(|i| WideQSig {
-                n_heads: 1,
-                words: vec![i as u64],
-            })
-            .collect();
+        let run: Vec<usize> = (0..3).collect();
         assert_eq!(sigs_without_span(run.clone(), 5..9).len(), 3);
         // Overlapping the end: only the in-range part goes.
         assert_eq!(sigs_without_span(run, 2..9).len(), 2);
@@ -144,93 +128,66 @@ pub(super) mod tests {
         assert!(!missing_recurrent_hook(true, false));
     }
 
-    /// The GPU provenance path's on-CPU tail (`assemble_folded_prov_sigs`) must be
-    /// bit-identical to the CPU path (`fold_provenance(WideQSig::from_band(..))`).
-    /// This drives both from the same synthetic signs — the kernel just produces
-    /// the packed `u32`s this test hand-packs — so it validates the whole host
-    /// mapping (palette→word, warp indexing, layout) without a GPU.
-    ///
-    /// The two sides are folded differently on purpose: the assembled side takes
-    /// the **derived** fold the scheduler now carries, the reference side the
-    /// **locked** constants. At Qwen3-30B's geometry the derivation is an
-    /// identity, so equality here is simultaneously the assembly-mapping check
-    /// and the tier-1 half of the no-regression gate on the outgoing model.
+    /// **A scope's captured parts assemble into each real token's record, in
+    /// token order, carrying its id** — exactly the record the CPU signs from
+    /// the same Q. Two blocks: the first holding real tokens at slots 0..5,
+    /// the second an interior partial chunk holding them at 3..5; the slots
+    /// outside each window hold another token's parts, which must contribute
+    /// nothing. Tokens that do not line up with the records give every record
+    /// no id; parts of another table count give no records at all.
     #[test]
-    fn gpu_assembled_prov_sigs_match_cpu_fold() {
-        use crate::provenance::{fold_provenance, WideQSig};
-        const N_LAYERS: usize = 48;
-        const N_KV_HEAD: usize = 4; // == PROV_HEADS_PER_LAYER
-        const N_PALETTE: usize = 4;
-        const SUB: usize = 32; // sub_head_dim
-        const HEAD_DIM: usize = N_PALETTE * SUB; // 128
+    fn captured_parts_assemble_into_each_real_tokens_record() {
+        use crate::provenance::sig_v2::capture::{layer_part, sign_token};
+        use crate::provenance::sig_v2::fixtures::seeded_q;
+        use crate::provenance::sig_v2::models::qwen4exp;
+
+        use super::super::provenance_capture::{records_of, UNKNOWN_TOKEN};
+
+        let params = qwen4exp::params();
         let chunk = candle_nn::CHUNK_SIZE;
-        let n_real = 5usize; // real tokens in the single block
-
-        // Deterministic sign for (layer, head, token, global-dim): true = bit set.
-        let sgn = |l: usize, h: usize, t: usize, d: usize| -> bool {
-            let x = ((((l * 131 + h) * 131 + t) * 131 + d) as u64).wrapping_mul(2654435761);
-            (x >> 13) & 1 == 0
-        };
-
-        // CPU reference: build the f32 band, from_band, fold — per token.
-        let mut cpu: Vec<WideQSig> = Vec::new();
-        for t in 0..n_real {
-            let mut band = Vec::with_capacity(N_LAYERS * N_KV_HEAD * HEAD_DIM);
-            for l in 0..N_LAYERS {
-                for h in 0..N_KV_HEAD {
-                    for d in 0..HEAD_DIM {
-                        band.push(if sgn(l, h, t, d) { 1.0f32 } else { -1.0f32 });
-                    }
-                }
-            }
-            cpu.push(fold_provenance(&WideQSig::from_band(&band, HEAD_DIM)));
-        }
-
-        // Hand-pack the kernel's warp-major u64 output for the same signs.
-        let n_blocks = 1usize;
-        let n_warps = N_LAYERS * n_blocks * N_KV_HEAD * N_PALETTE;
-        let mut packed = vec![0u64; n_warps * chunk];
-        for l in 0..N_LAYERS {
-            for h in 0..N_KV_HEAD {
-                for p in 0..N_PALETTE {
-                    let warp = ((l * n_blocks) * N_KV_HEAD + h) * N_PALETTE + p;
-                    for t in 0..n_real {
-                        let mut bits = 0u64;
-                        for d in 0..SUB {
-                            if sgn(l, h, t, p * SUB + d) {
-                                bits |= 1u64 << d;
-                            }
-                        }
-                        packed[warp * chunk + t] = bits;
-                    }
+        // (block index, real-token window) of each captured block.
+        let windows = [(0usize, 0usize..5usize), (1, 3..5)];
+        let seed = |b: usize, slot: usize| (b * 1_000 + slot) as u64;
+        let mut parts = vec![0u8; SIG_LAYERS * windows.len() * chunk * SIG_PART_BYTES];
+        for l in 0..SIG_LAYERS {
+            for (pos, _) in windows.iter().enumerate() {
+                for slot in 0..chunk {
+                    let q = seeded_q(seed(pos, slot));
+                    let at = ((l * windows.len() + pos) * chunk + slot) * SIG_PART_BYTES;
+                    parts[at..at + SIG_PART_BYTES]
+                        .copy_from_slice(&layer_part(&params, l, &q[l]).to_bytes());
                 }
             }
         }
-        let ps = ProvSignPacked {
-            packed,
-            block_indices: vec![0],
-            n_layers: N_LAYERS,
-            n_kv_head: N_KV_HEAD,
-            n_palette: N_PALETTE,
-            sub_head_dim: SUB,
+        let captured = ProvSigParts {
+            parts,
+            block_indices: windows.iter().map(|(b, _)| *b).collect(),
+            n_tables: SIG_LAYERS,
         };
-        // Block 0: real tokens at physical slots 0..n_real.
-        let layout = vec![(0u16, n_real as u16, 0usize)];
-        let gpu = assemble_folded_prov_sigs(
-            &ps,
-            &layout,
-            HEAD_DIM,
-            FoldParams::derive(N_KV_HEAD, N_LAYERS, HEAD_DIM),
-        );
+        let layout = vec![(0u16, 5u16, 0usize), (3, 2, 5)];
+        let tokens: Vec<u32> = (0..7).map(|i| 500 + i).collect();
 
-        assert_eq!(gpu.len(), cpu.len(), "token count");
-        for (t, (g, c)) in gpu.iter().zip(cpu.iter()).enumerate() {
-            assert_eq!(g.n_heads, c.n_heads, "token {t}: n_heads");
-            assert_eq!(
-                g.words, c.words,
-                "token {t}: assembled words != from_band+fold"
-            );
-        }
+        let want: Vec<SigRecord> = windows
+            .iter()
+            .enumerate()
+            .flat_map(|(pos, (_, w))| w.clone().map(move |slot| (pos, slot)))
+            .zip(&tokens)
+            .map(|((pos, slot), &tok)| {
+                let q = seeded_q(seed(pos, slot));
+                sign_token(&params, [&q[0], &q[1], &q[2]], tok)
+            })
+            .collect();
+        assert_eq!(records_of(&captured, &layout, &tokens), want);
+
+        let unnamed = records_of(&captured, &layout, &tokens[..6]);
+        assert_eq!(unnamed.len(), 7);
+        assert!(unnamed.iter().all(|r| r.token() == UNKNOWN_TOKEN));
+
+        let other = ProvSigParts {
+            n_tables: 2,
+            ..captured
+        };
+        assert!(records_of(&other, &layout, &tokens).is_empty());
     }
 
     #[test]

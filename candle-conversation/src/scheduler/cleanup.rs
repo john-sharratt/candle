@@ -399,7 +399,10 @@ impl Scheduler {
                 if self.ephemeral_slots.contains(&seal_slot) {
                     let bc = self.session.sequence_block_count(seal_slot.0).unwrap_or(0);
                     let range = (seal_block_from, bc);
-                    let sigs = self.gather_wide_sigs(seal_slot, range);
+                    // A probe's records are never stored, so they carry no
+                    // token ids; its rows are its live Q, the scan's query.
+                    let sigs = self.gather_sigs(seal_slot, range, &[]);
+                    let rows = self.gather_probe_rows(seal_slot, range);
                     // The raw Q and K too, when the slot was made to capture
                     // them: the same blocks, left native for exactly this.
                     let qk = self
@@ -408,7 +411,7 @@ impl Scheduler {
                         .then(|| self.gather_probe_qk(seal_slot, range))
                         .flatten();
                     self.ephemeral_sigs
-                        .insert(seal_slot, ProbeCapture { sigs, qk });
+                        .insert(seal_slot, ProbeCapture { sigs, rows, qk });
                 }
 
                 // Harvest the turn's final belief onto the conversation's parent

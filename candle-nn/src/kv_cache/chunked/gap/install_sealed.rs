@@ -4,7 +4,7 @@
 //! seal gap the ground could not cover is stored with native chunks; a later
 //! gap converts them and hands back a copy of the residence's sequences with
 //! those chunks quantized — the bands, formats, scales, maps, record and
-//! signs a live install gives a chunk — for the caller to swap in over the
+//! signature parts a live install gives a chunk — for the caller to swap in over the
 //! hot copy it read, by lineage. A deferred block stays native in the copy,
 //! for the next gap to take.
 
@@ -142,7 +142,7 @@ fn catch_up_inner(
                     job.layer, job.block
                 ))
             })?;
-        let q_sign = finished.q_sign(j)?;
+        let sig_parts = finished.sig_parts(j)?;
         chunk.gids = gids;
         chunk.k_pal = Arc::new(state.k_pal);
         chunk.v_pal = Arc::new(state.v_pal);
@@ -151,7 +151,7 @@ fn catch_up_inner(
         chunk.k_fmt = Arc::new(state.k_fmt);
         chunk.v_fmt = Arc::new(state.v_fmt);
         chunk.meta = record;
-        chunk.q_sign = q_sign.or_else(|| chunk.q_sign.clone());
+        chunk.sig_parts = sig_parts.or_else(|| chunk.sig_parts.clone());
         chunk.byte_size = chunk.byte_size(elems);
         out.installed += 1;
     }

@@ -54,8 +54,8 @@ pub(in crate::scheduler) struct ReprojectFront {
     pub(in crate::scheduler) decode_pos: Option<usize>,
     pub(in crate::scheduler) is_turn_boundary: bool,
     pub(in crate::scheduler) t_repro: Instant,
-    pub(in crate::scheduler) probe: Vec<WideQSig>,
-    pub(in crate::scheduler) probe_q: Vec<WideQSig>,
+    pub(in crate::scheduler) probe: Vec<ProbeRows>,
+    pub(in crate::scheduler) probe_q: Vec<ProbeRows>,
     pub(in crate::scheduler) probe_ms: u64,
     pub(in crate::scheduler) warm_us: u64,
 }

@@ -905,7 +905,7 @@ pub(super) fn s77(d: &mut Data) -> anyhow::Result<()> {
     //  exactly what the substrate stores, and validates the projection→section links
     //  end to end. Run `S21_ONLY=1 S77=1`.
     if std::env::var("S77").is_ok() {
-        use candle_conversation::provenance::WideQSig;
+        use candle_conversation::provenance::SigRecord;
         use rayon::prelude::*;
         use std::collections::HashSet;
 
@@ -928,7 +928,7 @@ pub(super) fn s77(d: &mut Data) -> anyhow::Result<()> {
         let cases = projection_probe_cases(substrate);
         let case_tool: Vec<String> = cases.iter().map(|c| c.tool.clone()).collect();
         let case_conv: Vec<u64> = cases.iter().map(|c| c.conv).collect();
-        let case_win: Vec<Vec<WideQSig>> = cases.iter().map(|c| c.window.clone()).collect();
+        let case_win: Vec<Vec<SigRecord>> = cases.iter().map(|c| c.window.clone()).collect();
         let n_cases = case_tool.len();
         let n_convs = case_conv.iter().collect::<HashSet<_>>().len();
 
@@ -938,7 +938,7 @@ pub(super) fn s77(d: &mut Data) -> anyhow::Result<()> {
         for (ci, win) in case_win.iter().enumerate() {
             for tok in win {
                 flat_case.push(ci);
-                flat_words.push(tok.words.clone());
+                flat_words.push(sign_words(tok));
             }
         }
         let words_per_tok = flat_words.first().map(|w| w.len()).unwrap_or(0);
@@ -1044,7 +1044,7 @@ pub(super) fn s78(d: &mut Data) -> anyhow::Result<()> {
     //  rolling wide-Q window, uniform per-token vote, SIGN); tool label = the
     //  projection event's selected section. Run `S21_ONLY=1 S78=1`.
     if std::env::var("S78").is_ok() {
-        use candle_conversation::provenance::WideQSig;
+        use candle_conversation::provenance::SigRecord;
         use rayon::prelude::*;
         use std::collections::HashSet;
 
@@ -1065,7 +1065,7 @@ pub(super) fn s78(d: &mut Data) -> anyhow::Result<()> {
         let cases = projection_probe_cases(substrate);
         let case_tool: Vec<String> = cases.iter().map(|c| c.tool.clone()).collect();
         let case_conv: Vec<u64> = cases.iter().map(|c| c.conv).collect();
-        let case_win: Vec<Vec<WideQSig>> = cases.iter().map(|c| c.window.clone()).collect();
+        let case_win: Vec<Vec<SigRecord>> = cases.iter().map(|c| c.window.clone()).collect();
         let n_cases = case_tool.len();
 
         // Settled tool per conversation (last projection wins), then round-robin
@@ -1092,7 +1092,7 @@ pub(super) fn s78(d: &mut Data) -> anyhow::Result<()> {
         for (ci, win) in case_win.iter().enumerate() {
             for tok in win {
                 flat_case.push(ci);
-                flat_words.push(tok.words.clone());
+                flat_words.push(sign_words(tok));
             }
         }
         let n_tools = case_tool.iter().collect::<HashSet<_>>().len();

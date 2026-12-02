@@ -1,9 +1,9 @@
 //! Each battery question's raw Q, captured once from a running daemon's
 //! `POST /v1/substrate/zend/probe-q`: the question prefilled as a chat's
-//! opening prefills it, the reasoning decoded after it as `probe_parts`
-//! decodes it, and every token's R16 Q at every capture layer. One
-//! `<question id>.json` a question is written to `dir`, as the daemon answered
-//! it, for `attend` to read; a question already there is not asked again.
+//! opening prefills it, the reasoning decoded after it, and every token's R16
+//! Q (and K) at every capture layer. One `<question id>.json` a question is
+//! written to `dir`, as the daemon answered it, for `q-stats` and
+//! `sig-params` to read; a question already there is not asked again.
 
 use std::fs;
 use std::path::Path;
@@ -11,12 +11,12 @@ use std::path::Path;
 use anyhow::Context;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
-use candle_conversation::provenance::decode_wide_sigs;
+use candle_conversation::provenance::sig_v2::decode_records;
 use candle_conversation::REPROJECT_MAX_PROBE_TOKENS;
 use serde_json::json;
 
-use crate::battery_sample::read_questions;
-use crate::remote_gallery::{Daemon, ADMIN_HEADERS};
+use crate::battery::read_questions;
+use crate::daemon::{Daemon, ADMIN_HEADERS};
 
 pub fn run(batteries: &[&Path], limit: usize, dir: &Path, daemon: &Daemon) -> anyhow::Result<()> {
     fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
@@ -56,7 +56,7 @@ pub fn run(batteries: &[&Path], limit: usize, dir: &Path, daemon: &Daemon) -> an
         let sigs = v["sigs"]
             .as_str()
             .and_then(|s| STANDARD.decode(s).ok())
-            .and_then(|b| decode_wide_sigs(&b))
+            .and_then(|b| decode_records(&b).ok())
             .map_or(0, |s| s.len());
         fs::write(&path, &answer).with_context(|| format!("writing {}", path.display()))?;
         println!(

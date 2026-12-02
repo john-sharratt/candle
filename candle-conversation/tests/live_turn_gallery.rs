@@ -14,7 +14,9 @@ use candle_conversation::normalization::Phase;
 use candle_conversation::persistence::content_hash::turn_stream_id;
 use candle_conversation::persistence::streams::StreamDecl;
 use candle_conversation::projection::{GroupId, LayerId, TimelineId};
-use candle_conversation::provenance::{encode_wide_sigs, WideQSig};
+use candle_conversation::provenance::sig_v2::models::qwen4exp;
+use candle_conversation::provenance::sig_v2::SIG_BYTES;
+use candle_conversation::provenance::{encode_history, SigRecord};
 use candle_conversation::substrate::TurnPartWrite;
 use candle_conversation::turn::Role;
 use candle_conversation::turn_layout::{phase_span_of, KvSpan, TurnLayout, TurnSegment};
@@ -62,10 +64,10 @@ fn live_recorded_turn_feeds_tag_scoped_gallery_without_reload() {
         .expect("record_turn");
     let stream_id = turn_stream_id(timeline.raw(), idx.0);
 
-    // Attach a non-empty wide-Q signature, as the seal's provenance capture does.
-    let band = vec![1.0f32; 64]; // one head, head_dim 64, all sign bits set
-    let sig = WideQSig::from_band(&band, 64);
-    conv.persist_wide_q_sigs(stream_id, &encode_wide_sigs(&[sig]))
+    // Attach a non-empty signature history, as the seal's provenance capture
+    // does.
+    let sig = SigRecord([1; SIG_BYTES]);
+    conv.persist_wide_q_sigs(stream_id, &encode_history(&qwen4exp::params(), &[sig]))
         .expect("persist sigs");
 
     // The decl (and its tags) must be in the LIVE substrate — not only on disk.

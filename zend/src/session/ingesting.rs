@@ -175,11 +175,11 @@ impl InferenceState {
                 continue;
             };
             let content = (
-                GroupSet::weighed(&policy.layer_weights, FOLD_GROUPS),
+                GroupSet::weighed(&policy.layer_weights, SIG_LAYERS),
                 policy.scan.gallery_keep,
             );
             let calibration = (
-                GroupSet::weighed(&policy.calibration_layer_weights, FOLD_GROUPS),
+                GroupSet::weighed(&policy.calibration_layer_weights, SIG_LAYERS),
                 policy.scan.calibration_gallery_keep,
             );
             let scanner = self.engine.group_scanner();

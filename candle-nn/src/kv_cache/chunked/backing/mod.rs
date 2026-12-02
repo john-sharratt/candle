@@ -38,7 +38,7 @@ use super::head_gids::ChunkBands;
 use super::size_class::{class_for_payload, payload_bytes_for_tag, SizeClass};
 #[cfg(feature = "cuda")]
 use super::slot_upload_batch::SlotUploadBatch;
-use super::types::{ChunkWindow, DecodeGpuChunksSyncKind, ProvSource, QSign};
+use super::types::{ChunkWindow, DecodeGpuChunksSyncKind, ProvSource, SigParts};
 use super::{
     Arena, ArenaKey, ArenaStorage, ArenaStorageState, BlockTableState, ChunkMeta, ChunkPin,
     CompressionPolicy, GpuArenaClassStats, LiveChunkRef, SealedChunk, StoragePolicy,

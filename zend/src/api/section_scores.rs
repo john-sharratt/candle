@@ -18,15 +18,13 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::{extract::State, http::StatusCode, Json};
-use base64::engine::general_purpose::STANDARD;
-use base64::Engine;
 use serde::{Deserialize, Serialize};
 
 use candle_conversation::persistence::streams::StreamId;
 use candle_conversation::projection::{SampledSection, SectionScore};
-use candle_conversation::provenance::{decode_wide_sigs, WideQSig};
 use candle_conversation::ScanRefused;
 
+use super::probe_wire::decode_probes;
 use crate::session::ZendSession;
 
 /// The largest request the route reads: a batch of question probes in base64.
@@ -37,8 +35,8 @@ pub const BODY_LIMIT: usize = 64 << 20;
 pub struct SectionScoresReq {
     /// The knowledge base's kind, by its group's schema name (`scopes`).
     pub group: String,
-    /// Each probe's signatures, base64 of `encode_wide_sigs`; none lists the
-    /// kind's sections alone.
+    /// Each probe's signatures, base64 of its history (`encode_history`);
+    /// none lists the kind's sections alone.
     #[serde(default)]
     pub probes: Vec<String>,
     /// Beside each probe, the turn stream (decimal) of the calibration it is,
@@ -131,20 +129,6 @@ fn decode_exclude(exclude: &[String]) -> Result<Vec<Option<StreamId>>, String> {
             s.parse::<u64>()
                 .map(|v| Some(StreamId(v)))
                 .map_err(|e| format!("exclude {i} is not a stream id: {e}"))
-        })
-        .collect()
-}
-
-/// Each probe's signatures, from base64 of `encode_wide_sigs`.
-fn decode_probes(probes: &[String]) -> Result<Vec<Vec<WideQSig>>, String> {
-    probes
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let bytes = STANDARD
-                .decode(p)
-                .map_err(|e| format!("probe {i} is not base64: {e}"))?;
-            decode_wide_sigs(&bytes).ok_or_else(|| format!("probe {i} holds no signatures"))
         })
         .collect()
 }

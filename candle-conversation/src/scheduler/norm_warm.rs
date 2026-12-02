@@ -45,7 +45,7 @@ use crate::projection::{
     WarmProbe,
 };
 use crate::provenance::gallery_arena::{GroupSet, HeldScan, Keep, ScanReply};
-use crate::provenance::WideQSig;
+use crate::provenance::ProbeRows;
 
 /// One replayed turn waiting to be scored, with what scoring it needs.
 struct WarmJob {
@@ -75,8 +75,8 @@ pub(super) struct ScanVotesJob {
     pub(super) calibrations: bool,
     pub(super) masked: HashSet<StreamId>,
     pub(super) excluded: HashMap<StreamId, Vec<Range<usize>>>,
-    pub(super) probes: Vec<Vec<WideQSig>>,
-    /// The fold groups to scan; `None` for every group.
+    pub(super) probes: Vec<Vec<ProbeRows>>,
+    /// The signed layers to scan; `None` for every layer.
     pub(super) groups: Option<GroupSet>,
     /// Which of the turns' tokens the card holds for the scan.
     pub(super) keep: Keep,
@@ -295,9 +295,9 @@ mod tests {
             &conv,
             &builder,
             &[
-                (&[], 0xAAAA_AAAA_AAAA_AAAA, 20),
-                (&["tool", "alpha"], 0x5555_5555_5555_5555, 20),
-                (&[], 0xABAB_ABAB_ABAB_ABAB, 12),
+                (&[], 0xAA, 20),
+                (&["tool", "alpha"], 0x55, 20),
+                (&[], 0xAB, 12),
             ],
         );
         let (mut sched, _tx) = make_test_scheduler();
@@ -346,9 +346,9 @@ mod tests {
             &conv,
             &builder,
             &[
-                (&[], 0xAAAA_AAAA_AAAA_AAAA, 20),
-                (&["tool", "alpha"], 0x5555_5555_5555_5555, 20),
-                (&[], 0xABAB_ABAB_ABAB_ABAB, 12),
+                (&[], 0xAA, 20),
+                (&["tool", "alpha"], 0x55, 20),
+                (&[], 0xAB, 12),
             ],
         );
         let picked = conv.warm_replay_target().expect("a dialogue target");
@@ -382,14 +382,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conv = open(dir.path());
         let builder = Arc::new(Builder::from_yaml(YAML).unwrap());
-        let target = record_turns(
-            &conv,
-            &builder,
-            &[
-                (&[], 0xAAAA_AAAA_AAAA_AAAA, 20),
-                (&[], 0xABAB_ABAB_ABAB_ABAB, 12),
-            ],
-        );
+        let target = record_turns(&conv, &builder, &[(&[], 0xAA, 20), (&[], 0xAB, 12)]);
         let (mut sched, _tx) = make_test_scheduler();
         sched.queue_norm_warm(&conv, &builder, target, WHOLE);
         assert!(sched.step_norm_warm().is_some());
@@ -406,14 +399,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let conv = open(dir.path());
         let builder = Arc::new(Builder::from_yaml(YAML).unwrap());
-        let target = record_turns(
-            &conv,
-            &builder,
-            &[
-                (&[], 0xAAAA_AAAA_AAAA_AAAA, 200),
-                (&[], 0xABAB_ABAB_ABAB_ABAB, 40),
-            ],
-        );
+        let target = record_turns(&conv, &builder, &[(&[], 0xAA, 200), (&[], 0xAB, 40)]);
         let (mut sched, _tx) = make_test_scheduler();
         sched.queue_norm_warm(&conv, &builder, target, 16);
         let mut lens: Vec<usize> = sched

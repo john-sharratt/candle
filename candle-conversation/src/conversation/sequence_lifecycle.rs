@@ -341,7 +341,8 @@ impl Sequence {
                 .wide_q_sigs_blob(timeline, idx)
                 .ok()
                 .flatten()
-                .and_then(|b| decode_wide_sigs(&b))
+                .and_then(|b| decode_history_for_scoring(&b))
+                .map(|recs| stored_probe(&recs))
             {
                 // Same head+tail window the live reproject scans (see
                 // `scheduler`'s `QUERY_HEAD_CHUNKS` / `max_probe_tokens`). Without
@@ -368,9 +369,9 @@ impl Sequence {
             let source = turn_stream_id(timeline.raw(), idx.0).0;
             (probe, q_span, tags, source)
         };
-        let probe_q: Vec<WideQSig> = q_span
+        let probe_q: Vec<ProbeRows> = q_span
             .and_then(|r| probe.get(r))
-            .map(<[WideQSig]>::to_vec)
+            .map(<[ProbeRows]>::to_vec)
             .unwrap_or_default();
         // The seal scan is the once-per-turn learning point for the
         // score-normalization backgrounds — and it teaches only the scopes this
@@ -379,7 +380,7 @@ impl Sequence {
         // galleries, the turn groups' files and the normalization are substrate
         // work any thread may do, and only the launches go to the scheduler's
         // wave thread, the one thread that may scan the gallery arena
-        // (`RemoteArena`). With no arena it scores on the host.
+        // (`RemoteArena`). With no arena nothing scores.
         let arena = RemoteArena::connect(&self.scheduler_tx);
         let (scores, _) = self.substrate.score_beliefs(
             self.projection.schema(),
