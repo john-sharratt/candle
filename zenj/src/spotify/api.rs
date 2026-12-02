@@ -6,7 +6,7 @@
 //! are at `/items`, as the API has named them since February 2026.
 
 use serde::de::DeserializeOwned;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 use crate::oauth::Account;
 
@@ -14,8 +14,19 @@ pub const API: &str = "https://api.spotify.com/v1";
 /// The most tracks one call puts in a playlist.
 pub const PER_CALL: usize = 100;
 
+/// A field Spotify may send as `null` — a local file's or a removed track's
+/// name, a long-gone adder's id — read as its empty value.
+fn or_empty<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Artist {
+    #[serde(default, deserialize_with = "or_empty")]
     pub name: String,
 }
 
@@ -34,15 +45,17 @@ pub struct Album {
 /// A track object.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Track {
+    #[serde(default)]
     pub id: Option<String>,
+    #[serde(default, deserialize_with = "or_empty")]
     pub name: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_empty")]
     pub artists: Vec<Artist>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_empty")]
     pub duration_ms: u64,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_empty")]
     pub external_ids: ExternalIds,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "or_empty")]
     pub album: Album,
 }
 
@@ -55,6 +68,7 @@ impl Track {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct User {
+    #[serde(default, deserialize_with = "or_empty")]
     pub id: String,
     #[serde(default)]
     pub display_name: Option<String>,
@@ -351,6 +365,28 @@ mod tests {
         );
         assert_eq!(page.items[2].track, None);
         assert_eq!(page.next, None);
+    }
+
+    /// **Nulls where strings belong read as empty**, as a playlist of John's
+    /// held on BlackWorld: a local file's track with no id, null artist and
+    /// album fields, an adder with no id. The page reads; the track has no
+    /// id, so taste leaves it out.
+    #[test]
+    fn nulls_where_strings_belong_read_as_empty() {
+        let page: Page<Item> = serde_json::from_str(
+            r#"{"items": [
+                {"added_at": null, "added_by": {"id": null},
+                 "track": {"id": null, "name": null, "is_local": true,
+                           "artists": [{"name": null}], "duration_ms": null,
+                           "external_ids": null, "album": null}}
+            ], "next": null}"#,
+        )
+        .unwrap();
+        let t = page.items[0].track.as_ref().unwrap();
+        assert_eq!((t.id.as_deref(), t.name.as_str()), (None, ""));
+        assert_eq!(t.artists[0].name, "");
+        assert_eq!((t.duration_ms, t.year()), (0, None));
+        assert_eq!(page.items[0].added_by.as_ref().unwrap().id, "");
     }
 
     /// **The decks' playlist is written as the API reads it**: a private
