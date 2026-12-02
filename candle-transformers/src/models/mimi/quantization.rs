@@ -68,38 +68,34 @@ impl candle::CustomOp2 for CodebookEncode {
     }
 }
 
-#[allow(unused)]
+/// A codebook: its vectors, and half of each one's squared norm, which the
+/// nearest-vector search subtracts from.
 #[derive(Debug, Clone)]
 pub struct EuclideanCodebook {
-    initialized: Tensor,
-    cluster_usage: Tensor,
-    embedding_sum: Tensor,
     embedding: Tensor,
     c2: Tensor,
-    epsilon: f64,
     dim: usize,
     span_encode: tracing::Span,
     span_decode: tracing::Span,
 }
 
 impl EuclideanCodebook {
+    /// The vectors from `embedding` when the checkpoint stores them, as a GGUF
+    /// conversion does; otherwise from the training state a PyTorch
+    /// checkpoint keeps, `embed_sum` over `cluster_usage` (clamped at 1e-5).
     pub fn new(dim: usize, codebook_size: usize, vb: VarBuilder) -> Result<Self> {
-        let epsilon = 1e-5;
-        let initialized = vb.get(1, "initialized")?;
-        let cluster_usage = vb.get(codebook_size, "cluster_usage")?;
-        let embedding_sum = vb.get((codebook_size, dim), "embed_sum")?;
-        let embedding = {
-            let cluster_usage = cluster_usage.maximum(epsilon)?.unsqueeze(1)?;
+        let embedding = if vb.contains_tensor("embedding") {
+            vb.get((codebook_size, dim), "embedding")?
+        } else {
+            let cluster_usage = vb.get(codebook_size, "cluster_usage")?;
+            let embedding_sum = vb.get((codebook_size, dim), "embed_sum")?;
+            let cluster_usage = cluster_usage.maximum(1e-5)?.unsqueeze(1)?;
             embedding_sum.broadcast_div(&cluster_usage)?
         };
         let c2 = ((&embedding * &embedding)?.sum(D::Minus1)? / 2.0)?;
         Ok(Self {
-            initialized,
-            cluster_usage,
-            embedding_sum,
             embedding,
             c2,
-            epsilon,
             dim,
             span_encode: tracing::span!(tracing::Level::TRACE, "euclidean-encode"),
             span_decode: tracing::span!(tracing::Level::TRACE, "euclidean-encode"),
@@ -112,9 +108,7 @@ impl EuclideanCodebook {
         target_shape.pop();
         let xs = xs.flatten_to(D::Minus2)?;
         let _ = xs.dims2()?;
-        // TODO: avoid repeating this.
-        let cluster_usage = self.cluster_usage.maximum(self.epsilon)?.unsqueeze(1)?;
-        let embedding = self.embedding_sum.broadcast_div(&cluster_usage)?;
+        let embedding = &self.embedding;
         // Manual cdist implementation.
         let diff = xs.unsqueeze(1)?.broadcast_sub(&embedding.unsqueeze(0)?)?;
         let dists = diff.sqr()?.sum(D::Minus1)?;
@@ -235,19 +229,23 @@ impl ResidualVectorQuantization {
         Tensor::stack(&codes, 0)
     }
 
+    /// The sum of each codebook's vectors for `xs`, `[K, B, T]` — the first `K`
+    /// of the layers. The quantizer is sequential, so the leading codebooks of
+    /// a wider encode decode on their own: a call encodes the transcriber's 32
+    /// and decodes the front end's 8 with one codec.
     pub fn decode(&self, xs: &Tensor) -> Result<Tensor> {
         if self.layers.is_empty() {
             candle::bail!("empty layers in ResidualVectorQuantization")
         }
-        if self.layers.len() != xs.dim(0)? {
+        if xs.dim(0)? == 0 || xs.dim(0)? > self.layers.len() {
             candle::bail!(
-                "mismatch between the number of layers {} and the code shape {:?}",
+                "{} layers cannot decode the code shape {:?}",
                 self.layers.len(),
                 xs.shape()
             )
         }
         let mut quantized = self.layers[0].decode(&xs.i(0)?)?;
-        for (i, layer) in self.layers.iter().enumerate().skip(1) {
+        for (i, layer) in self.layers.iter().enumerate().take(xs.dim(0)?).skip(1) {
             let xs = xs.i(i)?;
             quantized = (quantized + layer.decode(&xs))?
         }
@@ -390,11 +388,12 @@ impl SplitResidualVectorQuantizer {
         }
     }
 
+    /// `codes` is `[B, K, T]`, `K` at most the codebooks this quantizer has:
+    /// the first `K` are decoded.
     pub fn decode(&self, codes: &Tensor) -> Result<Tensor> {
-        // codes is [B, K, T], with T frames, K nb of codebooks.
         let _enter = self.span_decode.enter();
         let quantized = self.rvq_first.decode(&codes.i((.., ..1))?)?;
-        let quantized = if self.n_q > 1 {
+        let quantized = if codes.dim(1)? > 1 {
             (quantized + self.rvq_rest.decode(&codes.i((.., 1..))?))?
         } else {
             quantized

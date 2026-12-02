@@ -44,6 +44,21 @@ impl Substrate {
     /// question resembles, where the conversation's own are its content.
     pub const CALIBRATES_KEY: &'static str = "calibrates";
 
+    /// Metadata key a **calibration** conversation carries: its questions'
+    /// words, a JSON array in turn order — question `i` is turn `i`'s user
+    /// half. A calibration is distilled provenance-only, which drops its
+    /// turns' tokens; this is what keeps what it asked readable.
+    pub const CALIBRATION_QUESTIONS_KEY: &'static str = "calibration_questions";
+
+    /// The questions calibration `timeline` asked, in turn order; none for a
+    /// conversation that kept none.
+    pub fn calibration_questions(&self, timeline: TimelineId) -> Vec<String> {
+        self.timelines
+            .get(&timeline)
+            .and_then(|t| t.custom.get(Self::CALIBRATION_QUESTIONS_KEY))
+            .map_or(Vec::new(), |v| parse_calibration_questions(v))
+    }
+
     /// The conversation `timeline` calibrates, when it is a calibration.
     pub fn calibrates(&self, timeline: TimelineId) -> Option<TimelineId> {
         self.timelines
@@ -449,5 +464,41 @@ impl Substrate {
             .values()
             .filter(|e| e.conv_id.is_some())
             .count()
+    }
+}
+
+/// A calibration's questions as its metadata keeps them
+/// ([`Substrate::CALIBRATION_QUESTIONS_KEY`]): a JSON array of strings, or
+/// none when the value is not one.
+pub fn calibration_questions_value(questions: &[String]) -> String {
+    serde_json::to_string(questions).expect("a list of strings encodes")
+}
+
+/// The questions in a [`calibration_questions_value`]; none when the value
+/// does not parse.
+pub fn parse_calibration_questions(value: &str) -> Vec<String> {
+    serde_json::from_str(value).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod calibration_questions_tests {
+    use super::*;
+
+    /// **A calibration's questions come back as they were written**, in
+    /// order, quotes and backticks intact; a value that is not a list reads
+    /// as none.
+    #[test]
+    fn a_calibrations_questions_come_back_as_written() {
+        let qs = vec![
+            "where's `conversation_tools` defined?".to_string(),
+            "what calls \"run\"?".to_string(),
+        ];
+        let v = calibration_questions_value(&qs);
+        assert_eq!(
+            v,
+            r#"["where's `conversation_tools` defined?","what calls \"run\"?"]"#
+        );
+        assert_eq!(parse_calibration_questions(&v), qs);
+        assert!(parse_calibration_questions("calibration").is_empty());
     }
 }
