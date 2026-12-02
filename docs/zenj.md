@@ -630,7 +630,15 @@ is the list's cursor or the tree's selection is found by what moves, not by a gu
 `zenj offsets probe <global> [hops…] --press <control>` reads an object and those it points to, sends
 the control over MIDI a few times, and says every field that moved, with its values in turn — one
 that steps by one with each `browser.down` is a cursor. MIDI reaches rekordbox with its desktop locked,
-where the screen's input does not. zenj declares itself per-monitor DPI aware before it measures, draws or clicks a window: a
+where the screen's input does not.
+
+The screen is worked only while it is there: before every picture and every input zenj checks that
+its Windows session is connected and its input desktop is its own, not the lock screen's
+(`screen::session`). A session whose remote connection dropped is not drawn — Windows hands back its
+last frame, minutes old, which reads as now (BlackWorld, 2026-12-03) — and takes no input; either is
+said as a fault, never read through. For a night, BlackWorld's console is signed in and left so.
+
+zenj declares itself per-monitor DPI aware before it measures, draws or clicks a window: a
 process that is not is given windows scaled down by the display's scaling, and pictures their top
 left alone. OCR straightens a picture it finds skewed and gives its boxes in the straightened one, so
 each box is turned back by the angle it reports (`TextAngle`).

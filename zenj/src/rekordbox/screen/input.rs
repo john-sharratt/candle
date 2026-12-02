@@ -90,6 +90,7 @@ mod windows_input {
 
     use super::super::super::process::id_of;
     use super::super::desktop::{real_pixels, windows_of};
+    use super::super::session::present;
     use super::{absolute, Desk, Key};
 
     /// One wheel notch.
@@ -212,6 +213,7 @@ mod windows_input {
     }
 
     fn send(inputs: &[INPUT]) -> Result<(), String> {
+        present()?;
         // SAFETY: `inputs` is a live slice of fully made `INPUT`s.
         let (n, size) = (inputs.len() as u32, size_of::<INPUT>() as i32);
         let sent = unsafe { SendInput(n, inputs.as_ptr(), size) };
