@@ -18,8 +18,10 @@
 //! | [`energy`] | `zenj_energy` — more or less energy for a while |
 //! | [`look`] | `zenj_look` — a picture of rekordbox's window as it is now |
 //! | [`mix`] | `zenj_mix` — mix the track waiting on the other deck in, now |
+//! | [`screen`] | `zenj_screen` — rekordbox's screen read, and clicked and typed into |
 //!
-//! `zenj_look` alone takes longer than the 30 ms rule: it draws a window.
+//! `zenj_look` and `zenj_screen` take longer than the 30 ms rule: they draw
+//! windows, and `zenj_screen` reads them.
 
 pub mod energy;
 pub mod events;
@@ -33,6 +35,7 @@ pub mod queue;
 pub mod rekordbox;
 pub mod request;
 pub mod said;
+pub mod screen;
 pub mod sfx;
 
 use std::net::IpAddr;
@@ -189,6 +192,7 @@ pub fn definitions() -> Value {
         energy::Energy::definition(),
         look::Look::definition(),
         mix::MixTool::definition(),
+        screen::ScreenTool::definition(),
     ])
 }
 
@@ -208,6 +212,7 @@ pub async fn call(dj: &Dj, who: &Person, name: &str, args: &Value) -> Answer {
         energy::Energy::NAME => energy::call(dj, args).await,
         look::Look::NAME => look::call(dj, args).await,
         mix::MixTool::NAME => mix::call(dj).await,
+        screen::ScreenTool::NAME => screen::call(dj, args).await,
         other => Answer::error(format!("there is no tool `{other}`")),
     }
 }
@@ -366,7 +371,8 @@ mod tests {
                 "zenj_midnight",
                 "zenj_energy",
                 "zenj_look",
-                "zenj_mix"
+                "zenj_mix",
+                "zenj_screen"
             ]
         );
     }

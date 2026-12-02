@@ -512,14 +512,19 @@ The FLX4's message map is taken from Pioneer's published MIDI message list and c
 
 ### 6.2 Closed-loop loading
 
-The next track sits at the top of a short TIDAL playlist, *NYE Next*, that ZenJ keeps. To load it,
-the conductor moves the browser to that playlist's first row and sends "load to deck *n*", then
-**reads the deck state** (§4.2) to confirm the loaded track is the one intended, and retries — at
-most twice — if not. A load that cannot be confirmed falls back to Automix for that transition.
+The next track sits alone on *NYE Next*, a private Spotify playlist of the first person's that
+ZenJ keeps (`spotify::decks`): found by its name or made the first time, its items replaced with the
+next track whenever the brain chooses one (`PUT /playlists/{id}/items`), a track with no Spotify id
+found by its ISRC. rekordbox shows it under its Spotify source. Writing it needs the
+`playlist-modify-private` scope, so the person signs in once more after it was added
+(`zenj login spotify-<person>`). To load, the conductor moves the browser to that playlist's first
+row and sends "load to deck *n*", then **reads the deck state** (§4.2) to confirm the loaded track is
+the one intended, and retries — at most twice — if not. A load that cannot be confirmed falls back
+to Automix for that transition.
 
-How quickly rekordbox shows a change to a TIDAL playlist made through the API is the largest
-unknown in this design (§12, spike 1). If it does not refresh on its own, the map gets rekordbox's
-refresh action, or *NYE Next* is filled further ahead so the delay never matters.
+Getting rekordbox's browser onto *NYE Next* — its Spotify source chosen, the playlist opened — and
+seeing a change made through the API is done on its screen (§6.4): rekordbox has no MIDI function for
+either.
 
 ### 6.3 A person and ZenJ on the same mixer
 
@@ -545,6 +550,30 @@ whole mixer.
 software and a person then moves the physical one, rekordbox takes the physical value and the mix
 lurches. ZenJ knows every physical position (it observes them), so before handing back it walks each
 control it moved, over a beat or two, to where the hardware sits. The first touch is then seamless.
+
+### 6.4 The screen
+
+Some of rekordbox is reached by neither MIDI nor its memory: the Link button, the browser's sources
+and playlists, the search field, its preferences' dialogs. rekordbox is a JUCE application: its UI
+Automation tree names a few buttons and the browser's column headers but no row, title or value
+(probed 2026-12-02 on both machines), so it is driven through its screen (`rekordbox::screen`):
+
+- **Seen.** Every visible rekordbox window — the main one, an open menu, a dialog — drawn by itself
+  (`PrintWindow`, full content) and laid where it stands, lowest first, into one picture whose pixels
+  are the screen's from its top left (`desktop`).
+- **Read.** Windows' own OCR (`Windows.Media.Ocr`, no model to fetch) reads the words with each
+  one's box, the picture enlarged twice first since rekordbox's smallest labels are about ten pixels
+  high (`ocr`). A phrase is found by its words in a row, ignoring case and punctuation, else in a
+  line's text.
+- **Found.** An icon with no words is found by a reference picture: normalised correlation of
+  brightness, so a dimmer or brighter rendering still matches, at full size within a region and small
+  first across the whole window (`find`).
+- **Worked.** Clicks, the wheel, typed text and keys are posted to the rekordbox window under the
+  point (`input`): the screen's pointer does not move and rekordbox need not be in front, so whoever
+  sits at the machine is not disturbed.
+
+`zenj_screen` exposes all of it: `read` and `look` (a region at full size), `click` at a point or on
+words named, `wheel`, `type` and `key`.
 
 ## 7. Failure
 
@@ -760,7 +789,8 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 | `zenj_midnight` | the midnight track, whose drop lands on 00:00:00 |
 | `zenj_energy` | more or less energy for a while: the curve's target moved from now |
 | `zenj_mix` | mix the track waiting on the other deck into the one on air, now: the planned transition (§5.3), ZenJ holding the decks until a touch |
-| `zenj_look` | a picture of rekordbox's window as it is now, as a PNG image block after the text (`rekordbox::shot`): the window draws itself with `PrintWindow`'s full content, so it is pictured whole behind other windows; the only tool over the 30 ms rule, as it draws a window |
+| `zenj_look` | a picture of rekordbox's window as it is now, as a PNG image block after the text (`rekordbox::shot`): the window draws itself with `PrintWindow`'s full content, so it is pictured whole behind other windows; over the 30 ms rule, as it draws a window |
+| `zenj_screen` | rekordbox's screen read and worked (§6.4): `read` its words with their boxes, `look` at a region at full size, `click` a point or the words named, `wheel`, `type`, `key`; posted to its window, the pointer unmoved; over the 30 ms rule, as it draws and reads windows |
 
 The lights are not among them: they are the house's lights terminal's (`lights_play`,
 `lights_follow`, … — `docs/house_lights.md` §6.9), worked through Zen's home terminals.

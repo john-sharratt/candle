@@ -77,6 +77,15 @@ winit        = "0.30"
 zip          = { version = "2", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
+# Windows' own OCR, reading rekordbox's screen (`rekordbox::screen::ocr`).
+windows      = { version = "0.62", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Security_Cryptography",
+    "Storage_Streams",
+] }
 # Windows MIDI Services' API (`midi::service`), bound by `build.rs`.
 windows-core = "=0.100.0"
 # rekordbox's live deck state, read from its memory (§4.2).
@@ -90,6 +99,8 @@ windows-sys  = { version = "0.59", features = [
     # rekordbox's window pictured (`rekordbox::shot`): PrintWindow is in Xps.
     "Win32_Graphics_Gdi",
     "Win32_Storage_Xps",
+    # Keys posted to rekordbox's window (`rekordbox::screen::input`).
+    "Win32_UI_Input_KeyboardAndMouse",
     # Where Windows MIDI Services' API is loaded from (`midi::service::sdk`).
     "Win32_System_LibraryLoader",
 ] }
