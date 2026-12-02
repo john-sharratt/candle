@@ -605,9 +605,47 @@ are chosen and scored on the same questions. A wider set will read lower. These 
 documents asked in prose; the battery's code questions, which this depth does not hold, are
 the harder test.
 
-**Next.** The same captures run the other way (§6 of `docs/provenance_selection_v2.md`, reverse
-attention): each section's stored signature queries against the question's captured K. That
-reads no K from the log, which is the direction production runs.
+### 7.3 Reverse attention: the content's signatures against the question's keys
+
+The same sixteen captures, run the other way (`docs/provenance_selection_v2.md` §6,
+`provenance_gates reverse`). Every section's stored version-2 records, rebuilt as Q as in §7,
+are the queries: all 2.82 M content tokens. Each question's raw K at the three signed layers,
+617 keys over the sixteen questions, are the keys. A section's density at question key `j` is
+§6.3's `D(j) = (lse_t(T·x) − ln |T_s|) / T`, or its limit, the hardest content token. A section
+makes its keys' densities one (the best 3, as §6.4 has it, their mean, or the best), a file takes
+its best section, and each layer-head is read standardised across the 390 files or raw. That is
+180 readings. Content sections only: the calibration windows, §6.3's other cases, are not read.
+
+| Reading | Top 1 | Top 5 | Top 10 | MRR |
+|---|---|---|---|---|
+| lse ×2, mean over keys, L43 + L47 | **8** | 12 | 13 | 0.627 |
+| lse ×2, mean over keys, standardised, all three layers | 7 | **13** | 14 | 0.603 |
+| lse ×4, mean over keys, standardised, all three layers | 7 | 12 | **15** | 0.588 |
+| lse ×8, mean over keys, L47 | 4 | 14 | 15 | 0.449 |
+| **§6.4 as written:** lse ×8, best 3 keys, standardised, all three layers | 0 | 2 | 5 | 0.09 |
+| the hardest token, best 3 keys, standardised, all three layers | 0 | 1 | 5 | 0.06 |
+
+1. **Reverse attention finds the answer, at about half forward attention's rate**: first on 8
+   of 16 and in the top 5 on 12–14, against forward's 14 and 16 (§7.1).
+2. **The reading §6.3–§6.4 prescribe fails, and its opposite works.** Hard, best-3-key reads
+   put the answer first on no question. The same few files win them all: the paper
+   (`unbounded_agents.md`), `battle-cities/web/package-lock.json` and
+   `tool_selection_provenance_results.md`. A content token is a query here, and a file of tens
+   of thousands of them always holds one that meets some question key hard. Per section the
+   density is free of length, but its maximum over a file's tokens is not. A soft temperature
+   (×2–×4), averaged over every question key, carries it instead. Forward attention wanted the
+   opposite (§7.2 item 3), because there the question is the query and the content is the pool.
+3. **The layers split.** L43 + L47 carry the best first place; all three layers, the best top 5
+   and top 10; L47 alone holds 14 of 16 in the top 5 at ×8.
+4. **Cost.** Its arithmetic is forward attention's: every content token against every question
+   token, at the same 256 dims. On the host the two take the same time, about 30 s for the
+   sixteen questions. What reverse attention spares is the read of the knowledge base's K from
+   the log (§6.1), and here the log was warm in the page cache, so that read was cheap. On the
+   device it runs as the scan's int8 GEMM against the resident gallery, with the question's 617
+   keys as the probe.
+
+§6.3–§6.4 of `docs/provenance_selection_v2.md` are revised by this: the density is soft and
+averaged over the question's keys, and the hard, best-3 reading is withdrawn.
 
 ## 8. Reproduction
 
@@ -624,6 +662,11 @@ cargo run -p candle-conversation --release --example provenance_gates -- \
   attend target/provenance-sample/captured-v2 \
   zend/examples/dependency_battery/battery_depth2.yaml D:/prog \
   target/provenance-sample/attend_v2.csv
+# §7.3: reverse attention on the same captures
+cargo run -p candle-conversation --release --example provenance_gates -- \
+  reverse target/provenance-sample/captured-v2 \
+  zend/examples/dependency_battery/battery_depth2.yaml D:/prog \
+  target/provenance-sample/reverse_v2.csv
 ```
 
 `attend` prints each question's best readings and the files above the answer, then each query's

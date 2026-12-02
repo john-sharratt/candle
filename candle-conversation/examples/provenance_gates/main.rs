@@ -12,6 +12,9 @@
 //! - **Attention** (`attend`): each captured question's window attending, by
 //!   its raw Q and by its signature, to every key the knowledge base holds at
 //!   the signed layers, and where its answer ranks under each reading.
+//! - **Reverse attention** (`reverse`): every section's stored signatures,
+//!   rebuilt as Q, attending to each captured question's K
+//!   (`docs/provenance_selection_v2.md` §6).
 //!
 //! Run, from the repository root:
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
@@ -22,6 +25,8 @@
 //!     sig-params [dir]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     attend <dir> <questions.yaml> <workspace> [out.csv]
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     reverse <dir> <questions.yaml> <workspace> [out.csv]
 //!
 //! A questions file is the dependency battery's shape: `questions:` of `id`,
 //! `question` and the answer `files`.
@@ -36,6 +41,7 @@ mod key_reads;
 mod q_stats;
 mod queries;
 mod readings;
+mod reverse;
 mod sig_params;
 mod summary;
 
@@ -117,8 +123,20 @@ fn main() -> anyhow::Result<()> {
             );
             attend::run(workspace, &dir, questions, &out)
         }
+        "reverse" => {
+            let questions = Path::new(arg(&args, 2, "the questions file")?);
+            let workspace = Path::new(arg(&args, 3, "the workspace")?);
+            let out = PathBuf::from(
+                args.get(4)
+                    .map(String::as_str)
+                    .unwrap_or("target/provenance-sample/reverse.csv"),
+            );
+            reverse::run(workspace, &dir, questions, &out)
+        }
         other => {
-            anyhow::bail!("unknown command `{other}`: capture-q, q-stats, sig-params or attend")
+            anyhow::bail!(
+                "unknown command `{other}`: capture-q, q-stats, sig-params, attend or reverse"
+            )
         }
     }
 }

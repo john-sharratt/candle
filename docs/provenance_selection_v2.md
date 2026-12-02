@@ -343,6 +343,14 @@ For a content token `t` (query) and a question token `j` (key), at layer `l` and
 
 ### 6.3 Density per question key
 
+> **Measured 2026-12-02** (`docs/results/provenance_hit_maps_2026-12-01.md` §7.3, sixteen
+> depth-2 questions over 390 files): the density is **soft** — T = 2, with L43 + L47 or all
+> three layers — and §6.4's key aggregate is the **mean over every question key**. That reads
+> the answer first on 8 of 16 and in the top 5 on 12–14. The hard reading below (T = 8, the best
+> 3 keys) puts it first on none: a file of many content tokens always holds one that meets some
+> question key hard, so the largest files win every question. The text below is the design as
+> first written, kept for what it explains; the parameters are the measured ones.
+
 The reading that worked for forward attention was **per key, hard, and free of length**
 (attention §3, §3.1). Mirrored, for question key `j` and file `f`, over the file's content
 tokens `T_f`:
