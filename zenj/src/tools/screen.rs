@@ -21,7 +21,7 @@ impl Tool for ScreenTool {
     fn definition() -> Value {
         json!({
             "name": Self::NAME,
-            "description": "rekordbox's screen on BlackWorld, read and worked for what MIDI and its memory do not reach (the Link button, the browser's sources and playlists, the search field). `read` gives the words on it, each with its box; `look` pictures it, or a part of it at full size; `click` clicks a point or the words named; `wheel` turns the mouse wheel at a point; `type` types text into the field at a point; `key` presses a key there. Points and boxes are the picture's pixels, rekordbox's windows together as they show. Clicks are posted to its window: the pointer on the screen is not moved.",
+            "description": "rekordbox's screen on BlackWorld, read and worked for what MIDI and its memory do not reach (the Link button, the browser's sources and playlists, the search field). `read` gives the words on it, each with its box; `look` pictures it, or a part of it at full size; `click` clicks a point or the words named; `wheel` turns the mouse wheel at a point; `type` types text into the field at a point; `key` presses a key there. Points and boxes are the picture's pixels, rekordbox's windows together as they show. Clicks, the wheel and keys are real input: the pointer moves to the point for the click and back at once, and a point another window covers is refused.",
             "inputSchema": {"type": "object", "properties": {
                 "act": {"type": "string", "enum": ["read", "look", "click", "wheel", "type", "key"]},
                 "region": {"type": "object", "description": "For read and look: the part of the screen, {x, y, w, h}.", "properties": {

@@ -2,16 +2,16 @@
 //! memory reaches — the Link button, the browser's sources and playlists,
 //! the search field: its windows pictured as they show ([`desktop`]), the
 //! words on them read with where each is ([`ocr`]), an icon found by its
-//! reference picture ([`find`]), and clicks, the wheel and keys posted to
-//! the window under a point ([`input`]), on the pictures' own operations
-//! ([`pixels`]).
+//! reference picture ([`find`]), and clicks, the wheel and keys as real
+//! input at a point that shows rekordbox ([`input`]), on the pictures' own
+//! operations ([`pixels`]).
 //!
 //! | Module | Concern |
 //! |---|---|
 //! | [`desktop`] | every rekordbox window, pictured where it stands |
 //! | [`ocr`] | the words read off a picture, each with its box |
 //! | [`find`] | a reference picture found in rekordbox's |
-//! | [`input`] | clicks, the wheel, text and keys, posted |
+//! | [`input`] | clicks, the wheel, text and keys, as real input |
 //! | [`pixels`] | crops, enlargement, brightness, PNG references |
 
 pub mod desktop;

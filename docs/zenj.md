@@ -568,12 +568,19 @@ Automation tree names a few buttons and the browser's column headers but no row,
 - **Found.** An icon with no words is found by a reference picture: normalised correlation of
   brightness, so a dimmer or brighter rendering still matches, at full size within a region and small
   first across the whole window (`find`).
-- **Worked.** Clicks, the wheel, typed text and keys are posted to the rekordbox window under the
-  point (`input`): the screen's pointer does not move and rekordbox need not be in front, so whoever
-  sits at the machine is not disturbed.
+- **Worked.** Clicks, the wheel, typed text and keys are real input (`SendInput`, `input`):
+  rekordbox's windows act only on input through Windows' input queue — a mouse message posted to
+  them is taken and does nothing (tried 2026-12-02 on BlackWorld). The pointer is moved to the
+  point, the button pressed, and the pointer put back, in one batch; text and keys follow a click
+  that gives rekordbox the keyboard. A point another window covers is refused, since the click would
+  land on that window.
 
 `zenj_screen` exposes all of it: `read` and `look` (a region at full size), `click` at a point or on
-words named, `wheel`, `type` and `key`.
+words named, `wheel`, `type` and `key`; `zenj screen '<json>'` runs the same acts from the command
+line. zenj declares itself per-monitor DPI aware before it measures, draws or clicks a window: a
+process that is not is given windows scaled down by the display's scaling, and pictures their top
+left alone. OCR straightens a picture it finds skewed and gives its boxes in the straightened one, so
+each box is turned back by the angle it reports (`TextAngle`).
 
 ## 7. Failure
 
