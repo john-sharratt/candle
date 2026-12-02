@@ -33,6 +33,8 @@ use super::elastic::controller::{max_chunks, spawn_controller, ControllerCtx, El
 #[cfg(feature = "cuda")]
 use super::elastic::paged::chunk_slots;
 #[cfg(feature = "cuda")]
+use super::guest_block::{guest_block_bytes, guest_block_slots};
+#[cfg(feature = "cuda")]
 use super::link_rate::measure_link_rate;
 #[cfg(feature = "cuda")]
 use super::live_table::LiveTable;
@@ -81,6 +83,8 @@ use candle::{Device, Result};
 #[cfg(feature = "cuda")]
 use candle_nn::kv_cache::WaveGeneration;
 use candle_nn::kv_cache::WeightZone;
+#[cfg(feature = "cuda")]
+use std::ops::Range;
 use std::path::Path;
 #[cfg(feature = "cuda")]
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -197,6 +201,10 @@ pub struct ExpertCache {
     /// brings it back to.
     #[cfg(feature = "cuda")]
     serving_floor_slots: usize,
+    /// The device bytes of the zone's guest block — fixed for the process, and
+    /// empty when the device has none ([`Self::guest_block`]).
+    #[cfg(feature = "cuda")]
+    guest_block: Range<u64>,
 }
 
 /// Everything [`ExpertCache::new`] needs, gathered rather than passed as nine
@@ -239,6 +247,8 @@ pub struct ExpertCacheSetup<'a> {
 mod construction;
 mod forward;
 mod ground;
+#[cfg(feature = "cuda")]
+mod guest_block;
 mod sizing;
 mod telemetry;
 #[cfg(test)]

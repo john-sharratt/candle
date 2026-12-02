@@ -11,6 +11,7 @@
 //! rewind is refused at the speculative entry point before anything is drafted.
 
 use super::*;
+use std::ops::Range;
 
 /// **You don't need to implement this trait manually.** Any type that implements
 /// [`BatchedModel`] automatically gets a `ManagedBatchedModel` implementation
@@ -1976,6 +1977,21 @@ pub trait ManagedBatchedModel {
     fn restore_serving_floor(&self) -> bool {
         true
     }
+
+    /// The expert zone's guest block, if it has one. See
+    /// `BatchedModelCore::guest_block`.
+    fn guest_block(&self) -> Option<Range<u64>> {
+        None
+    }
+
+    /// Lend the guest block to its guest. See
+    /// `BatchedModelCore::lend_guest_block`.
+    fn lend_guest_block(&self) -> bool {
+        false
+    }
+
+    /// Take the guest block back. See `BatchedModelCore::return_guest_block`.
+    fn return_guest_block(&self) {}
 
     /// Live VRAM held by the model's weights (fixed base + time-varying resident
     /// experts), for the whole-card VRAM decomposition. `None` if unavailable.

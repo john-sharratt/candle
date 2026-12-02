@@ -1,5 +1,5 @@
 //! Gives the connector's repository tools a view of the workspace, either as
-//! committed or as a conversation left it.
+//! committed or as a conversation left it (`docs/mcp_file_tools.md` §2–§3).
 //!
 //! The committed view belongs to no conversation, so its pushes may go to any
 //! branch. Those pushes are gated and announced as every push is, and the

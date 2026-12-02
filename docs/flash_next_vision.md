@@ -155,8 +155,8 @@ tower's first ops (§3). Reference sizes:
 (`docs/self_contained_model_packs.md`), built from `mmproj-F16.gguf` at the
 pinned revision (`quantized_qwen38_moe/checkpoint_pins.rs`,
 `QWEN4EXP_MMPROJ_FILE` with its length and SHA-256, checked before the build,
-named as `FLASH_NEXT_VISION` — a `VisionTowerSource`, `docs/vision_models.md`
-§2.1) by the caller that is about to need it (`VisionTowerSource::pack`) — never by the
+named as `FLASH_NEXT_VISION` — a `PinnedPack`, `docs/vision_models.md`
+§2.1) by the caller that is about to need it (`PinnedPack::pack`) — never by the
 drain that reads it, which runs with every wave stopped. The pack is
 *twinned* (`PackFamily::Twinned`, `model_pack/twins.rs`): every projection the
 int8 matmul tiles is stored as its `Q8_KO` twin, converted once on the host
@@ -497,7 +497,7 @@ tail prefills prefill text the engine wrote itself and need nothing.
   (`First::Message(text, images)`).
 - **The web UI.** An image dropped on or picked into the composer waits
   there as a thumbnail instead of uploading as a file, and goes with the
-  next message as an image part (`zend/web/index.html`,
+  next message as an image part (`zend/web/index/actions.js`,
   `zend-api.live.js`); a stored user turn draws its images from the markers
   in its text, each its thumbnail (`GET /v1/images/{id}/thumb`), and a click
   opens the original (`GET /v1/images/{id}`) over the page, closed by a

@@ -60,6 +60,36 @@ pub(super) mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// **A ranged read returns the chunks in its range and only those**, in
+    /// index order, each as written.
+    #[test]
+    fn a_ranged_read_returns_only_its_chunks() {
+        let dir = tmp_dir("chunk_range");
+        let sid = StreamId(43);
+        let chunks: Vec<ChunkPayload> = (0..6).map(chunk_payload).collect();
+        {
+            let mut sp = SubstratePersistence::open_in(&dir).unwrap();
+            for (i, c) in chunks.iter().enumerate() {
+                sp.write_chunk(sid, i as u64, 32, 4, None, c).unwrap();
+            }
+            sp.commit_stream(sid, 5).unwrap();
+            sp.commit().unwrap();
+        }
+        {
+            let mut substrate = Substrate::new();
+            let mut sp =
+                SubstratePersistence::open_in_with_substrate(&dir, &mut substrate).unwrap();
+            let mut buf = Vec::new();
+            let read = sp
+                .read_stream_chunks_batched(&substrate, sid, 2..5, &mut buf)
+                .unwrap();
+            let want: Vec<(u64, ChunkPayload)> =
+                (2..5).map(|i| (i as u64, chunks[i].clone())).collect();
+            assert_eq!(read, want);
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// The write- and read-side golden checks are non-blocking. A chunk stored
     /// with a deliberately WRONG golden still writes (`append_record` logs an
     /// error but proceeds) and still reads back (`read_stream_chunks_batched`'s
