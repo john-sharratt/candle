@@ -12,10 +12,12 @@
 //! | [`browser`] | the tree, the open list's title and its rows, from one reading |
 //! | [`strip`] | the source icons' column, from the picture |
 //! | [`lit`] | whether a label is drawn lit |
+//! | [`prepare`] | the browser made ready to load the next track |
 //! | [`ui`] | the screen the commands read and work |
 
 pub mod browser;
 pub mod lit;
+pub mod prepare;
 pub mod strip;
 pub mod ui;
 

@@ -527,7 +527,11 @@ to Automix for that transition.
 
 Getting rekordbox's browser onto *NYE Next* — its Spotify source chosen, the playlist opened — and
 seeing a change made through the API is done on its screen (§6.4): rekordbox has no MIDI function for
-either.
+either. While ZenJ or Assist holds the decks, the brain makes the browser ready once for each next
+track before it sends the loader (`drive::prepare`): dialogs closed, *NYE Next* open on
+`rekordbox.source`, the list refreshed until the service's change shows, the track's row selected so
+the list holds the keyboard. A fault is said and tried again on the next look; the loader is never
+sent for a browser not made ready. With a person on the decks the screen is not touched.
 
 ### 6.3 A person and ZenJ on the same mixer
 

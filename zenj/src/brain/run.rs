@@ -7,7 +7,7 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
@@ -24,7 +24,10 @@ use crate::events::{Events, Kind};
 use crate::hands::Holder;
 use crate::live::{DeckView, Live, NextView};
 use crate::music::{Grid, Profile, TrackId};
-use crate::next::{Next, NAME as NEXT};
+use crate::next::{Next, Source, NAME as NEXT};
+use crate::rekordbox::screen::drive::prepare::prepare;
+use crate::rekordbox::screen::drive::ui::Screen;
+use crate::rekordbox::screen::drive::Drive;
 use crate::zen::Zen;
 
 /// How often the brain looks.
@@ -99,6 +102,15 @@ pub struct Brain {
     pub zen: Option<Arc<Zen>>,
     /// *NYE Next* on each service signed in.
     pub next: Arc<Next>,
+    /// rekordbox's process, whose browser is made ready before a load.
+    pub exe: String,
+    /// The service rekordbox's browser takes *NYE Next* from.
+    pub source: Source,
+    /// The track the browser was made ready for, its row selected on *NYE
+    /// Next*; the loader is sent only for it.
+    pub prepared: Arc<Mutex<Option<TrackId>>>,
+    /// Whether the browser is being made ready now.
+    pub preparing: Arc<AtomicBool>,
     /// The room's landing, `0..=1`, as `f32` bits (`room::Room::landing`).
     pub landing: Arc<AtomicU32>,
     /// Whether rekordbox runs, as the deck reader last found it.
@@ -380,6 +392,56 @@ impl Brain {
         self.night.choose(track, why);
     }
 
+    /// Whether the browser was made ready for `track`.
+    fn prepared_for(&self, track: &TrackId) -> bool {
+        self.prepared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            == Some(track)
+    }
+
+    /// rekordbox's browser made ready to load `track`, on its screen, unless
+    /// that is under way: *NYE Next* open on the source, read again until the
+    /// track shows, its row selected. A fault is said and the next look tries
+    /// again; the loader is not sent until it is done.
+    fn prepare(&self, track: &TrackId) {
+        if self.preparing.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let Some(p) = self.known.profile(track) else {
+            self.preparing.store(false, Ordering::SeqCst);
+            return;
+        };
+        let (exe, source) = (self.exe.clone(), self.source);
+        let (prepared, preparing, events) = (
+            self.prepared.clone(),
+            self.preparing.clone(),
+            self.events.clone(),
+        );
+        let track = track.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut d = Drive::new(Screen::new(exe));
+            let artist = p.artists.first().map(String::as_str);
+            match prepare(&mut d, source, &p.title, artist) {
+                Ok(()) => {
+                    *prepared.lock().unwrap_or_else(|e| e.into_inner()) = Some(track);
+                    events.push(
+                        Kind::Transition,
+                        format!("{} ready to load from {NEXT}", p.title),
+                    );
+                }
+                Err(f) => {
+                    events.push(
+                        Kind::Fault,
+                        format!("{} is not ready to load: {f}", p.title),
+                    );
+                }
+            }
+            preparing.store(false, Ordering::SeqCst);
+        });
+    }
+
     /// Put `track` alone on *NYE Next*, for the loader to find at its top.
     fn stock(&self, track: &TrackId) {
         if !self.next.kept() {
@@ -564,10 +626,12 @@ impl Brain {
                     .loaded
                     .iter()
                     .any(|(d, t)| *d == idle && *t == next.track);
-                if matches!(cond.holder, Holder::Assist | Holder::Zenj)
-                    && !loaded
-                    && cond.loading.is_none()
-                {
+                let ours = matches!(cond.holder, Holder::Assist | Holder::Zenj);
+                let ready = self.prepared_for(&next.track);
+                if ours && !loaded && cond.loading.is_none() && !ready {
+                    self.prepare(&next.track);
+                }
+                if ours && !loaded && cond.loading.is_none() && ready {
                     let _ = self.commands.send(Command::Load {
                         deck: idle,
                         track: next.track.clone(),
