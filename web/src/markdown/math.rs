@@ -355,7 +355,10 @@ mod tests {
             r"R = \max_{\text{runs}} \sum_{k=0}^{L-1} w(t_0+k,\, i_0+k), \quad w \geq \theta \text{ on every cell of the run}",
         ] {
             let html = display(src);
-            assert!(!html.contains("math-raw"), "did not convert: {src} -> {html}");
+            assert!(
+                !html.contains("math-raw"),
+                "did not convert: {src} -> {html}"
+            );
         }
     }
 
