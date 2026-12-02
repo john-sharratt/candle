@@ -3,8 +3,10 @@
 //! when ZenJ is signed in to it, filed into crates on the service rekordbox
 //! plays from (`library::crates`'s names, on TIDAL here or on Spotify by
 //! `library::spotify_crates`) — and, once rekordbox has analysed them, each
-//! track's grid, phrases, cues and key taken from its analysis, matched by
-//! ISRC, TIDAL id or Spotify id.
+//! track's grid, phrases, cues and key taken from its analysis: a file's or
+//! TIDAL stream's by rekordbox's row, matched by ISRC or TIDAL id
+//! ([`analyse`]), a Spotify stream's by its analysis file
+//! (`library::streams`).
 //!
 //! `zenj library sync` runs [`build`] and [`file_crates`]; `zenj library
 //! analyse` runs [`analyse`] after rekordbox has analysed the crates.
@@ -14,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use super::crates::{crates_of, ALL};
 use super::energy::estimate;
-use super::matching::{by_isrc, by_search, normal, query, same_song, Wanted};
+use super::matching::{by_isrc, by_search, query, Wanted};
 use super::store::{Library, Unmatched};
 use super::taste::weight;
 use crate::music::{Camelot, Grid, Liked, Profile, Sound, TrackId};
@@ -282,10 +284,43 @@ pub struct Analysed {
     pub failed: Vec<String>,
 }
 
+/// The analysis file `anlz` under `share` landed on library track `id`:
+/// its grid, phrases and cues, rekordbox's `key` and `year` when its row
+/// gives them, its energy from its mood, and its crate again.
+pub fn land(
+    lib: &mut Library,
+    id: &TrackId,
+    anlz: &str,
+    key: Option<&str>,
+    year: Option<u16>,
+    share: &Path,
+    people: &[String],
+) -> Result<(), String> {
+    let mut p = lib
+        .get(id)
+        .cloned()
+        .ok_or_else(|| format!("{id} is not in the library"))?;
+    let a = read_analysis(&file(share, anlz))?;
+    p.grid = a.grid;
+    p.phrases = a.phrases;
+    p.cues = a.cues;
+    if let Some(k) = key.and_then(Camelot::parse) {
+        p.key = Some(k);
+    }
+    if p.year.is_none() {
+        p.year = year;
+    }
+    p.energy = estimate(p.grid.bpm, a.mood, &p.phrases);
+    p.anlz = Some(anlz.to_string());
+    p.crate_name = crates_of(&p, people).first().map(|c| c.to_string());
+    lib.put(p);
+    Ok(())
+}
+
 /// Each library track's analysis from rekordbox's `contents` and the
-/// analysis files under `share`, matched by ISRC, then by TIDAL id, then by
-/// Spotify id, then — a Spotify stream rekordbox knows by another id — by
-/// title and artist.
+/// analysis files under `share`, matched by ISRC, then by TIDAL id. A
+/// Spotify stream has no row of rekordbox's; its analysis is found by its
+/// file (`library::streams`).
 pub fn analyse(
     lib: &mut Library,
     contents: &[Content],
@@ -300,16 +335,6 @@ pub fn analyse(
         .iter()
         .filter_map(|c| Some((c.tidal_id()?, c)))
         .collect();
-    let by_spotify: HashMap<&str, &Content> = contents
-        .iter()
-        .filter_map(|c| Some((c.spotify_id()?, c)))
-        .collect();
-    // A stream rekordbox names by its own track id, which Spotify's Web API
-    // may not share: matched by title and artist.
-    let mut by_title: HashMap<String, Vec<&Content>> = HashMap::new();
-    for c in contents.iter().filter(|c| c.spotify_id().is_some()) {
-        by_title.entry(normal(&c.title)).or_default().push(c);
-    }
     let mut out = Analysed::default();
     let ids: Vec<TrackId> = lib.tracks.iter().map(|t| t.id.clone()).collect();
     for id in ids {
@@ -320,43 +345,14 @@ pub fn analyse(
             .isrc
             .as_deref()
             .and_then(|i| by_isrc.get(i))
-            .or_else(|| t.tidal_id.as_ref().and_then(|i| by_tidal.get(i)))
-            .or_else(|| t.spotify_id.as_deref().and_then(|i| by_spotify.get(i)))
-            .or_else(|| {
-                by_title
-                    .get(normal(&t.title).as_str())
-                    .into_iter()
-                    .flatten()
-                    .find(|c| same_song(&c.title, &c.artist, &t.title, &t.artists))
-            });
-        let Some(c) = content else {
+            .or_else(|| t.tidal_id.as_ref().and_then(|i| by_tidal.get(i)));
+        let Some((c, anlz)) = content.and_then(|c| Some((c, c.anlz.as_ref()?))) else {
             out.waiting
                 .push(format!("{} — {}", t.artist_line(), t.title));
             continue;
         };
-        let Some(anlz) = &c.anlz else {
-            out.waiting
-                .push(format!("{} — {}", t.artist_line(), t.title));
-            continue;
-        };
-        match read_analysis(&file(share, anlz)) {
-            Ok(a) => {
-                let mut p = t.clone();
-                p.grid = a.grid;
-                p.phrases = a.phrases;
-                p.cues = a.cues;
-                if let Some(k) = c.key.as_deref().and_then(Camelot::parse) {
-                    p.key = Some(k);
-                }
-                if p.year.is_none() {
-                    p.year = c.year;
-                }
-                p.energy = estimate(p.grid.bpm, a.mood, &p.phrases);
-                p.anlz = Some(anlz.clone());
-                p.crate_name = crates_of(&p, people).first().map(|c| c.to_string());
-                lib.put(p);
-                out.analysed += 1;
-            }
+        match land(lib, &id, anlz, c.key.as_deref(), c.year, share, people) {
+            Ok(()) => out.analysed += 1,
             Err(e) => out.failed.push(e),
         }
     }
@@ -402,55 +398,6 @@ mod tests {
             c["B"].iter().map(|(p, _)| p.as_str()).collect::<Vec<_>>(),
             ["john", "yen"]
         );
-    }
-
-    /// **A Spotify stream's analysis lands on our track by title and artist**
-    /// when rekordbox knows it by another track id than the Web API gave us,
-    /// as "Voices In My Head" on BlackWorld; a stream of another song does
-    /// not.
-    #[test]
-    fn a_streams_analysis_lands_by_title_and_artist() {
-        let dir = tempfile::tempdir().unwrap();
-        let share = dir.path();
-        let rel = "/PIONEER/USBANLZ/464/c1768/ANLZ0000.DAT";
-        let dat = file(share, rel);
-        fs::create_dir_all(dat.parent().unwrap()).unwrap();
-        fs::write(
-            &dat,
-            anlz_build::file(&[anlz_build::grid(&[(1, 12800, 0), (2, 12800, 469)])]),
-        )
-        .unwrap();
-        let mut t = club("spotify:7pS1ts9", 120.0, "8A", 0.5);
-        t.title = "Voices In My Head".into();
-        t.artists = vec!["Anyma".into(), "Argy".into()];
-        t.spotify_id = Some("7pS1ts9".into());
-        t.isrc = None;
-        let mut lib = Library::new(vec![t]);
-        let row = |title: &str, artist: &str, id: &str| Content {
-            id: id.into(),
-            title: title.into(),
-            artist: artist.into(),
-            bpm: 128.0,
-            key: Some("Dm".into()),
-            length_s: 146,
-            isrc: None,
-            folder_path: format!("spotify:track:{id}"),
-            anlz: Some(rel.into()),
-            year: None,
-        };
-        let r = analyse(
-            &mut lib,
-            &[
-                row("Voices In My Head", "Someone Else", "x1"),
-                row("Voices In My Head", "Anyma, Argy, Son of Son", "05y9EY"),
-            ],
-            share,
-            &["john".to_string()],
-        );
-        assert_eq!(r.analysed, 1);
-        let p = lib.get(&TrackId("spotify:7pS1ts9".into())).unwrap();
-        assert_eq!(p.grid.bpm, 128.0);
-        assert_eq!(p.anlz.as_deref(), Some(rel));
     }
 
     /// **rekordbox's analysis lands on the track it is of**, by ISRC: its

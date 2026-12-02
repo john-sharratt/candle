@@ -2,13 +2,15 @@
 //! how much each person likes each ([`taste`]), its energy ([`energy`]), the
 //! crates it is filed in ([`crates`]) and those crates on Spotify
 //! ([`spotify_crates`]), what Zen knows of it ([`tags`]), the kept library
-//! ([`store`]), and the passes that build it ahead of the night ([`sync`]).
+//! ([`store`]), and the passes that build it ahead of the night ([`sync`]),
+//! a Spotify stream's analysis found by its file ([`streams`]).
 
 pub mod crates;
 pub mod energy;
 pub mod matching;
 pub mod spotify_crates;
 pub mod store;
+pub mod streams;
 pub mod sync;
 pub mod tags;
 pub mod taste;

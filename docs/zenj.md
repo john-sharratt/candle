@@ -182,8 +182,14 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
    and a login is done on 2026-12-30.
 5. **Analysis.** rekordbox analyses the TIDAL tracks: BPM, key, beat grid, phrases. ZenJ reads that
    analysis from rekordbox's library, read-only, through the `rbox` crate (`master.db` and the ANLZ
-   files: `PQTZ` beat grid, `PCOB` cues, phrase tags), matched to its track by ISRC, then TIDAL id,
-   then Spotify id.
+   files: `PQTZ` beat grid, `PCOB` cues, phrase tags), matched to its track by ISRC, then TIDAL id.
+   A Spotify stream has no row of rekordbox's (BlackWorld, 2026-12-03): its analysis is found by
+   its file, whose path tag names the stream (`spotify:track:<id>`, `library::streams`), and the
+   id resolved to the library's track — its own Spotify id, or, as rekordbox and the Web API can
+   give one recording different ids, the track Spotify gives for rekordbox's id, by ISRC, then
+   title and artist — the alias kept so a deck streaming by it is named. rekordbox analyses a stream
+   when it is first loaded, once its analysis settings are answered (BPM/grid, key and phrase,
+   not asked again).
 
 **Without TIDAL, the library is Spotify's alone** (`library::sync::build`): a sync run while ZenJ is not
 signed in to TIDAL skips the matching, and each track is the Spotify track — its id the ISRC, else
@@ -191,9 +197,9 @@ signed in to TIDAL skips the matching, and each track is the Spotify track — i
 from Spotify (`rekordbox.source`), the crates and *NYE Live* are private Spotify playlists of the first
 signed-in person's (`library::spotify_crates`), found by name or made, their items set to exactly the
 tracks filed in each — so rekordbox's Spotify source lists them to be analysed — and a deck holding a
-Spotify stream names it by its id (`spotify:track:<id>`, §4.2). Only analysed tracks are chosen for
-the night (`Library::playable`), so a Spotify crate is analysed in rekordbox before the night as a
-TIDAL one is.
+Spotify stream names it by its id or alias (`spotify:track:<id>`, §4.2). Only analysed tracks are
+chosen for the night (`Library::playable`), so a Spotify crate is analysed in rekordbox before the
+night as a TIDAL one is.
 
 TIDAL is driven through its official API v2 (`openapi.tidal.com/v2`, JSON:API, user login with
 OAuth; scopes `playlists.read`, `playlists.write`, `search.read`, `collection.read`). There is no
