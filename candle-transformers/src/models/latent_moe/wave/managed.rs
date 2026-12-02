@@ -10,6 +10,7 @@
 //! rejected tokens never stay absorbed in the streaming compressors.
 
 use super::*;
+use std::ops::Range;
 
 impl ManagedBatchedModel for BatchedEngine {
     fn num_layers(&self) -> usize {
@@ -231,6 +232,18 @@ impl ManagedBatchedModel for BatchedEngine {
 
     fn restore_serving_floor(&self) -> bool {
         self.engine.experts().restore_serving_floor()
+    }
+
+    fn guest_block(&self) -> Option<Range<u64>> {
+        self.engine.experts().guest_block()
+    }
+
+    fn lend_guest_block(&self) -> bool {
+        self.engine.experts().lend_guest_block()
+    }
+
+    fn return_guest_block(&self) {
+        self.engine.experts().return_guest_block()
     }
 
     fn snapshot_profiles(&self) -> ProfileSnapshot {

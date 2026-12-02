@@ -37,7 +37,16 @@ impl Scheduler {
     /// Quantize `slot`'s blocks under the policy of the conversation `owner`
     /// is registered to — the slot itself, or the parent a view is carved
     /// from. Nothing for an owner with no conversation target.
+    ///
+    /// An ephemeral slot made to capture its turn's raw Q leaves the turn
+    /// native: Q lives in the R16 K band, and a block the gap converts keeps
+    /// only its signs, so the turn's blocks must still be R16 when the Q is
+    /// gathered at its completion. The probe seals nothing either way.
     pub(super) fn seal_under_conversation_of(&mut self, slot: SequenceId, owner: SequenceId) {
+        if self.ephemeral_q_slots.contains(&owner) {
+            self.set_seal(slot, GapSeal::Native);
+            return;
+        }
         let (Some(conversation), Some(target)) = (
             self.slot_conversations.get(&owner),
             self.slot_targets.get(&owner),

@@ -195,6 +195,9 @@ memory-census = ["dep:heap-census", "host/memory-census", "substrate-git/memory-
 
 [dev-dependencies]
 tempfile = { workspace = true }
+# The emulated voice call scores what its echo heard by the transcriber's word
+# error rate. Already built, through candle-conversation.
+candle-transformers = { workspace = true, features = ["cuda"] }
 # The scenario harness talks to the *running* daemon over HTTP — it needs the
 # live checkpoint, and the daemon is holding it. A blocking client, because the
 # example is a script and a decode is measured in seconds.

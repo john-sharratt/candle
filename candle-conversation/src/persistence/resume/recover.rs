@@ -90,7 +90,8 @@ pub fn recover_turn_grid(
     // active + inherited logs. For a freshly-persisted turn the
     // records are contiguous on disk → ~1 syscall covers all of them.
     let mut buf: Vec<u8> = Vec::new();
-    let chunks_with_payload = p.read_stream_chunks_batched(substrate, stream_id, &mut buf)?;
+    let chunks_with_payload =
+        p.read_stream_chunks_batched(substrate, stream_id, 0..u64::MAX, &mut buf)?;
 
     let mut flat: Vec<(u64, ChunkImage)> = Vec::with_capacity(chunks_with_payload.len());
     for (idx, payload) in chunks_with_payload {

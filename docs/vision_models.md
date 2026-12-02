@@ -37,24 +37,25 @@ mis-read.
 
 Three things, each in the model's own files.
 
-### 2.1 Its tower: a `VisionTowerSource`
+### 2.1 Its tower: a `PinnedPack`
 
-`qwen_vision/source.rs`. A constant in the model's file naming where its
-tower comes from and what it is called:
+`model_pack/pinned.rs`, the pinned-GGUF guest pack every guest's weights
+take. A constant in the model's file naming where its tower comes from and
+what it is called:
 
 ```rust
-pub struct VisionTowerSource {
-    /// Names the tower wherever its output is kept: an image's rows are the
-    /// tower's, so two towers' rows for one image are two records.
-    pub name: &'static str,
-    pub repo: &'static str,
-    pub rev: &'static str,
-    /// The `mmproj` GGUF: (file, bytes, SHA-256).
-    pub file: (&'static str, u64, &'static str),
-    /// The text model's tokenizer — the one whose `<|image_pad|>`s its rows
-    /// stand for, which its pack records.
-    pub tokenizer: (&'static str, &'static str),
-}
+pub const FLASH_NEXT_VISION: PinnedPack = PinnedPack {
+    // Names the tower wherever its output is kept: an image's rows are the
+    // tower's, so two towers' rows for one image are two records.
+    name: "qwen3.8-flash-next",
+    // The `mmproj` GGUF: repo, commit, (file, bytes, SHA-256).
+    checkpoint: PinnedFile { repo, rev, file },
+    // The text model's tokenizer — the one whose `<|image_pad|>`s its rows
+    // stand for, which its pack records.
+    tokenizer: PinnedTokenizer::Json { repo, rev },
+    // The position table, kept as the file has it (`qwen_vision/source.rs`).
+    verbatim: VISION_VERBATIM,
+};
 ```
 
 `source.pack(mode)` fetches the `mmproj`, holds it to its length and digest,
@@ -69,7 +70,7 @@ never re-reads a pack's header.
 
 ### 2.2 Its spec names the tower
 
-`ModelSpec::vision: Option<&'static VisionTowerSource>`. A spec that names
+`ModelSpec::vision: Option<&'static PinnedPack>`. A spec that names
 one gets the vision guest registered with its engine
 (`models/builder/model_guests.rs`), and its engine answers
 `ConversationEngine::vision()` with it, so a turn's images are read by that
@@ -122,7 +123,7 @@ wrote them (`load_kept(…, tower)`); an image only another tower read is read
 again by this one, from its kept original, and its rows are kept beside the
 other tower's. A tower reading an image again replaces only its own rows. The
 recurrent catch-up replaying a stored turn asks for its engine's tower too: a
-`Sequence` carries the engine's `VisionTowerSource`, and `stored_spans` reads
+`Sequence` carries the engine's tower `PinnedPack`, and `stored_spans` reads
 that tower's rows, refusing — for that sequence alone — a turn whose image its
 tower never read, rather than handing a wave rows of another width.
 
@@ -159,7 +160,7 @@ named it is named `outside` as well, which is never released.
 
 A model whose release carries this tower:
 
-1. Pin its `mmproj` as a `VisionTowerSource` in its model file, and confirm
+1. Pin its `mmproj` as a `PinnedPack` in its model file, and confirm
    the table in §1 against its `config.json`.
 2. Name it in its presets' `ModelSpec::vision`.
 3. In its engine's wave: `take_wave_images`, its embedding's way of placing
