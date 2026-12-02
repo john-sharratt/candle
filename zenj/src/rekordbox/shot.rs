@@ -136,6 +136,11 @@ mod windows {
     /// The main window of process `pid`, pictured.
     pub fn capture(pid: u32) -> Result<Shot, String> {
         let hwnd = main_window(pid).ok_or("rekordbox shows no window: it may be minimised")?;
+        picture(hwnd)
+    }
+
+    /// Window `hwnd`, drawn by itself into a bitmap and read.
+    pub(crate) fn picture(hwnd: HWND) -> Result<Shot, String> {
         // SAFETY: every GDI object made here is checked, selected out and
         // deleted before return; the buffer is sized for the bitmap read.
         unsafe {
@@ -187,6 +192,9 @@ mod windows {
         }
     }
 }
+
+#[cfg(windows)]
+pub(crate) use windows::picture;
 
 /// rekordbox's main window, pictured, if `exe` runs.
 #[cfg(windows)]

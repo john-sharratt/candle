@@ -10,8 +10,6 @@ pub const PEAK: &str = "ZenJ Peak";
 pub const CLASSICS: &str = "ZenJ Classics";
 pub const MIDNIGHT: &str = "ZenJ Midnight";
 pub const BOTH: &str = "ZenJ Liked by both";
-/// The next tracks, kept short, which the conductor loads from (§6.2).
-pub const NEXT: &str = "NYE Next";
 /// What Automix plays when ZenJ steps down (§7.4).
 pub const LIVE: &str = "NYE Live";
 

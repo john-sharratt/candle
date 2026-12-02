@@ -6066,6 +6066,7 @@ dependencies = [
  "url",
  "web",
  "wgpu",
+ "windows 0.62.2",
  "windows-bindgen",
  "windows-core 0.100.0",
  "windows-sys 0.59.0",
