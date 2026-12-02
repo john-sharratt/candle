@@ -3,8 +3,9 @@
 //! comes through Windows' input queue — a mouse message posted to one is
 //! taken and does nothing. So the pointer is moved to the point, the button
 //! pressed there, and the pointer put back where it was, in one batch; a key
-//! goes to rekordbox once a click has given it the keyboard. A point that
-//! another window covers is refused: the click would land on that window.
+//! goes to rekordbox once a click has given it the keyboard. Real input lands
+//! on whatever window shows at the point, so rekordbox is brought to the front
+//! first, and a point still covered after that is refused.
 //! Points are the screen's (`desktop::Screen`).
 
 use serde::{Deserialize, Serialize};
@@ -67,20 +68,26 @@ pub fn absolute(x: i32, y: i32, d: Desk) -> (i32, i32) {
 #[cfg(windows)]
 mod windows_input {
     use std::mem::size_of;
+    use std::ptr::null_mut;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP,
         KEYEVENTF_UNICODE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
         MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetAncestor, GetCursorPos, GetSystemMetrics, GetWindowThreadProcessId, WindowFromPoint,
-        GA_ROOT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+        BringWindowToTop, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
+        GetSystemMetrics, GetWindowTextW, GetWindowThreadProcessId, IsIconic, SetForegroundWindow,
+        ShowWindow, WindowFromPoint, GA_ROOT, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+        SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_RESTORE,
     };
 
     use super::super::super::process::id_of;
-    use super::super::desktop::real_pixels;
+    use super::super::desktop::{real_pixels, windows_of};
     use super::{absolute, Desk, Key};
 
     /// One wheel notch.
@@ -98,22 +105,74 @@ mod windows_input {
         }
     }
 
+    /// How long rekordbox is given to come to the front.
+    const RAISED_WITHIN: Duration = Duration::from_millis(600);
+
+    /// `exe`'s window at screen point (`x`, `y`) brought to the front, as a
+    /// click on its taskbar button would, and what shows there checked: a
+    /// window in the background is not let take the front by itself, so the
+    /// foreground window's input is joined for the moment it takes.
+    fn raise(exe: &str, x: i32, y: i32) -> Result<(), String> {
+        if shows(exe, x, y).is_ok() {
+            return Ok(());
+        }
+        let pid = id_of(exe).ok_or("rekordbox is not running")?;
+        let (hwnd, _) = windows_of(pid)
+            .into_iter()
+            .find(|(_, r)| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+            .ok_or_else(|| format!("no rekordbox window at {x},{y}"))?;
+        // SAFETY: rekordbox's window, found a moment ago, and the foreground
+        // window's thread; each call fails, harmlessly, on a window gone
+        // since. The input joined is let go before return.
+        unsafe {
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+            let front = GetWindowThreadProcessId(GetForegroundWindow(), null_mut());
+            let me = GetCurrentThreadId();
+            let joined = front != 0 && front != me && AttachThreadInput(me, front, 1) != 0;
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+            if joined {
+                AttachThreadInput(me, front, 0);
+            }
+        }
+        let start = Instant::now();
+        loop {
+            match shows(exe, x, y) {
+                Ok(()) => return Ok(()),
+                Err(e) if start.elapsed() >= RAISED_WITHIN => return Err(e),
+                Err(_) => thread::sleep(Duration::from_millis(30)),
+            }
+        }
+    }
+
     /// That `exe`'s window is what shows at screen point (`x`, `y`).
     fn shows(exe: &str, x: i32, y: i32) -> Result<(), String> {
         real_pixels();
         let pid = id_of(exe).ok_or("rekordbox is not running")?;
-        // SAFETY: lookups by point and handle; a window gone meanwhile gives
-        // a null handle or pid 0, which are refused.
-        let owner = unsafe {
+        // SAFETY: lookups by point and handle, into buffers sized for them;
+        // a window gone meanwhile gives a null handle, pid 0 or no text,
+        // which are refused or left empty.
+        let (owner, title, class) = unsafe {
             let top = GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT);
             let mut owner = 0u32;
             GetWindowThreadProcessId(top, &mut owner);
-            owner
+            let mut t = [0u16; 128];
+            let tn = GetWindowTextW(top, t.as_mut_ptr(), t.len() as i32).max(0) as usize;
+            let mut c = [0u16; 128];
+            let cn = GetClassNameW(top, c.as_mut_ptr(), c.len() as i32).max(0) as usize;
+            (
+                owner,
+                String::from_utf16_lossy(&t[..tn]),
+                String::from_utf16_lossy(&c[..cn]),
+            )
         };
         match owner == pid {
             true => Ok(()),
             false => Err(format!(
-                "{x},{y} shows another window than rekordbox's: it is covered there"
+                "{x},{y} shows another window than rekordbox's — \"{title}\" ({class}, process \
+                 {owner}): rekordbox is covered there"
             )),
         }
     }
@@ -178,7 +237,7 @@ mod windows_input {
 
     /// A left click at screen point (`x`, `y`) — twice over for `double`.
     pub fn click(exe: &str, x: i32, y: i32, double: bool) -> Result<(), String> {
-        shows(exe, x, y)?;
+        raise(exe, x, y)?;
         let press = [
             mouse(0, 0, 0, MOUSEEVENTF_LEFTDOWN),
             mouse(0, 0, 0, MOUSEEVENTF_LEFTUP),
@@ -193,7 +252,7 @@ mod windows_input {
     /// The wheel turned `notches` at screen point (`x`, `y`): up when
     /// positive.
     pub fn wheel(exe: &str, x: i32, y: i32, notches: i32) -> Result<(), String> {
-        shows(exe, x, y)?;
+        raise(exe, x, y)?;
         at(x, y, &[mouse(0, 0, notches * NOTCH, MOUSEEVENTF_WHEEL)])
     }
 

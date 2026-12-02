@@ -12,6 +12,7 @@ use serde::Deserialize;
 
 use crate::brain::curve::PointCfg;
 use crate::hands::Combos;
+use crate::next::Source;
 use crate::oauth::Provider;
 use crate::zen::ZenCfg;
 
@@ -73,6 +74,10 @@ pub struct RekordboxCfg {
     /// Its executable, started to open it for the house; the release it is
     /// picks the reader's offsets (`offsets/rekordbox.txt`).
     pub program: PathBuf,
+    /// The service its browser takes *NYE Next* from: `spotify` (the
+    /// default) or `tidal`. ZenJ keeps the playlist on both.
+    #[serde(default)]
+    pub source: Source,
 }
 
 #[derive(Debug, Clone, Deserialize)]
