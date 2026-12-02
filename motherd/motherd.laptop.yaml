@@ -33,6 +33,7 @@ zend:
     - candle/npc-map/maps/*/*
     - battle-cities/docs/lore/*/*
     - battle-cities/assets/*/*
+    - candle/candle-transformers/src/models/*/fixtures/*.json
 
 npcd:
   mind_repo: battle-mind

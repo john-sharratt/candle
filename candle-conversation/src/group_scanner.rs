@@ -9,7 +9,10 @@ use std::ops::Range;
 use flume::Sender;
 
 use crate::persistence::streams::StreamId;
-use crate::projection::{Conversation, ExclusionLearner, FoldReport, GroupId, GroupVotes};
+use crate::projection::{
+    Conversation, ExclusionLearner, FoldReport, GroupId, GroupSchema, GroupVotes, SampledSection,
+    SectionScore,
+};
 use crate::provenance::gallery_arena::{GroupSet, Keep};
 use crate::provenance::WideQSig;
 use crate::scheduler::{RemoteArena, SchedulerRequest};
@@ -52,6 +55,24 @@ impl GroupScanner {
         let arena =
             RemoteArena::connect_background(&self.scheduler_tx).ok_or(ScanRefused::NoArena)?;
         Ok(learner.fold(&self.conversation, &arena, content, calibration))
+    }
+
+    /// Each of `probes` scored against every section of the knowledge base's
+    /// `kind` — see [`Conversation::section_scores`] — its launches run on the
+    /// scheduler's wave thread at background priority, each a small job of
+    /// its own (`RemoteArena`).
+    pub fn section_scores(
+        &self,
+        kinds: &[&GroupSchema],
+        kind: &GroupSchema,
+        probes: &[Vec<WideQSig>],
+        exclude: &[Option<StreamId>],
+    ) -> Result<(Vec<SampledSection>, Vec<Vec<SectionScore>>, usize), ScanRefused> {
+        let arena =
+            RemoteArena::connect_background(&self.scheduler_tx).ok_or(ScanRefused::NoArena)?;
+        Ok(self
+            .conversation
+            .section_scores(kinds, kind, probes, exclude, Some(&arena)))
     }
 
     /// `probes`' raw votes against every active file of `group` — see

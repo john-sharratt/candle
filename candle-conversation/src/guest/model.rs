@@ -17,7 +17,7 @@
 use std::sync::{Arc, Mutex};
 
 use candle::Device;
-use candle_transformers::models::qwen_vision::VisionTowerSource;
+use candle_transformers::models::model_pack::PinnedPack;
 
 use super::ground::GuestGround;
 use super::progress::GuestSink;
@@ -170,7 +170,7 @@ pub struct GuestRegistry {
     slots: Vec<GuestSlot>,
     /// The tower the vision guest runs, when one is registered: what names
     /// the rows it writes (`docs/vision_models.md` §3).
-    vision: Option<&'static VisionTowerSource>,
+    vision: Option<&'static PinnedPack>,
 }
 
 impl GuestRegistry {
@@ -198,7 +198,7 @@ impl GuestRegistry {
     /// Register the vision guest that runs `source`'s tower.
     pub fn register_vision(
         &mut self,
-        source: &'static VisionTowerSource,
+        source: &'static PinnedPack,
         build: impl Fn() -> Box<dyn GuestModel> + Send + Sync + 'static,
     ) {
         self.register(Guest::Vision, build);
@@ -207,7 +207,7 @@ impl GuestRegistry {
 
     /// The tower the vision guest runs, or `None` when there is no vision
     /// guest — a model that reads no images.
-    pub fn vision(&self) -> Option<&'static VisionTowerSource> {
+    pub fn vision(&self) -> Option<&'static PinnedPack> {
         self.vision
     }
 
