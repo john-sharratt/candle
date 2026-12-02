@@ -12,14 +12,12 @@
 //! 05F53DA8 8 3F0 0            its track's analysis file,
 //! #uuid 05F53DA8 8 10 0       and optionally its track's uuid
 //!
-//! #browse 05F38738 238 240 5F8 E8     the browser's panes (`deck::browse`)
 //! #sig 05F19B48 48 8B 05 ?? ?? ?? ?? 48 8B 48 20 @3:7
 //! ```
 //!
 //! A chain is hex: every value but the last is added and dereferenced, the
 //! last is added. Blocks are separated by two or more blank lines; `#` starts
-//! a comment, except `#uuid`, `#browse` and `#sig`, which `rkbx_link` reads as
-//! comments.
+//! a comment, except `#uuid` and `#sig`, which `rkbx_link` reads as comments.
 //!
 //! A `#sig` line is a signature of the code reaching one of the block's
 //! globals (`rekordbox::binary::signature`): a release with no block of its
@@ -29,7 +27,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use super::browse::BrowseChains;
 use crate::rekordbox::binary::signature::Signature;
 
 /// A pointer chain from the module's base.
@@ -106,8 +103,6 @@ pub struct Offsets {
     pub version: String,
     pub master: Chain,
     pub decks: Vec<DeckChains>,
-    /// Where its browser is, when the release's has been found.
-    pub browse: Option<BrowseChains>,
     /// Signatures of the code reaching its globals, by global.
     pub sigs: Vec<(usize, Signature)>,
 }
@@ -122,17 +117,9 @@ impl Offsets {
         }))
     }
 
-    /// The globals its decks' chains start from: what a release must have
-    /// found to be read at all.
-    pub fn deck_globals(&self) -> BTreeSet<usize> {
-        self.chains().filter_map(Chain::global).collect()
-    }
-
-    /// The globals its chains and its browser start from.
+    /// The globals its chains start from.
     pub fn globals(&self) -> BTreeSet<usize> {
-        let mut g = self.deck_globals();
-        g.extend(self.browse.map(|b| b.view));
-        g
+        self.chains().filter_map(Chain::global).collect()
     }
 
     /// These chains for release `version`, whose globals are where `moved`
@@ -157,10 +144,6 @@ impl Offsets {
                     uuid: d.uuid.as_ref().map(|u| u.moved(moved)),
                 })
                 .collect(),
-            // A browser whose global was not found is not read at all.
-            browse: self
-                .browse
-                .and_then(|b| moved.get(&b.view).map(|to| b.moved(*to))),
             sigs,
         }
     }
@@ -180,13 +163,8 @@ impl fmt::Display for Offsets {
                 writeln!(f, "#uuid {u}")?;
             }
         }
-        if self.browse.is_some() || !self.sigs.is_empty() {
-            writeln!(f)?;
-        }
-        if let Some(b) = &self.browse {
-            writeln!(f, "#browse {b}")?;
-        }
         if !self.sigs.is_empty() {
+            writeln!(f)?;
             for (g, s) in &self.sigs {
                 writeln!(f, "#sig {g:08X} {s}")?;
             }
@@ -206,15 +184,11 @@ fn sig_line(line: &str) -> Result<(usize, Signature), String> {
 
 fn block(lines: &[String]) -> Result<Offsets, String> {
     let mut sigs = Vec::new();
-    let mut browse = None;
     let mut chains = Vec::new();
     for l in lines {
-        if let Some(s) = l.strip_prefix("sig ") {
-            sigs.push(sig_line(s)?);
-        } else if let Some(b) = l.strip_prefix("browse ") {
-            browse = Some(BrowseChains::parse(b)?);
-        } else {
-            chains.push(l.clone());
+        match l.strip_prefix("sig ") {
+            Some(s) => sigs.push(sig_line(s)?),
+            None => chains.push(l.clone()),
         }
     }
     let mut rows = chains.iter().peekable();
@@ -254,7 +228,6 @@ fn block(lines: &[String]) -> Result<Offsets, String> {
         version,
         master,
         decks,
-        browse,
         sigs,
     };
     let globals = o.globals();
@@ -294,8 +267,6 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, Offsets>, String> {
             lines.push(format!("uuid {uuid}"));
         } else if let Some(sig) = line.strip_prefix("#sig ") {
             lines.push(format!("sig {sig}"));
-        } else if let Some(browse) = line.strip_prefix("#browse ") {
-            lines.push(format!("browse {browse}"));
         } else if !line.starts_with('#') {
             lines.push(line.to_string());
         }
@@ -372,26 +343,6 @@ mod tests {
         assert_eq!(
             parse(&SIGNED.replace("#sig 05E09790", "#sig 01234567")).unwrap_err(),
             "7.0.1: #sig 01234567 is no global of its chains"
-        );
-    }
-
-    /// **A block's browser reads, is one of its globals, moves with it and
-    /// writes back as it was read.**
-    #[test]
-    fn a_blocks_browser_reads_and_moves() {
-        let text = SIGNED.replace("#sig", "#browse 05F38738 238 240 5F8 E8\n#sig");
-        let o = &parse(&text).unwrap()["7.0.1"];
-        let b = o.browse.unwrap();
-        assert_eq!((b.view, b.tree, b.focus), (0x05F38738, 0x240, 0xE8));
-        assert!(o.globals().contains(&0x05F38738));
-        assert_eq!(o.to_string(), text);
-        let moved = BTreeMap::from([(0x05F38738, 0x06200000)]);
-        let n = o.moved("7.0.2", &moved, Vec::new());
-        assert_eq!(n.browse.unwrap().view, 0x06200000);
-        assert_eq!(n.browse.unwrap().source, 0x5F8);
-        assert_eq!(
-            parse(&SIGNED.replace("\n#sig", "#browse 1 2\n#sig")).unwrap_err(),
-            "`#browse 1 2` is not five offsets"
         );
     }
 

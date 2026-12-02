@@ -1,9 +1,13 @@
 //! Whether rekordbox's screen is there to be read and worked (§6.4): the
-//! Windows session zenj runs in connected, and its input desktop the user's,
-//! not the lock screen's. A disconnected session's windows are not drawn — a
-//! picture taken then is its last frame, minutes old, and reads as though it
-//! were now (BlackWorld, 2026-12-03: a clock reading 00:01 at 00:17) — and a
-//! locked one takes no input. Both are said, never worked through.
+//! Windows session zenj runs in connected, not locked, and its input desktop
+//! the user's, not the sign-in screen's. A disconnected session's windows are
+//! not drawn — a picture taken then is its last frame, minutes old, and reads
+//! as though it were now (BlackWorld, 2026-12-03: a clock reading 00:01 at
+//! 00:17) — and a locked one takes no input. Windows' lock screen sits on the
+//! session's own desktop until someone starts to sign in (BlackWorld,
+//! 2026-12-03: `LockApp` in front of rekordbox, the input desktop `Default`),
+//! so the lock is asked of the session itself. Each is said, never worked
+//! through.
 
 /// A session's connect state, by Windows' `WTS_CONNECTSTATE_CLASS` number.
 const STATES: [&str; 10] = [
@@ -20,13 +24,15 @@ const STATES: [&str; 10] = [
 ];
 /// `WTSActive`: the session has a live console or remote connection.
 const ACTIVE: i32 = 0;
-/// The input desktop of a session at work; the lock screen's is `Winlogon`.
+/// The input desktop of a session at work; the sign-in screen's is `Winlogon`.
 const AT_WORK: &str = "Default";
+/// A session's flags while it is locked (`WTS_SESSIONSTATE_LOCK`).
+const LOCKED: i32 = 0;
 
-/// Whether a session in connect state `state`, whose input desktop is named
-/// `desktop` (none: it could not be opened, as a locked one cannot), shows
-/// rekordbox; why not, if it does not.
-pub fn judge(state: i32, desktop: Option<&str>) -> Result<(), String> {
+/// Whether a session in connect state `state`, with lock flags `flags`, whose
+/// input desktop is named `desktop` (none: it could not be opened, as a
+/// locked one's cannot), shows rekordbox; why not, if it does not.
+pub fn judge(state: i32, flags: i32, desktop: Option<&str>) -> Result<(), String> {
     if state != ACTIVE {
         let name = usize::try_from(state)
             .ok()
@@ -37,6 +43,13 @@ pub fn judge(state: i32, desktop: Option<&str>) -> Result<(), String> {
             "rekordbox's Windows session is {name}: its screen is not drawn and takes no \
              input until someone signs in at the machine or reconnects"
         ));
+    }
+    if flags == LOCKED {
+        return Err(
+            "rekordbox's Windows session is locked: the lock screen is in front of it until \
+             someone signs in at the machine"
+                .into(),
+        );
     }
     match desktop {
         Some(AT_WORK) => Ok(()),
@@ -53,38 +66,49 @@ mod windows_session {
     use std::ptr::null_mut;
 
     use windows_sys::Win32::System::RemoteDesktop::{
-        WTSConnectState, WTSFreeMemory, WTSQuerySessionInformationW, WTS_CURRENT_SERVER_HANDLE,
-        WTS_CURRENT_SESSION,
+        WTSConnectState, WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW,
+        WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_INFO_CLASS,
     };
     use windows_sys::Win32::System::StationsAndDesktops::{
         CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_READOBJECTS, UOI_NAME,
     };
 
-    /// This session's connect state, as Windows numbers it.
-    pub fn state() -> Result<i32, String> {
+    /// What Windows says of this session under `class`, read as a `T` from
+    /// the buffer it gives; none when it gives fewer bytes than a `T`.
+    fn query<T: Copy>(class: WTS_INFO_CLASS, what: &str) -> Result<Option<T>, String> {
         let mut buf: *mut u16 = null_mut();
         let mut len = 0u32;
         // SAFETY: Windows allocates `buf` and writes its size to `len`; it is
-        // read as the `i32` it holds only when that many bytes came back, and
+        // read as a `T` only when that many bytes came back, unaligned, and
         // freed with Windows' own call.
         unsafe {
             if WTSQuerySessionInformationW(
                 WTS_CURRENT_SERVER_HANDLE,
                 WTS_CURRENT_SESSION,
-                WTSConnectState,
+                class,
                 &mut buf,
                 &mut len,
             ) == 0
             {
-                return Err("Windows would not say whether zenj's session is connected".into());
+                return Err(format!("Windows would not say {what} of zenj's session"));
             }
-            let state = match len as usize >= size_of::<i32>() && !buf.is_null() {
-                true => *(buf as *const i32),
-                false => -1,
-            };
+            let value = (len as usize >= size_of::<T>() && !buf.is_null())
+                .then(|| (buf as *const T).read_unaligned());
             WTSFreeMemory(buf as *mut c_void);
-            Ok(state)
+            Ok(value)
         }
+    }
+
+    /// This session's connect state, as Windows numbers it.
+    pub fn state() -> Result<i32, String> {
+        Ok(query::<i32>(WTSConnectState, "whether it is connected")?.unwrap_or(-1))
+    }
+
+    /// This session's lock flags: `WTS_SESSIONSTATE_LOCK` while locked.
+    pub fn flags() -> Result<i32, String> {
+        let info = query::<WTSINFOEXW>(WTSSessionInfoEx, "whether it is locked")?;
+        // SAFETY: level 1 is the only level of the union Windows fills.
+        Ok(info.map_or(-1, |i| unsafe { i.Data.WTSInfoExLevel1.SessionFlags }))
     }
 
     /// The name of the desktop taking input now, if it can be opened.
@@ -120,6 +144,7 @@ mod windows_session {
 pub fn present() -> Result<(), String> {
     judge(
         windows_session::state()?,
+        windows_session::flags()?,
         windows_session::desktop().as_deref(),
     )
 }
@@ -134,14 +159,26 @@ pub fn present() -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// **Only an active session on its own desktop shows rekordbox**: a
-    /// disconnected one (BlackWorld after a remote connection dropped), a
-    /// locked one, and one whose desktop cannot be opened each say why.
+    /// **Only an active, unlocked session on its own desktop shows
+    /// rekordbox**: a disconnected one (BlackWorld after a remote connection
+    /// dropped), a locked one whose lock screen is on its own desktop
+    /// (BlackWorld moved to the console), one showing the sign-in desktop, and
+    /// one whose desktop cannot be opened each say why. Flags Windows cannot
+    /// give (-1) are no lock.
     #[test]
     fn only_an_active_unlocked_session_shows_rekordbox() {
-        assert_eq!(judge(0, Some("Default")), Ok(()));
+        assert_eq!(judge(0, 1, Some("Default")), Ok(()));
+        assert_eq!(judge(0, -1, Some("Default")), Ok(()));
         assert_eq!(
-            judge(4, Some("Default")),
+            judge(0, 0, Some("Default")),
+            Err(
+                "rekordbox's Windows session is locked: the lock screen is in front of it until \
+                 someone signs in at the machine"
+                    .into()
+            )
+        );
+        assert_eq!(
+            judge(4, 1, Some("Default")),
             Err(
                 "rekordbox's Windows session is disconnected: its screen is not drawn and \
                  takes no input until someone signs in at the machine or reconnects"
@@ -149,7 +186,7 @@ mod tests {
             )
         );
         assert_eq!(
-            judge(0, Some("Winlogon")),
+            judge(0, 1, Some("Winlogon")),
             Err(
                 "rekordbox's Windows session shows the Winlogon desktop, not its own: it is \
                  locked"
@@ -157,9 +194,9 @@ mod tests {
             )
         );
         assert_eq!(
-            judge(0, None),
+            judge(0, 1, None),
             Err("rekordbox's Windows session's desktop cannot be opened: it is locked".into())
         );
-        assert!(judge(42, None).unwrap_err().contains("is unknown"));
+        assert!(judge(42, 1, None).unwrap_err().contains("is unknown"));
     }
 }

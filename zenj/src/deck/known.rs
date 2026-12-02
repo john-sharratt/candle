@@ -39,10 +39,19 @@ impl Known {
     }
 }
 
+/// What rekordbox names a track streamed from Spotify by, before its id.
+const SPOTIFY: &str = "spotify:track:";
+
 impl Tracks for Known {
-    /// The track whose audio file is `path`: rekordbox's library names its
-    /// analysis file, and ZenJ's library or rekordbox's collection the track.
+    /// The track whose audio file is `path`: a Spotify stream's by its id in
+    /// ZenJ's library; a file's by its analysis file, which rekordbox's
+    /// library names, and ZenJ's library or rekordbox's collection the track.
     fn by_path(&self, path: &str) -> Option<(TrackId, Grid)> {
+        if let Some(id) = path.strip_prefix(SPOTIFY) {
+            if let Some(t) = self.library.by_spotify(id) {
+                return Some(t);
+            }
+        }
         let key = self.collection.anlz_of(path)?;
         self.library
             .by_anlz(&key)
@@ -80,6 +89,7 @@ mod tests {
         }
         let mut mine = club("mine", 124.0, "8A", 0.7);
         mine.anlz = Some(ours.into());
+        mine.spotify_id = Some("43r2SAjisIVS2gcTwwWD8N".into());
         let collection = Arc::new(Collection::new(dir.path(), dir.path()));
         let row = |id: &str, anlz: &str| Content {
             id: id.into(),
@@ -99,6 +109,12 @@ mod tests {
         assert_eq!(id, mine.id, "the library's own");
         assert_eq!(grid, mine.grid);
         assert_eq!(known.by_path("C:/music/3.mp3"), None);
+        assert_eq!(
+            known.by_path("spotify:track:43r2SAjisIVS2gcTwwWD8N"),
+            Some((mine.id.clone(), mine.grid)),
+            "a Spotify stream by its id"
+        );
+        assert_eq!(known.by_path("spotify:track:unknown"), None);
         let (theirs_id, theirs_grid) = known.by_path("C:\\Music\\2.mp3").unwrap();
         assert!(theirs_id.0.starts_with("rekordbox:"));
         assert_eq!(theirs_grid.bpm, 128.0);

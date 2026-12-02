@@ -32,6 +32,8 @@ pub struct Library {
     by_id: HashMap<TrackId, usize>,
     #[serde(skip)]
     by_anlz: HashMap<String, usize>,
+    #[serde(skip)]
+    by_spotify: HashMap<String, usize>,
 }
 
 impl Library {
@@ -56,6 +58,12 @@ impl Library {
             .iter()
             .enumerate()
             .filter_map(|(i, t)| Some((anlz_key(t.anlz.as_deref()?)?, i)))
+            .collect();
+        self.by_spotify = self
+            .tracks
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| Some((t.spotify_id.clone()?, i)))
             .collect();
     }
 
@@ -134,6 +142,12 @@ impl Library {
         let t = &self.tracks[*self.by_anlz.get(key)?];
         Some((t.id.clone(), t.grid))
     }
+
+    /// The track whose Spotify id is `id`, and its grid.
+    pub fn by_spotify(&self, id: &str) -> Option<(TrackId, Grid)> {
+        let t = &self.tracks[*self.by_spotify.get(id)?];
+        Some((t.id.clone(), t.grid))
+    }
 }
 
 #[cfg(test)]
@@ -152,6 +166,7 @@ mod tests {
         let mut c = club("c", 128.0, "8A", 0.6);
         c.title = "Waterloo".into();
         c.artists = vec!["ABBA".into()];
+        c.spotify_id = Some("43r2SAjisIVS2gcTwwWD8N".into());
         Library::new(vec![a, b, c])
     }
 
@@ -169,6 +184,9 @@ mod tests {
         let (id, grid) = l.by_anlz("pioneer/usbanlz/x/anlz0000.dat").unwrap();
         assert_eq!((id.as_str(), grid.bpm), ("a", 128.0));
         assert_eq!(l.playable().len(), 1);
+        let (id, _) = l.by_spotify("43r2SAjisIVS2gcTwwWD8N").unwrap();
+        assert_eq!(id.as_str(), "c");
+        assert_eq!(l.by_spotify("nobody"), None);
     }
 
     #[test]

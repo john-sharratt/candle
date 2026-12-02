@@ -57,11 +57,6 @@
 05F53DA8 20 3F0 0
 #uuid 05F53DA8 20 10 0
 
-# The browser's panes (`deck::browse`): browse::BrowseBasicView's global, its
-# list, tree and source-strip objects, and their focus word, found by `zenj
-# offsets probe` on BlackWorld 2026-12-03 — the 0x100 bit moved list ⇄ tree on
-# back and forward.
-#browse 05F38738 238 240 5F8 E8
 # Signatures of the code reaching each global, by `zenj offsets sign` on
 # BlackWorld's 7.2.19 (2026-12-01): what finds the globals in a release with
 # no block of its own.
