@@ -11,6 +11,8 @@
 //! decode forward only when it was compute-bound.
 
 use super::*;
+use crate::guest::duty::duty;
+use crate::scheduler::admit::WaveRate;
 
 impl Scheduler {
     /// Ground the KV side can claim without crossing into the weight zone,
@@ -394,9 +396,18 @@ impl Scheduler {
         // the copy rate.
         self.wave_forwards += 1;
         let resident = residency_now(self.standing_ground_bytes());
-        if let Some(rate) = self.wave_rate.as_mut() {
+        if let Some(rate) = self.wave_rate_now() {
             rate.observe_prefill_attending(rows, pairs, resident, us as f64 / 1e6);
         }
+    }
+
+    /// The wave planner at the realtime guest's duty now: every forward it
+    /// learns from and every pass it prices sees the card's share the guest
+    /// leaves ([`crate::guest::duty`]).
+    pub(in super::super) fn wave_rate_now(&mut self) -> Option<&mut WaveRate> {
+        let rate = self.wave_rate.as_mut()?;
+        rate.set_duty(duty());
+        Some(rate)
     }
 
     /// A co-batched decode forward, for the decode fit: its creep's rows
@@ -414,7 +425,7 @@ impl Scheduler {
             return;
         }
         let resident = residency_now(self.standing_ground_bytes());
-        if let Some(rate) = self.wave_rate.as_mut() {
+        if let Some(rate) = self.wave_rate_now() {
             rate.observe_decode_beside(
                 decodes,
                 resident,
@@ -447,7 +458,7 @@ impl Scheduler {
         // forward a wave ran, of either kind.
         self.wave_forwards += 1;
         let resident = residency_now(self.standing_ground_bytes());
-        if let Some(rate) = self.wave_rate.as_mut() {
+        if let Some(rate) = self.wave_rate_now() {
             rate.observe_decode_at(decodes, rows, resident, us as f64 / 1e6, positions);
         }
     }
