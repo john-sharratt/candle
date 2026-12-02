@@ -43,9 +43,12 @@ const TILE_TOKENS: usize = 160;
 /// A pair's cell, square.
 const CELL_PX: u32 = 3;
 /// Between tiles, and around the hit's frame.
-const GAP_PX: u32 = 16;
-/// The hit's frame.
-const FRAME_PX: u32 = 4;
+const GAP_PX: u32 = 32;
+/// The hit's frame: an outer white band and an inner magenta one, colours
+/// the maps' dark ground never takes.
+const FRAME_PX: u32 = 14;
+/// The frame's inner band.
+const FRAME_INNER_PX: u32 = 8;
 /// The share of the tiles' values above their saturation point.
 const SATURATE: f64 = 0.001;
 
@@ -197,11 +200,14 @@ pub fn run(
     }
     let (_, hit) = best.with_context(|| format!("{id}: no section of its answer files"))?;
 
-    // Fifteen sections of other files, and the hit's place among them.
-    let others: Vec<&SectionStream> = all
+    // Fifteen sections of other files, and the hit's place among them. The
+    // substrate lists its streams in no fixed order, so they are sorted
+    // first: a seed draws the same sections every run.
+    let mut others: Vec<&SectionStream> = all
         .iter()
         .filter(|s| !answers.contains(&s.path) && s.tokens > TILE_TOKENS)
         .collect();
+    others.sort_by(|a, b| a.path.cmp(&b.path).then(a.stream.0.cmp(&b.stream.0)));
     let mut tiles: Vec<Tile> = Vec::with_capacity(SIDE * SIDE);
     for i in draw_distinct(others.len(), SIDE * SIDE - 1, seed) {
         let s = others[i];
@@ -252,7 +258,7 @@ pub fn run(
     let mut grid = RgbImage::from_pixel(
         side * tw + (side + 1) * GAP_PX,
         side * th + (side + 1) * GAP_PX,
-        Rgb([255, 255, 255]),
+        Rgb([48, 48, 48]),
     );
     for (k, (img, t)) in images.iter().zip(&tiles).enumerate() {
         let (x, y) = (
@@ -260,17 +266,14 @@ pub fn run(
             GAP_PX + (k as u32 / side) * (th + GAP_PX),
         );
         if t.hit {
-            let frame = RgbImage::from_pixel(
-                img.width() + 2 * FRAME_PX,
-                img.height() + 2 * FRAME_PX,
-                Rgb([255, 210, 0]),
-            );
-            image::imageops::replace(
-                &mut grid,
-                &frame,
-                (x - FRAME_PX) as i64,
-                (y - FRAME_PX) as i64,
-            );
+            for (width, colour) in [
+                (FRAME_PX, Rgb([255, 255, 255])),
+                (FRAME_INNER_PX, Rgb([255, 0, 255])),
+            ] {
+                let band =
+                    RgbImage::from_pixel(img.width() + 2 * width, img.height() + 2 * width, colour);
+                image::imageops::replace(&mut grid, &band, (x - width) as i64, (y - width) as i64);
+            }
         }
         image::imageops::replace(&mut grid, img, x as i64, y as i64);
     }
