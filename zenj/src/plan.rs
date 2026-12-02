@@ -27,6 +27,19 @@ pub enum Move {
     /// Key lock a deck if rekordbox does not light it as locked, so a tempo
     /// matched to another's leaves its key where it is.
     KeyLock { deck: u8 },
+    /// Ride a deck's tempo to `bpm`, evenly over `seconds` of wall time —
+    /// slowly enough not to be heard — by stepping it up or down until the
+    /// tempo the reader sees follows. Timed by the clock, not the beat: the
+    /// deck on air, whose beat the plan runs by, changes during a ride.
+    Ride { deck: u8, bpm: f32, seconds: f64 },
+    /// Loop `beats` from where the deck stands — rekordbox's 4-beat auto loop
+    /// doubled to length — unless a loop is already lit.
+    Loop { deck: u8, beats: u32 },
+    /// Leave a deck's loop, playing on past its end, if one is lit.
+    ExitLoop { deck: u8 },
+    /// Move a cued deck to `beat` of its track by its beat jumps, until the
+    /// reader sees it there.
+    Seek { deck: u8, beat: u32 },
 }
 
 /// A move at a beat of the playing track, counted from its first beat.

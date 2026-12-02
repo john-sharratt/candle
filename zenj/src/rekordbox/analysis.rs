@@ -1,12 +1,13 @@
-//! One track's analysis, from its two files under rekordbox's `share`
-//! folder: the grid and hot cues from `ANLZ0000.DAT`, the phrases from
-//! `ANLZ0000.EXT` beside it.
+//! One track's analysis, from its files under rekordbox's `share` folder:
+//! the grid and hot cues from `ANLZ0000.DAT`, the phrases from
+//! `ANLZ0000.EXT` beside it, and its sound from the three-band waveform of
+//! `ANLZ0000.2EX`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::anlz::{parse, Anlz};
-use crate::music::{Grid, HotCue, Phrase};
+use crate::music::{Grid, HotCue, Phrase, Sound};
 
 /// What the analysis gives a profile.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,6 +21,8 @@ pub struct Analysis {
     pub path: Option<String>,
     /// Where its last beat falls, in milliseconds: how long the track runs.
     pub last_beat_ms: u32,
+    /// What it sounds like beat by beat, from the `.2EX`'s waveform.
+    pub sound: Sound,
 }
 
 /// The file `anlz` — as the library writes it, `/PIONEER/USBANLZ/…` — names
@@ -50,7 +53,12 @@ pub fn analyse(dat: &Path) -> Result<Analysis, String> {
     } else {
         None
     };
+    // A track plans without its sound: the waveform only sharpens the entry.
+    let sound = read(&dat.with_extension("2EX"))
+        .map(|a| Sound::of(&a.bands, &grid))
+        .unwrap_or_default();
     Ok(Analysis {
+        sound,
         grid,
         cues: main.hot_cues(first_ms, grid.ms_per_beat()),
         mood: phrases.as_ref().map(|p| p.mood),
@@ -64,6 +72,7 @@ pub fn analyse(dat: &Path) -> Result<Analysis, String> {
 mod tests {
     use super::super::anlz::build;
     use super::*;
+    use crate::music::sound::BeatSound;
 
     #[test]
     fn a_tracks_two_files_make_its_analysis() {
@@ -102,6 +111,35 @@ mod tests {
         assert_eq!(both.mood, Some(1));
         assert_eq!(both.phrases.len(), 2);
         assert_eq!(both.phrases[1].start, 32);
+        assert!(both.sound.is_empty(), "no 2EX, no sound");
+
+        // Two beats at 120 BPM from 500 ms: columns 75 to 150 and 150 to 225.
+        let mut cols = vec![(0, 0, 0); 75];
+        cols.extend(vec![(100, 20, 60); 75]);
+        cols.extend(vec![(10, 150, 30); 75]);
+        fs::write(
+            dat.with_extension("2EX"),
+            build::file(&[build::bands(&cols)]),
+        )
+        .unwrap();
+        let sound = analyse(&dat).unwrap().sound;
+        assert_eq!(
+            sound.beats,
+            vec![
+                BeatSound {
+                    low: 100,
+                    mid: 20,
+                    high: 60,
+                    held: 20
+                },
+                BeatSound {
+                    low: 10,
+                    mid: 150,
+                    high: 30,
+                    held: 150
+                }
+            ]
+        );
 
         fs::write(&dat, build::file(&[build::path("x")])).unwrap();
         assert!(analyse(&dat).unwrap_err().ends_with("no beat grid"));

@@ -8,11 +8,15 @@
 //! | Module | |
 //! |---|---|
 //! | [`runner`] | one plan against the beat |
+//! | [`ride`] | one deck's tempo ridden to a target, unheard |
+//! | [`seek`] | a cued deck moved to the beat its track enters from |
 //! | [`loader`] | a load, confirmed |
 //! | [`watchdog`] | when Automix must take over |
 
 pub mod loader;
+pub mod ride;
 pub mod runner;
+pub mod seek;
 pub mod watchdog;
 
 use std::sync::atomic::{AtomicBool, Ordering};

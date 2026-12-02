@@ -7,9 +7,11 @@
 //! | `PQTZ` | DAT | the beat grid: each beat's number in its bar, tempo ×100, time in ms |
 //! | `PCOB` | DAT | the cue points, memory and hot (`PCPT` entries) |
 //! | `PSSI` | EXT | the phrases, masked since rekordbox 6 |
+//! | `PWV7` | 2EX | the three-band detail waveform: 150 columns a second, each mid, high, low |
 //!
 //! Layouts after Deep Symmetry's `crate-digger` analysis.
 
+use crate::music::sound::Column;
 use crate::music::{HotCue, Phrase, PhraseKind};
 
 /// One beat of the grid.
@@ -52,6 +54,11 @@ pub struct Anlz {
     pub beats: Vec<Beat>,
     pub cues: Vec<Cue>,
     pub phrases: Option<Phrases>,
+    /// The three-band detail waveform, [`COLUMNS_PER_SECOND`] columns a
+    /// second.
+    ///
+    /// [`COLUMNS_PER_SECOND`]: crate::music::sound::COLUMNS_PER_SECOND
+    pub bands: Vec<Column>,
 }
 
 fn u16_at(b: &[u8], at: usize) -> Option<u16> {
@@ -142,6 +149,24 @@ fn path(tag: &[u8]) -> Option<String> {
     Some(String::from_utf16_lossy(&units))
 }
 
+/// `PWV7`'s columns: three bytes each, mid, high and low.
+fn bands(tag: &[u8]) -> Option<Vec<Column>> {
+    let header = u32_at(tag, 4)? as usize;
+    let size = u32_at(tag, 12)? as usize;
+    let n = u32_at(tag, 16)? as usize;
+    if size != 3 {
+        return None;
+    }
+    let body = tag.get(header..header + n * 3)?;
+    Some(
+        body.as_chunks::<3>()
+            .0
+            .iter()
+            .map(|&[mid, high, low]| Column { low, mid, high })
+            .collect(),
+    )
+}
+
 fn cues(tag: &[u8]) -> Option<Vec<Cue>> {
     let header = u32_at(tag, 4)? as usize;
     let n = u16_at(tag, 18)? as usize;
@@ -162,28 +187,55 @@ fn cues(tag: &[u8]) -> Option<Vec<Cue>> {
     Some(out)
 }
 
-/// Every section of `file` this reads; one that does not parse is left out.
-pub fn parse(file: &[u8]) -> Result<Anlz, String> {
+/// One tagged section of an analysis file: where it starts, its code, and
+/// its header's and its whole length.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Section {
+    pub at: usize,
+    pub fourcc: [u8; 4],
+    pub header: usize,
+    pub len: usize,
+}
+
+/// Every tagged section of `file`, in order.
+pub fn sections(file: &[u8]) -> Result<Vec<Section>, String> {
     if file.get(..4) != Some(b"PMAI") {
         return Err("not an analysis file: no PMAI header".into());
     }
     let mut at = u32_at(file, 4).ok_or("a short header")? as usize;
-    let mut out = Anlz::default();
+    let mut out = Vec::new();
     while at + 12 <= file.len() {
-        let fourcc = &file[at..at + 4];
+        let fourcc: [u8; 4] = file[at..at + 4].try_into().expect("four bytes");
+        let header = u32_at(file, at + 4).ok_or("a short tag")? as usize;
         let len = u32_at(file, at + 8).ok_or("a short tag")? as usize;
         if len < 12 {
             return Err(format!("a tag {} bytes long at {at}", len));
         }
-        let tag = file.get(at..at + len).ok_or("a tag past the file's end")?;
-        match fourcc {
+        file.get(at..at + len).ok_or("a tag past the file's end")?;
+        out.push(Section {
+            at,
+            fourcc,
+            header,
+            len,
+        });
+        at += len;
+    }
+    Ok(out)
+}
+
+/// Every section of `file` this reads; one that does not parse is left out.
+pub fn parse(file: &[u8]) -> Result<Anlz, String> {
+    let mut out = Anlz::default();
+    for s in sections(file)? {
+        let tag = &file[s.at..s.at + s.len];
+        match &s.fourcc {
             b"PPTH" => out.path = path(tag),
             b"PQTZ" => out.beats = beats(tag).unwrap_or_default(),
             b"PCOB" => out.cues.extend(cues(tag).unwrap_or_default()),
             b"PSSI" => out.phrases = phrases(tag),
+            b"PWV7" => out.bands = bands(tag).unwrap_or_default(),
             _ => {}
         }
-        at += len;
     }
     Ok(out)
 }
@@ -329,6 +381,19 @@ pub mod build {
         tag(b"PCOB", &header, &body)
     }
 
+    /// A `PWV7` tag of `columns`, each (low, mid, high).
+    pub fn bands(columns: &[(u8, u8, u8)]) -> Vec<u8> {
+        let mut header = Vec::new();
+        header.extend_from_slice(&be32(3));
+        header.extend_from_slice(&be32(columns.len() as u32));
+        header.extend_from_slice(&be32(0x0096_0000));
+        let body: Vec<u8> = columns
+            .iter()
+            .flat_map(|&(low, mid, high)| [mid, high, low])
+            .collect();
+        tag(b"PWV7", &header, &body)
+    }
+
     /// A `PSSI` tag, masked as rekordbox 6+ writes it when `masked`.
     pub fn phrases(mood: u16, end_beat: u16, entries: &[(u16, u16)], masked: bool) -> Vec<u8> {
         let mut header = Vec::new();
@@ -437,6 +502,48 @@ mod tests {
             "the mask changes bytes"
         );
         assert_eq!(kind(1, 4), None, "high mood has no kind 4");
+    }
+
+    /// **A 2EX file reads to its three bands**: each column's bytes mid,
+    /// high, low; a section it does not read passed over.
+    #[test]
+    fn a_2ex_file_reads_its_bands() {
+        let f = build::file(&[
+            build::bands(&[(10, 20, 30), (200, 0, 7)]),
+            build::tag(b"PWVC", &[], &[0, 0, 0, 0x64, 0, 0x64, 0, 0x66]),
+        ]);
+        assert_eq!(
+            &f[28..28 + 12 + 12],
+            &[
+                b'P', b'W', b'V', b'7', 0, 0, 0, 24, 0, 0, 0, 30, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0x96,
+                0, 0
+            ]
+        );
+        assert_eq!(&f[28 + 24..28 + 30], &[20, 30, 10, 0, 7, 200]);
+        let a = parse(&f).unwrap();
+        assert_eq!(
+            a.bands,
+            vec![
+                Column {
+                    low: 10,
+                    mid: 20,
+                    high: 30
+                },
+                Column {
+                    low: 200,
+                    mid: 0,
+                    high: 7
+                }
+            ]
+        );
+        assert_eq!(
+            sections(&f)
+                .unwrap()
+                .iter()
+                .map(|s| (s.fourcc, s.header, s.len))
+                .collect::<Vec<_>>(),
+            vec![(*b"PWV7", 24, 30), (*b"PWVC", 12, 20)]
+        );
     }
 
     #[test]

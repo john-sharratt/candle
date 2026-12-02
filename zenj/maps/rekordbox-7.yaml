@@ -49,6 +49,12 @@ controls:
   deck1.track_prev:    {channel: 0, note: 0x20}
   deck1.track_next:    {channel: 0, note: 0x21}
   deck1.headphone_cue: {channel: 0, note: 0x54}
+  deck1.tempo_up:      {channel: 0, note: 0x22}
+  deck1.tempo_down:    {channel: 0, note: 0x23}
+  deck1.stem_vocal:    {channel: 0, note: 0x24}
+  deck1.stem_inst:     {channel: 0, note: 0x25}
+  deck1.stem_bass:     {channel: 0, note: 0x26}
+  deck1.stem_drums:    {channel: 0, note: 0x27}
 
   deck2.play:      {channel: 1, note: 0x0B}
   deck2.cue:       {channel: 1, note: 0x0C}
@@ -92,6 +98,12 @@ controls:
   deck2.track_prev:    {channel: 1, note: 0x20}
   deck2.track_next:    {channel: 1, note: 0x21}
   deck2.headphone_cue: {channel: 1, note: 0x54}
+  deck2.tempo_up:      {channel: 1, note: 0x22}
+  deck2.tempo_down:    {channel: 1, note: 0x23}
+  deck2.stem_vocal:    {channel: 1, note: 0x24}
+  deck2.stem_inst:     {channel: 1, note: 0x25}
+  deck2.stem_bass:     {channel: 1, note: 0x26}
+  deck2.stem_drums:    {channel: 1, note: 0x27}
 
   mixer.crossfader: {channel: 6, cc: 0x1F}
   mixer.fx_level:   {channel: 6, cc: 0x02}

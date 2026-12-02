@@ -86,6 +86,7 @@ pub fn profile_of(key: &str, analysis: Analysis, row: Option<&Content>) -> Profi
         liked: Vec::new(),
         crate_name: None,
         anlz: Some(key.to_string()),
+        sound: analysis.sound,
     }
 }
 

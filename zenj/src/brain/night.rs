@@ -17,7 +17,7 @@ use super::shortlist::{shortlist, Moment, Scored, SHORTLIST};
 use super::transition::{plan, Pair};
 use crate::deck::Snapshot;
 use crate::library::Library;
-use crate::music::{PhraseKind, Profile, TrackId};
+use crate::music::{PhraseKind, Profile, Sound, TrackId};
 use crate::plan::Plan;
 
 /// The beat the midnight track's drop is on: its first chorus, else beat 64.
@@ -291,28 +291,34 @@ impl Night {
     }
 
     /// The plan from the playing track to the next, on `next_deck`, at the
-    /// playing deck's `beat` now. For the midnight track, the start is moved
-    /// so its drop lands on midnight.
+    /// playing deck's `beat` now, the next one sounding as `sound` (read from
+    /// its analysis, which the library does not keep). For the midnight
+    /// track, the start is moved so its drop lands on midnight.
     pub fn plan_next(
         &self,
         next_deck: u8,
         beat: f64,
         bpm: f32,
         now: DateTime<Local>,
+        sound: Sound,
     ) -> Option<Plan> {
         let (deck, _) = self.on_air.as_ref()?;
         let from = self.playing()?;
         let next = self.next.as_ref()?;
-        let to = self.library.get(&next.track)?;
+        let to = Profile {
+            sound,
+            ..self.library.get(&next.track)?.clone()
+        };
         let mut p = plan(&Pair {
             from,
             from_deck: *deck,
-            to,
+            to: &to,
             to_deck: next_deck,
             now: beat,
+            night: self.curve.target(now),
         });
         if self.midnight_track.as_ref() == Some(&next.track) {
-            if let Some(at) = out_beat_for(starts_for(to, self.midnight), now, beat, bpm) {
+            if let Some(at) = out_beat_for(starts_for(&to, self.midnight), now, beat, bpm) {
                 let shift = at - p.start;
                 for s in &mut p.steps {
                     s.at += shift;
@@ -504,7 +510,7 @@ mod tests {
         );
         n.choose(TrackId("m".into()), "the midnight track".into());
         // At 23:58:00 on beat 0, the start must be 90 s on: beat 192.
-        let p = n.plan_next(2, 0.0, 128.0, near).unwrap();
+        let p = n.plan_next(2, 0.0, 128.0, near, Sound::default()).unwrap();
         assert_eq!(p.start, 192.0);
         assert!(p.why.ends_with("timed so the drop lands on midnight"));
     }
