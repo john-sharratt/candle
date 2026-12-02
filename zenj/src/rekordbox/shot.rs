@@ -135,6 +135,7 @@ mod windows {
 
     /// The main window of process `pid`, pictured.
     pub fn capture(pid: u32) -> Result<Shot, String> {
+        super::super::screen::desktop::real_pixels();
         let hwnd = main_window(pid).ok_or("rekordbox shows no window: it may be minimised")?;
         picture(hwnd)
     }
