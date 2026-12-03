@@ -676,8 +676,19 @@ pub(super) mod tests {
         /// `restore_recurrent` does: a restored sequence's first wave stands at
         /// offset 0, and an unseeded slot would have the state it was just given
         /// reset out from under it.
+        ///
+        /// The index's rows come back as a live tail opening at zero, covering
+        /// the tokens they were exported over — what the real model's
+        /// `IndexCache::from_rows` restores.
         fn restore_aux_state(&self, seq: usize, blob: &[u8]) -> candle::Result<bool> {
             let idx = ToyIndex::decode(blob)?;
+            self.probe.pages.lock().unwrap().insert(
+                seq,
+                ToyPages {
+                    closed: Vec::new(),
+                    tail: idx.tokens,
+                },
+            );
             self.probe.index.lock().unwrap().insert(seq, idx);
             self.probe.seeded.lock().unwrap().insert(seq);
             Ok(true)

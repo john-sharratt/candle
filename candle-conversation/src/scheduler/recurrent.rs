@@ -336,6 +336,16 @@ impl Scheduler {
     /// Each run goes in after the hole ahead of it, left on the K/V and the
     /// index alike, so every token is read at the position the prompt puts it
     /// at and the state is the one the prompt leaves.
+    ///
+    /// **A staged state's index opens past its live tail, and so does the
+    /// K/V.** The state carries the rows of the prefix's last tokens since its
+    /// last page — restored into an index whose tail opens at zero, covering
+    /// those tokens — while the throwaway slot holds no K/V for them. Left
+    /// there, the first hole closes those rows into a page and opens the index
+    /// that many positions past where the K/V does, and the first query lands
+    /// in the gap: every file member sealed after a restored one failed so, 5
+    /// positions short. The slot's K/V leaves the same positions empty, so both
+    /// read the runs from the same place.
     pub(super) fn handle_branch_checkpoint_pass(
         &mut self,
         start: Option<&SharedState>,
@@ -353,7 +363,9 @@ impl Scheduler {
             .create_sequence()
             .map_err(ConversationError::Model)?;
         let staged = match start {
-            Some(state) => self.stage_state(seq, state).map(|_| ()),
+            Some(state) => self
+                .stage_state(seq, state)
+                .and_then(|_| self.lead_kv_past_staged_index(seq)),
             None => Ok(()),
         };
         let result = staged
@@ -383,6 +395,18 @@ impl Scheduler {
             "branch checkpoint pass"
         );
         result
+    }
+
+    /// Leave as many positions empty on `seq`'s K/V as the index staged on it
+    /// already covers, so the two open at the same position.
+    pub(super) fn lead_kv_past_staged_index(&self, seq: usize) -> Result<(), ConversationError> {
+        let covered = self.model.positional_coverage(seq).unwrap_or(0);
+        if covered > 0 {
+            self.session
+                .push_sequence_position_gap(seq, covered)
+                .map_err(ConversationError::Model)?;
+        }
+        Ok(())
     }
 
     /// Run `runs` through the model on `seq`, each after the hole ahead of it.

@@ -1108,6 +1108,8 @@ mod tests {
 
     pub(super) mod section_prefix_cut;
 
+    pub(super) mod staged_index_lead;
+
     pub(super) mod speculation_exits;
 
     pub(super) mod speculation_in_a_grammar;
