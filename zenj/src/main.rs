@@ -551,8 +551,10 @@ fn browse(config: &Config, steps: &[String]) -> anyhow::Result<()> {
 }
 
 /// What the browse tree's items' classes are named with: its sources',
-/// folders' and playlists'.
+/// folders' and playlists', all rekordbox's own (`browse::`) — JUCE's base
+/// class's vtable is in every freed item too.
 const TREE_ITEMS: &str = "TreeViewItem";
+const TREE_SPACE: &str = "browse::";
 
 /// The browse tree, an item a line, each indented under its parent, its
 /// fields said; `classes` names each item class's vtable.
@@ -610,7 +612,7 @@ fn browser_watch(
     let list_bases = bases(&exe, LIST);
     let tree_classes: HashMap<u64, String> = classes(&exe, TREE_ITEMS)
         .into_iter()
-        .filter(|c| c.offset == 0)
+        .filter(|c| c.offset == 0 && c.name.starts_with(TREE_SPACE))
         .map(|c| ((process.base() + c.vtable as usize) as u64, c.name))
         .collect();
     let shown = RefCell::new(Vec::<String>::new());
