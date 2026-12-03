@@ -1,0 +1,146 @@
+# Calibration ranking: forced ranks for questions and content, and the dials that cut by them
+
+**Status:** design. Builds on `docs/provenance_selection_v2.md` (the scan, stored probes),
+`docs/placed_section_layout.md` §3.5d (calibration by section) and the calibration review of
+2026-12-04 (`docs/results/calibration_review_2026-12-04/`).
+
+## 1. Why
+
+Every selection's phase 1 reads the whole gallery: every section's content signatures and every
+one of its calibration questions' (`provenance_selection_v2.md` §4.1). On BlackWorld
+(2026-12-04) that is 9.71 GB resident:
+
+| Signatures of | Turns | Bytes | Share |
+|---|---:|---:|---:|
+| Knowledge-base content | 22,322 | 5.81 GB | 59.8% |
+| Calibration questions | ~168,000 | 3.82 GB | 39.3% |
+| Tool-catalog calibrations | 4,495 | 0.09 GB | 0.9% |
+
+With the 3,639 sets then awaiting recalibration back, questions are ~44% of a ~10.5 GB gallery: a
+section carries ~12.5 questions, ~280 KB of question signatures beside ~260 KB of its own content.
+
+Not all of it earns its place. The review found sets whose questions name nothing their section
+holds, and — unmeasured until now — nothing says which questions find their section and which
+pages of a section a question finds it by. A ranking says so, once, and stores it; a dial then
+cuts the scan to the best of each section, and moves without recomputing anything.
+
+## 2. The rule
+
+**An unranked section is scanned whole.** Every question and every page of a section with no
+current rank is scanned, exactly as today. A rank only ever narrows a section that has one, so
+the phase never running, running late, or being behind a recalibration costs nothing against
+today. Its cut is bounded below by floors (§5.2), so no section a rank exists for becomes
+unfindable.
+
+## 3. The phase
+
+**Ranking runs after calibration, in the same ingest pass** (`session::ingesting`:
+`calibrate_layers`, then `rank_layers`), on the same plan:
+
+- **Its unit is a section**, as calibration's is: `{content key}#{first}-{last}`.
+- **A unit is owed a rank** when it has a current calibration and no rank carrying the current
+  **rank marker**: `rank|{scheme version}|{the section's calibration marker}`. A recalibration
+  changes the calibration marker and so owes a new rank; a file's new version is new units. The
+  scheme version changes only when this document's scoring does.
+- **One member ranks a unit**, under a lease like calibration's
+  (`ingest_lease::share_calibration`); the rank replicates.
+- **It runs at the background band**, behind calibration: a pass ranks only units calibration has
+  finished, and a pass that finds calibration still owed ranks what it can and leaves the rest.
+
+### 3.1 Scoring a question
+
+Each of a section's questions is scored as a **stored probe** — its calibration record used as
+the question (`provenance_selection_v2.md` §3.2) — through **phase 1** over every section of the
+kind, its own calibration window excluded (§4.1, `exclude`), its own section's content included.
+No prefill and no capture: the record is the question as production scans it.
+
+From each question's phase-1 scores:
+
+- **own rank**: where its own section's content lands among every section, 1 the best;
+- **margin**: its own section's normalised score less the best other section's;
+- **best other**: that section, when it is not its own.
+
+### 3.2 Attributing a question's hit to pages
+
+Phase 1 keeps per-(probe token, case) statistics, not which gallery token won. To learn which
+pages of a section a question finds it by, the phase runs the same scan a second time over a
+**bounded** set — the question's own section and its top `R` others (`R` = 8) — with **each page
+of those sections registered as its own case**. A case is whatever the scan's descriptor table
+names (invariant 2b), so this is the production kernel over a different table, not a new kernel.
+Per page it keeps the question's best vote.
+
+### 3.3 Forcing the ranks
+
+Within each section, **every question and every page takes a unique rank**:
+
+- **Questions**, by own rank ascending, then margin descending, then their order in the set. The
+  best question of a section is the one that most surely finds it.
+- **Pages**, by the votes they took from **their own section's** questions, summed, less those
+  they took from **other sections'** questions. A page every file's questions hit — imports, a
+  licence header, a common helper — sinks: it attracts and decides nothing. A page no question
+  hit ranks last, its order among those the page order.
+
+### 3.4 What is stored
+
+Keyed objects in the substrate, beside the failure counts (`calibrate::failures`), so they
+replicate as records do and outlive a compaction:
+
+- `calibration/rank/{unit}` — the rank marker; per question (by turn index), its rank, own rank,
+  margin and best other.
+- `content/rank/{unit}` — the rank marker; per page (by index in the section), its rank and the
+  own and foreign votes it was ranked by.
+
+A rank whose marker is not the unit's current one is no rank (§2): read as unranked, retired by
+the next pass.
+
+## 4. The cost
+
+- **Scoring** — every question once through phase 1 over the pool: ~200,000 stored probes. Phase 1
+  scored 13,312 sections in 91 ms a launch on BlackWorld (`provenance_selection_v2.md` §9.11), and
+  a section's questions go in one launch: ~16,000 launches over the whole knowledge base.
+- **Attribution** — per question, `R + 1` sections' pages, a few hundred cases.
+- **The backfill** is the first pass over every unit; afterwards a pass ranks only what
+  calibration just sealed. To be measured on a thousand units before the full pass is sized.
+
+## 5. The cut
+
+### 5.1 The dials
+
+Two entries in the tuning store (`/v1/tuning`), read per scan:
+
+- **`questions_per_section`** — scan a ranked section's best `k` questions. `all` is today.
+- **`content_page_share`** — scan a ranked section's best `p` per cent of its pages. `100` is today.
+
+They cut by stored ranks, so moving one changes the next scan and recomputes nothing.
+
+### 5.2 Floors
+
+Whatever the dials, a ranked section keeps **its best question and its best page**. A section is
+never cut below being findable by its own best evidence.
+
+### 5.3 How the scan applies it
+
+The scan reads the gallery through descriptor tables (invariant 2b; the gallery's
+`region_ptr_cache`). A cut is a table that lists only the kept turns — a question is a turn — and,
+for a section's content, only its kept pages. The table is rebuilt when a dial moves or a rank
+lands; a scan never filters per row.
+
+## 6. Measuring it
+
+- **The dial curve.** The 16-question battery and the 56 of the full sweep, at
+  `questions_per_section` ∈ {1, 2, 3, 5, all} × `content_page_share` ∈ {25, 50, 75, 100}: answers
+  placed, phase-1 hit rate at 300 and 1,000, and bytes scanned per selection. The defaults are the
+  narrowest cell whose placements equal `all`/`100`'s.
+- **The circularity check.** A section's questions were drafted from it, so its pages look well
+  hit by them almost by construction. The dial curve is measured on **battery questions only** —
+  none drafted from any file — and the content ranking is checked against the pages live
+  selections place (the selection telemetry), not only against calibration's own hits.
+- **The review.** The calibration review route gains each set's own ranks: its median own rank and
+  its share at rank 1. A set flagged `invented` (`calibrate::grounding`) is expected at the bottom;
+  one that grounds and still ranks low is a finding.
+
+## 7. Later
+
+**Residency.** Pages and questions below the cut need not be resident at all; evicting them from
+the gallery would hand their VRAM to the experts. Kept apart from this design until the dial curve
+says where it bends: scanning less is reversible per scan, evicting is not.
