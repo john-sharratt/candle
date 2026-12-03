@@ -169,7 +169,7 @@ pub(super) mod tests {
 
         for (section, tokens) in [(good, 40), (stale, 23), (missing, 17)] {
             let stream = conversation.read().section_stream(section);
-            sched.push_prefix_section_index(seq, section, stream, tokens);
+            sched.push_prefix_section_index(seq, section, stream, tokens, None);
         }
 
         assert_eq!(

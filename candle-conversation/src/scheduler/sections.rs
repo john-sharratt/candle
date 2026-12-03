@@ -187,6 +187,12 @@ impl Scheduler {
     /// refuses, and the wave step fails on each retry for as long as the daemon
     /// runs — a startup wedged in "Prefilling tool sections".
     ///
+    /// **A section borrowed cut is advanced over as a gap too.** `cut_from` is
+    /// the window its layers were sealed over when the borrow took only their
+    /// common prefix, `tokens` of it. The page describes the sealed window, so
+    /// placed here it would end `cut_from - tokens` past the K/V, and every
+    /// query after it would land in a hole the index made and the K/V did not.
+    ///
     /// The page is keyed by the section's content address, `stream`, which the
     /// caller resolves from the substrate read it already holds. **This takes no
     /// lock of its own:** the caller walks the prefix under one read guard, and a
@@ -200,9 +206,17 @@ impl Scheduler {
         prefix_id: SectionId,
         stream: Option<StreamId>,
         tokens: usize,
+        cut_from: Option<usize>,
     ) {
-        let refused = match stream.and_then(|s| self.section_positional.get(s)) {
-            Some(page) => {
+        let refused = match (
+            cut_from,
+            stream.and_then(|s| self.section_positional.get(s)),
+        ) {
+            (Some(sealed), _) if self.model.carries_positional_state() => Some(format!(
+                "was borrowed cut, {tokens} of the {sealed} token(s) its page describes"
+            )),
+            (Some(_), _) => None,
+            (None, Some(page)) => {
                 match self
                     .model
                     .push_positional_state(seq.0, page.bytes(), &page.whole_key())
@@ -211,8 +225,10 @@ impl Scheduler {
                     Err(e) => Some(format!("index page refused: {e}")),
                 }
             }
-            None if self.model.carries_positional_state() => Some("has no index page".to_string()),
-            None => None,
+            (None, None) if self.model.carries_positional_state() => {
+                Some("has no index page".to_string())
+            }
+            (None, None) => None,
         };
         if let Some(why) = refused {
             let advanced = self.model.push_positional_gap(seq.0, tokens);
@@ -438,6 +454,7 @@ impl Scheduler {
                             prefix_id,
                             view.section_stream(prefix_id),
                             source[0].token_count,
+                            lost.then_some(stored_tokens),
                         );
                     }
                 }

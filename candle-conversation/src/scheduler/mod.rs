@@ -1106,6 +1106,8 @@ mod tests {
 
     pub(super) mod section_page_refused;
 
+    pub(super) mod section_prefix_cut;
+
     pub(super) mod speculation_exits;
 
     pub(super) mod speculation_in_a_grammar;
