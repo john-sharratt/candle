@@ -35,6 +35,9 @@ pub struct Inventory {
     pub playlists: BTreeMap<String, Vec<String>>,
     /// Each playlist's rows, by its source's name and then its own.
     pub lists: BTreeMap<String, BTreeMap<String, Listing>>,
+    /// Each source's folders, as a survey found them: a folder not opened
+    /// yet is in its tree as a playlist is, so these are kept apart.
+    pub folders: BTreeMap<String, Vec<String>>,
 }
 
 /// A row found, and the target that loads it.
@@ -63,14 +66,16 @@ impl Inventory {
     }
 
     /// `source`'s tree seen as `tree`, whose item is the source's: its
-    /// playlists added to those known, after them, as a tree shows one tab
-    /// at a time. Whether any was new.
+    /// leaves not known as folders added to the playlists known, after
+    /// them, as a tree shows one tab at a time. Whether any was new.
     pub fn saw_tree(&mut self, source: Source, tree: &Item) -> bool {
+        let folders = self.folders.get(source.name());
         let known = self.playlists.entry(source.name().into()).or_default();
         let mut new = false;
         for leaf in tree.leaves() {
             let name = leaf.name.trim();
-            if !known.iter().any(|k| same_name(k, name)) {
+            let folder = folders.is_some_and(|f| f.iter().any(|k| same_name(k, name)));
+            if !folder && !known.iter().any(|k| same_name(k, name)) {
                 known.push(name.into());
                 new = true;
             }
@@ -78,13 +83,14 @@ impl Inventory {
         new
     }
 
-    /// `source`'s playlists, exactly `names`, as a survey of both its tabs
-    /// found them: lists of playlists no longer there are let go.
-    pub fn set_playlists(&mut self, source: Source, names: Vec<String>) {
+    /// `source`'s playlists and folders, exactly as a survey of both its
+    /// tabs found them: lists of playlists no longer there are let go.
+    pub fn surveyed(&mut self, source: Source, playlists: Vec<String>, folders: Vec<String>) {
         if let Some(lists) = self.lists.get_mut(source.name()) {
-            lists.retain(|p, _| names.iter().any(|n| same_name(n, p)));
+            lists.retain(|p, _| playlists.iter().any(|n| same_name(n, p)));
         }
-        self.playlists.insert(source.name().into(), names);
+        self.playlists.insert(source.name().into(), playlists);
+        self.folders.insert(source.name().into(), folders);
     }
 
     /// `source`'s `playlist` read as `rows` at `read_ms`.
@@ -176,7 +182,8 @@ mod tests {
     }
 
     /// **A tree's playlists are added after those known**, one tab and
-    /// then the other; a survey's replace them, letting go of lists gone.
+    /// then the other; a survey's replace them, letting go of lists gone,
+    /// and the folders it found are no playlists after.
     #[test]
     fn playlists_are_gathered_from_each_tab() {
         let mut inv = Inventory::default();
@@ -194,12 +201,18 @@ mod tests {
             vec![row("Alright", "Junerule")],
             2,
         );
-        inv.set_playlists(Source::Spotify, vec!["Liked Songs".into()]);
+        inv.surveyed(
+            Source::Spotify,
+            vec!["Liked Songs".into()],
+            vec!["Mixes".into()],
+        );
         assert_eq!(inv.playlists["Spotify"], ["Liked Songs"]);
         assert_eq!(
             inv.lists["Spotify"].keys().collect::<Vec<_>>(),
             ["Liked Songs"]
         );
+        assert!(!inv.saw_tree(Source::Spotify, &tab("Your Library", &["mixes"])));
+        assert_eq!(inv.playlists["Spotify"], ["Liked Songs"]);
     }
 
     /// **A row is found by the words of its artist and title, or located

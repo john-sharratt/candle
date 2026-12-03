@@ -646,11 +646,17 @@ rows memory shows, drives the list's cursor to it and presses "load", done when 
 Live, a load takes 3–5 s, most of it the service fetching the playlist.
 
 **The inventory** (`scenario::inventory`, `inventory.json` in the data folder) is what the browser
-holds as the keys have read it: each source's playlists, from every tree memory shows — both tabs, a
-closed folder's too — and each playlist's rows as last read, with when. Every look and every list
-opened adds to it, and a survey (`MidiHands::survey`, `zenj_survey`, `zenj browse survey=spotify`)
-opens every playlist of both tabs and reads it. The engine chooses a song from it and sends its
-target: `Inventory::find` by words, `Inventory::locate` by title and artists.
+holds as the keys have read it: each source's playlists and folders, and each playlist's rows as last
+read, with when. Every tree looked at adds its items with none below them, and every list opened its
+rows. A folder and a playlist are one class (`FolderListTreeViewItem`) and their openness words are
+alike — some items hold garbage there — and a folder's items are made only as it first opens (Spotify's
+Made to DJ: *Intro to DJ*, *Made for you*, *Dance / EDM*… each a folder of playlists). So a survey
+(`MidiHands::survey`, `zenj_survey`, `zenj browse survey=spotify`) tries each such item with forward:
+a list entered is a playlist, its rows read; a folder opens in place, is left open, and its items are
+tried next. It starts with the tab not showing, which memory keeps as a bare item of no height, and
+tries at most 600 items. The engine chooses a song from the inventory and sends its target:
+`Inventory::find` by words, `Inventory::locate` by title and artists. The top names TIDAL "Tidal", so
+sources are matched by name with case aside.
 
 **Loads asked for** go through the brain (`Ask::Load`, `zenj_load`), whoever holds the decks: the
 deck refused while it plays, and the browser refused while it works for something else — it is one

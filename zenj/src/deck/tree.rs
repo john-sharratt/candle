@@ -114,14 +114,16 @@ impl Item {
         None
     }
 
-    /// The playlists below it, in the tree's order, shown or not: the items
-    /// with no children that were never opened or closed — a folder opened
-    /// or closed says so in its openness.
+    /// The items below it with none below them, in the tree's order, shown
+    /// or not: its playlists, and the folders whose items are not made yet —
+    /// a folder's are made as it is first opened, and its class and openness
+    /// are a playlist's (BlackWorld, 2026-12-03), so forward tells them
+    /// apart. A tab not showing, its row of no height, is none.
     pub fn leaves(&self) -> Vec<&Item> {
         self.children
             .iter()
             .flat_map(|c| match c.children.is_empty() {
-                true if c.openness == Openness::Default => vec![c],
+                true if c.height > 0 => vec![c],
                 true => vec![],
                 false => c.leaves(),
             })
@@ -372,16 +374,27 @@ mod tests {
         );
     }
 
-    /// **The playlists are every item below with none below it**, a
-    /// closed folder's too; an empty folder once opened or closed is not.
+    /// **The leaves are every item below with none below it**, a closed
+    /// folder's too and a folder not opened yet; a tab not showing is not.
     #[test]
-    fn the_playlists_are_the_leaves() {
+    fn the_leaves_are_the_items_with_none_below() {
         let mut s = spotify("NYE Next");
-        s.children.push(it("Empty", 2, Openness::Closed, vec![]));
+        s.children
+            .push(it("Unopened", 2, Openness::Default, vec![]));
+        let mut tab = it("Other Tab", 2, Openness::Default, vec![]);
+        tab.height = 0;
+        s.children.push(tab);
         let names: Vec<&str> = s.leaves().iter().map(|r| r.name.as_str()).collect();
         assert_eq!(
             names,
-            ["Liked Songs", "NYE 2027 ", "NYE Next", "Hip Hop", "R&B"]
+            [
+                "Liked Songs",
+                "NYE 2027 ",
+                "NYE Next",
+                "Hip Hop",
+                "R&B",
+                "Unopened"
+            ]
         );
     }
 

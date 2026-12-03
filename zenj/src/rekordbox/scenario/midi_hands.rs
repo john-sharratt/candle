@@ -27,7 +27,7 @@
 //! deck's screen shows the song. A deck that plays is not seen here: the
 //! conductor's loader refuses to load it (`conductor::loader`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -78,6 +78,9 @@ const SHOWS_POLL_MS: u64 = 100;
 /// How long an opened playlist's rows stay as they are before they are
 /// taken for fetched: they come in from the service in parts.
 const ROWS_STEADY_MS: u64 = 300;
+/// The most items a survey tries: Spotify's Made to DJ is some 140, its
+/// folders and their playlists (BlackWorld, 2026-12-03).
+const SURVEY_ITEMS: usize = 600;
 /// Presses of a key whose effect does not show before it is given up.
 const PRESSES: u32 = 3;
 /// Presses of back before it is given up: in a source's tree back may take
@@ -112,6 +115,15 @@ pub struct MidiHands<K: Keys> {
 /// What a survey read of each playlist, by name: its rows' count, or why
 /// none were read.
 pub type Surveyed = Vec<(String, Result<usize, Fault>)>;
+
+/// What forward did on an item of a tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Entered {
+    /// Into its list: a playlist.
+    List,
+    /// Opened in place: a folder, its items' names.
+    Folder(Vec<String>),
+}
 
 /// Now, in milliseconds since 1970.
 fn now_ms() -> u64 {
@@ -256,7 +268,7 @@ impl<K: Keys> MidiHands<K> {
     fn climb(&mut self, stop: &str) -> Result<String, Fault> {
         let mut place = self.look(false)?.place;
         for _ in 0..LEVELS {
-            if place == stop || place == TOP {
+            if same_name(&place, stop) || place == TOP {
                 return Ok(place);
             }
             place = self.back_from(&place)?.place;
@@ -271,7 +283,9 @@ impl<K: Keys> MidiHands<K> {
     fn peek(&mut self, level: &str, target: &str) -> Result<Result<(), Option<String>>, Fault> {
         let name = self.enter(level)?;
         tracing::info!(level, target, item = ?name, "midi hands: peeked");
-        if name.as_deref() == Some(target) {
+        // By name as shown: the top names TIDAL "Tidal" (BlackWorld,
+        // 2026-12-03).
+        if name.as_deref().is_some_and(|n| same_name(n, target)) {
             return Ok(Ok(()));
         }
         if name.is_some() {
@@ -553,7 +567,7 @@ impl<K: Keys> MidiHands<K> {
     fn source(&mut self, source: Source) -> Result<(), Fault> {
         let name = source.name();
         match self.climb(name)? {
-            p if p == name => Ok(()),
+            p if same_name(&p, name) => Ok(()),
             _ => self.find(TOP, name),
         }
     }
@@ -599,14 +613,30 @@ impl<K: Keys> MidiHands<K> {
     /// [`ROWS_STEADY_MS`], as they come in from the service in parts.
     pub fn open(&mut self, source: Source, playlist: &str) -> Result<Vec<Row>, Fault> {
         // Taken before going: once there, the old rows read under the new name.
-        let before = self
-            .seen
-            .clone()
-            .filter(|(p, _)| !same_name(p, playlist))
-            .map(|(_, rows)| rows);
+        let before = self.before(playlist);
         if !same_name(&self.look(false)?.place, playlist) {
             self.playlist(source, playlist)?;
         }
+        self.fetched(source, playlist, before)
+    }
+
+    /// The rows of the last list seen, when it was not `playlist`'s: what
+    /// memory holds under `playlist`'s name until its own rows are in.
+    fn before(&self, playlist: &str) -> Option<Vec<Row>> {
+        self.seen
+            .clone()
+            .filter(|(p, _)| !same_name(p, playlist))
+            .map(|(_, rows)| rows)
+    }
+
+    /// The rows of `source`'s `playlist`, its list entered: once not
+    /// `before` and steady (`open`), kept in the inventory.
+    fn fetched(
+        &mut self,
+        source: Source,
+        playlist: &str,
+        before: Option<Vec<Row>>,
+    ) -> Result<Vec<Row>, Fault> {
         // Bounded by the clock as well as the waits: a list memory does not
         // hold is searched for in the heap, a second or more a look.
         let start = Instant::now();
@@ -703,10 +733,39 @@ impl<K: Keys> MidiHands<K> {
         Ok(row)
     }
 
-    /// Every playlist of `source` read into the inventory: the playlists
-    /// of both its tabs, as memory names them — the tab not showing first,
-    /// passed into, then the other — each opened and its rows read. What
-    /// came of each, by name: its rows' count, or why none were read.
+    /// Forward on the tree's cursor, on `name`: into its list, or — a
+    /// folder — opened in place, its items made. Pressed once more when
+    /// neither shows, as a press lost; never once a folder shows open,
+    /// which a second press would close.
+    fn enter_item(&mut self, name: &str) -> Result<Entered, Fault> {
+        let entered = |l: &Look| -> Option<Entered> {
+            if same_name(&l.place, name) {
+                return Some(Entered::List);
+            }
+            let item = l.tree.as_ref()?.find(name)?;
+            let items = item.children.iter().map(|c| c.name.trim().to_string());
+            (!item.children.is_empty()).then(|| Entered::Folder(items.collect()))
+        };
+        for _ in 0..2 {
+            self.press(Button::BrowseForward)?;
+            if let Some(l) = self.shows(ENTERS_MS, false, &|l| entered(l).is_some())? {
+                if let Some(e) = entered(&l) {
+                    return Ok(e);
+                }
+            }
+        }
+        Err(Fault::NoEffect(format!(
+            "forward on \"{name}\": neither its list nor its items show"
+        )))
+    }
+
+    /// Every playlist of `source` read into the inventory: the items of
+    /// both its tabs with none below them, as memory names them — the tab
+    /// not showing first, passed into, then the other — each tried with
+    /// forward: a playlist's rows read, a folder opened and its items tried
+    /// next, at most [`SURVEY_ITEMS`] in all. What came of each playlist,
+    /// and of each item that showed nothing, by name: its rows' count, or
+    /// why none were read.
     pub fn survey(&mut self, source: Source) -> Result<Surveyed, Fault> {
         let leaves = |t: &Item| -> Vec<String> {
             t.leaves()
@@ -721,21 +780,43 @@ impl<K: Keys> MidiHands<K> {
             .ok_or_else(|| Fault::NotFound(format!("{}'s tree in memory", source.name())))?;
         let shown = leaves(&tree);
         self.switch_tab(&tree)?;
-        let mut names: Vec<String> = match self.look(false)?.tree {
-            Some(other) => leaves(&other)
+        let other: Vec<String> = match self.look(false)?.tree {
+            Some(t) => leaves(&t)
                 .into_iter()
                 .filter(|n| !shown.iter().any(|s| same_name(s, n)))
                 .collect(),
             None => vec![],
         };
-        names.extend(shown);
-        self.inventory().set_playlists(source, names.clone());
-        let mut read = Vec::new();
-        for name in names {
-            let rows = self.open(source, &name).map(|r| r.len());
-            tracing::info!(playlist = %name, ?rows, "midi hands: surveyed");
-            read.push((name, rows));
+        let mut queue: VecDeque<String> = other.into_iter().chain(shown).collect();
+        let (mut read, mut playlists, mut folders) = (Vec::new(), Vec::new(), Vec::new());
+        for _ in 0..SURVEY_ITEMS {
+            let Some(name) = queue.pop_front() else { break };
+            let before = self.before(&name);
+            let tried = self
+                .reach_playlist(source, &name)
+                .and_then(|_| self.enter_item(&name));
+            match tried {
+                Ok(Entered::Folder(items)) => {
+                    tracing::info!(folder = %name, items = items.len(), "midi hands: surveyed");
+                    for i in items.into_iter().rev() {
+                        queue.push_front(i);
+                    }
+                    folders.push(name);
+                }
+                Ok(Entered::List) => {
+                    let rows = self.fetched(source, &name, before).map(|r| r.len());
+                    tracing::info!(playlist = %name, ?rows, "midi hands: surveyed");
+                    playlists.push(name.clone());
+                    read.push((name, rows));
+                }
+                Err(e) => read.push((name, Err(e))),
+            }
         }
+        for name in queue {
+            let past = Fault::NotFound(format!("a survey's place: past {SURVEY_ITEMS} items"));
+            read.push((name, Err(past)));
+        }
+        self.inventory().surveyed(source, playlists, folders);
         Ok(read)
     }
 
@@ -932,13 +1013,19 @@ mod tests {
     }
 
     /// **A survey reads every playlist of both a source's tabs into the
-    /// inventory**, the tab not showing first; an empty one is said, and
-    /// the songs read are found there with the targets that load them.
+    /// inventory**, the tab not showing first; a folder is opened and its
+    /// playlists read in their turn, a folder that shows nothing and an
+    /// empty playlist are said, and the songs read are found with the
+    /// targets that load them.
     #[test]
     fn a_survey_reads_every_playlist() {
         let mut h = hands();
         let made = vec![("R&B".to_string(), vec![row("Pony", "Ginuwine")])];
         h.keys.tabs.insert(1, (made, 0));
+        h.keys.sources[1].1.push(("Mixes".into(), vec![]));
+        h.keys.folders.push("Mixes".into());
+        let mix = vec![("Club Mix".to_string(), vec![row("Feel", "DJ")])];
+        h.keys.holds.insert("Mixes".into(), mix);
         let read = h.survey(Source::Spotify).unwrap();
         let said: Vec<(&str, Option<usize>)> = read
             .iter()
@@ -948,15 +1035,19 @@ mod tests {
             said,
             [
                 ("R&B", Some(1)),
+                ("Your Library", None),
                 ("Liked Songs", Some(1)),
                 ("NYE Next", Some(1)),
                 ("NYE Live", None),
                 ("NYE 2027", Some(4)),
                 ("Super Chill", Some(1)),
+                ("Club Mix", Some(1)),
             ]
         );
+        assert_eq!(h.keys.toggled.get("Mixes"), Some(&1), "left open");
         let inv = h.inventory.lock().unwrap();
-        assert_eq!(inv.playlists["Spotify"].len(), 6);
+        assert_eq!(inv.playlists["Spotify"].len(), 7);
+        assert_eq!(inv.folders["Spotify"], ["Mixes"]);
         let pony: Vec<String> = inv
             .find("ginuwine")
             .iter()

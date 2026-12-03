@@ -41,6 +41,12 @@ pub struct Fake {
     pub folders: Vec<String>,
     /// How often each folder was opened or closed.
     pub toggled: HashMap<String, u32>,
+    /// Folders whose playlists are made as they are first opened, by
+    /// name: they come in the tree's order just below the folder, as its
+    /// items, while it is open.
+    pub holds: HashMap<String, Vec<Playlist>>,
+    /// Each playlist inside a folder, by name: the folder's.
+    inside: HashMap<String, String>,
     /// Each source's other tab, by the source: its playlists and its
     /// cursor. Up past the tree's top or down past its end shows it, the
     /// cursor where that tab last had it, as Spotify's Your Library and
@@ -95,7 +101,8 @@ impl Fake {
                 ],
             ),
             (
-                "TIDAL".to_string(),
+                // As rekordbox's top names it (BlackWorld, 2026-12-03).
+                "Tidal".to_string(),
                 vec![
                     p("Warm Up", vec![row("Feels Right", "Alina Baraz")]),
                     p(
@@ -117,6 +124,8 @@ impl Fake {
             held: 0,
             folders: vec!["Your Library".into()],
             toggled: HashMap::new(),
+            holds: HashMap::new(),
+            inside: HashMap::new(),
             tabs: HashMap::new(),
             lag: 0,
             pressed: Vec::new(),
@@ -161,21 +170,38 @@ impl Fake {
             children,
         };
         let (s, at) = self.open();
-        let playlists = self.sources[s]
-            .1
-            .iter()
-            .enumerate()
-            .map(|(i, (name, _))| {
-                let folder = self.folders.contains(name);
-                let openness = if folder {
-                    Openness::Closed
-                } else {
-                    Openness::Default
-                };
-                item(name, i == at, openness, vec![])
-            })
-            .collect();
+        let mut playlists: Vec<Item> = Vec::new();
+        for (i, (name, _)) in self.sources[s].1.iter().enumerate() {
+            let open = self.toggled.get(name).is_some_and(|n| n % 2 == 1);
+            let openness = match (self.folders.contains(name), open) {
+                (false, _) => Openness::Default,
+                (true, false) => Openness::Closed,
+                (true, true) => Openness::Open,
+            };
+            let it = item(name, i == at, openness, vec![]);
+            match self.inside.get(name) {
+                Some(f) => {
+                    if let Some(folder) = playlists.iter_mut().find(|p| &p.name == f) {
+                        folder.children.push(it);
+                    }
+                }
+                None => playlists.push(it),
+            }
+        }
         item(&self.sources[s].0, false, Openness::Open, playlists)
+    }
+
+    /// The folder `name` of the open source, opened the first time: the
+    /// playlists it holds made, just below it.
+    fn first_open(&mut self, name: &str) {
+        let Some(held) = self.holds.remove(name) else {
+            return;
+        };
+        let (s, p) = self.open();
+        for (i, h) in held.into_iter().enumerate() {
+            self.inside.insert(h.0.clone(), name.into());
+            self.sources[s].1.insert(p + 1 + i, h);
+        }
     }
 
     fn apply(&mut self, b: Button) {
@@ -202,7 +228,10 @@ impl Fake {
                 let name = self.sources[s].1[p].0.clone();
                 match self.folders.contains(&name) {
                     // A folder opens or closes in place.
-                    true => *self.toggled.entry(name).or_default() += 1,
+                    true => {
+                        self.first_open(&name);
+                        *self.toggled.entry(name).or_default() += 1;
+                    }
                     false => {
                         self.level = 2;
                         self.shown.1 = self.lag;
