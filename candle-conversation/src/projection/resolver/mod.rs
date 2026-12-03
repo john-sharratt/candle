@@ -318,6 +318,8 @@ impl Default for Conversation {
 
 mod belief_collections;
 mod belief_files_kinds;
+mod belief_files_sample;
+pub use belief_files_sample::{SampledSection, SectionScore};
 mod belief_gallery;
 mod belief_groups;
 mod belief_scoring;

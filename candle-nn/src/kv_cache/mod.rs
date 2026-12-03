@@ -118,7 +118,8 @@ pub use chunked::{guest_chain, guest_stage};
 #[cfg(feature = "cuda")]
 pub use chunked::{
     initial_weight_bytes, kv_spare_regions, set_ground_broker, set_kv_free_target,
-    set_prompts_waiting, set_weight_floor, span_end, weight_capacity_bytes, weight_floor_after,
+    set_prompts_waiting, set_weight_floor, set_weight_lent, span_end, weight_capacity_bytes,
+    weight_floor_after,
 };
 /// The warm lift — RAM → VRAM for an elevate, batched and sync-free
 /// (`docs/warm_lift.md`).
@@ -169,6 +170,7 @@ pub use chunked::{
     convert_deferred_descs, dequantize_sealed_in_place, quantize_sealed_in_place,
     quantize_sealed_in_place_deferred,
 };
+pub use chunked::{decode_cold_keys, ArenaKey, ColdChunk, FormatCensus, StoragePolicy};
 pub use chunked::{
     fragmentation, gap_take, plan_pool, ArenaSlots, ChunkMove, CompactPlan, Fragmentation,
     GroundLost,
@@ -194,7 +196,6 @@ pub use chunked::{
     QWEN3_8B_KV_FACTORS, QWEN3_MOE_KV_FACTORS, QWEN4EXP_KV_FACTORS, QWEN4EXP_Q2KO_KV_FACTORS,
 };
 pub use chunked::{rewrite_sealed, ArenaSet, CompactionMap, Sweep};
-pub use chunked::{ArenaKey, ColdChunk, FormatCensus, StoragePolicy};
 pub use chunked::{DecodeGpuChunkSyncStats, DecodeSlot};
 pub use chunked::{
     DetachedChunks, LiveChunkRef, MetaGid, ProvSource, QSign, SealedChunk, SealedSequence,

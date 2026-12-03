@@ -40,6 +40,8 @@ mod forward_gates;
 #[cfg(test)]
 mod tests_gpu_engine;
 #[cfg(test)]
+mod tests_guest_block;
+#[cfg(test)]
 mod tests_oracle;
 #[cfg(test)]
 mod tests_profiling;
