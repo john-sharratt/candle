@@ -7,6 +7,8 @@
 //! partition cuts the reservation into bands that sum to the span exactly, so a
 //! reading can show where the card's memory went.
 
+use serde::Serialize;
+
 use super::*;
 
 /// Occupancy of one device's KV side.
@@ -212,6 +214,39 @@ pub fn region_stats(ordinal: usize) -> Option<RegionStats> {
         granularity: pool.reservation.granularity(),
         pre_reservation_in_use_bytes: pool.pre_reservation_in_use,
         tiers_placed: pool.tiers_placed,
+    })
+}
+
+/// What the weight side's growth negotiation leaves free on a KV side, and why
+/// — the terms `GrowthPolicy::spare` keeps back, in regions, at one moment.
+///
+/// A KV side holding ground free that the weights never take back is one of
+/// these terms standing high; read together with `free_regions` they say which.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+pub struct GrowthReserve {
+    /// Regions the KV side holds in all, and those free.
+    pub total_regions: usize,
+    pub free_regions: usize,
+    /// What the KV side's relief frees to (`FreeRegionTarget::relieved`).
+    pub relief_regions: usize,
+    /// The widest tier of the recent forwards.
+    pub recent_tier_regions: usize,
+    /// The widest tier placed since prompts began waiting; zero while none do.
+    pub waiting_tier_regions: usize,
+    /// Whether the scheduler last said prompts are waiting.
+    pub prompts_waiting: bool,
+}
+
+/// [`GrowthReserve`] of `ordinal`'s KV side; `None` without a reservation.
+pub fn growth_reserve(ordinal: usize) -> Option<GrowthReserve> {
+    let map = pools().lock().unwrap_or_else(|e| e.into_inner());
+    map.get(&ordinal).map(|pool| GrowthReserve {
+        total_regions: pool.total,
+        free_regions: pool.free_count(),
+        relief_regions: pool.kv_target.relieved(pool.total),
+        recent_tier_regions: pool.recent_tier_bytes().div_ceil(REGION_BYTES),
+        waiting_tier_regions: pool.waiting_tier_bytes.div_ceil(REGION_BYTES),
+        prompts_waiting: pool.prompts_waiting,
     })
 }
 

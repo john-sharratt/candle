@@ -20,8 +20,8 @@ use std::time::Instant;
 
 use candle::vram::{host_pinned_bytes, AllocClass, DriverModel};
 use candle::wave_provenance::last_wave_declines;
-use candle::Device;
-use candle_nn::kv_cache::{global_arena_memory_report, SlotTenant};
+use candle::{Device, DeviceLocation};
+use candle_nn::kv_cache::{global_arena_memory_report, growth_reserve, GrowthReserve, SlotTenant};
 use serde::Serialize;
 
 use super::admission::admit_quantum;

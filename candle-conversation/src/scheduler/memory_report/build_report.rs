@@ -140,6 +140,10 @@ impl Scheduler {
             span_regions: ground.span_regions,
             record_regions: ground.record_regions,
             span_tenants,
+            growth: match self.device.location() {
+                DeviceLocation::Cuda { gpu_id } => growth_reserve(gpu_id),
+                _ => None,
+            },
         };
 
         // ── Warm tier ───────────────────────────────────────────────────────

@@ -68,6 +68,14 @@ pub(super) mod tests {
                 // No span tenant in the fixture: the breakdown sums to
                 // `span_regions`, so an empty list is the consistent pairing.
                 span_tenants: Vec::new(),
+                growth: Some(GrowthReserve {
+                    total_regions: 40,
+                    free_regions: 39,
+                    relief_regions: 32,
+                    recent_tier_regions: 2,
+                    waiting_tier_regions: 5,
+                    prompts_waiting: true,
+                }),
             },
             warm: WarmSection {
                 resident_count: 7,
@@ -304,6 +312,9 @@ pub(super) mod tests {
             "largest_free_bytes",
             "\"sites\"",
             "declined_bytes",
+            // What the weight side's growth leaves free on the KV side, and why.
+            "\"growth\":{\"total_regions\":40,\"free_regions\":39,\"relief_regions\":32,\
+             \"recent_tier_regions\":2,\"waiting_tier_regions\":5,\"prompts_waiting\":true}",
         ] {
             assert!(json.contains(key), "missing {key} in {json}");
         }

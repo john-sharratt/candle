@@ -63,6 +63,11 @@ pub struct KvSection {
     /// the total and the rows reads exactly like an uncounted tenant instead of
     /// like sampling skew — the same trap [`Self::frontier_regions`] records.
     pub span_tenants: Vec<SpanTenantRow>,
+    /// What the weight side's growth leaves free on this KV side and why — the
+    /// relief target, the recent forwards' tier and the waiting prefill's — in
+    /// the same breath as the frontier. `None` off a CUDA device or before the
+    /// reservation.
+    pub growth: Option<GrowthReserve>,
 }
 
 /// One span tenant's arenas at the moment of a publish.
