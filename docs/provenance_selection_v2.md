@@ -275,11 +275,14 @@ so does plain smoothness. Only an ordered run survives.
   of the 7-pair mean, `7 · 2 · 1024` in levels.
 - **A section's score is its largest run sum**; a file takes its best section.
 
-Measured (hit maps §7.5–§7.6): over the depth-2 knowledge base — 16 questions, 390 files, 2.8 M
-tokens — the answer file is first on all 16, where forward attention over every stored key puts
-it first on 14. Summing the layers instead of taking the weakest puts it first on 11; θ 2 and 3
-both put it first on all 16; a run's patch support changed no ranking and is not part of the
-score.
+Measured (hit maps §7.5–§7.6, corrected 2026-12-03): over the depth-2 knowledge base — 16
+questions, 390 files, 2.8 M tokens — **at θ 2 the answer file locks, and is first, on 3 of the
+16** (e11, e13, e14); on the other 13 no file of the pool holds a run at θ, so nothing ranks. The
+"16 of 16 first" first reported here was the sweep's ranking counting a question every file
+scored 0 on as its answer tied for first. The best readings of the sweep's 45 — lower thresholds,
+θ 0.5–1 — put the answer genuinely first on about 10 of 16, chosen on the same questions; forward
+attention over every stored key put it first on 14. θ 2 stands in the kernel as built, and is to
+be re-chosen from the battery, which now ranks a score of 0 as no rank.
 
 ### 5.5 When locks are read
 
@@ -611,6 +614,15 @@ resident in the gallery whole (`GalleryArena::lock_scores`, one kernel section a
 battery's `lock` command reads each answer file's rank from it. Measured on BlackWorld: 16
 questions (617 rows) against 45.4 M tokens, 22,276 sections — 11.7 GB uploaded in 3.9 s, the
 launch 685 ms.
+
+**It checks itself.** A question may bring its own signatures (a capture's `sigs` and its question
+token count), so the route scores exactly the records another scorer read; with `check`, every
+section of each question's answer and best files is scored again on the host from the launch's own
+spreads (`conversation/lock_check.rs`), in levels and in floats, and each launch's first row's
+spreads are measured on the host beside the kernel's. On the depth-2 pool (824 sections, 2.99 M
+tokens) with the 16 captured questions: every one of 316 sections scored as the host scores it,
+the spreads equal to the last bit, no level at the clamp, and the answers ranked as the CPU sweep
+ranks them — first on e11, e13 and e14 at θ 2, no lock on the other 13.
 
 ### 9.8 The chunk exclusion
 

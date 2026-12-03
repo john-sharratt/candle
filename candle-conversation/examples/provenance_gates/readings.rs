@@ -102,9 +102,31 @@ pub fn answer_rank(scores: &[f32], is_answer: &[bool]) -> Option<usize> {
         .min()
 }
 
+/// [`answer_rank`] for phase-lock scores, where 0 is no run at θ: an answer
+/// that scores 0 has no rank. Ranked as a score like any other, a question
+/// no file locks on ties every file for first, its answer among them — what
+/// read as all 16 answers first on 12-02 when 13 had no lock at all.
+pub fn lock_rank(scores: &[f32], is_answer: &[bool]) -> Option<usize> {
+    let locked: Vec<bool> = scores
+        .iter()
+        .zip(is_answer)
+        .map(|(&s, &a)| a && s > 0.0)
+        .collect();
+    answer_rank(scores, &locked)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **An answer that does not lock has no rank**, though every file ties
+    /// it at 0; one that locks ranks as any score does.
+    #[test]
+    fn an_answer_that_does_not_lock_has_no_rank() {
+        assert_eq!(lock_rank(&[0.0, 0.0, 0.0], &[false, true, false]), None);
+        assert_eq!(lock_rank(&[0.0, 3.0, 5.0], &[false, true, false]), Some(2));
+        assert_eq!(lock_rank(&[2.0, 0.0], &[false, true]), None);
+    }
 
     /// **An answer ranks behind the files that score strictly higher**, the
     /// best of several answers counts, and a pool with none has no rank.

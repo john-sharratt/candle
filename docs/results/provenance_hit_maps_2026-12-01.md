@@ -720,7 +720,18 @@ of 4.42 against the answer's 6.06: wording the question shares with a section th
 subject, §5.2's confounder. The answer's stroke is the longest and the brightest in all four
 pictures, not the only one.
 
-### 7.5 The observations as a score: 16 of 16 first
+### 7.5 The observations as a score
+
+> **Corrected 2026-12-03: the "16 of 16 first" this section reported was a ranking fault, not a
+> result.** The sweep ranked an answer behind the files scoring strictly higher, so on a question
+> where no file of the pool held a single run at θ, every file scored 0 and the answer tied for
+> first. At `min` θ 2, 13 of the 16 questions were such ties: the answer genuinely locks, and is
+> first, on **3** (e11, e13, e14). The table below is re-read from the run's CSV
+> (`target/provenance-sample/lock_score.csv`), a question counted first only where its answer
+> scored above 0; the readings' top 5 and MRR cannot be re-read from it and are withdrawn. The
+> numbered findings after the table are superseded by this note where they disagree with it. The
+> GPU route reproduces the corrected figures exactly, its every score checked against the host
+> (`docs/provenance_selection_v2.md` §9.7).
 
 §7.4's observations, made into one score (`sig_v2::lock_score`, the CPU reference the fused
 kernel is held to) and run over the whole knowledge base (`provenance_gates lock-score`):
@@ -743,16 +754,20 @@ Per section and question, in order:
 A file takes its best section's `E`. That is 45 readings (3 combines × θ ∈ {0.5, 1, 1.5, 2, 3}
 × λ ∈ {0, 0.5, 1}). The two passes took 8 s and 18 s on BlackWorld's CPU.
 
-| Reading | Top 1 | Top 5 | Top 10 | MRR |
-|---|---|---|---|---|
-| `min`, θ 2 or 3, any λ | **16** | **16** | 16 | **1.000** |
-| `l15+`, θ 3, any λ | **16** | 16 | 16 | 1.000 |
-| `l15+`, θ 2, any λ | 15 | 16 | 16 | 0.969 |
-| `min`, θ 1.5, λ 1 | 15 | 16 | 16 | 0.953 |
-| `sum`, best (θ 1, λ 0.5) | 11 | 12 | 13 | 0.720 |
-| `min`, θ 0.5, λ 1 | 10 | 11 | 13 | 0.676 |
-| forward attention, raw Q (§7.1) | 14 | 16 | 16 | 0.917 |
-| forward attention, signature Q (§7.1) | 13 | 15 | 16 | 0.881 |
+| Reading | Top 1, as reported | Top 1, corrected |
+|---|---|---|
+| `min`, θ 2, any λ | 16 | **3** (e11, e13, e14) |
+| `min`, θ 3, any λ | 16 | 0 |
+| `l15+`, θ 3, any λ | 16 | 0 |
+| `l15+`, θ 2, any λ | 15 | 2 |
+| `min`, θ 1.5, λ 1 | 15 | 5 |
+| `min`, θ 1, λ 0 | 8 | 7 |
+| `sum`, θ 1, λ 0.5 or 1 | 11 | **10** |
+| `min`, θ 0.5, λ 1 | 10 | **10** |
+| forward attention, raw Q (§7.1) | 14 | 14 |
+| forward attention, signature Q (§7.1) | 13 | 13 |
+
+The findings as first written, superseded where the note above disagrees:
 
 1. **The answer file is first on every question.** Nine of the 45 readings put all 16 answers
    first among 390 files. They are the `min` combine at θ 2 and 3, and `l15+` at θ 3, each at
@@ -776,10 +791,14 @@ scored on the same questions. The perfect region spans two θ and every λ, so i
 setting. The margin between the answer's `E` and the next file's, which the 0–1000 calibration
 needs, is the next measurement, and the battery's code questions are the harder test.
 
-### 7.6 Q·Q with the lock filter selects better than Q·K attention
+### 7.6 Q·Q with the lock filter against Q·K attention
 
-On the same sixteen questions and the same 390 files, signatures alone on both sides beat
-attention:
+> **Corrected 2026-12-03** (§7.5's note): the phase-locked row below was a ranking fault. Its
+> best genuine reading puts the answer first on about 10 of 16 (`min` θ 0.5 λ 1, or `sum` θ 1),
+> below forward attention's 14; at the kernel's θ 2 it is first on 3. The comparison that
+> follows, and its "why", argued from the faulty figure.
+
+On the same sixteen questions and the same 390 files, as first written:
 
 | Selector | Question side | Content side | Top 1 | Top 5 | MRR |
 |---|---|---|---|---|---|

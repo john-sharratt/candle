@@ -34,8 +34,9 @@ pub const LEVEL: f32 = 1024.0;
 pub const LEVEL_MAX: i32 = 1 << 19;
 
 /// A run's threshold on the weakest layer's `D − A`: 2 standard deviations
-/// of the mean over the filter's 7 pairs, `7 · 2 ·` [`LEVEL`] (§7.5's
-/// plateau: 2 and 3 both put every answer first).
+/// of the mean over the filter's 7 pairs, `7 · 2 ·` [`LEVEL`]. On the hit
+/// maps' 16 questions it locks the answer on 3 and nothing on the rest
+/// (`docs/provenance_selection_v2.md` §5.4); the lower thresholds lock more.
 pub const THETA: i32 = 7 * 2 * 1024;
 
 /// One question row's readings over a pool, summed for its mean and spread.

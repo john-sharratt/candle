@@ -38,7 +38,7 @@ use crate::captured::{read_captured, read_captured_sigs};
 use crate::hit_grid::{layer_matrices, records_of};
 use crate::key_reads::section_streams;
 use crate::lock_sweep::{best_run, column_means, combine, evidence, standardise, Combine};
-use crate::readings::answer_rank;
+use crate::readings::lock_rank;
 use crate::summary::Record;
 
 /// How the layers make one.
@@ -240,15 +240,17 @@ pub fn run(
                         .fold(f32::NEG_INFINITY, f32::max)
                 })
                 .collect();
-            let rank = answer_rank(&scores, &is_answer).expect("an answer is in the pool");
-            ranks.push(rank);
+            // No lock is no rank: a miss in every summary.
+            let rank = lock_rank(&scores, &is_answer);
+            ranks.push(rank.unwrap_or(usize::MAX));
             let top = (0..scores.len())
                 .max_by(|&a, &b| scores[a].total_cmp(&scores[b]))
                 .expect("a file in the pool");
             csv.push_str(&format!(
-                "{},{},{rank},{},{}\n",
+                "{},{},{},{},{}\n",
                 q.question.id,
                 name(r),
+                rank.map_or("none".to_string(), |r| r.to_string()),
                 paths[top],
                 scores[top]
             ));

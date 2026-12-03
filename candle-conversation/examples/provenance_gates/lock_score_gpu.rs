@@ -34,7 +34,7 @@ use crate::gallery_pages::{lay_out, PAGE, PAGE_BYTES, REGION};
 use crate::hit_grid::records_of;
 use crate::key_reads::section_streams;
 use crate::lock_score::{columns, read_question_sigs};
-use crate::readings::answer_rank;
+use crate::readings::lock_rank;
 use crate::summary::Record;
 
 /// Columns a CTA scores of a section.
@@ -330,7 +330,8 @@ pub fn run(
                     .unwrap_or(0) as f32
             })
             .collect();
-        ranks.push(answer_rank(&scores, &is_answer).expect("an answer is in the pool"));
+        // No lock is no rank: a miss.
+        ranks.push(lock_rank(&scores, &is_answer).unwrap_or(usize::MAX));
     }
     let rec = Record::of(&ranks);
     println!(
