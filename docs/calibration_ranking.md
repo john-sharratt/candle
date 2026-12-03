@@ -113,6 +113,27 @@ Two entries in the tuning store (`/v1/tuning`), read per scan:
 
 They cut by stored ranks, so moving one changes the next scan and recomputes nothing.
 
+**Defaults by card**, chosen at start from the total VRAM the device reports, never assumed, and
+held per member (the tuning store is each member's own):
+
+| Card | `questions_per_section` | `content_page_share` | Shortlist read whole |
+|---|---:|---:|---:|
+| More than 64 GiB (BlackWorld, 71.2 GiB) | 6 | 100 | top 100 sections |
+| 64 GiB or less (the 3090, the 4090 Mobile) | 4 | 40 | top 40 sections |
+
+Modelled on BlackWorld's gallery of 2026-12-04 at full strength — ~201,000 questions over 16,894
+calibrated sections at 22.7 KB a question turn, 5.81 GB of content, 0.09 GB of tool
+calibrations, 10.46 GB in all — with each section keeping at most `k` of its questions:
+
+| Card | Gallery resident, if the cut were evicted (§7) | Read per selection | Against today |
+|---|---:|---:|---:|
+| More than 64 GiB | ≤ 8.20 GB (11.5% of 71.2 GiB) | ≤ 2.33 GB | 4.5× less read |
+| 64 GiB or less | ≤ 3.95 GB (16.5% of 24 GB, 24.7% of 16 GB) | ≤ 1.54 GB | 6.8× less read |
+
+Questions are 99% of what either reads: `questions_per_section` sets a scan's speed, and
+`content_page_share` a small card's VRAM. The defaults stand until the dial curve (§6) is
+measured; a cell of it that loses a placement against `all`/`100` replaces them.
+
 ### 5.2 Floors
 
 Whatever the dials, a ranked section keeps **its best question and its best page**. A section is
