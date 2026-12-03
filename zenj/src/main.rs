@@ -299,6 +299,12 @@ enum LibraryCmd {
         target: String,
         songs: Vec<String>,
     },
+    /// `person`'s playlist `playlist` (its id) renamed `name`.
+    Rename {
+        person: String,
+        playlist: String,
+        name: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -346,6 +352,7 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Watch)
             | Some(Cmd::Library(LibraryCmd::Playlists { .. }))
             | Some(Cmd::Library(LibraryCmd::Build { .. }))
+            | Some(Cmd::Library(LibraryCmd::Rename { .. }))
     ) {
         logging(&config.state);
     }
@@ -365,6 +372,11 @@ fn main() -> anyhow::Result<()> {
             target,
             songs,
         })) => runtime()?.block_on(build_playlist(&config, &person, &target, &songs)),
+        Some(Cmd::Library(LibraryCmd::Rename {
+            person,
+            playlist,
+            name,
+        })) => runtime()?.block_on(rename_playlist(&config, &person, &playlist, &name)),
         Some(Cmd::Midi(MidiCmd::Monitor)) => monitor(&config),
         Some(Cmd::Midi(MidiCmd::Port)) => port(&config),
         Some(Cmd::Midi(MidiCmd::Send { control, at })) => send(&config, &control, at),
@@ -1115,6 +1127,22 @@ async fn build_playlist(
     for song in &built.missing {
         writeln!(out, "not found\t{song}")?;
     }
+    Ok(())
+}
+
+/// `zenj library rename <person> <playlist> <name>`.
+async fn rename_playlist(
+    config: &Config,
+    person: &str,
+    playlist: &str,
+    name: &str,
+) -> anyhow::Result<()> {
+    let spotify = Spotify::new(account(config, &Config::spotify_account(person))?);
+    spotify
+        .rename(playlist, name)
+        .await
+        .map_err(|e| anyhow!(e))?;
+    writeln!(io::stdout().lock(), "renamed {playlist} to {name}")?;
     Ok(())
 }
 

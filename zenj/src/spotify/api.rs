@@ -210,6 +210,17 @@ impl Spotify {
         serde_json::from_value(made).map_err(|e| format!("a new playlist: {e}"))
     }
 
+    /// `playlist` renamed `name`.
+    pub async fn rename(&self, playlist: &str, name: &str) -> Result<(), String> {
+        self.send(
+            reqwest::Method::PUT,
+            &format!("{API}/playlists/{playlist}"),
+            &serde_json::json!({ "name": name }),
+        )
+        .await
+        .map(|_| ())
+    }
+
     /// `playlist`'s items replaced by the tracks `ids`, in order (at most
     /// 100).
     pub async fn replace(&self, playlist: &str, ids: &[String]) -> Result<(), String> {
