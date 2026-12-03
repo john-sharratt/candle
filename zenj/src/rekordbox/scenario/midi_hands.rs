@@ -73,8 +73,10 @@ const SPARE: u64 = 40;
 /// The same, driving past a tree's edge to its other tab: an edge with
 /// none past it does not move, and is soon left for the other.
 const EDGE_SPARE: u64 = 2;
-/// Drives begun afresh before the way is given up.
-const ROUNDS: u32 = 8;
+/// Drives begun afresh before the way is given up: TIDAL's playlists are
+/// four on — Tidal opened, My Collection reached and opened, Playlists
+/// reached and opened, perhaps twice, and the playlist reached.
+const ROUNDS: u32 = 16;
 /// How long before a tree that lacks the playlist is looked at again.
 const SHOWS_POLL_MS: u64 = 100;
 /// How long an opened playlist's rows stay as they are before they are
@@ -132,6 +134,18 @@ fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Where `source`'s library is in its tree, from the source's item: the
+/// items a survey reads below. All of Spotify's, both its tabs; TIDAL's My
+/// Collection — the rest of its tree is TIDAL's catalogue, each genre and
+/// mood a folder of albums and playlists without end (BlackWorld,
+/// 2026-12-03).
+fn library(source: Source) -> &'static [&'static str] {
+    match source {
+        Source::Spotify => &[],
+        Source::Tidal => &["My Collection"],
+    }
 }
 
 /// The source named `name`.
@@ -372,13 +386,25 @@ impl<K: Keys> MidiHands<K> {
         }
     }
 
-    /// In `source`'s tree, its cursor on `playlist`: driven there by the
-    /// rows memory shows between them (`drive`); a closed folder it is in
-    /// opened on the way, and the source's other tab passed into when the
-    /// tab memory holds has no such playlist.
-    fn reach_playlist(&mut self, source: Source, playlist: &str) -> Result<(), Fault> {
+    /// In `source`'s tree, its cursor on the item at `path` (`route`):
+    /// driven there by the rows memory shows between them (`drive`); a
+    /// closed folder on the way opened, and the source's other tab passed
+    /// into when the tab memory holds has no such item. A folder just opened
+    /// whose items are not made yet is given [`ROWS_MS`] to make them before
+    /// forward is pressed on it again, which would close it.
+    fn reach_playlist(&mut self, source: Source, path: &[String]) -> Result<(), Fault> {
         let name = source.name();
-        let (mut switched, mut missing) = (false, false);
+        let path: Vec<&str> = path.iter().map(String::as_str).collect();
+        let path = path.as_slice();
+        let playlist = path.join("/");
+        let playlist = playlist.as_str();
+        let (mut switched, mut missing, mut opened) = (false, false, false);
+        // The item under the cursor, and whether its items show.
+        let on = |t: &Item| {
+            let rows = t.rows();
+            let r = rows.get(t.cursor()?)?;
+            Some((r.name.clone(), r.shows_children()))
+        };
         for _ in 0..ROUNDS {
             let l = self.look(false)?;
             if !same_name(&l.place, name) {
@@ -390,10 +416,15 @@ impl<K: Keys> MidiHands<K> {
             let Some(tree) = l.tree else {
                 return Err(Fault::NotFound(format!("{name}'s tree in memory")));
             };
-            let way = route(&tree, playlist);
+            let way = route(&tree, path);
             tracing::info!(playlist, ?way, "midi hands: in the tree");
             let first_missing = way == Route::Missing && !missing;
             missing = way == Route::Missing;
+            let moved = |n: &Look| {
+                n.tree
+                    .as_ref()
+                    .is_some_and(|t| route(t, path) != Route::Open)
+            };
             match way {
                 Route::At => return Ok(()),
                 // A tree read as it is made anew may lack it a moment.
@@ -403,22 +434,27 @@ impl<K: Keys> MidiHands<K> {
                     self.switch_tab(&tree)?;
                 }
                 Route::Missing => return Err(Fault::NotFound(format!("\"{playlist}\" in {name}"))),
+                // Opened, its items still to be made.
+                Route::Open if opened && on(&tree).is_some_and(|(_, open)| open) => {
+                    opened = false;
+                    self.shows(ROWS_MS, false, &moved)?;
+                }
                 Route::Open => {
+                    let was = on(&tree);
                     self.press(Button::BrowseForward)?;
-                    let opened = |n: &Look| {
-                        n.tree
-                            .as_ref()
-                            .is_some_and(|t| route(t, playlist) != Route::Open)
-                    };
-                    self.shows(SHOWS_MS, false, &opened)?;
+                    opened = true;
+                    let changed =
+                        |n: &Look| moved(n) || n.tree.as_ref().is_some_and(|t| on(t) != was);
+                    self.shows(SHOWS_MS, false, &changed)?;
                 }
                 Route::Move(_) => {
-                    let rows = |n: &Look| match route(n.tree.as_ref()?, playlist) {
+                    let rows = |n: &Look| match route(n.tree.as_ref()?, path) {
                         _ if !same_name(&n.place, name) => None,
                         Route::Move(by) => Some(by),
                         Route::At => Some(0),
                         Route::Open | Route::Missing => None,
                     };
+                    opened = false;
                     self.drive(false, SPARE, &rows)?;
                 }
             }
@@ -500,10 +536,12 @@ impl<K: Keys> MidiHands<K> {
         .map(|_| ())
     }
 
-    /// `source`'s `playlist`, its list entered.
+    /// `source`'s `playlist`, its list entered: reached by the folders the
+    /// inventory has it in.
     fn playlist(&mut self, source: Source, playlist: &str) -> Result<(), Fault> {
         self.source(source)?;
-        self.reach_playlist(source, playlist)?;
+        let path = self.inventory().path(source, playlist);
+        self.reach_playlist(source, &path)?;
         self.enter_list(playlist)
     }
 
@@ -767,16 +805,19 @@ impl<K: Keys> MidiHands<K> {
         Ok(row)
     }
 
-    /// Forward on the tree's cursor, on `name`: into its list, or — a
-    /// folder — opened in place, its items made. Pressed once more when
-    /// neither shows, as a press lost; never once a folder shows open,
+    /// Forward on the tree's cursor, on the item at `path`: into its list,
+    /// or — a folder — opened in place, its items made. Pressed once more
+    /// when neither shows, as a press lost; never once a folder shows open,
     /// which a second press would close.
-    fn enter_item(&mut self, name: &str) -> Result<Entered, Fault> {
+    fn enter_item(&mut self, path: &[String]) -> Result<Entered, Fault> {
+        let name = path.last().map_or("", String::as_str);
+        let way: Vec<&str> = path.iter().map(String::as_str).collect();
         let entered = |l: &Look| -> Option<Entered> {
             if same_name(&l.place, name) {
                 return Some(Entered::List);
             }
-            let item = l.tree.as_ref()?.find(name)?;
+            let (items, made) = l.tree.as_ref()?.walk(&way);
+            let item = items.last().filter(|_| made)?;
             let items = item.children.iter().map(|c| c.name.trim().to_string());
             (!item.children.is_empty()).then(|| Entered::Folder(items.collect()))
         };
@@ -793,18 +834,33 @@ impl<K: Keys> MidiHands<K> {
         )))
     }
 
-    /// Every playlist of `source` read into the inventory: the items of
-    /// both its tabs with none below them, as memory names them — the tab
-    /// not showing first, passed into, then the other — each tried with
-    /// forward: a playlist's rows read, a folder opened and its items tried
-    /// next, at most [`SURVEY_ITEMS`] in all. What came of each playlist,
-    /// and of each item that showed nothing, by name: its rows' count, or
-    /// why none were read.
+    /// Every playlist of `source` read into the inventory: the items with
+    /// none below them in its library ([`library`]), each by its path as
+    /// memory names it — in Spotify's two tabs, the tab not showing first,
+    /// passed into, then the other — each tried with forward: a playlist's
+    /// rows read, a folder opened and its items tried next, at most
+    /// [`SURVEY_ITEMS`] in all. What came of each playlist, and of each item
+    /// that showed nothing, by name: its rows' count, or why none were read.
     pub fn survey(&mut self, source: Source) -> Result<Surveyed, Fault> {
-        let leaves = |t: &Item| -> Vec<String> {
-            t.leaves()
-                .iter()
-                .map(|i| i.name.trim().to_string())
+        let scope: Vec<String> = library(source).iter().map(|s| s.to_string()).collect();
+        // The library's leaves, each by its path from the source's item;
+        // the library's own item while its items are not made yet.
+        let leaves = |t: &Item| -> Vec<Vec<String>> {
+            let way: Vec<&str> = scope.iter().map(String::as_str).collect();
+            let under = match t.walk(&way) {
+                (items, true) => items.last().copied().unwrap_or(t),
+                (_, false) => return vec![scope.clone()],
+            };
+            if under.children.is_empty() {
+                return vec![scope.clone()];
+            }
+            under
+                .leaves()
+                .into_iter()
+                .map(|(within, l)| {
+                    let name = l.name.trim().to_string();
+                    scope.iter().cloned().chain(within).chain([name]).collect()
+                })
                 .collect()
         };
         self.source(source)?;
@@ -813,42 +869,50 @@ impl<K: Keys> MidiHands<K> {
             .tree
             .ok_or_else(|| Fault::NotFound(format!("{}'s tree in memory", source.name())))?;
         let shown = leaves(&tree);
-        self.switch_tab(&tree)?;
-        let other: Vec<String> = match self.look(false)?.tree {
-            Some(t) => leaves(&t)
-                .into_iter()
-                .filter(|n| !shown.iter().any(|s| same_name(s, n)))
-                .collect(),
-            None => vec![],
+        let mut queue: VecDeque<Vec<String>> = match scope.is_empty() {
+            true => {
+                self.switch_tab(&tree)?;
+                let other = match self.look(false)?.tree {
+                    Some(t) => leaves(&t),
+                    None => vec![],
+                };
+                let mut all: VecDeque<Vec<String>> =
+                    other.into_iter().filter(|p| !shown.contains(p)).collect();
+                all.extend(shown);
+                all
+            }
+            false => shown.into_iter().collect(),
         };
-        let mut queue: VecDeque<String> = other.into_iter().chain(shown).collect();
         let (mut read, mut playlists, mut folders) = (Vec::new(), Vec::new(), Vec::new());
         for _ in 0..SURVEY_ITEMS {
-            let Some(name) = queue.pop_front() else { break };
+            let Some(path) = queue.pop_front() else { break };
+            let name = path.last().cloned().unwrap_or_default();
             let before = self.before(&name);
             let tried = self
-                .reach_playlist(source, &name)
-                .and_then(|_| self.enter_item(&name));
+                .reach_playlist(source, &path)
+                .and_then(|_| self.enter_item(&path));
             match tried {
                 Ok(Entered::Folder(items)) => {
                     tracing::info!(folder = %name, items = items.len(), "midi hands: surveyed");
                     for i in items.into_iter().rev() {
-                        queue.push_front(i);
+                        let inside = path.iter().cloned().chain([i]).collect();
+                        queue.push_front(inside);
                     }
                     folders.push(name);
                 }
                 Ok(Entered::List) => {
                     let rows = self.fetched(source, &name, before).map(|r| r.len());
                     tracing::info!(playlist = %name, ?rows, "midi hands: surveyed");
-                    playlists.push(name.clone());
+                    let within = path[..path.len() - 1].to_vec();
+                    playlists.push((within, name.clone()));
                     read.push((name, rows));
                 }
                 Err(e) => read.push((name, Err(e))),
             }
         }
-        for name in queue {
+        for path in queue {
             let past = Fault::NotFound(format!("a survey's place: past {SURVEY_ITEMS} items"));
-            read.push((name, Err(past)));
+            read.push((path.last().cloned().unwrap_or_default(), Err(past)));
         }
         self.inventory().surveyed(source, playlists, folders);
         Ok(read)
@@ -1092,6 +1156,47 @@ mod tests {
         h.load_target(&parse("Spotify/R&B/Pony").unwrap(), 1)
             .unwrap();
         assert_eq!(deck(&h, 1), Some("Pony"));
+    }
+
+    /// **TIDAL's survey reads its My Collection, not its catalogue**: the
+    /// collection opened and its playlists read, each kept with the folder
+    /// it is in, the genres left shut; a load then goes by that folder.
+    #[test]
+    fn a_tidal_survey_reads_its_collection() {
+        let mut h = hands();
+        let blues = vec![("Blues".to_string(), vec![row("Hoochie", "Muddy")])];
+        let mine = vec![
+            (
+                "NYE Next".to_string(),
+                vec![row("Voices In My Head", "Anyma"), row("Solaris", "REZarin")],
+            ),
+            (
+                "Warm Up".to_string(),
+                vec![row("Feels Right", "Alina Baraz")],
+            ),
+        ];
+        h.keys.sources[2].1 = vec![("Genres".into(), vec![]), ("My Collection".into(), vec![])];
+        h.keys
+            .folders
+            .extend(["Genres".into(), "My Collection".into()]);
+        h.keys.holds.insert("Genres".into(), blues);
+        h.keys.holds.insert("My Collection".into(), mine);
+        let read = h.survey(Source::Tidal).unwrap();
+        let said: Vec<(&str, Option<usize>)> = read
+            .iter()
+            .map(|(n, r)| (n.as_str(), r.as_ref().ok().copied()))
+            .collect();
+        assert_eq!(said, [("NYE Next", Some(2)), ("Warm Up", Some(1))]);
+        assert_eq!(h.keys.toggled.get("Genres"), None);
+        let inv = h.inventory.lock().unwrap();
+        assert_eq!(
+            inv.path(Source::Tidal, "nye next"),
+            ["My Collection", "NYE Next"]
+        );
+        drop(inv);
+        h.load_target(&parse("TIDAL/NYE Next/Solaris").unwrap(), 2)
+            .unwrap();
+        assert_eq!(deck(&h, 2), Some("Solaris"));
     }
 
     /// **The other tab is passed into past the nearer edge**: from the

@@ -626,7 +626,11 @@ top's name, the source's while in its tree, the playlist's while in its list.
   it. The source's own row is a row like any other: TIDAL's tree opens as that one row, the cursor
   on it, and forward on it is the first step to any of its playlists.
 - **The way is counted in rows** (`tree::route`): from the cursor's row to the playlist's, or to the
-  first closed folder it is in, which forward opens on the way. Folders are never closed behind.
+  first closed folder it is in, which forward opens on the way. Folders are never closed behind. The
+  playlist is named by its path from the source's item, because TIDAL repeats names: every genre holds
+  a *Tracks*, *Albums* and *Playlists*, and so does *My Collection*. A folder on the path whose items
+  aren't made yet is also gone to and opened. Once opened, it gets 8 s to make them before forward is
+  pressed again, since a second press would close it.
 - **Spotify's tree holds one tab at a time.** Its root is the Spotify item, its first child the tab
   folder (*Your Library* or *Made to DJ*). Up past the tree's top passes into the other tab, and so
   does down past its end; the cursor lands where that tab last had it. The keys take the nearer edge.
@@ -655,15 +659,18 @@ rows memory shows, drives the list's cursor to it and presses "load", done when 
 Live, a load takes 3–5 s, most of it the service fetching the playlist.
 
 **The inventory** (`scenario::inventory`, `inventory.json` in the data folder) is what the browser
-holds as the keys have read it: each source's playlists and folders, and each playlist's rows as last
-read, with when. Every tree looked at adds its items with none below them, and every list opened its
+holds as the keys have read it: each source's playlists and folders, the folders each playlist is in
+(the path a load then takes), and each playlist's rows as last read, with when. Every tree looked at adds its items with none below them, and every list opened its
 rows. A folder and a playlist are one class (`FolderListTreeViewItem`) and their openness words are
 alike — some items hold garbage there — and a folder's items are made only as it first opens (Spotify's
 Made to DJ: *Intro to DJ*, *Made for you*, *Dance / EDM*… each a folder of playlists). So a survey
 (`MidiHands::survey`, `zenj_survey`, `zenj browse survey=spotify`) tries each such item with forward:
 a list entered is a playlist, its rows read; a folder opens in place, is left open, and its items are
-tried next. It starts with the tab not showing, which memory keeps as a bare item of no height, and
-tries at most 600 items. The engine chooses a song from the inventory and sends its target:
+tried next. A survey reads the source's library: all of Spotify's tree, starting with the tab not
+showing, which memory keeps as a bare item of no height. For TIDAL it reads *My Collection* only.
+The rest of TIDAL's tree is its catalogue, where each genre and mood is a folder of albums and
+playlists with no end; a survey that went in there read albums for 6 minutes without reaching the
+library. A survey tries at most 600 items. The engine chooses a song from the inventory and sends its target:
 `Inventory::find` by words, `Inventory::locate` by title and artists. The top names TIDAL "Tidal", so
 sources are matched by name with case aside.
 

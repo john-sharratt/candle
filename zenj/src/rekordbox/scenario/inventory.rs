@@ -38,6 +38,10 @@ pub struct Inventory {
     /// Each source's folders, as a survey found them: a folder not opened
     /// yet is in its tree as a playlist is, so these are kept apart.
     pub folders: BTreeMap<String, Vec<String>>,
+    /// The folders each playlist is in, from its source's item down, by
+    /// the source's name and then the playlist's: the way to it where its
+    /// folders' items are not made yet, or its name is another's too.
+    pub within: BTreeMap<String, BTreeMap<String, Vec<String>>>,
 }
 
 /// A row found, and the target that loads it.
@@ -71,26 +75,56 @@ impl Inventory {
     pub fn saw_tree(&mut self, source: Source, tree: &Item) -> bool {
         let folders = self.folders.get(source.name());
         let known = self.playlists.entry(source.name().into()).or_default();
+        let within = self.within.entry(source.name().into()).or_default();
         let mut new = false;
-        for leaf in tree.leaves() {
+        for (path, leaf) in tree.leaves() {
             let name = leaf.name.trim();
             let folder = folders.is_some_and(|f| f.iter().any(|k| same_name(k, name)));
-            if !folder && !known.iter().any(|k| same_name(k, name)) {
+            if folder {
+                continue;
+            }
+            if !known.iter().any(|k| same_name(k, name)) {
                 known.push(name.into());
                 new = true;
+            }
+            if !within.contains_key(name) {
+                within.insert(name.into(), path);
             }
         }
         new
     }
 
-    /// `source`'s playlists and folders, exactly as a survey of both its
-    /// tabs found them: lists of playlists no longer there are let go.
-    pub fn surveyed(&mut self, source: Source, playlists: Vec<String>, folders: Vec<String>) {
+    /// `source`'s playlists, each with the folders it is in, and its
+    /// folders, exactly as a survey found them: lists of playlists no
+    /// longer there are let go.
+    pub fn surveyed(
+        &mut self,
+        source: Source,
+        playlists: Vec<(Vec<String>, String)>,
+        folders: Vec<String>,
+    ) {
         if let Some(lists) = self.lists.get_mut(source.name()) {
-            lists.retain(|p, _| playlists.iter().any(|n| same_name(n, p)));
+            lists.retain(|p, _| playlists.iter().any(|(_, n)| same_name(n, p)));
         }
-        self.playlists.insert(source.name().into(), playlists);
+        let names = playlists.iter().map(|(_, n)| n.clone()).collect();
+        self.playlists.insert(source.name().into(), names);
+        let within = playlists.into_iter().map(|(w, n)| (n, w)).collect();
+        self.within.insert(source.name().into(), within);
         self.folders.insert(source.name().into(), folders);
+    }
+
+    /// The way to `source`'s `playlist` from its source's item: the
+    /// folders it is in, as last seen, then its name as seen; its name
+    /// alone when it was not.
+    pub fn path(&self, source: Source, playlist: &str) -> Vec<String> {
+        let seen = self
+            .within
+            .get(source.name())
+            .and_then(|w| w.iter().find(|(n, _)| same_name(n, playlist)));
+        match seen {
+            Some((name, within)) => within.iter().chain([name]).cloned().collect(),
+            None => vec![playlist.trim().to_string()],
+        }
     }
 
     /// `source`'s `playlist` read as `rows` at `read_ms`.
@@ -194,6 +228,8 @@ mod tests {
         assert!(!inv.saw_tree(Source::Spotify, &tab("Your Library", &["nye 2027"])));
         assert!(inv.saw_tree(Source::Spotify, &tab("Made to DJ", &["R&B"])));
         assert_eq!(inv.playlists["Spotify"], ["Liked Songs", "NYE 2027", "R&B"]);
+        assert_eq!(inv.path(Source::Spotify, "r&b"), ["Made to DJ", "R&B"]);
+        assert_eq!(inv.path(Source::Tidal, "Unseen "), ["Unseen"]);
         inv.read(Source::Spotify, "R&B", vec![row("Pony", "Ginuwine")], 1);
         inv.read(
             Source::Spotify,
@@ -201,12 +237,18 @@ mod tests {
             vec![row("Alright", "Junerule")],
             2,
         );
+        let lib = vec!["Your Library".to_string()];
         inv.surveyed(
             Source::Spotify,
-            vec!["Liked Songs".into()],
+            vec![(lib, "Liked Songs".into())],
             vec!["Mixes".into()],
         );
         assert_eq!(inv.playlists["Spotify"], ["Liked Songs"]);
+        assert_eq!(inv.path(Source::Spotify, "R&B"), ["R&B"]);
+        assert_eq!(
+            inv.path(Source::Spotify, "Liked Songs"),
+            ["Your Library", "Liked Songs"]
+        );
         assert_eq!(
             inv.lists["Spotify"].keys().collect::<Vec<_>>(),
             ["Liked Songs"]

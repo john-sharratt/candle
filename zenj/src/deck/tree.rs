@@ -90,7 +90,7 @@ impl Item {
     /// children, laid out anew whenever it opens or closes: more than its
     /// own row's. The tops of a closed item's children are no guide: they
     /// keep the places they had while it was open.
-    fn shows_children(&self) -> bool {
+    pub fn shows_children(&self) -> bool {
         match self.openness {
             Openness::Open => true,
             Openness::Closed | Openness::Default => false,
@@ -115,9 +115,10 @@ impl Item {
     }
 
     /// The first item below it named `name`, in the tree's order, with the
-    /// items between: from its child down to the item itself.
+    /// items between: from its child down to the item itself. A tab not
+    /// showing, its row of no height, holds none.
     pub fn path(&self, name: &str) -> Option<Vec<&Item>> {
-        for c in &self.children {
+        for c in self.children.iter().filter(|c| c.height > 0) {
             if same_name(&c.name, name) {
                 return Some(vec![c]);
             }
@@ -130,17 +131,25 @@ impl Item {
     }
 
     /// The items below it with none below them, in the tree's order, shown
-    /// or not: its playlists, and the folders whose items are not made yet —
-    /// a folder's are made as it is first opened, and its class and openness
+    /// or not, each with the names of the items it is in below this one:
+    /// its playlists, and the folders whose items are not made yet — a
+    /// folder's are made as it is first opened, and its class and openness
     /// are a playlist's (BlackWorld, 2026-12-03), so forward tells them
     /// apart. A tab not showing, its row of no height, is none.
-    pub fn leaves(&self) -> Vec<&Item> {
+    pub fn leaves(&self) -> Vec<(Vec<String>, &Item)> {
         self.children
             .iter()
             .flat_map(|c| match c.children.is_empty() {
-                true if c.height > 0 => vec![c],
+                true if c.height > 0 => vec![(Vec::new(), c)],
                 true => vec![],
-                false => c.leaves(),
+                false => c
+                    .leaves()
+                    .into_iter()
+                    .map(|(mut within, l)| {
+                        within.insert(0, c.name.trim().to_string());
+                        (within, l)
+                    })
+                    .collect(),
             })
             .collect()
     }
@@ -151,6 +160,20 @@ impl Item {
             true => Some(self),
             false => self.children.iter().find_map(|c| c.find(name)),
         }
+    }
+
+    /// The item at `path`, each name an item below the one before: the
+    /// items on the way from its child, as far as they are made.
+    pub fn walk(&self, path: &[&str]) -> (Vec<&Item>, bool) {
+        let mut items: Vec<&Item> = Vec::new();
+        for name in path {
+            let below = items.last().copied().unwrap_or(self);
+            match below.path(name) {
+                Some(p) => items.extend(p),
+                None => return (items, false),
+            }
+        }
+        (items, true)
     }
 }
 
@@ -167,26 +190,39 @@ pub enum Route {
     Missing,
 }
 
-/// The way from the tree's cursor to the item named `name` below `root`:
+/// The way from the tree's cursor to the item at `path` below `root`, each
+/// name an item below the one before — one name, the first item so named:
 /// to it, or first to the closed folder it is in — `root` itself, when it
-/// is closed (TIDAL's, BlackWorld, 2026-12-03). With no row selected the
-/// cursor is taken for the first.
-pub fn route(root: &Item, name: &str) -> Route {
-    let Some(below) = root.path(name) else {
+/// is closed (TIDAL's, BlackWorld, 2026-12-03). A folder on the way whose
+/// items are not made yet is gone to and forward pressed on it as well:
+/// they are made as it opens, and one that reads open with none (TIDAL's
+/// Playlists) closes and opens again. With no row selected the cursor is taken for the
+/// first. Names are needed in full where one is used more than once:
+/// TIDAL's every genre holds a Tracks, Albums and Playlists, as its My
+/// Collection does.
+pub fn route(root: &Item, path: &[&str]) -> Route {
+    let (below, made) = root.walk(path);
+    let way: Vec<&Item> = iter::once(root).chain(below).collect();
+    // Short of the item past one whose items are shown: not there.
+    let end = way[way.len() - 1];
+    if !made && end.shows_children() && !end.children.is_empty() {
         return Route::Missing;
-    };
-    let path: Vec<&Item> = iter::once(root).chain(below).collect();
+    }
     let rows = root.rows();
     let row = |it: &Item| rows.iter().position(|r| ptr::eq(*r, it));
     let at = root.cursor().unwrap_or(0) as i64;
-    let last = path.len() - 1;
-    for (i, it) in path.iter().enumerate() {
+    let last = way.len() - 1;
+    for (i, it) in way.iter().enumerate() {
         let Some(r) = row(it) else {
             return Route::Missing;
         };
         let r = r as i64;
-        // A folder on the way whose next item on it is not shown is closed.
-        let folder = i < last && row(path[i + 1]).is_none();
+        // A folder on the way whose next item on it is not shown is closed;
+        // so is the last made, short of the item.
+        let folder = match i < last {
+            true => row(way[i + 1]).is_none(),
+            false => !made,
+        };
         match (r == at, folder) {
             (true, true) => return Route::Open,
             (true, false) if i == last => return Route::At,
@@ -402,16 +438,22 @@ mod tests {
         let mut tab = it("Other Tab", 2, Openness::Default, vec![]);
         tab.height = 0;
         s.children.push(tab);
-        let names: Vec<&str> = s.leaves().iter().map(|r| r.name.as_str()).collect();
+        let leaves: Vec<(Vec<String>, &str)> = s
+            .leaves()
+            .into_iter()
+            .map(|(w, l)| (w, l.name.as_str()))
+            .collect();
+        let lib = || vec!["Your Library".to_string()];
+        let made = || vec!["Made to DJ".to_string()];
         assert_eq!(
-            names,
+            leaves,
             [
-                "Liked Songs",
-                "NYE 2027 ",
-                "NYE Next",
-                "Hip Hop",
-                "R&B",
-                "Unopened"
+                (lib(), "Liked Songs"),
+                (lib(), "NYE 2027 "),
+                (lib(), "NYE Next"),
+                (made(), "Hip Hop"),
+                (made(), "R&B"),
+                (vec![], "Unopened")
             ]
         );
     }
@@ -420,13 +462,20 @@ mod tests {
     /// name as shown; a closed folder it is in is reached and opened first.
     #[test]
     fn the_way_is_counted_from_the_cursor() {
-        assert_eq!(route(&spotify("NYE Next"), "nye 2027"), Route::Move(-1));
-        assert_eq!(route(&spotify("Liked Songs"), "NYE Next"), Route::Move(2));
-        assert_eq!(route(&spotify("NYE Next"), "NYE Next"), Route::At);
-        assert_eq!(route(&spotify("Liked Songs"), "R&B"), Route::Move(3));
-        assert_eq!(route(&spotify("Made to DJ"), "R&B"), Route::Open);
-        assert_eq!(route(&spotify("NYE Next"), "Nowhere"), Route::Missing);
-        assert_eq!(route(&spotify("none"), "NYE Next"), Route::Move(4));
+        let to = |at: &str, path: &[&str]| route(&spotify(at), path);
+        assert_eq!(to("NYE Next", &["nye 2027"]), Route::Move(-1));
+        assert_eq!(to("Liked Songs", &["NYE Next"]), Route::Move(2));
+        assert_eq!(to("NYE Next", &["NYE Next"]), Route::At);
+        assert_eq!(to("Liked Songs", &["R&B"]), Route::Move(3));
+        assert_eq!(to("Made to DJ", &["R&B"]), Route::Open);
+        assert_eq!(to("Made to DJ", &["Made to DJ", "R&B"]), Route::Open);
+        assert_eq!(to("NYE Next", &["Nowhere"]), Route::Missing);
+        assert_eq!(to("NYE Next", &["Your Library", "Nowhere"]), Route::Missing);
+        assert_eq!(to("none", &["NYE Next"]), Route::Move(4));
+        // The tab not showing holds nothing: missing, to be looked for there.
+        let mut s = spotify("NYE Next");
+        s.children[1].height = 0;
+        assert_eq!(route(&s, &["Made to DJ", "R&B"]), Route::Missing);
         let s = spotify("NYE Next");
         assert_eq!(s.find("your library").map(|i| i.children.len()), Some(3));
     }
@@ -473,8 +522,8 @@ mod tests {
         let names: Vec<&str> = t.rows().iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["Tidal"]);
         assert_eq!(t.cursor(), Some(0));
-        assert_eq!(route(&t, "Downloads"), Route::Open);
-        assert_eq!(route(&t, "playlists"), Route::Open);
+        assert_eq!(route(&t, &["Downloads"]), Route::Open);
+        assert_eq!(route(&t, &["playlists"]), Route::Open);
         // Opened, the cursor on Genres: My Collection's items still hidden.
         let mut open = tidal();
         (open.total, open.flags, open.children[1].flags) = (90, 2, 3);
@@ -490,15 +539,58 @@ mod tests {
                 "Downloads"
             ]
         );
-        assert_eq!(route(&open, "Downloads"), Route::Move(3));
-        assert_eq!(route(&open, "playlists"), Route::Move(1));
+        assert_eq!(route(&open, &["Downloads"]), Route::Move(3));
+        assert_eq!(route(&open, &["playlists"]), Route::Move(1));
         // A folder of no openness, by its height too.
         open.children[2].openness = Openness::Other(843_738_444);
         assert_eq!(open.rows().len(), 6);
         open.children[2].total = 60;
         let rows: Vec<&str> = open.rows().iter().map(|r| r.name.as_str()).collect();
         assert_eq!(rows[4..7], ["Tracks", "Playlists", "Albums"]);
-        assert_eq!(route(&open, "playlists"), Route::Move(3));
+        assert_eq!(route(&open, &["playlists"]), Route::Move(3));
+    }
+
+    /// **A path names an item where its name is used more than once**, and
+    /// the folders on it whose items are not made yet are gone to and opened
+    /// in turn: TIDAL's genres each hold an Albums, as My Collection does,
+    /// and its Playlists makes the playlists in it as it opens.
+    #[test]
+    fn a_path_is_walked_through_folders_not_made_yet() {
+        let mut t = tidal();
+        (t.total, t.flags, t.children[1].flags) = (90, 2, 3);
+        let albums = |y| Item {
+            y,
+            ..it("Albums", 2, Openness::Default, vec![])
+        };
+        t.children[1].children = vec![Item {
+            y: 45,
+            ..it("Blues", 2, Openness::Open, vec![albums(60)])
+        }];
+        t.children[1].openness = Openness::Open;
+        let to = |t: &Item, path: &[&str]| route(t, path);
+        assert_eq!(to(&t, &["Albums"]), Route::Move(2));
+        assert_eq!(to(&t, &["My Collection", "Albums"]), Route::Move(3));
+        let nye = ["My Collection", "Playlists", "NYE Next"];
+        assert_eq!(to(&t, &nye), Route::Move(3));
+        // On My Collection: opened. Open, on to Playlists: opened too.
+        (t.children[1].flags, t.children[2].flags) = (2, 3);
+        assert_eq!(to(&t, &nye), Route::Open);
+        t.children[2].openness = Openness::Open;
+        assert_eq!(to(&t, &nye), Route::Move(2));
+        (t.children[2].flags, t.children[2].children[1].flags) = (2, 3);
+        assert_eq!(to(&t, &nye), Route::Open);
+        // Its playlists made: at last the one.
+        let made = Item {
+            y: 120,
+            ..it("NYE Next", 2, Openness::Default, vec![])
+        };
+        t.children[2].children[1].children = vec![made];
+        assert_eq!(to(&t, &nye), Route::Move(1));
+        // Open, made, and not there: missing.
+        assert_eq!(
+            to(&t, &["My Collection", "Playlists", "Gone"]),
+            Route::Missing
+        );
     }
 
     /// **The roots are the items whose parent is none of them.**
