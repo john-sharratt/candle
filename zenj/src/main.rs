@@ -58,7 +58,7 @@ use zenj::control::Control;
 use zenj::deck::find::{data_areas, find};
 use zenj::deck::heap;
 use zenj::deck::lamps::{Feedback, Outputs};
-use zenj::deck::map::{fields, map};
+use zenj::deck::map::{fields, map, SPAN};
 use zenj::deck::memory::{Memory as _, Process as MemProcess};
 use zenj::deck::offsets::{self, Offsets};
 use zenj::deck::players::{self, PLAYER};
@@ -219,6 +219,13 @@ enum OffsetsCmd {
         every: u64,
         #[arg(long, default_value_t = 20_000_000)]
         limit: usize,
+    },
+    /// The object at `address` (hex) laid out field by field, the objects it
+    /// points to `depth` deep, with small integers shown too.
+    Show {
+        address: String,
+        #[arg(long, default_value_t = 0)]
+        depth: usize,
     },
     /// Who in rekordbox's heap points at `address` (hex), each with the
     /// object it lies in.
@@ -488,6 +495,16 @@ fn offsets_cmd(config: &Config, cmd: OffsetsCmd) -> anyhow::Result<()> {
             }
             lines
         }
+        OffsetsCmd::Show { address, depth } => {
+            let process = MemProcess::open(EXE).map_err(|e| anyhow!(e.to_string()))?;
+            let at = usize::from_str_radix(address.trim_start_matches(['@', '0', 'x']), 16)
+                .map_err(|e| anyhow!("{address} is no hex address: {e}"))?;
+            let class = class_of(&process, at).unwrap_or_else(|| "-".into());
+            let mut lines = vec![format!("{at:#x} {class}")];
+            fields(&process, at, depth, 1, &mut BTreeSet::new(), &mut lines);
+            lines.extend(small_ints(&process, at));
+            lines
+        }
         OffsetsCmd::Refs { address, limit } => {
             let process = MemProcess::open(EXE).map_err(|e| anyhow!(e.to_string()))?;
             let target = u64::from_str_radix(address.trim_start_matches("0x"), 16)
@@ -572,6 +589,26 @@ fn offsets_cmd(config: &Config, cmd: OffsetsCmd) -> anyhow::Result<()> {
         writeln!(out, "{l}")?;
     }
     Ok(())
+}
+
+/// The object at `at`'s 4-byte fields holding small integers (1 to 100,000),
+/// which `fields` does not name: counts, indices, flags.
+fn small_ints(mem: &MemProcess, at: usize) -> Vec<String> {
+    let mut b = vec![0u8; SPAN];
+    if mem.read_into(at, &mut b).is_err() {
+        return Vec::new();
+    }
+    b.as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+        .filter_map(|(i, w)| {
+            let v = i32::from_le_bytes(*w);
+            (1..=100_000)
+                .contains(&v)
+                .then(|| format!("  +{:X} i32 {v}", i * 4))
+        })
+        .collect()
 }
 
 /// The object `at` lies in, as `in <class> +<offset> (object <start>)`.
