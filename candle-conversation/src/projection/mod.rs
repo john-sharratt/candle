@@ -303,8 +303,8 @@ pub use project::{
 pub use reconcile::{EPSILON_TOKENS, MAX_ITERATIONS};
 pub(crate) use resolver::SubstrateRef;
 pub use resolver::{
-    CollectionWarm, Conversation, GalleryPreload, MaintenanceOp, Observe, SectionLoads,
-    TargetedRead, WarmProbe,
+    CollectionWarm, Conversation, GalleryPreload, MaintenanceOp, Observe, SampledSection,
+    SectionLoads, SectionScore, TargetedRead, WarmProbe,
 };
 pub use schema::{
     collection_of, node_options_tokens, node_slot, section_slot, summary_points, tree_prefix,

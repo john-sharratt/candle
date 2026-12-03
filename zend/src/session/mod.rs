@@ -137,8 +137,8 @@ use crate::api::chat::{
     apply_tools_dial, dial_selection, tool_round_selection, EFFORT_OPTIONS, RESPONSE_LENGTH_OPTIONS,
 };
 use crate::api::substrate::{
-    ProjectTile, ProjectView, SelectedNodeView, SelectionView, SystemPromptRetired, ToolView,
-    ToolsView,
+    ProbeQView, ProjectTile, ProjectView, SelectedNodeView, SelectionView, SystemPromptRetired,
+    ToolView, ToolsView,
 };
 use crate::branch_ingest::filter::IngestScope;
 use crate::branch_ingest::ignore::Ignore;

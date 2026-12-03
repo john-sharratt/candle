@@ -6,7 +6,7 @@
 //! | `/v1/zenj/mcp` | the tools |
 //! | `GET /v1/zenj/status` | the live view, for a page or a watcher |
 //! | `GET /v1/zenj/events?since=N` | the event log after a cursor |
-//! | `GET /v1/status` | what keep's guard reads: `refuse` while rekordbox is open |
+//! | `GET /v1/status` | what keep's guard reads: the decks' state, refusing nothing |
 //!
 //! Identity headers are believed only from the socket and from a listed
 //! gateway, as the aggregator believes them; from anyone else they are
@@ -35,23 +35,16 @@ pub const EVENTS_PATH: &str = "/v1/zenj/events";
 /// keep's guard reads every service's status here.
 pub const KEEP_STATUS_PATH: &str = "/v1/status";
 
-/// What keep's guard is told: while rekordbox is open the machine is
-/// reserved for the decks (`docs/house_modes.md` §4) — between tracks too,
-/// since a build or a deploy begun in a pause is still running when the
-/// music starts again.
+/// What keep's guard is told: the decks' state, and never a refusal. The
+/// decks do not reserve the machine (`docs/house_modes.md` §4): builds,
+/// deploys and ingest run beside an open rekordbox, playing or not.
 pub fn keep_status(l: &Live) -> Value {
-    let mut v = json!({
+    json!({
         "app": "zenj",
         "live": l.live,
         "rekordbox": l.rekordbox,
         "hands": l.holder.name(),
-    });
-    if l.live {
-        v["refuse"] = json!("music is playing at the party");
-    } else if l.rekordbox {
-        v["refuse"] = json!("rekordbox is open for the decks");
-    }
-    v
+    })
 }
 
 async fn status(State(dj): State<Arc<Dj>>) -> Json<Value> {
@@ -112,26 +105,24 @@ mod tests {
     use super::*;
     use crate::tools::fixture::dj;
 
-    /// **While rekordbox is open, keep is told to refuse** — playing or
-    /// between tracks; with it closed, nothing is refused.
+    /// **keep is never told to refuse**: closed, open between tracks, or
+    /// playing, the status carries the decks' state and no `refuse`.
     #[test]
-    fn keep_is_refused_while_rekordbox_is_open() {
+    fn keep_is_never_refused() {
         let closed = keep_status(&Live::default());
         assert_eq!(
             closed,
             json!({"app": "zenj", "live": false, "rekordbox": false, "hands": "human"})
         );
-        let open = keep_status(&Live {
-            rekordbox: true,
-            ..Live::default()
-        });
-        assert_eq!(open["refuse"], "rekordbox is open for the decks");
         let playing = keep_status(&Live {
             rekordbox: true,
             live: true,
             ..Live::default()
         });
-        assert_eq!(playing["refuse"], "music is playing at the party");
+        assert_eq!(
+            playing,
+            json!({"app": "zenj", "live": true, "rekordbox": true, "hands": "human"})
+        );
     }
 
     #[test]
@@ -164,6 +155,6 @@ mod tests {
         let body: Value =
             serde_json::from_slice(&to_bytes(res.into_body(), 1 << 16).await.unwrap()).unwrap();
         assert_eq!(body["live"], true);
-        assert!(body["refuse"].is_string());
+        assert!(body.get("refuse").is_none());
     }
 }
