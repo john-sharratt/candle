@@ -12,6 +12,7 @@
 //! pointers; the trees' roots are searched for in the heap only when it is
 //! not found.
 
+use std::collections::HashMap;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -21,6 +22,7 @@ use crate::deck::browser::{self, Browser, Found, Vtables};
 use crate::deck::display::{deck_song, place};
 use crate::deck::heap::words;
 use crate::deck::memory::{Memory, Process};
+use crate::deck::players::{self, held, plays, Held};
 use crate::deck::reader::EXE;
 use crate::deck::tree::{item, roots, same_name, Item};
 
@@ -41,6 +43,9 @@ pub struct LiveKeys {
     display: Option<usize>,
     found: Option<Found>,
     searched: Option<Instant>,
+    /// The decks' players and their states, as last searched for.
+    players: (Vec<usize>, HashMap<usize, usize>),
+    players_searched: Option<Instant>,
     /// The browse trees' roots, as last searched for.
     roots: Vec<usize>,
     tree_searched: Option<Instant>,
@@ -59,6 +64,8 @@ impl LiveKeys {
             display: None,
             found: None,
             searched: None,
+            players: (Vec::new(), HashMap::new()),
+            players_searched: None,
             roots: Vec::new(),
             tree_searched: None,
             source: None,
@@ -110,6 +117,27 @@ impl LiveKeys {
         Ok(d)
     }
 
+    /// What the decks' players hold, by path: from the players found before
+    /// while they are still players, else found again in the heap, at most
+    /// once a [`RESEARCH`]; nothing when rekordbox names no players.
+    fn held(&mut self) -> HashMap<String, Held> {
+        let Some(vt) = self.vt.players else {
+            return HashMap::new();
+        };
+        let (players, states) = &self.players;
+        if let Some(h) = held(&self.process, players, states).filter(|_| !players.is_empty()) {
+            return h;
+        }
+        let recent = self.players_searched.map(|t| t.elapsed());
+        if recent.is_some_and(|e| e < RESEARCH) {
+            return HashMap::new();
+        }
+        self.players_searched = Some(Instant::now());
+        self.players = players::find(&self.process, vt);
+        let (players, states) = &self.players;
+        held(&self.process, players, states).unwrap_or_default()
+    }
+
     /// The open list, its objects found again when they no longer show it.
     fn list(&mut self) -> Option<Browser> {
         if let Some(f) = self.found.filter(|f| browser::current(&self.process, f)) {
@@ -132,8 +160,18 @@ impl Keys for LiveKeys {
     fn look(&mut self, list: bool) -> Result<Look, String> {
         let d = self.display()?;
         let at = place(&self.process, d).ok_or("rekordbox's browse place is unread")?;
-        let decks = (1..=DECKS)
+        let decks: Vec<Option<(String, String)>> = (1..=DECKS)
             .map(|n| deck_song(&self.process, d, n))
+            .collect();
+        // Whether a deck plays matters only to a load onto one that holds a
+        // song: its players are read only then.
+        let held = match decks.iter().any(Option::is_some) {
+            true => self.held(),
+            false => HashMap::new(),
+        };
+        let playing = decks
+            .iter()
+            .map(|s| s.as_ref().and_then(|(t, a)| plays(&held, t, a)))
             .collect();
         // Searching the heap for a list costs a second; at the top and in a
         // tree there is none to read.
@@ -153,6 +191,7 @@ impl Keys for LiveKeys {
             list,
             tree,
             decks,
+            playing,
         })
     }
 

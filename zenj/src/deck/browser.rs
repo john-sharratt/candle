@@ -38,6 +38,7 @@ use serde::{Deserialize, Serialize};
 use super::display::place;
 use super::heap::words;
 use super::memory::{Memory, Process};
+use super::players::Vtables as PlayerVtables;
 use super::reader::EXE;
 use super::rtti::{class_of, whole};
 use super::texts::text;
@@ -330,6 +331,9 @@ pub struct Vtables {
     /// The browse tree's item classes (`deck::tree`): its sources',
     /// folders' and playlists'.
     pub tree: Vec<u32>,
+    /// The decks' players' (`deck::players`): whether a deck the browser
+    /// would load plays.
+    pub players: Option<PlayerVtables>,
 }
 
 /// Each of `objects` at each of `bases`: the places a list's fields may be

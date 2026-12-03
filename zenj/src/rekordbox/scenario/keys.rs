@@ -37,12 +37,20 @@ pub struct Look {
     pub tree: Option<Item>,
     /// Each deck's song, title then artist, from deck 1.
     pub decks: Vec<Option<(String, String)>>,
+    /// Whether each deck plays, from deck 1, by its player's state; none
+    /// where its state could not be read.
+    pub playing: Vec<Option<bool>>,
 }
 
 impl Look {
     /// Deck `deck`'s song, title then artist.
     pub fn deck(&self, deck: u8) -> Option<&(String, String)> {
         self.decks.get(usize::from(deck).checked_sub(1)?)?.as_ref()
+    }
+
+    /// Whether deck `deck` plays; none when it is not known.
+    pub fn plays(&self, deck: u8) -> Option<bool> {
+        *self.playing.get(usize::from(deck).checked_sub(1)?)?
     }
 }
 

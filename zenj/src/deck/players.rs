@@ -160,6 +160,28 @@ pub struct Vtables {
     pub state: Option<u32>,
 }
 
+/// The players in `process`'s heap, each with its state; the players empty
+/// when none is found.
+pub fn find(process: &Process, vt: Vtables) -> (Vec<usize>, HashMap<usize, usize>) {
+    let base = process.base();
+    let players = words(process, (base + vt.player as usize) as u64, PLAYERS * 4);
+    let states = vt.state.map_or_else(HashMap::new, |s| {
+        let found = words(process, (base + s as usize) as u64, PLAYERS * 4);
+        states_of(process, &players, &found)
+    });
+    (players, states)
+}
+
+/// Whether the deck holding `title` by `artist` plays, of what the players
+/// hold: yes when any player holding it plays, no when one says it does
+/// not, none when none says.
+pub fn plays(held: &HashMap<String, Held>, title: &str, artist: &str) -> Option<bool> {
+    held.values()
+        .filter(|h| h.song.title == title && h.song.artist == artist)
+        .filter_map(|h| h.playing)
+        .reduce(|a, b| a || b)
+}
+
 /// Read what the players hold until `stop`, publishing it by path to `out`.
 pub fn run(vt: Vtables, out: Arc<ArcSwap<HashMap<String, Held>>>, stop: Arc<AtomicBool>) {
     while !stop.load(Ordering::Relaxed) {
@@ -168,17 +190,12 @@ pub fn run(vt: Vtables, out: Arc<ArcSwap<HashMap<String, Held>>>, stop: Arc<Atom
             thread::sleep(RESEARCH);
             continue;
         };
-        let base = process.base();
-        let players = words(&process, (base + vt.player as usize) as u64, PLAYERS * 4);
+        let (players, states) = find(&process, vt);
         if players.is_empty() {
             tracing::warn!("players: no {PLAYER} found in rekordbox's heap");
             thread::sleep(RESEARCH);
             continue;
         }
-        let states = vt.state.map_or_else(HashMap::new, |s| {
-            let found = words(&process, (base + s as usize) as u64, PLAYERS * 4);
-            states_of(&process, &players, &found)
-        });
         tracing::info!(
             players = players.len(),
             states = states.len(),
@@ -301,6 +318,29 @@ mod tests {
             h["spotify:track:05y9EYjVL7lcxesRLAKkvb"].playing,
             Some(false)
         );
+    }
+
+    /// **A deck plays when a player holding its song says so**: one of two
+    /// holding it playing is enough, a state not read says nothing, and a
+    /// song no player holds is not known.
+    #[test]
+    fn a_deck_plays_by_the_players_holding_its_song() {
+        let at = |playing| Held {
+            song: voices(),
+            playing,
+        };
+        let title = "Voices In My Head";
+        let artist = "Anyma, Argy, Son of Son";
+        let held = HashMap::from([
+            ("a".to_string(), at(Some(false))),
+            ("b".to_string(), at(Some(true))),
+        ]);
+        assert_eq!(plays(&held, title, artist), Some(true));
+        let held = HashMap::from([("a".to_string(), at(Some(false))), ("b".into(), at(None))]);
+        assert_eq!(plays(&held, title, artist), Some(false));
+        assert_eq!(plays(&held, title, "Anyma"), None);
+        let held = HashMap::from([("a".to_string(), at(None))]);
+        assert_eq!(plays(&held, title, artist), None);
     }
 
     /// **A player that is no longer one asks for the heap again; a song that

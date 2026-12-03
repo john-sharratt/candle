@@ -24,8 +24,9 @@
 //! (`scenario::inventory`); a survey reads each playlist of a source into it.
 //!
 //! A load ("load to deck *n*") takes the selected row, and is done when the
-//! deck's screen shows the song. A deck that plays is not seen here: the
-//! conductor's loader refuses to load it (`conductor::loader`).
+//! deck's screen shows the song. A deck that plays is never loaded: its
+//! player's state is in memory (`deck::players`), and a deck holding a song
+//! whose play is not known is refused as well.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -919,7 +920,10 @@ impl<K: Keys> MidiHands<K> {
     }
 
     /// The selected row, `song`, loaded to `deck`: done when the deck's
-    /// screen shows it, "load" pressed again while it does not.
+    /// screen shows it, "load" pressed again while it does not. A deck that
+    /// holds it already is left as it is; a deck that plays another is
+    /// refused, as is one holding a song whose play its player does not say
+    /// — rekordbox loads a playing deck and plays the new song at once.
     pub fn load(&mut self, deck: u8, song: &Song) -> Result<(), Fault> {
         let on = |l: &Look| {
             l.deck(deck)
@@ -928,6 +932,18 @@ impl<K: Keys> MidiHands<K> {
         let l = self.look(true)?;
         if on(&l) {
             return Ok(());
+        }
+        if let Some((title, artist)) = l.deck(deck) {
+            let why = match l.plays(deck) {
+                Some(false) => None,
+                Some(true) => Some("plays"),
+                None => Some("holds a song whose play its player does not say"),
+            };
+            if let Some(why) = why {
+                return Err(Fault::Refused(format!(
+                    "deck {deck} {why} ({artist} — {title}): a deck on air is never loaded"
+                )));
+            }
         }
         match l.list.as_ref().and_then(|b| b.selected_row()) {
             Some(r) if is(r, song) => {}
@@ -1032,6 +1048,43 @@ mod tests {
         load_from(&mut h, Source::Tidal, "NYE Next", &solaris, 2).unwrap();
         assert_eq!(deck(&h, 2), Some("Solaris"));
         assert_eq!(deck(&h, 1), Some("Voices In My Head"), "deck 1 untouched");
+    }
+
+    /// **A deck on air is never loaded** (scenario 46): deck 2 playing
+    /// Poison is refused without a load pressed, and so is a deck holding a
+    /// song whose play its player does not say; paused, it is loaded. A deck
+    /// already holding the song is left as it is, nothing pressed (47).
+    #[test]
+    fn a_deck_on_air_is_never_loaded() {
+        let mut h = hands();
+        let poison = song("Poison", "Adam Sellouk");
+        let voices = song("Voices In My Head", "Anyma");
+        load_from(&mut h, Source::Spotify, "NYE 2027", &poison, 2).unwrap();
+        h.keys.playing[1] = Some(true);
+        let loads = |h: &MidiHands<Fake>| {
+            let load = |b: &&Button| matches!(b, Button::Load(_));
+            h.keys.pressed.iter().filter(load).count()
+        };
+        let before = loads(&h);
+        let refused = load_from(&mut h, Source::Tidal, "NYE Next", &voices, 2).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "refused: deck 2 plays (Adam Sellouk — Poison): a deck on air is never loaded"
+        );
+        assert_eq!(loads(&h), before, "no load pressed");
+        assert_eq!(deck(&h, 2), Some("Poison"));
+        h.keys.playing[1] = None;
+        let unknown = h.load(2, &voices).unwrap_err().to_string();
+        let said = "whose play its player does not say";
+        assert!(unknown.contains(said), "{unknown}");
+        h.keys.playing[1] = Some(false);
+        h.load(2, &voices).unwrap();
+        assert_eq!(deck(&h, 2), Some("Voices In My Head"));
+        // The same song again, playing: left as it is.
+        h.keys.playing[1] = Some(true);
+        let before = loads(&h);
+        h.load(2, &voices).unwrap();
+        assert_eq!(loads(&h), before);
     }
 
     /// **A place found once is walked to after**: the second time to

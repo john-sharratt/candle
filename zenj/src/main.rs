@@ -374,6 +374,10 @@ fn browser_vtables(exe: &Pe) -> Option<BrowserVtables> {
             .filter(|c| c.offset == 0 && c.name.starts_with(TREE_SPACE))
             .map(|c| c.vtable)
             .collect(),
+        players: vtable(PLAYER).map(|player| Vtables {
+            player,
+            state: vtable(STATE),
+        }),
     })
 }
 
@@ -387,9 +391,9 @@ enum BrowseStep {
     Survey(Source),
 }
 
-/// A step as written: `back`, `forward`, `up`, `down`,
-/// `<deck>=<source>/<playlist>/<song>` (`rekordbox::scenario::target`), or
-/// `survey=<source>`.
+/// A step as written: `back`, `forward`, `up`, `down`, `play=<deck>` (play
+/// or pause it), `<deck>=<source>/<playlist>/<song>`
+/// (`rekordbox::scenario::target`), or `survey=<source>`.
 fn browse_step(s: &str) -> anyhow::Result<BrowseStep> {
     let key = |b| Ok(BrowseStep::Key(b));
     match s {
@@ -400,8 +404,11 @@ fn browse_step(s: &str) -> anyhow::Result<BrowseStep> {
         _ => {}
     }
     let (deck, target) = s.split_once('=').ok_or_else(|| {
-        anyhow!("{s:?}: a key, <deck>=<source>/<playlist>/<song> or survey=<source>")
+        anyhow!("{s:?}: a key, play=<deck>, <deck>=<source>/<playlist>/<song> or survey=<source>")
     })?;
+    if deck.trim() == "play" {
+        return key(Button::Play(target.trim().parse().context("the deck")?));
+    }
     if deck.trim() == "survey" {
         return match target.trim().to_lowercase().as_str() {
             "spotify" => Ok(BrowseStep::Survey(Source::Spotify)),
@@ -482,8 +489,13 @@ fn browse(config: &Config, steps: &[String]) -> anyhow::Result<()> {
                 format!("row {n} {} — {}", r.artist, r.title)
             });
         let deck = |d| {
+            let play = match l.plays(d) {
+                Some(true) => " (playing)",
+                Some(false) => "",
+                None => " (play unknown)",
+            };
             l.deck(d)
-                .map_or("empty".into(), |(t, a)| format!("{a} — {t}"))
+                .map_or("empty".into(), |(t, a)| format!("{a} — {t}{play}"))
         };
         println!(
             "   at {:?}, {row}; deck 1 {}; deck 2 {}",

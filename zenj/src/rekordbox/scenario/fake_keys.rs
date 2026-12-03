@@ -3,7 +3,8 @@
 //! one; at the top up and down choose a source and nothing shows it; in a
 //! tree they open the playlist above or below; in a list they move the
 //! selection; "load" puts the selected row of the open playlist on its
-//! deck. Presses can be lost on their way, as MIDI messages are.
+//! deck, playing or not, as rekordbox does. Presses can be lost on their
+//! way, as MIDI messages are.
 
 use std::collections::HashMap;
 use std::mem;
@@ -29,6 +30,8 @@ pub struct Fake {
     /// Each playlist's selected row, by source and playlist.
     pub selected: HashMap<(usize, usize), usize>,
     pub decks: Vec<Option<(String, String)>>,
+    /// Whether each deck plays; none where its state reads as nothing.
+    pub playing: Vec<Option<bool>>,
     /// The presses, counted from 1, lost on their way.
     pub lose: Vec<u32>,
     /// Backs a source's tree swallows once entered from the top, before
@@ -119,6 +122,7 @@ impl Fake {
             top: 1,
             selected: HashMap::from([((1, 4), 1)]),
             decks: vec![None, None],
+            playing: vec![Some(false), Some(false)],
             lose: Vec::new(),
             sticky: HashMap::new(),
             held: 0,
@@ -319,6 +323,7 @@ impl Keys for Fake {
             }),
             tree: (self.level == 1).then(|| self.tree()),
             decks: self.decks.clone(),
+            playing: self.playing.clone(),
         })
     }
 
