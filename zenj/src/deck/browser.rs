@@ -5,19 +5,19 @@
 //! (BlackWorld, 7.2.19, 2026-12-03):
 //!
 //! ```text
-//! browse::CustomTableListBox "TrackList" (+278) "ListView" (+280)
-//!                                  +30 rows · +40 the selected row · +2A0 ──► its BrowseListViewer
+//! browse::CustomTableListBox "TrackList" (+278)
+//!                                  +30 rows · +40 the selected row · +98 ──► a base inside its BrowseListViewer
 //! browse::BrowseColumnFilterView   +30 ──► its BrowseListViewer · +128 ──► [db::RowDataTrack*] · +134 how many
 //! db::RowDataTrack                 +20 title · +98 path · +D0 artist
 //! djplay::DisplayDataManager       +290 the open playlist's name
 //! ```
 //!
-//! The browser's list shares its component id "TrackList" with the
-//! sub-browser's, the related tracks' and the suggestions', and is told from
-//! them by its name "ListView"; its rows' view is the one sharing its
-//! viewer, since the other lists may hold the very same rows. A selection
-//! past the rows, or a row that is not a `RowDataTrack`, reads as none —
-//! never as another row.
+//! Other filter views may hold the very same rows (the sub-browser's, the
+//! related tracks'), so the list's rows are the view whose viewer is the
+//! list's own model — the model's pointer taken back to its object's start
+//! by its run-time type information (`rtti::whole`). A selection past the
+//! rows, or a row that is not a `RowDataTrack`, reads as none — never as
+//! another row.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -30,22 +30,19 @@ use serde::Serialize;
 use super::heap::words;
 use super::memory::{Memory, Process};
 use super::reader::EXE;
-use super::rtti::class_of;
+use super::rtti::{class_of, whole};
 use super::texts::text;
 
 pub const LIST: &str = "browse::CustomTableListBox";
 pub const ROWS: &str = "browse::BrowseColumnFilterView";
 pub const ROW: &str = "db::RowDataTrack";
 pub const DISPLAY: &str = "djplay::DisplayDataManager";
-/// The track lists' component id: the browser's list, the sub-browser's,
-/// the related tracks' and the suggestions' all carry it.
+/// The track lists' component name.
 const TRACK_LIST: &str = "TrackList";
-/// The browser's own list's component name, beside the id.
-const LIST_VIEW: &str = "ListView";
 const LIST_NAME: usize = 0x278;
-const LIST_VIEW_NAME: usize = 0x280;
-/// The list's `browse::BrowseListViewer`, which its rows' view shares.
-const LIST_VIEWER: usize = 0x2A0;
+/// The list's model: its `browse::BrowseListViewer`, pointed at by a base
+/// inside it, which its rows' view points at whole.
+const LIST_VIEWER: usize = 0x98;
 const LIST_ROWS: usize = 0x30;
 const LIST_SELECTED: usize = 0x40;
 const VIEW_VIEWER: usize = 0x30;
@@ -97,33 +94,37 @@ fn i32_at(mem: &dyn Memory, at: usize) -> Option<i32> {
     Some(i32::from_le_bytes(b))
 }
 
-/// Of the objects `lists`, `views` and `displays` of their classes, the
-/// track list, the filter view holding its rows, and the display data: the
-/// "TrackList" named "ListView", the one view sharing its viewer whose
-/// count is its rows'.
-pub fn find(
-    mem: &dyn Memory,
-    lists: &[usize],
-    views: &[usize],
-    displays: &[usize],
-) -> Option<Found> {
-    let mut named = lists.iter().copied().filter(|&l| {
-        text(mem, l + LIST_NAME).as_deref() == Some(TRACK_LIST)
-            && text(mem, l + LIST_VIEW_NAME).as_deref() == Some(LIST_VIEW)
-    });
-    let list = named.next()?;
-    if named.next().is_some() {
-        return None;
-    }
+/// The filter view holding `list`'s rows: the one whose viewer is the
+/// list's model, of the list's count.
+fn rows_of(mem: &dyn Memory, list: usize, views: &[usize]) -> Option<usize> {
     let count = i32_at(mem, list + LIST_ROWS)?;
-    let viewer = mem.read_u64(list + LIST_VIEWER).ok().filter(|&p| p != 0)?;
+    let model = mem.read_u64(list + LIST_VIEWER).ok()? as usize;
+    let viewer = whole(mem, model)? as u64;
     let mut matching = views.iter().copied().filter(|&v| {
         mem.read_u64(v + VIEW_VIEWER).ok() == Some(viewer)
             && i32_at(mem, v + ROWS_SIZE) == Some(count)
             && mem.read_u64(v + ROWS_DATA).is_ok_and(|d| d != 0)
     });
     let rows = matching.next()?;
-    if matching.next().is_some() {
+    matching.next().is_none().then_some(rows)
+}
+
+/// Of the objects `lists`, `views` and `displays` of their classes, the
+/// track list, the filter view holding its rows, and the display data: the
+/// one list named "TrackList" whose model a filter view of its count shows.
+pub fn find(
+    mem: &dyn Memory,
+    lists: &[usize],
+    views: &[usize],
+    displays: &[usize],
+) -> Option<Found> {
+    let mut found = lists
+        .iter()
+        .copied()
+        .filter(|&l| text(mem, l + LIST_NAME).as_deref() == Some(TRACK_LIST))
+        .filter_map(|l| Some((l, rows_of(mem, l, views)?)));
+    let (list, rows) = found.next()?;
+    if found.next().is_some() {
         return None;
     }
     Some(Found {
@@ -249,7 +250,7 @@ pub fn run(vt: Vtables, out: Arc<ArcSwap<Option<Browser>>>, stop: Arc<AtomicBool
 mod tests {
     use super::*;
     use crate::deck::memory::fake::Image;
-    use crate::deck::rtti::build::object;
+    use crate::deck::rtti::build::{base_of, object};
     use crate::deck::texts::TEXT_MAX;
 
     const BASE: usize = 0x1_4000_0000;
@@ -261,6 +262,8 @@ mod tests {
     const DATA: usize = 0x2300_0000;
     const VIEWER: usize = 0x2500_0000;
     const OTHER_VIEWER: usize = 0x2501_0000;
+    /// Where in a viewer its list-model base lies.
+    const MODEL: usize = 0x128;
 
     /// A text `t` at `at`, pointed at from `from`.
     fn put(m: &mut Image, from: usize, at: usize, t: &str) {
@@ -298,14 +301,23 @@ mod tests {
             data.extend((r as u64).to_le_bytes());
         }
         m.write(DATA, &data);
-        for (l, name, viewer) in [
-            (LIST_AT, "ListView", VIEWER),
-            (OTHER_LIST, "subListView", OTHER_VIEWER),
-        ] {
+        // Each list's model is a base 0x128 into its viewer.
+        let viewer_vt = 0x1_4500_4010;
+        base_of(
+            &mut m,
+            ".?AVBrowseListViewer@browse@@",
+            0x700_4000,
+            0x1_4600_4000,
+            viewer_vt,
+            VIEWER + MODEL,
+            MODEL as u32,
+        );
+        m.pointer(OTHER_VIEWER + MODEL, viewer_vt);
+        // The sub-browser's list shows five rows of another playlist.
+        for (l, viewer, count) in [(LIST_AT, VIEWER, 3i32), (OTHER_LIST, OTHER_VIEWER, 5)] {
             put(&mut m, l + LIST_NAME, l + 0x8000, "TrackList");
-            put(&mut m, l + LIST_VIEW_NAME, l + 0x9000, name);
-            m.pointer(l + LIST_VIEWER, viewer);
-            m.write(l + LIST_ROWS, &3i32.to_le_bytes());
+            m.pointer(l + LIST_VIEWER, viewer + MODEL);
+            m.write(l + LIST_ROWS, &count.to_le_bytes());
             m.write(l + LIST_SELECTED, &1i32.to_le_bytes());
         }
         // Both views hold the same rows, as the sub-browser holds the
@@ -334,9 +346,8 @@ mod tests {
         .unwrap()
     }
 
-    /// **The track list is the "TrackList" named "ListView", its rows the
-    /// view sharing its viewer**, whatever other track lists and views of
-    /// the same rows stand beside them.
+    /// **The track list's rows are the view of its own model**, whatever
+    /// other track lists and views of the same rows stand beside them.
     #[test]
     fn the_track_list_and_its_rows_are_found() {
         let m = image();
