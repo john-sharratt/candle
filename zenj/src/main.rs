@@ -166,6 +166,10 @@ enum Cmd {
         press: Vec<String>,
         #[arg(long, default_value_t = 1)]
         times: usize,
+        /// Each tree item too: its name, its parent's, and its fields'
+        /// bytes from +30 to +B0.
+        #[arg(long)]
+        tree: bool,
     },
     /// Each step by the browse keys alone, steered by rekordbox's memory: a
     /// key (`back`, `forward`, `up`, `down`), or a song loaded to a deck,
@@ -331,7 +335,7 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Link { seconds }) => link_watch(seconds),
         Some(Cmd::Anlz { files }) => anlz_sections(&files),
         Some(Cmd::Screen { args }) => screen_act(&config, &args),
-        Some(Cmd::Browser { press, times }) => browser_watch(&config, &press, times),
+        Some(Cmd::Browser { press, times, tree }) => browser_watch(&config, &press, times, tree),
         Some(Cmd::Browse { steps }) => browse(&config, &steps),
     }
 }
@@ -544,18 +548,27 @@ fn browse(config: &Config, steps: &[String]) -> anyhow::Result<()> {
     }
 }
 
+/// The browser tree's items: its sources, and its playlists and folders.
+const TREE_CATEGORY: &str = "browse::CategoryTreeViewItem";
+const TREE_ITEM: &str = "browse::FolderListTreeViewItem";
+
 /// `zenj browser`: rekordbox's browser from its memory — found afresh each
 /// time, as a playlist opened makes its objects anew — with every text its
 /// display data holds, before and after each of `times` presses of each of
 /// `press` in turn.
-fn browser_watch(config: &Config, press: &[String], times: usize) -> anyhow::Result<()> {
+fn browser_watch(
+    config: &Config,
+    press: &[String],
+    times: usize,
+    tree: bool,
+) -> anyhow::Result<()> {
     let process = MemProcess::open(EXE).map_err(|e| anyhow!(e.to_string()))?;
     let exe = executable(config)?;
     let objects = |name: &str| -> Vec<usize> {
         classes(&exe, name)
             .into_iter()
             .filter(|c| c.name == name && c.offset == 0)
-            .flat_map(|c| heap::words(&process, (process.base() + c.vtable as usize) as u64, 64))
+            .flat_map(|c| heap::words(&process, (process.base() + c.vtable as usize) as u64, 512))
             .collect()
     };
     let list_bases = bases(&exe, LIST);
@@ -585,6 +598,31 @@ fn browser_watch(config: &Config, press: &[String], times: usize) -> anyhow::Res
                 .map(|(o, t)| format!("+{o:X} {t:?}"))
                 .collect();
             println!("  display: {}", texts.join(" · "));
+        }
+        if !tree {
+            return;
+        }
+        for class in [TREE_CATEGORY, TREE_ITEM] {
+            for item in objects(class) {
+                let name = |at: usize| {
+                    display::texts(&process, at)
+                        .into_iter()
+                        .find(|(o, _)| *o >= 0xE0)
+                        .map(|(o, t)| format!("+{o:X} {t:?}"))
+                        .unwrap_or_default()
+                };
+                let parent = process.read_u64(item + 0x28).unwrap_or(0) as usize;
+                let mut bytes = [0u8; 0x80];
+                let hex = match process.read_into(item + 0x30, &mut bytes) {
+                    Ok(()) => bytes.iter().map(|b| format!("{b:02x}")).collect::<String>(),
+                    Err(e) => e.to_string(),
+                };
+                println!(
+                    "  {item:#x} {class} {} parent {parent:#x} {}: {hex}",
+                    name(item),
+                    name(parent)
+                );
+            }
         }
     };
     say("now");
