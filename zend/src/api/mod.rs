@@ -271,6 +271,14 @@ fn table(roles: Roles) -> Api<Arc<ZendSession>> {
             Dispatch::Any,
             get(calibrations::review),
         )
+        // Sections drafted under other framings on the member asked: its card
+        // decodes them.
+        .route(
+            "/v1/substrate/zend/calibrations/probe",
+            Role::Admin,
+            Dispatch::Best,
+            post(calibrations::probe),
+        )
         .route(
             "/v1/substrate/zend/files/reseal",
             Role::Admin,
@@ -645,6 +653,7 @@ mod tests {
                 ("/v1/substrate/zend/files/crowded", "admin"),
                 ("/v1/substrate/zend/files/crowded", "admin"),
                 ("/v1/substrate/zend/calibrations", "admin"),
+                ("/v1/substrate/zend/calibrations/probe", "admin"),
                 ("/v1/substrate/zend/files/reseal", "admin"),
                 ("/v1/substrate/zend/layer/:name", "admin"),
                 ("/v1/substrate/zend/layer/:name/path", "admin"),
@@ -793,6 +802,11 @@ mod tests {
             ("GET", "/v1/substrate/zend/files/crowded", Dispatch::Any),
             ("DELETE", "/v1/substrate/zend/files/crowded", Dispatch::Best),
             ("GET", "/v1/substrate/zend/calibrations", Dispatch::Any),
+            (
+                "POST",
+                "/v1/substrate/zend/calibrations/probe",
+                Dispatch::Best,
+            ),
             ("POST", "/v1/substrate/zend/files/reseal", Dispatch::Best),
             (
                 "GET",

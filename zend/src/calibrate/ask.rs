@@ -85,13 +85,21 @@ impl Ask {
     /// workspace-relative path, its repository first, or a day — for
     /// `questions` questions.
     pub fn prompt_for(&self, subject: &str, questions: usize) -> String {
-        let (repo, path) = crate::repo_path::split(subject);
+        let (_, path) = crate::repo_path::split(subject);
+        self.prompt_naming(subject, questions, path)
+    }
+
+    /// [`Self::prompt_for`] with `<<path>>` spelled `shown` — the unit's path
+    /// inside its repository as the prompts are written, or its workspace path
+    /// as the knowledge base's heading spells it (`calibrate::framing`).
+    pub fn prompt_naming(&self, subject: &str, questions: usize, shown: &str) -> String {
+        let (repo, _) = crate::repo_path::split(subject);
         self.prompt
             .replace("<<n>>", &questions.to_string())
             .replace("<<subject>>", subject)
             .replace("<<file>>", subject)
             .replace("<<repo>>", repo)
-            .replace("<<path>>", path)
+            .replace("<<path>>", shown)
     }
 
     /// Feed the ask into a calibration marker's digest: its name, its rule,
@@ -134,6 +142,10 @@ mod tests {
         assert_eq!(
             a.prompt_for("candle/docs/paper.md", 10),
             "10 about `docs/paper.md` in candle (candle/docs/paper.md)"
+        );
+        assert_eq!(
+            a.prompt_naming("candle/docs/paper.md", 10, "candle/docs/paper.md"),
+            "10 about `candle/docs/paper.md` in candle (candle/docs/paper.md)"
         );
     }
 

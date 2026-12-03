@@ -37,7 +37,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use candle_conversation::files::names::chunk_name;
-use candle_conversation::files::{files_owner, FileRecord, FileUnit, FilesPin, SectionKey};
+use candle_conversation::files::{files_owner, FileRecord, FileUnit, FilesPin};
 use candle_conversation::projection::{
     Conversation, DecodePriority, OptionalState, ReprojectionMode, SelectionState, TimelineId,
     NO_THINK_SELECTOR, TOOLS_ENABLED_SELECTOR,
@@ -49,6 +49,7 @@ use candle_conversation::{ConversationEngine, FinishOrder, Sequence, SequenceCon
 use super::ask::{Ask, AskScope};
 use super::draft_sight::members_held;
 use super::failures;
+use super::framing::{pinned, Framing};
 use super::owed;
 use super::permits::{Permit, Permits};
 use super::plan::{plan, Prior, Unit};
@@ -555,7 +556,7 @@ fn member_ids(conversation: &Conversation, record: &FileRecord, i: usize) -> Has
 /// How many questions each of `asks` asks section `i` of `record`: a prompt
 /// asked of each section by the section's tokens, one asked of the file as a
 /// whole only of its first section, by the file's.
-fn counts_for(asks: &[Ask], record: &FileRecord, i: usize) -> Vec<usize> {
+pub(super) fn counts_for(asks: &[Ask], record: &FileRecord, i: usize) -> Vec<usize> {
     let section = record.chunks[i].member.tokens as usize;
     let file = record.tokens() as usize;
     asks.iter()
@@ -600,23 +601,12 @@ fn calibrate_section(
     permit_wait_ms: u64,
 ) -> anyhow::Result<()> {
     let i = unit.section;
-    let section = record.section_key(i);
     let tokens = record.chunks[i].member.tokens as usize;
-    let members = member_ids(&engine.conversation(), record, i);
     let asks = spec.asks_for(&unit.subject);
     let counts = counts_for(asks, record, i);
     stage::at(Stage::Draft, &unit.subject);
     let t_draft = Instant::now();
-    let drafted = draft(
-        engine,
-        spec,
-        base,
-        section,
-        &unit.subject,
-        &members,
-        tokens,
-        &counts,
-    )?;
+    let drafted = draft(engine, spec, base, record, i, &Framing::default(), &counts)?;
     let draft_ms = t_draft.elapsed().as_millis() as u64;
     let wanted = drafted.wanted;
     let found = drafted.questions;
@@ -804,14 +794,14 @@ fn framed_fork(
 /// What a file's draft wrote: its questions from every prompt, in the order
 /// asked, how many the prompts asked for, and the last answer, which a draft
 /// that wrote no question is reported by.
-struct Drafted {
-    questions: Vec<String>,
-    wanted: usize,
+pub(super) struct Drafted {
+    pub questions: Vec<String>,
+    pub wanted: usize,
     /// The required parts that kept no question ([`empty_parts`]); for an
     /// answer with no headings, `all` when it kept under the parts' minimums
     /// together.
-    empty: Vec<String>,
-    last_answer: String,
+    pub empty: Vec<String>,
+    pub last_answer: String,
 }
 
 /// The section's answer to its layer's calibration prompts, asked together in
@@ -824,18 +814,23 @@ struct Drafted {
 /// a question two parts repeat word for word is kept once. An answer that
 /// carries no headings is read as one list, against the parts' counts
 /// together.
-#[allow(clippy::too_many_arguments)]
-fn draft(
+///
+/// `framing` says what the draft is shown — section `i` alone in production —
+/// and how its message names the file and the section ([`Framing`]).
+pub(super) fn draft(
     engine: &ConversationEngine,
     spec: &CalibrateSpec,
     base: &Sequence,
-    section: SectionKey,
-    subject: &str,
-    members: &HashSet<u32>,
-    tokens: usize,
+    record: &FileRecord,
+    i: usize,
+    framing: &Framing,
     counts: &[usize],
 ) -> anyhow::Result<Drafted> {
-    let mut conv = framed_fork(engine, base, &spec.layer, FilesPin::Only(vec![section]))?;
+    let subject = record.path.as_str();
+    let tokens = record.chunks[i].member.tokens as usize;
+    let members = member_ids(&engine.conversation(), record, i);
+    let pin = pinned(&engine.conversation(), record, i, framing.place);
+    let mut conv = framed_fork(engine, base, &spec.layer, FilesPin::Only(pin))?;
     let timeline = conv.timeline_id();
     let out = (|| {
         // A draft has no tools, and one that opens a call anyway writes no
@@ -858,7 +853,12 @@ fn draft(
         let parts: Vec<(&str, String)> = asks
             .iter()
             .zip(&wanted)
-            .map(|(a, &n)| (a.name.as_str(), a.prompt_for(subject, n)))
+            .map(|(a, &n)| {
+                (
+                    a.name.as_str(),
+                    a.prompt_naming(subject, n, framing.shown(subject)),
+                )
+            })
             .collect();
         // Every part's heading is the grammar's, so no part is skipped and
         // the answer cannot end before the last ([`grammar`]).
@@ -882,7 +882,7 @@ fn draft(
         };
         // What of the section the draft is about to be asked in front of.
         let dump = conv.prompt_dump();
-        let held = dump.as_ref().map(|d| members_held(d, members));
+        let held = dump.as_ref().map(|d| members_held(d, &members));
         tracing::info!(
             target: "zend::calibrate",
             subject,
@@ -894,8 +894,13 @@ fn draft(
         if held.unwrap_or(0) == 0 {
             anyhow::bail!("{BLIND_DRAFT} ({tokens} tokens)");
         }
+        let message = format!(
+            "{}{}",
+            framing.focus_line(record, i).unwrap_or_default(),
+            compose(&parts)
+        );
         let handle = conv
-            .submit_turn_with_options(compose(&parts), options)
+            .submit_turn_with_options(message, options)
             .map_err(|e| anyhow::anyhow!("submit: {e}"))?;
         let resp = handle
             .wait_cancellable(crate::ingest_cancel::token())
@@ -981,7 +986,7 @@ mod tests {
     use super::super::count::QuestionCount;
     use super::super::profile::{Profile, RawProfile};
     use super::*;
-    use candle_conversation::files::{ChunkRecord, LineSpan, MemberRef};
+    use candle_conversation::files::{ChunkRecord, LineSpan, MemberRef, SectionKey};
     use candle_conversation::persistence::content_hash::ContentHash;
     use candle_conversation::persistence::streams::ContentAddress;
     use candle_conversation::projection::SEED_SELECTOR;

@@ -6,6 +6,9 @@
 //!   calibration with its flags (`calibrate::review::render_text`), a page at
 //!   a time, or `summary` counted; `flagged=true` keeps only the calibrations
 //!   showing a flag;
+//! - `POST /v1/substrate/zend/calibrations/probe` `{units, framings}` — each
+//!   unit's draft asked under each framing, together, read back and grounded,
+//!   nothing sealed (`calibrate::draft_probe`);
 //! - `POST /v1/substrate/zend/files/reseal` `{paths}` — those files sealed and
 //!   calibrated again, and no other.
 
@@ -22,6 +25,7 @@ use serde::Deserialize;
 use super::substrate::off_runtime;
 use crate::calibrate::review::{flags_of, render_text, summary};
 use crate::calibrate::run::MAX_FAILURES;
+use crate::session::draft_probe::{ProbeOutcome, ProbeReq};
 use crate::session::file_reseal::FileResealed;
 use crate::session::ZendSession;
 
@@ -74,6 +78,23 @@ pub async fn review(
         Format::Summary => Json(summary(&review, MAX_FAILURES)).into_response(),
         Format::Text => render_text(&review, q.offset, q.limit).into_response(),
     })
+}
+
+pub async fn probe(
+    State(session): State<Arc<ZendSession>>,
+    Json(req): Json<ProbeReq>,
+) -> Result<Json<Vec<ProbeOutcome>>, (StatusCode, String)> {
+    match off_runtime(move || session.probe_drafts(&req))
+        .await
+        .map_err(|s| (s, "the probe did not run".to_string()))?
+    {
+        Some(Ok(done)) => Ok(Json(done)),
+        Some(Err(e)) => Err((StatusCode::BAD_REQUEST, format!("{e:#}"))),
+        None => Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the model is not loaded".to_string(),
+        )),
+    }
 }
 
 pub async fn reseal(
