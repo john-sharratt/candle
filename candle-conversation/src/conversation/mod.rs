@@ -9,8 +9,9 @@
 //! handle between turns.
 //!
 //! - `probe_assembly`: framing for the projection panel and the interactive probe.
-//! - `probe_lock`, `lock_ranking`: typed questions scored by the phase lock
-//!   against the knowledge base, and their files ranked.
+//! - `probe_lock`, `lock_ranking`, `lock_check`: typed questions scored by the
+//!   phase lock against the knowledge base, their files ranked, and the
+//!   launch's scores checked against the host reference.
 //! - `sequence_construction`: system-prompt ingest and prompt-branch checkpoints.
 //! - `sequence_fork`: forks, and whether they inherit recurrent memory.
 //! - `sequence_history`: recorded history read back for display and projection.
@@ -290,6 +291,7 @@ mod turn_submitter;
 mod window_slices;
 #[cfg(test)]
 use sequence_fork::*;
+mod lock_check;
 mod lock_ranking;
 mod probe_assembly;
 mod probe_lock;
@@ -306,7 +308,7 @@ mod tests_windowing;
 pub use fork_source::ForkSource;
 pub use merge_record::{MergeRecord, MERGING_KEY};
 pub use probe_assembly::*;
-pub use probe_lock::{LockQuestion, LockQuestionScore, LockReport};
+pub use probe_lock::{LockMismatch, LockOptions, LockQuestion, LockQuestionScore, LockReport};
 pub(crate) use sequence_construction::*;
 pub use sequence_ingest::*;
 use sequence_lifecycle::*;

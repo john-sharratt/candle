@@ -1,38 +1,81 @@
 //! Answers `POST /v1/substrate/zend/lock-score`: the base conversation's probe
-//! captures each question, and the engine scores them by the phase lock
-//! against the knowledge base (`candle_conversation::ProbeCtx::lock_score`).
+//! captures each question, or the question brings its own signatures, and the
+//! engine scores them by the phase lock against the knowledge base
+//! (`candle_conversation::ProbeCtx::lock_score`).
 
 use super::*;
-use crate::api::lock_score::{LockLaunchView, LockQuestionView, LockScoreReq, LockScoreView};
-use candle_conversation::{LockQuestion, LockReport};
+use crate::api::lock_score::{
+    LockLaunchView, LockQuestionReq, LockQuestionView, LockScoreReq, LockScoreView,
+};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use candle_conversation::provenance::sig_v2::{decode_records, SigRecord};
+use candle_conversation::{LockOptions, LockQuestion, LockReport};
+
+/// A question's own records from its request: base64 of a PSV2 history, its
+/// first `tokens` of them. `Ok(None)` when it brings none.
+fn brought_records(q: &LockQuestionReq) -> Result<Option<Vec<SigRecord>>, String> {
+    let Some(b64) = &q.sigs else {
+        return Ok(None);
+    };
+    let bytes = STANDARD
+        .decode(b64)
+        .map_err(|e| format!("{}: its signatures are not base64: {e}", q.id))?;
+    let mut recs = decode_records(&bytes)
+        .map_err(|e| format!("{}: its signatures are not a history: {e:?}", q.id))?;
+    if let Some(n) = q.tokens {
+        if n > recs.len() {
+            return Err(format!(
+                "{}: {n} question tokens, but {} signatures",
+                q.id,
+                recs.len()
+            ));
+        }
+        recs.truncate(n);
+    }
+    Ok(Some(recs))
+}
+
+fn failed(error: String) -> LockScoreView {
+    LockScoreView {
+        error: Some(error),
+        questions: Vec::new(),
+        pool_sections: 0,
+        pool_files: 0,
+        pool_ms: 0.0,
+        launches: Vec::new(),
+    }
+}
 
 impl ZendSession {
     /// `None` until the model is loaded; a failed pass answers its error.
     pub fn substrate_lock_score(&self, req: LockScoreReq) -> Option<LockScoreView> {
         let state = self.inference.load_full()?;
-        let questions: Vec<LockQuestion> = req
-            .questions
-            .into_iter()
-            .map(|q| LockQuestion {
-                id: q.id,
-                text: q.text,
-                answers: q.answers,
-            })
-            .collect();
+        let mut questions: Vec<LockQuestion> = Vec::with_capacity(req.questions.len());
+        for q in &req.questions {
+            let records = match brought_records(q) {
+                Ok(r) => r,
+                Err(e) => return Some(failed(e)),
+            };
+            questions.push(LockQuestion {
+                id: q.id.clone(),
+                text: q.text.clone(),
+                answers: q.answers.clone(),
+                records,
+            });
+        }
+        let opts = LockOptions {
+            decode: req.decode.max(1),
+            top: req.top,
+            max_depth: req.max_depth,
+            check: req.check,
+        };
         let ctx = { state.base_conv.probe_ctx() };
-        let scored = ctx.lock_score(&questions, req.decode.max(1), req.top, req.max_depth);
-        Some(match scored {
+        Some(match ctx.lock_score(&questions, opts) {
             Ok(report) => view(report),
             Err(e) => {
                 tracing::warn!("lock score failed: {e:#}");
-                LockScoreView {
-                    error: Some(format!("{e:#}")),
-                    questions: Vec::new(),
-                    pool_sections: 0,
-                    pool_files: 0,
-                    pool_ms: 0.0,
-                    launches: Vec::new(),
-                }
+                failed(format!("{e:#}"))
             }
         })
     }
@@ -52,6 +95,12 @@ fn view(report: LockReport) -> LockScoreView {
                 answer_scores: q.answer_scores,
                 top: q.top,
                 locked_files: q.locked_files,
+                checked: q.checked,
+                mismatches: q
+                    .mismatches
+                    .into_iter()
+                    .map(|m| (m.path, m.device, m.host))
+                    .collect(),
             })
             .collect(),
         pool_sections: report.pool_sections,
@@ -73,5 +122,55 @@ fn view(report: LockReport) -> LockScoreView {
                 sd: l.sd,
             })
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use candle_conversation::provenance::sig_v2::encode_history;
+    use candle_conversation::provenance::sig_v2::models::qwen4exp;
+
+    fn req(sigs: Option<String>, tokens: Option<usize>) -> LockQuestionReq {
+        LockQuestionReq {
+            id: "e01".into(),
+            text: String::new(),
+            answers: Vec::new(),
+            sigs,
+            tokens,
+        }
+    }
+
+    /// **A question's own signatures are its first `tokens` records**; none
+    /// brought is none; more tokens than records, or bytes that are no
+    /// history, are refused by name.
+    #[test]
+    fn a_questions_own_signatures_are_its_first_tokens() {
+        let mut recs = vec![SigRecord::default(); 5];
+        for (i, r) in recs.iter_mut().enumerate() {
+            r.0[8] = i as u8;
+        }
+        let b64 = STANDARD.encode(encode_history(&qwen4exp::params(), &recs));
+        let got = brought_records(&req(Some(b64.clone()), Some(3)))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            got.iter().map(|r| r.token()).collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+        assert_eq!(
+            brought_records(&req(Some(b64.clone()), None))
+                .unwrap()
+                .unwrap()
+                .len(),
+            5
+        );
+        assert_eq!(brought_records(&req(None, Some(3))).unwrap(), None);
+        assert!(brought_records(&req(Some(b64), Some(6)))
+            .unwrap_err()
+            .contains("6 question tokens"));
+        assert!(brought_records(&req(Some(STANDARD.encode(b"nope")), None))
+            .unwrap_err()
+            .contains("not a history"));
     }
 }

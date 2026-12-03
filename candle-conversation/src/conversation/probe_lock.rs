@@ -2,21 +2,28 @@
 //! card (`docs/provenance_selection_v2.md` §5).
 //!
 //! Each question is captured as [`ProbeCtx::probe_q`] captures it, and its
-//! question tokens' own signatures are its rows. The pool is every file
-//! section with a signature window, scored where the gallery holds it: the
-//! scheduler makes the pool resident whole and launches the lock kernel over
-//! its pages. A question's files take their best section, and each answer file
-//! named is ranked among them. Persists nothing.
+//! question tokens' own signatures are its rows — or it brings those
+//! signatures itself, so a launch can be scored on exactly the records another
+//! scorer read. The pool is every file section with a signature window, scored
+//! where the gallery holds it: the scheduler makes the pool resident whole and
+//! launches the lock kernel over its pages. A question's files take their best
+//! section, and each answer file named is ranked among them. With
+//! [`LockOptions::check`], every section of each question's answer files and
+//! best files is scored again on the host ([`super::lock_check`]) from the
+//! launch's own spreads, and each score that differs is reported. Persists
+//! nothing.
 
+use std::collections::HashSet;
 use std::time::Instant;
 
+use super::lock_check::reference_score;
 use super::lock_ranking::{answer_rank, file_scores, kb_depth, kb_file_path, top_files};
 use super::*;
 use crate::persistence::streams::StreamDecl;
 use crate::provenance::gallery_arena::{
     HeldLockTurn, LockScores, LOCK_LAUNCH_ROWS, LOCK_QUESTION_ROWS,
 };
-use crate::provenance::sig_v2::stored_probe;
+use crate::provenance::sig_v2::{active_params, stored_probe, SigRecord, SIG_LAYERS};
 
 /// One question to score, and the files that answer it, as the knowledge base
 /// names them (`candle/docs/a.md`).
@@ -25,6 +32,31 @@ pub struct LockQuestion {
     pub id: String,
     pub text: String,
     pub answers: Vec<String>,
+    /// The question tokens' own signatures, when it brings them: scored as
+    /// they are, and `text` is not captured.
+    pub records: Option<Vec<SigRecord>>,
+}
+
+/// How a pass scores.
+#[derive(Debug, Clone, Copy)]
+pub struct LockOptions {
+    /// Tokens of the answer decoded after each captured question.
+    pub decode: usize,
+    /// Best files reported a question.
+    pub top: usize,
+    /// Pool only the files no deeper than this below their repository.
+    pub max_depth: Option<usize>,
+    /// Score each question's answer files' and best files' sections again on
+    /// the host and report every difference.
+    pub check: bool,
+}
+
+/// A section the launch scored otherwise than the host reference.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LockMismatch {
+    pub path: String,
+    pub device: u32,
+    pub host: u32,
 }
 
 /// One question's place in the pool.
@@ -43,6 +75,10 @@ pub struct LockQuestionScore {
     pub top: Vec<(String, u32)>,
     /// Files with any run at θ.
     pub locked_files: usize,
+    /// Sections scored again on the host, with [`LockOptions::check`].
+    pub checked: usize,
+    /// Those the launch scored otherwise.
+    pub mismatches: Vec<LockMismatch>,
 }
 
 /// What a lock-score pass found and cost.
@@ -58,42 +94,44 @@ pub struct LockReport {
 
 impl ProbeCtx {
     /// Score `questions` by the phase lock against every file section of the
-    /// knowledge base — those of files no deeper than `max_depth` below their
-    /// repository, when it is given — `top` best files reported a question.
-    /// Questions go in launches of at most [`LOCK_LAUNCH_ROWS`] rows; one
-    /// longer than [`LOCK_QUESTION_ROWS`] is refused before anything is
-    /// scored.
+    /// knowledge base — those of files no deeper than `opts.max_depth` below
+    /// their repository, when it is given — `opts.top` best files reported a
+    /// question. Questions go in launches of at most [`LOCK_LAUNCH_ROWS`]
+    /// rows; one longer than [`LOCK_QUESTION_ROWS`] is refused before
+    /// anything is scored.
     pub fn lock_score(
         &self,
         questions: &[LockQuestion],
-        decode: usize,
-        top: usize,
-        max_depth: Option<usize>,
+        opts: LockOptions,
     ) -> crate::Result<LockReport> {
         let fail = |m: String| ConversationError::Model(candle::Error::Msg(m));
-        // The questions, captured.
+        // The questions' rows: brought, or captured.
         let mut captured: Vec<(Vec<ProbeRows>, f64)> = Vec::with_capacity(questions.len());
         for q in questions {
             let t = Instant::now();
-            let (capture, n) = self.probe_q(&q.text, decode)?;
-            if n == 0 || capture.sigs.len() < n {
+            let rows = match &q.records {
+                Some(recs) => stored_probe(recs),
+                None => {
+                    let (capture, n) = self.probe_q(&q.text, opts.decode)?;
+                    if n == 0 || capture.sigs.len() < n {
+                        return Err(fail(format!(
+                            "lock score: {} captured {} signatures for its {n} question tokens",
+                            q.id,
+                            capture.sigs.len()
+                        )));
+                    }
+                    stored_probe(&capture.sigs[..n])
+                }
+            };
+            if rows.is_empty() || rows.len() > LOCK_QUESTION_ROWS {
                 return Err(fail(format!(
-                    "lock score: {} captured {} signatures for its {n} question tokens",
+                    "lock score: {} is {} tokens, not 1 to the kernel's {LOCK_QUESTION_ROWS} \
+                     rows a question",
                     q.id,
-                    capture.sigs.len()
+                    rows.len()
                 )));
             }
-            if n > LOCK_QUESTION_ROWS {
-                return Err(fail(format!(
-                    "lock score: {} is {n} tokens, more than the kernel's \
-                     {LOCK_QUESTION_ROWS} rows a question",
-                    q.id
-                )));
-            }
-            captured.push((
-                stored_probe(&capture.sigs[..n]),
-                t.elapsed().as_secs_f64() * 1e3,
-            ));
+            captured.push((rows, t.elapsed().as_secs_f64() * 1e3));
         }
 
         // The pool: every file section with a window, and its file.
@@ -106,7 +144,7 @@ impl ProbeCtx {
                         return None;
                     };
                     let path = kb_file_path(&d.debug_name)?.to_string();
-                    if max_depth.is_some_and(|m| kb_depth(&path) > m) {
+                    if opts.max_depth.is_some_and(|m| kb_depth(&path) > m) {
                         return None;
                     }
                     let window = view.wide_sig_window(sid)?;
@@ -145,13 +183,29 @@ impl ProbeCtx {
             let mut scores = replied(&rx)
                 .map_err(|_| ConversationError::SchedulerGone)?
                 .map_err(fail)?;
+            let mut row_at = 0usize;
             for (k, qi) in (at..end).enumerate() {
                 let q = &questions[qi];
+                let rows_q = &captured[qi].0;
                 let own = &scores.scores[k * pool.len()..(k + 1) * pool.len()];
                 let files = file_scores(&path_refs, own);
+                let top = top_files(&files, opts.top);
+                let (checked, mismatches) = if opts.check {
+                    let sd = &scores.sd[row_at * SIG_LAYERS..(row_at + rows_q.len()) * SIG_LAYERS];
+                    let named: HashSet<&str> = q
+                        .answers
+                        .iter()
+                        .map(String::as_str)
+                        .chain(top.iter().map(|(p, _)| *p))
+                        .collect();
+                    check_sections(&pool, &path_refs, own, rows_q, sd, &named)
+                } else {
+                    (0, Vec::new())
+                };
+                row_at += rows_q.len();
                 out.push(LockQuestionScore {
                     id: q.id.clone(),
-                    rows: captured[qi].0.len(),
+                    rows: rows_q.len(),
                     capture_ms: captured[qi].1,
                     answer_rank: answer_rank(&files, &q.answers),
                     answer_scores: q
@@ -159,11 +213,10 @@ impl ProbeCtx {
                         .iter()
                         .map(|a| (a.clone(), files.get(a.as_str()).copied().unwrap_or(0)))
                         .collect(),
-                    top: top_files(&files, top)
-                        .into_iter()
-                        .map(|(p, s)| (p.to_string(), s))
-                        .collect(),
+                    top: top.into_iter().map(|(p, s)| (p.to_string(), s)).collect(),
                     locked_files: files.values().filter(|&&s| s > 0).count(),
+                    checked,
+                    mismatches,
                 });
             }
             scores.scores = Vec::new();
@@ -184,4 +237,36 @@ impl ProbeCtx {
             launches,
         })
     }
+}
+
+/// Every section of the files `named`, scored again on the host from the
+/// question's `rows` and the launch's spreads `sd`, against the launch's
+/// `own` scores: how many were checked, and each that differs.
+fn check_sections(
+    pool: &[HeldLockTurn],
+    paths: &[&str],
+    own: &[u32],
+    rows: &[ProbeRows],
+    sd: &[f32],
+    named: &HashSet<&str>,
+) -> (usize, Vec<LockMismatch>) {
+    let params = active_params()
+        .expect("a lock check needs this process's signature parameters, published first");
+    let mut checked = 0usize;
+    let mut mismatches = Vec::new();
+    for (t, turn) in pool.iter().enumerate() {
+        if !named.contains(paths[t]) {
+            continue;
+        }
+        checked += 1;
+        let host = reference_score(params, rows, &turn.window.decode(), sd);
+        if host != own[t] {
+            mismatches.push(LockMismatch {
+                path: paths[t].to_string(),
+                device: own[t],
+                host,
+            });
+        }
+    }
+    (checked, mismatches)
 }

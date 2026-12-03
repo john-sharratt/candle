@@ -187,6 +187,14 @@ enum Cmd {
         /// Pool only the files no deeper than this below their repository.
         #[arg(long)]
         max_depth: Option<usize>,
+        /// Score each question's captured signatures (`<dir>/<id>.json`, as
+        /// `provenance_gates capture-q` writes them), not its text.
+        #[arg(long)]
+        captured: Option<PathBuf>,
+        /// Have the member score each question's answer and best files again
+        /// on the host and report every difference.
+        #[arg(long)]
+        check: bool,
         #[arg(long)]
         out: PathBuf,
         /// Score only these question ids.
@@ -383,6 +391,8 @@ async fn main() -> anyhow::Result<()> {
             admin_email,
             top,
             max_depth,
+            captured,
+            check,
             out,
             only,
         } => {
@@ -405,8 +415,12 @@ async fn main() -> anyhow::Result<()> {
                 &client::node_id(&node)?,
                 &admin,
                 &questions,
-                top,
-                max_depth,
+                &lock::Pass {
+                    top,
+                    max_depth,
+                    captured: captured.as_deref(),
+                    check,
+                },
                 &out,
             )
             .await

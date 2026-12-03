@@ -54,23 +54,60 @@ pub fn summary(ranks: &[Option<usize>]) -> (usize, usize, usize, f64) {
     (within(1), within(5), within(10), mrr)
 }
 
+/// A question's signatures from a capture `provenance_gates capture-q` wrote
+/// (`<dir>/<id>.json`): its `sigs` and how many of them are the question's.
+pub fn captured_sigs(dir: &Path, id: &str) -> anyhow::Result<(String, usize)> {
+    let path = dir.join(format!("{id}.json"));
+    let text =
+        std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+    let v: Value =
+        serde_json::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+    let sigs = v["sigs"]
+        .as_str()
+        .with_context(|| format!("{}: no signatures", path.display()))?;
+    let n = v["question"]
+        .as_u64()
+        .with_context(|| format!("{}: no question token count", path.display()))?;
+    Ok((sigs.to_string(), n as usize))
+}
+
+/// How a pass is asked.
+pub struct Pass<'a> {
+    pub top: usize,
+    pub max_depth: Option<usize>,
+    /// Score the questions' captured signatures, not their text.
+    pub captured: Option<&'a Path>,
+    /// Have the member check its scores against the host reference.
+    pub check: bool,
+}
+
 pub async fn run(
     base: &str,
     node: &str,
     admin: &Admin,
     questions: &[Question],
-    top: usize,
-    max_depth: Option<usize>,
+    pass: &Pass<'_>,
     out: &Path,
 ) -> anyhow::Result<()> {
-    let body = json!({
-        "questions": questions.iter().map(|q| json!({
+    let mut asked = Vec::with_capacity(questions.len());
+    for q in questions {
+        let mut one = json!({
             "id": q.id,
             "text": q.question,
             "answers": q.files.iter().map(|f| kb_path(f)).collect::<Vec<_>>(),
-        })).collect::<Vec<_>>(),
-        "top": top,
-        "max_depth": max_depth,
+        });
+        if let Some(dir) = pass.captured {
+            let (sigs, n) = captured_sigs(dir, &q.id)?;
+            one["sigs"] = json!(sigs);
+            one["tokens"] = json!(n);
+        }
+        asked.push(one);
+    }
+    let body = json!({
+        "questions": asked,
+        "top": pass.top,
+        "max_depth": pass.max_depth,
+        "check": pass.check,
     });
     let resp = Client::builder()
         .timeout(PASS_TIMEOUT)
@@ -105,6 +142,8 @@ pub async fn run(
         .iter()
         .map(|q| q["answer_rank"].as_u64().map(|r| r as usize))
         .collect();
+    let mut mismatched = 0usize;
+    let mut checked = 0u64;
     for q in &qs {
         let best = q["top"][0].clone();
         println!(
@@ -119,6 +158,21 @@ pub async fn run(
             q["locked_files"],
             q["rows"],
         );
+        checked += q["checked"].as_u64().unwrap_or(0);
+        for m in q["mismatches"].as_array().cloned().unwrap_or_default() {
+            mismatched += 1;
+            if mismatched <= 20 {
+                println!(
+                    "      MISMATCH {}: device {} host {}",
+                    m[0].as_str().unwrap_or("?"),
+                    m[1],
+                    m[2]
+                );
+            }
+        }
+    }
+    if pass.check {
+        println!("check: {mismatched} of {checked} sections scored otherwise than the host");
     }
     let (t1, t5, t10, mrr) = summary(&ranks);
     let n = ranks.len();

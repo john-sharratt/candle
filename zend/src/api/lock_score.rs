@@ -18,9 +18,18 @@ use crate::session::ZendSession;
 #[derive(Deserialize)]
 pub struct LockQuestionReq {
     pub id: String,
+    #[serde(default)]
     pub text: String,
     #[serde(default)]
     pub answers: Vec<String>,
+    /// The question's own signatures, base64 of a PSV2 history — a capture's
+    /// `sigs` — scored as they are instead of capturing `text`.
+    #[serde(default)]
+    pub sigs: Option<String>,
+    /// How many of `sigs`' records are the question's: its first `tokens`.
+    /// Every record when absent.
+    #[serde(default)]
+    pub tokens: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -38,6 +47,10 @@ pub struct LockScoreReq {
     /// absent.
     #[serde(default)]
     pub max_depth: Option<usize>,
+    /// Score each question's answer files' and best files' sections again on
+    /// the host, from the launch's own spreads, and report every difference.
+    #[serde(default)]
+    pub check: bool,
 }
 
 fn one() -> usize {
@@ -58,6 +71,10 @@ pub struct LockQuestionView {
     pub answer_scores: Vec<(String, u32)>,
     pub top: Vec<(String, u32)>,
     pub locked_files: usize,
+    /// Sections scored again on the host, with `check`.
+    pub checked: usize,
+    /// Those the launch scored otherwise: `(path, device, host)`.
+    pub mismatches: Vec<(String, u32, u32)>,
 }
 
 /// One launch's figures.
