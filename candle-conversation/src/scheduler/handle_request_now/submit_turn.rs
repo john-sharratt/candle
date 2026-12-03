@@ -74,6 +74,7 @@ impl Scheduler {
             SchedulerRequest::NewEphemeralSequence {
                 conversation,
                 target,
+                capture_q,
                 response_tx,
             } => {
                 // Bind the target (so `apply_projection` runs → warm system
@@ -81,6 +82,9 @@ impl Scheduler {
                 let result = self.create_sequence(conversation, Some(target));
                 if let Ok(slot) = &result {
                     self.ephemeral_slots.insert(*slot);
+                    if capture_q {
+                        self.ephemeral_q_slots.insert(*slot);
+                    }
                 }
                 let _ = response_tx.send(result);
                 true
@@ -550,6 +554,7 @@ impl Scheduler {
                 self.ephemeral_slots.remove(&sequence_id);
                 self.slot_bands.remove(&sequence_id);
                 self.ephemeral_sigs.remove(&sequence_id);
+                self.ephemeral_q_slots.remove(&sequence_id);
                 self.describe_at_seal.remove(&sequence_id);
                 self.carried_beliefs.remove(&sequence_id);
                 self.slot_tokens.remove(&sequence_id);
@@ -1008,8 +1013,8 @@ impl Scheduler {
                 // Hand back the warm query wide-Q the ephemeral probe turn stashed
                 // at its completion; drain it so a re-probe of a recycled slot id
                 // can't read a stale window.
-                let sigs = self.ephemeral_sigs.remove(&sequence_id).unwrap_or_default();
-                let _ = response_tx.send(Ok(sigs));
+                let capture = self.ephemeral_sigs.remove(&sequence_id).unwrap_or_default();
+                let _ = response_tx.send(Ok(capture));
                 true
             }
 

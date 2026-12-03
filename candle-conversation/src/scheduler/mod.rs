@@ -214,7 +214,7 @@ use crate::provenance::gallery_arena::keep_price::KeepPrice;
 use crate::provenance::gallery_arena::{BeliefArena, GroupSet, HeldScan, Keep, ScanReply};
 use crate::provenance::{
     encode_wide_sigs_with, extract_q_vector_r16, fold_fits, fold_provenance_fitted, FoldParams,
-    GalleryArena, WideQSig,
+    GalleryArena, ProbeBand, ProbeCapture, WideQSig,
 };
 use crate::recorded_reply::{RecordedReply, Replay};
 use crate::recurrent_span::TokenSpan;
@@ -609,9 +609,14 @@ pub(crate) struct Scheduler {
     slot_bands: HashMap<SequenceId, DecodePriority>,
 
     /// Wide-Q window gathered for each ephemeral slot's turn at completion, keyed
-    /// by the parent slot. Drained by the `ProbeWideSigs` request; dropped on
+    /// by the parent slot, with its raw Q when the slot asked for it. Drained by
+    /// the `ProbeWideSigs` request; dropped on `FreeSequence`.
+    ephemeral_sigs: HashMap<SequenceId, ProbeCapture>,
+
+    /// Ephemeral slots created to capture their turn's raw Q
+    /// ([`SchedulerRequest::NewEphemeralSequence`]'s `capture_q`). Dropped on
     /// `FreeSequence`.
-    ephemeral_sigs: HashMap<SequenceId, Vec<WideQSig>>,
+    ephemeral_q_slots: std::collections::HashSet<SequenceId>,
 
     /// Slots to describe at their next turn's end, before the seal
     /// ([`SchedulerRequest::DescribeAtSeal`]), each with where the description

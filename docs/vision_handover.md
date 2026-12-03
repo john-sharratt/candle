@@ -9,8 +9,8 @@ it.
 ## 1. What is built
 
 - **Two models read images:** Qwen3.8 Flash-Next (the cluster's model) and
-  Qwen3.6-35B-A3B. A model plugs in with a `VisionTowerSource` constant
-  (`qwen_vision/source.rs`), a `ModelSpec::vision` entry, and its engine's
+  Qwen3.6-35B-A3B. A model plugs in with a `PinnedPack` constant
+  (`model_pack/pinned.rs`), a `ModelSpec::vision` entry, and its engine's
   wave hook (`qwen35/forward/images.rs` + the shared
   `qwen_vision/wave_images.rs`). No new kernel: rows are placed by the tuned
   `rows_scatter`.
@@ -65,7 +65,7 @@ changed paths have not run live.
    `release_images`.
 6. **A replay took whichever tower's rows were kept and could fail a whole
    wave.** Fixed: rows are kept per tower, `Sequence` carries the engine's
-   `VisionTowerSource`, and `stored_spans` reads that tower's rows, refusing
+   tower `PinnedPack`, and `stored_spans` reads that tower's rows, refusing
    for that sequence alone.
 7. **Tower tests downloaded about 1.8 GB in a plain `cargo test`.** Fixed:
    the three tower tests and the guest test are `#[ignore]`d.

@@ -233,6 +233,7 @@ impl Scheduler {
             ephemeral_slots: std::collections::HashSet::new(),
             slot_bands: HashMap::new(),
             ephemeral_sigs: HashMap::new(),
+            ephemeral_q_slots: std::collections::HashSet::new(),
             describe_at_seal: HashMap::new(),
             captures: HashMap::new(),
             last_capture: 0,
