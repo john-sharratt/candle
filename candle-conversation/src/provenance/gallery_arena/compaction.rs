@@ -68,12 +68,21 @@ impl GalleryArena {
     ///
     /// **Planned per page size.** A page is as wide as the groups it holds, so
     /// the gallery's slots come in one size per group count, each its own
-    /// arenas; a move never crosses sizes. `max_moves` (zero for no bound) is
-    /// the pass's budget across them all.
+    /// arenas, and the K pages phase 3 reads (`forward`) in one more; a move
+    /// never crosses sizes. A K page moves as a signature page does: its bytes
+    /// are codes and scales, and phase 3 takes its address afresh under the
+    /// pin of each launch. `max_moves` (zero for no bound) is the pass's budget
+    /// across them all.
     pub fn compact(&self, max_moves: usize) -> Result<GalleryCompaction> {
         let regions_before = arena_regions(&self.device, SlotTenant::Gallery);
         let mut by_src: HashMap<u64, ArenaSlot> = HashMap::new();
-        for k in 1..=self.n_groups() {
+        let mut sizes: Vec<usize> = (1..=self.n_groups())
+            .map(|k| self.page_bytes_for(GroupSet::all(k)) as usize)
+            .chain([k_page_bytes(K_HEADS)])
+            .collect();
+        sizes.sort_unstable();
+        sizes.dedup();
+        for size in sizes {
             let left = if max_moves == 0 {
                 0
             } else {
@@ -82,12 +91,7 @@ impl GalleryArena {
                     n => n,
                 }
             };
-            let moves = plan_slot_moves(
-                &self.device,
-                SlotTenant::Gallery,
-                self.page_bytes_for(GroupSet::all(k)) as usize,
-                left,
-            )?;
+            let moves = plan_slot_moves(&self.device, SlotTenant::Gallery, size, left)?;
             by_src.extend(moves.into_iter().map(|m| (m.src, m.dst)));
         }
         let planned = by_src.len();
@@ -120,22 +124,37 @@ impl GalleryArena {
                 if by_src.is_empty() {
                     break;
                 }
-                let touched = rt.run.slots.iter().any(|s| by_src.contains_key(&s.ptr()));
+                let k_slots = rt.k_run.as_ref().map_or(&[][..], |k| &k.slots[..]);
+                let touched = rt
+                    .run
+                    .slots
+                    .iter()
+                    .chain(k_slots)
+                    .any(|s| by_src.contains_key(&s.ptr()));
                 if !touched || rt.pinned != 0 || self.leased(sid) {
                     continue;
                 }
                 let mut moved_here = 0usize;
                 let page_bytes = self.page_bytes_for(rt.groups) as usize;
-                for slot in &mut rt.run.slots {
-                    let Some(dst) = by_src.remove(&slot.ptr()) else {
+                let runs = [
+                    (Some(&mut rt.run), page_bytes),
+                    (rt.k_run.as_mut(), k_page_bytes(K_HEADS)),
+                ];
+                'runs: for (run, bytes) in runs {
+                    let Some(run) = run else {
                         continue;
                     };
-                    if let Err(e) = slot.copy_into(&dst, page_bytes, &self.device) {
-                        outcome = Err(e);
-                        break;
+                    for slot in &mut run.slots {
+                        let Some(dst) = by_src.remove(&slot.ptr()) else {
+                            continue;
+                        };
+                        if let Err(e) = slot.copy_into(&dst, bytes, &self.device) {
+                            outcome = Err(e);
+                            break 'runs;
+                        }
+                        *slot = dst;
+                        moved_here += 1;
                     }
-                    *slot = dst;
-                    moved_here += 1;
                 }
                 if moved_here > 0 {
                     // Under the residency lock, with the moves: a scan taking the

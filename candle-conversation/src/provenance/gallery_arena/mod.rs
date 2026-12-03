@@ -16,6 +16,8 @@
 //! - `held`: who holds a turn, and which tokens and groups it holds.
 //! - `index_cache`: reusing a scan's index while its turns are unchanged.
 //! - `lock_score`: the phase-lock score over a pool made resident whole.
+//! - `reverse`, `forward`: reverse attention over the pool's signatures, and
+//!   phase 3 over its turns' Q2_K K pages.
 //! - `reports`: the footprint, miss and address views.
 //! - `residency`: making turns resident, uploading them when needed.
 //! - `resident_turn`: a turn's pages and its bookkeeping.
@@ -26,6 +28,7 @@ mod batch_ensure;
 mod belief_arena;
 mod dedup;
 pub(crate) mod eviction;
+mod forward;
 mod groups;
 mod held_merge;
 mod held_scan;
@@ -47,6 +50,10 @@ mod turn_sigs;
 
 pub use belief_arena::BeliefArena;
 pub use dedup::{Codebook, Keep, KeepMask};
+pub use forward::{
+    merge_partials, segments, ForwardScan, PairForward, Segment, FORWARD_QUESTION_ROWS,
+    FORWARD_TEMPS, FORWARD_TEMP_VALUES, SEG_PAGES,
+};
 pub use groups::GroupSet;
 pub use held_merge::split_rows;
 pub use held_scan::{HeldScan, ScanAnswer, ScanReply};
@@ -77,8 +84,10 @@ use candle_nn::kv_cache::{
 use crate::persistence::streams::StreamId;
 
 use super::sig_v2::SIG_LAYERS;
+use super::three_phase::kstrip::k_page_bytes;
 use dedup::Dedup;
 use eviction::{index_cache_budget, index_cache_evictions, past_keep, preloads_on, Resident};
+use forward::K_HEADS;
 use lease::IndexLease;
 
 /// How long a cached scan index stays once no scan stores or reuses it — a
@@ -166,6 +175,8 @@ mod resident_turn;
 mod setup;
 #[cfg(test)]
 mod tests_arena;
+#[cfg(test)]
+mod tests_forward;
 #[cfg(test)]
 mod tests_lock_score;
 #[cfg(test)]

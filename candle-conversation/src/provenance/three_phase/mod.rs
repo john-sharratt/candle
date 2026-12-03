@@ -6,7 +6,11 @@
 //! - [`attn`]: attention summarised per run of keys, built by an online
 //!   softmax ([`exp_sum`] its vectorised exponential);
 //! - [`reverse`]: phase 2's section summaries from the reverse passes;
-//! - [`forward`]: phase 3, questions' Q against a section's stored keys;
+//! - [`forward`]: phase 3 on the host, questions' Q against a section's stored
+//!   keys at every signed layer — the offline harnesses' reference;
+//! - [`kstrip`]: phase 3's keys as the card holds them, Q2_K K pages, and
+//!   [`kstrip_cache`] the host's copies between calls;
+//! - [`card`]: what phase 3 on the card answers, read as summaries;
 //! - [`readings`]: the ways a pool of runs is read from its summaries;
 //! - [`formulas`]: the production formulas, one constant each;
 //! - [`place`]: what production places for one question, from its data;
@@ -14,10 +18,13 @@
 //!   formulas to be evaluated offline.
 
 pub mod attn;
+pub mod card;
 pub mod dump;
 pub mod exp_sum;
 pub mod formulas;
 pub mod forward;
+pub mod kstrip;
+pub mod kstrip_cache;
 pub mod place;
 pub mod readings;
 pub mod reverse;

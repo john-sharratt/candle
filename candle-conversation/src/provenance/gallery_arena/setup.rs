@@ -64,9 +64,13 @@ impl GalleryArena {
         (page_words(groups) * std::mem::size_of::<u64>()) as u64
     }
 
-    /// Bytes of the pages `rt` holds.
+    /// Bytes of the pages `rt` holds, its K pages included.
     pub(super) fn run_bytes(&self, rt: &ResidentTurn) -> u64 {
-        pages_for(rt.mask.kept()) as u64 * self.page_bytes_for(rt.groups)
+        let k = rt
+            .k_run
+            .as_ref()
+            .map_or(0, |k| k.slots.len() as u64 * k_page_bytes(K_HEADS) as u64);
+        pages_for(rt.mask.kept()) as u64 * self.page_bytes_for(rt.groups) + k
     }
 
     /// The device address of the arena's zero page, claimed and written on

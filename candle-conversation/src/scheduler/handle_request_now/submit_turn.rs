@@ -709,6 +709,29 @@ impl Scheduler {
                 true
             }
 
+            SchedulerRequest::ArenaForward {
+                pool,
+                strips,
+                queries,
+                q_rows,
+                pairs,
+                response_tx,
+            } => {
+                let reply = match self.gallery_arena.as_deref() {
+                    Some(arena) => {
+                        let turns: Vec<LockTurn<'_>> =
+                            pool.iter().map(HeldLockTurn::view).collect();
+                        let strips: Vec<&[u8]> = strips.iter().map(|s| s.as_slice()).collect();
+                        arena
+                            .forward_scan(&turns, &strips, &queries, &q_rows, &pairs)
+                            .map_err(|e| format!("{e:#}"))
+                    }
+                    None => Err("phase 3: this card has no gallery arena".to_string()),
+                };
+                let _ = response_tx.send(reply);
+                true
+            }
+
             SchedulerRequest::IngestSection {
                 sequence_id,
                 section_id,

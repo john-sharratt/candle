@@ -186,6 +186,7 @@ impl GalleryArena {
                 pinned: u32::from(pin),
                 holder,
                 groups,
+                k_run: None,
             },
         );
         Ok((addrs, run_id, groups, mask))

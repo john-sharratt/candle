@@ -11,10 +11,12 @@
 //! 2. **Phase 2**, the reverse passes over the sections of every shortlisted
 //!    file, every question's keys (int8 rows from its captured K) against them
 //!    in one scan: each section's summary over each of its readers' keys.
-//! 3. **Phase 3**, on the host, over the same sections: their stored keys at
-//!    the signed layers read off the log's owner
-//!    ([`Conversation::read_stored_chunks`]) and attended by every question
-//!    that reads them in one pass.
+//! 3. **Phase 3**, on the card, over the same sections (§9.11): each
+//!    section's L43 K pages — the host's copy (`three_phase::kstrip_cache`),
+//!    or its stored keys read off the log's owner
+//!    ([`Conversation::read_stored_chunks`]) and quantized to Q2_K — written
+//!    beside its signatures where the card holds none, and every (question,
+//!    section) pair attended in one launch.
 //!
 //! What production places is then computed from that data
 //! ([`crate::provenance::three_phase::place`]), and the data is the
@@ -22,6 +24,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Instant;
 
 use rayon::prelude::*;
@@ -30,14 +34,16 @@ use super::lock_ranking::{kb_depth, kb_file_path};
 use super::*;
 use crate::persistence::streams::StreamDecl;
 use crate::provenance::gallery_arena::{
-    HeldLockTurn, ReverseScan, LOCK_LAUNCH_ROWS, LOCK_QUESTION_ROWS,
+    ForwardScan, HeldLockTurn, ReverseScan, LOCK_LAUNCH_ROWS, LOCK_QUESTION_ROWS,
 };
 use crate::provenance::sig_v2::{active_params, live_rows, stored_probe, SigParams, SIG_LAYERS};
-use crate::provenance::three_phase::attn::{Attn, TEMPS};
+use crate::provenance::three_phase::attn::TEMPS;
+use crate::provenance::three_phase::card::pair_attn;
 use crate::provenance::three_phase::dump::{Dump, PoolSection, QuestionDump, SectionAttn};
-use crate::provenance::three_phase::forward::{
-    attend_section, chunks_per_layer, layer_chunks, layer_queries, Reader,
-};
+use crate::provenance::three_phase::formulas::FORWARD_LAYERS;
+use crate::provenance::three_phase::forward::{chunks_per_layer, layer_chunks, layer_queries};
+use crate::provenance::three_phase::kstrip::{kstrip_from_records, K_DIM};
+use crate::provenance::three_phase::kstrip_cache::kstrips;
 use crate::provenance::three_phase::place::{place, shortlist, Placement};
 use crate::provenance::three_phase::reverse::ReverseShape;
 use crate::provenance::ProbeBand;
@@ -68,6 +74,14 @@ pub struct SelectionTimings {
     pub lock_ms: f64,
     pub reverse_ms: f64,
     pub forward_ms: f64,
+    /// Of phase 3: its K pages found or built on the host, and the card's
+    /// launch, its K pages written included.
+    pub forward_keys_ms: f64,
+    pub forward_card_ms: f64,
+    /// Sections whose K pages phase 3 built on the host, and whose it wrote to
+    /// the card.
+    pub strips_built: usize,
+    pub k_written: usize,
     /// Sections phases 2 and 3 read: every section of every shortlisted file.
     pub sections: usize,
     pub tokens: usize,
@@ -319,67 +333,112 @@ impl ProbeCtx {
             .collect();
         timings.reverse_ms = t.elapsed().as_secs_f64() * 1e3;
 
-        // Phase 3: each section read once, attended by every question that
-        // reads it.
+        // Phase 3 on the card: every section's L43 K pages — the host's copy,
+        // or read off the log and quantized — then every (question, section)
+        // pair in one launch.
         let t = Instant::now();
-        let mut readers_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for (qi, sections) in read_by.iter().enumerate() {
-            for &s in sections {
-                readers_of.entry(s).or_default().push(qi);
-            }
+        let layer = FORWARD_LAYERS[0];
+        let kv_layer = params.capture[layer] as usize;
+        let nh = params.n_kv_head;
+        if params.head_dim != K_DIM {
+            return Err(fail(format!(
+                "selection probe: phase 3's K pages hold heads of {K_DIM} dims, not {}",
+                params.head_dim
+            )));
         }
-        let attended: Vec<(usize, Vec<(usize, Attn)>)> = union
+        let built = AtomicUsize::new(0);
+        let strips: Vec<Arc<Vec<u8>>> = union
             .par_iter()
-            .map(|&s| -> crate::Result<(usize, Vec<(usize, Attn)>)> {
-                let sid = pool[s].sid;
+            .map(|&s| -> crate::Result<Arc<Vec<u8>>> {
+                let turn = &pool[s];
+                let fingerprint = turn.window.fingerprint();
+                if let Some(strip) = kstrips().get(turn.sid, fingerprint) {
+                    return Ok(strip);
+                }
                 let tokens = dump.sections[s].tokens as usize;
+                if tokens == 0 {
+                    return Ok(Arc::new(Vec::new()));
+                }
                 let counts: Vec<u64> = self
                     .substrate
                     .read()
-                    .stream_of(sid)
+                    .stream_of(turn.sid)
                     .map(|e| e.chunks.values().map(|c| c.token_count).collect())
                     .unwrap_or_default();
                 let cpl = chunks_per_layer(&counts, tokens).ok_or_else(|| {
                     fail(format!(
                         "selection probe: stream {}'s chunks never cover its {tokens} tokens",
-                        sid.0
+                        turn.sid.0
                     ))
                 })?;
-                let layers = (0..SIG_LAYERS)
-                    .map(|l| {
-                        self.substrate
-                            .read_stored_chunks(sid, layer_chunks(params.capture[l] as usize, cpl))
-                    })
-                    .collect::<crate::Result<Vec<_>>>()?;
-                let who = &readers_of[&s];
-                let readers: Vec<Reader<'_>> = who
-                    .iter()
-                    .map(|&qi| Reader {
-                        queries: &caps[qi].queries,
-                        n: caps[qi].n,
-                    })
-                    .collect();
-                let attns = attend_section(
-                    &readers,
-                    &layers,
-                    tokens,
-                    params.n_kv_head,
-                    params.head_dim,
-                    &all_temps,
-                )
-                .map_err(ConversationError::Model)?;
-                Ok((s, who.iter().copied().zip(attns).collect()))
+                let records = self
+                    .substrate
+                    .read_stored_chunks(turn.sid, layer_chunks(kv_layer, cpl))?;
+                let strip =
+                    kstrip_from_records(&records, nh, tokens).map_err(ConversationError::Model)?;
+                built.fetch_add(1, Ordering::Relaxed);
+                Ok(kstrips().put(turn.sid, fingerprint, strip))
             })
             .collect::<crate::Result<_>>()?;
-        let mut forward: Vec<Vec<SectionAttn>> = vec![Vec::new(); caps.len()];
-        for (s, each) in attended {
-            for (qi, attn) in each {
-                forward[qi].push(SectionAttn {
-                    section: s as u32,
-                    attn,
-                });
+        timings.strips_built = built.into_inner();
+        timings.forward_keys_ms = t.elapsed().as_secs_f64() * 1e3;
+        // The questions' queries at the layer, `[row][head][dim]`.
+        let mut queries: Vec<f32> = Vec::with_capacity(counts.iter().sum::<usize>() * nh * K_DIM);
+        for c in &caps {
+            let at_layer = &c.queries[layer];
+            for i in 0..c.n {
+                for h in 0..nh {
+                    queries.extend_from_slice(&at_layer[(h * c.n + i) * K_DIM..][..K_DIM]);
+                }
             }
         }
+        let pairs: Vec<(usize, usize)> = read_by
+            .iter()
+            .enumerate()
+            .flat_map(|(qi, sections)| {
+                let turn_of = &turn_of;
+                sections.iter().map(move |&s| (qi, turn_of[&s]))
+            })
+            .collect();
+        let t_card = Instant::now();
+        let (tx, rx) = flume::bounded(1);
+        self.scheduler_tx
+            .send(SchedulerRequest::ArenaForward {
+                pool: union.iter().map(|&s| pool[s].clone()).collect(),
+                strips,
+                queries,
+                q_rows: counts.clone(),
+                pairs,
+                response_tx: tx,
+            })
+            .map_err(|_| ConversationError::SchedulerGone)?;
+        let scan: ForwardScan = replied(&rx)
+            .map_err(|_| ConversationError::SchedulerGone)?
+            .map_err(fail)?;
+        timings.forward_card_ms = t_card.elapsed().as_secs_f64() * 1e3;
+        timings.k_written = scan.k_written;
+        let mut answers = scan.pairs.iter();
+        let forward: Vec<Vec<SectionAttn>> = read_by
+            .iter()
+            .zip(&caps)
+            .map(|(sections, c)| {
+                sections
+                    .iter()
+                    .zip(answers.by_ref())
+                    .map(|(&s, pair)| SectionAttn {
+                        section: s as u32,
+                        attn: pair_attn(
+                            pair,
+                            c.n,
+                            nh,
+                            dump.sections[s].tokens as usize,
+                            layer,
+                            SIG_LAYERS,
+                        ),
+                    })
+                    .collect()
+            })
+            .collect();
         timings.forward_ms = t.elapsed().as_secs_f64() * 1e3;
 
         for (((q, c), l), (rev, fwd)) in questions

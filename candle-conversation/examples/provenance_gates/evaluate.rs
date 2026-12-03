@@ -13,7 +13,7 @@ use anyhow::Context;
 use candle_conversation::provenance::three_phase::attn::{Attn, TEMPS};
 use candle_conversation::provenance::three_phase::dump::{Dump, QuestionDump};
 use candle_conversation::provenance::three_phase::formulas::{
-    best_first, file_locks, fill, standardised, BUDGET, CUT_TAU,
+    best_first, file_locks, fill, standardised, BUDGET, CUT_TAU, FORWARD_TEMP,
 };
 use candle_conversation::provenance::three_phase::place::{by_file, file_tokens, place, Placement};
 use candle_conversation::provenance::three_phase::readings::{aggregate, standardise_tokens, Kind};
@@ -272,8 +272,32 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
         .zip(&placements)
         .map(|(q, p)| merged(&dump, q, &p.kept))
         .collect();
+    // The layer-heads phase 3 filled: the card's dump holds L43's alone, and a
+    // reading over a layer-head left empty ranks by ties, not attention.
+    let lh_count = dump
+        .questions
+        .iter()
+        .flat_map(|q| &q.forward)
+        .map(|s| s.attn.lh)
+        .max()
+        .unwrap_or(0);
+    let held: Vec<bool> = (0..lh_count)
+        .map(|lh| {
+            dump.questions
+                .iter()
+                .flat_map(|q| &q.forward)
+                .any(|s| (0..s.attn.n).any(|i| s.attn.max_at(lh, i).is_finite()))
+        })
+        .collect();
+    let set_held = |set: usize| {
+        LAYER_SETS[set]
+            .1
+            .iter()
+            .all(|&lh| held.get(lh) == Some(&true))
+    };
     let mut orders: Vec<Order> = ForwardReading::all()
         .into_iter()
+        .filter(|r| set_held(r.layers))
         .map(|r| {
             let mut ranks = Vec::new();
             let mut by_tokens = vec![(0, 0, 0); TOKEN_BUDGETS.len()];
@@ -355,13 +379,20 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
         }
     }
     // Each layer set alone: production's formula on it, and its best reading.
-    println!("\nphase 3 by layer set: production's formula (per-key x16 mean) on it, and its best");
+    println!(
+        "\nphase 3 by layer set: production's formula (per-key x{} mean) on it, and its best",
+        TEMPS[FORWARD_TEMP]
+    );
     println!("  layers   reading                       top1  MRR    placed in {BUDGET}   ranks");
     let budget = TOKEN_BUDGETS.len() - 1;
     for (li, (set, _)) in LAYER_SETS.iter().enumerate() {
+        if !set_held(li) {
+            println!("  {set:<7}  (not in this dump)");
+            continue;
+        }
         let formula = orders.iter().find(|o| {
             let r = &o.reading;
-            r.layers == li && r.kind == Kind::PerKey && r.temp == 4 && r.agg == 0 && !r.z
+            r.layers == li && r.kind == Kind::PerKey && r.temp == FORWARD_TEMP && r.agg == 0 && !r.z
         });
         // `orders` is best first, so the set's first is its best.
         let best = orders.iter().find(|o| o.reading.layers == li);

@@ -26,10 +26,11 @@ pub const SHORTLIST: usize = 100;
 pub const REVERSE_TEMP: usize = 2;
 /// Phase 2's cut, in standard deviations across the shortlist.
 pub const CUT_TAU: f32 = 1.0;
-/// Phase 3's temperature, ×16.
-pub const FORWARD_TEMP: usize = 4;
-/// Phase 3's signed layers, L43 and L47 (indices into the signed layers).
-pub const FORWARD_LAYERS: [usize; 2] = [1, 2];
+/// Phase 3's temperature, ×8: the best on Q2_K keys (§9.11).
+pub const FORWARD_TEMP: usize = 3;
+/// Phase 3's signed layer, L43 (an index into the signed layers): the one the
+/// card's K pages hold.
+pub const FORWARD_LAYERS: [usize; 1] = [1];
 /// Tokens the files range places: what is left of the range's 114,688 past
 /// the seed's half.
 pub const BUDGET: usize = 57_344;
@@ -192,10 +193,11 @@ mod tests {
         assert_eq!(cut(&z, CUT_TAU), vec![3]);
     }
 
-    /// **The forward layers are L43 and L47's heads.**
+    /// **The forward layer is L43's heads**, and layer sets read in order.
     #[test]
     fn the_forward_layer_heads() {
-        assert_eq!(layer_heads(&FORWARD_LAYERS, 2), vec![2, 3, 4, 5]);
+        assert_eq!(layer_heads(&FORWARD_LAYERS, 2), vec![2, 3]);
+        assert_eq!(layer_heads(&[1, 2], 2), vec![2, 3, 4, 5]);
     }
 
     /// **A budget takes files in order, passing over one too large for what

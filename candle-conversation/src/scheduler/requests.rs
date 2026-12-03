@@ -324,6 +324,20 @@ pub(crate) enum SchedulerRequest {
         response_tx: Sender<Result<ReverseScan, String>>,
     },
 
+    /// Phase 3 on the card ([`GalleryArena::forward_scan`]): every pair
+    /// `(question, turn)` of `pairs`, the question's rows of `queries`
+    /// (`[row][head][256]`, `q_rows` a question) against the turn's L43 K
+    /// pages, written from `strips` where the card holds none, the pool made
+    /// resident whole. The error crosses the thread as its text.
+    ArenaForward {
+        pool: Vec<HeldLockTurn>,
+        strips: Vec<Arc<Vec<u8>>>,
+        queries: Vec<f32>,
+        q_rows: Vec<usize>,
+        pairs: Vec<(usize, usize)>,
+        response_tx: Sender<Result<ForwardScan, String>>,
+    },
+
     /// Ingest a substrate section: fresh slot in, sealed section out.
     ///
     /// Synchronously prefills `tokens` into `sequence_id` (which must
@@ -838,6 +852,7 @@ impl SchedulerRequest {
             Self::ArenaGroups { .. } => "req:arena_groups",
             Self::ArenaLockScore { .. } => "req:arena_lock_score",
             Self::ArenaReverse { .. } => "req:arena_reverse",
+            Self::ArenaForward { .. } => "req:arena_forward",
             Self::IngestSection { .. } => "req:ingest_section",
             Self::InstallRecurrentState { .. } => "req:install_recurrent_state",
             Self::DescribeAtSeal { .. } => "req:describe_at_seal",

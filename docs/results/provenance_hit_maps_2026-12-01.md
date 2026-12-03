@@ -1073,6 +1073,58 @@ files, 3.02 M tokens:
   57,344 tokens, every question's file order the same. Phase 2 (reverse attention, 690 sections
   against 617 keys) is still on the host, 23.8 s.
 
+### 7.9 Phase 3 on the card: one layer, Q2_K keys (2026-12-03/04)
+
+**The selection probe** (`POST /v1/substrate/zend/selection-probe`, `docs/provenance_selection_v2.md`
+§9.10) runs the three phases on the daemon's own path and returns every phase's raw data. Phases
+1 and 2 ran on the card and phase 3 on the host, over the stored keys at every signed layer.
+Production placed 14 of 16. e01 was lost at phase 1: its lock rank moves between captures,
+because 2–3% of a question's signs differ from one capture to the next. e16 was lost at phase 2's
+cut.
+
+**One layer is enough.** `evaluate`'s table by layer set showed L43 (signed layer 1) alone placing
+14 of 16 within 57,344 tokens, as L43 + L47 did.
+
+**Q2_K is enough** (`provenance_gates requant`: the dump's kept files, their stored L43 and L47
+keys requantized per (token, head) row and read per key at ×1 to ×16). At Q2_K, L43 holds the
+ranking at **×8: top 1 11, MRR 0.745, 14 of 16 placed**. Bare signs (1.5 bits) fall to 10 top 1
+at ×4. The coarser the keys, the lower the temperature they read best at.
+
+**On the card** (§9.11 of the design): each section's L43 K as Q2_K K pages beside its
+signature pages, 5,376 B for every 32 tokens, and `prov_forward_q2k.cu` over every (question,
+section) pair in one launch. The 16 questions on BlackWorld, the depth-2 pool (858 sections, 392
+files, 3.13 M tokens), 710 sections (3.07 M tokens) read by phase 3:
+
+| Phase 3 | First call | Next call |
+|---|---|---|
+| K pages found or built on the host | 5.18 s (710 built: read off the log, decoded, quantized) | 0.11 s (13 built, the pool's ingest moving) |
+| The card: K pages written, launch, partials back | 1.24 s (710 sections' K pages written, 512 MB) | 0.16 s (13 written) |
+| **Phase 3 in all** | 6.44 s | **0.29 s** |
+
+The host path before it took 0.5 s for the chosen reading, and 1.9 s of that was the keys' read
+off the log.
+
+**The answer is the requant harness's, exactly.** `evaluate` recomputes all 16 placements from the
+dump and they match the daemon's. Phase 3 reads `per-key x8 L1 mean` at **top 1 11, MRR 0.745,
+14 of 16 placed within 57,344 tokens**, the same figures `requant` gave for Q2_K on the host.
+Production places 14 of 16, the same as the host path: e01 is lost at phase 1 (lock rank 135),
+e16 at phase 2's cut (lock rank 60, shortlisted, not kept). Every question the cut keeps the
+answer for is placed. Other temperatures on the same data:
+
+| Reading on L43 Q2_K | top 1 | top 3 | MRR | placed in 57,344 |
+|---|---|---|---|---|
+| per-key ×4 mean | 10 | 14 | 0.740 | 14 of 16 |
+| **per-key ×8 mean** (production) | **11** | 12 | **0.745** | **14 of 16** |
+| per-key ×16 mean | 10 | 12 | 0.701 | 14 of 16 |
+
+**Run to run.** Four runs over two builds placed 14 of 16 every time, losing e01 at phase 1 and
+e16 at the cut each time. The final build's second run, after the group sums were taken from the
+half query, read ×8 at top 1 10, MRR 0.712, and ×4 at 11, MRR 0.771. A question's captured signs
+differ by 2–3% from one capture to the next, so the kept files differ, and ×4 and ×8 trade places
+within that spread. Phase 3 there: 0.22 s warm (0.04 s of keys, 0.16 s on the card). After a
+restart the host cache is empty, so the first call takes 5.1 s (4.8 s of keys, 0.22 s on the
+card, all 709 sections' K pages written).
+
 ## 8. Reproduction
 
 The version-1 commands below were removed with the version-2 switch (`d1b906b13`), with the
@@ -1127,6 +1179,17 @@ cargo run -p candle-conversation --release --example provenance_gates -- \
 cargo run -p candle-conversation --release --example provenance_gates -- \
   qk-bench target/provenance-sample/captured-v2-now \
   zend/examples/dependency_battery/battery_depth2.yaml D:/prog 2
+# §7.9: the three phases on the daemon's path, phase 3 on the card, then the dump evaluated
+cargo run -p candle-conversation --release --example provenance_gates -- \
+  selection-probe target/provenance-sample/sel.tpd \
+  zend/examples/dependency_battery/battery_depth2.yaml 2 \
+  --daemon http://192.168.1.2:8081 --node 8f493d302853e184
+cargo run -p candle-conversation --release --example provenance_gates -- \
+  evaluate target/provenance-sample/sel.tpd
+# §7.9: the phase-3 kernel alone, synthetic pages checked against a host reference
+nvcc -O3 -std=c++17 -arch=sm_120 -o target/microbench/prov_forward_bench.exe \
+  candle-kernels/microbench/prov_forward_bench.cu
+target/microbench/prov_forward_bench.exe 16 40 50 8192 20
 ```
 
 `attend` prints each question's best readings and the files above the answer, then each query's

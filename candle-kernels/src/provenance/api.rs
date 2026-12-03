@@ -171,4 +171,42 @@ extern "C" {
         out_score: *mut u32,
         stream: *mut c_void,
     ) -> i32;
+
+    /// Phase 3, forward attention on Q2_K K pages (`prov_forward_q2k.cu`,
+    /// docs/provenance_selection_v2.md §9.11): each segment's partial online
+    /// softmax, per head and query row.
+    ///
+    /// - `k_pages`: device, a flat table of K page addresses (5,376 B each for
+    ///   two heads: `[head][token]` of 84-byte Q2_K blocks).
+    /// - `queries`: device, `[row][head][256]` f32, `row_stride` floats a row;
+    ///   `q_row0`, `q_rows`: device, each question's first row and rows, at
+    ///   most `max_rows` (≤ 128).
+    /// - `seg_q`, `seg_page0`, `seg_pages`, `seg_tokens`: device, each
+    ///   segment's question, first table entry, pages and tokens.
+    /// - `scale`: the logit's scale, `1 / √256`.
+    /// - `out`: device, `n_segs × n_heads × 128 × 6` f32 — per (segment, head,
+    ///   row) the largest scaled logit, then `Σ exp(T (x − max))` at each
+    ///   temperature `T` = 1, 2, 4, 8, 16 (fixed: the kernel takes one
+    ///   exponential a logit and squares it); rows past a question's are left
+    ///   as they were. The query goes in at half precision, about 10⁻³ logits.
+    ///
+    /// Returns 0 on launch, 1 when the shape cannot run, or a negated
+    /// cudaError.
+    pub fn run_prov_forward_q2k(
+        k_pages: *const u64,
+        queries: *const f32,
+        row_stride: i32,
+        q_row0: *const i32,
+        q_rows: *const i32,
+        max_rows: i32,
+        seg_q: *const i32,
+        seg_page0: *const i32,
+        seg_pages: *const i32,
+        seg_tokens: *const i32,
+        n_segs: i32,
+        n_heads: i32,
+        scale: f32,
+        out: *mut f32,
+        stream: *mut c_void,
+    ) -> i32;
 }

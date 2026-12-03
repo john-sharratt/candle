@@ -50,6 +50,10 @@ pub(super) struct ResidentTurn {
     /// The fold groups its pages hold — the union of what its reads weigh
     /// (`docs/gallery_residency.md` §4).
     pub(super) groups: GroupSet,
+    /// Its K pages, once phase 3 has written them
+    /// (`docs/provenance_selection_v2.md` §9.11): page `i` the L43 K of the
+    /// turn's tokens `32 i ..` in Q2_K. They go with the turn.
+    pub(super) k_run: Option<PageRun>,
 }
 
 impl ResidentTurn {

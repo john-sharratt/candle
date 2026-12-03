@@ -410,7 +410,7 @@ unmeasured. Measuring them is the first job once the version-2 signatures exist 
   (centroid or `sign(K)` popcount, 0.06–0.24% of keys read, no loss). It is a fallback because
   it reads the pool's K from disk.
 
-### 6.6 Phase 3: forward attention over what the cut keeps, on the host
+### 6.6 Phase 3: forward attention over what the cut keeps
 
 Phase 2's cut leaves a handful of files a question (hit maps §7.7: 7–13). Phase 3 orders them for
 the projection's budget by **forward attention**: the question's raw Q attending to their stored
@@ -421,10 +421,11 @@ answer first on 14 of 16 (hit maps §7.1) — and here it reads only the survivo
 forward): per-key ×16 on L43 + L47, the question's tokens averaged, puts the answer first on 12
 and within a 57,344-token budget on 15 of 16; the miss is the one the cut dropped.
 
-**Where it runs: the host.** The keys are not resident — the gallery holds signatures, not K — so
-the cost of forward attention is moving keys, not multiplying them. On the host the keys are
-read where they lie, as stored, and the arithmetic is small: one question's tokens against a
-section's keys at two layers.
+**Where it runs: the card, over keys made resident for it (§9.11).** Production reads one layer,
+L43, its keys requantized to Q2_K and held beside the signatures. The host path below reads the
+stored keys at every signed layer where they lie; it is the offline harnesses' reference
+(`provenance_gates lock-reverse`, `qk-bench`, `requant`), the measurements below are its own, and
+it is what established that one Q2_K layer suffices.
 
 **From the stored codes, a chunk at a time in cache.** A quantized K band is channel-oriented: a
 32-element block per rank holds that rank's 32 tokens under one scale `d_r` (and a minimum `m_r`
@@ -760,7 +761,7 @@ files.
 |---|---|
 | 1 | the lock (§5.4), sum θ 1; a file its best section; the best **100** files a question |
 | 2 | reverse attention (§6), `lse ×4`, the question's keys' densities averaged, a file its best section, the layer-heads averaged, z across the shortlist, **cut at τ 1** |
-| 3 | forward attention (§6.6) over the survivors, `per-key ×16` on L43 and L47, the question's tokens averaged; files placed in that order into **57,344 tokens**, a file too large for what remains passed over |
+| 3 | forward attention (§6.6, §9.11) over the survivors, `per-key ×8` on L43's Q2_K keys, the question's tokens averaged; files placed in that order into **57,344 tokens**, a file too large for what remains passed over |
 
 **Where each phase runs.**
 - Phase 1: the lock kernel on the resident gallery (§5.6), every pool section scored.
@@ -768,12 +769,12 @@ files.
   as probe rows (int8 with a scale a head, from the captured K as `prov_probe_rows` makes them),
   the sections of the union of the shortlists as cases. One max pass, then one exp-sum pass at
   each of the 5 temperatures.
-- Phase 3: on the host, in the daemon, over **every section of each question's 100 shortlisted
-  files**, not only the survivors, so the dump can serve any cut. The stored K chunk records of
-  L43 and L47 are read as `vfs_events` and `blob` read: the owner makes one short call to say
-  where they are, the reads run on the caller's thread through the sealed reader, and the owner
-  reads only what maintenance moved in between. The logits come from the stored codes
-  (`cold_key_logits_into`), summed per chunk into an online softmax.
+- Phase 3: on the card (§9.11), over **every section of each question's 100 shortlisted files**,
+  not only the survivors, so the dump can serve any cut. Each section's L43 K pages come from the
+  host's cache, or from its stored K chunk records of L43, read as `vfs_events` and `blob` read
+  (the owner makes one short call to say where they are, the reads run on the caller's thread
+  through the sealed reader, and the owner reads only what maintenance moved in between),
+  decoded and quantized to Q2_K. One launch takes every (question, section) pair.
 
 **The dump** (`provenance::three_phase::dump`, little-endian, versioned) holds, per question:
 - its id, its answer files, its token count;
@@ -781,7 +782,9 @@ files.
 - phase 2: for every section of its shortlist, at each of its keys and each layer-head, the
   largest logit and the log-sum-exp at the 5 temperatures, and the section's token count;
 - phase 3: for every section of its shortlist, at each of its query tokens and each layer-head,
-  the largest logit and the log-sum-exp at the 5 temperatures, and the section's token count;
+  the largest logit and the log-sum-exp at the 5 temperatures, and the section's token count —
+  L43's two heads filled from the card, the other layer-heads empty (the host reference over
+  every signed layer is `provenance_gates lock-reverse`);
 - what production placed, file by file, with its tokens.
 
 A file's figures are its sections' merged (a log-sum-exp of log-sum-exps, a max of maxes), so a
@@ -801,6 +804,79 @@ to the bit, the exp-sums to 10⁻⁴, `gallery_arena::tests_reverse`). Phase 2's
 the float keys of the host path are compared end to end: `provenance_gates lock-reverse` runs
 the three phases on the host from the same questions' captures, and its cut and placement are
 set beside `evaluate`'s.
+
+### 9.11 Phase 3 on the card: Q2_K keys beside the signatures
+
+Phase 3 reads one layer, **L43**, its K requantized to **Q2_K** (hit maps §7.9: one late layer
+places every answer phase 3 can reach, and Q2_K places them as the stored keys do, at a
+temperature of ×8 rather than ×16).
+
+**The K pages.** A resident turn holds, beside its signature pages, a run of K pages of the same
+count: K page `i` holds the L43 K of signature page `i`'s 32 tokens, `[head][token]` of one Q2_K
+block (256 values, 84 B: 16 scale bytes, 64 code bytes, `d`, `dmin`) — **5,376 B a page, fixed**,
+a partial last page zero past its tokens. They are slots of the gallery's own slot arenas and
+live and die with the turn: a turn replaced or evicted drops its K pages. They count in the
+turn's resident bytes, which the keep trade weighs at its next pass; like the signature pages a
+scan uploads (`scan_ensure_all`), a launch's K pages are claimed without making room first. A compaction packs them as it packs signature pages, in their own size class: a K page's
+bytes are codes and scales, and phase 3 takes its address afresh under each launch's pin
+(`gallery_arena::tests_forward`: K pages moved by a pass, every answer unchanged to the bit).
+
+**Where the K comes from.** The stored chunks hold K in their own formats, so a section's L43 K is
+read from the log (`Conversation::read_stored_chunks`, off the log's owner), decoded, quantized
+to Q2_K per (token, head) row and laid as K pages on the host (`three_phase::kstrip`). The bytes
+are kept in a host cache (`three_phase::kstrip_cache`, 2 GiB, least recently used out) keyed by
+the section's stream and its signature window's fingerprint, and written into the turn's K pages
+the first time phase 3 reads it resident.
+
+**The kernel** (`prov_forward_q2k.cu`): one launch for every (question, section) pair, the pairs
+cut into segments of at most 32 pages. A CTA takes one segment and one head; each of its warps
+takes 16 of the question's query rows and works alone.
+
+- **The logits on the codes.** A Q2_K value of scale group `g` (16 values) is
+  `d (s_g & 15) c − dmin (s_g >> 4)`, so `q · k = Σ_g d (s_g & 15) Σ_{l∈g} q_l c_l −
+  Σ_g dmin (s_g >> 4) S_g`, `S_g` the query's group sum. The tensor cores take each group's
+  `Σ q c` as one `mma.m16n8k16` k-step (f16 operands, f32 accumulation), and each product is
+  scaled by its token's `d (s & 15)` less its dmin term in f32 as it is added. The codes go in
+  exactly: the half bit pattern `c` is the subnormal `c · 2⁻²⁴`, so two bytes are spread to a
+  half2 and masked, no conversion, and the 2²⁴ is folded into the scale. Nothing of K is
+  rounded but its own quantisation; **the query is rounded to half**, which moves a logit by at
+  most `2⁻¹¹ Σ |q| |k|` scaled — about 10⁻³ logits at the magnitudes measured.
+- **Registers carry the work.** A warp's 16 query rows are its MMA A fragments, loaded once; a
+  lane's code bytes for a token are the same for every group of one byte column, only the
+  shift differing; a row's 32 logits of a page lie across a quad's four lanes, so the softmax
+  reads the accumulators where they are. Shared memory holds a warp's page scales and row group
+  sums, and its next page slice, copied in by `cp.async` while the current one is read.
+- **The temperatures are fixed, ×1, ×2, ×4, ×8, ×16**: one exponential a logit, squared for
+  each next temperature.
+- Each CTA writes its segment's partial — the largest scaled logit and a sum a temperature for
+  each (row, head) — and the host merges a pair's segments by log-sum-exp. The page table is a
+  flat list of K page addresses with each segment's first entry and page count, so the work
+  scales with the pages read and nothing else.
+
+**Measured** (`microbench/prov_forward_bench.cu`, BlackWorld sm_120, 16 questions × 40 query rows
+× 50 sections × 8,192 tokens, 6,400 segments): **3.87 ms**, 1.70 G pair-tokens/s, 35 T MAC/s,
+every sampled log-sum-exp within 1.2·10⁻³ logits of the host's. The steps that got it there:
+
+| Version | ms |
+|---|---|
+| scalar, K widened per value | 222 |
+| WMMA on K widened to half (3.4·10⁻³ off: K rounded) | 6.9 |
+| `mma` on the codes, query in two halves, 64 rows a CTA in shared memory | 30 |
+| registers: A fragments and accumulators, query in one half | 15.8 |
+| codes as half subnormals, no conversion | 7.4 |
+| `cp.async` double-buffered page slices | 6.2 |
+| dynamic shared memory, exponentials by squaring, groups outermost | 5.2 |
+| 168 registers a thread: three CTAs an SM | 3.73 |
+| the group sums from the half query, so the bound holds exactly | **3.87** |
+
+At four CTAs an SM (128 registers) the spills cost more than the occupancy gains (4.7 ms). 12
+rows a question take 1.4 ms, 128 rows 10.5 ms.
+
+**On the battery** (hit maps §7.9): the 16 depth-2 questions, 710 sections and 3.07 M tokens read
+by phase 3. With every K page already built and resident, phase 3 takes 0.29 s against the host
+path's 0.5 s. A cold first call takes 6.4 s, almost all of it reading the keys off the log and
+quantizing them. Production places 14 of 16, as on the host, and the figures equal the host
+requant harness's for Q2_K at ×8.
 
 ## 10. Measuring and sweeping
 

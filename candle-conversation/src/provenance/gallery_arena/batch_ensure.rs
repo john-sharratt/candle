@@ -294,6 +294,7 @@ impl GalleryArena {
                     pinned: 1,
                     holder: t.held.holder,
                     groups: t.held.groups,
+                    k_run: None,
                 },
             );
             out[t.at] = Some(Ensured {

@@ -1,8 +1,8 @@
 //! `POST /v1/substrate/zend/selection-probe` — questions run through the three
 //! phases of selection on this member's real path
-//! (`docs/provenance_selection_v2.md` §9.10): the lock and reverse attention on
-//! its card over the resident pool, forward attention on its host from the
-//! stored keys. Answers the selection-probe dump
+//! (`docs/provenance_selection_v2.md` §9.10, §9.11): the lock, reverse
+//! attention and forward attention on its card over the resident pool, the
+//! last over the sections' L43 K pages. Answers the selection-probe dump
 //! (`candle_conversation::provenance::three_phase::dump`), binary: every
 //! phase's data and what production placed for each question. What each step
 //! cost is in the `x-selection-timings` header. Writes nothing.
@@ -50,6 +50,10 @@ pub struct SelectionTimingsView {
     pub lock_ms: f64,
     pub reverse_ms: f64,
     pub forward_ms: f64,
+    pub forward_keys_ms: f64,
+    pub forward_card_ms: f64,
+    pub strips_built: usize,
+    pub k_written: usize,
     pub sections: usize,
     pub tokens: usize,
 }
@@ -67,7 +71,7 @@ pub async fn selection_probe(
     State(session): State<Arc<ZendSession>>,
     Json(req): Json<SelectionProbeReq>,
 ) -> Response {
-    // Real GPU prefills, two launches over the pool, then the host's pass.
+    // Real GPU prefills, then three launches over the pool.
     match off_runtime(move || session.substrate_selection_probe(req)).await {
         Err(code) => code.into_response(),
         Ok(None) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
