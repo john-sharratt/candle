@@ -30,7 +30,7 @@ use crate::battery::read_questions;
 use crate::captured::read_captured;
 use crate::key_reads::{cold_view, read_signed_records, section_streams};
 use crate::lock_score::depth;
-use crate::queries::raw_rows;
+use crate::queries::{layer_queries, raw_rows};
 
 /// The signed layers phase 3 reads: L43 and L47.
 const LAYERS: [usize; 2] = [1, 2];
@@ -40,19 +40,6 @@ const COMPARED: usize = 40;
 
 /// One section's records at each of [`LAYERS`].
 type Records = Vec<Vec<(ChunkPayload, u64)>>;
-
-/// The queries at signed layer `l`, `[head][query][dim]`, from `rows`
-/// (`[query][lh][dim]`).
-fn layer_queries(rows: &[f32], n_q: usize, l: usize) -> Vec<f32> {
-    let mut out = Vec::with_capacity(N_KV_HEAD * n_q * HEAD_DIM);
-    for h in 0..N_KV_HEAD {
-        for i in 0..n_q {
-            let at = (i * LH + l * N_KV_HEAD + h) * HEAD_DIM;
-            out.extend_from_slice(&rows[at..at + HEAD_DIM]);
-        }
-    }
-    out
-}
 
 /// One section's logits at one layer, decoded: `[head][query][token]`.
 fn decoded(records: &[(ChunkPayload, u64)], q: &[f32], n_q: usize) -> anyhow::Result<Vec<f32>> {
@@ -225,24 +212,4 @@ pub fn run(
         "the two paths' logits over {COMPARED} sections: worst relative difference {worst:.2e}"
     );
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// **A layer's queries come out head by head, query by query**: two
-    /// queries' rows `[query][lh][dim]`, layer 1 is lh 2 and 3.
-    #[test]
-    fn a_layers_queries_come_out_head_by_head() {
-        let rows: Vec<f32> = (0..2 * LH * HEAD_DIM).map(|v| v as f32).collect();
-        let q = layer_queries(&rows, 2, 1);
-        assert_eq!(q.len(), N_KV_HEAD * 2 * HEAD_DIM);
-        // Head 0, query 0: lh 2 of query 0.
-        assert_eq!(q[0], (2 * HEAD_DIM) as f32);
-        // Head 0, query 1: lh 2 of query 1.
-        assert_eq!(q[HEAD_DIM], ((LH + 2) * HEAD_DIM) as f32);
-        // Head 1, query 0: lh 3 of query 0.
-        assert_eq!(q[2 * HEAD_DIM], (3 * HEAD_DIM) as f32);
-    }
 }

@@ -362,9 +362,11 @@ pub fn run(
             n_keys,
         );
         let z = standardised(&scores);
+        let (rows, n) = raw_queries(captured, &q.question.id, &params)?;
         kept.push(Kept {
             id: q.question.id.clone(),
-            queries: raw_queries(captured, &q.question.id, &params)?,
+            rows,
+            n,
             answers: q.question.files.iter().map(|f| kb_path(f)).collect(),
             files: (0..list.len())
                 .filter(|&f| z[f] >= CUT_TAU)

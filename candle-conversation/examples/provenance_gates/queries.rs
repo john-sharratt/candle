@@ -61,10 +61,38 @@ pub fn signature_rows(records: &[SigRecord], params: &SigParams) -> Vec<f32> {
     rows
 }
 
+/// Signed layer `l`'s queries, `[head][query][dim]`, from `rows`
+/// (`[query][layer-head][dim]`): what `cold_key_logits` takes.
+pub fn layer_queries(rows: &[f32], n_q: usize, l: usize) -> Vec<f32> {
+    let mut out = Vec::with_capacity(N_KV_HEAD * n_q * HEAD_DIM);
+    for h in 0..N_KV_HEAD {
+        for i in 0..n_q {
+            let at = (i * LH + l * N_KV_HEAD + h) * HEAD_DIM;
+            out.extend_from_slice(&rows[at..at + HEAD_DIM]);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use candle_conversation::provenance::sig_v2::fixtures::{seeded_q, seeded_record};
+
+    /// **A layer's queries come out head by head, query by query**: two
+    /// queries' rows `[query][lh][dim]`, layer 1 is lh 2 and 3.
+    #[test]
+    fn a_layers_queries_come_out_head_by_head() {
+        let rows: Vec<f32> = (0..2 * LH * HEAD_DIM).map(|v| v as f32).collect();
+        let q = layer_queries(&rows, 2, 1);
+        assert_eq!(q.len(), N_KV_HEAD * 2 * HEAD_DIM);
+        // Head 0, query 0: lh 2 of query 0.
+        assert_eq!(q[0], (2 * HEAD_DIM) as f32);
+        // Head 0, query 1: lh 2 of query 1.
+        assert_eq!(q[HEAD_DIM], ((LH + 2) * HEAD_DIM) as f32);
+        // Head 1, query 0: lh 3 of query 0.
+        assert_eq!(q[2 * HEAD_DIM], (3 * HEAD_DIM) as f32);
+    }
     use candle_conversation::provenance::sig_v2::models::qwen4exp;
 
     /// **A rebuilt signature points where its Q does**: at every signed

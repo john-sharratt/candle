@@ -4,6 +4,10 @@
 //! Each question's raw Q attends to every stored key of the files phase 2
 //! kept for it — a handful of files, so their keys are read from the log —
 //! under every forward reading (`crate::readings`), the survivors the pool.
+//! The keys are never decoded: each chunk's logits come from its stored codes
+//! with the block's scale folded into the query (`cold_key_logits`,
+//! `docs/provenance_selection_v2.md` §6.6).
+//!
 //! The survivors are taken in that order into a budget: a number of files, or
 //! a number of tokens, each file costing its sections' tokens, a file too
 //! large for what remains passed over for the next. The answer counts as
@@ -13,17 +17,46 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 use std::time::Instant;
 
+use candle_conversation::persistence::record::ChunkPayload;
 use candle_conversation::persistence::SubstratePersistence;
-use candle_conversation::provenance::sig_v2::SigParams;
+use candle_conversation::provenance::sig_v2::{SigParams, SIG_LAYERS};
 use candle_conversation::substrate::Substrate;
+use candle_nn::kv_cache::cold_key_logits;
 use rayon::prelude::*;
 
-use crate::attention::{attend, FileAttn, Keys, Queries};
+use crate::attention::{AttnAcc, FileAttn, HEAD_DIM, N_KV_HEAD};
 use crate::captured::read_captured;
-use crate::key_reads::{read_signed_keys, SectionStream};
-use crate::queries::raw_rows;
+use crate::key_reads::{cold_view, read_signed_records, SectionStream};
+use crate::queries::{layer_queries, raw_rows};
 use crate::readings::{answer_rank, Reading};
 use crate::summary::Record;
+
+/// One section's stored chunk records at every signed layer, each with its
+/// tokens: `[layer]` of records in token order.
+type SectionRecords = Vec<Vec<(ChunkPayload, u64)>>;
+
+/// The raw Q `rows` (`[query][layer-head][dim]`, `n` queries) against every
+/// stored key of a file's `sections`, from the stored codes.
+fn attend_stored(rows: &[f32], n: usize, sections: &[&SectionRecords]) -> anyhow::Result<FileAttn> {
+    let mut acc = AttnAcc::new(n);
+    let queries: Vec<Vec<f32>> = (0..SIG_LAYERS).map(|l| layer_queries(rows, n, l)).collect();
+    for layers in sections {
+        acc.keys(layers[0].iter().map(|(_, c)| *c as usize).sum());
+        for (l, records) in layers.iter().enumerate() {
+            for (p, count) in records {
+                let c = *count as usize;
+                let x =
+                    cold_key_logits(&cold_view(p, *count), N_KV_HEAD, HEAD_DIM, &queries[l], n)?;
+                for h in 0..N_KV_HEAD {
+                    for i in 0..n {
+                        acc.add(l * N_KV_HEAD + h, i, &x[(h * n + i) * c..][..c]);
+                    }
+                }
+            }
+        }
+    }
+    Ok(acc.finish())
+}
 
 /// File budgets.
 const FILE_BUDGETS: [usize; 4] = [1, 2, 3, 5];
@@ -56,19 +89,21 @@ pub fn fill(order: &[usize], tokens: &[usize], files: usize, limit: usize) -> Ve
     taken
 }
 
-/// One question's phase-3 inputs: its raw Q, its answers, and the files phase
-/// 2 kept for it.
+/// One question's phase-3 inputs: its raw Q (`[query][layer-head][dim]`, `n`
+/// queries), its answers, and the files phase 2 kept for it.
 pub struct Kept<'a> {
     pub id: String,
-    pub queries: Queries,
+    pub rows: Vec<f32>,
+    pub n: usize,
     pub answers: HashSet<String>,
     pub files: Vec<&'a str>,
 }
 
-/// The raw Q of `dir`'s capture of question `id`.
-pub fn raw_queries(dir: &Path, id: &str, params: &SigParams) -> anyhow::Result<Queries> {
+/// The raw Q of `dir`'s capture of question `id`, `[query][layer-head][dim]`,
+/// and its query count.
+pub fn raw_queries(dir: &Path, id: &str, params: &SigParams) -> anyhow::Result<(Vec<f32>, usize)> {
     let (band, n) = read_captured(dir, id)?.ok_or_else(|| anyhow::anyhow!("{id}: not captured"))?;
-    Ok(Queries::new(&raw_rows(&band, params, 0..n)?, n)?)
+    Ok((raw_rows(&band, params, 0..n)?, n))
 }
 
 pub fn run(
@@ -79,21 +114,24 @@ pub fn run(
     files: &BTreeMap<&str, Vec<usize>>,
     kept: &[Kept<'_>],
 ) -> anyhow::Result<()> {
-    // Every kept file's keys, read once.
+    // Every kept file's stored records, read once, undecoded.
     let t = Instant::now();
     let wanted: BTreeSet<&str> = kept.iter().flat_map(|k| k.files.iter().copied()).collect();
     let mut buf = Vec::new();
-    let mut keys: BTreeMap<&str, Vec<Keys>> = BTreeMap::new();
+    let mut stored: BTreeMap<&str, Vec<SectionRecords>> = BTreeMap::new();
     let mut read = 0usize;
     for &path in &wanted {
-        let mut file_keys = Vec::new();
+        let mut file_records = Vec::new();
         for &si in &files[path] {
             let s = &sections[si];
-            let k = read_signed_keys(sp, sub, s, params, &mut buf)?;
-            file_keys.push(Keys::new(&k, s.tokens)?);
+            file_records.push(
+                (0..SIG_LAYERS)
+                    .map(|l| read_signed_records(sp, sub, s, params, l, &mut buf))
+                    .collect::<anyhow::Result<SectionRecords>>()?,
+            );
             read += s.tokens;
         }
-        keys.insert(path, file_keys);
+        stored.insert(path, file_records);
     }
     let file_tokens = |p: &str| {
         files[p]
@@ -102,12 +140,13 @@ pub fn run(
             .sum::<usize>()
     };
     println!(
-        "\nphase 3: {} kept files' keys, {read} tokens, read in {:.1}s",
+        "\nphase 3: {} kept files' stored keys, {read} tokens, read in {:.1}s",
         wanted.len(),
         t.elapsed().as_secs_f64()
     );
 
-    // Each question's queries against each of its kept files.
+    // Each question's queries against each of its kept files, from the
+    // stored codes.
     let t = Instant::now();
     let attn: Vec<Vec<FileAttn>> = kept
         .par_iter()
@@ -115,12 +154,12 @@ pub fn run(
             k.files
                 .iter()
                 .map(|p| {
-                    let refs: Vec<&Keys> = keys[p].iter().collect();
-                    attend(&k.queries, &refs)
+                    let refs: Vec<&SectionRecords> = stored[p].iter().collect();
+                    attend_stored(&k.rows, k.n, &refs)
                 })
-                .collect::<candle::Result<_>>()
+                .collect::<anyhow::Result<_>>()
         })
-        .collect::<candle::Result<_>>()?;
+        .collect::<anyhow::Result<_>>()?;
     println!(
         "phase 3: attended in {:.1}s; kept files a question {:.1}, their tokens {:.0}",
         t.elapsed().as_secs_f64(),

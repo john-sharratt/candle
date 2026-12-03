@@ -112,39 +112,71 @@ pub fn log_add(a: f32, b: f32) -> f32 {
     m + ((a - m).exp() + (b - m).exp()).ln()
 }
 
+/// A file's [`FileAttn`] built up a run of keys at a time, from each query
+/// token's raw logits `q · k` against them.
+pub struct AttnAcc {
+    attn: FileAttn,
+}
+
+impl AttnAcc {
+    /// Nothing attended yet, for `n` query tokens.
+    pub fn new(n: usize) -> Self {
+        Self {
+            attn: FileAttn {
+                n,
+                tokens: 0,
+                lse: vec![f32::NEG_INFINITY; TEMPS.len() * LH * n],
+                max: vec![f32::NEG_INFINITY; LH * n],
+            },
+        }
+    }
+
+    /// `tokens` more keys attended.
+    pub fn keys(&mut self, tokens: usize) {
+        self.attn.tokens += tokens;
+    }
+
+    /// Query token `i`'s raw logits at layer-head `lh` against a run of keys,
+    /// folded in at every temperature.
+    pub fn add(&mut self, lh: usize, i: usize, row: &[f32]) {
+        if row.is_empty() {
+            return;
+        }
+        let n = self.attn.n;
+        let scale = 1.0 / (HEAD_DIM as f32).sqrt();
+        let m = row.iter().copied().fold(f32::NEG_INFINITY, f32::max) * scale;
+        let at = lh * n + i;
+        self.attn.max[at] = self.attn.max[at].max(m);
+        for (ti, &temp) in TEMPS.iter().enumerate() {
+            let s = scale * temp;
+            let top = m * temp;
+            let sum: f32 = row.iter().map(|&x| (x * s - top).exp()).sum();
+            let at = (ti * LH + lh) * n + i;
+            self.attn.lse[at] = log_add(self.attn.lse[at], top + sum.ln());
+        }
+    }
+
+    pub fn finish(self) -> FileAttn {
+        self.attn
+    }
+}
+
 /// `queries` against every token of a file's `sections`.
 pub fn attend(queries: &Queries, sections: &[&Keys]) -> candle::Result<FileAttn> {
-    let n = queries.n;
-    let scale = 1.0 / (HEAD_DIM as f32).sqrt();
-    let mut lse = vec![f32::NEG_INFINITY; TEMPS.len() * LH * n];
-    let mut max = vec![f32::NEG_INFINITY; LH * n];
-    let tokens = sections.iter().map(|k| k.tokens).sum();
+    let mut acc = AttnAcc::new(queries.n);
     for keys in sections {
+        acc.keys(keys.tokens);
         if keys.tokens == 0 {
             continue;
         }
         for lh in 0..LH {
             let logits: Vec<Vec<f32>> = queries.per_lh[lh].matmul(&keys.per_lh[lh])?.to_vec2()?;
             for (i, row) in logits.iter().enumerate() {
-                let m = row.iter().copied().fold(f32::NEG_INFINITY, f32::max) * scale;
-                let at = lh * n + i;
-                max[at] = max[at].max(m);
-                for (ti, &temp) in TEMPS.iter().enumerate() {
-                    let s = scale * temp;
-                    let top = m * temp;
-                    let sum: f32 = row.iter().map(|&x| (x * s - top).exp()).sum();
-                    let at = (ti * LH + lh) * n + i;
-                    lse[at] = log_add(lse[at], top + sum.ln());
-                }
+                acc.add(lh, i, row);
             }
         }
     }
-    Ok(FileAttn {
-        n,
-        tokens,
-        lse,
-        max,
-    })
+    Ok(acc.finish())
 }
 
 /// What a file is read by, per query token.
@@ -296,6 +328,29 @@ mod tests {
             vec![vec![lse - 2f32.ln()]]
         );
         assert_eq!(token_values(&[&f], Kind::Max, 0, &[0]), vec![vec![1.0]]);
+    }
+
+    /// **A file attended a run of keys at a time is the file attended at
+    /// once**: logits 16, 0, 32 in one run against 16 then 0, 32 in two.
+    #[test]
+    fn runs_of_keys_fold_into_one_summary() {
+        let mut once = AttnAcc::new(1);
+        once.keys(3);
+        once.add(0, 0, &[16.0, 0.0, 32.0]);
+        let mut runs = AttnAcc::new(1);
+        runs.keys(1);
+        runs.add(0, 0, &[16.0]);
+        runs.keys(2);
+        runs.add(0, 0, &[0.0, 32.0]);
+        let (a, b) = (once.finish(), runs.finish());
+        assert_eq!(a.tokens, b.tokens);
+        assert_eq!(a.max, b.max);
+        for (x, y) in a.lse.iter().zip(&b.lse) {
+            assert!(
+                (x - y).abs() <= 1e-5 * x.abs().max(1.0) || (x.is_infinite() && y.is_infinite()),
+                "{x} against {y}"
+            );
+        }
     }
 
     /// **Mass is normalised over the pool and cancels a shared offset.** Two

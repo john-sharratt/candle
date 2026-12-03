@@ -963,6 +963,13 @@ the keys to floats and multiplying:
 | 617 question tokens, every key | **9.86 s** | 21.65 s |
 
 The keys' read from the log took 3.4 s for the pool. The logits agree to 6.8 × 10⁻⁵ relative.
+
+**Phase 3 run on the stored codes.** The same 16 questions through all three phases with phase 3's
+logits from `cold_key_logits` — every kept file's chunk records read as stored, nothing decoded —
+give **the same result to the last figure**: every reading's ranks, every budget's answers, files
+and tokens, and every question's order of its kept files, the tables above unchanged. Phase 3
+took 17.1 s for the 16 questions against 32.2 s decoded: the keys' read 3.2 s against 22.5 s,
+the attention 13.9 s against 9.7 s — the direct path still a scalar loop over all three layers.
 One question at a time, as phase 3 runs, the direct path wins outright: about 0.28 s for a
 question's 525 K survivor tokens, tens of milliseconds at section level. Batched, the decoded
 GEMM wins until the direct path is an int8 GEMM itself.
