@@ -40,6 +40,10 @@ pub struct Look {
     /// Whether each deck plays, from deck 1, by its player's state; none
     /// where its state could not be read.
     pub playing: Vec<Option<bool>>,
+    /// Whether each deck's track is analysed, from deck 1: its tempo read
+    /// as a tempo — a deck reads 0 until rekordbox has analysed what was
+    /// loaded on it.
+    pub analysed: Vec<bool>,
 }
 
 impl Look {
@@ -51,6 +55,14 @@ impl Look {
     /// Whether deck `deck` plays; none when it is not known.
     pub fn plays(&self, deck: u8) -> Option<bool> {
         *self.playing.get(usize::from(deck).checked_sub(1)?)?
+    }
+
+    /// Whether deck `deck`'s track is analysed.
+    pub fn analysed(&self, deck: u8) -> bool {
+        let at = usize::from(deck).checked_sub(1);
+        at.and_then(|i| self.analysed.get(i))
+            .copied()
+            .unwrap_or(false)
     }
 }
 

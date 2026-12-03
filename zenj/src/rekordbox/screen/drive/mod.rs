@@ -72,6 +72,9 @@ pub enum Fault {
     NoEffect(String),
     /// What is never done, and why: a deck on air is not loaded.
     Refused(String),
+    /// What was done and is not ready in time: a track loaded and not
+    /// analysed.
+    Unready(String),
     /// The screen could not be read or worked.
     Ui(String),
 }
@@ -92,6 +95,7 @@ impl fmt::Display for Fault {
             Fault::SignedOut(service) => write!(f, "rekordbox is not signed in to {service}"),
             Fault::NoEffect(what) => write!(f, "{what} did not take, twice"),
             Fault::Refused(why) => write!(f, "refused: {why}"),
+            Fault::Unready(what) => write!(f, "not ready: {what}"),
             Fault::Ui(why) => write!(f, "rekordbox's screen could not be worked: {why}"),
         }
     }

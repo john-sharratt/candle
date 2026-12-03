@@ -54,6 +54,9 @@ const SHOWS_MS: u64 = 1500;
 const ENTERS_MS: u64 = 2500;
 /// How long a load may take to show on its deck.
 const LOAD_SHOWS_MS: u64 = 4000;
+/// How long a track loaded may take to be analysed: a stream is fetched
+/// whole first.
+const ANALYSED_MS: u64 = 30_000;
 /// How long an opened playlist may take to fetch its rows.
 const ROWS_MS: u64 = 8000;
 /// How long a move is let settle where memory does not show it.
@@ -935,11 +938,28 @@ impl<K: Keys> MidiHands<K> {
     }
 
     /// The selected row, `song`, loaded to `deck`: done when the deck's
-    /// screen shows it, "load" pressed again while it does not. A deck that
-    /// holds it already is left as it is; a deck that plays another is
-    /// refused, as is one holding a song whose play its player does not say
-    /// — rekordbox loads a playing deck and plays the new song at once.
+    /// screen shows it, "load" pressed again while it does not, and its
+    /// tempo reads — rekordbox buffering and analysing it first, a stream
+    /// for longer (`docs/zenj_scenarios.md`, 48). A deck that holds it
+    /// already is left as it is; a deck that plays another is refused, as is
+    /// one holding a song whose play its player does not say — rekordbox
+    /// loads a playing deck and plays the new song at once.
     pub fn load(&mut self, deck: u8, song: &Song) -> Result<(), Fault> {
+        self.put_on(deck, song)?;
+        let analysed = |l: &Look| l.analysed(deck);
+        if self.shows(ANALYSED_MS, false, &analysed)?.is_none() {
+            return Err(Fault::Unready(format!(
+                "deck {deck} holds \"{}\" and shows no tempo within {} s: rekordbox has not \
+                 analysed it",
+                song.title,
+                ANALYSED_MS / 1000
+            )));
+        }
+        Ok(())
+    }
+
+    /// The selected row, `song`, on `deck` (`load`).
+    fn put_on(&mut self, deck: u8, song: &Song) -> Result<(), Fault> {
         let on = |l: &Look| {
             l.deck(deck)
                 .is_some_and(|(t, a)| same_song(t, a, &song.title, &song.artists))
@@ -1100,6 +1120,27 @@ mod tests {
         let before = loads(&h);
         h.load(2, &voices).unwrap();
         assert_eq!(loads(&h), before);
+    }
+
+    /// **A load is done once its track is analysed** (scenario 48): a
+    /// track buffering shows on its deck with no tempo, and the load waits
+    /// for it; one never analysed is said, not taken as loaded.
+    #[test]
+    fn a_load_waits_for_its_track_to_be_analysed() {
+        let mut h = hands();
+        h.keys.analysing = 20;
+        let poison = song("Poison", "Adam Sellouk");
+        load_from(&mut h, Source::Spotify, "NYE 2027", &poison, 2).unwrap();
+        assert!(h.keys.look(false).unwrap().analysed(2));
+        let mut h = hands();
+        h.keys.analysing = u32::MAX;
+        let failed = load_from(&mut h, Source::Spotify, "NYE 2027", &poison, 2).unwrap_err();
+        assert_eq!(
+            failed.to_string(),
+            "not ready: deck 2 holds \"Poison\" and shows no tempo within 30 s: rekordbox \
+             has not analysed it"
+        );
+        assert_eq!(deck(&h, 2), Some("Poison"), "on the deck all the same");
     }
 
     /// **rekordbox crashing mid-routine ends it** (scenario 59): wherever

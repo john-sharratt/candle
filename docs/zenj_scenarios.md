@@ -91,7 +91,7 @@ run yet; *not built* means no code meets it; *none yet* that code meets it with 
 | 45 | load via MIDI | the deck's load key on the selected row, confirmed by the deck's song | `scenario::midi_hands::sources_playlists_and_rows_onto_both_decks` | 2026-12-03: loads onto both decks |
 | 46 | a playing deck | refused, as is a deck whose play its player does not say | `scenario::midi_hands::a_deck_on_air_is_never_loaded`, `deck::players::a_deck_plays_by_the_players_holding_its_song` | 2026-12-03: refused on a playing deck 1; loaded once paused |
 | 47 | the same track already on the deck | done, nothing pressed | `scenario::midi_hands::a_deck_on_air_is_never_loaded` | 2026-12-03: done on a playing deck |
-| 48 | buffering or analysis wait | — | not built | not built |
+| 48 | buffering or analysis wait | keys: a load is done only once its deck's tempo reads as one (the deck reader's tempo chain; 0 until rekordbox has analysed the track), waited for 30 s, else said as not ready; `zenj browse` shows a deck still analysing | `scenario::midi_hands::a_load_waits_for_its_track_to_be_analysed` | pending |
 | 49 | load failure | confirmed or given up | `conductor::loader::a_load_is_confirmed_or_given_up` | fake only |
 | 50 | drag-to-deck | — | not built | not built |
 

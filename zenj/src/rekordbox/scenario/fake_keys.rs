@@ -61,6 +61,12 @@ pub struct Fake {
     pub lag: u32,
     /// Every press that arrived.
     pub pressed: Vec<Button>,
+    /// Looks a track loaded takes to be analysed — its tempo reading 0
+    /// until then, as rekordbox's does while it buffers and analyses
+    /// (BlackWorld, 2026-12-03); `u32::MAX` never.
+    pub analysing: u32,
+    /// Each deck's looks still to go before its track is analysed.
+    unanalysed: Vec<u32>,
     /// The press, counted from 1, after which rekordbox has crashed: every
     /// press and look past it says [`STOPPED`].
     pub stops_after: Option<u32>,
@@ -136,6 +142,8 @@ impl Fake {
             tabs: HashMap::new(),
             lag: 0,
             pressed: Vec::new(),
+            analysing: 0,
+            unanalysed: vec![0, 0],
             stops_after: None,
             presses: 0,
             shown: (Vec::new(), 0),
@@ -296,6 +304,7 @@ impl Fake {
                 if let Some(r) = row {
                     let song = Some((r.title.clone(), r.artist.clone()));
                     self.decks[usize::from(d) - 1] = song;
+                    self.unanalysed[usize::from(d) - 1] = self.analysing;
                 }
             }
             _ => {}
@@ -327,6 +336,12 @@ impl Keys for Fake {
         if self.level == 2 {
             self.shown.0 = rows.clone();
         }
+        let analysed = (self.decks.iter().zip(&self.unanalysed))
+            .map(|(song, &to_go)| song.is_some() && to_go == 0)
+            .collect();
+        for to_go in self.unanalysed.iter_mut().filter(|n| **n != u32::MAX) {
+            *to_go = to_go.saturating_sub(1);
+        }
         Ok(Look {
             place: self.place(),
             // As the live keys, the list read only while the keys are in it.
@@ -338,6 +353,7 @@ impl Keys for Fake {
             tree: (self.level == 1).then(|| self.tree()),
             decks: self.decks.clone(),
             playing: self.playing.clone(),
+            analysed,
         })
     }
 

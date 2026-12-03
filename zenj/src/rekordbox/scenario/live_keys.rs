@@ -22,8 +22,10 @@ use crate::deck::browser::{self, Browser, Found, Vtables};
 use crate::deck::display::{deck_song, place};
 use crate::deck::heap::words;
 use crate::deck::memory::{Memory, Process};
+use crate::deck::offsets::Chain;
 use crate::deck::players::{self, held, plays, Held};
 use crate::deck::reader::EXE;
+use crate::deck::state::BPM_RANGE;
 use crate::deck::tree::{item, roots, same_name, Item};
 
 /// The least time between searches of the heap for the list or the tree.
@@ -39,6 +41,8 @@ pub type Press = Box<dyn FnMut(Button) -> Result<(), String> + Send>;
 pub struct LiveKeys {
     process: Process,
     vt: Vtables,
+    /// Each deck's tempo, from deck 1, by the deck reader's chains.
+    tempo: Vec<Chain>,
     press: Press,
     display: Option<usize>,
     found: Option<Found>,
@@ -54,12 +58,13 @@ pub struct LiveKeys {
 }
 
 impl LiveKeys {
-    /// rekordbox's running process, its browser's classes `vt`, keys pressed
-    /// by `press`.
-    pub fn open(vt: Vtables, press: Press) -> Result<LiveKeys, String> {
+    /// rekordbox's running process, its browser's classes `vt`, each deck's
+    /// tempo read through `tempo`, keys pressed by `press`.
+    pub fn open(vt: Vtables, tempo: Vec<Chain>, press: Press) -> Result<LiveKeys, String> {
         Ok(LiveKeys {
             process: Process::open(EXE).map_err(|e| e.to_string())?,
             vt,
+            tempo,
             press,
             display: None,
             found: None,
@@ -184,6 +189,9 @@ impl Keys for LiveKeys {
             .iter()
             .map(|s| s.as_ref().and_then(|(t, a)| plays(&held, t, a)))
             .collect();
+        let analysed = (self.tempo.iter().take(DECKS as usize))
+            .map(|c| self.process.f32_at(c).is_ok_and(|t| BPM_RANGE.contains(&t)))
+            .collect();
         // Searching the heap for a list costs a second; at the top and in a
         // tree there is none to read.
         let list = match list && in_list(&at) {
@@ -203,6 +211,7 @@ impl Keys for LiveKeys {
             tree,
             decks,
             playing,
+            analysed,
         })
     }
 

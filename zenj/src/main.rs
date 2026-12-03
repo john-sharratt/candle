@@ -66,7 +66,7 @@ use zenj::deck::heap;
 use zenj::deck::lamps::{Feedback, Outputs};
 use zenj::deck::map::{fields, map, SPAN};
 use zenj::deck::memory::{Memory as _, Process as MemProcess};
-use zenj::deck::offsets::{self, Offsets};
+use zenj::deck::offsets::{self, Chain, Offsets};
 use zenj::deck::players::{self, Vtables, PLAYER, STATE};
 use zenj::deck::probe::{changes, take};
 use zenj::deck::reader::{self, Published, EXE};
@@ -447,7 +447,8 @@ fn browse(config: &Config, steps: &[String]) -> anyhow::Result<()> {
     });
     let path = config.inventory_path();
     let inventory = Arc::new(Mutex::new(Inventory::load(&path).map_err(|e| anyhow!(e))?));
-    let keys = LiveKeys::open(vt, press).map_err(|e| anyhow!(e))?;
+    let tempo = tempo_chains(&offsets_of(config)?);
+    let keys = LiveKeys::open(vt, tempo, press).map_err(|e| anyhow!(e))?;
     let mut hands = MidiHands::new(keys, inventory.clone());
     let mut failed = 0;
     for (i, step) in steps.iter().enumerate() {
@@ -497,8 +498,13 @@ fn browse(config: &Config, steps: &[String]) -> anyhow::Result<()> {
                 Some(false) => "",
                 None => " (play unknown)",
             };
-            l.deck(d)
-                .map_or("empty".into(), |(t, a)| format!("{a} — {t}{play}"))
+            let analysed = match l.analysed(d) {
+                true => "",
+                false => " (analysing)",
+            };
+            l.deck(d).map_or("empty".into(), |(t, a)| {
+                format!("{a} — {t}{play}{analysed}")
+            })
         };
         println!(
             "   at {:?}, {row}; deck 1 {}; deck 2 {}",
@@ -724,6 +730,12 @@ fn executable(config: &Config) -> anyhow::Result<Pe> {
 fn offsets_of(config: &Config) -> anyhow::Result<Offsets> {
     let all = offsets::parse(OFFSETS).map_err(|e| anyhow!(e))?;
     offsets_for(&all, &executable(config)?).map_err(|e| anyhow!(e))
+}
+
+/// Each deck's tempo chain, from deck 1: whether a track loaded is analysed,
+/// for the browse keys.
+fn tempo_chains(off: &Offsets) -> Vec<Chain> {
+    off.decks.iter().map(|d| d.bpm.clone()).collect()
 }
 
 /// `zenj offsets …`: the code reaching each global explained, the block
@@ -1390,6 +1402,7 @@ fn night(config: Config) -> anyhow::Result<()> {
     // The browser's classes, for its reader and the scenario's keys.
     let mut browser_vt = None;
     let off = offsets_of(&config)?;
+    let tempo = tempo_chains(&off);
     let shipped = offsets::parse(OFFSETS).map_err(|e| anyhow!(e))?;
     if !shipped.contains_key(&off.version) {
         // A release found by its code: its block, to be kept in the file.
@@ -1629,6 +1642,7 @@ fn night(config: Config) -> anyhow::Result<()> {
                     heard,
                     browser,
                     browser_vt,
+                    tempo,
                 )) {
                     tracing::error!("zenj: {e:#}");
                 }
@@ -1674,6 +1688,7 @@ async fn serve(
     heard: Arc<Mutex<Option<Mood>>>,
     browser: Arc<ArcSwap<Option<Browser>>>,
     browser_vt: Option<BrowserVtables>,
+    tempo: Vec<Chain>,
 ) -> anyhow::Result<()> {
     // What plays, as the house's lights and the decks' terminal ask for it
     // over the bus: the music's feed — the track on air as the decks know
@@ -1783,6 +1798,7 @@ async fn serve(
             inventory: inventory.clone(),
             inventory_path: config.inventory_path(),
             hands: config.state.clone(),
+            tempo,
         }),
         browser,
         stocked: Arc::new(Mutex::new(None)),
