@@ -740,6 +740,68 @@ Each sample token's statistics are kept as a mergeable summary.
 - **The tools.** `provenance_gates` keeps `capture-q`, `q-stats` and `sig-params`; the
   version-1 harnesses that scored stored signatures on the CPU were removed with their scorer.
 
+### 9.10 The selection probe
+
+`POST /v1/substrate/zend/selection-probe` runs the three phases on the daemon's real path for a
+batch of questions. It returns two things: **what production selection places** under the
+production formulas, and **the raw data every formula of each phase is computed from**, so that any
+other formula can be tried offline on the dump without the daemon or a GPU. The battery and
+`provenance_gates` evaluate against this probe, not against a copy of the pipeline built in a
+harness.
+
+**The questions.** Each is typed text, captured as `/probe-q` captures it: its signatures, and
+its raw Q and K bands at the signed layers, the prefilled turn's tokens. Each names its answer
+files.
+
+**The production formulas** (`provenance::three_phase`, one constant each, measured in hit maps
+§7.7–§7.8):
+
+| Phase | Formula |
+|---|---|
+| 1 | the lock (§5.4), sum θ 1; a file its best section; the best **100** files a question |
+| 2 | reverse attention (§6), `lse ×4`, the question's keys' densities averaged, a file its best section, the layer-heads averaged, z across the shortlist, **cut at τ 1** |
+| 3 | forward attention (§6.6) over the survivors, `per-key ×16` on L43 and L47, the question's tokens averaged; files placed in that order into **57,344 tokens**, a file too large for what remains passed over |
+
+**Where each phase runs.**
+- Phase 1: the lock kernel on the resident gallery (§5.6), every pool section scored.
+- Phase 2: the reverse modes of `bdp_v2_heads.cu` on the resident gallery, every question's keys
+  as probe rows (int8 with a scale a head, from the captured K as `prov_probe_rows` makes them),
+  the sections of the union of the shortlists as cases. One max pass, then one exp-sum pass at
+  each of the 5 temperatures.
+- Phase 3: on the host, in the daemon, over **every section of each question's 100 shortlisted
+  files**, not only the survivors, so the dump can serve any cut. The stored K chunk records of
+  L43 and L47 are read as `vfs_events` and `blob` read: the owner makes one short call to say
+  where they are, the reads run on the caller's thread through the sealed reader, and the owner
+  reads only what maintenance moved in between. The logits come from the stored codes
+  (`cold_key_logits_into`), summed per chunk into an online softmax.
+
+**The dump** (`provenance::three_phase::dump`, little-endian, versioned) holds, per question:
+- its id, its answer files, its token count;
+- phase 1: every pool section's score, and the pool's sections (path, tokens);
+- phase 2: for every section of its shortlist, at each of its keys and each layer-head, the
+  largest logit and the log-sum-exp at the 5 temperatures, and the section's token count;
+- phase 3: for every section of its shortlist, at each of its query tokens and each layer-head,
+  the largest logit and the log-sum-exp at the 5 temperatures, and the section's token count;
+- what production placed, file by file, with its tokens.
+
+A file's figures are its sections' merged (a log-sum-exp of log-sum-exps, a max of maxes), so a
+dump serves file-level and section-level formulas alike.
+
+**Evaluating.** `provenance_gates evaluate <dump>` computes production's answer again from the
+dump and checks it equals the route's, then runs every reading and cut of each phase, the
+tables of hit maps §7.7–§7.8, in seconds on the CPU. A new formula is a function over the dump.
+
+**The dump goes back whole.** The route answers with it, binary (`application/octet-stream`),
+and the timings of each step in its `x-selection-timings` header. `provenance_gates
+selection-probe` asks for one and writes it to a file.
+
+**Checks.** The kernels are held to their references by their own tests: the lock exactly
+(§5.6), the reverse passes over resident turns to the CPU's `reverse_logit` (the largest logit
+to the bit, the exp-sums to 10⁻⁴, `gallery_arena::tests_reverse`). Phase 2's int8 keys against
+the float keys of the host path are compared end to end: `provenance_gates lock-reverse` runs
+the three phases on the host from the same questions' captures, and its cut and placement are
+set beside `evaluate`'s.
+
 ## 10. Measuring and sweeping
 
 Every measurement is on **held-out battery questions**, never calibration questions.

@@ -1,0 +1,212 @@
+//! The production formulas of the three phases
+//! (`docs/provenance_selection_v2.md` §9.10, measured in
+//! `docs/results/provenance_hit_maps_2026-12-01.md` §7.7–§7.8), each a function
+//! of the data a [`super::dump::QuestionDump`] holds, so the daemon's answer and
+//! an offline evaluation of the same data are one computation.
+//!
+//! 1. **Shortlist**: a file's lock is its best section's; the best
+//!    [`SHORTLIST`] files, a tie by file order.
+//! 2. **Cut**: each shortlisted file's reverse score — per layer-head its best
+//!    section's density `(lse_T − ln tokens) / T` at [`REVERSE_TEMP`], averaged
+//!    over the question's keys, then averaged over every layer-head — is
+//!    standardised across the shortlist, and the files at [`CUT_TAU`] or above
+//!    are kept.
+//! 3. **Order and budget**: each kept file's forward score — its sections'
+//!    summaries merged, per key at [`FORWARD_TEMP`] on [`FORWARD_LAYERS`],
+//!    averaged over the question's tokens — orders them, and they are placed in
+//!    that order into [`BUDGET`] tokens, a file too large for what remains
+//!    passed over.
+
+use super::attn::{Attn, TEMPS};
+use super::readings::{aggregate, token_values, Agg, Kind};
+
+/// Files phase 1 keeps a question.
+pub const SHORTLIST: usize = 100;
+/// Phase 2's temperature, ×4 (an index into [`TEMPS`]).
+pub const REVERSE_TEMP: usize = 2;
+/// Phase 2's cut, in standard deviations across the shortlist.
+pub const CUT_TAU: f32 = 1.0;
+/// Phase 3's temperature, ×16.
+pub const FORWARD_TEMP: usize = 4;
+/// Phase 3's signed layers, L43 and L47 (indices into the signed layers).
+pub const FORWARD_LAYERS: [usize; 2] = [1, 2];
+/// Tokens the files range places: what is left of the range's 114,688 past
+/// the seed's half.
+pub const BUDGET: usize = 57_344;
+
+/// Each file's lock, its best section's: `section_file[s]` is section `s`'s
+/// file.
+pub fn file_locks(section_locks: &[u32], section_file: &[u32], n_files: usize) -> Vec<u32> {
+    let mut out = vec![0u32; n_files];
+    for (&s, &f) in section_locks.iter().zip(section_file) {
+        out[f as usize] = out[f as usize].max(s);
+    }
+    out
+}
+
+/// The indices of `scores` best first, a tie by index.
+pub fn best_first<T: PartialOrd + Copy>(scores: &[T]) -> Vec<usize> {
+    let mut idx: Vec<usize> = (0..scores.len()).collect();
+    idx.sort_by(|&a, &b| {
+        scores[b]
+            .partial_cmp(&scores[a])
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(a.cmp(&b))
+    });
+    idx
+}
+
+/// A section's phase-2 density at temperature `temp`, layer-head `lh`, for
+/// each of its question keys: `(lse_T − ln tokens) / T`.
+pub fn densities(section: &Attn, temp: usize, lh: usize) -> Vec<f32> {
+    let ln_t = (section.tokens.max(1) as f32).ln();
+    (0..section.n)
+        .map(|j| (section.lse_at(temp, lh, j) - ln_t) / TEMPS[temp])
+        .collect()
+}
+
+/// Each file's reverse score: per layer-head its best section's densities at
+/// `temp` averaged over the keys, then averaged over every layer-head.
+/// `files[f]` is file `f`'s sections' phase-2 summaries.
+pub fn reverse_scores(files: &[Vec<&Attn>], temp: usize) -> Vec<f32> {
+    files
+        .iter()
+        .map(|sections| {
+            let Some(lh) = sections.first().map(|s| s.lh) else {
+                return f32::NEG_INFINITY;
+            };
+            (0..lh)
+                .map(|h| {
+                    sections
+                        .iter()
+                        .map(|s| aggregate(&densities(s, temp, h), Agg::Mean))
+                        .fold(f32::NEG_INFINITY, f32::max)
+                })
+                .sum::<f32>()
+                / lh as f32
+        })
+        .collect()
+}
+
+/// `scores` standardised: each less their mean, over their standard
+/// deviation (the population's, never below `f32::EPSILON`).
+pub fn standardised(scores: &[f32]) -> Vec<f32> {
+    let n = scores.len().max(1) as f64;
+    let mean = scores.iter().map(|&s| s as f64).sum::<f64>() / n;
+    let var =
+        (scores.iter().map(|&s| (s as f64) * (s as f64)).sum::<f64>() / n - mean * mean).max(0.0);
+    let sd = (var.sqrt() as f32).max(f32::EPSILON);
+    scores.iter().map(|&s| (s - mean as f32) / sd).collect()
+}
+
+/// The indices whose standardised score is at `tau` or above.
+pub fn cut(z: &[f32], tau: f32) -> Vec<usize> {
+    (0..z.len()).filter(|&i| z[i] >= tau).collect()
+}
+
+/// The signed layers' layer-heads, `l · n_kv_head + h`.
+pub fn layer_heads(layers: &[usize], n_kv_head: usize) -> Vec<usize> {
+    layers
+        .iter()
+        .flat_map(|&l| (0..n_kv_head).map(move |h| l * n_kv_head + h))
+        .collect()
+}
+
+/// Each file's forward score: per key at `temp` over `lhs`, averaged over the
+/// question's tokens. `files` are the files' merged summaries.
+pub fn forward_scores(files: &[&Attn], temp: usize, lhs: &[usize]) -> Vec<f32> {
+    token_values(files, Kind::PerKey, temp, lhs)
+        .iter()
+        .map(|v| aggregate(v, Agg::Mean))
+        .collect()
+}
+
+/// The files of `order` (indices into `tokens`, best first) a budget of
+/// `files` files and `limit` tokens takes: in order, a file too large for
+/// what remains passed over.
+pub fn fill(order: &[usize], tokens: &[usize], files: usize, limit: usize) -> Vec<usize> {
+    let mut taken = Vec::new();
+    let mut used = 0usize;
+    for &i in order {
+        if taken.len() == files {
+            break;
+        }
+        if used + tokens[i] <= limit {
+            used += tokens[i];
+            taken.push(i);
+        }
+    }
+    taken
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A section summary of one layer-head over `n` keys, every key's lse
+    /// `lse` at every temperature.
+    fn section(n: usize, lse: f32, tokens: usize) -> Attn {
+        let mut a = Attn::empty(n, 1);
+        a.lse.fill(lse);
+        a.max.fill(0.0);
+        a.tokens = tokens;
+        a
+    }
+
+    /// **A file's lock is its best section's.**
+    #[test]
+    fn a_files_lock_is_its_best_sections() {
+        assert_eq!(file_locks(&[3, 9, 0, 4], &[0, 0, 2, 1], 3), vec![9, 4, 0]);
+    }
+
+    /// **Best first, a tie by index.**
+    #[test]
+    fn best_first_breaks_a_tie_by_index() {
+        assert_eq!(best_first(&[2u32, 5, 2, 7]), vec![3, 1, 0, 2]);
+        assert_eq!(best_first(&[0.5f32, 0.5]), vec![0, 1]);
+    }
+
+    /// **A density is the lse less ln tokens, over the temperature**: lse 3
+    /// over 4 tokens at ×4 is (3 − ln 4) / 4.
+    #[test]
+    fn a_density_is_free_of_length_and_temperature() {
+        let d = densities(&section(2, 3.0, 4), REVERSE_TEMP, 0);
+        assert_eq!(d, vec![(3.0 - 4f32.ln()) / 4.0; 2]);
+    }
+
+    /// **A file's reverse score is its best section's**: sections of lse 1
+    /// and 5 over 1 token each read (5 − 0) / 4 at ×4.
+    #[test]
+    fn a_files_reverse_score_is_its_best_sections() {
+        let (a, b) = (section(3, 1.0, 1), section(3, 5.0, 1));
+        assert_eq!(reverse_scores(&[vec![&a, &b]], REVERSE_TEMP), vec![1.25]);
+    }
+
+    /// **Standardised scores and the cut**: 1, 2, 3, 6 have mean 3 and spread
+    /// √3.5; only 6 is a standard deviation above.
+    #[test]
+    fn the_cut_keeps_what_stands_a_spread_above() {
+        let z = standardised(&[1.0, 2.0, 3.0, 6.0]);
+        let sd = 3.5f32.sqrt();
+        assert!((z[3] - 3.0 / sd).abs() < 1e-6);
+        assert_eq!(cut(&z, CUT_TAU), vec![3]);
+    }
+
+    /// **The forward layers are L43 and L47's heads.**
+    #[test]
+    fn the_forward_layer_heads() {
+        assert_eq!(layer_heads(&FORWARD_LAYERS, 2), vec![2, 3, 4, 5]);
+    }
+
+    /// **A budget takes files in order, passing over one too large for what
+    /// remains**: files of 10, 55, 20 and 30 tokens, best first, into 60
+    /// tokens take the 10, pass the 55, take the 20 and the 30.
+    #[test]
+    fn a_budget_passes_over_a_file_too_large() {
+        let tokens = [10, 55, 20, 30];
+        assert_eq!(fill(&[0, 1, 2, 3], &tokens, usize::MAX, 60), vec![0, 2, 3]);
+        assert_eq!(fill(&[0, 1, 2, 3], &tokens, 2, usize::MAX), vec![0, 1]);
+        assert_eq!(fill(&[1, 0], &tokens, usize::MAX, 40), vec![0]);
+        assert!(fill(&[], &tokens, 3, 100).is_empty());
+    }
+}

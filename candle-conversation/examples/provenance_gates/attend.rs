@@ -24,11 +24,12 @@ use std::time::Instant;
 use anyhow::Context;
 use candle_conversation::persistence::SubstratePersistence;
 use candle_conversation::provenance::sig_v2::models::qwen4exp;
+use candle_conversation::provenance::three_phase::attn::Attn;
 use candle_conversation::provenance::SigParams;
 use candle_conversation::substrate::Substrate;
 use rayon::prelude::*;
 
-use crate::attention::{attend, FileAttn, Keys, Queries, HEAD_DIM, LH};
+use crate::attention::{attend, Keys, Queries, HEAD_DIM, LH};
 use crate::battery::{kb_path, read_questions, BatteryQuestion};
 use crate::captured::{read_captured, read_captured_sigs};
 use crate::key_reads::{read_signed_keys, section_streams, SectionStream};
@@ -96,7 +97,7 @@ pub fn run(
     // `[file][question][query]`.
     let t = Instant::now();
     let paths: Vec<&String> = files.keys().collect();
-    let mut attn: Vec<Vec<[FileAttn; 2]>> = Vec::with_capacity(paths.len());
+    let mut attn: Vec<Vec<[Attn; 2]>> = Vec::with_capacity(paths.len());
     let mut buf = Vec::new();
     let mut keys_read = 0usize;
     for batch in paths.chunks(KEY_BATCH) {
@@ -110,7 +111,7 @@ pub fn run(
             }
             held.push(file_keys);
         }
-        let done: Vec<Vec<[FileAttn; 2]>> = held
+        let done: Vec<Vec<[Attn; 2]>> = held
             .par_iter()
             .map(|file_keys| {
                 let refs: Vec<&Keys> = file_keys.iter().collect();
@@ -147,7 +148,7 @@ pub fn run(
             continue;
         }
         for (vi, query) in QUERIES.iter().enumerate() {
-            let pool: Vec<&FileAttn> = attn.iter().map(|f| &f[qi][vi]).collect();
+            let pool: Vec<&Attn> = attn.iter().map(|f| &f[qi][vi]).collect();
             let mut ranked: Vec<(usize, Reading, Vec<f32>)> = readings
                 .iter()
                 .map(|r| {

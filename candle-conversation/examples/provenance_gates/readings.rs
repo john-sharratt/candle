@@ -3,7 +3,10 @@
 //! unit temperature alone), over each set of signed layers, its query tokens
 //! made one by each aggregate, raw or standardised per token across the pool.
 
-use crate::attention::{aggregate, standardise_tokens, token_values, Agg, FileAttn, Kind, TEMPS};
+use candle_conversation::provenance::three_phase::attn::{Attn, TEMPS};
+use candle_conversation::provenance::three_phase::readings::{
+    aggregate, standardise_tokens, token_values, Agg, Kind,
+};
 
 /// The layer-head sets read: every signed layer, then each alone, then the
 /// top two together. Layer-head `l·2 + h` is signed layer `l`, KV head `h`.
@@ -79,7 +82,7 @@ impl Reading {
     }
 
     /// Each of `pool`'s files' value under this reading.
-    pub fn scores(&self, pool: &[&FileAttn]) -> Vec<f32> {
+    pub fn scores(&self, pool: &[&Attn]) -> Vec<f32> {
         let mut values = token_values(pool, self.kind, self.temp, LAYER_SETS[self.layers].1);
         if self.z {
             standardise_tokens(&mut values);

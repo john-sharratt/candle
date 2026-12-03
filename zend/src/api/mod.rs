@@ -57,6 +57,7 @@ pub mod scan;
 pub mod sealed_fresh;
 pub mod sealed_fresh_sweep;
 pub mod section_scores;
+pub mod selection_probe;
 pub mod substrate;
 pub mod tuning;
 pub mod worker_continue;
@@ -323,6 +324,14 @@ fn table(roles: Roles) -> Api<Arc<ZendSession>> {
             Role::Admin,
             Dispatch::Best,
             post(lock_score::lock_score),
+        )
+        // This member's card and host run the three phases of selection over
+        // its own resident pool and its own log.
+        .route(
+            "/v1/substrate/zend/selection-probe",
+            Role::Admin,
+            Dispatch::Best,
+            post(selection_probe::selection_probe),
         )
         // One member's arena scores it: the votes depend only on the replicated
         // gallery, so any one answers.
@@ -631,6 +640,7 @@ mod tests {
                 ("/v1/substrate/zend/project", "admin"),
                 ("/v1/substrate/zend/probe-q", "admin"),
                 ("/v1/substrate/zend/lock-score", "admin"),
+                ("/v1/substrate/zend/selection-probe", "admin"),
                 ("/v1/substrate/zend/scan", "admin"),
                 ("/v1/substrate/zend/section-scores", "admin"),
                 ("/v1/substrate/zend/sealed-fresh", "user"),

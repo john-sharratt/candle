@@ -133,6 +133,7 @@ impl SchedulerRequest {
             | Self::ArenaScan { .. }
             | Self::ArenaGroups { .. }
             | Self::ArenaLockScore { .. }
+            | Self::ArenaReverse { .. }
             | Self::BranchCheckpointPass { .. }
             | Self::RestoreSection { .. }
             | Self::RestoreSections { .. }
@@ -176,6 +177,7 @@ impl SchedulerRequest {
             | Self::ArenaScan { .. }
             | Self::ArenaGroups { .. }
             | Self::ArenaLockScore { .. }
+            | Self::ArenaReverse { .. }
             | Self::SubmitTurn { .. }
             | Self::FreeSequence { .. }
             | Self::ResetSequence { .. }

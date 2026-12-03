@@ -1,0 +1,91 @@
+//! `POST /v1/substrate/zend/selection-probe` — questions run through the three
+//! phases of selection on this member's real path
+//! (`docs/provenance_selection_v2.md` §9.10): the lock and reverse attention on
+//! its card over the resident pool, forward attention on its host from the
+//! stored keys. Answers the selection-probe dump
+//! (`candle_conversation::provenance::three_phase::dump`), binary: every
+//! phase's data and what production placed for each question. What each step
+//! cost is in the `x-selection-timings` header. Writes nothing.
+
+use std::sync::Arc;
+
+use axum::body::Bytes;
+use axum::extract::State;
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::Json;
+use serde::{Deserialize, Serialize};
+
+use super::substrate::off_runtime;
+use crate::session::ZendSession;
+
+/// A question and the files that answer it, as the knowledge base names them
+/// (`candle/docs/a.md`).
+#[derive(Deserialize)]
+pub struct SelectionQuestionReq {
+    pub id: String,
+    pub text: String,
+    #[serde(default)]
+    pub answers: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub struct SelectionProbeReq {
+    pub questions: Vec<SelectionQuestionReq>,
+    /// Tokens of the answer decoded after each question; its signatures are
+    /// not read, only the question's.
+    #[serde(default)]
+    pub decode: usize,
+    /// Pool only the files no deeper than this below their repository; the
+    /// whole knowledge base when absent.
+    #[serde(default)]
+    pub max_depth: Option<usize>,
+}
+
+/// What each step cost, in milliseconds, and what phases 2 and 3 read.
+#[derive(Serialize)]
+pub struct SelectionTimingsView {
+    pub capture_ms: f64,
+    pub pool_ms: f64,
+    pub lock_ms: f64,
+    pub reverse_ms: f64,
+    pub forward_ms: f64,
+    pub sections: usize,
+    pub tokens: usize,
+}
+
+/// A probe's answer, or why there is none.
+pub enum SelectionAnswer {
+    Dump {
+        bytes: Vec<u8>,
+        timings: SelectionTimingsView,
+    },
+    Failed(String),
+}
+
+pub async fn selection_probe(
+    State(session): State<Arc<ZendSession>>,
+    Json(req): Json<SelectionProbeReq>,
+) -> Response {
+    // Real GPU prefills, two launches over the pool, then the host's pass.
+    match off_runtime(move || session.substrate_selection_probe(req)).await {
+        Err(code) => code.into_response(),
+        Ok(None) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        Ok(Some(SelectionAnswer::Failed(e))) => {
+            (StatusCode::UNPROCESSABLE_ENTITY, e).into_response()
+        }
+        Ok(Some(SelectionAnswer::Dump { bytes, timings })) => {
+            let timings = serde_json::to_string(&timings).unwrap_or_default();
+            let mut res = Bytes::from(bytes).into_response();
+            let headers = res.headers_mut();
+            headers.insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/octet-stream"),
+            );
+            if let Ok(v) = HeaderValue::from_str(&timings) {
+                headers.insert("x-selection-timings", v);
+            }
+            res
+        }
+    }
+}

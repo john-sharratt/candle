@@ -28,6 +28,12 @@
 //!   shortlists each question's best files, reverse attention ranks and cuts
 //!   within them, and forward attention orders what the cut keeps into the
 //!   projection's budgets.
+//! - **Selection probe** (`selection-probe`): a battery's questions through a
+//!   running daemon's three phases on its real path, the dump of every phase's
+//!   data written to a file (`docs/provenance_selection_v2.md` §9.10).
+//! - **Evaluate** (`evaluate`): a dump's production placement checked, each
+//!   answer followed through the phases, and every reading of phases 2 and 3
+//!   over the same data.
 //! - **Logits from stored keys** (`qk-bench`): forward attention's logits on
 //!   the host decoded to floats and read directly from the stored codes,
 //!   timed on the same keys and compared.
@@ -59,6 +65,11 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     lock-reverse <dir> <questions.yaml> <workspace> [shortlist] [max depth] [forward reading]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     selection-probe <out.tpd> <questions.yaml> [max depth] --daemon <url> --node <hex> \
+//!     --admin-sub <google:email> --admin-email <email>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     evaluate <dump.tpd>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     qk-bench <dir> <questions.yaml> <workspace> [max depth]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     hit-map <dir> <questions.yaml> <workspace> <out dir> [question id...]
@@ -75,7 +86,7 @@ mod capture_diff;
 mod capture_q;
 mod captured;
 mod daemon;
-mod exp_sum;
+mod evaluate;
 mod forward_cut;
 mod gallery_pages;
 mod hit_grid;
@@ -91,6 +102,7 @@ mod qk_bench;
 mod queries;
 mod readings;
 mod reverse;
+mod selection_probe;
 mod sig_params;
 mod summary;
 
@@ -161,6 +173,17 @@ fn main() -> anyhow::Result<()> {
                 .unwrap_or(usize::MAX);
             capture_q::run(&[questions], limit, &dir, &daemon)
         }
+        "selection-probe" => {
+            let daemon = daemon.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "`selection-probe` asks a running daemon: give --daemon <url> --node <hex>"
+                )
+            })?;
+            let questions = Path::new(arg(&args, 2, "the questions file")?);
+            let max_depth = args.get(3).map(|a| a.parse()).transpose()?;
+            selection_probe::run(questions, &dir, max_depth, &daemon)
+        }
+        "evaluate" => evaluate::run(&dir),
         "capture-diff" => {
             let new = Path::new(arg(&args, 2, "the second capture directory")?);
             let questions = Path::new(arg(&args, 3, "the questions file")?);

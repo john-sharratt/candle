@@ -1,0 +1,185 @@
+//! What production selection places for one question, from its data
+//! ([`super::formulas`] over a [`QuestionDump`]): the shortlist, the files the
+//! cut keeps, their forward order, and the files placed in the budget.
+
+use std::collections::BTreeMap;
+
+use super::attn::Attn;
+use super::dump::{Dump, QuestionDump};
+use super::formulas::{
+    best_first, cut, file_locks, fill, forward_scores, layer_heads, reverse_scores, standardised,
+    BUDGET, CUT_TAU, FORWARD_LAYERS, FORWARD_TEMP, REVERSE_TEMP, SHORTLIST,
+};
+
+/// One question's placement, every list of files as indices into
+/// [`Dump::files`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placement {
+    /// Phase 1's best files, best first.
+    pub shortlist: Vec<u32>,
+    /// Those phase 2's cut keeps, in shortlist order.
+    pub kept: Vec<u32>,
+    /// The kept files in phase 3's order.
+    pub order: Vec<u32>,
+    /// The files placed in the budget, in placing order.
+    pub placed: Vec<u32>,
+}
+
+/// Phase 1's shortlist from every pool section's lock, best first.
+pub fn shortlist(dump: &Dump, locks: &[u32]) -> Vec<u32> {
+    let section_file: Vec<u32> = dump.sections.iter().map(|s| s.file).collect();
+    let files = file_locks(locks, &section_file, dump.files.len());
+    best_first(&files)
+        .into_iter()
+        .take(SHORTLIST)
+        .map(|f| f as u32)
+        .collect()
+}
+
+/// Each file's tokens: its pool sections' summed.
+pub fn file_tokens(dump: &Dump) -> Vec<usize> {
+    let mut out = vec![0usize; dump.files.len()];
+    for s in &dump.sections {
+        out[s.file as usize] += s.tokens as usize;
+    }
+    out
+}
+
+/// `summaries`' sections grouped by file: file index → its sections'
+/// summaries.
+pub fn by_file<'a>(
+    dump: &Dump,
+    summaries: &'a [super::dump::SectionAttn],
+) -> BTreeMap<u32, Vec<&'a Attn>> {
+    let mut out: BTreeMap<u32, Vec<&Attn>> = BTreeMap::new();
+    for s in summaries {
+        out.entry(dump.sections[s.section as usize].file)
+            .or_default()
+            .push(&s.attn);
+    }
+    out
+}
+
+/// What production places for `q`.
+pub fn place(dump: &Dump, q: &QuestionDump) -> Placement {
+    let shortlist = shortlist(dump, &q.locks);
+    let reverse = by_file(dump, &q.reverse);
+    let files: Vec<Vec<&Attn>> = shortlist
+        .iter()
+        .map(|f| reverse.get(f).cloned().unwrap_or_default())
+        .collect();
+    let z = standardised(&reverse_scores(&files, REVERSE_TEMP));
+    let kept: Vec<u32> = cut(&z, CUT_TAU).into_iter().map(|i| shortlist[i]).collect();
+
+    let forward = by_file(dump, &q.forward);
+    let lhs = layer_heads(&FORWARD_LAYERS, dump.n_kv_head as usize);
+    let merged: Vec<Attn> = kept
+        .iter()
+        .map(|f| {
+            let sections = forward.get(f).cloned().unwrap_or_default();
+            let mut m = Attn::empty(
+                q.tokens as usize,
+                sections.first().map_or(lhs.len(), |s| s.lh),
+            );
+            for s in sections {
+                m.merge(s);
+            }
+            m
+        })
+        .collect();
+    let refs: Vec<&Attn> = merged.iter().collect();
+    let scores = forward_scores(&refs, FORWARD_TEMP, &lhs);
+    let order: Vec<u32> = best_first(&scores).into_iter().map(|i| kept[i]).collect();
+    let all_tokens = file_tokens(dump);
+    let tokens: Vec<usize> = order.iter().map(|&f| all_tokens[f as usize]).collect();
+    let ranks: Vec<usize> = (0..order.len()).collect();
+    let placed = fill(&ranks, &tokens, usize::MAX, BUDGET)
+        .into_iter()
+        .map(|i| order[i])
+        .collect();
+    Placement {
+        shortlist,
+        kept,
+        order,
+        placed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::provenance::three_phase::attn::TEMPS;
+    use crate::provenance::three_phase::dump::{PoolSection, SectionAttn};
+
+    /// A summary of `n` tokens at `lh` layer-heads, every lse `lse`.
+    fn summary(n: usize, lh: usize, lse: f32, tokens: usize) -> Attn {
+        Attn {
+            n,
+            lh,
+            tokens,
+            lse: vec![lse; TEMPS.len() * lh * n],
+            max: vec![0.0; lh * n],
+        }
+    }
+
+    /// **The three phases composed**: six files of one section each, the
+    /// question of 2 tokens over 6 layer-heads. Files 3 to 5 have no lock and
+    /// are shortlisted last, in file order. Phase 2's densities are 3 for
+    /// files 1 and 2 and 0 for the rest: mean 1, spread √2, so those two stand
+    /// √2 spreads above and the cut keeps them. Phase 3 puts file 2 before
+    /// file 1, and a budget of 57,344 takes file 2 (40,000 tokens) and passes
+    /// over file 1 (20,000).
+    #[test]
+    fn the_three_phases_composed() {
+        let tokens = [10u32, 20_000, 40_000, 10, 10, 10];
+        let dump = Dump {
+            n_kv_head: 2,
+            head_dim: 256,
+            files: (0..6).map(|i| format!("f{i}")).collect(),
+            sections: tokens
+                .iter()
+                .enumerate()
+                .map(|(f, &t)| PoolSection {
+                    file: f as u32,
+                    tokens: t,
+                })
+                .collect(),
+            questions: Vec::new(),
+        };
+        // Densities (lse − ln tokens) / 4: lse chosen so they read `d`.
+        let rev = |s: u32, d: f32| SectionAttn {
+            section: s,
+            attn: summary(
+                2,
+                6,
+                4.0 * d + (dump.sections[s as usize].tokens as f32).ln(),
+                dump.sections[s as usize].tokens as usize,
+            ),
+        };
+        let fwd = |s: u32, per_key: f32| SectionAttn {
+            section: s,
+            attn: summary(
+                2,
+                6,
+                per_key + (dump.sections[s as usize].tokens as f32).ln(),
+                dump.sections[s as usize].tokens as usize,
+            ),
+        };
+        let q = QuestionDump {
+            id: "q".into(),
+            answers: Vec::new(),
+            tokens: 2,
+            locks: vec![5, 7, 6, 0, 0, 0],
+            reverse: (0..6)
+                .map(|s| rev(s, if s == 1 || s == 2 { 3.0 } else { 0.0 }))
+                .collect(),
+            forward: (0..6).map(|s| fwd(s, s as f32 % 3.0)).collect(),
+            placed: Vec::new(),
+        };
+        let p = place(&dump, &q);
+        assert_eq!(p.shortlist, vec![1, 2, 0, 3, 4, 5]);
+        assert_eq!(p.kept, vec![1, 2]);
+        assert_eq!(p.order, vec![2, 1]);
+        assert_eq!(p.placed, vec![2]);
+    }
+}

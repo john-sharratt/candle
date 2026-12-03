@@ -295,6 +295,7 @@ mod lock_check;
 mod lock_ranking;
 mod probe_assembly;
 mod probe_lock;
+mod probe_selection;
 mod sequence_history;
 mod sequence_lifecycle;
 mod sequence_state;
@@ -311,6 +312,7 @@ pub use probe_assembly::*;
 pub use probe_lock::{
     LockMismatch, LockOptions, LockQuestion, LockQuestionScore, LockReport, SpreadCheck,
 };
+pub use probe_selection::{SelectionOptions, SelectionQuestion, SelectionReport, SelectionTimings};
 pub(crate) use sequence_construction::*;
 pub use sequence_ingest::*;
 use sequence_lifecycle::*;

@@ -1,0 +1,426 @@
+//! The selection probe (`docs/provenance_selection_v2.md` §9.10): typed
+//! questions run through the three phases on the real path, answered with what
+//! production places and with every phase's raw data.
+//!
+//! Each question is captured as [`ProbeCtx::probe_q`] captures it — its
+//! signatures, raw Q and raw K. The pool is every file section with a signature
+//! window, those of files no deeper than the option's limit:
+//! 1. **Phase 1**, the lock kernel over the resident pool: every section's
+//!    lock for every question; each question's best files
+//!    (`three_phase::formulas::SHORTLIST`).
+//! 2. **Phase 2**, the reverse passes over the sections of every shortlisted
+//!    file, every question's keys (int8 rows from its captured K) against them
+//!    in one scan: each section's summary over each of its readers' keys.
+//! 3. **Phase 3**, on the host, over the same sections: their stored keys at
+//!    the signed layers read off the log's owner
+//!    ([`Conversation::read_stored_chunks`]) and attended by every question
+//!    that reads them in one pass.
+//!
+//! What production places is then computed from that data
+//! ([`crate::provenance::three_phase::place`]), and the data is the
+//! [`Dump`] an offline evaluation reads. Persists nothing.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+use std::time::Instant;
+
+use rayon::prelude::*;
+
+use super::lock_ranking::{kb_depth, kb_file_path};
+use super::*;
+use crate::persistence::streams::StreamDecl;
+use crate::provenance::gallery_arena::{
+    HeldLockTurn, ReverseScan, LOCK_LAUNCH_ROWS, LOCK_QUESTION_ROWS,
+};
+use crate::provenance::sig_v2::{active_params, live_rows, stored_probe, SigParams, SIG_LAYERS};
+use crate::provenance::three_phase::attn::{Attn, TEMPS};
+use crate::provenance::three_phase::dump::{Dump, PoolSection, QuestionDump, SectionAttn};
+use crate::provenance::three_phase::forward::{
+    attend_section, chunks_per_layer, layer_chunks, layer_queries, Reader,
+};
+use crate::provenance::three_phase::place::{place, shortlist, Placement};
+use crate::provenance::three_phase::reverse::ReverseShape;
+use crate::provenance::ProbeBand;
+
+/// One question, and the files that answer it, as the knowledge base names
+/// them (`candle/docs/a.md`).
+#[derive(Debug, Clone)]
+pub struct SelectionQuestion {
+    pub id: String,
+    pub text: String,
+    pub answers: Vec<String>,
+}
+
+/// How a selection probe runs.
+#[derive(Debug, Clone, Copy)]
+pub struct SelectionOptions {
+    /// Tokens of the answer decoded after each captured question.
+    pub decode: usize,
+    /// Pool only the files no deeper than this below their repository.
+    pub max_depth: Option<usize>,
+}
+
+/// What each step cost, in milliseconds, and how much it read.
+#[derive(Debug, Clone, Default)]
+pub struct SelectionTimings {
+    pub capture_ms: f64,
+    pub pool_ms: f64,
+    pub lock_ms: f64,
+    pub reverse_ms: f64,
+    pub forward_ms: f64,
+    /// Sections phases 2 and 3 read: every section of every shortlisted file.
+    pub sections: usize,
+    pub tokens: usize,
+}
+
+/// A selection probe's answer: the data, what production placed for each
+/// question, and the cost.
+#[derive(Debug, Clone)]
+pub struct SelectionReport {
+    pub dump: Dump,
+    pub placements: Vec<Placement>,
+    pub timings: SelectionTimings,
+}
+
+/// One captured question: its lock rows, its queries at the signed layers
+/// (`[head][query][dim]`), its keys as int8 rows, and its tokens.
+struct Captured {
+    rows: Vec<ProbeRows>,
+    queries: Vec<Vec<f32>>,
+    keys: Vec<ProbeRows>,
+    n: usize,
+}
+
+/// Token `t`'s K at the signed layers as the reverse passes read a key.
+fn key_rows(band: &ProbeBand, params: &SigParams, t: usize) -> ProbeRows {
+    let w = band.width();
+    let span = band.n_kv_head * band.head_dim;
+    let at = |l: usize| {
+        let c = params.capture[l] as usize * span;
+        &band.values[t * w + c..t * w + c + span]
+    };
+    live_rows(params, [at(0), at(1), at(2)])
+}
+
+/// The questions of `rows` (one count a question) cut into launches of at most
+/// `limit` rows, in order.
+fn launches(rows: &[usize], limit: usize) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while at < rows.len() {
+        let mut end = at;
+        let mut sum = 0usize;
+        while end < rows.len() && sum + rows[end] <= limit {
+            sum += rows[end];
+            end += 1;
+        }
+        out.push(at..end.max(at + 1));
+        at = end.max(at + 1);
+    }
+    out
+}
+
+impl ProbeCtx {
+    /// Run `questions` through the three phases against every file section
+    /// of the knowledge base — those of files no deeper than
+    /// `opts.max_depth` — and answer with the data and production's
+    /// placement. A question longer than [`LOCK_QUESTION_ROWS`] tokens is
+    /// refused before anything is scored.
+    pub fn selection_probe(
+        &self,
+        questions: &[SelectionQuestion],
+        opts: SelectionOptions,
+    ) -> crate::Result<SelectionReport> {
+        let fail = |m: String| ConversationError::Model(candle::Error::Msg(m));
+        let params = active_params()
+            .ok_or_else(|| fail("selection probe: no signature parameters published".into()))?;
+        let mut timings = SelectionTimings::default();
+
+        // The questions, captured.
+        let t = Instant::now();
+        let mut caps: Vec<Captured> = Vec::with_capacity(questions.len());
+        for q in questions {
+            let (capture, n) = self.probe_q(&q.text, opts.decode)?;
+            if n == 0 || n > LOCK_QUESTION_ROWS || capture.sigs.len() < n {
+                return Err(fail(format!(
+                    "selection probe: {} is {n} tokens with {} signatures, not 1 to {} tokens",
+                    q.id,
+                    capture.sigs.len(),
+                    LOCK_QUESTION_ROWS
+                )));
+            }
+            let (qb, kb) = capture
+                .qk
+                .ok_or_else(|| fail(format!("selection probe: {} captured no Q or K", q.id)))?;
+            let queries = layer_queries(&qb, params, 0..n).map_err(ConversationError::Model)?;
+            if kb.tokens() < n {
+                return Err(fail(format!(
+                    "selection probe: {} has {} K tokens for its {n}",
+                    q.id,
+                    kb.tokens()
+                )));
+            }
+            caps.push(Captured {
+                rows: stored_probe(&capture.sigs[..n]),
+                queries,
+                keys: (0..n).map(|t| key_rows(&kb, params, t)).collect(),
+                n,
+            });
+        }
+        timings.capture_ms = t.elapsed().as_secs_f64() * 1e3;
+
+        // The pool: every file section with a window, and its file.
+        let t = Instant::now();
+        let (pool, paths): (Vec<HeldLockTurn>, Vec<String>) = {
+            let view = self.substrate.read();
+            view.all_streams()
+                .filter_map(|(sid, e)| {
+                    let Some(StreamDecl::PromptSection(d)) = e.decl.as_ref() else {
+                        return None;
+                    };
+                    let path = kb_file_path(&d.debug_name)?.to_string();
+                    if opts.max_depth.is_some_and(|m| kb_depth(&path) > m) {
+                        return None;
+                    }
+                    let window = view.wide_sig_window(sid)?;
+                    Some((HeldLockTurn { sid, window }, path))
+                })
+                .unzip()
+        };
+        let files: Vec<String> = paths
+            .iter()
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let file_of: BTreeMap<&str, u32> = files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.as_str(), i as u32))
+            .collect();
+        let sections: Vec<PoolSection> = pool
+            .iter()
+            .zip(&paths)
+            .map(|(t, p)| PoolSection {
+                file: file_of[p.as_str()],
+                tokens: t.window.len() as u32,
+            })
+            .collect();
+        timings.pool_ms = t.elapsed().as_secs_f64() * 1e3;
+
+        // Phase 1: every section's lock, launches of as many questions as fit.
+        let t = Instant::now();
+        let mut locks: Vec<Vec<u32>> = Vec::with_capacity(caps.len());
+        let counts: Vec<usize> = caps.iter().map(|c| c.n).collect();
+        for batch in launches(&counts, LOCK_LAUNCH_ROWS) {
+            let rows: Vec<ProbeRows> = caps[batch.clone()]
+                .iter()
+                .flat_map(|c| c.rows.iter().cloned())
+                .collect();
+            let (tx, rx) = flume::bounded(1);
+            self.scheduler_tx
+                .send(SchedulerRequest::ArenaLockScore {
+                    pool: pool.clone(),
+                    rows,
+                    q_rows: counts[batch.clone()].to_vec(),
+                    response_tx: tx,
+                })
+                .map_err(|_| ConversationError::SchedulerGone)?;
+            let scores = replied(&rx)
+                .map_err(|_| ConversationError::SchedulerGone)?
+                .map_err(fail)?;
+            for k in 0..batch.len() {
+                locks.push(scores.scores[k * pool.len()..(k + 1) * pool.len()].to_vec());
+            }
+        }
+        timings.lock_ms = t.elapsed().as_secs_f64() * 1e3;
+
+        let mut dump = Dump {
+            n_kv_head: params.n_kv_head as u32,
+            head_dim: params.head_dim as u32,
+            files,
+            sections,
+            questions: Vec::with_capacity(caps.len()),
+        };
+        // Each question's sections: every section of its shortlisted files.
+        let mut by_file: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+        for (s, sec) in dump.sections.iter().enumerate() {
+            by_file.entry(sec.file).or_default().push(s);
+        }
+        let read_by: Vec<Vec<usize>> = locks
+            .iter()
+            .map(|l| {
+                shortlist(&dump, l)
+                    .iter()
+                    .flat_map(|f| by_file[f].iter().copied())
+                    .collect()
+            })
+            .collect();
+        let union: Vec<usize> = read_by
+            .iter()
+            .flatten()
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let turn_of: BTreeMap<usize, usize> =
+            union.iter().enumerate().map(|(i, &s)| (s, i)).collect();
+        timings.sections = union.len();
+        timings.tokens = union
+            .iter()
+            .map(|&s| dump.sections[s].tokens as usize)
+            .sum();
+
+        // Phase 2: every question's keys against every section read, one scan.
+        let t = Instant::now();
+        let mut key_at = Vec::with_capacity(caps.len());
+        let mut keys: Vec<ProbeRows> = Vec::new();
+        for c in &caps {
+            key_at.push(keys.len()..keys.len() + c.n);
+            keys.extend(c.keys.iter().cloned());
+        }
+        let (tx, rx) = flume::bounded(1);
+        self.scheduler_tx
+            .send(SchedulerRequest::ArenaReverse {
+                pool: union.iter().map(|&s| pool[s].clone()).collect(),
+                keys,
+                temps: TEMPS.to_vec(),
+                response_tx: tx,
+            })
+            .map_err(|_| ConversationError::SchedulerGone)?;
+        let scan: ReverseScan = replied(&rx)
+            .map_err(|_| ConversationError::SchedulerGone)?
+            .map_err(fail)?;
+        let all_temps: Vec<usize> = (0..TEMPS.len()).collect();
+        let shape = ReverseShape {
+            max: &scan.max,
+            sums: &scan.sums,
+            temps: &all_temps,
+            keys: key_at.last().map_or(0, |r| r.end),
+            turns: union.len(),
+            heads: params.n_kv_head,
+        };
+        let reverse: Vec<Vec<SectionAttn>> = read_by
+            .iter()
+            .zip(&key_at)
+            .map(|(sections, keys)| {
+                sections
+                    .iter()
+                    .map(|&s| SectionAttn {
+                        section: s as u32,
+                        attn: shape.summary(
+                            keys.clone(),
+                            turn_of[&s],
+                            dump.sections[s].tokens as usize,
+                        ),
+                    })
+                    .collect()
+            })
+            .collect();
+        timings.reverse_ms = t.elapsed().as_secs_f64() * 1e3;
+
+        // Phase 3: each section read once, attended by every question that
+        // reads it.
+        let t = Instant::now();
+        let mut readers_of: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (qi, sections) in read_by.iter().enumerate() {
+            for &s in sections {
+                readers_of.entry(s).or_default().push(qi);
+            }
+        }
+        let attended: Vec<(usize, Vec<(usize, Attn)>)> = union
+            .par_iter()
+            .map(|&s| -> crate::Result<(usize, Vec<(usize, Attn)>)> {
+                let sid = pool[s].sid;
+                let tokens = dump.sections[s].tokens as usize;
+                let counts: Vec<u64> = self
+                    .substrate
+                    .read()
+                    .stream_of(sid)
+                    .map(|e| e.chunks.values().map(|c| c.token_count).collect())
+                    .unwrap_or_default();
+                let cpl = chunks_per_layer(&counts, tokens).ok_or_else(|| {
+                    fail(format!(
+                        "selection probe: stream {}'s chunks never cover its {tokens} tokens",
+                        sid.0
+                    ))
+                })?;
+                let layers = (0..SIG_LAYERS)
+                    .map(|l| {
+                        self.substrate
+                            .read_stored_chunks(sid, layer_chunks(params.capture[l] as usize, cpl))
+                    })
+                    .collect::<crate::Result<Vec<_>>>()?;
+                let who = &readers_of[&s];
+                let readers: Vec<Reader<'_>> = who
+                    .iter()
+                    .map(|&qi| Reader {
+                        queries: &caps[qi].queries,
+                        n: caps[qi].n,
+                    })
+                    .collect();
+                let attns = attend_section(
+                    &readers,
+                    &layers,
+                    tokens,
+                    params.n_kv_head,
+                    params.head_dim,
+                    &all_temps,
+                )
+                .map_err(ConversationError::Model)?;
+                Ok((s, who.iter().copied().zip(attns).collect()))
+            })
+            .collect::<crate::Result<_>>()?;
+        let mut forward: Vec<Vec<SectionAttn>> = vec![Vec::new(); caps.len()];
+        for (s, each) in attended {
+            for (qi, attn) in each {
+                forward[qi].push(SectionAttn {
+                    section: s as u32,
+                    attn,
+                });
+            }
+        }
+        timings.forward_ms = t.elapsed().as_secs_f64() * 1e3;
+
+        for (((q, c), l), (rev, fwd)) in questions
+            .iter()
+            .zip(&caps)
+            .zip(locks)
+            .zip(reverse.into_iter().zip(forward))
+        {
+            dump.questions.push(QuestionDump {
+                id: q.id.clone(),
+                answers: q.answers.clone(),
+                tokens: c.n as u32,
+                locks: l,
+                reverse: rev,
+                forward: fwd,
+                placed: Vec::new(),
+            });
+        }
+        let placements: Vec<Placement> = dump.questions.iter().map(|q| place(&dump, q)).collect();
+        for (q, p) in dump.questions.iter_mut().zip(&placements) {
+            q.placed = p.placed.clone();
+        }
+        Ok(SelectionReport {
+            dump,
+            placements,
+            timings,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **Questions go in launches of as many as fit**: rows 40, 50, 30 and
+    /// 70 under a limit of 100 are [0, 1], [2, 3]; one alone past the limit
+    /// is its own launch.
+    #[test]
+    fn questions_go_in_launches_of_as_many_as_fit() {
+        assert_eq!(launches(&[40, 50, 30, 70], 100), vec![0..2, 2..4]);
+        assert_eq!(launches(&[120, 10], 100), vec![0..1, 1..2]);
+        assert!(launches(&[], 100).is_empty());
+    }
+}

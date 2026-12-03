@@ -17,8 +17,9 @@ use candle_conversation::persistence::record::ChunkPayload;
 use candle_conversation::persistence::streams::{StreamDecl, StreamId};
 use candle_conversation::persistence::SubstratePersistence;
 use candle_conversation::provenance::sig_v2::{history_len, SigParams, SIG_LAYERS};
+use candle_conversation::provenance::three_phase::forward::{chunks_per_layer, cold_view};
 use candle_conversation::substrate::Substrate;
-use candle_nn::kv_cache::{decode_cold_keys, ColdChunk};
+use candle_nn::kv_cache::decode_cold_keys;
 
 use crate::attention::{HEAD_DIM, LH, N_KV_HEAD};
 
@@ -73,22 +74,6 @@ pub fn section_streams(sub: &Substrate, paths: Option<&HashSet<String>>) -> Vec<
         });
     }
     out
-}
-
-/// Chunks per layer: the records, in index order, whose token counts first
-/// sum to `tokens`. `None` when they never do.
-pub fn chunks_per_layer(token_counts: &[u64], tokens: usize) -> Option<usize> {
-    let mut sum = 0u64;
-    for (i, &n) in token_counts.iter().enumerate() {
-        sum += n;
-        if sum as usize == tokens {
-            return Some(i + 1);
-        }
-        if sum as usize > tokens {
-            return None;
-        }
-    }
-    None
 }
 
 /// The signed layers' keys of one section, `[layer-head][token][dim]` — signed
@@ -202,35 +187,9 @@ fn read_layer(
     Ok(out)
 }
 
-/// A record as the K decoder reads it.
-pub fn cold_view(p: &ChunkPayload, token_count: u64) -> ColdChunk<'_> {
-    ColdChunk {
-        offset: p.offset,
-        token_count: token_count as u16,
-        k_fmt: &p.k_formats,
-        v_fmt: &p.v_formats,
-        k_pal: &p.k_pal,
-        v_pal: &p.v_pal,
-        k_scale: &p.k_scale,
-        v_scale: &p.v_scale,
-        kv_bytes: &p.kv_bytes,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// **A layer is the records that cover the section's tokens.** 70 tokens
-    /// over 32 + 32 + 6 is three records; counts that step past it name no
-    /// layer.
-    #[test]
-    fn a_layer_is_the_records_that_cover_the_tokens() {
-        let counts = [32, 32, 6, 32, 32, 6];
-        assert_eq!(chunks_per_layer(&counts, 70), Some(3));
-        assert_eq!(chunks_per_layer(&counts, 60), None);
-        assert_eq!(chunks_per_layer(&[], 1), None);
-    }
 
     /// **A section's path is its debug name's, without the store prefix, the
     /// digest or the range.**

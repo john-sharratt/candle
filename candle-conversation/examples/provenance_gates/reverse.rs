@@ -31,7 +31,10 @@ use candle_conversation::provenance::sig_v2::{decode_history, SigParams};
 use candle_conversation::substrate::Substrate;
 use rayon::prelude::*;
 
-use crate::attention::{aggregate, standardise_tokens, Agg, HEAD_DIM, LH, TEMPS};
+use candle_conversation::provenance::three_phase::attn::TEMPS;
+use candle_conversation::provenance::three_phase::readings::{aggregate, standardise_tokens, Agg};
+
+use crate::attention::{HEAD_DIM, LH};
 use crate::battery::{kb_path, read_questions, BatteryQuestion};
 use crate::captured::{read_captured, read_captured_k};
 use crate::key_reads::section_streams;

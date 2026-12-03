@@ -516,6 +516,7 @@ mod prompt_text;
 mod status;
 mod submission;
 mod substrate_lock;
+mod substrate_selection;
 mod substrate_view_routes;
 #[cfg(test)]
 mod tests_growing_end;

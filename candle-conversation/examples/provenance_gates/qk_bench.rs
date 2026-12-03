@@ -31,7 +31,9 @@ use rayon::prelude::*;
 use crate::attention::{HEAD_DIM, LH, N_KV_HEAD};
 use crate::battery::read_questions;
 use crate::captured::read_captured;
-use crate::key_reads::{cold_view, read_signed_records, section_streams};
+use candle_conversation::provenance::three_phase::forward::cold_view;
+
+use crate::key_reads::{read_signed_records, section_streams};
 use crate::lock_score::depth;
 use crate::queries::{layer_queries, raw_rows};
 

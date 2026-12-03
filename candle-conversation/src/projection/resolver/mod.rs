@@ -296,6 +296,7 @@ pub use belief_files_sample::{SampledSection, SectionScore};
 mod belief_gallery;
 mod belief_groups;
 mod belief_scoring;
+mod chunk_read;
 mod conv_state;
 mod handle;
 mod lifecycle;

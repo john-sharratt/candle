@@ -31,7 +31,9 @@ use candle_conversation::provenance::sig_v2::{stored_rows, ProbeRows, SigRecord}
 use candle_conversation::substrate::Substrate;
 use rayon::prelude::*;
 
-use crate::attention::{aggregate, standardise_tokens, LH};
+use candle_conversation::provenance::three_phase::readings::{aggregate, standardise_tokens};
+
+use crate::attention::LH;
 use crate::battery::kb_path;
 use crate::forward_cut::{self, raw_queries, Kept};
 use crate::hit_grid::records_of;

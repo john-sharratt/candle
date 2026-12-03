@@ -689,6 +689,26 @@ impl Scheduler {
                 true
             }
 
+            SchedulerRequest::ArenaReverse {
+                pool,
+                keys,
+                temps,
+                response_tx,
+            } => {
+                let reply = match self.gallery_arena.as_deref() {
+                    Some(arena) => {
+                        let turns: Vec<LockTurn<'_>> =
+                            pool.iter().map(HeldLockTurn::view).collect();
+                        arena
+                            .reverse_scan(&turns, &keys, &temps)
+                            .map_err(|e| format!("{e:#}"))
+                    }
+                    None => Err("reverse attention: this card has no gallery arena".to_string()),
+                };
+                let _ = response_tx.send(reply);
+                true
+            }
+
             SchedulerRequest::IngestSection {
                 sequence_id,
                 section_id,

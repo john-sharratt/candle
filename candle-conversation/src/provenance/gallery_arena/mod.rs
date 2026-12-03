@@ -37,6 +37,7 @@ mod lock_score;
 mod page_io;
 mod pages;
 mod probe_rows;
+mod reverse;
 mod scan;
 mod scan_plan;
 pub mod scan_split;
@@ -52,6 +53,7 @@ pub use held_scan::{HeldScan, ScanAnswer, ScanReply};
 pub use holder::{Holder, HolderKind};
 pub use lock_score::{HeldLockTurn, LockScores, LockTurn, LOCK_LAUNCH_ROWS, LOCK_QUESTION_ROWS};
 pub use pages::{page_words, pages_for, transpose_to_pages, GROUP_WORDS, PAGE_TOKENS};
+pub use reverse::{ordered_float, ReverseScan};
 pub use scan::{PagedSegment, PagedWindow};
 pub use scan_plan::ScanPlan;
 pub use token_stats::TokenStats;
@@ -166,6 +168,8 @@ mod setup;
 mod tests_arena;
 #[cfg(test)]
 mod tests_lock_score;
+#[cfg(test)]
+mod tests_reverse;
 
 pub use compaction::*;
 use held::*;

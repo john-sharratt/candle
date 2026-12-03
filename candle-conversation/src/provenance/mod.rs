@@ -35,6 +35,7 @@ pub mod selection;
 pub mod sig_v2;
 pub mod sig_window;
 pub mod tally;
+pub mod three_phase;
 pub mod vote_law;
 
 pub use belief::{ToolBelief, DEFAULT_LEAK_BETA};

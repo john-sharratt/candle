@@ -313,6 +313,17 @@ pub(crate) enum SchedulerRequest {
         response_tx: Sender<Result<LockScores, String>>,
     },
 
+    /// Reverse attention ([`GalleryArena::reverse_scan`]): every key of `keys`
+    /// against every turn of `pool`, the largest logit and the exp-sum at each
+    /// of `temps`, the pool made resident whole. The error crosses the thread
+    /// as its text.
+    ArenaReverse {
+        pool: Vec<HeldLockTurn>,
+        keys: Vec<ProbeRows>,
+        temps: Vec<f32>,
+        response_tx: Sender<Result<ReverseScan, String>>,
+    },
+
     /// Ingest a substrate section: fresh slot in, sealed section out.
     ///
     /// Synchronously prefills `tokens` into `sequence_id` (which must
@@ -826,6 +837,7 @@ impl SchedulerRequest {
             Self::ArenaScan { .. } => "req:arena_scan",
             Self::ArenaGroups { .. } => "req:arena_groups",
             Self::ArenaLockScore { .. } => "req:arena_lock_score",
+            Self::ArenaReverse { .. } => "req:arena_reverse",
             Self::IngestSection { .. } => "req:ingest_section",
             Self::InstallRecurrentState { .. } => "req:install_recurrent_state",
             Self::DescribeAtSeal { .. } => "req:describe_at_seal",
