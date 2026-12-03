@@ -207,8 +207,8 @@ pub const RECEIVER_VOLUME: Tool = Tool {
     category: "House",
     plane: Plane::World,
     availability: Availability::Embodied,
-    description:
-        "Set how loud the AV receiver here plays, from 0 (silent) to 100 (as loud as it goes).",
+    description: "Set how loud the AV receiver here plays, in decibels as its display shows \
+                  them, in half steps: -82 is silent and higher is louder.",
     params: &[
         Param {
             name: "device",
@@ -217,15 +217,16 @@ pub const RECEIVER_VOLUME: Tool = Tool {
             description: "The AV receiver here, by name, as the room calls it.",
         },
         Param {
-            name: "volume",
-            ty: "integer",
+            name: "db",
+            ty: "number",
             required: true,
-            description: "How loud, from 0 to 100; 25 is quiet, 60 fills the room.",
+            description: "How loud, in dB as the display shows it: -40 is quiet, -30 is the \
+                          house's normal, -20 is loud.",
         },
     ],
     examples: &[Example {
         situation: "The stereo is louder than the room needs.",
-        call: r#"{"device":"the stereo","volume":30}"#,
+        call: r#"{"device":"the stereo","db":-35}"#,
         because: "Loudness is a number the receiver holds; set it, do not ask somebody to.",
     }],
 };

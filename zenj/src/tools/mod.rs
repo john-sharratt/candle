@@ -154,6 +154,8 @@ impl Answer {
 /// The DJ's server: what the tools read, and where they send what they ask.
 pub struct Dj {
     pub live: Arc<ArcSwap<Live>>,
+    /// The house's stereo and its volume plan, as last read (`stereo::run`).
+    pub stereo: Arc<ArcSwap<Option<String>>>,
     pub events: Arc<Events>,
     pub asks: mpsc::Sender<Ask>,
     pub rekordbox: Arc<Rekordbox>,
@@ -329,6 +331,7 @@ pub mod fixture {
                     None,
                 )),
                 live,
+                stereo: Arc::new(ArcSwap::from_pointee(None)),
                 events,
                 asks: tx,
                 people: vec![("john@example.com".into(), "john".into())],

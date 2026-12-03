@@ -15,10 +15,9 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Result};
 use serde_json::{Map, Value};
 
-use crate::proto::eiscp;
+use crate::proto::eiscp::{self, PORT};
 use crate::scope::{in_house, LocalNet};
 
-const PORT: u16 = 60128;
 /// How long to wait for a status the receiver confirms (power, volume, input).
 const ANSWER: Duration = Duration::from_secs(4);
 /// How long to gather the chatter after a command the receiver does not confirm
@@ -193,10 +192,31 @@ fn resolve(table: &[(&'static str, &'static str)], value: &str) -> Result<String
     bail!("there is no `{v}` to set here")
 }
 
-/// The command that sets the master volume to `pct` percent: `MVL` and the
-/// level as two hex digits, on the receiver's absolute `0..=100` master scale.
-pub fn set_volume_cmd(pct: u8) -> String {
-    format!("MVL{:02X}", pct.min(100))
+/// A master volume as the receiver steps it: `MVL` and two hex digits, each
+/// step half a decibel, `00` the bottom and `C8` the top. The display reads a
+/// step as its decibels, `steps / 2 − 82`: the Pioneer VSX-935 answered `MVL68`
+/// while it showed −30.0 (2026-12-03).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Level(pub u8);
+
+impl Level {
+    /// The top step.
+    pub const MAX: Level = Level(0xC8);
+
+    /// The step nearest `db` as the display shows it, held to the scale.
+    pub fn of_db(db: f32) -> Level {
+        Level(((db + 82.0) * 2.0).round().clamp(0.0, Self::MAX.0 as f32) as u8)
+    }
+
+    /// Decibels as the display shows them.
+    pub fn db(self) -> f32 {
+        self.0 as f32 / 2.0 - 82.0
+    }
+}
+
+/// The command that sets the master volume to `level`.
+pub fn set_volume_cmd(level: Level) -> String {
+    format!("MVL{:02X}", level.0.min(Level::MAX.0))
 }
 
 /// Whether a message says the receiver is on: `PWR01` on, `PWR00` standby — the
@@ -218,14 +238,13 @@ pub fn parse_mute(msg: &str) -> Option<bool> {
     }
 }
 
-/// The volume an `MVL**` message reports, as a percentage — the two hex digits
-/// are the level on the receiver's `0..=100` master scale.
-pub fn parse_volume(msg: &str) -> Option<u8> {
+/// The master volume an `MVL**` message reports.
+pub fn parse_volume(msg: &str) -> Option<Level> {
     let hex = msg.trim().strip_prefix("MVL")?;
     (hex.len() == 2)
         .then(|| u8::from_str_radix(hex, 16).ok())
         .flatten()
-        .map(|v| v.min(100))
+        .map(Level)
 }
 
 /// The input an `SLI**` message reports, shown by name when it is one the world
@@ -237,6 +256,13 @@ pub fn parse_input(msg: &str) -> Option<String> {
             .map(str::to_string)
             .unwrap_or_else(|| format!("input {code}")),
     )
+}
+
+/// The name a status shows for the input `source` names (`cd` → `CD`), as
+/// [`parse_input`] reads it back.
+pub fn input_name(source: &str) -> Option<String> {
+    let code = resolve(INPUTS, source).ok()?;
+    parse_input(&format!("SLI{code}"))
 }
 
 /// The listening mode an `LMD**` message reports, by name when known, else raw.
@@ -253,7 +279,7 @@ pub fn parse_mode(msg: &str) -> Option<String> {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Status {
     pub on: Option<bool>,
-    pub volume_pct: Option<u8>,
+    pub volume: Option<Level>,
     pub muted: Option<bool>,
     pub input: Option<String>,
     pub mode: Option<String>,
@@ -265,7 +291,7 @@ impl Status {
             self.on = Some(on);
         }
         if let Some(v) = parse_volume(msg) {
-            self.volume_pct = Some(v);
+            self.volume = Some(v);
         }
         if let Some(m) = parse_mute(msg) {
             self.muted = Some(m);
@@ -300,8 +326,8 @@ impl Status {
         if let Some(m) = &self.mode {
             parts.push(format!("in {m}"));
         }
-        if let Some(v) = self.volume_pct {
-            parts.push(format!("at volume {v} of 100"));
+        if let Some(v) = self.volume {
+            parts.push(format!("at {:.1} dB", v.db()));
         }
         if self.muted == Some(true) {
             parts.push("muted".to_string());
@@ -384,6 +410,12 @@ impl Receiver {
         Ok(Receiver { address })
     }
 
+    /// The receiver that answered discovery at `address`: on the network
+    /// discovery's broadcast reached, so the house's.
+    pub fn found(address: Ipv4Addr) -> Receiver {
+        Receiver { address }
+    }
+
     /// Send `cmds` and read confirmations until one begins with `want`.
     async fn exchange(&self, cmds: &[&str], want: &str) -> Result<Status> {
         let confirmed = |got: &[String]| got.iter().any(|m| m.starts_with(want));
@@ -413,8 +445,8 @@ impl Receiver {
     pub async fn unmute(&self) -> Result<Status> {
         self.exchange(&["AMT00", "AMTQSTN"], "AMT").await
     }
-    pub async fn set_volume(&self, pct: u8) -> Result<Status> {
-        self.exchange(&[&set_volume_cmd(pct), "MVLQSTN"], "MVL")
+    pub async fn set_volume(&self, level: Level) -> Result<Status> {
+        self.exchange(&[&set_volume_cmd(level), "MVLQSTN"], "MVL")
             .await
     }
     pub async fn louder(&self) -> Result<Status> {
@@ -504,11 +536,11 @@ pub async fn work(
         "louder" => r.louder().await?.line(name),
         "quieter" => r.quieter().await?.line(name),
         "volume" => {
-            let v = args
-                .get("volume")
-                .and_then(Value::as_u64)
-                .ok_or_else(|| anyhow!("Say the volume, 0 to 100."))?;
-            r.set_volume(v.min(100) as u8).await?.line(name)
+            let db = args
+                .get("db")
+                .and_then(Value::as_f64)
+                .ok_or_else(|| anyhow!("Say the volume in dB as the display shows it, as -30."))?;
+            r.set_volume(Level::of_db(db as f32)).await?.line(name)
         }
         "input" => {
             let src =
@@ -587,14 +619,21 @@ pub async fn work(
 mod tests {
     use super::*;
 
+    /// **The volume is the display's decibels in half steps**: the VSX-935
+    /// answered `MVL68` showing −30.0, so −20 is `7C` and −40 `54`; a level
+    /// between steps takes the nearest, and the scale holds at its ends.
     #[test]
-    fn volume_is_the_percentage_as_two_hex_digits() {
-        assert_eq!(set_volume_cmd(0), "MVL00");
-        assert_eq!(set_volume_cmd(40), "MVL28");
-        assert_eq!(set_volume_cmd(100), "MVL64");
-        assert_eq!(set_volume_cmd(200), "MVL64"); // clamped
-        assert_eq!(parse_volume("MVL28"), Some(40));
-        assert_eq!(parse_volume("MVL4D"), Some(77)); // the real reading from .61
+    fn the_volume_is_the_displays_decibels_in_half_steps() {
+        assert_eq!(parse_volume("MVL68"), Some(Level(0x68)));
+        assert_eq!(Level(0x68).db(), -30.0);
+        assert_eq!(set_volume_cmd(Level::of_db(-30.0)), "MVL68");
+        assert_eq!(set_volume_cmd(Level::of_db(-20.0)), "MVL7C");
+        assert_eq!(set_volume_cmd(Level::of_db(-40.0)), "MVL54");
+        assert_eq!(set_volume_cmd(Level::of_db(-29.5)), "MVL69");
+        assert_eq!(set_volume_cmd(Level::of_db(-29.8)), "MVL68");
+        assert_eq!(set_volume_cmd(Level::of_db(-200.0)), "MVL00");
+        assert_eq!(set_volume_cmd(Level::of_db(40.0)), "MVLC8");
+        assert_eq!(parse_volume("MVL4D").map(Level::db), Some(-43.5));
         assert_eq!(parse_volume("MVL4"), None);
     }
 
@@ -624,6 +663,10 @@ mod tests {
         assert_eq!(parse_mode("LMD00").as_deref(), Some("Stereo"));
         assert_eq!(parse_mode("LMD11").as_deref(), Some("Pure Audio"));
         assert_eq!(parse_mode("LMDZZ").as_deref(), Some("mode ZZ"));
+        // What a status shows for an input a caller names.
+        assert_eq!(input_name("cd").as_deref(), Some("CD"));
+        assert_eq!(input_name("blu-ray").as_deref(), Some("BD/DVD"));
+        assert_eq!(input_name("nonsense"), None);
     }
 
     #[test]
@@ -647,13 +690,18 @@ mod tests {
         ]);
         assert_eq!(
             s.line("stereo"),
-            "The stereo is on, its source CD, in Stereo, at volume 40 of 100."
+            "The stereo is on, its source CD, in Stereo, at -62.0 dB."
         );
-        // The real standby reading from the Onkyo at .61: no input or mode.
+        // The real standby reading from the receiver at .61: no input or mode.
         let standby = Status::of(&["PWR00".into(), "MVL4D".into(), "AMT00".into()]);
         assert_eq!(
             standby.line("stereo"),
-            "The stereo is in standby, at volume 77 of 100."
+            "The stereo is in standby, at -43.5 dB."
+        );
+        let party = Status::of(&["PWR01".into(), "MVL68".into(), "SLI23".into()]);
+        assert_eq!(
+            party.line("stereo"),
+            "The stereo is on, its source CD, at -30.0 dB."
         );
         let muted = Status::of(&["PWR01".into(), "AMT01".into()]);
         assert_eq!(muted.line("stereo"), "The stereo is on, muted.");

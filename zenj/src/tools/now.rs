@@ -16,7 +16,7 @@ impl Tool for Now {
     fn definition() -> Value {
         json!({
             "name": Self::NAME,
-            "description": "What is playing at the party now: each deck's track, how far in it is and which is on air; who has the decks (human, assist or zenj); the next track and why it was chosen; requests waiting; and any fault.",
+            "description": "What is playing at the party now: each deck's track, how far in it is, its loop and which is on air; who has the decks (human, assist or zenj); the next track and why it was chosen; requests waiting; any fault; and the house's stereo with its volume plan.",
             "inputSchema": {"type": "object", "properties": {}},
             "annotations": {"readOnlyHint": true},
         })
@@ -157,7 +157,12 @@ fn to_midnight(s: i64) -> String {
 }
 
 pub fn call(dj: &Dj) -> Answer {
-    Answer::ok(say(&dj.live.load()))
+    let mut s = say(&dj.live.load());
+    if let Some(stereo) = dj.stereo.load().as_ref() {
+        s.push('\n');
+        s.push_str(stereo);
+    }
+    Answer::ok(s)
 }
 
 #[cfg(test)]

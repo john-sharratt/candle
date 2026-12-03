@@ -992,6 +992,42 @@ runs during the set.
 - **Two full rehearsals**, each at least four hours with a midnight run-in, before 2026-12-20, both
   with the lights on (§9.1).
 
+### 11.1 The stereo
+
+The FLX4's master goes by RCA into the house's stereo, a Pioneer VSX-935, on its CD input. ZenJ
+drives it (`stereo`). It finds the stereo on the network by its model, through eISCP discovery
+(`!xECNQSTN` broadcast to port 60128, answered `ECN<model>/<port>/<region>/<id>`), so an address
+the router changes is followed. The stereo is read every 30 s.
+
+**The volume is the display's decibels.** The receiver steps its master volume in half decibels,
+`MVL00`–`MVLC8`, and its display shows a step as `steps / 2 − 82`. It answered `MVL68` while it
+showed −30.0 (2026-12-03). The house's levels are −30 normal and −20 loud.
+
+**The plan** (`stereo.volume` in `zenj.yaml`) is levels against the clock, like the energy
+curve, in straight lines between points and held past the last:
+
+| When | Level |
+|---|---|
+| 14:00, the set's start | −30: the stereo switched on and to CD |
+| 20:00, the doors | −30 |
+| 00:00 | −20, crept up to from the doors |
+| 01:00 | −20 |
+| 02:00 | −40, eased down to from one, then held |
+
+Each look moves the volume at most one half step toward the plan, so the room hears a creep,
+never a jump. The stereo is switched on and to its input once, when the plan begins (or when ZenJ
+starts inside it). After that, a stereo put back in standby or onto another input is left as a
+person left it.
+
+**A person's hand wins.** A volume that is not the one ZenJ last set was turned by someone. It is
+left alone until the plan's next point, then ridden on from where the hand left it; past the last
+point, it is left for the night. `zenj_now` says the stereo, the plan's level and any hand.
+`zenj stereo` prints every receiver answering discovery and the stereo read beside the plan,
+moving nothing.
+
+The house's Party mode also switches the stereo on and to CD (`house/moon.yaml`, in the private
+mind). Its receiver verbs take the same decibels: `receiver_volume {db: -30}`.
+
 ## 12. Spikes, in order
 
 Each is a day or less and decides something.
@@ -1055,7 +1091,7 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 
 | Tool | Does |
 |---|---|
-| `zenj_now` | what is playing on each deck, where in it (its time of the track's length, the bars left, and the loop it plays: its length in bars or beats, or seconds when no grid names it, and how long it has looped — or the loop lamp lit before its length is heard), who has the decks, and the next track with its reason |
+| `zenj_now` | what is playing on each deck, where in it (its time of the track's length, the bars left, and the loop it plays: its length in bars or beats, or seconds when no grid names it, and how long it has looped — or the loop lamp lit before its length is heard), who has the decks, the next track with its reason, and the house's stereo beside its volume plan (§11.1) |
 | `zenj_queue` | *NYE Next* and the set plan; reorder or pin |
 | `zenj_request` | add a request, with an optional note and urgency |
 | `zenj_hands` | Human / Assist / ZenJ (moving toward ZenJ needs a person's confirmation in the chat) |

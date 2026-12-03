@@ -15,6 +15,7 @@ use crate::brain::curve::PointCfg;
 use crate::hands::Combos;
 use crate::next::Source;
 use crate::oauth::Provider;
+use crate::stereo::run::StereoCfg;
 use crate::zen::ZenCfg;
 
 /// The gateway it joins, as the other members name one.
@@ -166,6 +167,8 @@ pub struct Config {
     pub audio_device: String,
     pub zen: ZenCfg,
     pub screens: ScreensCfg,
+    /// The house's stereo the FLX4 plays through, and its volume plan.
+    pub stereo: StereoCfg,
 }
 
 impl Config {
@@ -291,6 +294,25 @@ mod tests {
             c.state.join("nights").join("2026-12-31.jsonl")
         );
         assert!(!c.midi.combos.zenj.is_empty() && !c.midi.combos.assist.is_empty());
+        // The stereo's plan: −30 at the doors, −20 at midnight, −40 by two.
+        let plan = c.stereo.rider(c.night).unwrap();
+        let level = |h, m| {
+            let day = if h >= 12 {
+                c.night
+            } else {
+                c.night.succ_opt().unwrap()
+            };
+            let t = Local
+                .from_local_datetime(&day.and_hms_opt(h, m, 0).unwrap())
+                .earliest()
+                .unwrap();
+            plan.plan().level(t).db()
+        };
+        assert_eq!(c.stereo.model, "VSX-935");
+        assert_eq!(
+            [level(20, 0), level(0, 0), level(1, 0), level(2, 0)],
+            [-30.0, -20.0, -20.0, -40.0]
+        );
     }
 
     #[test]

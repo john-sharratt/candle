@@ -89,6 +89,21 @@ midi:
 
 audio_device: DDJ-FLX4
 
+# The house's stereo, the FLX4's master cabled to its CD input (§11.1): found
+# on the network by its model, switched on and to CD when the plan begins
+# with the set, its volume ridden in the display's decibels — −30 the
+# house's normal through the afternoon, creeping louder from the doors to
+# −20 by midnight, held an hour, eased to −40 by two.
+stereo:
+  model: VSX-935
+  input: cd
+  volume:
+    - {at: "14:00", db: -30}
+    - {at: "20:00", db: -30}
+    - {at: "00:00", db: -20}
+    - {at: "01:00", db: -20}
+    - {at: "02:00", db: -40}
+
 zen:
   gateway: "http://127.0.0.1"
   host: code.tokera.com

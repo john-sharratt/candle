@@ -20,32 +20,45 @@ pub struct Curve {
     points: Vec<(DateTime<Local>, f32)>,
 }
 
+/// The times `ats` (`HH:MM`) name for the night starting on `night`, running
+/// forward: one earlier than the time before it is on the next day.
+pub fn night_times<'a>(
+    night: NaiveDate,
+    ats: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<DateTime<Local>>, String> {
+    let mut day = night;
+    let mut last: Option<NaiveTime> = None;
+    let mut out = Vec::new();
+    for a in ats {
+        let t = NaiveTime::parse_from_str(a, "%H:%M")
+            .map_err(|e| format!("`{a}` is not a time HH:MM: {e}"))?;
+        if last.is_some_and(|l| t <= l) {
+            day = day.succ_opt().ok_or("the calendar ended")?;
+        }
+        last = Some(t);
+        let at = Local
+            .from_local_datetime(&day.and_time(t))
+            .earliest()
+            .ok_or_else(|| format!("{a} does not exist on {day}"))?;
+        out.push(at);
+    }
+    Ok(out)
+}
+
 impl Curve {
     /// The curve `points` describe for the night starting on `night`.
     pub fn of(night: NaiveDate, points: &[PointCfg]) -> Result<Curve, String> {
         if points.is_empty() {
             return Err("an energy curve needs at least one point".into());
         }
-        let mut day = night;
-        let mut last: Option<NaiveTime> = None;
-        let mut out = Vec::with_capacity(points.len());
-        for p in points {
-            let t = NaiveTime::parse_from_str(&p.at, "%H:%M")
-                .map_err(|e| format!("`{}` is not a time HH:MM: {e}", p.at))?;
-            if !(0.0..=1.0).contains(&p.energy) {
-                return Err(format!("{}: an energy is 0 to 1, not {}", p.at, p.energy));
-            }
-            if last.is_some_and(|l| t <= l) {
-                day = day.succ_opt().ok_or("the calendar ended")?;
-            }
-            last = Some(t);
-            let at = Local
-                .from_local_datetime(&day.and_time(t))
-                .earliest()
-                .ok_or_else(|| format!("{} does not exist on {day}", p.at))?;
-            out.push((at, p.energy));
+        let times = night_times(night, points.iter().map(|p| p.at.as_str()))?;
+        if let Some(p) = points.iter().find(|p| !(0.0..=1.0).contains(&p.energy)) {
+            return Err(format!("{}: an energy is 0 to 1, not {}", p.at, p.energy));
         }
-        Ok(Curve { points: out })
+        let out = times.into_iter().zip(points.iter().map(|p| p.energy));
+        Ok(Curve {
+            points: out.collect(),
+        })
     }
 
     /// The target energy at `at`.

@@ -17,6 +17,7 @@
 //! | [`bus`] | The house's asks of rekordbox and of the music, over the gateway's bus |
 //! | [`lights`] | What plays, for the house's lights: the music's feed and the decks' view |
 //! | [`room`] | The FLX4's output captured, its levels, how it is landing |
+//! | [`stereo`] | The house's stereo the FLX4 plays through: on, its input, its volume ridden through the night |
 //! | [`oauth`] | Signing in to Spotify and TIDAL |
 //! | [`spotify`] | Taste and requests |
 //! | [`tidal`] | The audio's catalogue and ZenJ's playlists |
@@ -56,6 +57,7 @@ pub mod room;
 pub mod screens;
 pub mod sim;
 pub mod spotify;
+pub mod stereo;
 pub mod tidal;
 pub mod tools;
 pub mod zen;

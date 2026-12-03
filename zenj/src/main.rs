@@ -21,6 +21,7 @@
 //! | `zenj offsets probe <global> [hops…] --press <control>` | what moves in an object as a control is pressed |
 //! | `zenj browser --press <controls>` | the browser and the display data's texts, after each press |
 //! | `zenj browse <steps…>` | songs loaded to decks by the browse keys alone, steered by memory |
+//! | `zenj stereo` | every receiver on the network, and the house's stereo read beside its volume plan |
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -111,6 +112,7 @@ use zenj::room::capture;
 use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::{Screens, Shared};
 use zenj::spotify::{Decks, Spotify, Watch};
+use zenj::stereo;
 use zenj::tidal::decks::Decks as TidalDecks;
 use zenj::tidal::Tidal;
 use zenj::tools::{screen, Dj};
@@ -178,6 +180,9 @@ enum Cmd {
     /// key (`back`, `forward`, `up`, `down`), or a song loaded to a deck,
     /// `<deck>=<source>/<playlist>/<song>` — `2=Spotify/NYE 2027/Rihanna`.
     Browse { steps: Vec<String> },
+    /// Every receiver answering discovery, and the house's stereo read with
+    /// the volume plan beside it; nothing is moved.
+    Stereo,
 }
 
 /// The deck reader's offsets, studied in rekordbox's executable and memory.
@@ -340,6 +345,11 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Screen { args }) => screen_act(&config, &args),
         Some(Cmd::Browser { press, times, tree }) => browser_watch(&config, &press, times, tree),
         Some(Cmd::Browse { steps }) => browse(&config, &steps),
+        Some(Cmd::Stereo) => {
+            let said = runtime()?.block_on(stereo::run::say(&config.stereo, config.night));
+            println!("{}", said.map_err(|e| anyhow!(e))?);
+            Ok(())
+        }
     }
 }
 
@@ -1897,8 +1907,21 @@ async fn serve(
         }
     }
 
+    // The house's stereo: woken and ridden along the night's volume plan.
+    let stereo_said: Arc<ArcSwap<Option<String>>> = Arc::new(ArcSwap::from_pointee(None));
+    match config.stereo.rider(config.night) {
+        Ok(rider) => {
+            let run = stereo::run::run(config.stereo.clone(), rider, stereo_said.clone());
+            tokio::spawn(run);
+        }
+        Err(e) => {
+            events.push(Kind::Fault, format!("the stereo is not ridden: {e}"));
+        }
+    }
+
     let dj = Arc::new(Dj {
         live,
+        stereo: stereo_said,
         events,
         asks: ask_tx,
         rekordbox,
