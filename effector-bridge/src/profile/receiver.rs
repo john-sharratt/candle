@@ -25,6 +25,17 @@ const ANSWER: Duration = Duration::from_secs(4);
 /// with a known reply (transport, dimmer, a raw command).
 const GRACE: Duration = Duration::from_millis(900);
 
+/// What a status read asks: power, volume, mute, input, listening mode.
+const STATUS: [&str; 5] = ["PWRQSTN", "MVLQSTN", "AMTQSTN", "SLIQSTN", "LMDQSTN"];
+
+/// Whether a status read has its answer in `got`: the listening mode, the
+/// last thing asked; or, in standby, the mute — a receiver in standby answers
+/// power, volume and mute, and leaves the input and mode unanswered.
+fn answered(got: &[String]) -> bool {
+    let heard = |code: &str| got.iter().any(|m| m.starts_with(code));
+    heard("LMD") || (got.iter().any(|m| parse_power(m) == Some(false)) && heard("AMT"))
+}
+
 /// Input selector: a friendly name to its `SLI` code. Several names may share a
 /// code (a receiver's one physical input has many labels across models).
 const INPUTS: &[(&str, &str)] = &[
@@ -375,7 +386,8 @@ impl Receiver {
 
     /// Send `cmds` and read confirmations until one begins with `want`.
     async fn exchange(&self, cmds: &[&str], want: &str) -> Result<Status> {
-        let msgs = eiscp::exchange(self.address, PORT, cmds, want, ANSWER).await?;
+        let confirmed = |got: &[String]| got.iter().any(|m| m.starts_with(want));
+        let msgs = eiscp::exchange(self.address, PORT, cmds, confirmed, ANSWER).await?;
         Ok(Status::of(&msgs))
     }
 
@@ -386,11 +398,8 @@ impl Receiver {
     }
 
     pub async fn status(&self) -> Result<Status> {
-        self.exchange(
-            &["PWRQSTN", "MVLQSTN", "AMTQSTN", "SLIQSTN", "LMDQSTN"],
-            "LMD",
-        )
-        .await
+        let msgs = eiscp::exchange(self.address, PORT, &STATUS, answered, ANSWER).await?;
+        Ok(Status::of(&msgs))
     }
     pub async fn power_on(&self) -> Result<Status> {
         self.exchange(&["PWR01", "PWRQSTN"], "PWR").await
@@ -640,7 +649,7 @@ mod tests {
             s.line("stereo"),
             "The stereo is on, its source CD, in Stereo, at volume 40 of 100."
         );
-        // The real standby reading from the Onkyo at .61, with input and mode.
+        // The real standby reading from the Onkyo at .61: no input or mode.
         let standby = Status::of(&["PWR00".into(), "MVL4D".into(), "AMT00".into()]);
         assert_eq!(
             standby.line("stereo"),
@@ -648,6 +657,26 @@ mod tests {
         );
         let muted = Status::of(&["PWR01".into(), "AMT01".into()]);
         assert_eq!(muted.line("stereo"), "The stereo is on, muted.");
+    }
+
+    /// **A status read in standby ends at the mute**: standby answers power,
+    /// volume and mute and never the mode, so waiting for the mode there
+    /// is waiting out the clock; on, it ends only at the mode.
+    #[test]
+    fn a_status_read_ends_at_what_the_receiver_answers() {
+        let got = |m: &[&str]| m.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(answered(&got(&["PWR00", "MVL4D", "AMT00"])));
+        assert!(
+            !answered(&got(&["PWR00", "MVL4D"])),
+            "the mute still to come"
+        );
+        assert!(
+            !answered(&got(&["PWR01", "MVL28", "AMT00", "SLI23"])),
+            "on: the mode still to come"
+        );
+        assert!(answered(&got(&[
+            "PWR01", "MVL28", "AMT00", "SLI23", "LMD00"
+        ])));
     }
 
     #[test]

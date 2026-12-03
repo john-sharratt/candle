@@ -77,14 +77,14 @@ pub fn parse(buf: &[u8]) -> (Vec<String>, usize) {
 }
 
 /// Open TCP to `address:port`, send each of `cmds` as its own eISCP packet, and
-/// read messages until one begins with `want` — the device's confirmation of
-/// the new state — returning every message seen, in order. A receiver streams
-/// state unasked, so the messages before the confirmation are kept.
+/// read messages until `done` holds of every message seen — the device's
+/// confirmation of the new state — returning them all, in order. A receiver
+/// streams state unasked, so the messages before the confirmation are kept.
 pub async fn exchange(
     address: Ipv4Addr,
     port: u16,
     cmds: &[&str],
-    want: &str,
+    done: impl Fn(&[String]) -> bool,
     answer: Duration,
 ) -> Result<Vec<String>> {
     let run = async {
@@ -103,14 +103,8 @@ pub async fn exchange(
             acc.extend_from_slice(&buf[..n]);
             let (msgs, consumed) = parse(&acc);
             acc.drain(..consumed);
-            let mut done = false;
-            for m in msgs {
-                if m.starts_with(want) {
-                    done = true;
-                }
-                got.push(m);
-            }
-            if done {
+            got.extend(msgs);
+            if done(&got) {
                 break;
             }
         }
