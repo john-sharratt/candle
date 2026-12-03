@@ -51,7 +51,7 @@ use serde::{Deserialize, Serialize};
 use super::builders::turn_projection;
 use super::sealed_fresh_anchors::anchor_chunks;
 use super::sealed_fresh_layout::{compare, piece_chunks, LayoutComparison};
-use super::sealed_fresh_reseal::{prefix_before, reseal_behind, DumpedPiece};
+use super::sealed_fresh_reseal::{prefix_before, reseal_behind, reseal_led, DumpedPiece};
 use super::{InferenceState, ZendSession};
 use crate::files::records;
 use crate::journal::opening::SeedRead;
@@ -94,11 +94,10 @@ pub struct SealedFreshReq {
     /// How the fresh side's prompt lies in its slot.
     #[serde(default)]
     pub fresh_layout: Layout,
-    /// Seal the file's members again behind the sections this prompt places
-    /// ahead of them, and place those on the sealed side in place of the
-    /// stored ones (`session/sealed_fresh_reseal.rs`).
+    /// Seal the file's members again and place those on the sealed side in
+    /// place of the stored ones (`session/sealed_fresh_reseal.rs`).
     #[serde(default)]
-    pub reseal: bool,
+    pub reseal: Reseal,
     /// Resealed, seal the file's members under a boundary section's policy —
     /// Q8 K and V — instead of a member's.
     #[serde(default)]
@@ -232,6 +231,21 @@ fn take_to(records: impl Iterator<Item = FileRecord>, tokens: usize) -> Vec<File
 /// A record's members' tokens: every section.
 fn record_tokens(r: &FileRecord) -> usize {
     r.tokens() as usize
+}
+
+/// Which members of the file the sealed side places.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Reseal {
+    /// The stored members, as production places them.
+    #[default]
+    None,
+    /// Sealed again behind the sections this prompt places ahead of the file.
+    Prompt,
+    /// Sealed again as the ingest seals the file now — behind the
+    /// collection's prefix, its lead and the file's listings — prefilled,
+    /// never restored from the stored stream.
+    Lead,
 }
 
 /// Which side a part of the fresh slot comes from.
@@ -395,6 +409,9 @@ pub struct SealedFresh {
     /// Resealed, whether the prompt with the resealed members placed holds
     /// exactly the tokens the stored members' prompt did.
     pub resealed_same_tokens: Option<bool>,
+    /// Resealed as the ingest seals the file now ([`Reseal::Lead`]), the
+    /// listings its members were sealed behind.
+    pub resealed_lead: Option<ResealedLead>,
     /// Chunks the transplant kept from the fresh prefill as the sections'
     /// anchors ([`SealedFreshReq::anchor_head`]); 0 without anchors.
     pub anchored_chunks: usize,
@@ -405,6 +422,15 @@ pub struct SealedFresh {
     /// this process holds no record of.
     pub seed_files: Vec<String>,
     pub seed_missing: Vec<String>,
+}
+
+/// The listings a [`Reseal::Lead`] reseal put ahead of the file's members,
+/// after the collection's own lead: none when this process held neither the
+/// repository's root listing nor the folder's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ResealedLead {
+    pub listing_sections: usize,
+    pub listing_tokens: usize,
 }
 
 /// The first index where `a` and `b` differ, within the shorter; `None` when
@@ -460,6 +486,7 @@ pub struct SealedHalf {
     sealed_prompt_tokens: usize,
     sealed_finish: String,
     resealed_same_tokens: Option<bool>,
+    resealed_lead: Option<ResealedLead>,
     after_files: Vec<String>,
     after_tokens: usize,
     seed_files: Vec<String>,
@@ -547,32 +574,13 @@ impl ZendSession {
             let mut dump = conv
                 .prompt_dump_with(&selection)
                 .context("the sealed side's prompt")?;
-            // Resealed, the file's members are sealed again behind the
-            // sections this prompt places ahead of them and placed in their
-            // stead: the same tokens, read in the context they were computed in.
+            // Resealed, the file's members are sealed again and placed in
+            // their stead: the same tokens, computed behind the prompt that
+            // reads them or as the ingest seals them now.
             let mut resealed_same_tokens = None;
-            if let (true, Some(record)) = (req.reseal, record.as_ref()) {
+            let mut resealed_lead = None;
+            if let (Reseal::Prompt | Reseal::Lead, Some(record)) = (req.reseal, record.as_ref()) {
                 let conversation = engine.conversation();
-                let opening = record
-                    .chunks
-                    .first()
-                    .and_then(|c| {
-                        conversation.read().owned_section_named(
-                            files_owner(),
-                            &chunk_name(&record.path, &record.blob, c.lines),
-                        )
-                    })
-                    .context("the file's first section is not held here")?;
-                let pieces: Vec<DumpedPiece> = dump
-                    .pieces
-                    .iter()
-                    .map(|p| match (p.kind, p.section_id) {
-                        (PieceKind::Hole, _) => DumpedPiece::Hole(p.positions),
-                        (_, Some(id)) => DumpedPiece::Section(id),
-                        (_, None) => DumpedPiece::Other,
-                    })
-                    .collect();
-                let prefix = prefix_before(&pieces, opening.raw())?;
                 let decode = |ids: &[u32]| {
                     engine
                         .tokenizer()
@@ -584,14 +592,43 @@ impl ZendSession {
                 } else {
                     SealAs::Member
                 };
-                let p = reseal_behind(
-                    &conversation,
-                    &state.base_conv,
-                    decode,
-                    record,
-                    &prefix,
-                    kind,
-                )?;
+                let p = if req.reseal == Reseal::Lead {
+                    let led = reseal_led(&conversation, &state.base_conv, decode, record, kind)?;
+                    resealed_lead = Some(ResealedLead {
+                        listing_sections: led.listing_sections,
+                        listing_tokens: led.listing_tokens,
+                    });
+                    led.probe
+                } else {
+                    let opening = record
+                        .chunks
+                        .first()
+                        .and_then(|c| {
+                            conversation.read().owned_section_named(
+                                files_owner(),
+                                &chunk_name(&record.path, &record.blob, c.lines),
+                            )
+                        })
+                        .context("the file's first section is not held here")?;
+                    let pieces: Vec<DumpedPiece> = dump
+                        .pieces
+                        .iter()
+                        .map(|p| match (p.kind, p.section_id) {
+                            (PieceKind::Hole, _) => DumpedPiece::Hole(p.positions),
+                            (_, Some(id)) => DumpedPiece::Section(id),
+                            (_, None) => DumpedPiece::Other,
+                        })
+                        .collect();
+                    let prefix = prefix_before(&pieces, opening.raw())?;
+                    reseal_behind(
+                        &conversation,
+                        &state.base_conv,
+                        decode,
+                        record,
+                        &prefix,
+                        kind,
+                    )?
+                };
                 engine.files_pin(timeline, pin_of(&p));
                 members = member_ids(&conversation, &p);
                 members.extend(&seed_members);
@@ -648,7 +685,7 @@ impl ZendSession {
                 resp.token_ids.to_vec(),
                 resp.stats.prefill_token_count,
                 format!("{:?}", resp.stats.finish),
-                resealed_same_tokens,
+                (resealed_same_tokens, resealed_lead),
             ))
         })();
         let (dump, layout, user_half, sealed, sealed_prompt_tokens, sealed_finish, resealed) =
@@ -685,7 +722,8 @@ impl ZendSession {
             sealed,
             sealed_prompt_tokens,
             sealed_finish,
-            resealed_same_tokens: resealed,
+            resealed_same_tokens: resealed.0,
+            resealed_lead: resealed.1,
         })
     }
 }
@@ -805,6 +843,7 @@ impl SealedHalf {
             fresh_finish,
             layout,
             resealed_same_tokens: self.resealed_same_tokens,
+            resealed_lead: self.resealed_lead,
             anchored_chunks,
             after_files: self.after_files.clone(),
             after_tokens: self.after_tokens,
@@ -1109,5 +1148,23 @@ mod tests {
         let req: SealedFreshReq =
             serde_json::from_str(r#"{"question":"q","n":8,"tools":"none"}"#).unwrap();
         assert_eq!(req.tools, Some(ToolMode::None));
+    }
+
+    /// **The stored members are placed unless a reseal is named**: behind the
+    /// prompt, or as the ingest seals the file now.
+    #[test]
+    fn the_stored_members_are_placed_unless_a_reseal_is_named() {
+        let req: SealedFreshReq = serde_json::from_str(r#"{"question":"q","n":8}"#).unwrap();
+        assert_eq!(req.reseal, Reseal::None);
+        let req: SealedFreshReq =
+            serde_json::from_str(r#"{"question":"q","n":8,"reseal":"prompt"}"#).unwrap();
+        assert_eq!(req.reseal, Reseal::Prompt);
+        let req: SealedFreshReq =
+            serde_json::from_str(r#"{"question":"q","n":8,"reseal":"lead"}"#).unwrap();
+        assert_eq!(req.reseal, Reseal::Lead);
+        assert!(
+            serde_json::from_str::<SealedFreshReq>(r#"{"question":"q","n":8,"reseal":true}"#)
+                .is_err()
+        );
     }
 }

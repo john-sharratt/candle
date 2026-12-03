@@ -132,7 +132,7 @@ impl MembersPrefix {
     /// including it take `through` positions and `earlier` of them precede
     /// it: the prompt, the part of the range above the lead and the run left
     /// empty, the lead, then the earlier members.
-    pub(super) fn behind(&self, through: usize, earlier: &[SectionId]) -> Vec<PrefixItem> {
+    pub fn behind(&self, through: usize, earlier: &[SectionId]) -> Vec<PrefixItem> {
         let mut out = self.prefix.clone();
         if let Some(range) = self.range {
             let hole = range.saturating_sub(through + self.lead_tokens);

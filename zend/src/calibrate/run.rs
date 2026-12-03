@@ -87,7 +87,7 @@ const DRAFT_MAX_TOKENS: usize = 4096;
 /// uncalibrated. Four units answered every draft the same way and were asked
 /// again every pass on both members (2026-10-31). A new version is a new
 /// marker, and is tried afresh.
-const MAX_FAILURES: u32 = 3;
+pub(crate) const MAX_FAILURES: u32 = 3;
 
 /// How a calibration that failed for want of a question says so.
 const NO_QUESTION: &str = "the draft wrote no question";

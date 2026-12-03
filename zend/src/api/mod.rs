@@ -31,6 +31,7 @@ use crate::session::ZendSession;
 
 pub mod agents;
 pub mod approvals;
+pub mod calibrations;
 pub mod chat;
 mod chat_frames;
 mod compressed;
@@ -260,6 +261,21 @@ fn table(roles: Roles) -> Api<Arc<ZendSession>> {
             Role::Admin,
             Dispatch::Best,
             delete(substrate::retire_crowded_listings),
+        )
+        // Every calibration read back for review, from the replicated
+        // substrate; the files a review names retired for their seal and
+        // calibration again, a write one member takes.
+        .route(
+            "/v1/substrate/zend/calibrations",
+            Role::Admin,
+            Dispatch::Any,
+            get(calibrations::review),
+        )
+        .route(
+            "/v1/substrate/zend/files/reseal",
+            Role::Admin,
+            Dispatch::Best,
+            post(calibrations::reseal),
         )
         .route(
             "/v1/substrate/zend/layer/:name",
@@ -628,6 +644,8 @@ mod tests {
                 ("/v1/substrate/zend/system-prompt", "admin"),
                 ("/v1/substrate/zend/files/crowded", "admin"),
                 ("/v1/substrate/zend/files/crowded", "admin"),
+                ("/v1/substrate/zend/calibrations", "admin"),
+                ("/v1/substrate/zend/files/reseal", "admin"),
                 ("/v1/substrate/zend/layer/:name", "admin"),
                 ("/v1/substrate/zend/layer/:name/path", "admin"),
                 ("/v1/substrate/zend/layer/:name/unit", "admin"),
@@ -774,6 +792,8 @@ mod tests {
             ("DELETE", "/v1/substrate/zend/system-prompt", Dispatch::Best),
             ("GET", "/v1/substrate/zend/files/crowded", Dispatch::Any),
             ("DELETE", "/v1/substrate/zend/files/crowded", Dispatch::Best),
+            ("GET", "/v1/substrate/zend/calibrations", Dispatch::Any),
+            ("POST", "/v1/substrate/zend/files/reseal", Dispatch::Best),
             (
                 "GET",
                 "/v1/substrate/zend/timeline/7/selection",

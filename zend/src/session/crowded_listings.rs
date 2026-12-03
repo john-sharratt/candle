@@ -43,7 +43,7 @@ impl ZendSession {
         let mut retired_streams = 0;
         if retire {
             for record in &led {
-                match retire_for_reseal(conversation, record) {
+                match retire_for_reseal(conversation, record, "sealed behind a crowded listing") {
                     Ok(n) => retired_streams += n,
                     Err(e) => return Some(Err(e)),
                 }

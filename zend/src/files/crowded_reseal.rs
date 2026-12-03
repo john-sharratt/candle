@@ -80,18 +80,17 @@ pub fn led_by_crowded<'a>(
         .collect()
 }
 
-/// Retire `record` for its seal again: end the persisted generation of every
-/// member's stream, then retire the record. The streams retired.
+/// Retire `record` for its seal again, `why` naming the reason: end the
+/// persisted generation of every member's stream, then retire the record. The
+/// streams retired.
 pub fn retire_for_reseal(
     conversation: &Conversation,
     record: &FileRecord,
+    why: &str,
 ) -> anyhow::Result<usize> {
     for chunk in &record.chunks {
         conversation
-            .retire_section_generation(
-                section_stream_id(chunk.member.address),
-                "sealed behind a crowded listing",
-            )
+            .retire_section_generation(section_stream_id(chunk.member.address), why)
             .map_err(|e| anyhow::anyhow!("retiring a member of {}: {e}", record.path))?;
     }
     records::retire(conversation, record)?;
@@ -212,7 +211,10 @@ mod tests {
         let file = record("journals/imports/claude-ai/a.md", FileUnit::File);
         records::put(&conversation, &file).unwrap();
         assert_eq!(records::of_path(&conversation, &file.path).len(), 1);
-        assert_eq!(retire_for_reseal(&conversation, &file).unwrap(), 1);
+        assert_eq!(
+            retire_for_reseal(&conversation, &file, "a test").unwrap(),
+            1
+        );
         assert!(records::of_path(&conversation, &file.path).is_empty());
     }
 }
