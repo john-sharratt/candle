@@ -19,7 +19,9 @@ use super::night::{Booked, Booking, Night, Request, Seen};
 use super::shortlist::Scored;
 use super::steer::{steer, Steer};
 use super::transition::{plan, Pair};
+use crate::conductor::loader::Meant;
 use crate::conductor::{Command, Quant, State as ConductorState};
+use crate::deck::browser::Browser;
 use crate::deck::{Known, Snapshot};
 use crate::events::{Events, Kind};
 use crate::hands::Holder;
@@ -115,6 +117,8 @@ pub struct Brain {
     pub exe: String,
     /// The service rekordbox's browser takes *NYE Next* from.
     pub source: Source,
+    /// rekordbox's browser as its memory shows it (`deck::browser`).
+    pub browser: Arc<ArcSwap<Option<Browser>>>,
     /// The track *NYE Next* was last stocked with, once the services answered.
     pub stocked: Arc<Mutex<Option<TrackId>>>,
     /// The track the screen last made the browser ready for, until a load
@@ -541,6 +545,7 @@ impl Brain {
             banner: banner.clone(),
             live: s.decks.iter().any(|d| d.playing),
             rekordbox: self.rekordbox.load(Ordering::Relaxed),
+            browser: (**self.browser.load()).clone(),
         }));
     }
 
@@ -661,11 +666,17 @@ impl Brain {
                         Steer::Wait => {}
                         Steer::Load => {
                             *locked(&self.prepared) = None;
-                            let _ = self.commands.send(Command::Load {
-                                deck: idle,
-                                track: next.track.clone(),
-                            });
-                            sent = true;
+                            if let Some(p) = self.known.profile(&next.track) {
+                                let _ = self.commands.send(Command::Load {
+                                    deck: idle,
+                                    track: next.track.clone(),
+                                    meant: Meant {
+                                        title: p.title,
+                                        artists: p.artists,
+                                    },
+                                });
+                                sent = true;
+                            }
                         }
                         Steer::Prepare => {
                             let due =

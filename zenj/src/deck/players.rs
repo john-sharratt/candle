@@ -35,6 +35,7 @@ use super::heap::words;
 use super::memory::{Memory, Process};
 use super::reader::EXE;
 use super::rtti::class_of;
+use super::texts::text;
 
 /// A player's class, its song's, and its state's.
 pub const PLAYER: &str = "djplay::UiPlayer";
@@ -55,7 +56,6 @@ const ARTWORK: usize = 0x30;
 const PATH: usize = 0x38;
 /// rekordbox's decks.
 const PLAYERS: usize = 4;
-const TEXT_MAX: usize = 512;
 /// How often the players are read: often enough that a deck starting is
 /// seen within a frame of the screens'.
 pub const PERIOD: Duration = Duration::from_millis(20);
@@ -70,26 +70,6 @@ pub struct Song {
     pub album: String,
     /// The artwork's URL, a stream's; empty for a file's.
     pub artwork: String,
-}
-
-/// The UTF-8 text a pointer at `at` points to, up to its NUL; empty for a
-/// null pointer.
-fn text(mem: &dyn Memory, at: usize) -> Option<String> {
-    let p = mem.read_u64(at).ok()? as usize;
-    if p == 0 {
-        return Some(String::new());
-    }
-    let mut b = vec![0u8; TEXT_MAX];
-    // A text near a region's end reads in shorter steps.
-    let mut len = TEXT_MAX;
-    while mem.read_into(p, &mut b[..len]).is_err() {
-        len /= 2;
-        if len < 8 {
-            return None;
-        }
-    }
-    let end = b[..len].iter().position(|&c| c == 0)?;
-    String::from_utf8(b[..end].to_vec()).ok()
 }
 
 /// The song of the player at `player`, by its path; none when the player is
@@ -219,6 +199,7 @@ mod tests {
     use super::*;
     use crate::deck::memory::fake::Image;
     use crate::deck::rtti::build::object;
+    use crate::deck::texts::TEXT_MAX;
 
     const BASE: usize = 0x1_4000_0000;
 

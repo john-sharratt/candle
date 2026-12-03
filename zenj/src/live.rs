@@ -3,6 +3,7 @@
 
 use serde::Serialize;
 
+use crate::deck::browser::Browser;
 use crate::hands::Holder;
 
 /// One deck as shown.
@@ -57,4 +58,7 @@ pub struct Live {
     /// Whether rekordbox is running: while it is, this machine is reserved
     /// for the decks, and keep's guard reads so (`http::keep_status`).
     pub rekordbox: bool,
+    /// rekordbox's browser as its memory shows it: the open playlist, its
+    /// rows and the selected one; none while unread.
+    pub browser: Option<Browser>,
 }

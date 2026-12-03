@@ -55,6 +55,7 @@ use zenj::bus::{music_answer, Bus, Music};
 use zenj::conductor::{Command, Conductor, State as ConductorState};
 use zenj::config::Config;
 use zenj::control::Control;
+use zenj::deck::browser::{self, Browser, Vtables as BrowserVtables, DISPLAY, LIST, ROWS};
 use zenj::deck::find::{data_areas, find};
 use zenj::deck::heap;
 use zenj::deck::lamps::{Feedback, Outputs};
@@ -1070,6 +1071,7 @@ fn night(config: Config) -> anyhow::Result<()> {
 
     // The deck reader, which also says whether rekordbox runs.
     let snapshot = Arc::new(ArcSwap::from_pointee(Snapshot::blind("not read yet")));
+    let browser: Arc<ArcSwap<Option<Browser>>> = Arc::new(ArcSwap::from_pointee(None));
     let rekordbox_running = Arc::new(AtomicBool::new(false));
     let off = offsets_of(&config)?;
     let shipped = offsets::parse(OFFSETS).map_err(|e| anyhow!(e))?;
@@ -1105,6 +1107,27 @@ fn night(config: Config) -> anyhow::Result<()> {
                 .find(|c| c.name == name && c.offset == 0)
                 .map(|c| c.vtable)
         };
+        match (vtable(LIST), vtable(ROWS)) {
+            (Some(list), Some(rows)) => {
+                let vt = BrowserVtables {
+                    list,
+                    rows,
+                    display: vtable(DISPLAY),
+                };
+                let (out, stop) = (browser.clone(), stop.clone());
+                thread::Builder::new()
+                    .name("zenj-browser".into())
+                    .spawn(move || browser::run(vt, out, stop))?;
+            }
+            _ => {
+                events.push(
+                    Kind::Fault,
+                    format!(
+                        "rekordbox's executable names no {LIST} or {ROWS}: the browser is unread"
+                    ),
+                );
+            }
+        }
         match vtable(PLAYER) {
             Some(player) => {
                 let vt = Vtables {
@@ -1193,6 +1216,7 @@ fn night(config: Config) -> anyhow::Result<()> {
             touches: touch_rx,
             commands: cmd_rx,
             snapshot: snapshot.clone(),
+            browser: browser.clone(),
             state: conductor_state.clone(),
             events: events.clone(),
             hands: Hands::new(config.midi.combos.clone()),
@@ -1291,6 +1315,7 @@ fn night(config: Config) -> anyhow::Result<()> {
                     landing,
                     rekordbox_running,
                     heard,
+                    browser,
                 )) {
                     tracing::error!("zenj: {e:#}");
                 }
@@ -1334,6 +1359,7 @@ async fn serve(
     landing: Arc<AtomicU32>,
     rekordbox_running: Arc<AtomicBool>,
     heard: Arc<Mutex<Option<Mood>>>,
+    browser: Arc<ArcSwap<Option<Browser>>>,
 ) -> anyhow::Result<()> {
     // What plays, as the house's lights and the decks' terminal ask for it
     // over the bus: the music's feed — the track on air as the decks know
@@ -1431,6 +1457,7 @@ async fn serve(
         next: nye_next,
         exe: EXE.to_string(),
         source: config.rekordbox.source,
+        browser,
         stocked: Arc::new(Mutex::new(None)),
         prepared: Arc::new(Mutex::new(None)),
         preparing: Arc::new(AtomicBool::new(false)),

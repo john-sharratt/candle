@@ -76,6 +76,18 @@ pub fn say(l: &Live) -> String {
     if !l.requests.is_empty() {
         let _ = writeln!(s, "Requests waiting: {}", l.requests.join("; "));
     }
+    if let Some(b) = &l.browser {
+        let sel = b
+            .selected_row()
+            .map(|r| format!("{} — {} selected", r.artist, r.title))
+            .unwrap_or_else(|| "nothing selected".into());
+        let _ = writeln!(
+            s,
+            "rekordbox's browser: {} ({} rows), {sel}",
+            b.playlist,
+            b.rows.len()
+        );
+    }
     let _ = writeln!(
         s,
         "Target energy {:.2}, the room {:.2}; {} to midnight",
@@ -106,6 +118,7 @@ pub fn call(dj: &Dj) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::deck::browser::{Browser, Row};
     use crate::hands::Holder;
     use crate::live::{DeckView, NextView};
 
@@ -152,6 +165,15 @@ mod tests {
             target_energy: 0.72,
             landing: 0.6,
             to_midnight_s: 4_830,
+            browser: Some(Browser {
+                playlist: "NYE 2027".into(),
+                rows: vec![Row {
+                    title: "Poison".into(),
+                    artist: "Adam Sellouk".into(),
+                    path: String::new(),
+                }],
+                selected: Some(0),
+            }),
             ..Live::default()
         };
         assert_eq!(
@@ -163,6 +185,7 @@ mod tests {
              Deck 4: a track no library names, PLAYING\n\
              Next: ABBA — Dancing Queen — yen's request. Why: Yen's mum is here\n\
              Armed: a → b (blend)\n\
+             rekordbox's browser: NYE 2027 (1 rows), Adam Sellouk — Poison selected\n\
              Target energy 0.72, the room 0.60; 1:20:30 to midnight"
         );
     }

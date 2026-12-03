@@ -571,7 +571,13 @@ MIDI put that track on the deck, the source untouched.
 So while ZenJ or Assist holds the decks the brain (`brain::steer`) waits until *NYE Next* is stocked
 with the next track, makes the browser ready on the screen (`drive::prepare`, §6.4) — dialogs closed,
 *NYE Next* open on `rekordbox.source`, the list refreshed until the service's change shows, the track's
-row selected — and then sends the loader (`conductor::loader`), which presses "load to deck *n*" and
+row selected — and then sends the loader (`conductor::loader`), which first reads in rekordbox's
+memory which row is selected (`deck::browser`: the `browse::CustomTableListBox` named "TrackList",
++40 the selected row, +30 the rows; its rows the `browse::BrowseColumnFilterView`'s array at +128 of
+`db::RowDataTrack`, title +20, artist +D0, path +98; the playlist's name at
+`djplay::DisplayDataManager` +290 — all found by class) and presses only while it is the song
+meant, so a click that missed or a list scrolled fails the load instead of loading another track;
+then presses "load to deck *n*" and
 **reads the deck state** (§4.2) to confirm the deck holds the intended track; not there in 4 s, "load"
 is pressed again, at most twice. A failed load sends the brain back to the screen. The preparation
 mends whatever state the browser was left in — another source, another playlist, a closed folder —

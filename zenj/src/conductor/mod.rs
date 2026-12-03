@@ -29,10 +29,11 @@ use arc_swap::ArcSwap;
 use rtrb::Consumer;
 use serde::{Deserialize, Serialize};
 
-use self::loader::{Load, Step};
+use self::loader::{Load, Meant, Step};
 use self::runner::{Runner, Send};
 use self::watchdog::{fault, Watched};
 use crate::control::{Button, Control};
+use crate::deck::browser::Browser;
 use crate::deck::Snapshot;
 use crate::events::{Events, Kind};
 use crate::hands::{Change, Hands, Holder};
@@ -60,9 +61,13 @@ pub enum Quant {
 pub enum Command {
     /// Run `plan` from the playing deck's next steps.
     Arm(Plan),
-    /// Load the row selected in the browser, `track`, to `deck`, and confirm
-    /// it.
-    Load { deck: u8, track: TrackId },
+    /// Load the row selected in the browser, `track` — the song `meant` — to
+    /// `deck`, and confirm it.
+    Load {
+        deck: u8,
+        track: TrackId,
+        meant: Meant,
+    },
     /// The grid and length of the track on each deck, for the beat and the
     /// watchdog.
     Tracks(Vec<(u8, Grid, u64)>),
@@ -97,6 +102,8 @@ pub struct Conductor {
     pub touches: Consumer<Touch>,
     pub commands: Receiver<Command>,
     pub snapshot: Arc<ArcSwap<Snapshot>>,
+    /// rekordbox's browser as its memory shows it (`deck::browser`).
+    pub browser: Arc<ArcSwap<Option<Browser>>>,
     pub state: Arc<ArcSwap<State>>,
     pub events: Arc<Events>,
     pub hands: Hands,
@@ -204,9 +211,9 @@ impl Conductor {
                         runner = Some(Runner::new(plan, now));
                         self.publish(|s| s.armed = Some(line));
                     }
-                    Ok(Command::Load { deck, track }) => {
+                    Ok(Command::Load { deck, track, meant }) => {
                         let line = format!("{track} to deck {deck}");
-                        load = Some(Load::new(deck, track));
+                        load = Some(Load::new(deck, track, meant));
                         self.publish(|s| s.loading = Some(line));
                     }
                     Ok(Command::Tracks(t)) => tracks = t,
@@ -263,7 +270,8 @@ impl Conductor {
             }
 
             if let Some(l) = load.as_mut() {
-                match l.step(Instant::now(), &snap) {
+                let browser = self.browser.load();
+                match l.step(Instant::now(), &snap, browser.as_ref().as_ref()) {
                     Step::Press(buttons) => {
                         let sends: Vec<Send> = buttons.into_iter().map(Send::Press).collect();
                         self.send(&sends);
