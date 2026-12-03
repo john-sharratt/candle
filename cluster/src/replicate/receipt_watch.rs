@@ -4,8 +4,18 @@
 //! the count, but nothing said when it began. Watched once a second; a stall
 //! is logged once it has lasted [`STALL`], again every [`REPEAT`] while it
 //! lasts, and its end once the count falls.
+//!
+//! **A stall closes the session it is stuck on** ([`stalled_socket`]). A
+//! socket whose gateway stops receipting can stay alive — its pings answered,
+//! its other frames carried — so nothing on either end ever drops it, and its
+//! events stay in flight for good: an internet outage left 53 of them so for
+//! as long as the member ran, and every reading waiting on them with them.
+//! Closed, the socket's events go back to unsent and the dial loop admits a
+//! fresh session that sends them again.
 
 use std::time::{Duration, Instant};
+
+use crate::delivery::SocketId;
 
 /// How long the in-flight count may stand without falling before it is a stall.
 pub const STALL: Duration = Duration::from_secs(60);
@@ -72,9 +82,37 @@ impl ReceiptWatch {
     }
 }
 
+/// The cluster whose session a stall is stuck on: the one whose current
+/// session `oldest`, the oldest event in flight, went out on — `None` when
+/// that session is already gone, whose events went back to unsent with it.
+/// `sessions[c]` is cluster `c`'s current session id, `None` while it has
+/// no socket.
+pub fn stalled_socket(
+    oldest: Option<(u64, SocketId)>,
+    sessions: &[Option<SocketId>],
+) -> Option<usize> {
+    let (_, on) = oldest?;
+    sessions.iter().position(|s| *s == Some(on))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **A stall names the cluster its oldest event is stuck on**, and none
+    /// when that session has already ended or nothing is in flight.
+    #[test]
+    fn a_stall_names_the_session_its_oldest_event_is_on() {
+        let sessions = [Some(4), None, Some(7)];
+        assert_eq!(stalled_socket(Some((19_522_730, 7)), &sessions), Some(2));
+        assert_eq!(stalled_socket(Some((19_522_730, 4)), &sessions), Some(0));
+        assert_eq!(
+            stalled_socket(Some((19_522_730, 3)), &sessions),
+            None,
+            "an ended session"
+        );
+        assert_eq!(stalled_socket(None, &sessions), None);
+    }
 
     /// **A count that stands is a stall at a minute, logged again every ten
     /// while it lasts, and its end is logged once it falls.** Growing is no

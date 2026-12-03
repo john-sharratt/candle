@@ -13,9 +13,11 @@ use applied_set::AppliedSet;
 use tokio::time::{interval, timeout, MissedTickBehavior};
 
 use super::catchup::Purpose;
-use super::receipt_watch::Seen;
+use super::receipt_watch::{stalled_socket, Seen};
 use super::replicator::{Phase, Replicator};
 use super::watch::periodic_due;
+use crate::close::{Close, CloseCode};
+use crate::delivery::SocketId;
 use crate::frame::{Ack, Frame, Members};
 use crate::member::Link;
 
@@ -318,29 +320,51 @@ impl Replicator {
         }
     }
 
-    /// Log a stall of this member's receipts, and its end (`receipt_watch`).
+    /// Log a stall of this member's receipts, and its end (`receipt_watch`);
+    /// close the session a stall is stuck on, so its events are sent again on
+    /// a fresh one.
     fn watch_receipts(&self) {
-        let (seen, unsent, oldest) = {
+        let (seen, unsent, oldest, stuck) = {
             let mut s = self.state();
             let (unsent, in_flight) = s.outbox.counts();
             let oldest = s.outbox.oldest_in_flight();
-            (
-                s.receipts.observe(in_flight, Instant::now()),
-                unsent,
-                oldest,
-            )
+            let seen = s.receipts.observe(in_flight, Instant::now());
+            let stuck = match seen {
+                Seen::Stalled { .. } => {
+                    let sessions: Vec<Option<SocketId>> = s
+                        .sockets
+                        .iter()
+                        .zip(&s.socket_ids)
+                        .map(|(h, id)| h.as_ref().map(|_| *id))
+                        .collect();
+                    stalled_socket(oldest, &sessions)
+                        .and_then(|c| s.sockets[c].clone().map(|h| (c, h)))
+                }
+                _ => None,
+            };
+            (seen, unsent, oldest, stuck)
         };
         match seen {
             Seen::Quiet => {}
-            Seen::Stalled { in_flight, secs } => tracing::warn!(
-                node = format_args!("{:016x}", self.node),
-                in_flight,
-                unsent,
-                stalled_s = secs,
-                oldest_oseq = oldest.map(|(o, _)| o),
-                session = oldest.map(|(_, s)| s),
-                "own events in flight have had no receipt: the gateway is not taking them in"
-            ),
+            Seen::Stalled { in_flight, secs } => {
+                tracing::warn!(
+                    node = format_args!("{:016x}", self.node),
+                    in_flight,
+                    unsent,
+                    stalled_s = secs,
+                    oldest_oseq = oldest.map(|(o, _)| o),
+                    session = oldest.map(|(_, s)| s),
+                    closing = stuck.as_ref().map(|(c, _)| *c),
+                    "own events in flight have had no receipt: the gateway is not taking them \
+                     in; closing the session they are stuck on, to send them again on a fresh one"
+                );
+                if let Some((_, handle)) = stuck {
+                    handle.close(Close::new(
+                        CloseCode::GoingAway,
+                        format!("no receipt for {secs} s with {in_flight} events in flight"),
+                    ));
+                }
+            }
             Seen::Resumed { in_flight, secs } => tracing::info!(
                 node = format_args!("{:016x}", self.node),
                 in_flight,
