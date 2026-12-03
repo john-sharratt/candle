@@ -5,16 +5,19 @@
 //! (BlackWorld, 7.2.19, 2026-12-03):
 //!
 //! ```text
-//! browse::CustomTableListBox named "TrackList" (+278)   +30 rows · +40 the selected row
-//! browse::BrowseColumnFilterView   +128 ──► [db::RowDataTrack*] · +134 how many (the list's rows)
+//! browse::CustomTableListBox "TrackList" (+278) "ListView" (+280)
+//!                                  +30 rows · +40 the selected row · +2A0 ──► its BrowseListViewer
+//! browse::BrowseColumnFilterView   +30 ──► its BrowseListViewer · +128 ──► [db::RowDataTrack*] · +134 how many
 //! db::RowDataTrack                 +20 title · +98 path · +D0 artist
 //! djplay::DisplayDataManager       +290 the open playlist's name
 //! ```
 //!
-//! The track list is told from rekordbox's other list boxes (Automix's, the
-//! sub-browser's) by its component name, and its rows from the other filter
-//! views' by their count being the list's. A selection past the rows, or a
-//! row that is not a `RowDataTrack`, reads as none — never as another row.
+//! The browser's list shares its component id "TrackList" with the
+//! sub-browser's, the related tracks' and the suggestions', and is told from
+//! them by its name "ListView"; its rows' view is the one sharing its
+//! viewer, since the other lists may hold the very same rows. A selection
+//! past the rows, or a row that is not a `RowDataTrack`, reads as none —
+//! never as another row.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -34,11 +37,18 @@ pub const LIST: &str = "browse::CustomTableListBox";
 pub const ROWS: &str = "browse::BrowseColumnFilterView";
 pub const ROW: &str = "db::RowDataTrack";
 pub const DISPLAY: &str = "djplay::DisplayDataManager";
-/// The track list's component name.
+/// The track lists' component id: the browser's list, the sub-browser's,
+/// the related tracks' and the suggestions' all carry it.
 const TRACK_LIST: &str = "TrackList";
+/// The browser's own list's component name, beside the id.
+const LIST_VIEW: &str = "ListView";
 const LIST_NAME: usize = 0x278;
+const LIST_VIEW_NAME: usize = 0x280;
+/// The list's `browse::BrowseListViewer`, which its rows' view shares.
+const LIST_VIEWER: usize = 0x2A0;
 const LIST_ROWS: usize = 0x30;
 const LIST_SELECTED: usize = 0x40;
+const VIEW_VIEWER: usize = 0x30;
 const ROWS_DATA: usize = 0x128;
 const ROWS_SIZE: usize = 0x134;
 const ROW_TITLE: usize = 0x20;
@@ -89,19 +99,27 @@ fn i32_at(mem: &dyn Memory, at: usize) -> Option<i32> {
 
 /// Of the objects `lists`, `views` and `displays` of their classes, the
 /// track list, the filter view holding its rows, and the display data: the
-/// list named "TrackList", the one view whose count is its rows'.
+/// "TrackList" named "ListView", the one view sharing its viewer whose
+/// count is its rows'.
 pub fn find(
     mem: &dyn Memory,
     lists: &[usize],
     views: &[usize],
     displays: &[usize],
 ) -> Option<Found> {
-    let list = *lists
-        .iter()
-        .find(|&&l| text(mem, l + LIST_NAME).as_deref() == Some(TRACK_LIST))?;
+    let mut named = lists.iter().copied().filter(|&l| {
+        text(mem, l + LIST_NAME).as_deref() == Some(TRACK_LIST)
+            && text(mem, l + LIST_VIEW_NAME).as_deref() == Some(LIST_VIEW)
+    });
+    let list = named.next()?;
+    if named.next().is_some() {
+        return None;
+    }
     let count = i32_at(mem, list + LIST_ROWS)?;
+    let viewer = mem.read_u64(list + LIST_VIEWER).ok().filter(|&p| p != 0)?;
     let mut matching = views.iter().copied().filter(|&v| {
-        i32_at(mem, v + ROWS_SIZE) == Some(count)
+        mem.read_u64(v + VIEW_VIEWER).ok() == Some(viewer)
+            && i32_at(mem, v + ROWS_SIZE) == Some(count)
             && mem.read_u64(v + ROWS_DATA).is_ok_and(|d| d != 0)
     });
     let rows = matching.next()?;
@@ -241,6 +259,8 @@ mod tests {
     const OTHER_VIEW: usize = 0x2101_0000;
     const DISPLAY_AT: usize = 0x2200_0000;
     const DATA: usize = 0x2300_0000;
+    const VIEWER: usize = 0x2500_0000;
+    const OTHER_VIEWER: usize = 0x2501_0000;
 
     /// A text `t` at `at`, pointed at from `from`.
     fn put(m: &mut Image, from: usize, at: usize, t: &str) {
@@ -250,8 +270,9 @@ mod tests {
         m.pointer(from, at);
     }
 
-    /// NYE 2027's three rows, the second selected; another list box
-    /// (Automix's) and another filter view of another count beside them.
+    /// NYE 2027's three rows, the second selected; the sub-browser's list
+    /// box, also a "TrackList", and its filter view of the same rows beside
+    /// them.
     fn image() -> Image {
         let mut m = Image::at(BASE);
         let row_vt = 0x1_4500_3010;
@@ -277,15 +298,23 @@ mod tests {
             data.extend((r as u64).to_le_bytes());
         }
         m.write(DATA, &data);
-        for (l, name) in [(LIST_AT, "TrackList"), (OTHER_LIST, "automixListView")] {
-            put(&mut m, l + LIST_NAME, l + 0x8000, name);
+        for (l, name, viewer) in [
+            (LIST_AT, "ListView", VIEWER),
+            (OTHER_LIST, "subListView", OTHER_VIEWER),
+        ] {
+            put(&mut m, l + LIST_NAME, l + 0x8000, "TrackList");
+            put(&mut m, l + LIST_VIEW_NAME, l + 0x9000, name);
+            m.pointer(l + LIST_VIEWER, viewer);
             m.write(l + LIST_ROWS, &3i32.to_le_bytes());
             m.write(l + LIST_SELECTED, &1i32.to_le_bytes());
         }
-        m.pointer(VIEW + ROWS_DATA, DATA);
-        m.write(VIEW + ROWS_SIZE, &3i32.to_le_bytes());
-        m.pointer(OTHER_VIEW + ROWS_DATA, DATA);
-        m.write(OTHER_VIEW + ROWS_SIZE, &7i32.to_le_bytes());
+        // Both views hold the same rows, as the sub-browser holds the
+        // playlist the browser shows: only the viewer tells them apart.
+        for (v, viewer) in [(VIEW, VIEWER), (OTHER_VIEW, OTHER_VIEWER)] {
+            m.pointer(v + VIEW_VIEWER, viewer);
+            m.pointer(v + ROWS_DATA, DATA);
+            m.write(v + ROWS_SIZE, &3i32.to_le_bytes());
+        }
         put(
             &mut m,
             DISPLAY_AT + DISPLAY_PLAYLIST,
@@ -305,8 +334,9 @@ mod tests {
         .unwrap()
     }
 
-    /// **The track list is the one named so, its rows the view of its
-    /// count**, whatever other list boxes and views stand beside them.
+    /// **The track list is the "TrackList" named "ListView", its rows the
+    /// view sharing its viewer**, whatever other track lists and views of
+    /// the same rows stand beside them.
     #[test]
     fn the_track_list_and_its_rows_are_found() {
         let m = image();
@@ -340,7 +370,7 @@ mod tests {
 
     /// **A selection past the rows is none, and a slot that is not a row
     /// makes the rows unread** — never another row read in its place; two
-    /// views of the list's count are no telling which.
+    /// views of the list's viewer and count are no telling which.
     #[test]
     fn what_cannot_be_vouched_for_reads_as_none() {
         let mut m = image();
@@ -351,7 +381,7 @@ mod tests {
         assert_eq!(selected(&m, &f), None);
         m.pointer(DATA + 8, DISPLAY_AT);
         assert_eq!(rows(&m, &f), None);
-        m.write(OTHER_VIEW + ROWS_SIZE, &3i32.to_le_bytes());
+        m.pointer(OTHER_VIEW + VIEW_VIEWER, VIEWER);
         assert_eq!(find(&m, &[LIST_AT], &[OTHER_VIEW, VIEW], &[]), None);
     }
 }
