@@ -335,8 +335,13 @@ fn browser_watch(config: &Config, press: Option<&str>, times: usize) -> anyhow::
             .flat_map(|c| heap::words(&process, (process.base() + c.vtable as usize) as u64, 64))
             .collect()
     };
-    let found = browser::find(&process, &objects(LIST), &objects(ROWS), &objects(DISPLAY))
-        .ok_or_else(|| anyhow!("rekordbox's track list or its rows are not found"))?;
+    let (lists, views) = (objects(LIST), objects(ROWS));
+    let found = browser::find(&process, &lists, &views, &objects(DISPLAY)).ok_or_else(|| {
+        anyhow!(
+            "rekordbox's track list or its rows are not found:\n{}",
+            browser::explain(&process, &lists, &views).join("\n")
+        )
+    })?;
     let say = |when: &str| {
         let b = browser::read(&process, &found);
         let line = match &b {
