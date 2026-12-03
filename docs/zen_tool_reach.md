@@ -188,7 +188,7 @@ it depends on who asked:**
   itself.
 - **A dialogue** (the person is already there): zend's UI draws the approval
   under the call that was held, with the call laid out, an **Approve** button
-  and a **Refuse** button (`approvalBox`, `zend/web/index.html`). A button
+  and a **Refuse** button (`approvalBox`, `zend/web/index/content.js`). A button
   posts to `POST /v1/approvals/:id/grant` or `…/refuse` from the person's own
   signed-in session (`zend/src/api/approvals.rs`). The route settles only an
   approval kept under the caller's own key, so another person's id names

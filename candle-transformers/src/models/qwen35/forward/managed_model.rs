@@ -10,6 +10,7 @@
 //! discarded tokens would answer as though those tokens were remembered.
 
 use super::*;
+use std::ops::Range;
 
 /// The hybrid as the scheduler drives it.
 ///
@@ -740,6 +741,24 @@ impl ManagedBatchedModel for HybridBatched {
         #[cfg(not(feature = "cuda"))]
         {
             true
+        }
+    }
+
+    /// The experts' guest block; a streamed layer's tier has none.
+    fn guest_block(&self) -> Option<Range<u64>> {
+        self.model().experts.as_ref()?.guest_block()
+    }
+
+    fn lend_guest_block(&self) -> bool {
+        self.model()
+            .experts
+            .as_ref()
+            .is_some_and(|c| c.lend_guest_block())
+    }
+
+    fn return_guest_block(&self) {
+        if let Some(c) = self.model().experts.as_ref() {
+            c.return_guest_block();
         }
     }
 

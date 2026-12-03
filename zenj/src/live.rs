@@ -55,8 +55,8 @@ pub struct Live {
     pub banner: Option<String>,
     /// Whether music is playing.
     pub live: bool,
-    /// Whether rekordbox is running: while it is, this machine is reserved
-    /// for the decks, and keep's guard reads so (`http::keep_status`).
+    /// Whether rekordbox is running, as keep's guard is told
+    /// (`http::keep_status`); it reserves nothing.
     pub rekordbox: bool,
     /// rekordbox's browser as its memory shows it: the open playlist, its
     /// rows and the selected one; none while unread.

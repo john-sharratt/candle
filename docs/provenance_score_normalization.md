@@ -618,6 +618,56 @@ Tuning constants used: `α_up 0.30`, `α_dn 0.02`, `HIT_PRIOR 400`, `FLOOR_PCTL 
 
 ---
 
+### 7.3 The knowledge base's sections on held-out questions (2026-12-01)
+
+Measured on the code-reading kind as sections (18,508 of them, from 10,596 files), with the
+dependency battery's questions as held-out probes. The full record, with every table and image,
+is `docs/results/provenance_hit_maps_2026-12-01.md`. What it establishes for this module:
+
+- **A calibration question cannot measure retrieval.** A section's scan includes its own
+  calibration windows, so a calibration question sent as a probe matches itself: 98% "own section
+  first", raw ~550 against noise under 14. The section-scores route leaves the probe's own
+  calibration window out (`exclude`). Only held-out questions measure the own side.
+- **On held-out questions the raw score of an answer and of noise overlap.**
+  - Answer: best section raw 7–23. Noise: 99th percentile 13–35; 200–900 sections score above
+    zero per probe.
+  - The raw score grows about linearly with the probe's length while the noise grows far less,
+    so a score is read per √(probe signatures).
+  - Summing a turn's windows (question, early reasoning, reasoning) is worth more than any
+    normalization. At 30 wrong sections a question it finds an answer for 66% of questions; the
+    best fixed normalization (a noise scale per extension and window) reaches 71%. Every variant
+    tops out near 73%; 12–38% of answers score exactly 0.
+- **A fixed cut on the scan cannot reach the answer without letting noise in.** A phase-1 cut
+  past ~30 wrong sections a question buys under 3 points of answer files per 10 more wrong
+  sections. The cut makes a candidate set; it cannot make the selection.
+- **Common probe tokens carry the evidence.** Keeping only a probe's rarest tokens (by
+  agreement against 100 calibration questions or 100 sections) loses answers at every count:
+  66% → 48% at 32 tokens.
+- **The scan scores a bag of tokens; an answer is an ordered match.**
+  - Late fusion compares every probe token with every section token, order unseen.
+  - Token-by-token maps show half of every matrix is row and column loudness. Fold group 0 (heads
+    0–1) agrees at chance, and about a fifth of the top group's bits never differ.
+  - The evidence that separates a true hit from a false one is a **phase lock**: consecutive
+    probe tokens agreeing with consecutive section tokens, a diagonal.
+  - After a filter that keeps only diagonal runs (a 7-token diagonal kernel less the
+    anti-diagonal), a true hit's strongest point sits on a locked run of 8–12 tokens. A false
+    hit's strongest point is a lone spike on a run of 1–5. This holds on the question, on
+    calibration reasoning and on the battery's reasoning, against false hits that outscore
+    their question's answers on the scan.
+  - Counts of runs do not separate on reasoning: loud prose and YAML hold many.
+
+True hits (left half raw, right half filtered; five cases top to bottom), then false hits:
+
+![Five true hits, raw and filtered](results/provenance_hit_maps_2026-12-01/montage_hit.png)
+![Five false hits, raw and filtered](results/provenance_hit_maps_2026-12-01/montage_miss.png)
+
+The selection this points to is two-phase:
+1. the scan, read per √(probe signatures) and summed over a turn's windows, cut to a candidate
+   set;
+2. the candidates re-ranked by their phase locks.
+
+Its formula and its cost are measured in `docs/results/provenance_rerank_2026-12-01.md`.
+
 ## 8. Open questions / follow-ups
 
 - **Ownership**: where the `NormalizationCache` lives (per `Conversation`, per
