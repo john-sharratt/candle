@@ -1,0 +1,183 @@
+//! A browser that behaves as rekordbox's was measured to (BlackWorld,
+//! 2026-12-03), for the MIDI hands' tests: back up a level, forward down
+//! one; at the top up and down choose a source and nothing shows it; in a
+//! tree they open the playlist above or below; in a list they move the
+//! selection; "load" puts the selected row of the open playlist on its
+//! deck. Presses can be lost on their way, as MIDI messages are.
+
+use std::collections::HashMap;
+
+use super::keys::{Keys, Look};
+use crate::control::Button;
+use crate::deck::browser::{Browser, Row};
+use crate::deck::display::TOP;
+
+/// A playlist: its name and rows.
+pub type Playlist = (String, Vec<Row>);
+
+pub struct Fake {
+    /// Each source by name, with its tree's playlists in order.
+    pub sources: Vec<(String, Vec<Playlist>)>,
+    /// 0 the top, 1 a tree, 2 a list.
+    pub level: u8,
+    /// The source under the top's cursor: the one entered, below it.
+    pub top: usize,
+    /// Each tree's cursor: its open playlist.
+    pub item: Vec<usize>,
+    /// Each playlist's selected row, by source and playlist.
+    pub selected: HashMap<(usize, usize), usize>,
+    pub decks: Vec<Option<(String, String)>>,
+    /// The presses, counted from 1, lost on their way.
+    pub lose: Vec<u32>,
+    /// Every press that arrived.
+    pub pressed: Vec<Button>,
+    presses: u32,
+}
+
+pub fn row(title: &str, artist: &str) -> Row {
+    Row {
+        title: title.into(),
+        artist: artist.into(),
+        path: String::new(),
+    }
+}
+
+impl Fake {
+    /// Related Tracks, Spotify and TIDAL, the keys in Spotify's NYE 2027
+    /// with its second row selected; two empty decks.
+    pub fn rekordbox() -> Fake {
+        let p = |name: &str, rows: Vec<Row>| (name.to_string(), rows);
+        let sources = vec![
+            (
+                "Related Tracks".to_string(),
+                vec![p("BPM + KEY", vec![row("Demo Track 1", "Loopmasters")])],
+            ),
+            (
+                "Spotify".to_string(),
+                vec![
+                    p("Liked Songs", vec![row("Alright", "Junerule")]),
+                    p("NYE Next", vec![row("The Pact", "Anyma")]),
+                    p("NYE Live", vec![]),
+                    p(
+                        "NYE 2027",
+                        vec![
+                            row("Love Without Tragedy", "Rihanna"),
+                            row("Odyssey", "Alfa Romero"),
+                            row("Reserva", "MRAK"),
+                            row("Poison", "Adam Sellouk"),
+                        ],
+                    ),
+                    p("Super Chill", vec![row("Sail Out", "Jhené Aiko")]),
+                ],
+            ),
+            (
+                "TIDAL".to_string(),
+                vec![
+                    p("Warm Up", vec![row("Feels Right", "Alina Baraz")]),
+                    p(
+                        "NYE Next",
+                        vec![row("Voices In My Head", "Anyma"), row("Solaris", "REZarin")],
+                    ),
+                ],
+            ),
+        ];
+        Fake {
+            item: vec![0, 3, 0],
+            sources,
+            level: 2,
+            top: 1,
+            selected: HashMap::from([((1, 3), 1)]),
+            decks: vec![None, None],
+            lose: Vec::new(),
+            pressed: Vec::new(),
+            presses: 0,
+        }
+    }
+
+    fn open(&self) -> (usize, usize) {
+        (self.top, self.item[self.top])
+    }
+
+    fn rows(&self) -> &[Row] {
+        let (s, p) = self.open();
+        &self.sources[s].1[p].1
+    }
+
+    /// Where the keys are, as the display data names it.
+    pub fn place(&self) -> String {
+        let (s, p) = self.open();
+        match self.level {
+            0 => TOP.into(),
+            1 => self.sources[s].0.clone(),
+            _ => self.sources[s].1[p].0.clone(),
+        }
+    }
+
+    fn apply(&mut self, b: Button) {
+        let up = |at: &mut usize, by: i32, len: usize| {
+            *at = (*at as i32 + by).clamp(0, len as i32 - 1) as usize;
+        };
+        let by = match b {
+            Button::BrowseUp => -1,
+            _ => 1,
+        };
+        match (self.level, b) {
+            (_, Button::BrowseBack) => self.level = self.level.saturating_sub(1),
+            (0 | 1, Button::BrowseForward) => self.level += 1,
+            (0, Button::BrowseUp | Button::BrowseDown) => {
+                let n = self.sources.len();
+                up(&mut self.top, by, n)
+            }
+            (1, Button::BrowseUp | Button::BrowseDown) => {
+                let n = self.sources[self.top].1.len();
+                up(&mut self.item[self.top], by, n)
+            }
+            (2, Button::BrowseUp | Button::BrowseDown) => {
+                let n = self.rows().len();
+                if n > 0 {
+                    let key = self.open();
+                    let mut s = self.selected.get(&key).copied().unwrap_or(0);
+                    if self.selected.contains_key(&key) {
+                        up(&mut s, by, n);
+                    }
+                    self.selected.insert(key, s);
+                }
+            }
+            (_, Button::Load(d)) => {
+                let row = self.selected.get(&self.open()).map(|&i| &self.rows()[i]);
+                if let Some(r) = row {
+                    let song = Some((r.title.clone(), r.artist.clone()));
+                    self.decks[usize::from(d) - 1] = song;
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Keys for Fake {
+    fn press(&mut self, b: Button) -> Result<(), String> {
+        self.presses += 1;
+        if self.lose.contains(&self.presses) {
+            return Ok(());
+        }
+        self.pressed.push(b);
+        self.apply(b);
+        Ok(())
+    }
+
+    fn look(&mut self) -> Result<Look, String> {
+        let rows = self.rows().to_vec();
+        Ok(Look {
+            place: self.place(),
+            list: (!rows.is_empty()).then(|| Browser {
+                playlist: self.place(),
+                selected: self.selected.get(&self.open()).copied(),
+                rows,
+            }),
+            decks: self.decks.clone(),
+        })
+    }
+
+    fn wait(&mut self, _ms: u64) {}
+}

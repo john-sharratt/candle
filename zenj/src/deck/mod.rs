@@ -4,7 +4,8 @@
 //! ([`known`]), what rekordbox itself says of each deck on the ZenJ port
 //! ([`lamps`]), each deck's song as rekordbox's player shows it
 //! ([`players`]), its browser's playlist, rows and selection ([`browser`]),
-//! its texts ([`texts`]), the thread that reads it ([`reader`]), and what
+//! what its screens show — each deck's song, where the browse keys are
+//! ([`display`]), its texts ([`texts`]), the thread that reads it ([`reader`]), and what
 //! rekordbox's
 //! objects are, by their classes ([`rtti`]) and fields ([`map`]), and where
 //! its globals point at objects of a class ([`find`]), where its heap holds a
@@ -12,6 +13,7 @@
 //! a control is pressed ([`probe`]).
 
 pub mod browser;
+pub mod display;
 pub mod find;
 pub mod heap;
 pub mod known;

@@ -2,11 +2,9 @@
 //! *NYE Next* by the load scenario (`rekordbox::scenario::load`, run by the
 //! brain), and "load
 //! to deck *n*" is pressed over MIDI. "Load" takes the row selected in the
-//! list wherever the browse encoder is — a click selects the row but does not
-//! move the encoder, so the browser is never moved by MIDI (BlackWorld,
-//! 2026-12-03: an encoder left on the source strip moved rekordbox from
-//! Spotify to TIDAL on one browse-up; "load" alone put the clicked row on the
-//! deck). The deck reader then says whether the deck holds the intended
+//! list wherever the browse keys are, whether the browse keys selected it —
+//! steered by memory, each press checked (`rekordbox::scenario::midi_hands`)
+//! — or a click did. The deck reader then says whether the deck holds the intended
 //! track. Not there in time, "load" is pressed again — twice at most — and
 //! then the load has failed, and the brain makes the browser ready again.
 //!

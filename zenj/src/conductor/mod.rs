@@ -14,6 +14,8 @@
 //! | [`watchdog`] | when Automix must take over |
 
 pub mod loader;
+#[cfg(test)]
+mod press_tests;
 pub mod ride;
 pub mod runner;
 pub mod seek;
@@ -81,6 +83,9 @@ pub enum Command {
     /// `track` is the set's last: it rings out to its end, and the
     /// watchdog lets it.
     Last(TrackId),
+    /// `button` pressed on the virtual controller: the browse keys of the
+    /// scenario's MIDI hands (`rekordbox::scenario::midi_hands`).
+    Press(Button),
 }
 
 /// What the conductor says of itself, for the brain, the tools and the
@@ -279,6 +284,7 @@ impl Conductor {
                     self.publish(|s| s.automix = on);
                 }
                 Ok(Command::Last(track)) => d.last = Some(track),
+                Ok(Command::Press(b)) => self.send(&[Send::Press(b)]),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return false,
             }

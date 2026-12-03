@@ -10,7 +10,7 @@
 //! browse::BrowseColumnFilterView   +30 ──► its BrowseListViewer · a juce::Array of [db::RowDataTrack*]
 //!                                  (data · room · how many), at +128 in one view, +258 in another
 //! db::RowDataTrack                 +20 title · +98 path · +D0 artist
-//! djplay::DisplayDataManager       +290 the open playlist's name
+//! djplay::DisplayDataManager       +290 the open playlist's name, in its list (`display`)
 //! ```
 //!
 //! Other filter views may hold the very same rows (the sub-browser's, the
@@ -30,6 +30,7 @@ use std::time::Duration;
 use arc_swap::ArcSwap;
 use serde::Serialize;
 
+use super::display::place;
 use super::heap::words;
 use super::memory::{Memory, Process};
 use super::reader::EXE;
@@ -39,7 +40,6 @@ use super::texts::text;
 pub const LIST: &str = "browse::CustomTableListBox";
 pub const ROWS: &str = "browse::BrowseColumnFilterView";
 pub const ROW: &str = "db::RowDataTrack";
-pub const DISPLAY: &str = "djplay::DisplayDataManager";
 /// The track lists' component name.
 const TRACK_LIST: &str = "TrackList";
 const LIST_NAME: usize = 0x278;
@@ -59,7 +59,6 @@ const ARRAY_SIZE: usize = 0xC;
 const ROW_TITLE: usize = 0x20;
 const ROW_PATH: usize = 0x98;
 const ROW_ARTIST: usize = 0xD0;
-const DISPLAY_PLAYLIST: usize = 0x290;
 /// The most rows a list is read for.
 const ROWS_MAX: usize = 5000;
 
@@ -223,25 +222,10 @@ pub fn rows(mem: &dyn Memory, f: &Found) -> Option<Vec<Row>> {
         .collect()
 }
 
-/// The open playlist's name.
+/// Where the browse keys are (`display::place`): the open playlist's name
+/// while they are in its list.
 pub fn playlist(mem: &dyn Memory, f: &Found) -> String {
-    f.display
-        .and_then(|d| text(mem, d + DISPLAY_PLAYLIST))
-        .unwrap_or_default()
-}
-
-/// How far into the display data its texts are looked for.
-const DISPLAY_SPAN: usize = 0x400;
-
-/// Every text the display data at `display` points at, by its field's
-/// offset: the decks' songs, the playlist's name. A field pointing at what
-/// is not printable text is passed over.
-pub fn texts(mem: &dyn Memory, display: usize) -> Vec<(usize, String)> {
-    (0..DISPLAY_SPAN)
-        .step_by(8)
-        .filter_map(|o| Some((o, text(mem, display + o)?)))
-        .filter(|(_, t)| !t.is_empty() && t.chars().all(|c| !c.is_control()))
-        .collect()
+    f.display.and_then(|d| place(mem, d)).unwrap_or_default()
 }
 
 /// The whole browser: its playlist, rows and selection.
@@ -283,8 +267,15 @@ const RESEARCH: Duration = Duration::from_secs(2);
 /// The most objects of a class taken from the heap.
 const OBJECTS: usize = 64;
 
+/// Whether the objects found still show the list: the rows' array holds
+/// the list's count. A playlist opened afresh may keep its rows elsewhere.
+pub fn current(mem: &dyn Memory, f: &Found) -> bool {
+    let count = i32_at(mem, f.list + LIST_ROWS);
+    count.is_some_and(|n| n > 0) && count == i32_at(mem, f.rows + ARRAY_SIZE)
+}
+
 /// The browser's objects searched for in `process`'s heap.
-fn search(process: &Process, vt: &Vtables) -> Option<Found> {
+pub fn search(process: &Process, vt: &Vtables) -> Option<Found> {
     let base = process.base();
     let of = |rva: u32| words(process, (base + rva as usize) as u64, OBJECTS);
     find(
@@ -414,12 +405,7 @@ mod tests {
             m.write(v + at + ARRAY_CAPACITY, &64i32.to_le_bytes());
             m.write(v + at + ARRAY_SIZE, &3i32.to_le_bytes());
         }
-        put(
-            &mut m,
-            DISPLAY_AT + DISPLAY_PLAYLIST,
-            DISPLAY_AT + 0x1000,
-            "NYE 2027",
-        );
+        put(&mut m, DISPLAY_AT + 0x290, DISPLAY_AT + 0x1000, "NYE 2027");
         m
     }
 
@@ -495,26 +481,13 @@ mod tests {
         assert_eq!(selected(&m, &f), None);
         m.write(LIST_AT + LIST_SELECTED, &(-1i32).to_le_bytes());
         assert_eq!(selected(&m, &f), None);
+        assert!(current(&m, &f));
+        m.write(VIEW + 0x258 + ARRAY_SIZE, &5i32.to_le_bytes());
+        assert!(!current(&m, &f), "the rows elsewhere");
+        m.write(VIEW + 0x258 + ARRAY_SIZE, &3i32.to_le_bytes());
         m.pointer(DATA + 8, DISPLAY_AT);
         assert_eq!(rows(&m, &f), None);
         m.pointer(OTHER_VIEW + VIEW_VIEWER, VIEWER);
         assert_eq!(find(&m, &[LIST_AT], &[OTHER_VIEW, VIEW], &[]), None);
-    }
-
-    /// **The display data's texts are said by field**, empty and unprintable
-    /// ones passed over.
-    #[test]
-    fn the_display_datas_texts_are_said() {
-        let mut m = image();
-        put(&mut m, DISPLAY_AT + 0x148, DISPLAY_AT + 0x2000, "Demo Track 1");
-        put(&mut m, DISPLAY_AT + 0x150, DISPLAY_AT + 0x3000, "\u{1}\u{2}");
-        m.pointer(DISPLAY_AT + 0x158, 0);
-        assert_eq!(
-            texts(&m, DISPLAY_AT),
-            [
-                (0x148, "Demo Track 1".to_string()),
-                (DISPLAY_PLAYLIST, "NYE 2027".to_string())
-            ]
-        );
     }
 }

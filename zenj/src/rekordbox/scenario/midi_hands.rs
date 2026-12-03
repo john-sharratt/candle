@@ -1,0 +1,544 @@
+//! The virtual controller's browse keys as hands (§6.2, §6.4), steered by
+//! rekordbox's memory: every key pressed is checked there, and pressed again
+//! when it did not show.
+//!
+//! The browse keys move through levels (`deck::display`): the top, where up
+//! and down choose a source; a source's tree, where up and down open the
+//! playlist above or below at once; a playlist's list, where they move the
+//! selection. Forward goes down a level, back up one, and memory names the
+//! level the cursor is in — but not, at the top or in a tree, the item under
+//! it. So an item is found by *peeking*: forward into it, read its name,
+//! back out, and move on; at the end of a level, the other way. Where each
+//! item lies is remembered, so the next time it is a walk and one peek.
+//!
+//! A load ("load to deck *n*") takes the selected row, and is done when the
+//! deck's screen shows the song. A deck that plays is not seen here: the
+//! conductor's loader refuses to load it (`conductor::loader`).
+
+use std::collections::HashMap;
+
+use super::goal::{Goal, Song};
+use super::hands::Hands;
+use super::keys::{Keys, Look};
+use crate::control::{Button, Control};
+use crate::deck::browser::Row;
+use crate::deck::display::TOP;
+use crate::library::matching::same_song;
+use crate::next::Source;
+use crate::rekordbox::screen::drive::Fault;
+
+/// How often memory is looked at while a key's effect is waited for.
+const POLL_MS: u64 = 50;
+/// How long a key's effect may take to show in memory.
+const SHOWS_MS: u64 = 1500;
+/// How long a load may take to show on its deck.
+const LOAD_SHOWS_MS: u64 = 4000;
+/// How long an opened playlist may take to fetch its rows.
+const ROWS_MS: u64 = 8000;
+/// How long a move is let settle where memory does not show it.
+const SETTLE_MS: u64 = 300;
+/// Presses of a key whose effect does not show before it is given up.
+const PRESSES: u32 = 3;
+/// The most levels climbed: a list, its tree, the top.
+const LEVELS: usize = 4;
+/// The most items of a level scanned through.
+const ITEMS: usize = 120;
+
+/// Where a level's items lie, counted from where the cursor was first.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct Places {
+    /// Where the cursor is.
+    at: i64,
+    /// Where each item seen lies.
+    of: HashMap<String, i64>,
+}
+
+/// The browse keys as hands.
+pub struct MidiHands<K: Keys> {
+    pub keys: K,
+    /// Each level's items, by the level's name.
+    places: HashMap<String, Places>,
+}
+
+fn is(row: &Row, song: &Song) -> bool {
+    same_song(&row.title, &row.artist, &song.title, &song.artists)
+}
+
+fn is_source(place: &str) -> bool {
+    [Source::Spotify, Source::Tidal]
+        .iter()
+        .any(|s| s.name() == place)
+}
+
+impl<K: Keys> MidiHands<K> {
+    pub fn new(keys: K) -> MidiHands<K> {
+        MidiHands {
+            keys,
+            places: HashMap::new(),
+        }
+    }
+
+    fn look(&mut self) -> Result<Look, Fault> {
+        self.keys.look().map_err(Fault::Ui)
+    }
+
+    fn press(&mut self, b: Button) -> Result<(), Fault> {
+        self.keys.press(b).map_err(Fault::Ui)
+    }
+
+    /// The look in which `shown` holds, looked for over `within`
+    /// milliseconds; none when it never does.
+    fn shows(&mut self, within: u64, shown: &dyn Fn(&Look) -> bool) -> Result<Option<Look>, Fault> {
+        let mut waited = 0;
+        loop {
+            let l = self.look()?;
+            if shown(&l) {
+                return Ok(Some(l));
+            }
+            if waited >= within {
+                return Ok(None);
+            }
+            self.keys.wait(POLL_MS);
+            waited += POLL_MS;
+        }
+    }
+
+    /// `b` pressed until `shown` holds within `within` of a press, at most
+    /// [`PRESSES`] times: a press lost on its way is pressed again.
+    fn press_until(
+        &mut self,
+        b: Button,
+        within: u64,
+        shown: &dyn Fn(&Look) -> bool,
+    ) -> Result<Look, Fault> {
+        for _ in 0..PRESSES {
+            self.press(b)?;
+            if let Some(l) = self.shows(within, shown)? {
+                return Ok(l);
+            }
+        }
+        Err(Fault::NoEffect(format!(
+            "{} pressed {PRESSES} times",
+            Control::Button(b)
+        )))
+    }
+
+    /// Back from `from` to the level above.
+    fn back_from(&mut self, from: &str) -> Result<Look, Fault> {
+        self.press_until(Button::BrowseBack, SHOWS_MS, &|l| l.place != from)
+    }
+
+    /// Back from an item of `level` to `level`.
+    fn leave(&mut self, level: &str) -> Result<(), Fault> {
+        self.press_until(Button::BrowseBack, SHOWS_MS, &|l| l.place == level)
+            .map(|_| ())
+    }
+
+    /// Forward from `level` into the item under the cursor: its name; none
+    /// when forward shows nothing there.
+    fn enter(&mut self, level: &str) -> Result<Option<String>, Fault> {
+        match self.press_until(Button::BrowseForward, SHOWS_MS, &|l| l.place != level) {
+            Ok(l) => Ok(Some(l.place)),
+            Err(Fault::NoEffect(_)) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Up level by level until at `stop` or the top: where it stopped.
+    fn climb(&mut self, stop: &str) -> Result<String, Fault> {
+        let mut place = self.look()?.place;
+        for _ in 0..LEVELS {
+            if place == stop || place == TOP {
+                return Ok(place);
+            }
+            place = self.back_from(&place)?.place;
+        }
+        Err(Fault::NotFound(format!(
+            "the top of the browser, from {place}"
+        )))
+    }
+
+    /// The item under the cursor at `level` peeked: `Ok` when it is
+    /// `target`, left inside it; else its name, the cursor at `level` again.
+    fn peek(&mut self, level: &str, target: &str) -> Result<Result<(), Option<String>>, Fault> {
+        let name = self.enter(level)?;
+        if name.as_deref() == Some(target) {
+            return Ok(Ok(()));
+        }
+        if name.is_some() {
+            self.leave(level)?;
+        }
+        Ok(Err(name))
+    }
+
+    /// `by` items down (up, below zero) at `level`, each move let settle.
+    fn walk(&mut self, by: i64) -> Result<(), Fault> {
+        let b = match by > 0 {
+            true => Button::BrowseDown,
+            false => Button::BrowseUp,
+        };
+        for _ in 0..by.unsigned_abs() {
+            self.press(b)?;
+            self.keys.wait(SETTLE_MS);
+        }
+        Ok(())
+    }
+
+    /// Into `target`, an item of `level`, from `level`: by the way
+    /// remembered and one peek, else by scanning.
+    fn find(&mut self, level: &str, target: &str) -> Result<(), Fault> {
+        let known = self
+            .places
+            .get(level)
+            .and_then(|p| Some((p.at, *p.of.get(target)?)));
+        if let Some((at, to)) = known {
+            self.walk(to - at)?;
+            if let Some(p) = self.places.get_mut(level) {
+                p.at = to;
+            }
+            match self.peek(level, target)? {
+                Ok(()) => return Ok(()),
+                // Not where it was: the level is learned again.
+                Err(_) => {
+                    self.places.remove(level);
+                }
+            }
+        }
+        self.scan(level, target)
+    }
+
+    /// Into `target` by peeking at each item of `level` in turn, down to
+    /// its end and then up; every item's place remembered on the way.
+    fn scan(&mut self, level: &str, target: &str) -> Result<(), Fault> {
+        let Places { at, mut of } = self.places.remove(level).unwrap_or_default();
+        let mut pos = at;
+        let outcome = 'scan: {
+            let mut last = match self.peek(level, target) {
+                Err(e) => break 'scan Err(e),
+                Ok(Ok(())) => {
+                    of.insert(target.into(), pos);
+                    break 'scan Ok(());
+                }
+                Ok(Err(n)) => n,
+            };
+            if let Some(n) = &last {
+                of.insert(n.clone(), pos);
+            }
+            let (start, mut step, mut turned, mut retried) = (pos, 1i64, false, false);
+            for _ in 0..ITEMS * 2 {
+                if let Err(e) = self.walk(step) {
+                    break 'scan Err(e);
+                }
+                let name = match self.peek(level, target) {
+                    Err(e) => break 'scan Err(e),
+                    Ok(Ok(())) => {
+                        pos += step;
+                        of.insert(target.into(), pos);
+                        break 'scan Ok(());
+                    }
+                    Ok(Err(n)) => n,
+                };
+                if name.is_some() && name == last {
+                    // Not moved: a press lost, pressed again — or the end.
+                    if !retried {
+                        retried = true;
+                        continue;
+                    }
+                    if turned {
+                        break;
+                    }
+                    // The end: back past what was seen, then on the other way.
+                    turned = true;
+                    retried = false;
+                    if let Err(e) = self.walk(start - pos) {
+                        break 'scan Err(e);
+                    }
+                    pos = start;
+                    step = -1;
+                    last = None;
+                    continue;
+                }
+                retried = false;
+                pos += step;
+                if let Some(n) = &name {
+                    of.insert(n.clone(), pos);
+                }
+                last = name;
+            }
+            Err(Fault::NotFound(format!("\"{target}\" in {level}")))
+        };
+        self.places
+            .insert(level.to_string(), Places { at: pos, of });
+        outcome
+    }
+
+    /// The browser in `source`'s tree.
+    fn source(&mut self, source: Source) -> Result<(), Fault> {
+        let name = source.name();
+        match self.climb(name)? {
+            p if p == name => Ok(()),
+            _ => self.find(TOP, name),
+        }
+    }
+
+    /// Whether the list of `playlist` comes to hold `song` while its rows
+    /// are fetched.
+    fn rows_hold(&mut self, playlist: &str, song: &Song) -> Result<bool, Fault> {
+        let held = |l: &Look| {
+            l.place == playlist
+                && l.list
+                    .as_ref()
+                    .is_some_and(|b| b.rows.iter().any(|r| is(r, song)))
+        };
+        Ok(self.shows(ROWS_MS, &held)?.is_some())
+    }
+
+    /// `source`'s `playlist` open, its list holding `song`: opened afresh —
+    /// off it and back in the tree — when it is open without the song, as
+    /// a playlist is fetched from its service as it opens.
+    fn holds(&mut self, source: Source, playlist: &str, song: &Song) -> Result<(), Fault> {
+        if self.look()?.place == playlist {
+            if self.rows_hold(playlist, song)? {
+                return Ok(());
+            }
+            self.back_from(playlist)?;
+            self.walk(1)?;
+            self.walk(-1)?;
+        }
+        self.source(source)?;
+        self.find(source.name(), playlist)?;
+        match self.rows_hold(playlist, song)? {
+            true => Ok(()),
+            false => Err(Fault::NotFound(format!("\"{}\" on {playlist}", song.title))),
+        }
+    }
+
+    /// `song`'s row selected in the open list, the selection moved a row at
+    /// a time; from the tree, into the list first.
+    fn select(&mut self, song: &Song) -> Result<(), Fault> {
+        let mut l = self.look()?;
+        if l.place == TOP {
+            return Err(Fault::NotFound("a list: the browser is at its top".into()));
+        }
+        if is_source(&l.place) {
+            let from = l.place.clone();
+            l = self.press_until(Button::BrowseForward, SHOWS_MS, &|n| n.place != from)?;
+        }
+        let place = l.place.clone();
+        let Some(rows) = l.list.as_ref().map(|b| b.rows.clone()) else {
+            return Err(Fault::NotFound(format!("the list of {place}")));
+        };
+        let Some(want) = rows.iter().position(|r| is(r, song)) else {
+            return Err(Fault::NotFound(format!("\"{}\" on {place}", song.title)));
+        };
+        for _ in 0..rows.len() + ITEMS {
+            let sel = l.list.as_ref().and_then(|b| b.selected);
+            let b = match sel {
+                Some(s) if s == want => return Ok(()),
+                Some(s) if s > want => Button::BrowseUp,
+                _ => Button::BrowseDown,
+            };
+            l = self.press_until(b, SHOWS_MS, &|n| {
+                n.place != place || n.list.as_ref().and_then(|b| b.selected) != sel
+            })?;
+            if l.place != place {
+                // The keys left the list: a move now would open playlists.
+                return Err(Fault::NoEffect(format!(
+                    "the keys left {place} for {}",
+                    l.place
+                )));
+            }
+        }
+        Err(Fault::NotFound(format!("\"{}\" selected", song.title)))
+    }
+
+    /// The selected row, `song`, loaded to `deck`: done when the deck's
+    /// screen shows it, "load" pressed again while it does not.
+    pub fn load(&mut self, deck: u8, song: &Song) -> Result<(), Fault> {
+        let on = |l: &Look| {
+            l.deck(deck)
+                .is_some_and(|(t, a)| same_song(t, a, &song.title, &song.artists))
+        };
+        let l = self.look()?;
+        if on(&l) {
+            return Ok(());
+        }
+        match l.list.as_ref().and_then(|b| b.selected_row()) {
+            Some(r) if is(r, song) => {}
+            Some(r) => {
+                return Err(Fault::NotFound(format!(
+                    "\"{}\" selected: {} — {} is",
+                    song.title, r.artist, r.title
+                )))
+            }
+            None => {
+                return Err(Fault::NotFound(format!(
+                    "\"{}\" selected: nothing is",
+                    song.title
+                )))
+            }
+        }
+        self.press_until(Button::Load(deck), LOAD_SHOWS_MS, &on)
+            .map(|_| ())
+    }
+}
+
+impl<K: Keys> Hands for MidiHands<K> {
+    fn name(&self) -> &'static str {
+        "MIDI"
+    }
+
+    fn achieve(&mut self, goal: &Goal) -> Result<(), Fault> {
+        match goal {
+            Goal::Source(s) => self.source(*s),
+            Goal::Holds {
+                source,
+                playlist,
+                song,
+            } => self.holds(*source, playlist, song),
+            Goal::Selected(s) => self.select(s),
+            Goal::NoDialog | Goal::LinkOn => Err(Fault::NotFound(format!(
+                "{goal}: not in the memory the keys are steered by"
+            ))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rekordbox::scenario::eyes::Blind;
+    use crate::rekordbox::scenario::fake_keys::Fake;
+    use crate::rekordbox::scenario::load::ready_to_load;
+    use crate::rekordbox::scenario::runner::run;
+
+    fn song(title: &str, artist: &str) -> Song {
+        Song {
+            title: title.into(),
+            artists: vec![artist.into()],
+        }
+    }
+
+    fn hands() -> MidiHands<Fake> {
+        MidiHands::new(Fake::rekordbox())
+    }
+
+    /// `source`'s `playlist` opened, `s` selected and loaded to `deck`.
+    fn load_from(
+        h: &mut MidiHands<Fake>,
+        source: Source,
+        playlist: &str,
+        s: &Song,
+        deck: u8,
+    ) -> Result<(), Fault> {
+        h.achieve(&Goal::Source(source))?;
+        h.achieve(&Goal::Holds {
+            source,
+            playlist: playlist.into(),
+            song: s.clone(),
+        })?;
+        h.achieve(&Goal::Selected(s.clone()))?;
+        h.load(deck, s)
+    }
+
+    fn deck(h: &MidiHands<Fake>, d: u8) -> Option<&str> {
+        h.keys.decks[usize::from(d) - 1]
+            .as_ref()
+            .map(|(t, _)| t.as_str())
+    }
+
+    /// **Between sources, playlists and rows, and onto both decks, by the
+    /// keys alone**: TIDAL's NYE Next to deck 1, Spotify's NYE 2027 to deck
+    /// 2, back to TIDAL for deck 2 again — each found by peeking, the
+    /// selection moved a row at a time, each load seen on its deck.
+    #[test]
+    fn sources_playlists_and_rows_onto_both_decks() {
+        let mut h = hands();
+        let voices = song("Voices In My Head", "Anyma");
+        let poison = song("Poison", "Adam Sellouk");
+        let solaris = song("Solaris", "REZarin");
+        load_from(&mut h, Source::Tidal, "NYE Next", &voices, 1).unwrap();
+        assert_eq!(deck(&h, 1), Some("Voices In My Head"));
+        load_from(&mut h, Source::Spotify, "NYE 2027", &poison, 2).unwrap();
+        assert_eq!(deck(&h, 2), Some("Poison"));
+        assert_eq!(h.keys.place(), "NYE 2027", "left in the list");
+        load_from(&mut h, Source::Tidal, "NYE Next", &solaris, 2).unwrap();
+        assert_eq!(deck(&h, 2), Some("Solaris"));
+        assert_eq!(deck(&h, 1), Some("Voices In My Head"), "deck 1 untouched");
+    }
+
+    /// **A place found once is walked to after**: the second time to
+    /// Spotify's Super Chill costs a walk and a peek, not a scan.
+    #[test]
+    fn a_place_found_is_walked_to_after() {
+        let mut h = hands();
+        let chill = song("Sail Out", "Jhené Aiko");
+        let presses = |h: &MidiHands<Fake>| h.keys.pressed.len();
+        load_from(&mut h, Source::Spotify, "Super Chill", &chill, 1).unwrap();
+        let feels = song("Feels Right", "Alina Baraz");
+        load_from(&mut h, Source::Tidal, "Warm Up", &feels, 2).unwrap();
+        let before = presses(&h);
+        load_from(&mut h, Source::Spotify, "Super Chill", &chill, 1).unwrap();
+        let walked = presses(&h) - before;
+        assert!(walked <= 12, "{walked} presses: {:?}", h.keys.pressed);
+    }
+
+    /// **A press lost on its way is pressed again**, wherever it is lost:
+    /// a back, a peek, a move, a load.
+    #[test]
+    fn lost_presses_are_pressed_again() {
+        for lost in 1..40 {
+            let mut h = hands();
+            h.keys.lose = vec![lost, lost + 7];
+            let voices = song("Voices In My Head", "Anyma");
+            load_from(&mut h, Source::Tidal, "NYE Next", &voices, 1)
+                .unwrap_or_else(|e| panic!("presses {lost}, {} lost: {e}", lost + 7));
+            assert_eq!(deck(&h, 1), Some("Voices In My Head"), "{lost}");
+        }
+    }
+
+    /// **The scenario runner reaches the browser ready to load through the
+    /// keys**: the screen's goals — a dialog — passed to other hands.
+    #[test]
+    fn the_runner_makes_the_browser_ready_by_keys() {
+        let mut h = hands();
+        let pact = song("The Pact", "Anyma");
+        let goals = ready_to_load(Source::Spotify, &pact);
+        assert!(run(&goals[1..], &Blind, &mut [&mut h], &|_| {}).is_ok());
+        assert_eq!(h.keys.place(), "NYE Next");
+        let b = h.keys.look().unwrap().list.unwrap();
+        assert_eq!(b.selected_row().map(|r| r.title.as_str()), Some("The Pact"));
+        assert!(h.achieve(&Goal::NoDialog).is_err());
+    }
+
+    /// **What is not there is not found, and says so**: a playlist, a song;
+    /// a load refuses a row that is not the song meant.
+    #[test]
+    fn what_is_not_there_is_not_found() {
+        let mut h = hands();
+        let pact = song("The Pact", "Anyma");
+        let r = h.achieve(&Goal::Holds {
+            source: Source::Spotify,
+            playlist: "Nowhere".into(),
+            song: pact.clone(),
+        });
+        assert_eq!(
+            r.unwrap_err().to_string(),
+            Fault::NotFound("\"Nowhere\" in Spotify".into()).to_string()
+        );
+        let r = load_from(&mut h, Source::Spotify, "NYE 2027", &pact, 1);
+        assert_eq!(
+            r.unwrap_err().to_string(),
+            Fault::NotFound("\"The Pact\" on NYE 2027".into()).to_string()
+        );
+        h.achieve(&Goal::Selected(song("Odyssey", "Alfa Romero")))
+            .unwrap();
+        assert_eq!(
+            h.load(1, &song("Poison", "Adam Sellouk"))
+                .unwrap_err()
+                .to_string(),
+            Fault::NotFound("\"Poison\" selected: Alfa Romero — Odyssey is".into()).to_string()
+        );
+        assert_eq!(deck(&h, 1), None);
+    }
+}

@@ -2,8 +2,9 @@
 //! each scenario a list of states it needs ([`goal`]) — the browser ready to
 //! load the next track ([`load`]) — reached by a [`runner`] that looks at
 //! each through rekordbox's memory ([`eyes`]), leaves one that holds alone,
-//! and has whichever hands can reach it do so ([`hands`]): rekordbox's
-//! screen today ([`screen_hands`]), MIDI steered by memory beside it. A
+//! and has whichever hands can reach it do so ([`hands`]): the virtual
+//! controller's browse keys steered by memory ([`midi_hands`]) first, and
+//! rekordbox's screen ([`screen_hands`]) for what they cannot reach. A
 //! scenario names states, never gestures, so new hands serve every scenario
 //! without a scenario changing.
 //!
@@ -12,13 +13,21 @@
 //! | [`goal`] | the states a scenario needs |
 //! | [`eyes`] | whether a state holds, as memory says |
 //! | [`hands`] | what reaches a state |
+//! | [`keys`] | the keys pressed and memory looked at, by the MIDI hands |
+//! | [`midi_hands`] | the browse keys as hands, steered by memory |
+//! | [`live_keys`] | rekordbox's own keys and memory |
 //! | [`screen_hands`] | the screen's commands as hands |
 //! | [`runner`] | a scenario's goals reached in order, judged, retried |
 //! | [`load`] | the browser made ready to load the next track |
 
 pub mod eyes;
+#[cfg(test)]
+pub mod fake_keys;
 pub mod goal;
 pub mod hands;
+pub mod keys;
+pub mod live_keys;
 pub mod load;
+pub mod midi_hands;
 pub mod runner;
 pub mod screen_hands;

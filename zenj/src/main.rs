@@ -19,6 +19,8 @@
 //! | `zenj offsets map` | rekordbox's live objects along each chain, by class and field |
 //! | `zenj offsets find <pattern> [depth]` | every global pointing at an object of a class |
 //! | `zenj offsets probe <global> [hops…] --press <control>` | what moves in an object as a control is pressed |
+//! | `zenj browser --press <controls>` | the browser and the display data's texts, after each press |
+//! | `zenj browse <steps…>` | songs loaded to decks by the browse keys alone, steered by memory |
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -55,8 +57,9 @@ use zenj::brain::run::{Ask, Brain};
 use zenj::bus::{music_answer, Bus, Music};
 use zenj::conductor::{Command, Conductor, State as ConductorState};
 use zenj::config::Config;
-use zenj::control::Control;
-use zenj::deck::browser::{self, Browser, Vtables as BrowserVtables, DISPLAY, LIST, ROWS};
+use zenj::control::{Button, Control};
+use zenj::deck::browser::{self, Browser, Vtables as BrowserVtables, LIST, ROWS};
+use zenj::deck::display::{self, DISPLAY};
 use zenj::deck::find::{data_areas, find};
 use zenj::deck::heap;
 use zenj::deck::lamps::{Feedback, Outputs};
@@ -96,6 +99,11 @@ use zenj::rekordbox::control::{put_in, Rekordbox};
 use zenj::rekordbox::mapping::{self, Mapping};
 use zenj::rekordbox::masterdb::{contents, decrypt_to};
 use zenj::rekordbox::process::running;
+use zenj::rekordbox::scenario::goal::{Goal, Song};
+use zenj::rekordbox::scenario::hands::Hands as _;
+use zenj::rekordbox::scenario::keys::Keys as _;
+use zenj::rekordbox::scenario::live_keys::{LiveKeys, Press};
+use zenj::rekordbox::scenario::midi_hands::MidiHands;
 use zenj::room::capture;
 use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::{Screens, Shared};
@@ -159,6 +167,10 @@ enum Cmd {
         #[arg(long, default_value_t = 1)]
         times: usize,
     },
+    /// Each step by the browse keys alone, steered by rekordbox's memory: a
+    /// key (`back`, `forward`, `up`, `down`), or a song loaded to a deck,
+    /// `<deck>|<source>|<playlist>|<artist>|<title>`.
+    Browse { steps: Vec<String> },
 }
 
 /// The deck reader's offsets, studied in rekordbox's executable and memory.
@@ -320,6 +332,7 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Anlz { files }) => anlz_sections(&files),
         Some(Cmd::Screen { args }) => screen_act(&config, &args),
         Some(Cmd::Browser { press, times }) => browser_watch(&config, &press, times),
+        Some(Cmd::Browse { steps }) => browse(&config, &steps),
     }
 }
 
@@ -334,6 +347,168 @@ fn bases(exe: &Pe, name: &str) -> Vec<u32> {
     offsets.sort_unstable();
     offsets.dedup();
     offsets
+}
+
+/// The browser's classes in rekordbox's executable `exe`: none when it
+/// names no track list or rows.
+fn browser_vtables(exe: &Pe) -> Option<BrowserVtables> {
+    let vtable = |name: &str| {
+        classes(exe, name)
+            .into_iter()
+            .find(|c| c.name == name && c.offset == 0)
+            .map(|c| c.vtable)
+    };
+    Some(BrowserVtables {
+        list: vtable(LIST)?,
+        list_bases: bases(exe, LIST),
+        rows: vtable(ROWS)?,
+        display: vtable(DISPLAY),
+    })
+}
+
+/// One step of `zenj browse`.
+enum BrowseStep {
+    /// A key pressed alone, to leave the browser elsewhere.
+    Key(Button),
+    /// A song loaded to a deck from a source's playlist.
+    Load {
+        deck: u8,
+        source: Source,
+        playlist: String,
+        song: Song,
+    },
+}
+
+/// A step as written: `back`, `forward`, `up`, `down`, or
+/// `<deck>|<source>|<playlist>|<artist>|<title>`.
+fn browse_step(s: &str) -> anyhow::Result<BrowseStep> {
+    let key = |b| Ok(BrowseStep::Key(b));
+    match s {
+        "back" => return key(Button::BrowseBack),
+        "forward" => return key(Button::BrowseForward),
+        "up" => return key(Button::BrowseUp),
+        "down" => return key(Button::BrowseDown),
+        _ => {}
+    }
+    let parts: Vec<&str> = s.split('|').collect();
+    let [deck, source, playlist, artist, title] = parts[..] else {
+        return Err(anyhow!(
+            "{s:?}: a key, or <deck>|<source>|<playlist>|<artist>|<title>"
+        ));
+    };
+    let source = match source {
+        "Spotify" => Source::Spotify,
+        "TIDAL" => Source::Tidal,
+        _ => return Err(anyhow!("{source:?}: Spotify or TIDAL")),
+    };
+    Ok(BrowseStep::Load {
+        deck: deck.parse().context("the deck")?,
+        source,
+        playlist: playlist.into(),
+        song: Song {
+            title: title.into(),
+            artists: vec![artist.into()],
+        },
+    })
+}
+
+/// `zenj browse`: each step carried out by the browse keys alone, steered
+/// by rekordbox's memory (`rekordbox::scenario::midi_hands`), and what
+/// memory then shows — the place, the selected row, each deck's song —
+/// said after it, with how long it took. Fails after all have run if any
+/// did.
+fn browse(config: &Config, steps: &[String]) -> anyhow::Result<()> {
+    let steps = steps
+        .iter()
+        .map(|s| browse_step(s))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let vt = browser_vtables(&executable(config)?)
+        .ok_or_else(|| anyhow!("rekordbox's executable names no browser classes"))?;
+    let map = Map::load(&config.midi.hands).map_err(|e| anyhow!(e))?;
+    let mut out = Out::open(&service::send_name(&map.port)).map_err(|e| anyhow!(e))?;
+    let press: Press = Box::new(move |b| {
+        let msgs = map
+            .press(Control::Button(b))
+            .ok_or_else(|| format!("{} is not in the map", Control::Button(b)))?;
+        out.send(&msgs)
+    });
+    let mut hands = MidiHands::new(LiveKeys::open(vt, press).map_err(|e| anyhow!(e))?);
+    let mut failed = 0;
+    for (i, step) in steps.iter().enumerate() {
+        let started = Instant::now();
+        let (what, done) = match step {
+            BrowseStep::Key(b) => (
+                Control::Button(*b).to_string(),
+                hands.keys.press(*b).map_err(|e| e.to_string()),
+            ),
+            BrowseStep::Load {
+                deck,
+                source,
+                playlist,
+                song,
+            } => {
+                let goals = [
+                    Goal::Source(*source),
+                    Goal::Holds {
+                        source: *source,
+                        playlist: playlist.clone(),
+                        song: song.clone(),
+                    },
+                    Goal::Selected(song.clone()),
+                ];
+                let mut done = Ok(());
+                for g in &goals {
+                    if let Err(e) = hands.achieve(g) {
+                        done = Err(format!("{g}: {e}"));
+                        break;
+                    }
+                }
+                if done.is_ok() {
+                    done = hands
+                        .load(*deck, song)
+                        .map_err(|e| format!("loading deck {deck}: {e}"));
+                }
+                let what = format!(
+                    "{} — {} from {} on {source:?} to deck {deck}",
+                    song.artists.join(", "),
+                    song.title,
+                    playlist
+                );
+                (what, done)
+            }
+        };
+        hands.keys.wait(300);
+        let secs = started.elapsed().as_secs_f32();
+        match &done {
+            Ok(()) => println!("{}. {what}: done in {secs:.1} s", i + 1),
+            Err(e) => {
+                failed += 1;
+                println!("{}. {what}: FAILED in {secs:.1} s: {e}", i + 1)
+            }
+        }
+        let l = hands.keys.look().map_err(|e| anyhow!(e))?;
+        let row = l
+            .list
+            .as_ref()
+            .and_then(|b| Some((b.selected?, b.selected_row()?)))
+            .map_or("nothing selected".into(), |(n, r)| {
+                format!("row {n} {} — {}", r.artist, r.title)
+            });
+        let deck = |d| {
+            l.deck(d)
+                .map_or("empty".into(), |(t, a)| format!("{a} — {t}"))
+        };
+        println!(
+            "   at {:?}, {row}; deck 1 {}; deck 2 {}",
+            l.place,
+            deck(1),
+            deck(2)
+        );
+    }
+    match failed {
+        0 => Ok(()),
+        n => Err(anyhow!("{n} of {} steps failed", steps.len())),
+    }
 }
 
 /// `zenj browser`: rekordbox's browser from its memory — found afresh each
@@ -372,7 +547,7 @@ fn browser_watch(config: &Config, press: &[String], times: usize) -> anyhow::Res
         };
         println!("{when}: {line}");
         for d in displays {
-            let texts: Vec<String> = browser::texts(&process, d)
+            let texts: Vec<String> = display::texts(&process, d)
                 .into_iter()
                 .map(|(o, t)| format!("+{o:X} {t:?}"))
                 .collect();
@@ -1151,6 +1326,8 @@ fn night(config: Config) -> anyhow::Result<()> {
     let snapshot = Arc::new(ArcSwap::from_pointee(Snapshot::blind("not read yet")));
     let browser: Arc<ArcSwap<Option<Browser>>> = Arc::new(ArcSwap::from_pointee(None));
     let rekordbox_running = Arc::new(AtomicBool::new(false));
+    // The browser's classes, for its reader and the scenario's keys.
+    let mut browser_vt = None;
     let off = offsets_of(&config)?;
     let shipped = offsets::parse(OFFSETS).map_err(|e| anyhow!(e))?;
     if !shipped.contains_key(&off.version) {
@@ -1185,20 +1362,15 @@ fn night(config: Config) -> anyhow::Result<()> {
                 .find(|c| c.name == name && c.offset == 0)
                 .map(|c| c.vtable)
         };
-        match (vtable(LIST), vtable(ROWS)) {
-            (Some(list), Some(rows)) => {
-                let vt = BrowserVtables {
-                    list,
-                    list_bases: bases(&exe, LIST),
-                    rows,
-                    display: vtable(DISPLAY),
-                };
+        match browser_vtables(&exe) {
+            Some(vt) => {
+                browser_vt = Some(vt.clone());
                 let (out, stop) = (browser.clone(), stop.clone());
                 thread::Builder::new()
                     .name("zenj-browser".into())
                     .spawn(move || browser::run(vt, out, stop))?;
             }
-            _ => {
+            None => {
                 events.push(
                     Kind::Fault,
                     format!(
@@ -1395,6 +1567,7 @@ fn night(config: Config) -> anyhow::Result<()> {
                     rekordbox_running,
                     heard,
                     browser,
+                    browser_vt,
                 )) {
                     tracing::error!("zenj: {e:#}");
                 }
@@ -1439,6 +1612,7 @@ async fn serve(
     rekordbox_running: Arc<AtomicBool>,
     heard: Arc<Mutex<Option<Mood>>>,
     browser: Arc<ArcSwap<Option<Browser>>>,
+    browser_vt: Option<BrowserVtables>,
 ) -> anyhow::Result<()> {
     // What plays, as the house's lights and the decks' terminal ask for it
     // over the bus: the music's feed — the track on air as the decks know
@@ -1531,7 +1705,7 @@ async fn serve(
         night,
         snapshot,
         conductor,
-        commands,
+        commands: commands.clone(),
         events: events.clone(),
         live: live.clone(),
         zen,
@@ -1540,6 +1714,8 @@ async fn serve(
             exe: EXE.to_string(),
             source: config.rekordbox.source,
             browser: browser.clone(),
+            keys: browser_vt,
+            commands,
         }),
         browser,
         stocked: Arc::new(Mutex::new(None)),

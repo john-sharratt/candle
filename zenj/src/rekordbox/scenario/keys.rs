@@ -1,0 +1,37 @@
+//! What the MIDI hands (`midi_hands`) work through: a key pressed on the
+//! virtual controller, and a look at rekordbox's memory — where the browse
+//! keys are, the open list, what each deck holds. Live it is rekordbox
+//! (`live_keys`); in the tests, a browser that behaves as rekordbox's was
+//! measured to (`fake_keys`).
+
+use crate::control::Button;
+use crate::deck::browser::Browser;
+
+/// rekordbox's memory at one instant, as the MIDI hands see it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Look {
+    /// Where the browse keys are (`deck::display::place`): the top, a
+    /// source's tree by its name, a playlist's list by its name.
+    pub place: String,
+    /// The open list, when it can be read: its `playlist` is `place`.
+    pub list: Option<Browser>,
+    /// Each deck's song, title then artist, from deck 1.
+    pub decks: Vec<Option<(String, String)>>,
+}
+
+impl Look {
+    /// Deck `deck`'s song, title then artist.
+    pub fn deck(&self, deck: u8) -> Option<&(String, String)> {
+        self.decks.get(usize::from(deck).checked_sub(1)?)?.as_ref()
+    }
+}
+
+/// The virtual controller's keys and rekordbox's memory.
+pub trait Keys {
+    /// `b` pressed and let go.
+    fn press(&mut self, b: Button) -> Result<(), String>;
+    /// rekordbox's memory now.
+    fn look(&mut self) -> Result<Look, String>;
+    /// `ms` milliseconds let pass.
+    fn wait(&mut self, ms: u64);
+}
