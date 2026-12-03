@@ -291,12 +291,13 @@ enum LibraryCmd {
     Playlists {
         person: String,
     },
-    /// A new playlist of `person`'s named `name`, holding the songs of the
-    /// ordered list `file` in its order, and the songs Spotify did not find.
+    /// `songs` added in order to `person`'s playlist `target` — its id, or
+    /// the name of a new one — and the songs Spotify did not find
+    /// (`spotify::ordered`).
     Build {
         person: String,
-        name: String,
-        file: PathBuf,
+        target: String,
+        songs: Vec<String>,
     },
 }
 
@@ -359,9 +360,11 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Library(LibraryCmd::Playlists { person })) => {
             runtime()?.block_on(playlists(&config, &person))
         }
-        Some(Cmd::Library(LibraryCmd::Build { person, name, file })) => {
-            runtime()?.block_on(build_playlist(&config, &person, &name, &file))
-        }
+        Some(Cmd::Library(LibraryCmd::Build {
+            person,
+            target,
+            songs,
+        })) => runtime()?.block_on(build_playlist(&config, &person, &target, &songs)),
         Some(Cmd::Midi(MidiCmd::Monitor)) => monitor(&config),
         Some(Cmd::Midi(MidiCmd::Port)) => port(&config),
         Some(Cmd::Midi(MidiCmd::Send { control, at })) => send(&config, &control, at),
@@ -1088,25 +1091,24 @@ async fn playlists(config: &Config, person: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `zenj library build <person> <name> <file>`: a new playlist of theirs
-/// holding the ordered list's songs in order (`spotify::ordered`).
+/// `zenj library build <person> <target> <songs>…`: the songs added in order
+/// to a playlist of theirs (`spotify::ordered`).
 async fn build_playlist(
     config: &Config,
     person: &str,
-    name: &str,
-    file: &Path,
+    target: &str,
+    songs: &[String],
 ) -> anyhow::Result<()> {
-    let text = std::fs::read_to_string(file).with_context(|| file.display().to_string())?;
-    let rows = ordered::parse(&text);
+    let rows = ordered::parse(songs);
     let spotify = Spotify::new(account(config, &Config::spotify_account(person))?);
-    let built = ordered::build(&spotify, name, &rows)
+    let built = ordered::build(&spotify, target, &rows)
         .await
         .map_err(|e| anyhow!(e))?;
     let mut out = io::stdout().lock();
     writeln!(
         out,
         "playlist https://open.spotify.com/playlist/{} — {} of {} songs",
-        built.playlist.id,
+        built.playlist,
         built.placed,
         rows.len()
     )?;
