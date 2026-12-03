@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::keys::{in_list, in_tree, Keys, Look};
+use super::keys::{in_list, in_tree, Keys, Look, STOPPED};
 use crate::control::Button;
 use crate::deck::browser::{self, Browser, Found, Vtables};
 use crate::deck::display::{deck_song, place};
@@ -138,6 +138,15 @@ impl LiveKeys {
         held(&self.process, players, states).unwrap_or_default()
     }
 
+    /// [`STOPPED`] once the process opened has ended: a rekordbox started
+    /// again is another process, read by keys opened afresh.
+    fn alive(&self) -> Result<(), String> {
+        match self.process.running() {
+            true => Ok(()),
+            false => Err(STOPPED.into()),
+        }
+    }
+
     /// The open list, its objects found again when they no longer show it.
     fn list(&mut self) -> Option<Browser> {
         if let Some(f) = self.found.filter(|f| browser::current(&self.process, f)) {
@@ -154,10 +163,12 @@ impl LiveKeys {
 
 impl Keys for LiveKeys {
     fn press(&mut self, b: Button) -> Result<(), String> {
+        self.alive()?;
         (self.press)(b)
     }
 
     fn look(&mut self, list: bool) -> Result<Look, String> {
+        self.alive()?;
         let d = self.display()?;
         let at = place(&self.process, d).ok_or("rekordbox's browse place is unread")?;
         let decks: Vec<Option<(String, String)>> = (1..=DECKS)

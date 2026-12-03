@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::mem;
 
-use super::keys::{Keys, Look};
+use super::keys::{Keys, Look, STOPPED};
 use crate::control::Button;
 use crate::deck::browser::{Browser, Row};
 use crate::deck::display::TOP;
@@ -61,6 +61,9 @@ pub struct Fake {
     pub lag: u32,
     /// Every press that arrived.
     pub pressed: Vec<Button>,
+    /// The press, counted from 1, after which rekordbox has crashed: every
+    /// press and look past it says [`STOPPED`].
+    pub stops_after: Option<u32>,
     presses: u32,
     /// The rows the last look showed, and the looks they are still shown.
     shown: (Vec<Row>, u32),
@@ -133,8 +136,17 @@ impl Fake {
             tabs: HashMap::new(),
             lag: 0,
             pressed: Vec::new(),
+            stops_after: None,
             presses: 0,
             shown: (Vec::new(), 0),
+        }
+    }
+
+    /// [`STOPPED`] once rekordbox has crashed.
+    fn alive(&self) -> Result<(), String> {
+        match self.stops_after.is_some_and(|n| self.presses >= n) {
+            true => Err(STOPPED.into()),
+            false => Ok(()),
         }
     }
 
@@ -293,6 +305,7 @@ impl Fake {
 
 impl Keys for Fake {
     fn press(&mut self, b: Button) -> Result<(), String> {
+        self.alive()?;
         self.presses += 1;
         if self.lose.contains(&self.presses) {
             return Ok(());
@@ -303,6 +316,7 @@ impl Keys for Fake {
     }
 
     fn look(&mut self, list: bool) -> Result<Look, String> {
+        self.alive()?;
         let rows = match self.shown.1 {
             0 => self.rows().to_vec(),
             _ => {

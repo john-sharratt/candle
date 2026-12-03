@@ -54,12 +54,18 @@ impl Look {
     }
 }
 
+/// What a key or a look says once rekordbox's process has ended under it —
+/// crashed or closed — mid-routine: the routine ends there, as nothing it
+/// presses or reads means anything until rekordbox is started again.
+pub const STOPPED: &str = "rekordbox has stopped";
+
 /// The virtual controller's keys and rekordbox's memory.
 pub trait Keys {
-    /// `b` pressed and let go.
+    /// `b` pressed and let go; [`STOPPED`] once rekordbox has ended.
     fn press(&mut self, b: Button) -> Result<(), String>;
     /// rekordbox's memory now; the open list only when `list` asks for it,
-    /// as reading it may cost a search of the heap.
+    /// as reading it may cost a search of the heap. [`STOPPED`] once
+    /// rekordbox has ended.
     fn look(&mut self, list: bool) -> Result<Look, String>;
     /// `ms` milliseconds let pass.
     fn wait(&mut self, ms: u64);

@@ -35,7 +35,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use super::goal::{Goal, Song};
 use super::hands::Hands;
 use super::inventory::Inventory;
-use super::keys::{in_list, Keys, Look};
+use super::keys::{in_list, Keys, Look, STOPPED};
 use super::target::{pick, Target};
 use crate::control::{Button, Control};
 use crate::deck::browser::Row;
@@ -160,6 +160,16 @@ fn is(row: &Row, song: &Song) -> bool {
     same_song(&row.title, &row.artist, &song.title, &song.artists)
 }
 
+/// What a key or a look failed at, as a fault: rekordbox gone mid-routine
+/// is its not running, which ends the routine (`docs/zenj_scenarios.md`,
+/// 59); anything else, the keys not worked.
+fn fault(why: String) -> Fault {
+    match why == STOPPED {
+        true => Fault::NotRunning(why),
+        false => Fault::Ui(why),
+    }
+}
+
 impl<K: Keys> MidiHands<K> {
     pub fn new(keys: K, inventory: Arc<Mutex<Inventory>>) -> MidiHands<K> {
         MidiHands {
@@ -177,7 +187,7 @@ impl<K: Keys> MidiHands<K> {
     /// rekordbox's memory; the open list with it when `list`, kept as the
     /// last seen; a source's tree in it added to the inventory.
     fn look(&mut self, list: bool) -> Result<Look, Fault> {
-        let l = self.keys.look(list).map_err(Fault::Ui)?;
+        let l = self.keys.look(list).map_err(fault)?;
         if let Some(b) = &l.list {
             self.seen = Some((l.place.clone(), b.rows.clone()));
         }
@@ -188,7 +198,7 @@ impl<K: Keys> MidiHands<K> {
     }
 
     fn press(&mut self, b: Button) -> Result<(), Fault> {
-        self.keys.press(b).map_err(Fault::Ui)
+        self.keys.press(b).map_err(fault)
     }
 
     /// The look in which `shown` holds, looked for over `within`
@@ -901,8 +911,13 @@ impl<K: Keys> MidiHands<K> {
                     }
                     folders.push(name);
                 }
+                // rekordbox gone ends the survey: no other item can be read.
+                Err(e @ Fault::NotRunning(_)) => return Err(e),
                 Ok(Entered::List) => {
-                    let rows = self.fetched(source, &name, before).map(|r| r.len());
+                    let rows = match self.fetched(source, &name, before) {
+                        Err(e @ Fault::NotRunning(_)) => return Err(e),
+                        r => r.map(|r| r.len()),
+                    };
                     tracing::info!(playlist = %name, ?rows, "midi hands: surveyed");
                     let within = path[..path.len() - 1].to_vec();
                     playlists.push((within, name.clone()));
@@ -1085,6 +1100,35 @@ mod tests {
         let before = loads(&h);
         h.load(2, &voices).unwrap();
         assert_eq!(loads(&h), before);
+    }
+
+    /// **rekordbox crashing mid-routine ends it** (scenario 59): wherever
+    /// the crash falls in a load or a survey, the routine stops at once
+    /// saying so — no press after it, no playlist tried past it.
+    #[test]
+    fn a_crash_mid_routine_ends_it() {
+        let stopped = Fault::NotRunning(STOPPED.into());
+        for crash in 1..30 {
+            let mut h = hands();
+            h.keys.stops_after = Some(crash);
+            let voices = song("Voices In My Head", "Anyma");
+            let ended = load_from(&mut h, Source::Tidal, "NYE Next", &voices, 1);
+            match ended {
+                Err(e) => assert_eq!(e, stopped, "crash after press {crash}"),
+                Ok(()) => assert!(h.keys.pressed.len() < crash as usize, "crash {crash}"),
+            }
+            assert!(
+                h.keys.pressed.len() <= crash as usize,
+                "pressed past the crash"
+            );
+            let mut h = hands();
+            h.keys.stops_after = Some(crash);
+            assert_eq!(
+                h.survey(Source::Spotify).unwrap_err(),
+                stopped,
+                "survey, {crash}"
+            );
+        }
     }
 
     /// **A place found once is walked to after**: the second time to
