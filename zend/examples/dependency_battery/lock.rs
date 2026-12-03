@@ -41,14 +41,15 @@ pub fn kb_path(file: &str) -> String {
     }
 }
 
-/// `(top-1, top-5, top-10, MRR)` over the questions with an answer in the pool.
+/// `(top-1, top-5, top-10, MRR)` over every question, one whose answer does not
+/// lock counting as a miss.
 pub fn summary(ranks: &[Option<usize>]) -> (usize, usize, usize, f64) {
     let ranked: Vec<usize> = ranks.iter().flatten().copied().collect();
     let within = |k: usize| ranked.iter().filter(|&&r| r <= k).count();
-    let mrr = if ranked.is_empty() {
+    let mrr = if ranks.is_empty() {
         0.0
     } else {
-        ranked.iter().map(|&r| 1.0 / r as f64).sum::<f64>() / ranked.len() as f64
+        ranked.iter().map(|&r| 1.0 / r as f64).sum::<f64>() / ranks.len() as f64
     };
     (within(1), within(5), within(10), mrr)
 }
@@ -120,7 +121,7 @@ pub async fn run(
         );
     }
     let (t1, t5, t10, mrr) = summary(&ranks);
-    let n = ranks.iter().flatten().count();
+    let n = ranks.len();
     println!(
         "over {} files ({} sections): top1 {t1} top5 {t5} top10 {t10} of {n}, MRR {mrr:.3}",
         v["pool_files"], v["pool_sections"]
@@ -155,14 +156,14 @@ mod tests {
         assert_eq!(kb_path("../yenbot/Cargo.toml"), "yenbot/Cargo.toml");
     }
 
-    /// **Ranks summarise as the harness's**: ranks 1, 3, 7, 12 and one not
-    /// in the pool are top-1 1, top-5 2, top-10 3 of four, MRR
-    /// (1 + 1/3 + 1/7 + 1/12) / 4.
+    /// **Ranks summarise as the harness's**: ranks 1, 3, 7, 12 and one that
+    /// does not lock are top-1 1, top-5 2, top-10 3 of five, MRR
+    /// (1 + 1/3 + 1/7 + 1/12 + 0) / 5.
     #[test]
     fn ranks_summarise_as_top_k_and_mrr() {
         let (t1, t5, t10, mrr) = summary(&[Some(1), Some(3), None, Some(7), Some(12)]);
         assert_eq!((t1, t5, t10), (1, 2, 3));
-        assert_eq!(mrr, (1.0 + 1.0 / 3.0 + 1.0 / 7.0 + 1.0 / 12.0) / 4.0);
+        assert_eq!(mrr, (1.0 + 1.0 / 3.0 + 1.0 / 7.0 + 1.0 / 12.0) / 5.0);
         assert_eq!(summary(&[None]), (0, 0, 0, 0.0));
     }
 }

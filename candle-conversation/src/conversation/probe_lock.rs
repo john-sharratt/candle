@@ -35,7 +35,7 @@ pub struct LockQuestionScore {
     pub rows: usize,
     pub capture_ms: f64,
     /// The best rank, from 1, of an answer file among the pool's files;
-    /// `None` when none of them is in the pool.
+    /// `None` when none of them is in the pool with a run at θ.
     pub answer_rank: Option<usize>,
     /// Each answer file's score, 0 for one the pool lacks.
     pub answer_scores: Vec<(String, u32)>,

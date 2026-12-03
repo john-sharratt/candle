@@ -32,11 +32,13 @@ pub fn file_scores<'a>(paths: &[&'a str], scores: &[u32]) -> BTreeMap<&'a str, u
 
 /// The best rank, from 1, of any of `answers` among `files` — every file
 /// scoring strictly higher ranks above it; `None` when no answer is a file of
-/// the pool.
+/// the pool with a run at θ. A score of 0 is no lock, so it is no rank: among
+/// a pool that locks nothing, it would tie every file for first.
 pub fn answer_rank(files: &BTreeMap<&str, u32>, answers: &[String]) -> Option<usize> {
     answers
         .iter()
         .filter_map(|a| files.get(a.as_str()))
+        .filter(|&&s| s > 0)
         .map(|&s| 1 + files.values().filter(|&&o| o > s).count())
         .min()
 }
@@ -94,6 +96,13 @@ mod tests {
             None,
             "not in the pool"
         );
+        assert_eq!(
+            answer_rank(&files, &["d".to_string()]),
+            None,
+            "in the pool, but no run at θ"
+        );
+        let unlocked = file_scores(&["a", "b"], &[0, 0]);
+        assert_eq!(answer_rank(&unlocked, &["a".to_string()]), None);
         assert_eq!(top_files(&files, 3), vec![("b", 9), ("a", 7), ("c", 7)]);
     }
 }
