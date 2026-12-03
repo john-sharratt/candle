@@ -9,6 +9,9 @@
 //! - `POST /v1/substrate/zend/calibrations/probe` `{units, framings}` — each
 //!   unit's draft asked under each framing, together, read back and grounded,
 //!   nothing sealed (`calibrate::draft_probe`);
+//! - `POST /v1/substrate/zend/calibrations/retire` `{timelines, units}` — those
+//!   calibrations tombstoned and their units' failure counts cleared, so the
+//!   next pass calibrates those sections again, and no other;
 //! - `POST /v1/substrate/zend/files/reseal` `{paths}` — those files sealed and
 //!   calibrated again, and no other.
 
@@ -26,7 +29,7 @@ use super::substrate::off_runtime;
 use crate::calibrate::review::{flags_of, render_text, summary};
 use crate::calibrate::run::MAX_FAILURES;
 use crate::session::draft_probe::{ProbeOutcome, ProbeReq};
-use crate::session::file_reseal::FileResealed;
+use crate::session::file_reseal::{FileResealed, Recalibrated};
 use crate::session::ZendSession;
 
 /// How the review is answered.
@@ -55,6 +58,33 @@ pub struct ReviewQuery {
 
 fn every() -> usize {
     usize::MAX
+}
+
+/// The sections to calibrate again: their calibrations by timeline, and
+/// units with no calibration by key.
+#[derive(Debug, Deserialize)]
+pub struct RecalibrateReq {
+    #[serde(default)]
+    pub timelines: Vec<u64>,
+    #[serde(default)]
+    pub units: Vec<String>,
+}
+
+pub async fn recalibrate(
+    State(session): State<Arc<ZendSession>>,
+    Json(req): Json<RecalibrateReq>,
+) -> Result<Json<Recalibrated>, (StatusCode, String)> {
+    match off_runtime(move || session.recalibrate(&req.timelines, &req.units))
+        .await
+        .map_err(|s| (s, "the retirement did not run".to_string()))?
+    {
+        Some(Ok(done)) => Ok(Json(done)),
+        Some(Err(e)) => Err((StatusCode::INTERNAL_SERVER_ERROR, format!("{e:#}"))),
+        None => Err((
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the model is not loaded".to_string(),
+        )),
+    }
 }
 
 /// The files to seal and calibrate again, by workspace path.

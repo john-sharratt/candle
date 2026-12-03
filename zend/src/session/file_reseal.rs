@@ -1,6 +1,7 @@
-//! Backs `/v1/substrate/zend/calibrations` and `/v1/substrate/zend/files/reseal`:
-//! every calibration read back for review (`calibrate::review`), and the files
-//! a review names sealed and calibrated again, those files alone.
+//! Backs `/v1/substrate/zend/calibrations`, `/v1/substrate/zend/calibrations/retire`
+//! and `/v1/substrate/zend/files/reseal`: every calibration read back for
+//! review (`calibrate::review`), the sections a review names calibrated again,
+//! and the files it names sealed and calibrated again — those alone.
 //!
 //! A file's members are restored by address, and the address leaves out the
 //! lead they were sealed behind (`MembersPrefix::addressed`), so a member
@@ -21,6 +22,7 @@ use super::*;
 use crate::calibrate::failures;
 use crate::calibrate::review::{review, Review};
 use crate::calibrate::run::MARKER_KEY;
+use crate::calibrate::spec::CalibrateSpec;
 use crate::files::crowded_reseal::retire_for_reseal;
 use crate::files::records;
 use crate::layers::keys::SUBJECT_KEY;
@@ -42,6 +44,17 @@ pub struct FileResealed {
     pub failures: usize,
 }
 
+/// What recalibrating named sections did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Recalibrated {
+    /// Calibrations tombstoned.
+    pub retired: usize,
+    /// Units whose failure counts were cleared.
+    pub failures_cleared: usize,
+    /// Timelines named that are no calibration here.
+    pub not_calibrations: Vec<u64>,
+}
+
 /// Of `calibrations` — `(timeline, subject)` — the timelines whose subject is
 /// one of `paths`.
 pub fn calibrations_of<T: Copy>(calibrations: &[(T, String)], paths: &HashSet<&str>) -> Vec<T> {
@@ -58,6 +71,62 @@ impl ZendSession {
     pub fn calibration_review(&self) -> Option<Review> {
         let state = self.inference.load_full()?;
         Some(review(&state.engine))
+    }
+
+    /// Calibrate again the sections `timelines` calibrate and the units
+    /// `units` name, and no others: each named calibration tombstoned and its
+    /// unit's failure count cleared, each named unit's count cleared, then a
+    /// pass asked for, which finds those sections owed and calibrates them as
+    /// it calibrates now. Their members stand as sealed. `None` while the
+    /// model is not loaded.
+    pub fn recalibrate(
+        &self,
+        timelines: &[u64],
+        units: &[String],
+    ) -> Option<anyhow::Result<Recalibrated>> {
+        let state = self.inference.load_full()?;
+        let engine = &state.engine;
+        let conversation = &state.substrate;
+        let mut done = Recalibrated {
+            retired: 0,
+            failures_cleared: 0,
+            not_calibrations: Vec::new(),
+        };
+        let mut clear: Vec<String> = units.to_vec();
+        for &raw in timelines {
+            let marker = TimelineId::from_raw(raw)
+                .and_then(|tl| Some((tl, engine.conversation_metadata_value(tl, MARKER_KEY)?)));
+            let Some((tl, marker)) = marker else {
+                done.not_calibrations.push(raw);
+                continue;
+            };
+            if engine.tombstone_timeline(tl).is_ok() {
+                done.retired += 1;
+            }
+            if let Some(unit) = CalibrateSpec::unit_of(&marker) {
+                clear.push(unit.to_string());
+            }
+        }
+        clear.sort();
+        clear.dedup();
+        for unit in &clear {
+            if failures::recorded(conversation, unit).is_some() {
+                if let Err(e) = failures::clear(conversation, unit) {
+                    return Some(Err(e));
+                }
+                done.failures_cleared += 1;
+            }
+        }
+        tracing::info!(
+            retired = done.retired,
+            failures_cleared = done.failures_cleared,
+            not_calibrations = done.not_calibrations.len(),
+            "named calibrations retired; the next pass calibrates their sections again",
+        );
+        if let Some(wake) = state.ingest_wake.get() {
+            crate::ingest_worker::request(wake);
+        }
+        Some(Ok(done))
     }
 
     /// Seal and calibrate `paths` again, and nothing else: each file's

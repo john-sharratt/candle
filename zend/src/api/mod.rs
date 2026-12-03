@@ -280,6 +280,12 @@ fn table(roles: Roles) -> Api<Arc<ZendSession>> {
             post(calibrations::probe),
         )
         .route(
+            "/v1/substrate/zend/calibrations/retire",
+            Role::Admin,
+            Dispatch::Best,
+            post(calibrations::recalibrate),
+        )
+        .route(
             "/v1/substrate/zend/files/reseal",
             Role::Admin,
             Dispatch::Best,
@@ -654,6 +660,7 @@ mod tests {
                 ("/v1/substrate/zend/files/crowded", "admin"),
                 ("/v1/substrate/zend/calibrations", "admin"),
                 ("/v1/substrate/zend/calibrations/probe", "admin"),
+                ("/v1/substrate/zend/calibrations/retire", "admin"),
                 ("/v1/substrate/zend/files/reseal", "admin"),
                 ("/v1/substrate/zend/layer/:name", "admin"),
                 ("/v1/substrate/zend/layer/:name/path", "admin"),
@@ -805,6 +812,11 @@ mod tests {
             (
                 "POST",
                 "/v1/substrate/zend/calibrations/probe",
+                Dispatch::Best,
+            ),
+            (
+                "POST",
+                "/v1/substrate/zend/calibrations/retire",
                 Dispatch::Best,
             ),
             ("POST", "/v1/substrate/zend/files/reseal", Dispatch::Best),
