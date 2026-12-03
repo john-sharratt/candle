@@ -1,14 +1,13 @@
 # The house's modes
 
 **Status: built (2026-11-09).** The family live in the front room, so the house has **one mode at a
-time**, set by Zen. A mode says what the room's devices are doing, whether rekordbox is open, and so
-whether BlackWorld is held for the decks. ZenJ (`docs/zenj.md`) is the Party mode's DJ; the TV and
+time**, set by Zen. A mode says what the room's devices are doing and whether rekordbox is open. ZenJ (`docs/zenj.md`) is the Party mode's DJ; the TV and
 the stereo are the moon world's bridges (`docs/zen_moon_mind.md` §13–§15).
 
 ## 1. Mode, not mood
 
-A **mode** is what the house is set up for: which devices are on and showing what, whether
-rekordbox is open, whether BlackWorld is reserved. How loud or how lively it is within that is not
+A **mode** is what the house is set up for: which devices are on and showing what, and whether
+rekordbox is open. How loud or how lively it is within that is not
 a mode — dinner with friends is the stereo on its music at a quieter volume, which is a step of
 *listening*, not a mode of its own. The test: two set-ups that differ only in volume or energy are
 one mode. Within a party, how lively it is over the night is ZenJ's energy curve.
@@ -19,14 +18,16 @@ one mode. Within a party, how lively it is over the night is ZenJ's energy curve
 
 ## 2. The modes
 
-| Mode | For | rekordbox | BlackWorld |
-|---|---|---|---|
-| **away** | nobody home | closed | free |
-| **asleep** | home, asleep: nothing makes a sound | closed | free |
-| **home** | somebody in, nothing on | closed | free |
-| **listening** | music in the background | closed | free |
-| **watching** | the television: a film, a show, a game | closed | free |
-| **party** | Zen at the decks | **open** | **reserved** (§4) |
+| Mode | For | rekordbox |
+|---|---|---|
+| **away** | nobody home | closed |
+| **asleep** | home, asleep: nothing makes a sound | closed |
+| **home** | somebody in, nothing on | closed |
+| **listening** | music in the background | closed |
+| **watching** | the television: a film, a show, a game | closed |
+| **party** | Zen at the decks | **open** |
+
+BlackWorld runs its builds, deploys and ingest in every mode (§4).
 
 What each mode does to the room's devices is the house's table (§3.1). Only a party opens
 rekordbox; every other mode closes it (`npcd/src/house/mode.rs`).
@@ -109,51 +110,39 @@ modes:
     (`zenj/src/rekordbox/process.rs`).
   - Each wait ends inside the bus's 30 s.
 
-## 4. The reservation: BlackWorld while the decks are open
+## 4. BlackWorld is not reserved for the decks
 
-BlackWorld is also a build agent and a model member. A build there commits more memory than the
-machine has, and its motherd's inference shares the card with the screens. So while the decks are
-open, the machine is the decks'.
+The decks hold nothing back on BlackWorld (decided 2026-12-02). Builds, deploys, trials, ingest and
+calibration run there whether rekordbox is open or a deck is playing. `zenj`'s status, which keep
+and motherd read as one of the machine's guards, carries the decks' state and never refuses
+(`zenj/src/http.rs`).
 
-**The signal.**
-- `zenj`'s status says `refuse` while rekordbox is **open**, playing or between tracks
-  (`zenj/src/http.rs`). A build begun in a pause is still running when the music starts again.
-- Whether rekordbox runs is read by the deck reader as it opens rekordbox (`deck/reader.rs`).
+**The machinery stays, with nothing to refuse.** keep and motherd still read the guards — keep's
+`keep.yaml` `guards:`, motherd's `host:` `guards:` — every second (`cluster/src/reserve/`). A guard
+that refuses still reserves the machine, as follows, but none of the house's guards refuses.
 
-**The reservation** (`cluster/src/reserve/`). keep and motherd each read the guards — keep's
-`keep.yaml` `guards:`, motherd's `host:` `guards:` — every second, into one reservation per
-process. While one refuses, the machine is **reserved**, and its heavy work steps aside.
-
-**Zen is never taken down for it.** A party is run by Zen: it opens the decks, sets the house, and
-refuses to leave a party while a deck plays. A reservation that stopped the only member serving
-Zen would stop the thing running the party — on 2026-11-09 WhiteWorld was in fault for most of the
-day and AlienWorld was offline, and holding BlackWorld's motherd down would have left no Zen at
-all. So nothing is held down; each part steps aside as far as the group can absorb:
-
-| Part | While reserved |
+| Part | While a guard refuses |
 |---|---|
-| keep (`keep/src/guard.rs`, `keep/src/main.rs`) | every switch, accept, restart, stop and trial is refused unless forced (`X-Keep-Force`), the cluster's own trials included. A start is not refused: it takes nothing down. |
-| the member (`host/src/cluster/reserve.rs`, `cluster::reserve::step_aside`) | **drains while another member is ready for every app it serves**: the gateways route it nothing new and its claims and leases go to the others. It stays connected, so it keeps seeing who else is ready, and **undrains the moment an app has nobody else** — serving it, reservation or not. Only the reservation's own drain is undone; one a person asked for stays. |
-| the agent (`agent/src/jobs.rs`, `member.rs`) | **no builds or tests** (`JobError::Reserved`, answered as `no_agent`, so a caller goes to another agent), and no free slot in its `CAPACITY`, so a gateway places them elsewhere. Pushes, fetches and the house's **bridge calls go on**: the party switches the devices through them. |
-| the tenants (`zend/src/ingest_lease.rs`) | **read, calibrate and seal nothing**: every unit, calibration and face is left as one another member holds is, for a member elsewhere or the first pass after release. A worker's turns go on: they are Zen doing what someone asked. |
+| keep (`keep/src/guard.rs`, `keep/src/main.rs`) | every switch, accept, restart, stop and trial is refused unless forced (`X-Keep-Force`). A start is not refused. |
+| the member (`host/src/cluster/reserve.rs`, `cluster::reserve::step_aside`) | drains while another member is ready for every app it serves, and undrains the moment an app has nobody else. |
+| the agent (`agent/src/jobs.rs`, `member.rs`) | no builds or tests (`JobError::Reserved`, answered as `no_agent`). |
+| the tenants (`zend/src/ingest_lease.rs`) | read, calibrate and seal nothing. |
 
-What stays on BlackWorld's card is the model's memory and, while it is the only member serving an
-app, Zen's own turns — chat and the party's tool calls. The builds that commit more memory than the
-machine has, and the bulk prefill of ingest and calibration, are what is gone.
+A reservation ends ten minutes after its guard last refused (`RELEASE`).
 
-**It ends ten minutes after the guard last refused** (`RELEASE`). A `zenj` that crashes and is
-started again by `zenj watch`, or a rekordbox restarted by hand, does not let a build or a deploy
-land in the gap. A refusal inside the ten minutes starts the count again. Once released, the
-member undrains and the agent and the tenants take their work back.
+**What a party now shares the machine with.** A build on BlackWorld can commit more memory than the
+machine has, and motherd's inference shares the card with the screens. Both can now coincide with
+a set. Keeping a build or a deploy off BlackWorld during one is a choice made at the time, not a
+rule the machine enforces.
 
 ## 5. Nothing waits on a house that is not there
 
-Every piece fails open. A machine with no `zenj`, or a `zenj` that is not running, is exactly a
-machine with no guard:
+Every piece fails open. A machine with no `zenj`, or a `zenj` that is not running, is a machine
+whose house runs on without it:
 
 | Absent | What happens |
 |---|---|
-| `zenj` not running | keep's guard reads nothing and reserves nothing; a status that does not answer within 3 s refuses nothing |
+| `zenj` not running | keep's guard reads nothing; a status that does not answer within 3 s refuses nothing |
 | `zenj` not running, a switch | the bus has no subscriber and says so at once; the devices are still set |
 | `zenj` not running, its tools | the gateway's `/v1/zenj` route falls back to `127.0.0.1:8097`, which refuses at once; the aggregator lists the `dj` backend's tools as last seen |
 | the zenj service key's file, on a machine | that gateway admits no zenj, warns, and starts (`web/src/cluster/service_key.rs` `load_present`); a file present and malformed still stops it |
