@@ -5,9 +5,9 @@
 //! ([`lamps`]), each deck's song as rekordbox's player shows it
 //! ([`players`]), its browser's playlist, rows and selection ([`browser`]),
 //! what its screens show — each deck's song, where the browse keys are
-//! ([`display`]), its texts ([`texts`]), the thread that reads it ([`reader`]), and what
-//! rekordbox's
-//! objects are, by their classes ([`rtti`]) and fields ([`map`]), and where
+//! ([`display`]), its browse tree's sources, folders and playlists
+//! ([`tree`]), its texts ([`texts`]), the thread that reads it
+//! ([`reader`]), and what rekordbox's objects are, by their classes ([`rtti`]) and fields ([`map`]), and where
 //! its globals point at objects of a class ([`find`]), where its heap holds a
 //! class's objects, a pointer or a text ([`heap`]), and what in them moves as
 //! a control is pressed ([`probe`]).
@@ -27,6 +27,7 @@ pub mod reader;
 pub mod rtti;
 pub mod state;
 pub mod texts;
+pub mod tree;
 
 pub use known::Known;
 pub use state::{anlz_key, Deck, Looping, Snapshot, Tracks};

@@ -22,6 +22,7 @@
 //! | `zenj browser --press <controls>` | the browser and the display data's texts, after each press |
 //! | `zenj browse <steps…>` | songs loaded to decks by the browse keys alone, steered by memory |
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io::{self, BufRead, Write as _};
@@ -70,6 +71,7 @@ use zenj::deck::players::{self, Vtables, PLAYER, STATE};
 use zenj::deck::probe::{changes, take};
 use zenj::deck::reader::{self, Published, EXE};
 use zenj::deck::rtti::class_of;
+use zenj::deck::tree;
 use zenj::deck::{Known, Snapshot, Tracks};
 use zenj::events::{Events, Kind};
 use zenj::hands::Hands;
@@ -548,9 +550,43 @@ fn browse(config: &Config, steps: &[String]) -> anyhow::Result<()> {
     }
 }
 
-/// The browser tree's items: its sources, and its playlists and folders.
-const TREE_CATEGORY: &str = "browse::CategoryTreeViewItem";
-const TREE_ITEM: &str = "browse::FolderListTreeViewItem";
+/// What the browse tree's items' classes are named with: its sources',
+/// folders' and playlists'.
+const TREE_ITEMS: &str = "TreeViewItem";
+
+/// The browse tree, an item a line, each indented under its parent, its
+/// fields said; `classes` names each item class's vtable.
+fn tree_lines(process: &MemProcess, classes: &HashMap<u64, String>) -> Vec<String> {
+    fn say(item: &tree::Item, depth: usize, classes: &HashMap<u64, String>, out: &mut Vec<String>) {
+        let class = classes.get(&item.vtable).map_or("?", |c| c.as_str());
+        out.push(format!(
+            "{}{:?} {class} {:#x} uid {:#x} y {} h {} total {} flags {:#x} {:?}",
+            "  ".repeat(depth),
+            item.name,
+            item.at,
+            item.uid,
+            item.y,
+            item.height,
+            item.total,
+            item.flags,
+            item.openness
+        ));
+        for c in &item.children {
+            say(c, depth + 1, classes, out);
+        }
+    }
+    let objects: Vec<usize> = classes
+        .keys()
+        .flat_map(|&vt| heap::words(process, vt, 512))
+        .collect();
+    let mut out = Vec::new();
+    for root in tree::roots(process, &objects) {
+        if let Some(item) = tree::item(process, root) {
+            say(&item, 0, classes, &mut out);
+        }
+    }
+    out
+}
 
 /// `zenj browser`: rekordbox's browser from its memory — found afresh each
 /// time, as a playlist opened makes its objects anew — with every text its
@@ -572,6 +608,12 @@ fn browser_watch(
             .collect()
     };
     let list_bases = bases(&exe, LIST);
+    let tree_classes: HashMap<u64, String> = classes(&exe, TREE_ITEMS)
+        .into_iter()
+        .filter(|c| c.offset == 0)
+        .map(|c| ((process.base() + c.vtable as usize) as u64, c.name))
+        .collect();
+    let shown = RefCell::new(Vec::<String>::new());
     let say = |when: &str| {
         let lists = browser::at_bases(&objects(LIST), &list_bases);
         let views = objects(ROWS);
@@ -602,27 +644,10 @@ fn browser_watch(
         if !tree {
             return;
         }
-        for class in [TREE_CATEGORY, TREE_ITEM] {
-            for item in objects(class) {
-                let name = |at: usize| {
-                    display::texts(&process, at)
-                        .into_iter()
-                        .find(|(o, _)| *o >= 0xE0)
-                        .map(|(o, t)| format!("+{o:X} {t:?}"))
-                        .unwrap_or_default()
-                };
-                let parent = process.read_u64(item + 0x28).unwrap_or(0) as usize;
-                let mut bytes = [0u8; 0x80];
-                let hex = match process.read_into(item + 0x30, &mut bytes) {
-                    Ok(()) => bytes.iter().map(|b| format!("{b:02x}")).collect::<String>(),
-                    Err(e) => e.to_string(),
-                };
-                println!(
-                    "  {item:#x} {class} {} parent {parent:#x} {}: {hex}",
-                    name(item),
-                    name(parent)
-                );
-            }
+        let lines = tree_lines(&process, &tree_classes);
+        let old = shown.replace(lines.clone());
+        for l in lines.iter().filter(|l| !old.contains(l)) {
+            println!("  {l}");
         }
     };
     say("now");
