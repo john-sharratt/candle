@@ -67,6 +67,11 @@ const SPARE: u64 = 40;
 const EDGE_SPARE: u64 = 2;
 /// Drives begun afresh before the way is given up.
 const ROUNDS: u32 = 8;
+/// How long before a tree that lacks the playlist is looked at again.
+const SHOWS_POLL_MS: u64 = 100;
+/// How long an opened playlist's rows stay as they are before they are
+/// taken for fetched: they come in from the service in parts.
+const ROWS_STEADY_MS: u64 = 300;
 /// Presses of a key whose effect does not show before it is given up.
 const PRESSES: u32 = 3;
 /// Presses of back before it is given up: in a source's tree back may take
@@ -92,6 +97,8 @@ pub struct MidiHands<K: Keys> {
     pub keys: K,
     /// Each level's items, by the level's name.
     places: HashMap<String, Places>,
+    /// The last list seen: the place it was read at, and its rows.
+    seen: Option<(String, Vec<Row>)>,
 }
 
 fn is(row: &Row, song: &Song) -> bool {
@@ -103,12 +110,18 @@ impl<K: Keys> MidiHands<K> {
         MidiHands {
             keys,
             places: HashMap::new(),
+            seen: None,
         }
     }
 
-    /// rekordbox's memory; the open list with it when `list`.
+    /// rekordbox's memory; the open list with it when `list`, kept as the
+    /// last seen.
     fn look(&mut self, list: bool) -> Result<Look, Fault> {
-        self.keys.look(list).map_err(Fault::Ui)
+        let l = self.keys.look(list).map_err(Fault::Ui)?;
+        if let Some(b) = &l.list {
+            self.seen = Some((l.place.clone(), b.rows.clone()));
+        }
+        Ok(l)
     }
 
     fn press(&mut self, b: Button) -> Result<(), Fault> {
@@ -268,23 +281,28 @@ impl<K: Keys> MidiHands<K> {
             let Some(to) = rows(&l) else {
                 return Ok(l);
             };
-            if to == 0 {
-                return Ok(l);
-            }
             let budget = *budget.get_or_insert(to.unsigned_abs() + spare);
             if let Some(was) = last {
-                let moved = (was - to) * was.signum();
+                // From the place, any move is a press on its way landing.
+                let moved = match was {
+                    0 => to.abs(),
+                    _ => (was - to) * was.signum(),
+                };
                 if moved != 0 {
                     idle = 0;
                 }
                 // Past the place: what is still on its way runs further past.
-                ahead = match to.signum() == was.signum() {
+                ahead = match was == 0 || to == 0 || to.signum() == was.signum() {
                     true => (ahead - moved).max(0),
                     false => 0,
                 };
             }
             last = Some(to);
-            if ahead < AHEAD.min(to.abs()) {
+            // At the place, done once nothing is on its way to take it past.
+            if to == 0 && (ahead == 0 || idle >= LOST_MS) {
+                return Ok(l);
+            }
+            if to != 0 && ahead < AHEAD.min(to.abs()) {
                 if pressed >= budget {
                     return Ok(l);
                 }
@@ -310,7 +328,7 @@ impl<K: Keys> MidiHands<K> {
     /// tab memory holds has no such playlist.
     fn reach_playlist(&mut self, source: Source, playlist: &str) -> Result<(), Fault> {
         let name = source.name();
-        let mut switched = false;
+        let (mut switched, mut missing) = (false, false);
         for _ in 0..ROUNDS {
             let l = self.look(false)?;
             if !same_name(&l.place, name) {
@@ -324,8 +342,12 @@ impl<K: Keys> MidiHands<K> {
             };
             let way = route(&tree, playlist);
             tracing::info!(playlist, ?way, "midi hands: in the tree");
+            let first_missing = way == Route::Missing && !missing;
+            missing = way == Route::Missing;
             match way {
                 Route::At => return Ok(()),
+                // A tree read as it is made anew may lack it a moment.
+                Route::Missing if first_missing => self.keys.wait(SHOWS_POLL_MS),
                 Route::Missing if !switched => {
                     switched = true;
                     self.switch_tab(&tree)?;
@@ -535,17 +557,43 @@ impl<K: Keys> MidiHands<K> {
     }
 
     /// `source`'s `playlist` open: its rows, once fetched.
+    ///
+    /// The place names a playlist entered before its rows are in: until
+    /// they are, memory holds the list before it — and a load takes from
+    /// that. So the rows are taken once they are not the last list's seen
+    /// under another name, and have stayed as they are for
+    /// [`ROWS_STEADY_MS`], as they come in from the service in parts.
     pub fn open(&mut self, source: Source, playlist: &str) -> Result<Vec<Row>, Fault> {
+        // Taken before going: once there, the old rows read under the new name.
+        let before = self
+            .seen
+            .clone()
+            .filter(|(p, _)| !same_name(p, playlist))
+            .map(|(_, rows)| rows);
         if !same_name(&self.look(false)?.place, playlist) {
             self.playlist(source, playlist)?;
         }
-        let fetched = |l: &Look| {
-            same_name(&l.place, playlist) && l.list.as_ref().is_some_and(|b| !b.rows.is_empty())
-        };
-        match self.shows(ROWS_MS, true, &fetched)? {
-            Some(l) => Ok(l.list.map(|b| b.rows).unwrap_or_default()),
-            None => Err(Fault::NotFound(format!("the rows of {playlist}"))),
+        let (mut last, mut still, mut waited) = (None::<Vec<Row>>, 0, 0);
+        while waited < ROWS_MS {
+            let l = self.look(true)?;
+            let rows = l
+                .list
+                .map(|b| b.rows)
+                .filter(|r| same_name(&l.place, playlist) && !r.is_empty())
+                .filter(|r| before.as_ref() != Some(r));
+            match (rows, &last) {
+                (Some(r), Some(was)) if &r == was => {
+                    if still >= ROWS_STEADY_MS {
+                        return Ok(r);
+                    }
+                    still += POLL_MS;
+                }
+                (r, _) => (last, still) = (r, 0),
+            }
+            self.keys.wait(POLL_MS);
+            waited += POLL_MS;
         }
+        Err(Fault::NotFound(format!("the rows of {playlist}")))
     }
 
     /// `song`'s row selected in the open list: the rows to it counted from
@@ -807,6 +855,20 @@ mod tests {
             )
             .to_string()
         );
+    }
+
+    /// **A list entered is read once its own rows are in**: while memory
+    /// still holds the list before it under the new name, nothing is
+    /// picked or loaded from it.
+    #[test]
+    fn the_last_lists_rows_are_not_taken() {
+        let mut h = hands();
+        let t = |s: &str| parse(s).unwrap();
+        h.load_target(&t("Spotify/NYE 2027/Rihanna"), 1).unwrap();
+        h.keys.lag = 20;
+        let r = h.load_target(&t("Spotify/NYE Next/#0"), 2).unwrap();
+        assert_eq!(r.title, "The Pact");
+        assert_eq!(deck(&h, 2), Some("The Pact"));
     }
 
     /// **A playlist in the tab memory does not hold is reached through the

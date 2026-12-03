@@ -46,9 +46,15 @@ pub struct Fake {
     /// cursor where that tab last had it, as Spotify's Your Library and
     /// Made to DJ do (BlackWorld, 2026-12-03).
     pub tabs: HashMap<usize, (Vec<Playlist>, usize)>,
+    /// Looks a list entered still shows the rows of the list before it, as
+    /// rekordbox's does while it fetches the new one (BlackWorld,
+    /// 2026-12-03).
+    pub lag: u32,
     /// Every press that arrived.
     pub pressed: Vec<Button>,
     presses: u32,
+    /// The rows the last look showed, and the looks they are still shown.
+    shown: (Vec<Row>, u32),
 }
 
 pub fn row(title: &str, artist: &str) -> Row {
@@ -112,8 +118,10 @@ impl Fake {
             folders: vec!["Your Library".into()],
             toggled: HashMap::new(),
             tabs: HashMap::new(),
+            lag: 0,
             pressed: Vec::new(),
             presses: 0,
+            shown: (Vec::new(), 0),
         }
     }
 
@@ -195,7 +203,10 @@ impl Fake {
                 match self.folders.contains(&name) {
                     // A folder opens or closes in place.
                     true => *self.toggled.entry(name).or_default() += 1,
-                    false => self.level = 2,
+                    false => {
+                        self.level = 2;
+                        self.shown.1 = self.lag;
+                    }
                 }
             }
             (0, Button::BrowseUp | Button::BrowseDown) => {
@@ -232,7 +243,11 @@ impl Fake {
                 }
             }
             (_, Button::Load(d)) => {
-                let row = self.selected.get(&self.open()).map(|&i| &self.rows()[i]);
+                let rows = match self.shown.1 {
+                    0 => self.rows(),
+                    _ => &self.shown.0,
+                };
+                let row = self.selected.get(&self.open()).and_then(|&i| rows.get(i));
                 if let Some(r) = row {
                     let song = Some((r.title.clone(), r.artist.clone()));
                     self.decks[usize::from(d) - 1] = song;
@@ -255,7 +270,16 @@ impl Keys for Fake {
     }
 
     fn look(&mut self, list: bool) -> Result<Look, String> {
-        let rows = self.rows().to_vec();
+        let rows = match self.shown.1 {
+            0 => self.rows().to_vec(),
+            _ => {
+                self.shown.1 -= 1;
+                self.shown.0.clone()
+            }
+        };
+        if self.level == 2 {
+            self.shown.0 = rows.clone();
+        }
         Ok(Look {
             place: self.place(),
             // As the live keys, the list read only while the keys are in it.
