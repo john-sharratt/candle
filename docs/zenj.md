@@ -316,8 +316,11 @@ Spotify stream just loaded shows (BlackWorld, 2026-12-03). A stream is named by 
 `djplay::UiPlayer`, found on the heap by its class's vtable — the class named in the executable's
 run-time type information (`rekordbox::binary::classes`), so found by name in any release — whose
 +4D0 points at a `djplay::SongInfo`: the song's title (+10), artist (+18), album (+20), tempo
-(+28), artwork URL (+30) and path (+38), each text a pointer to its UTF-8 (BlackWorld, 7.2.19). A
-thread of its own reads them four times a second; each song is matched to its deck by its path,
+(+28), artwork URL (+30) and path (+38), each text a pointer to its UTF-8 (BlackWorld, 7.2.19).
+Each deck's `rbxfrm::DjPlayerState`, found the same way and matched to its player by its link back
+into it (+30), says whether it plays (+10, 0 or 1) and where, in samples (+14) — read directly,
+over rekordbox's play lamp. A thread of its own reads them every 20 ms; each song is matched to its
+deck by its path,
 the one the deck's chain reads, and a deck whose path no library names is named by its song's
 title and artist. What is read is checked: a player that is no longer a `UiPlayer` sends the
 thread back to the heap, a song that is not a `SongInfo` is no song.

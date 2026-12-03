@@ -61,7 +61,7 @@ use zenj::deck::lamps::{Feedback, Outputs};
 use zenj::deck::map::{fields, map, SPAN};
 use zenj::deck::memory::{Memory as _, Process as MemProcess};
 use zenj::deck::offsets::{self, Offsets};
-use zenj::deck::players::{self, PLAYER};
+use zenj::deck::players::{self, Vtables, PLAYER, STATE};
 use zenj::deck::probe::{changes, take};
 use zenj::deck::reader::{self, Published, EXE};
 use zenj::deck::rtti::class_of;
@@ -1098,15 +1098,23 @@ fn night(config: Config) -> anyhow::Result<()> {
         // Each deck's song, as rekordbox's players show it: the players
         // found by their class's vtable, named in the executable.
         let songs = Arc::new(ArcSwap::from_pointee(HashMap::new()));
-        match classes(&executable(&config)?, PLAYER)
-            .into_iter()
-            .find(|c| c.name == PLAYER && c.offset == 0)
-        {
-            Some(c) => {
+        let exe = executable(&config)?;
+        let vtable = |name: &str| {
+            classes(&exe, name)
+                .into_iter()
+                .find(|c| c.name == name && c.offset == 0)
+                .map(|c| c.vtable)
+        };
+        match vtable(PLAYER) {
+            Some(player) => {
+                let vt = Vtables {
+                    player,
+                    state: vtable(STATE),
+                };
                 let (songs, stop) = (songs.clone(), stop.clone());
                 thread::Builder::new()
                     .name("zenj-players".into())
-                    .spawn(move || players::run(c.vtable, songs, stop))?;
+                    .spawn(move || players::run(vt, songs, stop))?;
             }
             None => {
                 events.push(
