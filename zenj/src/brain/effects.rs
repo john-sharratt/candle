@@ -18,7 +18,7 @@ use arc_swap::ArcSwap;
 
 use crate::conductor::Command;
 use crate::deck::browser::{Browser, Row, Vtables};
-use crate::deck::offsets::Chain;
+use crate::deck::offsets::DeckChains;
 use crate::music::Profile;
 use crate::next::{Next, Source};
 use crate::rekordbox::hands_lock::{take, WAIT};
@@ -85,16 +85,16 @@ pub struct World {
     pub inventory_path: PathBuf,
     /// The state folder rekordbox's hands are locked in (`hands_lock`).
     pub hands: PathBuf,
-    /// Each deck's tempo chain, from deck 1: whether a track loaded is
-    /// analysed.
-    pub tempo: Vec<Chain>,
+    /// Each deck's chains, from deck 1, for the browse keys' looks: whether
+    /// a track loaded is analysed, and where each deck plays.
+    pub chains: Vec<DeckChains>,
 }
 
 impl World {
     /// The browse keys, steered by rekordbox's memory.
     fn midi(
         vt: Option<Vtables>,
-        tempo: Vec<Chain>,
+        chains: Vec<DeckChains>,
         commands: Sender<Command>,
         inventory: Arc<Mutex<Inventory>>,
     ) -> Result<MidiHands<LiveKeys>, String> {
@@ -104,7 +104,10 @@ impl World {
                 .map_err(|_| "the conductor has stopped".to_string())
         });
         let vt = vt.ok_or("rekordbox's executable names no browser classes")?;
-        Ok(MidiHands::new(LiveKeys::open(vt, tempo, press)?, inventory))
+        Ok(MidiHands::new(
+            LiveKeys::open(vt, chains, press)?,
+            inventory,
+        ))
     }
 
     /// `work`, named `who`, done with the browse keys on the blocking pool
@@ -117,10 +120,10 @@ impl World {
     ) {
         let (vt, commands) = (self.keys.clone(), self.commands.clone());
         let (inventory, path) = (self.inventory.clone(), self.inventory_path.clone());
-        let (hands, tempo) = (self.hands.clone(), self.tempo.clone());
+        let (hands, chains) = (self.hands.clone(), self.chains.clone());
         tokio::task::spawn_blocking(move || {
             let worked = take(&hands, who, WAIT).and_then(|_held| {
-                World::midi(vt, tempo, commands, inventory.clone()).and_then(|mut h| work(&mut h))
+                World::midi(vt, chains, commands, inventory.clone()).and_then(|mut h| work(&mut h))
             });
             keep(&inventory, &path);
             done(worked);
@@ -157,7 +160,7 @@ impl Effects for World {
         };
         let (vt, commands) = (self.keys.clone(), self.commands.clone());
         let (inventory, path) = (self.inventory.clone(), self.inventory_path.clone());
-        let (hands, tempo) = (self.hands.clone(), self.tempo.clone());
+        let (hands, chains) = (self.hands.clone(), self.chains.clone());
         tokio::task::spawn_blocking(move || {
             let _held = match take(&hands, "the night's browser", WAIT) {
                 Ok(h) => h,
@@ -168,7 +171,7 @@ impl Effects for World {
             };
             let wait = |ms| thread::sleep(Duration::from_millis(ms));
             let goals = ready_to_load(source, &song);
-            let ran = match World::midi(vt, tempo, commands, inventory.clone()) {
+            let ran = match World::midi(vt, chains, commands, inventory.clone()) {
                 Ok(mut midi) => run(&goals, &eyes, &mut [&mut midi, &mut screen], &wait),
                 Err(e) => {
                     tracing::warn!("the browse keys cannot be steered ({e}): the screen alone");

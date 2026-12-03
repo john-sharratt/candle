@@ -354,6 +354,8 @@ impl Keys for Fake {
             decks: self.decks.clone(),
             playing: self.playing.clone(),
             analysed,
+            // The fake keep no clock: where a deck plays is not read.
+            position_ms: Vec::new(),
         })
     }
 

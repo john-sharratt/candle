@@ -22,10 +22,10 @@ use crate::deck::browser::{self, Browser, Found, Vtables};
 use crate::deck::display::{deck_song, place};
 use crate::deck::heap::words;
 use crate::deck::memory::{Memory, Process};
-use crate::deck::offsets::Chain;
+use crate::deck::offsets::DeckChains;
 use crate::deck::players::{self, held, plays, Held};
 use crate::deck::reader::EXE;
-use crate::deck::state::BPM_RANGE;
+use crate::deck::state::{BPM_RANGE, SAMPLE_RATE};
 use crate::deck::tree::{item, roots, same_name, Item};
 
 /// The least time between searches of the heap for the list or the tree.
@@ -41,8 +41,9 @@ pub type Press = Box<dyn FnMut(Button) -> Result<(), String> + Send>;
 pub struct LiveKeys {
     process: Process,
     vt: Vtables,
-    /// Each deck's tempo, from deck 1, by the deck reader's chains.
-    tempo: Vec<Chain>,
+    /// Each deck's chains, from deck 1, as the deck reader reads them: its
+    /// tempo and its position.
+    chains: Vec<DeckChains>,
     press: Press,
     display: Option<usize>,
     found: Option<Found>,
@@ -59,12 +60,12 @@ pub struct LiveKeys {
 
 impl LiveKeys {
     /// rekordbox's running process, its browser's classes `vt`, each deck's
-    /// tempo read through `tempo`, keys pressed by `press`.
-    pub fn open(vt: Vtables, tempo: Vec<Chain>, press: Press) -> Result<LiveKeys, String> {
+    /// tempo and position read through `chains`, keys pressed by `press`.
+    pub fn open(vt: Vtables, chains: Vec<DeckChains>, press: Press) -> Result<LiveKeys, String> {
         Ok(LiveKeys {
             process: Process::open(EXE).map_err(|e| e.to_string())?,
             vt,
-            tempo,
+            chains,
             press,
             display: None,
             found: None,
@@ -189,8 +190,15 @@ impl Keys for LiveKeys {
             .iter()
             .map(|s| s.as_ref().and_then(|(t, a)| plays(&held, t, a)))
             .collect();
-        let analysed = (self.tempo.iter().take(DECKS as usize))
-            .map(|c| self.process.f32_at(c).is_ok_and(|t| BPM_RANGE.contains(&t)))
+        let chains = self.chains.iter().take(DECKS as usize);
+        let analysed = (chains.clone())
+            .map(|c| (self.process.f32_at(&c.bpm)).is_ok_and(|t| BPM_RANGE.contains(&t)))
+            .collect();
+        let position_ms = chains
+            .map(|c| {
+                let samples = self.process.i64_at(&c.samples).ok()?;
+                Some((samples as f64 / SAMPLE_RATE * 1000.0).round() as i64)
+            })
             .collect();
         // Searching the heap for a list costs a second; at the top and in a
         // tree there is none to read.
@@ -212,6 +220,7 @@ impl Keys for LiveKeys {
             decks,
             playing,
             analysed,
+            position_ms,
         })
     }
 

@@ -44,6 +44,9 @@ pub struct Look {
     /// as a tempo — a deck reads 0 until rekordbox has analysed what was
     /// loaded on it.
     pub analysed: Vec<bool>,
+    /// Where each deck plays, in milliseconds of its track, from deck 1;
+    /// none where it could not be read.
+    pub position_ms: Vec<Option<i64>>,
 }
 
 impl Look {
@@ -57,12 +60,44 @@ impl Look {
         *self.playing.get(usize::from(deck).checked_sub(1)?)?
     }
 
+    /// Where deck `deck` plays, in milliseconds; none when it is not known.
+    pub fn position_ms(&self, deck: u8) -> Option<i64> {
+        *self.position_ms.get(usize::from(deck).checked_sub(1)?)?
+    }
+
     /// Whether deck `deck`'s track is analysed.
     pub fn analysed(&self, deck: u8) -> bool {
         let at = usize::from(deck).checked_sub(1);
         at.and_then(|i| self.analysed.get(i))
             .copied()
             .unwrap_or(false)
+    }
+
+    /// Deck `deck` said: its song, whether it plays, whether it is analysed
+    /// and where it plays — `Daft Punk — One More Time (playing) at 1:23.4`.
+    pub fn said(&self, deck: u8) -> String {
+        let Some((title, artist)) = self.deck(deck) else {
+            return "empty".into();
+        };
+        let play = match self.plays(deck) {
+            Some(true) => " (playing)",
+            Some(false) => "",
+            None => " (play unknown)",
+        };
+        let analysed = match self.analysed(deck) {
+            true => "",
+            false => " (analysing)",
+        };
+        let at = self.position_ms(deck).map_or(String::new(), |ms| {
+            let (sign, ms) = (if ms < 0 { "-" } else { "" }, ms.unsigned_abs());
+            format!(
+                " at {sign}{}:{:02}.{}",
+                ms / 60_000,
+                ms / 1000 % 60,
+                ms / 100 % 10
+            )
+        });
+        format!("{artist} — {title}{play}{analysed}{at}")
     }
 }
 
@@ -81,4 +116,34 @@ pub trait Keys {
     fn look(&mut self, list: bool) -> Result<Look, String>;
     /// `ms` milliseconds let pass.
     fn wait(&mut self, ms: u64);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A deck is said with where it plays**: its song, playing and
+    /// analysed, at its position to the tenth of a second; a deck whose
+    /// position is unread says none, an empty deck says so, and a position
+    /// before the track's start reads negative.
+    #[test]
+    fn a_deck_is_said_with_where_it_plays() {
+        let l = Look {
+            decks: vec![
+                Some(("One More Time".into(), "Daft Punk".into())),
+                Some(("Strobe".into(), "deadmau5".into())),
+                None,
+                Some(("Intro".into(), "The xx".into())),
+            ],
+            playing: vec![Some(true), None, None, Some(false)],
+            analysed: vec![true, false, false, true],
+            position_ms: vec![Some(83_456), None, None, Some(-1_250)],
+            ..Look::default()
+        };
+        assert_eq!(l.said(1), "Daft Punk — One More Time (playing) at 1:23.4");
+        assert_eq!(l.said(2), "deadmau5 — Strobe (play unknown) (analysing)");
+        assert_eq!(l.said(3), "empty");
+        assert_eq!(l.said(4), "The xx — Intro at -0:01.2");
+        assert_eq!(l.said(5), "empty");
+    }
 }

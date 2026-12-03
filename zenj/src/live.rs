@@ -20,8 +20,27 @@ pub struct DeckView {
     pub bpm: f32,
     pub beat: Option<f64>,
     pub bars_left: Option<f64>,
+    /// Where it plays, in milliseconds of the track.
+    pub position_ms: f64,
+    /// The track's length, when a library knows it.
+    pub length_ms: Option<u64>,
+    /// Whether rekordbox's loop lamp is lit for it.
+    pub loop_on: bool,
+    /// The loop it plays, once heard round once.
+    pub looping: Option<LoopView>,
     pub playing: bool,
     pub on_air: bool,
+}
+
+/// A loop as shown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct LoopView {
+    /// One time round, in milliseconds of the track.
+    pub length_ms: f64,
+    /// One time round in beats of the track's grid, when the track is known.
+    pub beats: Option<f64>,
+    /// How long it has looped.
+    pub for_ms: f64,
 }
 
 /// The next track as shown.

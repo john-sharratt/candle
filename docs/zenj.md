@@ -268,7 +268,9 @@ Analysis*).
 
 **A loop's length is heard from the position** (`deck::state`): while rekordbox's loop lamp is lit,
 the jump back the position makes each time round is the loop's length, and the loop is timed from
-the lamp. A jump back with the lamp out is a cue, never a loop.
+the lamp. A jump back with the lamp out is a cue, never a loop. `zenj_now` says each deck's
+position, the track's length and its loop; `zenj browse` says each deck's position after every step,
+read through the deck reader's own chains, so a loop shows there as the position coming back.
 
 **The mixer is heard from the FLX4** (`mixer`): every message it sends, observed beside rekordbox,
 leaves each knob and fader where the hand left it and the buttons held; from them how much of each
@@ -1053,7 +1055,7 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 
 | Tool | Does |
 |---|---|
-| `zenj_now` | what is playing on each deck, where in it, who has the decks, and the next track with its reason |
+| `zenj_now` | what is playing on each deck, where in it (its time of the track's length, the bars left, and the loop it plays: its length in bars or beats, or seconds when no grid names it, and how long it has looped — or the loop lamp lit before its length is heard), who has the decks, and the next track with its reason |
 | `zenj_queue` | *NYE Next* and the set plan; reorder or pin |
 | `zenj_request` | add a request, with an optional note and urgency |
 | `zenj_hands` | Human / Assist / ZenJ (moving toward ZenJ needs a person's confirmation in the chat) |

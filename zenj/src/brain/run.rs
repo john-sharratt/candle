@@ -31,7 +31,7 @@ use crate::deck::browser::Browser;
 use crate::deck::{Known, Snapshot};
 use crate::events::{Events, Kind};
 use crate::hands::Holder;
-use crate::live::{DeckView, Live, NextView};
+use crate::live::{DeckView, Live, LoopView, NextView};
 use crate::music::{Grid, Profile, TrackId};
 use crate::next::{Source, NAME as NEXT};
 use crate::rekordbox::scenario::goal::Song;
@@ -782,6 +782,14 @@ impl Brain {
                         .as_ref()
                         .zip(d.beat)
                         .map(|(t, b)| (t.beats() as f64 - b).max(0.0) / 4.0),
+                    position_ms: d.position_ms,
+                    length_ms: t.as_ref().map(|t| t.duration_ms),
+                    loop_on: d.lamps.loop_active,
+                    looping: d.looping.map(|l| LoopView {
+                        length_ms: l.length_ms,
+                        beats: t.as_ref().map(|t| l.length_ms / t.grid.ms_per_beat()),
+                        for_ms: l.for_ms,
+                    }),
                     playing: d.playing,
                     on_air: s.on_air().is_some_and(|o| o.number == d.number),
                 }
