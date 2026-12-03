@@ -134,14 +134,16 @@ fn rows_of(mem: &dyn Memory, list: usize, views: &[usize]) -> Option<usize> {
     matching.next().is_none().then_some(rows)
 }
 
-/// Why [`find`] finds what it does: each list named "TrackList" with its
-/// count, its model and the viewer it is taken back to, and each view of
-/// that viewer with the rows' array found in it — a line each.
+/// Why [`find`] finds what it does: each list by its name, those named
+/// "TrackList" with their count, model and the viewer it is taken back to,
+/// and each view of that viewer with the rows' array found in it — a line
+/// each.
 pub fn explain(mem: &dyn Memory, lists: &[usize], views: &[usize]) -> Vec<String> {
     let mut out = vec![format!("{} lists, {} views", lists.len(), views.len())];
     for &l in lists {
         let name = text(mem, l + LIST_NAME);
         if name.as_deref() != Some(TRACK_LIST) {
+            out.push(format!("list {l:#x}: named {name:?}"));
             continue;
         }
         let count = i32_at(mem, l + LIST_ROWS);
