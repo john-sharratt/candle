@@ -11,6 +11,7 @@
 //! a launch each time.
 
 use super::*;
+use std::ops::Range;
 
 /// Driver-used VRAM right now (`total − free` from `cuMemGetInfo`), in bytes;
 /// `0` on non-CUDA / query failure. Dense models capture this at the start and
@@ -449,6 +450,33 @@ pub trait BatchedModelCore {
     fn restore_serving_floor(&self) -> bool {
         true
     }
+
+    /// The device bytes of the expert zone's guest block — set aside at boot
+    /// directly above the pinned rows for a realtime guest, at the same
+    /// addresses for the life of the process — or `None` when there is none
+    /// (`docs/voice_ground_compaction.md` §3).
+    ///
+    /// Dense models have no expert zone and answer `None`.
+    fn guest_block(&self) -> Option<Range<u64>> {
+        None
+    }
+
+    /// Lend the guest block: its experts move out or are dropped and its bytes
+    /// are the guest's until [`Self::return_guest_block`]. Answers whether it is
+    /// lent now; `false` when there is none, or when it could not be lent yet
+    /// (it is lent only between forwards), which the caller meets by asking
+    /// again.
+    ///
+    /// Dense models have no block and answer `false`.
+    fn lend_guest_block(&self) -> bool {
+        false
+    }
+
+    /// Take the guest block back once the guest is done with it — every kernel
+    /// it launched there has completed.
+    ///
+    /// Dense models have no block and do nothing.
+    fn return_guest_block(&self) {}
 
     /// Live VRAM bytes held by the model's weights — fixed base weights plus the
     /// **time-varying** resident-expert footprint (MoE experts page VRAM↔RAM

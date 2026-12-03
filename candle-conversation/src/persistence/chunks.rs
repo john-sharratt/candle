@@ -2,6 +2,8 @@
 //!
 //! A chunk's golden is the Fletcher-32 the seal computed over the arena bytes when the seal supplies it, and is otherwise computed on the host over the same bytes. Golden mismatches on write and on read are logged rather than raised, so a bad byte path is flagged without aborting a write or a load, and the restart path reads metadata only and never reaches the check. Batched reads coalesce adjacent records into one read per stripe. An inherited log fills only the indices the active log lacks, so an inherited record never shadows a live one.
 
+use std::ops::Range;
+
 use super::*;
 
 /// Read-into-RAM/VRAM golden check (non-fatal). Recompute a chunk's golden over
@@ -104,11 +106,12 @@ impl SubstratePersistence {
         stream_id: StreamId,
     ) -> Result<Vec<(u64, ChunkPayload)>> {
         let mut buf: Vec<u8> = Vec::new();
-        self.read_stream_chunks_batched(substrate, stream_id, &mut buf)
+        self.read_stream_chunks_batched(substrate, stream_id, 0..u64::MAX, &mut buf)
     }
 
-    /// Read every chunk of a stream in a small number of stripe-coalesced
-    /// I/Os — the cold-load hot path.
+    /// Read the chunks of a stream whose index falls in `chunks` in a small
+    /// number of stripe-coalesced I/Os — the cold-load hot path reads them
+    /// all (`0..u64::MAX`); a reader of some layers names their indices.
     ///
     /// For each chunk, the manifest already carries `offset` and the
     /// exact padded `record_size`. We sort chunks by file offset per
@@ -126,6 +129,7 @@ impl SubstratePersistence {
         &mut self,
         substrate: &Substrate,
         stream_id: StreamId,
+        chunks: Range<u64>,
         buf: &mut Vec<u8>,
     ) -> Result<Vec<(u64, ChunkPayload)>> {
         use std::collections::{BTreeMap, HashSet};
@@ -176,7 +180,7 @@ impl SubstratePersistence {
         let mut seen: HashSet<u64> = HashSet::new();
         let mut active_by_seg: BTreeMap<SegmentId, Vec<ChunkSource>> = BTreeMap::new();
         if let Some(s) = substrate.stream_of(stream_id) {
-            for (&chunk_idx, loc) in &s.chunks {
+            for (&chunk_idx, loc) in s.chunks.range(chunks.clone()) {
                 seen.insert(chunk_idx);
                 active_by_seg
                     .entry(loc.segment)
@@ -193,7 +197,7 @@ impl SubstratePersistence {
             self.inherited.iter().map(|_| Vec::new()).collect();
         for (i, inh) in self.inherited.iter().enumerate() {
             if let Some(s) = inh.substrate().stream_of(stream_id) {
-                for (&chunk_idx, loc) in &s.chunks {
+                for (&chunk_idx, loc) in s.chunks.range(chunks.clone()) {
                     if seen.insert(chunk_idx) {
                         per_inh[i].push(ChunkSource {
                             chunk_idx,
