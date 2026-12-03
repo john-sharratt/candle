@@ -103,7 +103,8 @@ impl WaveRate {
             }
             None => self.layer_secs.max(self.decode_copy_secs(routed, resident)),
         };
-        self.geometry.moe_layers as f64 * per_layer
+        // The model's own step, at the card's share a realtime guest leaves.
+        self.shared_secs(self.geometry.moe_layers as f64 * per_layer)
     }
 
     /// Fold one step's attended positions into the mean context a decode row
@@ -241,6 +242,7 @@ impl WaveRate {
         {
             return;
         }
+        let forward_secs = self.own_secs(forward_secs);
         let layers = self.geometry.moe_layers.max(1) as f64;
         let routed = rows.max(decodes).saturating_mul(self.experts_per_decode(0));
         let fit_alpha = self.fit_alpha();
@@ -297,6 +299,7 @@ impl WaveRate {
         if decodes == 0 || !forward_secs.is_finite() || forward_secs <= 0.0 {
             return None;
         }
+        let forward_secs = self.own_secs(forward_secs);
         // Every row the step scored routes its own top-k: a drafted decode's
         // verify block is 1 + k rows, and counted as one it read the misses a
         // speculative step paid as a plain step's.

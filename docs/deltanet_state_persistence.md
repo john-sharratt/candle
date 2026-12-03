@@ -1371,7 +1371,7 @@ Two need real code rather than parameterisation:
   compile-time constant; each now derives it from the signature's own shape
   (`heads_per_group(n_heads)`, §11a.5).
 
-  (`candle-conversation/examples/substrate_inspect.rs` still strides its
+  (`candle-conversation/examples/substrate_inspect/` still strides its
   inspections by the locked `PROV_HEADS_PER_LAYER`, which is right for the
   Qwen3-30B galleries it opens and wrong for a hybrid one; §13.)
 
