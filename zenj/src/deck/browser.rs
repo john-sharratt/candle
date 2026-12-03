@@ -59,6 +59,17 @@ const ARRAY_SIZE: usize = 0xC;
 const ROW_TITLE: usize = 0x20;
 const ROW_PATH: usize = 0x98;
 const ROW_ARTIST: usize = 0xD0;
+/// The list's `juce::Component`, from the base its fields are read at: its
+/// name, at +8 in it, is the list's +278.
+const LIST_COMPONENT: usize = 0x270;
+/// A `juce::Component`'s name, parent and bounds in its parent.
+const COMPONENT_NAME: usize = 0x8;
+const COMPONENT_PARENT: usize = 0x18;
+const COMPONENT_BOUNDS: usize = 0x20;
+/// How many of a component's words [`explain`] shows, and of how many
+/// components it is inside.
+const COMPONENT_WORDS: usize = 40;
+const ANCESTORS: usize = 8;
 /// The most rows a list is read for.
 const ROWS_MAX: usize = 5000;
 
@@ -133,6 +144,37 @@ fn rows_of(mem: &dyn Memory, list: usize, views: &[usize]) -> Option<usize> {
     matching.next().is_none().then_some(rows)
 }
 
+/// The component `c` and those it is inside, a line each: its class, name,
+/// bounds in its parent, and its first [`COMPONENT_WORDS`] words.
+fn ancestry(mem: &dyn Memory, mut c: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for depth in 0..ANCESTORS {
+        let bounds: Vec<i32> = (0..4)
+            .filter_map(|i| i32_at(mem, c + COMPONENT_BOUNDS + i * 4))
+            .collect();
+        let words: Vec<String> = (0..COMPONENT_WORDS)
+            .map(|i| {
+                let w = mem.read_u64(c + i * 8).unwrap_or(0);
+                format!("{w:x}")
+            })
+            .collect();
+        out.push(format!(
+            "  {:width$}{c:#x} {:?} {:?} bounds {bounds:?}\n  {:width$}  {}",
+            "",
+            class_of(mem, c),
+            text(mem, c + COMPONENT_NAME),
+            "",
+            words.join(" "),
+            width = depth * 2
+        ));
+        match mem.read_u64(c + COMPONENT_PARENT) {
+            Ok(p) if p >= 0x10000 => c = p as usize,
+            _ => break,
+        }
+    }
+    out
+}
+
 /// Why [`find`] finds what it does: each list by its name, if it has one,
 /// those named
 /// "TrackList" with their count, model and the viewer it is taken back to,
@@ -155,6 +197,7 @@ pub fn explain(mem: &dyn Memory, lists: &[usize], views: &[usize]) -> Vec<String
             "list {l:#x}: count {count:?}, selected {:?}, model {model:#x?}, viewer {viewer:#x?}",
             i32_at(mem, l + LIST_SELECTED)
         ));
+        out.extend(ancestry(mem, l + LIST_COMPONENT));
         for &v in views {
             let of = mem.read_u64(v + VIEW_VIEWER).ok();
             if of.is_some() && of == viewer.map(|w| w as u64) {
