@@ -15,6 +15,11 @@ use crate::next::NAME;
 pub enum Mishap {
     /// The next load pressed is lost on its way to rekordbox.
     LostLoad,
+    /// The next track a load is pressed for will not load, however often.
+    Unloadable,
+    /// The next track stocked in *NYE Next* is never listed there by the
+    /// service: it cannot be found to load.
+    Unlisted,
     /// A dialog opens over the browser: nothing loads until one is closed.
     Dialog,
     /// The tempo fader on air knocked to `0..=1`, its sync dropped.
@@ -53,6 +58,8 @@ impl Mishap {
         let air = on_air(rb).map(|n| usize::from(n) - 1);
         match self {
             Mishap::LostLoad => rb.lose_loads += 1,
+            Mishap::Unloadable => rb.break_next = true,
+            Mishap::Unlisted => rb.unlist_next = true,
             Mishap::Dialog => rb.dialog = true,
             Mishap::KnockTempo(at) => {
                 if let Some(i) = air {
@@ -113,7 +120,18 @@ mod tests {
         Mishap::Dialog.befall(&mut rb);
         Mishap::LostPlaylist.befall(&mut rb);
         Mishap::Automix.befall(&mut rb);
-        assert_eq!((rb.lose_loads, rb.dialog, rb.automix), (1, true, true));
+        Mishap::Unloadable.befall(&mut rb);
+        Mishap::Unlisted.befall(&mut rb);
+        assert_eq!(
+            (
+                rb.lose_loads,
+                rb.dialog,
+                rb.automix,
+                rb.break_next,
+                rb.unlist_next
+            ),
+            (1, true, true, true, true)
+        );
         assert_eq!(rb.playlists[NAME], Vec::<TrackId>::new());
     }
 }

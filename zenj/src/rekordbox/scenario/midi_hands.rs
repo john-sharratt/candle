@@ -1274,7 +1274,7 @@ mod tests {
                 ("Your Library", None),
                 ("Liked Songs", Some(1)),
                 ("NYE Next", Some(1)),
-                ("NYE Live", None),
+                ("Empty Crate", None),
                 ("NYE 2027", Some(4)),
                 ("Super Chill", Some(1)),
                 ("Club Mix", Some(1)),
@@ -1402,8 +1402,10 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(h.keys.place(), "NYE Next");
         assert_eq!(
-            h.open(Source::Spotify, "NYE Live").unwrap_err().to_string(),
-            Fault::NotFound("the rows of NYE Live".into()).to_string()
+            h.open(Source::Spotify, "Empty Crate")
+                .unwrap_err()
+                .to_string(),
+            Fault::NotFound("the rows of Empty Crate".into()).to_string()
         );
     }
 

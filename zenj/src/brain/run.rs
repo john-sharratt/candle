@@ -42,6 +42,10 @@ use crate::zen::Zen;
 pub const PERIOD: Duration = Duration::from_millis(500);
 /// How long after a screen preparation fails it is tried again.
 pub const PREPARE_AGAIN: Duration = Duration::from_secs(30);
+/// How long a next has to reach its deck once the watchdog says it is late,
+/// before it is given up for another (§7.3): a load through the browser
+/// takes seconds, and 32 bars at 128 BPM are a minute.
+pub const LATE_GRACE: Duration = Duration::from_secs(15);
 
 /// `m`'s value, a poisoned lock's as it was left.
 fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -827,7 +831,7 @@ impl Brain {
             decks,
             next,
             requests,
-            automix: c.automix,
+            late: c.late.clone(),
             fault: c.fault.clone(),
             blind: s.blind.clone(),
             target_energy: self.night.curve.target(now),
@@ -869,6 +873,7 @@ impl Brain {
             sent,
             prepared_at,
             last,
+            late_for,
         } = l;
         {
             let snap = self.snapshot.load_full();
@@ -949,6 +954,79 @@ impl Brain {
                     self.settle(&list, answer, now);
                 }
             }
+            // A next whose load failed, after the loader's tries, is given up
+            // for another (§7.2).
+            if let Some(next) = self.night.next.clone() {
+                let ours = matches!(cond.holder, Holder::Assist | Holder::Zenj);
+                if ours
+                    && cond.failed.as_ref() == Some(&next.track)
+                    && self.night.refuse(&next.track)
+                {
+                    self.events.push_at(
+                        now,
+                        Kind::Fault,
+                        format!(
+                            "{} would not load: another instead",
+                            self.title(&next.track)
+                        ),
+                    );
+                    *late_for = None;
+                    *sent = false;
+                    *prepared_at = None;
+                }
+            }
+            // Late (§7.3): a next not on its deck within [`LATE_GRACE`] of
+            // the watchdog saying so is given up for one that can be, chosen
+            // at once; a choice still with Zen is taken from the shortlist.
+            let late = cond.holder == Holder::Zenj
+                && cond.late.is_some()
+                && snap.blind.is_none()
+                && snap.on_air().is_some_and(|d| d.playing);
+            if !late {
+                *late_for = None;
+            }
+            if late {
+                if let (Some(a), None) = (asking.as_mut(), &self.night.next) {
+                    let list = take(&mut a.list);
+                    *asking = None;
+                    self.settle(&list, Err("no time to ask: the next is late".into()), now);
+                }
+            }
+            if late && cond.loading.is_none() {
+                if let Some(next) = self.night.next.clone() {
+                    let idle = idle_deck(self.night.on_air.as_ref().map(|(d, _)| *d));
+                    let loaded = cond
+                        .loaded
+                        .iter()
+                        .any(|(d, t)| *d == idle && *t == next.track);
+                    let waited = match late_for {
+                        Some((t, since)) if *t == next.track => at.duration_since(*since),
+                        _ => {
+                            *late_for = Some((next.track.clone(), at));
+                            Duration::ZERO
+                        }
+                    };
+                    if loaded {
+                        if cond.armed.is_none() {
+                            *armed_for = None;
+                        }
+                    } else if waited >= LATE_GRACE && self.night.refuse(&next.track) {
+                        self.events.push_at(
+                            now,
+                            Kind::Fault,
+                            format!(
+                                "{} is not on its deck in time: another instead",
+                                self.title(&next.track)
+                            ),
+                        );
+                        *late_for = None;
+                        *sent = false;
+                        // The browser is made ready for the new next at once,
+                        // not when a retry for the old one would be due.
+                        *prepared_at = None;
+                    }
+                }
+            }
             // The next is chosen for when the playing track ends; past the
             // set's end there is none, and the last track rings out.
             let when = ends.unwrap_or(now);
@@ -959,7 +1037,9 @@ impl Brain {
             {
                 let landing = f32::from_bits(self.landing.load(Ordering::Relaxed));
                 let list = self.night.shortlist(when, landing);
-                if !list.is_empty() {
+                if !list.is_empty() && late {
+                    self.settle(&list, Err("no time to ask: the next is late".into()), now);
+                } else if !list.is_empty() {
                     *asking = match self.ask_zen(list.clone(), now) {
                         Some(a) => Some(a),
                         None => {
@@ -995,10 +1075,7 @@ impl Brain {
                     *stocked = Some(next.track.clone());
                 }
                 let on_air = self.night.on_air.as_ref().map(|(d, _)| *d);
-                let idle = match on_air {
-                    Some(1) => 2,
-                    _ => 1,
-                };
+                let idle = idle_deck(on_air);
                 let loaded = cond
                     .loaded
                     .iter()
@@ -1062,6 +1139,14 @@ impl Brain {
     }
 }
 
+/// The deck the next is loaded to: the one not on air.
+fn idle_deck(on_air: Option<u8>) -> u8 {
+    match on_air {
+        Some(1) => 2,
+        _ => 1,
+    }
+}
+
 /// What the brain carries between looks: Zen's answer awaited, the track
 /// *NYE Next* was last stocked with, the next armed, the banner, whether a
 /// load was sent, when the browser was last made ready, and the set's last
@@ -1077,6 +1162,8 @@ pub struct Loop {
     prepared_at: Option<Instant>,
     /// The track the conductor was told is the set's last.
     last: Option<TrackId>,
+    /// The next the watchdog found late, and since when (§7.3).
+    late_for: Option<(TrackId, Instant)>,
 }
 
 #[cfg(test)]

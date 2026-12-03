@@ -71,6 +71,16 @@ pub struct Rekordbox {
     pub dialog: bool,
     /// Load presses still to be lost on the way, as MIDI messages are.
     pub lose_loads: u32,
+    /// Whether the next track a load is pressed for becomes one it cannot
+    /// load: a stream that will not open.
+    pub break_next: bool,
+    /// The track it cannot load, once one is.
+    pub broken: Option<TrackId>,
+    /// Whether the next track stocked in *NYE Next* is one the service
+    /// never lists there.
+    pub unlist_next: bool,
+    /// The track the service never lists, once one is.
+    pub unlisted: Option<TrackId>,
 }
 
 impl Rekordbox {
@@ -91,6 +101,10 @@ impl Rekordbox {
             loading: Vec::new(),
             dialog: false,
             lose_loads: 0,
+            break_next: false,
+            broken: None,
+            unlist_next: false,
+            unlisted: None,
         }
     }
 
@@ -179,7 +193,15 @@ impl Rekordbox {
                     self.lose_loads -= 1;
                     return;
                 }
-                if let (false, Some(t)) = (self.dialog, self.selected_track()) {
+                let selected = self.selected_track();
+                if self.break_next && selected.is_some() {
+                    self.break_next = false;
+                    self.broken = selected.clone();
+                }
+                if selected.is_some() && selected == self.broken {
+                    return;
+                }
+                if let (false, Some(t)) = (self.dialog, selected) {
                     self.loading.retain(|l| l.deck != n);
                     self.loading.push(Loading {
                         deck: n,

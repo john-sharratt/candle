@@ -60,6 +60,50 @@ fn a_lost_playlist_is_stocked_again() {
     with(Mishap::LostPlaylist).verdict.assert_clean();
 }
 
+/// `what` ridden out by giving a next up: the music never stops — the only
+/// failures are the faults ZenJ said while it recovered, one of them ending
+/// `gave_up`.
+fn recovered(what: Mishap, gave_up: &str) {
+    let o = with(what);
+    let v = &o.verdict;
+    let log: Vec<String> = o
+        .log
+        .iter()
+        .filter(|(at, _)| *at >= befalls())
+        .map(|(at, line)| format!("  {} {line}", at.format("%H:%M:%S%.3f")))
+        .collect();
+    let other: Vec<_> = v
+        .failures
+        .iter()
+        .filter(|f| f.rule != Rule::Fault)
+        .collect();
+    assert!(
+        other.is_empty(),
+        "only faults said:\n{v}\nZenJ's log:\n{}",
+        log.join("\n")
+    );
+    assert!(
+        v.of(Rule::Fault).iter().any(|f| f.what.ends_with(gave_up)),
+        "given up:\n{v}"
+    );
+}
+
+/// **A next that will not load**: given up at its failed load for another.
+#[test]
+fn a_next_that_will_not_load_is_given_up() {
+    recovered(Mishap::Unloadable, "would not load: another instead");
+}
+
+/// **A next the service never lists**: it never reaches the browser, so the
+/// watchdog finds it late and it is given up for another, chosen at once.
+#[test]
+fn a_next_never_listed_is_given_up_when_late() {
+    recovered(
+        Mishap::Unlisted,
+        "is not on its deck in time: another instead",
+    );
+}
+
 /// **Sync dropped on every deck**: the next blend syncs its decks again.
 #[test]
 fn sync_dropped_is_taken_again() {

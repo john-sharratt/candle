@@ -108,8 +108,11 @@ and the night tests print, under each, what ZenJ said in the half minute before 
 
 What goes wrong on a real night, befalling the simulated rekordbox at a given time: a load lost, a
 dialog in the way, the tempo knocked, the fader pulled down, the deck on air stopped, sync turned off,
-*NYE Next* gone, a track started by hand, Automix taken. Each is a test (`tests/mishaps.rs`): those ZenJ
-recovers from leave the night clean; those no DJ can undo are caught by the rule that names them.
+*NYE Next* gone, a track started by hand, Automix taken, a next that will not load, a next the service
+never lists. Each is a test (`tests/mishaps.rs`): those ZenJ recovers from leave the night clean;
+those no DJ can undo are caught by the rule that names them. The two nexts are given up for others
+(`docs/zenj.md` §7.2–§7.3): the music never stops, and the only failures are the faults ZenJ said
+while it recovered.
 
 A night may also carry the streamed playlists rekordbox's browser shows (`Setup::playlists`) and what
 the tools ask of the brain at given times (`Setup::asks`, each an `Asked`): the ask is made as a tool

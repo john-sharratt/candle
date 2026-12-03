@@ -1,6 +1,6 @@
 //! TIDAL's API v2 (`openapi.tidal.com/v2`, JSON:API) as ZenJ drives it
 //! (§4.1): tracks by ISRC and by search, with their artists, tempo and key;
-//! the playlists ZenJ owns — its crates and *NYE Live* — made, read, added
+//! the playlists ZenJ owns — its crates and *NYE Next* — made, read, added
 //! to, taken from and reordered. Responses page at 20 items (`links.next`).
 //!
 //! Request bodies and response reading are pure functions, so both are

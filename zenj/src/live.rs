@@ -61,7 +61,8 @@ pub struct Live {
     pub next: Option<NextView>,
     /// The requests waiting: `who: artist — title`.
     pub requests: Vec<String>,
-    pub automix: bool,
+    /// Why the next is late, while ZenJ recovers from it (§7.3).
+    pub late: Option<String>,
     /// The last fault, while it stands.
     pub fault: Option<String>,
     /// Why the deck reader cannot see, when it cannot.

@@ -10,8 +10,6 @@ pub const PEAK: &str = "ZenJ Peak";
 pub const CLASSICS: &str = "ZenJ Classics";
 pub const MIDNIGHT: &str = "ZenJ Midnight";
 pub const BOTH: &str = "ZenJ Liked by both";
-/// What Automix plays when ZenJ steps down (§7.4).
-pub const LIVE: &str = "NYE Live";
 
 /// Every crate, in the order rekordbox lists them.
 pub const ALL: [&str; 6] = [WARM_UP, BUILD, PEAK, CLASSICS, MIDNIGHT, BOTH];

@@ -1,9 +1,10 @@
 //! The watchdog (§7.3), checked every bar: the deck on air has more than 32
 //! bars left, or a transition is armed — its next on a deck already, whoever
 //! loaded it — or another deck plays already, or the track on air is the
-//! set's last. If none of these,
-//! Automix takes over and the screens say why. A blind reader is the same
-//! fault: ZenJ cannot mix what it cannot see.
+//! set's last. If none of these, the next is late: the screens say why and
+//! the brain recovers — a next that is not on its deck in time is given up
+//! for one that can be (`brain::run`). A blind reader is late too: ZenJ
+//! cannot mix what it cannot see, and mixes again once the reader sees.
 
 use crate::deck::Snapshot;
 use crate::music::Grid;
@@ -22,7 +23,7 @@ pub struct Watched<'a> {
     pub last: bool,
 }
 
-/// Why Automix must take over, if it must.
+/// Why the next is late, if it is.
 pub fn fault(w: &Watched<'_>) -> Option<String> {
     if let Some(why) = &w.snapshot.blind {
         return Some(format!("the deck reader is blind: {why}"));
