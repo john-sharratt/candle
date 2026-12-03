@@ -32,6 +32,7 @@ pub mod keys;
 pub mod live_keys;
 pub mod load;
 pub mod midi_hands;
+pub mod open_list;
 pub mod runner;
 pub mod screen_hands;
 pub mod target;

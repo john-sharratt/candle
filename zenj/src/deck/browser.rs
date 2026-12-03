@@ -167,28 +167,53 @@ pub fn explain(mem: &dyn Memory, lists: &[usize], views: &[usize]) -> Vec<String
 }
 
 /// Of the objects `lists`, `views` and `displays` of their classes, the
-/// track list, its rows' array, and the display data: the one list named
-/// "TrackList" whose model a filter view shows with an array of its rows.
+/// track lists, each with its rows' array and the display data: the lists
+/// named "TrackList" whose model a filter view shows with an array of its
+/// rows. rekordbox keeps two, each showing the rows it last held while the
+/// other shows the playlist open (BlackWorld, 2026-12-03).
+pub fn candidates(
+    mem: &dyn Memory,
+    lists: &[usize],
+    views: &[usize],
+    displays: &[usize],
+) -> Vec<Found> {
+    let display = displays.first().copied();
+    lists
+        .iter()
+        .copied()
+        .filter(|&l| text(mem, l + LIST_NAME).as_deref() == Some(TRACK_LIST))
+        .filter_map(|list| {
+            Some(Found {
+                list,
+                rows: rows_of(mem, list, views)?,
+                display,
+            })
+        })
+        .collect()
+}
+
+/// The track list, when one alone of the [`candidates`] holds rows.
 pub fn find(
     mem: &dyn Memory,
     lists: &[usize],
     views: &[usize],
     displays: &[usize],
 ) -> Option<Found> {
-    let mut found = lists
-        .iter()
-        .copied()
-        .filter(|&l| text(mem, l + LIST_NAME).as_deref() == Some(TRACK_LIST))
-        .filter_map(|l| Some((l, rows_of(mem, l, views)?)));
-    let (list, rows) = found.next()?;
-    if found.next().is_some() {
-        return None;
+    match candidates(mem, lists, views, displays).as_slice() {
+        [f] => Some(*f),
+        _ => None,
     }
-    Some(Found {
-        list,
-        rows,
-        display: displays.first().copied(),
-    })
+}
+
+/// What tells a list found from another made where it was: its objects,
+/// its rows' storage and its first row's.
+pub type Mark = (usize, usize, u64, u64);
+
+/// The list `f`'s mark, as memory holds it now.
+pub fn mark(mem: &dyn Memory, f: &Found) -> Mark {
+    let data = mem.read_u64(f.rows).unwrap_or(0);
+    let first = mem.read_u64(data as usize).unwrap_or(0);
+    (f.list, f.rows, data, first)
 }
 
 /// The selected row's index, as the track list says it; none when nothing
@@ -277,16 +302,26 @@ pub fn current(mem: &dyn Memory, f: &Found) -> bool {
     count.is_some_and(|n| n > 0) && count == i32_at(mem, f.rows + ARRAY_SIZE)
 }
 
-/// The browser's objects searched for in `process`'s heap.
-pub fn search(process: &Process, vt: &Vtables) -> Option<Found> {
+/// The browser's track lists searched for in `process`'s heap
+/// ([`candidates`]).
+pub fn search_all(process: &Process, vt: &Vtables) -> Vec<Found> {
     let base = process.base();
     let of = |rva: u32| words(process, (base + rva as usize) as u64, OBJECTS);
-    find(
+    candidates(
         process,
         &at_bases(&of(vt.list), &vt.list_bases),
         &of(vt.rows),
         &vt.display.map(of).unwrap_or_default(),
     )
+}
+
+/// The browser's objects searched for in `process`'s heap: the track list,
+/// when one alone holds rows.
+pub fn search(process: &Process, vt: &Vtables) -> Option<Found> {
+    match search_all(process, vt).as_slice() {
+        [f] => Some(*f),
+        _ => None,
+    }
 }
 
 /// Read the browser until `stop`, publishing it to `out`: none while it

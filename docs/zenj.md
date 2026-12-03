@@ -648,6 +648,15 @@ top's name, the source's while in its tree, the playlist's while in its list.
   that (seen: The Pact asked for, Rihanna loaded). So rows are taken once they differ from the last
   list's and have stayed as they are for 300 ms, within 8 s of wall clock; a playlist with no tracks
   fails then, since a list memory does not hold costs a heap search of a second or more each look.
+- **rekordbox keeps two track lists, and the one not on screen keeps its rows** (`scenario::open_list`).
+  Both stay whole and consistent: on BlackWorld one held 2000's R&B Party's 50 rows while John NYE's 41
+  were open in the other, and a reader that kept the first list it found read R&B Party for every
+  TIDAL playlist after. So each list is *marked* — its objects, its rows' storage and its first row —
+  with the playlist the keys leave it showing, or with none when the keys see it at the top or in a
+  tree, and a mark is left only at the first place it belongs to. In a playlist the open list is the
+  one whose mark was left at no other place: rows made since, or the playlist's own from before. The
+  lists are searched for once while away from any list, so the rows they held are seen first, and
+  again only when none known is open.
 - **At the top nothing shows the source under the cursor**, so a source is found by peeking: forward
   into it, read its name, back out, on to the next. Where each lies is remembered.
 
