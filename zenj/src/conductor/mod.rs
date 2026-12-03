@@ -1,7 +1,8 @@
 //! The conductor (§2, §6): the per-beat loop. It runs the armed plan through
 //! the virtual controller, loads tracks and confirms them through the deck
 //! reader, fires samples on the beat, hands the mixer back without a jump,
-//! and every bar asks the watchdog whether Automix must take over. It never
+//! and every bar asks the watchdog whether the next is late, for the brain to
+//! recover (§7.3). It never
 //! calls a model and never waits on the network: it reads the reader's latest
 //! snapshot, the hands' touches and the brain's commands, each from a queue.
 //!
@@ -11,7 +12,7 @@
 //! | [`ride`] | one deck's tempo ridden to a target, unheard |
 //! | [`seek`] | a cued deck moved to the beat its track enters from |
 //! | [`loader`] | a load, confirmed |
-//! | [`watchdog`] | when Automix must take over |
+//! | [`watchdog`] | when the next is late |
 
 pub mod loader;
 #[cfg(test)]
@@ -78,8 +79,6 @@ pub enum Command {
     Hand(Holder),
     /// Fire sampler slot `slot`.
     Sample { slot: u8, when: Quant },
-    /// Automix on or off.
-    Automix(bool),
     /// `track` is the set's last: it rings out to its end, and the
     /// watchdog lets it.
     Last(TrackId),
@@ -98,7 +97,12 @@ pub struct State {
     pub loading: Option<String>,
     /// The deck each confirmed load put its track on.
     pub loaded: Vec<(u8, TrackId)>,
-    pub automix: bool,
+    /// Why the next is late, while the watchdog finds it so: the brain
+    /// recovers from it (§7.3).
+    pub late: Option<String>,
+    /// The track the last load failed for, after the loader's tries, until
+    /// another load is asked for: the brain gives it up (§7.2).
+    pub failed: Option<TrackId>,
     pub fault: Option<String>,
     /// Whether the virtual controller's port is open.
     pub hands_open: bool,
@@ -257,7 +261,10 @@ impl Conductor {
                 Ok(Command::Load { deck, track, meant }) => {
                     let line = format!("{track} to deck {deck}");
                     d.load = Some(Load::new(deck, track, meant));
-                    self.publish(|s| s.loading = Some(line));
+                    self.publish(|s| {
+                        s.loading = Some(line);
+                        s.failed = None;
+                    });
                 }
                 Ok(Command::Tracks(t)) => d.tracks = t,
                 Ok(Command::Hand(m)) => {
@@ -279,10 +286,6 @@ impl Conductor {
                     when,
                     from: beat.unwrap_or(0.0),
                 }),
-                Ok(Command::Automix(on)) => {
-                    self.send(&[Send::Press(Button::Automix)]);
-                    self.publish(|s| s.automix = on);
-                }
                 Ok(Command::Last(track)) => d.last = Some(track),
                 Ok(Command::Press(b)) => self.send(&[Send::Press(b)]),
                 Err(TryRecvError::Empty) => break,
@@ -336,9 +339,11 @@ impl Conductor {
                 Step::Failed(why) => {
                     self.events
                         .push(Kind::Fault, format!("a load failed: {why}"));
+                    let track = l.track.clone();
                     self.publish(|s| {
                         s.loading = None;
                         s.fault = Some(why);
+                        s.failed = Some(track);
                     });
                     d.load = None;
                 }
@@ -388,12 +393,16 @@ impl Conductor {
     }
 
     /// The watchdog, once a bar, while ZenJ mixes; `last` while the set's
-    /// last track is on air.
+    /// last track is on air. Whether the next is late is published as it
+    /// changes, and said: the brain recovers from it.
     fn bar(&mut self, snap: &Snapshot, tracks: &[(u8, Grid, u64)], armed: bool, last: bool) {
+        let state = self.state.load_full();
         if self.hands.holder() != Holder::Zenj {
+            if state.late.is_some() {
+                self.publish(|s| s.late = None);
+            }
             return;
         }
-        let state = self.state.load_full();
         let on_air = snap
             .on_air()
             .and_then(|d| tracks.iter().find(|t| t.0 == d.number));
@@ -411,16 +420,20 @@ impl Conductor {
             armed,
             last,
         });
-        if let Some(why) = why {
-            if !state.automix {
-                self.send(&[Send::Press(Button::Automix)]);
-                self.events.push(Kind::Fault, format!("Automix on: {why}"));
-                self.publish(|s| {
-                    s.automix = true;
-                    s.fault = Some(why);
-                });
-            }
+        if why == state.late {
+            return;
         }
+        match (&state.late, &why) {
+            (None, Some(w)) => {
+                self.events
+                    .push(Kind::Fault, format!("the next is late: {w}; recovering"));
+            }
+            (Some(_), None) => {
+                self.events.push(Kind::Next, "recovered: the next is ready");
+            }
+            _ => {}
+        }
+        self.publish(|s| s.late = why);
     }
 }
 

@@ -78,7 +78,7 @@ use zenj::deck::{Known, Snapshot, Tracks};
 use zenj::events::{Events, Kind};
 use zenj::hands::Hands;
 use zenj::http::router;
-use zenj::library::crates::{crates_of, BUILD, LIVE, PEAK};
+use zenj::library::crates::crates_of;
 use zenj::library::streams::analyse_streams;
 use zenj::library::sync::{analyse, build, file_crates, Person};
 use zenj::library::{spotify_crates, tags, Library};
@@ -1208,37 +1208,19 @@ async fn sync(config: &Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The crates, *NYE Next* and *NYE Live* on ZenJ's TIDAL: Automix's playlist,
-/// should ZenJ step down, holds the build and peak crates.
+/// The crates and *NYE Next* on ZenJ's TIDAL.
 async fn tidal_crates(lib: &mut Library, tidal: &Tidal, people: &[String]) -> anyhow::Result<()> {
     file_crates(lib, tidal, people)
         .await
         .map_err(|e| anyhow!(e))?;
-    for name in [next::NAME, LIVE] {
-        if !lib.playlists.contains_key(name) {
-            let id = tidal
-                .create_playlist(name, "Kept by ZenJ for New Year's Eve")
-                .await
-                .map_err(|e| anyhow!(e))?;
-            lib.playlists.insert(name.to_string(), id);
-        }
+    if !lib.playlists.contains_key(next::NAME) {
+        let id = tidal
+            .create_playlist(next::NAME, "Kept by ZenJ for New Year's Eve")
+            .await
+            .map_err(|e| anyhow!(e))?;
+        lib.playlists.insert(next::NAME.to_string(), id);
     }
-    let live = lib.playlists[LIVE].clone();
-    let have: Vec<String> = tidal
-        .items(&live)
-        .await
-        .map_err(|e| anyhow!(e))?
-        .into_iter()
-        .map(|i| i.track)
-        .collect();
-    let want: Vec<String> = lib
-        .tracks
-        .iter()
-        .filter(|t| matches!(t.crate_name.as_deref(), Some(c) if c == BUILD || c == PEAK))
-        .filter_map(|t| t.tidal_id.clone())
-        .filter(|t| !have.contains(t))
-        .collect();
-    tidal.add(&live, &want, None).await.map_err(|e| anyhow!(e))
+    Ok(())
 }
 
 /// `zenj library rows`: rekordbox's rows matching `words`, each field the

@@ -114,10 +114,16 @@ impl Effects for SimEffects {
         self.after(
             STOCK_MS,
             Box::new(move || {
-                rb.lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .playlists
-                    .insert(NAME.into(), vec![track.id]);
+                let mut rb = rb.lock().unwrap_or_else(|e| e.into_inner());
+                if rb.unlist_next {
+                    rb.unlist_next = false;
+                    rb.unlisted = Some(track.id.clone());
+                }
+                let rows = match rb.unlisted.as_ref() == Some(&track.id) {
+                    true => Vec::new(),
+                    false => vec![track.id],
+                };
+                rb.playlists.insert(NAME.into(), rows);
                 done(Vec::new());
             }),
         );

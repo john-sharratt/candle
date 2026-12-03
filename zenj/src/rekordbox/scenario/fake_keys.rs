@@ -99,7 +99,7 @@ impl Fake {
                     p("Your Library", vec![]),
                     p("Liked Songs", vec![row("Alright", "Junerule")]),
                     p("NYE Next", vec![row("The Pact", "Anyma")]),
-                    p("NYE Live", vec![]),
+                    p("Empty Crate", vec![]),
                     p(
                         "NYE 2027",
                         vec![

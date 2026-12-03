@@ -94,6 +94,9 @@ pub struct Night {
     pub midnight_track: Option<TrackId>,
     pub played: Vec<(TrackId, DateTime<Local>)>,
     played_set: HashSet<TrackId>,
+    /// Tracks given up on: a next that was not on its deck in time (§7.3),
+    /// never offered again.
+    refused: HashSet<TrackId>,
     requested_ids: HashSet<TrackId>,
     pub on_air: Option<(u8, TrackId)>,
     pub next: Option<Next>,
@@ -121,6 +124,7 @@ impl Night {
             midnight_track: None,
             played: Vec::new(),
             played_set: HashSet::new(),
+            refused: HashSet::new(),
             requested_ids: HashSet::new(),
             on_air: None,
             next: None,
@@ -187,7 +191,12 @@ impl Night {
     /// The shortlist for the track after the playing one, which plays at
     /// `when`.
     pub fn shortlist(&self, when: DateTime<Local>, landing: f32) -> Vec<Scored> {
-        let candidates = self.library.playable();
+        let candidates: Vec<Profile> = self
+            .library
+            .playable()
+            .into_iter()
+            .filter(|c| !self.refused.contains(&c.id))
+            .collect();
         let requests: HashMap<TrackId, f32> = self
             .requests
             .iter()
@@ -268,6 +277,18 @@ impl Night {
         });
     }
 
+    /// The next given up on, when it is `track`: never offered again, and
+    /// no longer the next. Whether it was.
+    pub fn refuse(&mut self, track: &TrackId) -> bool {
+        if self.next.as_ref().map(|n| &n.track) != Some(track) {
+            return false;
+        }
+        self.refused.insert(track.clone());
+        self.requests.retain(|r| r.track != *track);
+        self.next = None;
+        true
+    }
+
     /// Place a request; a "now" one is next at once, past the shortlist.
     pub fn request(&mut self, r: Request) {
         self.requested_ids.insert(r.track.clone());
@@ -298,6 +319,7 @@ impl Night {
             .into_iter()
             .filter(|c| {
                 !self.played_set.contains(&c.id)
+                    && !self.refused.contains(&c.id)
                     && c.id != after.id
                     && Some(&c.id) != next
                     && c.phrase_from(PhraseKind::Chorus, 0).is_some()
@@ -325,7 +347,7 @@ impl Night {
         ends: Option<DateTime<Local>>,
     ) -> Option<(TrackId, String)> {
         if let (Some(m), Some(ends)) = (&self.midnight_track, ends) {
-            if !self.played_set.contains(m) {
+            if !self.played_set.contains(m) && !self.refused.contains(m) {
                 if let Some(t) = self.library.get(m) {
                     let starts = starts_for(t, self.midnight);
                     // The track before it must hand over at `starts`: when the
@@ -341,6 +363,7 @@ impl Night {
             .iter()
             .filter(|b| !b.done && b.at <= now)
             .find_map(|b| match &b.what {
+                Booked::Track(t) if self.refused.contains(t) => None,
                 Booked::Track(t) => Some((t.clone(), "booked for now".into())),
                 _ => None,
             })
@@ -571,6 +594,30 @@ mod tests {
             n.next.as_ref().unwrap().requested_by.as_deref(),
             Some("john")
         );
+    }
+
+    /// **A next given up on is never offered again**: it leaves the
+    /// shortlist, is no longer forced as the midnight track, and a track
+    /// that is not the next is not given up.
+    #[test]
+    fn a_next_given_up_on_is_not_offered_again() {
+        let mut n = night();
+        n.see(&on("a", 0.0), at(22, 0));
+        let ids = |l: Vec<Scored>| l.into_iter().map(|s| s.id.0).collect::<Vec<_>>();
+        assert!(ids(n.shortlist(at(22, 2), 0.5)).contains(&"c".to_string()));
+        assert!(!n.refuse(&TrackId("c".into())), "c is not the next");
+        n.choose(TrackId("c".into()), "x".into());
+        assert!(n.refuse(&TrackId("c".into())));
+        assert_eq!(n.next, None);
+        assert!(!ids(n.shortlist(at(22, 2), 0.5)).contains(&"c".to_string()));
+
+        n.midnight_track = Some(TrackId("m".into()));
+        let near = at(23, 58);
+        let ends = Some(near + Duration::seconds(150));
+        assert_eq!(n.forced(near, ends).map(|f| f.0), Some(TrackId("m".into())));
+        n.choose(TrackId("m".into()), "the midnight track".into());
+        assert!(n.refuse(&TrackId("m".into())));
+        assert_eq!(n.forced(near, ends), None);
     }
 
     /// **The midnight track is forced when the playing one would run past

@@ -26,12 +26,10 @@ impl Tool for Now {
 /// The view, said.
 pub fn say(l: &Live) -> String {
     let mut s = String::new();
-    let _ = writeln!(
-        s,
-        "Hands: {}{}",
-        l.holder.name(),
-        if l.automix { " (Automix on)" } else { "" }
-    );
+    let _ = writeln!(s, "Hands: {}", l.holder.name());
+    if let Some(why) = &l.late {
+        let _ = writeln!(s, "Recovering: the next is late: {why}");
+    }
     for d in &l.decks {
         if d.title.is_empty() {
             let held = match (d.loaded, d.playing) {

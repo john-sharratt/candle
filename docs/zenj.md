@@ -44,7 +44,7 @@ rekordbox's Automix plays a playlist in order with a generic blend. ZenJ does wh
 4. **Makes moments**: the midnight countdown, a dedication, a sound effect on the right beat.
 5. **Reacts**: "more energy", "play one of Yen's", a request arriving, a person taking the decks.
 
-Automix stays, as the safety net below ZenJ (§7.4), not as ZenJ.
+Automix is not a safety net under ZenJ: ZenJ recovers from its own faults (§7.4).
 
 ## 2. The shape of it
 
@@ -190,7 +190,7 @@ TIDAL → crates) and `zenj library analyse` (rekordbox's analysis → profiles)
 **Without TIDAL, the library is Spotify's alone** (`library::sync::build`): a sync run while ZenJ is not
 signed in to TIDAL skips the matching, and each track is the Spotify track — its id the ISRC, else
 `spotify:<id>`; its tempo and key waiting for rekordbox's analysis of the stream. When the decks play
-from Spotify (`rekordbox.source`), the crates and *NYE Live* are private Spotify playlists of the first
+from Spotify (`rekordbox.source`), the crates are private Spotify playlists of the first
 signed-in person's (`library::spotify_crates`), found by name or made, their items set to exactly the
 tracks filed in each — so rekordbox's Spotify source lists them to be analysed — and a deck holding a
 Spotify stream names it by its id or alias (`spotify:track:<id>`, §4.2). Only analysed tracks are
@@ -304,7 +304,8 @@ layout, so after each one the reader's globals are found again by their signatur
 moved are found again with `explain` and `map` and the offset-finding method above. From 2026-12-20 the version that was rehearsed on is held, with rekordbox's
 update check off, so nothing moves under the reader before the night. The reader validates what it
 reads every sample (a BPM in range, a position no more than a minute before the track) and
-reports itself `blind` rather than guess. A blind reader drops ZenJ to Automix (§7.4). A deck holding
+reports itself `blind` rather than guess. While the reader is blind ZenJ mixes nothing and the deck
+on air plays on; it mixes again once the reader sees (§7.2). A deck holding
 a track neither library knows is no reason to disbelieve the rest: it is a deck loaded with something
 unnamed, and a stopped deck reading a tempo of 0 is one rekordbox has not analysed yet — what a
 Spotify stream just loaded shows (BlackWorld, 2026-12-03). A stream is named by its path,
@@ -716,7 +717,7 @@ steps from the command line, each said with what memory shows after it.
 **A deck that plays is never loaded.** rekordbox keeps a deck playing through a load, so a deck left
 playing past the end of its track starts the new one at once (BlackWorld, 2026-12-03: The Pact
 started on deck 2 that way). The loader refuses it and says so. A load that cannot be confirmed
-either way falls back to Automix for that transition (§7.4).
+after the loader's tries gives its track up for another (§7.2).
 
 The browse keys reach rekordbox with its desktop locked; the screen, which closes dialogs, does not.
 So a night still needs rekordbox's Windows session connected and unlocked (§6.4): on BlackWorld a task
@@ -866,22 +867,28 @@ music.
 |---|---|
 | Internet drops | Crates are stored offline (§4.1); requests stop arriving and the screens say so |
 | A request is not on TIDAL | Answered, not dropped: "not on TIDAL — closest: …" on the screen and in the chat |
-| Deck reader is blind (§4.2) | ZenJ drops to Automix on *NYE Live*; Zen keeps curating it |
-| A load cannot be confirmed (§6.2) | Automix takes that transition |
+| Deck reader is blind (§4.2) | ZenJ mixes nothing while it is; the deck on air plays on, and ZenJ mixes again once the reader sees |
+| A load cannot be confirmed (§6.2) | After the loader's tries its track is given up, never offered again, and another chosen |
+| The next is late (§7.3) | Given up for another, chosen from the shortlist at once, without asking Zen |
 | Zen does not answer in time | The shortlist's top entry is taken (§5.2) |
-| `zenj` crashes | `zenj watch` starts it again; rekordbox keeps playing the loaded track and Automix continues |
+| `zenj` crashes | `zenj watch` starts it again; rekordbox keeps playing the loaded track, and ZenJ picks the night up from what the reader sees |
 | rekordbox crashes | Opened again by Zen (`zenj_rekordbox`) or by hand; the crates live in TIDAL and the offline store, so nothing is lost |
 | motherd is busy or restarting | No effect: `zenj` needs Zen only for choices, and falls back to the shortlist. The lights' owner moves to another agent and the show goes on (§9) |
 
 ### 7.3 Watchdog
 
 The conductor checks, every bar: the on-air deck has more than 32 bars left or the next track is
-loaded and its plan is armed. If not, it turns Automix on and reports why.
+loaded and its plan is armed. If not, the next is late: the conductor says so once, publishes why
+(`late`, shown by `zenj_now`) for as long as it stands, and says when it is ready again. The brain
+recovers: a next not on its deck within 15 s of being found late (`LATE_GRACE`) is given up, never
+offered again, and another is chosen at once from the shortlist — no time to ask Zen — loaded and
+armed. A next that is loaded but not armed is armed again.
 
 ### 7.4 The ladder
 
-**ZenJ** (brain + conductor) → **Automix on *NYE Live*, Zen curating** → **a person**. Each rung
-works without the one above it.
+**ZenJ** (brain + conductor, recovering from its own faults, §7.2–§7.3) → **a person**. There is no
+Automix rung and no *NYE Live* playlist: a fault ZenJ meets is one it recovers from, not one it
+hands down.
 
 The lights are not on this ladder (§9). They hang off it: whatever rung the decks are on, the
 house's show follows the deck on air, and a light failure changes nothing above.
