@@ -1,6 +1,7 @@
 //! The watchdog (§7.3), checked every bar: the deck on air has more than 32
 //! bars left, or a transition is armed — its next on a deck already, whoever
-//! loaded it — or another deck plays already. If none of these,
+//! loaded it — or another deck plays already, or the track on air is the
+//! set's last. If none of these,
 //! Automix takes over and the screens say why. A blind reader is the same
 //! fault: ZenJ cannot mix what it cannot see.
 
@@ -17,6 +18,8 @@ pub struct Watched<'a> {
     pub on_air: Option<(Grid, u64)>,
     pub next_loaded: bool,
     pub armed: bool,
+    /// The track on air is the set's last: nothing follows it.
+    pub last: bool,
 }
 
 /// Why Automix must take over, if it must.
@@ -37,7 +40,7 @@ pub fn fault(w: &Watched<'_>) -> Option<String> {
         .decks
         .iter()
         .any(|d| d.playing && d.number != deck.number);
-    if bars_left > BARS_LEFT || w.armed || carried {
+    if bars_left > BARS_LEFT || w.armed || carried || w.last {
         return None;
     }
     Some(format!(
@@ -92,6 +95,7 @@ mod tests {
             on_air: Some((GRID, 200_000)),
             next_loaded: loaded,
             armed,
+            last: false,
         };
         assert_eq!(fault(&w(&far, false, false)), None, "50 bars left");
         let near = playing(150_000.0);
@@ -118,6 +122,11 @@ mod tests {
             None,
             "the next playing already on deck 2"
         );
+        let last = Watched {
+            last: true,
+            ..w(&near, false, false)
+        };
+        assert_eq!(fault(&last), None, "the set's last track rings out");
         let blind = Snapshot::blind("rekordbox is not running");
         assert_eq!(
             fault(&w(&blind, true, true)).as_deref(),

@@ -29,9 +29,18 @@ request_share: 0.2
 
 night: 2026-12-31
 midnight: 2027-01-01T00:00:00
-# The energy curve (§5.1): warm-up, build, peak, the midnight moment,
-# wind-down. Times run on through midnight.
+# The set's end: no track starts after it, the last one rings out.
+end: 2027-01-01T03:00:00
+# The afternoon (§5.1): from the set's start at 14:00 to the doors, R&B
+# for the room to talk over, every track brought in at background level.
+ambience:
+  until: 2026-12-31T20:00:00
+  tags: [r&b]
+  level: 0.4
+# The energy curve (§5.1): the afternoon, warm-up, build, peak, the
+# midnight moment, wind-down. Times run on through midnight.
 curve:
+  - {at: "14:00", energy: 0.2}
   - {at: "19:00", energy: 0.35}
   - {at: "21:00", energy: 0.5}
   - {at: "22:30", energy: 0.7}

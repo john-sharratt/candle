@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone};
 use serde::Deserialize;
 
+use crate::brain::ambience::Ambience;
 use crate::brain::curve::PointCfg;
 use crate::hands::Combos;
 use crate::next::Source;
@@ -118,6 +119,24 @@ pub struct ScreensCfg {
     pub outputs: Vec<ScreenCfg>,
 }
 
+/// The afternoon before the doors, as the file writes it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AmbienceCfg {
+    /// The doors, `2026-12-31T20:00:00`.
+    pub until: NaiveDateTime,
+    pub tags: Vec<String>,
+    /// The channel level tracks come in at, `0..=1`.
+    pub level: f32,
+}
+
+/// `t` on this machine's clock.
+fn local(t: NaiveDateTime) -> Result<DateTime<Local>, String> {
+    Local
+        .from_local_datetime(&t)
+        .earliest()
+        .ok_or_else(|| format!("{t} does not exist here"))
+}
+
 /// What the file says.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Config {
@@ -135,6 +154,9 @@ pub struct Config {
     pub night: NaiveDate,
     /// When midnight is, `2027-01-01T00:00:00`.
     pub midnight: NaiveDateTime,
+    /// When the set ends, `2027-01-01T03:00:00`: no track starts after it.
+    pub end: NaiveDateTime,
+    pub ambience: AmbienceCfg,
     pub curve: Vec<PointCfg>,
     pub spotify: SpotifyCfg,
     pub tidal: TidalCfg,
@@ -162,10 +184,23 @@ impl Config {
     }
 
     pub fn midnight(&self) -> Result<DateTime<Local>, String> {
-        Local
-            .from_local_datetime(&self.midnight)
-            .earliest()
-            .ok_or_else(|| format!("{} does not exist here", self.midnight))
+        local(self.midnight)
+    }
+
+    pub fn end(&self) -> Result<DateTime<Local>, String> {
+        local(self.end)
+    }
+
+    pub fn ambience(&self) -> Result<Ambience, String> {
+        let a = &self.ambience;
+        if !(0.0..=1.0).contains(&a.level) {
+            return Err(format!("the ambience's level is 0 to 1, not {}", a.level));
+        }
+        Ok(Ambience {
+            until: local(a.until)?,
+            tags: a.tags.clone(),
+            level: a.level,
+        })
     }
 
     /// The emails that may use ZenJ's tools.
@@ -224,6 +259,15 @@ mod tests {
         assert_eq!(
             c.midnight().unwrap().format("%Y-%m-%d %H:%M").to_string(),
             "2027-01-01 00:00"
+        );
+        assert_eq!(
+            c.end().unwrap().format("%Y-%m-%d %H:%M").to_string(),
+            "2027-01-01 03:00"
+        );
+        let a = c.ambience().unwrap();
+        assert_eq!(
+            (a.until.format("%H:%M").to_string(), a.tags, a.level),
+            ("20:00".to_string(), vec!["r&b".to_string()], 0.4)
         );
         assert!(
             c.rekordbox

@@ -368,7 +368,17 @@ An **energy curve** over the night, from the start time to the end, with fixed p
 - **Midnight.** The midnight track and its drop are chosen ahead (Zen proposes, John confirms). If
   its drop is bar *n*, it must start at 00:00:00 − *n* bars at its tempo, so the plan works backwards:
   the track before it must reach its outro then, and so on for the last four or five tracks. From
-  23:40 the run-in is locked and only a person can change it.
+  23:40 the run-in is locked and only a person can change it. If no one has chosen the midnight
+  track by the lock, the brain chooses it then: the unplayed track nearest midnight's energy, with a
+  chorus to drop on, whose tempo and key mix with the one playing. It is next once the playing track
+  still plays a minute past its start; until then another comes between. Its transition is moved so
+  the drop lands on midnight, never past the playing track's end — a drop short of midnight is a
+  miss, a plan past the end is silence.
+- **The afternoon.** Before the doors the night is ambience (`ambience` in `zenj.yaml`: R&B from
+  14:00, at fader 0.4, until 20:00): the shortlist keeps to its tags, and each incoming comes in at
+  the level of the hour its blend starts in, so the blend that opens the party brings it in at full.
+- **The end.** At `end` (03:00) no next is chosen; the last track rings out (`Command::Last`) and
+  the watchdog lets it.
 - **Moments** John or Yen ask for ("Yen's song at 22:30").
 - **Zen's last words.** *"It is time for the end of time"*, Zen's line from Battle Cities' Phase 20
   (`battle-cities/docs/gameplay/the-end.md`), spoken over the midnight track's build so it ends
@@ -390,7 +400,10 @@ The main decision, split so that hard rules can never pick a clash and Zen suppl
    tempo fit (within ±6%, or half/double), key fit (same or adjacent on the Camelot wheel), distance
    from the curve's target energy at the moment it will play, not played tonight, no same artist
    within N tracks, request priority, taste weight (liked by both above one), and similarity to what
-   is landing well now. The top eight, with their scores, go to Zen.
+   is landing well now. Hard rules leave a candidate out: an energy step over 0.2 from the playing
+   track; while the curve falls, any rise over 0.02, or a fall below the curve's target by more than
+   0.1; before the doors, anything not tagged as the ambience asks. The top eight, with their scores,
+   go to Zen.
 2. **Zen chooses.** It reads the shortlist with what only it has — the conversation, the moment, the
    note on a request, who has not heard one of theirs in a while — and picks one, or reaches outside
    the list when someone asked for something specific. It says why in one line. The line goes on the

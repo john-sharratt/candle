@@ -1,6 +1,7 @@
 //! A seeded library for a simulated night (`docs/zenj_simulation.md` §4):
-//! club tracks with real grids, phrases, keys and energies — the tempo
-//! rising with the energy as a house night's does, every track analysed so
+//! house and R&B tracks with real grids, phrases, keys and energies — house's
+//! tempo rising with the energy as a house night's does, R&B in half its
+//! time, every track analysed so
 //! it is playable, each liked by the night's people in some measure — the
 //! same tracks for the same seed, so one seed is one night.
 
@@ -31,13 +32,26 @@ pub fn club_phrases(beats: u32) -> Vec<Phrase> {
         .collect()
 }
 
-/// `n` tracks for `people`, from `seed`.
+/// The share of the library that is R&B: the afternoon's music.
+pub const RNB_SHARE: f64 = 0.3;
+
+/// `n` tracks for `people`, from `seed`: house, and R&B — low in energy, in
+/// half time of the house tempos, so the doors' handover is a double-time
+/// blend.
 pub fn library(seed: u64, n: usize, people: &[String]) -> Vec<Profile> {
     let mut rng = StdRng::seed_from_u64(seed);
     (0..n)
         .map(|i| {
-            let energy: f32 = rng.random_range(0.15..0.98);
-            let bpm = (112.0 + energy * 18.0 + rng.random_range(-2.0..2.0f32)).round();
+            let rnb = rng.random_bool(RNB_SHARE);
+            let energy: f32 = match rnb {
+                true => rng.random_range(0.1..0.5),
+                false => rng.random_range(0.15..0.98),
+            };
+            let house = 112.0 + energy * 18.0 + rng.random_range(-2.0..2.0f32);
+            let bpm = match rnb {
+                true => (house / 2.0).round(),
+                false => house.round(),
+            };
             let grid = Grid {
                 bpm,
                 first_beat_ms: rng.random_range(0.0..400.0),
@@ -64,7 +78,10 @@ pub fn library(seed: u64, n: usize, people: &[String]) -> Vec<Profile> {
                 phrases,
                 cues: Vec::new(),
                 year: Some(rng.random_range(1995..=2026)),
-                tags: Vec::new(),
+                tags: match rnb {
+                    true => vec!["r&b".into()],
+                    false => Vec::new(),
+                },
                 liked: people
                     .iter()
                     .map(|p| Liked {
@@ -85,8 +102,8 @@ mod tests {
     use super::*;
 
     /// **One seed, one library**: the same tracks for the same seed, every
-    /// one analysed, its phrases whole and covering it, its tempo rising with
-    /// its energy.
+    /// one analysed, its phrases whole and covering it; R&B low and in half
+    /// time, house's tempo rising with its energy.
     #[test]
     fn one_seed_one_library() {
         let people = vec!["john".to_string()];
@@ -100,8 +117,11 @@ mod tests {
             assert!(t.phrases.windows(2).all(|w| w[0].end == w[1].start));
             assert!(t.grid.ms_at(t.phrases.last().unwrap().end as f64) < t.duration_ms as f64);
         }
-        let (low, high): (Vec<_>, Vec<_>) = a.iter().partition(|t| t.energy < 0.5);
-        let mean = |v: &[&Profile]| v.iter().map(|t| t.grid.bpm).sum::<f32>() / v.len() as f32;
+        let (rnb, house): (Vec<_>, Vec<_>) = a.iter().partition(|t| !t.tags.is_empty());
+        assert!(!rnb.is_empty() && !house.is_empty());
+        assert!(rnb.iter().all(|t| t.grid.bpm < 70.0 && t.energy < 0.5));
+        let (low, high): (Vec<_>, Vec<_>) = house.iter().partition(|t| t.energy < 0.5);
+        let mean = |v: &[&&Profile]| v.iter().map(|t| t.grid.bpm).sum::<f32>() / v.len() as f32;
         assert!(mean(&low) < mean(&high));
     }
 }

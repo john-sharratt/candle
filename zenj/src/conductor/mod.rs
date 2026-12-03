@@ -78,6 +78,9 @@ pub enum Command {
     Sample { slot: u8, when: Quant },
     /// Automix on or off.
     Automix(bool),
+    /// `track` is the set's last: it rings out to its end, and the
+    /// watchdog lets it.
+    Last(TrackId),
 }
 
 /// What the conductor says of itself, for the brain, the tools and the
@@ -133,6 +136,8 @@ pub struct Doing {
     pending: Vec<Pending>,
     walk: Option<Runner>,
     last_bar: Option<i64>,
+    /// The set's last track, once the brain has said which.
+    last: Option<TrackId>,
 }
 
 impl Conductor {
@@ -273,6 +278,7 @@ impl Conductor {
                     self.send(&[Send::Press(Button::Automix)]);
                     self.publish(|s| s.automix = on);
                 }
+                Ok(Command::Last(track)) => d.last = Some(track),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return false,
             }
@@ -348,7 +354,10 @@ impl Conductor {
             let bar = (b / 4.0).floor() as i64;
             if d.last_bar != Some(bar) {
                 d.last_bar = Some(bar);
-                self.bar(&snap, &d.tracks, d.runner.is_some());
+                let last = on_air
+                    .as_ref()
+                    .is_some_and(|a| a.track.is_some() && a.track == d.last);
+                self.bar(&snap, &d.tracks, d.runner.is_some(), last);
             }
         } else if !d.pending.is_empty() && self.hands.holder() != Holder::Human {
             for p in take(&mut d.pending) {
@@ -372,8 +381,9 @@ impl Conductor {
         walk
     }
 
-    /// The watchdog, once a bar, while ZenJ mixes.
-    fn bar(&mut self, snap: &Snapshot, tracks: &[(u8, Grid, u64)], armed: bool) {
+    /// The watchdog, once a bar, while ZenJ mixes; `last` while the set's
+    /// last track is on air.
+    fn bar(&mut self, snap: &Snapshot, tracks: &[(u8, Grid, u64)], armed: bool, last: bool) {
         if self.hands.holder() != Holder::Zenj {
             return;
         }
@@ -393,6 +403,7 @@ impl Conductor {
             on_air: on_air.map(|t| (t.1, t.2)),
             next_loaded,
             armed,
+            last,
         });
         if let Some(why) = why {
             if !state.automix {

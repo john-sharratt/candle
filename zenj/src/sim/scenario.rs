@@ -23,7 +23,7 @@ impl Eyes for SimEyes {
     fn met(&self, goal: &Goal) -> Option<bool> {
         let rb = locked(&self.0);
         match goal {
-            Goal::NoDialog => Some(true),
+            Goal::NoDialog => Some(!rb.dialog),
             Goal::Source(s) => Some(rb.source == *s),
             Goal::LinkOn => Some(rb.link),
             _ => judge(&rb.browser()?, goal),
@@ -42,7 +42,10 @@ impl Hands for SimHands {
     fn achieve(&mut self, goal: &Goal) -> Result<(), Fault> {
         let mut rb = locked(&self.0);
         match goal {
-            Goal::NoDialog => Ok(()),
+            Goal::NoDialog => {
+                rb.dialog = false;
+                Ok(())
+            }
             Goal::Source(s) => {
                 rb.source = *s;
                 Ok(())

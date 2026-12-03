@@ -1445,6 +1445,8 @@ async fn serve(
         curve,
         budget,
         config.midnight().map_err(|e| anyhow!(e))?,
+        config.end().map_err(|e| anyhow!(e))?,
+        config.ambience().map_err(|e| anyhow!(e))?,
     );
     let zen = match Zen::new(config.zen.clone(), Path::new(".")) {
         Ok(z) => Some(Arc::new(z)),

@@ -73,6 +73,9 @@ pub struct Pair<'a> {
     pub now: f64,
     /// The night's target energy now, `0..=1`: where the next enters.
     pub night: f32,
+    /// The channel level the next comes in at: full, or the ambience's
+    /// background before the doors.
+    pub level: f32,
 }
 
 /// How far apart two tempos are, allowing half and double time.
@@ -345,7 +348,7 @@ pub fn plan(pair: &Pair<'_>) -> Plan {
                     s,
                     Move::Ramp {
                         knob: Knob::Fader(b),
-                        to: 1.0,
+                        to: pair.level,
                         beats: half,
                     },
                 ),
@@ -428,7 +431,7 @@ pub fn plan(pair: &Pair<'_>) -> Plan {
                     s,
                     Move::Set {
                         knob: Knob::Fader(b),
-                        to: 1.0,
+                        to: pair.level,
                     },
                 ),
                 at(
@@ -476,7 +479,7 @@ pub fn plan(pair: &Pair<'_>) -> Plan {
                     s,
                     Move::Ramp {
                         knob: Knob::Fader(b),
-                        to: 1.0,
+                        to: pair.level,
                         beats: 4.0,
                     },
                 ),
@@ -519,7 +522,7 @@ pub fn plan(pair: &Pair<'_>) -> Plan {
                     s,
                     Move::Set {
                         knob: Knob::Fader(b),
-                        to: 1.0,
+                        to: pair.level,
                     },
                 ),
                 at(
@@ -561,6 +564,7 @@ mod tests {
             to_deck: 2,
             now,
             night: 0.5,
+            level: 1.0,
         }
     }
 

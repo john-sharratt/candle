@@ -15,7 +15,8 @@ use crate::music::Profile;
 pub const BATCH: usize = 20;
 
 /// The words a tag may be: what the crates and the shortlist read.
-pub const VOCABULARY: [&str; 10] = [
+pub const VOCABULARY: [&str; 11] = [
+    "r&b",
     "singalong",
     "classic",
     "anthem",
@@ -28,9 +29,11 @@ pub const VOCABULARY: [&str; 10] = [
     "cult",
 ];
 
-pub const SYSTEM: &str = "You know popular music well. For each numbered track, say which of these \
-describe it at a house party: singalong, classic, anthem, slow-burner, party-starter, throwback, \
-chill, romantic, dance-floor, cult — none, one or several — and the year it came out if you know it. \
+pub const SYSTEM: &str =
+    "You know popular music well. For each numbered track, say which of these \
+describe it at a house party: r&b, singalong, classic, anthem, slow-burner, party-starter, \
+throwback, chill, romantic, dance-floor, cult — none, one or several — and the year it came out if \
+you know it. \
 Answer with JSON only: {\"1\": {\"tags\": [...], \"year\": 1999}, \"2\": {...}}. Leave out a track \
 you do not know.";
 
@@ -98,7 +101,7 @@ mod tests {
     fn an_answer_keeps_the_vocabulary_and_a_plausible_year() {
         let got = read(
             r#"Here: {"1": {"tags": ["Singalong", "anthem", "banger"], "year": 1976},
-                      "2": {"tags": [], "year": 3000}, "9": {"tags": ["classic"]}, "x": {}}"#,
+                      "2": {"tags": ["R&B"], "year": 3000}, "9": {"tags": ["classic"]}, "x": {}}"#,
             2,
         );
         assert_eq!(
@@ -108,7 +111,7 @@ mod tests {
                 Some(1976)
             )
         );
-        assert_eq!(got[&1], (vec![], None));
+        assert_eq!(got[&1], (vec!["r&b".to_string()], None), "a genre");
         assert_eq!(got.len(), 2);
         assert!(read("no idea", 2).is_empty());
     }

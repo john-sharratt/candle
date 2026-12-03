@@ -331,6 +331,7 @@ impl Brain {
             to_deck: next.number,
             now: beat,
             night: self.night.curve.target(Local::now()),
+            level: self.night.ambience.level_at(Local::now()),
         });
         let line = format!(
             "{} → {}: {} from beat {:.0} to {:.0}, in {:.0} s — {}",
@@ -575,6 +576,7 @@ impl Brain {
             banner,
             sent,
             prepared_at,
+            last,
         } = l;
         {
             let snap = self.snapshot.load_full();
@@ -596,6 +598,17 @@ impl Brain {
                     .collect();
                 let _ = self.commands.send(Command::Tracks(tracks));
                 *armed_for = None;
+            }
+
+            if let Some(m) = self.night.choose_midnight(now) {
+                self.events.push_at(
+                    now,
+                    Kind::Moment,
+                    format!(
+                        "the midnight track is {}, chosen at the lock; its drop lands on 00:00:00",
+                        self.title(&m)
+                    ),
+                );
             }
 
             // The next: forced, or chosen.
@@ -633,8 +646,14 @@ impl Brain {
                     self.settle(&list, answer, now);
                 }
             }
-            if self.night.next.is_none() && asking.is_none() && self.night.playing().is_some() {
-                let when = ends.unwrap_or(now);
+            // The next is chosen for when the playing track ends; past the
+            // set's end there is none, and the last track rings out.
+            let when = ends.unwrap_or(now);
+            if self.night.next.is_none()
+                && asking.is_none()
+                && self.night.playing().is_some()
+                && when < self.night.end
+            {
                 let landing = f32::from_bits(self.landing.load(Ordering::Relaxed));
                 let list = self.night.shortlist(when, landing);
                 if !list.is_empty() {
@@ -645,6 +664,19 @@ impl Brain {
                             None
                         }
                     };
+                }
+            }
+            if when >= self.night.end && self.night.next.is_none() {
+                if let Some((_, track)) = self.night.on_air.clone() {
+                    if last.as_ref() != Some(&track) {
+                        self.events.push_at(
+                            now,
+                            Kind::Moment,
+                            format!("the set ends with {}", self.title(&track)),
+                        );
+                        let _ = self.commands.send(Command::Last(track.clone()));
+                        *last = Some(track);
+                    }
                 }
             }
             if let Some(n) = &self.night.next {
@@ -729,7 +761,8 @@ impl Brain {
 
 /// What the brain carries between looks: Zen's answer awaited, the track
 /// *NYE Next* was last stocked with, the next armed, the banner, whether a
-/// load was sent, and when the browser was last made ready.
+/// load was sent, when the browser was last made ready, and the set's last
+/// track once it is on air.
 #[derive(Default)]
 pub struct Loop {
     asking: Option<Asking>,
@@ -739,4 +772,6 @@ pub struct Loop {
     /// A load sent, until the conductor says it is loading.
     sent: bool,
     prepared_at: Option<Instant>,
+    /// The track the conductor was told is the set's last.
+    last: Option<TrackId>,
 }

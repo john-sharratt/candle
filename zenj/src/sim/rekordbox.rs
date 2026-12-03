@@ -19,6 +19,31 @@ use crate::next::Source;
 
 /// rekordbox's decks.
 pub const DECKS: usize = 4;
+/// How long a load takes to show on its deck: the stream fetched and its
+/// analysis read.
+pub const LOAD_MS: f64 = 2_000.0;
+
+/// A load pressed, landing when its time is up.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Loading {
+    pub deck: u8,
+    pub track: TrackId,
+    pub left_ms: f64,
+}
+
+/// The tempo beat sync gives a deck whose track's own tempo is `own`
+/// against a master at `master`: the master's, or half or double it,
+/// whichever is nearest its own; and that octave.
+pub fn synced(master: f32, own: f32) -> (f32, f64) {
+    [0.5, 1.0, 2.0]
+        .into_iter()
+        .map(|o: f64| ((f64::from(master) * o) as f32, o))
+        .min_by(|a, b| {
+            let off = |x: f32| (x / own.max(1.0)).ln().abs();
+            off(a.0).total_cmp(&off(b.0))
+        })
+        .unwrap_or((master, 1.0))
+}
 
 /// The simulated rekordbox.
 pub struct Rekordbox {
@@ -39,6 +64,13 @@ pub struct Rekordbox {
     pub samples: Vec<u8>,
     /// Controls it took that it does not act on, by name: what a run reports.
     pub ignored: BTreeMap<String, u32>,
+    /// Loads on their way to their decks.
+    pub loading: Vec<Loading>,
+    /// A dialog open over the browser, until it is closed: rekordbox loads
+    /// nothing while one is.
+    pub dialog: bool,
+    /// Load presses still to be lost on the way, as MIDI messages are.
+    pub lose_loads: u32,
 }
 
 impl Rekordbox {
@@ -56,6 +88,9 @@ impl Rekordbox {
             library: library.into_iter().map(|p| (p.id.clone(), p)).collect(),
             samples: Vec::new(),
             ignored: BTreeMap::new(),
+            loading: Vec::new(),
+            dialog: false,
+            lose_loads: 0,
         }
     }
 
@@ -131,16 +166,26 @@ impl Rekordbox {
                     d.playing = !d.playing && d.track.is_some();
                     if d.playing && d.sync {
                         if let Some((beat, bpm)) = master {
+                            let (bpm, octave) = synced(bpm, d.grid.bpm);
                             d.bpm = bpm;
-                            d.phase_to(beat);
+                            d.phase_to(beat * octave);
                         }
                     }
                 }
                 self.hand_master();
             }
             Button::Load(n) => {
-                if let Some(t) = self.selected_track() {
-                    self.load(n, &t);
+                if self.lose_loads > 0 {
+                    self.lose_loads -= 1;
+                    return;
+                }
+                if let (false, Some(t)) = (self.dialog, self.selected_track()) {
+                    self.loading.retain(|l| l.deck != n);
+                    self.loading.push(Loading {
+                        deck: n,
+                        track: t,
+                        left_ms: LOAD_MS,
+                    });
                 }
             }
             Button::Master(n) => self.master = Some(n),
@@ -148,7 +193,7 @@ impl Rekordbox {
                 if let Some(d) = self.deck(n) {
                     d.sync = !d.sync;
                     if let (true, Some((_, bpm))) = (d.sync, master) {
-                        d.bpm = bpm;
+                        d.bpm = synced(bpm, d.grid.bpm).0;
                     }
                 }
             }
@@ -184,12 +229,24 @@ impl Rekordbox {
         for (i, d) in self.decks.iter_mut().enumerate() {
             if let (true, Some(bpm)) = (d.sync, master) {
                 if self.master != Some(i as u8 + 1) {
-                    d.bpm = bpm;
+                    d.bpm = synced(bpm, d.grid.bpm).0;
                 }
             }
             d.advance(ms);
         }
         self.hand_master();
+        let mut landed = Vec::new();
+        self.loading.retain_mut(|l| {
+            l.left_ms -= ms;
+            let done = l.left_ms <= 0.0;
+            if done {
+                landed.push((l.deck, l.track.clone()));
+            }
+            !done
+        });
+        for (n, t) in landed {
+            self.load(n, &t);
+        }
     }
 
     /// The master moved off a stopped deck to the first deck playing.
@@ -204,15 +261,43 @@ impl Rekordbox {
         }
     }
 
-    /// Whether a deck is heard through the crossfader: decks 1 and 3 on its
-    /// left, 2 and 4 on its right.
-    pub fn heard(&self, n: u8) -> bool {
-        let d = &self.decks[usize::from(n) - 1];
-        let side = match n % 2 {
+    /// Deck `n`'s gain through the crossfader: decks 1 and 3 on its left, 2
+    /// and 4 on its right, each at full to the middle.
+    fn side(&self, n: u8) -> f32 {
+        let toward = match n % 2 {
             1 => 1.0 - self.crossfader,
             _ => self.crossfader,
         };
-        d.heard() && side > 0.05
+        (toward * 2.0).min(1.0)
+    }
+
+    /// How loud deck `n` is in the master: its fader, its side of the
+    /// crossfader, its EQ and its filter — 1 the deck at full, its channel
+    /// flat. The bands weigh as club music's loudness lies in them: half in
+    /// the low, three tenths in the mid, a fifth in the high, so a deck with
+    /// its bass cut is half as loud.
+    pub fn level(&self, n: u8) -> f32 {
+        let d = &self.decks[usize::from(n) - 1];
+        if !d.playing {
+            return 0.0;
+        }
+        let [high, mid, low] = d.eq;
+        let tone = 2.0 * (0.5 * low + 0.3 * mid + 0.2 * high);
+        d.fader * self.side(n) * tone * d.filter_open()
+    }
+
+    /// Deck `n`'s bass in the master, on the same scale.
+    pub fn low(&self, n: u8) -> f32 {
+        let d = &self.decks[usize::from(n) - 1];
+        if !d.playing {
+            return 0.0;
+        }
+        d.fader * self.side(n) * d.eq[2] * 2.0 * d.filter_open()
+    }
+
+    /// Whether a deck is heard in the master.
+    pub fn heard(&self, n: u8) -> bool {
+        self.level(n) > 0.05
     }
 
     /// The decks as the deck reader would publish them.
@@ -302,9 +387,20 @@ mod tests {
         rb.open = Some("NYE Next".into());
         rb.selected = Some(0);
         rb.apply(Control::Button(Button::Load(2)), Reading::Pressed);
+        rb.advance(LOAD_MS - 5.0);
+        assert_eq!(rb.decks[1].track, None, "a load takes its time");
+        rb.advance(5.0);
         assert_eq!(rb.decks[1].track, Some(TrackId("b".into())));
         rb.apply(Control::Button(Button::Sync(2)), Reading::Pressed);
         assert_eq!(rb.decks[1].bpm, 124.0);
+        // A load lost on the way, then one refused behind a dialog.
+        rb.lose_loads = 1;
+        rb.apply(Control::Button(Button::Load(3)), Reading::Pressed);
+        rb.dialog = true;
+        rb.apply(Control::Button(Button::Load(3)), Reading::Pressed);
+        rb.advance(LOAD_MS);
+        assert!(rb.loading.is_empty());
+        assert_eq!(rb.decks[2].track, None);
         rb.apply(Control::Button(Button::Play(2)), Reading::Pressed);
         let (a, b) = (rb.decks[0].beat(), rb.decks[1].beat());
         assert!((a.fract() - b.rem_euclid(1.0)).abs() < 1e-9, "{a} {b}");
@@ -313,6 +409,28 @@ mod tests {
         assert!((a.fract() - b.rem_euclid(1.0)).abs() < 1e-6, "{a} {b}");
         rb.apply(Control::Button(Button::Play(1)), Reading::Pressed);
         assert_eq!(rb.master, Some(2), "the master passed to the deck playing");
+    }
+
+    /// **Beat sync takes the octave nearest the track's own tempo**: an R&B
+    /// track at 62 synced to a 124 master plays at 62, in phase with every
+    /// other beat of it.
+    #[test]
+    fn sync_takes_half_and_double_time() {
+        assert_eq!(synced(124.0, 62.0), (62.0, 0.5));
+        assert_eq!(synced(62.0, 126.0), (124.0, 2.0));
+        assert_eq!(synced(124.0, 120.0), (124.0, 1.0));
+        let mut rb = Rekordbox::new([club("a", 124.0, "8A", 0.5), club("b", 62.0, "8A", 0.3)]);
+        rb.load(1, &TrackId("a".into()));
+        rb.load(2, &TrackId("b".into()));
+        rb.master = Some(1);
+        rb.decks[0].playing = true;
+        rb.advance(3_000.0);
+        rb.apply(Control::Button(Button::Sync(2)), Reading::Pressed);
+        rb.apply(Control::Button(Button::Play(2)), Reading::Pressed);
+        let (a, b) = (rb.decks[0].beat(), rb.decks[1].beat());
+        assert_eq!(rb.decks[1].bpm, 62.0);
+        let d = (a * 0.5 - b).rem_euclid(1.0);
+        assert!(d.min(1.0 - d) < 1e-9, "{a} {b}");
     }
 
     /// **What is heard is the decks playing through their faders and the
@@ -325,7 +443,19 @@ mod tests {
         rb.decks[0].playing = true;
         assert!(!rb.heard(1), "fader down");
         rb.apply(Control::Knob(Knob::Fader(1)), Reading::At(1.0));
-        assert!(rb.heard(1));
+        assert_eq!((rb.level(1), rb.low(1)), (1.0, 1.0));
+        rb.apply(Control::Knob(Knob::Eq(1, Band::Low)), Reading::At(0.0));
+        rb.apply(Control::Knob(Knob::Filter(1)), Reading::At(0.75));
+        assert!(
+            (rb.level(1) - 0.25).abs() < 1e-6,
+            "half its tone, half filtered"
+        );
+        assert_eq!(rb.low(1), 0.0);
+        rb.apply(Control::Knob(Knob::Crossfader), Reading::At(0.75));
+        assert!(
+            (rb.level(1) - 0.125).abs() < 1e-6,
+            "the crossfader half over"
+        );
         rb.apply(Control::Knob(Knob::Crossfader), Reading::At(1.0));
         assert!(!rb.heard(1), "crossfader to the right");
         let s = rb.snapshot();

@@ -23,6 +23,8 @@ pub struct Loop {
 #[derive(Debug, Clone)]
 pub struct Deck {
     pub track: Option<TrackId>,
+    /// Loads so far.
+    pub loads: u32,
     pub grid: Grid,
     pub duration_ms: f64,
     pub position_ms: f64,
@@ -44,6 +46,7 @@ impl Default for Deck {
     fn default() -> Deck {
         Deck {
             track: None,
+            loads: 0,
             grid: Grid {
                 bpm: 120.0,
                 first_beat_ms: 0.0,
@@ -67,6 +70,7 @@ impl Deck {
     /// `p` loaded, cued at its first beat, at its own tempo; still playing
     /// when it was, as rekordbox goes on through a load.
     pub fn load(&mut self, p: &Profile) {
+        self.loads += 1;
         self.track = Some(p.id.clone());
         self.grid = p.grid;
         self.duration_ms = p.duration_ms as f64;
@@ -98,13 +102,10 @@ impl Deck {
         }
     }
 
-    /// Whether anything of it is heard: playing, its fader up, its filter
-    /// not shut and some band of its EQ open.
-    pub fn heard(&self) -> bool {
-        self.playing
-            && self.fader > 0.05
-            && (0.05..=0.95).contains(&self.filter)
-            && self.eq.iter().any(|b| *b > 0.05)
+    /// How much its filter lets through: all of it in the middle, nothing at
+    /// either end.
+    pub fn filter_open(&self) -> f32 {
+        1.0 - ((self.filter - 0.5).abs() * 2.0).min(1.0)
     }
 
     /// The tempo fader at `at`, `0..=1`, the middle its own tempo.

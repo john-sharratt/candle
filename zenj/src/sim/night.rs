@@ -1,13 +1,15 @@
 //! A night run against the simulated rekordbox in virtual time
 //! (`docs/zenj_simulation.md` §4): the conductor and the brain built as for a
 //! real night, their seams the simulation's, stepped on a fixed step from
-//! the night's start to its end; what happened — every track heard, every
-//! overlap of two, every silence, every fault — recorded as the night's
-//! [`Outcome`].
+//! the night's start to its stop. The brain is given only what it has live —
+//! the clock, the decks as the reader publishes them every 20 ms, the
+//! browser, the library — and its effects take their real time. The judge
+//! listens on the master throughout; what it found, with every fault ZenJ
+//! said, is the night's [`Verdict`].
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -17,25 +19,35 @@ use chrono::{DateTime, Local, TimeDelta};
 use rtrb::RingBuffer;
 
 use super::effects::SimEffects;
-use super::rekordbox::{Rekordbox, DECKS};
+use super::judge::failure::Verdict;
+use super::judge::moment::Moment;
+use super::judge::phase::Party;
+use super::judge::Judge;
+use super::mishap::Befalls;
+use super::rekordbox::Rekordbox;
 use super::sink::SimSink;
+use crate::brain::ambience::{tagged, Ambience};
 use crate::brain::budget::Budget;
 use crate::brain::curve::Curve;
 use crate::brain::night::Night;
 use crate::brain::run::{Brain, Loop};
 use crate::conductor::{Command, Conductor, Doing, State as ConductorState};
+use crate::control::{Control, Knob};
 use crate::deck::Known;
 use crate::events::{Events, Kind};
 use crate::hands::{Combos, Hands, Holder};
 use crate::library::Library;
 use crate::live::Live;
-use crate::midi::Map;
+use crate::midi::{Map, Reading, Touch};
 use crate::mixer::Mixer;
 use crate::music::{Profile, TrackId};
 use crate::rekordbox::collection::Collection;
 
 /// How often the brain looks, as on a real night.
 pub const BRAIN_EVERY: Duration = Duration::from_millis(500);
+/// How often the readers publish the decks and the browser, as on a real
+/// night.
+pub const READ_EVERY: Duration = Duration::from_millis(20);
 /// The step a night is run on.
 pub const STEP: Duration = Duration::from_millis(5);
 
@@ -47,13 +59,20 @@ pub struct Setup {
     pub request_share: f32,
     pub curve: Curve,
     pub midnight: DateTime<Local>,
+    /// The night's shape, its end the set's.
+    pub party: Party,
+    /// The music before the doors, and how loud.
+    pub ambience: Ambience,
     pub start: DateTime<Local>,
-    pub end: DateTime<Local>,
+    /// When the run stops: after the end, so the end is judged.
+    pub stop: DateTime<Local>,
     /// The virtual controller's map, as rekordbox's mapping of it is made.
     pub map: Map,
     /// Where rekordbox's collection would be read from: a simulated night
     /// has none, so an empty folder.
     pub collection: PathBuf,
+    /// What goes wrong, and when.
+    pub mishaps: Vec<Befalls>,
 }
 
 /// A track heard: from when, on which deck, and the energy the curve asked
@@ -67,39 +86,20 @@ pub struct Played {
     pub target: f32,
 }
 
-/// Two decks heard together: when it began, how long it lasted, and the
-/// worst their tempos and beats stood apart through it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Overlap {
-    pub at: DateTime<Local>,
-    pub ms: f64,
-    pub bpm_gap: f32,
-    /// The beats' phase apart, `0..=0.5` of a beat.
-    pub phase_gap: f64,
-}
-
 /// What a night did.
 #[derive(Debug, Clone, Default)]
 pub struct Outcome {
     pub played: Vec<Played>,
-    pub overlaps: Vec<Overlap>,
-    /// Time nothing was heard, and the longest stretch of it.
-    pub silent_ms: f64,
-    pub longest_silence_ms: f64,
-    pub faults: Vec<String>,
+    pub verdict: Verdict,
+    /// ZenJ's own account of the night, every event with its time: what a
+    /// failure is read beside.
+    pub log: Vec<(DateTime<Local>, String)>,
     /// Controls the simulated rekordbox took and does not act on.
     pub ignored: BTreeMap<String, u32>,
-    pub automix: bool,
 }
 
 fn locked(rb: &Mutex<Rekordbox>) -> MutexGuard<'_, Rekordbox> {
     rb.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// How far apart two beats' phases are, as a share of a beat, `0..=0.5`.
-fn phase_apart(a: f64, b: f64) -> f64 {
-    let d = (a - b).rem_euclid(1.0);
-    d.min(1.0 - d)
 }
 
 /// The night `setup` describes, run.
@@ -115,13 +115,15 @@ pub fn run(setup: Setup) -> Outcome {
         setup.curve.clone(),
         Budget::new(setup.people.clone(), setup.request_share),
         setup.midnight,
+        setup.party.end,
+        setup.ambience.clone(),
     );
     let events = Arc::new(Events::new());
     let snapshot = Arc::new(ArcSwap::from_pointee(locked(&rb).snapshot()));
     let browser = Arc::new(ArcSwap::from_pointee(None));
     let state = Arc::new(ArcSwap::from_pointee(ConductorState::default()));
     let (commands, received) = mpsc::channel();
-    let (_touch, touches) = RingBuffer::new(64);
+    let (mut touch, touches) = RingBuffer::new(64);
     let mut conductor = Conductor {
         map: setup.map.clone(),
         out: Some(Box::new(SimSink {
@@ -139,6 +141,8 @@ pub fn run(setup: Setup) -> Outcome {
         mixer: Arc::new(ArcSwap::from_pointee(Mixer::default())),
     };
     conductor.start();
+    let clock = Arc::new(AtomicU64::new(0));
+    let effects = Arc::new(SimEffects::new(rb.clone(), clock.clone()));
     let mut brain = Brain {
         night,
         snapshot: snapshot.clone(),
@@ -147,7 +151,7 @@ pub fn run(setup: Setup) -> Outcome {
         events: events.clone(),
         live: Arc::new(ArcSwap::from_pointee(Live::default())),
         zen: None,
-        effects: Arc::new(SimEffects(rb.clone())),
+        effects: effects.clone(),
         browser: browser.clone(),
         stocked: Arc::new(Mutex::new(None)),
         prepared: Arc::new(Mutex::new(None)),
@@ -158,11 +162,15 @@ pub fn run(setup: Setup) -> Outcome {
     };
 
     // The night opened as a person opens it: the track nearest the curve's
-    // first energy playing on deck 1, its fader up, the decks handed to ZenJ.
+    // first energy, of the music the hour asks for, playing on deck 1, its
+    // fader where the hour wants it, the decks handed to ZenJ.
     let target = setup.curve.target(setup.start);
+    let tags = setup.ambience.tags_at(setup.start);
+    let level = setup.ambience.level_at(setup.start);
     let first = setup
         .library
         .iter()
+        .filter(|p| tagged(p, tags))
         .min_by(|a, b| {
             (a.energy - target)
                 .abs()
@@ -176,73 +184,61 @@ pub fn run(setup: Setup) -> Outcome {
             r.load(1, t);
         }
         r.master = Some(1);
-        r.decks[0].fader = 1.0;
+        r.decks[0].fader = level;
         r.decks[0].playing = true;
     }
+    let base = Instant::now();
+    let _ = touch.push(Touch {
+        control: Control::Knob(Knob::Fader(1)),
+        reading: Reading::At(level),
+        at: base,
+    });
     let _ = commands.send(Command::Hand(Holder::Zenj));
 
-    let mut out = Outcome::default();
+    let mut judge = Judge::new(setup.party, setup.midnight, setup.ambience.clone());
+    let mut mishaps = setup.mishaps.clone();
+    mishaps.sort_by_key(|m| m.at);
+    let mut mishaps = mishaps.into_iter().peekable();
+    let mut played = Vec::new();
+    let mut log = Vec::new();
     let (mut doing, mut thinking) = (Doing::default(), Loop::default());
-    let base = Instant::now();
     let step_ms = STEP.as_secs_f64() * 1000.0;
     let mut elapsed = Duration::ZERO;
     let mut since_brain = BRAIN_EVERY;
-    let mut silence = 0.0;
-    let mut heard_before = [false; DECKS];
-    let mut overlap: Option<Overlap> = None;
+    let mut since_read = READ_EVERY;
     let mut cursor = 0;
-    loop {
-        let now = setup.start + TimeDelta::from_std(elapsed).unwrap_or_default();
-        if now >= setup.end {
-            break;
-        }
+    let mut now = setup.start;
+    while now < setup.stop {
         let at = base + elapsed;
+        clock.store(elapsed.as_millis() as u64, Ordering::Relaxed);
+        effects.run_due();
         {
             let mut r = locked(&rb);
+            while let Some(m) = mishaps.next_if(|m| m.at <= now) {
+                m.what.befall(&mut r);
+            }
             r.advance(step_ms);
-            snapshot.store(Arc::new(r.snapshot()));
-            browser.store(Arc::new(r.browser()));
-
-            // What is heard.
-            let heard: Vec<usize> = (0..DECKS).filter(|&i| r.heard(i as u8 + 1)).collect();
-            for &i in &heard {
-                if !heard_before[i] {
-                    if let Some(t) = r.decks[i].track.clone() {
-                        let energy = r.library.get(&t).map_or(0.0, |p| p.energy);
-                        out.played.push(Played {
-                            at: now,
-                            deck: i as u8 + 1,
-                            track: t,
-                            energy,
-                            target: setup.curve.target(now),
-                        });
-                    }
+            since_read += STEP;
+            if since_read >= READ_EVERY {
+                since_read = Duration::ZERO;
+                snapshot.store(Arc::new(r.snapshot()));
+                browser.store(Arc::new(r.browser()));
+            }
+            let mut m = Moment::of(&r, now, judge.phase(now), step_ms, setup.curve.target(now));
+            judge.see(&mut m);
+            for &n in &m.entered {
+                let d = m.deck(n);
+                if let (Some(t), Some(p)) = (d.track.clone(), m.profile(d)) {
+                    played.push(Played {
+                        at: now,
+                        deck: n,
+                        track: t,
+                        energy: p.energy,
+                        target: m.target,
+                    });
                 }
             }
-            heard_before = [false; DECKS];
-            heard.iter().for_each(|&i| heard_before[i] = true);
-            match heard.len() {
-                0 => {
-                    out.silent_ms += step_ms;
-                    silence += step_ms;
-                    out.longest_silence_ms = out.longest_silence_ms.max(silence);
-                }
-                _ => silence = 0.0,
-            }
-            if let [a, b, ..] = heard[..] {
-                let (da, db) = (&r.decks[a], &r.decks[b]);
-                let o = overlap.get_or_insert(Overlap {
-                    at: now,
-                    ms: 0.0,
-                    bpm_gap: 0.0,
-                    phase_gap: 0.0,
-                });
-                o.ms += step_ms;
-                o.bpm_gap = o.bpm_gap.max((da.bpm - db.bpm).abs());
-                o.phase_gap = o.phase_gap.max(phase_apart(da.beat(), db.beat()));
-            } else if let Some(o) = overlap.take() {
-                out.overlaps.push(o);
-            }
+            judge.automix(now, r.automix);
         }
         conductor.tick(&mut doing, at);
         since_brain += STEP;
@@ -251,28 +247,21 @@ pub fn run(setup: Setup) -> Outcome {
             brain.tick(&mut thinking, now, at);
             for e in events.since(cursor, usize::MAX) {
                 cursor = e.id;
+                log.push((now, format!("{:?}: {}", e.kind, e.text)));
                 if e.kind == Kind::Fault {
-                    out.faults
-                        .push(format!("{} {}", now.format("%H:%M:%S"), e.text));
+                    judge.fault(now, &e.text);
                 }
             }
         }
         elapsed += STEP;
+        now = setup.start + TimeDelta::from_std(elapsed).unwrap_or_default();
     }
     let r = locked(&rb);
-    out.ignored = r.ignored.clone();
-    out.automix = r.automix;
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn phases_apart_wrap_round_the_beat() {
-        assert!((phase_apart(3.1, 7.9) - 0.2).abs() < 1e-9);
-        assert!((phase_apart(2.25, 2.75) - 0.5).abs() < 1e-9);
-        assert_eq!(phase_apart(4.0, 9.0), 0.0);
+    let m = Moment::of(&r, now, judge.phase(now), step_ms, setup.curve.target(now));
+    Outcome {
+        played,
+        verdict: judge.finish(&m),
+        log,
+        ignored: r.ignored.clone(),
     }
 }
