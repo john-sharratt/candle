@@ -253,6 +253,17 @@ impl Spotify {
         Ok(found.tracks.items.into_iter().next())
     }
 
+    /// The first track Spotify's search gives for `query`, if any.
+    pub async fn find(&self, query: &str) -> Result<Option<Track>, String> {
+        let url = reqwest::Url::parse_with_params(
+            &format!("{API}/search"),
+            &[("type", "track"), ("limit", "1"), ("q", query)],
+        )
+        .map_err(|e| e.to_string())?;
+        let found: Found = self.get(url.as_str()).await?;
+        Ok(found.tracks.items.into_iter().next())
+    }
+
     async fn all<T: DeserializeOwned>(&self, first: String) -> Result<Vec<T>, String> {
         let mut out = Vec::new();
         let mut next = Some(first);

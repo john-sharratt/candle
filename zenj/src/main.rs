@@ -113,7 +113,7 @@ use zenj::room::capture;
 use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::{Screens, Shared};
 use zenj::spotify::export::read_dir as read_export;
-use zenj::spotify::listing;
+use zenj::spotify::{listing, ordered};
 use zenj::spotify::{Decks, Spotify, Watch};
 use zenj::stereo::run::{say, Stereo};
 use zenj::tidal::decks::Decks as TidalDecks;
@@ -291,6 +291,13 @@ enum LibraryCmd {
     Playlists {
         person: String,
     },
+    /// A new playlist of `person`'s named `name`, holding the songs of the
+    /// ordered list `file` in its order, and the songs Spotify did not find.
+    Build {
+        person: String,
+        name: String,
+        file: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -335,7 +342,9 @@ fn main() -> anyhow::Result<()> {
     // playlists listing runs beside the night's zenj and leaves its log alone.
     if !matches!(
         args.command,
-        Some(Cmd::Watch) | Some(Cmd::Library(LibraryCmd::Playlists { .. }))
+        Some(Cmd::Watch)
+            | Some(Cmd::Library(LibraryCmd::Playlists { .. }))
+            | Some(Cmd::Library(LibraryCmd::Build { .. }))
     ) {
         logging(&config.state);
     }
@@ -349,6 +358,9 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Library(LibraryCmd::Rows { words })) => library_rows(&config, &words),
         Some(Cmd::Library(LibraryCmd::Playlists { person })) => {
             runtime()?.block_on(playlists(&config, &person))
+        }
+        Some(Cmd::Library(LibraryCmd::Build { person, name, file })) => {
+            runtime()?.block_on(build_playlist(&config, &person, &name, &file))
         }
         Some(Cmd::Midi(MidiCmd::Monitor)) => monitor(&config),
         Some(Cmd::Midi(MidiCmd::Port)) => port(&config),
@@ -1072,6 +1084,34 @@ async fn playlists(config: &Config, person: &str) -> anyhow::Result<()> {
     let mut out = io::stdout().lock();
     for line in listing::lines(&lists) {
         writeln!(out, "{line}")?;
+    }
+    Ok(())
+}
+
+/// `zenj library build <person> <name> <file>`: a new playlist of theirs
+/// holding the ordered list's songs in order (`spotify::ordered`).
+async fn build_playlist(
+    config: &Config,
+    person: &str,
+    name: &str,
+    file: &Path,
+) -> anyhow::Result<()> {
+    let text = std::fs::read_to_string(file).with_context(|| file.display().to_string())?;
+    let rows = ordered::parse(&text);
+    let spotify = Spotify::new(account(config, &Config::spotify_account(person))?);
+    let built = ordered::build(&spotify, name, &rows)
+        .await
+        .map_err(|e| anyhow!(e))?;
+    let mut out = io::stdout().lock();
+    writeln!(
+        out,
+        "playlist https://open.spotify.com/playlist/{} — {} of {} songs",
+        built.playlist.id,
+        built.placed,
+        rows.len()
+    )?;
+    for song in &built.missing {
+        writeln!(out, "not found\t{song}")?;
     }
     Ok(())
 }

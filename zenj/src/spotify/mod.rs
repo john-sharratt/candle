@@ -2,12 +2,14 @@
 //! person's privacy export ([`export`]), the Web API ([`api`]), the request
 //! playlist watched for what the phones add ([`requests`]), *NYE Next*,
 //! kept holding the next track for the decks ([`decks`]), and every
-//! playlist with its tracks, listed ([`listing`]).
+//! playlist with its tracks, listed ([`listing`]), and an ordered song list
+//! made into one playlist ([`ordered`]).
 
 pub mod api;
 pub mod decks;
 pub mod export;
 pub mod listing;
+pub mod ordered;
 pub mod requests;
 
 pub use api::Spotify;
