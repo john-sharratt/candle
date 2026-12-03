@@ -41,16 +41,27 @@ fn attend_stored(rows: &[f32], n: usize, sections: &[&SectionRecords]) -> anyhow
     let mut acc = AttnAcc::new(n);
     let queries: Vec<Vec<f32>> = (0..SIG_LAYERS).map(|l| layer_queries(rows, n, l)).collect();
     for layers in sections {
-        acc.keys(layers[0].iter().map(|(_, c)| *c as usize).sum());
+        let tokens: usize = layers[0].iter().map(|(_, c)| *c as usize).sum();
+        acc.keys(tokens);
+        // A section's logits at a layer, `[head][query][token]`, its chunks
+        // laid end to end, then folded in a row at a time.
+        let mut x = vec![0f32; N_KV_HEAD * n * tokens];
         for (l, records) in layers.iter().enumerate() {
+            let mut at = 0usize;
             for (p, count) in records {
                 let c = *count as usize;
-                let x =
+                let y =
                     cold_key_logits(&cold_view(p, *count), N_KV_HEAD, HEAD_DIM, &queries[l], n)?;
-                for h in 0..N_KV_HEAD {
-                    for i in 0..n {
-                        acc.add(l * N_KV_HEAD + h, i, &x[(h * n + i) * c..][..c]);
-                    }
+                for row in 0..N_KV_HEAD * n {
+                    x[row * tokens + at..row * tokens + at + c]
+                        .copy_from_slice(&y[row * c..(row + 1) * c]);
+                }
+                at += c;
+            }
+            for h in 0..N_KV_HEAD {
+                for i in 0..n {
+                    let row = (h * n + i) * tokens;
+                    acc.add(l * N_KV_HEAD + h, i, &x[row..row + tokens]);
                 }
             }
         }

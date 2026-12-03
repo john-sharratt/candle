@@ -443,14 +443,17 @@ L47, both heads:
 - every K band there takes the direct path (1,499,376 of 1,499,376);
 - reading the keys from the log: 3.4 s for the whole pool — the 22.5 s the harness spent before
   was the decode;
-- **one question (39 tokens) against every key: 1.59 s direct, 2.59 s decoded** — about 0.28 s
-  for a question's ~525 K survivor tokens, and tens of milliseconds at section level;
-- 617 query tokens at once: 21.65 s direct, 9.86 s decoded — the decode is paid once and the
-  float GEMM outruns the direct path's scalar loop. Per band the direct path is itself a small
-  product, the per-rank weights times the int8 codes, so it becomes an int8 GEMM with the weights
-  quantized per query row (int32 accumulation; VNNI on the workstation, AVX2's `maddubs`
-  elsewhere), which removes that gap;
-- the two paths' logits agree to 6.8 × 10⁻⁵ relative.
+- **one question (39 tokens) against every key: 0.80 s direct, 2.65 s decoded** — about 0.14 s
+  for a question's ~525 K survivor tokens, and tens of milliseconds at section level. Per band
+  the codes become floats once, the scales fold into the query's weights once, and the two are
+  one small product of fixed 32-token rows, compiled for AVX-512, AVX2 + FMA and the baseline and
+  chosen at runtime;
+- 617 query tokens at once: 11.78 s direct, 10.64 s decoded — the decode is paid once and the
+  float GEMM blocks for cache. The direct product as an int8 GEMM, the weights quantized per query
+  row (int32 accumulation; VNNI on the workstation, AVX2's `maddubs` elsewhere), is what passes
+  it;
+- the two paths' logits agree to 1.0 × 10⁻⁴ relative, and phase 3 run on the direct path ranks
+  the 16 questions exactly as it does decoded (hit maps §7.8).
 
 **Sections, not files.** A file costs its whole length today, so a large survivor — `zenj.md`
 264 K tokens, `unbounded_agents.md` 105 K — is read whole and placed whole or not at all, and a

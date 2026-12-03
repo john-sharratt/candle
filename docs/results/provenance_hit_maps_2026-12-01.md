@@ -970,6 +970,22 @@ give **the same result to the last figure**: every reading's ranks, every budget
 and tokens, and every question's order of its kept files, the tables above unchanged. Phase 3
 took 17.1 s for the 16 questions against 32.2 s decoded: the keys' read 3.2 s against 22.5 s,
 the attention 13.9 s against 9.7 s — the direct path still a scalar loop over all three layers.
+
+**The direct path optimised.** Each band's codes are made floats once (`[rank][token]`), the
+query's weights folded once (`[query][rank]`), and the two multiplied as one small product of
+fixed 32-token rows, compiled for AVX-512, AVX2 + FMA and the baseline and chosen at runtime; and
+phase 3 folds a section's logits into its softmax once, not a chunk at a time. `qk-bench` again:
+
+| | Decoded, then float GEMM | Direct, first | Direct, optimised |
+|---|---|---|---|
+| one question (39 tokens), every key | 2.65 s | 1.59 s | **0.80 s** |
+| 617 question tokens, every key | 10.64 s | 21.65 s | 11.78 s |
+
+The logits agree to 1.0 × 10⁻⁴ relative. Phase 3 on the 16 questions: the same output to the last
+figure, its attention 9.8 s (13.9 s before) and its keys' read 3.0 s. What remains of phase 3's
+time is the softmax, not the logits: the sweep folds every logit in at 5 temperatures on 3
+layers to compare every reading, ~30 exponentials a logit; the reading phase 3 keeps (per-key ×16
+on L43 + L47) needs 1 temperature on 2 layers.
 One question at a time, as phase 3 runs, the direct path wins outright: about 0.28 s for a
 question's 525 K survivor tokens, tens of milliseconds at section level. Batched, the decoded
 GEMM wins until the direct path is an int8 GEMM itself.

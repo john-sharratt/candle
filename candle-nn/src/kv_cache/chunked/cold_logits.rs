@@ -101,9 +101,60 @@ impl Direct {
     }
 }
 
+/// `acc[i][t] += Σ_r w[i][r] · codes[r][t]` over one band: `w` is
+/// `[n_q][sub]`, `codes` `[sub][CHUNK_SIZE]`, `acc` `[n_q][CHUNK_SIZE]`. Rows
+/// of a fixed `CHUNK_SIZE` so the compiler unrolls and vectorises the inner
+/// loop at whatever width the caller's target features allow.
+#[inline(always)]
+fn product(w: &[f32], codes: &[f32], sub: usize, acc: &mut [f32]) {
+    for (wi, ai) in w.chunks_exact(sub).zip(acc.chunks_exact_mut(CHUNK_SIZE)) {
+        let ai: &mut [f32; CHUNK_SIZE] = ai.try_into().expect("a row of CHUNK_SIZE");
+        for (&wr, cr) in wi.iter().zip(codes.chunks_exact(CHUNK_SIZE)) {
+            let cr: &[f32; CHUNK_SIZE] = cr.try_into().expect("a row of CHUNK_SIZE");
+            for t in 0..CHUNK_SIZE {
+                ai[t] += wr * cr[t];
+            }
+        }
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f")]
+unsafe fn product_avx512(w: &[f32], codes: &[f32], sub: usize, acc: &mut [f32]) {
+    product(w, codes, sub, acc)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn product_avx2(w: &[f32], codes: &[f32], sub: usize, acc: &mut [f32]) {
+    product(w, codes, sub, acc)
+}
+
+/// [`product`] at the widest vectors this CPU has.
+fn band_product(w: &[f32], codes: &[f32], sub: usize, acc: &mut [f32]) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::arch::is_x86_feature_detected!("avx512f") {
+            // SAFETY: the CPU has AVX-512F, checked just above.
+            return unsafe { product_avx512(w, codes, sub, acc) };
+        }
+        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
+        {
+            // SAFETY: the CPU has AVX2 and FMA, checked just above.
+            return unsafe { product_avx2(w, codes, sub, acc) };
+        }
+    }
+    product(w, codes, sub, acc)
+}
+
 /// Every query's logit against every key of `chunk`'s window, `q · k` with no
 /// temperature: `[n_kv_head][n_q][token_count]`. `queries` is
 /// `[n_kv_head][n_q][head_dim]`, in the dims K was stored in.
+///
+/// A band at a time: its codes as floats `[rank][token]` once, the query's
+/// weights `q_r · d_r / s` `[query][rank]` once, then one product of the two
+/// ([`band_product`]). A band with no direct path fills the same two from its
+/// decoded values, its weights the query over the outer scale.
 pub fn cold_key_logits(
     chunk: &ColdChunk<'_>,
     n_kv_head: usize,
@@ -122,6 +173,12 @@ pub fn cold_key_logits(
     let mut out = vec![0f32; n_kv_head * n_q * count];
     // The queries in palette order, `[palette][rank][query]`, reused per head.
     let mut laid = vec![0f32; head_dim * n_q];
+    // One band's codes `[rank][token]`, weights `[query][rank]`, and the
+    // queries' logits over the whole chunk `[query][token]`.
+    let mut codes = vec![0f32; sub * CHUNK_SIZE];
+    let mut w = vec![0f32; n_q * sub];
+    let mut acc = vec![0f32; n_q * CHUNK_SIZE];
+    let mut lifts = vec![0f32; n_q];
     for h in 0..n_kv_head {
         let columns = KBands::columns(chunk, h, head_dim);
         for (d, &c) in columns.iter().enumerate() {
@@ -129,7 +186,8 @@ pub fn cold_key_logits(
                 laid[c as usize * n_q + i] = queries[(h * n_q + i) * head_dim + d];
             }
         }
-        let head_out = &mut out[h * n_q * count..(h + 1) * n_q * count];
+        acc.fill(0.0);
+        lifts.fill(0.0);
         for p in 0..N_PALETTE {
             let b = h * N_PALETTE + p;
             let tag = ArenaFormatTag::from_u8(chunk.k_fmt[b]);
@@ -140,31 +198,40 @@ pub fn cold_key_logits(
                 Some(fmt) => {
                     let size = fmt.block_bytes();
                     for r in 0..sub {
-                        let (d, m, codes) = fmt.read(&bytes[r * size..(r + 1) * size]);
-                        let window = &codes[start..start + count];
+                        let (d, m, c) = fmt.read(&bytes[r * size..(r + 1) * size]);
+                        for (x, &code) in codes[r * CHUNK_SIZE..(r + 1) * CHUNK_SIZE]
+                            .iter_mut()
+                            .zip(&c)
+                        {
+                            *x = code as f32;
+                        }
                         for i in 0..n_q {
                             let q = q_band[r * n_q + i] * inv;
-                            let (w, lift) = (q * d, q * m);
-                            let row = &mut head_out[i * count..(i + 1) * count];
-                            for (x, &code) in row.iter_mut().zip(window) {
-                                *x += w * code as f32 + lift;
-                            }
+                            w[i * sub + r] = q * d;
+                            lifts[i] += q * m;
                         }
                     }
                 }
                 None => {
-                    // Token-major `[CHUNK_SIZE][sub]`.
+                    // Token-major `[CHUNK_SIZE][sub]`, laid rank-major.
                     let band = stored_band(bytes, tag, sub)?;
                     for r in 0..sub {
+                        for t in 0..CHUNK_SIZE {
+                            codes[r * CHUNK_SIZE + t] = band[t * sub + r];
+                        }
                         for i in 0..n_q {
-                            let q = q_band[r * n_q + i] * inv;
-                            let row = &mut head_out[i * count..(i + 1) * count];
-                            for (t, x) in row.iter_mut().enumerate() {
-                                *x += q * band[(start + t) * sub + r];
-                            }
+                            w[i * sub + r] = q_band[r * n_q + i] * inv;
                         }
                     }
                 }
+            }
+            band_product(&w, &codes, sub, &mut acc);
+        }
+        let head_out = &mut out[h * n_q * count..(h + 1) * n_q * count];
+        for i in 0..n_q {
+            let row = &acc[i * CHUNK_SIZE + start..i * CHUNK_SIZE + start + count];
+            for (x, &a) in head_out[i * count..(i + 1) * count].iter_mut().zip(row) {
+                *x = a + lifts[i];
             }
         }
     }
