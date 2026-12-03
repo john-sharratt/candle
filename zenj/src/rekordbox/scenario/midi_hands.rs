@@ -31,7 +31,7 @@ use super::target::{pick, Target};
 use crate::control::{Button, Control};
 use crate::deck::browser::Row;
 use crate::deck::display::TOP;
-use crate::deck::tree::{route, same_name, Route};
+use crate::deck::tree::{route, same_name, Item, Route};
 use crate::library::matching::same_song;
 use crate::next::Source;
 use crate::rekordbox::screen::drive::Fault;
@@ -256,6 +256,7 @@ impl<K: Keys> MidiHands<K> {
     /// shows there; a closed folder it is in opened on the way.
     fn reach_playlist(&mut self, source: Source, playlist: &str) -> Result<(), Fault> {
         let name = source.name();
+        let mut switched = false;
         for _ in 0..ROUNDS {
             let l = self.look(false)?;
             if !same_name(&l.place, name) {
@@ -275,6 +276,11 @@ impl<K: Keys> MidiHands<K> {
             };
             match way {
                 Route::At => return Ok(()),
+                Route::Missing if !switched => {
+                    switched = true;
+                    self.switch_tab(&tree)?;
+                    continue;
+                }
                 Route::Missing => return Err(Fault::NotFound(format!("\"{playlist}\" in {name}"))),
                 Route::Open => self.press(Button::BrowseForward)?,
                 Route::Move(by) => self.burst(by)?,
@@ -284,6 +290,26 @@ impl<K: Keys> MidiHands<K> {
         Err(Fault::NoEffect(format!(
             "\"{playlist}\" in {name}: not reached in {ROUNDS} bursts"
         )))
+    }
+
+    /// The other tab of a source whose tree, `tree`, holds one tab at a
+    /// time — Spotify's Your Library and Made to DJ: up past the tree's top,
+    /// else, when that shows no other, down past its end. The keys pass
+    /// from one tab to the other there, the cursor where that tab last had
+    /// it (BlackWorld, 2026-12-03). Nothing happens in a tree of one tab.
+    fn switch_tab(&mut self, tree: &Item) -> Result<(), Fault> {
+        let first = |t: &Item| t.children.first().map(|c| c.name.clone());
+        let shown = first(tree);
+        let rows = tree.rows();
+        // Row 0 is the source's own, never under the cursor.
+        let at = rows.iter().position(|r| r.selected()).unwrap_or(1) as i64;
+        let other = |n: &Look| n.tree.as_ref().is_some_and(|t| first(t) != shown);
+        self.burst(-at)?;
+        if self.shows(TREE_SHOWS_MS, false, &other)?.is_none() {
+            self.burst(rows.len() as i64 - 1)?;
+            self.shows(TREE_SHOWS_MS, false, &other)?;
+        }
+        Ok(())
     }
 
     /// From the tree's cursor on `playlist` into its list.
@@ -571,7 +597,7 @@ impl<K: Keys> Hands for MidiHands<K> {
 mod tests {
     use super::*;
     use crate::rekordbox::scenario::eyes::Blind;
-    use crate::rekordbox::scenario::fake_keys::Fake;
+    use crate::rekordbox::scenario::fake_keys::{row, Fake};
     use crate::rekordbox::scenario::load::ready_to_load;
     use crate::rekordbox::scenario::runner::run;
     use crate::rekordbox::scenario::target::parse;
@@ -704,6 +730,32 @@ mod tests {
                 "TIDAL/NYE Next/Anyma Solaris: no row of 2 holds \"Anyma Solaris\"".into()
             )
             .to_string()
+        );
+    }
+
+    /// **A playlist in the tab memory does not hold is reached through the
+    /// other**, as Spotify's Made to DJ behind Your Library: up past the
+    /// top, the tab's own cursor kept; and back again.
+    #[test]
+    fn the_other_tab_is_passed_into() {
+        let mut h = hands();
+        let made = vec![
+            ("Intro to DJ".to_string(), vec![row("Intro", "DJ")]),
+            ("Hip Hop".to_string(), vec![row("Lose Control", "Missy")]),
+            ("R&B".to_string(), vec![row("Pony", "Ginuwine")]),
+        ];
+        h.keys.tabs.insert(1, (made, 1));
+        let t = |s: &str| parse(s).unwrap();
+        let r = h.load_target(&t("Spotify/R&B/pony"), 1).unwrap();
+        assert_eq!(r.title, "Pony");
+        assert_eq!(deck(&h, 1), Some("Pony"));
+        let r = h.load_target(&t("Spotify/NYE Next/#0"), 2).unwrap();
+        assert_eq!(r.title, "The Pact");
+        assert_eq!(
+            h.load_target(&t("Spotify/Nowhere/#0"), 2)
+                .unwrap_err()
+                .to_string(),
+            Fault::NotFound("\"Nowhere\" in Spotify".into()).to_string()
         );
     }
 

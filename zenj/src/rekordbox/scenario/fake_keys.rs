@@ -6,6 +6,7 @@
 //! deck. Presses can be lost on their way, as MIDI messages are.
 
 use std::collections::HashMap;
+use std::mem;
 
 use super::keys::{Keys, Look};
 use crate::control::Button;
@@ -40,6 +41,11 @@ pub struct Fake {
     pub folders: Vec<String>,
     /// How often each folder was opened or closed.
     pub toggled: HashMap<String, u32>,
+    /// Each source's other tab, by the source: its playlists and its
+    /// cursor. Up past the tree's top or down past its end shows it, the
+    /// cursor where that tab last had it, as Spotify's Your Library and
+    /// Made to DJ do (BlackWorld, 2026-12-03).
+    pub tabs: HashMap<usize, (Vec<Playlist>, usize)>,
     /// Every press that arrived.
     pub pressed: Vec<Button>,
     presses: u32,
@@ -105,6 +111,7 @@ impl Fake {
             held: 0,
             folders: vec!["Your Library".into()],
             toggled: HashMap::new(),
+            tabs: HashMap::new(),
             pressed: Vec::new(),
             presses: 0,
         }
@@ -196,8 +203,22 @@ impl Fake {
                 up(&mut self.top, by, n)
             }
             (1, Button::BrowseUp | Button::BrowseDown) => {
-                let n = self.sources[self.top].1.len();
-                up(&mut self.item[self.top], by, n)
+                let s = self.top;
+                let n = self.sources[s].1.len();
+                let past = (by < 0 && self.item[s] == 0) || (by > 0 && self.item[s] + 1 == n);
+                match self.tabs.remove(&s) {
+                    Some((other, at)) if past => {
+                        let shown = mem::replace(&mut self.sources[s].1, other);
+                        self.tabs.insert(s, (shown, self.item[s]));
+                        self.item[s] = at;
+                    }
+                    kept => {
+                        if let Some(t) = kept {
+                            self.tabs.insert(s, t);
+                        }
+                        up(&mut self.item[s], by, n)
+                    }
+                }
             }
             (2, Button::BrowseUp | Button::BrowseDown) => {
                 let n = self.rows().len();
