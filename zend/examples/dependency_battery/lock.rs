@@ -173,6 +173,18 @@ pub async fn run(
     }
     if pass.check {
         println!("check: {mismatched} of {checked} sections scored otherwise than the host");
+        for (i, s) in v["spreads"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+        {
+            println!(
+                "spread, launch {i}'s first row, L15/L43/L47: device {} host {}",
+                s[0], s[1]
+            );
+        }
     }
     let (t1, t5, t10, mrr) = summary(&ranks);
     let n = ranks.len();

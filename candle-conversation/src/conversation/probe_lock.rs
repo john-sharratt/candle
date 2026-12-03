@@ -10,13 +10,14 @@
 //! section, and each answer file named is ranked among them. With
 //! [`LockOptions::check`], every section of each question's answer files and
 //! best files is scored again on the host ([`super::lock_check`]) from the
-//! launch's own spreads, and each score that differs is reported. Persists
-//! nothing.
+//! launch's own spreads, each score that differs is reported, and each
+//! launch's first row's spreads are measured on the host beside the kernel's.
+//! Persists nothing.
 
 use std::collections::HashSet;
 use std::time::Instant;
 
-use super::lock_check::reference_score;
+use super::lock_check::{host_spread, reference_score};
 use super::lock_ranking::{answer_rank, file_scores, kb_depth, kb_file_path, top_files};
 use super::*;
 use crate::persistence::streams::StreamDecl;
@@ -81,6 +82,14 @@ pub struct LockQuestionScore {
     pub mismatches: Vec<LockMismatch>,
 }
 
+/// One launch's first row's spread at each signed layer, as the kernel
+/// measured it and as the host does, with [`LockOptions::check`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpreadCheck {
+    pub device: [f32; 3],
+    pub host: [f32; 3],
+}
+
 /// What a lock-score pass found and cost.
 #[derive(Debug, Clone)]
 pub struct LockReport {
@@ -90,6 +99,8 @@ pub struct LockReport {
     pub pool_ms: f64,
     /// Each launch's own figures, its score arrays left out.
     pub launches: Vec<LockScores>,
+    /// Each launch's spread check, with [`LockOptions::check`].
+    pub spreads: Vec<SpreadCheck>,
 }
 
 impl ProbeCtx {
@@ -154,9 +165,17 @@ impl ProbeCtx {
         };
         let pool_ms = t_pool.elapsed().as_secs_f64() * 1e3;
         let path_refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+        // The pool's records on the host, read once for every launch's spread
+        // check.
+        let decoded: Vec<Vec<SigRecord>> = if opts.check {
+            pool.iter().map(|t| t.window.decode()).collect()
+        } else {
+            Vec::new()
+        };
 
         // The launches, each as many questions as fit.
         let mut launches: Vec<LockScores> = Vec::new();
+        let mut spreads: Vec<SpreadCheck> = Vec::new();
         let mut out: Vec<LockQuestionScore> = Vec::with_capacity(questions.len());
         let mut at = 0usize;
         while at < questions.len() {
@@ -183,6 +202,15 @@ impl ProbeCtx {
             let mut scores = replied(&rx)
                 .map_err(|_| ConversationError::SchedulerGone)?
                 .map_err(fail)?;
+            if opts.check {
+                let params = active_params().expect(
+                    "a lock check needs this process's signature parameters, published first",
+                );
+                spreads.push(SpreadCheck {
+                    device: [scores.sd[0], scores.sd[1], scores.sd[2]],
+                    host: host_spread(params, &captured[at].0[0], &decoded),
+                });
+            }
             let mut row_at = 0usize;
             for (k, qi) in (at..end).enumerate() {
                 let q = &questions[qi];
@@ -235,6 +263,7 @@ impl ProbeCtx {
             pool_files,
             pool_ms,
             launches,
+            spreads,
         })
     }
 }

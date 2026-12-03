@@ -7,10 +7,41 @@
 //! times the probe's and the record's scales for that head, the heads added
 //! ([`scaled`]). Given the kernel's spreads, every later step is integer
 //! arithmetic, so a score that differs by one level is a fault, not rounding.
+//!
+//! The spreads themselves are checked apart ([`host_spread`]): one row's
+//! standard deviation at each layer over the whole pool, measured on the host,
+//! beside the kernel's. A spread the kernel overstates shrinks every level and
+//! drops locks below θ while every score still agrees with the reference.
+
+use rayon::prelude::*;
 
 use crate::provenance::sig_v2::dot::scaled;
-use crate::provenance::sig_v2::lock_score::{section_score, THETA};
+use crate::provenance::sig_v2::lock_score::{section_score, RowStats, THETA};
 use crate::provenance::sig_v2::{ProbeRows, SigParams, SigRecord, SIG_LAYERS};
+
+/// `row`'s spread at each signed layer over every record of `pool`, as
+/// [`RowStats::mean_sd`] measures it.
+pub fn host_spread(params: &SigParams, row: &ProbeRows, pool: &[Vec<SigRecord>]) -> [f32; 3] {
+    let empty = || [RowStats::default(); SIG_LAYERS];
+    let stats = pool
+        .par_iter()
+        .map(|recs| {
+            let mut s = empty();
+            for rec in recs {
+                for (l, st) in s.iter_mut().enumerate() {
+                    st.add(scaled(params, row, rec, l));
+                }
+            }
+            s
+        })
+        .reduce(empty, |mut a, b| {
+            for (x, y) in a.iter_mut().zip(&b) {
+                x.merge(y);
+            }
+            a
+        });
+    stats.map(|s| s.mean_sd().1)
+}
 
 /// The score of `recs`, one section's records, for a question of `rows`,
 /// levelled by `sd` — the kernel's spreads for these rows, `[row × 3 +
@@ -42,6 +73,8 @@ pub fn reference_score(
 
 #[cfg(test)]
 mod tests {
+    use std::slice;
+
     use super::*;
     use crate::provenance::sig_v2::models::qwen4exp;
     use crate::provenance::sig_v2::record::LEVELS_AT;
@@ -84,6 +117,26 @@ mod tests {
         let reversed = reference_score(&params, &rows, &backwards, &sd);
         assert!(forward > 0, "the question's own order locks");
         assert_eq!(reversed, 0, "reversed, the lock is on the anti-diagonal");
+    }
+
+    /// **A row's spread is its readings' over the whole pool**, split however
+    /// the pool's sections are: one section of four records against the same
+    /// four split two and two.
+    #[test]
+    fn a_rows_spread_is_over_the_whole_pool() {
+        let params = qwen4exp::params();
+        let recs: Vec<SigRecord> = (0..4).map(record).collect();
+        let row = stored_rows(&params, &record(99));
+        let whole = host_spread(&params, &row, slice::from_ref(&recs));
+        let split = host_spread(&params, &row, &[recs[..2].to_vec(), recs[2..].to_vec()]);
+        let mut want = [RowStats::default(); SIG_LAYERS];
+        for rec in &recs {
+            for (l, st) in want.iter_mut().enumerate() {
+                st.add(scaled(&params, &row, rec, l));
+            }
+        }
+        assert_eq!(whole, want.map(|s| s.mean_sd().1));
+        assert_eq!(split, whole);
     }
 
     /// **A section shorter than the filter scores nothing.**

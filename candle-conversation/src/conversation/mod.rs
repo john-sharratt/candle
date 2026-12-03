@@ -308,7 +308,9 @@ mod tests_windowing;
 pub use fork_source::ForkSource;
 pub use merge_record::{MergeRecord, MERGING_KEY};
 pub use probe_assembly::*;
-pub use probe_lock::{LockMismatch, LockOptions, LockQuestion, LockQuestionScore, LockReport};
+pub use probe_lock::{
+    LockMismatch, LockOptions, LockQuestion, LockQuestionScore, LockReport, SpreadCheck,
+};
 pub(crate) use sequence_construction::*;
 pub use sequence_ingest::*;
 use sequence_lifecycle::*;

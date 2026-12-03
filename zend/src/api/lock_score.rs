@@ -102,6 +102,9 @@ pub struct LockScoreView {
     pub pool_files: usize,
     pub pool_ms: f64,
     pub launches: Vec<LockLaunchView>,
+    /// Each launch's first row's spread at each signed layer, the kernel's
+    /// and the host's, with `check`: `(device, host)`.
+    pub spreads: Vec<([f32; 3], [f32; 3])>,
 }
 
 pub async fn lock_score(

@@ -44,6 +44,7 @@ fn failed(error: String) -> LockScoreView {
         pool_files: 0,
         pool_ms: 0.0,
         launches: Vec::new(),
+        spreads: Vec::new(),
     }
 }
 
@@ -121,6 +122,11 @@ fn view(report: LockReport) -> LockScoreView {
                 kernel_ms: l.kernel_ms,
                 sd: l.sd,
             })
+            .collect(),
+        spreads: report
+            .spreads
+            .into_iter()
+            .map(|s| (s.device, s.host))
             .collect(),
     }
 }

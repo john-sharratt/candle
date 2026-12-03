@@ -152,7 +152,7 @@ pub use conversation::{
     is_shared_stream_name, AskScope, Carried, ChainRound, Changes, ForkSource, GlueMarkers,
     Linking, LockMismatch, LockOptions, LockQuestion, LockQuestionScore, LockReport, MemberSpec,
     MembersPrefix, MergeRecord, Merged, PieceKind, Probed, PromptDump, PromptPiece, RecordedChain,
-    RecordedMember, SealAs, SealedMember, SectionRef, SectionState, Sequence, Sharing,
+    RecordedMember, SealAs, SealedMember, SectionRef, SectionState, Sequence, Sharing, SpreadCheck,
     UnsealedAsker, Want, MERGING_KEY,
 };
 pub use engine::{
