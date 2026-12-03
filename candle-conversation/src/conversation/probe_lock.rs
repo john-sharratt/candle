@@ -10,7 +10,7 @@
 
 use std::time::Instant;
 
-use super::lock_ranking::{answer_rank, file_scores, kb_file_path, top_files};
+use super::lock_ranking::{answer_rank, file_scores, kb_depth, kb_file_path, top_files};
 use super::*;
 use crate::persistence::streams::StreamDecl;
 use crate::provenance::gallery_arena::{
@@ -58,14 +58,17 @@ pub struct LockReport {
 
 impl ProbeCtx {
     /// Score `questions` by the phase lock against every file section of the
-    /// knowledge base, `top` best files reported a question. Questions go in
-    /// launches of at most [`LOCK_LAUNCH_ROWS`] rows; one longer than
-    /// [`LOCK_QUESTION_ROWS`] is refused before anything is scored.
+    /// knowledge base — those of files no deeper than `max_depth` below their
+    /// repository, when it is given — `top` best files reported a question.
+    /// Questions go in launches of at most [`LOCK_LAUNCH_ROWS`] rows; one
+    /// longer than [`LOCK_QUESTION_ROWS`] is refused before anything is
+    /// scored.
     pub fn lock_score(
         &self,
         questions: &[LockQuestion],
         decode: usize,
         top: usize,
+        max_depth: Option<usize>,
     ) -> crate::Result<LockReport> {
         let fail = |m: String| ConversationError::Model(candle::Error::Msg(m));
         // The questions, captured.
@@ -103,6 +106,9 @@ impl ProbeCtx {
                         return None;
                     };
                     let path = kb_file_path(&d.debug_name)?.to_string();
+                    if max_depth.is_some_and(|m| kb_depth(&path) > m) {
+                        return None;
+                    }
                     let window = view.wide_sig_window(sid)?;
                     Some((HeldLockTurn { sid, window }, path))
                 })

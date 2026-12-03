@@ -184,6 +184,9 @@ enum Cmd {
         /// Best files reported a question.
         #[arg(long, default_value_t = 10)]
         top: usize,
+        /// Pool only the files no deeper than this below their repository.
+        #[arg(long)]
+        max_depth: Option<usize>,
         #[arg(long)]
         out: PathBuf,
         /// Score only these question ids.
@@ -379,6 +382,7 @@ async fn main() -> anyhow::Result<()> {
             admin_provider,
             admin_email,
             top,
+            max_depth,
             out,
             only,
         } => {
@@ -402,6 +406,7 @@ async fn main() -> anyhow::Result<()> {
                 &admin,
                 &questions,
                 top,
+                max_depth,
                 &out,
             )
             .await

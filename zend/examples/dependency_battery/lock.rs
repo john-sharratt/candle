@@ -59,6 +59,7 @@ pub async fn run(
     admin: &Admin,
     questions: &[Question],
     top: usize,
+    max_depth: Option<usize>,
     out: &Path,
 ) -> anyhow::Result<()> {
     let body = json!({
@@ -68,6 +69,7 @@ pub async fn run(
             "answers": q.files.iter().map(|f| kb_path(f)).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "top": top,
+        "max_depth": max_depth,
     });
     let resp = Client::builder()
         .timeout(PASS_TIMEOUT)

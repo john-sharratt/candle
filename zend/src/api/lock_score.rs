@@ -33,6 +33,11 @@ pub struct LockScoreReq {
     /// Best files reported a question.
     #[serde(default = "ten")]
     pub top: usize,
+    /// Pool only the files no deeper than this below their repository, as
+    /// the ingest's `max_depth` counts it; the whole knowledge base when
+    /// absent.
+    #[serde(default)]
+    pub max_depth: Option<usize>,
 }
 
 fn one() -> usize {

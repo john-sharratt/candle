@@ -20,7 +20,7 @@ impl ZendSession {
             })
             .collect();
         let ctx = { state.base_conv.probe_ctx() };
-        let scored = ctx.lock_score(&questions, req.decode.max(1), req.top);
+        let scored = ctx.lock_score(&questions, req.decode.max(1), req.top, req.max_depth);
         Some(match scored {
             Ok(report) => view(report),
             Err(e) => {

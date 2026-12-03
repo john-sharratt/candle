@@ -12,6 +12,13 @@ pub fn kb_file_path(debug_name: &str) -> Option<&str> {
     name.split(['@', '#']).next()
 }
 
+/// A knowledge-base path's depth below its repository, as the ingest's
+/// `max_depth` counts it: a repository's root file is 1, a file one folder
+/// below it 2.
+pub fn kb_depth(path: &str) -> usize {
+    path.split('/').count().saturating_sub(1)
+}
+
 /// Each file's best score among its sections: `paths[t]` is turn `t`'s file,
 /// `scores[t]` its score.
 pub fn file_scores<'a>(paths: &[&'a str], scores: &[u32]) -> BTreeMap<&'a str, u32> {
@@ -57,6 +64,13 @@ mod tests {
             Some("yenbot/Cargo.toml")
         );
         assert_eq!(kb_file_path("system/prompt"), None);
+    }
+
+    #[test]
+    fn a_paths_depth_is_counted_below_its_repository() {
+        assert_eq!(kb_depth("candle/Cargo.toml"), 1);
+        assert_eq!(kb_depth("candle/docs/a.md"), 2);
+        assert_eq!(kb_depth("battle-cities/crates/sim/src/lib.rs"), 4);
     }
 
     /// **A file takes its best section; an answer ranks behind the files
