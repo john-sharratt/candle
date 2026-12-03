@@ -9,13 +9,15 @@
 //! the deck reader's globals are found in each release ([`binary`]), its
 //! window pictured ([`shot`]), its screen read and clicked for what neither
 //! MIDI nor its memory reaches ([`screen`]), and its preferences set while it
-//! is closed ([`settings`]).
+//! is closed ([`settings`]); one routine at a time on its keys and screen
+//! ([`hands_lock`]).
 
 pub mod analysis;
 pub mod anlz;
 pub mod binary;
 pub mod collection;
 pub mod control;
+pub mod hands_lock;
 pub mod mapping;
 pub mod masterdb;
 pub mod process;

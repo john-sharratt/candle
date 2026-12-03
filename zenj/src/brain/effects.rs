@@ -19,6 +19,7 @@ use crate::conductor::Command;
 use crate::deck::browser::{Browser, Vtables};
 use crate::music::Profile;
 use crate::next::{Next, Source};
+use crate::rekordbox::hands_lock::{take, WAIT};
 use crate::rekordbox::scenario::eyes::Memory;
 use crate::rekordbox::scenario::goal::Song;
 use crate::rekordbox::scenario::inventory::Inventory;
@@ -76,6 +77,8 @@ pub struct World {
     pub inventory: Arc<Mutex<Inventory>>,
     /// Where the inventory is kept.
     pub inventory_path: PathBuf,
+    /// The state folder rekordbox's hands are locked in (`hands_lock`).
+    pub hands: PathBuf,
 }
 
 impl World {
@@ -94,18 +97,21 @@ impl World {
         Ok(MidiHands::new(LiveKeys::open(vt, press)?, inventory))
     }
 
-    /// `work` done with the browse keys on the blocking pool, the inventory
-    /// kept after it.
+    /// `work`, named `who`, done with the browse keys on the blocking pool
+    /// while it holds rekordbox's hands, the inventory kept after it.
     fn with_keys(
         &self,
+        who: &'static str,
         done: Done,
         work: impl FnOnce(&mut MidiHands<LiveKeys>) -> Result<String, String> + Send + 'static,
     ) {
         let (vt, commands) = (self.keys.clone(), self.commands.clone());
         let (inventory, path) = (self.inventory.clone(), self.inventory_path.clone());
+        let hands = self.hands.clone();
         tokio::task::spawn_blocking(move || {
-            let worked =
-                World::midi(vt, commands, inventory.clone()).and_then(|mut h| work(&mut h));
+            let worked = take(&hands, who, WAIT).and_then(|_held| {
+                World::midi(vt, commands, inventory.clone()).and_then(|mut h| work(&mut h))
+            });
             keep(&inventory, &path);
             done(worked);
         });
@@ -141,7 +147,12 @@ impl Effects for World {
         };
         let (vt, commands) = (self.keys.clone(), self.commands.clone());
         let (inventory, path) = (self.inventory.clone(), self.inventory_path.clone());
+        let hands = self.hands.clone();
         tokio::task::spawn_blocking(move || {
+            let _held = match take(&hands, "the night's browser", WAIT) {
+                Ok(h) => h,
+                Err(e) => return done(Err(e)),
+            };
             let mut screen = ScreenHands {
                 drive: Drive::new(Screen::new(exe)),
             };
@@ -160,7 +171,7 @@ impl Effects for World {
     }
 
     fn load(&self, target: Target, deck: u8, done: Done) {
-        self.with_keys(done, move |h| {
+        self.with_keys("a load", done, move |h| {
             let row = h.load_target(&target, deck).map_err(|f| f.to_string())?;
             Ok(format!(
                 "{target} to deck {deck}: {} — {}",
@@ -170,7 +181,7 @@ impl Effects for World {
     }
 
     fn survey(&self, source: Source, done: Done) {
-        self.with_keys(done, move |h| {
+        self.with_keys("a survey", done, move |h| {
             let read = h.survey(source).map_err(|f| f.to_string())?;
             Ok(surveyed(source, &read))
         });

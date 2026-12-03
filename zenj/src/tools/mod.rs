@@ -46,6 +46,7 @@ pub mod sfx;
 pub mod survey;
 
 use std::net::IpAddr;
+use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
 
 use arc_swap::ArcSwap;
@@ -156,6 +157,8 @@ pub struct Dj {
     pub store: Arc<SealedStore>,
     /// What rekordbox's browser holds, as the MIDI hands have read it.
     pub inventory: Arc<Mutex<Inventory>>,
+    /// The state folder rekordbox's hands are locked in (`hands_lock`).
+    pub hands: PathBuf,
 }
 
 impl Dj {
@@ -324,6 +327,7 @@ pub mod fixture {
                 people: vec![("john@example.com".into(), "john".into())],
                 store: Arc::new(SealedStore),
                 inventory: Arc::default(),
+                hands: tempfile::tempdir().unwrap().keep(),
             },
             rx,
         )

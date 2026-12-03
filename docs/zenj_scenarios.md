@@ -113,7 +113,7 @@ run yet; *not built* means no code meets it; *none yet* that code meets it with 
 | 57 | a click or key that does nothing | tried again; never more than a bound | `drive::tests::a_click_that_does_not_take_is_made_again`, `clicks_that_never_take_are_a_fault`, `scenario::midi_hands::lost_presses_are_pressed_again` | 2026-12-03: lost presses pressed again in surveys |
 | 58 | a dialog mid-routine | the command stops and says it | `drive::tests::a_dialog_mid_way_stops_the_command`, `scenario::load::a_browser_left_elsewhere_and_a_dialog_mid_way` | fake only |
 | 59 | rekordbox crashes mid-routine | — | not built | not built |
-| 60 | two routines at once | — | not built | not built |
+| 60 | two routines at once | `hands_lock`: an exclusive lock on `hands.lock` in the state folder, taken by every load, survey, browser preparation, `zenj browse` and screen act that works the screen; the second waits 30 s, then is refused naming the first; a crashed holder's lock goes with its process | `hands_lock::a_second_routine_waits_then_is_refused_naming_the_first`, `hands_let_go_are_taken_by_one_waiting`, `tools::screen::only_an_act_that_works_the_screen_holds_the_hands` | fake only |
 | 61 | a person on the FLX4 or the mouse | the conductor lets a touched control go | `hands::a_touch_takes_back_a_control_or_the_mixer`, `conductor::runner::a_taken_control_is_left_alone` | fake only |
 | 62 | a rekordbox update moves things | globals found by their code; classes by name | `binary::locate::a_new_release_is_found_by_its_code`, `binary::classes::classes_are_found_by_name` | fake only |
 | 63 | speed | every browse step timed | — | 2026-12-03: an open playlist load 2.2 s; across tabs 11.4 s |

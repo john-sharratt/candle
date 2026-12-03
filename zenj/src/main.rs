@@ -98,6 +98,7 @@ use zenj::rekordbox::binary::sign::sign_block;
 use zenj::rekordbox::binary::{offsets_for, Pe};
 use zenj::rekordbox::collection::Collection;
 use zenj::rekordbox::control::{put_in, Rekordbox};
+use zenj::rekordbox::hands_lock;
 use zenj::rekordbox::mapping::{self, Mapping};
 use zenj::rekordbox::masterdb::{contents, decrypt_to};
 use zenj::rekordbox::process::running;
@@ -434,6 +435,8 @@ fn browse(config: &Config, steps: &[String]) -> anyhow::Result<()> {
         .collect::<anyhow::Result<Vec<_>>>()?;
     let vt = browser_vtables(&executable(config)?)
         .ok_or_else(|| anyhow!("rekordbox's executable names no browser classes"))?;
+    let _held =
+        hands_lock::take(&config.state, "zenj browse", hands_lock::WAIT).map_err(|e| anyhow!(e))?;
     let map = Map::load(&config.midi.hands).map_err(|e| anyhow!(e))?;
     let mut out = Out::open(&service::send_name(&map.port)).map_err(|e| anyhow!(e))?;
     let press: Press = Box::new(move |b| {
@@ -627,7 +630,7 @@ fn browser_watch(
 /// its text said and its picture written beside the state.
 fn screen_act(config: &Config, args: &str) -> anyhow::Result<()> {
     let args: serde_json::Value = serde_json::from_str(args).context("the arguments' JSON")?;
-    let answer = screen::act(EXE, &args).map_err(|e| anyhow!(e))?;
+    let answer = screen::act_holding(EXE, &config.state, &args).map_err(|e| anyhow!(e))?;
     println!("{}", answer.text);
     if let Some(png) = answer.png {
         let path = config.state.join("screen.png");
@@ -1779,6 +1782,7 @@ async fn serve(
             commands,
             inventory: inventory.clone(),
             inventory_path: config.inventory_path(),
+            hands: config.state.clone(),
         }),
         browser,
         stocked: Arc::new(Mutex::new(None)),
@@ -1901,6 +1905,7 @@ async fn serve(
             .collect(),
         store: Arc::new(SealedStore),
         inventory,
+        hands: config.state.clone(),
     });
     let app = router(dj, config.trusted_gateways.clone().into());
     let listener = TcpListener::bind(&config.bind)
