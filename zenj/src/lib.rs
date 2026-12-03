@@ -54,6 +54,7 @@ pub mod presence;
 pub mod rekordbox;
 pub mod room;
 pub mod screens;
+pub mod sim;
 pub mod spotify;
 pub mod tidal;
 pub mod tools;
