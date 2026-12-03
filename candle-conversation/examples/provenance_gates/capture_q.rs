@@ -17,7 +17,7 @@ use candle_conversation::REPROJECT_MAX_PROBE_TOKENS;
 use serde_json::json;
 
 use crate::battery::read_questions;
-use crate::daemon::{Daemon, ADMIN_HEADERS};
+use crate::daemon::Daemon;
 
 pub fn run(batteries: &[&Path], limit: usize, dir: &Path, daemon: &Daemon) -> anyhow::Result<()> {
     fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
@@ -32,7 +32,7 @@ pub fn run(batteries: &[&Path], limit: usize, dir: &Path, daemon: &Daemon) -> an
             .post(&format!("{}/v1/substrate/zend/probe-q", daemon.url))
             .set("x-tokera-node", &daemon.node)
             .set("content-type", "application/json");
-        for (k, v) in ADMIN_HEADERS {
+        for (k, v) in daemon.admin_headers() {
             req = req.set(k, v);
         }
         let body = json!({ "text": q.question, "decode": REPROJECT_MAX_PROBE_TOKENS });

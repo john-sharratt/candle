@@ -30,7 +30,8 @@
 //!
 //! Run, from the repository root:
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
-//!     capture-q <dir> <questions.yaml> [limit] --daemon <url> --node <hex>
+//!     capture-q <dir> <questions.yaml> [limit] --daemon <url> --node <hex> \
+//!     --admin-sub <google:email> --admin-email <email>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     q-stats [dir]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
@@ -78,35 +79,36 @@ use daemon::Daemon;
 /// Where the captures are kept, from the repository root.
 const CAPTURED: &str = "target/provenance-sample/captured-q";
 
-/// `args` less `--daemon <url>` and `--node <hex>`, and the daemon they name
-/// when both are given.
+/// `args` less `--daemon <url>`, `--node <hex>`, `--admin-sub <sub>` and
+/// `--admin-email <email>`, and the daemon they name when all four are given.
 fn split_daemon(args: Vec<String>) -> anyhow::Result<(Vec<String>, Option<Daemon>)> {
-    let (mut url, mut node, mut rest) = (None, None, Vec::new());
+    let (mut url, mut node, mut sub, mut email, mut rest) = (None, None, None, None, Vec::new());
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
-        match a.as_str() {
-            "--daemon" => {
-                url = Some(
-                    it.next()
-                        .ok_or_else(|| anyhow::anyhow!("--daemon needs a url"))?,
-                )
+        let slot = match a.as_str() {
+            "--daemon" => &mut url,
+            "--node" => &mut node,
+            "--admin-sub" => &mut sub,
+            "--admin-email" => &mut email,
+            _ => {
+                rest.push(a);
+                continue;
             }
-            "--node" => {
-                node = Some(
-                    it.next()
-                        .ok_or_else(|| anyhow::anyhow!("--node needs a member"))?,
-                )
-            }
-            _ => rest.push(a),
-        }
+        };
+        *slot = Some(
+            it.next()
+                .ok_or_else(|| anyhow::anyhow!("{a} needs a value"))?,
+        );
     }
-    let daemon = match (url, node) {
-        (Some(url), Some(node)) => Some(Daemon {
+    let daemon = match (url, node, sub, email) {
+        (Some(url), Some(node), Some(admin_sub), Some(admin_email)) => Some(Daemon {
             url: url.trim_end_matches('/').to_string(),
             node,
+            admin_sub,
+            admin_email,
         }),
-        (None, None) => None,
-        _ => anyhow::bail!("--daemon and --node go together"),
+        (None, None, None, None) => None,
+        _ => anyhow::bail!("--daemon, --node, --admin-sub and --admin-email go together"),
     };
     Ok((rest, daemon))
 }
@@ -205,7 +207,8 @@ mod tests {
     fn the_daemon_flags_come_out_of_the_arguments_anywhere() {
         let args = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
         let (rest, daemon) = split_daemon(args(
-            "capture-q --daemon http://h:8081/ dir q.yaml --node 00ab",
+            "capture-q --daemon http://h:8081/ dir q.yaml --node 00ab \
+             --admin-sub google:a@b.c --admin-email a@b.c",
         ))
         .unwrap();
         assert_eq!(rest, args("capture-q dir q.yaml"));
@@ -214,7 +217,19 @@ mod tests {
             (daemon.url.as_str(), daemon.node.as_str()),
             ("http://h:8081", "00ab")
         );
+        assert_eq!(
+            daemon.admin_headers(),
+            [
+                ("x-tokera-user", "google:a@b.c"),
+                ("x-tokera-provider", "google"),
+                ("x-tokera-email", "a@b.c"),
+            ]
+        );
         assert!(split_daemon(args("q-stats")).unwrap().1.is_none());
         assert!(split_daemon(args("q-stats --node 00ab")).is_err());
+        assert!(
+            split_daemon(args("q-stats --daemon http://h --node 00ab")).is_err(),
+            "no admin, no daemon"
+        );
     }
 }
