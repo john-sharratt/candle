@@ -38,6 +38,8 @@ const TITLE_INSET: i32 = 12;
 const TITLE_ABOVE: (i32, i32) = (15, 32);
 /// Words this close in height are on one row.
 const ROW_SLACK: i32 = 5;
+/// The most scraps a tree item's picture is read as before its name.
+const SCRAPS: usize = 2;
 
 /// `s` as names are compared: lower case, letters and digits alone.
 pub fn plain(s: &str) -> String {
@@ -276,7 +278,11 @@ impl Browser {
 
     /// The tree line that is `name` alone — a source's root, `▼ Spotify`
     /// read as `V Spotify`, counted as its name — or else holds it as a
-    /// whole line, top to bottom.
+    /// whole line, top to bottom. Failing that, a line that is `name` after
+    /// a scrap or two its picture was read as (`V-' Yen 2019`, `E Makes It
+    /// Wetter` on BlackWorld, 2026-12-03): a scrap is a word of one
+    /// character, or one holding what is no letter or digit — never a word,
+    /// so `My Collection` is not `Collection`.
     pub fn item(&self, name: &str) -> Option<&Line> {
         let want = plain(name);
         let bare = |l: &Line| {
@@ -289,7 +295,22 @@ impl Browser {
                 .unwrap_or(t);
             plain(t)
         };
-        self.tree.iter().find(|l| bare(l) == want)
+        let scrap = |w: &Word| {
+            let t = w.text.trim();
+            t.chars().count() == 1 || t.chars().any(|c| !c.is_alphanumeric())
+        };
+        let after_scraps = |l: &Line| {
+            (1..=SCRAPS.min(l.words.len().saturating_sub(1))).any(|k| {
+                l.words[..k].iter().all(scrap) && {
+                    let rest: Vec<&str> = l.words[k..].iter().map(|w| w.text.as_str()).collect();
+                    plain(&rest.join(" ")) == want
+                }
+            })
+        };
+        let tree = || self.tree.iter();
+        tree()
+            .find(|l| bare(l) == want)
+            .or_else(|| tree().find(|l| after_scraps(l)))
     }
 
     /// The open list's name and how many tracks it says it holds, from its
@@ -439,6 +460,40 @@ mod tests {
         assert_eq!(b.item("Spotify").map(|l| l.at.y), Some(625));
         assert!(b.item("Collection").is_none());
         assert_eq!(b.item("my collection").map(|l| l.at.y), Some(675));
+    }
+
+    /// **A playlist's picture read before its name is passed over** (D29):
+    /// Spotify's Your Library on BlackWorld, 2026-12-03 — `V-' Yen 2019`
+    /// and `E Makes It Wetter` are Yen 2019 and Makes It Wetter; a word is
+    /// never a scrap, and a whole line is found first.
+    #[test]
+    fn a_pictures_scraps_before_a_name_are_passed_over() {
+        let b = Browser {
+            tree: vec![
+                line(&[
+                    ("V-'", 135, 1044, 14),
+                    ("Yen", 160, 1044, 24),
+                    ("2019", 189, 1044, 30),
+                ]),
+                line(&[
+                    ("E", 138, 877, 8),
+                    ("Makes", 160, 877, 40),
+                    ("It", 205, 877, 10),
+                    ("Wetter", 220, 877, 40),
+                ]),
+                line(&[("A", 140, 900, 8), ("Song", 160, 900, 30)]),
+                line(&[("Song", 160, 920, 30)]),
+            ],
+            ..Browser::default()
+        };
+        assert_eq!(b.item("Yen 2019").map(|l| l.at.y), Some(1044));
+        assert_eq!(b.item("Makes It Wetter").map(|l| l.at.y), Some(877));
+        assert_eq!(
+            b.item("Song").map(|l| l.at.y),
+            Some(920),
+            "the whole line first"
+        );
+        assert!(b.item("2019").is_none(), "Yen is a word, not a scrap");
     }
 
     /// **The list begins at its title when `#` is not read**: TIDAL on
