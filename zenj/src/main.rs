@@ -9,6 +9,7 @@
 //! | `zenj library sync` | taste → TIDAL → crates, ahead of the night |
 //! | `zenj library analyse` | rekordbox's analysis into the library, once it has analysed the crates |
 //! | `zenj library tag` | what Zen knows of each track: singalong, classic, its year |
+//! | `zenj library playlists <person>` | every playlist of theirs with every track in it, a line each |
 //! | `zenj midi monitor` | each FLX4 message as the map names it, to check the map on the wire |
 //! | `zenj midi port` | make the virtual controller's port, list the ports MIDI 1.0 applications see, and hold it until standard input closes |
 //! | `zenj midi send <control> [at]` | send one control into the virtual controller's port |
@@ -111,6 +112,8 @@ use zenj::rekordbox::scenario::target::{self, Target};
 use zenj::room::capture;
 use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::{Screens, Shared};
+use zenj::spotify::export::read_dir as read_export;
+use zenj::spotify::listing;
 use zenj::spotify::{Decks, Spotify, Watch};
 use zenj::stereo::run::{say, Stereo};
 use zenj::tidal::decks::Decks as TidalDecks;
@@ -283,6 +286,11 @@ enum LibraryCmd {
     Rows {
         words: String,
     },
+    /// Every playlist of `person`'s, with every track in it, printed: from
+    /// the API, then from their export the playlists the API did not give.
+    Playlists {
+        person: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -323,8 +331,12 @@ fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let config = Config::load(&args.config).map_err(|e| anyhow!(e))?;
     std::fs::create_dir_all(&config.state).with_context(|| config.state.display().to_string())?;
-    // The watchdog logs nothing of its own: the zenj it runs does.
-    if !matches!(args.command, Some(Cmd::Watch)) {
+    // The watchdog logs nothing of its own: the zenj it runs does. A
+    // playlists listing runs beside the night's zenj and leaves its log alone.
+    if !matches!(
+        args.command,
+        Some(Cmd::Watch) | Some(Cmd::Library(LibraryCmd::Playlists { .. }))
+    ) {
         logging(&config.state);
     }
     match args.command {
@@ -335,6 +347,9 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Library(LibraryCmd::Analyse)) => runtime()?.block_on(analyse_library(&config)),
         Some(Cmd::Library(LibraryCmd::Tag)) => runtime()?.block_on(tag(&config)),
         Some(Cmd::Library(LibraryCmd::Rows { words })) => library_rows(&config, &words),
+        Some(Cmd::Library(LibraryCmd::Playlists { person })) => {
+            runtime()?.block_on(playlists(&config, &person))
+        }
         Some(Cmd::Midi(MidiCmd::Monitor)) => monitor(&config),
         Some(Cmd::Midi(MidiCmd::Port)) => port(&config),
         Some(Cmd::Midi(MidiCmd::Send { control, at })) => send(&config, &control, at),
@@ -1035,6 +1050,29 @@ async fn sign_in(config: &Config, name: &str) -> anyhow::Result<()> {
         .await
         .map_err(|e| anyhow!(e))?;
     println!("Signed in as {name}.");
+    Ok(())
+}
+
+/// `zenj library playlists <person>`: every playlist of theirs with every
+/// track in it, a line each (`spotify::listing::lines`).
+async fn playlists(config: &Config, person: &str) -> anyhow::Result<()> {
+    let spotify = Spotify::new(account(config, &Config::spotify_account(person))?);
+    let mut lists = listing::read(&spotify).await.map_err(|e| anyhow!(e))?;
+    let export = config
+        .people
+        .iter()
+        .find(|p| p.name == person)
+        .and_then(|p| p.export.clone())
+        .filter(|d| d.is_dir());
+    if let Some(dir) = export {
+        let taste = read_export(&dir).map_err(|e| anyhow!(e))?;
+        let more = listing::from_export(&taste, &lists);
+        lists.extend(more);
+    }
+    let mut out = io::stdout().lock();
+    for line in listing::lines(&lists) {
+        writeln!(out, "{line}")?;
+    }
     Ok(())
 }
 
