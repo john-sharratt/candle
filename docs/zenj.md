@@ -759,16 +759,17 @@ a fault naming what was missing — never a click on a guess:
 |---|---|---|
 | `ready` | rekordbox up, no dialog in front | the main window titled `rekordbox` (not the splash's `welcom`), no other window but tooltips (`dialogs`, from Windows' window list, no picture read) |
 | `dismiss` | every dialog closed: Escape, else a button that cancels or confirms (OK, Close, Cancel, Later, Not now, Skip, No — a line of its own) | the dialog gone; one whose only way out is `Exit` is left and said, since that quits rekordbox |
-| `source` | the browser on Spotify or TIDAL | the tree's root reads the source (`▼ Spotify` read as `V Spotify` counts); found by clicking the source strip's icons in turn — the longest run at one pitch down the browser's left edge — and remembered; a root beside `Log in` is the source signed out — the strip between root and list read again on its own when a whole look misses the small boxed button |
-| `open` | a playlist open: Spotify → Your Library → it; TIDAL → My Collection → Playlists → it | each folder opened by selecting it and the right arrow, the tree scrolled to a name not showing; the list's title `NAME (N Tracks)` |
-| `refresh` | a playlist read again from the service | its folder opened, then it again — a streaming list is fetched as it is opened; the two buttons beside a source's root are its account's, and the circular one asks to log in with another account, so neither is clicked |
+| `source` | the browser on Spotify or TIDAL | Spotify by its tabs — `Your Library`, `Made to DJ`, `Recents` across the top in place of a root, two of them read at one height, since the selected one is drawn white on blue and a reading has no word of it (BlackWorld, 2026-12-03); TIDAL by its tree's root (`▼ Tidal` read as `V Tidal` counts), the tree scrolled to its top first, as rekordbox keeps each source scrolled where it was left. Found by clicking the source strip's icons in turn — the longest run at one pitch down the browser's left edge — and remembered; a root beside `Log in` is the source signed out — the strip between root and list read again on its own when a whole look misses the small boxed button |
+| `open` | a playlist open: Spotify → its Your Library tab → it; TIDAL → My Collection → Playlists → it | Spotify's tab clicked where it is read, or placed by the pitch of the two read; each TIDAL folder opened by selecting it and the right arrow; the tree scrolled to a name not showing; the list's title `NAME (N Tracks)` |
+| `refresh` | a playlist read again from the service | left — for its folder, or Spotify's Made to DJ tab — and opened again: a streaming list is fetched as it is opened; the two buttons beside a source's root are its account's, and the circular one asks to log in with another account, so neither is clicked |
 | `rows`, `select` | the open list's rows; one selected by title and artist | rows parsed under the column headers, the list told from the tree by the headers no tree item is named (`#`, `Preview`, `Artwork`, `Track Title`) |
 | `link`, `link_on` | Ableton Link's state; on | the top bar's `LINK` drawn blue; clicked only when it is not — rekordbox keeps no setting for it |
 
 The fake rekordbox the commands are tested against (`drive::fake`) lays itself out as BlackWorld's
 does and has a real one's faults: a click that does not take, a dialog that comes up mid-way, a source
-signed out, a tree too long to show, a track the service has that the list shows only once opened afresh, and an account button that logs
-the source out.
+signed out, a tree too long to show, a tree left scrolled down, Spotify's tabs with the selected one
+unread, a track the service has that the list shows only once opened afresh, and an account button
+that logs the source out.
 
 Every situation the hands meet in rekordbox — window state, layout, sources, the tree, refreshing,
 the list, loading, the top bar, recovery — is listed in `docs/zenj_scenarios.md` with the test

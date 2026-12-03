@@ -5,7 +5,7 @@
 //! comes up mid-way, a source signed out, a tree too long to show, a track
 //! the service has that the list shows only once refreshed.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use super::super::super::shot::Shot;
 use super::super::dialogs::Shown;
@@ -30,6 +30,14 @@ const ARTIST_X: i32 = 1137;
 const LIST_Y: i32 = 658;
 const LIST_LEFT: i32 = HASH_X - 100;
 const LINK_AT: Rect = Rect::new(515, 74, 35, 11);
+/// Spotify's tabs: the first's left, and the pitch between them
+/// (BlackWorld, 2026-12-03: `Made to DJ` read at 237, `Recents` at 366).
+const TAB_X: i32 = 108;
+const TAB_PITCH: i32 = 129;
+/// Where Spotify's playlists begin, below its tabs.
+const TABBED_Y: i32 = TREE_Y + 34;
+/// Their depth: drawn at 159 on BlackWorld.
+const TABBED_DEPTH: i32 = 4;
 const DIALOG_AT: Rect = Rect::new(800, 500, 866, 336);
 
 /// A line of `text` at (`x`, `y`), its words eight pixels a letter.
@@ -105,6 +113,12 @@ pub struct Fake {
     /// BlackWorld (`Playlists` read as `ay IS`).
     pub garble: bool,
     pub scroll: usize,
+    /// Where each source was left scrolled, kept while another shows, as
+    /// rekordbox keeps it: TIDAL's root may be scrolled out of sight when it
+    /// is chosen again.
+    pub scrolls: HashMap<Option<Source>, usize>,
+    /// Spotify's tab: 0 Your Library, 1 Made to DJ, 2 Recents.
+    pub tab: usize,
     pub clicks: u32,
 }
 
@@ -158,7 +172,23 @@ impl Fake {
             visible: 30,
             garble: false,
             scroll: 0,
+            scrolls: HashMap::new(),
+            tab: 0,
             clicks: 0,
+        }
+    }
+
+    /// Whether Spotify's tabs show: it is on and signed in. Its playlists lie
+    /// under them, with no root line above (BlackWorld, 2026-12-03).
+    fn tabbed(&self) -> bool {
+        self.on == Some(Source::Spotify) && !self.signed_out.contains(&Source::Spotify)
+    }
+
+    /// Where the tree's rows begin.
+    fn first_y(&self) -> i32 {
+        match self.tabbed() {
+            true => TABBED_Y,
+            false => TREE_Y,
         }
     }
 
@@ -178,13 +208,11 @@ impl Fake {
                 out.push((0, "Collection".into()));
                 out.push((1, "All".into()));
             }
+            // Signed out, its root and `Log in`, as Beatport's shows.
+            Some(Source::Spotify) if !self.tabbed() => out.push((0, "Spotify".into())),
             Some(Source::Spotify) => {
-                out.push((0, "Spotify".into()));
-                if !self.signed_out.contains(&Source::Spotify) && open("Spotify") {
-                    out.push((1, "Your Library".into()));
-                    if open("Your Library") {
-                        lists(Source::Spotify, 2, &mut out);
-                    }
+                if self.tab == 0 {
+                    lists(Source::Spotify, TABBED_DEPTH, &mut out);
                 }
             }
             Some(Source::Tidal) => {
@@ -213,7 +241,7 @@ impl Fake {
             .skip(self.scroll)
             .take(self.visible)
             .enumerate()
-            .map(|(i, (d, n))| (TREE_X + d * INDENT, TREE_Y + i as i32 * ROW, n))
+            .map(|(i, (d, n))| (TREE_X + d * INDENT, self.first_y() + i as i32 * ROW, n))
             .collect()
     }
 
@@ -264,6 +292,15 @@ impl Fake {
             line("LINK", LINK_AT.x, LINK_AT.y),
         ];
         let signed_out = self.on.is_some_and(|s| self.signed_out.contains(&s));
+        if self.tabbed() {
+            // The selected tab is drawn white on blue, and a reading has no
+            // word of it (BlackWorld, 2026-12-03).
+            for (i, t) in ["Your Library", "Made to DJ", "Recents"].iter().enumerate() {
+                if i != self.tab {
+                    lines.push(line(t, TAB_X + i as i32 * TAB_PITCH, TREE_Y));
+                }
+            }
+        }
         for (x, y, n) in self.showing() {
             let root = x == TREE_X && self.on.is_some();
             let text = match (
@@ -354,9 +391,21 @@ impl Fake {
         if (x - STRIP_X).abs() <= 10 {
             for (i, s) in self.strip.clone().into_iter().enumerate() {
                 if (y - (STRIP_Y + i as i32 * PITCH)).abs() <= 10 {
+                    self.scrolls.insert(self.on, self.scroll);
                     self.on = s;
                     self.open = None;
                     self.focus = None;
+                    self.scroll = self.scrolls.get(&s).copied().unwrap_or(0);
+                }
+            }
+            return;
+        }
+        if self.tabbed() && (y - (TREE_Y + 5)).abs() <= 8 {
+            for i in 0..3 {
+                let left = TAB_X + i as i32 * TAB_PITCH;
+                if x >= left - 10 && x <= left + TAB_PITCH - 20 {
+                    self.tab = i;
+                    self.open = None;
                     self.scroll = 0;
                 }
             }

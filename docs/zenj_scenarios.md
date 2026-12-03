@@ -40,7 +40,7 @@ run yet; *not built* means no code meets it; *none yet* that code meets it with 
 
 | # | Scenario | Met by | Fake test | Live |
 |---|---|---|---|---|
-| 17 | the source icons | screen: the strip's icons clicked in turn, remembered; keys: the source's tree item | `drive::tests::a_spotify_playlist_opens_through_your_library`, `a_tidal_playlist_opens_from_the_collection`, `scenario::midi_hands::sources_playlists_and_rows_onto_both_decks` | 2026-12-03: keys surveyed Spotify (180 of 186 playlists) and TIDAL (50 of 53) |
+| 17 | the source icons | screen: the strip's icons clicked in turn, remembered; Spotify known by its tabs, TIDAL by its root with its tree scrolled to the top; keys: the source's tree item | `drive::tests::a_spotify_playlist_opens_through_your_library`, `a_tree_left_scrolled_down_is_known_by_its_root`, `a_tidal_playlist_opens_from_the_collection`, `scenario::midi_hands::sources_playlists_and_rows_onto_both_decks` | 2026-12-03: keys surveyed Spotify (180 of 186 playlists) and TIDAL (50 of 53). Screen: the build before the tabs clicked past Spotify to Beatport — Spotify shows tabs, no root; the tab reading is pending the daemon's new build |
 | 18 | the source already chosen | nothing pressed: screen clicks a remembered icon at once; keys skip a place already reached | `drive::tests::a_source_found_before_is_clicked_at_once`, `scenario::midi_hands::a_place_found_is_walked_to_after` | 2026-12-03: a load into the open playlist pressed no tree key (2.2 s) |
 | 19 | a first click raising only a tooltip | — | not built | not built |
 | 20 | source signed out | said, never signed in | `drive::tests::a_source_signed_out_says_so`, `a_faint_log_in_is_still_read` | fake only |
@@ -66,7 +66,7 @@ run yet; *not built* means no code meets it; *none yet* that code meets it with 
 
 | # | Scenario | Met by | Fake test | Live |
 |---|---|---|---|---|
-| 33 | a refresh brings in what the service added | screen `refresh`: the folder, then the playlist again | `drive::tests::a_refresh_brings_in_what_the_service_added` | fake only |
+| 33 | a refresh brings in what the service added | screen `refresh`: TIDAL's folder, or Spotify's Made to DJ tab, then the playlist again | `drive::tests::a_refresh_brings_in_what_the_service_added`, `a_spotify_list_is_refreshed_through_its_tabs` | pending the daemon's new build |
 | 34 | reopen where there is no refresh | the same reopening | `drive::tests::a_refresh_brings_in_what_the_service_added` | fake only |
 | 35 | how long a change takes to appear | — | not built | not built |
 | 36 | refresh while a deck plays | — | not built | not built |
@@ -99,7 +99,7 @@ run yet; *not built* means no code meets it; *none yet* that code meets it with 
 
 | # | Scenario | Met by | Fake test | Live |
 |---|---|---|---|---|
-| 51 | Link on | screen `link_on`: clicked only when not blue | `drive::tests::link_is_switched_on_only_when_off` | fake only |
+| 51 | Link on | screen `link_on`: clicked only when not blue | `drive::tests::link_is_switched_on_only_when_off` | 2026-12-03: read as on; `link_on` left it |
 | 52 | per-deck LINK | — | not built | not built |
 | 53 | MIDI button | — | not built | not built |
 | 54 | preferences read | `rekordbox::settings`, the settings file | `settings::the_settings_lie_beside_the_mappings`, `a_value_is_changed_on_its_line` | fake only |
@@ -115,5 +115,5 @@ run yet; *not built* means no code meets it; *none yet* that code meets it with 
 | 59 | rekordbox crashes mid-routine | keys: every press and look first asks the process opened whether it still runs (its exit code); once it has ended the routine stops at once, saying "rekordbox has stopped", a survey with it; the next routine opens the rekordbox started again | `scenario::midi_hands::a_crash_mid_routine_ends_it` | fake only: crashing the real one mid-set is not done on purpose |
 | 60 | two routines at once | `hands_lock`: an exclusive lock on `hands.lock` in the state folder, taken by every load, survey, browser preparation, `zenj browse` and screen act that works the screen; the second waits 30 s, then is refused naming the first; a crashed holder's lock goes with its process | `hands_lock::a_second_routine_waits_then_is_refused_naming_the_first`, `hands_let_go_are_taken_by_one_waiting`, `tools::screen::only_an_act_that_works_the_screen_holds_the_hands` | fake only |
 | 61 | a person on the FLX4 or the mouse | the conductor lets a touched control go | `hands::a_touch_takes_back_a_control_or_the_mixer`, `conductor::runner::a_taken_control_is_left_alone` | fake only |
-| 62 | a rekordbox update moves things | globals found by their code; classes by name | `binary::locate::a_new_release_is_found_by_its_code`, `binary::classes::classes_are_found_by_name` | fake only |
+| 62 | a rekordbox update moves things | globals found by their code; classes by name; the screen's layout checked against the real one and the fake kept to it | `binary::locate::a_new_release_is_found_by_its_code`, `binary::classes::classes_are_found_by_name` | 2026-12-03: Spotify's browser had become tabs with no root; the screen commands and the fake were moved to it |
 | 63 | speed | every browse step timed | — | 2026-12-03: an open playlist load 2.2 s; across tabs 11.4 s |
