@@ -995,9 +995,12 @@ runs during the set.
 ### 11.1 The stereo
 
 The FLX4's master goes by RCA into the house's stereo, a Pioneer VSX-935, on its CD input. ZenJ
-drives it (`stereo`). It finds the stereo on the network by its model, through eISCP discovery
-(`!xECNQSTN` broadcast to port 60128, answered `ECN<model>/<port>/<region>/<id>`), so an address
-the router changes is followed. The stereo is read every 30 s.
+drives it (`stereo`). It finds the stereo on the network by its model: SSDP's search from its
+own address on each house subnet, and the UPnP description each device serves
+(`effector_bridge::proto::ssdp`, shared with the house's survey). The VSX-935 serves
+`<manufacturer>Pioneer</manufacturer><modelName>VSX-935</modelName>` and calls itself "Living
+Room speaker". It does not answer eISCP's own discovery question (`!xECNQSTN`), over UDP or TCP
+(2026-12-03). An address the router changes is followed. The stereo is read every 30 s.
 
 **The volume is the display's decibels.** The receiver steps its master volume in half decibels,
 `MVL00`–`MVLC8`, and its display shows a step as `steps / 2 − 82`. It answered `MVL68` while it

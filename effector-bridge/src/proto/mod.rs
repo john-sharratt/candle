@@ -5,8 +5,9 @@
 //! - [`soap`] — UPnP SOAP over HTTP (the Sonos player, a generic media
 //!   renderer).
 //! - [`eiscp`] — the Integra Serial Control Protocol framed over TCP (an AV
-//!   receiver); [`eiscp_discover`] finds the receivers by their broadcast
-//!   question.
+//!   receiver).
+//! - [`ssdp`] — what UPnP devices say they are: the house's survey, and a
+//!   receiver found by its model.
 //! - [`cast`] — CASTv2, a protobuf framed over TLS (a Google Cast device).
 //! - [`webos`] — SSAP over a WebSocket (an LG webOS TV).
 //! - [`udp`] — a UDP broadcast on the house's own subnets (wake-on-LAN).
@@ -17,8 +18,8 @@
 pub mod androidtv;
 pub mod cast;
 pub mod eiscp;
-pub mod eiscp_discover;
 pub mod soap;
+pub mod ssdp;
 pub mod udp;
 pub mod webos;
 pub mod wiz;

@@ -1,5 +1,6 @@
-//! The stereo found on the network by its model — eISCP discovery, so a new
-//! address from the router is followed — read every [`EVERY`], and ridden
+//! The stereo found on the network by its model — the UPnP description it
+//! serves, found by SSDP, so a new address from the router is followed —
+//! read every [`EVERY`], and ridden
 //! ([`super::ride`]): each move made, the stereo read again after it. What
 //! it last said is published for `zenj_now`.
 
@@ -10,7 +11,7 @@ use std::time::Duration;
 use arc_swap::ArcSwap;
 use chrono::{Local, NaiveDate};
 use effector_bridge::profile::receiver::{input_name, Receiver, Status};
-use effector_bridge::proto::eiscp_discover::{discover, Found};
+use effector_bridge::proto::ssdp::{devices, Description};
 use serde::Deserialize;
 use tokio::time::{interval, MissedTickBehavior};
 
@@ -19,15 +20,17 @@ use super::ride::{Move, Rider};
 
 /// How often the stereo is read and ridden.
 pub const EVERY: Duration = Duration::from_secs(30);
-/// How long discovery waits for answers.
-const DISCOVERY: Duration = Duration::from_secs(2);
+/// How long the search listens for answers.
+const SEARCH: Duration = Duration::from_millis(2500);
+/// How long a device is given to serve its description.
+const DESCRIBE: Duration = Duration::from_secs(3);
 /// The most moves made at one look: on, input, a volume step, and one spare.
 const MOVES: usize = 4;
 
 /// The stereo, as the config writes it.
 #[derive(Debug, Clone, Deserialize)]
 pub struct StereoCfg {
-    /// Its model as it answers discovery, `VSX-935`.
+    /// Its model as its UPnP description names it, `VSX-935`.
     pub model: String,
     /// The input the FLX4 is cabled to, `cd`.
     pub input: String,
@@ -44,12 +47,17 @@ impl StereoCfg {
     }
 }
 
-/// The receiver whose model is `model`, among those answering discovery.
-pub async fn find(model: &str) -> Result<Option<Found>, String> {
-    let found = discover(DISCOVERY).await.map_err(|e| e.to_string())?;
-    Ok(found
-        .into_iter()
-        .find(|f| f.model.eq_ignore_ascii_case(model)))
+/// Where the device whose model is `model` is, among `found`.
+pub fn named(found: &[(Ipv4Addr, Description)], model: &str) -> Option<Ipv4Addr> {
+    found
+        .iter()
+        .find(|(_, d)| d.model.eq_ignore_ascii_case(model))
+        .map(|(at, _)| *at)
+}
+
+/// Every UPnP device on the house's network, described.
+async fn search() -> Result<Vec<(Ipv4Addr, Description)>, String> {
+    devices(SEARCH, DESCRIBE).await.map_err(|e| e.to_string())
 }
 
 /// The stereo `cfg` names, ridden by `rider` until the process ends, each
@@ -70,8 +78,8 @@ async fn look(cfg: &StereoCfg, rider: &mut Rider, at: &mut Option<Ipv4Addr>) -> 
     let model = &cfg.model;
     let address = match *at {
         Some(a) => a,
-        None => match find(model).await {
-            Ok(Some(f)) => *at.insert(f.address),
+        None => match search().await.map(|found| named(&found, model)) {
+            Ok(Some(a)) => *at.insert(a),
             Ok(None) => return format!("No {model} answers on the network."),
             Err(e) => return format!("The network could not be asked for the {model}: {e}"),
         },
@@ -114,26 +122,56 @@ async fn read(r: &Receiver, at: &mut Option<Ipv4Addr>) -> Result<Status, String>
     read
 }
 
-/// What `zenj stereo` prints: every receiver answering discovery, and the
-/// one `cfg` names read with the plan beside it. Nothing is moved.
+/// What `zenj stereo` prints: every UPnP device on the network, and the one
+/// `cfg` names read with the plan beside it. Nothing is moved.
 pub async fn say(cfg: &StereoCfg, night: NaiveDate) -> Result<String, String> {
     let rider = cfg.rider(night)?;
-    let found = discover(DISCOVERY).await.map_err(|e| e.to_string())?;
+    let found = search().await?;
     let mut out: Vec<String> = found
         .iter()
-        .map(|f| format!("{} answers at {}", f.model, f.address))
+        .map(|(at, d)| format!("{} {} \"{}\" at {at}", d.maker, d.model, d.friendly))
         .collect();
-    let Some(f) = found
-        .iter()
-        .find(|f| f.model.eq_ignore_ascii_case(&cfg.model))
-    else {
+    let Some(at) = named(&found, &cfg.model) else {
         out.push(format!("no {} answers", cfg.model));
         return Ok(out.join("\n"));
     };
-    let s = Receiver::found(f.address)
+    let s = Receiver::found(at)
         .status()
         .await
         .map_err(|e| e.to_string())?;
     out.push(rider.line(Local::now(), &s));
     Ok(out.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **The stereo is the device its model names**, matched case-blind,
+    /// whatever it calls itself — the VSX-935 calls itself "Living Room
+    /// speaker" (2026-12-03).
+    #[test]
+    fn the_stereo_is_the_device_its_model_names() {
+        let device = |maker: &str, model: &str, friendly: &str| Description {
+            maker: maker.into(),
+            model: model.into(),
+            friendly: friendly.into(),
+            ..Description::default()
+        };
+        let found = [
+            (
+                Ipv4Addr::new(192, 168, 1, 180),
+                device("Sonos, Inc.", "Sonos Era 100", "Kitchen"),
+            ),
+            (
+                Ipv4Addr::new(192, 168, 1, 122),
+                device("Pioneer", "VSX-935", "Living Room speaker"),
+            ),
+        ];
+        assert_eq!(
+            named(&found, "vsx-935"),
+            Some(Ipv4Addr::new(192, 168, 1, 122))
+        );
+        assert_eq!(named(&found, "VSX-LX305"), None);
+    }
 }

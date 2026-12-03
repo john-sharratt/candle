@@ -24,13 +24,7 @@ pub const PORT: u16 = 60128;
 /// The packet carrying ISCP `message` to a receiver: the 16-byte header and the
 /// `!1<message>\r` payload it frames (unit type `1`, the receiver).
 pub fn pack(message: &str) -> Vec<u8> {
-    frame('1', message)
-}
-
-/// The packet carrying `message` to units of type `unit`: `x` asks every
-/// unit, as discovery does.
-pub fn frame(unit: char, message: &str) -> Vec<u8> {
-    let data = format!("!{unit}{message}\r").into_bytes();
+    let data = format!("!1{message}\r").into_bytes();
     let mut p = Vec::with_capacity(HEADER + data.len());
     p.extend_from_slice(b"ISCP");
     p.extend_from_slice(&(HEADER as u32).to_be_bytes());

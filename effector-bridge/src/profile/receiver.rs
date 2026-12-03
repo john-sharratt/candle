@@ -410,8 +410,8 @@ impl Receiver {
         Ok(Receiver { address })
     }
 
-    /// The receiver that answered discovery at `address`: on the network
-    /// discovery's broadcast reached, so the house's.
+    /// The receiver found at `address` by its UPnP description: on the
+    /// house's subnets, where the search was asked.
     pub fn found(address: Ipv4Addr) -> Receiver {
         Receiver { address }
     }
