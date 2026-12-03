@@ -770,6 +770,10 @@ does and has a real one's faults: a click that does not take, a dialog that come
 signed out, a tree too long to show, a track the service has that the list shows only once opened afresh, and an account button that logs
 the source out.
 
+Every situation the hands meet in rekordbox — window state, layout, sources, the tree, refreshing,
+the list, loading, the top bar, recovery — is listed in `docs/zenj_scenarios.md` with the test
+holding it against the fake and what the real rekordbox showed.
+
 `zenj_screen` exposes all of it: the commands by name, and the primitives `read` and `look` (a region
 at full size), `click` at a point or on words named, `wheel`, `type` and `key`; `zenj screen
 '<json>'` runs the same acts from the command line.
