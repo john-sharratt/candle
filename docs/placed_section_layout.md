@@ -587,10 +587,19 @@ as provenance and the projection do (§3.5c):
   17,024 sections, 2.01 per file), today's rules ask 163,825–194,481
   questions — about 10 per section, for one-section and many-section files
   alike — so half is 4.8–5.7 per section, by tokens per byte (4.0–3.0).
-- **The draft sees the section alone.** The draft that writes a section's
-  questions has that section, and nothing else of its file, in the knowledge
-  base's range: its questions are about what the section holds. A draft
-  never rereads a large file per section.
+- **The draft sees the section as it was sealed, and is told which lines to
+  ask about.** A section's K/V is computed behind its file's listings and the
+  file's sections before it (§3.5e, `conversation/member_seal.rs`), so the
+  draft that writes its questions has those in the knowledge base's range, in
+  that order, the section last, and its message opens "Ask only about lines
+  *a*–*b* of `<file>`", the file named by its workspace path as the section's
+  heading spells it (`calibrate/framing.rs`, `CALIBRATION`). Shown the section
+  alone, a later section's K/V was read without what it was computed behind:
+  2,874 of 7,024 later sections' drafts asked about names their file never
+  holds, against 15 of 8,621 first sections'; framed as sealed, ten such
+  sections asked about 116 names, every one in the file and 77 in the section
+  (`docs/results/calibration_review_2026-12-04/` §2, §7). A section's draft
+  reads at most its file up to itself.
 - **File-level prompts are asked once per file.** A profile's prompts about
   the file as a whole (`purpose`; `architecture` for documents), marked
   `per: file` in `projection.yaml`, are asked in the file's first section's
@@ -960,7 +969,7 @@ by §7's throughput test.
 | Sealing at a range's top | `seal_members`, `prepare_section_ingest` | The seal's prefill starts at the frontier `B + R − T` |
 | Sections in `file_read`'s format | `zend-tools/src/tools/file/render.rs` (`windows` and the page body), which the ingest already drives | Replaces `files::cut_lines` and the plain fence of `files/render.rs`; adds the `...` marker |
 | Provenance by section | The gallery's signatures per member stream, the scan's candidates | Each section a candidate under its `SectionKey`; `cases: file` pools one candidate, now a section |
-| Calibration by section | `calibrate/count.rs`, profiles, prompts, the seal | Counts from the section's tokens; votes by a section scan id; one frame; the draft sees the section |
+| Calibration by section | `calibrate/count.rs`, profiles, prompts, the seal | Counts from the section's tokens; votes by a section scan id; one frame; the draft sees the section behind what it was sealed behind, told its lines (`calibrate/framing.rs`) |
 | Mandatory sections | The tools collection's mandatory members (`SectionCollection::mandatory`) as the model | A mandatory set in the files splice; the seed chain removed |
 | Residency | `elevate_to_hot`, the tier migration, the region pool | Promotes ranked sections, every layer's index rows with them, without placing them |
 | Hit rates per step | `qwen4exp/hits.rs`, `qsa_hits.cu`, `qsa_shadow.cu`, the mapped hit summary | A section is a round; `take` every step; the rate computed on the host |

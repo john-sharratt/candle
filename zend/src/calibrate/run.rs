@@ -5,9 +5,11 @@
 //!
 //! A section is asked in a **draft** — a fork of the dialogue's base, projected
 //! as a dialogue's first turn is, the seed dial off and the knowledge base
-//! pinned to the section alone ([`FilesPin::Only`]) — so the model writes its
-//! questions with the section in front of it, in the notation a dialogue reads
-//! it in, and never rereads a large file per section. Its profile's prompts
+//! pinned ([`FilesPin::Only`]) to what the section was sealed behind and the
+//! section: its file's listings and its sections up to this one
+//! ([`super::framing::CALIBRATION`]) — so the model writes its questions with
+//! the section in front of it as its K/V was computed, in the notation a
+//! dialogue reads it in, told which lines to ask about. Its profile's prompts
 //! are asked by the section's tokens; a prompt asked of the file as a whole
 //! (`per: file`) is asked once, in the first section's draft, by the file's
 //! tokens. The draft is tombstoned once its answer is read: only the questions
@@ -49,7 +51,7 @@ use candle_conversation::{ConversationEngine, FinishOrder, Sequence, SequenceCon
 use super::ask::{Ask, AskScope};
 use super::draft_sight::members_held;
 use super::failures;
-use super::framing::{pinned, Framing};
+use super::framing::{pinned, Framing, CALIBRATION};
 use super::owed;
 use super::permits::{Permit, Permits};
 use super::plan::{plan, Prior, Unit};
@@ -606,7 +608,7 @@ fn calibrate_section(
     let counts = counts_for(asks, record, i);
     stage::at(Stage::Draft, &unit.subject);
     let t_draft = Instant::now();
-    let drafted = draft(engine, spec, base, record, i, &Framing::default(), &counts)?;
+    let drafted = draft(engine, spec, base, record, i, &CALIBRATION, &counts)?;
     let draft_ms = t_draft.elapsed().as_millis() as u64;
     let wanted = drafted.wanted;
     let found = drafted.questions;

@@ -2,12 +2,22 @@
 //!
 //! A file's section *k* is sealed behind its repository's and its folder's
 //! listings (`files::lead`) and the file's sections before it
-//! (`conversation/member_seal.rs`). Production's draft is shown section *k*
-//! alone ([`Place::Alone`]), so its K/V is read without what it was computed
-//! behind: a later section's draft writes about names its file never holds
-//! four times in ten, a first section's twice in a thousand
-//! (`docs/results/calibration_review_2026-12-04/`). The other placings give
-//! the draft that context; the namings say which file and which lines.
+//! (`conversation/member_seal.rs`). Shown section *k* alone ([`Place::Alone`]),
+//! its K/V is read without what it was computed behind: a later section's
+//! draft wrote about names its file never holds four times in ten, a first
+//! section's twice in a thousand. A calibration's draft is therefore framed
+//! as [`CALIBRATION`] — the listings and sections 1…*k* in front of it, the
+//! file named as the knowledge base's heading spells it, and the section's
+//! lines named — under which every name ten flagged later sections asked
+//! about was in the file, against 30 of 55 shown the section alone
+//! (`docs/results/calibration_review_2026-12-04/` §7).
+
+/// How a calibration's draft is framed.
+pub const CALIBRATION: Framing = Framing {
+    place: Place::Led,
+    naming: Naming::Workspace,
+    focus: true,
+};
 
 use candle_conversation::files::{FileRecord, SectionKey};
 use candle_conversation::projection::Conversation;
@@ -167,6 +177,20 @@ mod tests {
             )
         );
         assert_eq!(heading.focus_line(&file, 2), None);
+    }
+
+    /// **A calibration's draft is shown what its section was sealed behind,
+    /// named as the heading spells it, and told its lines.**
+    #[test]
+    fn a_calibration_is_framed_as_its_section_was_sealed() {
+        assert_eq!(
+            CALIBRATION,
+            Framing {
+                place: Place::Led,
+                naming: Naming::Workspace,
+                focus: true,
+            }
+        );
     }
 
     /// **Alone is the section, through its file up to it, led the listings
