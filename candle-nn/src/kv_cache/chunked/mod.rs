@@ -44,6 +44,7 @@ mod block_round_trip;
 pub(crate) mod bump_arena;
 mod chunk_ops;
 mod cold_keys;
+mod cold_logits;
 // Quantize-on-evict drives the palette-4 selection/convert CUDA kernels end to
 // end — every one of its imports is already `cfg(cuda)`, and there is no CPU
 // form of it. Gated whole rather than shot through with per-item cfgs.
@@ -173,6 +174,7 @@ pub use backing::{ChunkedKvBacking, DecodeGpuChunkSyncStats, DecodeSlot};
 pub use chunk_ops::MIGRATION_STAGING_CAP_BYTES;
 pub use chunk_ops::{BlockAllocSpec, ColdChunk};
 pub use cold_keys::decode_cold_keys;
+pub use cold_logits::{cold_key_direct_bands, cold_key_logits};
 #[cfg(feature = "cuda")]
 pub use compact::{
     compact_backings, compaction_epoch, compaction_tally, CompactionRefused, CompactionReport,

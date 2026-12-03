@@ -13,6 +13,9 @@
 //! at each cut τ on the reverse score standardised across the shortlist, how
 //! many files the cut keeps and whether the answer is among them — how much
 //! noise the second phase takes out, and at what cost in answers.
+//!
+//! 3. **Forward attention** (`crate::forward_cut`) over what the cut at
+//!    [`CUT_TAU`] keeps, filled into the projection's budgets.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
@@ -28,6 +31,7 @@ use rayon::prelude::*;
 
 use crate::attention::{aggregate, standardise_tokens, LH};
 use crate::battery::kb_path;
+use crate::forward_cut::{self, raw_queries, Kept};
 use crate::hit_grid::{layer_matrices, records_of};
 use crate::key_reads::section_streams;
 use crate::lock_score::{
@@ -47,6 +51,11 @@ const TOP_SHOWN: usize = 10;
 
 /// Reverse readings whose cuts are tabled.
 const CUTS_SHOWN: usize = 3;
+
+/// The reverse reading and cut whose survivors phase 3 reads (§7.7: 7.0 files
+/// a question, every shortlisted answer kept).
+const CUT_READING: &str = "lse x4 mean all";
+const CUT_TAU: f32 = 1.0;
 
 /// `scores` standardised: each less their mean, over their spread.
 fn standardised(scores: &[f32]) -> Vec<f32> {
@@ -144,7 +153,7 @@ pub fn run(
 
     let t = Instant::now();
     let mut sub = Substrate::new();
-    SubstratePersistence::open_in_with_substrate_read_only(workspace, &mut sub)
+    let mut sp = SubstratePersistence::open_in_with_substrate_read_only(workspace, &mut sub)
         .with_context(|| format!("opening {}", workspace.display()))?;
     let sections: Vec<_> = section_streams(&sub, None)
         .into_iter()
@@ -335,7 +344,36 @@ pub fn run(
             );
         }
     }
-    Ok(())
+
+    // Phase 3 over what phase 2's cut keeps.
+    let cut = Reading::all()
+        .into_iter()
+        .find(|r| r.name() == CUT_READING)
+        .with_context(|| format!("no reverse reading `{CUT_READING}`"))?;
+    let mut kept: Vec<Kept<'_>> = Vec::with_capacity(lock_qs.len());
+    for (qi, q) in lock_qs.iter().enumerate() {
+        let list = &shortlists[qi];
+        let scores = reverse_scores(
+            &cut,
+            list,
+            &files,
+            &densities,
+            (key_qs[qi].at, key_qs[qi].n),
+            n_keys,
+        );
+        let z = standardised(&scores);
+        kept.push(Kept {
+            id: q.question.id.clone(),
+            queries: raw_queries(captured, &q.question.id, &params)?,
+            answers: q.question.files.iter().map(|f| kb_path(f)).collect(),
+            files: (0..list.len())
+                .filter(|&f| z[f] >= CUT_TAU)
+                .map(|f| list[f])
+                .collect(),
+        });
+    }
+    println!("\nphase 2's cut for phase 3: {CUT_READING} at τ {CUT_TAU}");
+    forward_cut::run(&mut sp, &sub, &params, &sections, &files, &kept)
 }
 
 #[cfg(test)]

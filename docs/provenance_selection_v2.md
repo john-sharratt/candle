@@ -29,6 +29,10 @@ decode tokens. Each run has four steps:
    - its phase-1 rank.
 
    These three are fused into one ranking.
+
+   **As measured (hit maps §7.7–§7.8):** the lock shortlists, reverse attention cuts the
+   shortlist to a handful of files, and **phase 3**, forward attention over those on the host from
+   the stored keys (§6.6), orders them into the budget.
 4. **Placement** (§8). The existing selector decides what enters the working set: a leaky belief
    (momentum at λ ≈ 0.5), a gate with hysteresis, and the group's budgets.
 
@@ -403,6 +407,56 @@ unmeasured. Measuring them is the first job once the version-2 signatures exist 
   the pool**, which is measured (L15 fused 36/59/66%). It is held behind the chunk prefilter
   (centroid or `sign(K)` popcount, 0.06–0.24% of keys read, no loss). It is a fallback because
   it reads the pool's K from disk.
+
+### 6.6 Phase 3: forward attention over what the cut keeps, on the host
+
+Phase 2's cut leaves a handful of files a question (hit maps §7.7: 7–13). Phase 3 orders them for
+the projection's budget by **forward attention**: the question's raw Q attending to their stored
+keys. It is the best ranker measured — over every key of the depth-2 knowledge base it put the
+answer first on 14 of 16 (hit maps §7.1) — and here it reads only the survivors.
+
+**Measured** (hit maps §7.8, 16 depth-2 questions, lock top 100 → reverse cut at lse ×4 τ 1.0 →
+forward): per-key ×16 on L43 + L47, the question's tokens averaged, puts the answer first on 12
+and within a 57,344-token budget on 15 of 16; the miss is the one the cut dropped.
+
+**Where it runs: the host.** The keys are not resident — the gallery holds signatures, not K — so
+the cost of forward attention is moving keys, not multiplying them. On the host the keys are
+read where they lie, as stored, and the arithmetic is small: one question's tokens against a
+section's keys at two layers.
+
+**From the stored codes, never decoded.** A quantized K band is channel-oriented: a 32-element
+block per rank holds that rank's 32 tokens under one scale `d_r` (and a minimum `m_r` where the
+format has one), and the band carries an outer scale `s`. So
+
+`q · k_t = Σ_r (q_r · d_r / s) · c[r, t] + Σ_r q_r · m_r / s`:
+
+the block's scale folds into the query once a chunk, and every token's logit is its integer codes
+times those per-rank weights, plus a constant a chunk. The query is laid into the chunk's palette
+order once a head; no key is dequantized, transposed or laid back into head dims.
+`candle_nn::kv_cache::cold_key_logits` does this for Q4_0, Q4_1, Q5_0, Q5_1 and Q8_0 and reads
+any other band through its codec; it equals `decode_cold_keys` dotted with the queries to float
+rounding (`cold_logits.rs`'s tests, the five formats under palette maps and outer scales, and an
+exact Q8_0 case to the last bit).
+
+Measured on BlackWorld (`provenance_gates qk-bench`), the depth-2 pool (2.99 M tokens) at L43 and
+L47, both heads:
+- every K band there takes the direct path (1,499,376 of 1,499,376);
+- reading the keys from the log: 3.4 s for the whole pool — the 22.5 s the harness spent before
+  was the decode;
+- **one question (39 tokens) against every key: 1.59 s direct, 2.59 s decoded** — about 0.28 s
+  for a question's ~525 K survivor tokens, and tens of milliseconds at section level;
+- 617 query tokens at once: 21.65 s direct, 9.86 s decoded — the decode is paid once and the
+  float GEMM outruns the direct path's scalar loop. Per band the direct path is itself a small
+  product, the per-rank weights times the int8 codes, so it becomes an int8 GEMM with the weights
+  quantized per query row (int32 accumulation; VNNI on the workstation, AVX2's `maddubs`
+  elsewhere), which removes that gap;
+- the two paths' logits agree to 6.8 × 10⁻⁵ relative.
+
+**Sections, not files.** A file costs its whole length today, so a large survivor — `zenj.md`
+264 K tokens, `unbounded_agents.md` 105 K — is read whole and placed whole or not at all, and a
+large wrong file ranked just above the answer can take the budget's room (hit maps §7.8, e06 at
+32 K). Phase 3 reads the sections phase 2 ranked high and places sections in its order until the
+budget is full.
 
 ## 7. Fusion
 

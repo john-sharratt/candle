@@ -17,6 +17,8 @@
 //! the order the captured Q is stored in, so a dot product of the two is the
 //! kernels' own contraction.
 
+use std::ops::Range;
+
 use candle::{DType, Device, Result, Tensor};
 
 use super::band_codec::decode_band;
@@ -27,74 +29,88 @@ use crate::kv_cache::arena_table::{ArenaFormatTag, N_PALETTE};
 use crate::kv_cache::KvFormat;
 use crate::CHUNK_SIZE;
 
-/// The K of one chunk's window: `[n_kv_head][token_count][head_dim]` floats.
-pub fn decode_cold_keys(
-    chunk: &ColdChunk<'_>,
-    n_kv_head: usize,
-    head_dim: usize,
-) -> Result<Vec<f32>> {
-    let bands = n_kv_head * N_PALETTE;
-    if chunk.k_fmt.len() != bands || chunk.v_fmt.len() != bands {
-        candle::bail!(
-            "decode_cold_keys: {} K and {} V band formats for {n_kv_head} heads × {N_PALETTE} palettes",
-            chunk.k_fmt.len(),
-            chunk.v_fmt.len()
-        );
-    }
-    if !head_dim.is_multiple_of(N_PALETTE) {
-        candle::bail!(
-            "decode_cold_keys: head_dim {head_dim} does not split into {N_PALETTE} palettes"
-        );
-    }
-    let sub = head_dim / N_PALETTE;
-    let pal_bytes = head_dim / 4;
-    if !chunk.k_pal.is_empty() && chunk.k_pal.len() != n_kv_head * pal_bytes {
-        candle::bail!(
-            "decode_cold_keys: {} K palette-map bytes for {n_kv_head} heads of {pal_bytes}",
-            chunk.k_pal.len()
-        );
-    }
-    if !chunk.k_scale.is_empty() && chunk.k_scale.len() != bands {
-        candle::bail!(
-            "decode_cold_keys: {} K outer scales for {bands} bands",
-            chunk.k_scale.len()
-        );
-    }
-    let start = chunk.offset as usize;
-    let count = chunk.token_count as usize;
-    if start + count > CHUNK_SIZE {
-        candle::bail!("decode_cold_keys: window {start}+{count} past a {CHUNK_SIZE}-token chunk");
-    }
+/// One chunk's K bands, located: each band's dims, the window, and each
+/// `(head, palette)` band's byte range in the image.
+pub(super) struct KBands {
+    pub(super) sub: usize,
+    pub(super) start: usize,
+    pub(super) count: usize,
+    pub(super) ranges: Vec<Range<usize>>,
+}
 
-    // Every band's byte range, K and V interleaved as the image lays them.
-    let elems = elems_per_chunk(sub);
-    let mut k_ranges = Vec::with_capacity(bands);
-    let mut off = 0usize;
-    for b in 0..bands {
-        for (tag, is_k) in [(chunk.k_fmt[b], true), (chunk.v_fmt[b], false)] {
-            let len =
-                payload_bytes_for_tag(ArenaFormatTag::from_u8(tag), elems).ok_or_else(|| {
-                    candle::Error::Msg(format!(
-                        "decode_cold_keys: band tag {tag} has no payload length"
-                    ))
-                })?;
-            if is_k {
-                k_ranges.push(off..off + len);
-            }
-            off += len;
+impl KBands {
+    /// `chunk`'s K bands for `n_kv_head` heads of `head_dim`, the image
+    /// checked against the lengths its tags give; `who` names the caller in a
+    /// refusal.
+    pub(super) fn of(
+        chunk: &ColdChunk<'_>,
+        n_kv_head: usize,
+        head_dim: usize,
+        who: &str,
+    ) -> Result<Self> {
+        let bands = n_kv_head * N_PALETTE;
+        if chunk.k_fmt.len() != bands || chunk.v_fmt.len() != bands {
+            candle::bail!(
+                "{who}: {} K and {} V band formats for {n_kv_head} heads × {N_PALETTE} palettes",
+                chunk.k_fmt.len(),
+                chunk.v_fmt.len()
+            );
         }
-    }
-    if off != chunk.kv_bytes.len() {
-        candle::bail!(
-            "decode_cold_keys: the bands need {off} bytes, the image holds {}",
-            chunk.kv_bytes.len()
-        );
+        if !head_dim.is_multiple_of(N_PALETTE) {
+            candle::bail!("{who}: head_dim {head_dim} does not split into {N_PALETTE} palettes");
+        }
+        let sub = head_dim / N_PALETTE;
+        let pal_bytes = head_dim / 4;
+        if !chunk.k_pal.is_empty() && chunk.k_pal.len() != n_kv_head * pal_bytes {
+            candle::bail!(
+                "{who}: {} K palette-map bytes for {n_kv_head} heads of {pal_bytes}",
+                chunk.k_pal.len()
+            );
+        }
+        if !chunk.k_scale.is_empty() && chunk.k_scale.len() != bands {
+            candle::bail!(
+                "{who}: {} K outer scales for {bands} bands",
+                chunk.k_scale.len()
+            );
+        }
+        let start = chunk.offset as usize;
+        let count = chunk.token_count as usize;
+        if start + count > CHUNK_SIZE {
+            candle::bail!("{who}: window {start}+{count} past a {CHUNK_SIZE}-token chunk");
+        }
+        // Every band's byte range, K and V interleaved as the image lays them.
+        let elems = elems_per_chunk(sub);
+        let mut ranges = Vec::with_capacity(bands);
+        let mut off = 0usize;
+        for b in 0..bands {
+            for (tag, is_k) in [(chunk.k_fmt[b], true), (chunk.v_fmt[b], false)] {
+                let len = payload_bytes_for_tag(ArenaFormatTag::from_u8(tag), elems).ok_or_else(
+                    || candle::Error::Msg(format!("{who}: band tag {tag} has no payload length")),
+                )?;
+                if is_k {
+                    ranges.push(off..off + len);
+                }
+                off += len;
+            }
+        }
+        if off != chunk.kv_bytes.len() {
+            candle::bail!(
+                "{who}: the bands need {off} bytes, the image holds {}",
+                chunk.kv_bytes.len()
+            );
+        }
+        Ok(Self {
+            sub,
+            start,
+            count,
+            ranges,
+        })
     }
 
-    let mut out = vec![0f32; n_kv_head * count * head_dim];
-    for h in 0..n_kv_head {
-        // Column of each head dim in the palettes laid end to end.
-        let columns = if chunk.k_pal.is_empty() {
+    /// Head `h`'s column of each head dim in its palettes laid end to end.
+    pub(super) fn columns(chunk: &ColdChunk<'_>, h: usize, head_dim: usize) -> Vec<u32> {
+        let pal_bytes = head_dim / 4;
+        if chunk.k_pal.is_empty() {
             (0..head_dim as u32).collect()
         } else {
             palette_columns(
@@ -102,7 +118,26 @@ pub fn decode_cold_keys(
                 head_dim,
                 N_PALETTE,
             )
-        };
+        }
+    }
+}
+
+/// The K of one chunk's window: `[n_kv_head][token_count][head_dim]` floats.
+pub fn decode_cold_keys(
+    chunk: &ColdChunk<'_>,
+    n_kv_head: usize,
+    head_dim: usize,
+) -> Result<Vec<f32>> {
+    let KBands {
+        sub,
+        start,
+        count,
+        ranges: k_ranges,
+    } = KBands::of(chunk, n_kv_head, head_dim, "decode_cold_keys")?;
+
+    let mut out = vec![0f32; n_kv_head * count * head_dim];
+    for h in 0..n_kv_head {
+        let columns = KBands::columns(chunk, h, head_dim);
         // `[palette][token][rank]`, each band divided by its outer scale.
         let mut laid = Vec::with_capacity(N_PALETTE * CHUNK_SIZE * sub);
         for p in 0..N_PALETTE {
@@ -130,7 +165,7 @@ pub fn decode_cold_keys(
 }
 
 /// One band's stored values, token-major `[CHUNK_SIZE][sub]`.
-fn stored_band(bytes: &[u8], tag: ArenaFormatTag, sub: usize) -> Result<Vec<f32>> {
+pub(super) fn stored_band(bytes: &[u8], tag: ArenaFormatTag, sub: usize) -> Result<Vec<f32>> {
     match tag.to_kv_format() {
         Some(KvFormat::Float(DType::F32)) => Ok(bytes
             .chunks_exact(4)

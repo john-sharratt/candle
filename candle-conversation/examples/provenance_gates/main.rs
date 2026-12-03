@@ -24,8 +24,13 @@
 //! - **Fused lock kernel** (`lock-score-gpu`): the same questions through
 //!   `prov_lock_score.cu` over the whole knowledge base, timed, every score
 //!   checked exactly against `sig_v2::lock_score`.
-//! - **Lock, then reverse** (`lock-reverse`): the lock shortlists each
-//!   question's best files, and reverse attention ranks and cuts within them.
+//! - **Lock, then reverse, then forward** (`lock-reverse`): the lock
+//!   shortlists each question's best files, reverse attention ranks and cuts
+//!   within them, and forward attention orders what the cut keeps into the
+//!   projection's budgets.
+//! - **Logits from stored keys** (`qk-bench`): forward attention's logits on
+//!   the host decoded to floats and read directly from the stored codes,
+//!   timed on the same keys and compared.
 //! - **Hit maps** (`hit-map`): a captured question against its answer file's
 //!   best section, token by token at each signed layer, raw and phase-lock
 //!   filtered, drawn as PNGs.
@@ -54,6 +59,8 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     lock-reverse <dir> <questions.yaml> <workspace> [lock reading] [shortlist] [max depth]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     qk-bench <dir> <questions.yaml> <workspace> [max depth]
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     hit-map <dir> <questions.yaml> <workspace> <out dir> [question id...]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     hit-grid <dir> <questions.yaml> <workspace> <out dir> <question id> [seed]
@@ -68,6 +75,7 @@ mod capture_diff;
 mod capture_q;
 mod captured;
 mod daemon;
+mod forward_cut;
 mod gallery_pages;
 mod hit_grid;
 mod hit_map;
@@ -77,6 +85,7 @@ mod lock_score;
 mod lock_score_gpu;
 mod lock_sweep;
 mod q_stats;
+mod qk_bench;
 mod queries;
 mod readings;
 mod reverse;
@@ -209,6 +218,12 @@ fn main() -> anyhow::Result<()> {
             let shortlist = args.get(5).map(|a| a.parse()).transpose()?.unwrap_or(50);
             let max_depth = args.get(6).map(|a| a.parse()).transpose()?;
             lock_reverse::run(workspace, &dir, questions, reading, shortlist, max_depth)
+        }
+        "qk-bench" => {
+            let questions = Path::new(arg(&args, 2, "the questions file")?);
+            let workspace = Path::new(arg(&args, 3, "the workspace")?);
+            let max_depth = args.get(4).map(|a| a.parse()).transpose()?;
+            qk_bench::run(workspace, &dir, questions, max_depth)
         }
         "lock-score-gpu" => {
             let questions = Path::new(arg(&args, 2, "the questions file")?);

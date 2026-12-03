@@ -124,6 +124,45 @@ pub fn read_signed_keys(
     Ok(out)
 }
 
+/// One section's chunk records at signed layer `l`, each with the tokens it
+/// holds, in token order — the stored bands as the log holds them, undecoded.
+pub fn read_signed_records(
+    sp: &mut SubstratePersistence,
+    sub: &Substrate,
+    s: &SectionStream,
+    params: &SigParams,
+    l: usize,
+    buf: &mut Vec<u8>,
+) -> anyhow::Result<Vec<(ChunkPayload, u64)>> {
+    let stream = sub
+        .stream_of(s.stream)
+        .with_context(|| format!("{}: no stream", s.path))?;
+    let counts: Vec<u64> = stream.chunks.values().map(|l| l.token_count).collect();
+    let cpl = chunks_per_layer(&counts, s.tokens)
+        .with_context(|| format!("{}: chunks never cover its {} tokens", s.path, s.tokens))?;
+    let kv = params.capture[l] as usize;
+    anyhow::ensure!(
+        (kv + 1) * cpl <= counts.len(),
+        "{}: no KV layer {kv} of {}",
+        s.path,
+        counts.len() / cpl
+    );
+    let first = kv * cpl;
+    let read =
+        sp.read_stream_chunks_batched(sub, s.stream, first as u64..(first + cpl) as u64, buf)?;
+    anyhow::ensure!(
+        read.len() == cpl,
+        "{}: read {} of {cpl} records",
+        s.path,
+        read.len()
+    );
+    Ok(read
+        .into_iter()
+        .zip(&counts[first..first + cpl])
+        .map(|((_, p), &n)| (p, n))
+        .collect())
+}
+
 /// One section's keys at KV `layers`, `[layer][head][token][dim]`.
 fn read_layer(
     sp: &mut SubstratePersistence,
@@ -164,7 +203,7 @@ fn read_layer(
 }
 
 /// A record as the K decoder reads it.
-fn cold_view(p: &ChunkPayload, token_count: u64) -> ColdChunk<'_> {
+pub fn cold_view(p: &ChunkPayload, token_count: u64) -> ColdChunk<'_> {
     ColdChunk {
         offset: p.offset,
         token_count: token_count as u16,

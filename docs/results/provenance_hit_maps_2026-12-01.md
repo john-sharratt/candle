@@ -909,6 +909,64 @@ chosen on the same questions. At 14,000 files a top 50 is a far tighter cut than
 phase 1's recall will fall unless the shortlist grows with the pool. Phase 3, forward attention
 over what phase 2 keeps, is to bring the survivors within the projection's budget.
 
+### 7.8 Three phases: forward attention orders what the cut keeps into the budget (2026-12-03)
+
+§7.7 again with a shortlist of **100**, and a third phase: the question's raw Q attends to every
+stored key of the files reverse attention's cut keeps (lse ×4, mean over keys, all layers, τ 1.0),
+under every forward reading of §7.1, those files the pool. The survivors are then taken in
+forward order into a budget of files or of tokens, a file costing its sections' tokens, one too
+large for what remains passed over.
+
+| Phase | What it leaves |
+|---|---|
+| 1. lock (`sum` θ 1), top 100 of 391 | the answer on **16 of 16** (ranks 95 and 60 now inside) |
+| 2. reverse attention, cut at τ 1.0 | **12.8 files** a question; the answer on **15 of 16** — e16's `host/machines.yaml` (953 tokens) ranks 60th of its 100 and is cut |
+| 3. forward attention, per-key ×16, L43 + L47, mean over question tokens | the answer **first on 12**, in the top 2 on 15 of the 15 kept |
+
+Into the budget (the files range is 114,688 tokens; the seed takes at most half, leaving 57,344):
+
+| Budget | Answers placed | Files a question | Tokens a question |
+|---|---|---|---|
+| 1 file | 12 of 16 | 1.0 | 10,270 |
+| 2 files | 15 of 16 | 2.0 | 51,413 |
+| 16,384 tokens | 13 of 16 | 2.0 | 14,450 |
+| 32,768 tokens | 14 of 16 | 2.9 | 28,096 |
+| **57,344 tokens** | **15 of 16** | 4.7 | 51,947 |
+
+Per question, the three that a token budget loses besides e16:
+
+| Question | 16 K | 32 K | 57 K | Why |
+|---|---|---|---|---|
+| e06 | placed | **not** | placed | its answer (8,900) ranks 2nd behind `npcd_discord_voice.md` (24,530); at 32 K the first fills the room the answer needed, at 16 K it does not fit and is passed over |
+| e09 | **not** | placed | placed | its answer is 21,434 tokens |
+| e14 | **not** | placed | placed | its answer ranks 2nd behind `flash_next_vision.md` (14,952) |
+
+1. **Three phases place 15 of 16 answers within 57 K tokens**, from 391 files, the only miss the
+   answer phase 2's cut dropped.
+2. **Forward attention is the ranker it was over the whole pool.** Its two misses over every key
+   (§7.1) were e06 and e13, each behind its nearest neighbour; over the survivors it makes the
+   same two, behind the same files.
+3. **A file's whole length is the wrong unit.** Phase 2 keeps large files — its 12.8 survivors
+   average 41 K tokens, 525 K a question against answers of 1–21 K — and a whole-file budget lets
+   one large wrong file ranked above the answer take its room (e06). Sections are the unit to read
+   and place.
+
+**The keys, read where they lie** (`provenance_gates qk-bench`, BlackWorld, the depth-2 pool's
+2.99 M tokens at L43 and L47): forward attention's logits computed from the stored codes directly
+(`candle_nn::kv_cache::cold_key_logits`, `docs/provenance_selection_v2.md` §6.6) against decoding
+the keys to floats and multiplying:
+
+| | Decoded, then float GEMM | Direct from the codes |
+|---|---|---|
+| bands on the direct path | — | 1,499,376 of 1,499,376 |
+| one question (39 tokens), every key | 2.59 s | **1.59 s** |
+| 617 question tokens, every key | **9.86 s** | 21.65 s |
+
+The keys' read from the log took 3.4 s for the pool. The logits agree to 6.8 × 10⁻⁵ relative.
+One question at a time, as phase 3 runs, the direct path wins outright: about 0.28 s for a
+question's 525 K survivor tokens, tens of milliseconds at section level. Batched, the decoded
+GEMM wins until the direct path is an int8 GEMM itself.
+
 ## 8. Reproduction
 
 The version-1 commands below were removed with the version-2 switch (`d1b906b13`), with the
@@ -945,6 +1003,14 @@ cargo run -p candle-conversation --release --example provenance_gates -- \
 cargo run -p candle-conversation --release --example provenance_gates -- \
   lock-reverse target/provenance-sample/captured-v2-now \
   zend/examples/dependency_battery/battery_depth2.yaml D:/prog "sum θ1 λ0" 50 2
+# §7.8: the same with a shortlist of 100; phase 3 runs over the cut's survivors
+cargo run -p candle-conversation --release --example provenance_gates -- \
+  lock-reverse target/provenance-sample/captured-v2-now \
+  zend/examples/dependency_battery/battery_depth2.yaml D:/prog "sum θ1 λ0" 100 2
+# §7.8: forward attention's logits from the stored codes against decoding them
+cargo run -p candle-conversation --release --example provenance_gates -- \
+  qk-bench target/provenance-sample/captured-v2-now \
+  zend/examples/dependency_battery/battery_depth2.yaml D:/prog 2
 ```
 
 `attend` prints each question's best readings and the files above the answer, then each query's
