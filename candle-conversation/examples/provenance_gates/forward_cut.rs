@@ -3,7 +3,9 @@
 //!
 //! Each question's raw Q attends to every stored key of the files phase 2
 //! kept for it — a handful of files, so their keys are read from the log —
-//! under every forward reading (`crate::readings`), the survivors the pool.
+//! under every forward reading (`crate::readings`), the survivors the pool —
+//! or under one chosen reading, computing only its layers and temperature.
+//! Every section is its own task, a file's sections merged after.
 //! The keys are never decoded: each chunk's logits come from its stored codes
 //! with the block's scale folded into the query (`cold_key_logits`,
 //! `docs/provenance_selection_v2.md` §6.6).
@@ -24,49 +26,107 @@ use candle_conversation::substrate::Substrate;
 use candle_nn::kv_cache::cold_key_logits;
 use rayon::prelude::*;
 
-use crate::attention::{AttnAcc, FileAttn, HEAD_DIM, N_KV_HEAD};
+use crate::attention::{AttnAcc, FileAttn, Kind, HEAD_DIM, N_KV_HEAD, TEMPS};
 use crate::captured::read_captured;
 use crate::key_reads::{cold_view, read_signed_records, SectionStream};
 use crate::queries::{layer_queries, raw_rows};
-use crate::readings::{answer_rank, Reading};
+use crate::readings::{answer_rank, Reading, LAYER_SETS};
 use crate::summary::Record;
 
 /// One section's stored chunk records at every signed layer, each with its
 /// tokens: `[layer]` of records in token order.
 type SectionRecords = Vec<Vec<(ChunkPayload, u64)>>;
 
-/// The raw Q `rows` (`[query][layer-head][dim]`, `n` queries) against every
-/// stored key of a file's `sections`, from the stored codes.
-fn attend_stored(rows: &[f32], n: usize, sections: &[&SectionRecords]) -> anyhow::Result<FileAttn> {
-    let mut acc = AttnAcc::new(n);
-    let queries: Vec<Vec<f32>> = (0..SIG_LAYERS).map(|l| layer_queries(rows, n, l)).collect();
-    for layers in sections {
-        let tokens: usize = layers[0].iter().map(|(_, c)| *c as usize).sum();
-        acc.keys(tokens);
-        // A section's logits at a layer, `[head][query][token]`, its chunks
-        // laid end to end, then folded in a row at a time.
-        let mut x = vec![0f32; N_KV_HEAD * n * tokens];
-        for (l, records) in layers.iter().enumerate() {
-            let mut at = 0usize;
-            for (p, count) in records {
-                let c = *count as usize;
-                let y =
-                    cold_key_logits(&cold_view(p, *count), N_KV_HEAD, HEAD_DIM, &queries[l], n)?;
-                for row in 0..N_KV_HEAD * n {
-                    x[row * tokens + at..row * tokens + at + c]
-                        .copy_from_slice(&y[row * c..(row + 1) * c]);
-                }
-                at += c;
-            }
-            for h in 0..N_KV_HEAD {
-                for i in 0..n {
-                    let row = (h * n + i) * tokens;
-                    acc.add(l * N_KV_HEAD + h, i, &x[row..row + tokens]);
-                }
-            }
+/// What phase 3 computes: the signed layers it reads and the temperatures
+/// (indices into `TEMPS`) it sums at — every one for the full sweep, one
+/// reading's alone when phase 3's reading is chosen.
+pub struct Need {
+    layers: Vec<usize>,
+    temps: Vec<usize>,
+}
+
+impl Need {
+    /// Every signed layer at every temperature.
+    pub fn all() -> Self {
+        Self {
+            layers: (0..SIG_LAYERS).collect(),
+            temps: (0..TEMPS.len()).collect(),
         }
     }
-    Ok(acc.finish())
+
+    /// What `r` reads: its layer-heads' signed layers, and its temperature
+    /// unless it reads the hardest key alone.
+    pub fn of(r: &Reading) -> Self {
+        let layers: BTreeSet<usize> = LAYER_SETS[r.layers]
+            .1
+            .iter()
+            .map(|lh| lh / N_KV_HEAD)
+            .collect();
+        Self {
+            layers: layers.into_iter().collect(),
+            temps: if r.kind == Kind::Max {
+                Vec::new()
+            } else {
+                vec![r.temp]
+            },
+        }
+    }
+}
+
+/// One section attended: its summary, and the CPU seconds spent on logits
+/// and on summing them.
+struct Attended {
+    attn: FileAttn,
+    logits_s: f64,
+    softmax_s: f64,
+}
+
+/// The raw Q `queries` (`[signed layer]` of `[query][head][dim]`, `n`
+/// queries) against every stored key of one section, at what `need` asks,
+/// from the stored codes.
+fn attend_section(
+    queries: &[Vec<f32>],
+    n: usize,
+    layers: &SectionRecords,
+    need: &Need,
+) -> anyhow::Result<Attended> {
+    let mut acc = AttnAcc::at(n, need.temps.clone());
+    let tokens: usize = layers[need.layers[0]]
+        .iter()
+        .map(|(_, c)| *c as usize)
+        .sum();
+    acc.keys(tokens);
+    let (mut logits_s, mut softmax_s) = (0f64, 0f64);
+    // A section's logits at a layer, `[head][query][token]`, its chunks laid
+    // end to end, then folded in a row at a time.
+    let mut x = vec![0f32; N_KV_HEAD * n * tokens];
+    for &l in &need.layers {
+        let t = Instant::now();
+        let mut at = 0usize;
+        for (p, count) in &layers[l] {
+            let c = *count as usize;
+            let y = cold_key_logits(&cold_view(p, *count), N_KV_HEAD, HEAD_DIM, &queries[l], n)?;
+            for row in 0..N_KV_HEAD * n {
+                x[row * tokens + at..row * tokens + at + c]
+                    .copy_from_slice(&y[row * c..(row + 1) * c]);
+            }
+            at += c;
+        }
+        logits_s += t.elapsed().as_secs_f64();
+        let t = Instant::now();
+        for h in 0..N_KV_HEAD {
+            for i in 0..n {
+                let row = (h * n + i) * tokens;
+                acc.add(l * N_KV_HEAD + h, i, &x[row..row + tokens]);
+            }
+        }
+        softmax_s += t.elapsed().as_secs_f64();
+    }
+    Ok(Attended {
+        attn: acc.finish(),
+        logits_s,
+        softmax_s,
+    })
 }
 
 /// File budgets.
@@ -124,8 +184,11 @@ pub fn run(
     sections: &[SectionStream],
     files: &BTreeMap<&str, Vec<usize>>,
     kept: &[Kept<'_>],
+    chosen: Option<Reading>,
 ) -> anyhow::Result<()> {
-    // Every kept file's stored records, read once, undecoded.
+    let need = chosen.as_ref().map(Need::of).unwrap_or_else(Need::all);
+    // Every kept file's stored records at the layers needed, read once,
+    // undecoded; a layer not needed is left empty.
     let t = Instant::now();
     let wanted: BTreeSet<&str> = kept.iter().flat_map(|k| k.files.iter().copied()).collect();
     let mut buf = Vec::new();
@@ -137,7 +200,13 @@ pub fn run(
             let s = &sections[si];
             file_records.push(
                 (0..SIG_LAYERS)
-                    .map(|l| read_signed_records(sp, sub, s, params, l, &mut buf))
+                    .map(|l| {
+                        if need.layers.contains(&l) {
+                            read_signed_records(sp, sub, s, params, l, &mut buf)
+                        } else {
+                            Ok(Vec::new())
+                        }
+                    })
                     .collect::<anyhow::Result<SectionRecords>>()?,
             );
             read += s.tokens;
@@ -156,33 +225,76 @@ pub fn run(
         t.elapsed().as_secs_f64()
     );
 
-    // Each question's queries against each of its kept files, from the
-    // stored codes.
+    // Each question's queries against each section of each of its kept
+    // files, one task a section, from the stored codes; a file's sections
+    // merged after.
     let t = Instant::now();
-    let attn: Vec<Vec<FileAttn>> = kept
-        .par_iter()
+    let queries: Vec<Vec<Vec<f32>>> = kept
+        .iter()
         .map(|k| {
+            (0..SIG_LAYERS)
+                .map(|l| layer_queries(&k.rows, k.n, l))
+                .collect()
+        })
+        .collect();
+    let stored = &stored;
+    let items: Vec<(usize, usize, usize)> = kept
+        .iter()
+        .enumerate()
+        .flat_map(|(qi, k)| {
             k.files
                 .iter()
-                .map(|p| {
-                    let refs: Vec<&SectionRecords> = stored[p].iter().collect();
-                    attend_stored(&k.rows, k.n, &refs)
-                })
-                .collect::<anyhow::Result<_>>()
+                .enumerate()
+                .flat_map(move |(fi, p)| (0..stored[p].len()).map(move |si| (qi, fi, si)))
+        })
+        .collect();
+    let done: Vec<Attended> = items
+        .par_iter()
+        .map(|&(qi, fi, si)| {
+            let k = &kept[qi];
+            attend_section(&queries[qi], k.n, &stored[k.files[fi]][si], &need)
         })
         .collect::<anyhow::Result<_>>()?;
+    let wall = t.elapsed().as_secs_f64();
+    let mut attn: Vec<Vec<FileAttn>> = kept
+        .iter()
+        .map(|k| k.files.iter().map(|_| FileAttn::empty(k.n)).collect())
+        .collect();
+    let mut cpu = vec![(0f64, 0f64); kept.len()];
+    for (&(qi, fi, _), d) in items.iter().zip(&done) {
+        attn[qi][fi].merge(&d.attn);
+        cpu[qi].0 += d.logits_s;
+        cpu[qi].1 += d.softmax_s;
+    }
+    let (logits_s, softmax_s) = cpu.iter().fold((0f64, 0f64), |a, c| (a.0 + c.0, a.1 + c.1));
     println!(
-        "phase 3: attended in {:.1}s; kept files a question {:.1}, their tokens {:.0}",
-        t.elapsed().as_secs_f64(),
+        "phase 3: {} sections attended in {wall:.1}s wall, {:.1}s CPU on logits, {:.1}s on \
+         summing them; {} layers at {} temperatures; kept files a question {:.1}, their tokens {:.0}",
+        items.len(),
+        logits_s,
+        softmax_s,
+        need.layers.len(),
+        need.temps.len(),
         kept.iter().map(|k| k.files.len()).sum::<usize>() as f64 / kept.len().max(1) as f64,
         kept.iter()
             .flat_map(|k| k.files.iter().map(|p| file_tokens(p)))
             .sum::<usize>() as f64
             / kept.len().max(1) as f64
     );
+    println!("  question   queries   kept tokens   logits CPU s   summing CPU s");
+    for (k, c) in kept.iter().zip(&cpu) {
+        println!(
+            "  {:<9} {:>8} {:>13} {:>14.2} {:>15.2}",
+            k.id,
+            k.n,
+            k.files.iter().map(|p| file_tokens(p)).sum::<usize>(),
+            c.0,
+            c.1
+        );
+    }
 
-    // Every forward reading: the answer's rank among the kept, and what each
-    // budget places.
+    // Every forward reading, or the one chosen: the answer's rank among the
+    // kept, and what each budget places.
     struct Outcome {
         reading: Reading,
         ranks: Vec<usize>,
@@ -190,7 +302,8 @@ pub fn run(
         by_files: Vec<(usize, usize, usize)>,
         by_tokens: Vec<(usize, usize, usize)>,
     }
-    let outcomes: Vec<Outcome> = Reading::all()
+    let readings = chosen.map(|r| vec![r]).unwrap_or_else(Reading::all);
+    let outcomes: Vec<Outcome> = readings
         .into_iter()
         .map(|r| {
             let mut ranks = Vec::with_capacity(kept.len());

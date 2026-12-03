@@ -990,6 +990,32 @@ One question at a time, as phase 3 runs, the direct path wins outright: about 0.
 question's 525 K survivor tokens, tens of milliseconds at section level. Batched, the decoded
 GEMM wins until the direct path is an int8 GEMM itself.
 
+**Phase 3 timed, then spread and narrowed.** Timing each question's share split the attention
+into logits and their summing. It also showed why 9.8 s of wall time was far more than the work.
+Phase 3 ran one task per question, so the wall time was the slowest question's: e14, with 774 K
+kept tokens, against e10's 175 K. Two changes followed. Each (question, kept file, section) is now
+its own task, 1,440 in all, and a file's sections are merged after (log-sum-exp per temperature,
+max per layer-head). A chosen reading can also be named, and phase 3 then reads and computes only
+its layers and its temperature. On the 16 questions, with the same ranks, budgets and orders to
+the last figure:
+
+| | Wall | Logits, CPU | Summing, CPU | Keys read |
+|---|---|---|---|---|
+| Every reading (3 layers × 5 temperatures), a task a question | 9.8 s | — | — | 3.0 s |
+| Every reading, a task a section | **6.0 s** | 104.0 s | 82.9 s | 3.4 s |
+| Per-key ×16 L43 + L47 alone (2 layers × 1 temperature), a task a section | **3.9 s** | 89.4 s | 32.4 s | 2.2 s |
+
+The CPU columns are summed over threads. Per question they run from 2.0 s + 0.5 s (e10) to
+8.3 s + 3.9 s (e14), roughly in proportion to kept tokens × query tokens.
+
+With one reading, summing drops by 2.6×, and the logits are now about three quarters of what is
+left. The logits do not drop by the one layer in three that is no longer read: 89 s on 2 layers
+against 104 s on 3. Each layer costs more CPU time once summing no longer sits between the
+products. That points to memory traffic, not arithmetic, as the limit. Each section's codes are
+made floats for every question that keeps the section, and nothing is shared between those
+questions. The next step is the logits themselves: an int8 product, or each section's codes
+widened once for every question that keeps it.
+
 ## 8. Reproduction
 
 The version-1 commands below were removed with the version-2 switch (`d1b906b13`), with the
@@ -1030,6 +1056,11 @@ cargo run -p candle-conversation --release --example provenance_gates -- \
 cargo run -p candle-conversation --release --example provenance_gates -- \
   lock-reverse target/provenance-sample/captured-v2-now \
   zend/examples/dependency_battery/battery_depth2.yaml D:/prog "sum θ1 λ0" 100 2
+# §7.8: phase 3 under its chosen reading alone, that reading's layers and temperature only
+cargo run -p candle-conversation --release --example provenance_gates -- \
+  lock-reverse target/provenance-sample/captured-v2-now \
+  zend/examples/dependency_battery/battery_depth2.yaml D:/prog "sum θ1 λ0" 100 2 \
+  "per-key x16 L1+L2 mean"
 # §7.8: forward attention's logits from the stored codes against decoding them
 cargo run -p candle-conversation --release --example provenance_gates -- \
   qk-bench target/provenance-sample/captured-v2-now \

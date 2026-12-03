@@ -112,22 +112,49 @@ pub fn log_add(a: f32, b: f32) -> f32 {
     m + ((a - m).exp() + (b - m).exp()).ln()
 }
 
+impl FileAttn {
+    /// Nothing attended, for `n` query tokens.
+    pub fn empty(n: usize) -> Self {
+        Self {
+            n,
+            tokens: 0,
+            lse: vec![f32::NEG_INFINITY; TEMPS.len() * LH * n],
+            max: vec![f32::NEG_INFINITY; LH * n],
+        }
+    }
+
+    /// `other`'s keys folded in: the summary of both runs of keys together.
+    pub fn merge(&mut self, other: &FileAttn) {
+        self.tokens += other.tokens;
+        for (a, &b) in self.lse.iter_mut().zip(&other.lse) {
+            *a = log_add(*a, b);
+        }
+        for (a, &b) in self.max.iter_mut().zip(&other.max) {
+            *a = a.max(b);
+        }
+    }
+}
+
 /// A file's [`FileAttn`] built up a run of keys at a time, from each query
-/// token's raw logits `q · k` against them.
+/// token's raw logits `q · k` against them, at the temperatures it is asked
+/// for — the others left empty.
 pub struct AttnAcc {
     attn: FileAttn,
+    temps: Vec<usize>,
 }
 
 impl AttnAcc {
-    /// Nothing attended yet, for `n` query tokens.
+    /// Nothing attended yet, for `n` query tokens, at every temperature.
     pub fn new(n: usize) -> Self {
+        Self::at(n, (0..TEMPS.len()).collect())
+    }
+
+    /// Nothing attended yet, for `n` query tokens, at the temperatures
+    /// `temps` (indices into [`TEMPS`]).
+    pub fn at(n: usize, temps: Vec<usize>) -> Self {
         Self {
-            attn: FileAttn {
-                n,
-                tokens: 0,
-                lse: vec![f32::NEG_INFINITY; TEMPS.len() * LH * n],
-                max: vec![f32::NEG_INFINITY; LH * n],
-            },
+            attn: FileAttn::empty(n),
+            temps,
         }
     }
 
@@ -147,7 +174,8 @@ impl AttnAcc {
         let m = row.iter().copied().fold(f32::NEG_INFINITY, f32::max) * scale;
         let at = lh * n + i;
         self.attn.max[at] = self.attn.max[at].max(m);
-        for (ti, &temp) in TEMPS.iter().enumerate() {
+        for &ti in &self.temps {
+            let temp = TEMPS[ti];
             let s = scale * temp;
             let top = m * temp;
             let sum: f32 = row.iter().map(|&x| (x * s - top).exp()).sum();
@@ -351,6 +379,40 @@ mod tests {
                 "{x} against {y}"
             );
         }
+    }
+
+    /// **Two runs' summaries merged are the runs attended together**, and an
+    /// accumulator asked for one temperature leaves the others empty.
+    #[test]
+    fn merged_summaries_are_the_runs_together() {
+        let mut both = AttnAcc::new(1);
+        both.keys(3);
+        both.add(0, 0, &[16.0, 0.0, 32.0]);
+        let mut a = AttnAcc::new(1);
+        a.keys(1);
+        a.add(0, 0, &[16.0]);
+        let mut b = AttnAcc::new(1);
+        b.keys(2);
+        b.add(0, 0, &[0.0, 32.0]);
+        let mut merged = a.finish();
+        merged.merge(&b.finish());
+        let both = both.finish();
+        assert_eq!(merged.tokens, 3);
+        assert_eq!(merged.max, both.max);
+        for (x, y) in merged.lse.iter().zip(&both.lse) {
+            assert!(
+                (x - y).abs() <= 1e-5 * x.abs().max(1.0) || (x.is_infinite() && y.is_infinite()),
+                "{x} against {y}"
+            );
+        }
+        let mut one = AttnAcc::at(1, vec![4]);
+        one.add(0, 0, &[16.0]);
+        let one = one.finish();
+        assert!(one.lse_at(4, 0, 0).is_finite());
+        assert!(
+            one.lse_at(0, 0, 0).is_infinite(),
+            "temperature 0 not asked for"
+        );
     }
 
     /// **Mass is normalised over the pool and cancels a shared offset.** Two

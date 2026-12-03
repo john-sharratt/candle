@@ -15,7 +15,8 @@
 //! noise the second phase takes out, and at what cost in answers.
 //!
 //! 3. **Forward attention** (`crate::forward_cut`) over what the cut at
-//!    [`CUT_TAU`] keeps, filled into the projection's budgets.
+//!    [`CUT_TAU`] keeps, filled into the projection's budgets — under every
+//!    forward reading, or the one named.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
@@ -38,7 +39,7 @@ use crate::lock_score::{
     depth, name, pool_stats, read_question_sigs, readings, section_evidence, READINGS,
 };
 use crate::queries::signature_rows;
-use crate::readings::{answer_rank, lock_rank, LAYER_SETS};
+use crate::readings::{answer_rank, lock_rank, Reading as ForwardReading, LAYER_SETS};
 use crate::reverse::{density, read_keys, section_density, Reading, SectionDensity, KEY_AGGS};
 use crate::summary::Record;
 
@@ -130,8 +131,17 @@ pub fn run(
     lock_reading: &str,
     shortlist_len: usize,
     max_depth: Option<usize>,
+    forward_reading: Option<&str>,
 ) -> anyhow::Result<()> {
     let params = qwen4exp::params();
+    let forward = forward_reading
+        .map(|w| {
+            ForwardReading::all()
+                .into_iter()
+                .find(|r| r.name() == w)
+                .with_context(|| format!("no forward reading `{w}`"))
+        })
+        .transpose()?;
     let r1 = (0..READINGS)
         .find(|&r| name(r) == lock_reading)
         .with_context(|| format!("no lock reading `{lock_reading}`"))?;
@@ -375,7 +385,7 @@ pub fn run(
         });
     }
     println!("\nphase 2's cut for phase 3: {CUT_READING} at τ {CUT_TAU}");
-    forward_cut::run(&mut sp, &sub, &params, &sections, &files, &kept)
+    forward_cut::run(&mut sp, &sub, &params, &sections, &files, &kept, forward)
 }
 
 #[cfg(test)]

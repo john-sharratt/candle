@@ -57,7 +57,8 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     lock-score-gpu <dir> <questions.yaml> <workspace> [reps]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
-//!     lock-reverse <dir> <questions.yaml> <workspace> [lock reading] [shortlist] [max depth]
+//!     lock-reverse <dir> <questions.yaml> <workspace> [lock reading] [shortlist] [max depth] \
+//!       [forward reading]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     qk-bench <dir> <questions.yaml> <workspace> [max depth]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
@@ -217,7 +218,10 @@ fn main() -> anyhow::Result<()> {
             let reading = args.get(4).map(String::as_str).unwrap_or("sum θ1 λ0");
             let shortlist = args.get(5).map(|a| a.parse()).transpose()?.unwrap_or(50);
             let max_depth = args.get(6).map(|a| a.parse()).transpose()?;
-            lock_reverse::run(workspace, &dir, questions, reading, shortlist, max_depth)
+            let forward = args.get(7).map(String::as_str);
+            lock_reverse::run(
+                workspace, &dir, questions, reading, shortlist, max_depth, forward,
+            )
         }
         "qk-bench" => {
             let questions = Path::new(arg(&args, 2, "the questions file")?);
