@@ -323,6 +323,19 @@ fn main() -> anyhow::Result<()> {
     }
 }
 
+/// Where in an object of class `name` each of its vtables lies, the start
+/// among them.
+fn bases(exe: &Pe, name: &str) -> Vec<u32> {
+    let mut offsets: Vec<u32> = classes(exe, name)
+        .into_iter()
+        .filter(|c| c.name == name)
+        .map(|c| c.offset)
+        .collect();
+    offsets.sort_unstable();
+    offsets.dedup();
+    offsets
+}
+
 /// `zenj browser`: rekordbox's browser from its memory, before and after
 /// each press of `press`.
 fn browser_watch(config: &Config, press: Option<&str>, times: usize) -> anyhow::Result<()> {
@@ -335,7 +348,8 @@ fn browser_watch(config: &Config, press: Option<&str>, times: usize) -> anyhow::
             .flat_map(|c| heap::words(&process, (process.base() + c.vtable as usize) as u64, 64))
             .collect()
     };
-    let (lists, views) = (objects(LIST), objects(ROWS));
+    let lists = browser::at_bases(&objects(LIST), &bases(&exe, LIST));
+    let views = objects(ROWS);
     let found = browser::find(&process, &lists, &views, &objects(DISPLAY)).ok_or_else(|| {
         anyhow!(
             "rekordbox's track list or its rows are not found:\n{}",
@@ -1166,6 +1180,7 @@ fn night(config: Config) -> anyhow::Result<()> {
             (Some(list), Some(rows)) => {
                 let vt = BrowserVtables {
                     list,
+                    list_bases: bases(&exe, LIST),
                     rows,
                     display: vtable(DISPLAY),
                 };

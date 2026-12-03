@@ -134,7 +134,8 @@ fn rows_of(mem: &dyn Memory, list: usize, views: &[usize]) -> Option<usize> {
     matching.next().is_none().then_some(rows)
 }
 
-/// Why [`find`] finds what it does: each list by its name, those named
+/// Why [`find`] finds what it does: each list by its name, if it has one,
+/// those named
 /// "TrackList" with their count, model and the viewer it is taken back to,
 /// and each view of that viewer with the rows' array found in it — a line
 /// each.
@@ -143,7 +144,9 @@ pub fn explain(mem: &dyn Memory, lists: &[usize], views: &[usize]) -> Vec<String
     for &l in lists {
         let name = text(mem, l + LIST_NAME);
         if name.as_deref() != Some(TRACK_LIST) {
-            out.push(format!("list {l:#x}: named {name:?}"));
+            if let Some(n) = name.filter(|n| !n.is_empty()) {
+                out.push(format!("list {l:#x}: named {n:?}"));
+            }
             continue;
         }
         let count = i32_at(mem, l + LIST_ROWS);
@@ -236,12 +239,25 @@ pub fn read(mem: &dyn Memory, f: &Found) -> Option<Browser> {
     })
 }
 
-/// The browser's classes' vtables' RVAs in rekordbox's executable.
-#[derive(Debug, Clone, Copy)]
+/// The browser's classes' vtables' RVAs in rekordbox's executable, and
+/// where in a list object each of its class's bases lies.
+#[derive(Debug, Clone)]
 pub struct Vtables {
     pub list: u32,
+    /// The list class's vtables' offsets into its objects: the list's
+    /// fields are read from one of its bases, not from its start.
+    pub list_bases: Vec<u32>,
     pub rows: u32,
     pub display: Option<u32>,
+}
+
+/// Each of `objects` at each of `bases`: the places a list's fields may be
+/// read from, the base its name stands in telling which.
+pub fn at_bases(objects: &[usize], bases: &[u32]) -> Vec<usize> {
+    objects
+        .iter()
+        .flat_map(|&o| bases.iter().map(move |&b| o + b as usize))
+        .collect()
 }
 
 /// How often the selection is read; the rows are read every [`ROWS_EVERY`]
@@ -259,7 +275,7 @@ fn search(process: &Process, vt: &Vtables) -> Option<Found> {
     let of = |rva: u32| words(process, (base + rva as usize) as u64, OBJECTS);
     find(
         process,
-        &of(vt.list),
+        &at_bases(&of(vt.list), &vt.list_bases),
         &of(vt.rows),
         &vt.display.map(of).unwrap_or_default(),
     )
@@ -416,6 +432,23 @@ mod tests {
                 rows: VIEW + 0x258,
                 display: Some(DISPLAY_AT)
             }
+        );
+    }
+
+    /// **A list object is tried at each of its class's bases**: the list
+    /// rekordbox keeps 0xF0 into its object is found from the object's
+    /// start.
+    #[test]
+    fn a_list_is_found_at_its_base() {
+        let m = image();
+        assert_eq!(
+            at_bases(&[0x100, 0x2000], &[0, 0xF0]),
+            [0x100, 0x1F0, 0x2000, 0x20F0]
+        );
+        let lists = at_bases(&[OTHER_LIST - 0xF0, LIST_AT - 0xF0], &[0, 0xF0]);
+        assert_eq!(
+            find(&m, &lists, &[OTHER_VIEW, VIEW], &[DISPLAY_AT]),
+            Some(found(&m))
         );
     }
 
