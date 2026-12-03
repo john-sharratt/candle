@@ -30,8 +30,11 @@
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::ops::Range;
 
 use super::wave_spans::{WAVE_ATTN_BYTES, WAVE_FFN_BYTES, WAVE_FORWARD_BYTES};
+
+mod block;
 
 /// **The floor the weight side may never cross**: bytes always left to the
 /// elastic middle, whatever the expert cache would like.
@@ -197,10 +200,18 @@ pub struct WeightZone {
     floor: usize,
     /// Free slot indices, **lowest first**: `pop` yields the rightmost free spot.
     free: BinaryHeap<Reverse<usize>>,
-    /// Occupancy, indexed by slot. Length is always `capacity`.
+    /// Occupancy, indexed by slot. Length is always `capacity`. A lent slot is
+    /// occupied and not live.
     occupied: Vec<bool>,
     live: usize,
     peak_live: usize,
+    /// The block set aside for a guest that lends it ([`Self::with_block`]):
+    /// slot indices inside the zone's fixed prefix, empty on a member that
+    /// hosts no such guest. Counted in `floor`, so no retraction reaches it.
+    block: Range<usize>,
+    /// Whether [`Self::block`] is lent out ([`Self::lend`]): its slots are a
+    /// gap that allocation, retraction and displacement all pass over.
+    lent: bool,
 }
 
 impl WeightZone {
@@ -250,6 +261,8 @@ impl WeightZone {
             occupied: vec![false; capacity],
             live: 0,
             peak_live: 0,
+            block: 0..0,
+            lent: false,
         }
     }
 
@@ -381,7 +394,7 @@ impl WeightZone {
     /// owner has not yet noticed, and making that an error would turn an
     /// ordinary race into a failure.
     pub fn release(&mut self, i: usize) {
-        if i >= self.capacity || !self.occupied[i] {
+        if i >= self.capacity || !self.occupied[i] || self.is_lent(i) {
             return;
         }
         self.occupied[i] = false;
@@ -466,17 +479,50 @@ impl WeightZone {
         // Conceding *less* than asked is a slowdown. Conceding everything is an
         // engine that no longer works, so the floor holds even against a caller
         // that insists.
-        let new_capacity = new_capacity.max(floor.min(self.capacity));
+        //
+        // The block ([`Self::with_block`]) is held the same way, lent or not: a
+        // block a retraction could reach while it is the cache's might be gone
+        // when its guest needs it.
+        let new_capacity = new_capacity
+            .max(floor.min(self.capacity))
+            .max(self.block.end.min(self.capacity));
         if new_capacity >= self.capacity {
             return RetractPlan::default();
         }
 
-        // Doomed: everything occupied at or past the new frontier, hottest
-        // first — so the hottest survivor gets the first (rightmost)
-        // destination.
-        let mut doomed: Vec<usize> = (new_capacity..self.capacity)
+        // Doomed: everything occupied at or past the new frontier.
+        let doomed: Vec<usize> = (new_capacity..self.capacity)
             .filter(|&i| self.occupied[i])
             .collect();
+        let plan = self.trade(doomed, |i| i < new_capacity, score, displaceable);
+
+        // The suffix ceases to exist. Rebuild the free list over what is left
+        // rather than filtering the heap: it is a few thousand entries at most
+        // and this runs once per retraction, between waves.
+        self.occupied.truncate(new_capacity);
+        self.capacity = new_capacity;
+        self.rebuild_free();
+        plan
+    }
+
+    /// Move the `doomed` slots' occupants out: the hottest into free slots
+    /// `keeps` admits, rightmost first, then onto the slots of colder
+    /// displaceable occupants `keeps` admits, coldest first, and evict the rest.
+    ///
+    /// The trade a retraction and a lend share ([`Self::lend`]). It applies the
+    /// bookkeeping of the destinations and of `live`; the doomed slots' own
+    /// occupancy is the caller's to settle, since a retraction truncates them
+    /// and a lend keeps them as its gap. A lent slot is never a destination or
+    /// a survivor: it is occupied, and it is no expert's to give up.
+    fn trade<K: PartialOrd>(
+        &mut self,
+        mut doomed: Vec<usize>,
+        keeps: impl Fn(usize) -> bool,
+        score: impl Fn(usize) -> K,
+        displaceable: impl Fn(usize) -> bool,
+    ) -> RetractPlan {
+        // Hottest first — so the hottest survivor gets the first (rightmost)
+        // destination.
         doomed.sort_by(|&a, &b| {
             score(b)
                 .partial_cmp(&score(a))
@@ -485,15 +531,16 @@ impl WeightZone {
         });
 
         // Destinations: free slots that survive, rightmost first.
-        let mut destinations: Vec<usize> =
-            (0..new_capacity).filter(|&i| !self.occupied[i]).collect();
+        let mut destinations: Vec<usize> = (0..self.capacity)
+            .filter(|&i| keeps(i) && !self.occupied[i])
+            .collect();
         destinations.truncate(doomed.len());
 
         // Then survivors a doomed slot outranks, coldest first. Doomed descend
         // and survivors ascend, so the first pair that does not trade ends it.
         let mut survivors: Vec<usize> = if doomed.len() > destinations.len() {
-            (0..new_capacity)
-                .filter(|&i| self.occupied[i] && displaceable(i))
+            (0..self.capacity)
+                .filter(|&i| keeps(i) && self.occupied[i] && !self.is_lent(i) && displaceable(i))
                 .collect()
         } else {
             Vec::new()
@@ -528,17 +575,16 @@ impl WeightZone {
             self.live -= 1;
             plan.evict.push(from);
         }
+        plan
+    }
 
-        // The suffix ceases to exist. Rebuild the free list over what is left
-        // rather than filtering the heap: it is a few thousand entries at most
-        // and this runs once per retraction, between waves.
-        self.occupied.truncate(new_capacity);
-        self.capacity = new_capacity;
-        self.free = (0..new_capacity)
+    /// The free list over every unoccupied slot. A lent slot is occupied, so
+    /// it never appears.
+    fn rebuild_free(&mut self) {
+        self.free = (0..self.capacity)
             .filter(|&i| !self.occupied[i])
             .map(Reverse)
             .collect();
-        plan
     }
 
     /// Occupancy snapshot for diagnostics.
@@ -548,6 +594,7 @@ impl WeightZone {
             limit: self.limit,
             live: self.live,
             free: self.free.len(),
+            lent: self.lent(),
             peak_live: self.peak_live,
             slot_bytes: self.slot_bytes,
             frontier: self.frontier(),
@@ -564,7 +611,12 @@ impl WeightZone {
     pub fn score_weighted_mean_index(&self, score: impl Fn(usize) -> f32) -> Option<f64> {
         let mut num = 0.0f64;
         let mut den = 0.0f64;
-        for (i, _) in self.occupied.iter().enumerate().filter(|(_, &o)| o) {
+        for (i, _) in self
+            .occupied
+            .iter()
+            .enumerate()
+            .filter(|&(i, &o)| o && !self.is_lent(i))
+        {
             let w = score(i).max(0.0) as f64;
             num += w * i as f64;
             den += w;
@@ -574,12 +626,17 @@ impl WeightZone {
 }
 
 /// Occupancy of a [`WeightZone`].
+///
+/// `capacity = live + free + lent`: `capacity` is the index space, and lent
+/// slots are part of it while they hold no expert.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WeightZoneStats {
     pub capacity: usize,
     pub limit: usize,
     pub live: usize,
     pub free: usize,
+    /// Slots lent out of the zone ([`WeightZone::lend`]).
+    pub lent: usize,
     pub peak_live: usize,
     pub slot_bytes: usize,
     pub frontier: u64,
@@ -590,6 +647,10 @@ impl WeightZoneStats {
     /// Bytes the zone is permitted to hold.
     pub fn capacity_bytes(&self) -> usize {
         self.capacity * self.slot_bytes
+    }
+    /// Bytes the zone may hold experts in: its capacity less what is lent.
+    pub fn expert_capacity_bytes(&self) -> usize {
+        (self.capacity - self.lent) * self.slot_bytes
     }
     /// Bytes it is actually holding.
     pub fn live_bytes(&self) -> usize {
@@ -1000,7 +1061,7 @@ mod tests {
                 }
             }
             assert_eq!(
-                z.live() + z.free_count(),
+                z.live() + z.free_count() + z.lent(),
                 z.capacity(),
                 "slot accounting broke at step {step}"
             );
