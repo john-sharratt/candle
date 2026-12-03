@@ -159,6 +159,12 @@ pub async fn run(
             q["rows"],
         );
         checked += q["checked"].as_u64().unwrap_or(0);
+        if pass.check {
+            println!(
+                "      answer's float score {}; {} levels at the clamp in its {} checked sections",
+                q["answer_float"], q["clamped"], q["checked"]
+            );
+        }
         for m in q["mismatches"].as_array().cloned().unwrap_or_default() {
             mismatched += 1;
             if mismatched <= 20 {

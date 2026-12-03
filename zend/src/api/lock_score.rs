@@ -73,6 +73,10 @@ pub struct LockQuestionView {
     pub locked_files: usize,
     /// Sections scored again on the host, with `check`.
     pub checked: usize,
+    /// Their levels at the clamp, every layer.
+    pub clamped: usize,
+    /// The best float score among the answer files' sections, in spreads.
+    pub answer_float: f32,
     /// Those the launch scored otherwise: `(path, device, host)`.
     pub mismatches: Vec<(String, u32, u32)>,
 }

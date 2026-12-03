@@ -78,6 +78,11 @@ pub struct LockQuestionScore {
     pub locked_files: usize,
     /// Sections scored again on the host, with [`LockOptions::check`].
     pub checked: usize,
+    /// Their levels at the clamp, every layer.
+    pub clamped: usize,
+    /// The best float score among the answer files' sections, in spreads
+    /// (`lock_check::Reference::float_score`).
+    pub answer_float: f32,
     /// Those the launch scored otherwise.
     pub mismatches: Vec<LockMismatch>,
 }
@@ -218,17 +223,17 @@ impl ProbeCtx {
                 let own = &scores.scores[k * pool.len()..(k + 1) * pool.len()];
                 let files = file_scores(&path_refs, own);
                 let top = top_files(&files, opts.top);
-                let (checked, mismatches) = if opts.check {
+                let check = if opts.check {
                     let sd = &scores.sd[row_at * SIG_LAYERS..(row_at + rows_q.len()) * SIG_LAYERS];
-                    let named: HashSet<&str> = q
-                        .answers
+                    let answers: HashSet<&str> = q.answers.iter().map(String::as_str).collect();
+                    let named: HashSet<&str> = answers
                         .iter()
-                        .map(String::as_str)
+                        .copied()
                         .chain(top.iter().map(|(p, _)| *p))
                         .collect();
-                    check_sections(&pool, &path_refs, own, rows_q, sd, &named)
+                    check_sections(&pool, &path_refs, own, rows_q, sd, &named, &answers)
                 } else {
-                    (0, Vec::new())
+                    Checked::default()
                 };
                 row_at += rows_q.len();
                 out.push(LockQuestionScore {
@@ -243,8 +248,10 @@ impl ProbeCtx {
                         .collect(),
                     top: top.into_iter().map(|(p, s)| (p.to_string(), s)).collect(),
                     locked_files: files.values().filter(|&&s| s > 0).count(),
-                    checked,
-                    mismatches,
+                    checked: check.checked,
+                    clamped: check.clamped,
+                    answer_float: check.answer_float,
+                    mismatches: check.mismatches,
                 });
             }
             scores.scores = Vec::new();
@@ -268,9 +275,19 @@ impl ProbeCtx {
     }
 }
 
+/// What one question's check found.
+#[derive(Debug, Default)]
+struct Checked {
+    checked: usize,
+    clamped: usize,
+    answer_float: f32,
+    mismatches: Vec<LockMismatch>,
+}
+
 /// Every section of the files `named`, scored again on the host from the
 /// question's `rows` and the launch's spreads `sd`, against the launch's
-/// `own` scores: how many were checked, and each that differs.
+/// `own` scores: how many were checked, their levels at the clamp, the best
+/// float score among the `answers`' sections, and each score that differs.
 fn check_sections(
     pool: &[HeldLockTurn],
     paths: &[&str],
@@ -278,24 +295,28 @@ fn check_sections(
     rows: &[ProbeRows],
     sd: &[f32],
     named: &HashSet<&str>,
-) -> (usize, Vec<LockMismatch>) {
+    answers: &HashSet<&str>,
+) -> Checked {
     let params = active_params()
         .expect("a lock check needs this process's signature parameters, published first");
-    let mut checked = 0usize;
-    let mut mismatches = Vec::new();
+    let mut out = Checked::default();
     for (t, turn) in pool.iter().enumerate() {
         if !named.contains(paths[t]) {
             continue;
         }
-        checked += 1;
+        out.checked += 1;
         let host = reference_score(params, rows, &turn.window.decode(), sd);
-        if host != own[t] {
-            mismatches.push(LockMismatch {
+        out.clamped += host.clamped;
+        if answers.contains(paths[t]) {
+            out.answer_float = out.answer_float.max(host.float_score);
+        }
+        if host.score != own[t] {
+            out.mismatches.push(LockMismatch {
                 path: paths[t].to_string(),
                 device: own[t],
-                host,
+                host: host.score,
             });
         }
     }
-    (checked, mismatches)
+    out
 }

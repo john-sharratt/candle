@@ -16,7 +16,7 @@
 use rayon::prelude::*;
 
 use crate::provenance::sig_v2::dot::scaled;
-use crate::provenance::sig_v2::lock_score::{section_score, RowStats, THETA};
+use crate::provenance::sig_v2::lock_score::{levels, section_score, RowStats, LEVEL_MAX, THETA};
 use crate::provenance::sig_v2::{ProbeRows, SigParams, SigRecord, SIG_LAYERS};
 
 /// `row`'s spread at each signed layer over every record of `pool`, as
@@ -43,6 +43,81 @@ pub fn host_spread(params: &SigParams, row: &ProbeRows, pool: &[Vec<SigRecord>])
     stats.map(|s| s.mean_sd().1)
 }
 
+/// The reference's verdict on one section: its score, how many of its levels
+/// sit at the clamp, ±[`LEVEL_MAX`] — readings so far from zero that the
+/// filter sees them flat — and the same section scored in floats, unlevelled:
+/// the readings over their spreads, the filter's mean `(D − A) / 7`, the
+/// weakest layer, and the best run of pairs at 2 spreads or more, in spreads.
+/// The two read the same run: the float score is the integer's over the
+/// levels a spread holds and 7, to rounding.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reference {
+    pub score: u32,
+    pub clamped: usize,
+    pub float_score: f32,
+}
+
+/// [`Reference::float_score`]: `x` (`[layer]` of `[t][i]`) over its rows'
+/// spreads, filtered, the weakest layer's best run at θ 2.
+fn float_score(x: &[Vec<f32>], n_q: usize, sd: &[Vec<f32>]) -> f32 {
+    let f: Vec<Vec<f32>> = (0..SIG_LAYERS)
+        .map(|l| {
+            let z: Vec<f32> = x[l]
+                .iter()
+                .enumerate()
+                .map(|(k, &v)| v / sd[l][k % n_q])
+                .collect();
+            float_filter(&z, n_q)
+        })
+        .collect();
+    let w: Vec<f32> = (0..f[0].len())
+        .map(|k| f[0][k].min(f[1][k]).min(f[2][k]))
+        .collect();
+    let n_t = w.len() / n_q.max(1);
+    let mut best = 0f32;
+    for d in 0..n_t + n_q.saturating_sub(1) {
+        let mut sum = 0f32;
+        for i in 0..n_q {
+            let Some(t) = (d + i).checked_sub(n_q - 1) else {
+                continue;
+            };
+            if t >= n_t {
+                break;
+            }
+            let v = w[t * n_q + i];
+            if v >= 2.0 {
+                sum += v;
+                best = best.max(sum);
+            } else {
+                sum = 0.0;
+            }
+        }
+    }
+    best
+}
+
+/// The filter in floats: `max(0, (D − A) / 7)` at each pair 3 from every
+/// edge.
+fn float_filter(z: &[f32], n_q: usize) -> Vec<f32> {
+    const HALF: usize = 3;
+    let n_t = z.len() / n_q.max(1);
+    let mut f = vec![0f32; z.len()];
+    if n_t <= 2 * HALF || n_q <= 2 * HALF {
+        return f;
+    }
+    for t in HALF..n_t - HALF {
+        for i in HALF..n_q - HALF {
+            let (mut d, mut a) = (0f32, 0f32);
+            for k in 0..=2 * HALF {
+                d += z[(t + k - HALF) * n_q + i + k - HALF];
+                a += z[(t + HALF - k) * n_q + i + k - HALF];
+            }
+            f[t * n_q + i] = ((d - a) / 7.0).max(0.0);
+        }
+    }
+    f
+}
+
 /// The score of `recs`, one section's records, for a question of `rows`,
 /// levelled by `sd` — the kernel's spreads for these rows, `[row × 3 +
 /// layer]`.
@@ -51,7 +126,7 @@ pub fn reference_score(
     rows: &[ProbeRows],
     recs: &[SigRecord],
     sd: &[f32],
-) -> u32 {
+) -> Reference {
     let n_q = rows.len();
     let x: Vec<Vec<f32>> = (0..SIG_LAYERS)
         .map(|l| {
@@ -63,12 +138,24 @@ pub fn reference_score(
     let sds: Vec<Vec<f32>> = (0..SIG_LAYERS)
         .map(|l| (0..n_q).map(|i| sd[i * SIG_LAYERS + l]).collect())
         .collect();
-    section_score(
-        [&x[0], &x[1], &x[2]],
-        n_q,
-        [&sds[0], &sds[1], &sds[2]],
-        THETA,
-    )
+    let clamped = (0..SIG_LAYERS)
+        .map(|l| {
+            levels(&x[l], n_q, &sds[l])
+                .iter()
+                .filter(|y| y.abs() == LEVEL_MAX)
+                .count()
+        })
+        .sum();
+    Reference {
+        score: section_score(
+            [&x[0], &x[1], &x[2]],
+            n_q,
+            [&sds[0], &sds[1], &sds[2]],
+            THETA,
+        ),
+        clamped,
+        float_score: float_score(&x, n_q, &sds),
+    }
 }
 
 #[cfg(test)]
@@ -76,6 +163,7 @@ mod tests {
     use std::slice;
 
     use super::*;
+    use crate::provenance::sig_v2::lock_score::LEVEL;
     use crate::provenance::sig_v2::models::qwen4exp;
     use crate::provenance::sig_v2::record::LEVELS_AT;
     use crate::provenance::sig_v2::stored_rows;
@@ -115,8 +203,30 @@ mod tests {
         let mut backwards = recs.clone();
         backwards.reverse();
         let reversed = reference_score(&params, &rows, &backwards, &sd);
-        assert!(forward > 0, "the question's own order locks");
-        assert_eq!(reversed, 0, "reversed, the lock is on the anti-diagonal");
+        assert!(forward.score > 0, "the question's own order locks");
+        assert_eq!(forward.clamped, 0, "nothing near the clamp");
+        let as_float = forward.score as f32 / LEVEL / 7.0;
+        assert!(
+            (forward.float_score - as_float).abs() <= 0.01 * as_float,
+            "the float score {} is the integer's {as_float} to rounding",
+            forward.float_score
+        );
+        assert_eq!(
+            reversed.score, 0,
+            "reversed, the lock is on the anti-diagonal"
+        );
+    }
+
+    /// **A reading far past the clamp is counted**: a spread a millionth of
+    /// the readings' size puts every level at ±[`LEVEL_MAX`].
+    #[test]
+    fn levels_at_the_clamp_are_counted() {
+        let params = qwen4exp::params();
+        let recs: Vec<SigRecord> = (0..8).map(record).collect();
+        let rows: Vec<ProbeRows> = recs.iter().map(|r| stored_rows(&params, r)).collect();
+        let sd = vec![1e-6f32; rows.len() * SIG_LAYERS];
+        let got = reference_score(&params, &rows, &recs, &sd);
+        assert!(got.clamped > 0);
     }
 
     /// **A row's spread is its readings' over the whole pool**, split however
@@ -146,6 +256,6 @@ mod tests {
         let recs: Vec<SigRecord> = (0..4).map(record).collect();
         let rows: Vec<ProbeRows> = (0..24).map(|i| stored_rows(&params, &record(i))).collect();
         let sd = vec![200.0f32; rows.len() * SIG_LAYERS];
-        assert_eq!(reference_score(&params, &rows, &recs, &sd), 0);
+        assert_eq!(reference_score(&params, &rows, &recs, &sd).score, 0);
     }
 }

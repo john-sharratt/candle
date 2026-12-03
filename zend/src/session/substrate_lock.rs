@@ -97,6 +97,8 @@ fn view(report: LockReport) -> LockScoreView {
                 top: q.top,
                 locked_files: q.locked_files,
                 checked: q.checked,
+                clamped: q.clamped,
+                answer_float: q.answer_float,
                 mismatches: q
                     .mismatches
                     .into_iter()
