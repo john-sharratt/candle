@@ -119,8 +119,8 @@ held per member (the tuning store is each member's own):
 | Card | `questions_per_section` | `content_page_share` | Shortlist read whole |
 |---|---:|---:|---:|
 | More than 64 GiB (BlackWorld, 71.2 GiB) | 6 | 100 | top 100 sections |
-| 24 to 64 GiB (the 3090, 24 GiB) | 4 | 40 | top 40 sections |
-| Less than 24 GiB (the 4090 Mobile, 16 GiB) | 4 | 10 | top 10 sections |
+| 20 to 64 GiB (the 3090, 24 GiB) | 4 | 40 | top 40 sections |
+| Less than 20 GiB (the 4090 Mobile, 16 GiB) | 4 | 10 | top 10 sections |
 
 Modelled on BlackWorld's gallery of 2026-12-04 at full strength — ~201,000 questions over 16,894
 calibrated sections at 22.7 KB a question turn, 5.81 GB of content, 0.09 GB of tool
@@ -129,8 +129,8 @@ calibrations, 10.46 GB in all — with each section keeping at most `k` of its q
 | Card | Gallery resident, if the cut were evicted (§7) | Read per selection | Against today |
 |---|---:|---:|---:|
 | More than 64 GiB | ≤ 8.20 GB (11.5% of 71.2 GiB) | ≤ 2.33 GB | 4.5× less read |
-| 24 to 64 GiB | ≤ 3.95 GB (16.5% of 24 GiB) | ≤ 1.54 GB | 6.8× less read |
-| Less than 24 GiB | ≤ 2.20 GB (13.8% of 16 GiB) | ≤ 1.53 GB | 6.8× less read |
+| 20 to 64 GiB | ≤ 3.95 GB (16.5% of 24 GiB) | ≤ 1.54 GB | 6.8× less read |
+| Less than 20 GiB | ≤ 2.20 GB (13.8% of 16 GiB) | ≤ 1.53 GB | 6.8× less read |
 
 A section's floor (§5.2) holds under every row: at 10 per cent a section of fewer than ten pages
 keeps its best one.
