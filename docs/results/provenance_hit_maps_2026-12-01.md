@@ -1,0 +1,483 @@
+# What a provenance hit looks like — score samples and hit maps, 2026-12-01
+
+The knowledge base's code-reading selection let in about 99 files at a chat's opening, most of
+them noise. This records the measurements made while redesigning its score normalization:
+- what the scan's raw scores look like on held-out questions;
+- what a cut on them buys;
+- what dropping common probe tokens does;
+- what a real hit and a spurious one look like token by token.
+
+The last measurement asks whether the scan should match tokens in order (§5).
+
+The data are BlackWorld's substrate (10,596 code-reading files, 18,508 sections) scanned on its
+GPU gallery by the daemon at build 5919 (`86ab62c46`).
+
+## 1. A calibration sample cannot measure retrieval
+
+The first sample scored each of 1,907 calibration questions from 100 files against every
+code-reading section (`provenance_gates sample`). It read the question's own section first on
+98.2% of questions, with a raw score near 550 against noise under 14. That separation was
+nearly perfect.
+
+It is an artefact. A section's scan includes its own calibration questions
+(`assemble_member_scans` appends `cal_windows`), so a calibration question sent as a probe
+matches itself on every token. This is the self-match trap `provenance_score_normalization.md`
+§3.1 describes. The route now takes an `exclude` per probe, which leaves that one calibration
+window out and keeps the section's other calibrations (`FileScan::without_calibration`).
+
+What the calibration sample does measure honestly is the noise side: what unrelated sections
+score.
+
+## 2. Held-out: the dependency battery's own questions
+
+`provenance_gates battery-sample` probes each battery question as a live turn makes it:
+- `/project` prefills the question as a thinking turn and decodes up to 256 tokens of the
+  model's reasoning after it.
+
+It then scores four windows of that turn against every section:
+- the question;
+- the first 64 tokens of reasoning;
+- 256 tokens of reasoning;
+- the question with the reasoning.
+
+Each score is labelled by whether its section is in one of the files the battery names. No
+gallery holds these questions.
+
+The report covers the battery's 138 answer files plus 462 other files picked by seed. Counts of
+wrong sections are measured on those and scaled to the kind's 18,508 sections. **n = 56
+questions** (d01–d43, t01–t13): the rest were not probed, because each fresh `/project` spent
+~216 s in a belief scan that did no work.
+
+**The answer and the noise overlap on a single probe.**
+- The best answer section scores raw 7–23 (median, by window).
+- The 99th percentile of wrong sections is 13–35.
+- 200–900 wrong sections score above zero on each probe.
+
+Raw ÷ √(probe signatures), cut where at most N wrong sections pass per question:
+
+| Window | ≤ 10 wrong: questions / answer files found | ≤ 30 wrong: questions / answer files found |
+|---|---|---|
+| question | 43% / 27% | 52% / 34% |
+| first 64 reasoning tokens | 52% / 27% | 64% / 34% |
+| 256 reasoning tokens | 32% / 17% | 57% / 31% |
+| question + reasoning | 43% / 22% | 62% / 40% |
+
+The raw score grows with the probe's length: it roughly triples from 10 to 30 signatures, while
+the noise barely moves. That is why the score is divided by √length. Dividing by length instead
+measured within a few points of √length here.
+
+**Summing a turn's windows (question + early + reasoning) helps.** Answers recur across windows
+and noise does not:
+
+| Wrong sections per question | 3 | 10 | 30 | 100 | 300 |
+|---|---|---|---|---|---|
+| questions with an answer file | 45% | 59% | 66% | 73% | 84% |
+| answer files found | 23% | 34% | 43% | 53% | 66% |
+
+The returns fall off past about 30 wrong sections a question. Past that, ten more wrong sections
+buy under 3 points of answer files.
+
+**Normalization moves this by a few points at most.** At 30 wrong sections:
+- raw ÷ √length: 66% / 43%;
+- ÷ a fixed per-extension noise scale (cross-validated by question): 71% / 46%;
+- today's per-probe `kind_z`: 71% / 46%;
+- per-probe z or rank: 71–73% / 37–39%.
+
+Every option tops out near 73% of questions. Depending on the window, 12–38% of answers score
+exactly 0, and no normalization lifts a zero.
+
+The per-extension scale helps because `.yaml` and `.md` sections fire on reasoning text at 15%
+and 6.4%, against 3.5% for `.rs`.
+
+Direct questions (which name an identifier) find their answer first on 28% of questions;
+transitive ones on 77%.
+
+## 3. Dropping common probe tokens hurts
+
+`provenance_gates battery-common` measures each probe token's commonness against a seeded 100 of:
+- calibration questions, or
+- code-reading sections.
+
+A token's commonness is its mean best signature agreement across the 100. Agreement never
+reached 0.75, so the hit count was 0 for every token and the ranking ran on that mean. Each
+probe keeps its N rarest tokens, and the whole kind is scanned again.
+
+| Rarest tokens kept | Questions bg: questions / files at 30 wrong | Sections bg: questions / files at 30 wrong |
+|---|---|---|
+| all | 66% / 43% | 66% / 43% |
+| 128 | 66% / 41% | 66% / 41% |
+| 64 | 64% / 39% | 61% / 38% |
+| 32 | 48% / 31% | 48% / 29% |
+| 16 | 41% / 24% | 38% / 20% |
+| 8 | 25% / 13% | 29% / 15% |
+| 4 | 20% / 9% | 21% / 9% |
+
+No count beats keeping every token, and the losses grow with each step. On reasoning windows,
+keeping the 64 rarest of 256 tokens cuts questions found from 57% to 21%.
+
+Questions whose every answer scores 0 rise from 4 to 45. By this measure the "rarest" tokens
+match nothing at all.
+
+The common tokens carry the evidence. A 1-bit Q signature does not hold word identity in a form
+agreement can count like an IDF.
+
+## 4. Hit maps
+
+`provenance_gates hit-map` takes one battery window against one file's best-matching section. It
+writes the agreement of every (probe token, section token) pair, and for each probe token its
+best match:
+- where the match is;
+- the agreement per head;
+- the XOR bits.
+
+Signatures are 6 heads × 256 bits (1,536 bits): three fold groups of two heads.
+
+Three cases, all on the question window (49 tokens):
+
+| | Probe | Section | Raw score | Fit (Σ best agreement) |
+|---|---|---|---|---|
+| A | t05 | `expert_lre/cache/policy.rs`, its answer | 48.0 | 33.1 |
+| B | t11 | `scheduler/decode/failure.rs`, not an answer | 31.7 | 32.8 |
+| C | t11 | `nan_capture.rs`, its answer | 13.0 | 32.8 |
+
+B beats every answer file of t11.
+
+![A — t05 against its answer](provenance_hit_maps_2026-12-01/hit_A.png)
+![B — t11 against an unrelated file](provenance_hit_maps_2026-12-01/hit_B.png)
+![C — t11 against its answer](provenance_hit_maps_2026-12-01/hit_C.png)
+
+**How to read the images:**
+- **Top:** probe tokens (rows, 6 px each) × section tokens (columns, the maximum of each 4).
+  Brighter means more agreement. Red marks each probe token's best match, the token its vote
+  goes to.
+- **Bottom left:** that best match's agreement in each of the 6 heads.
+- **Bottom right:** its XOR, one pixel a bit, 256 a head. Dark means agree. Red, blue and yellow
+  are the differing bits of heads 0–1, 2–3 and 4–5.
+
+**What the images show:**
+1. **Heads 0–1 are at chance in every best match.** They differ on 47% of their bits in all
+   three cases, and no bit of theirs is constant. Heads 2–5 decide the match: heads 2–3 differ on
+   28% of their bits, heads 4–5 on 22–25%.
+2. **About a fifth of the top group's bits never differ.** Of 512 bits per group, 43–61 in
+   heads 2–3 and 108–121 in heads 4–5 differ on at most 10% of tokens. They show as unbroken
+   dark columns in the XOR panel: a constant offset added to every agreement.
+3. **The top panel is stripes, not spots.**
+   - Rows are probe tokens that agree with everything, or with nothing; the last few rows, chat
+     framing, agree with nothing.
+   - Columns are section positions that agree with every probe token.
+
+### 4.1 What the image processing found
+
+Each matrix was split into a row effect, a column effect and the remaining interaction. The
+interaction is the residual after double-centring:
+
+![A — residual after double-centring](provenance_hit_maps_2026-12-01/resid_A.png)
+![B — residual after double-centring](provenance_hit_maps_2026-12-01/resid_B.png)
+
+| Measure | A (answer) | B (unrelated) | C (answer) |
+|---|---|---|---|
+| share of variance: probe rows / section columns / interaction | 27 / 25 / 49% | 26 / 26 / 49% | 25 / 26 / 49% |
+| first singular component's share of energy | 43% | 38% | 38% |
+| residual best match, median σ above its row | 4.2 | 3.8 | 3.9 |
+| probe tokens whose best match moves once rows and columns are removed | 23 / 49 | 32 / 49 | 28 / 49 |
+| consecutive probe tokens matching section tokens 1–3 apart (chance ≈ 0.04) | 5 / 48 | 3 / 48 | 0 / 48 |
+| densest 4 × 16 box of residual against column-shuffled matrices | +11.7σ | +8.0σ | +11.5σ |
+| top-3 hits of the 49 tokens in one 32-token stretch, against random | +2.6σ | +3.5σ | −0.8σ |
+| mean gradient, along section / along probe (independent pixels: 1.13) | 0.90 / 0.92 | 0.95 / 0.99 | 0.95 / 1.00 |
+| Laplacian blobs above 4σ, per 10k pixels | 3.6 | 4.7 | 5.7 |
+| column-loudness autocorrelation | lag 1 0.53; lags 2–4 0.39–0.20; ~20: 0.20 | same; ~21: 0.30 | same; ~19: 0.26 |
+
+**No filter tells a real hit from a spurious one.** Every structure is as strong in B as in A
+and C:
+- the loudness split;
+- the rank-1 component;
+- local blobs;
+- smoothness;
+- the line rhythm.
+
+The real hits form no region, no cluster of hits and no diagonal (C has none at all). What makes
+A an answer is a diffuse sum of single-token agreements across the section, with no shape a
+kernel can find. This agrees with the 2026-11-16 scoring lab, where requiring runs of
+neighbouring matches lowered MRR (0.537 → 0.32).
+
+![A — residual box-blurred along the section, 16 tokens](provenance_hit_maps_2026-12-01/blur_A.png)
+
+### 4.2 What the streaks are
+
+The horizontal streaks are one probe token agreeing with a run of neighbouring section tokens.
+The residual's correlation along the section decays over 2–4 tokens, and consecutive probe
+tokens are correlated the same way.
+
+**This reading is inferred, not yet checked against decoded text.** Q changes slowly across the
+tokens of one word or phrase. An identifier split into several BPE tokens is asked about in much
+the same way at each of them, so they sign alike, and a probe token that agrees with one agrees
+with all.
+
+The bump near 20 tokens is likely the line rhythm of code: each line's newline and indentation
+tokens resemble the last line's.
+
+There is no diagonal, so the signatures show no positional drift between probe and section.
+
+Two consequences for the score:
+- **Which token inside a streak wins a vote is close to arbitrary**: its neighbours are nearly
+  tied.
+- **A section's loudness depends partly on how its words tokenize**: more pieces per word give
+  more near-duplicate targets.
+
+**What this suggests for the score**, each testable offline against the substrate's stored
+signatures:
+- remove row and column effects before a token votes (double-centring moves the vote for 47–65%
+  of probe tokens);
+- leave out heads 0–1;
+- mask the bits that never differ.
+
+## 5. Phase-locked matches
+
+The scan matches every probe token against every section token. Each probe token votes for its
+best token per case (top-k cases, `z × margin`), and the votes are summed. Order plays no part:
+shuffle either sequence and the score is the same. A **phase-locked** match is the other kind:
+consecutive question tokens agreeing with consecutive section tokens, a diagonal in the map.
+
+### 5.1 The map by fold group
+
+X is the section's tokens and Y the question's. Each pixel is one pair, coloured by fold group:
+- red: heads 0–1;
+- green: heads 2–3;
+- blue: heads 4–5.
+
+Each channel's brightness is its group's agreement (matching bits summed over its heads) above
+the group's median, saturating at its top 0.1%.
+
+![A — t05's question against policy.rs, by fold group](provenance_hit_maps_2026-12-01/rgb_A.png)
+![A — code tokens 200–500, 4×](provenance_hit_maps_2026-12-01/rgb_A_zoom.png)
+
+- **Group 0 is speckle everywhere.** Median agreement 0.500, best 0.60: chance.
+- **Groups 1 and 2 carry the structure.**
+
+In the zoom, one clean cyan diagonal crosses question tokens ~10–19 and code tokens ~348–357,
+groups 1 and 2 agreeing together: a phase lock.
+
+Diagonal runs beat the same matrix read along the anti-diagonal, which has the same smoothness
+and no order. Mean strength per token on groups 1+2, best 6-token run:
+
+| Case | diagonal: best (top-5 mean) | anti-diagonal: best (top-5) | same code token down the question |
+|---|---|---|---|
+| A: t05, its answer | 2.17 (1.98) | 1.46 (1.38) | 1.59 |
+| B: t11, an unrelated file | 2.42 (2.17) | 1.44 (1.39) | 1.77 |
+| C: t11, its answer | 1.56 (1.43) | 1.27 (1.23) | 1.46 |
+
+Ordered runs are real. The unrelated file B has one too, so a single best run is not enough.
+
+### 5.2 An anti-noise filter that keeps only phase locks
+
+The filter assumes phase locks are the signal. Each group's map (normalized as above) is
+filtered with a 7-token diagonal kernel minus the same kernel along the anti-diagonal, floored
+at 0:
+
+`F(i, j) = max(0, mean_k z(i+k, j+k) − mean_k z(i+k, j−k))`, k = −3..3
+
+Horizontal and vertical stripes, and plain smoothness, cancel; only ordered runs survive. On
+noise it leaves a fine criss-cross texture (the noise less its own mirror); a real lock is a
+long unbroken stroke.
+
+Ten cases, all on the question window:
+- **five true hits:** the battery sample's strongest answer scores;
+- **five false hits:** non-answer sections that outscore every answer file of their question.
+
+Each row is cropped to the 240 code tokens around the case's strongest diagonal: raw on the
+left, filtered on the right.
+
+True hits (t05 `policy.rs`, d37 `workflow.rs`, t02 `replay.rs`, d09 `metadata.rs`, d43
+`edit.rs`):
+
+![Five true hits, raw and filtered](provenance_hit_maps_2026-12-01/montage_hit.png)
+
+False hits (t11 `failure.rs`, t10 `recurrent_gates.rs`, d33 `projection_turns.rs`, d14
+`tests_kv_path.rs`, t03 `candle-kernels/src/lib.rs`):
+
+![Five false hits, raw and filtered](provenance_hit_maps_2026-12-01/montage_miss.png)
+
+The hits show long cyan strokes: groups 1 and 2 locked over several tokens. The misses are
+mostly criss-cross texture.
+
+Measured on the filtered groups 1+2, against a threshold shared by all ten:
+
+| | t05 | d37 | t02 | d09 | d43 | t11 | t10 | d33 | d14 | t03 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| | hit | hit | hit | hit | hit | miss | miss | miss | miss | miss |
+| strongest filtered pixel | 1.36 | 1.52 | 1.11 | 1.61 | 1.41 | 1.27 | 1.09 | 1.13 | 1.15 | 0.99 |
+| longest diagonal run above p99 | 8 | 11 | 9 | 10 | 11 | 8 | 6 | 9 | 5 | 6 |
+| runs reaching 8 tokens, above p99 | 3 | 3 | 1 | 4 | 1 | 1 | 0 | 2 | 0 | 0 |
+
+- **Every true hit has a run of at least 8 locked tokens; three of the five misses never reach
+  8.** The raw score could not separate these ten: every miss here outscores its question's real
+  answer.
+- **The strongest filtered pixel orders hits above misses but one** (t02's 1.11 against t11's
+  1.27).
+- **t11 and d33 are the confounders.** Each holds a locked run as long as a hit's.
+
+The likely reason is a stretch of wording a section shares with the question without sharing its
+subject, such as a doc comment phrased like it. Telling the two apart needs the decoded words
+under each run.
+
+**Limits.**
+- n = 5 + 5, and the misses were chosen as the worst false hits, so this is the hard end of the
+  noise.
+- The threshold, the kernel length and the 8-token run were read off these ten maps, not fitted
+  and held out.
+- Whether the runs are topical or merely shared phrasing is not yet known.
+
+### 5.3 In a hit, the strongest point is a locked run
+
+Each row of the montages is cropped around its case's strongest filtered point. That point
+lands at the centre of the crop.
+
+In the hit montage, the bright strokes sit at the centre: the strongest point is part of a long
+locked run. In the miss montage they sit off-centre: the strongest point is a short isolated
+blob, and the runs are elsewhere.
+
+Measured, with runs above the shared p99 threshold:
+
+| | t05 | d37 | t02 | d09 | d43 | t11 | t10 | d33 | d14 | t03 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| | hit | hit | hit | hit | hit | miss | miss | miss | miss | miss |
+| length of the run the strongest point sits on | **8** | **11** | 3 | **10** | **11** | **8** | 5 | 2 | 3 | 1 |
+| question token of the strongest point | 17 | 17 | 5 | 20 | 15 | 15 | 31 | 0 | 20 | 46 |
+
+- **The peak sits on a run of 8–11 tokens in 4 of 5 hits.** t05's and d37's runs are as long as
+  each case's longest.
+- **In 4 of 5 misses the peak is a spike on a run of 1–5.** t11 is again the exception.
+- **The hits lock on question tokens ~8–22**, the middle of the question where its content
+  words are. Two misses peak at token 0 and token 46, the first and last of the question window,
+  which hold chat framing rather than the question's words.
+
+**In a real hit the strongest evidence comes with order; in a false hit it is a lone spike.**
+The scan's bag-of-tokens vote rewards a lone spike as fully as an ordered run.
+
+**What it suggests.** A phase-locked lane beside the bag-of-tokens vote, computed on the scan's
+candidates (the cut subset), where per-pair work is affordable, as a second-phase discriminator.
+Its candidates, in the order this section and §5.2 found them:
+- the length of the locked run through a section's strongest filtered point;
+- its longest ordered run;
+- its count of runs past a length.
+
+In each case only locks on the question's content tokens count, the framing at either end left
+out.
+
+All three were read off these ten maps. The next test is all 56 questions: every answer section
+against the cut's wrong sections. That tells whether they lift answers over noise beyond these
+ten.
+
+### 5.4 The same on the reasoning
+
+The same maps, filter and measures, with the probe now the reasoning.
+
+**Battery.** Each battery question's reasoning window: up to 256 tokens the model decoded after
+the question, 100–255 here. Cases are chosen as before, on reasoning scores:
+- **true hits:** the five questions with the strongest answer sections;
+- **false hits:** five non-answer sections, on distinct files, that outscore every answer of
+  their question.
+
+The reasoning's false hits are dominated by loud prose and YAML (`git_log.yaml`,
+`tool-system.md`, `http_request.yaml`), the extension loudness of §2.
+
+**Calibration.** A calibration turn's own reasoning (its kept thinking span, 28–66 tokens),
+against:
+- **true hits:** its own section's content;
+- **false hits:** the wrong file that scored highest on that section's questions in the
+  calibration sample.
+
+`hit-map` reads only a section's content stream, never its calibration windows, so a
+calibration's reasoning does not meet itself. A case is named `cal<section scan id>:<file>`.
+
+The filter sees edges badly. Within 3 tokens of either end of the window it averages fewer
+points, so it is noisier. With them left in, several peaks landed on the window's first or last
+token. The measures below leave those rows out, each against a p99 threshold shared within its
+source.
+
+| Battery reasoning | t09 | d05 | d37 | t10 | t13 | t06 | d26 | d25 | d07 | d28 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| | hit | hit | hit | hit | hit | miss | miss | miss | miss | miss |
+| file | `device_info.rs` | `retire_replies.rs` | `error_surface.rs` | `transfers.rs` | `chat.rs` | `git_log.yaml` | `tool-system.md` | `incremental.rs` | `http_request.yaml` | `backprop.rs` |
+| reasoning tokens | 255 | 150 | 100 | 255 | 249 | 155 | 178 | 112 | 255 | 159 |
+| strongest filtered point | 1.17 | 1.00 | 1.36 | 1.07 | 1.58 | 1.07 | 1.14 | 1.32 | 1.18 | 0.70 |
+| run through it | **9** | **9** | **11** | **12** | **11** | 7 | 7 | 9 | 8 | 4 |
+| longest run | 11 | 9 | 12 | 12 | 11 | 15 | 11 | 9 | 11 | 6 |
+| runs of 8+, per 100 tokens | 8.2 | 2.0 | 11.0 | 0.4 | 1.6 | 7.7 | 6.2 | 8.9 | 3.9 | 0.0 |
+
+| Calibration reasoning | `guard.rs` | `tests_cuda_match.rs` | `render_stockpile.rs` | `causal_mask_cache.rs` | `startup.rs` | `switch.rs` | `causal_mask_cache.rs` | `transfer_inventory.rs` | `indexing.cu` | `stream_turn.rs` |
+|---|---|---|---|---|---|---|---|---|---|---|
+| | hit | hit | hit | hit | hit | miss | miss | miss | miss | miss |
+| reasoning tokens | 41 | 42 | 28 | 33 | 66 | 41 | 42 | 28 | 33 | 66 |
+| strongest filtered point | 0.84 | 1.05 | 1.49 | 1.29 | 0.98 | 0.91 | 0.89 | 0.81 | 0.79 | 0.90 |
+| run through it | 3 | 6 | **9** | **9** | 3 | 2 | 2 | 2 | 2 | 3 |
+| longest run | 3 | 9 | 9 | 10 | 7 | 5 | 8 | 6 | 4 | 5 |
+| runs of 8+, per 100 tokens | 0.0 | 2.4 | 14.3 | 24.2 | 0.0 | 0.0 | 2.4 | 0.0 | 0.0 | 0.0 |
+
+Each miss column is the same calibration reasoning as the hit column five to its left, against
+the wrong file.
+
+**The run through the strongest point carries over to the reasoning. Counting runs does not.**
+
+- **Calibration reasoning keeps the question's pattern, more cleanly.**
+  - The strongest point is higher in every hit than in its own miss but one (`guard.rs` 0.84
+    against `switch.rs` 0.91): 1.13 mean against 0.86.
+  - The run through it is 3–9 in the hits and 2–3 in every miss.
+  - Locked runs of 8 or more appear in three hits and one miss.
+- **Battery reasoning separates only on the run through the strongest point:** 9–12 in every hit
+  against 4–9 in the misses (d25 9, d07 8 overlap).
+  - The longest run and the count of runs do not separate at all. The loud prose and YAML
+    misses hold as many locked runs as the hits, and the longest of all (15, `git_log.yaml`).
+  - A long reasoning window, in the model's own prose, gives prose files many chances to share
+    an ordered phrase with it.
+
+Run counts therefore need the same per-extension treatment as the score (§2).
+
+Battery reasoning, true hits then false hits (raw left, filtered right; question tokens down):
+
+![Battery reasoning, true hits](provenance_hit_maps_2026-12-01/montage_battery_reasoning_hit.png)
+![Battery reasoning, false hits](provenance_hit_maps_2026-12-01/montage_battery_reasoning_miss.png)
+
+Calibration reasoning, true hits then false hits:
+
+![Calibration reasoning, true hits](provenance_hit_maps_2026-12-01/montage_calibration_reasoning_hit.png)
+![Calibration reasoning, false hits](provenance_hit_maps_2026-12-01/montage_calibration_reasoning_miss.png)
+
+These montages were cropped before the edge rows were left out. t09's and t10's crops are
+centred on a peak at their window's last token, and their locked strokes lie off-centre.
+
+**What it adds to the phase-locked lane.**
+- Its measure is the run through a section's strongest filtered point, taken away from the
+  window's edges.
+- It holds on the question, the calibration reasoning and the battery reasoning.
+- Counts of runs are kept out of it unless they are read against the section's extension.
+
+The question, the calibration reasoning and the battery reasoning are the three windows the
+56-question test runs on.
+
+## 6. Reproduction
+
+```bash
+# held-out battery sample (probes are cached under target/provenance-probe-cache)
+cargo run -p candle-conversation --release --example provenance_gates -- \
+  D:/prog battery-sample 600 1 target/provenance-sample/battery.csv 56 \
+  --daemon http://192.168.1.2:8081 --node 5a001edcba750e15
+# common-token sweep
+cargo run -p candle-conversation --release --example provenance_gates -- \
+  D:/prog battery-common 600 1 target/provenance-sample/battery_common.csv 56 0.75 \
+  --daemon http://192.168.1.2:8081 --node 5a001edcba750e15
+# hit maps, any number of <question>:<file> cases in one run
+cargo run -p candle-conversation --release --example provenance_gates -- \
+  D:/prog hit-map question target/provenance-sample/maps \
+  t05:candle/candle-transformers/src/models/expert_lre/cache/policy.rs \
+  t11:candle/candle-conversation/src/scheduler/decode/failure.rs \
+  --daemon http://192.168.1.2:8081 --node 5a001edcba750e15
+```
+
+Each case writes three files:
+- `<id>_<file>.csv`: every pair's agreement;
+- `.pairs.csv`: each probe token's best match, its per-head agreement and its XOR;
+- `.groups.csv`: every pair's agreement per fold group.
+
+The images were drawn from those CSVs. The analyses in §2–§5 were run over the CSVs; the
+battery CSV is 272,160 rows and the common-token CSV 3,470,040.

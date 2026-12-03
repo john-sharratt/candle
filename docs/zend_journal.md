@@ -638,7 +638,7 @@ them.
 | `zend-tools/src/tools/journal/` | `journal_read`, `journal_grep`, and the `JournalShelf` and `JournalBook` they read through |
 | `zend/src/journal/registry.rs` | `Journals`: every dialogue's journal, and what a draft forks from |
 | `zend/src/api/journal.rs` | the four routes |
-| `zend/web/index.html` | the journal dock and its entry modal |
+| `zend/web/index/panes.js` | the journal dock and its entry modal |
 | `npcd/src/engine/journal/` | npcd's origin mapping, window cadence, voice, sim `World` and `EngineDesk` |
 
 ## 10. Failure

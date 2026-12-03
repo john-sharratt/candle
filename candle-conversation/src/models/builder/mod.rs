@@ -186,6 +186,9 @@ pub struct ModelBuilder {
     /// set — `None` until a tenant asks, so a merge can take another tenant's.
     /// See [`ModelBuilder::hit_layers`].
     hit_layers: Option<HitPercentiles>,
+    /// Bytes of the expert zone set aside at boot for a realtime guest. Zero by
+    /// default. See [`ModelBuilder::guest_block_bytes`].
+    guest_block_bytes: usize,
 }
 
 impl ModelBuilder {
@@ -223,8 +226,24 @@ impl ModelBuilder {
             qsa_selection_budget: None,
             qsa_strata: StrataTokens::DEFAULT,
             hit_layers: None,
+            guest_block_bytes: 0,
             spec,
         }
+    }
+
+    /// Set `bytes` of the expert zone aside at boot for a realtime guest that
+    /// runs beside the engine — the voice parasite, on the member that hosts
+    /// it (`docs/voice_ground_compaction.md`).
+    ///
+    /// The block stands directly above the pinned rows, in the part of the zone
+    /// no retraction reaches, and both of the zone's floors grow by it: the KV
+    /// side can take the zone that much less far, call or no call. While the
+    /// guest is unmounted the block is ordinary expert slots; mounted, the zone
+    /// lends it (`ManagedBatchedModel::lend_guest_block`) and its addresses are
+    /// the same every time. A model with no expert zone ignores it.
+    pub fn guest_block_bytes(mut self, bytes: usize) -> Self {
+        self.guest_block_bytes = bytes;
+        self
     }
 
     /// Load a PEFT LoRA adapter from `dir` under `name`, available to any
