@@ -55,10 +55,9 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     lock-score <dir> <questions.yaml> <workspace> [out.csv] [max depth]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
-//!     lock-score-gpu <dir> <questions.yaml> <workspace> [reps]
+//!     lock-score-gpu <dir> <questions.yaml> <workspace> [reps] [max depth]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
-//!     lock-reverse <dir> <questions.yaml> <workspace> [lock reading] [shortlist] [max depth] \
-//!       [forward reading]
+//!     lock-reverse <dir> <questions.yaml> <workspace> [shortlist] [max depth] [forward reading]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     qk-bench <dir> <questions.yaml> <workspace> [max depth]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
@@ -82,6 +81,7 @@ mod gallery_pages;
 mod hit_grid;
 mod hit_map;
 mod key_reads;
+mod lock_gpu;
 mod lock_reverse;
 mod lock_score;
 mod lock_score_gpu;
@@ -216,13 +216,10 @@ fn main() -> anyhow::Result<()> {
         "lock-reverse" => {
             let questions = Path::new(arg(&args, 2, "the questions file")?);
             let workspace = Path::new(arg(&args, 3, "the workspace")?);
-            let reading = args.get(4).map(String::as_str).unwrap_or("sum θ1 λ0");
-            let shortlist = args.get(5).map(|a| a.parse()).transpose()?.unwrap_or(50);
-            let max_depth = args.get(6).map(|a| a.parse()).transpose()?;
-            let forward = args.get(7).map(String::as_str);
-            lock_reverse::run(
-                workspace, &dir, questions, reading, shortlist, max_depth, forward,
-            )
+            let shortlist = args.get(4).map(|a| a.parse()).transpose()?.unwrap_or(100);
+            let max_depth = args.get(5).map(|a| a.parse()).transpose()?;
+            let forward = args.get(6).map(String::as_str);
+            lock_reverse::run(workspace, &dir, questions, shortlist, max_depth, forward)
         }
         "qk-bench" => {
             let questions = Path::new(arg(&args, 2, "the questions file")?);
@@ -234,7 +231,8 @@ fn main() -> anyhow::Result<()> {
             let questions = Path::new(arg(&args, 2, "the questions file")?);
             let workspace = Path::new(arg(&args, 3, "the workspace")?);
             let reps = args.get(4).map(|a| a.parse()).transpose()?.unwrap_or(20);
-            lock_score_gpu::run(workspace, &dir, questions, reps)
+            let max_depth = args.get(5).map(|a| a.parse()).transpose()?;
+            lock_score_gpu::run(workspace, &dir, questions, reps, max_depth)
         }
         other => {
             anyhow::bail!(

@@ -1,7 +1,8 @@
-//! The fused phase-lock kernel (`prov_lock_score.cu`) over the whole knowledge
-//! base: every captured question against every section of every file, on
-//! the device, timed, every score checked exactly against the CPU reference
-//! (`sig_v2::lock_score`), and where each answer file ranks.
+//! The fused phase-lock kernel (`prov_lock_score.cu`) over the knowledge base,
+//! or its files no deeper than a limit: every captured question against every
+//! section, on the device ([`crate::lock_gpu`]), timed, every score checked
+//! exactly against the CPU reference (`sig_v2::lock_score`), and where each
+//! answer file ranks.
 //!
 //! The reference's readings are the kernel's arithmetic on the host: each
 //! head's integer dot product (a float matmul of the stored values, exact:
@@ -11,36 +12,26 @@
 //! then the reference's given them, to the last level.
 
 use std::collections::{BTreeMap, HashSet};
-use std::ffi::c_void;
 use std::path::Path;
 use std::time::Instant;
 
 use anyhow::Context;
-use candle::cuda_backend::cudarc::driver::{DevicePtr, DevicePtrMut};
-use candle::cuda_backend::{stream_alloc, stream_memcpy_stod};
 use candle::{Device, Tensor};
 use candle_conversation::persistence::SubstratePersistence;
 use candle_conversation::provenance::sig_v2::lock_score::{section_score, RowStats, THETA};
 use candle_conversation::provenance::sig_v2::models::qwen4exp;
-use candle_conversation::provenance::sig_v2::scale::decode_scale;
 use candle_conversation::provenance::sig_v2::{stored_rows, ProbeRows, SigRecord, SIG_LAYERS};
 use candle_conversation::substrate::Substrate;
-use candle_kernels::provenance::run_prov_lock_score;
 use rayon::prelude::*;
 
 use crate::attention::{HEAD_DIM, N_KV_HEAD};
 use crate::battery::kb_path;
-use crate::gallery_pages::{lay_out, PAGE, PAGE_BYTES, REGION};
 use crate::hit_grid::records_of;
 use crate::key_reads::section_streams;
-use crate::lock_score::{columns, read_question_sigs};
+use crate::lock_gpu::{device_lock_scores, DeviceLocks};
+use crate::lock_score::{columns, depth, read_question_sigs};
 use crate::readings::lock_rank;
 use crate::summary::Record;
-
-/// Columns a CTA scores of a section.
-const SEG_TOKENS: i32 = 1024;
-/// A probe row's bytes: three layers of 512.
-const ROW: usize = SIG_LAYERS * N_KV_HEAD * HEAD_DIM;
 
 /// Each head's stored values of `rows` at layer `l`, `[head]` of
 /// `[row × 256]` f32.
@@ -96,6 +87,7 @@ pub fn run(
     captured: &Path,
     questions_file: &Path,
     reps: usize,
+    max_depth: Option<usize>,
 ) -> anyhow::Result<()> {
     let params = qwen4exp::params();
     let (questions, question_recs) = read_question_sigs(captured, questions_file)?;
@@ -114,122 +106,33 @@ pub fn run(
     let mut sub = Substrate::new();
     SubstratePersistence::open_in_with_substrate_read_only(workspace, &mut sub)
         .with_context(|| format!("opening {}", workspace.display()))?;
-    let sections = section_streams(&sub, None);
+    let sections: Vec<_> = section_streams(&sub, None)
+        .into_iter()
+        .filter(|s| max_depth.is_none_or(|d| depth(&s.path) <= d))
+        .collect();
     let records: Vec<Vec<SigRecord>> = sections
         .iter()
         .map(|s| records_of(&sub, s, &params))
         .collect::<anyhow::Result<_>>()?;
     let tokens: usize = records.iter().map(Vec::len).sum();
-    let pages = lay_out(&records);
     println!(
-        "{} question(s), {total} rows; {} sections, {tokens} tokens, {} pages ({:.0} MB), read in {:.1}s",
+        "{} question(s), {total} rows; {} sections, {tokens} tokens, read in {:.1}s",
         questions.len(),
         sections.len(),
-        pages.n_pages(),
-        pages.bytes.len() as f64 / 1e6,
         t.elapsed().as_secs_f64()
     );
 
-    // The device side.
-    let device = Device::new_cuda(0)?;
-    let Device::Cuda(dev) = &device else {
-        anyhow::bail!("not a CUDA device");
-    };
-    let stream = dev.cuda_stream();
-    let d_pages = stream_memcpy_stod(&stream, &pages.bytes)?;
-    let base = {
-        let (p, _g) = d_pages.device_ptr(&stream);
-        p
-    };
-    let n_pages = pages.n_pages();
-    let page_ptr: Vec<u64> = (0..n_pages)
-        .flat_map(|e| (0..SIG_LAYERS).map(move |g| base + (e * PAGE_BYTES + g * REGION) as u64))
-        .collect();
-    let page_head: Vec<u64> = (0..n_pages)
-        .map(|e| base + (e * PAGE_BYTES + SIG_LAYERS * REGION) as u64)
-        .collect();
-    let entry_page: Vec<u32> = (0..n_pages as u32).collect();
-    let probe_bytes: Vec<i8> = rows
-        .iter()
-        .flat_map(|r| r.values.iter().flat_map(|v| v.iter().copied()))
-        .collect();
-    anyhow::ensure!(
-        probe_bytes.len() == total * ROW,
-        "a probe row is {ROW} bytes"
-    );
-    let probe_scales: Vec<f32> = rows
-        .iter()
-        .flat_map(|r| r.scales.iter().flat_map(|v| v.iter().copied()))
-        .collect();
-    let lut: Vec<f32> = (0..=255u8).map(decode_scale).collect();
-    let d_page_ptr = stream_memcpy_stod(&stream, &page_ptr)?;
-    let d_page_head = stream_memcpy_stod(&stream, &page_head)?;
-    let d_entry_page = stream_memcpy_stod(&stream, &entry_page)?;
-    let d_entry_slots = stream_memcpy_stod(&stream, &pages.entry_slots)?;
-    let d_lut = stream_memcpy_stod(&stream, &lut)?;
-    let d_rows = stream_memcpy_stod(&stream, &probe_bytes)?;
-    let d_scales = stream_memcpy_stod(&stream, &probe_scales)?;
     let n_sec = sections.len();
-    // SAFETY: both are written whole by every launch.
-    let mut d_sd = unsafe { stream_alloc::<f32>(&stream, total * SIG_LAYERS) }?;
-    let mut d_score = unsafe { stream_alloc::<u32>(&stream, questions.len() * n_sec) }?;
-
-    let mut launch = || -> anyhow::Result<()> {
-        let (p_page_ptr, _a) = d_page_ptr.device_ptr(&stream);
-        let (p_page_head, _b) = d_page_head.device_ptr(&stream);
-        let (p_entry_page, _c) = d_entry_page.device_ptr(&stream);
-        let (p_entry_slots, _d) = d_entry_slots.device_ptr(&stream);
-        let (p_lut, _e) = d_lut.device_ptr(&stream);
-        let (p_rows, _f) = d_rows.device_ptr(&stream);
-        let (p_scales, _g) = d_scales.device_ptr(&stream);
-        let (p_sd, _h) = d_sd.device_ptr_mut(&stream);
-        let (p_score, _i) = d_score.device_ptr_mut(&stream);
-        // SAFETY: every array is sized as the launcher's contract states.
-        let rc = unsafe {
-            run_prov_lock_score(
-                p_page_ptr as *const u64,
-                p_page_head as *const u64,
-                p_entry_page as *const u32,
-                p_entry_slots as *const u32,
-                (n_pages * PAGE) as i32,
-                p_lut as *const f32,
-                p_rows as *const i8,
-                ROW as i32,
-                p_scales as *const f32,
-                q_rows.as_ptr(),
-                q_rows.len() as i32,
-                pages.sec_slot.as_ptr(),
-                pages.sec_len.as_ptr(),
-                n_sec as i32,
-                SEG_TOKENS,
-                THETA,
-                p_sd as *mut f32,
-                p_score as *mut u32,
-                stream.cu_stream() as *mut c_void,
-            )
-        };
-        anyhow::ensure!(rc == 0, "run_prov_lock_score returned {rc}");
-        stream.synchronize()?;
-        Ok(())
-    };
-    let t = Instant::now();
-    launch()?;
-    let first = t.elapsed().as_secs_f64() * 1e3;
-    let mut times = Vec::with_capacity(reps);
-    for _ in 0..reps {
-        let t = Instant::now();
-        launch()?;
-        times.push(t.elapsed().as_secs_f64() * 1e3);
-    }
-    times.sort_by(f64::total_cmp);
-    let median = times.get(times.len() / 2).copied().unwrap_or(first);
+    let DeviceLocks {
+        sd,
+        scores: words,
+        first_ms,
+        median_ms,
+    } = device_lock_scores(&records, &rows, &q_rows, reps)?;
     println!(
-        "device: {} questions × {tokens} tokens, first launch {first:.2} ms, median of {reps} {median:.2} ms (best {:.2})",
-        questions.len(),
-        times.first().copied().unwrap_or(first)
+        "device: {} questions × {tokens} tokens, first launch {first_ms:.2} ms, median of {reps} {median_ms:.2} ms",
+        questions.len()
     );
-    let sd = stream.memcpy_dtov(&d_sd)?;
-    let words = stream.memcpy_dtov(&d_score)?;
 
     // The reference, on the host.
     let t = Instant::now();

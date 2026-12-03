@@ -142,8 +142,8 @@ extern "C" {
     ///   contiguous range of scanned slots in token order. Every scanned slot
     ///   is in one section: the sections are the pool the spreads are over.
     /// - `seg_tokens`: the columns one CTA scores of a section.
-    /// - `theta`: a run's threshold on the weakest layer's `D − A`, in levels
-    ///   (1/1024ths of a row's spread), above 0.
+    /// - `theta`: a run's threshold on the three layers' `D − A` added, in
+    ///   levels (1/1024ths of a row's spread), above 0.
     /// - `out_sd`: `rows × 3` f32 (device) — each row's spread at each layer.
     /// - `out_score`: `n_questions × n_sections` u32 (device) — each section's
     ///   largest run sum in levels, 0 where no pair reaches `theta`.

@@ -14,8 +14,8 @@
 //! 2. **Filter each layer for phase locks** ([`filter`]): at a pair at least
 //!    3 from every edge, `f = max(0, D − A)`, `D` the 7 levels on its diagonal
 //!    and `A` on its anti-diagonal; elsewhere 0.
-//! 3. **The weakest layer** ([`weakest`]): a lock counts only where all three
-//!    layers hold it.
+//! 3. **The layers added** ([`summed`]): a lock held on every layer counts
+//!    three times, one held on a single layer once.
 //! 4. **The best run** ([`best_run`]): consecutive pairs along one diagonal,
 //!    each at least [`THETA`], their values added; the largest sum is the
 //!    section's score.
@@ -33,11 +33,11 @@ pub const LEVEL: f32 = 1024.0;
 /// A level's magnitude, at most.
 pub const LEVEL_MAX: i32 = 1 << 19;
 
-/// A run's threshold on the weakest layer's `D − A`: 2 standard deviations
-/// of the mean over the filter's 7 pairs, `7 · 2 ·` [`LEVEL`]. On the hit
-/// maps' 16 questions it locks the answer on 3 and nothing on the rest
-/// (`docs/provenance_selection_v2.md` §5.4); the lower thresholds lock more.
-pub const THETA: i32 = 7 * 2 * 1024;
+/// A run's threshold on the layers' summed `D − A`: 1 standard deviation of
+/// the mean over the filter's 7 pairs, `7 · 1 ·` [`LEVEL`] — the phase-1
+/// reading the three-phase pipeline is measured with
+/// (`docs/provenance_selection_v2.md` §5.4).
+pub const THETA: i32 = 7 * 1024;
 
 /// One question row's readings over a pool, summed for its mean and spread.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -115,10 +115,10 @@ pub fn filter(y: &[i32], n_q: usize) -> Vec<i32> {
     f
 }
 
-/// The layers' filtered values made one: the smallest.
-pub fn weakest(f: [&[i32]; SIG_LAYERS]) -> Vec<i32> {
+/// The layers' filtered values made one: their sum.
+pub fn summed(f: [&[i32]; SIG_LAYERS]) -> Vec<i32> {
     (0..f[0].len())
-        .map(|k| f[0][k].min(f[1][k]).min(f[2][k]))
+        .map(|k| f[0][k] + f[1][k] + f[2][k])
         .collect()
 }
 
@@ -161,7 +161,7 @@ pub fn section_score(
     let f: Vec<Vec<i32>> = (0..SIG_LAYERS)
         .map(|l| filter(&levels(x[l], n_q, sd[l]), n_q))
         .collect();
-    best_run(&weakest([&f[0], &f[1], &f[2]]), n_q, theta)
+    best_run(&summed([&f[0], &f[1], &f[2]]), n_q, theta)
 }
 
 #[cfg(test)]
@@ -218,11 +218,11 @@ mod tests {
         assert_eq!(filter(&lifted, n), f);
     }
 
-    /// **The weakest layer is the smallest of the three.**
+    /// **The layers are added.**
     #[test]
-    fn the_weakest_layer_is_the_smallest() {
+    fn the_layers_are_added() {
         let (a, b, c) = ([3, 0], [1, 5], [2, 4]);
-        assert_eq!(weakest([&a, &b, &c]), vec![1, 0]);
+        assert_eq!(summed([&a, &b, &c]), vec![6, 9]);
     }
 
     /// **The best run follows one diagonal while it holds θ.** A 5 × 3 map
@@ -245,26 +245,35 @@ mod tests {
     }
 
     /// **A section's score is the steps composed**: a 12 × 9 section whose
-    /// readings carry the same ordered line on all three layers, at 7 spreads
-    /// of 1, scores the line's three locked pairs; with one layer flat it
-    /// scores 0.
+    /// readings carry the same ordered line, at 7 spreads of 1, scores the
+    /// line's three locked pairs with every layer's lock added; with one layer
+    /// flat the other two still lock, and with two flat a single layer's
+    /// lock still clears θ.
     #[test]
-    fn a_sections_score_needs_every_layer() {
+    fn a_sections_score_adds_its_layers() {
         let (n_t, n_q) = (12, 9);
         let mut line = vec![0.0f32; n_t * n_q];
         for k in 0..n_q {
             line[(k + 2) * n_q + k] = 7.0;
         }
         let ones = vec![1.0f32; n_q];
-        // A pair on the line levels to 7168; D − A = 6 · 7168 = 43008 at the
-        // three interior pairs (rows 3 to 5).
+        // A pair on the line levels to 7168; D − A = 6 · 7168 = 43008 a layer
+        // at the three interior pairs (rows 3 to 5).
         assert_eq!(
             section_score([&line, &line, &line], n_q, [&ones, &ones, &ones], THETA),
-            3 * 43_008
+            3 * 3 * 43_008
         );
         let flat = vec![0.0f32; n_t * n_q];
         assert_eq!(
             section_score([&line, &flat, &line], n_q, [&ones, &ones, &ones], THETA),
+            3 * 2 * 43_008
+        );
+        assert_eq!(
+            section_score([&flat, &flat, &line], n_q, [&ones, &ones, &ones], THETA),
+            3 * 43_008
+        );
+        assert_eq!(
+            section_score([&flat, &flat, &flat], n_q, [&ones, &ones, &ones], THETA),
             0
         );
     }

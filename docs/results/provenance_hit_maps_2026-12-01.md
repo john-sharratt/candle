@@ -901,8 +901,8 @@ and every file at or above τ kept:
 
 **Cost on the CPU.** Phase 1 is §7.5's sweep, 332 s for the pool; phase 2 attended 625
 sections — the union of the 16 shortlists — to the questions' 617 keys in 88 s. On the card,
-phase 1 is the lock kernel (`prov_lock_score.cu`, which combines by the weakest layer today and
-needs the `sum` combine and θ as a parameter) and phase 2 the reverse modes of `bdp_v2_heads.cu`.
+phase 1 is the lock kernel (`prov_lock_score.cu`, which computes sum θ 1 since §7.8's phase-1
+run) and phase 2 the reverse modes of `bdp_v2_heads.cu`.
 
 **Caveat**, as §7.5's: sixteen prose questions with one clear answer each, both phases' settings
 chosen on the same questions. At 14,000 files a top 50 is a far tighter cut than at 391, and
@@ -1055,6 +1055,24 @@ and 617 query tokens 4.05 s against 10.47 s. The direct path now passes the deco
 batched as well. Phase 3's attention is now a quarter of its keys' read from the log, which runs
 on one thread.
 
+**Phase 1 on the card.** The lock kernel (`prov_lock_score.cu`) and its host reference
+(`sig_v2::lock_score`) now compute phase 1's reading, sum θ 1: the three layers' filtered values
+added, a run's threshold 1 standard deviation of the 7-pair mean (`7 · 1024` levels). Before,
+they took the weakest layer at θ 2. Under a sum a pair below θ after one layer can still reach it,
+so the kernel reads every layer of every chunk. On the depth-2 pool, now 832 sections and 392
+files, 3.02 M tokens:
+
+- **Kernel against host:** every one of 13,312 section scores equal, the spreads within
+  1.2 × 10⁻⁷; 91 ms a launch, median of 10 (43 ms for the weakest layer, most of whose chunks
+  stopped after L15);
+- **Phase 1 in the harness:** 0.7 s with the pool's layout and copy, against 32.4 s on the host.
+  The answer ranks are the float sweep's, `[96, 3, 49, 2, 1, 1, 6, 1, 12, 1, 1, 1, 1, 2, 4, 61]`
+  against `[95, 3, …, 60]`. The two that moved, e01 and e16, each moved by the one file the pool
+  gained. Top 1 7, top 5 11, top 10 12, the answer in the top 100 on 16 of 16;
+- **The three phases end to end, phase 1 on the card:** the same result, 15 of 16 placed within
+  57,344 tokens, every question's file order the same. Phase 2 (reverse attention, 690 sections
+  against 617 keys) is still on the host, 23.8 s.
+
 ## 8. Reproduction
 
 The version-1 commands below were removed with the version-2 switch (`d1b906b13`), with the
@@ -1090,16 +1108,21 @@ cargo run -p candle-conversation --release --example provenance_gates -- \
 # shortlist and the depth are the last three arguments)
 cargo run -p candle-conversation --release --example provenance_gates -- \
   lock-reverse target/provenance-sample/captured-v2-now \
-  zend/examples/dependency_battery/battery_depth2.yaml D:/prog "sum θ1 λ0" 50 2
-# §7.8: the same with a shortlist of 100; phase 3 runs over the cut's survivors
+  zend/examples/dependency_battery/battery_depth2.yaml D:/prog 50 2
+# §7.8: the same with a shortlist of 100; phase 3 runs over the cut's survivors. Phase 1 is the
+# lock kernel (sum θ 1) on the card; the commands above ran it as a host sweep, before the kernel
+# carried that reading
 cargo run -p candle-conversation --release --example provenance_gates -- \
   lock-reverse target/provenance-sample/captured-v2-now \
-  zend/examples/dependency_battery/battery_depth2.yaml D:/prog "sum θ1 λ0" 100 2
+  zend/examples/dependency_battery/battery_depth2.yaml D:/prog 100 2
 # §7.8: phase 3 under its chosen reading alone, that reading's layers and temperature only
 cargo run -p candle-conversation --release --example provenance_gates -- \
   lock-reverse target/provenance-sample/captured-v2-now \
-  zend/examples/dependency_battery/battery_depth2.yaml D:/prog "sum θ1 λ0" 100 2 \
-  "per-key x16 L1+L2 mean"
+  zend/examples/dependency_battery/battery_depth2.yaml D:/prog 100 2 "per-key x16 L1+L2 mean"
+# §7.8: the lock kernel against the host reference, every section score, over the depth-2 pool
+cargo run -p candle-conversation --release --example provenance_gates -- \
+  lock-score-gpu target/provenance-sample/captured-v2-now \
+  zend/examples/dependency_battery/battery_depth2.yaml D:/prog 10 2
 # §7.8: forward attention's logits from the stored codes against decoding them
 cargo run -p candle-conversation --release --example provenance_gates -- \
   qk-bench target/provenance-sample/captured-v2-now \

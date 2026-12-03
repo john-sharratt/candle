@@ -272,21 +272,20 @@ so does plain smoothness. Only an ordered run survives.
 
 ### 5.4 The score
 
-- **The weakest layer**: `w = min(f_15, f_43, f_47)`. A lock counts only where all three layers
-  hold it — the white stroke of hit maps §7.4: the late layers agree with whole topics, L15 with
-  the place, and only the answer has both on one diagonal.
-- **A run** is consecutive pairs along one diagonal with `w ≥ θ`, **θ = 2 standard deviations**
-  of the 7-pair mean, `7 · 2 · 1024` in levels.
-- **A section's score is its largest run sum**; a file takes its best section.
+- **The layers added**: `w = f_15 + f_43 + f_47`. A lock held on every layer counts three times;
+  one held on a single layer still counts.
+- **A run** is consecutive pairs along one diagonal with `w ≥ θ`, **θ = 1 standard deviation**
+  of the 7-pair mean, `7 · 1 · 1024` in levels.
+- **A section's score is its largest run sum**; a file takes its best section. Phase 1 keeps each
+  question's **100** best files.
 
-Measured (hit maps §7.5–§7.6, corrected 2026-12-03): over the depth-2 knowledge base — 16
-questions, 390 files, 2.8 M tokens — **at θ 2 the answer file locks, and is first, on 3 of the
-16** (e11, e13, e14); on the other 13 no file of the pool holds a run at θ, so nothing ranks. The
-"16 of 16 first" first reported here was the sweep's ranking counting a question every file
-scored 0 on as its answer tied for first. The best readings of the sweep's 45 — lower thresholds,
-θ 0.5–1 — put the answer genuinely first on about 10 of 16, chosen on the same questions; forward
-attention over every stored key put it first on 14. θ 2 stands in the kernel as built, and is to
-be re-chosen from the battery, which now ranks a score of 0 as no rank.
+Measured (hit maps §7.5–§7.8): over the depth-2 knowledge base (16 questions, 392 files, 3.0 M
+tokens), sum θ 1 puts the answer first on 7, in the top 10 on 12, and in the top 100 on all 16.
+This is the shortlist the three phases place 15 of 16 answers from (§6.6). The weakest layer at
+θ 2, the score first built, locks the answer on 3 of 16 and nothing on the other 13. The "16 of
+16 first" first reported for it was the sweep's ranking counting a question every file scored 0
+on as its answer tied for first. A shortlist needs the answer in it more than it needs it first,
+and the sum keeps a lock that one layer misses.
 
 ### 5.5 When locks are read
 
@@ -305,17 +304,20 @@ pool, its score exactly `sig_v2::lock_score`'s given the same spreads:
    the sums into `σ_l(i)`.
 2. **Score** (`prov_ls_score_kernel`): a CTA per (question, segment of up to 1,024 columns of a
    section), reading its segment in chunks of 128 tokens, 122 filtered columns each:
-   - each layer's levels from the MMA into shared memory, filtered, folded into the weakest;
-   - L15 first. A pair already below θ is not filtered again, and a chunk with no pair left at θ
-     reads no further layer — L15 locks least, so most chunks stop after it;
+   - each layer's levels from the MMA into shared memory, filtered, added to the layers before
+     it. Every layer is read for every chunk: a pair below θ after one layer can still reach it
+     with the next;
    - one thread a diagonal for the runs, each diagonal's open run carried from chunk to chunk;
    - a segment's CTA starts reading a question's length and the filter's reach before its
      columns, so every run that ends in it is whole there; a run it sees cut is a part of one
      that is whole elsewhere, never larger.
 
 Past the levels everything is integer, exact in any order. Measured on BlackWorld (RTX PRO 5000):
-16 questions (617 rows) against 2.9 M tokens in 43 ms a launch, every one of 12,784 section scores
-equal to the reference's (`provenance_gates lock-score-gpu`).
+16 questions (617 rows) against the depth-2 pool's 3.0 M tokens in **91 ms a launch**, every one
+of 13,312 section scores equal to the reference's (`provenance_gates lock-score-gpu`). The
+weakest-layer score took 43 ms, because most chunks stopped after L15. In the three-phase harness
+phase 1 takes 0.7 s with the pool's layout and copy, against 32.4 s for the same reading on the
+host, and gives the same shortlists.
 
 ## 6. Phase 2b: reverse attention
 
@@ -622,8 +624,8 @@ to stand for "agrees with nothing".
     reference's own decoding, so every element's value is the reference's, operation for
     operation.
   - Each case's best is exact; float sums follow the atomics' order.
-- `prov_lock_score.cu`: the phase-lock score, fused — statistics, levels, filter, weakest layer
-  and runs in one launch, on the same chunk machinery (§5.6).
+- `prov_lock_score.cu`: the phase-lock score, fused — statistics, levels, filter, the layers
+  added, and runs in one launch, on the same chunk machinery (§5.6).
 - Each is held to its CPU reference on hand-built pages (`sig_v2::gpu_scan_tests`).
 
 ### 9.4 Reductions (new, small)
@@ -687,9 +689,11 @@ token count), so the route scores exactly the records another scorer read; with 
 section of each question's answer and best files is scored again on the host from the launch's own
 spreads (`conversation/lock_check.rs`), in levels and in floats, and each launch's first row's
 spreads are measured on the host beside the kernel's. On the depth-2 pool (824 sections, 2.99 M
-tokens) with the 16 captured questions: every one of 316 sections scored as the host scores it,
-the spreads equal to the last bit, no level at the clamp, and the answers ranked as the CPU sweep
-ranks them — first on e11, e13 and e14 at θ 2, no lock on the other 13.
+tokens) with the 16 captured questions, under the weakest-layer score at θ 2 the route then
+computed: every one of 316 sections scored as the host scores it, the spreads equal to the last
+bit, no level at the clamp, and the answers ranked as the CPU sweep ranks them — first on e11,
+e13 and e14, no lock on the other 13. The route computes sum θ 1 (§5.4) from the build that
+carries it.
 
 ### 9.8 The chunk exclusion
 

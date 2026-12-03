@@ -17,14 +17,13 @@
 //   FILTER   at a pair at least 3 from every edge of its section and question,
 //            f_l = max(0, D − A), D the 7 levels on its diagonal and A on its
 //            anti-diagonal; elsewhere 0;
-//   WEAKEST  w = min(f_0, f_1, f_2): a lock counts where all three layers
-//            hold it;
+//   SUMMED   w = f_0 + f_1 + f_2: a lock held on every layer counts three
+//            times, one held on a single layer once;
 //   RUN      consecutive pairs along one diagonal with w ≥ θ, their w added; a
 //            section's score is its largest run sum.
 //
-// A pair whose weakest layer so far is below θ cannot lock, so a later layer
-// filters only the pairs still at θ, and a chunk where none is left reads no
-// further layer: L15 comes first, and it is the layer that locks least.
+// Every layer is read for every chunk: a pair below θ after one layer can
+// still reach it with the next.
 //
 // Past the levels every step is integer arithmetic, exact in any order, so a
 // section's score is the CPU reference's (`sig_v2::lock_score`) exactly given
@@ -391,8 +390,8 @@ __global__ void prov_ls_spread_kernel(const double2 *__restrict__ part, int n_ro
 }
 
 // The score pass: a CTA per (question, segment). Dynamic shared memory holds
-// the chunk's levels `ys[row][LS_YS]` at one layer and its weakest filtered
-// values `ws[row][LS_YS]`, a question's rows each.
+// the chunk's levels `ys[row][LS_YS]` at one layer and its filtered values
+// summed over the layers so far, `ws[row][LS_YS]`, a question's rows each.
 __global__ void __launch_bounds__(LS_SCORE_THREADS, 1) prov_ls_score_kernel(
     const unsigned long long *__restrict__ page_ptr,
     const unsigned long long *__restrict__ page_head,
@@ -454,11 +453,7 @@ __global__ void __launch_bounds__(LS_SCORE_THREADS, 1) prov_ls_score_kernel(
         ls_pages(pg, c0, n_slots, page_ptr, page_head, entry_page, entry_slots);
         __syncthreads();
         ls_scales(gs, pg, c0, cnt, scale_lut);
-        // Whether any pair can still reach θ: a pair's weakest layer is at
-        // most its weakest so far, so once none is left the chunk holds no
-        // run and its later layers are not read.
-        int live = 1;
-        for (int l = 0; l < LS_LAYERS && live; l++) {
+        for (int l = 0; l < LS_LAYERS; l++) {
             ls_stage(ch, pg, c0, cnt, l);
             unsigned int bfrag[1][V2_KSTEPS][2];
             v2_expand_b<1>(ch, tq, grp, tig, bfrag);
@@ -482,21 +477,14 @@ __global__ void __launch_bounds__(LS_SCORE_THREADS, 1) prov_ls_score_kernel(
                 }
             }
             __syncthreads();
-            // Filter the interior rows and fold into the weakest so far. A
-            // pair already below θ stays below it whatever this layer reads,
-            // so past layer 0 it is not filtered: the runs never read its
-            // value, only that it is below θ.
+            // Filter the interior rows and add to the layers so far.
             const int n = LS_HALF + (tid & (V2_TC - 1));
             const int t = c0 + n;
             const bool col_in = n < t_end;
             const bool sec_in = t - LS_HALF >= seg.sec_start && t + LS_HALF < seg.sec_end;
-            int any = 0;
             if (col_in) {
                 for (int i = LS_HALF + (tid >> 7); i + LS_HALF < nq; i += LS_SCORE_THREADS / V2_TC) {
                     int *wp = &ws[i * LS_YS + n];
-                    if (l > 0 && *wp < theta) {
-                        continue;
-                    }
                     int f = 0;
                     if (sec_in) {
                         int d = 0, a = 0;
@@ -508,23 +496,15 @@ __global__ void __launch_bounds__(LS_SCORE_THREADS, 1) prov_ls_score_kernel(
                         }
                         f = d > a ? d - a : 0;
                     }
-                    const int w = l == 0 ? f : min(*wp, f);
-                    *wp = w;
-                    any |= w >= theta;
+                    *wp = l == 0 ? f : *wp + f;
                 }
             }
-            live = __syncthreads_or(any);
+            __syncthreads();
         }
         // The runs: a thread a diagonal through columns [LS_HALF, t_end), the
-        // rows the filter reaches. A chunk with no pair at θ has none: every
-        // diagonal's run ends in it.
+        // rows the filter reaches.
         const int ncol = t_end - LS_HALF;
-        if (!live) {
-            for (int i = tid; i < nq; i += blockDim.x) {
-                carry[cur ^ 1][i] = 0;
-            }
-        }
-        for (int d = tid; live && d < nq + ncol - 1; d += blockDim.x) {
+        for (int d = tid; d < nq + ncol - 1; d += blockDim.x) {
             int i, n;
             unsigned int sum;
             if (d < nq) {

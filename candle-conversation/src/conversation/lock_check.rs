@@ -47,7 +47,7 @@ pub fn host_spread(params: &SigParams, row: &ProbeRows, pool: &[Vec<SigRecord>])
 /// sit at the clamp, ±[`LEVEL_MAX`] — readings so far from zero that the
 /// filter sees them flat — and the same section scored in floats, unlevelled:
 /// the readings over their spreads, the filter's mean `(D − A) / 7`, the
-/// weakest layer, and the best run of pairs at 2 spreads or more, in spreads.
+/// layers added, and the best run of pairs at 1 spread or more, in spreads.
 /// The two read the same run: the float score is the integer's over the
 /// levels a spread holds and 7, to rounding.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -58,7 +58,7 @@ pub struct Reference {
 }
 
 /// [`Reference::float_score`]: `x` (`[layer]` of `[t][i]`) over its rows'
-/// spreads, filtered, the weakest layer's best run at θ 2.
+/// spreads, filtered, the layers added, the best run at θ 1.
 fn float_score(x: &[Vec<f32>], n_q: usize, sd: &[Vec<f32>]) -> f32 {
     let f: Vec<Vec<f32>> = (0..SIG_LAYERS)
         .map(|l| {
@@ -71,7 +71,7 @@ fn float_score(x: &[Vec<f32>], n_q: usize, sd: &[Vec<f32>]) -> f32 {
         })
         .collect();
     let w: Vec<f32> = (0..f[0].len())
-        .map(|k| f[0][k].min(f[1][k]).min(f[2][k]))
+        .map(|k| f[0][k] + f[1][k] + f[2][k])
         .collect();
     let n_t = w.len() / n_q.max(1);
     let mut best = 0f32;
@@ -85,7 +85,7 @@ fn float_score(x: &[Vec<f32>], n_q: usize, sd: &[Vec<f32>]) -> f32 {
                 break;
             }
             let v = w[t * n_q + i];
-            if v >= 2.0 {
+            if v >= 1.0 {
                 sum += v;
                 best = best.max(sum);
             } else {
@@ -211,9 +211,11 @@ mod tests {
             "the float score {} is the integer's {as_float} to rounding",
             forward.float_score
         );
-        assert_eq!(
-            reversed.score, 0,
-            "reversed, the lock is on the anti-diagonal"
+        assert!(
+            reversed.score * 4 < forward.score,
+            "reversed, the lock is on the anti-diagonal: {} against {}",
+            reversed.score,
+            forward.score
         );
     }
 

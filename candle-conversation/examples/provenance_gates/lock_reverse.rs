@@ -1,9 +1,10 @@
 //! Two phases over the knowledge base: the phase lock shortlists, reverse
 //! attention filters (`docs/provenance_selection_v2.md` §5, §6).
 //!
-//! 1. **The lock** (`crate::lock_score`) at one of its readings — every
-//!    question's signatures against every section, each file its best
-//!    section's evidence — keeps each question's best `shortlist` files.
+//! 1. **The lock**, on the device (`prov_lock_score.cu` through
+//!    [`crate::lock_gpu`]) — every question's signatures against every
+//!    section, each file its best section's score — keeps each question's
+//!    best `shortlist` files.
 //! 2. **Reverse attention** (`crate::reverse`) over those files alone: their
 //!    sections' stored signatures, rebuilt as Q, attend to the question's raw
 //!    K, under every reverse reading, a reading standardised across the
@@ -26,18 +27,17 @@ use anyhow::Context;
 use candle_conversation::persistence::SubstratePersistence;
 use candle_conversation::provenance::sig_v2::lock_score::RowStats;
 use candle_conversation::provenance::sig_v2::models::qwen4exp;
-use candle_conversation::provenance::sig_v2::SigRecord;
+use candle_conversation::provenance::sig_v2::{stored_rows, ProbeRows, SigRecord};
 use candle_conversation::substrate::Substrate;
 use rayon::prelude::*;
 
 use crate::attention::{aggregate, standardise_tokens, LH};
 use crate::battery::kb_path;
 use crate::forward_cut::{self, raw_queries, Kept};
-use crate::hit_grid::{layer_matrices, records_of};
+use crate::hit_grid::records_of;
 use crate::key_reads::section_streams;
-use crate::lock_score::{
-    depth, name, pool_stats, read_question_sigs, readings, section_evidence, READINGS,
-};
+use crate::lock_gpu::device_lock_scores;
+use crate::lock_score::{depth, read_question_sigs};
 use crate::queries::signature_rows;
 use crate::readings::{answer_rank, lock_rank, Reading as ForwardReading, LAYER_SETS};
 use crate::reverse::{density, read_keys, section_density, Reading, SectionDensity, KEY_AGGS};
@@ -128,7 +128,6 @@ pub fn run(
     workspace: &Path,
     captured: &Path,
     questions_file: &Path,
-    lock_reading: &str,
     shortlist_len: usize,
     max_depth: Option<usize>,
     forward_reading: Option<&str>,
@@ -142,9 +141,6 @@ pub fn run(
                 .with_context(|| format!("no forward reading `{w}`"))
         })
         .transpose()?;
-    let r1 = (0..READINGS)
-        .find(|&r| name(r) == lock_reading)
-        .with_context(|| format!("no lock reading `{lock_reading}`"))?;
     let (lock_qs, question_recs) = read_question_sigs(captured, questions_file)?;
     let (key_qs, keys) = read_keys(captured, questions_file, &params)?;
     anyhow::ensure!(
@@ -154,12 +150,12 @@ pub fn run(
             .eq(key_qs.iter().map(|q| &q.question.id)),
         "the captures with signatures and with K are not the same questions"
     );
-    let total = question_recs.len();
     let n_keys: usize = key_qs.iter().map(|q| q.n).sum();
-    let questions_t: Vec<candle::Tensor> = layer_matrices(&question_recs, &params)?
+    let probe_rows: Vec<ProbeRows> = question_recs
         .iter()
-        .map(|m| m.t()?.contiguous())
-        .collect::<candle::Result<_>>()?;
+        .map(|r| stored_rows(&params, r))
+        .collect();
+    let q_rows: Vec<i32> = lock_qs.iter().map(|q| q.n as i32).collect();
 
     let t = Instant::now();
     let mut sub = Substrate::new();
@@ -181,35 +177,21 @@ pub fn run(
         t.elapsed().as_secs_f64()
     );
 
-    // Phase 1: the lock's evidence, every file its best section's.
+    // Phase 1: the lock kernel, every file its best section's score.
     let t = Instant::now();
-    let stats = pool_stats(&records, &params, &questions_t, total)?;
-    let mean_sd: Vec<Vec<(f32, f32)>> = stats
-        .iter()
-        .map(|l| l.iter().map(RowStats::mean_sd).collect())
-        .collect();
-    let evidence: Vec<Vec<f32>> = records
-        .par_iter()
-        .map(|recs| -> anyhow::Result<Vec<f32>> {
-            if recs.is_empty() {
-                return Ok(vec![0.0; lock_qs.len()]);
-            }
-            let x = readings(&layer_matrices(recs, &params)?, &questions_t)?;
-            Ok(section_evidence(&x, total, &lock_qs, &mean_sd)
-                .iter()
-                .map(|e| e[r1])
-                .collect())
-        })
-        .collect::<anyhow::Result<_>>()?;
+    let locks = device_lock_scores(&records, &probe_rows, &q_rows, 0)?;
+    let n_sec = sections.len();
     let mut files: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (i, s) in sections.iter().enumerate() {
         files.entry(s.path.as_str()).or_default().push(i);
     }
     let paths: Vec<&str> = files.keys().copied().collect();
     println!(
-        "phase 1, the lock at {lock_reading}: {} files in {:.1}s",
+        "phase 1, the lock kernel: {} files in {:.1}s ({:.1} ms the launch, the rest the layout \
+         and its copy)",
         paths.len(),
-        t.elapsed().as_secs_f64()
+        t.elapsed().as_secs_f64(),
+        locks.first_ms
     );
 
     // Each question's shortlist, and where its answer stands in phase 1.
@@ -223,8 +205,9 @@ pub fn run(
             .map(|p| {
                 files[p]
                     .iter()
-                    .map(|&si| evidence[si][qi])
-                    .fold(f32::NEG_INFINITY, f32::max)
+                    .map(|&si| locks.scores[qi * n_sec + si])
+                    .max()
+                    .unwrap_or(0) as f32
             })
             .collect();
         let is_answer: Vec<bool> = paths.iter().map(|p| answers.contains(*p)).collect();
