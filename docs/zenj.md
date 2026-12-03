@@ -648,15 +648,14 @@ top's name, the source's while in its tree, the playlist's while in its list.
   that (seen: The Pact asked for, Rihanna loaded). So rows are taken once they differ from the last
   list's and have stayed as they are for 300 ms, within 8 s of wall clock; a playlist with no tracks
   fails then, since a list memory does not hold costs a heap search of a second or more each look.
-- **rekordbox keeps two track lists, and the one not on screen keeps its rows** (`scenario::open_list`).
-  Both stay whole and consistent: on BlackWorld one held 2000's R&B Party's 50 rows while John NYE's 41
-  were open in the other, and a reader that kept the first list it found read R&B Party for every
-  TIDAL playlist after. So each list is *marked* — its objects, its rows' storage and its first row —
-  with the playlist the keys leave it showing, or with none when the keys see it at the top or in a
-  tree, and a mark is left only at the first place it belongs to. In a playlist the open list is the
-  one whose mark was left at no other place: rows made since, or the playlist's own from before. The
-  lists are searched for once while away from any list, so the rows they held are seen first, and
-  again only when none known is open.
+- **The related tracks panel's list is a "TrackList" too** (`deck::browser`). It keeps the rows it
+  last showed, whole and consistent, while the browser shows another playlist: on BlackWorld it held
+  2000's R&B Party's 50 rows while John NYE's 41 were open, and a reader that kept the first list it
+  found read R&B Party for every TIDAL playlist after. What tells them apart is what each is inside —
+  a list's `juce::Component` is at +270, a component's parent at +30 (this JUCE keeps five texts
+  before it) — the panel's list below a `browse::BrowseRelatedTracksView`, the browser's below a
+  `browse::BrowseAutomixBrowseView`. A list inside the panel is never the browser's. `zenj browser`
+  shows each list's components up to the browser's main view when it cannot tell.
 - **At the top nothing shows the source under the cursor**, so a source is found by peeking: forward
   into it, read its name, back out, on to the next. Where each lies is remembered.
 

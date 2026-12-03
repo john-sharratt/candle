@@ -5,12 +5,10 @@
 //! key's effect is seen within a look.
 //!
 //! The display data is found once; the list is read only when asked for and
-//! the keys are in one (`keys::in_list`), from the track list open there
-//! ([`OpenList`]). The track lists are searched for in the heap while none
-//! is known — first away from any list, so the rows they held before are
-//! seen — and when none known is open, at most once a [`RESEARCH`]: while a
-//! playlist fetches its rows there is no list to find. In a source's tree
-//! the tree is read from the source's item (`deck::tree`), a walk of
+//! the keys are in one (`keys::in_list`), its objects found again when they
+//! no longer show it (`browser::current`), at most once a [`RESEARCH`] —
+//! while a playlist fetches its rows there is no list to find. In a source's
+//! tree the tree is read from the source's item (`deck::tree`), a walk of
 //! pointers; the trees' roots are searched for in the heap only when it is
 //! not found.
 
@@ -18,7 +16,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use super::keys::{in_list, in_tree, Keys, Look};
-use super::open_list::OpenList;
 use crate::control::Button;
 use crate::deck::browser::{self, Browser, Found, Vtables};
 use crate::deck::display::{deck_song, place};
@@ -42,7 +39,7 @@ pub struct LiveKeys {
     vt: Vtables,
     press: Press,
     display: Option<usize>,
-    lists: OpenList,
+    found: Option<Found>,
     searched: Option<Instant>,
     /// The browse trees' roots, as last searched for.
     roots: Vec<usize>,
@@ -60,7 +57,7 @@ impl LiveKeys {
             vt,
             press,
             display: None,
-            lists: OpenList::default(),
+            found: None,
             searched: None,
             roots: Vec::new(),
             tree_searched: None,
@@ -113,44 +110,17 @@ impl LiveKeys {
         Ok(d)
     }
 
-    /// The track lists searched for in the heap, at most once a
-    /// [`RESEARCH`]; whether they were.
-    fn search(&mut self) -> bool {
+    /// The open list, its objects found again when they no longer show it.
+    fn list(&mut self) -> Option<Browser> {
+        if let Some(f) = self.found.filter(|f| browser::current(&self.process, f)) {
+            return browser::read(&self.process, &f);
+        }
         if self.searched.is_some_and(|t| t.elapsed() < RESEARCH) {
-            return false;
+            return None;
         }
         self.searched = Some(Instant::now());
-        self.lists
-            .learn(browser::search_all(&self.process, &self.vt));
-        true
-    }
-
-    /// The keys at `place`: the lists' marks taken there, the lists
-    /// searched for first away from any list.
-    fn mark(&mut self, place: &str) {
-        let list = in_list(place);
-        if !list && !self.lists.knows() {
-            self.search();
-        }
-        let mem = &self.process;
-        self.lists
-            .at(place, list, &|f: &Found| browser::mark(mem, f));
-    }
-
-    /// The list open at `place`, the lists searched for again when none
-    /// known is.
-    fn list(&mut self, place: &str) -> Option<Browser> {
-        let open = |o: &OpenList, mem: &Process| {
-            o.open(place, &|f| browser::current(mem, f), &|f| {
-                browser::mark(mem, f)
-            })
-        };
-        let f = match open(&self.lists, &self.process) {
-            Some(f) => f,
-            None if self.search() => open(&self.lists, &self.process)?,
-            None => return None,
-        };
-        browser::read(&self.process, &f)
+        self.found = browser::search(&self.process, &self.vt);
+        browser::read(&self.process, &self.found?)
     }
 }
 
@@ -162,14 +132,13 @@ impl Keys for LiveKeys {
     fn look(&mut self, list: bool) -> Result<Look, String> {
         let d = self.display()?;
         let at = place(&self.process, d).ok_or("rekordbox's browse place is unread")?;
-        self.mark(&at);
         let decks = (1..=DECKS)
             .map(|n| deck_song(&self.process, d, n))
             .collect();
         // Searching the heap for a list costs a second; at the top and in a
         // tree there is none to read.
         let list = match list && in_list(&at) {
-            true => self.list(&at).map(|b| Browser {
+            true => self.list().map(|b| Browser {
                 playlist: at.clone(),
                 ..b
             }),

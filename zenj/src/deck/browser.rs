@@ -18,10 +18,15 @@
 //! list's own model — the model's pointer taken back to its object's start
 //! by its run-time type information (`rtti::whole`) — and the array is
 //! found in the view by its shape, the list's count held, its first a row.
-//! A selection past the
+//! The related tracks panel's list is a "TrackList" as well, and keeps the
+//! rows it last showed while the browser shows another playlist, so a list
+//! inside a `browse::BrowseRelatedTracksView` — its `juce::Component` at
+//! +270, a component's parent at +30 — is never the browser's. A selection
+//! past the
 //! rows, or a row that is not a `RowDataTrack`, reads as none — never as
 //! another row.
 
+use std::iter;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -59,6 +64,8 @@ const ARRAY_SIZE: usize = 0xC;
 const ROW_TITLE: usize = 0x20;
 const ROW_PATH: usize = 0x98;
 const ROW_ARTIST: usize = 0xD0;
+/// The related tracks panel, whose list is a "TrackList" too.
+const RELATED: &str = "browse::BrowseRelatedTracksView";
 /// The list's `juce::Component`, from the base its fields are read at: its
 /// name, at +8 in it, is the list's +278.
 const LIST_COMPONENT: usize = 0x270;
@@ -145,11 +152,28 @@ fn rows_of(mem: &dyn Memory, list: usize, views: &[usize]) -> Option<usize> {
     matching.next().is_none().then_some(rows)
 }
 
+/// The component `c` and those it is inside, at most [`ANCESTORS`] of them.
+fn ancestors(mem: &dyn Memory, c: usize) -> impl Iterator<Item = usize> + '_ {
+    iter::successors(Some(c), move |&c| {
+        mem.read_u64(c + COMPONENT_PARENT)
+            .ok()
+            .filter(|&p| p >= 0x10000)
+            .map(|p| p as usize)
+    })
+    .take(ANCESTORS)
+}
+
+/// Whether the list `l` is the related tracks panel's: a component inside
+/// a `browse::BrowseRelatedTracksView`, not the browser's own.
+fn related(mem: &dyn Memory, l: usize) -> bool {
+    ancestors(mem, l + LIST_COMPONENT).any(|c| class_of(mem, c).as_deref() == Some(RELATED))
+}
+
 /// The component `c` and those it is inside, a line each: its class, name,
 /// bounds in its parent, and its first [`COMPONENT_WORDS`] words.
-fn ancestry(mem: &dyn Memory, mut c: usize) -> Vec<String> {
+fn ancestry(mem: &dyn Memory, c: usize) -> Vec<String> {
     let mut out = Vec::new();
-    for depth in 0..ANCESTORS {
+    for (depth, c) in ancestors(mem, c).enumerate() {
         let bounds: Vec<i32> = (0..4)
             .filter_map(|i| i32_at(mem, c + COMPONENT_BOUNDS + i * 4))
             .collect();
@@ -168,10 +192,6 @@ fn ancestry(mem: &dyn Memory, mut c: usize) -> Vec<String> {
             words.join(" "),
             width = depth * 2
         ));
-        match mem.read_u64(c + COMPONENT_PARENT) {
-            Ok(p) if p >= 0x10000 => c = p as usize,
-            _ => break,
-        }
     }
     out
 }
@@ -213,9 +233,10 @@ pub fn explain(mem: &dyn Memory, lists: &[usize], views: &[usize]) -> Vec<String
 /// Of the objects `lists`, `views` and `displays` of their classes, the
 /// track lists, each with its rows' array and the display data: the lists
 /// named "TrackList" whose model a filter view shows with an array of its
-/// rows. rekordbox keeps two, each showing the rows it last held while the
-/// other shows the playlist open (BlackWorld, 2026-12-03).
-pub fn candidates(
+/// rows, but for the related tracks panel's ([`related`]): it is a
+/// "TrackList" too, and keeps the rows it last showed, whole, while the
+/// browser shows another playlist (BlackWorld, 2026-12-03).
+fn candidates(
     mem: &dyn Memory,
     lists: &[usize],
     views: &[usize],
@@ -226,6 +247,7 @@ pub fn candidates(
         .iter()
         .copied()
         .filter(|&l| text(mem, l + LIST_NAME).as_deref() == Some(TRACK_LIST))
+        .filter(|&l| !related(mem, l))
         .filter_map(|list| {
             Some(Found {
                 list,
@@ -247,17 +269,6 @@ pub fn find(
         [f] => Some(*f),
         _ => None,
     }
-}
-
-/// What tells a list found from another made where it was: its objects,
-/// its rows' storage and its first row's.
-pub type Mark = (usize, usize, u64, u64);
-
-/// The list `f`'s mark, as memory holds it now.
-pub fn mark(mem: &dyn Memory, f: &Found) -> Mark {
-    let data = mem.read_u64(f.rows).unwrap_or(0);
-    let first = mem.read_u64(data as usize).unwrap_or(0);
-    (f.list, f.rows, data, first)
 }
 
 /// The selected row's index, as the track list says it; none when nothing
@@ -346,26 +357,16 @@ pub fn current(mem: &dyn Memory, f: &Found) -> bool {
     count.is_some_and(|n| n > 0) && count == i32_at(mem, f.rows + ARRAY_SIZE)
 }
 
-/// The browser's track lists searched for in `process`'s heap
-/// ([`candidates`]).
-pub fn search_all(process: &Process, vt: &Vtables) -> Vec<Found> {
+/// The browser's objects searched for in `process`'s heap ([`find`]).
+pub fn search(process: &Process, vt: &Vtables) -> Option<Found> {
     let base = process.base();
     let of = |rva: u32| words(process, (base + rva as usize) as u64, OBJECTS);
-    candidates(
+    find(
         process,
         &at_bases(&of(vt.list), &vt.list_bases),
         &of(vt.rows),
         &vt.display.map(of).unwrap_or_default(),
     )
-}
-
-/// The browser's objects searched for in `process`'s heap: the track list,
-/// when one alone holds rows.
-pub fn search(process: &Process, vt: &Vtables) -> Option<Found> {
-    match search_all(process, vt).as_slice() {
-        [f] => Some(*f),
-        _ => None,
-    }
 }
 
 /// Read the browser until `stop`, publishing it to `out`: none while it
@@ -420,6 +421,7 @@ mod tests {
     const DATA: usize = 0x2300_0000;
     const VIEWER: usize = 0x2500_0000;
     const OTHER_VIEWER: usize = 0x2501_0000;
+    const RELATED_AT: usize = 0x2600_0000;
     /// Where in a viewer its list-model base lies.
     const MODEL: usize = 0x128;
 
@@ -431,9 +433,9 @@ mod tests {
         m.pointer(from, at);
     }
 
-    /// NYE 2027's three rows, the second selected; the sub-browser's list
-    /// box, also a "TrackList", and its filter view of the same rows beside
-    /// them.
+    /// NYE 2027's three rows, the second selected; the related tracks
+    /// panel's list box, also a "TrackList" of three rows, inside its view
+    /// by way of a viewer, and its filter view of the same rows beside them.
     fn image() -> Image {
         let mut m = Image::at(BASE);
         let row_vt = 0x1_4500_3010;
@@ -471,13 +473,25 @@ mod tests {
             MODEL as u32,
         );
         m.pointer(OTHER_VIEWER + MODEL, viewer_vt);
-        // The sub-browser's list shows five rows of another playlist.
-        for (l, viewer, count) in [(LIST_AT, VIEWER, 3i32), (OTHER_LIST, OTHER_VIEWER, 5)] {
+        for (l, viewer) in [(LIST_AT, VIEWER), (OTHER_LIST, OTHER_VIEWER)] {
             put(&mut m, l + LIST_NAME, l + 0x8000, "TrackList");
             m.pointer(l + LIST_VIEWER, viewer + MODEL);
-            m.write(l + LIST_ROWS, &count.to_le_bytes());
+            m.write(l + LIST_ROWS, &3i32.to_le_bytes());
             m.write(l + LIST_SELECTED, &1i32.to_le_bytes());
         }
+        // The related tracks panel's list is inside its view, by way of a
+        // component of another class.
+        object(
+            &mut m,
+            ".?AVBrowseRelatedTracksView@browse@@",
+            0x700_5000,
+            0x1_4600_5000,
+            0x1_4500_5010,
+            RELATED_AT,
+        );
+        let between = RELATED_AT + 0x1_0000;
+        m.pointer(OTHER_LIST + LIST_COMPONENT + COMPONENT_PARENT, between);
+        m.pointer(between + COMPONENT_PARENT, RELATED_AT);
         // Both views hold the same rows, as the sub-browser holds the
         // playlist the browser shows: only the viewer tells them apart. Each
         // keeps its array where rekordbox's do, at +258 and +128.
@@ -515,6 +529,22 @@ mod tests {
                 display: Some(DISPLAY_AT)
             }
         );
+    }
+
+    /// **The related tracks panel's list is never the browser's**: it holds
+    /// rows of the list's count in a view of its own model too, and only
+    /// what it is inside tells it apart — taken out of its view, the two
+    /// lists are no telling which.
+    #[test]
+    fn the_related_tracks_list_is_passed_over() {
+        let mut m = image();
+        assert!(related(&m, OTHER_LIST));
+        assert!(!related(&m, LIST_AT));
+        let between = RELATED_AT + 0x1_0000;
+        m.write(between + COMPONENT_PARENT, &0u64.to_le_bytes());
+        assert!(!related(&m, OTHER_LIST));
+        let lists = [OTHER_LIST, LIST_AT];
+        assert_eq!(find(&m, &lists, &[OTHER_VIEW, VIEW], &[DISPLAY_AT]), None);
     }
 
     /// **A list object is tried at each of its class's bases**: the list
