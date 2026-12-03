@@ -62,10 +62,11 @@ const ROW_ARTIST: usize = 0xD0;
 /// The list's `juce::Component`, from the base its fields are read at: its
 /// name, at +8 in it, is the list's +278.
 const LIST_COMPONENT: usize = 0x270;
-/// A `juce::Component`'s name, parent and bounds in its parent.
+/// A `juce::Component`'s name, parent and bounds in its parent: its five
+/// texts (name, id, title, description, help) come first.
 const COMPONENT_NAME: usize = 0x8;
-const COMPONENT_PARENT: usize = 0x18;
-const COMPONENT_BOUNDS: usize = 0x20;
+const COMPONENT_PARENT: usize = 0x30;
+const COMPONENT_BOUNDS: usize = 0x38;
 /// How many of a component's words [`explain`] shows, and of how many
 /// components it is inside.
 const COMPONENT_WORDS: usize = 40;
