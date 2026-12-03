@@ -4,6 +4,9 @@
 //! - **Capture Q** (`capture-q`): each question's raw Q and K and its turn's
 //!   version-2 signatures from a running daemon's probe, written one file a
 //!   question.
+//! - **Capture diff** (`capture-diff`): two captures of the same questions,
+//!   record by record — the question's tokens, and the agreement of its
+//!   signatures' signs, levels and scales at each signed layer.
 //! - **Q statistics** (`q-stats`): per-dim statistics of the captured Q and K
 //!   at the signed layers — the level threshold's and the probe scale's data.
 //! - **Signature parameters** (`sig-params`): a model's signature order and
@@ -33,6 +36,8 @@
 //!     capture-q <dir> <questions.yaml> [limit] --daemon <url> --node <hex> \
 //!     --admin-sub <google:email> --admin-email <email>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     capture-diff <dir> <other dir> <questions.yaml>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     q-stats [dir]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     sig-params [dir]
@@ -41,7 +46,7 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     reverse <dir> <questions.yaml> <workspace> [out.csv]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
-//!     lock-score <dir> <questions.yaml> <workspace> [out.csv]
+//!     lock-score <dir> <questions.yaml> <workspace> [out.csv] [max depth]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     lock-score-gpu <dir> <questions.yaml> <workspace> [reps]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
@@ -55,6 +60,7 @@
 mod attend;
 mod attention;
 mod battery;
+mod capture_diff;
 mod capture_q;
 mod captured;
 mod daemon;
@@ -139,6 +145,11 @@ fn main() -> anyhow::Result<()> {
                 .unwrap_or(usize::MAX);
             capture_q::run(&[questions], limit, &dir, &daemon)
         }
+        "capture-diff" => {
+            let new = Path::new(arg(&args, 2, "the second capture directory")?);
+            let questions = Path::new(arg(&args, 3, "the questions file")?);
+            capture_diff::run(&dir, new, questions)
+        }
         "q-stats" => q_stats::run(&dir),
         "sig-params" => sig_params::run(&dir),
         "attend" => {
@@ -183,7 +194,8 @@ fn main() -> anyhow::Result<()> {
                     .map(String::as_str)
                     .unwrap_or("target/provenance-sample/lock_score.csv"),
             );
-            lock_score::run(workspace, &dir, questions, &out)
+            let max_depth = args.get(5).map(|a| a.parse()).transpose()?;
+            lock_score::run(workspace, &dir, questions, &out, max_depth)
         }
         "lock-score-gpu" => {
             let questions = Path::new(arg(&args, 2, "the questions file")?);
@@ -193,7 +205,7 @@ fn main() -> anyhow::Result<()> {
         }
         other => {
             anyhow::bail!(
-                "unknown command `{other}`: capture-q, q-stats, sig-params, attend, reverse, lock-score, lock-score-gpu, hit-map or hit-grid"
+                "unknown command `{other}`: capture-q, capture-diff, q-stats, sig-params, attend, reverse, lock-score, lock-score-gpu, hit-map or hit-grid"
             )
         }
     }

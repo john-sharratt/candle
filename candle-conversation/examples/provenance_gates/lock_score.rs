@@ -129,11 +129,20 @@ fn section_evidence(
         .collect()
 }
 
+/// A knowledge-base path's depth below its repository, as the ingest's
+/// `max_depth` counts it: a repository's root file is 1.
+fn depth(path: &str) -> usize {
+    path.split('/').count().saturating_sub(1)
+}
+
+/// Every section of the knowledge base, scored for every captured question;
+/// those of files no deeper than `max_depth` alone when it is given.
 pub fn run(
     workspace: &Path,
     captured: &Path,
     questions_file: &Path,
     out_csv: &Path,
+    max_depth: Option<usize>,
 ) -> anyhow::Result<()> {
     let params = qwen4exp::params();
     let (questions, question_recs) = read_question_sigs(captured, questions_file)?;
@@ -155,7 +164,10 @@ pub fn run(
     let mut sub = Substrate::new();
     SubstratePersistence::open_in_with_substrate_read_only(workspace, &mut sub)
         .with_context(|| format!("opening {}", workspace.display()))?;
-    let sections = section_streams(&sub, None);
+    let sections: Vec<_> = section_streams(&sub, None)
+        .into_iter()
+        .filter(|s| max_depth.is_none_or(|d| depth(&s.path) <= d))
+        .collect();
     let records: Vec<Vec<SigRecord>> = sections
         .iter()
         .map(|s| records_of(&sub, s, &params))
@@ -346,6 +358,14 @@ mod tests {
     fn a_questions_columns_come_out_in_order() {
         let x: Vec<f32> = (0..10).map(|v| v as f32).collect();
         assert_eq!(columns(&x, 5, 1, 3), vec![1.0, 2.0, 3.0, 6.0, 7.0, 8.0]);
+    }
+
+    /// **A path's depth is counted below its repository.**
+    #[test]
+    fn a_paths_depth_is_counted_below_its_repository() {
+        assert_eq!(depth("candle/Cargo.toml"), 1);
+        assert_eq!(depth("candle/docs/a.md"), 2);
+        assert_eq!(depth("battle-cities/crates/sim/src/lib.rs"), 4);
     }
 
     /// **Every reading is named once, in combine-θ-λ order.**
