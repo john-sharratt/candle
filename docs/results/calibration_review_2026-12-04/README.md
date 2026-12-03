@@ -120,3 +120,37 @@ and `candle-core/src/{metal_backend/mod.rs, cuda_backend/single_operand.rs,
 cuda_backend/graph/tests/tests_capture.rs}` (later sections invented).
 
 Result: pending — the sets their recalibration wrote are compared with the ones above when it ends.
+
+## 7. Framing the draft — the fix, measured
+
+`POST /v1/substrate/zend/calibrations/probe` (`zend/src/calibrate/draft_probe.rs`) drafts a section as
+production does under another framing (`calibrate/framing.rs`) and grounds what it wrote, sealing
+nothing. Ten later sections the review flagged, production's framing against **led** — the
+listings the file is sealed behind, then its sections 1…*k* — with the file named by its workspace
+path and the message opened by "Ask only about lines *a*–*b* of `<file>`" (names in section / in
+file / asked):
+
+| Unit | Production | Led, workspace path, focus |
+|---|---|---|
+| `candle-conversation/src/projection/project/emit.rs` §1 | 1 / 1 / 8 | 9 / 10 / 10 |
+| `emit.rs` §2 | 2 / 2 / 3 | 6 / 8 / 8 |
+| `projection/project/pipeline/sink.rs` §3 | 1 / 5 / 9 | 7 / 9 / 9 |
+| `sink.rs` §5 | 1 / 1 / 1 | 2 / 6 / 6 |
+| `sink.rs` §7 | 2 / 2 / 4 | 16 / 18 / 18 |
+| `projection/resolver/log_reconstruct.rs` §2 | 3 / 3 / 7 | 8 / 13 / 13 |
+| `battle-cities/crates/client/src/clouds/mod.rs` §1 | 4 / 5 / 6 | 16 / 19 / 19 |
+| `clouds/mod.rs` §2 | 4 / 4 / 4 | 8 / 16 / 16 |
+| `candle-core/src/quantized/avx.rs` §1 | 1 / 3 / 8 | 1 / 12 / 12 |
+| `battle-cities/crates/dmo/src/model/game_time.rs` §3 | 3 / 4 / 5 | 4 / 5 / 5 |
+| **All** | **22 / 30 / 55** | **77 / 116 / 116** |
+
+Every name the led drafts asked about is in the file (116 of 116, against 30 of 55), and two in three
+are in the section itself (against two in five), from twice as many names. `avx.rs` §3 shows the
+difference in the words: production asked about `QMatMulBf16Fused`, `QUnembed` and `gemm_metal`,
+none in the file; led asked what `vec_dot_q5k_q8k` uses to accumulate the minimum values and what
+breaks in `vec_dot_q4k_q8k` if `get_scale_shuffle` changes — the section's own k-quant products.
+
+Shown alone with the same naming and focus, a draft still guesses (`avx.rs` §3: 1 / 1 / 5): the
+context is the fix, the naming steers it. Where it still leans on the sections before it (`avx.rs`
+§1, `sink.rs` §5) the questions are about real names of the file asked of the wrong section — a
+vote for a neighbour, not for nothing.
