@@ -8,8 +8,10 @@ summary: >-
   Every token the model reads leaves a 256-byte signature of what it was asking
   at that moment. Put a question's signatures beside the right document's and a
   white diagonal appears — three layers of the model agreeing, token after
-  token, in order. Written down as five lines of arithmetic, that picture picks
-  the right document more often than the model's own attention does.
+  token, in order. Written down as arithmetic, the picture first seemed to pick
+  the right document every time. It didn't: we'd counted it wrong. What it does
+  do, paired with a second pass, is cut 391 documents to about seven without
+  losing the answer.
 ---
 
 Our engine never forgets what it has read. Every file, every turn, every
@@ -202,59 +204,92 @@ highest-scoring document wins.
 (We also tried lifting $R$ by how bright the patch under it was, observation
 three. It changed no ranking, so it's left out.)
 
-## Q·Q beat Q·K attention
+## We counted it wrong
 
 We ran it on sixteen questions, each about one document, none using that
-document's title words. Every question was scored against every section of all
+document's title words. Every question was scored against every section of the
 390 files a depth-two ingest of our repositories holds: 2.8 million tokens.
 
-The comparison is real attention: each question's full queries against every
-stored **key** in the whole knowledge base, softmax and all. That's the thing
-the model itself does when it reads.
+The first tally said the right file came first on all sixteen, beating the
+model's own attention. It didn't.
 
-| How the document is chosen | Question side | Document side | Right file first | In top 5 |
-|---|---|---|---|---|
-| Attention (Q·K) | full queries | every stored key | 14 of 16 | 16 of 16 |
-| Attention (Q·K) | 256-byte signatures | every stored key | 13 of 16 | 15 of 16 |
-| Q·Q, layers summed | signatures | signatures | 11 of 16 | 12 of 16 |
-| **Q·Q, phase-locked, weakest layer** | **signatures** | **signatures** | **16 of 16** | **16 of 16** |
+The ranking counted a document's place as one plus the number of documents
+that scored *strictly higher*. On most questions, no document anywhere cleared
+the $\theta = 2$ bar at all. Every one of the 390 scored exactly zero, nothing
+scored strictly higher than the answer, and so the answer "came first", tied
+with 389 others. Thirteen of the sixteen were ties like that.
 
-**The right file came first on every question**, from signatures alone on both
-sides. Attention, with the model's full queries and real keys, missed two.
+We found it the next day, building the same score into the GPU path and
+checking it against the CPU line by line. The GPU and the CPU agreed to the
+last bit. They agreed on three hits, not sixteen.
 
-Why would a 256-byte summary beat the real thing? Because attention asks a
-different question. It scores each question token on its own: *which stored key
-does this token like best?* Then it averages. Order doesn't enter into it, so a
-neighbouring document that uses the same vocabulary, scattered around, scores
-nearly as well as the answer. That's exactly how attention's two misses happened:
-the page about where the speech models sit on the card lost to those models' own
-design document, and the page about one-word edits lost to its neighbours on
-app previews and tool reach.
+Honestly counted, a question with no lock anywhere has no rank:
 
-The phase-lock score asks for the *sentence*: consecutive question tokens meeting
-consecutive document tokens, in order, on all three layers at once. Neighbours
-share the words. Only the answer has the sentence.
+| How the document is chosen | Right file first |
+|---|---|
+| Attention (Q·K): the model's full queries against every stored key | 14 of 16 |
+| Attention (Q·K): 256-byte signatures against every stored key | 13 of 16 |
+| Phase lock, weakest layer, $\theta = 2$ | **3 of 16** |
+| Phase lock, the best of the 45 settings we tried | about 10 of 16 |
 
-The two settings that matter are the ones the pictures pointed at. Sum the
-layers instead of taking the weakest and it drops to 11 of 16. Lower the
-threshold below 1.5 and the runs wander through noise and it falls apart. With
-the weakest-layer rule, $\theta = 2$ and $\theta = 3$ both get 16 of 16, so it's
-a plateau, not one lucky setting.
+So the stroke is real, and when it clears the bar it's right: all three of those
+were correct. But on its own, at a bar high enough to keep the noise out, it
+rarely clears it. The pictures made it look bright because each tile was
+stretched against its own contrast. Against the spread of every token in the
+knowledge base, most answers' strokes are faint.
+
+## Two passes
+
+A faint signal that's usually *near* the top is a good first pass, though. So
+we split the job.
+
+**Pass one: the stroke shortlists.** Loosen the score (sum the three layers
+instead of taking the weakest, and drop the bar to $\theta = 1$) and keep each
+question's 50 best documents out of 391. The answer makes that list on 14 of 16
+questions.
+
+**Pass two: the content asks back.** Within those 50, turn attention around.
+Every stored signature of a shortlisted document becomes a query, and the
+question's own keys are the keys: *how strongly does this document want to read
+this question?* Average that over every question token, at a soft temperature,
+on all three layers. Then cut: keep a document only if it scores at least one
+standard deviation above the rest of its shortlist.
+
+| Cut (standard deviations above the shortlist) | Documents kept per question | Answers kept |
+|---|---|---|
+| none | 50 | 14 of 16 |
+| 0.5 | 15.6 | 14 of 16 |
+| **1.0** | **7.0** | **14 of 16** |
+| 1.5 | 2.4 | 10 of 16 |
+| 2.0 | 0.4 | 4 of 16 |
+
+**At a cut of 1.0, the two passes take 391 documents down to about seven per
+question and keep every answer the first pass found.** One right document in
+seven, from one in 391. Tighter than that and answers start falling out fast.
+
+The second pass isn't much of a *ranker*: it puts the answer first on 8 of 16,
+barely better than the stroke's 7. Its value is the cut.
 
 ## What it doesn't show yet
 
-Sixteen questions out of 390 files is a start. Our published paper's retrieval
-number, from version-1 signatures, was the right file first on 49% of 121 code
-questions out of 7,943 files. That's a harder test: twenty times the pool, and
-code rather than design documents. The next run puts this score on that same
-battery, at the depth that holds its answers, so the two numbers sit on the same
-ground.
+These are sixteen easy questions about prose documents, and we chose both
+passes' settings on those same sixteen. The numbers are optimistic.
 
-The arithmetic is also built to be cheap on the GPU. The readings are one int8
-matrix multiply per layer, which is the scan we already run, and the filter, the
-minimum and the run are a few register operations per cell in the same pass.
+The full knowledge base is about 14,000 files, not 391, and a top-50 shortlist
+is a much tighter cut there. The first pass lost its two answers at 95th and
+60th; at full scale it will lose more unless the shortlist grows with the pool.
 
-The thing worth saying is how *visible* this is. A retrieval decision you can
-look at, point to, and decode: here is the sentence, here is where the model
-recognised it. Then you write down what you saw as five lines of arithmetic, and
-it picks the right document every time we've asked it to.
+And seven documents is still more than a projection can hold for most
+questions. The third pass is forward attention, the question asking the
+content, over just those seven, to fit what's left within the budget. That's
+the next run.
+
+The arithmetic stays cheap on the GPU: the stroke is one int8 matrix multiply
+per layer, with the filter and the run a few register operations per cell in
+the same pass, and the second pass is the same multiply with the question's
+keys in place of its queries.
+
+What's still worth saying is how *visible* this is. A retrieval decision you
+can look at, point to and decode: here is the sentence, here is where the model
+recognised it. It just turned out that seeing it in a picture and finding it
+against everything else aren't the same thing.

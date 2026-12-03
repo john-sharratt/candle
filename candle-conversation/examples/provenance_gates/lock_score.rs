@@ -52,10 +52,10 @@ const THETAS: [f32; 5] = [0.5, 1.0, 1.5, 2.0, 3.0];
 /// The patch's weight.
 const LAMBDAS: [f32; 3] = [0.0, 0.5, 1.0];
 /// Every reading: combine × θ × λ.
-const READINGS: usize = COMBINES.len() * THETAS.len() * LAMBDAS.len();
+pub(crate) const READINGS: usize = COMBINES.len() * THETAS.len() * LAMBDAS.len();
 
 /// Reading `r`'s name.
-fn name(r: usize) -> String {
+pub(crate) fn name(r: usize) -> String {
     let (c, rest) = (
         r / (THETAS.len() * LAMBDAS.len()),
         r % (THETAS.len() * LAMBDAS.len()),
@@ -75,7 +75,10 @@ pub(crate) struct Question {
 /// Each signed layer's readings of a section (`[layer]` of `[t × 512]`)
 /// against every question token (`[layer]` of `[512 × total]`): `[layer]` of
 /// `[t][j]`.
-fn readings(section: &[Tensor], questions_t: &[Tensor]) -> candle::Result<Vec<Vec<f32>>> {
+pub(crate) fn readings(
+    section: &[Tensor],
+    questions_t: &[Tensor],
+) -> candle::Result<Vec<Vec<f32>>> {
     section
         .iter()
         .zip(questions_t)
@@ -92,7 +95,7 @@ pub(crate) fn columns(x: &[f32], total: usize, at: usize, n: usize) -> Vec<f32> 
 
 /// A section's evidence for every question under every reading:
 /// `[question][reading]`.
-fn section_evidence(
+pub(crate) fn section_evidence(
     x: &[Vec<f32>],
     total: usize,
     questions: &[Question],
@@ -131,7 +134,7 @@ fn section_evidence(
 
 /// A knowledge-base path's depth below its repository, as the ingest's
 /// `max_depth` counts it: a repository's root file is 1.
-fn depth(path: &str) -> usize {
+pub(crate) fn depth(path: &str) -> usize {
     path.split('/').count().saturating_sub(1)
 }
 
@@ -291,7 +294,7 @@ pub fn run(
 
 /// Each question row's readings summed over every section token: `[layer]`
 /// of `[total]`.
-fn pool_stats(
+pub(crate) fn pool_stats(
     records: &[Vec<SigRecord>],
     params: &SigParams,
     questions_t: &[Tensor],

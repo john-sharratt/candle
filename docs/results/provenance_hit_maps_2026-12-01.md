@@ -846,6 +846,69 @@ the lock score's per-row standardisation and order requirement are built to remo
 like-for-like figure is the lock score on that battery, at the ingest depth that holds its
 answer files. That is the next measurement, after the ingest.
 
+### 7.7 Two phases: the lock shortlists, reverse attention cuts (2026-12-03)
+
+§7.5's corrected figures make the lock a recall filter, not a selector: at its best readings the
+answer is in the top 20–50 files on nearly every question, first on about half. So the lock
+shortlists and reverse attention (§7.3) works within the shortlist
+(`provenance_gates lock-reverse`):
+
+1. **Phase 1, the lock** at `sum` θ 1 λ 0, every file its best section's evidence, keeps each
+   question's **50** best files.
+2. **Phase 2, reverse attention** over those 50 files' sections alone: their signatures, rebuilt as
+   Q, attend to the question's raw K, under every reverse reading of §7.3 — temperature, how a
+   section's key densities become one, layer set, standardised across the shortlist or raw.
+
+The same 16 questions, captured again on 2026-12-03 (`captured-v2-now`), against the depth-2
+knowledge base as it stands: 391 files, 824 sections, 2.99 M tokens. Ranks are honest: an answer
+that scores nothing has no rank.
+
+**Phase 1.** The answer is in the top 50 on **14 of 16**; first on 7, top 5 on 11, top 10 on 12.
+The two it loses rank 95th (e01) and 60th (e16).
+
+**Phase 2 as a ranker**, within each question's 50 (14 answers there to find):
+
+| Reverse reading | Top 1 | Top 5 | Top 10 | MRR |
+|---|---|---|---|---|
+| lse ×2, mean over keys, all layers | **8** | 12 | 13 | 0.616 |
+| lse ×2, mean over keys, standardised, all layers | 7 | 12 | 12 | 0.579 |
+| lse ×4, mean over keys, all layers | 7 | 13 | **14** | 0.563 |
+| lse ×4, mean over keys, standardised, all layers | 7 | 13 | 14 | 0.561 |
+| lse ×2, mean over keys, L43 + L47 | 6 | 11 | 13 | 0.533 |
+
+**Phase 2 as a cut.** Each shortlisted file's reverse score standardised across its shortlist,
+and every file at or above τ kept:
+
+| τ | lse ×4: files kept a question | answers kept | lse ×2: files kept | answers kept |
+|---|---|---|---|---|
+| −1.0 | 42.6 | 14 | 43.3 | 14 |
+| 0.0 | 27.1 | 14 | 25.8 | 14 |
+| 0.5 | 15.6 | 14 | 14.9 | 14 |
+| **1.0** | **7.0** | **14** | 7.2 | 12 |
+| 1.5 | 2.4 | 10 | 2.6 | 11 |
+| 2.0 | 0.4 | 4 | 0.9 | 8 |
+
+1. **The two phases take 391 files to about 7 a question and keep every answer the first found.**
+   At lse ×4 and τ 1.0 the cut keeps 7.0 files a question and all 14 shortlisted answers: one
+   right file in seven, against one in 391. Past τ 1.0 answers go fast — 10 at 1.5, 4 at 2.
+2. **Phase 2 ranks only a little better than phase 1, but it cuts well.** First on 8 against the
+   lock's 7, top 5 on 12–13 against 11; its value is the cut, not the order inside it.
+3. **Soft and averaged, as §7.3 found.** The best readings are lse ×2–×4, every question key's
+   density averaged, all three layers; the hard reading (the hardest token, best 3 keys) is not
+   among them.
+4. **Phase 1 is the loss.** Both misses are answers the lock ranked past 50, so phase 2 never saw
+   them; a shortlist of 100 would have held both, at about twice phase 2's cost.
+
+**Cost on the CPU.** Phase 1 is §7.5's sweep, 332 s for the pool; phase 2 attended 625
+sections — the union of the 16 shortlists — to the questions' 617 keys in 88 s. On the card,
+phase 1 is the lock kernel (`prov_lock_score.cu`, which combines by the weakest layer today and
+needs the `sum` combine and θ as a parameter) and phase 2 the reverse modes of `bdp_v2_heads.cu`.
+
+**Caveat**, as §7.5's: sixteen prose questions with one clear answer each, both phases' settings
+chosen on the same questions. At 14,000 files a top 50 is a far tighter cut than at 391, and
+phase 1's recall will fall unless the shortlist grows with the pool. Phase 3, forward attention
+over what phase 2 keeps, is to bring the survivors within the projection's budget.
+
 ## 8. Reproduction
 
 The version-1 commands below were removed with the version-2 switch (`d1b906b13`), with the
@@ -876,7 +939,12 @@ cargo run -p candle-conversation --release --example provenance_gates -- \
 cargo run -p candle-conversation --release --example provenance_gates -- \
   lock-score target/provenance-sample/captured-v2 \
   zend/examples/dependency_battery/battery_depth2.yaml D:/prog \
-  target/provenance-sample/lock_score.csv
+  target/provenance-sample/lock_score.csv [max depth]
+# §7.7: the lock's best 50 files, then reverse attention within them (the lock reading, the
+# shortlist and the depth are the last three arguments)
+cargo run -p candle-conversation --release --example provenance_gates -- \
+  lock-reverse target/provenance-sample/captured-v2-now \
+  zend/examples/dependency_battery/battery_depth2.yaml D:/prog "sum θ1 λ0" 50 2
 ```
 
 `attend` prints each question's best readings and the files above the answer, then each query's

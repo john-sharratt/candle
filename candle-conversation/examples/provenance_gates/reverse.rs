@@ -43,7 +43,7 @@ use crate::summary::Record;
 const TOP_SHOWN: usize = 12;
 
 /// How a section's densities over a question's keys become one.
-const KEY_AGGS: [(&str, Agg); 3] = [
+pub(crate) const KEY_AGGS: [(&str, Agg); 3] = [
     ("top3", Agg::Top(3)),
     ("mean", Agg::Mean),
     ("top1", Agg::Top(1)),
@@ -51,23 +51,23 @@ const KEY_AGGS: [(&str, Agg); 3] = [
 
 /// A section's densities against every question key, per layer-head: for
 /// each temperature, `[temp][lh][key]`; the hardest token's logit, `[lh][key]`.
-struct SectionDensity {
+pub(crate) struct SectionDensity {
     lse: Vec<f32>,
     max: Vec<f32>,
 }
 
 /// One reading of the reverse score.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Reading {
+pub(crate) struct Reading {
     /// `Some(temperature index)`, or `None` for the hardest token.
-    temp: Option<usize>,
-    agg: usize,
-    z: bool,
-    layers: usize,
+    pub(crate) temp: Option<usize>,
+    pub(crate) agg: usize,
+    pub(crate) z: bool,
+    pub(crate) layers: usize,
 }
 
 impl Reading {
-    fn all() -> Vec<Reading> {
+    pub(crate) fn all() -> Vec<Reading> {
         let mut out = Vec::new();
         for temp in (0..TEMPS.len()).map(Some).chain([None]) {
             for agg in 0..KEY_AGGS.len() {
@@ -86,7 +86,7 @@ impl Reading {
         out
     }
 
-    fn name(&self) -> String {
+    pub(crate) fn name(&self) -> String {
         let density = match self.temp {
             Some(t) => format!("lse x{}", TEMPS[t]),
             None => "max".to_string(),
@@ -101,7 +101,13 @@ impl Reading {
 }
 
 /// A section's `D(j)` for key `j` of `n_keys` at layer-head `lh` under `temp`.
-fn density(d: &SectionDensity, temp: Option<usize>, lh: usize, j: usize, n_keys: usize) -> f32 {
+pub(crate) fn density(
+    d: &SectionDensity,
+    temp: Option<usize>,
+    lh: usize,
+    j: usize,
+    n_keys: usize,
+) -> f32 {
     match temp {
         Some(t) => d.lse[(t * LH + lh) * n_keys + j],
         None => d.max[lh * n_keys + j],
@@ -111,7 +117,11 @@ fn density(d: &SectionDensity, temp: Option<usize>, lh: usize, j: usize, n_keys:
 /// `rows` (`[token][lh][dim]`) against `keys` (`[lh]` of `[dim][key]`), each
 /// key's log-sum-exps over the tokens at every temperature, less `ln T_s`,
 /// over the temperature; and each key's hardest token.
-fn section_density(rows: &[f32], tokens: usize, keys: &[Tensor]) -> candle::Result<SectionDensity> {
+pub(crate) fn section_density(
+    rows: &[f32],
+    tokens: usize,
+    keys: &[Tensor],
+) -> candle::Result<SectionDensity> {
     let n_keys = keys[0].dim(1)?;
     let scale = 1.0 / (HEAD_DIM as f32).sqrt();
     let ln_t = (tokens.max(1) as f32).ln();
@@ -141,11 +151,11 @@ fn section_density(rows: &[f32], tokens: usize, keys: &[Tensor]) -> candle::Resu
 }
 
 /// A captured question's keys: its question tokens' raw K at the signed layers.
-struct QuestionKeys {
-    question: BatteryQuestion,
+pub(crate) struct QuestionKeys {
+    pub(crate) question: BatteryQuestion,
     /// Where its keys start among every question's, and how many.
-    at: usize,
-    n: usize,
+    pub(crate) at: usize,
+    pub(crate) n: usize,
 }
 
 pub fn run(
@@ -302,7 +312,7 @@ pub fn run(
 
 /// The captured questions of `questions_file` with K, and every question's
 /// keys side by side, `[lh]` of `[dim][key]`.
-fn read_keys(
+pub(crate) fn read_keys(
     captured: &Path,
     questions_file: &Path,
     params: &SigParams,

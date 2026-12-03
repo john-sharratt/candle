@@ -346,6 +346,13 @@ For a content token `t` (query) and a question token `j` (key), at layer `l` and
 > 3 keys) puts it first on none: a file of many content tokens always holds one that meets some
 > question key hard, so the largest files win every question. The text below is the design as
 > first written, kept for what it explains; the parameters are the measured ones.
+>
+> **Measured 2026-12-03** (hit maps §7.7): run **after the lock**, over each question's 50 best
+> lock files, reverse attention at T = 4, every question key's density averaged, all three
+> layers, standardised across the shortlist and cut at **τ = 1.0** keeps 7.0 files a question and
+> every answer the lock shortlisted (14 of 16). As a ranker inside the shortlist it is first on
+> 8; its worth is the cut. Phase 3, forward attention over what it keeps, brings the survivors
+> within the projection's budget.
 
 The reading that worked for forward attention was **per key, hard, and free of length**
 (attention §3, §3.1). Mirrored, for question key `j` and file `f`, over the file's content

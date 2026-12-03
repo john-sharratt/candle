@@ -24,6 +24,8 @@
 //! - **Fused lock kernel** (`lock-score-gpu`): the same questions through
 //!   `prov_lock_score.cu` over the whole knowledge base, timed, every score
 //!   checked exactly against `sig_v2::lock_score`.
+//! - **Lock, then reverse** (`lock-reverse`): the lock shortlists each
+//!   question's best files, and reverse attention ranks and cuts within them.
 //! - **Hit maps** (`hit-map`): a captured question against its answer file's
 //!   best section, token by token at each signed layer, raw and phase-lock
 //!   filtered, drawn as PNGs.
@@ -50,6 +52,8 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     lock-score-gpu <dir> <questions.yaml> <workspace> [reps]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     lock-reverse <dir> <questions.yaml> <workspace> [lock reading] [shortlist] [max depth]
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     hit-map <dir> <questions.yaml> <workspace> <out dir> [question id...]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     hit-grid <dir> <questions.yaml> <workspace> <out dir> <question id> [seed]
@@ -68,6 +72,7 @@ mod gallery_pages;
 mod hit_grid;
 mod hit_map;
 mod key_reads;
+mod lock_reverse;
 mod lock_score;
 mod lock_score_gpu;
 mod lock_sweep;
@@ -196,6 +201,14 @@ fn main() -> anyhow::Result<()> {
             );
             let max_depth = args.get(5).map(|a| a.parse()).transpose()?;
             lock_score::run(workspace, &dir, questions, &out, max_depth)
+        }
+        "lock-reverse" => {
+            let questions = Path::new(arg(&args, 2, "the questions file")?);
+            let workspace = Path::new(arg(&args, 3, "the workspace")?);
+            let reading = args.get(4).map(String::as_str).unwrap_or("sum θ1 λ0");
+            let shortlist = args.get(5).map(|a| a.parse()).transpose()?.unwrap_or(50);
+            let max_depth = args.get(6).map(|a| a.parse()).transpose()?;
+            lock_reverse::run(workspace, &dir, questions, reading, shortlist, max_depth)
         }
         "lock-score-gpu" => {
             let questions = Path::new(arg(&args, 2, "the questions file")?);
