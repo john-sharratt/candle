@@ -22,10 +22,12 @@
 //! | [`inventory`] | `zenj_inventory` — the browser's playlists and rows, as read |
 //! | [`load`] | `zenj_load` — a song loaded to a deck by where it is, or by its words |
 //! | [`survey`] | `zenj_survey` — every playlist of a source read into the inventory |
+//! | [`playlist`] | `zenj_playlist` — a playlist played through, strictly as listed |
 //!
 //! `zenj_look` and `zenj_screen` take longer than the 30 ms rule: they draw
-//! windows, and `zenj_screen` reads them. So does `zenj_load`, which answers
-//! once the deck shows the song.
+//! windows, and `zenj_screen` reads them. So do `zenj_load`, which answers
+//! once the deck shows the song, and `zenj_playlist`, once the playlist's
+//! rows are read.
 
 pub mod energy;
 pub mod events;
@@ -37,6 +39,7 @@ pub mod midnight;
 pub mod mix;
 pub mod moment;
 pub mod now;
+pub mod playlist;
 pub mod queue;
 pub mod rekordbox;
 pub mod request;
@@ -76,7 +79,9 @@ with its reason. Requests go to zenj_request; a line someone in the room said to
 zenj_said, so the next choice hears it. zenj_hands hands the decks between a person and ZenJ: \
 moving toward ZenJ needs a person's yes in this chat first. zenj_rekordbox opens or closes \
 rekordbox. zenj_load puts a song on a deck by where it is (Spotify/NYE 2027/Rihanna) or by its \
-words; zenj_inventory says what the browser holds and zenj_survey reads it afresh. zenj_events \
+words; zenj_inventory says what the browser holds and zenj_survey reads it afresh. zenj_playlist \
+plays a playlist through in its listed order, mixing each row into the next, once a person has \
+said yes. zenj_events \
 follows what happens. The lights follow the music through the house's lights terminal, not here.";
 
 static IDENTITY: LazyLock<Identity> = LazyLock::new(|| Identity {
@@ -210,6 +215,7 @@ pub fn definitions() -> Value {
         inventory::InventoryTool::definition(),
         load::LoadTool::definition(),
         survey::SurveyTool::definition(),
+        playlist::PlaylistTool::definition(),
     ])
 }
 
@@ -233,6 +239,7 @@ pub async fn call(dj: &Dj, who: &Person, name: &str, args: &Value) -> Answer {
         inventory::InventoryTool::NAME => inventory::call(dj, args),
         load::LoadTool::NAME => load::call(dj, args).await,
         survey::SurveyTool::NAME => survey::call(dj, args).await,
+        playlist::PlaylistTool::NAME => playlist::call(dj, args).await,
         other => Answer::error(format!("there is no tool `{other}`")),
     }
 }
@@ -397,7 +404,8 @@ mod tests {
                 "zenj_screen",
                 "zenj_inventory",
                 "zenj_load",
-                "zenj_survey"
+                "zenj_survey",
+                "zenj_playlist"
             ]
         );
     }

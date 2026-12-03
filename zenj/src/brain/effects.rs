@@ -1,7 +1,8 @@
 //! What the brain has done beside its loop (§2): *NYE Next* stocked with the
 //! next track through the services, the browser made ready to load it
 //! (`rekordbox::scenario::load`), a song loaded by where it is
-//! (`scenario::target`), and a source's playlists all read into the
+//! (`scenario::target`), a playlist's rows read for a set played through
+//! (`brain::play_through`), and a source's playlists all read into the
 //! inventory (`scenario::inventory`). Each says when it is done through the
 //! callback it is given. The world's effects run on the runtime — the
 //! services awaited, the scenario on the blocking pool — while a simulated
@@ -16,7 +17,7 @@ use std::time::Duration;
 use arc_swap::ArcSwap;
 
 use crate::conductor::Command;
-use crate::deck::browser::{Browser, Vtables};
+use crate::deck::browser::{Browser, Row, Vtables};
 use crate::deck::offsets::Chain;
 use crate::music::Profile;
 use crate::next::{Next, Source};
@@ -40,6 +41,8 @@ pub type Prepared = Box<dyn FnOnce(Result<(), String>) + Send>;
 /// When a load or a survey is done: what came of it in one line, or why
 /// it failed.
 pub type Done = Box<dyn FnOnce(Result<String, String>) + Send>;
+/// When a playlist is read: its rows, or why they were not.
+pub type Listed = Box<dyn FnOnce(Result<Vec<Row>, String>) + Send>;
 
 /// The brain's effects on the world.
 pub trait Effects: Send + Sync {
@@ -55,6 +58,8 @@ pub trait Effects: Send + Sync {
     /// Every playlist of `source` read into the inventory; `done` with how
     /// many were read.
     fn survey(&self, source: Source, done: Done);
+    /// `source`'s `playlist` opened and read; `done` with its rows.
+    fn rows(&self, source: Source, playlist: String, done: Listed);
 }
 
 /// The world's effects: the services, and rekordbox worked by its browse
@@ -104,11 +109,11 @@ impl World {
 
     /// `work`, named `who`, done with the browse keys on the blocking pool
     /// while it holds rekordbox's hands, the inventory kept after it.
-    fn with_keys(
+    fn with_keys<T: 'static>(
         &self,
         who: &'static str,
-        done: Done,
-        work: impl FnOnce(&mut MidiHands<LiveKeys>) -> Result<String, String> + Send + 'static,
+        done: Box<dyn FnOnce(Result<T, String>) + Send>,
+        work: impl FnOnce(&mut MidiHands<LiveKeys>) -> Result<T, String> + Send + 'static,
     ) {
         let (vt, commands) = (self.keys.clone(), self.commands.clone());
         let (inventory, path) = (self.inventory.clone(), self.inventory_path.clone());
@@ -189,6 +194,12 @@ impl Effects for World {
         self.with_keys("a survey", done, move |h| {
             let read = h.survey(source).map_err(|f| f.to_string())?;
             Ok(surveyed(source, &read))
+        });
+    }
+
+    fn rows(&self, source: Source, playlist: String, done: Listed) {
+        self.with_keys("a playlist read", done, move |h| {
+            h.open(source, &playlist).map_err(|f| f.to_string())
         });
     }
 }

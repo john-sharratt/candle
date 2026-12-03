@@ -111,7 +111,12 @@ dialog in the way, the tempo knocked, the fader pulled down, the deck on air sto
 *NYE Next* gone, a track started by hand, Automix taken. Each is a test (`tests/mishaps.rs`): those ZenJ
 recovers from leave the night clean; those no DJ can undo are caught by the rule that names them.
 
+A night may also carry the streamed playlists rekordbox's browser shows (`Setup::playlists`) and what
+the tools ask of the brain at given times (`Setup::asks`, each an `Asked`): the ask is made as a tool
+makes it, and its answer is written in the night's log.
+
 `cargo test -p zenj --test night` runs the afternoon into the doors, an hour of the party, and New
-Year's Eve from 14:00 to 03:20, each clean; `--test mishaps` runs the mishaps. `zenj simulate` runs a
+Year's Eve from 14:00 to 03:20, each clean; `--test mishaps` runs the mishaps; `--test play_through`
+plays a playlist through as listed (`docs/zenj.md` §5.4). `zenj simulate` runs a
 night and writes its timeline. Against rekordbox the same harness runs in real time with the real
 seams, and its timeline is compared with the simulated one.

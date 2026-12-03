@@ -2,7 +2,9 @@
 //! sees what the reader sees, chooses the next track — the shortlist put to
 //! Zen, or the shortlist's best when Zen is late — keeps *NYE Next* stocked
 //! with it, and in Assist and ZenJ has the conductor load it and, in ZenJ,
-//! arms the transition. It never touches MIDI: everything it does to the
+//! arms the transition. While a playlist is played through
+//! (`brain::play_through`), its rows are loaded and mixed in their order in
+//! place of the choosing. It never touches MIDI: everything it does to the
 //! decks is a command to the conductor.
 
 use std::mem::take;
@@ -18,11 +20,13 @@ use tokio::sync::{mpsc, oneshot};
 use super::choose::{prompt, read, Choice, SYSTEM};
 use super::effects::{Done, Effects};
 use super::night::{Booked, Booking, Night, Request, Seen};
+use super::play_through::{Deck, PlayThrough, Step, View};
 use super::shortlist::Scored;
 use super::steer::{steer, Steer};
 use super::transition::{plan, Pair};
 use crate::conductor::loader::Meant;
 use crate::conductor::{Command, Quant, State as ConductorState};
+use crate::control::Button;
 use crate::deck::browser::Browser;
 use crate::deck::{Known, Snapshot};
 use crate::events::{Events, Kind};
@@ -106,6 +110,19 @@ pub enum Ask {
         source: Source,
         reply: oneshot::Sender<String>,
     },
+    /// `source`'s `playlist` played through from row `from`, strictly as
+    /// listed, in place of the night's choosing: answered once its rows are
+    /// read, ZenJ given the decks.
+    Playlist {
+        source: Source,
+        playlist: String,
+        from: usize,
+        reply: oneshot::Sender<String>,
+    },
+    /// The playlist played through let go: the night chooses again.
+    PlaylistStop {
+        reply: oneshot::Sender<String>,
+    },
 }
 
 /// A booking as asked, before its track is found.
@@ -142,6 +159,8 @@ pub struct Brain {
     pub rekordbox: Arc<AtomicBool>,
     /// Every track the decks can name: ZenJ's library, then rekordbox's.
     pub known: Arc<Known>,
+    /// The playlist being played through, when one is.
+    pub through: Arc<Mutex<Option<PlayThrough>>>,
 }
 
 /// The browser taken, `busy` set, for work asked of it — loading `deck` of
@@ -225,7 +244,8 @@ impl Brain {
             .unwrap_or_else(|| id.to_string())
     }
 
-    fn handle(&mut self, ask: Ask, now: DateTime<Local>) {
+    /// `ask` answered, at `now`.
+    pub fn handle(&mut self, ask: Ask, now: DateTime<Local>) {
         match ask {
             Ask::Request {
                 query,
@@ -390,7 +410,171 @@ impl Brain {
                     self.effects.survey(source, done);
                 }
             },
+            Ask::Playlist {
+                source,
+                playlist,
+                from,
+                reply,
+            } => match browse(&self.preparing, None) {
+                Some(busy) => {
+                    let _ = reply.send(busy);
+                }
+                None => {
+                    let (busy, events) = (self.preparing.clone(), self.events.clone());
+                    let (through, commands) = (self.through.clone(), self.commands.clone());
+                    let name = format!("{}/{playlist}", source.name());
+                    self.effects.rows(
+                        source,
+                        playlist.clone(),
+                        Box::new(move |read| {
+                            let said = match read {
+                                Ok(rows) if from < rows.len() => {
+                                    let set = PlayThrough::new(source, playlist, rows, from);
+                                    let line = format!(
+                                        "{name} played through as listed, from {}; the decks are ZenJ's",
+                                        set.named(from)
+                                    );
+                                    *locked(&through) = Some(set);
+                                    let _ = commands.send(Command::Hand(Holder::Zenj));
+                                    events.push(Kind::Moment, line.clone());
+                                    line
+                                }
+                                Ok(rows) => format!("{name} has {} rows: no row {from}", rows.len()),
+                                Err(e) => {
+                                    let line = format!("{name} could not be read: {e}");
+                                    events.push(Kind::Fault, line.clone());
+                                    line
+                                }
+                            };
+                            busy.store(false, Ordering::SeqCst);
+                            let _ = reply.send(said);
+                        }),
+                    );
+                }
+            },
+            Ask::PlaylistStop { reply } => {
+                let said = match locked(&self.through).take() {
+                    Some(set) => {
+                        let line = format!(
+                            "{}/{} let go: the night chooses the next again",
+                            set.source.name(),
+                            set.playlist
+                        );
+                        self.events.push_at(now, Kind::Moment, line.clone());
+                        line
+                    }
+                    None => "no playlist is being played through".to_string(),
+                };
+                let _ = reply.send(said);
+            }
         }
+    }
+
+    /// One look at the playlist being played through, when one is: the one
+    /// thing its [`Step`] says done, the row that came on air said. Whether
+    /// one is — while it is, it is what loads and mixes, not the night.
+    fn play_through(&self, snap: &Snapshot, cond: &ConductorState, now: DateTime<Local>) -> bool {
+        let read = |n: u8| {
+            snap.deck(n)
+                .map(|d| Deck {
+                    loaded: d.loaded,
+                    playing: d.playing,
+                })
+                .unwrap_or_default()
+        };
+        let view = View {
+            decks: [read(1), read(2)],
+            on_air: snap.on_air().map(|d| d.number),
+            ours: cond.holder == Holder::Zenj && snap.blind.is_none(),
+            armed: cond.armed.is_some(),
+        };
+        let (step, target, named) = {
+            let mut guard = locked(&self.through);
+            let Some(set) = guard.as_mut() else {
+                return false;
+            };
+            let before = set.playing().map(|(n, _)| n);
+            let step = set.step(&view);
+            if let Some((n, _)) = set.playing().filter(|(n, _)| Some(*n) != before) {
+                self.events
+                    .push_at(now, Kind::Track, format!("on air: {}", set.named(n)));
+            }
+            let row = match step {
+                Step::Load { row, .. } | Step::Play { row, .. } | Step::Mix { row } => Some(row),
+                Step::Wait | Step::Last { .. } | Step::Done => None,
+            };
+            if let Step::Load { deck, row } = step {
+                if browse(&self.preparing, Some((snap, deck))).is_some() {
+                    return true;
+                }
+                set.loading(deck, row);
+            }
+            (step, row.map(|r| set.target(r)), row.map(|r| set.named(r)))
+        };
+        let named = named.unwrap_or_default();
+        match step {
+            Step::Wait => {}
+            Step::Load { deck, row } => {
+                let Some(target) = target else { return true };
+                let what = format!("{target} to deck {deck}");
+                let done = browsed(&self.preparing, &self.events, what, None);
+                let (through, events) = (self.through.clone(), self.events.clone());
+                self.effects.load(
+                    target,
+                    deck,
+                    Box::new(move |r| {
+                        let ok = r.is_ok();
+                        done(r);
+                        let passed = locked(&through)
+                            .as_mut()
+                            .and_then(|set| set.loaded(deck, row, ok));
+                        if passed.is_some() {
+                            events.push(
+                                Kind::Fault,
+                                format!("{named} passed over: it would not load"),
+                            );
+                        }
+                    }),
+                );
+            }
+            Step::Play { deck, .. } => {
+                let _ = self.commands.send(Command::Press(Button::Play(deck)));
+                self.events.push_at(
+                    now,
+                    Kind::Transition,
+                    format!("nothing on air: deck {deck} started, {named}"),
+                );
+            }
+            Step::Mix { .. } => {
+                let (kind, line) = match self.mix_now() {
+                    Ok(line) => (Kind::Transition, line),
+                    Err(why) => (
+                        Kind::Fault,
+                        format!("{named} cannot be mixed in ({why}): it starts when the track on air ends"),
+                    ),
+                };
+                self.events.push_at(now, kind, line);
+            }
+            Step::Last { deck } => {
+                if let Some(t) = snap.deck(deck).and_then(|d| d.track.clone()) {
+                    let _ = self.commands.send(Command::Last(t));
+                }
+                self.events.push_at(
+                    now,
+                    Kind::Moment,
+                    "the playlist's last row is on air: the set ends with it".to_string(),
+                );
+            }
+            Step::Done => {
+                self.events.push_at(
+                    now,
+                    Kind::Moment,
+                    "the playlist is played through: the decks stay quiet until it is let go"
+                        .to_string(),
+                );
+            }
+        }
+        true
     }
 
     /// Mix the track waiting on the other deck into the one on air: the plan
@@ -603,16 +787,27 @@ impl Brain {
                 }
             })
             .collect();
-        let next = self.night.next.as_ref().map(|n| {
-            let t = self.night.track(&n.track);
-            NextView {
-                title: t.map(|t| t.title.clone()).unwrap_or_default(),
-                artist: t.map(|t| t.artist_line()).unwrap_or_default(),
-                why: n.why.clone(),
-                requested_by: n.requested_by.clone(),
+        let through = locked(&self.through);
+        let next = match through.as_ref() {
+            Some(set) => set.next().map(|(n, r)| NextView {
+                title: r.title.clone(),
+                artist: r.artist.clone(),
+                why: format!("row {n} of {} as listed", set.playlist),
+                requested_by: None,
                 style: c.armed.clone(),
-            }
-        });
+            }),
+            None => self.night.next.as_ref().map(|n| {
+                let t = self.night.track(&n.track);
+                NextView {
+                    title: t.map(|t| t.title.clone()).unwrap_or_default(),
+                    artist: t.map(|t| t.artist_line()).unwrap_or_default(),
+                    why: n.why.clone(),
+                    requested_by: n.requested_by.clone(),
+                    style: c.armed.clone(),
+                }
+            }),
+        };
+        drop(through);
         let requests = self
             .night
             .requests
@@ -700,19 +895,6 @@ impl Brain {
                 );
             }
 
-            // The next: forced, or chosen.
-            let ends = self.night.ends_at(&snap, now);
-            if let Some((track, why)) = self.night.forced(now, ends) {
-                if self.night.next.as_ref().map(|n| &n.track) != Some(&track) {
-                    self.events.push_at(
-                        now,
-                        Kind::Next,
-                        format!("next: {} — {why}", self.title(&track)),
-                    );
-                    self.night.choose(track, why);
-                    *asking = None;
-                }
-            }
             for b in self.night.due(now) {
                 match b {
                     Booked::Sample(slot) => {
@@ -726,6 +908,30 @@ impl Brain {
                         *banner = Some(text);
                     }
                     Booked::Track(_) => {}
+                }
+            }
+
+            // A playlist played through loads and mixes in the night's place;
+            // a next the night chose before it, or was choosing, is dropped,
+            // so that after it the night chooses afresh.
+            if self.play_through(&snap, &cond, now) {
+                self.night.next = None;
+                *asking = None;
+                self.publish(&snap, &cond, now, banner);
+                return;
+            }
+
+            // The next: forced, or chosen.
+            let ends = self.night.ends_at(&snap, now);
+            if let Some((track, why)) = self.night.forced(now, ends) {
+                if self.night.next.as_ref().map(|n| &n.track) != Some(&track) {
+                    self.events.push_at(
+                        now,
+                        Kind::Next,
+                        format!("next: {} — {why}", self.title(&track)),
+                    );
+                    self.night.choose(track, why);
+                    *asking = None;
                 }
             }
             if let Some(a) = asking.as_mut() {

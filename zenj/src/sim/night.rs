@@ -5,7 +5,8 @@
 //! the clock, the decks as the reader publishes them every 20 ms, the
 //! browser, the library — and its effects take their real time. The judge
 //! listens on the master throughout; what it found, with every fault ZenJ
-//! said, is the night's [`Verdict`].
+//! said, is the night's [`Verdict`]. What the tools ask of the brain is
+//! asked at its time, as a tool asks it, and answered in the night's log.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -17,6 +18,8 @@ use std::time::{Duration, Instant};
 use arc_swap::ArcSwap;
 use chrono::{DateTime, Local, TimeDelta};
 use rtrb::RingBuffer;
+use tokio::sync::oneshot;
+use tokio::sync::oneshot::error::TryRecvError;
 
 use super::effects::SimEffects;
 use super::judge::failure::Verdict;
@@ -30,7 +33,7 @@ use crate::brain::ambience::{tagged, Ambience};
 use crate::brain::budget::Budget;
 use crate::brain::curve::Curve;
 use crate::brain::night::Night;
-use crate::brain::run::{Brain, Loop};
+use crate::brain::run::{Ask, Brain, Loop};
 use crate::conductor::{Command, Conductor, Doing, State as ConductorState};
 use crate::control::{Control, Knob};
 use crate::deck::Known;
@@ -73,6 +76,18 @@ pub struct Setup {
     pub collection: PathBuf,
     /// What goes wrong, and when.
     pub mishaps: Vec<Befalls>,
+    /// The streamed playlists rekordbox's browser shows, by name: the
+    /// tracks each lists, in order.
+    pub playlists: BTreeMap<String, Vec<TrackId>>,
+    /// What the tools ask of the brain, and when.
+    pub asks: Vec<Asked>,
+}
+
+/// An ask of the brain at a time of the night, made as a tool makes it: its
+/// answer is written in the night's log.
+pub struct Asked {
+    pub at: DateTime<Local>,
+    pub ask: Box<dyn FnOnce(oneshot::Sender<String>) -> Ask>,
 }
 
 /// A track heard: from when, on which deck, and the energy the curve asked
@@ -105,6 +120,7 @@ fn locked(rb: &Mutex<Rekordbox>) -> MutexGuard<'_, Rekordbox> {
 /// The night `setup` describes, run.
 pub fn run(setup: Setup) -> Outcome {
     let rb = Arc::new(Mutex::new(Rekordbox::new(setup.library.clone())));
+    locked(&rb).playlists.extend(setup.playlists);
     let library = Library::new(setup.library.clone());
     let known = Arc::new(Known::new(
         library.clone(),
@@ -159,6 +175,7 @@ pub fn run(setup: Setup) -> Outcome {
         landing: Arc::new(AtomicU32::new(0.5f32.to_bits())),
         rekordbox: Arc::new(AtomicBool::new(true)),
         known,
+        through: Arc::new(Mutex::new(None)),
     };
 
     // The night opened as a person opens it: the track nearest the curve's
@@ -199,6 +216,10 @@ pub fn run(setup: Setup) -> Outcome {
     let mut mishaps = setup.mishaps.clone();
     mishaps.sort_by_key(|m| m.at);
     let mut mishaps = mishaps.into_iter().peekable();
+    let mut asks = setup.asks;
+    asks.sort_by_key(|a| a.at);
+    let mut asks = asks.into_iter().peekable();
+    let mut answers: Vec<oneshot::Receiver<String>> = Vec::new();
     let mut played = Vec::new();
     let mut log = Vec::new();
     let (mut doing, mut thinking) = (Doing::default(), Loop::default());
@@ -244,6 +265,19 @@ pub fn run(setup: Setup) -> Outcome {
         since_brain += STEP;
         if since_brain >= BRAIN_EVERY {
             since_brain = Duration::ZERO;
+            while let Some(a) = asks.next_if(|a| a.at <= now) {
+                let (tx, rx) = oneshot::channel();
+                brain.handle((a.ask)(tx), now);
+                answers.push(rx);
+            }
+            answers.retain_mut(|rx| match rx.try_recv() {
+                Ok(said) => {
+                    log.push((now, format!("answered: {said}")));
+                    false
+                }
+                Err(TryRecvError::Empty) => true,
+                Err(TryRecvError::Closed) => false,
+            });
             brain.tick(&mut thinking, now, at);
             for e in events.since(cursor, usize::MAX) {
                 cursor = e.id;

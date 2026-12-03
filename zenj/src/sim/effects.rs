@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 
 use super::rekordbox::Rekordbox;
 use super::scenario::{SimEyes, SimHands};
-use crate::brain::effects::{surveyed, Done, Effects, Prepared, Stocked};
+use crate::brain::effects::{surveyed, Done, Effects, Listed, Prepared, Stocked};
+use crate::deck::browser::Row;
 use crate::deck::tree::same_name;
 use crate::music::Profile;
 use crate::next::{Source, NAME};
@@ -76,18 +77,24 @@ impl SimEffects {
     }
 }
 
-/// `target`'s song loaded to `deck` of `rb`: its playlist open, its row
-/// picked and selected, loaded. The row loaded, said.
-fn load_target(rb: &mut Rekordbox, target: &Target, deck: u8) -> Result<String, String> {
+/// `source`'s `playlist` opened in `rb`'s browser, by the name `rb` keeps
+/// it under: that name, and the rows it shows.
+fn open(rb: &mut Rekordbox, source: Source, playlist: &str) -> Result<(String, Vec<Row>), String> {
     let name = rb
         .playlists
         .keys()
-        .find(|k| same_name(k, &target.playlist))
+        .find(|k| same_name(k, playlist))
         .cloned()
-        .ok_or_else(|| format!("\"{}\" in {}", target.playlist, target.source.name()))?;
+        .ok_or_else(|| format!("\"{playlist}\" in {}", source.name()))?;
+    rb.open = Some(name.clone());
+    Ok((name, rb.browser().map(|b| b.rows).unwrap_or_default()))
+}
+
+/// `target`'s song loaded to `deck` of `rb`: its playlist open, its row
+/// picked and selected, loaded. The row loaded, said.
+fn load_target(rb: &mut Rekordbox, target: &Target, deck: u8) -> Result<String, String> {
+    let (name, rows) = open(rb, target.source, &target.playlist)?;
     let ids = rb.playlists[&name].clone();
-    rb.open = Some(name);
-    let rows = rb.browser().map(|b| b.rows).unwrap_or_default();
     let row = pick(&rows, &target.song).map_err(|e| format!("{target}: {e}"))?;
     let at = rows.iter().position(|r| ptr::eq(r, row)).unwrap_or(0);
     let said = format!("{target} to deck {deck}: {} — {}", row.artist, row.title);
@@ -165,6 +172,18 @@ impl Effects for SimEffects {
             }),
         );
     }
+
+    /// The playlist opened and its rows read, as long as a load's fetch.
+    fn rows(&self, source: Source, playlist: String, done: Listed) {
+        let rb = self.rekordbox.clone();
+        self.after(
+            LOAD_MS,
+            Box::new(move || {
+                let mut rb = rb.lock().unwrap_or_else(|e| e.into_inner());
+                done(open(&mut rb, source, &playlist).map(|(_, rows)| rows));
+            }),
+        );
+    }
 }
 
 #[cfg(test)]
@@ -191,6 +210,20 @@ mod tests {
             load_target(&mut rb, &parse("spotify/Nowhere/#0").unwrap(), 1),
             Err("\"Nowhere\" in Spotify".into())
         );
+    }
+
+    /// **A playlist's rows are read as its browser shows them**, by the
+    /// name rekordbox keeps, its order kept.
+    #[test]
+    fn a_playlists_rows_are_read() {
+        let (a, b) = (club("a", 120.0, "8A", 0.5), club("b", 122.0, "9A", 0.6));
+        let mut rb = Rekordbox::new([a.clone(), b.clone()]);
+        rb.playlists
+            .insert("NYE 2027".into(), vec![b.id.clone(), a.id.clone()]);
+        let (name, rows) = open(&mut rb, Source::Spotify, "nye 2027").unwrap();
+        assert_eq!(name, "NYE 2027");
+        let titles: Vec<&str> = rows.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(titles, [b.title.as_str(), a.title.as_str()]);
     }
 
     /// **Stocking takes its time**: *NYE Next* holds the track, and the

@@ -13,10 +13,11 @@ use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use zenj::brain::curve::Curve;
 use zenj::config::Config;
 use zenj::midi::Map;
+use zenj::music::{Profile, TrackId};
 use zenj::sim::judge::phase::Party;
 use zenj::sim::library::library;
 use zenj::sim::mishap::{Befalls, Mishap};
-use zenj::sim::night::{run, Outcome, Setup};
+use zenj::sim::night::{run, Asked, Outcome, Setup};
 
 /// `h:m:s` of New Year's Eve, or of New Year's Day for an hour before noon.
 pub fn at(h: u32, m: u32, s: u32) -> DateTime<Local> {
@@ -30,6 +31,15 @@ pub fn at(h: u32, m: u32, s: u32) -> DateTime<Local> {
         .unwrap()
 }
 
+fn config() -> Config {
+    Config::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("zenj.yaml")).unwrap()
+}
+
+/// The night's library, from `seed`.
+pub fn tracks(seed: u64) -> Vec<Profile> {
+    library(seed, 800, &config().names())
+}
+
 /// The night from `from` until `until`, on library `seed`, with `mishaps`.
 pub fn nye(
     seed: u64,
@@ -37,14 +47,27 @@ pub fn nye(
     until: DateTime<Local>,
     mishaps: &[(DateTime<Local>, Mishap)],
 ) -> Outcome {
+    nye_with(seed, from, until, mishaps, BTreeMap::new(), Vec::new())
+}
+
+/// The night from `from` until `until`, on library `seed`, with `mishaps`,
+/// rekordbox's browser showing `playlists`, the brain asked `asks`.
+pub fn nye_with(
+    seed: u64,
+    from: DateTime<Local>,
+    until: DateTime<Local>,
+    mishaps: &[(DateTime<Local>, Mishap)],
+    playlists: BTreeMap<String, Vec<TrackId>>,
+    asks: Vec<Asked>,
+) -> Outcome {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let c = Config::load(&dir.join("zenj.yaml")).unwrap();
+    let c = config();
     let people: BTreeMap<String, f32> =
         c.people.iter().map(|p| (p.name.clone(), p.share)).collect();
     let end = c.end().unwrap();
     let ambience = c.ambience().unwrap();
     run(Setup {
-        library: library(seed, 800, &c.names()),
+        library: tracks(seed),
         people,
         request_share: c.request_share,
         curve: Curve::of(c.night, &c.curve).unwrap(),
@@ -66,6 +89,8 @@ pub fn nye(
                 what: what.clone(),
             })
             .collect(),
+        playlists,
+        asks,
     })
 }
 

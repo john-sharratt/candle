@@ -3,7 +3,8 @@
 //! ([`shortlist`]), Zen's choice among it ([`choose`]), and the transition
 //! plan for the pair ([`transition`]) with the point the next enters from
 //! ([`entry`]), and how the next is loaded ([`steer`]); the afternoon's
-//! ambience before the doors ([`ambience`]).
+//! ambience before the doors ([`ambience`]); and a playlist played through
+//! in its own order in place of the choosing ([`play_through`]).
 
 pub mod ambience;
 pub mod budget;
@@ -13,6 +14,7 @@ pub mod effects;
 pub mod entry;
 pub mod midnight;
 pub mod night;
+pub mod play_through;
 pub mod run;
 pub mod shortlist;
 pub mod steer;

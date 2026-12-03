@@ -1807,6 +1807,7 @@ async fn serve(
         landing,
         rekordbox: rekordbox_running.clone(),
         known: known.clone(),
+        through: Arc::new(Mutex::new(None)),
     };
     tokio::spawn(brain.run(ask_rx));
 

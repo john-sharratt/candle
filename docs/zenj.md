@@ -418,6 +418,29 @@ web/secrets/zenj.key`.
 A request is placed, not obeyed blindly: ZenJ puts it where it fits (usually within two tracks) and
 says where. "Play it now" from the requester skips the fit and mixes at the next phrase.
 
+### 5.4 A playlist played through
+
+`zenj_playlist` replaces the choosing with a playlist's own order (`brain::play_through`): its
+rows, read through the browse keys when it is asked for, play strictly as listed from row `from`.
+While the set holds, the night chooses, stocks and loads nothing, and a next it had chosen is
+dropped; bookings still fire.
+
+- **What it holds is what it loaded.** Each deck's row is known by the load that put it there —
+  `Spotify/NYE 2027/#n` through `zenj_load`'s path (§6.2) — never by its title, which rekordbox
+  may show sealed for a stream. A deck found empty forgets its row.
+- **Each look does one thing:** with a row on air, the next row is loaded to the deck not on air
+  (never to a deck that plays), and once there it is mixed in by `zenj_mix`'s plan (§5.3), which
+  starts at the playing track's outro; with nothing on air, the next row is loaded to deck 1 and
+  started with one press of Play — Play toggles, so never twice for a row.
+- **A mix that cannot be planned** is a fault said, and the row starts when the track on air ends.
+- **A row that fails to load twice** is passed over, and said.
+- **A person who takes the decks** stops the set working them until they are handed back.
+- **The last row on air** is the set's last (`Command::Last`). When it is over, the set says it is
+  played through and the decks stay quiet until `stop` lets the night choose again.
+
+The simulated night plays one through (`zenj/tests/play_through.rs`): four rows over an opener,
+each on air in order, each a mix, nothing chosen after.
+
 ### 5.3 The transition plan — as soon as the next track is chosen
 
 From both tracks' phrase maps and the energy step between them:
@@ -1047,6 +1070,7 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 | `zenj_inventory` | what rekordbox's browser holds, as the browse keys read it (§6.2): each source's playlists with their rows' count, or the rows a query's words find, each with the target that loads it |
 | `zenj_load` | a song loaded to deck 1 or 2 by where it is — a target, `Spotify/NYE 2027/Rihanna` — or by words the inventory finds; answered once the deck shows it, a deck that plays refused; over the 30 ms rule, as a playlist takes seconds to fetch |
 | `zenj_survey` | every playlist of a source read into the inventory, both tabs, a few seconds each; answered as it starts, its outcome an event |
+| `zenj_playlist` | a playlist played through strictly as listed, from row `from` (§5.4), in place of the choosing; needs a person's yes (`confirmed`), as it makes ZenJ the DJ; `stop` lets it go; answered once its rows are read, over the 30 ms rule |
 
 The lights are not among them: they are the house's lights terminal's (`lights_play`,
 `lights_follow`, … — `docs/house_lights.md` §6.9), worked through Zen's home terminals.
