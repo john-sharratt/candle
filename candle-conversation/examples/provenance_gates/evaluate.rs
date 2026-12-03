@@ -16,7 +16,7 @@ use candle_conversation::provenance::three_phase::formulas::{
     best_first, file_locks, fill, standardised, BUDGET, CUT_TAU,
 };
 use candle_conversation::provenance::three_phase::place::{by_file, file_tokens, place, Placement};
-use candle_conversation::provenance::three_phase::readings::{aggregate, standardise_tokens};
+use candle_conversation::provenance::three_phase::readings::{aggregate, standardise_tokens, Kind};
 
 use crate::readings::{answer_rank, lock_rank, Reading as ForwardReading, LAYER_SETS};
 use crate::reverse::{Reading as ReverseReading, KEY_AGGS};
@@ -351,6 +351,32 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
                 dump.questions.len(),
                 f as f64 / n_q,
                 t as f64 / n_q
+            );
+        }
+    }
+    // Each layer set alone: production's formula on it, and its best reading.
+    println!("\nphase 3 by layer set: production's formula (per-key x16 mean) on it, and its best");
+    println!("  layers   reading                       top1  MRR    placed in {BUDGET}   ranks");
+    let budget = TOKEN_BUDGETS.len() - 1;
+    for (li, (set, _)) in LAYER_SETS.iter().enumerate() {
+        let formula = orders.iter().find(|o| {
+            let r = &o.reading;
+            r.layers == li && r.kind == Kind::PerKey && r.temp == 4 && r.agg == 0 && !r.z
+        });
+        // `orders` is best first, so the set's first is its best.
+        let best = orders.iter().find(|o| o.reading.layers == li);
+        for o in formula.into_iter().chain(best) {
+            println!(
+                "  {set:<7}  {:<28}  {:>4}  {:.3}  {:>2} of {}         {:?}",
+                o.reading.name(),
+                o.ranks.iter().filter(|&&r| r == 1).count(),
+                Record::of(&o.ranks).mrr,
+                o.by_tokens[budget].0,
+                dump.questions.len(),
+                o.ranks
+                    .iter()
+                    .map(|&r| if r == usize::MAX { 0 } else { r })
+                    .collect::<Vec<_>>()
             );
         }
     }
