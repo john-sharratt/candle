@@ -154,8 +154,8 @@ enum Cmd {
     /// rows, the selected row — and, with `press`, again after each of
     /// `times` presses of that control over MIDI: what a key does where.
     Browser {
-        #[arg(long)]
-        press: Option<String>,
+        #[arg(long, value_delimiter = ',')]
+        press: Vec<String>,
         #[arg(long, default_value_t = 1)]
         times: usize,
     },
@@ -319,7 +319,7 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Link { seconds }) => link_watch(seconds),
         Some(Cmd::Anlz { files }) => anlz_sections(&files),
         Some(Cmd::Screen { args }) => screen_act(&config, &args),
-        Some(Cmd::Browser { press, times }) => browser_watch(&config, press.as_deref(), times),
+        Some(Cmd::Browser { press, times }) => browser_watch(&config, &press, times),
     }
 }
 
@@ -336,9 +336,11 @@ fn bases(exe: &Pe, name: &str) -> Vec<u32> {
     offsets
 }
 
-/// `zenj browser`: rekordbox's browser from its memory, before and after
-/// each press of `press`.
-fn browser_watch(config: &Config, press: Option<&str>, times: usize) -> anyhow::Result<()> {
+/// `zenj browser`: rekordbox's browser from its memory — found afresh each
+/// time, as a playlist opened makes its objects anew — with every text its
+/// display data holds, before and after each of `times` presses of each of
+/// `press` in turn.
+fn browser_watch(config: &Config, press: &[String], times: usize) -> anyhow::Result<()> {
     let process = MemProcess::open(EXE).map_err(|e| anyhow!(e.to_string()))?;
     let exe = executable(config)?;
     let objects = |name: &str| -> Vec<usize> {
@@ -348,17 +350,14 @@ fn browser_watch(config: &Config, press: Option<&str>, times: usize) -> anyhow::
             .flat_map(|c| heap::words(&process, (process.base() + c.vtable as usize) as u64, 64))
             .collect()
     };
-    let lists = browser::at_bases(&objects(LIST), &bases(&exe, LIST));
-    let views = objects(ROWS);
-    let found = browser::find(&process, &lists, &views, &objects(DISPLAY)).ok_or_else(|| {
-        anyhow!(
-            "rekordbox's track list or its rows are not found:\n{}",
-            browser::explain(&process, &lists, &views).join("\n")
-        )
-    })?;
+    let list_bases = bases(&exe, LIST);
     let say = |when: &str| {
-        let b = browser::read(&process, &found);
-        let line = match &b {
+        let lists = browser::at_bases(&objects(LIST), &list_bases);
+        let views = objects(ROWS);
+        let displays = objects(DISPLAY);
+        let line = match browser::find(&process, &lists, &views, &displays)
+            .and_then(|f| browser::read(&process, &f))
+        {
             Some(b) => {
                 let sel = match (b.selected, b.selected_row()) {
                     (Some(i), Some(r)) => format!("row {i}: {} — {}", r.artist, r.title),
@@ -366,12 +365,22 @@ fn browser_watch(config: &Config, press: Option<&str>, times: usize) -> anyhow::
                 };
                 format!("{} ({} rows), {sel}", b.playlist, b.rows.len())
             }
-            None => "unread".into(),
+            None => format!(
+                "unread:\n  {}",
+                browser::explain(&process, &lists, &views).join("\n  ")
+            ),
         };
         println!("{when}: {line}");
+        for d in displays {
+            let texts: Vec<String> = browser::texts(&process, d)
+                .into_iter()
+                .map(|(o, t)| format!("+{o:X} {t:?}"))
+                .collect();
+            println!("  display: {}", texts.join(" · "));
+        }
     };
     say("now");
-    if let Some(p) = press {
+    for p in press {
         for i in 1..=times {
             send(config, p, None)?;
             thread::sleep(Duration::from_millis(PROBE_SETTLE_MS));

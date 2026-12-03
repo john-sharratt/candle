@@ -230,6 +230,20 @@ pub fn playlist(mem: &dyn Memory, f: &Found) -> String {
         .unwrap_or_default()
 }
 
+/// How far into the display data its texts are looked for.
+const DISPLAY_SPAN: usize = 0x400;
+
+/// Every text the display data at `display` points at, by its field's
+/// offset: the decks' songs, the playlist's name. A field pointing at what
+/// is not printable text is passed over.
+pub fn texts(mem: &dyn Memory, display: usize) -> Vec<(usize, String)> {
+    (0..DISPLAY_SPAN)
+        .step_by(8)
+        .filter_map(|o| Some((o, text(mem, display + o)?)))
+        .filter(|(_, t)| !t.is_empty() && t.chars().all(|c| !c.is_control()))
+        .collect()
+}
+
 /// The whole browser: its playlist, rows and selection.
 pub fn read(mem: &dyn Memory, f: &Found) -> Option<Browser> {
     Some(Browser {
@@ -485,5 +499,22 @@ mod tests {
         assert_eq!(rows(&m, &f), None);
         m.pointer(OTHER_VIEW + VIEW_VIEWER, VIEWER);
         assert_eq!(find(&m, &[LIST_AT], &[OTHER_VIEW, VIEW], &[]), None);
+    }
+
+    /// **The display data's texts are said by field**, empty and unprintable
+    /// ones passed over.
+    #[test]
+    fn the_display_datas_texts_are_said() {
+        let mut m = image();
+        put(&mut m, DISPLAY_AT + 0x148, DISPLAY_AT + 0x2000, "Demo Track 1");
+        put(&mut m, DISPLAY_AT + 0x150, DISPLAY_AT + 0x3000, "\u{1}\u{2}");
+        m.pointer(DISPLAY_AT + 0x158, 0);
+        assert_eq!(
+            texts(&m, DISPLAY_AT),
+            [
+                (0x148, "Demo Track 1".to_string()),
+                (DISPLAY_PLAYLIST, "NYE 2027".to_string())
+            ]
+        );
     }
 }
