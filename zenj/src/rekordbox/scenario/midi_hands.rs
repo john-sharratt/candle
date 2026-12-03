@@ -19,7 +19,7 @@ use std::collections::HashMap;
 
 use super::goal::{Goal, Song};
 use super::hands::Hands;
-use super::keys::{Keys, Look};
+use super::keys::{in_list, Keys, Look};
 use crate::control::{Button, Control};
 use crate::deck::browser::Row;
 use crate::deck::display::TOP;
@@ -31,6 +31,9 @@ use crate::rekordbox::screen::drive::Fault;
 const POLL_MS: u64 = 50;
 /// How long a key's effect may take to show in memory.
 const SHOWS_MS: u64 = 1500;
+/// How long forward may take to show it entered: pressed once, it is given
+/// longer than a key that is pressed again.
+const ENTERS_MS: u64 = 2500;
 /// How long a load may take to show on its deck.
 const LOAD_SHOWS_MS: u64 = 4000;
 /// How long an opened playlist may take to fetch its rows.
@@ -39,6 +42,10 @@ const ROWS_MS: u64 = 8000;
 const SETTLE_MS: u64 = 300;
 /// Presses of a key whose effect does not show before it is given up.
 const PRESSES: u32 = 3;
+/// Presses of back before it is given up: in a source's tree back may take
+/// the cursor up its nodes before it leaves (BlackWorld, 2026-12-03: three
+/// backs in 4.5 s did not leave Cloud Export's tree, one more later did).
+const BACKS: u32 = 6;
 /// The most levels climbed: a list, its tree, the top.
 const LEVELS: usize = 4;
 /// The most items of a level scanned through.
@@ -64,12 +71,6 @@ fn is(row: &Row, song: &Song) -> bool {
     same_song(&row.title, &row.artist, &song.title, &song.artists)
 }
 
-fn is_source(place: &str) -> bool {
-    [Source::Spotify, Source::Tidal]
-        .iter()
-        .any(|s| s.name() == place)
-}
-
 impl<K: Keys> MidiHands<K> {
     pub fn new(keys: K) -> MidiHands<K> {
         MidiHands {
@@ -78,8 +79,9 @@ impl<K: Keys> MidiHands<K> {
         }
     }
 
-    fn look(&mut self) -> Result<Look, Fault> {
-        self.keys.look().map_err(Fault::Ui)
+    /// rekordbox's memory; the open list with it when `list`.
+    fn look(&mut self, list: bool) -> Result<Look, Fault> {
+        self.keys.look(list).map_err(Fault::Ui)
     }
 
     fn press(&mut self, b: Button) -> Result<(), Fault> {
@@ -87,11 +89,16 @@ impl<K: Keys> MidiHands<K> {
     }
 
     /// The look in which `shown` holds, looked for over `within`
-    /// milliseconds; none when it never does.
-    fn shows(&mut self, within: u64, shown: &dyn Fn(&Look) -> bool) -> Result<Option<Look>, Fault> {
+    /// milliseconds, with the list when `list`; none when it never does.
+    fn shows(
+        &mut self,
+        within: u64,
+        list: bool,
+        shown: &dyn Fn(&Look) -> bool,
+    ) -> Result<Option<Look>, Fault> {
         let mut waited = 0;
         loop {
-            let l = self.look()?;
+            let l = self.look(list)?;
             if shown(&l) {
                 return Ok(Some(l));
             }
@@ -109,44 +116,71 @@ impl<K: Keys> MidiHands<K> {
         &mut self,
         b: Button,
         within: u64,
+        list: bool,
         shown: &dyn Fn(&Look) -> bool,
     ) -> Result<Look, Fault> {
-        for _ in 0..PRESSES {
+        self.press_times(b, PRESSES, within, list, shown)
+    }
+
+    /// As [`Self::press_until`], at most `times` presses.
+    fn press_times(
+        &mut self,
+        b: Button,
+        times: u32,
+        within: u64,
+        list: bool,
+        shown: &dyn Fn(&Look) -> bool,
+    ) -> Result<Look, Fault> {
+        for _ in 0..times {
             self.press(b)?;
-            if let Some(l) = self.shows(within, shown)? {
+            if let Some(l) = self.shows(within, list, shown)? {
                 return Ok(l);
             }
         }
         Err(Fault::NoEffect(format!(
-            "{} pressed {PRESSES} times",
+            "{} pressed {times} times",
             Control::Button(b)
         )))
     }
 
-    /// Back from `from` to the level above.
+    /// Back from `from` to the level above: in a tree, back may first take
+    /// the cursor up its nodes, so it is pressed up to [`BACKS`] times.
     fn back_from(&mut self, from: &str) -> Result<Look, Fault> {
-        self.press_until(Button::BrowseBack, SHOWS_MS, &|l| l.place != from)
+        self.press_times(Button::BrowseBack, BACKS, SHOWS_MS, false, &|l| {
+            l.place != from
+        })
     }
 
     /// Back from an item of `level` to `level`.
     fn leave(&mut self, level: &str) -> Result<(), Fault> {
-        self.press_until(Button::BrowseBack, SHOWS_MS, &|l| l.place == level)
-            .map(|_| ())
+        self.press_times(Button::BrowseBack, BACKS, SHOWS_MS, false, &|l| {
+            l.place == level
+        })
+        .map(|_| ())
     }
 
     /// Forward from `level` into the item under the cursor: its name; none
-    /// when forward shows nothing there.
+    /// when forward shows nothing there. Pressed once, not again as a key
+    /// lost: on a folder forward opens or closes it in place (BlackWorld,
+    /// 2026-12-03), so forward is pressed a second time to leave the folder
+    /// as it was, its items where they were.
     fn enter(&mut self, level: &str) -> Result<Option<String>, Fault> {
-        match self.press_until(Button::BrowseForward, SHOWS_MS, &|l| l.place != level) {
+        match self.press_times(Button::BrowseForward, 1, ENTERS_MS, false, &|l| {
+            l.place != level
+        }) {
             Ok(l) => Ok(Some(l.place)),
-            Err(Fault::NoEffect(_)) => Ok(None),
+            Err(Fault::NoEffect(_)) => {
+                self.press(Button::BrowseForward)?;
+                self.keys.wait(SETTLE_MS);
+                Ok(None)
+            }
             Err(e) => Err(e),
         }
     }
 
     /// Up level by level until at `stop` or the top: where it stopped.
     fn climb(&mut self, stop: &str) -> Result<String, Fault> {
-        let mut place = self.look()?.place;
+        let mut place = self.look(false)?.place;
         for _ in 0..LEVELS {
             if place == stop || place == TOP {
                 return Ok(place);
@@ -162,6 +196,7 @@ impl<K: Keys> MidiHands<K> {
     /// `target`, left inside it; else its name, the cursor at `level` again.
     fn peek(&mut self, level: &str, target: &str) -> Result<Result<(), Option<String>>, Fault> {
         let name = self.enter(level)?;
+        tracing::info!(level, target, item = ?name, "midi hands: peeked");
         if name.as_deref() == Some(target) {
             return Ok(Ok(()));
         }
@@ -224,6 +259,7 @@ impl<K: Keys> MidiHands<K> {
             if let Some(n) = &last {
                 of.insert(n.clone(), pos);
             }
+            let first = last.clone();
             let (start, mut step, mut turned, mut retried) = (pos, 1i64, false, false);
             for _ in 0..ITEMS * 2 {
                 if let Err(e) = self.walk(step) {
@@ -238,8 +274,9 @@ impl<K: Keys> MidiHands<K> {
                     }
                     Ok(Err(n)) => n,
                 };
-                if name.is_some() && name == last {
-                    // Not moved: a press lost, pressed again — or the end.
+                if name == last {
+                    // Not moved: a press lost, pressed again — or the end. A
+                    // folder next to a folder reads the same, and ends it.
                     if !retried {
                         retried = true;
                         continue;
@@ -255,7 +292,7 @@ impl<K: Keys> MidiHands<K> {
                     }
                     pos = start;
                     step = -1;
-                    last = None;
+                    last = first.clone();
                     continue;
                 }
                 retried = false;
@@ -290,14 +327,14 @@ impl<K: Keys> MidiHands<K> {
                     .as_ref()
                     .is_some_and(|b| b.rows.iter().any(|r| is(r, song)))
         };
-        Ok(self.shows(ROWS_MS, &held)?.is_some())
+        Ok(self.shows(ROWS_MS, true, &held)?.is_some())
     }
 
     /// `source`'s `playlist` open, its list holding `song`: opened afresh —
     /// off it and back in the tree — when it is open without the song, as
     /// a playlist is fetched from its service as it opens.
     fn holds(&mut self, source: Source, playlist: &str, song: &Song) -> Result<(), Fault> {
-        if self.look()?.place == playlist {
+        if self.look(false)?.place == playlist {
             if self.rows_hold(playlist, song)? {
                 return Ok(());
             }
@@ -313,21 +350,37 @@ impl<K: Keys> MidiHands<K> {
         }
     }
 
+    /// `source`'s `playlist` open: its rows, once fetched.
+    pub fn open(&mut self, source: Source, playlist: &str) -> Result<Vec<Row>, Fault> {
+        if self.look(false)?.place != playlist {
+            self.source(source)?;
+            self.find(source.name(), playlist)?;
+        }
+        let fetched =
+            |l: &Look| l.place == playlist && l.list.as_ref().is_some_and(|b| !b.rows.is_empty());
+        match self.shows(ROWS_MS, true, &fetched)? {
+            Some(l) => Ok(l.list.map(|b| b.rows).unwrap_or_default()),
+            None => Err(Fault::NotFound(format!("the rows of {playlist}"))),
+        }
+    }
+
     /// `song`'s row selected in the open list, the selection moved a row at
     /// a time; from the tree, into the list first.
     fn select(&mut self, song: &Song) -> Result<(), Fault> {
-        let mut l = self.look()?;
+        let l = self.look(false)?;
         if l.place == TOP {
             return Err(Fault::NotFound("a list: the browser is at its top".into()));
         }
-        if is_source(&l.place) {
+        if !in_list(&l.place) {
             let from = l.place.clone();
-            l = self.press_until(Button::BrowseForward, SHOWS_MS, &|n| n.place != from)?;
+            self.press_until(Button::BrowseForward, SHOWS_MS, false, &|n| n.place != from)?;
         }
-        let place = l.place.clone();
-        let Some(rows) = l.list.as_ref().map(|b| b.rows.clone()) else {
+        let place = self.look(false)?.place;
+        let read = |n: &Look| n.place == place && n.list.is_some();
+        let Some(mut l) = self.shows(ROWS_MS, true, &read)? else {
             return Err(Fault::NotFound(format!("the list of {place}")));
         };
+        let rows = l.list.as_ref().map(|b| b.rows.clone()).unwrap_or_default();
         let Some(want) = rows.iter().position(|r| is(r, song)) else {
             return Err(Fault::NotFound(format!("\"{}\" on {place}", song.title)));
         };
@@ -338,7 +391,7 @@ impl<K: Keys> MidiHands<K> {
                 Some(s) if s > want => Button::BrowseUp,
                 _ => Button::BrowseDown,
             };
-            l = self.press_until(b, SHOWS_MS, &|n| {
+            l = self.press_until(b, SHOWS_MS, true, &|n| {
                 n.place != place || n.list.as_ref().and_then(|b| b.selected) != sel
             })?;
             if l.place != place {
@@ -359,7 +412,7 @@ impl<K: Keys> MidiHands<K> {
             l.deck(deck)
                 .is_some_and(|(t, a)| same_song(t, a, &song.title, &song.artists))
         };
-        let l = self.look()?;
+        let l = self.look(true)?;
         if on(&l) {
             return Ok(());
         }
@@ -378,7 +431,7 @@ impl<K: Keys> MidiHands<K> {
                 )))
             }
         }
-        self.press_until(Button::Load(deck), LOAD_SHOWS_MS, &on)
+        self.press_until(Button::Load(deck), LOAD_SHOWS_MS, false, &on)
             .map(|_| ())
     }
 }
@@ -497,6 +550,38 @@ mod tests {
         }
     }
 
+    /// **A playlist is opened for its rows**, from another source's list;
+    /// an empty one has none to give.
+    #[test]
+    fn a_playlist_is_opened_for_its_rows() {
+        let mut h = hands();
+        let rows = h.open(Source::Tidal, "NYE Next").unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(h.keys.place(), "NYE Next");
+        assert_eq!(
+            h.open(Source::Spotify, "NYE Live").unwrap_err().to_string(),
+            Fault::NotFound("the rows of NYE Live".into()).to_string()
+        );
+    }
+
+    /// **Back is pressed until it leaves a tree that holds it**, as Cloud
+    /// Export's held three backs on BlackWorld: from Related Tracks' tree,
+    /// and past it while the top is scanned.
+    #[test]
+    fn back_is_pressed_until_it_leaves() {
+        let mut h = hands();
+        h.keys.sticky.insert("Related Tracks".into(), 4);
+        h.keys.top = 0;
+        h.keys.level = 1;
+        h.keys.held = 4;
+        let pact = song("The Pact", "Anyma");
+        load_from(&mut h, Source::Spotify, "NYE Next", &pact, 2).unwrap();
+        assert_eq!(deck(&h, 2), Some("The Pact"));
+        let voices = song("Voices In My Head", "Anyma");
+        load_from(&mut h, Source::Tidal, "NYE Next", &voices, 1).unwrap();
+        assert_eq!(deck(&h, 1), Some("Voices In My Head"));
+    }
+
     /// **The scenario runner reaches the browser ready to load through the
     /// keys**: the screen's goals — a dialog — passed to other hands.
     #[test]
@@ -506,7 +591,7 @@ mod tests {
         let goals = ready_to_load(Source::Spotify, &pact);
         assert!(run(&goals[1..], &Blind, &mut [&mut h], &|_| {}).is_ok());
         assert_eq!(h.keys.place(), "NYE Next");
-        let b = h.keys.look().unwrap().list.unwrap();
+        let b = h.keys.look(true).unwrap().list.unwrap();
         assert_eq!(b.selected_row().map(|r| r.title.as_str()), Some("The Pact"));
         assert!(h.achieve(&Goal::NoDialog).is_err());
     }
@@ -526,6 +611,10 @@ mod tests {
             r.unwrap_err().to_string(),
             Fault::NotFound("\"Nowhere\" in Spotify".into()).to_string()
         );
+        // The whole tree scanned both ways, its folder peeked and left open
+        // as it was — opened and closed again, each time.
+        let toggled = h.keys.toggled.get("Your Library").copied();
+        assert!(toggled.is_some_and(|n| n > 0 && n % 2 == 0), "{toggled:?}");
         let r = load_from(&mut h, Source::Spotify, "NYE 2027", &pact, 1);
         assert_eq!(
             r.unwrap_err().to_string(),

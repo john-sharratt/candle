@@ -29,6 +29,16 @@ pub struct Fake {
     pub decks: Vec<Option<(String, String)>>,
     /// The presses, counted from 1, lost on their way.
     pub lose: Vec<u32>,
+    /// Backs a source's tree swallows once entered from the top, before
+    /// back leaves it.
+    pub sticky: HashMap<String, u32>,
+    /// Backs the tree entered still swallows.
+    pub held: u32,
+    /// The trees' items that are folders: forward opens or closes them in
+    /// place.
+    pub folders: Vec<String>,
+    /// How often each folder was opened or closed.
+    pub toggled: HashMap<String, u32>,
     /// Every press that arrived.
     pub pressed: Vec<Button>,
     presses: u32,
@@ -55,6 +65,7 @@ impl Fake {
             (
                 "Spotify".to_string(),
                 vec![
+                    p("Your Library", vec![]),
                     p("Liked Songs", vec![row("Alright", "Junerule")]),
                     p("NYE Next", vec![row("The Pact", "Anyma")]),
                     p("NYE Live", vec![]),
@@ -82,13 +93,17 @@ impl Fake {
             ),
         ];
         Fake {
-            item: vec![0, 3, 0],
+            item: vec![0, 4, 0],
             sources,
             level: 2,
             top: 1,
-            selected: HashMap::from([((1, 3), 1)]),
+            selected: HashMap::from([((1, 4), 1)]),
             decks: vec![None, None],
             lose: Vec::new(),
+            sticky: HashMap::new(),
+            held: 0,
+            folders: vec!["Your Library".into()],
+            toggled: HashMap::new(),
             pressed: Vec::new(),
             presses: 0,
         }
@@ -122,8 +137,25 @@ impl Fake {
             _ => 1,
         };
         match (self.level, b) {
+            (1, Button::BrowseBack) if self.held > 0 => self.held -= 1,
             (_, Button::BrowseBack) => self.level = self.level.saturating_sub(1),
-            (0 | 1, Button::BrowseForward) => self.level += 1,
+            (0, Button::BrowseForward) => {
+                self.level = 1;
+                self.held = self
+                    .sticky
+                    .get(&self.sources[self.top].0)
+                    .copied()
+                    .unwrap_or(0);
+            }
+            (1, Button::BrowseForward) => {
+                let (s, p) = self.open();
+                let name = self.sources[s].1[p].0.clone();
+                match self.folders.contains(&name) {
+                    // A folder opens or closes in place.
+                    true => *self.toggled.entry(name).or_default() += 1,
+                    false => self.level = 2,
+                }
+            }
             (0, Button::BrowseUp | Button::BrowseDown) => {
                 let n = self.sources.len();
                 up(&mut self.top, by, n)
@@ -166,11 +198,12 @@ impl Keys for Fake {
         Ok(())
     }
 
-    fn look(&mut self) -> Result<Look, String> {
+    fn look(&mut self, list: bool) -> Result<Look, String> {
         let rows = self.rows().to_vec();
         Ok(Look {
             place: self.place(),
-            list: (!rows.is_empty()).then(|| Browser {
+            // As the live keys, the list read only while the keys are in it.
+            list: (list && self.level == 2 && !rows.is_empty()).then(|| Browser {
                 playlist: self.place(),
                 selected: self.selected.get(&self.open()).copied(),
                 rows,

@@ -6,6 +6,17 @@
 
 use crate::control::Button;
 use crate::deck::browser::Browser;
+use crate::deck::display::TOP;
+use crate::next::Source;
+
+/// Whether the browse keys at `place` are in a list: neither at the top nor
+/// in a source's tree.
+pub fn in_list(place: &str) -> bool {
+    place != TOP
+        && [Source::Spotify, Source::Tidal]
+            .iter()
+            .all(|s| s.name() != place)
+}
 
 /// rekordbox's memory at one instant, as the MIDI hands see it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -13,7 +24,8 @@ pub struct Look {
     /// Where the browse keys are (`deck::display::place`): the top, a
     /// source's tree by its name, a playlist's list by its name.
     pub place: String,
-    /// The open list, when it can be read: its `playlist` is `place`.
+    /// The open list, when asked for and it can be read: its `playlist` is
+    /// `place`.
     pub list: Option<Browser>,
     /// Each deck's song, title then artist, from deck 1.
     pub decks: Vec<Option<(String, String)>>,
@@ -30,8 +42,9 @@ impl Look {
 pub trait Keys {
     /// `b` pressed and let go.
     fn press(&mut self, b: Button) -> Result<(), String>;
-    /// rekordbox's memory now.
-    fn look(&mut self) -> Result<Look, String>;
+    /// rekordbox's memory now; the open list only when `list` asks for it,
+    /// as reading it may cost a search of the heap.
+    fn look(&mut self, list: bool) -> Result<Look, String>;
     /// `ms` milliseconds let pass.
     fn wait(&mut self, ms: u64);
 }

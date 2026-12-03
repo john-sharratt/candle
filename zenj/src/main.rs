@@ -370,17 +370,19 @@ fn browser_vtables(exe: &Pe) -> Option<BrowserVtables> {
 enum BrowseStep {
     /// A key pressed alone, to leave the browser elsewhere.
     Key(Button),
-    /// A song loaded to a deck from a source's playlist.
+    /// A song loaded to a deck from a source's playlist: the one named, or
+    /// the playlist's row `n` (from 0) once it is open.
     Load {
         deck: u8,
         source: Source,
         playlist: String,
-        song: Song,
+        song: Result<Song, usize>,
     },
 }
 
-/// A step as written: `back`, `forward`, `up`, `down`, or
-/// `<deck>|<source>|<playlist>|<artist>|<title>`.
+/// A step as written: `back`, `forward`, `up`, `down`,
+/// `<deck>|<source>|<playlist>|<artist>|<title>`, or
+/// `<deck>|<source>|<playlist>|#<row>`.
 fn browse_step(s: &str) -> anyhow::Result<BrowseStep> {
     let key = |b| Ok(BrowseStep::Key(b));
     match s {
@@ -391,10 +393,27 @@ fn browse_step(s: &str) -> anyhow::Result<BrowseStep> {
         _ => {}
     }
     let parts: Vec<&str> = s.split('|').collect();
-    let [deck, source, playlist, artist, title] = parts[..] else {
-        return Err(anyhow!(
-            "{s:?}: a key, or <deck>|<source>|<playlist>|<artist>|<title>"
-        ));
+    let (deck, source, playlist, song) = match parts[..] {
+        [deck, source, playlist, artist, title] => (
+            deck,
+            source,
+            playlist,
+            Ok(Song {
+                title: title.into(),
+                artists: vec![artist.into()],
+            }),
+        ),
+        [deck, source, playlist, row] => {
+            let n = row.strip_prefix('#').and_then(|n| n.parse().ok());
+            let n = n.ok_or_else(|| anyhow!("{row:?}: a row is #<number>"))?;
+            (deck, source, playlist, Err(n))
+        }
+        _ => {
+            return Err(anyhow!(
+                "{s:?}: a key, <deck>|<source>|<playlist>|<artist>|<title> \
+                 or <deck>|<source>|<playlist>|#<row>"
+            ))
+        }
     };
     let source = match source {
         "Spotify" => Source::Spotify,
@@ -405,10 +424,7 @@ fn browse_step(s: &str) -> anyhow::Result<BrowseStep> {
         deck: deck.parse().context("the deck")?,
         source,
         playlist: playlist.into(),
-        song: Song {
-            title: title.into(),
-            artists: vec![artist.into()],
-        },
+        song,
     })
 }
 
@@ -447,34 +463,51 @@ fn browse(config: &Config, steps: &[String]) -> anyhow::Result<()> {
                 playlist,
                 song,
             } => {
-                let goals = [
-                    Goal::Source(*source),
-                    Goal::Holds {
-                        source: *source,
-                        playlist: playlist.clone(),
-                        song: song.clone(),
-                    },
-                    Goal::Selected(song.clone()),
-                ];
-                let mut done = Ok(());
-                for g in &goals {
-                    if let Err(e) = hands.achieve(g) {
-                        done = Err(format!("{g}: {e}"));
-                        break;
+                // A row by number: its song, once the playlist is open.
+                let song = match song {
+                    Ok(s) => Ok(s.clone()),
+                    Err(n) => hands
+                        .open(*source, playlist)
+                        .map_err(|e| format!("opening {playlist}: {e}"))
+                        .and_then(|rows| {
+                            let r = rows.get(*n).ok_or_else(|| {
+                                format!("{playlist} has {} rows, no row {n}", rows.len())
+                            })?;
+                            Ok(Song {
+                                title: r.title.clone(),
+                                artists: vec![r.artist.clone()],
+                            })
+                        }),
+                };
+                let what = |s: &str| format!("{s} from {playlist} on {source:?} to deck {deck}");
+                match song {
+                    Err(e) => (what("a row"), Err(e)),
+                    Ok(song) => {
+                        let goals = [
+                            Goal::Source(*source),
+                            Goal::Holds {
+                                source: *source,
+                                playlist: playlist.clone(),
+                                song: song.clone(),
+                            },
+                            Goal::Selected(song.clone()),
+                        ];
+                        let mut done = Ok(());
+                        for g in &goals {
+                            if let Err(e) = hands.achieve(g) {
+                                done = Err(format!("{g}: {e}"));
+                                break;
+                            }
+                        }
+                        if done.is_ok() {
+                            done = hands
+                                .load(*deck, &song)
+                                .map_err(|e| format!("loading deck {deck}: {e}"));
+                        }
+                        let named = format!("{} — {}", song.artists.join(", "), song.title);
+                        (what(&named), done)
                     }
                 }
-                if done.is_ok() {
-                    done = hands
-                        .load(*deck, song)
-                        .map_err(|e| format!("loading deck {deck}: {e}"));
-                }
-                let what = format!(
-                    "{} — {} from {} on {source:?} to deck {deck}",
-                    song.artists.join(", "),
-                    song.title,
-                    playlist
-                );
-                (what, done)
             }
         };
         hands.keys.wait(300);
@@ -486,7 +519,7 @@ fn browse(config: &Config, steps: &[String]) -> anyhow::Result<()> {
                 println!("{}. {what}: FAILED in {secs:.1} s: {e}", i + 1)
             }
         }
-        let l = hands.keys.look().map_err(|e| anyhow!(e))?;
+        let l = hands.keys.look(true).map_err(|e| anyhow!(e))?;
         let row = l
             .list
             .as_ref()

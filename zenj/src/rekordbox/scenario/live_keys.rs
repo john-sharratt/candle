@@ -4,14 +4,15 @@
 //! from rekordbox's process, never from a reader's last publishing, so a
 //! key's effect is seen within a look.
 //!
-//! The display data is found once; the list's objects are found again when
-//! they no longer show the list (`browser::current`), at most once a
-//! [`RESEARCH`] — while a playlist fetches its rows there is no list to find.
+//! The display data is found once; the list is read only when asked for and
+//! the keys are in one (`keys::in_list`), its objects found again when they no longer show
+//! it (`browser::current`), at most once a [`RESEARCH`] — while a playlist
+//! fetches its rows there is no list to find.
 
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::keys::{Keys, Look};
+use super::keys::{in_list, Keys, Look};
 use crate::control::Button;
 use crate::deck::browser::{self, Browser, Found, Vtables};
 use crate::deck::display::{deck_song, place};
@@ -82,16 +83,21 @@ impl Keys for LiveKeys {
         (self.press)(b)
     }
 
-    fn look(&mut self) -> Result<Look, String> {
+    fn look(&mut self, list: bool) -> Result<Look, String> {
         let d = self.display()?;
         let at = place(&self.process, d).ok_or("rekordbox's browse place is unread")?;
         let decks = (1..=DECKS)
             .map(|n| deck_song(&self.process, d, n))
             .collect();
-        let list = self.list().map(|b| Browser {
-            playlist: at.clone(),
-            ..b
-        });
+        // Searching the heap for a list costs a second; at the top and in a
+        // tree there is none to read.
+        let list = match list && in_list(&at) {
+            true => self.list().map(|b| Browser {
+                playlist: at.clone(),
+                ..b
+            }),
+            false => None,
+        };
         Ok(Look {
             place: at,
             list,
