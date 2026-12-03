@@ -49,7 +49,7 @@ use crate::session::ZendSession;
 /// worker thread held that thread too. A few such waits stalled every route
 /// those workers served — the performance page beside a slow substrate page.
 /// Off the runtime, only the view that needs the lock waits for it.
-async fn off_runtime<T: Send + 'static>(
+pub(crate) async fn off_runtime<T: Send + 'static>(
     read: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, StatusCode> {
     tokio::task::spawn_blocking(read)

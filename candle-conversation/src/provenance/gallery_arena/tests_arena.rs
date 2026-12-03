@@ -38,8 +38,9 @@ pub(super) mod tests {
         (pages, pw)
     }
 
-    /// Bytes of a page holding every layer: 3 regions of 32 tokens × 10 words.
-    const PAGE_BYTES: u64 = 7680;
+    /// Bytes of a page holding every layer: 3 regions of 32 tokens × 10 words,
+    /// then the header strip of 32 tokens × 2 words.
+    const PAGE_BYTES: u64 = 8192;
 
     fn sid(n: u64) -> StreamId {
         crate::persistence::content_hash::turn_stream_id(1, n as u32)

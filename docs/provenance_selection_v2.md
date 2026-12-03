@@ -599,10 +599,18 @@ A page keeps `PAGE_TOKENS` = 32 tokens, group-major as now. Its strips are:
 - Every strip is a whole number of 16 B loads, so a page is exactly 256 B a token, with no
   padding.
 
-**As built for the switch:** a page holds each scanned layer's region — 32 tokens' signs
-(64 B each) then their level bits (16 B each), 2,560 B — and `page_ptr` one address per (page,
-layer). The header strip comes with phase 2's per-head passes, which are its only reader; the
-header stays in the stored record meanwhile, so adding the strip needs no re-ingest.
+**As built:** a page holds each scanned layer's region — 32 tokens' signs (64 B each) then their
+level bits (16 B each), 2,560 B — and then the header strip, each slot's record header (16 B: the
+scales and the token id), so a page of all three layers is 8,192 B (`gallery_arena/pages.rs`).
+`page_ptr` holds one address per (page, layer); the phase-lock launch reads the strip at the
+page's address past its regions (`gallery_arena/lock_score.rs`).
+
+**Scoring the whole knowledge base on the card.** `POST /v1/substrate/zend/lock-score` captures
+each question as `/probe-q` does and scores it by §5 against every file section, the pool made
+resident in the gallery whole (`GalleryArena::lock_scores`, one kernel section a turn); the
+battery's `lock` command reads each answer file's rank from it. Measured on BlackWorld: 16
+questions (617 rows) against 45.4 M tokens, 22,276 sections — 11.7 GB uploaded in 3.9 s, the
+launch 685 ms.
 
 ### 9.8 The chunk exclusion
 

@@ -44,6 +44,7 @@ pub mod journal;
 pub mod journals;
 pub mod kept_objects;
 pub mod kv_census;
+pub mod lock_score;
 pub mod models;
 pub mod placements;
 pub mod probe_wire;
@@ -314,6 +315,14 @@ fn table(roles: Roles) -> Api<Arc<ZendSession>> {
             Role::Admin,
             Dispatch::Best,
             post(substrate::probe_q),
+        )
+        // This member's card scores the whole knowledge base: the pool is
+        // made resident in its own gallery for the launch.
+        .route(
+            "/v1/substrate/zend/lock-score",
+            Role::Admin,
+            Dispatch::Best,
+            post(lock_score::lock_score),
         )
         // One member's arena scores it: the votes depend only on the replicated
         // gallery, so any one answers.
@@ -621,6 +630,7 @@ mod tests {
                 ("/v1/substrate/zend/timeline/:tl/selection", "admin"),
                 ("/v1/substrate/zend/project", "admin"),
                 ("/v1/substrate/zend/probe-q", "admin"),
+                ("/v1/substrate/zend/lock-score", "admin"),
                 ("/v1/substrate/zend/scan", "admin"),
                 ("/v1/substrate/zend/section-scores", "admin"),
                 ("/v1/substrate/zend/sealed-fresh", "user"),

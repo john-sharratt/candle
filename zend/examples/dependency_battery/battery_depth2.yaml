@@ -12,6 +12,7 @@ categories: { direct: 16 }
 questions:
   - id: e01
     category: direct
+    names_file: false
     question: >-
       With two GPUs in the cluster and two dozen conversations decoding, is it better to split them evenly across the cards or pile them onto one, and why?
     expect: ["linear", "one card"]
@@ -19,6 +20,7 @@ questions:
 
   - id: e02
     category: direct
+    names_file: false
     question: >-
       When the front room is set up for watching television, what should the bulbs do, and why does only one process ever send the fast beat-locked commands to them?
     expect: ["brightest", "one owner"]
@@ -26,6 +28,7 @@ questions:
 
   - id: e03
     category: direct
+    names_file: false
     question: >-
       Who decides what a stranger signing in with a Google account may do, and which permission level sits below an ordinary signed-in person?
     expect: ["roles.yaml", "below User"]
@@ -33,6 +36,7 @@ questions:
 
   - id: e04
     category: direct
+    names_file: false
     question: >-
       Why is the page-locked part of the host memory that holds model experts fixed at load, while only the swappable part grows and shrinks as the machine's free RAM changes?
     expect: ["cuMemFreeHost", "pageable"]
@@ -40,6 +44,7 @@ questions:
 
   - id: e05
     category: direct
+    names_file: false
     question: >-
       What became of the fixed block of about 1,280 MiB reserved at the left end of the GPU reservation for scratch buffers, and why was a fixed size the wrong shape for it?
     expect: ["two homes", "scale with the workload"]
@@ -47,6 +52,7 @@ questions:
 
   - id: e06
     category: direct
+    names_file: false
     question: >-
       Where on the card do the speech models — Mimi and the transcriber — get their memory when they are loaded, and what is that stretch used for while they are not?
     expect: ["expert zone", "6.6 GiB"]
@@ -54,6 +60,7 @@ questions:
 
   - id: e07
     category: direct
+    names_file: false
     question: >-
       Which outside service answers the assistant's internet queries, and where does the daemon read that service's credential from?
     expect: ["Tavily", "secrets.yaml"]
@@ -61,6 +68,7 @@ questions:
 
   - id: e08
     category: direct
+    names_file: false
     question: >-
       How do a repository's objects and refs reach a cluster member without a working copy or any version-control program on that machine?
     expect: ["packs", "replicated records"]
@@ -68,6 +76,7 @@ questions:
 
   - id: e09
     category: direct
+    names_file: false
     question: >-
       Why can a character's private thoughts not be written into its main conversation, and where do they go instead?
     expect: ["leak", "conversation of its own"]
@@ -75,6 +84,7 @@ questions:
 
   - id: e10
     category: direct
+    names_file: false
     question: >-
       Once the repacked file is built, why is the original GGUF checkpoint no longer needed at run time, and what makes that file go stale?
     expect: ["whole model", "per format"]
@@ -82,6 +92,7 @@ questions:
 
   - id: e11
     category: direct
+    names_file: false
     question: >-
       When several prompts wait to be processed in one group, how is the processing budget divided between them, and why is background file ingestion divided differently from chat?
     expect: ["shortest remaining", "decode ran one row wide"]
@@ -89,6 +100,7 @@ questions:
 
   - id: e12
     category: direct
+    names_file: false
     question: >-
       Which turns' signatures stay loaded on the GPU for every conversation to read, and why are they not loaded at start on a card smaller than 64 GiB?
     expect: ["shared", "expert zone"]
@@ -96,6 +108,7 @@ questions:
 
   - id: e13
     category: direct
+    names_file: false
     question: >-
       From claude.ai, how can one word on a page of Yen's apps be changed without starting a whole task, and what happens to every such change?
     expect: ["file_edit_and_commit", "one commit"]
@@ -103,6 +116,7 @@ questions:
 
   - id: e14
     category: direct
+    names_file: false
     question: >-
       What do Flash-Next and Qwen3.6-35B-A3B share in how they take pictures, and what is the one difference between them there?
     expect: ["Qwen3-VL", "out_hidden_size"]
@@ -110,6 +124,7 @@ questions:
 
   - id: e15
     category: direct
+    names_file: false
     question: >-
       Why does the concentration of predictive capability in a few organisations matter to a free press or a small company, and what is proposed in response?
     expect: ["means of prediction", "construction"]
@@ -117,6 +132,7 @@ questions:
 
   - id: e16
     category: direct
+    names_file: false
     question: >-
       Which computer takes conversations first and how many does it hold at most, and which one hosts the whole cast of characters?
     expect: ["BlackWorld", "max: 8", "WhiteWorld"]

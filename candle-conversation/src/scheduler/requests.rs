@@ -303,6 +303,16 @@ pub(crate) enum SchedulerRequest {
     /// what a [`RemoteArena`] lays its segments out by.
     ArenaGroups { response_tx: Sender<Option<usize>> },
 
+    /// Score `rows` — questions of `q_rows` rows each — against every turn of
+    /// `pool` by the phase lock ([`GalleryArena::lock_scores`]), the pool made
+    /// resident whole. The error crosses the thread as its text.
+    ArenaLockScore {
+        pool: Vec<HeldLockTurn>,
+        rows: Vec<ProbeRows>,
+        q_rows: Vec<usize>,
+        response_tx: Sender<Result<LockScores, String>>,
+    },
+
     /// Ingest a substrate section: fresh slot in, sealed section out.
     ///
     /// Synchronously prefills `tokens` into `sequence_id` (which must
@@ -815,6 +825,7 @@ impl SchedulerRequest {
             Self::SetSequenceAdapter { .. } => "req:set_sequence_adapter",
             Self::ArenaScan { .. } => "req:arena_scan",
             Self::ArenaGroups { .. } => "req:arena_groups",
+            Self::ArenaLockScore { .. } => "req:arena_lock_score",
             Self::IngestSection { .. } => "req:ingest_section",
             Self::InstallRecurrentState { .. } => "req:install_recurrent_state",
             Self::DescribeAtSeal { .. } => "req:describe_at_seal",

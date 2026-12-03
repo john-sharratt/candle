@@ -132,11 +132,21 @@ pub fn stale(battery: &Battery, repo: &Path) -> Vec<String> {
                 Some((f.to_lowercase(), text))
             })
             .collect();
+        // Compared with every run of whitespace as one space, on both sides: a
+        // document rewrapped across a line break still holds the phrase.
+        let flat: Vec<String> = held
+            .iter()
+            .map(|(_, text)| one_space(&text.to_lowercase()))
+            .collect();
         for item in &q.expect {
-            let found = item.split('|').map(|s| s.trim().to_lowercase()).any(|s| {
-                held.iter()
-                    .any(|(path, text)| path.contains(&s) || text.to_lowercase().contains(&s))
-            });
+            let found = item
+                .split('|')
+                .map(|s| one_space(&s.to_lowercase()))
+                .any(|s| {
+                    held.iter()
+                        .zip(&flat)
+                        .any(|((path, _), text)| path.contains(&s) || text.contains(&s))
+                });
             if !found {
                 out.push(format!("{}: `{item}` is in none of its answer files", q.id));
             }
@@ -157,6 +167,12 @@ pub fn stale(battery: &Battery, repo: &Path) -> Vec<String> {
         }
     }
     out
+}
+
+/// `text` with every run of whitespace — a line break and its indent included
+/// — as one space, and none at either end.
+fn one_space(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// `battery`, or every way it breaks the design or no longer has the answers
@@ -275,6 +291,18 @@ mod tests {
                 "b: `not_a_word_in_it_anywhere` is in none of its answer files",
             ]
         );
+    }
+
+    /// **A phrase wrapped across a line break is still the phrase.** A
+    /// rewrapped document must not read as an answer that left its file.
+    #[test]
+    fn whitespace_runs_compare_as_one_space() {
+        assert_eq!(
+            one_space("the means of\n  prediction.\r\n"),
+            "the means of prediction."
+        );
+        assert!(one_space("call it the means of\nprediction").contains("means of prediction"));
+        assert_eq!(one_space("  \n\t "), "");
     }
 
     /// **A question in a category the battery does not declare, or a count

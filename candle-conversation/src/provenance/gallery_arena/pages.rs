@@ -6,7 +6,11 @@
 //! the 32 slots' signs, 64 bytes each, then their level bits, 16 bytes each —
 //! what the scan kernel stages, a whole number of 16-byte loads. A layer
 //! nothing weighs is not in the page at all (`docs/gallery_residency.md` §4).
-//! The buffer is `u64` words: a region is [`GROUP_WORDS`] words a token.
+//! After the regions comes the header strip: each slot's record header, 16
+//! bytes — the token's scale, its heads' scales and its token id — which the
+//! phase-lock kernel reads to scale its readings (§5.6). The buffer is `u64`
+//! words: a region is [`GROUP_WORDS`] words a token, the strip
+//! [`HEADER_WORDS`].
 
 use super::super::sig_v2::record::{LEVELS_AT, SIGNS_AT};
 use super::super::sig_v2::SIG_BYTES;
@@ -25,10 +29,19 @@ pub const LEVEL_WORDS: usize = 2;
 /// Words a token holds in one layer's region.
 pub const GROUP_WORDS: usize = SIGN_WORDS + LEVEL_WORDS;
 
-/// Words per page holding `groups`.
+/// Words of one token's header: the record's first [`LEVELS_AT`] bytes.
+pub const HEADER_WORDS: usize = LEVELS_AT / 8;
+
+/// Words of a page holding `groups` before its header strip: the regions.
+#[inline]
+pub fn header_at(groups: GroupSet) -> usize {
+    PAGE_TOKENS * GROUP_WORDS * groups.len()
+}
+
+/// Words per page holding `groups`: its regions, then the header strip.
 #[inline]
 pub fn page_words(groups: GroupSet) -> usize {
-    PAGE_TOKENS * GROUP_WORDS * groups.len()
+    header_at(groups) + PAGE_TOKENS * HEADER_WORDS
 }
 
 /// Number of pages a turn of `n_tokens` occupies (last page partial).
@@ -48,7 +61,8 @@ fn word(bytes: &[u8], at: usize) -> u64 {
 /// stride, so a run of address-contiguous slots is one contiguous slice of
 /// it. Kept token `t` sits at place `t % PAGE_TOKENS` of page `t /
 /// PAGE_TOKENS`; within a page, layer `g`'s region starts at `rank(g) ×
-/// PAGE_TOKENS × GROUP_WORDS`, `rank` its place in `groups`. `out` is exactly
+/// PAGE_TOKENS × GROUP_WORDS`, `rank` its place in `groups`, and the header
+/// strip at [`header_at`]`(groups)`, [`HEADER_WORDS`] a slot. `out` is exactly
 /// [`pages_for`]`(mask.kept()) * stride_words` words, zeroed by the caller;
 /// the unused tail of the last page, and any stride beyond a page's
 /// [`page_words`], stay zero (never addressed by a scan).
@@ -79,9 +93,14 @@ pub fn transpose_into(
         .enumerate()
         .filter(|&(t, _)| mask.keeps(t))
         .map(|(_, r)| r);
+    let strip = header_at(groups);
     for (t, rec) in kept.enumerate() {
         let page = (t / PAGE_TOKENS) * stride_words;
         let slot = t % PAGE_TOKENS;
+        let head = page + strip + slot * HEADER_WORDS;
+        for w in 0..HEADER_WORDS {
+            out[head + w] = word(rec, 8 * w);
+        }
         for (rank, l) in groups.iter().enumerate() {
             let region = page + rank * PAGE_TOKENS * GROUP_WORDS;
             let signs = region + slot * SIGN_WORDS;
@@ -129,13 +148,21 @@ mod tests {
     fn level_word(t: usize, l: usize, w: usize) -> u64 {
         word(&record(t), LEVELS_AT + 16 * l + 8 * w)
     }
+    fn header_word(t: usize, w: usize) -> u64 {
+        word(&record(t), 8 * w)
+    }
 
     /// **One full page: each layer's region is its 32 tokens' signs, then
-    /// their levels**, layers in order.
+    /// their levels**, layers in order, and then every token's header.
     #[test]
     fn one_full_page_region_layout() {
-        let pages = transpose_to_pages(&records(32), &KeepMask::all(32), GroupSet::all(3), 960);
-        assert_eq!(pages.len(), 960);
+        let pages = transpose_to_pages(&records(32), &KeepMask::all(32), GroupSet::all(3), 1024);
+        assert_eq!(pages.len(), 1024);
+        for t in 0..32 {
+            for w in 0..2 {
+                assert_eq!(pages[960 + t * 2 + w], header_word(t, w), "header t{t}");
+            }
+        }
         for l in 0..3 {
             let region = l * 320;
             for t in 0..32 {
@@ -158,34 +185,42 @@ mod tests {
     }
 
     /// **A page holds only its layers, packed in order**: layers 1 and 2 are
-    /// a 640-word page, layer 1's region first; layer 2 alone is layer 2's
-    /// region.
+    /// a 704-word page, layer 1's region first and the header strip last;
+    /// layer 2 alone is layer 2's region and the same strip.
     #[test]
     fn a_page_packs_only_its_layers() {
         let recs = records(32);
         let groups = GroupSet::default().with(1).with(2);
-        assert_eq!(page_words(groups), 640);
-        let pages = transpose_to_pages(&recs, &KeepMask::all(32), groups, 640);
+        assert_eq!(page_words(groups), 704);
+        let pages = transpose_to_pages(&recs, &KeepMask::all(32), groups, 704);
         for t in 0..32 {
             assert_eq!(pages[t * 8], sign_word(t, 1, 0), "layer 1, token {t}");
             assert_eq!(pages[320 + t * 8], sign_word(t, 2, 0), "layer 2, token {t}");
+            assert_eq!(pages[640 + t * 2], header_word(t, 0), "header, token {t}");
         }
-        let one = transpose_to_pages(&recs, &KeepMask::all(32), GroupSet::default().with(2), 320);
-        assert_eq!(one, pages[320..].to_vec(), "layer 2 alone is its region");
+        let one = transpose_to_pages(&recs, &KeepMask::all(32), GroupSet::default().with(2), 384);
+        assert_eq!(
+            one,
+            pages[320..].to_vec(),
+            "layer 2 alone is its region and the strip"
+        );
     }
 
     /// **A partial last page leaves its tail zero.**
     #[test]
     fn partial_last_page_zero_tail() {
-        let pages = transpose_to_pages(&records(33), &KeepMask::all(33), GroupSet::all(3), 960);
-        assert_eq!(pages.len(), 2 * 960);
-        let page1 = &pages[960..];
+        let pages = transpose_to_pages(&records(33), &KeepMask::all(33), GroupSet::all(3), 1024);
+        assert_eq!(pages.len(), 2 * 1024);
+        let page1 = &pages[1024..];
         for l in 0..3 {
             assert_eq!(page1[l * 320], sign_word(32, l, 0));
             assert_eq!(page1[l * 320 + 256], level_word(32, l, 0));
             assert!(page1[l * 320 + 8..l * 320 + 256].iter().all(|&w| w == 0));
             assert!(page1[l * 320 + 258..(l + 1) * 320].iter().all(|&w| w == 0));
         }
+        assert_eq!(page1[960], header_word(32, 0));
+        assert_eq!(page1[961], header_word(32, 1));
+        assert!(page1[962..].iter().all(|&w| w == 0));
     }
 
     /// **Pages sit at the slot stride**, the words between them zero.
@@ -193,11 +228,11 @@ mod tests {
     fn pages_sit_at_the_slot_stride() {
         let recs = records(64);
         let all = GroupSet::all(3);
-        let wide = transpose_to_pages(&recs, &KeepMask::all(64), all, 1000);
-        let narrow = transpose_to_pages(&recs, &KeepMask::all(64), all, 960);
-        assert_eq!(&wide[..960], &narrow[..960]);
-        assert_eq!(&wide[1000..1960], &narrow[960..]);
-        assert!(wide[960..1000].iter().all(|&w| w == 0));
+        let wide = transpose_to_pages(&recs, &KeepMask::all(64), all, 1100);
+        let narrow = transpose_to_pages(&recs, &KeepMask::all(64), all, 1024);
+        assert_eq!(&wide[..1024], &narrow[..1024]);
+        assert_eq!(&wide[1100..2124], &narrow[1024..]);
+        assert!(wide[1024..1100].iter().all(|&w| w == 0));
     }
 
     /// **A mask's kept tokens are packed in order**: of 40, the even ones,
@@ -209,12 +244,13 @@ mod tests {
             &records(40),
             &KeepMask::from_bools(&keep),
             GroupSet::all(3),
-            960,
+            1024,
         );
-        assert_eq!(pages.len(), 960, "20 kept tokens are one page");
+        assert_eq!(pages.len(), 1024, "20 kept tokens are one page");
         for k in 0..20 {
             assert_eq!(pages[k * 8], sign_word(2 * k, 0, 0));
             assert_eq!(pages[2 * 320 + 256 + k * 2 + 1], level_word(2 * k, 2, 1));
+            assert_eq!(pages[960 + k * 2], header_word(2 * k, 0));
         }
         assert!(
             pages[20 * 8..32 * 8].iter().all(|&w| w == 0),
@@ -224,8 +260,9 @@ mod tests {
 
     #[test]
     fn page_sizing_helpers() {
-        assert_eq!(page_words(GroupSet::all(3)), 960);
-        assert_eq!(page_words(GroupSet::default().with(2)), 320);
+        assert_eq!(header_at(GroupSet::all(3)), 960);
+        assert_eq!(page_words(GroupSet::all(3)), 1024, "8 KiB: 256 B a token");
+        assert_eq!(page_words(GroupSet::default().with(2)), 384);
         assert_eq!(pages_for(0), 0);
         assert_eq!(pages_for(1), 1);
         assert_eq!(pages_for(32), 1);

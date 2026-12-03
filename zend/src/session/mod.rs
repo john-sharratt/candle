@@ -25,6 +25,7 @@
 //! - `prompt_text`: prompt and section text for the projection panel.
 //! - `status`: the status snapshot and maintenance state.
 //! - `submission`: submit entry points and worker turns.
+//! - `substrate_lock`: questions scored by the phase lock against the knowledge base.
 //! - `substrate_view_routes`: reads for the substrate views and projection query.
 //! - `timeline_ids`: client ids to timelines, and unit naming.
 //! - `title_worker`: the sidebar titler task.
@@ -514,6 +515,7 @@ mod passthrough_turns;
 mod prompt_text;
 mod status;
 mod submission;
+mod substrate_lock;
 mod substrate_view_routes;
 #[cfg(test)]
 mod tests_growing_end;

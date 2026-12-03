@@ -211,7 +211,9 @@ use crate::projection::{
     LINEAGE_BASE,
 };
 use crate::provenance::gallery_arena::keep_price::KeepPrice;
-use crate::provenance::gallery_arena::{BeliefArena, GroupSet, HeldScan, Keep, ScanReply};
+use crate::provenance::gallery_arena::{
+    BeliefArena, GroupSet, HeldLockTurn, HeldScan, Keep, LockScores, LockTurn, ScanReply,
+};
 use crate::provenance::sig_v2::capture::{assemble, LayerPart};
 use crate::provenance::sig_v2::gpu_capture::{place_tables, CaptureJob};
 use crate::provenance::sig_v2::gpu_probe::{probe_rows_of, ProbeValue};

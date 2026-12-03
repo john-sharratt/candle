@@ -15,6 +15,7 @@
 //! - `eviction`, `keep_price`: the keep trade's rule, and its weight side's price.
 //! - `held`: who holds a turn, and which tokens and groups it holds.
 //! - `index_cache`: reusing a scan's index while its turns are unchanged.
+//! - `lock_score`: the phase-lock score over a pool made resident whole.
 //! - `reports`: the footprint, miss and address views.
 //! - `residency`: making turns resident, uploading them when needed.
 //! - `resident_turn`: a turn's pages and its bookkeeping.
@@ -32,6 +33,7 @@ mod holder;
 mod index_entries;
 pub(crate) mod keep_price;
 mod lease;
+mod lock_score;
 mod page_io;
 mod pages;
 mod probe_rows;
@@ -48,6 +50,7 @@ pub use groups::GroupSet;
 pub use held_merge::split_rows;
 pub use held_scan::{HeldScan, ScanAnswer, ScanReply};
 pub use holder::{Holder, HolderKind};
+pub use lock_score::{HeldLockTurn, LockScores, LockTurn, LOCK_LAUNCH_ROWS, LOCK_QUESTION_ROWS};
 pub use pages::{page_words, pages_for, transpose_to_pages, GROUP_WORDS, PAGE_TOKENS};
 pub use scan::{PagedSegment, PagedWindow};
 pub use scan_plan::ScanPlan;
@@ -161,6 +164,8 @@ mod resident_turn;
 mod setup;
 #[cfg(test)]
 mod tests_arena;
+#[cfg(test)]
+mod tests_lock_score;
 
 pub use compaction::*;
 use held::*;

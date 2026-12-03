@@ -669,6 +669,26 @@ impl Scheduler {
                 true
             }
 
+            SchedulerRequest::ArenaLockScore {
+                pool,
+                rows,
+                q_rows,
+                response_tx,
+            } => {
+                let reply = match self.gallery_arena.as_deref() {
+                    Some(arena) => {
+                        let turns: Vec<LockTurn<'_>> =
+                            pool.iter().map(HeldLockTurn::view).collect();
+                        arena
+                            .lock_scores(&turns, &rows, &q_rows)
+                            .map_err(|e| format!("{e:#}"))
+                    }
+                    None => Err("lock scores: this card has no gallery arena".to_string()),
+                };
+                let _ = response_tx.send(reply);
+                true
+            }
+
             SchedulerRequest::IngestSection {
                 sequence_id,
                 section_id,

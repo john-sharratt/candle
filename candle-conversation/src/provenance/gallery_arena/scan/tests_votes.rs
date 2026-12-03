@@ -32,6 +32,10 @@ pub(super) mod tests {
     /// Bytes of one signed layer's region in a page: 32 tokens × 10 words.
     const REGION: u64 = 2560;
 
+    /// Bytes of a page's header strip, whatever layers it holds: 32 tokens ×
+    /// 2 words.
+    const STRIP: u64 = 512;
+
     fn bits(v: &[Vec<f32>]) -> Vec<Vec<u32>> {
         v.iter()
             .map(|p| p.iter().map(|x| x.to_bits()).collect())
@@ -225,7 +229,7 @@ pub(super) mod tests {
             |arena: &GalleryArena| arena.resident_runs().iter().map(|r| r.bytes).sum::<u64>();
         assert_eq!(
             pages(&deduped),
-            kept_pages * 3 * REGION,
+            kept_pages * (3 * REGION + STRIP),
             "pages hold the kept tokens"
         );
         assert!(kept_pages < 5, "90 + 50 tokens are 5 pages raw");
@@ -239,7 +243,7 @@ pub(super) mod tests {
             .scan_weighted(&every(), &[probe.as_slice()], weights)
             .unwrap();
         assert_eq!(bits(&full), bits(&raw_full));
-        assert_eq!(pages(&deduped), 5 * 3 * REGION);
+        assert_eq!(pages(&deduped), 5 * (3 * REGION + STRIP));
         // And a deduped reader of turns held whole still scans only its own
         // kept tokens.
         let again = deduped
@@ -382,12 +386,13 @@ pub(super) mod tests {
                 .find(|r| r.sid == turn_stream_id(sid, 0))
                 .map(|r| r.bytes)
         };
-        // 70 tokens are 3 pages: 3 regions of layers 1–2, 3 of all three.
-        assert_eq!(bytes_of(&narrow, 91), Some(3 * 2 * REGION));
-        assert_eq!(bytes_of(&full, 91), Some(3 * 3 * REGION));
+        // 70 tokens are 3 pages: 3 regions of layers 1–2, 3 of all three, each
+        // page with its header strip.
+        assert_eq!(bytes_of(&narrow, 91), Some(3 * (2 * REGION + STRIP)));
+        assert_eq!(bytes_of(&full, 91), Some(3 * (3 * REGION + STRIP)));
         assert_eq!(
             bytes_of(&narrow, 93),
-            Some(REGION),
+            Some(REGION + STRIP),
             "the calibration holds layer 2"
         );
         // A read weighing all three widens the narrow turn, and its scan agrees.
@@ -401,7 +406,7 @@ pub(super) mod tests {
         assert_eq!(bits(&wide), bits(&want));
         assert_eq!(
             bytes_of(&narrow, 93),
-            Some(3 * REGION),
+            Some(3 * REGION + STRIP),
             "widened to every layer"
         );
     }

@@ -17,6 +17,9 @@
 //!   from those CSVs (`figures/`).
 //! - `direct`: the direct questions, generated from the source by rule
 //!   (`direct.rs`), as `battery.yaml` lists them.
+//! - `lock`: the questions scored by the phase lock against the member's whole
+//!   knowledge base, no answer asked (`lock.rs`): each answer file's rank,
+//!   top-1/5/10, MRR, and the launches' cost.
 //!
 //! ```sh
 //! cargo run -p zend --release --example dependency_battery -- run \
@@ -40,6 +43,7 @@ mod figures;
 mod grounding;
 mod hits;
 mod load;
+mod lock;
 mod placement;
 mod probe;
 mod prompt;
@@ -154,6 +158,37 @@ enum Cmd {
         /// layer, as `summary.md`'s load table gives it.
         #[arg(long)]
         bf16_per_token: f64,
+    },
+    /// Score the questions by the phase lock against the member's whole
+    /// knowledge base, and write its answer to `out`.
+    Lock {
+        /// The member's HTTP base, reached from the member's own machine.
+        #[arg(long)]
+        zend: String,
+        /// The member that scores: its zend node id, 16 hex digits.
+        #[arg(long)]
+        node: String,
+        /// The repository the questions are about.
+        #[arg(long)]
+        repo: PathBuf,
+        /// The battery; defaults to the one beside this example.
+        #[arg(long)]
+        battery: Option<PathBuf>,
+        /// An admin's subject, provider and email: a real account's.
+        #[arg(long)]
+        admin_sub: String,
+        #[arg(long, default_value = "google")]
+        admin_provider: String,
+        #[arg(long)]
+        admin_email: String,
+        /// Best files reported a question.
+        #[arg(long, default_value_t = 10)]
+        top: usize,
+        #[arg(long)]
+        out: PathBuf,
+        /// Score only these question ids.
+        #[arg(long, value_delimiter = ',')]
+        only: Vec<String>,
     },
     /// Print the direct questions generated from `repo`.
     Direct {
@@ -334,6 +369,42 @@ async fn main() -> anyhow::Result<()> {
                 println!("wrote {}", path.display());
             }
             Ok(())
+        }
+        Cmd::Lock {
+            zend,
+            node,
+            repo,
+            battery,
+            admin_sub,
+            admin_provider,
+            admin_email,
+            top,
+            out,
+            only,
+        } => {
+            let battery = checked(
+                Battery::load(&battery.unwrap_or_else(default_battery))?,
+                &repo,
+            )?;
+            let questions: Vec<Question> = battery
+                .questions
+                .into_iter()
+                .filter(|q| only.is_empty() || only.contains(&q.id))
+                .collect();
+            let admin = lock::Admin {
+                sub: admin_sub,
+                provider: admin_provider,
+                email: admin_email,
+            };
+            lock::run(
+                &zend,
+                &client::node_id(&node)?,
+                &admin,
+                &questions,
+                top,
+                &out,
+            )
+            .await
         }
         Cmd::Direct { repo, count, seed } => {
             let files = direct::sources(&repo)?;
