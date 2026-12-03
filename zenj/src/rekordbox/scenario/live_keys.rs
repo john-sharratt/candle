@@ -7,21 +7,26 @@
 //! The display data is found once; the list is read only when asked for and
 //! the keys are in one (`keys::in_list`), its objects found again when they no longer show
 //! it (`browser::current`), at most once a [`RESEARCH`] — while a playlist
-//! fetches its rows there is no list to find.
+//! fetches its rows there is no list to find. In a source's tree the tree is
+//! read from the source's item (`deck::tree`), a walk of pointers; the
+//! trees' roots are searched for in the heap only when it is not found.
 
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::keys::{in_list, Keys, Look};
+use super::keys::{in_list, in_tree, Keys, Look};
 use crate::control::Button;
 use crate::deck::browser::{self, Browser, Found, Vtables};
 use crate::deck::display::{deck_song, place};
 use crate::deck::heap::words;
 use crate::deck::memory::{Memory, Process};
 use crate::deck::reader::EXE;
+use crate::deck::tree::{item, roots, same_name, Item};
 
-/// The least time between searches of the heap for the list.
+/// The least time between searches of the heap for the list or the tree.
 const RESEARCH: Duration = Duration::from_secs(1);
+/// The most objects of each tree item class looked for.
+const TREE_ITEMS: usize = 512;
 /// The decks whose songs a look carries.
 const DECKS: u8 = 2;
 
@@ -35,6 +40,11 @@ pub struct LiveKeys {
     display: Option<usize>,
     found: Option<Found>,
     searched: Option<Instant>,
+    /// The browse trees' roots, as last searched for.
+    roots: Vec<usize>,
+    tree_searched: Option<Instant>,
+    /// The item of the source whose tree was last read.
+    source: Option<usize>,
 }
 
 impl LiveKeys {
@@ -48,7 +58,42 @@ impl LiveKeys {
             display: None,
             found: None,
             searched: None,
+            roots: Vec::new(),
+            tree_searched: None,
+            source: None,
         })
+    }
+
+    /// The tree of the source named `place`: from its item found before
+    /// while it is still that source's, else found again below the tree's
+    /// roots — themselves searched for in the heap afresh, at most once a
+    /// [`RESEARCH`], when none holds it.
+    fn tree(&mut self, place: &str) -> Option<Item> {
+        let mem = &self.process;
+        let here = |at: usize| item(mem, at).filter(|i| same_name(&i.name, place));
+        if let Some(i) = self.source.and_then(here) {
+            return Some(i);
+        }
+        let below = |roots: &[usize]| {
+            roots
+                .iter()
+                .find_map(|&r| item(mem, r)?.find(place).map(|i| i.at))
+        };
+        let mut at = below(&self.roots);
+        if at.is_none() && !self.tree_searched.is_some_and(|t| t.elapsed() < RESEARCH) {
+            self.tree_searched = Some(Instant::now());
+            let base = mem.base();
+            let objects: Vec<usize> = self
+                .vt
+                .tree
+                .iter()
+                .flat_map(|&rva| words(mem, (base + rva as usize) as u64, TREE_ITEMS))
+                .collect();
+            self.roots = roots(mem, &objects);
+            at = below(&self.roots);
+        }
+        self.source = at;
+        here(at?)
     }
 
     fn display(&mut self) -> Result<usize, String> {
@@ -98,9 +143,14 @@ impl Keys for LiveKeys {
             }),
             false => None,
         };
+        let tree = match in_tree(&at) {
+            true => self.tree(&at),
+            false => None,
+        };
         Ok(Look {
             place: at,
             list,
+            tree,
             decks,
         })
     }

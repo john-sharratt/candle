@@ -13,6 +13,8 @@
 //! +E0 its name
 //! ```
 
+use std::ptr;
+
 use super::memory::Memory;
 use super::texts::text;
 
@@ -64,6 +66,102 @@ pub struct Item {
     pub flags: u8,
     pub openness: Openness,
     pub children: Vec<Item>,
+}
+
+/// The flag of the item the tree's cursor is on: what up and down move.
+const SELECTED: u8 = 1;
+
+/// Whether two names are the same item's: as rekordbox shows them, a
+/// trailing space and case aside.
+pub fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+impl Item {
+    /// Whether the tree's cursor is on it.
+    pub fn selected(&self) -> bool {
+        self.flags & SELECTED != 0
+    }
+
+    /// Whether its children show.
+    pub fn open(&self) -> bool {
+        self.openness == Openness::Open
+    }
+
+    /// The rows it shows, itself first, each open item's children under it.
+    pub fn rows(&self) -> Vec<&Item> {
+        let mut out = vec![self];
+        if self.open() {
+            for c in &self.children {
+                out.extend(c.rows());
+            }
+        }
+        out
+    }
+
+    /// The first item below it named `name`, in the tree's order, with the
+    /// items between: from its child down to the item itself.
+    pub fn path(&self, name: &str) -> Option<Vec<&Item>> {
+        for c in &self.children {
+            if same_name(&c.name, name) {
+                return Some(vec![c]);
+            }
+            if let Some(mut p) = c.path(name) {
+                p.insert(0, c);
+                return Some(p);
+            }
+        }
+        None
+    }
+
+    /// It or the first item below it named `name`.
+    pub fn find(&self, name: &str) -> Option<&Item> {
+        match same_name(&self.name, name) {
+            true => Some(self),
+            false => self.children.iter().find_map(|c| c.find(name)),
+        }
+    }
+}
+
+/// What the keys do next to reach an item of a tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// The cursor is on it.
+    At,
+    /// Down this many rows (up, below zero).
+    Move(i64),
+    /// The cursor is on a closed folder the item is in: forward opens it.
+    Open,
+    /// No item of that name is in the tree.
+    Missing,
+}
+
+/// The way from the tree's cursor to the item named `name` below `root`:
+/// to it, or first to the closed folder it is in. With no row selected the
+/// cursor is taken for the first.
+pub fn route(root: &Item, name: &str) -> Route {
+    let Some(path) = root.path(name) else {
+        return Route::Missing;
+    };
+    let rows = root.rows();
+    let row = |it: &Item| rows.iter().position(|r| ptr::eq(*r, it));
+    let at = rows.iter().position(|r| r.selected()).unwrap_or(0) as i64;
+    let last = path.len() - 1;
+    for (i, it) in path.iter().enumerate() {
+        let Some(r) = row(it) else {
+            return Route::Missing;
+        };
+        let r = r as i64;
+        let folder = i < last && !it.open();
+        match (r == at, folder) {
+            (true, true) => return Route::Open,
+            (true, false) if i == last => return Route::At,
+            (false, true) => return Route::Move(r - at),
+            (false, false) if i == last => return Route::Move(r - at),
+            _ => {}
+        }
+    }
+    Route::Missing
 }
 
 fn i32_at(b: &[u8], at: usize) -> i32 {
@@ -198,6 +296,81 @@ mod tests {
             (NYE, 30, 15, 3, Openness::Default)
         );
         assert_eq!(s.children[0].openness, Openness::Closed);
+    }
+
+    fn it(name: &str, flags: u8, openness: Openness, children: Vec<Item>) -> Item {
+        Item {
+            at: 0,
+            vtable: 0,
+            name: name.into(),
+            y: 0,
+            height: 15,
+            total: 15,
+            uid: 0,
+            flags,
+            openness,
+            children,
+        }
+    }
+
+    /// Spotify's tree as BlackWorld's showed it, Made to DJ closed, the
+    /// cursor on `selected`.
+    fn spotify(selected: &str) -> Item {
+        let leaf = |n: &str| {
+            let f = if n == selected { 3 } else { 2 };
+            it(n, f, Openness::Default, vec![])
+        };
+        let library = vec![leaf("Liked Songs"), leaf("NYE 2027 "), leaf("NYE Next")];
+        let made = vec![leaf("Hip Hop"), leaf("R&B")];
+        let flags = |n: &str| if n == selected { 3 } else { 2 };
+        it(
+            "Spotify",
+            2,
+            Openness::Open,
+            vec![
+                it(
+                    "Your Library",
+                    flags("Your Library"),
+                    Openness::Open,
+                    library,
+                ),
+                it("Made to DJ", flags("Made to DJ"), Openness::Closed, made),
+            ],
+        )
+    }
+
+    /// **The shown rows are each open item's children under it**: a closed
+    /// folder's are not.
+    #[test]
+    fn the_rows_shown_are_the_open_items() {
+        let s = spotify("NYE Next");
+        let names: Vec<&str> = s.rows().iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Spotify",
+                "Your Library",
+                "Liked Songs",
+                "NYE 2027 ",
+                "NYE Next",
+                "Made to DJ"
+            ]
+        );
+    }
+
+    /// **The way to a playlist is counted in rows from the cursor**, by its
+    /// name as shown; a closed folder it is in is reached and opened first.
+    #[test]
+    fn the_way_is_counted_from_the_cursor() {
+        assert_eq!(route(&spotify("NYE Next"), "nye 2027"), Route::Move(-1));
+        assert_eq!(route(&spotify("Liked Songs"), "NYE Next"), Route::Move(2));
+        assert_eq!(route(&spotify("NYE Next"), "NYE Next"), Route::At);
+        assert_eq!(route(&spotify("Liked Songs"), "R&B"), Route::Move(3));
+        assert_eq!(route(&spotify("Made to DJ"), "R&B"), Route::Open);
+        assert_eq!(route(&spotify("NYE Next"), "Nowhere"), Route::Missing);
+        assert_eq!(route(&spotify("none"), "NYE Next"), Route::Move(4));
+        let s = spotify("NYE Next");
+        assert_eq!(s.find("your library").map(|i| i.children.len()), Some(3));
     }
 
     /// **The roots are the items whose parent is none of them.**

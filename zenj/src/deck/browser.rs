@@ -247,6 +247,9 @@ pub struct Vtables {
     pub list_bases: Vec<u32>,
     pub rows: u32,
     pub display: Option<u32>,
+    /// The browse tree's item classes (`deck::tree`): its sources',
+    /// folders' and playlists'.
+    pub tree: Vec<u32>,
 }
 
 /// Each of `objects` at each of `bases`: the places a list's fields may be

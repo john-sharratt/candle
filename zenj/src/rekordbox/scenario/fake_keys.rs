@@ -11,6 +11,7 @@ use super::keys::{Keys, Look};
 use crate::control::Button;
 use crate::deck::browser::{Browser, Row};
 use crate::deck::display::TOP;
+use crate::deck::tree::{Item, Openness};
 
 /// A playlist: its name and rows.
 pub type Playlist = (String, Vec<Row>);
@@ -128,6 +129,40 @@ impl Fake {
         }
     }
 
+    /// The tree of the source entered, as memory holds it: the source's
+    /// item, open, its playlists under it, the cursor's flagged. Its
+    /// folders hold nothing to show.
+    pub fn tree(&self) -> Item {
+        let item = |name: &str, selected: bool, openness, children| Item {
+            at: 0,
+            vtable: 0,
+            name: name.into(),
+            y: 0,
+            height: 15,
+            total: 15,
+            uid: 0,
+            flags: 2 | u8::from(selected),
+            openness,
+            children,
+        };
+        let (s, at) = self.open();
+        let playlists = self.sources[s]
+            .1
+            .iter()
+            .enumerate()
+            .map(|(i, (name, _))| {
+                let folder = self.folders.contains(name);
+                let openness = if folder {
+                    Openness::Closed
+                } else {
+                    Openness::Default
+                };
+                item(name, i == at, openness, vec![])
+            })
+            .collect();
+        item(&self.sources[s].0, false, Openness::Open, playlists)
+    }
+
     fn apply(&mut self, b: Button) {
         let up = |at: &mut usize, by: i32, len: usize| {
             *at = (*at as i32 + by).clamp(0, len as i32 - 1) as usize;
@@ -208,6 +243,7 @@ impl Keys for Fake {
                 selected: self.selected.get(&self.open()).copied(),
                 rows,
             }),
+            tree: (self.level == 1).then(|| self.tree()),
             decks: self.decks.clone(),
         })
     }

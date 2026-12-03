@@ -101,11 +101,10 @@ use zenj::rekordbox::control::{put_in, Rekordbox};
 use zenj::rekordbox::mapping::{self, Mapping};
 use zenj::rekordbox::masterdb::{contents, decrypt_to};
 use zenj::rekordbox::process::running;
-use zenj::rekordbox::scenario::goal::{Goal, Song};
-use zenj::rekordbox::scenario::hands::Hands as _;
 use zenj::rekordbox::scenario::keys::Keys as _;
 use zenj::rekordbox::scenario::live_keys::{LiveKeys, Press};
 use zenj::rekordbox::scenario::midi_hands::MidiHands;
+use zenj::rekordbox::scenario::target::{self, Target};
 use zenj::room::capture;
 use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::{Screens, Shared};
@@ -175,7 +174,7 @@ enum Cmd {
     },
     /// Each step by the browse keys alone, steered by rekordbox's memory: a
     /// key (`back`, `forward`, `up`, `down`), or a song loaded to a deck,
-    /// `<deck>|<source>|<playlist>|<artist>|<title>`.
+    /// `<deck>=<source>/<playlist>/<song>` — `2=Spotify/NYE 2027/Rihanna`.
     Browse { steps: Vec<String> },
 }
 
@@ -369,6 +368,11 @@ fn browser_vtables(exe: &Pe) -> Option<BrowserVtables> {
         list_bases: bases(exe, LIST),
         rows: vtable(ROWS)?,
         display: vtable(DISPLAY),
+        tree: classes(exe, TREE_ITEMS)
+            .into_iter()
+            .filter(|c| c.offset == 0 && c.name.starts_with(TREE_SPACE))
+            .map(|c| c.vtable)
+            .collect(),
     })
 }
 
@@ -376,19 +380,12 @@ fn browser_vtables(exe: &Pe) -> Option<BrowserVtables> {
 enum BrowseStep {
     /// A key pressed alone, to leave the browser elsewhere.
     Key(Button),
-    /// A song loaded to a deck from a source's playlist: the one named, or
-    /// the playlist's row `n` (from 0) once it is open.
-    Load {
-        deck: u8,
-        source: Source,
-        playlist: String,
-        song: Result<Song, usize>,
-    },
+    /// The song a target names loaded to a deck.
+    Load { deck: u8, target: Target },
 }
 
-/// A step as written: `back`, `forward`, `up`, `down`,
-/// `<deck>|<source>|<playlist>|<artist>|<title>`, or
-/// `<deck>|<source>|<playlist>|#<row>`.
+/// A step as written: `back`, `forward`, `up`, `down`, or
+/// `<deck>=<source>/<playlist>/<song>` (`rekordbox::scenario::target`).
 fn browse_step(s: &str) -> anyhow::Result<BrowseStep> {
     let key = |b| Ok(BrowseStep::Key(b));
     match s {
@@ -398,39 +395,12 @@ fn browse_step(s: &str) -> anyhow::Result<BrowseStep> {
         "down" => return key(Button::BrowseDown),
         _ => {}
     }
-    let parts: Vec<&str> = s.split('|').collect();
-    let (deck, source, playlist, song) = match parts[..] {
-        [deck, source, playlist, artist, title] => (
-            deck,
-            source,
-            playlist,
-            Ok(Song {
-                title: title.into(),
-                artists: vec![artist.into()],
-            }),
-        ),
-        [deck, source, playlist, row] => {
-            let n = row.strip_prefix('#').and_then(|n| n.parse().ok());
-            let n = n.ok_or_else(|| anyhow!("{row:?}: a row is #<number>"))?;
-            (deck, source, playlist, Err(n))
-        }
-        _ => {
-            return Err(anyhow!(
-                "{s:?}: a key, <deck>|<source>|<playlist>|<artist>|<title> \
-                 or <deck>|<source>|<playlist>|#<row>"
-            ))
-        }
-    };
-    let source = match source {
-        "Spotify" => Source::Spotify,
-        "TIDAL" => Source::Tidal,
-        _ => return Err(anyhow!("{source:?}: Spotify or TIDAL")),
-    };
+    let (deck, target) = s
+        .split_once('=')
+        .ok_or_else(|| anyhow!("{s:?}: a key or <deck>=<source>/<playlist>/<song>"))?;
     Ok(BrowseStep::Load {
-        deck: deck.parse().context("the deck")?,
-        source,
-        playlist: playlist.into(),
-        song,
+        deck: deck.trim().parse().context("the deck")?,
+        target: target::parse(target).map_err(|e| anyhow!(e))?,
     })
 }
 
@@ -463,58 +433,13 @@ fn browse(config: &Config, steps: &[String]) -> anyhow::Result<()> {
                 Control::Button(*b).to_string(),
                 hands.keys.press(*b).map_err(|e| e.to_string()),
             ),
-            BrowseStep::Load {
-                deck,
-                source,
-                playlist,
-                song,
-            } => {
-                // A row by number: its song, once the playlist is open.
-                let song = match song {
-                    Ok(s) => Ok(s.clone()),
-                    Err(n) => hands
-                        .open(*source, playlist)
-                        .map_err(|e| format!("opening {playlist}: {e}"))
-                        .and_then(|rows| {
-                            let r = rows.get(*n).ok_or_else(|| {
-                                format!("{playlist} has {} rows, no row {n}", rows.len())
-                            })?;
-                            Ok(Song {
-                                title: r.title.clone(),
-                                artists: vec![r.artist.clone()],
-                            })
-                        }),
-                };
-                let what = |s: &str| format!("{s} from {playlist} on {source:?} to deck {deck}");
-                match song {
-                    Err(e) => (what("a row"), Err(e)),
-                    Ok(song) => {
-                        let goals = [
-                            Goal::Source(*source),
-                            Goal::Holds {
-                                source: *source,
-                                playlist: playlist.clone(),
-                                song: song.clone(),
-                            },
-                            Goal::Selected(song.clone()),
-                        ];
-                        let mut done = Ok(());
-                        for g in &goals {
-                            if let Err(e) = hands.achieve(g) {
-                                done = Err(format!("{g}: {e}"));
-                                break;
-                            }
-                        }
-                        if done.is_ok() {
-                            done = hands
-                                .load(*deck, &song)
-                                .map_err(|e| format!("loading deck {deck}: {e}"));
-                        }
-                        let named = format!("{} — {}", song.artists.join(", "), song.title);
-                        (what(&named), done)
-                    }
-                }
-            }
+            BrowseStep::Load { deck, target } => match hands.load_target(target, *deck) {
+                Ok(r) => (
+                    format!("{target} to deck {deck}: {} — {}", r.artist, r.title),
+                    Ok(()),
+                ),
+                Err(e) => (format!("{target} to deck {deck}"), Err(e.to_string())),
+            },
         };
         hands.keys.wait(300);
         let secs = started.elapsed().as_secs_f32();

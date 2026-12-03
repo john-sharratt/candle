@@ -7,15 +7,20 @@
 use crate::control::Button;
 use crate::deck::browser::Browser;
 use crate::deck::display::TOP;
+use crate::deck::tree::{same_name, Item};
 use crate::next::Source;
+
+/// Whether the browse keys at `place` are in a source's tree.
+pub fn in_tree(place: &str) -> bool {
+    [Source::Spotify, Source::Tidal]
+        .iter()
+        .any(|s| same_name(s.name(), place))
+}
 
 /// Whether the browse keys at `place` are in a list: neither at the top nor
 /// in a source's tree.
 pub fn in_list(place: &str) -> bool {
-    place != TOP
-        && [Source::Spotify, Source::Tidal]
-            .iter()
-            .all(|s| s.name() != place)
+    place != TOP && !in_tree(place)
 }
 
 /// rekordbox's memory at one instant, as the MIDI hands see it.
@@ -27,6 +32,9 @@ pub struct Look {
     /// The open list, when asked for and it can be read: its `playlist` is
     /// `place`.
     pub list: Option<Browser>,
+    /// The tree of the source the keys are in (`deck::tree`), its item
+    /// named as `place`, while they are in it and it can be read.
+    pub tree: Option<Item>,
     /// Each deck's song, title then artist, from deck 1.
     pub decks: Vec<Option<(String, String)>>,
 }
