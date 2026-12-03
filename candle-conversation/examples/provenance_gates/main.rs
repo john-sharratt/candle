@@ -76,6 +76,7 @@ mod capture_diff;
 mod capture_q;
 mod captured;
 mod daemon;
+mod exp_sum;
 mod forward_cut;
 mod gallery_pages;
 mod hit_grid;

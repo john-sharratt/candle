@@ -157,8 +157,8 @@ pub use chunked::{
     MigrateFlight,
 };
 pub use chunked::{
-    cold_key_direct_bands, cold_key_logits, decode_cold_keys, ArenaKey, ColdChunk, FormatCensus,
-    StoragePolicy,
+    cold_key_direct_bands, cold_key_logits, cold_key_logits_into, decode_cold_keys, ArenaKey,
+    ColdChunk, ColdLogitScratch, FormatCensus, StoragePolicy,
 };
 /// Arena sparsity — the arenas a perfect KV pack would empty, per pool. The
 /// figure compaction is judged by; see `chunked::compact_plan`. `compaction_tally`

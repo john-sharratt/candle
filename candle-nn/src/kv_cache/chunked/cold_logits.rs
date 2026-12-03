@@ -3,21 +3,26 @@
 //! A quantized K band is channel-oriented: one 32-element block per rank, the
 //! block holding that rank's `CHUNK_SIZE` tokens under one scale `d_r` (and,
 //! for the formats with one, a minimum `m_r`). Read back, a key is
-//! `k[t, r] = (d_r · c[r, t] + m_r) / s`, `s` the band's outer scale, so a
-//! query's logit against it is
+//! `k[t, r] = (d_r · c[r, t] + m_r) / s`, `s` the band's outer scale.
 //!
-//! `q · k_t = Σ_r (q_r · d_r / s) · c[r, t] + Σ_r q_r · m_r / s`.
+//! **A chunk's keys are widened in cache; the queries are read as they lie.**
+//! A chunk holds `head_dim × CHUNK_SIZE` codes a head against `n_q × head_dim`
+//! query values, and a call carries many queries. So each block's codes are
+//! widened with their scale, minimum and outer scale straight into a
+//! `[dim][token]` tile of the head's keys, each rank's row of 32 laid at the
+//! dim the chunk's palette map gives it. The queries, in the dims K was stored
+//! in, are then multiplied against the tile with no copy, no reorder and no
+//! per-chunk weights. The tile is 32 KB at a head of 256 dims and stays in L1
+//! while every query passes over it. The formats the knowledge base is sealed
+//! in are widened a block at a time from their bytes (Q4_0, Q4_1, Q5_0, Q5_1,
+//! Q8_0); a band in any other format is read through its codec
+//! (`cold_keys::stored_band`).
 //!
-//! **The block's scale folds into the query once a chunk**, and every token's
-//! logit is then the stored integer codes times those per-rank weights, plus a
-//! constant per chunk: no key is ever dequantized, transposed or laid back
-//! into head dims. The query is laid into the chunk's palette order instead,
-//! once a head. The formats the knowledge base is sealed in have this path
-//! (Q4_0, Q4_1, Q5_0, Q5_1, Q8_0); a band in any other format is read through
-//! its codec (`cold_keys::stored_band`) and dotted as floats.
-//!
-//! The result is [`super::decode_cold_keys`] dotted with the queries, to float
-//! rounding: the same values, summed in another order.
+//! The product runs `B` queries at a time, the whole call compiled for AVX-512
+//! and for AVX2 + FMA and chosen once a call. Both sum every logit over the
+//! dims in order with fused multiply-adds, so they give the same bits; a CPU
+//! with neither multiplies and adds apart. The result is
+//! [`super::decode_cold_keys`] dotted with the queries, to float rounding.
 
 use candle::Result;
 use half::f16;
@@ -27,8 +32,8 @@ use super::ColdChunk;
 use crate::kv_cache::arena_table::{ArenaFormatTag, N_PALETTE};
 use crate::CHUNK_SIZE;
 
-/// A block format with a direct path: its bytes a block, and how its codes and
-/// scales are read.
+/// A block format read from its bytes: its bytes a block, and how its codes
+/// and scales are read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Direct {
     Q4_0,
@@ -99,62 +104,96 @@ impl Direct {
             }
         }
     }
+
+    /// One block widened into a tile row: `row[t] = (d · c[t] + m) · inv`,
+    /// `inv` one over the band's outer scale.
+    #[inline(always)]
+    fn widen(self, b: &[u8], inv: f32, row: &mut [f32]) {
+        let (d, m, c) = self.read(b);
+        let (d, m) = (d * inv, m * inv);
+        for (x, &code) in row.iter_mut().zip(&c) {
+            *x = d * code as f32 + m;
+        }
+    }
 }
 
-/// `acc[i][t] += Σ_r w[i][r] · codes[r][t]` over one band: `w` is
-/// `[n_q][sub]`, `codes` `[sub][CHUNK_SIZE]`, `acc` `[n_q][CHUNK_SIZE]`. Rows
-/// of a fixed `CHUNK_SIZE` so the compiler unrolls and vectorises the inner
-/// loop at whatever width the caller's target features allow.
+/// `a · b + c`, fused to one rounding where `FUSED`.
 #[inline(always)]
-fn product(w: &[f32], codes: &[f32], sub: usize, acc: &mut [f32]) {
-    for (wi, ai) in w.chunks_exact(sub).zip(acc.chunks_exact_mut(CHUNK_SIZE)) {
-        let ai: &mut [f32; CHUNK_SIZE] = ai.try_into().expect("a row of CHUNK_SIZE");
-        for (&wr, cr) in wi.iter().zip(codes.chunks_exact(CHUNK_SIZE)) {
-            let cr: &[f32; CHUNK_SIZE] = cr.try_into().expect("a row of CHUNK_SIZE");
-            for t in 0..CHUNK_SIZE {
-                ai[t] += wr * cr[t];
+fn madd<const FUSED: bool>(a: f32, b: f32, c: f32) -> f32 {
+    if FUSED {
+        a.mul_add(b, c)
+    } else {
+        a * b + c
+    }
+}
+
+/// `acc[i][t] = Σ_d queries[i][d] · tile[d][t]`: `queries` is
+/// `[n_q][dims]`, `tile` `[dims][CHUNK_SIZE]`, `acc` `[n_q][CHUNK_SIZE]`.
+///
+/// `B` queries at a time, their `B` rows of `CHUNK_SIZE` held in registers
+/// across every dim, so each tile row loaded serves `B` queries; the queries
+/// past the last whole block one at a time. Rows of a fixed `CHUNK_SIZE` so
+/// the compiler unrolls and vectorises at whatever width the caller's target
+/// features allow. Each sum runs over the dims in order whatever `B` is, so
+/// every `B` gives the same bits.
+#[inline(always)]
+fn product<const B: usize, const FUSED: bool>(
+    queries: &[f32],
+    tile: &[f32],
+    dims: usize,
+    acc: &mut [f32],
+) {
+    let n_q = acc.len() / CHUNK_SIZE;
+    let tile = &tile[..dims * CHUNK_SIZE];
+    let whole = n_q / B * B;
+    for (qb, ab) in queries[..whole * dims]
+        .chunks_exact(B * dims)
+        .zip(acc[..whole * CHUNK_SIZE].chunks_exact_mut(B * CHUNK_SIZE))
+    {
+        let mut a = [[0f32; CHUNK_SIZE]; B];
+        for (d, row) in tile.chunks_exact(CHUNK_SIZE).enumerate() {
+            let c: [f32; CHUNK_SIZE] = row.try_into().expect("a row of CHUNK_SIZE");
+            for (k, ak) in a.iter_mut().enumerate() {
+                let q = qb[k * dims + d];
+                for t in 0..CHUNK_SIZE {
+                    ak[t] = madd::<FUSED>(q, c[t], ak[t]);
+                }
             }
         }
+        for (ak, dst) in a.iter().zip(ab.chunks_exact_mut(CHUNK_SIZE)) {
+            dst.copy_from_slice(ak);
+        }
     }
-}
-
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx512f")]
-unsafe fn product_avx512(w: &[f32], codes: &[f32], sub: usize, acc: &mut [f32]) {
-    product(w, codes, sub, acc)
-}
-
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma")]
-unsafe fn product_avx2(w: &[f32], codes: &[f32], sub: usize, acc: &mut [f32]) {
-    product(w, codes, sub, acc)
-}
-
-/// [`product`] at the widest vectors this CPU has.
-fn band_product(w: &[f32], codes: &[f32], sub: usize, acc: &mut [f32]) {
-    #[cfg(target_arch = "x86_64")]
+    for (q, ai) in queries[whole * dims..n_q * dims]
+        .chunks_exact(dims)
+        .zip(acc[whole * CHUNK_SIZE..].chunks_exact_mut(CHUNK_SIZE))
     {
-        if std::arch::is_x86_feature_detected!("avx512f") {
-            // SAFETY: the CPU has AVX-512F, checked just above.
-            return unsafe { product_avx512(w, codes, sub, acc) };
+        let mut a = [0f32; CHUNK_SIZE];
+        for (&qd, row) in q.iter().zip(tile.chunks_exact(CHUNK_SIZE)) {
+            let c: [f32; CHUNK_SIZE] = row.try_into().expect("a row of CHUNK_SIZE");
+            for t in 0..CHUNK_SIZE {
+                a[t] = madd::<FUSED>(qd, c[t], a[t]);
+            }
         }
-        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
-        {
-            // SAFETY: the CPU has AVX2 and FMA, checked just above.
-            return unsafe { product_avx2(w, codes, sub, acc) };
-        }
+        ai.copy_from_slice(&a);
     }
-    product(w, codes, sub, acc)
+}
+
+/// [`cold_key_logits_into`]'s working buffers, kept from one chunk to the
+/// next so a run of chunks allocates once.
+#[derive(Debug, Default)]
+pub struct ColdLogitScratch {
+    /// One head's keys widened, `[dim][token]`.
+    tile: Vec<f32>,
+    /// The queries' logits over the whole chunk, `[query][token]`.
+    acc: Vec<f32>,
+    /// Each palette column's dim, `[palette · rank]`.
+    dim_of: Vec<usize>,
 }
 
 /// Every query's logit against every key of `chunk`'s window, `q · k` with no
-/// temperature: `[n_kv_head][n_q][token_count]`. `queries` is
-/// `[n_kv_head][n_q][head_dim]`, in the dims K was stored in.
-///
-/// A band at a time: its codes as floats `[rank][token]` once, the query's
-/// weights `q_r · d_r / s` `[query][rank]` once, then one product of the two
-/// ([`band_product`]). A band with no direct path fills the same two from its
-/// decoded values, its weights the query over the outer scale.
+/// temperature: `[n_kv_head][n_q][token_count]`, a new vector.
+/// [`cold_key_logits_into`] with buffers of its own.
 pub fn cold_key_logits(
     chunk: &ColdChunk<'_>,
     n_kv_head: usize,
@@ -162,6 +201,35 @@ pub fn cold_key_logits(
     queries: &[f32],
     n_q: usize,
 ) -> Result<Vec<f32>> {
+    let mut out = vec![0f32; n_kv_head * n_q * chunk.token_count as usize];
+    cold_key_logits_into(
+        chunk,
+        n_kv_head,
+        head_dim,
+        queries,
+        n_q,
+        &mut ColdLogitScratch::default(),
+        &mut out,
+    )?;
+    Ok(out)
+}
+
+/// Every query's logit against every key of `chunk`'s window, `q · k` with no
+/// temperature, written to `out` as `[n_kv_head][n_q][token_count]`.
+/// `queries` is `[n_kv_head][n_q][head_dim]`, in the dims K was stored in.
+///
+/// A head at a time: its keys widened into one `[dim][token]` tile, then
+/// every query multiplied against it ([`product`]). The more queries a call
+/// carries, the less each pays for the widening.
+pub fn cold_key_logits_into(
+    chunk: &ColdChunk<'_>,
+    n_kv_head: usize,
+    head_dim: usize,
+    queries: &[f32],
+    n_q: usize,
+    scratch: &mut ColdLogitScratch,
+    out: &mut [f32],
+) -> Result<()> {
     if queries.len() != n_kv_head * n_q * head_dim {
         candle::bail!(
             "cold_key_logits: {} query values for {n_kv_head} heads × {n_q} queries × {head_dim}",
@@ -169,76 +237,122 @@ pub fn cold_key_logits(
         );
     }
     let bands = KBands::of(chunk, n_kv_head, head_dim, "cold_key_logits")?;
-    let (sub, start, count) = (bands.sub, bands.start, bands.count);
-    let mut out = vec![0f32; n_kv_head * n_q * count];
-    // The queries in palette order, `[palette][rank][query]`, reused per head.
-    let mut laid = vec![0f32; head_dim * n_q];
-    // One band's codes `[rank][token]`, weights `[query][rank]`, and the
-    // queries' logits over the whole chunk `[query][token]`.
-    let mut codes = vec![0f32; sub * CHUNK_SIZE];
-    let mut w = vec![0f32; n_q * sub];
-    let mut acc = vec![0f32; n_q * CHUNK_SIZE];
-    let mut lifts = vec![0f32; n_q];
-    for h in 0..n_kv_head {
-        let columns = KBands::columns(chunk, h, head_dim);
-        for (d, &c) in columns.iter().enumerate() {
-            for i in 0..n_q {
-                laid[c as usize * n_q + i] = queries[(h * n_q + i) * head_dim + d];
-            }
+    if out.len() != n_kv_head * n_q * bands.count {
+        candle::bail!(
+            "cold_key_logits: {} logits for {n_kv_head} heads × {n_q} queries × {} keys",
+            out.len(),
+            bands.count
+        );
+    }
+    #[cfg(target_arch = "x86_64")]
+    {
+        if std::arch::is_x86_feature_detected!("avx512f")
+            && std::arch::is_x86_feature_detected!("fma")
+        {
+            // SAFETY: the CPU has AVX-512F and FMA, checked just above.
+            return unsafe { logits_avx512(chunk, &bands, queries, n_q, scratch, out) };
         }
-        acc.fill(0.0);
-        lifts.fill(0.0);
+        if std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
+        {
+            // SAFETY: the CPU has AVX2 and FMA, checked just above.
+            return unsafe { logits_avx2(chunk, &bands, queries, n_q, scratch, out) };
+        }
+    }
+    logits::<1, false>(chunk, &bands, queries, n_q, scratch, out)
+}
+
+/// Eight queries a block: sixteen of AVX-512's 32 registers for the rows.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx512f,fma")]
+unsafe fn logits_avx512(
+    chunk: &ColdChunk<'_>,
+    bands: &KBands,
+    queries: &[f32],
+    n_q: usize,
+    scratch: &mut ColdLogitScratch,
+    out: &mut [f32],
+) -> Result<()> {
+    logits::<8, true>(chunk, bands, queries, n_q, scratch, out)
+}
+
+/// Two queries a block: eight of AVX2's 16 registers for the rows.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn logits_avx2(
+    chunk: &ColdChunk<'_>,
+    bands: &KBands,
+    queries: &[f32],
+    n_q: usize,
+    scratch: &mut ColdLogitScratch,
+    out: &mut [f32],
+) -> Result<()> {
+    logits::<2, true>(chunk, bands, queries, n_q, scratch, out)
+}
+
+/// [`cold_key_logits_into`]'s work, its arguments checked.
+#[inline(always)]
+fn logits<const B: usize, const FUSED: bool>(
+    chunk: &ColdChunk<'_>,
+    bands: &KBands,
+    queries: &[f32],
+    n_q: usize,
+    scratch: &mut ColdLogitScratch,
+    out: &mut [f32],
+) -> Result<()> {
+    let (sub, start, count) = (bands.sub, bands.start, bands.count);
+    let head_dim = sub * N_PALETTE;
+    let n_kv_head = chunk.k_fmt.len() / N_PALETTE;
+    let ColdLogitScratch { tile, acc, dim_of } = scratch;
+    tile.resize(head_dim * CHUNK_SIZE, 0.0);
+    acc.resize(n_q * CHUNK_SIZE, 0.0);
+    dim_of.resize(head_dim, 0);
+    for h in 0..n_kv_head {
+        for (d, &c) in KBands::columns(chunk, h, head_dim).iter().enumerate() {
+            dim_of[c as usize] = d;
+        }
         for p in 0..N_PALETTE {
             let b = h * N_PALETTE + p;
             let tag = ArenaFormatTag::from_u8(chunk.k_fmt[b]);
             let bytes = &chunk.kv_bytes[bands.ranges[b].clone()];
             let inv = 1.0 / chunk.k_scale.get(b).copied().unwrap_or(1.0);
-            let q_band = &laid[p * sub * n_q..(p + 1) * sub * n_q];
+            let dims = &dim_of[p * sub..(p + 1) * sub];
             match Direct::of(tag) {
                 Some(fmt) => {
                     let size = fmt.block_bytes();
-                    for r in 0..sub {
-                        let (d, m, c) = fmt.read(&bytes[r * size..(r + 1) * size]);
-                        for (x, &code) in codes[r * CHUNK_SIZE..(r + 1) * CHUNK_SIZE]
-                            .iter_mut()
-                            .zip(&c)
-                        {
-                            *x = code as f32;
-                        }
-                        for i in 0..n_q {
-                            let q = q_band[r * n_q + i] * inv;
-                            w[i * sub + r] = q * d;
-                            lifts[i] += q * m;
-                        }
+                    for (block, &d) in bytes.chunks_exact(size).zip(dims) {
+                        fmt.widen(block, inv, &mut tile[d * CHUNK_SIZE..(d + 1) * CHUNK_SIZE]);
                     }
                 }
                 None => {
-                    // Token-major `[CHUNK_SIZE][sub]`, laid rank-major.
+                    // Token-major `[CHUNK_SIZE][sub]`.
                     let band = stored_band(bytes, tag, sub)?;
-                    for r in 0..sub {
+                    for (r, &d) in dims.iter().enumerate() {
                         for t in 0..CHUNK_SIZE {
-                            codes[r * CHUNK_SIZE + t] = band[t * sub + r];
-                        }
-                        for i in 0..n_q {
-                            w[i * sub + r] = q_band[r * n_q + i] * inv;
+                            tile[d * CHUNK_SIZE + t] = band[t * sub + r] * inv;
                         }
                     }
                 }
             }
-            band_product(&w, &codes, sub, &mut acc);
         }
+        product::<B, FUSED>(
+            &queries[h * n_q * head_dim..(h + 1) * n_q * head_dim],
+            tile,
+            head_dim,
+            acc,
+        );
         let head_out = &mut out[h * n_q * count..(h + 1) * n_q * count];
-        for i in 0..n_q {
-            let row = &acc[i * CHUNK_SIZE + start..i * CHUNK_SIZE + start + count];
-            for (x, &a) in head_out[i * count..(i + 1) * count].iter_mut().zip(row) {
-                *x = a + lifts[i];
-            }
+        for (o, a) in head_out
+            .chunks_exact_mut(count.max(1))
+            .zip(acc.chunks_exact(CHUNK_SIZE))
+        {
+            o.copy_from_slice(&a[start..start + count]);
         }
     }
-    Ok(out)
+    Ok(())
 }
 
-/// How many of `chunk`'s K bands take the direct path, of all its bands.
+/// How many of `chunk`'s K bands are widened from their bytes, of all its
+/// bands.
 pub fn cold_key_direct_bands(chunk: &ColdChunk<'_>) -> (usize, usize) {
     let direct = chunk
         .k_fmt
@@ -304,12 +418,17 @@ mod tests {
         (kv, fmt, pal, scale)
     }
 
-    /// **Each direct format's logits are the decoded keys' dot products**, to
-    /// float rounding, over a window of the chunk, under a palette map and
-    /// outer scales: Q4_0, Q4_1, Q5_0, Q5_1 and Q8_0.
+    fn bits(v: &[f32]) -> Vec<u32> {
+        v.iter().map(|x| x.to_bits()).collect()
+    }
+
+    /// **Each format's logits are the decoded keys' dot products**, to float
+    /// rounding, over a window of the chunk, under a palette map and outer
+    /// scales: Q4_0, Q4_1, Q5_0, Q5_1 and Q8_0.
     #[test]
     fn direct_logits_are_the_decoded_keys_dot_products() {
-        let n_q = 3;
+        // Eleven: a whole block of eight and three more, or five of two and one.
+        let n_q = 11;
         let queries: Vec<f32> = (0..N_KV_HEAD * n_q * HEAD_DIM)
             .map(|i| value(31 + i))
             .collect();
@@ -430,6 +549,78 @@ mod tests {
             assert!((got[t] - want).abs() <= 1e-3 * want.abs().max(1.0));
         }
         assert_eq!(cold_key_direct_bands(&chunk), (0, N_PALETTE));
+    }
+
+    /// **Queries in blocks give the same bits as one at a time**, fused and
+    /// apart: eleven queries' products in blocks of eight and of two, then the
+    /// rest, against every query alone.
+    #[test]
+    fn blocked_products_are_the_single_products_bit_for_bit() {
+        let n_q = 11;
+        let queries: Vec<f32> = (0..n_q * HEAD_DIM).map(|i| value(5 + i)).collect();
+        let tile: Vec<f32> = (0..HEAD_DIM * CHUNK_SIZE).map(|i| value(900 + i)).collect();
+        let run = |f: fn(&[f32], &[f32], usize, &mut [f32])| {
+            let mut acc = vec![f32::NAN; n_q * CHUNK_SIZE];
+            f(&queries, &tile, HEAD_DIM, &mut acc);
+            bits(&acc)
+        };
+        let fused = run(product::<1, true>);
+        assert_eq!(run(product::<8, true>), fused);
+        assert_eq!(run(product::<2, true>), fused);
+        let apart = run(product::<1, false>);
+        assert_eq!(run(product::<8, false>), apart);
+        assert_eq!(run(product::<2, false>), apart);
+    }
+
+    /// **The logits written in place are the ones returned**, through one
+    /// scratch reused over chunks of different windows, and an output of the
+    /// wrong length is refused.
+    #[test]
+    fn logits_in_place_reuse_one_scratch() {
+        let n_q = 5;
+        let queries: Vec<f32> = (0..N_KV_HEAD * n_q * HEAD_DIM)
+            .map(|i| value(61 + i))
+            .collect();
+        let (kv, fmt, pal, scale) = image(GgmlDType::Q4_1, ArenaFormatTag::Q4_1);
+        let v_fmt = vec![ArenaFormatTag::Q8_0.as_u8(); N_KV_HEAD * N_PALETTE];
+        let mut scratch = ColdLogitScratch::default();
+        for (offset, count) in [(0u16, 32u16), (5, 20), (31, 1)] {
+            let chunk = ColdChunk {
+                offset,
+                token_count: count,
+                k_fmt: &fmt,
+                v_fmt: &v_fmt,
+                k_pal: &pal,
+                v_pal: &pal,
+                k_scale: &scale,
+                v_scale: &scale,
+                kv_bytes: &kv,
+            };
+            let want = cold_key_logits(&chunk, N_KV_HEAD, HEAD_DIM, &queries, n_q).unwrap();
+            let mut got = vec![f32::NAN; want.len()];
+            cold_key_logits_into(
+                &chunk,
+                N_KV_HEAD,
+                HEAD_DIM,
+                &queries,
+                n_q,
+                &mut scratch,
+                &mut got,
+            )
+            .unwrap();
+            assert_eq!(bits(&got), bits(&want));
+            let mut short = vec![0f32; want.len() - 1];
+            assert!(cold_key_logits_into(
+                &chunk,
+                N_KV_HEAD,
+                HEAD_DIM,
+                &queries,
+                n_q,
+                &mut scratch,
+                &mut short
+            )
+            .is_err());
+        }
     }
 
     /// **Queries of the wrong length are refused.**

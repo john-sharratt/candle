@@ -424,36 +424,39 @@ the cost of forward attention is moving keys, not multiplying them. On the host 
 read where they lie, as stored, and the arithmetic is small: one question's tokens against a
 section's keys at two layers.
 
-**From the stored codes, never decoded.** A quantized K band is channel-oriented: a 32-element
-block per rank holds that rank's 32 tokens under one scale `d_r` (and a minimum `m_r` where the
-format has one), and the band carries an outer scale `s`. So
+**From the stored codes, a chunk at a time in cache.** A quantized K band is channel-oriented: a
+32-element block per rank holds that rank's 32 tokens under one scale `d_r` (and a minimum `m_r`
+where the format has one), and the band carries an outer scale `s`, so a key is
+`k[t, r] = (d_r · c[r, t] + m_r) / s`. A chunk holds `head_dim × 32` codes a head; the queries
+against it number `n_q × head_dim`, and phase 3 brings every question that keeps a section to it
+at once (~170 query tokens a chunk on the 16 questions). So the scales go into the codes, not
+the queries. Each block's 32 codes are widened with `d_r`, `m_r` and `1/s` straight into a
+`[dim][token]` tile of the head's keys, each row laid at the dim the chunk's palette map gives
+it. The queries, in the dims K was stored in, are multiplied against the tile as they lie: no copy,
+no reorder, no per-chunk weights. The tile is 32 KB at 256 dims and stays in L1 while every query
+passes over it. No section's keys are ever laid out. `candle_nn::kv_cache::cold_key_logits_into`
+does this for Q4_0, Q4_1, Q5_0, Q5_1 and Q8_0 and reads any other band through its codec. It
+runs eight queries a block with fused multiply-adds on AVX-512 and two on AVX2 + FMA, the whole
+call compiled for each and chosen once a call. Both sum over the dims in the same order with the
+same rounding, so the three dev machines give the same bits. It equals `decode_cold_keys` dotted
+with the queries to float rounding (`cold_logits.rs`'s tests: the five formats under palette maps
+and outer scales, an exact Q8_0 case to the last bit, and every block size against one query at a
+time bit for bit).
 
-`q · k_t = Σ_r (q_r · d_r / s) · c[r, t] + Σ_r q_r · m_r / s`:
+Folding the scale into the query instead, `q · k_t = Σ_r (q_r · d_r / s) · c[r, t] + Σ_r q_r ·
+m_r / s`, was measured first. It costs the queries' reorder into each chunk's palette order and a
+per-band weight pass, both `n_q × head_dim` a chunk. With many queries a chunk those passes were
+half the logits' time; the tile is `head_dim × 32` whatever `n_q` is.
 
-the block's scale folds into the query once a chunk, and every token's logit is its integer codes
-times those per-rank weights, plus a constant a chunk. The query is laid into the chunk's palette
-order once a head; no key is dequantized, transposed or laid back into head dims.
-`candle_nn::kv_cache::cold_key_logits` does this for Q4_0, Q4_1, Q5_0, Q5_1 and Q8_0 and reads
-any other band through its codec; it equals `decode_cold_keys` dotted with the queries to float
-rounding (`cold_logits.rs`'s tests, the five formats under palette maps and outer scales, and an
-exact Q8_0 case to the last bit).
-
-Measured on BlackWorld (`provenance_gates qk-bench`), the depth-2 pool (2.99 M tokens) at L43 and
-L47, both heads:
-- every K band there takes the direct path (1,499,376 of 1,499,376);
-- reading the keys from the log: 3.4 s for the whole pool — the 22.5 s the harness spent before
-  was the decode;
-- **one question (39 tokens) against every key: 0.80 s direct, 2.65 s decoded** — about 0.14 s
-  for a question's ~525 K survivor tokens, and tens of milliseconds at section level. Per band
-  the codes become floats once, the scales fold into the query's weights once, and the two are
-  one small product of fixed 32-token rows, compiled for AVX-512, AVX2 + FMA and the baseline and
-  chosen at runtime;
-- 617 query tokens at once: 11.78 s direct, 10.64 s decoded — the decode is paid once and the
-  float GEMM blocks for cache. The direct product as an int8 GEMM, the weights quantized per query
-  row (int32 accumulation; VNNI on the workstation, AVX2's `maddubs` elsewhere), is what passes
-  it;
-- the two paths' logits agree to 1.0 × 10⁻⁴ relative, and phase 3 run on the direct path ranks
-  the 16 questions exactly as it does decoded (hit maps §7.8).
+Measured on BlackWorld (`provenance_gates qk-bench`, Ryzen 9 9950X3D), the depth-2 pool (2.99 M
+tokens) at L43 and L47, both heads:
+- every K band there is widened from its bytes (1,499,376 of 1,499,376);
+- reading the keys from the log: 3.3 s for the whole pool;
+- **one question (39 tokens) against every key: 0.31 s direct, 2.74 s decoded**;
+- **617 query tokens at once: 4.05 s direct, 10.47 s decoded.** The direct path now passes the
+  decoded float GEMM batched as well;
+- the two paths' logits agree on the 40 sections compared, and phase 3 run on the direct path
+  ranks the 16 questions exactly as it does decoded (hit maps §7.8).
 
 **Sections, not files.** A file costs its whole length today, so a large survivor — `zenj.md`
 264 K tokens, `unbounded_agents.md` 105 K — is read whole and placed whole or not at all, and a

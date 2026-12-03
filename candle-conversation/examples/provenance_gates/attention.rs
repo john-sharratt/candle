@@ -19,6 +19,8 @@
 use candle::{Device, Tensor};
 use candle_conversation::provenance::SIG_LAYERS;
 
+use crate::exp_sum::{exp_sum, row_max};
+
 /// Dims a head, as the signed layers have them.
 pub const HEAD_DIM: usize = 256;
 /// KV heads a layer.
@@ -138,9 +140,20 @@ impl FileAttn {
 /// A file's [`FileAttn`] built up a run of keys at a time, from each query
 /// token's raw logits `q · k` against them, at the temperatures it is asked
 /// for — the others left empty.
+///
+/// An online softmax: each (layer-head, query token) keeps its largest
+/// scaled logit so far, and each temperature its sum of `exp` taken against
+/// that largest, rescaled when a run raises it. A run of any length costs its
+/// exponentials and no logarithm; the log-sum-exp is taken once, at
+/// [`AttnAcc::finish`].
 pub struct AttnAcc {
-    attn: FileAttn,
+    n: usize,
+    tokens: usize,
     temps: Vec<usize>,
+    /// `[lh][query token]`: the largest logit so far, at unit temperature.
+    max: Vec<f32>,
+    /// `[temp][lh][query token]`: `Σ exp(x · T − max · T)` so far.
+    sums: Vec<f32>,
 }
 
 impl AttnAcc {
@@ -153,39 +166,59 @@ impl AttnAcc {
     /// `temps` (indices into [`TEMPS`]).
     pub fn at(n: usize, temps: Vec<usize>) -> Self {
         Self {
-            attn: FileAttn::empty(n),
+            n,
+            tokens: 0,
             temps,
+            max: vec![f32::NEG_INFINITY; LH * n],
+            sums: vec![0.0; TEMPS.len() * LH * n],
         }
     }
 
     /// `tokens` more keys attended.
     pub fn keys(&mut self, tokens: usize) {
-        self.attn.tokens += tokens;
+        self.tokens += tokens;
     }
 
     /// Query token `i`'s raw logits at layer-head `lh` against a run of keys,
-    /// folded in at every temperature.
+    /// folded in at every temperature asked for.
     pub fn add(&mut self, lh: usize, i: usize, row: &[f32]) {
         if row.is_empty() {
             return;
         }
-        let n = self.attn.n;
+        let n = self.n;
         let scale = 1.0 / (HEAD_DIM as f32).sqrt();
-        let m = row.iter().copied().fold(f32::NEG_INFINITY, f32::max) * scale;
         let at = lh * n + i;
-        self.attn.max[at] = self.attn.max[at].max(m);
+        let old = self.max[at];
+        let new = old.max(row_max(row) * scale);
+        self.max[at] = new;
         for &ti in &self.temps {
             let temp = TEMPS[ti];
-            let s = scale * temp;
-            let top = m * temp;
-            let sum: f32 = row.iter().map(|&x| (x * s - top).exp()).sum();
-            let at = (ti * LH + lh) * n + i;
-            self.attn.lse[at] = log_add(self.attn.lse[at], top + sum.ln());
+            let s_at = (ti * LH + lh) * n + i;
+            let carried = if old == new {
+                self.sums[s_at]
+            } else if old == f32::NEG_INFINITY {
+                0.0
+            } else {
+                self.sums[s_at] * ((old - new) * temp).exp()
+            };
+            self.sums[s_at] = carried + exp_sum(row, scale * temp, new * temp);
         }
     }
 
     pub fn finish(self) -> FileAttn {
-        self.attn
+        let mut attn = FileAttn::empty(self.n);
+        attn.tokens = self.tokens;
+        for &ti in &self.temps {
+            let temp = TEMPS[ti];
+            for at in 0..LH * self.n {
+                let s_at = ti * LH * self.n + at;
+                if self.max[at] != f32::NEG_INFINITY {
+                    attn.lse[s_at] = self.max[at] * temp + self.sums[s_at].ln();
+                }
+            }
+        }
+        attn.max = self.max;
+        attn
     }
 }
 

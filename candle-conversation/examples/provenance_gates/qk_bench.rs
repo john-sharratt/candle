@@ -6,8 +6,9 @@
 //! every question token's raw Q is dotted with every key two ways:
 //! - **decoded**: each chunk's keys decoded to floats (`decode_cold_keys`) and
 //!   laid out a section at a time, then one float matmul a head;
-//! - **direct**: `cold_key_logits`, the stored codes times the query with the
-//!   block's scale folded in — nothing decoded.
+//! - **direct**: `cold_key_logits_into`, each chunk's keys widened from their
+//!   codes into a tile in cache and every query multiplied against it in
+//!   place — no section's keys ever laid out.
 //!
 //! Each is timed over the whole pool, every section in parallel, for every
 //! question's tokens and for one question's. The two logits are compared on a
@@ -22,7 +23,9 @@ use candle_conversation::persistence::record::ChunkPayload;
 use candle_conversation::persistence::SubstratePersistence;
 use candle_conversation::provenance::sig_v2::models::qwen4exp;
 use candle_conversation::substrate::Substrate;
-use candle_nn::kv_cache::{cold_key_direct_bands, cold_key_logits, decode_cold_keys};
+use candle_nn::kv_cache::{
+    cold_key_direct_bands, cold_key_logits_into, decode_cold_keys, ColdLogitScratch,
+};
 use rayon::prelude::*;
 
 use crate::attention::{HEAD_DIM, LH, N_KV_HEAD};
@@ -77,10 +80,21 @@ fn decoded(records: &[(ChunkPayload, u64)], q: &[f32], n_q: usize) -> anyhow::Re
 fn direct(records: &[(ChunkPayload, u64)], q: &[f32], n_q: usize) -> anyhow::Result<Vec<f32>> {
     let tokens: usize = records.iter().map(|(_, n)| *n as usize).sum();
     let mut out = vec![0f32; N_KV_HEAD * n_q * tokens];
+    let mut scratch = ColdLogitScratch::default();
+    let mut x = Vec::new();
     let mut at = 0usize;
     for (p, n) in records {
         let n = *n as usize;
-        let x = cold_key_logits(&cold_view(p, n as u64), N_KV_HEAD, HEAD_DIM, q, n_q)?;
+        x.resize(N_KV_HEAD * n_q * n, 0.0);
+        cold_key_logits_into(
+            &cold_view(p, n as u64),
+            N_KV_HEAD,
+            HEAD_DIM,
+            q,
+            n_q,
+            &mut scratch,
+            &mut x,
+        )?;
         for h in 0..N_KV_HEAD {
             for i in 0..n_q {
                 let dst = (h * n_q + i) * tokens + at;

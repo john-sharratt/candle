@@ -174,7 +174,9 @@ pub use backing::{ChunkedKvBacking, DecodeGpuChunkSyncStats, DecodeSlot};
 pub use chunk_ops::MIGRATION_STAGING_CAP_BYTES;
 pub use chunk_ops::{BlockAllocSpec, ColdChunk};
 pub use cold_keys::decode_cold_keys;
-pub use cold_logits::{cold_key_direct_bands, cold_key_logits};
+pub use cold_logits::{
+    cold_key_direct_bands, cold_key_logits, cold_key_logits_into, ColdLogitScratch,
+};
 #[cfg(feature = "cuda")]
 pub use compact::{
     compact_backings, compaction_epoch, compaction_tally, CompactionRefused, CompactionReport,

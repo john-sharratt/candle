@@ -1010,11 +1010,50 @@ The CPU columns are summed over threads. Per question they run from 2.0 s + 0.5 
 
 With one reading, summing drops by 2.6×, and the logits are now about three quarters of what is
 left. The logits do not drop by the one layer in three that is no longer read: 89 s on 2 layers
-against 104 s on 3. Each layer costs more CPU time once summing no longer sits between the
-products. That points to memory traffic, not arithmetic, as the limit. Each section's codes are
-made floats for every question that keeps the section, and nothing is shared between those
-questions. The next step is the logits themselves: an int8 product, or each section's codes
-widened once for every question that keeps it.
+against 104 s on 3.
+
+**The second round, measured before it was changed.** About 2 GFMA a thread-second is far below
+what the CPU does, so timers went into each stage of the logits. Over the chosen reading's run:
+
+| Stage of the logits | CPU |
+|---|---|
+| Queries laid into each chunk's palette order | 7.6 s (36%) |
+| The product | 8.5 s (41%) |
+| Per-band query weights (`q_r · d_r / s`) | 2.7 s (13%) |
+| Codes decoded to floats | 1.1 s (5%) |
+
+The assembly of the product showed separate `vmulps` and `vaddps` with the codes reloaded for
+every query, and no fused multiply-add: Rust does not fuse a multiply and an add, because fusing
+changes the rounding. Four changes followed, each with the 16 questions' output unchanged to the
+last figure:
+
+1. **A section is read once for every question that keeps it.** The 1,440 (question, section)
+   tasks become 347 sections, each carrying every reader's queries stacked into one call a chunk,
+   about 170 query tokens. The codes are decoded once for all of them, not once a question.
+2. **Each chunk's logits are summed as they come.** `AttnAcc` keeps a running maximum and a sum
+   per row (an online softmax), and its exponential is vectorised (`exp_sum.rs`: the 1.5 · 2²³
+   shift and a seventh-order Taylor series, within 2 × 10⁻⁷ of the library's). This removes the
+   section-wide logits buffer and its copy.
+3. **The queries read along their own rows**, not across them, when laid into palette order:
+   43.7 s → 25.3 s CPU on the logits.
+4. **The scales go into the keys, not the queries** (`docs/provenance_selection_v2.md` §6.6).
+   Each chunk's codes are widened with their scale, minimum and outer scale into a 32 KB
+   `[dim][token]` tile in cache. The queries are multiplied against it where they lie, eight at
+   a time with fused multiply-adds on AVX-512 and two on AVX2. That takes out the palette reorder
+   and the weights pass, the 49% above. AVX-512 and AVX2 sum in the same order with the same
+   rounding, so the three dev machines give the same bits.
+
+| Phase 3, 16 questions | Wall | Logits, CPU | Summing, CPU | Keys read |
+|---|---|---|---|---|
+| Every reading, a task a section (round 1) | 6.0 s | 104.0 s | 82.9 s | 3.4 s |
+| Every reading, a section for all its readers | **1.2 s** | 14.3 s | 12.6 s | 3.1 s |
+| Chosen reading, a task a section (round 1) | 3.9 s | 89.4 s | 32.4 s | 2.2 s |
+| Chosen reading, a section for all its readers | **0.5 s** | 9.6 s | 3.1 s | 1.9 s |
+
+`qk-bench` again, the whole depth-2 pool: one question 0.31 s direct against 2.74 s decoded,
+and 617 query tokens 4.05 s against 10.47 s. The direct path now passes the decoded float GEMM
+batched as well. Phase 3's attention is now a quarter of its keys' read from the log, which runs
+on one thread.
 
 ## 8. Reproduction
 

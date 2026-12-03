@@ -5,7 +5,8 @@
 //! kept for it — a handful of files, so their keys are read from the log —
 //! under every forward reading (`crate::readings`), the survivors the pool —
 //! or under one chosen reading, computing only its layers and temperature.
-//! Every section is its own task, a file's sections merged after.
+//! Every section any question keeps is one task, read by every question that
+//! keeps it in one pass, a file's sections merged after.
 //! The keys are never decoded: each chunk's logits come from its stored codes
 //! with the block's scale folded into the query (`cold_key_logits`,
 //! `docs/provenance_selection_v2.md` §6.6).
@@ -23,7 +24,7 @@ use candle_conversation::persistence::record::ChunkPayload;
 use candle_conversation::persistence::SubstratePersistence;
 use candle_conversation::provenance::sig_v2::{SigParams, SIG_LAYERS};
 use candle_conversation::substrate::Substrate;
-use candle_nn::kv_cache::cold_key_logits;
+use candle_nn::kv_cache::{cold_key_logits_into, ColdLogitScratch};
 use rayon::prelude::*;
 
 use crate::attention::{AttnAcc, FileAttn, Kind, HEAD_DIM, N_KV_HEAD, TEMPS};
@@ -73,59 +74,96 @@ impl Need {
     }
 }
 
-/// One section attended: its summary, and the CPU seconds spent on logits
-/// and on summing them.
+/// One section attended by every question that keeps it: each one's summary
+/// with its (question, kept file) indices and the CPU seconds spent summing
+/// its logits, and the CPU seconds of the logits all of them shared.
 struct Attended {
-    attn: FileAttn,
+    each: Vec<(usize, usize, FileAttn, f64)>,
     logits_s: f64,
-    softmax_s: f64,
 }
 
-/// The raw Q `queries` (`[signed layer]` of `[query][head][dim]`, `n`
-/// queries) against every stored key of one section, at what `need` asks,
-/// from the stored codes.
+/// The questions that keep one section: `(question, kept file)` indices, the
+/// queries of each (`[signed layer]` of `[head][query][dim]`) and their
+/// counts.
+struct Readers<'q> {
+    who: Vec<(usize, usize)>,
+    queries: Vec<&'q [Vec<f32>]>,
+    ns: Vec<usize>,
+}
+
+/// Every reader's raw Q against every stored key of one section, at what
+/// `need` asks, from the stored codes: the readers' queries stacked into one
+/// call a chunk, so each chunk's codes are decoded once for all of them, and
+/// each chunk's logits folded into every reader's softmax while they are
+/// still in cache.
 fn attend_section(
-    queries: &[Vec<f32>],
-    n: usize,
+    readers: &Readers<'_>,
     layers: &SectionRecords,
     need: &Need,
 ) -> anyhow::Result<Attended> {
-    let mut acc = AttnAcc::at(n, need.temps.clone());
+    let total: usize = readers.ns.iter().sum();
     let tokens: usize = layers[need.layers[0]]
         .iter()
         .map(|(_, c)| *c as usize)
         .sum();
-    acc.keys(tokens);
-    let (mut logits_s, mut softmax_s) = (0f64, 0f64);
-    // A section's logits at a layer, `[head][query][token]`, its chunks laid
-    // end to end, then folded in a row at a time.
-    let mut x = vec![0f32; N_KV_HEAD * n * tokens];
+    let mut accs: Vec<AttnAcc> = readers
+        .ns
+        .iter()
+        .map(|&n| {
+            let mut acc = AttnAcc::at(n, need.temps.clone());
+            acc.keys(tokens);
+            acc
+        })
+        .collect();
+    let mut summing = vec![0f64; accs.len()];
+    let mut logits_s = 0f64;
+    let mut scratch = ColdLogitScratch::default();
+    let mut logits = Vec::new();
     for &l in &need.layers {
-        let t = Instant::now();
-        let mut at = 0usize;
+        // Every reader's queries at this layer, `[head][reader's query][dim]`.
+        let mut stacked = Vec::with_capacity(N_KV_HEAD * total * HEAD_DIM);
+        for h in 0..N_KV_HEAD {
+            for (q, &n) in readers.queries.iter().zip(&readers.ns) {
+                stacked.extend_from_slice(&q[l][h * n * HEAD_DIM..(h + 1) * n * HEAD_DIM]);
+            }
+        }
         for (p, count) in &layers[l] {
             let c = *count as usize;
-            let y = cold_key_logits(&cold_view(p, *count), N_KV_HEAD, HEAD_DIM, &queries[l], n)?;
-            for row in 0..N_KV_HEAD * n {
-                x[row * tokens + at..row * tokens + at + c]
-                    .copy_from_slice(&y[row * c..(row + 1) * c]);
+            let t = Instant::now();
+            logits.resize(N_KV_HEAD * total * c, 0.0);
+            cold_key_logits_into(
+                &cold_view(p, *count),
+                N_KV_HEAD,
+                HEAD_DIM,
+                &stacked,
+                total,
+                &mut scratch,
+                &mut logits,
+            )?;
+            logits_s += t.elapsed().as_secs_f64();
+            let mut first = 0usize;
+            for ((acc, &n), spent) in accs.iter_mut().zip(&readers.ns).zip(&mut summing) {
+                let t = Instant::now();
+                for h in 0..N_KV_HEAD {
+                    for i in 0..n {
+                        let row = (h * total + first + i) * c;
+                        acc.add(l * N_KV_HEAD + h, i, &logits[row..row + c]);
+                    }
+                }
+                *spent += t.elapsed().as_secs_f64();
+                first += n;
             }
-            at += c;
         }
-        logits_s += t.elapsed().as_secs_f64();
-        let t = Instant::now();
-        for h in 0..N_KV_HEAD {
-            for i in 0..n {
-                let row = (h * n + i) * tokens;
-                acc.add(l * N_KV_HEAD + h, i, &x[row..row + tokens]);
-            }
-        }
-        softmax_s += t.elapsed().as_secs_f64();
     }
     Ok(Attended {
-        attn: acc.finish(),
+        each: readers
+            .who
+            .iter()
+            .zip(accs)
+            .zip(summing)
+            .map(|((&(qi, fi), acc), s)| (qi, fi, acc.finish(), s))
+            .collect(),
         logits_s,
-        softmax_s,
     })
 }
 
@@ -225,9 +263,9 @@ pub fn run(
         t.elapsed().as_secs_f64()
     );
 
-    // Each question's queries against each section of each of its kept
-    // files, one task a section, from the stored codes; a file's sections
-    // merged after.
+    // Every section any question keeps, one task each, read by every
+    // question that keeps it in one pass from the stored codes; a file's
+    // sections merged after.
     let t = Instant::now();
     let queries: Vec<Vec<Vec<f32>>> = kept
         .iter()
@@ -237,42 +275,48 @@ pub fn run(
                 .collect()
         })
         .collect();
-    let stored = &stored;
-    let items: Vec<(usize, usize, usize)> = kept
-        .iter()
-        .enumerate()
-        .flat_map(|(qi, k)| {
-            k.files
-                .iter()
-                .enumerate()
-                .flat_map(move |(fi, p)| (0..stored[p].len()).map(move |si| (qi, fi, si)))
-        })
-        .collect();
+    let mut by_section: BTreeMap<(&str, usize), Readers<'_>> = BTreeMap::new();
+    for (qi, k) in kept.iter().enumerate() {
+        for (fi, &p) in k.files.iter().enumerate() {
+            for si in 0..stored[p].len() {
+                let r = by_section.entry((p, si)).or_insert_with(|| Readers {
+                    who: Vec::new(),
+                    queries: Vec::new(),
+                    ns: Vec::new(),
+                });
+                r.who.push((qi, fi));
+                r.queries.push(&queries[qi]);
+                r.ns.push(k.n);
+            }
+        }
+    }
+    let items: Vec<(&(&str, usize), &Readers<'_>)> = by_section.iter().collect();
     let done: Vec<Attended> = items
         .par_iter()
-        .map(|&(qi, fi, si)| {
-            let k = &kept[qi];
-            attend_section(&queries[qi], k.n, &stored[k.files[fi]][si], &need)
-        })
+        .map(|((p, si), readers)| attend_section(readers, &stored[p][*si], &need))
         .collect::<anyhow::Result<_>>()?;
     let wall = t.elapsed().as_secs_f64();
     let mut attn: Vec<Vec<FileAttn>> = kept
         .iter()
         .map(|k| k.files.iter().map(|_| FileAttn::empty(k.n)).collect())
         .collect();
-    let mut cpu = vec![(0f64, 0f64); kept.len()];
-    for (&(qi, fi, _), d) in items.iter().zip(&done) {
-        attn[qi][fi].merge(&d.attn);
-        cpu[qi].0 += d.logits_s;
-        cpu[qi].1 += d.softmax_s;
+    let mut summing = vec![0f64; kept.len()];
+    let mut logits_s = 0f64;
+    for d in &done {
+        logits_s += d.logits_s;
+        for (qi, fi, a, s) in &d.each {
+            attn[*qi][*fi].merge(a);
+            summing[*qi] += s;
+        }
     }
-    let (logits_s, softmax_s) = cpu.iter().fold((0f64, 0f64), |a, c| (a.0 + c.0, a.1 + c.1));
+    let pairs: usize = items.iter().map(|(_, r)| r.who.len()).sum();
     println!(
-        "phase 3: {} sections attended in {wall:.1}s wall, {:.1}s CPU on logits, {:.1}s on \
-         summing them; {} layers at {} temperatures; kept files a question {:.1}, their tokens {:.0}",
+        "phase 3: {} sections ({pairs} question-section pairs) attended in {wall:.1}s wall, \
+         {:.1}s CPU on logits, {:.1}s on summing them; {} layers at {} temperatures; \
+         kept files a question {:.1}, their tokens {:.0}",
         items.len(),
         logits_s,
-        softmax_s,
+        summing.iter().sum::<f64>(),
         need.layers.len(),
         need.temps.len(),
         kept.iter().map(|k| k.files.len()).sum::<usize>() as f64 / kept.len().max(1) as f64,
@@ -281,15 +325,14 @@ pub fn run(
             .sum::<usize>() as f64
             / kept.len().max(1) as f64
     );
-    println!("  question   queries   kept tokens   logits CPU s   summing CPU s");
-    for (k, c) in kept.iter().zip(&cpu) {
+    println!("  question   queries   kept tokens   summing CPU s");
+    for (k, s) in kept.iter().zip(&summing) {
         println!(
-            "  {:<9} {:>8} {:>13} {:>14.2} {:>15.2}",
+            "  {:<9} {:>8} {:>13} {:>15.2}",
             k.id,
             k.n,
             k.files.iter().map(|p| file_tokens(p)).sum::<usize>(),
-            c.0,
-            c.1
+            s
         );
     }
 
