@@ -8,9 +8,10 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use candle_transformers::models::model_pack::PinnedPack;
 #[cfg(feature = "hub")]
 use candle_transformers::models::qwen_vision::VISION_TOWER_MODE;
-use candle_transformers::models::qwen_vision::{Grid, ImageHandle, ImageRows, VisionTowerSource};
+use candle_transformers::models::qwen_vision::{Grid, ImageHandle, ImageRows};
 
 use super::prepare::{image_id, prepare, PreparedImage};
 use super::store::{load_kept, load_original, store_image};
@@ -19,7 +20,7 @@ use crate::persistence::SharedSubstrate;
 use crate::ConversationEngine;
 
 /// The engine's tower, or why its model takes no image.
-fn tower_of(engine: &ConversationEngine) -> Result<&'static VisionTowerSource, String> {
+fn tower_of(engine: &ConversationEngine) -> Result<&'static PinnedPack, String> {
     engine
         .vision()
         .ok_or_else(|| "this model reads no images: its spec names no vision tower".to_string())
