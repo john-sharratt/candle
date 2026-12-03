@@ -218,15 +218,15 @@ pub const RECEIVER_VOLUME: Tool = Tool {
         },
         Param {
             name: "db",
-            ty: "number",
+            ty: "string",
             required: true,
-            description: "How loud, in dB as the display shows it: -40 is quiet, -30 is the \
-                          house's normal, -20 is loud.",
+            description: "How loud, in dB as the display shows it, written as a number: \
+                          \"-40\" is quiet, \"-30\" is the house's normal, \"-20\" is loud.",
         },
     ],
     examples: &[Example {
         situation: "The stereo is louder than the room needs.",
-        call: r#"{"device":"the stereo","db":-35}"#,
+        call: r#"{"device":"the stereo","db":"-35"}"#,
         because: "Loudness is a number the receiver holds; set it, do not ask somebody to.",
     }],
 };

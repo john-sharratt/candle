@@ -222,7 +222,13 @@ impl Runtime {
             "terminal_list" => self.list_terminals(&hosted, "terminal_connect").await,
             "terminal_connect" => self.connect(&hosted, &holder, &act.args).await,
             "terminal_disconnect" => match hosted.with_sim(|s| s.terminals.disconnect(&holder)) {
-                Some(was) => (true, format!("You let go of {was}.")),
+                Some(was) => {
+                    let after = match self.let_go_of(&hosted, &was).await {
+                        Some(line) => format!("\n\n{line}"),
+                        None => String::new(),
+                    };
+                    (true, format!("You let go of {was}.{after}"))
+                }
                 None => (false, "You are connected to nothing.".into()),
             },
             // The house network is surveyed from wherever the mind is.
@@ -314,14 +320,27 @@ impl Runtime {
         };
         match self.reach_terminal(hosted, &name).await {
             Ok(terminal) => {
-                hosted.with_sim(|s| s.terminals.connect(body, &terminal.name));
+                let was = hosted.with_sim(|s| {
+                    let was = s.terminals.connected(body).map(str::to_string);
+                    s.terminals.connect(body, &terminal.name);
+                    was
+                });
                 let welcomed = hosted.sim(|s| welcome(&terminal, s));
                 match terminal.kind {
                     Kind::Decks => (
                         true,
                         format!("{welcomed}\n\n{}", self.decks_connected().await),
                     ),
-                    _ => (true, welcomed),
+                    _ => {
+                        let let_go = match was {
+                            Some(was) => self.let_go_of(hosted, &was).await,
+                            None => None,
+                        };
+                        match let_go {
+                            Some(line) => (true, format!("{welcomed}\n\n{line}")),
+                            None => (true, welcomed),
+                        }
+                    }
                 }
             }
             Err(why) => (false, why),

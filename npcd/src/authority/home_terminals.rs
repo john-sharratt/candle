@@ -69,19 +69,27 @@ impl Runtime {
         Ok(format!("{listed}\n{now}"))
     }
 
-    /// The terminal of `world` called `terminal`, to be connected to: its
-    /// name, for the caller to hold, and what it is with its verbs.
+    /// The terminal of `world` called `terminal`, to be connected to in place
+    /// of `was`: its name, for the caller to hold, and what it is with its
+    /// verbs.
     pub async fn home_terminal_connect(
         &self,
         world: &str,
         terminal: &str,
+        was: Option<&str>,
     ) -> Result<(String, String), String> {
         let hosted = self.home(world)?;
         let t = self.reach_terminal(&hosted, terminal).await?;
-        // Connecting to the decks brings rekordbox up.
-        let opened = match t.kind {
-            Kind::Decks => format!("\n\n{}", self.decks_connected().await),
-            _ => String::new(),
+        // Connecting to the decks brings rekordbox up and takes the stereo;
+        // connecting elsewhere lets the decks go.
+        let opened = match (&t.kind, was) {
+            (Kind::Decks, _) => format!("\n\n{}", self.decks_connected().await),
+            (_, Some(was)) => self
+                .let_go_of(&hosted, was)
+                .await
+                .map(|line| format!("\n\n{line}"))
+                .unwrap_or_default(),
+            (_, None) => String::new(),
         };
         let told = format!(
             "{}{opened}\n\n{}",
@@ -89,6 +97,13 @@ impl Runtime {
             verbs::render(&self.home_verbs(&hosted, Some(t.clone())))
         );
         Ok((t.name, told))
+    }
+
+    /// What letting go of `was` in `world` does: the stereo put back when
+    /// it is the decks; nothing to say otherwise.
+    pub async fn home_terminal_let_go(&self, world: &str, was: &str) -> Option<String> {
+        let hosted = self.home(world).ok()?;
+        self.let_go_of(&hosted, was).await
     }
 
     /// Take verb `act` with `args` on `connected` in `world` — or, connected

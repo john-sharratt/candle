@@ -1,5 +1,6 @@
 //! `home_terminal_disconnect {world}`: let go of the terminal this
-//! conversation's session is connected to.
+//! conversation's session is connected to — the decks giving the stereo
+//! back as they let go.
 
 use std::sync::Arc;
 
@@ -31,9 +32,10 @@ impl Tool for Disconnect {
     }
 
     async fn call(s: &Arc<Authored>, call: &Call<Authored>, args: &Value) -> Answer {
-        if let Err(e) = engine(s, call) {
-            return Answer::error(e);
-        }
+        let rt = match engine(s, call) {
+            Ok(rt) => rt,
+            Err(e) => return Answer::error(e),
+        };
         let world = match string(args, "world") {
             Ok(w) => w,
             Err(e) => return Answer::error(e),
@@ -41,9 +43,12 @@ impl Tool for Disconnect {
         let Some(was) = connected(call, world).map(str::to_string) else {
             return Answer::error("You are connected to nothing.");
         };
-        match hold(call, world, None) {
-            Ok(()) => Answer::ok(format!("You let go of {was}.")),
-            Err(e) => Answer::error(e),
+        if let Err(e) = hold(call, world, None) {
+            return Answer::error(e);
+        }
+        match rt.home_terminal_let_go(world, &was).await {
+            Some(line) => Answer::ok(format!("You let go of {was}.\n\n{line}")),
+            None => Answer::ok(format!("You let go of {was}.")),
         }
     }
 }

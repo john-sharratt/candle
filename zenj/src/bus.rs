@@ -1,11 +1,13 @@
 //! The house's asks over the gateway's bus (`docs/house_modes.md` §3). The
 //! mode switch asks [`TOPIC`] to open or close rekordbox, naming an `id`, and
-//! `zenj` answers on [`reply_topic`] of that id: `{ok, line}`. The lights,
+//! `zenj` answers on the topic's [`reply_topic`] of that id: `{ok, line}`. The lights,
 //! following the music (`docs/house_lights.md` §6.9), and the decks'
 //! terminal ask [`SONG_TOPIC`] what plays, and `zenj` answers at once with
 //! the music's feed — the track on air as the decks know it, the room's music
-//! as it is heard, or silence — and the decks' view beside it. It
-//! subscribes over the gateway's `/gateway/events` WebSocket as the service
+//! as it is heard, or silence — and the decks' view beside it. The decks'
+//! terminal asks [`STEREO_TOPIC`] to `take` the stereo when someone connects
+//! and to `release` it when they let go (§11.1), answered as rekordbox's
+//! asks are. It subscribes over the gateway's `/gateway/events` WebSocket as the service
 //! `zenj`, with its key. With `zenj` not running nothing is subscribed, and
 //! the gateway tells the asker at once that nothing listens — the house is
 //! never held waiting on a DJ that is not there.
@@ -25,9 +27,13 @@ use effector_bridge::show::arrange::Feed;
 
 use crate::lights::decks::DecksView;
 use crate::rekordbox::control::{Act, Rekordbox};
+use crate::stereo::run::{Ask, Stereo};
 
 /// What the house asks rekordbox on.
 pub const TOPIC: &str = "dj/rekordbox";
+
+/// What the decks' terminal asks the stereo on.
+pub const STEREO_TOPIC: &str = "dj/stereo";
 
 /// What the lights ask the music on.
 pub const SONG_TOPIC: &str = "dj/song";
@@ -50,14 +56,30 @@ pub fn music_answer(feed: &Feed, decks: &DecksView) -> Value {
 /// How long a dropped socket waits before connecting again.
 const AGAIN: Duration = Duration::from_secs(5);
 
-/// Where the answer to ask `id` is published.
-pub fn reply_topic(id: &str) -> String {
-    format!("{TOPIC}/result/{id}")
+/// Where the answer to ask `id` on `topic` is published.
+pub fn reply_topic(topic: &str, id: &str) -> String {
+    format!("{topic}/result/{id}")
 }
 
 /// The frame that subscribes to the asks.
 pub fn subscribe_frame() -> String {
-    json!({"op": "subscribe", "topics": [TOPIC, SONG_TOPIC]}).to_string()
+    json!({"op": "subscribe", "topics": [TOPIC, SONG_TOPIC, STEREO_TOPIC]}).to_string()
+}
+
+/// One ask of the stereo as a frame carried it: its id, and whether it asks
+/// `take` or `release`. `None` for a frame that is no such ask.
+pub fn stereo_asked(frame: &str) -> Option<(String, Result<Ask, String>)> {
+    let f: Value = serde_json::from_str(frame).ok()?;
+    if f["op"] != "message" || f["topic"] != STEREO_TOPIC {
+        return None;
+    }
+    let p = &f["payload"];
+    let id = p["id"].as_str().filter(|id| !id.is_empty())?.to_string();
+    let ask = p["act"]
+        .as_str()
+        .and_then(Ask::parse)
+        .ok_or_else(|| format!("`{}` is neither take nor release", p["act"]));
+    Some((id, ask))
 }
 
 /// The id of an ask on [`SONG_TOPIC`], from a frame the bus carried; `None`
@@ -97,13 +119,13 @@ pub fn asked(frame: &str) -> Option<(String, Result<Act, String>)> {
     Some((id, act))
 }
 
-/// The frame answering ask `id` with `done`.
-pub fn answer_frame(id: &str, done: &Result<String, String>) -> String {
+/// The frame answering ask `id` on `topic` with `done`.
+pub fn answer_frame(topic: &str, id: &str, done: &Result<String, String>) -> String {
     let payload = match done {
         Ok(line) => json!({"ok": true, "line": line}),
         Err(why) => json!({"ok": false, "line": why}),
     };
-    json!({"op": "publish", "topic": reply_topic(id), "payload": payload}).to_string()
+    json!({"op": "publish", "topic": reply_topic(topic, id), "payload": payload}).to_string()
 }
 
 /// Where the bus is, and how `zenj` is admitted to it.
@@ -134,16 +156,21 @@ impl Bus {
 
     /// Answer the house's asks for as long as `zenj` runs, connecting again
     /// whenever the socket drops.
-    pub async fn serve(self, rekordbox: Arc<Rekordbox>, music: Music) {
+    pub async fn serve(self, rekordbox: Arc<Rekordbox>, stereo: Option<Arc<Stereo>>, music: Music) {
         loop {
-            if let Err(e) = self.once(&rekordbox, &music).await {
+            if let Err(e) = self.once(&rekordbox, &stereo, &music).await {
                 tracing::warn!("bus: {e}; connecting again in {} s", AGAIN.as_secs());
             }
             tokio::time::sleep(AGAIN).await;
         }
     }
 
-    async fn once(&self, rekordbox: &Arc<Rekordbox>, music: &Music) -> Result<(), String> {
+    async fn once(
+        &self,
+        rekordbox: &Arc<Rekordbox>,
+        stereo: &Option<Arc<Stereo>>,
+        music: &Music,
+    ) -> Result<(), String> {
         let mut req = self
             .url
             .as_str()
@@ -179,6 +206,20 @@ impl Bus {
                             up.send(Message::Text(frame)).await.map_err(|e| e.to_string())?;
                             continue;
                         }
+                        if let Some((id, ask)) = stereo_asked(&text) {
+                            let (stereo, answers) = (stereo.clone(), answers.clone());
+                            tokio::spawn(async move {
+                                let done = match (ask, stereo) {
+                                    (Ok(ask), Some(stereo)) => stereo.ask(ask).await,
+                                    (Ok(_), None) => {
+                                        Err("ZenJ holds no stereo: its config named none it could use".into())
+                                    }
+                                    (Err(why), _) => Err(why),
+                                };
+                                let _ = answers.send(answer_frame(STEREO_TOPIC, &id, &done)).await;
+                            });
+                            continue;
+                        }
                         let Some((id, act)) = asked(&text) else { continue };
                         let (rekordbox, answers) = (rekordbox.clone(), answers.clone());
                         tokio::spawn(async move {
@@ -186,7 +227,7 @@ impl Bus {
                                 Ok(act) => rekordbox.act(act).await,
                                 Err(why) => Err(why),
                             };
-                            let _ = answers.send(answer_frame(&id, &done)).await;
+                            let _ = answers.send(answer_frame(TOPIC, &id, &done)).await;
                         });
                     }
                     Some(Ok(Message::Close(_))) | None => return Err("the socket closed".into()),
@@ -243,16 +284,48 @@ mod tests {
     #[test]
     fn an_answer_is_published_on_the_asks_reply_topic() {
         assert_eq!(
-            answer_frame("01J", &Ok("rekordbox is open".into())),
+            answer_frame(TOPIC, "01J", &Ok("rekordbox is open".into())),
             r#"{"op":"publish","topic":"dj/rekordbox/result/01J","payload":{"ok":true,"line":"rekordbox is open"}}"#
         );
         assert_eq!(
-            answer_frame("01J", &Err("no".into())),
+            answer_frame(TOPIC, "01J", &Err("no".into())),
             r#"{"op":"publish","topic":"dj/rekordbox/result/01J","payload":{"ok":false,"line":"no"}}"#
         );
         assert_eq!(
+            answer_frame(STEREO_TOPIC, "9", &Ok("taken".into())),
+            r#"{"op":"publish","topic":"dj/stereo/result/9","payload":{"ok":true,"line":"taken"}}"#
+        );
+        assert_eq!(
             subscribe_frame(),
-            r#"{"op":"subscribe","topics":["dj/rekordbox","dj/song"]}"#
+            r#"{"op":"subscribe","topics":["dj/rekordbox","dj/song","dj/stereo"]}"#
+        );
+    }
+
+    /// **The stereo is asked to be taken or released**, by an ask with an id
+    /// on its own topic; an ask on rekordbox's topic is not one.
+    #[test]
+    fn a_stereo_ask_is_take_or_release() {
+        let frame = |topic: &str, payload: Value| {
+            json!({"op": "message", "topic": topic, "payload": payload}).to_string()
+        };
+        assert_eq!(
+            stereo_asked(&frame(STEREO_TOPIC, json!({"id": "1", "act": "take"}))),
+            Some(("1".into(), Ok(Ask::Take)))
+        );
+        assert_eq!(
+            stereo_asked(&frame(STEREO_TOPIC, json!({"id": "2", "act": "release"}))),
+            Some(("2".into(), Ok(Ask::Release)))
+        );
+        assert_eq!(
+            stereo_asked(&frame(STEREO_TOPIC, json!({"id": "3", "act": "open"}))),
+            Some((
+                "3".into(),
+                Err("`\"open\"` is neither take nor release".into())
+            ))
+        );
+        assert_eq!(
+            stereo_asked(&frame(TOPIC, json!({"id": "4", "act": "take"}))),
+            None
         );
     }
 

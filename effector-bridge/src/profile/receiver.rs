@@ -265,6 +265,26 @@ pub fn input_name(source: &str) -> Option<String> {
     parse_input(&format!("SLI{code}"))
 }
 
+/// A volume in decibels as an act carries it: a number, or a string that
+/// reads as one — a mind's acts carry every number as a string.
+pub fn db_of(v: &Value) -> Option<f64> {
+    v.as_f64()
+        .or_else(|| v.as_str().and_then(|s| s.trim().parse().ok()))
+        .filter(|db: &f64| db.is_finite())
+}
+
+/// The code of the input a status shows as `shown` — `CD` → `23`, a raw
+/// `input 2C` → `2C` — so an input read can be set back.
+pub fn input_code(shown: &str) -> Option<String> {
+    if let Some(raw) = shown.strip_prefix("input ").filter(|c| is_hex2(c)) {
+        return Some(raw.to_ascii_uppercase());
+    }
+    INPUT_NAMES
+        .iter()
+        .find(|(_, n)| n.eq_ignore_ascii_case(shown))
+        .map(|(c, _)| c.to_string())
+}
+
 /// The listening mode an `LMD**` message reports, by name when known, else raw.
 pub fn parse_mode(msg: &str) -> Option<String> {
     let code = msg.trim().strip_prefix("LMD")?;
@@ -538,7 +558,7 @@ pub async fn work(
         "volume" => {
             let db = args
                 .get("db")
-                .and_then(Value::as_f64)
+                .and_then(db_of)
                 .ok_or_else(|| anyhow!("Say the volume in dB as the display shows it, as -30."))?;
             r.set_volume(Level::of_db(db as f32)).await?.line(name)
         }
@@ -617,7 +637,36 @@ pub async fn work(
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+
+    /// **A volume is read as a number or as a string of one**; anything
+    /// else is no volume.
+    #[test]
+    fn a_volume_is_a_number_or_a_string_of_one() {
+        assert_eq!(db_of(&json!(-30)), Some(-30.0));
+        assert_eq!(db_of(&json!(-35.5)), Some(-35.5));
+        assert_eq!(db_of(&json!(" -20 ")), Some(-20.0));
+        assert_eq!(db_of(&json!("loud")), None);
+        assert_eq!(db_of(&json!("NaN")), None);
+        assert_eq!(db_of(&json!(true)), None);
+    }
+
+    /// **An input read is set back by its code**: a name the status shows
+    /// to its code, a raw code as itself, and a name no input has to none.
+    #[test]
+    fn an_input_read_is_set_back_by_its_code() {
+        assert_eq!(input_code("CD"), Some("23".into()));
+        assert_eq!(input_code("Network"), Some("2B".into()));
+        assert_eq!(input_code("input 2c"), Some("2C".into()));
+        assert_eq!(input_code("input zz"), None);
+        assert_eq!(input_code("Gramophone"), None);
+        for code in ["00", "10", "23", "2E"] {
+            let shown = parse_input(&format!("SLI{code}")).unwrap();
+            assert_eq!(input_code(&shown), Some(code.to_string()), "{shown}");
+        }
+    }
 
     /// **The volume is the display's decibels in half steps**: the VSX-935
     /// answered `MVL68` showing −30.0, so −20 is `7C` and −40 `54`; a level

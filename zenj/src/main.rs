@@ -21,7 +21,7 @@
 //! | `zenj offsets probe <global> [hops…] --press <control>` | what moves in an object as a control is pressed |
 //! | `zenj browser --press <controls>` | the browser and the display data's texts, after each press |
 //! | `zenj browse <steps…>` | songs loaded to decks by the browse keys alone, steered by memory |
-//! | `zenj stereo` | every receiver on the network, and the house's stereo read beside its volume plan |
+//! | `zenj stereo` | every UPnP device on the network, and the house's stereo read beside the plan the decks would make |
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -112,7 +112,7 @@ use zenj::room::capture;
 use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::{Screens, Shared};
 use zenj::spotify::{Decks, Spotify, Watch};
-use zenj::stereo;
+use zenj::stereo::run::{say, Stereo};
 use zenj::tidal::decks::Decks as TidalDecks;
 use zenj::tidal::Tidal;
 use zenj::tools::{screen, Dj};
@@ -180,8 +180,8 @@ enum Cmd {
     /// key (`back`, `forward`, `up`, `down`), or a song loaded to a deck,
     /// `<deck>=<source>/<playlist>/<song>` — `2=Spotify/NYE 2027/Rihanna`.
     Browse { steps: Vec<String> },
-    /// Every receiver answering discovery, and the house's stereo read with
-    /// the volume plan beside it; nothing is moved.
+    /// Every UPnP device on the network, and the house's stereo read with
+    /// the volume plan the decks would make taking it now; nothing is moved.
     Stereo,
 }
 
@@ -346,7 +346,7 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Browser { press, times, tree }) => browser_watch(&config, &press, times, tree),
         Some(Cmd::Browse { steps }) => browse(&config, &steps),
         Some(Cmd::Stereo) => {
-            let said = runtime()?.block_on(stereo::run::say(&config.stereo, config.night));
+            let said = runtime()?.block_on(say(&config.stereo));
             println!("{}", said.map_err(|e| anyhow!(e))?);
             Ok(())
         }
@@ -1777,6 +1777,25 @@ async fn serve(
     let inventory = Arc::new(Mutex::new(
         Inventory::load(&config.inventory_path()).map_err(|e| anyhow!(e))?,
     ));
+    // The house's stereo: held for the decks while someone is connected to
+    // the decks' terminal, asked over the bus.
+    let stereo_said: Arc<ArcSwap<Option<String>>> = Arc::new(ArcSwap::from_pointee(None));
+    let stereo = match Stereo::new(
+        config.stereo.clone(),
+        live.clone(),
+        commands.clone(),
+        stereo_said.clone(),
+    ) {
+        Ok(s) => {
+            let s = Arc::new(s);
+            tokio::spawn(s.clone().run());
+            Some(s)
+        }
+        Err(e) => {
+            events.push(Kind::Fault, format!("the stereo is not held: {e}"));
+            None
+        }
+    };
     let brain = Brain {
         night,
         snapshot,
@@ -1831,7 +1850,7 @@ async fn serve(
     match fs::read_to_string(&config.zen.key_file) {
         Ok(key) => {
             let bus = Bus::at(&config.zen.gateway, &config.zen.host, key.trim());
-            tokio::spawn(bus.serve(rekordbox.clone(), music));
+            tokio::spawn(bus.serve(rekordbox.clone(), stereo, music));
         }
         Err(e) => {
             events.push(
@@ -1904,18 +1923,6 @@ async fn serve(
                 Kind::Fault,
                 "requests from the phones are not read: no Spotify sign-in or no requests playlist",
             );
-        }
-    }
-
-    // The house's stereo: woken and ridden along the night's volume plan.
-    let stereo_said: Arc<ArcSwap<Option<String>>> = Arc::new(ArcSwap::from_pointee(None));
-    match config.stereo.rider(config.night) {
-        Ok(rider) => {
-            let run = stereo::run::run(config.stereo.clone(), rider, stereo_said.clone());
-            tokio::spawn(run);
-        }
-        Err(e) => {
-            events.push(Kind::Fault, format!("the stereo is not ridden: {e}"));
         }
     }
 

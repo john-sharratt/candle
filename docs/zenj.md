@@ -1000,36 +1000,53 @@ own address on each house subnet, and the UPnP description each device serves
 (`effector_bridge::proto::ssdp`, shared with the house's survey). The VSX-935 serves
 `<manufacturer>Pioneer</manufacturer><modelName>VSX-935</modelName>` and calls itself "Living
 Room speaker". It does not answer eISCP's own discovery question (`!xECNQSTN`), over UDP or TCP
-(2026-12-03). An address the router changes is followed. The stereo is read every 30 s.
+(2026-12-03). An address the router changes is followed.
 
 **The volume is the display's decibels.** The receiver steps its master volume in half decibels,
 `MVL00`–`MVLC8`, and its display shows a step as `steps / 2 − 82`. It answered `MVL68` while it
 showed −30.0 (2026-12-03). The house's levels are −30 normal and −20 loud.
 
-**The plan** (`stereo.volume` in `zenj.yaml`) is levels against the clock, like the energy
-curve, in straight lines between points and held past the last:
+**The decks hold the stereo while someone is connected to their terminal** (`stereo::hold`).
+npcd's decks terminal asks ZenJ on the bus topic `dj/stereo` — `take` when a mind or a person
+connects, `release` when they disconnect or connect to another terminal — answered `{ok, line}`
+as rekordbox's asks are:
+
+- **Taken**, the stereo is remembered as it stood (on or in standby, its input, its volume) and
+  put on, on CD, at `stereo.start_db`, −30. The volume plan is made then, beginning at that
+  moment at −30.
+- **Checked every minute.** While the decks play, the volume is set to the plan's level.
+- **A hand on the volume moves the plan's start.** A volume that is not the one ZenJ last set
+  was turned by someone: the plan is made again from that level, now, to the same turns still
+  ahead.
+- **Another source ends the hold.** A stereo found off CD had its source changed by a person:
+  every deck that plays is stopped, the remembered volume is put back on the source they chose,
+  and the decks hold the stereo no longer. A stereo put in standby ends the hold with nothing
+  moved.
+- **Let go**, the stereo is put back as it was: its input, its volume, and standby if it was in
+  standby.
+
+The hold is one, whoever connects: a second connection keeps what the first remembered, and any
+connection's letting go puts the stereo back.
+
+**The plan's turns** (`stereo.volume` in `zenj.yaml`) are levels against the clock, like the
+energy curve. From the moment of taking, the level runs in straight lines to each turn still
+ahead and holds past the last; a night whose last turn has passed gives way to the next:
 
 | When | Level |
 |---|---|
-| 14:00, the set's start | −30: the stereo switched on and to CD |
+| taken | −30, `start_db` |
 | 20:00, the doors | −30 |
 | 00:00 | −20, crept up to from the doors |
 | 01:00 | −20 |
 | 02:00 | −40, eased down to from one, then held |
 
-Each look moves the volume at most one half step toward the plan, so the room hears a creep,
-never a jump. The stereo is switched on and to its input once, when the plan begins (or when ZenJ
-starts inside it). After that, a stereo put back in standby or onto another input is left as a
-person left it.
-
-**A person's hand wins.** A volume that is not the one ZenJ last set was turned by someone. It is
-left alone until the plan's next point, then ridden on from where the hand left it; past the last
-point, it is left for the night. `zenj_now` says the stereo, the plan's level and any hand.
-`zenj stereo` prints every receiver answering discovery and the stereo read beside the plan,
-moving nothing.
+`zenj_now` says the stereo, the hold and the plan, and what the stereo goes back to. `zenj
+stereo` prints every UPnP device on the network, the stereo read, and the plan the decks would
+make taking it now, moving nothing.
 
 The house's Party mode also switches the stereo on and to CD (`house/moon.yaml`, in the private
-mind). Its receiver verbs take the same decibels: `receiver_volume {db: -30}`.
+mind). Its receiver verbs take the same decibels: `receiver_volume {db: "-30"}` — a string, as every number a mind's act carries is, read as a
+number by the bridge.
 
 ## 12. Spikes, in order
 

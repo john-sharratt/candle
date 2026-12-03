@@ -1,14 +1,17 @@
-//! The house's stereo, which the FLX4's master plays through (§11.1): ZenJ
-//! switches it on and to its input when the night's volume plan begins, and
-//! rides its volume along the plan, a half-decibel step at a time, leaving
-//! it to a person's hand whenever one turns it.
+//! The house's stereo, which the FLX4's master plays through (§11.1). The
+//! decks hold it while someone is connected to the decks' terminal: taken,
+//! it is remembered as it stood and put on CD at −30 dB, and a volume plan
+//! begins that creeps toward midnight's −20 and eases down after one; every
+//! minute it is checked, its volume following the plan while the decks
+//! play; let go, it is put back as it was. A person's hand wins — a volume
+//! turned moves the plan's start to it, a source chosen stops the decks.
 //!
 //! | Module | What |
 //! |---|---|
 //! | [`plan`] | The night's volume against the clock, in the display's decibels |
-//! | [`ride`] | What to do to the stereo now, from what it says and the plan |
-//! | [`run`] | The stereo found on the network, read and ridden every half minute |
+//! | [`hold`] | The decks' hold on the stereo: what to do at each step, from what it says |
+//! | [`run`] | The stereo found on the network, taken, checked every minute and let go |
 
+pub mod hold;
 pub mod plan;
-pub mod ride;
 pub mod run;

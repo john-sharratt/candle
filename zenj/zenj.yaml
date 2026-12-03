@@ -90,15 +90,16 @@ midi:
 audio_device: DDJ-FLX4
 
 # The house's stereo, the FLX4's master cabled to its CD input (§11.1): found
-# on the network by its model, switched on and to CD when the plan begins
-# with the set, its volume ridden in the display's decibels — −30 the
-# house's normal through the afternoon, creeping louder from the doors to
-# −20 by midnight, held an hour, eased to −40 by two.
+# on the network by its model, taken when someone connects to the decks'
+# terminal — remembered as it stood, put on CD at start_db — and its volume
+# planned from then in the display's decibels: −30 the house's normal until
+# the doors, creeping louder to −20 by midnight, held an hour, eased to −40
+# by two. Let go, it is put back as it was.
 stereo:
   model: VSX-935
   input: cd
+  start_db: -30
   volume:
-    - {at: "14:00", db: -30}
     - {at: "20:00", db: -30}
     - {at: "00:00", db: -20}
     - {at: "01:00", db: -20}

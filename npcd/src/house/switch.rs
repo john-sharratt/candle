@@ -27,6 +27,10 @@ use crate::world::Hosted;
 /// What the house asks rekordbox on: `zenj`'s, on BlackWorld.
 pub const DECKS_TOPIC: &str = "dj/rekordbox";
 
+/// What the decks' terminal asks the stereo on: `zenj`'s, which takes it
+/// for the decks and lets it go.
+pub const STEREO_TOPIC: &str = "dj/stereo";
+
 /// How long the decks are waited for: inside the bus's own 30 s.
 pub const DECKS_WAIT: Duration = Duration::from_secs(28);
 
@@ -41,8 +45,9 @@ pub enum Decks {
     Unreached(String),
 }
 
-/// What `zenj`'s answer, or its absence, comes to.
-pub fn decks_heard(answer: Result<Value, Unasked>) -> Decks {
+/// What `zenj`'s answer, or its absence, comes to — asked of `what`,
+/// `rekordbox` or `the stereo`.
+pub fn decks_heard(answer: Result<Value, Unasked>, what: &str) -> Decks {
     match answer {
         Ok(v) => {
             let line = v["line"].as_str().unwrap_or("").to_string();
@@ -51,9 +56,9 @@ pub fn decks_heard(answer: Result<Value, Unasked>) -> Decks {
                 _ => Decks::Refused(line),
             }
         }
-        Err(Unasked::NoSubscriber) => {
-            Decks::Unreached("zenj is not running on BlackWorld, so rekordbox was not asked".into())
-        }
+        Err(Unasked::NoSubscriber) => Decks::Unreached(format!(
+            "zenj is not running on BlackWorld, so {what} was not asked"
+        )),
         Err(Unasked::Timeout) => Decks::Unreached("zenj did not answer in time".into()),
         Err(Unasked::Failed(why)) => Decks::Unreached(format!("zenj could not be asked: {why}")),
     }
@@ -67,15 +72,27 @@ pub fn decks_act(mode: Mode) -> &'static str {
     }
 }
 
-/// Ask `zenj`, through `member`'s gateways, to open or close rekordbox.
-pub async fn ask_decks(member: Option<Arc<AppMember>>, act: &str) -> Decks {
+/// Ask `zenj`, through `member`'s gateways, `act` on `topic` — about
+/// `what`.
+async fn ask_zenj(member: Option<Arc<AppMember>>, topic: &str, act: &str, what: &str) -> Decks {
     let Some(member) = member else {
         return Decks::Unreached("this member is in no cluster, so zenj cannot be asked".into());
     };
     let id = format!("{:x}", now_ms());
-    let reply = format!("{DECKS_TOPIC}/result/{id}");
+    let reply = format!("{topic}/result/{id}");
     let payload = json!({"id": id, "act": act});
-    decks_heard(ask(&member, DECKS_TOPIC, payload, &reply, DECKS_WAIT).await)
+    decks_heard(ask(&member, topic, payload, &reply, DECKS_WAIT).await, what)
+}
+
+/// Ask `zenj`, through `member`'s gateways, to open or close rekordbox.
+pub async fn ask_decks(member: Option<Arc<AppMember>>, act: &str) -> Decks {
+    ask_zenj(member, DECKS_TOPIC, act, "rekordbox").await
+}
+
+/// Ask `zenj`, through `member`'s gateways, to `take` the stereo for the
+/// decks or `release` it.
+pub async fn ask_stereo(member: Option<Arc<AppMember>>, act: &str) -> Decks {
+    ask_zenj(member, STEREO_TOPIC, act, "the stereo").await
 }
 
 /// The bridge act a step is, on the device `device` of `profile`: its tool
@@ -223,21 +240,33 @@ mod tests {
     #[test]
     fn zenjs_answer_reads_as_what_became_of_the_decks() {
         assert_eq!(
-            decks_heard(Ok(json!({"ok": true, "line": "rekordbox is open"}))),
+            decks_heard(
+                Ok(json!({"ok": true, "line": "rekordbox is open"})),
+                "rekordbox"
+            ),
             Decks::Done("rekordbox is open".into())
         );
         assert_eq!(
-            decks_heard(Ok(json!({"ok": false, "line": "a deck is playing"}))),
+            decks_heard(
+                Ok(json!({"ok": false, "line": "a deck is playing"})),
+                "rekordbox"
+            ),
             Decks::Refused("a deck is playing".into())
         );
         assert_eq!(
-            decks_heard(Err(Unasked::NoSubscriber)),
+            decks_heard(Err(Unasked::NoSubscriber), "rekordbox"),
             Decks::Unreached(
                 "zenj is not running on BlackWorld, so rekordbox was not asked".into()
             )
         );
         assert_eq!(
-            decks_heard(Err(Unasked::Timeout)),
+            decks_heard(Err(Unasked::NoSubscriber), "the stereo"),
+            Decks::Unreached(
+                "zenj is not running on BlackWorld, so the stereo was not asked".into()
+            )
+        );
+        assert_eq!(
+            decks_heard(Err(Unasked::Timeout), "rekordbox"),
             Decks::Unreached("zenj did not answer in time".into())
         );
     }

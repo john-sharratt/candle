@@ -254,6 +254,7 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stereo::plan::Plan;
 
     /// **BlackWorld's file reads**: its shares add up, midnight is the new
     /// year's, its maps and offsets are the shipped ones.
@@ -294,21 +295,27 @@ mod tests {
             c.state.join("nights").join("2026-12-31.jsonl")
         );
         assert!(!c.midi.combos.zenj.is_empty() && !c.midi.combos.assist.is_empty());
-        // The stereo's plan: −30 at the doors, −20 at midnight, −40 by two.
-        let plan = c.stereo.rider(c.night).unwrap();
-        let level = |h, m| {
+        // The stereo's plan, taken by the decks at 20:00 on the night: −30
+        // at the doors, −20 at midnight, −40 by two.
+        let at = |h, m| {
             let day = if h >= 12 {
                 c.night
             } else {
                 c.night.succ_opt().unwrap()
             };
-            let t = Local
+            Local
                 .from_local_datetime(&day.and_hms_opt(h, m, 0).unwrap())
                 .earliest()
-                .unwrap();
-            plan.plan().level(t).db()
+                .unwrap()
         };
+        let doors = at(20, 0);
+        let plan = Plan::tonight(doors, &c.stereo.volume)
+            .unwrap()
+            .anchored(doors, c.stereo.start_db)
+            .unwrap();
+        let level = |h, m| plan.level(at(h, m)).db();
         assert_eq!(c.stereo.model, "VSX-935");
+        assert_eq!(c.stereo.input().unwrap().1, "CD");
         assert_eq!(
             [level(20, 0), level(0, 0), level(1, 0), level(2, 0)],
             [-30.0, -20.0, -20.0, -40.0]
