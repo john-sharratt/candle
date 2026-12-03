@@ -636,6 +636,17 @@ pub fn section_rows(section: &[u8]) -> Result<usize> {
     Ok(page_header(section)?.0)
 }
 
+/// The tokens a layer's section's completed rows cover at `ratio`, from its
+/// header alone — the width the page is placed at, so the distance it moves
+/// the index past where it opens.
+pub fn section_tokens(section: &[u8], ratio: usize) -> Result<usize> {
+    let (rows, _, last_cells, _) = page_header(section)?;
+    Ok(match rows {
+        0 => 0,
+        r => (r - 1) * ratio + last_cells,
+    })
+}
+
 /// A layer's completed rows and its open block: `rows, dim, last_cells, n_open`
 /// as little-endian `u32`, then the codes `[rows, dim]`, the scales
 /// `[rows, blocks(dim)]` as little-endian `f16` bits, and the open block as
@@ -861,7 +872,21 @@ pub fn migrate_aux(blob: &[u8]) -> Result<AuxMigration> {
 mod page_planes_tests {
     use super::super::index_keys::scale_bytes;
     use super::super::key_q8::Q8Keys;
-    use super::{decode_page, encode_page, page_planes, SealedIndex};
+    use super::{decode_page, encode_page, page_planes, section_tokens, SealedIndex};
+
+    /// **A section's width is its header's**: three rows of 4 with a last row
+    /// of 1 cover 9 tokens, the open rows past them none; no rows cover none.
+    #[test]
+    fn a_sections_width_is_read_from_its_header() {
+        let mut header = Vec::new();
+        for w in [3u32, 64, 1, 2] {
+            header.extend_from_slice(&w.to_le_bytes());
+        }
+        assert_eq!(section_tokens(&header, 4).unwrap(), 9);
+        let empty = [0u8; 16];
+        assert_eq!(section_tokens(&empty, 4).unwrap(), 0);
+        assert!(section_tokens(&header[..12], 4).is_err());
+    }
 
     /// **The planes read in place are the bytes a decode copies out**: the
     /// codes as they are, the scales as their little-endian bytes, the same

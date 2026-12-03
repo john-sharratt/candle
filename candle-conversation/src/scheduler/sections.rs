@@ -193,6 +193,14 @@ impl Scheduler {
     /// placed here it would end `cut_from - tokens` past the K/V, and every
     /// query after it would land in a hole the index made and the K/V did not.
     ///
+    /// **So is a section whose page is another width than its K/V.** The page
+    /// moves each layer's index by the tokens its headers say it covers, and
+    /// those must be the `tokens` borrowed, or every query past the section is
+    /// off its K/V by the difference — the folders sealed behind one such
+    /// section failed every pass, 5 positions short. Returns `true` for it: the
+    /// section's record is wrong, so the caller ends its generation and the
+    /// next request ingests it fresh.
+    ///
     /// The page is keyed by the section's content address, `stream`, which the
     /// caller resolves from the substrate read it already holds. **This takes no
     /// lock of its own:** the caller walks the prefix under one read guard, and a
@@ -207,7 +215,8 @@ impl Scheduler {
         stream: Option<StreamId>,
         tokens: usize,
         cut_from: Option<usize>,
-    ) {
+    ) -> bool {
+        let mut misfit = false;
         let refused = match (
             cut_from,
             stream.and_then(|s| self.section_positional.get(s)),
@@ -216,15 +225,25 @@ impl Scheduler {
                 "was borrowed cut, {tokens} of the {sealed} token(s) its page describes"
             )),
             (Some(_), _) => None,
-            (None, Some(page)) => {
-                match self
-                    .model
-                    .push_positional_state(seq.0, page.bytes(), &page.whole_key())
-                {
-                    Ok(_) => None,
-                    Err(e) => Some(format!("index page refused: {e}")),
+            (None, Some(page)) => match self.model.positional_page_tokens(page.bytes()) {
+                Ok(widths) if widths.iter().any(|&w| w != tokens) => {
+                    misfit = true;
+                    Some(format!(
+                        "has a page covering {widths:?} token(s) a layer against the \
+                         {tokens} its K/V holds; its generation ends"
+                    ))
                 }
-            }
+                Ok(_) => {
+                    match self
+                        .model
+                        .push_positional_state(seq.0, page.bytes(), &page.whole_key())
+                    {
+                        Ok(_) => None,
+                        Err(e) => Some(format!("index page refused: {e}")),
+                    }
+                }
+                Err(e) => Some(format!("index page unreadable: {e}")),
+            },
             (None, None) if self.model.carries_positional_state() => {
                 Some("has no index page".to_string())
             }
@@ -238,6 +257,7 @@ impl Scheduler {
                 advanced.is_ok()
             );
         }
+        misfit
     }
 
     /// CPU-only setup for a section ingest: truncate slot, inject prefix,
@@ -383,7 +403,7 @@ impl Scheduler {
                 let mut run = PrefixRun::new(n_layers);
                 // Prefix sections whose stored layers disagree, retired below
                 // once the read guard is gone — retiring takes the write lock.
-                let mut skewed: Vec<(SectionId, StreamId)> = Vec::new();
+                let mut skewed: Vec<(SectionId, StreamId, &str)> = Vec::new();
                 {
                     let view = conversation.read();
                     for &item in prefix {
@@ -443,26 +463,38 @@ impl Scheduler {
                                  different token windows; borrowing their common prefix and \
                                  ending its generation so the next request prefills it fresh"
                             );
-                            skewed.push((prefix_id, stream));
+                            skewed.push((
+                                prefix_id,
+                                stream,
+                                "layers sealed with different token windows",
+                            ));
                         }
                         run.push(source);
                         // The one thing borrowing the chunks does not bring
                         // along. Pushed in prefix order, so the pages sit at
                         // the positions their K/V does.
-                        self.push_prefix_section_index(
+                        let misfit = self.push_prefix_section_index(
                             sequence_id,
                             prefix_id,
                             view.section_stream(prefix_id),
                             source[0].token_count,
                             lost.then_some(stored_tokens),
                         );
+                        if let Some(stream) = misfit
+                            .then(|| view.section_stream(prefix_id))
+                            .flatten()
+                            .filter(|s| !view.is_section_tombstoned(*s))
+                        {
+                            skewed.push((
+                                prefix_id,
+                                stream,
+                                "index page sealed over another width than its K/V",
+                            ));
+                        }
                     }
                 }
-                for (section, stream) in skewed {
-                    if let Err(e) = conversation.retire_section_generation(
-                        stream,
-                        "layers sealed with different token windows",
-                    ) {
+                for (section, stream, why) in skewed {
+                    if let Err(e) = conversation.retire_section_generation(stream, why) {
                         tracing::warn!(
                             "prepare_section_ingest: prefix section {} could not be retired: {e}",
                             section.raw()

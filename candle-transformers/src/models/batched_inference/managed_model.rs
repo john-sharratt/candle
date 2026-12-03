@@ -1106,6 +1106,15 @@ pub trait ManagedBatchedModel {
         Ok(0)
     }
 
+    /// The tokens `page` covers at each layer it indexes — how far
+    /// [`Self::push_positional_state`] moves that layer's index. A page pushed
+    /// beside K/V of another width puts every later query off its K/V, so a
+    /// caller holding the K/V's width checks it against these first. Empty for
+    /// a model that carries no per-position state.
+    fn positional_page_tokens(&self, _page: &[u8]) -> Result<Vec<usize>> {
+        Ok(Vec::new())
+    }
+
     /// Device bytes a creep residual for `rows` holds while its sweep runs —
     /// what [`Self::claim_residual`] claims for them. Admission prices a
     /// prefill's rows at this as well as at their tier, because the residual is

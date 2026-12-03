@@ -613,6 +613,19 @@ impl Qwen4ExpBatched {
         Ok(bytes)
     }
 
+    /// The tokens `blob`'s page covers at each selecting KV layer, read from
+    /// its headers: how far pushing it moves each layer's index.
+    pub fn positional_page_tokens(&self, blob: &[u8]) -> Result<Vec<usize>> {
+        let ratios = self.attention_ratios();
+        let (_, sections) = paged_index::aux_parts(blob)?;
+        ratios
+            .iter()
+            .zip(sections)
+            .filter(|(&ratio, _)| ratio > 0)
+            .map(|(&ratio, section)| paged_index::section_tokens(section, ratio))
+            .collect()
+    }
+
     /// Hold each `(blob, key)`'s pages at the sampled layers in `seq`'s pool —
     /// pieces the pool admits with no K/V in the slot
     /// (`docs/hit_driven_projection.md` §7.2) — every missing page of all of

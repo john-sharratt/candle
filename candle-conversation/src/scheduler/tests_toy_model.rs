@@ -450,6 +450,20 @@ pub(super) mod tests {
             Ok(true)
         }
 
+        /// A toy page names its width as a trailing `#<tokens>`; one that
+        /// names none reports none, so it fits any K/V.
+        fn positional_page_tokens(&self, page: &[u8]) -> candle::Result<Vec<usize>> {
+            if !page.starts_with(TOY_PAGE) {
+                candle::bail!("toy page: a format this double does not read");
+            }
+            let text = String::from_utf8_lossy(page);
+            Ok(text
+                .rsplit_once('#')
+                .and_then(|(_, w)| w.parse().ok())
+                .into_iter()
+                .collect())
+        }
+
         fn push_positional_gap(&self, seq: usize, tokens: usize) -> candle::Result<()> {
             let mut pushed = self.probe.pushed.lock().unwrap();
             pushed.entry(seq).or_default().push(Pushed::Gap(tokens));

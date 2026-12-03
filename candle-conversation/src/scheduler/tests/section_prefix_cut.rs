@@ -1,5 +1,5 @@
-//! **A prefix section borrowed cut goes in as a gap of the tokens borrowed, not
-//! under its page.**
+//! **A prefix section borrowed cut, or whose page is another width than its
+//! K/V, goes in as a gap of the tokens borrowed, not under its page.**
 //!
 //! A section whose layers were sealed over different windows is borrowed as
 //! their common prefix. Its page describes the sealed window, so pushed beside
@@ -56,16 +56,20 @@ fn pushed(probe: &RecurrentProbe, seq: SequenceId) -> Vec<Pushed> {
 fn a_prefix_section_borrowed_cut_is_a_gap_of_the_tokens_borrowed() {
     let (mut scheduler, _tx, probe) = make_test_scheduler_recurrent();
     let (section, stream) = (SectionId::new(4), StreamId(14));
-    let page = [TOY_PAGE, b"-sealed-over-45"].concat();
+    let page = [TOY_PAGE, b"-sealed#45"].concat();
     let seq = with_page(&mut scheduler, section, stream, &page);
 
     // Sealed over 45, borrowed as the 40 every layer agrees on.
-    scheduler.push_prefix_section_index(seq, section, Some(stream), 40, Some(45));
+    let misfit = scheduler.push_prefix_section_index(seq, section, Some(stream), 40, Some(45));
 
     assert_eq!(
         pushed(&probe, seq),
         vec![Pushed::Gap(40)],
         "the index steps over exactly the K/V borrowed, not the page's 45"
+    );
+    assert!(
+        !misfit,
+        "the cut is retired by the caller on its own account"
     );
 }
 
@@ -74,10 +78,27 @@ fn a_prefix_section_borrowed_cut_is_a_gap_of_the_tokens_borrowed() {
 fn a_prefix_section_borrowed_whole_is_pushed_under_its_page() {
     let (mut scheduler, _tx, probe) = make_test_scheduler_recurrent();
     let (section, stream) = (SectionId::new(5), StreamId(15));
-    let page = [TOY_PAGE, b"-sealed-over-45"].concat();
+    let page = [TOY_PAGE, b"-sealed#45"].concat();
     let seq = with_page(&mut scheduler, section, stream, &page);
 
-    scheduler.push_prefix_section_index(seq, section, Some(stream), 45, None);
+    let misfit = scheduler.push_prefix_section_index(seq, section, Some(stream), 45, None);
 
     assert_eq!(pushed(&probe, seq), vec![Pushed::Page(page)]);
+    assert!(!misfit);
+}
+
+/// **A page wider than the K/V it is borrowed with is a gap, and the section's
+/// record is reported wrong**: a 45-token page beside 40 tokens of K/V would
+/// end the index 5 past the K/V — the hole every folder behind it queried.
+#[test]
+fn a_page_of_another_width_than_its_kv_is_a_gap_and_a_misfit() {
+    let (mut scheduler, _tx, probe) = make_test_scheduler_recurrent();
+    let (section, stream) = (SectionId::new(6), StreamId(16));
+    let page = [TOY_PAGE, b"-sealed#45"].concat();
+    let seq = with_page(&mut scheduler, section, stream, &page);
+
+    let misfit = scheduler.push_prefix_section_index(seq, section, Some(stream), 40, None);
+
+    assert_eq!(pushed(&probe, seq), vec![Pushed::Gap(40)]);
+    assert!(misfit, "its generation is for the caller to end");
 }
