@@ -399,6 +399,11 @@ impl RegionPool {
         self.recent_tiers.iter().copied().max().unwrap_or(0)
     }
 
+    /// The tier the last forward placed.
+    pub(super) fn last_tier_bytes(&self) -> usize {
+        self.recent_tiers[(self.recent_at + RECENT_FORWARDS - 1) % RECENT_FORWARDS]
+    }
+
     /// Regions that are unowned but sit above the ceiling, so cannot be claimed
     /// while the tier stands. Zero between waves; the gap between "free" and
     /// "free to use" when a wave is placed.

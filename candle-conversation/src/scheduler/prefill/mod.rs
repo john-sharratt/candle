@@ -64,9 +64,10 @@ use crate::substrate::residence::{drain_reclaimed, rewrite_reclaimed};
 use crate::substrate::EvictionReport;
 use crate::token_buffer::TokenBuffer;
 use crate::tuning::PREFILL_WIDTH;
+use candle::DeviceLocation;
 use candle_nn::kv_cache::{
-    end_wave_transient, is_device_oom, is_span_full, quiesce_wait_ns, tier_refusal_shortfall,
-    FreeRegionTarget,
+    end_wave_transient, is_device_oom, is_span_full, note_prefill_tier, quiesce_wait_ns,
+    tier_refusal_shortfall, FreeRegionTarget,
 };
 use candle_transformers::models::batched_inference::PendingGlue;
 use candle_transformers::models::claim_split::ClaimSplit;

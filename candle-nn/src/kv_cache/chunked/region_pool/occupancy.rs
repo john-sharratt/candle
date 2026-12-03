@@ -231,7 +231,8 @@ pub struct GrowthReserve {
     pub relief_regions: usize,
     /// The widest tier of the recent forwards.
     pub recent_tier_regions: usize,
-    /// The widest tier placed since prompts began waiting; zero while none do.
+    /// The tier the last prefill placed, kept while prompts wait; zero while
+    /// none do.
     pub waiting_tier_regions: usize,
     /// Whether the scheduler last said prompts are waiting.
     pub prompts_waiting: bool,

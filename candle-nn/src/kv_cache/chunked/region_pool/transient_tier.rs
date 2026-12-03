@@ -225,9 +225,6 @@ pub(super) fn try_place(stream: &std::sync::Arc<CudaStream>, bytes: usize) -> Re
         pool.tier_peak = pool.tier_peak.max(len);
         pool.recent_tiers[pool.recent_at] = len;
         pool.recent_at = (pool.recent_at + 1) % RECENT_FORWARDS;
-        if pool.prompts_waiting {
-            pool.waiting_tier_bytes = pool.waiting_tier_bytes.max(len);
-        }
         pool.tiers_placed += 1;
         Ok(Placed::At(base))
     })

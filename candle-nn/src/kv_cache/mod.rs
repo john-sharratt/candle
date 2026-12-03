@@ -117,9 +117,9 @@ pub use chunked::{guest_chain, guest_stage};
 /// The span's geometry, for the model loader that installs a weight side into it.
 #[cfg(feature = "cuda")]
 pub use chunked::{
-    initial_weight_bytes, kv_spare_regions, set_ground_broker, set_kv_free_target,
-    set_prompts_waiting, set_weight_floor, set_weight_lent, span_end, weight_capacity_bytes,
-    weight_floor_after,
+    initial_weight_bytes, kv_spare_regions, note_prefill_tier, set_ground_broker,
+    set_kv_free_target, set_prompts_waiting, set_weight_floor, set_weight_lent, span_end,
+    weight_capacity_bytes, weight_floor_after,
 };
 /// The warm lift — RAM → VRAM for an elevate, batched and sync-free
 /// (`docs/warm_lift.md`).

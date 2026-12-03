@@ -115,12 +115,32 @@ pub fn set_kv_free_target(ordinal: usize, target: FreeRegionTarget) {
 /// (see [`Occupancy::waiting_tier_bytes`]). Called by the scheduler once per pass,
 /// before the pass issues any forward. When none wait, the tier their prefills
 /// stood is forgotten and the weight side may grow back into it.
+///
+/// The tier kept is the last prefill's ([`note_prefill_tier`]), not the widest
+/// since prompts began waiting: an ingest's backlog never empties, and a widest
+/// kept for as long as it lasted held one wide prefill's ground away from the
+/// weights for hours — 11.6 GiB of free KV beside an expert zone refused 94
+/// growths a minute (BlackWorld, 2026-12-04).
 pub fn set_prompts_waiting(ordinal: usize, waiting: bool) {
     let mut map = pools().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(pool) = map.get_mut(&ordinal) {
         pool.prompts_waiting = waiting;
         if !waiting {
             pool.waiting_tier_bytes = 0;
+        }
+    }
+}
+
+/// Record that the forward which last placed a tier on `ordinal`'s card carried
+/// prompts' prefill rows: while prompts wait, its tier is the next prefill's
+/// price, and replaces the one kept (see [`Occupancy::waiting_tier_bytes`]). A
+/// forward that carried none — a decode between two prefills — is not noted, so
+/// the prefill's tier stands through it.
+pub fn note_prefill_tier(ordinal: usize) {
+    let mut map = pools().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(pool) = map.get_mut(&ordinal) {
+        if pool.prompts_waiting {
+            pool.waiting_tier_bytes = pool.last_tier_bytes();
         }
     }
 }

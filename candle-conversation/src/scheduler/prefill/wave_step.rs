@@ -66,6 +66,7 @@ impl Scheduler {
             .as_ref()
             .map(|(ids, _, _)| ids.clone())
             .unwrap_or_default();
+        let section_before = self.wave_section_advanced;
         let out = self.wave_step(
             decode_seqs,
             decode_inputs,
@@ -126,6 +127,17 @@ impl Scheduler {
                 if let Some(state) = self.slot_projection_state.get_mut(&SequenceId(slot)) {
                     state.placed_pieces.clear();
                 }
+            }
+        }
+        // **A step that carried prefill rows priced the next prefill.** Its tier
+        // — a creep's, or a full sweep's that folded a section chunk in — is what
+        // the weight side's growth leaves free while prompts wait; a decode step
+        // between two prefills leaves it as it stands (`note_prefill_tier`).
+        let carried_prefill =
+            self.wave_step_creep_layer_rows > 0 || (!section_before && self.wave_section_advanced);
+        if out.is_ok() && carried_prefill {
+            if let DeviceLocation::Cuda { gpu_id } = self.session.device().location() {
+                note_prefill_tier(gpu_id);
             }
         }
         out

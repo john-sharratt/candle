@@ -290,11 +290,12 @@ pub(super) mod tests {
         Ok(())
     }
 
-    /// While prompts wait, the widest tier placed is remembered through the
-    /// narrower ones after it; a tier placed with nothing waiting is not; and
-    /// the backlog clearing forgets it.
+    /// While prompts wait, the last prefill's tier is kept through the decodes
+    /// after it and replaced by the next prefill's, narrower or wider; a prefill
+    /// noted with nothing waiting keeps nothing; and the backlog clearing forgets
+    /// it.
     #[test]
-    fn the_waiting_prefills_tier_is_kept_until_the_backlog_clears() -> Result<()> {
+    fn the_last_prefills_tier_is_kept_while_prompts_wait() -> Result<()> {
         let _serial = serial();
         let Some(s) = stream() else { return Ok(()) };
         let ordinal = s.context().ordinal();
@@ -304,19 +305,30 @@ pub(super) mod tests {
             release_transient(&s);
             Ok(())
         };
+        let prefill = |regions: usize| -> Result<()> {
+            place(regions)?;
+            super::note_prefill_tier(ordinal);
+            Ok(())
+        };
 
         super::set_prompts_waiting(ordinal, false);
-        place(6)?;
+        prefill(6)?;
         assert_eq!(waiting()?, 0, "nothing waits, nothing is kept");
 
         super::set_prompts_waiting(ordinal, true);
-        place(6)?;
+        prefill(6)?;
         place(1)?;
         place(1)?;
         assert_eq!(
             waiting()?,
             6 * REGION_BYTES,
             "the prefill's tier, through the decodes after it"
+        );
+        prefill(2)?;
+        assert_eq!(
+            waiting()?,
+            2 * REGION_BYTES,
+            "a narrower prefill replaces it: the widest is not kept for the backlog"
         );
 
         super::set_prompts_waiting(ordinal, false);
