@@ -20,12 +20,14 @@
 //! | [`runner`] | a scenario's goals reached in order, judged, retried |
 //! | [`load`] | the browser made ready to load the next track |
 //! | [`target`] | a song named by where it is: `Spotify/NYE 2027/Rihanna` |
+//! | [`inventory`] | every source's playlists and rows, as the hands read them |
 
 pub mod eyes;
 #[cfg(test)]
 pub mod fake_keys;
 pub mod goal;
 pub mod hands;
+pub mod inventory;
 pub mod keys;
 pub mod live_keys;
 pub mod load;

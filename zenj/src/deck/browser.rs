@@ -28,7 +28,7 @@ use std::thread;
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::display::place;
 use super::heap::words;
@@ -63,7 +63,7 @@ const ROW_ARTIST: usize = 0xD0;
 const ROWS_MAX: usize = 5000;
 
 /// One row of the list.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Row {
     pub title: String,
     pub artist: String,

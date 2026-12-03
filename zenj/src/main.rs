@@ -52,7 +52,7 @@ use web::log_file::RotatingFileLog;
 use winit::event_loop::EventLoop;
 use zenj::brain::budget::Budget;
 use zenj::brain::curve::Curve;
-use zenj::brain::effects::World;
+use zenj::brain::effects::{surveyed, World};
 use zenj::brain::night::Night;
 use zenj::brain::run::{Ask, Brain};
 use zenj::bus::{music_answer, Bus, Music};
@@ -101,6 +101,7 @@ use zenj::rekordbox::control::{put_in, Rekordbox};
 use zenj::rekordbox::mapping::{self, Mapping};
 use zenj::rekordbox::masterdb::{contents, decrypt_to};
 use zenj::rekordbox::process::running;
+use zenj::rekordbox::scenario::inventory::Inventory;
 use zenj::rekordbox::scenario::keys::Keys as _;
 use zenj::rekordbox::scenario::live_keys::{LiveKeys, Press};
 use zenj::rekordbox::scenario::midi_hands::MidiHands;
@@ -382,10 +383,13 @@ enum BrowseStep {
     Key(Button),
     /// The song a target names loaded to a deck.
     Load { deck: u8, target: Target },
+    /// Every playlist of a source read into the inventory.
+    Survey(Source),
 }
 
-/// A step as written: `back`, `forward`, `up`, `down`, or
-/// `<deck>=<source>/<playlist>/<song>` (`rekordbox::scenario::target`).
+/// A step as written: `back`, `forward`, `up`, `down`,
+/// `<deck>=<source>/<playlist>/<song>` (`rekordbox::scenario::target`), or
+/// `survey=<source>`.
 fn browse_step(s: &str) -> anyhow::Result<BrowseStep> {
     let key = |b| Ok(BrowseStep::Key(b));
     match s {
@@ -395,9 +399,16 @@ fn browse_step(s: &str) -> anyhow::Result<BrowseStep> {
         "down" => return key(Button::BrowseDown),
         _ => {}
     }
-    let (deck, target) = s
-        .split_once('=')
-        .ok_or_else(|| anyhow!("{s:?}: a key or <deck>=<source>/<playlist>/<song>"))?;
+    let (deck, target) = s.split_once('=').ok_or_else(|| {
+        anyhow!("{s:?}: a key, <deck>=<source>/<playlist>/<song> or survey=<source>")
+    })?;
+    if deck.trim() == "survey" {
+        return match target.trim().to_lowercase().as_str() {
+            "spotify" => Ok(BrowseStep::Survey(Source::Spotify)),
+            "tidal" => Ok(BrowseStep::Survey(Source::Tidal)),
+            other => Err(anyhow!("{other:?}: spotify or tidal")),
+        };
+    }
     Ok(BrowseStep::Load {
         deck: deck.trim().parse().context("the deck")?,
         target: target::parse(target).map_err(|e| anyhow!(e))?,
@@ -407,8 +418,8 @@ fn browse_step(s: &str) -> anyhow::Result<BrowseStep> {
 /// `zenj browse`: each step carried out by the browse keys alone, steered
 /// by rekordbox's memory (`rekordbox::scenario::midi_hands`), and what
 /// memory then shows — the place, the selected row, each deck's song —
-/// said after it, with how long it took. Fails after all have run if any
-/// did.
+/// said after it, with how long it took. What the keys read goes into the
+/// inventory, kept after each step. Fails after all have run if any did.
 fn browse(config: &Config, steps: &[String]) -> anyhow::Result<()> {
     let steps = steps
         .iter()
@@ -424,7 +435,10 @@ fn browse(config: &Config, steps: &[String]) -> anyhow::Result<()> {
             .ok_or_else(|| format!("{} is not in the map", Control::Button(b)))?;
         out.send(&msgs)
     });
-    let mut hands = MidiHands::new(LiveKeys::open(vt, press).map_err(|e| anyhow!(e))?);
+    let path = config.inventory_path();
+    let inventory = Arc::new(Mutex::new(Inventory::load(&path).map_err(|e| anyhow!(e))?));
+    let keys = LiveKeys::open(vt, press).map_err(|e| anyhow!(e))?;
+    let mut hands = MidiHands::new(keys, inventory.clone());
     let mut failed = 0;
     for (i, step) in steps.iter().enumerate() {
         let started = Instant::now();
@@ -440,7 +454,16 @@ fn browse(config: &Config, steps: &[String]) -> anyhow::Result<()> {
                 ),
                 Err(e) => (format!("{target} to deck {deck}"), Err(e.to_string())),
             },
+            BrowseStep::Survey(source) => match hands.survey(*source) {
+                Ok(read) => (surveyed(*source, &read), Ok(())),
+                Err(e) => (format!("{} surveyed", source.name()), Err(e.to_string())),
+            },
         };
+        let kept = inventory
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .save(&path);
+        kept.map_err(|e| anyhow!(e))?;
         hands.keys.wait(300);
         let secs = started.elapsed().as_secs_f32();
         match &done {
@@ -1724,6 +1747,9 @@ async fn serve(
         tidal: tidal_next,
     });
     let (ask_tx, ask_rx) = tokio::sync::mpsc::channel::<Ask>(256);
+    let inventory = Arc::new(Mutex::new(
+        Inventory::load(&config.inventory_path()).map_err(|e| anyhow!(e))?,
+    ));
     let brain = Brain {
         night,
         snapshot,
@@ -1739,6 +1765,8 @@ async fn serve(
             browser: browser.clone(),
             keys: browser_vt,
             commands,
+            inventory: inventory.clone(),
+            inventory_path: config.inventory_path(),
         }),
         browser,
         stocked: Arc::new(Mutex::new(None)),
@@ -1860,6 +1888,7 @@ async fn serve(
             .filter_map(|p| Some((p.email.clone()?.to_ascii_lowercase(), p.name.clone())))
             .collect(),
         store: Arc::new(SealedStore),
+        inventory,
     });
     let app = router(dj, config.trusted_gateways.clone().into());
     let listener = TcpListener::bind(&config.bind)

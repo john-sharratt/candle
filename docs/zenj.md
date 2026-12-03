@@ -568,19 +568,17 @@ rekordbox's browser takes the next track from is the config's `rekordbox.source`
 default, or `tidal`). Writing the Spotify one needs the `playlist-modify-private` scope, so the
 person signs in once more after it was added (`zenj login spotify-<person>`).
 
-**A load is a click and a press, confirmed by memory.** The browser is never moved over MIDI: which
-pane the browse encoder moves is not readable from rekordbox's memory, and the encoder is not where
-the mouse last clicked — on BlackWorld (2026-12-03) an encoder left on the source strip took one
-browse-up from Spotify to TIDAL, which raised TIDAL's sign-in, while the panes' focus words, probed
-across back and forward, had pointed at the list. rekordbox's controller functions (all 70 shipped
-mappings) hold none that sets the browser's focus or source. "Load to deck *n*", though, takes the row
-selected in the list wherever the encoder is: a row clicked on the screen and "load" pressed over
-MIDI put that track on the deck, the source untouched.
+**A load is the browse keys and a press, confirmed by memory.** The virtual controller's browse
+keys (back, forward, up, down) move the browser, and each press is judged by what rekordbox's memory
+shows after it, never assumed (*The browse keys, steered by memory*, below). "Load to deck *n*"
+takes the row selected in the list. What the keys cannot reach — a dialog, Ableton Link — is the
+screen's (§6.4).
 
 So while ZenJ or Assist holds the decks the brain (`brain::steer`) waits until *NYE Next* is stocked
-with the next track, makes the browser ready on the screen (`drive::prepare`, §6.4) — dialogs closed,
-*NYE Next* open on `rekordbox.source`, the list refreshed until the service's change shows, the track's
-row selected — and then sends the loader (`conductor::loader`), which first reads in rekordbox's
+with the next track, makes the browser ready — dialogs closed, *NYE Next* open on
+`rekordbox.source` and holding the track, the track's row selected — by the scenario's runner, the
+browse keys first and the screen for what they cannot do (§6.2, *Scenarios*), and then sends the
+loader (`conductor::loader`), which first reads in rekordbox's
 memory which row is selected (`deck::browser`: the `browse::CustomTableListBox` named "TrackList",
 +40 the selected row, +30 the rows; its rows the `browse::BrowseColumnFilterView`'s array at +128 of
 `db::RowDataTrack`, title +20, artist +D0, path +98; the playlist's name at
@@ -605,14 +603,70 @@ again; a goal not reached is tried again after 2 s, six times, before the scenar
 goal and the last reason. The screen's commands are one pair of hands (`scenario::screen_hands`);
 MIDI steered by memory is another, put before them, so every scenario uses it without changing.
 
+**The browse keys, steered by memory** (`rekordbox::scenario::midi_hands`, rekordbox 7.2.19,
+BlackWorld, 2026-12-03). The keys move through levels: the top, where up and down choose a source;
+a source's tree, where up and down open the playlist above or below at once; a playlist's list, where
+they move the selection. Forward goes down a level — on a folder it opens or closes it in place — and
+back up one. Where the keys are is the display data's place (`djplay::DisplayDataManager` +290): the
+top's name, the source's while in its tree, the playlist's while in its list.
+
+- **The tree is read from its items** (`deck::tree`). Each source, folder and playlist is a JUCE
+  `TreeViewItem` of one of rekordbox's `browse::` classes (`CategoryTreeViewItem`,
+  `FolderListTreeViewItem`, the sources' own), found by vtable; JUCE's own base class is not used,
+  since freed items still carry it. The fields: +20 the tree view, +28 the parent, +30 the children
+  (an array of item pointers, +3C how many), +40 the top in pixels below the parent's, +44 the row's
+  height (15), +48 the height with open children (0 while hidden), +54 an id, +58 flags (bit 0 the
+  cursor), +5C openness (0 as made, 1 closed, 2 open), +E0 the name. The rows a tree shows are an
+  item and, under each open item, its children; the cursor is the row flagged.
+- **The way is counted in rows** (`tree::route`): from the cursor's row to the playlist's, or to the
+  first closed folder it is in, which forward opens on the way. Folders are never closed behind.
+- **Spotify's tree holds one tab at a time.** Its root is the Spotify item, its first child the tab
+  folder (*Your Library* or *Made to DJ*). Up past the tree's top passes into the other tab, down
+  past its end back; the cursor lands where that tab last had it. A playlist missing from the tab
+  memory holds, on two looks 100 ms apart, is looked for in the other.
+- **The cursor is driven, not batched** (`MidiHands::drive`). Memory is looked at every 10 ms, the rows
+  still to go counted each time, and a key pressed whenever fewer than three are on their way and
+  fewer than the rows to go — so the cursor never runs more than three rows past, and a press MIDI
+  lost is made up as soon as 500 ms show nothing. At its row the drive waits for presses still on
+  their way to land before it is done. A batch of presses overshoots, and 68 at once left the tree
+  altogether. Driven, 70 rows of Spotify's tree take 0.6–0.9 s.
+- **A list is read once its own rows are in** (`MidiHands::open`). The place names a playlist entered
+  before its rows are fetched; until they are, memory holds the list before it, and "load" takes from
+  that (seen: The Pact asked for, Rihanna loaded). So rows are taken once they differ from the last
+  list's and have stayed as they are for 300 ms, within 8 s of wall clock; a playlist with no tracks
+  fails then, since a list memory does not hold costs a heap search of a second or more each look.
+- **At the top nothing shows the source under the cursor**, so a source is found by peeking: forward
+  into it, read its name, back out, on to the next. Where each lies is remembered.
+
+**A song is named by where it is** (`scenario::target`): `Spotify/NYE 2027/Rihanna` — the source, the
+playlist (whose own name may hold a `/`: the source ends at the first, the song begins after the
+last), and what picks the row: `#n` the row *n* from 0, else the row titled so, else the one row whose
+title or artist holds the words. `MidiHands::load_target` opens the playlist, picks the row from the
+rows memory shows, drives the list's cursor to it and presses "load", done when the deck shows it.
+Live, a load takes 3–5 s, most of it the service fetching the playlist.
+
+**The inventory** (`scenario::inventory`, `inventory.json` in the data folder) is what the browser
+holds as the keys have read it: each source's playlists, from every tree memory shows — both tabs, a
+closed folder's too — and each playlist's rows as last read, with when. Every look and every list
+opened adds to it, and a survey (`MidiHands::survey`, `zenj_survey`, `zenj browse survey=spotify`)
+opens every playlist of both tabs and reads it. The engine chooses a song from it and sends its
+target: `Inventory::find` by words, `Inventory::locate` by title and artists.
+
+**Loads asked for** go through the brain (`Ask::Load`, `zenj_load`), whoever holds the decks: the
+deck refused while it plays, and the browser refused while it works for something else — it is one
+cursor, so the next track's preparation, a load asked for and a survey take turns. A survey
+(`Ask::Survey`) answers as it starts and says its outcome as an event. `zenj browse` runs the same
+steps from the command line, each said with what memory shows after it.
+
 **A deck that plays is never loaded.** rekordbox keeps a deck playing through a load, so a deck left
 playing past the end of its track starts the new one at once (BlackWorld, 2026-12-03: The Pact
 started on deck 2 that way). The loader refuses it and says so. A load that cannot be confirmed
 either way falls back to Automix for that transition (§7.4).
 
-The screen is needed for every load, so a night needs rekordbox's Windows session connected and
-unlocked (§6.4): on BlackWorld a task run as SYSTEM on every remote disconnect moves the session to the
-console rather than leaving it disconnected.
+The browse keys reach rekordbox with its desktop locked; the screen, which closes dialogs, does not.
+So a night still needs rekordbox's Windows session connected and unlocked (§6.4): on BlackWorld a task
+run as SYSTEM on every remote disconnect moves the session to the console rather than leaving it
+disconnected.
 
 ### 6.3 A person and ZenJ on the same mixer
 
@@ -708,9 +762,9 @@ is the list's cursor or the tree's selection is found by what moves, not by a gu
 the control over MIDI a few times, and says every field that moved, with its values in turn — one
 that steps by one with each `browser.down` is a cursor. MIDI reaches rekordbox with its desktop locked,
 where the screen's input does not. Probed so (2026-12-03), nothing within two objects of the view
-says which pane the encoder moves — the panes' words at +E8 traded a 0x100 bit on back and forward,
-but showed none on the source strip while it held the encoder — and no field stepped by one with the
-tree's selection or the list's cursor. So the browser is read and moved on the screen alone (§6.2).
+says which pane the encoder moves, and no field there stepped with the tree's selection or the
+list's cursor. They were found instead on the browse tree's own items, found by class, and on the
+display data's place (§6.2, *The browse keys, steered by memory*).
 
 What else rekordbox keeps — every deck's full state, the playlists, the selected row — is mapped by
 class, so the map holds across releases. MSVC's run-time type information names each C++ class with
@@ -955,6 +1009,9 @@ night's people may call them (`zenj.yaml` `people[].email`). No change to zend.
 | `zenj_mix` | mix the track waiting on the other deck into the one on air, now: the planned transition (§5.3), ZenJ holding the decks until a touch |
 | `zenj_look` | a picture of rekordbox's window as it is now, as a PNG image block after the text (`rekordbox::shot`): the window draws itself with `PrintWindow`'s full content, so it is pictured whole behind other windows; over the 30 ms rule, as it draws a window |
 | `zenj_screen` | rekordbox's screen read and worked (§6.4): `read` its words with their boxes, `look` at a region at full size, `click` a point or the words named, `wheel`, `type`, `key`; posted to its window, the pointer unmoved; over the 30 ms rule, as it draws and reads windows |
+| `zenj_inventory` | what rekordbox's browser holds, as the browse keys read it (§6.2): each source's playlists with their rows' count, or the rows a query's words find, each with the target that loads it |
+| `zenj_load` | a song loaded to deck 1 or 2 by where it is — a target, `Spotify/NYE 2027/Rihanna` — or by words the inventory finds; answered once the deck shows it, a deck that plays refused; over the 30 ms rule, as a playlist takes seconds to fetch |
+| `zenj_survey` | every playlist of a source read into the inventory, both tabs, a few seconds each; answered as it starts, its outcome an event |
 
 The lights are not among them: they are the house's lights terminal's (`lights_play`,
 `lights_follow`, … — `docs/house_lights.md` §6.9), worked through Zen's home terminals.

@@ -1,12 +1,15 @@
 //! What the brain has done beside its loop (§2): *NYE Next* stocked with the
-//! next track through the services, and the browser made ready to load it
-//! (`rekordbox::scenario::load`). Each says when it is done through the
+//! next track through the services, the browser made ready to load it
+//! (`rekordbox::scenario::load`), a song loaded by where it is
+//! (`scenario::target`), and a source's playlists all read into the
+//! inventory (`scenario::inventory`). Each says when it is done through the
 //! callback it is given. The world's effects run on the runtime — the
 //! services awaited, the scenario on the blocking pool — while a simulated
 //! night's run at once, in its virtual time (`sim`).
 
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -18,11 +21,13 @@ use crate::music::Profile;
 use crate::next::{Next, Source};
 use crate::rekordbox::scenario::eyes::Memory;
 use crate::rekordbox::scenario::goal::Song;
+use crate::rekordbox::scenario::inventory::Inventory;
 use crate::rekordbox::scenario::live_keys::{LiveKeys, Press};
 use crate::rekordbox::scenario::load::ready_to_load;
-use crate::rekordbox::scenario::midi_hands::MidiHands;
+use crate::rekordbox::scenario::midi_hands::{MidiHands, Surveyed};
 use crate::rekordbox::scenario::runner::run;
 use crate::rekordbox::scenario::screen_hands::ScreenHands;
+use crate::rekordbox::scenario::target::Target;
 use crate::rekordbox::screen::drive::ui::Screen;
 use crate::rekordbox::screen::drive::Drive;
 
@@ -30,6 +35,9 @@ use crate::rekordbox::screen::drive::Drive;
 pub type Stocked = Box<dyn FnOnce(Vec<String>) + Send>;
 /// When the browser is ready to load, or why it is not.
 pub type Prepared = Box<dyn FnOnce(Result<(), String>) + Send>;
+/// When a load or a survey is done: what came of it in one line, or why
+/// it failed.
+pub type Done = Box<dyn FnOnce(Result<String, String>) + Send>;
 
 /// The brain's effects on the world.
 pub trait Effects: Send + Sync {
@@ -39,6 +47,12 @@ pub trait Effects: Send + Sync {
     /// rekordbox's browser made ready to load `song`; `done` with how it
     /// went.
     fn prepare(&self, song: Song, done: Prepared);
+    /// The song `target` names loaded to `deck` through the browser;
+    /// `done` with the row loaded.
+    fn load(&self, target: Target, deck: u8, done: Done);
+    /// Every playlist of `source` read into the inventory; `done` with how
+    /// many were read.
+    fn survey(&self, source: Source, done: Done);
 }
 
 /// The world's effects: the services, and rekordbox worked by its browse
@@ -58,6 +72,55 @@ pub struct World {
     pub keys: Option<Vtables>,
     /// The conductor, which presses the keys.
     pub commands: Sender<Command>,
+    /// What the browser holds, as the keys have read it.
+    pub inventory: Arc<Mutex<Inventory>>,
+    /// Where the inventory is kept.
+    pub inventory_path: PathBuf,
+}
+
+impl World {
+    /// The browse keys, steered by rekordbox's memory.
+    fn midi(
+        vt: Option<Vtables>,
+        commands: Sender<Command>,
+        inventory: Arc<Mutex<Inventory>>,
+    ) -> Result<MidiHands<LiveKeys>, String> {
+        let press: Press = Box::new(move |b| {
+            commands
+                .send(Command::Press(b))
+                .map_err(|_| "the conductor has stopped".to_string())
+        });
+        let vt = vt.ok_or("rekordbox's executable names no browser classes")?;
+        Ok(MidiHands::new(LiveKeys::open(vt, press)?, inventory))
+    }
+
+    /// `work` done with the browse keys on the blocking pool, the inventory
+    /// kept after it.
+    fn with_keys(
+        &self,
+        done: Done,
+        work: impl FnOnce(&mut MidiHands<LiveKeys>) -> Result<String, String> + Send + 'static,
+    ) {
+        let (vt, commands) = (self.keys.clone(), self.commands.clone());
+        let (inventory, path) = (self.inventory.clone(), self.inventory_path.clone());
+        tokio::task::spawn_blocking(move || {
+            let worked =
+                World::midi(vt, commands, inventory.clone()).and_then(|mut h| work(&mut h));
+            keep(&inventory, &path);
+            done(worked);
+        });
+    }
+}
+
+/// `inventory` kept at `path`; a fault said.
+fn keep(inventory: &Mutex<Inventory>, path: &Path) {
+    let kept = inventory
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .save(path);
+    if let Err(e) = kept {
+        tracing::warn!("the inventory is not kept: {e}");
+    }
 }
 
 impl Effects for World {
@@ -77,30 +140,59 @@ impl Effects for World {
             browser: self.browser.clone(),
         };
         let (vt, commands) = (self.keys.clone(), self.commands.clone());
+        let (inventory, path) = (self.inventory.clone(), self.inventory_path.clone());
         tokio::task::spawn_blocking(move || {
             let mut screen = ScreenHands {
                 drive: Drive::new(Screen::new(exe)),
             };
             let wait = |ms| thread::sleep(Duration::from_millis(ms));
             let goals = ready_to_load(source, &song);
-            let press: Press = Box::new(move |b| {
-                commands
-                    .send(Command::Press(b))
-                    .map_err(|_| "the conductor has stopped".to_string())
-            });
-            let keys = vt
-                .ok_or_else(|| "rekordbox's executable names no browser classes".to_string())
-                .and_then(|vt| LiveKeys::open(vt, press));
-            done(match keys {
-                Ok(k) => {
-                    let mut midi = MidiHands::new(k);
-                    run(&goals, &eyes, &mut [&mut midi, &mut screen], &wait)
-                }
+            let ran = match World::midi(vt, commands, inventory.clone()) {
+                Ok(mut midi) => run(&goals, &eyes, &mut [&mut midi, &mut screen], &wait),
                 Err(e) => {
                     tracing::warn!("the browse keys cannot be steered ({e}): the screen alone");
                     run(&goals, &eyes, &mut [&mut screen], &wait)
                 }
-            });
+            };
+            keep(&inventory, &path);
+            done(ran);
         });
     }
+
+    fn load(&self, target: Target, deck: u8, done: Done) {
+        self.with_keys(done, move |h| {
+            let row = h.load_target(&target, deck).map_err(|f| f.to_string())?;
+            Ok(format!(
+                "{target} to deck {deck}: {} — {}",
+                row.artist, row.title
+            ))
+        });
+    }
+
+    fn survey(&self, source: Source, done: Done) {
+        self.with_keys(done, move |h| {
+            let read = h.survey(source).map_err(|f| f.to_string())?;
+            Ok(surveyed(source, &read))
+        });
+    }
+}
+
+/// A survey of `source` said in one line: the playlists read, and those
+/// not, each with why.
+pub fn surveyed(source: Source, read: &Surveyed) -> String {
+    let rows: usize = read.iter().filter_map(|(_, r)| r.as_ref().ok()).sum();
+    let ok = read.iter().filter(|(_, r)| r.is_ok()).count();
+    let missed: Vec<String> = read
+        .iter()
+        .filter_map(|(n, r)| Some(format!("{n} ({})", r.as_ref().err()?)))
+        .collect();
+    let mut line = format!(
+        "{}: {ok} of {} playlists read, {rows} rows",
+        source.name(),
+        read.len()
+    );
+    if !missed.is_empty() {
+        line += &format!("; not read: {}", missed.join("; "));
+    }
+    line
 }

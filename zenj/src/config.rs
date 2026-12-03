@@ -235,6 +235,12 @@ impl Config {
         self.state.join("library.json")
     }
 
+    /// What rekordbox's browser holds, as the MIDI hands read it
+    /// (`rekordbox::scenario::inventory`).
+    pub fn inventory_path(&self) -> PathBuf {
+        self.state.join("inventory.json")
+    }
+
     pub fn record_path(&self) -> PathBuf {
         self.state
             .join("nights")

@@ -114,6 +114,20 @@ impl Item {
         None
     }
 
+    /// The playlists below it, in the tree's order, shown or not: the items
+    /// with no children that were never opened or closed — a folder opened
+    /// or closed says so in its openness.
+    pub fn leaves(&self) -> Vec<&Item> {
+        self.children
+            .iter()
+            .flat_map(|c| match c.children.is_empty() {
+                true if c.openness == Openness::Default => vec![c],
+                true => vec![],
+                false => c.leaves(),
+            })
+            .collect()
+    }
+
     /// It or the first item below it named `name`.
     pub fn find(&self, name: &str) -> Option<&Item> {
         match same_name(&self.name, name) {
@@ -355,6 +369,19 @@ mod tests {
                 "NYE Next",
                 "Made to DJ"
             ]
+        );
+    }
+
+    /// **The playlists are every item below with none below it**, a
+    /// closed folder's too; an empty folder once opened or closed is not.
+    #[test]
+    fn the_playlists_are_the_leaves() {
+        let mut s = spotify("NYE Next");
+        s.children.push(it("Empty", 2, Openness::Closed, vec![]));
+        let names: Vec<&str> = s.leaves().iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["Liked Songs", "NYE 2027 ", "NYE Next", "Hip Hop", "R&B"]
         );
     }
 

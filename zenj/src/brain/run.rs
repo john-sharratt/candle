@@ -16,7 +16,7 @@ use chrono::{DateTime, Local, TimeDelta};
 use tokio::sync::{mpsc, oneshot};
 
 use super::choose::{prompt, read, Choice, SYSTEM};
-use super::effects::Effects;
+use super::effects::{Done, Effects};
 use super::night::{Booked, Booking, Night, Request, Seen};
 use super::shortlist::Scored;
 use super::steer::{steer, Steer};
@@ -29,8 +29,9 @@ use crate::events::{Events, Kind};
 use crate::hands::Holder;
 use crate::live::{DeckView, Live, NextView};
 use crate::music::{Grid, Profile, TrackId};
-use crate::next::NAME as NEXT;
+use crate::next::{Source, NAME as NEXT};
 use crate::rekordbox::scenario::goal::Song;
+use crate::rekordbox::scenario::target::Target;
 use crate::zen::Zen;
 
 /// How often the brain looks.
@@ -92,6 +93,19 @@ pub enum Ask {
     Mix {
         reply: oneshot::Sender<String>,
     },
+    /// The song `target` names loaded to `deck` through the browser,
+    /// whoever has the decks: answered once it is on the deck, or why not.
+    Load {
+        target: Target,
+        deck: u8,
+        reply: oneshot::Sender<String>,
+    },
+    /// Every playlist of `source` read into the inventory: answered as it
+    /// starts, its outcome an event.
+    Survey {
+        source: Source,
+        reply: oneshot::Sender<String>,
+    },
 }
 
 /// A booking as asked, before its track is found.
@@ -128,6 +142,50 @@ pub struct Brain {
     pub rekordbox: Arc<AtomicBool>,
     /// Every track the decks can name: ZenJ's library, then rekordbox's.
     pub known: Arc<Known>,
+}
+
+/// The browser taken, `busy` set, for work asked of it — loading `deck` of
+/// `snap`, when given: none, or why not. A deck that plays is never loaded;
+/// the browser is one cursor, so one thing works it at a time — the next
+/// track made ready, a load asked for, a survey.
+fn browse(busy: &AtomicBool, load: Option<(&Snapshot, u8)>) -> Option<String> {
+    if let Some((snap, deck)) = load {
+        if snap.deck(deck).is_some_and(|d| d.playing) {
+            return Some(format!(
+                "deck {deck} is playing: a deck that plays is never loaded"
+            ));
+        }
+    }
+    busy.swap(true, Ordering::SeqCst)
+        .then(|| "the browser is busy: ask again in a moment".to_string())
+}
+
+/// When work asked of the browser, `what`, is done: the browser given back
+/// (`busy` cleared), what came of it an event, and the answer to `reply`.
+fn browsed(
+    busy: &Arc<AtomicBool>,
+    events: &Arc<Events>,
+    what: String,
+    reply: Option<oneshot::Sender<String>>,
+) -> Done {
+    let (busy, events) = (busy.clone(), events.clone());
+    Box::new(move |done| {
+        let said = match done {
+            Ok(line) => {
+                events.push(Kind::Rekordbox, line.clone());
+                line
+            }
+            Err(e) => {
+                let line = format!("{what}: failed: {e}");
+                events.push(Kind::Fault, line.clone());
+                line
+            }
+        };
+        busy.store(false, Ordering::SeqCst);
+        if let Some(r) = reply {
+            let _ = r.send(said);
+        }
+    })
 }
 
 /// A choice in flight, and what it was asked from.
@@ -301,6 +359,37 @@ impl Brain {
                 };
                 let _ = reply.send(said);
             }
+            Ask::Load {
+                target,
+                deck,
+                reply,
+            } => {
+                let snap = self.snapshot.load();
+                match browse(&self.preparing, Some((&snap, deck))) {
+                    Some(no) => {
+                        let _ = reply.send(no);
+                    }
+                    None => {
+                        let what = format!("{target} to deck {deck}");
+                        let done = browsed(&self.preparing, &self.events, what, Some(reply));
+                        self.effects.load(target, deck, done);
+                    }
+                }
+            }
+            Ask::Survey { source, reply } => match browse(&self.preparing, None) {
+                Some(busy) => {
+                    let _ = reply.send(busy);
+                }
+                None => {
+                    let what = format!("{}'s playlists surveyed", source.name());
+                    let _ = reply.send(format!(
+                        "surveying {}'s playlists: each is opened and read, a few seconds each; zenj_events says when it is done",
+                        source.name()
+                    ));
+                    let done = browsed(&self.preparing, &self.events, what, None);
+                    self.effects.survey(source, done);
+                }
+            },
         }
     }
 
@@ -774,4 +863,47 @@ pub struct Loop {
     prepared_at: Option<Instant>,
     /// The track the conductor was told is the set's last.
     last: Option<TrackId>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::music::track::fixture::club;
+    use crate::sim::rekordbox::Rekordbox;
+
+    /// **A deck that plays is never loaded, and the browser does one thing
+    /// at a time**: taken, it is busy until the work is done, which gives
+    /// it back, says what came of it, and answers.
+    #[test]
+    fn the_browser_works_one_ask_at_a_time() {
+        let a = club("a", 120.0, "8A", 0.5);
+        let mut rb = Rekordbox::new([a.clone()]);
+        rb.load(1, &a.id);
+        rb.decks[0].playing = true;
+        let snap = rb.snapshot();
+        let busy = Arc::new(AtomicBool::new(false));
+        assert_eq!(
+            browse(&busy, Some((&snap, 1))),
+            Some("deck 1 is playing: a deck that plays is never loaded".into())
+        );
+        assert!(!busy.load(Ordering::SeqCst));
+        assert_eq!(browse(&busy, Some((&snap, 2))), None);
+        assert_eq!(
+            browse(&busy, None),
+            Some("the browser is busy: ask again in a moment".into())
+        );
+        let events = Arc::new(Events::new());
+        let (tx, mut rx) = oneshot::channel();
+        browsed(&busy, &events, "X to deck 2".into(), Some(tx))(Err("no rows".into()));
+        assert!(!busy.load(Ordering::SeqCst));
+        assert_eq!(rx.try_recv(), Ok("X to deck 2: failed: no rows".into()));
+        let said = events.since(0, 8);
+        assert_eq!(said.last().map(|e| e.kind), Some(Kind::Fault));
+        assert_eq!(browse(&busy, None), None);
+        browsed(&busy, &events, "S".into(), None)(Ok("Spotify: 3 of 3".into()));
+        assert_eq!(
+            events.since(0, 8).last().map(|e| (e.kind, e.text.clone())),
+            Some((Kind::Rekordbox, "Spotify: 3 of 3".into()))
+        );
+    }
 }

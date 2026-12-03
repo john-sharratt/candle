@@ -19,13 +19,19 @@
 //! | [`look`] | `zenj_look` — a picture of rekordbox's window as it is now |
 //! | [`mix`] | `zenj_mix` — mix the track waiting on the other deck in, now |
 //! | [`screen`] | `zenj_screen` — rekordbox's screen read, and clicked and typed into |
+//! | [`inventory`] | `zenj_inventory` — the browser's playlists and rows, as read |
+//! | [`load`] | `zenj_load` — a song loaded to a deck by where it is, or by its words |
+//! | [`survey`] | `zenj_survey` — every playlist of a source read into the inventory |
 //!
 //! `zenj_look` and `zenj_screen` take longer than the 30 ms rule: they draw
-//! windows, and `zenj_screen` reads them.
+//! windows, and `zenj_screen` reads them. So does `zenj_load`, which answers
+//! once the deck shows the song.
 
 pub mod energy;
 pub mod events;
 pub mod hands;
+pub mod inventory;
+pub mod load;
 pub mod look;
 pub mod midnight;
 pub mod mix;
@@ -37,9 +43,10 @@ pub mod request;
 pub mod said;
 pub mod screen;
 pub mod sfx;
+pub mod survey;
 
 use std::net::IpAddr;
-use std::sync::{Arc, LazyLock};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use arc_swap::ArcSwap;
 use axum::http::HeaderMap;
@@ -58,6 +65,7 @@ use crate::brain::run::Ask;
 use crate::events::Events;
 use crate::live::Live;
 use crate::rekordbox::control::Rekordbox;
+use crate::rekordbox::scenario::inventory::Inventory;
 
 const DESCRIPTION: &str = "ZenJ: Zen as DJ for the party at John's — what is playing and next, \
 requests, who has the decks, moments and samples, rekordbox itself, and what the room says.";
@@ -66,8 +74,9 @@ const INSTRUCTIONS: &str = "zenj_now says what is playing, who has the decks and
 with its reason. Requests go to zenj_request; a line someone in the room said to you goes to \
 zenj_said, so the next choice hears it. zenj_hands hands the decks between a person and ZenJ: \
 moving toward ZenJ needs a person's yes in this chat first. zenj_rekordbox opens or closes \
-rekordbox. zenj_events follows what happens. The lights follow the music through the house's \
-lights terminal, not here.";
+rekordbox. zenj_load puts a song on a deck by where it is (Spotify/NYE 2027/Rihanna) or by its \
+words; zenj_inventory says what the browser holds and zenj_survey reads it afresh. zenj_events \
+follows what happens. The lights follow the music through the house's lights terminal, not here.";
 
 static IDENTITY: LazyLock<Identity> = LazyLock::new(|| Identity {
     name: "zenj".into(),
@@ -145,6 +154,8 @@ pub struct Dj {
     /// Who may call, by email, and the name each is known by.
     pub people: Vec<(String, String)>,
     pub store: Arc<SealedStore>,
+    /// What rekordbox's browser holds, as the MIDI hands have read it.
+    pub inventory: Arc<Mutex<Inventory>>,
 }
 
 impl Dj {
@@ -193,6 +204,9 @@ pub fn definitions() -> Value {
         look::Look::definition(),
         mix::MixTool::definition(),
         screen::ScreenTool::definition(),
+        inventory::InventoryTool::definition(),
+        load::LoadTool::definition(),
+        survey::SurveyTool::definition(),
     ])
 }
 
@@ -213,6 +227,9 @@ pub async fn call(dj: &Dj, who: &Person, name: &str, args: &Value) -> Answer {
         look::Look::NAME => look::call(dj, args).await,
         mix::MixTool::NAME => mix::call(dj).await,
         screen::ScreenTool::NAME => screen::call(dj, args).await,
+        inventory::InventoryTool::NAME => inventory::call(dj, args),
+        load::LoadTool::NAME => load::call(dj, args).await,
+        survey::SurveyTool::NAME => survey::call(dj, args).await,
         other => Answer::error(format!("there is no tool `{other}`")),
     }
 }
@@ -306,6 +323,7 @@ pub mod fixture {
                 asks: tx,
                 people: vec![("john@example.com".into(), "john".into())],
                 store: Arc::new(SealedStore),
+                inventory: Arc::default(),
             },
             rx,
         )
@@ -372,7 +390,10 @@ mod tests {
                 "zenj_energy",
                 "zenj_look",
                 "zenj_mix",
-                "zenj_screen"
+                "zenj_screen",
+                "zenj_inventory",
+                "zenj_load",
+                "zenj_survey"
             ]
         );
     }

@@ -20,15 +20,20 @@
 //! end, the other way. Where each lies is remembered, so the next time it is
 //! a walk and one peek.
 //!
+//! Every tree looked at and every list read goes into the inventory
+//! (`scenario::inventory`); a survey reads each playlist of a source into it.
+//!
 //! A load ("load to deck *n*") takes the selected row, and is done when the
 //! deck's screen shows the song. A deck that plays is not seen here: the
 //! conductor's loader refuses to load it (`conductor::loader`).
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::goal::{Goal, Song};
 use super::hands::Hands;
+use super::inventory::Inventory;
 use super::keys::{in_list, Keys, Look};
 use super::target::{pick, Target};
 use crate::control::{Button, Control};
@@ -100,6 +105,26 @@ pub struct MidiHands<K: Keys> {
     places: HashMap<String, Places>,
     /// The last list seen: the place it was read at, and its rows.
     seen: Option<(String, Vec<Row>)>,
+    /// What the browser holds, added to as trees are seen and lists read.
+    pub inventory: Arc<Mutex<Inventory>>,
+}
+
+/// What a survey read of each playlist, by name: its rows' count, or why
+/// none were read.
+pub type Surveyed = Vec<(String, Result<usize, Fault>)>;
+
+/// Now, in milliseconds since 1970.
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// The source named `name`.
+fn source_named(name: &str) -> Option<Source> {
+    [Source::Spotify, Source::Tidal]
+        .into_iter()
+        .find(|s| same_name(s.name(), name))
 }
 
 fn is(row: &Row, song: &Song) -> bool {
@@ -107,20 +132,28 @@ fn is(row: &Row, song: &Song) -> bool {
 }
 
 impl<K: Keys> MidiHands<K> {
-    pub fn new(keys: K) -> MidiHands<K> {
+    pub fn new(keys: K, inventory: Arc<Mutex<Inventory>>) -> MidiHands<K> {
         MidiHands {
             keys,
             places: HashMap::new(),
             seen: None,
+            inventory,
         }
     }
 
+    fn inventory(&self) -> MutexGuard<'_, Inventory> {
+        self.inventory.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// rekordbox's memory; the open list with it when `list`, kept as the
-    /// last seen.
+    /// last seen; a source's tree in it added to the inventory.
     fn look(&mut self, list: bool) -> Result<Look, Fault> {
         let l = self.keys.look(list).map_err(Fault::Ui)?;
         if let Some(b) = &l.list {
             self.seen = Some((l.place.clone(), b.rows.clone()));
+        }
+        if let (Some(t), Some(s)) = (&l.tree, source_named(&l.place)) {
+            self.inventory().saw_tree(s, t);
         }
         Ok(l)
     }
@@ -588,6 +621,7 @@ impl<K: Keys> MidiHands<K> {
             match (rows, &last) {
                 (Some(r), Some(was)) if &r == was => {
                     if still >= ROWS_STEADY_MS {
+                        self.inventory().read(source, playlist, r.clone(), now_ms());
                         return Ok(r);
                     }
                     still += POLL_MS;
@@ -669,6 +703,42 @@ impl<K: Keys> MidiHands<K> {
         Ok(row)
     }
 
+    /// Every playlist of `source` read into the inventory: the playlists
+    /// of both its tabs, as memory names them — the tab not showing first,
+    /// passed into, then the other — each opened and its rows read. What
+    /// came of each, by name: its rows' count, or why none were read.
+    pub fn survey(&mut self, source: Source) -> Result<Surveyed, Fault> {
+        let leaves = |t: &Item| -> Vec<String> {
+            t.leaves()
+                .iter()
+                .map(|i| i.name.trim().to_string())
+                .collect()
+        };
+        self.source(source)?;
+        let tree = self
+            .look(false)?
+            .tree
+            .ok_or_else(|| Fault::NotFound(format!("{}'s tree in memory", source.name())))?;
+        let shown = leaves(&tree);
+        self.switch_tab(&tree)?;
+        let mut names: Vec<String> = match self.look(false)?.tree {
+            Some(other) => leaves(&other)
+                .into_iter()
+                .filter(|n| !shown.iter().any(|s| same_name(s, n)))
+                .collect(),
+            None => vec![],
+        };
+        names.extend(shown);
+        self.inventory().set_playlists(source, names.clone());
+        let mut read = Vec::new();
+        for name in names {
+            let rows = self.open(source, &name).map(|r| r.len());
+            tracing::info!(playlist = %name, ?rows, "midi hands: surveyed");
+            read.push((name, rows));
+        }
+        Ok(read)
+    }
+
     /// The selected row, `song`, loaded to `deck`: done when the deck's
     /// screen shows it, "load" pressed again while it does not.
     pub fn load(&mut self, deck: u8, song: &Song) -> Result<(), Fault> {
@@ -738,7 +808,7 @@ mod tests {
     }
 
     fn hands() -> MidiHands<Fake> {
-        MidiHands::new(Fake::rekordbox())
+        MidiHands::new(Fake::rekordbox(), Arc::default())
     }
 
     /// `source`'s `playlist` opened, `s` selected and loaded to `deck`.
@@ -859,6 +929,44 @@ mod tests {
             )
             .to_string()
         );
+    }
+
+    /// **A survey reads every playlist of both a source's tabs into the
+    /// inventory**, the tab not showing first; an empty one is said, and
+    /// the songs read are found there with the targets that load them.
+    #[test]
+    fn a_survey_reads_every_playlist() {
+        let mut h = hands();
+        let made = vec![("R&B".to_string(), vec![row("Pony", "Ginuwine")])];
+        h.keys.tabs.insert(1, (made, 0));
+        let read = h.survey(Source::Spotify).unwrap();
+        let said: Vec<(&str, Option<usize>)> = read
+            .iter()
+            .map(|(n, r)| (n.as_str(), r.as_ref().ok().copied()))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("R&B", Some(1)),
+                ("Liked Songs", Some(1)),
+                ("NYE Next", Some(1)),
+                ("NYE Live", None),
+                ("NYE 2027", Some(4)),
+                ("Super Chill", Some(1)),
+            ]
+        );
+        let inv = h.inventory.lock().unwrap();
+        assert_eq!(inv.playlists["Spotify"].len(), 6);
+        let pony: Vec<String> = inv
+            .find("ginuwine")
+            .iter()
+            .map(|f| f.target.to_string())
+            .collect();
+        assert_eq!(pony, ["Spotify/R&B/Pony"]);
+        drop(inv);
+        h.load_target(&parse("Spotify/R&B/Pony").unwrap(), 1)
+            .unwrap();
+        assert_eq!(deck(&h, 1), Some("Pony"));
     }
 
     /// **A list entered is read once its own rows are in**: while memory

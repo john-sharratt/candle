@@ -138,6 +138,9 @@ pub const TOOLS: &[(&str, Access)] = &[
     ("zenj_energy", Write),
     ("zenj_mix", Write),
     ("zenj_screen", Write),
+    ("zenj_inventory", Read),
+    ("zenj_load", Write),
+    ("zenj_survey", Write),
 ];
 
 /// What a refused write is answered in a private conversation.
