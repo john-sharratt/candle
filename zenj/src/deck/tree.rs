@@ -109,6 +109,17 @@ impl Item {
         out
     }
 
+    /// Which of its rows the cursor is on; none when none below its own is
+    /// flagged. Its own row is never the cursor's: TIDAL's item holds the
+    /// cursor's bit as the cursor moves below it (BlackWorld, 2026-12-03).
+    pub fn cursor(&self) -> Option<usize> {
+        self.rows()
+            .iter()
+            .skip(1)
+            .position(|r| r.selected())
+            .map(|p| p + 1)
+    }
+
     /// Its rows onto `out`, `next` the item after it: its next sibling, or
     /// its parent's.
     fn rows_into<'a>(&'a self, next: Option<&'a Item>, out: &mut Vec<&'a Item>) {
@@ -182,7 +193,7 @@ pub fn route(root: &Item, name: &str) -> Route {
     };
     let rows = root.rows();
     let row = |it: &Item| rows.iter().position(|r| ptr::eq(*r, it));
-    let at = rows.iter().position(|r| r.selected()).unwrap_or(0) as i64;
+    let at = root.cursor().unwrap_or(0) as i64;
     let last = path.len() - 1;
     for (i, it) in path.iter().enumerate() {
         let Some(r) = row(it) else {
@@ -486,6 +497,11 @@ mod tests {
         );
         assert_eq!(route(&t, "Downloads"), Route::Move(5));
         assert_eq!(route(&t, "playlists"), Route::Move(3));
+        // The cursor below it, its own bit as it was.
+        let mut on = tidal();
+        on.children[1].flags = 3;
+        assert_eq!(on.cursor(), Some(2));
+        assert_eq!(route(&on, "Downloads"), Route::Move(3));
         // Its items' places taken by the item after it: closed.
         let mut shut = tidal();
         shut.children[2].openness = Openness::Other(843_738_444);

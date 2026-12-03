@@ -438,7 +438,7 @@ impl<K: Keys> MidiHands<K> {
         let first = |t: &Item| t.children.first().map(|c| c.name.clone());
         let shown = first(tree);
         // Row 0 is the source's own, never under the cursor.
-        let at = |t: &Item| t.rows().iter().position(|r| r.selected()).unwrap_or(1) as i64;
+        let at = |t: &Item| t.cursor().unwrap_or(1) as i64;
         let (to_top, to_end) = (at(tree), tree.rows().len() as i64 - at(tree));
         // The nearer edge first.
         let edges = match to_end < to_top {
@@ -474,10 +474,7 @@ impl<K: Keys> MidiHands<K> {
     fn rest(&mut self) -> Result<(), Fault> {
         let on = |l: &Look| {
             let t = l.tree.as_ref()?;
-            t.rows()
-                .iter()
-                .find(|r| r.selected())
-                .map(|r| r.name.clone())
+            t.cursor().map(|i| t.rows()[i].name.clone())
         };
         let (mut last, mut still, mut waited) = (None, 0, 0);
         while still < LOST_MS && waited < REST_MS {
