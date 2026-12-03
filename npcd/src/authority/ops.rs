@@ -201,6 +201,26 @@ pub enum WorldOp {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<String>,
     },
+    /// A voice call in channel `channel` of server `guild` started: its
+    /// thread opened, named `name`, with `character` on it
+    /// (`docs/npcd_discord_voice.md` §8).
+    CallOpened {
+        guild: u64,
+        channel: u64,
+        name: String,
+        character: Who,
+    },
+    /// A line heard on that call from `from`, said on its thread to the
+    /// character `to`, by id (§7.1).
+    CallLine {
+        guild: u64,
+        channel: u64,
+        from: Who,
+        text: String,
+        to: String,
+    },
+    /// That call ended: its thread closed, what was said on it kept.
+    CallEnded { guild: u64, channel: u64 },
     /// Something the character is told happened to it — its bot added to a
     /// Discord server, or removed from one — delivered as a description that
     /// wakes it.
@@ -444,5 +464,70 @@ mod tests {
             })
         );
         assert_eq!(serde_json::from_value::<WorldOp>(wire).unwrap(), told);
+    }
+
+    /// **A call's ops cross the wire as the authority reads them**: opened,
+    /// a line heard, ended.
+    #[test]
+    fn call_ops_round_trip() {
+        let wren = Who::new("discord:31", "Wren (@wren)");
+        let cases = [
+            (
+                WorldOp::CallOpened {
+                    guild: 600,
+                    channel: 610,
+                    name: "zenworld 🔊 #lounge".into(),
+                    character: Who::new("npc-9", "Zen"),
+                },
+                json!({
+                    "op": "call_opened",
+                    "guild": 600,
+                    "channel": 610,
+                    "name": "zenworld 🔊 #lounge",
+                    "character": {"id": "npc-9", "name": "Zen"},
+                }),
+            ),
+            (
+                WorldOp::CallLine {
+                    guild: 600,
+                    channel: 610,
+                    from: wren,
+                    text: "A man said to the universe".into(),
+                    to: "npc-9".into(),
+                },
+                json!({
+                    "op": "call_line",
+                    "guild": 600,
+                    "channel": 610,
+                    "from": {"id": "discord:31", "name": "Wren (@wren)"},
+                    "text": "A man said to the universe",
+                    "to": "npc-9",
+                }),
+            ),
+            (
+                WorldOp::CallEnded {
+                    guild: 600,
+                    channel: 610,
+                },
+                json!({"op": "call_ended", "guild": 600, "channel": 610}),
+            ),
+        ];
+        for (op, want) in cases {
+            let wire = serde_json::to_value(&op).unwrap();
+            assert_eq!(wire, want);
+            assert_eq!(serde_json::from_value::<WorldOp>(wire).unwrap(), op);
+        }
+    }
+
+    /// **A line heard on a call says so on the wire.**
+    #[test]
+    fn a_voice_origin_round_trips() {
+        let origin = Origin::Voice {
+            guild: 600,
+            channel: 610,
+        };
+        let wire = serde_json::to_value(origin).unwrap();
+        assert_eq!(wire, json!({"kind": "voice", "guild": 600, "channel": 610}));
+        assert_eq!(serde_json::from_value::<Origin>(wire).unwrap(), origin);
     }
 }

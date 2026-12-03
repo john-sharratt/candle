@@ -406,9 +406,12 @@ impl PipelineState {
     /// move.
     pub(in super::super) fn publish_gauges(&self) {
         let slot_bytes = self.inner.zone.slot_bytes();
-        let occupied = self.inner.num_slots() - self.inner.free_len();
+        // The zone's live slots, not capacity less free: a lent slot is neither
+        // free nor an expert's.
+        let occupied = self.inner.zone.live();
         if let Ok(mut s) = self.stats.lock() {
             s.resident_vram_bytes = occupied * slot_bytes;
+            s.zone_lent_bytes = self.inner.zone.lent() * slot_bytes;
             s.zone_cedeable_bytes = self
                 .inner
                 .zone

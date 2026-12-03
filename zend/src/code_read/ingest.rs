@@ -259,7 +259,7 @@ pub fn ingest_jobs(
         tracing::info!(
             target: "zend::code_read::ingest",
             files = again.len(),
-            "coming back to the files left to another member's lease",
+            "coming back to the files an earlier pass left (each left one is logged with why)",
         );
     }
     round(&again, true, true);

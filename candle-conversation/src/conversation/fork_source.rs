@@ -39,7 +39,7 @@ pub struct ForkSource {
     current_blocks: BlockCount,
     chunk_size: usize,
     model_core: ModelCoreProperties,
-    vision: Option<&'static VisionTowerSource>,
+    vision: Option<&'static PinnedPack>,
     base_projection: Arc<Builder>,
     substrate: Conversation,
     target: ProjectionTarget,

@@ -56,6 +56,8 @@ mod tests {
         let names: Vec<&str> = l.iter().map(|x| x.name.as_str()).collect();
         assert_eq!(names, ["wiz_000001", "wiz_000002"]);
         std::fs::write(house.join("garage").join(PLAN), "{").unwrap();
-        assert!(room_lights(&mind).unwrap_err().starts_with("house/garage/room.json: "));
+        assert!(room_lights(&mind)
+            .unwrap_err()
+            .starts_with("house/garage/room.json: "));
     }
 }

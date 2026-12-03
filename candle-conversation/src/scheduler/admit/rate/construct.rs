@@ -72,6 +72,7 @@ impl WaveRate {
             hit_samples: 0,
             fit: CostFit::default(),
             context_per_row: 0.0,
+            duty: 0.0,
             resident_now: 0,
             prefill_floor: 0,
             decode_floor: 0,
