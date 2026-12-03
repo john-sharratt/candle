@@ -7,13 +7,13 @@
 //! The parsing of a message belongs to the profile; this is only the framing
 //! and the exchange.
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use anyhow::{bail, Result};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpStream, UdpSocket};
-use tokio::time::{timeout, timeout_at, Instant};
+use tokio::net::TcpStream;
+use tokio::time::timeout;
 
 /// The fixed eISCP header length: magic, header size, data size, version,
 /// three reserved bytes.
@@ -29,7 +29,7 @@ pub fn pack(message: &str) -> Vec<u8> {
 
 /// The packet carrying `message` to units of type `unit`: `x` asks every
 /// unit, as discovery does.
-fn frame(unit: char, message: &str) -> Vec<u8> {
+pub fn frame(unit: char, message: &str) -> Vec<u8> {
     let data = format!("!{unit}{message}\r").into_bytes();
     let mut p = Vec::with_capacity(HEADER + data.len());
     p.extend_from_slice(b"ISCP");
@@ -124,53 +124,6 @@ pub async fn exchange(
     }
 }
 
-/// A receiver that answered discovery: where it is and its model.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Found {
-    pub address: Ipv4Addr,
-    /// The model it names, `VSX-935`.
-    pub model: String,
-}
-
-/// The discovery query every receiver on the network answers: `ECNQSTN` to
-/// any unit.
-pub fn discovery() -> Vec<u8> {
-    frame('x', "ECNQSTN")
-}
-
-/// The model a discovery answer names: `ECNVSX-935/60128/XX/0009B0123456`
-/// → `VSX-935`.
-pub fn model_of(message: &str) -> Option<String> {
-    let rest = message.strip_prefix("ECN")?;
-    let model = rest.split('/').next()?.trim();
-    (!model.is_empty()).then(|| model.to_string())
-}
-
-/// Every receiver that answers discovery within `answer`, by broadcast on
-/// the local network: one entry per address.
-pub async fn discover(answer: Duration) -> Result<Vec<Found>> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).await?;
-    socket.set_broadcast(true)?;
-    socket
-        .send_to(&discovery(), (Ipv4Addr::BROADCAST, PORT))
-        .await?;
-    let mut found: Vec<Found> = Vec::new();
-    let mut buf = [0u8; 1024];
-    let until = Instant::now() + answer;
-    while let Ok(Ok((n, from))) = timeout_at(until, socket.recv_from(&mut buf)).await {
-        let IpAddr::V4(address) = from.ip() else {
-            continue;
-        };
-        let (msgs, _) = parse(&buf[..n]);
-        for model in msgs.iter().filter_map(|m| model_of(m)) {
-            if found.iter().all(|f| f.address != address) {
-                found.push(Found { address, model });
-            }
-        }
-    }
-    Ok(found)
-}
-
 /// Send each of `cmds` and collect whatever the receiver says over a short
 /// `grace` — for a command it does not confirm with a known reply (transport
 /// keys, the dimmer, a raw command). Silence is not an error: an empty answer
@@ -237,24 +190,6 @@ mod tests {
         let (msgs, consumed) = parse(two);
         assert_eq!(msgs, vec!["MVL4D", "AMT00"]);
         assert_eq!(consumed, two.len());
-    }
-
-    /// **Discovery asks every unit for its model, and the answer names it**:
-    /// `!xECNQSTN` framed as any packet, and the model read off the front of
-    /// the answer's `model/port/region/id`.
-    #[test]
-    fn discovery_asks_every_unit_and_the_answer_names_its_model() {
-        assert_eq!(
-            discovery(),
-            b"ISCP\x00\x00\x00\x10\x00\x00\x00\x0a\x01\x00\x00\x00!xECNQSTN\r"
-        );
-        let answer = b"ISCP\x00\x00\x00\x10\x00\x00\x00\x25\x01\x00\x00\x00\
-                       !1ECNVSX-935/60128/XX/0009B0123456\x1a\r\n";
-        let (msgs, _) = parse(answer);
-        assert_eq!(msgs, vec!["ECNVSX-935/60128/XX/0009B0123456"]);
-        assert_eq!(model_of(&msgs[0]).as_deref(), Some("VSX-935"));
-        assert_eq!(model_of("PWR01"), None);
-        assert_eq!(model_of("ECN/60128"), None);
     }
 
     /// **A partial packet is left for the next read** — nothing is consumed

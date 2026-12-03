@@ -10,7 +10,7 @@ use std::time::Duration;
 use arc_swap::ArcSwap;
 use chrono::{Local, NaiveDate};
 use effector_bridge::profile::receiver::{input_name, Receiver, Status};
-use effector_bridge::proto::eiscp::{discover, Found};
+use effector_bridge::proto::eiscp_discover::{discover, Found};
 use serde::Deserialize;
 use tokio::time::{interval, MissedTickBehavior};
 
