@@ -210,6 +210,10 @@ impl Reports for ZendReports {
                 "calibration_waiting".into(),
                 json!(snap.calibration_waiting),
             );
+            s.extra.insert(
+                "calibration_workers".into(),
+                json!(snap.calibration_workers),
+            );
             s.extra.insert("settled".into(), json!(verdict));
             s
         }))

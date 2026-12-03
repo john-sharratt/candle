@@ -10,6 +10,7 @@
 
 use super::*;
 use crate::calibrate::owed;
+use crate::calibrate::stage::{self, WorkerView};
 use crate::ingest_worker::first_pass_done;
 use crate::settled::{settled, Drains, Settled};
 
@@ -40,6 +41,9 @@ pub struct StatusSnapshot {
     /// a broken chain, a turn not held, failures past the limit. Reported, and
     /// not waited on.
     pub calibration_waiting: usize,
+    /// Where each calibration worker stands, the longest at its step first
+    /// ([`crate::calibrate::stage`]).
+    pub calibration_workers: Vec<WorkerView>,
 }
 
 impl StatusSnapshot {
@@ -69,6 +73,7 @@ impl ZendSession {
             ingest_backlog: crate::ingest_backlog::snapshot(),
             calibration_owed: owed::global().total(),
             calibration_waiting: owed::global().waiting(),
+            calibration_workers: stage::workers(),
         }
     }
 

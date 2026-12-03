@@ -57,6 +57,7 @@ use super::retire_replies::retire_reply_records;
 use super::seal::seal_framed;
 use super::sections::{compose, grammar, split};
 use super::spec::CalibrateSpec;
+use super::stage::{self, Stage};
 use super::thinking::{exemplar, thinking_of};
 use super::tuning::{DRAFT_WIDTH, FILES_IN_FLIGHT, THINKING_WIDTH};
 use crate::files::records;
@@ -266,6 +267,7 @@ pub fn calibrate_layer(
                 }
                 // Held for the file this worker takes, handed back as the
                 // loop comes round.
+                stage::at(Stage::File, "");
                 let _file = in_flight.acquire();
                 let Some(units) = files.get(cursor.fetch_add(1, Ordering::Relaxed)) else {
                     return;
@@ -275,6 +277,7 @@ pub fn calibrate_layer(
                 // permit first, then its lease: a member holds no more files
                 // than it is working on, and the files it has not reached stay
                 // unleased for whichever member reaches them first.
+                stage::at(Stage::Permit, subject);
                 let t_permit = Instant::now();
                 let permit = drafts.acquire();
                 let permit_wait_ms = t_permit.elapsed().as_millis() as u64;
@@ -288,6 +291,7 @@ pub fn calibrate_layer(
                 // were counted done and the node settled with none of them
                 // calibrated. Waited out here, each unit stays owed until this
                 // member, or one that took its lease, calibrates it.
+                stage::at(Stage::Cooldown, subject);
                 if !ingest_holdoff::wait_out_cooldown() {
                     return;
                 }
@@ -295,6 +299,7 @@ pub fn calibrate_layer(
                 // the same files from the same replicated substrate; the one
                 // the vote names asks for them, and a calibration handed back
                 // is looked for again before it is asked for twice.
+                stage::at(Stage::Lease, subject);
                 let _lease = match ingest_lease::share_calibration(&units[0].content_key) {
                     Share::Left(_) => {
                         elsewhere.fetch_add(units.len(), Ordering::Relaxed);
@@ -378,6 +383,8 @@ pub fn calibrate_layer(
             });
         }
     });
+    // Every worker has ended: none stands anywhere.
+    stage::clear();
     // A shutdown stops the sweep between files: what it never started is
     // handed back, so the bar still reaches zero.
     ingest_backlog::drop_pending(
@@ -598,6 +605,7 @@ fn calibrate_section(
     let members = member_ids(&engine.conversation(), record, i);
     let asks = spec.asks_for(&unit.subject);
     let counts = counts_for(asks, record, i);
+    stage::at(Stage::Draft, &unit.subject);
     let t_draft = Instant::now();
     let drafted = draft(
         engine,
@@ -625,6 +633,7 @@ fn calibrate_section(
     if !drafted.empty.is_empty() && !last_try {
         anyhow::bail!("{SHORT_DRAFT} ({})", drafted.empty.join(", "));
     }
+    stage::at(Stage::Think, &unit.subject);
     let t_think = Instant::now();
     let thought = thoughts(engine, base, frame, spec, &found)?;
     let think_ms = t_think.elapsed().as_millis() as u64;
@@ -641,6 +650,7 @@ fn calibrate_section(
         Substrate::CALIBRATION_QUESTIONS_KEY.to_string(),
         calibration_questions_value(&found),
     );
+    stage::at(Stage::Seal, &unit.subject);
     seal_framed(
         engine,
         base,

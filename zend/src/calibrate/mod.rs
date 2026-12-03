@@ -37,6 +37,7 @@ pub mod run;
 pub mod seal;
 pub mod sections;
 pub mod spec;
+pub mod stage;
 pub mod thinking;
 pub mod tuning;
 
