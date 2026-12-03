@@ -619,10 +619,12 @@ top's name, the source's while in its tree, the playlist's while in its list.
   cursor), +5C openness (0 as made, 1 closed, 2 open), +E0 the name. The rows a tree shows are an
   item and, under each open item, its children; the cursor is the row flagged. The top is in pixels
   from the tree's own top, not the parent's. Some items hold none of the three openness values
-  (TIDAL's own item read `577074545`), so for those the layout decides: the children show when the
-  first sits right below the item and the next row does not sit there instead. The second check
-  matters because a closed folder's children keep the tops they had while it was open (TIDAL's *My
-  Collection*, closed, still had *Tracks* at the top *Recommend* now holds).
+  (TIDAL's own item read `577074545`). For those, the height with children decides: the children
+  show when it is more than the item's own row, since it is worked out again whenever the item opens
+  or closes. The children's tops are no guide, because a closed item's children keep the tops they
+  had while it was open. TIDAL, closed on screen as a single row, still had its items laid out below
+  it. The source's own row is a row like any other: TIDAL's tree opens as that one row, the cursor
+  on it, and forward on it is the first step to any of its playlists.
 - **The way is counted in rows** (`tree::route`): from the cursor's row to the playlist's, or to the
   first closed folder it is in, which forward opens on the way. Folders are never closed behind.
 - **Spotify's tree holds one tab at a time.** Its root is the Spotify item, its first child the tab

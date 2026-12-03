@@ -13,7 +13,7 @@
 //! +E0 its name
 //! ```
 
-use std::ptr;
+use std::{iter, ptr};
 
 use super::memory::Memory;
 use super::texts::text;
@@ -84,51 +84,34 @@ impl Item {
         self.flags & SELECTED != 0
     }
 
-    /// Whether its children show, `next` the row that follows them, if it
-    /// has one: as memory says, open or closed — closed as made — and where
-    /// memory holds no openness an item was seen to hold (TIDAL's own item,
-    /// BlackWorld, 2026-12-03), as its rows lie: its first child right below
-    /// it, and `next` not there instead. Children left of a folder closed
-    /// keep the places they had.
-    fn shows_children(&self, next: Option<&Item>) -> bool {
+    /// Whether its children show: as memory says, open or closed — closed
+    /// as made — and where memory holds no openness an item was seen to hold
+    /// (TIDAL's own item, BlackWorld, 2026-12-03), by its height with its
+    /// children, laid out anew whenever it opens or closes: more than its
+    /// own row's. The tops of a closed item's children are no guide: they
+    /// keep the places they had while it was open.
+    fn shows_children(&self) -> bool {
         match self.openness {
             Openness::Open => true,
             Openness::Closed | Openness::Default => false,
-            Openness::Other(_) => {
-                let below = self.y + self.height;
-                self.children.first().is_some_and(|c| c.y == below)
-                    && !next.is_some_and(|n| n.y == below)
-            }
+            Openness::Other(_) => self.total > self.height,
         }
     }
 
     /// The rows it shows, itself first, each open item's children under it.
     pub fn rows(&self) -> Vec<&Item> {
-        let mut out = Vec::new();
-        self.rows_into(None, &mut out);
+        let mut out = vec![self];
+        if self.shows_children() {
+            for c in &self.children {
+                out.extend(c.rows());
+            }
+        }
         out
     }
 
-    /// Which of its rows the cursor is on; none when none below its own is
-    /// flagged. Its own row is never the cursor's: TIDAL's item holds the
-    /// cursor's bit as the cursor moves below it (BlackWorld, 2026-12-03).
+    /// Which of its rows the cursor is on; none when none is flagged.
     pub fn cursor(&self) -> Option<usize> {
-        self.rows()
-            .iter()
-            .skip(1)
-            .position(|r| r.selected())
-            .map(|p| p + 1)
-    }
-
-    /// Its rows onto `out`, `next` the item after it: its next sibling, or
-    /// its parent's.
-    fn rows_into<'a>(&'a self, next: Option<&'a Item>, out: &mut Vec<&'a Item>) {
-        out.push(self);
-        if self.shows_children(next) {
-            for (i, c) in self.children.iter().enumerate() {
-                c.rows_into(self.children.get(i + 1).or(next), out);
-            }
-        }
+        self.rows().iter().position(|r| r.selected())
     }
 
     /// The first item below it named `name`, in the tree's order, with the
@@ -185,12 +168,14 @@ pub enum Route {
 }
 
 /// The way from the tree's cursor to the item named `name` below `root`:
-/// to it, or first to the closed folder it is in. With no row selected the
+/// to it, or first to the closed folder it is in — `root` itself, when it
+/// is closed (TIDAL's, BlackWorld, 2026-12-03). With no row selected the
 /// cursor is taken for the first.
 pub fn route(root: &Item, name: &str) -> Route {
-    let Some(path) = root.path(name) else {
+    let Some(below) = root.path(name) else {
         return Route::Missing;
     };
+    let path: Vec<&Item> = iter::once(root).chain(below).collect();
     let rows = root.rows();
     let row = |it: &Item| rows.iter().position(|r| ptr::eq(*r, it));
     let at = root.cursor().unwrap_or(0) as i64;
@@ -446,9 +431,10 @@ mod tests {
         assert_eq!(s.find("your library").map(|i| i.children.len()), Some(3));
     }
 
-    /// TIDAL's tree as BlackWorld's memory held it (2026-12-03): its own
-    /// item's openness a value no item holds, My Collection closed with the
-    /// places its items had while open, Recommend closed as made.
+    /// TIDAL's tree as BlackWorld's memory held it (2026-12-03), closed on
+    /// the screen, the cursor on it: its own item's openness a value no item
+    /// holds, its height its own row's, its items at the places they had
+    /// while open; My Collection closed, Recommend closed as made.
     fn tidal() -> Item {
         let at = |name: &str, y: i32, openness, children| Item {
             y,
@@ -477,13 +463,22 @@ mod tests {
         tidal
     }
 
-    /// **An item memory holds no openness for shows its children as its
-    /// rows lie**: TIDAL's do, below it; a closed folder's do not, though
-    /// they keep the places they had.
+    /// **An item memory holds no openness for shows its children when its
+    /// height with them is more than its own row's**: TIDAL's, closed, is
+    /// one row, the cursor on it, and forward opens it on the way to any of
+    /// its items, whatever places they kept.
     #[test]
-    fn an_item_of_no_openness_shows_its_rows_as_they_lie() {
+    fn an_item_of_no_openness_shows_its_children_by_its_height() {
         let t = tidal();
         let names: Vec<&str> = t.rows().iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["Tidal"]);
+        assert_eq!(t.cursor(), Some(0));
+        assert_eq!(route(&t, "Downloads"), Route::Open);
+        assert_eq!(route(&t, "playlists"), Route::Open);
+        // Opened, the cursor on Genres: My Collection's items still hidden.
+        let mut open = tidal();
+        (open.total, open.flags, open.children[1].flags) = (90, 2, 3);
+        let names: Vec<&str> = open.rows().iter().map(|r| r.name.as_str()).collect();
         assert_eq!(
             names,
             [
@@ -495,25 +490,15 @@ mod tests {
                 "Downloads"
             ]
         );
-        assert_eq!(route(&t, "Downloads"), Route::Move(5));
-        assert_eq!(route(&t, "playlists"), Route::Move(3));
-        // The cursor below it, its own bit as it was.
-        let mut on = tidal();
-        on.children[1].flags = 3;
-        assert_eq!(on.cursor(), Some(2));
-        assert_eq!(route(&on, "Downloads"), Route::Move(3));
-        // Its items' places taken by the item after it: closed.
-        let mut shut = tidal();
-        shut.children[2].openness = Openness::Other(843_738_444);
-        shut.children[2].children[0].y = 60;
-        assert_eq!(shut.rows().len(), 6);
-        // Opened: its items below it, the rest after them.
-        let mut open = tidal();
+        assert_eq!(route(&open, "Downloads"), Route::Move(3));
+        assert_eq!(route(&open, "playlists"), Route::Move(1));
+        // A folder of no openness, by its height too.
         open.children[2].openness = Openness::Other(843_738_444);
-        open.children[2].children[0].y = 60;
-        open.children[3].y = 105;
+        assert_eq!(open.rows().len(), 6);
+        open.children[2].total = 60;
         let rows: Vec<&str> = open.rows().iter().map(|r| r.name.as_str()).collect();
         assert_eq!(rows[4..7], ["Tracks", "Playlists", "Albums"]);
+        assert_eq!(route(&open, "playlists"), Route::Move(3));
     }
 
     /// **The roots are the items whose parent is none of them.**
