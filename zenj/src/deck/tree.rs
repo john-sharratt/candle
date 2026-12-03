@@ -6,7 +6,7 @@
 //! ```text
 //! +20 the tree view it is in        +28 its parent item (null at a root)
 //! +30 its children: a pointer to their item pointers, +3C how many
-//! +40 its top, in pixels below its parent's      +44 its own row's height
+//! +40 its top, in pixels from the tree's top     +44 its own row's height
 //! +48 its height with its open children (0 while a parent is closed)
 //! +54 its id, counted up as items are made
 //! +58 its flags, one bit each               +5C open: 0 as made, 1 closed, 2 open
@@ -56,7 +56,8 @@ pub struct Item {
     pub at: usize,
     pub vtable: u64,
     pub name: String,
-    /// Its top, in pixels below its parent's.
+    /// Its top, in pixels from the tree's top: as it was when last laid
+    /// out, which a closed folder's items keep.
     pub y: i32,
     /// Its own row's height.
     pub height: i32,
@@ -83,20 +84,40 @@ impl Item {
         self.flags & SELECTED != 0
     }
 
-    /// Whether its children show.
-    pub fn open(&self) -> bool {
-        self.openness == Openness::Open
+    /// Whether its children show, `next` the row that follows them, if it
+    /// has one: as memory says, open or closed — closed as made — and where
+    /// memory holds no openness an item was seen to hold (TIDAL's own item,
+    /// BlackWorld, 2026-12-03), as its rows lie: its first child right below
+    /// it, and `next` not there instead. Children left of a folder closed
+    /// keep the places they had.
+    fn shows_children(&self, next: Option<&Item>) -> bool {
+        match self.openness {
+            Openness::Open => true,
+            Openness::Closed | Openness::Default => false,
+            Openness::Other(_) => {
+                let below = self.y + self.height;
+                self.children.first().is_some_and(|c| c.y == below)
+                    && !next.is_some_and(|n| n.y == below)
+            }
+        }
     }
 
     /// The rows it shows, itself first, each open item's children under it.
     pub fn rows(&self) -> Vec<&Item> {
-        let mut out = vec![self];
-        if self.open() {
-            for c in &self.children {
-                out.extend(c.rows());
+        let mut out = Vec::new();
+        self.rows_into(None, &mut out);
+        out
+    }
+
+    /// Its rows onto `out`, `next` the item after it: its next sibling, or
+    /// its parent's.
+    fn rows_into<'a>(&'a self, next: Option<&'a Item>, out: &mut Vec<&'a Item>) {
+        out.push(self);
+        if self.shows_children(next) {
+            for (i, c) in self.children.iter().enumerate() {
+                c.rows_into(self.children.get(i + 1).or(next), out);
             }
         }
-        out
     }
 
     /// The first item below it named `name`, in the tree's order, with the
@@ -168,7 +189,8 @@ pub fn route(root: &Item, name: &str) -> Route {
             return Route::Missing;
         };
         let r = r as i64;
-        let folder = i < last && !it.open();
+        // A folder on the way whose next item on it is not shown is closed.
+        let folder = i < last && row(path[i + 1]).is_none();
         match (r == at, folder) {
             (true, true) => return Route::Open,
             (true, false) if i == last => return Route::At,
@@ -411,6 +433,71 @@ mod tests {
         assert_eq!(route(&spotify("none"), "NYE Next"), Route::Move(4));
         let s = spotify("NYE Next");
         assert_eq!(s.find("your library").map(|i| i.children.len()), Some(3));
+    }
+
+    /// TIDAL's tree as BlackWorld's memory held it (2026-12-03): its own
+    /// item's openness a value no item holds, My Collection closed with the
+    /// places its items had while open, Recommend closed as made.
+    fn tidal() -> Item {
+        let at = |name: &str, y: i32, openness, children| Item {
+            y,
+            ..it(name, 2, openness, children)
+        };
+        let leaf = |name: &str, y: i32| at(name, y, Openness::Default, vec![]);
+        let collection = vec![
+            leaf("Tracks", 75),
+            at("Playlists", 90, Openness::Open, vec![]),
+            leaf("Albums", 480),
+        ];
+        let recommend = vec![leaf("Follow Recommend", 0)];
+        let mut tidal = at(
+            "Tidal",
+            0,
+            Openness::Other(577_074_545),
+            vec![
+                leaf("Search Tracks", 15),
+                leaf("Genres", 30),
+                at("My Collection", 45, Openness::Closed, collection),
+                at("Recommend", 60, Openness::Default, recommend),
+                leaf("Downloads", 75),
+            ],
+        );
+        tidal.flags = 3;
+        tidal
+    }
+
+    /// **An item memory holds no openness for shows its children as its
+    /// rows lie**: TIDAL's do, below it; a closed folder's do not, though
+    /// they keep the places they had.
+    #[test]
+    fn an_item_of_no_openness_shows_its_rows_as_they_lie() {
+        let t = tidal();
+        let names: Vec<&str> = t.rows().iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Tidal",
+                "Search Tracks",
+                "Genres",
+                "My Collection",
+                "Recommend",
+                "Downloads"
+            ]
+        );
+        assert_eq!(route(&t, "Downloads"), Route::Move(5));
+        assert_eq!(route(&t, "playlists"), Route::Move(3));
+        // Its items' places taken by the item after it: closed.
+        let mut shut = tidal();
+        shut.children[2].openness = Openness::Other(843_738_444);
+        shut.children[2].children[0].y = 60;
+        assert_eq!(shut.rows().len(), 6);
+        // Opened: its items below it, the rest after them.
+        let mut open = tidal();
+        open.children[2].openness = Openness::Other(843_738_444);
+        open.children[2].children[0].y = 60;
+        open.children[3].y = 105;
+        let rows: Vec<&str> = open.rows().iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(rows[4..7], ["Tracks", "Playlists", "Albums"]);
     }
 
     /// **The roots are the items whose parent is none of them.**

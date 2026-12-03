@@ -614,16 +614,23 @@ top's name, the source's while in its tree, the playlist's while in its list.
   `TreeViewItem` of one of rekordbox's `browse::` classes (`CategoryTreeViewItem`,
   `FolderListTreeViewItem`, the sources' own), found by vtable; JUCE's own base class is not used,
   since freed items still carry it. The fields: +20 the tree view, +28 the parent, +30 the children
-  (an array of item pointers, +3C how many), +40 the top in pixels below the parent's, +44 the row's
+  (an array of item pointers, +3C how many), +40 the top in pixels, +44 the row's
   height (15), +48 the height with open children (0 while hidden), +54 an id, +58 flags (bit 0 the
   cursor), +5C openness (0 as made, 1 closed, 2 open), +E0 the name. The rows a tree shows are an
-  item and, under each open item, its children; the cursor is the row flagged.
+  item and, under each open item, its children; the cursor is the row flagged. The top is in pixels
+  from the tree's own top, not the parent's. Some items hold none of the three openness values
+  (TIDAL's own item read `577074545`), so for those the layout decides: the children show when the
+  first sits right below the item and the next row does not sit there instead. The second check
+  matters because a closed folder's children keep the tops they had while it was open (TIDAL's *My
+  Collection*, closed, still had *Tracks* at the top *Recommend* now holds).
 - **The way is counted in rows** (`tree::route`): from the cursor's row to the playlist's, or to the
   first closed folder it is in, which forward opens on the way. Folders are never closed behind.
 - **Spotify's tree holds one tab at a time.** Its root is the Spotify item, its first child the tab
-  folder (*Your Library* or *Made to DJ*). Up past the tree's top passes into the other tab, down
-  past its end back; the cursor lands where that tab last had it. A playlist missing from the tab
-  memory holds, on two looks 100 ms apart, is looked for in the other.
+  folder (*Your Library* or *Made to DJ*). Up past the tree's top passes into the other tab, and so
+  does down past its end; the cursor lands where that tab last had it. The keys take the nearer edge.
+  Then they wait for the cursor to rest, unmoved for 500 ms, because presses still on their way land
+  in the new tab. One did: it moved the cursor off *House Mixing 101* before forward was pressed. A
+  playlist missing from the tab memory holds, on two looks 100 ms apart, is looked for in the other.
 - **The cursor is driven, not batched** (`MidiHands::drive`). Memory is looked at every 10 ms, the rows
   still to go counted each time, and a key pressed whenever fewer than three are on their way and
   fewer than the rows to go — so the cursor never runs more than three rows past, and a press MIDI

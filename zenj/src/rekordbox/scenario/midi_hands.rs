@@ -66,6 +66,8 @@ const DRIVE_POLL_MS: u64 = 10;
 /// How long presses on their way may show nothing before they are taken
 /// for lost.
 const LOST_MS: u64 = 500;
+/// The longest the tree's cursor is waited for to come to rest.
+const REST_MS: u64 = 2000;
 /// Presses beyond the rows to go before a drive is given up.
 const SPARE: u64 = 40;
 /// The same, driving past a tree's edge to its other tab: an edge with
@@ -427,14 +429,23 @@ impl<K: Keys> MidiHands<K> {
     }
 
     /// The other tab of a source whose tree, `tree`, holds one tab at a
-    /// time — Spotify's Your Library and Made to DJ: up past the tree's top,
-    /// else, when that shows no other, down past its end. The keys pass
-    /// from one tab to the other there, the cursor where that tab last had
-    /// it (BlackWorld, 2026-12-03). Nothing happens in a tree of one tab.
+    /// time — Spotify's Your Library and Made to DJ: past the tree's nearer
+    /// edge, its top or its end, else past the other. The keys pass from one
+    /// tab to the other there, the cursor where that tab last had it
+    /// (BlackWorld, 2026-12-03), and come to rest before anything is read
+    /// of it. Nothing happens in a tree of one tab.
     fn switch_tab(&mut self, tree: &Item) -> Result<(), Fault> {
         let first = |t: &Item| t.children.first().map(|c| c.name.clone());
         let shown = first(tree);
-        for up in [true, false] {
+        // Row 0 is the source's own, never under the cursor.
+        let at = |t: &Item| t.rows().iter().position(|r| r.selected()).unwrap_or(1) as i64;
+        let (to_top, to_end) = (at(tree), tree.rows().len() as i64 - at(tree));
+        // The nearer edge first.
+        let edges = match to_end < to_top {
+            true => [false, true],
+            false => [true, false],
+        };
+        for up in edges {
             // The rows to just past the top, or the end; none once the
             // other tab shows.
             let past = |n: &Look| {
@@ -442,15 +453,41 @@ impl<K: Keys> MidiHands<K> {
                 if first(t) != shown {
                     return None;
                 }
-                let rows = t.rows();
-                // Row 0 is the source's own, never under the cursor.
-                let at = rows.iter().position(|r| r.selected()).unwrap_or(1) as i64;
-                Some(if up { -at } else { rows.len() as i64 - at })
+                Some(if up {
+                    -at(t)
+                } else {
+                    t.rows().len() as i64 - at(t)
+                })
             };
             let l = self.drive(false, EDGE_SPARE, &past)?;
             if past(&l).is_none() {
-                return Ok(());
+                // Presses still on their way land in the tab passed into.
+                return self.rest();
             }
+        }
+        Ok(())
+    }
+
+    /// The tree's cursor come to rest: looked at until it stays on one item
+    /// for [`LOST_MS`], as presses on their way land within that, or for
+    /// [`REST_MS`] at most.
+    fn rest(&mut self) -> Result<(), Fault> {
+        let on = |l: &Look| {
+            let t = l.tree.as_ref()?;
+            t.rows()
+                .iter()
+                .find(|r| r.selected())
+                .map(|r| r.name.clone())
+        };
+        let (mut last, mut still, mut waited) = (None, 0, 0);
+        while still < LOST_MS && waited < REST_MS {
+            let now = on(&self.look(false)?);
+            match now == last {
+                true => still += DRIVE_POLL_MS,
+                false => (last, still) = (now, 0),
+            }
+            self.keys.wait(DRIVE_POLL_MS);
+            waited += DRIVE_POLL_MS;
         }
         Ok(())
     }
@@ -1058,6 +1095,22 @@ mod tests {
         h.load_target(&parse("Spotify/R&B/Pony").unwrap(), 1)
             .unwrap();
         assert_eq!(deck(&h, 1), Some("Pony"));
+    }
+
+    /// **The other tab is passed into past the nearer edge**: from the
+    /// tree's last item down past its end, from its first up past its top.
+    #[test]
+    fn the_other_tab_is_passed_into_past_the_nearer_edge() {
+        for (item, key) in [(5, Button::BrowseDown), (0, Button::BrowseUp)] {
+            let mut h = hands();
+            let made = vec![("R&B".to_string(), vec![row("Pony", "Ginuwine")])];
+            h.keys.tabs.insert(1, (made, 0));
+            (h.keys.level, h.keys.item[1]) = (1, item);
+            let tree = h.keys.tree();
+            h.switch_tab(&tree).unwrap();
+            assert_eq!(h.keys.pressed, [key]);
+            assert_eq!(h.keys.tree().children[0].name, "R&B");
+        }
     }
 
     /// **A list entered is read once its own rows are in**: while memory
