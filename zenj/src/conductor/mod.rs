@@ -14,11 +14,14 @@
 //! | [`watchdog`] | when Automix must take over |
 
 pub mod loader;
+#[cfg(test)]
+mod press_tests;
 pub mod ride;
 pub mod runner;
 pub mod seek;
 pub mod watchdog;
 
+use std::mem::take;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
@@ -29,14 +32,15 @@ use arc_swap::ArcSwap;
 use rtrb::Consumer;
 use serde::{Deserialize, Serialize};
 
-use self::loader::{Load, Step};
+use self::loader::{Load, Meant, Step};
 use self::runner::{Runner, Send};
 use self::watchdog::{fault, Watched};
 use crate::control::{Button, Control};
+use crate::deck::browser::Browser;
 use crate::deck::Snapshot;
 use crate::events::{Events, Kind};
 use crate::hands::{Change, Hands, Holder};
-use crate::midi::{Map, Message, Out, Touch};
+use crate::midi::{Map, Message, Sink, Touch};
 use crate::mixer::Mixer;
 use crate::music::{Grid, TrackId};
 use crate::plan::{Move, Plan, Step as PlanStep, Style};
@@ -60,9 +64,13 @@ pub enum Quant {
 pub enum Command {
     /// Run `plan` from the playing deck's next steps.
     Arm(Plan),
-    /// Load the row selected in the browser, `track`, to `deck`, and confirm
-    /// it.
-    Load { deck: u8, track: TrackId },
+    /// Load the row selected in the browser, `track` — the song `meant` — to
+    /// `deck`, and confirm it.
+    Load {
+        deck: u8,
+        track: TrackId,
+        meant: Meant,
+    },
     /// The grid and length of the track on each deck, for the beat and the
     /// watchdog.
     Tracks(Vec<(u8, Grid, u64)>),
@@ -72,6 +80,12 @@ pub enum Command {
     Sample { slot: u8, when: Quant },
     /// Automix on or off.
     Automix(bool),
+    /// `track` is the set's last: it rings out to its end, and the
+    /// watchdog lets it.
+    Last(TrackId),
+    /// `button` pressed on the virtual controller: the browse keys of the
+    /// scenario's MIDI hands (`rekordbox::scenario::midi_hands`).
+    Press(Button),
 }
 
 /// What the conductor says of itself, for the brain, the tools and the
@@ -93,10 +107,14 @@ pub struct State {
 /// Everything the conductor's thread holds.
 pub struct Conductor {
     pub map: Map,
-    pub out: Option<Out>,
+    /// Where the virtual controller's messages go: the port, or a simulated
+    /// rekordbox.
+    pub out: Option<Box<dyn Sink>>,
     pub touches: Consumer<Touch>,
     pub commands: Receiver<Command>,
     pub snapshot: Arc<ArcSwap<Snapshot>>,
+    /// rekordbox's browser as its memory shows it (`deck::browser`).
+    pub browser: Arc<ArcSwap<Option<Browser>>>,
     pub state: Arc<ArcSwap<State>>,
     pub events: Arc<Events>,
     pub hands: Hands,
@@ -110,6 +128,21 @@ struct Pending {
     slot: u8,
     when: Quant,
     from: f64,
+}
+
+/// What the conductor is doing between looks: the plan it runs, the load it
+/// confirms, the decks' tracks, the samples waiting for their beat, the walk
+/// back, the last bar the watchdog looked at.
+#[derive(Default)]
+pub struct Doing {
+    runner: Option<Runner>,
+    load: Option<Load>,
+    tracks: Vec<(u8, Grid, u64)>,
+    pending: Vec<Pending>,
+    walk: Option<Runner>,
+    last_bar: Option<i64>,
+    /// The set's last track, once the brain has said which.
+    last: Option<TrackId>,
 }
 
 impl Conductor {
@@ -141,190 +174,24 @@ impl Conductor {
         self.state.store(Arc::new(s));
     }
 
-    /// Run until `stop`.
-    pub fn run(mut self, stop: Arc<AtomicBool>) {
-        let mut runner: Option<Runner> = None;
-        let mut load: Option<Load> = None;
-        let mut tracks: Vec<(u8, Grid, u64)> = Vec::new();
-        let mut pending: Vec<Pending> = Vec::new();
-        let mut walk: Option<Runner> = None;
-        let mut last_bar: Option<i64> = None;
+    /// What it starts from: the hands a person's, whether the port opened.
+    pub fn start(&self) {
         let open = self.out.is_some();
         self.publish(|s| {
             s.hands_open = open;
             s.holder = Holder::Human;
         });
+    }
+
+    /// Run until `stop`, a look every [`TICK`] on the wall clock.
+    pub fn run(mut self, stop: Arc<AtomicBool>) {
+        self.start();
+        let mut doing = Doing::default();
         let mut next = Instant::now();
         while !stop.load(Ordering::Relaxed) {
-            let snap = self.snapshot.load_full();
-            let on_air = snap.on_air().cloned();
-            let beat = on_air.as_ref().and_then(|d| d.beat);
-
-            // The hands first: a touch outranks every plan.
-            let mut mixed: Option<Mixer> = None;
-            while let Ok(t) = self.touches.pop() {
-                mixed
-                    .get_or_insert_with(|| (**self.mixer.load()).clone())
-                    .touch(&t);
-                match self.hands.touch(&t) {
-                    Some(Change::TookBack(k)) => {
-                        self.events.push(
-                            Kind::Hands,
-                            format!("{} taken back by hand", Control::Knob(k)),
-                        );
-                    }
-                    Some(Change::HandedBack) => {
-                        runner = None;
-                        walk = self.walk_back(beat);
-                        self.events
-                            .push(Kind::Hands, "the decks are a person's again");
-                        self.publish(|s| {
-                            s.holder = Holder::Human;
-                            s.armed = None;
-                        });
-                    }
-                    Some(Change::Asked(m)) => {
-                        self.hands.set_holder(m);
-                        self.events
-                            .push(Kind::Hands, format!("{} asked for on the pads", m.name()));
-                        self.publish(|s| s.holder = m);
-                    }
-                    None => {}
-                }
+            if !self.tick(&mut doing, Instant::now()) {
+                return;
             }
-            if let Some(m) = mixed {
-                self.mixer.store(Arc::new(m));
-            }
-
-            loop {
-                match self.commands.try_recv() {
-                    Ok(Command::Arm(plan)) => {
-                        let now = on_air.as_ref().and_then(|d| d.beat).unwrap_or(0.0);
-                        let line = format!("{} → {} ({})", plan.from, plan.to, plan.style.name());
-                        runner = Some(Runner::new(plan, now));
-                        self.publish(|s| s.armed = Some(line));
-                    }
-                    Ok(Command::Load { deck, track }) => {
-                        let line = format!("{track} to deck {deck}");
-                        load = Some(Load::new(deck, track));
-                        self.publish(|s| s.loading = Some(line));
-                    }
-                    Ok(Command::Tracks(t)) => tracks = t,
-                    Ok(Command::Hand(m)) => {
-                        if m == Holder::Human && self.hands.holder() != Holder::Human {
-                            walk = self.walk_back(beat);
-                            runner = None;
-                        } else {
-                            self.hands.set_holder(m);
-                        }
-                        self.publish(|s| {
-                            s.holder = m;
-                            if m == Holder::Human {
-                                s.armed = None;
-                            }
-                        });
-                    }
-                    Ok(Command::Sample { slot, when }) => pending.push(Pending {
-                        slot,
-                        when,
-                        from: beat.unwrap_or(0.0),
-                    }),
-                    Ok(Command::Automix(on)) => {
-                        self.send(&[Send::Press(Button::Automix)]);
-                        self.publish(|s| s.automix = on);
-                    }
-                    Err(TryRecvError::Empty) => break,
-                    Err(TryRecvError::Disconnected) => return,
-                }
-            }
-
-            // The walk back runs as ZenJ still, then the person has it.
-            if let (Some(w), Some(b)) = (walk.as_mut(), beat) {
-                let sends = w.tick(b, self.lead_beats, &snap, &mut self.hands);
-                self.send(&sends);
-                if w.done() {
-                    walk = None;
-                    self.hands.set_holder(Holder::Human);
-                }
-            } else if walk.is_some() && beat.is_none() {
-                walk = None;
-                self.hands.set_holder(Holder::Human);
-            }
-
-            if let (Some(r), Some(b)) = (runner.as_mut(), beat) {
-                let sends = r.tick(b, self.lead_beats, &snap, &mut self.hands);
-                self.send(&sends);
-                if r.done() {
-                    let line = format!("{} → {} done", r.plan.from, r.plan.to);
-                    self.events.push(Kind::Transition, line);
-                    runner = None;
-                    self.publish(|s| s.armed = None);
-                }
-            }
-
-            if let Some(l) = load.as_mut() {
-                match l.step(Instant::now(), &snap) {
-                    Step::Press(buttons) => {
-                        let sends: Vec<Send> = buttons.into_iter().map(Send::Press).collect();
-                        self.send(&sends);
-                    }
-                    Step::Waiting => {}
-                    Step::Loaded => {
-                        let (deck, track) = (l.deck, l.track.clone());
-                        self.events
-                            .push(Kind::Next, format!("{track} loaded on deck {deck}"));
-                        self.publish(|s| {
-                            s.loading = None;
-                            s.loaded.retain(|(d, _)| *d != deck);
-                            s.loaded.push((deck, track));
-                        });
-                        load = None;
-                    }
-                    Step::Failed(why) => {
-                        self.events
-                            .push(Kind::Fault, format!("a load failed: {why}"));
-                        self.publish(|s| {
-                            s.loading = None;
-                            s.fault = Some(why);
-                        });
-                        load = None;
-                    }
-                }
-            }
-
-            if let Some(b) = beat {
-                pending.retain(|p| {
-                    let due = match p.when {
-                        Quant::Now => true,
-                        Quant::Beat => b.floor() > p.from.floor(),
-                        Quant::Bar => (b / 4.0).floor() > (p.from / 4.0).floor(),
-                    };
-                    if due {
-                        let press = self.map.press(Control::Button(Button::Sampler(p.slot)));
-                        if let Some(o) = self.out.as_mut() {
-                            let _ = o.send(&press.unwrap_or_default());
-                        }
-                    }
-                    !due
-                });
-                let bar = (b / 4.0).floor() as i64;
-                if last_bar != Some(bar) {
-                    last_bar = Some(bar);
-                    self.bar(&snap, &tracks, runner.is_some());
-                }
-            } else if !pending.is_empty() && self.hands.holder() != Holder::Human {
-                for p in pending.drain(..) {
-                    if let Some(o) = self.out.as_mut() {
-                        let _ = o.send(
-                            &self
-                                .map
-                                .press(Control::Button(Button::Sampler(p.slot)))
-                                .unwrap_or_default(),
-                        );
-                    }
-                }
-            }
-
             next += TICK;
             let now = Instant::now();
             if next > now {
@@ -333,6 +200,177 @@ impl Conductor {
                 next = now;
             }
         }
+    }
+
+    /// One look at `now`: the hands' touches, the brain's commands, the walk
+    /// back, the plan, the load, the samples and the bar's watchdog. False
+    /// once the brain is gone.
+    pub fn tick(&mut self, d: &mut Doing, now: Instant) -> bool {
+        let snap = self.snapshot.load_full();
+        let on_air = snap.on_air().cloned();
+        let beat = on_air.as_ref().and_then(|d| d.beat);
+
+        // The hands first: a touch outranks every plan.
+        let mut mixed: Option<Mixer> = None;
+        while let Ok(t) = self.touches.pop() {
+            mixed
+                .get_or_insert_with(|| (**self.mixer.load()).clone())
+                .touch(&t);
+            match self.hands.touch(&t) {
+                Some(Change::TookBack(k)) => {
+                    self.events.push(
+                        Kind::Hands,
+                        format!("{} taken back by hand", Control::Knob(k)),
+                    );
+                }
+                Some(Change::HandedBack) => {
+                    d.runner = None;
+                    d.walk = self.walk_back(beat);
+                    self.events
+                        .push(Kind::Hands, "the decks are a person's again");
+                    self.publish(|s| {
+                        s.holder = Holder::Human;
+                        s.armed = None;
+                    });
+                }
+                Some(Change::Asked(m)) => {
+                    self.hands.set_holder(m);
+                    self.events
+                        .push(Kind::Hands, format!("{} asked for on the pads", m.name()));
+                    self.publish(|s| s.holder = m);
+                }
+                None => {}
+            }
+        }
+        if let Some(m) = mixed {
+            self.mixer.store(Arc::new(m));
+        }
+
+        loop {
+            match self.commands.try_recv() {
+                Ok(Command::Arm(plan)) => {
+                    let at = on_air.as_ref().and_then(|d| d.beat).unwrap_or(0.0);
+                    let line = format!("{} → {} ({})", plan.from, plan.to, plan.style.name());
+                    d.runner = Some(Runner::new(plan, at));
+                    self.publish(|s| s.armed = Some(line));
+                }
+                Ok(Command::Load { deck, track, meant }) => {
+                    let line = format!("{track} to deck {deck}");
+                    d.load = Some(Load::new(deck, track, meant));
+                    self.publish(|s| s.loading = Some(line));
+                }
+                Ok(Command::Tracks(t)) => d.tracks = t,
+                Ok(Command::Hand(m)) => {
+                    if m == Holder::Human && self.hands.holder() != Holder::Human {
+                        d.walk = self.walk_back(beat);
+                        d.runner = None;
+                    } else {
+                        self.hands.set_holder(m);
+                    }
+                    self.publish(|s| {
+                        s.holder = m;
+                        if m == Holder::Human {
+                            s.armed = None;
+                        }
+                    });
+                }
+                Ok(Command::Sample { slot, when }) => d.pending.push(Pending {
+                    slot,
+                    when,
+                    from: beat.unwrap_or(0.0),
+                }),
+                Ok(Command::Automix(on)) => {
+                    self.send(&[Send::Press(Button::Automix)]);
+                    self.publish(|s| s.automix = on);
+                }
+                Ok(Command::Last(track)) => d.last = Some(track),
+                Ok(Command::Press(b)) => self.send(&[Send::Press(b)]),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => return false,
+            }
+        }
+
+        // The walk back runs as ZenJ still, then the person has it.
+        if let (Some(w), Some(b)) = (d.walk.as_mut(), beat) {
+            let sends = w.tick_at(b, self.lead_beats, &snap, &mut self.hands, now);
+            self.send(&sends);
+            if w.done() {
+                d.walk = None;
+                self.hands.set_holder(Holder::Human);
+            }
+        } else if d.walk.is_some() && beat.is_none() {
+            d.walk = None;
+            self.hands.set_holder(Holder::Human);
+        }
+
+        if let (Some(r), Some(b)) = (d.runner.as_mut(), beat) {
+            let sends = r.tick_at(b, self.lead_beats, &snap, &mut self.hands, now);
+            self.send(&sends);
+            if r.done() {
+                let line = format!("{} → {} done", r.plan.from, r.plan.to);
+                self.events.push(Kind::Transition, line);
+                d.runner = None;
+                self.publish(|s| s.armed = None);
+            }
+        }
+
+        if let Some(l) = d.load.as_mut() {
+            let browser = self.browser.load();
+            match l.step(now, &snap, browser.as_ref().as_ref()) {
+                Step::Press(buttons) => {
+                    let sends: Vec<Send> = buttons.into_iter().map(Send::Press).collect();
+                    self.send(&sends);
+                }
+                Step::Waiting => {}
+                Step::Loaded => {
+                    let (deck, track) = (l.deck, l.track.clone());
+                    self.events
+                        .push(Kind::Next, format!("{track} loaded on deck {deck}"));
+                    self.publish(|s| {
+                        s.loading = None;
+                        s.loaded.retain(|(d, _)| *d != deck);
+                        s.loaded.push((deck, track));
+                    });
+                    d.load = None;
+                }
+                Step::Failed(why) => {
+                    self.events
+                        .push(Kind::Fault, format!("a load failed: {why}"));
+                    self.publish(|s| {
+                        s.loading = None;
+                        s.fault = Some(why);
+                    });
+                    d.load = None;
+                }
+            }
+        }
+
+        if let Some(b) = beat {
+            let (due, waiting): (Vec<Pending>, Vec<Pending>) = take(&mut d.pending)
+                .into_iter()
+                .partition(|p| match p.when {
+                    Quant::Now => true,
+                    Quant::Beat => b.floor() > p.from.floor(),
+                    Quant::Bar => (b / 4.0).floor() > (p.from / 4.0).floor(),
+                });
+            d.pending = waiting;
+            for p in due {
+                self.send(&[Send::Press(Button::Sampler(p.slot))]);
+            }
+            let bar = (b / 4.0).floor() as i64;
+            if d.last_bar != Some(bar) {
+                d.last_bar = Some(bar);
+                let last = on_air
+                    .as_ref()
+                    .is_some_and(|a| a.track.is_some() && a.track == d.last);
+                self.bar(&snap, &d.tracks, d.runner.is_some(), last);
+            }
+        } else if !d.pending.is_empty() && self.hands.holder() != Holder::Human {
+            for p in take(&mut d.pending) {
+                self.send(&[Send::Press(Button::Sampler(p.slot))]);
+            }
+        }
+        true
     }
 
     /// The walk of what ZenJ moved back to the hardware, from `beat`; the
@@ -349,8 +387,9 @@ impl Conductor {
         walk
     }
 
-    /// The watchdog, once a bar, while ZenJ mixes.
-    fn bar(&mut self, snap: &Snapshot, tracks: &[(u8, Grid, u64)], armed: bool) {
+    /// The watchdog, once a bar, while ZenJ mixes; `last` while the set's
+    /// last track is on air.
+    fn bar(&mut self, snap: &Snapshot, tracks: &[(u8, Grid, u64)], armed: bool, last: bool) {
         if self.hands.holder() != Holder::Zenj {
             return;
         }
@@ -370,6 +409,7 @@ impl Conductor {
             on_air: on_air.map(|t| (t.1, t.2)),
             next_loaded,
             armed,
+            last,
         });
         if let Some(why) = why {
             if !state.automix {

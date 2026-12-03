@@ -82,7 +82,7 @@ mod windows {
     use std::ffi::c_void;
     use std::mem::size_of;
 
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, STILL_ACTIVE};
     use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Module32FirstW, Module32NextW, MODULEENTRY32W, TH32CS_SNAPMODULE,
@@ -92,7 +92,7 @@ mod windows {
         VirtualQueryEx, MEMORY_BASIC_INFORMATION, MEM_COMMIT, MEM_PRIVATE, PAGE_READWRITE,
     };
     use windows_sys::Win32::System::Threading::{
-        OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
     };
 
     use super::{MemError, Memory};
@@ -152,6 +152,16 @@ mod windows {
                 return Err(MemError::Open(std::io::Error::last_os_error().to_string()));
             }
             Ok(Process { handle, base })
+        }
+
+        /// Whether the process still runs: a crashed or closed one has an
+        /// exit code.
+        pub fn running(&self) -> bool {
+            let mut code = 0u32;
+            // SAFETY: the handle is open with query access; `code` is a
+            // valid out-parameter.
+            let ok = unsafe { GetExitCodeProcess(self.handle, &mut code) };
+            ok != 0 && code == STILL_ACTIVE as u32
         }
     }
 
@@ -232,6 +242,10 @@ pub struct Process;
 impl Process {
     pub fn open(_exe: &str) -> Result<Process, MemError> {
         Err(MemError::NotRunning)
+    }
+
+    pub fn running(&self) -> bool {
+        false
     }
 }
 

@@ -30,6 +30,9 @@ pub struct Raw {
     pub path: String,
     /// The loaded song as rekordbox's player shows it (`deck::players`).
     pub song: Option<Song>,
+    /// Whether it plays, as the player's state says; none when unread, and
+    /// rekordbox's lamp says.
+    pub playing: Option<bool>,
 }
 
 /// One deck as believed.
@@ -167,7 +170,7 @@ impl Judge {
                 .flatten();
             // A stopped deck reads a tempo of 0 until rekordbox has analysed
             // what was just loaded on it.
-            let unanalysed = raw.bpm == 0.0 && !lit.playing;
+            let unanalysed = raw.bpm == 0.0 && !raw.playing.unwrap_or(lit.playing);
             if loaded && !BPM_RANGE.contains(&raw.bpm) && !unanalysed {
                 return Snapshot::blind(format!("deck {number}: a tempo of {}", raw.bpm));
             }
@@ -177,7 +180,7 @@ impl Judge {
                 return Snapshot::blind(format!("deck {number}: a position of {}", raw.samples));
             }
             let seen = &mut self.seen[i];
-            let playing = loaded && lit.playing;
+            let playing = loaded && raw.playing.unwrap_or(lit.playing);
             match (lit.loop_active && playing, seen.loop_since) {
                 (true, None) => {
                     seen.loop_since = Some(now);
@@ -274,6 +277,7 @@ mod tests {
             samples,
             path: path.into(),
             song: None,
+            playing: None,
         }
     }
 
@@ -455,6 +459,22 @@ mod tests {
         let d = s.deck(1).unwrap();
         assert_eq!(d.track, Some(TrackId("voices".into())));
         assert_eq!(d.song, Some(song));
+    }
+
+    /// **The player's state says whether a deck plays, over rekordbox's
+    /// lamp**; with no state read, the lamp says.
+    #[test]
+    fn the_players_state_says_whether_it_plays() {
+        let lit = Lamps {
+            playing: true,
+            ..Lamps::default()
+        };
+        let mut r = raw(120.0, 0, PATH);
+        r.playing = Some(false);
+        let s = Judge::new().judge(&[r], &[lit], Instant::now(), &lib());
+        assert!(!s.deck(1).unwrap().playing);
+        let s = Judge::new().judge(&[raw(120.0, 0, PATH)], &[lit], Instant::now(), &lib());
+        assert!(s.deck(1).unwrap().playing);
     }
 
     /// **What cannot be believed blinds the reader**, naming the deck: a

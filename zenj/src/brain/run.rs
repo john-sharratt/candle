@@ -2,9 +2,12 @@
 //! sees what the reader sees, chooses the next track — the shortlist put to
 //! Zen, or the shortlist's best when Zen is late — keeps *NYE Next* stocked
 //! with it, and in Assist and ZenJ has the conductor load it and, in ZenJ,
-//! arms the transition. It never touches MIDI: everything it does to the
+//! arms the transition. While a playlist is played through
+//! (`brain::play_through`), its rows are loaded and mixed in their order in
+//! place of the choosing. It never touches MIDI: everything it does to the
 //! decks is a command to the conductor.
 
+use std::mem::take;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -15,20 +18,24 @@ use chrono::{DateTime, Local, TimeDelta};
 use tokio::sync::{mpsc, oneshot};
 
 use super::choose::{prompt, read, Choice, SYSTEM};
+use super::effects::{Done, Effects};
 use super::night::{Booked, Booking, Night, Request, Seen};
+use super::play_through::{Deck, PlayThrough, Step, View};
 use super::shortlist::Scored;
 use super::steer::{steer, Steer};
 use super::transition::{plan, Pair};
+use crate::conductor::loader::Meant;
 use crate::conductor::{Command, Quant, State as ConductorState};
+use crate::control::Button;
+use crate::deck::browser::Browser;
 use crate::deck::{Known, Snapshot};
 use crate::events::{Events, Kind};
 use crate::hands::Holder;
-use crate::live::{DeckView, Live, NextView};
+use crate::live::{DeckView, Live, LoopView, NextView};
 use crate::music::{Grid, Profile, TrackId};
-use crate::next::{Next, Source, NAME as NEXT};
-use crate::rekordbox::screen::drive::prepare::prepare;
-use crate::rekordbox::screen::drive::ui::Screen;
-use crate::rekordbox::screen::drive::Drive;
+use crate::next::{Source, NAME as NEXT};
+use crate::rekordbox::scenario::goal::Song;
+use crate::rekordbox::scenario::target::Target;
 use crate::zen::Zen;
 
 /// How often the brain looks.
@@ -90,6 +97,32 @@ pub enum Ask {
     Mix {
         reply: oneshot::Sender<String>,
     },
+    /// The song `target` names loaded to `deck` through the browser,
+    /// whoever has the decks: answered once it is on the deck, or why not.
+    Load {
+        target: Target,
+        deck: u8,
+        reply: oneshot::Sender<String>,
+    },
+    /// Every playlist of `source` read into the inventory: answered as it
+    /// starts, its outcome an event.
+    Survey {
+        source: Source,
+        reply: oneshot::Sender<String>,
+    },
+    /// `source`'s `playlist` played through from row `from`, strictly as
+    /// listed, in place of the night's choosing: answered once its rows are
+    /// read, ZenJ given the decks.
+    Playlist {
+        source: Source,
+        playlist: String,
+        from: usize,
+        reply: oneshot::Sender<String>,
+    },
+    /// The playlist played through let go: the night chooses again.
+    PlaylistStop {
+        reply: oneshot::Sender<String>,
+    },
 }
 
 /// A booking as asked, before its track is found.
@@ -108,13 +141,11 @@ pub struct Brain {
     pub events: Arc<Events>,
     pub live: Arc<ArcSwap<Live>>,
     pub zen: Option<Arc<Zen>>,
-    /// *NYE Next* on each service signed in.
-    pub next: Arc<Next>,
-    /// rekordbox's process, whose browser is made ready on its screen before
-    /// each load.
-    pub exe: String,
-    /// The service rekordbox's browser takes *NYE Next* from.
-    pub source: Source,
+    /// *NYE Next* stocked and the browser made ready: the world's, or a
+    /// simulated night's (`effects`).
+    pub effects: Arc<dyn Effects>,
+    /// rekordbox's browser as its memory shows it (`deck::browser`).
+    pub browser: Arc<ArcSwap<Option<Browser>>>,
     /// The track *NYE Next* was last stocked with, once the services answered.
     pub stocked: Arc<Mutex<Option<TrackId>>>,
     /// The track the screen last made the browser ready for, until a load
@@ -128,6 +159,52 @@ pub struct Brain {
     pub rekordbox: Arc<AtomicBool>,
     /// Every track the decks can name: ZenJ's library, then rekordbox's.
     pub known: Arc<Known>,
+    /// The playlist being played through, when one is.
+    pub through: Arc<Mutex<Option<PlayThrough>>>,
+}
+
+/// The browser taken, `busy` set, for work asked of it — loading `deck` of
+/// `snap`, when given: none, or why not. A deck that plays is never loaded;
+/// the browser is one cursor, so one thing works it at a time — the next
+/// track made ready, a load asked for, a survey.
+fn browse(busy: &AtomicBool, load: Option<(&Snapshot, u8)>) -> Option<String> {
+    if let Some((snap, deck)) = load {
+        if snap.deck(deck).is_some_and(|d| d.playing) {
+            return Some(format!(
+                "deck {deck} is playing: a deck that plays is never loaded"
+            ));
+        }
+    }
+    busy.swap(true, Ordering::SeqCst)
+        .then(|| "the browser is busy: ask again in a moment".to_string())
+}
+
+/// When work asked of the browser, `what`, is done: the browser given back
+/// (`busy` cleared), what came of it an event, and the answer to `reply`.
+fn browsed(
+    busy: &Arc<AtomicBool>,
+    events: &Arc<Events>,
+    what: String,
+    reply: Option<oneshot::Sender<String>>,
+) -> Done {
+    let (busy, events) = (busy.clone(), events.clone());
+    Box::new(move |done| {
+        let said = match done {
+            Ok(line) => {
+                events.push(Kind::Rekordbox, line.clone());
+                line
+            }
+            Err(e) => {
+                let line = format!("{what}: failed: {e}");
+                events.push(Kind::Fault, line.clone());
+                line
+            }
+        };
+        busy.store(false, Ordering::SeqCst);
+        if let Some(r) = reply {
+            let _ = r.send(said);
+        }
+    })
 }
 
 /// A choice in flight, and what it was asked from.
@@ -167,7 +244,8 @@ impl Brain {
             .unwrap_or_else(|| id.to_string())
     }
 
-    fn handle(&mut self, ask: Ask, now: DateTime<Local>) {
+    /// `ask` answered, at `now`.
+    pub fn handle(&mut self, ask: Ask, now: DateTime<Local>) {
         match ask {
             Ask::Request {
                 query,
@@ -301,7 +379,202 @@ impl Brain {
                 };
                 let _ = reply.send(said);
             }
+            Ask::Load {
+                target,
+                deck,
+                reply,
+            } => {
+                let snap = self.snapshot.load();
+                match browse(&self.preparing, Some((&snap, deck))) {
+                    Some(no) => {
+                        let _ = reply.send(no);
+                    }
+                    None => {
+                        let what = format!("{target} to deck {deck}");
+                        let done = browsed(&self.preparing, &self.events, what, Some(reply));
+                        self.effects.load(target, deck, done);
+                    }
+                }
+            }
+            Ask::Survey { source, reply } => match browse(&self.preparing, None) {
+                Some(busy) => {
+                    let _ = reply.send(busy);
+                }
+                None => {
+                    let what = format!("{}'s playlists surveyed", source.name());
+                    let _ = reply.send(format!(
+                        "surveying {}'s playlists: each is opened and read, a few seconds each; zenj_events says when it is done",
+                        source.name()
+                    ));
+                    let done = browsed(&self.preparing, &self.events, what, None);
+                    self.effects.survey(source, done);
+                }
+            },
+            Ask::Playlist {
+                source,
+                playlist,
+                from,
+                reply,
+            } => match browse(&self.preparing, None) {
+                Some(busy) => {
+                    let _ = reply.send(busy);
+                }
+                None => {
+                    let (busy, events) = (self.preparing.clone(), self.events.clone());
+                    let (through, commands) = (self.through.clone(), self.commands.clone());
+                    let name = format!("{}/{playlist}", source.name());
+                    self.effects.rows(
+                        source,
+                        playlist.clone(),
+                        Box::new(move |read| {
+                            let said = match read {
+                                Ok(rows) if from < rows.len() => {
+                                    let set = PlayThrough::new(source, playlist, rows, from);
+                                    let line = format!(
+                                        "{name} played through as listed, from {}; the decks are ZenJ's",
+                                        set.named(from)
+                                    );
+                                    *locked(&through) = Some(set);
+                                    let _ = commands.send(Command::Hand(Holder::Zenj));
+                                    events.push(Kind::Moment, line.clone());
+                                    line
+                                }
+                                Ok(rows) => format!("{name} has {} rows: no row {from}", rows.len()),
+                                Err(e) => {
+                                    let line = format!("{name} could not be read: {e}");
+                                    events.push(Kind::Fault, line.clone());
+                                    line
+                                }
+                            };
+                            busy.store(false, Ordering::SeqCst);
+                            let _ = reply.send(said);
+                        }),
+                    );
+                }
+            },
+            Ask::PlaylistStop { reply } => {
+                let said = match locked(&self.through).take() {
+                    Some(set) => {
+                        let line = format!(
+                            "{}/{} let go: the night chooses the next again",
+                            set.source.name(),
+                            set.playlist
+                        );
+                        self.events.push_at(now, Kind::Moment, line.clone());
+                        line
+                    }
+                    None => "no playlist is being played through".to_string(),
+                };
+                let _ = reply.send(said);
+            }
         }
+    }
+
+    /// One look at the playlist being played through, when one is: the one
+    /// thing its [`Step`] says done, the row that came on air said. Whether
+    /// one is — while it is, it is what loads and mixes, not the night.
+    fn play_through(&self, snap: &Snapshot, cond: &ConductorState, now: DateTime<Local>) -> bool {
+        let read = |n: u8| {
+            snap.deck(n)
+                .map(|d| Deck {
+                    loaded: d.loaded,
+                    playing: d.playing,
+                })
+                .unwrap_or_default()
+        };
+        let view = View {
+            decks: [read(1), read(2)],
+            on_air: snap.on_air().map(|d| d.number),
+            ours: cond.holder == Holder::Zenj && snap.blind.is_none(),
+            armed: cond.armed.is_some(),
+        };
+        let (step, target, named) = {
+            let mut guard = locked(&self.through);
+            let Some(set) = guard.as_mut() else {
+                return false;
+            };
+            let before = set.playing().map(|(n, _)| n);
+            let step = set.step(&view);
+            if let Some((n, _)) = set.playing().filter(|(n, _)| Some(*n) != before) {
+                self.events
+                    .push_at(now, Kind::Track, format!("on air: {}", set.named(n)));
+            }
+            let row = match step {
+                Step::Load { row, .. } | Step::Play { row, .. } | Step::Mix { row } => Some(row),
+                Step::Wait | Step::Last { .. } | Step::Done => None,
+            };
+            if let Step::Load { deck, row } = step {
+                if browse(&self.preparing, Some((snap, deck))).is_some() {
+                    return true;
+                }
+                set.loading(deck, row);
+            }
+            (step, row.map(|r| set.target(r)), row.map(|r| set.named(r)))
+        };
+        let named = named.unwrap_or_default();
+        match step {
+            Step::Wait => {}
+            Step::Load { deck, row } => {
+                let Some(target) = target else { return true };
+                let what = format!("{target} to deck {deck}");
+                let done = browsed(&self.preparing, &self.events, what, None);
+                let (through, events) = (self.through.clone(), self.events.clone());
+                self.effects.load(
+                    target,
+                    deck,
+                    Box::new(move |r| {
+                        let ok = r.is_ok();
+                        done(r);
+                        let passed = locked(&through)
+                            .as_mut()
+                            .and_then(|set| set.loaded(deck, row, ok));
+                        if passed.is_some() {
+                            events.push(
+                                Kind::Fault,
+                                format!("{named} passed over: it would not load"),
+                            );
+                        }
+                    }),
+                );
+            }
+            Step::Play { deck, .. } => {
+                let _ = self.commands.send(Command::Press(Button::Play(deck)));
+                self.events.push_at(
+                    now,
+                    Kind::Transition,
+                    format!("nothing on air: deck {deck} started, {named}"),
+                );
+            }
+            Step::Mix { .. } => {
+                let (kind, line) = match self.mix_now() {
+                    Ok(line) => (Kind::Transition, line),
+                    Err(why) => (
+                        Kind::Fault,
+                        format!("{named} cannot be mixed in ({why}): it starts when the track on air ends"),
+                    ),
+                };
+                self.events.push_at(now, kind, line);
+            }
+            Step::Last { deck } => {
+                if let Some(t) = snap.deck(deck).and_then(|d| d.track.clone()) {
+                    let _ = self.commands.send(Command::Last(t));
+                }
+                self.events.push_at(
+                    now,
+                    Kind::Moment,
+                    "the playlist's last row is on air: the set ends with it".to_string(),
+                );
+            }
+            Step::Done => {
+                self.events.push_at(
+                    now,
+                    Kind::Moment,
+                    "the playlist is played through: the decks stay quiet until it is let go"
+                        .to_string(),
+                );
+            }
+        }
+        true
     }
 
     /// Mix the track waiting on the other deck into the one on air: the plan
@@ -331,6 +604,7 @@ impl Brain {
             to_deck: next.number,
             now: beat,
             night: self.night.curve.target(Local::now()),
+            level: self.night.ambience.level_at(Local::now()),
         });
         let line = format!(
             "{} → {}: {} from beat {:.0} to {:.0}, in {:.0} s — {}",
@@ -410,10 +684,12 @@ impl Brain {
         steer(stocked, prepared)
     }
 
-    /// rekordbox's browser made ready to load `track`, on its screen, unless
-    /// that is under way: dialogs closed, *NYE Next* open on the source, read
-    /// again until the track shows, its row selected. A fault is said, and
-    /// the next look tries again after [`PREPARE_AGAIN`].
+    /// rekordbox's browser made ready to load `track`, unless that is under
+    /// way: the load scenario's goals (`rekordbox::scenario::load`) — no
+    /// dialog, the source, *NYE Next* open and holding the track, its row
+    /// selected — reached by the screen's hands and judged by rekordbox's
+    /// memory. A fault is said, and the next look tries again after
+    /// [`PREPARE_AGAIN`].
     fn prepare(&self, track: &TrackId) {
         if self.preparing.swap(true, Ordering::SeqCst) {
             return;
@@ -422,53 +698,53 @@ impl Brain {
             self.preparing.store(false, Ordering::SeqCst);
             return;
         };
-        let (exe, source) = (self.exe.clone(), self.source);
         let (prepared, preparing, events) = (
             self.prepared.clone(),
             self.preparing.clone(),
             self.events.clone(),
         );
-        let track = track.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut d = Drive::new(Screen::new(exe));
-            let artist = p.artists.first().map(String::as_str);
-            match prepare(&mut d, source, &p.title, artist) {
-                Ok(()) => {
-                    *locked(&prepared) = Some(track);
-                    events.push(
-                        Kind::Transition,
-                        format!("{} ready to load from {NEXT}", p.title),
-                    );
+        let (track, title) = (track.clone(), p.title.clone());
+        let song = Song {
+            title: p.title,
+            artists: p.artists,
+        };
+        self.effects.prepare(
+            song,
+            Box::new(move |done| {
+                match done {
+                    Ok(()) => {
+                        *locked(&prepared) = Some(track);
+                        events.push(
+                            Kind::Transition,
+                            format!("{title} ready to load from {NEXT}"),
+                        );
+                    }
+                    Err(f) => {
+                        events.push(Kind::Fault, format!("{title} is not ready to load: {f}"));
+                    }
                 }
-                Err(f) => {
-                    events.push(
-                        Kind::Fault,
-                        format!("{} is not ready to load: {f}", p.title),
-                    );
-                }
-            }
-            preparing.store(false, Ordering::SeqCst);
-        });
+                preparing.store(false, Ordering::SeqCst);
+            }),
+        );
     }
 
     /// Put `track` alone on *NYE Next*, for the loader to find at its top;
     /// once the services have answered, it is the track stocked.
     fn stock(&self, track: &TrackId) {
-        if !self.next.kept() {
-            return;
-        }
         let Some(profile) = self.known.profile(track) else {
             return;
         };
-        let (next, events, stocked) =
-            (self.next.clone(), self.events.clone(), self.stocked.clone());
+        let (events, stocked) = (self.events.clone(), self.stocked.clone());
         let track = track.clone();
-        tokio::spawn(async move {
-            for e in next.stock(&profile).await {
-                events.push(Kind::Fault, format!("{NEXT} could not be stocked: {e}"));
-            }
-            *locked(&stocked) = Some(track);
-        });
+        self.effects.stock(
+            profile,
+            Box::new(move |faults| {
+                for e in faults {
+                    events.push(Kind::Fault, format!("{NEXT} could not be stocked: {e}"));
+                }
+                *locked(&stocked) = Some(track);
+            }),
+        );
     }
 
     fn publish(
@@ -506,21 +782,40 @@ impl Brain {
                         .as_ref()
                         .zip(d.beat)
                         .map(|(t, b)| (t.beats() as f64 - b).max(0.0) / 4.0),
+                    position_ms: d.position_ms,
+                    length_ms: t.as_ref().map(|t| t.duration_ms),
+                    loop_on: d.lamps.loop_active,
+                    looping: d.looping.map(|l| LoopView {
+                        length_ms: l.length_ms,
+                        beats: t.as_ref().map(|t| l.length_ms / t.grid.ms_per_beat()),
+                        for_ms: l.for_ms,
+                    }),
                     playing: d.playing,
                     on_air: s.on_air().is_some_and(|o| o.number == d.number),
                 }
             })
             .collect();
-        let next = self.night.next.as_ref().map(|n| {
-            let t = self.night.track(&n.track);
-            NextView {
-                title: t.map(|t| t.title.clone()).unwrap_or_default(),
-                artist: t.map(|t| t.artist_line()).unwrap_or_default(),
-                why: n.why.clone(),
-                requested_by: n.requested_by.clone(),
+        let through = locked(&self.through);
+        let next = match through.as_ref() {
+            Some(set) => set.next().map(|(n, r)| NextView {
+                title: r.title.clone(),
+                artist: r.artist.clone(),
+                why: format!("row {n} of {} as listed", set.playlist),
+                requested_by: None,
                 style: c.armed.clone(),
-            }
-        });
+            }),
+            None => self.night.next.as_ref().map(|n| {
+                let t = self.night.track(&n.track);
+                NextView {
+                    title: t.map(|t| t.title.clone()).unwrap_or_default(),
+                    artist: t.map(|t| t.artist_line()).unwrap_or_default(),
+                    why: n.why.clone(),
+                    requested_by: n.requested_by.clone(),
+                    style: c.armed.clone(),
+                }
+            }),
+        };
+        drop(through);
         let requests = self
             .night
             .requests
@@ -541,19 +836,14 @@ impl Brain {
             banner: banner.clone(),
             live: s.decks.iter().any(|d| d.playing),
             rekordbox: self.rekordbox.load(Ordering::Relaxed),
+            browser: (**self.browser.load()).clone(),
         }));
     }
 
-    /// Run until the asks' sender is gone.
+    /// Run until the asks' sender is gone, a look every [`PERIOD`] on the
+    /// wall clock and at each ask.
     pub async fn run(mut self, mut asks: mpsc::Receiver<Ask>) {
-        let mut asking: Option<Asking> = None;
-        let mut stocked: Option<TrackId> = None;
-        let mut armed_for: Option<TrackId> = None;
-        let mut banner: Option<String> = None;
-        // A load sent, until the conductor says it is loading; and when the
-        // screen last made the browser ready.
-        let mut sent = false;
-        let mut prepared_at: Option<Instant> = None;
+        let mut l = Loop::default();
         let mut tick = tokio::time::interval(PERIOD);
         loop {
             tokio::select! {
@@ -563,7 +853,24 @@ impl Brain {
                 },
                 _ = tick.tick() => {}
             }
-            let now = Local::now();
+            self.tick(&mut l, Local::now(), Instant::now());
+        }
+    }
+
+    /// One look at `now` (`at` on the monotonic clock): what came on air,
+    /// the next chosen, booked moments due, the next stocked, made ready,
+    /// loaded and armed, and the view published.
+    pub fn tick(&mut self, l: &mut Loop, now: DateTime<Local>, at: Instant) {
+        let Loop {
+            asking,
+            stocked,
+            armed_for,
+            banner,
+            sent,
+            prepared_at,
+            last,
+        } = l;
+        {
             let snap = self.snapshot.load_full();
             let cond = self.conductor.load_full();
 
@@ -582,7 +889,44 @@ impl Brain {
                     })
                     .collect();
                 let _ = self.commands.send(Command::Tracks(tracks));
-                armed_for = None;
+                *armed_for = None;
+            }
+
+            if let Some(m) = self.night.choose_midnight(now) {
+                self.events.push_at(
+                    now,
+                    Kind::Moment,
+                    format!(
+                        "the midnight track is {}, chosen at the lock; its drop lands on 00:00:00",
+                        self.title(&m)
+                    ),
+                );
+            }
+
+            for b in self.night.due(now) {
+                match b {
+                    Booked::Sample(slot) => {
+                        let _ = self.commands.send(Command::Sample {
+                            slot,
+                            when: Quant::Bar,
+                        });
+                    }
+                    Booked::Dedication(text) => {
+                        self.events.push_at(now, Kind::Moment, text.clone());
+                        *banner = Some(text);
+                    }
+                    Booked::Track(_) => {}
+                }
+            }
+
+            // A playlist played through loads and mixes in the night's place;
+            // a next the night chose before it, or was choosing, is dropped,
+            // so that after it the night chooses afresh.
+            if self.play_through(&snap, &cond, now) {
+                self.night.next = None;
+                *asking = None;
+                self.publish(&snap, &cond, now, banner);
+                return;
             }
 
             // The next: forced, or chosen.
@@ -595,37 +939,28 @@ impl Brain {
                         format!("next: {} — {why}", self.title(&track)),
                     );
                     self.night.choose(track, why);
-                    asking = None;
-                }
-            }
-            for b in self.night.due(now) {
-                match b {
-                    Booked::Sample(slot) => {
-                        let _ = self.commands.send(Command::Sample {
-                            slot,
-                            when: Quant::Bar,
-                        });
-                    }
-                    Booked::Dedication(text) => {
-                        self.events.push_at(now, Kind::Moment, text.clone());
-                        banner = Some(text);
-                    }
-                    Booked::Track(_) => {}
+                    *asking = None;
                 }
             }
             if let Some(a) = asking.as_mut() {
                 if let Ok(answer) = a.answer.try_recv() {
-                    let list = std::mem::take(&mut a.list);
-                    asking = None;
+                    let list = take(&mut a.list);
+                    *asking = None;
                     self.settle(&list, answer, now);
                 }
             }
-            if self.night.next.is_none() && asking.is_none() && self.night.playing().is_some() {
-                let when = ends.unwrap_or(now);
+            // The next is chosen for when the playing track ends; past the
+            // set's end there is none, and the last track rings out.
+            let when = ends.unwrap_or(now);
+            if self.night.next.is_none()
+                && asking.is_none()
+                && self.night.playing().is_some()
+                && when < self.night.end
+            {
                 let landing = f32::from_bits(self.landing.load(Ordering::Relaxed));
                 let list = self.night.shortlist(when, landing);
                 if !list.is_empty() {
-                    asking = match self.ask_zen(list.clone(), now) {
+                    *asking = match self.ask_zen(list.clone(), now) {
                         Some(a) => Some(a),
                         None => {
                             self.settle(&list, Err("not reachable".into()), now);
@@ -634,8 +969,21 @@ impl Brain {
                     };
                 }
             }
+            if when >= self.night.end && self.night.next.is_none() {
+                if let Some((_, track)) = self.night.on_air.clone() {
+                    if last.as_ref() != Some(&track) {
+                        self.events.push_at(
+                            now,
+                            Kind::Moment,
+                            format!("the set ends with {}", self.title(&track)),
+                        );
+                        let _ = self.commands.send(Command::Last(track.clone()));
+                        *last = Some(track);
+                    }
+                }
+            }
             if let Some(n) = &self.night.next {
-                banner = Some(n.why.clone())
+                *banner = Some(n.why.clone())
                     .filter(|w| !w.is_empty())
                     .or(banner.take());
             }
@@ -644,7 +992,7 @@ impl Brain {
             if let Some(next) = self.night.next.clone() {
                 if stocked.as_ref() != Some(&next.track) {
                     self.stock(&next.track);
-                    stocked = Some(next.track.clone());
+                    *stocked = Some(next.track.clone());
                 }
                 let on_air = self.night.on_air.as_ref().map(|(d, _)| *d);
                 let idle = match on_air {
@@ -656,28 +1004,34 @@ impl Brain {
                     .iter()
                     .any(|(d, t)| *d == idle && *t == next.track);
                 let ours = matches!(cond.holder, Holder::Assist | Holder::Zenj);
-                if ours && !loaded && cond.loading.is_none() && !sent {
+                if ours && !loaded && cond.loading.is_none() && !*sent {
                     match self.steer(&next.track) {
                         Steer::Wait => {}
                         Steer::Load => {
                             *locked(&self.prepared) = None;
-                            let _ = self.commands.send(Command::Load {
-                                deck: idle,
-                                track: next.track.clone(),
-                            });
-                            sent = true;
+                            if let Some(p) = self.known.profile(&next.track) {
+                                let _ = self.commands.send(Command::Load {
+                                    deck: idle,
+                                    track: next.track.clone(),
+                                    meant: Meant {
+                                        title: p.title,
+                                        artists: p.artists,
+                                    },
+                                });
+                                *sent = true;
+                            }
                         }
                         Steer::Prepare => {
-                            let due =
-                                prepared_at.is_none_or(|at: Instant| at.elapsed() >= PREPARE_AGAIN);
+                            let due = prepared_at
+                                .is_none_or(|t: Instant| at.duration_since(t) >= PREPARE_AGAIN);
                             if due && !self.preparing.load(Ordering::SeqCst) {
-                                prepared_at = Some(Instant::now());
+                                *prepared_at = Some(at);
                                 self.prepare(&next.track);
                             }
                         }
                     }
                 } else if cond.loading.is_some() || loaded || !ours {
-                    sent = false;
+                    *sent = false;
                 }
                 if cond.holder == Holder::Zenj
                     && loaded
@@ -698,12 +1052,72 @@ impl Brain {
                                 format!("{} at beat {:.0}: {}", p.style.name(), p.start, p.why),
                             );
                             let _ = self.commands.send(Command::Arm(p));
-                            armed_for = Some(next.track.clone());
+                            *armed_for = Some(next.track.clone());
                         }
                     }
                 }
             }
-            self.publish(&snap, &cond, now, &banner);
+            self.publish(&snap, &cond, now, banner);
         }
+    }
+}
+
+/// What the brain carries between looks: Zen's answer awaited, the track
+/// *NYE Next* was last stocked with, the next armed, the banner, whether a
+/// load was sent, when the browser was last made ready, and the set's last
+/// track once it is on air.
+#[derive(Default)]
+pub struct Loop {
+    asking: Option<Asking>,
+    stocked: Option<TrackId>,
+    armed_for: Option<TrackId>,
+    banner: Option<String>,
+    /// A load sent, until the conductor says it is loading.
+    sent: bool,
+    prepared_at: Option<Instant>,
+    /// The track the conductor was told is the set's last.
+    last: Option<TrackId>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::music::track::fixture::club;
+    use crate::sim::rekordbox::Rekordbox;
+
+    /// **A deck that plays is never loaded, and the browser does one thing
+    /// at a time**: taken, it is busy until the work is done, which gives
+    /// it back, says what came of it, and answers.
+    #[test]
+    fn the_browser_works_one_ask_at_a_time() {
+        let a = club("a", 120.0, "8A", 0.5);
+        let mut rb = Rekordbox::new([a.clone()]);
+        rb.load(1, &a.id);
+        rb.decks[0].playing = true;
+        let snap = rb.snapshot();
+        let busy = Arc::new(AtomicBool::new(false));
+        assert_eq!(
+            browse(&busy, Some((&snap, 1))),
+            Some("deck 1 is playing: a deck that plays is never loaded".into())
+        );
+        assert!(!busy.load(Ordering::SeqCst));
+        assert_eq!(browse(&busy, Some((&snap, 2))), None);
+        assert_eq!(
+            browse(&busy, None),
+            Some("the browser is busy: ask again in a moment".into())
+        );
+        let events = Arc::new(Events::new());
+        let (tx, mut rx) = oneshot::channel();
+        browsed(&busy, &events, "X to deck 2".into(), Some(tx))(Err("no rows".into()));
+        assert!(!busy.load(Ordering::SeqCst));
+        assert_eq!(rx.try_recv(), Ok("X to deck 2: failed: no rows".into()));
+        let said = events.since(0, 8);
+        assert_eq!(said.last().map(|e| e.kind), Some(Kind::Fault));
+        assert_eq!(browse(&busy, None), None);
+        browsed(&busy, &events, "S".into(), None)(Ok("Spotify: 3 of 3".into()));
+        assert_eq!(
+            events.since(0, 8).last().map(|e| (e.kind, e.text.clone())),
+            Some((Kind::Rekordbox, "Spotify: 3 of 3".into()))
+        );
     }
 }

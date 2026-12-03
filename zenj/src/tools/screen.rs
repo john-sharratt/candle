@@ -4,11 +4,14 @@
 //! and keys posted where asked. Points are the picture's pixels, as `read`
 //! and `look` report them; a click may name the words to click instead.
 
+use std::path::Path;
+
 use serde_json::{json, Value};
 use tokio::task;
 
 use super::{Answer, Dj, Tool};
 use crate::next::Source;
+use crate::rekordbox::hands_lock::{take, WAIT};
 use crate::rekordbox::screen::drive::ui::Screen as DriveScreen;
 use crate::rekordbox::screen::drive::{root, Drive, Fault};
 use crate::rekordbox::screen::input::{click, press, type_text, wheel, Key};
@@ -241,10 +244,29 @@ pub fn act(exe: &str, args: &Value) -> Result<Answer, String> {
     }
 }
 
+/// Whether the act `args` names only reads the screen: it neither waits for
+/// nor holds the hands.
+fn reads_only(args: &Value) -> bool {
+    matches!(
+        args.get("act").and_then(Value::as_str),
+        Some("read" | "look")
+    )
+}
+
+/// [`act`], holding rekordbox's hands, locked in the state folder `hands`,
+/// for an act that works the screen.
+pub fn act_holding(exe: &str, hands: &Path, args: &Value) -> Result<Answer, String> {
+    let _held = match reads_only(args) {
+        true => None,
+        false => Some(take(hands, "zenj_screen", WAIT)?),
+    };
+    act(exe, args)
+}
+
 pub async fn call(dj: &Dj, args: &Value) -> Answer {
-    let exe = dj.rekordbox.exe.clone();
+    let (exe, hands) = (dj.rekordbox.exe.clone(), dj.hands.clone());
     let args = args.clone();
-    match task::spawn_blocking(move || act(&exe, &args)).await {
+    match task::spawn_blocking(move || act_holding(&exe, &hands, &args)).await {
         Ok(Ok(a)) => a,
         Ok(Err(why)) => Answer::error(why),
         Err(e) => Answer::error(format!("the screen could not be worked: {e}")),
@@ -256,6 +278,22 @@ mod tests {
     use super::*;
     use crate::rekordbox::screen::ocr::{Line, Word};
     use crate::tools::fixture::dj;
+
+    /// **A screen worked takes the hands; a screen read does not**: a read
+    /// goes on while another routine holds them, a click is refused.
+    #[test]
+    fn only_an_act_that_works_the_screen_holds_the_hands() {
+        let dir = tempfile::tempdir().unwrap();
+        let _held = take(dir.path(), "zenj browse", WAIT).unwrap();
+        let exe = "zenj-no-such-process.exe";
+        assert_eq!(
+            act_holding(exe, dir.path(), &json!({"act": "read"})).unwrap_err(),
+            "rekordbox is not running"
+        );
+        assert!(reads_only(&json!({"act": "look"})));
+        assert!(!reads_only(&json!({"act": "click", "x": 1, "y": 1})));
+        assert!(!reads_only(&json!({"act": "open"})));
+    }
 
     /// **No rekordbox, no screen**: the fixture's process is never running.
     #[tokio::test]

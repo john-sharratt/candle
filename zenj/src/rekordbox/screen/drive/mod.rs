@@ -12,17 +12,18 @@
 //! | [`browser`] | the tree, the open list's title and its rows, from one reading |
 //! | [`strip`] | the source icons' column, from the picture |
 //! | [`lit`] | whether a label is drawn lit |
-//! | [`prepare`] | the browser made ready to load the next track |
 //! | [`ui`] | the screen the commands read and work |
+//!
+//! They are one pair of hands of rekordbox's scenarios
+//! (`rekordbox::scenario::screen_hands`).
 
 pub mod browser;
 pub mod lit;
-pub mod prepare;
 pub mod strip;
 pub mod ui;
 
 #[cfg(test)]
-mod fake;
+pub mod fake;
 #[cfg(test)]
 mod tests;
 
@@ -51,6 +52,8 @@ const SCROLLS: u32 = 10;
 const NOTCHES: i32 = 3;
 /// The words of a dialog's buttons that close it without harm.
 const SAFE: [&str; 7] = ["OK", "Close", "Cancel", "Later", "Not now", "Skip", "No"];
+/// How far apart in height two words may be and lie on one line.
+const ROW_HEIGHT: i32 = 6;
 /// The share of the window's height the top bar lies in.
 const TOP_BAR: f32 = 0.12;
 
@@ -69,6 +72,11 @@ pub enum Fault {
     SignedOut(String),
     /// What was done and did not take, twice.
     NoEffect(String),
+    /// What is never done, and why: a deck on air is not loaded.
+    Refused(String),
+    /// What was done and is not ready in time: a track loaded and not
+    /// analysed.
+    Unready(String),
     /// The screen could not be read or worked.
     Ui(String),
 }
@@ -88,6 +96,8 @@ impl fmt::Display for Fault {
             Fault::NotFound(what) => write!(f, "{what} is not on rekordbox's screen"),
             Fault::SignedOut(service) => write!(f, "rekordbox is not signed in to {service}"),
             Fault::NoEffect(what) => write!(f, "{what} did not take, twice"),
+            Fault::Refused(why) => write!(f, "refused: {why}"),
+            Fault::Unready(what) => write!(f, "not ready: {what}"),
             Fault::Ui(why) => write!(f, "rekordbox's screen could not be worked: {why}"),
         }
     }
@@ -101,12 +111,44 @@ pub fn root(source: Source) -> &'static str {
     }
 }
 
-/// The folders from a source's root down to its playlists.
-pub fn folders(source: Source) -> &'static [&'static str] {
+/// The folders from a tree source's root down to its playlists. Spotify's
+/// browser is no tree: its playlists lie under its Your Library tab.
+fn folders(source: Source) -> &'static [&'static str] {
     match source {
-        Source::Spotify => &["Spotify", "Your Library"],
+        Source::Spotify => &[],
         Source::Tidal => &["Tidal", "My Collection", "Playlists"],
     }
+}
+
+/// Spotify's tabs, left to right, across the top of its browser in place of
+/// a root (BlackWorld, 2026-12-03).
+const TABS: [&str; 3] = ["Your Library", "Made to DJ", "Recents"];
+/// The tab Spotify's playlists lie under.
+const LIBRARY: usize = 0;
+/// A tab to leave the library by, so it is fetched afresh coming back.
+const AWAY: usize = 1;
+/// How far into a tab's label it is clicked.
+const TAB_IN: i32 = 20;
+
+/// Where Spotify's tab `tab` is to click, when its tabs show: at least two of
+/// them read at one height — the selected one is drawn white on blue and a
+/// reading may have no word of it — and the one wanted placed by their
+/// pitch when it is not read itself.
+fn spotify_tab(b: &Browser, tab: usize) -> Option<(i32, i32)> {
+    let read: Vec<(usize, &Line)> = TABS
+        .iter()
+        .enumerate()
+        .filter_map(|(i, t)| Some((i, b.item(t)?)))
+        .collect();
+    let [(i, a), (j, c), ..] = read.as_slice() else {
+        return None;
+    };
+    if (a.at.y - c.at.y).abs() > ROW_HEIGHT {
+        return None;
+    }
+    let pitch = (c.at.x - a.at.x) / (*j as i32 - *i as i32);
+    let left = a.at.x + (tab as i32 - *i as i32) * pitch;
+    Some((left + TAB_IN, a.at.y + a.at.h / 2))
 }
 
 /// The lines read inside `r`, top to bottom.
@@ -227,6 +269,9 @@ impl<U: Ui> Drive<U> {
     /// on its own when the look did not show it.
     fn shows(&mut self, view: &View, source: Source) -> Result<bool, Fault> {
         let b = Browser::of(&view.read);
+        if source == Source::Spotify && spotify_tab(&b, LIBRARY).is_some() {
+            return Ok(true);
+        }
         let Some(r) = b.item(root(source)).cloned() else {
             return Ok(false);
         };
@@ -249,16 +294,49 @@ impl<U: Ui> Drive<U> {
         }
     }
 
+    /// `view`, or the tree scrolled to its top, when it shows `source`. A
+    /// source's tree is kept scrolled where it was left, so its root may be
+    /// out of sight; Spotify's tabs never scroll.
+    fn showing(&mut self, view: View, source: Source) -> Result<Option<View>, Fault> {
+        if self.shows(&view, source)? {
+            return Ok(Some(view));
+        }
+        if folders(source).is_empty() {
+            return Ok(None);
+        }
+        let top = self.scrolled_up(view)?;
+        Ok(self.shows(&top, source)?.then_some(top))
+    }
+
+    /// The tree scrolled up until its first line holds: at its top.
+    fn scrolled_up(&mut self, mut v: View) -> Result<View, Fault> {
+        for _ in 0..SCROLLS {
+            let b = Browser::of(&v.read);
+            let Some(first) = b.tree.first().cloned() else {
+                return Ok(v);
+            };
+            let (x, y) = (b.list_left.max(200) / 2, first.at.y + 200);
+            self.ui.wheel(x, y, NOTCHES * 3).map_err(Fault::Ui)?;
+            self.ui.wait(SETTLE_MS / 2);
+            v = self.ready()?;
+            if Browser::of(&v.read).tree.first().map(|l| &l.text) == Some(&first.text) {
+                return Ok(v);
+            }
+        }
+        Ok(v)
+    }
+
     /// The browser on `source`: its icon clicked — where it was found before,
     /// else each of the strip's in turn until the tree is the source's.
     pub fn source(&mut self, source: Source) -> Result<View, Fault> {
         let v = self.ready()?;
-        if self.shows(&v, source)? {
+        let shot = v.shot.clone();
+        let mut before = Browser::of(&v.read).tree;
+        if let Some(v) = self.showing(v, source)? {
             return Ok(v);
         }
         let mut tries: Vec<(i32, i32)> = self.icons.get(&source).copied().into_iter().collect();
-        tries.extend(strip(&v.shot));
-        let mut before = Browser::of(&v.read).tree;
+        tries.extend(strip(&shot));
         for at in tries {
             // An icon whose click did not take — the tree unchanged — gets a
             // second; one that showed another source is passed.
@@ -266,11 +344,11 @@ impl<U: Ui> Drive<U> {
                 self.click(at)?;
                 self.ui.wait(SETTLE_MS);
                 let v = self.ready()?;
-                if self.shows(&v, source)? {
+                let after = Browser::of(&v.read).tree;
+                if let Some(v) = self.showing(v, source)? {
                     self.icons.insert(source, at);
                     return Ok(v);
                 }
-                let after = Browser::of(&v.read).tree;
                 let took = after != before;
                 before = after;
                 if took {
@@ -332,10 +410,15 @@ impl<U: Ui> Drive<U> {
     pub fn open_playlist(&mut self, source: Source, name: &str) -> Result<Option<u32>, Fault> {
         self.source(source)?;
         let path = folders(source);
-        for w in path.windows(2) {
-            self.expand(w[0], w[1])?;
+        match path.last() {
+            None => self.tab(LIBRARY)?,
+            Some(last) => {
+                for w in path.windows(2) {
+                    self.expand(w[0], w[1])?;
+                }
+                self.expand(last, name)?;
+            }
         }
-        self.expand(path[path.len() - 1], name)?;
         for _ in 0..2 {
             let (_, l) = self.reveal(name)?;
             self.click(centre(&l))?;
@@ -350,23 +433,45 @@ impl<U: Ui> Drive<U> {
         Err(Fault::NoEffect(format!("opening the playlist \"{name}\"")))
     }
 
-    /// The playlist `name` of `source` read again from the service: its
-    /// folder opened, then it — a streaming list is fetched as it is opened.
-    /// The two buttons beside a source's root are its account's, not a
-    /// refresh: the circular one asks to log in with another account and
-    /// logs the source out (BlackWorld, 2026-12-02), so neither is clicked.
+    /// Spotify's tab `tab` chosen, its tabs read where they show.
+    fn tab(&mut self, tab: usize) -> Result<(), Fault> {
+        let v = self.ready()?;
+        let at = spotify_tab(&Browser::of(&v.read), tab)
+            .ok_or_else(|| Fault::NotFound(format!("Spotify's {} tab", TABS[tab])))?;
+        self.click(at)?;
+        self.ui.wait(OPEN_MS);
+        Ok(())
+    }
+
+    /// The playlist `name` of `source` read again from the service: left —
+    /// for its folder, or Spotify's next tab — and opened again, as a
+    /// streaming list is fetched as it is opened. The two buttons beside a
+    /// source's root are its account's, not a refresh: the circular one asks
+    /// to log in with another account and logs the source out (BlackWorld,
+    /// 2026-12-02), so neither is clicked.
     pub fn refresh(&mut self, source: Source, name: &str) -> Result<Option<u32>, Fault> {
         self.open_playlist(source, name)?;
-        let folder = folders(source)[folders(source).len() - 1];
-        let (_, f) = self.reveal(folder)?;
-        self.click(centre(&f))?;
-        self.ui.wait(OPEN_MS);
+        match folders(source).last() {
+            None => self.tab(AWAY)?,
+            Some(folder) => {
+                let (_, f) = self.reveal(folder)?;
+                self.click(centre(&f))?;
+                self.ui.wait(OPEN_MS);
+            }
+        }
         self.open_playlist(source, name)
     }
 
     /// The open list's rows as they show.
     pub fn rows(&mut self) -> Result<Vec<Row>, Fault> {
         Ok(Browser::of(&self.ready()?.read).rows)
+    }
+
+    /// Whether the open list shows the row `title` — by `artist` too, when
+    /// given.
+    pub fn shows_row(&mut self, title: &str, artist: Option<&str>) -> Result<bool, Fault> {
+        let v = self.ready()?;
+        Ok(Browser::of(&v.read).row(title, artist).is_some())
     }
 
     /// The open list's row `title` — by `artist` too, when given — selected.

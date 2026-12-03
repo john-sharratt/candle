@@ -1,9 +1,9 @@
-//! How the next track is loaded (§6.2): the screen makes the browser ready —
-//! *NYE Next* open on the source, its row selected
-//! (`rekordbox::screen::drive::prepare`) — and then the conductor presses
+//! How the next track is loaded (§6.2): the load scenario makes the browser
+//! ready — *NYE Next* open on the source, its row selected
+//! (`rekordbox::scenario::load`) — and then the conductor presses
 //! "load" over MIDI and confirms it by memory (`conductor::loader`). Each
-//! load is sent once per preparation, so a failed one goes back to the
-//! screen. A track not yet stocked on *NYE Next* is not loaded at all.
+//! load is sent once per preparation, so a failed one makes the browser
+//! ready again. A track not yet stocked on *NYE Next* is not loaded at all.
 
 /// What the brain does for the next track's load.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

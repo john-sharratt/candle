@@ -6,8 +6,13 @@
 //! the room is handed back and rekordbox closed — refused by `zenj` while a
 //! deck still plays, so the music is never cut by the lights' terminal.
 //!
-//! Nothing here plays music or touches the stereo: rekordbox opens with its
-//! decks stopped, and what plays is a person's or ZenJ's choice at the decks.
+//! **Connecting takes the stereo for the decks; letting go gives it back**
+//! (`docs/zenj.md` §11.1): `zenj` remembers it as it stood, puts it on CD at
+//! the night's starting level and rides its volume plan while the decks
+//! play, and puts it back as it was when whoever connected lets go — by
+//! disconnecting, or by connecting to another terminal. Nothing here plays
+//! music: rekordbox opens with its decks stopped, and what plays is a
+//! person's or ZenJ's choice at the decks.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -22,7 +27,8 @@ use super::decks_seen::{decks_of, decks_said, DecksSeen};
 use super::light_show::{feed_of, SONG_TOPIC};
 use crate::engine::act::Act;
 use crate::engine::runtime::Runtime;
-use crate::house::switch::{ask_decks, Decks};
+use crate::engine::terminal::Kind;
+use crate::house::switch::{ask_decks, ask_stereo, Decks};
 use crate::world::Hosted;
 
 /// How long `zenj` is given to say what plays.
@@ -85,13 +91,38 @@ async fn now_playing(member: &AppMember) -> Result<(Feed, Option<DecksSeen>), St
 
 impl Runtime {
     /// What connecting to the decks does: rekordbox opened through `zenj`, as
-    /// `dj_start` opens it, so the decks are up for whoever connected. The
-    /// lights follow them only once `dj_start` says so.
+    /// `dj_start` opens it, so the decks are up for whoever connected, and
+    /// the stereo taken for them. The lights follow them only once
+    /// `dj_start` says so.
     pub(super) async fn decks_connected(&self) -> String {
-        let opened = ask_decks(self.standing.member().cloned(), "open").await;
-        match opened {
+        let member = self.standing.member().cloned();
+        let opened = match ask_decks(member.clone(), "open").await {
             Decks::Done(line) => line,
             other => format!("rekordbox was not opened: {}", decks_line(&other)),
+        };
+        let taken = match ask_stereo(member, "take").await {
+            Decks::Done(line) => line,
+            other => format!("The stereo was not taken: {}", decks_line(&other)),
+        };
+        format!("{opened}\n{taken}")
+    }
+
+    /// What letting go of the decks does: the stereo put back as it was
+    /// before they took it.
+    pub(super) async fn decks_let_go(&self) -> String {
+        match ask_stereo(self.standing.member().cloned(), "release").await {
+            Decks::Done(line) => line,
+            other => format!("The stereo was not put back: {}", decks_line(&other)),
+        }
+    }
+
+    /// What letting go of `was` in `hosted` does: the decks' letting go
+    /// when it is the decks, nothing otherwise.
+    pub(super) async fn let_go_of(&self, hosted: &Hosted, was: &str) -> Option<String> {
+        let t = self.terminal_named(hosted, was)?;
+        match t.kind {
+            Kind::Decks => Some(self.decks_let_go().await),
+            _ => None,
         }
     }
 

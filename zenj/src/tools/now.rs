@@ -6,7 +6,7 @@ use std::fmt::Write;
 use serde_json::{json, Value};
 
 use super::{Answer, Dj, Tool};
-use crate::live::Live;
+use crate::live::{DeckView, Live, LoopView};
 
 pub struct Now;
 
@@ -16,7 +16,7 @@ impl Tool for Now {
     fn definition() -> Value {
         json!({
             "name": Self::NAME,
-            "description": "What is playing at the party now: each deck's track, how far in it is and which is on air; who has the decks (human, assist or zenj); the next track and why it was chosen; requests waiting; and any fault.",
+            "description": "What is playing at the party now: each deck's track, how far in it is, its loop and which is on air; who has the decks (human, assist or zenj); the next track and why it was chosen; requests waiting; any fault; and the house's stereo with its volume plan.",
             "inputSchema": {"type": "object", "properties": {}},
             "annotations": {"readOnlyHint": true},
         })
@@ -35,26 +35,26 @@ pub fn say(l: &Live) -> String {
     for d in &l.decks {
         if d.title.is_empty() {
             let held = match (d.loaded, d.playing) {
-                (false, _) => "empty",
+                (false, _) => {
+                    let _ = writeln!(s, "Deck {}: empty", d.number);
+                    continue;
+                }
                 (true, false) => "a track no library names, stopped",
                 (true, true) => "a track no library names, PLAYING",
             };
-            let _ = writeln!(s, "Deck {}: {held}", d.number);
+            let _ = writeln!(s, "Deck {}: {held}{}", d.number, place(d));
             continue;
         }
         let air = if d.on_air { "ON AIR " } else { "" };
-        let left = d
-            .bars_left
-            .map(|b| format!(", {b:.0} bars left"))
-            .unwrap_or_default();
         let _ = writeln!(
             s,
-            "Deck {}: {air}{} — {} ({:.1} BPM{}{left})",
+            "Deck {}: {air}{} — {} ({:.1} BPM{}{})",
             d.number,
             d.artist,
             d.title,
             d.bpm,
-            if d.playing { "" } else { ", stopped" }
+            if d.playing { "" } else { ", stopped" },
+            place(d)
         );
     }
     match &l.next {
@@ -76,6 +76,18 @@ pub fn say(l: &Live) -> String {
     if !l.requests.is_empty() {
         let _ = writeln!(s, "Requests waiting: {}", l.requests.join("; "));
     }
+    if let Some(b) = &l.browser {
+        let sel = b
+            .selected_row()
+            .map(|r| format!("{} — {} selected", r.artist, r.title))
+            .unwrap_or_else(|| "nothing selected".into());
+        let _ = writeln!(
+            s,
+            "rekordbox's browser: {} ({} rows), {sel}",
+            b.playlist,
+            b.rows.len()
+        );
+    }
     let _ = writeln!(
         s,
         "Target energy {:.2}, the room {:.2}; {} to midnight",
@@ -92,6 +104,51 @@ pub fn say(l: &Live) -> String {
     s.trim_end().to_string()
 }
 
+/// Where a loaded deck is: its time in the track, of the track's length when
+/// a library knows it, the bars left, and the loop it plays.
+fn place(d: &DeckView) -> String {
+    let mut s = format!(", at {}", clock(d.position_ms));
+    if let Some(len) = d.length_ms {
+        let _ = write!(s, " of {}", clock(len as f64));
+    }
+    if let Some(b) = d.bars_left {
+        let _ = write!(s, ", {b:.0} bars left");
+    }
+    match (&d.looping, d.loop_on) {
+        (Some(l), _) => {
+            let _ = write!(s, ", looping {} for {}", span(l), clock(l.for_ms));
+        }
+        (None, true) => s.push_str(", loop on, its length not heard yet"),
+        (None, false) => {}
+    }
+    s
+}
+
+/// One time round a loop: whole bars or beats of the track's grid when it
+/// is that, else seconds.
+fn span(l: &LoopView) -> String {
+    let whole = l
+        .beats
+        .map(|b| (b, b.round()))
+        .filter(|(b, n)| *n >= 1.0 && (b - n).abs() < 0.1)
+        .map(|(_, n)| n as u64);
+    match whole {
+        Some(n) if n % 4 == 0 => plural(n / 4, "bar"),
+        Some(n) => plural(n, "beat"),
+        None => format!("{:.1} s", l.length_ms / 1000.0),
+    }
+}
+
+fn plural(n: u64, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// `m:ss` of `ms`.
+fn clock(ms: f64) -> String {
+    let s = (ms.max(0.0) / 1000.0) as u64;
+    format!("{}:{:02}", s / 60, s % 60)
+}
+
 fn to_midnight(s: i64) -> String {
     if s < 0 {
         return "past".into();
@@ -100,12 +157,18 @@ fn to_midnight(s: i64) -> String {
 }
 
 pub fn call(dj: &Dj) -> Answer {
-    Answer::ok(say(&dj.live.load()))
+    let mut s = say(&dj.live.load());
+    if let Some(stereo) = dj.stereo.load().as_ref() {
+        s.push('\n');
+        s.push_str(stereo);
+    }
+    Answer::ok(s)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::deck::browser::{Browser, Row};
     use crate::hands::Holder;
     use crate::live::{DeckView, NextView};
 
@@ -123,6 +186,14 @@ mod tests {
                     bpm: 122.0,
                     beat: Some(100.0),
                     bars_left: Some(40.0),
+                    position_ms: 83_400.0,
+                    length_ms: Some(320_000),
+                    loop_on: true,
+                    looping: Some(LoopView {
+                        length_ms: 15_737.7,
+                        beats: Some(32.0),
+                        for_ms: 45_200.0,
+                    }),
                     playing: true,
                     on_air: true,
                 },
@@ -133,12 +204,33 @@ mod tests {
                 DeckView {
                     number: 3,
                     loaded: true,
+                    loop_on: true,
                     ..DeckView::default()
                 },
                 DeckView {
                     number: 4,
                     loaded: true,
                     playing: true,
+                    position_ms: 61_000.0,
+                    loop_on: true,
+                    looping: Some(LoopView {
+                        length_ms: 3_300.0,
+                        beats: None,
+                        for_ms: 20_000.0,
+                    }),
+                    ..DeckView::default()
+                },
+                DeckView {
+                    number: 5,
+                    loaded: true,
+                    title: "Strobe".into(),
+                    artist: "deadmau5".into(),
+                    bpm: 128.0,
+                    looping: Some(LoopView {
+                        length_ms: 1_406.25,
+                        beats: Some(3.0),
+                        for_ms: 1_000.0,
+                    }),
                     ..DeckView::default()
                 },
             ],
@@ -152,17 +244,28 @@ mod tests {
             target_energy: 0.72,
             landing: 0.6,
             to_midnight_s: 4_830,
+            browser: Some(Browser {
+                playlist: "NYE 2027".into(),
+                rows: vec![Row {
+                    title: "Poison".into(),
+                    artist: "Adam Sellouk".into(),
+                    path: String::new(),
+                }],
+                selected: Some(0),
+            }),
             ..Live::default()
         };
         assert_eq!(
             say(&l),
             "Hands: zenj\n\
-             Deck 1: ON AIR Daft Punk — One More Time (122.0 BPM, 40 bars left)\n\
+             Deck 1: ON AIR Daft Punk — One More Time (122.0 BPM, at 1:23 of 5:20, 40 bars left, looping 8 bars for 0:45)\n\
              Deck 2: empty\n\
-             Deck 3: a track no library names, stopped\n\
-             Deck 4: a track no library names, PLAYING\n\
+             Deck 3: a track no library names, stopped, at 0:00, loop on, its length not heard yet\n\
+             Deck 4: a track no library names, PLAYING, at 1:01, looping 3.3 s for 0:20\n\
+             Deck 5: deadmau5 — Strobe (128.0 BPM, stopped, at 0:00, looping 3 beats for 0:01)\n\
              Next: ABBA — Dancing Queen — yen's request. Why: Yen's mum is here\n\
              Armed: a → b (blend)\n\
+             rekordbox's browser: NYE 2027 (1 rows), Adam Sellouk — Poison selected\n\
              Target energy 0.72, the room 0.60; 1:20:30 to midnight"
         );
     }

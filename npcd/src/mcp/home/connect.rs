@@ -7,7 +7,7 @@ use std::sync::Arc;
 use mcp_server::Call;
 use serde_json::{json, Value};
 
-use super::{engine, hold, world_schema, Tool};
+use super::{connected, engine, hold, world_schema, Tool};
 use crate::api::Authored;
 use crate::mcp::args::string;
 use crate::mcp::Answer;
@@ -49,7 +49,8 @@ impl Tool for Connect {
             (Ok(w), Ok(t)) => (w, t),
             (Err(e), _) | (_, Err(e)) => return Answer::error(e),
         };
-        let (name, told) = match rt.home_terminal_connect(world, terminal).await {
+        let was = connected(call, world);
+        let (name, told) = match rt.home_terminal_connect(world, terminal, was).await {
             Ok(connected) => connected,
             Err(e) => return Answer::error(e),
         };

@@ -9,6 +9,7 @@
 //! | `zenj library sync` | taste → TIDAL → crates, ahead of the night |
 //! | `zenj library analyse` | rekordbox's analysis into the library, once it has analysed the crates |
 //! | `zenj library tag` | what Zen knows of each track: singalong, classic, its year |
+//! | `zenj library playlists <person>` | every playlist of theirs with every track in it, a line each |
 //! | `zenj midi monitor` | each FLX4 message as the map names it, to check the map on the wire |
 //! | `zenj midi port` | make the virtual controller's port, list the ports MIDI 1.0 applications see, and hold it until standard input closes |
 //! | `zenj midi send <control> [at]` | send one control into the virtual controller's port |
@@ -19,7 +20,11 @@
 //! | `zenj offsets map` | rekordbox's live objects along each chain, by class and field |
 //! | `zenj offsets find <pattern> [depth]` | every global pointing at an object of a class |
 //! | `zenj offsets probe <global> [hops…] --press <control>` | what moves in an object as a control is pressed |
+//! | `zenj browser --press <controls>` | the browser and the display data's texts, after each press |
+//! | `zenj browse <steps…>` | songs loaded to decks by the browse keys alone, steered by memory |
+//! | `zenj stereo` | every UPnP device on the network, and the house's stereo read beside the plan the decks would make |
 
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io::{self, BufRead, Write as _};
@@ -49,22 +54,26 @@ use web::log_file::RotatingFileLog;
 use winit::event_loop::EventLoop;
 use zenj::brain::budget::Budget;
 use zenj::brain::curve::Curve;
+use zenj::brain::effects::{surveyed, World};
 use zenj::brain::night::Night;
 use zenj::brain::run::{Ask, Brain};
 use zenj::bus::{music_answer, Bus, Music};
 use zenj::conductor::{Command, Conductor, State as ConductorState};
 use zenj::config::Config;
-use zenj::control::Control;
+use zenj::control::{Button, Control};
+use zenj::deck::browser::{self, Browser, Vtables as BrowserVtables, LIST, ROWS};
+use zenj::deck::display::{self, DISPLAY};
 use zenj::deck::find::{data_areas, find};
 use zenj::deck::heap;
 use zenj::deck::lamps::{Feedback, Outputs};
 use zenj::deck::map::{fields, map, SPAN};
 use zenj::deck::memory::{Memory as _, Process as MemProcess};
-use zenj::deck::offsets::{self, Offsets};
-use zenj::deck::players::{self, PLAYER};
+use zenj::deck::offsets::{self, DeckChains, Offsets};
+use zenj::deck::players::{self, Vtables, PLAYER, STATE};
 use zenj::deck::probe::{changes, take};
 use zenj::deck::reader::{self, Published, EXE};
 use zenj::deck::rtti::class_of;
+use zenj::deck::tree;
 use zenj::deck::{Known, Snapshot, Tracks};
 use zenj::events::{Events, Kind};
 use zenj::hands::Hands;
@@ -77,7 +86,7 @@ use zenj::lights::decks::view;
 use zenj::lights::feed::feed;
 use zenj::link::{self, LinkView};
 use zenj::live::Live;
-use zenj::midi::{ports, service, Map, Message, Out, Reading};
+use zenj::midi::{ports, service, Map, Message, Out, Reading, Sink};
 use zenj::mixer::Mixer;
 use zenj::music::{Profile, TrackId};
 use zenj::next::{self, Next, Source};
@@ -91,13 +100,22 @@ use zenj::rekordbox::binary::sign::sign_block;
 use zenj::rekordbox::binary::{offsets_for, Pe};
 use zenj::rekordbox::collection::Collection;
 use zenj::rekordbox::control::{put_in, Rekordbox};
+use zenj::rekordbox::hands_lock;
 use zenj::rekordbox::mapping::{self, Mapping};
 use zenj::rekordbox::masterdb::{contents, decrypt_to};
 use zenj::rekordbox::process::running;
+use zenj::rekordbox::scenario::inventory::Inventory;
+use zenj::rekordbox::scenario::keys::Keys as _;
+use zenj::rekordbox::scenario::live_keys::{LiveKeys, Press};
+use zenj::rekordbox::scenario::midi_hands::MidiHands;
+use zenj::rekordbox::scenario::target::{self, Target};
 use zenj::room::capture;
 use zenj::room::{Analyser, Listener, Room, BLOCK};
 use zenj::screens::{Screens, Shared};
+use zenj::spotify::export::read_dir as read_export;
+use zenj::spotify::listing;
 use zenj::spotify::{Decks, Spotify, Watch};
+use zenj::stereo::run::{say, Stereo};
 use zenj::tidal::decks::Decks as TidalDecks;
 use zenj::tidal::Tidal;
 use zenj::tools::{screen, Dj};
@@ -148,6 +166,26 @@ enum Cmd {
     /// `{"act":"read"}`; a picture is written to `screen.png` in the state
     /// folder.
     Screen { args: String },
+    /// rekordbox's browser as its memory shows it — the open playlist, its
+    /// rows, the selected row — and, with `press`, again after each of
+    /// `times` presses of that control over MIDI: what a key does where.
+    Browser {
+        #[arg(long, value_delimiter = ',')]
+        press: Vec<String>,
+        #[arg(long, default_value_t = 1)]
+        times: usize,
+        /// Each tree item too: its name, its parent's, and its fields'
+        /// bytes from +30 to +B0.
+        #[arg(long)]
+        tree: bool,
+    },
+    /// Each step by the browse keys alone, steered by rekordbox's memory: a
+    /// key (`back`, `forward`, `up`, `down`), or a song loaded to a deck,
+    /// `<deck>=<source>/<playlist>/<song>` — `2=Spotify/NYE 2027/Rihanna`.
+    Browse { steps: Vec<String> },
+    /// Every UPnP device on the network, and the house's stereo read with
+    /// the volume plan the decks would make taking it now; nothing is moved.
+    Stereo,
 }
 
 /// The deck reader's offsets, studied in rekordbox's executable and memory.
@@ -248,6 +286,11 @@ enum LibraryCmd {
     Rows {
         words: String,
     },
+    /// Every playlist of `person`'s, with every track in it, printed: from
+    /// the API, then from their export the playlists the API did not give.
+    Playlists {
+        person: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -288,8 +331,12 @@ fn main() -> anyhow::Result<()> {
     let args = Args::parse();
     let config = Config::load(&args.config).map_err(|e| anyhow!(e))?;
     std::fs::create_dir_all(&config.state).with_context(|| config.state.display().to_string())?;
-    // The watchdog logs nothing of its own: the zenj it runs does.
-    if !matches!(args.command, Some(Cmd::Watch)) {
+    // The watchdog logs nothing of its own: the zenj it runs does. A
+    // playlists listing runs beside the night's zenj and leaves its log alone.
+    if !matches!(
+        args.command,
+        Some(Cmd::Watch) | Some(Cmd::Library(LibraryCmd::Playlists { .. }))
+    ) {
         logging(&config.state);
     }
     match args.command {
@@ -300,6 +347,9 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Library(LibraryCmd::Analyse)) => runtime()?.block_on(analyse_library(&config)),
         Some(Cmd::Library(LibraryCmd::Tag)) => runtime()?.block_on(tag(&config)),
         Some(Cmd::Library(LibraryCmd::Rows { words })) => library_rows(&config, &words),
+        Some(Cmd::Library(LibraryCmd::Playlists { person })) => {
+            runtime()?.block_on(playlists(&config, &person))
+        }
         Some(Cmd::Midi(MidiCmd::Monitor)) => monitor(&config),
         Some(Cmd::Midi(MidiCmd::Port)) => port(&config),
         Some(Cmd::Midi(MidiCmd::Send { control, at })) => send(&config, &control, at),
@@ -308,14 +358,303 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Link { seconds }) => link_watch(seconds),
         Some(Cmd::Anlz { files }) => anlz_sections(&files),
         Some(Cmd::Screen { args }) => screen_act(&config, &args),
+        Some(Cmd::Browser { press, times, tree }) => browser_watch(&config, &press, times, tree),
+        Some(Cmd::Browse { steps }) => browse(&config, &steps),
+        Some(Cmd::Stereo) => {
+            let said = runtime()?.block_on(say(&config.stereo));
+            println!("{}", said.map_err(|e| anyhow!(e))?);
+            Ok(())
+        }
     }
+}
+
+/// Where in an object of class `name` each of its vtables lies, the start
+/// among them.
+fn bases(exe: &Pe, name: &str) -> Vec<u32> {
+    let mut offsets: Vec<u32> = classes(exe, name)
+        .into_iter()
+        .filter(|c| c.name == name)
+        .map(|c| c.offset)
+        .collect();
+    offsets.sort_unstable();
+    offsets.dedup();
+    offsets
+}
+
+/// The browser's classes in rekordbox's executable `exe`: none when it
+/// names no track list or rows.
+fn browser_vtables(exe: &Pe) -> Option<BrowserVtables> {
+    let vtable = |name: &str| {
+        classes(exe, name)
+            .into_iter()
+            .find(|c| c.name == name && c.offset == 0)
+            .map(|c| c.vtable)
+    };
+    Some(BrowserVtables {
+        list: vtable(LIST)?,
+        list_bases: bases(exe, LIST),
+        rows: vtable(ROWS)?,
+        display: vtable(DISPLAY),
+        tree: classes(exe, TREE_ITEMS)
+            .into_iter()
+            .filter(|c| c.offset == 0 && c.name.starts_with(TREE_SPACE))
+            .map(|c| c.vtable)
+            .collect(),
+        players: vtable(PLAYER).map(|player| Vtables {
+            player,
+            state: vtable(STATE),
+        }),
+    })
+}
+
+/// One step of `zenj browse`.
+enum BrowseStep {
+    /// A key pressed alone, to leave the browser elsewhere.
+    Key(Button),
+    /// The song a target names loaded to a deck.
+    Load { deck: u8, target: Target },
+    /// Every playlist of a source read into the inventory.
+    Survey(Source),
+}
+
+/// A step as written: `back`, `forward`, `up`, `down`, `play=<deck>` (play
+/// or pause it), `press=<button>` (any button of the virtual controller by
+/// its map name, `deck1.auto_loop`), `<deck>=<source>/<playlist>/<song>`
+/// (`rekordbox::scenario::target`), or `survey=<source>`.
+fn browse_step(s: &str) -> anyhow::Result<BrowseStep> {
+    let key = |b| Ok(BrowseStep::Key(b));
+    match s {
+        "back" => return key(Button::BrowseBack),
+        "forward" => return key(Button::BrowseForward),
+        "up" => return key(Button::BrowseUp),
+        "down" => return key(Button::BrowseDown),
+        _ => {}
+    }
+    let (deck, target) = s.split_once('=').ok_or_else(|| {
+        anyhow!("{s:?}: a key, play=<deck>, press=<button>, <deck>=<source>/<playlist>/<song> or survey=<source>")
+    })?;
+    if deck.trim() == "play" {
+        return key(Button::Play(target.trim().parse().context("the deck")?));
+    }
+    if deck.trim() == "press" {
+        return match target.trim().parse::<Control>().map_err(|e| anyhow!(e))? {
+            Control::Button(b) => key(b),
+            other => Err(anyhow!("{other} is a knob, not a button to press")),
+        };
+    }
+    if deck.trim() == "survey" {
+        return match target.trim().to_lowercase().as_str() {
+            "spotify" => Ok(BrowseStep::Survey(Source::Spotify)),
+            "tidal" => Ok(BrowseStep::Survey(Source::Tidal)),
+            other => Err(anyhow!("{other:?}: spotify or tidal")),
+        };
+    }
+    Ok(BrowseStep::Load {
+        deck: deck.trim().parse().context("the deck")?,
+        target: target::parse(target).map_err(|e| anyhow!(e))?,
+    })
+}
+
+/// `zenj browse`: each step carried out by the browse keys alone, steered
+/// by rekordbox's memory (`rekordbox::scenario::midi_hands`), and what
+/// memory then shows — the place, the selected row, each deck's song —
+/// said after it, with how long it took. What the keys read goes into the
+/// inventory, kept after each step. Fails after all have run if any did.
+fn browse(config: &Config, steps: &[String]) -> anyhow::Result<()> {
+    let steps = steps
+        .iter()
+        .map(|s| browse_step(s))
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let vt = browser_vtables(&executable(config)?)
+        .ok_or_else(|| anyhow!("rekordbox's executable names no browser classes"))?;
+    let _held =
+        hands_lock::take(&config.state, "zenj browse", hands_lock::WAIT).map_err(|e| anyhow!(e))?;
+    let map = Map::load(&config.midi.hands).map_err(|e| anyhow!(e))?;
+    let mut out = Out::open(&service::send_name(&map.port)).map_err(|e| anyhow!(e))?;
+    let press: Press = Box::new(move |b| {
+        let msgs = map
+            .press(Control::Button(b))
+            .ok_or_else(|| format!("{} is not in the map", Control::Button(b)))?;
+        out.send(&msgs)
+    });
+    let path = config.inventory_path();
+    let inventory = Arc::new(Mutex::new(Inventory::load(&path).map_err(|e| anyhow!(e))?));
+    let chains = offsets_of(config)?.decks;
+    let keys = LiveKeys::open(vt, chains, press).map_err(|e| anyhow!(e))?;
+    let mut hands = MidiHands::new(keys, inventory.clone());
+    let mut failed = 0;
+    for (i, step) in steps.iter().enumerate() {
+        let started = Instant::now();
+        let (what, done) = match step {
+            BrowseStep::Key(b) => (
+                Control::Button(*b).to_string(),
+                hands.keys.press(*b).map_err(|e| e.to_string()),
+            ),
+            BrowseStep::Load { deck, target } => match hands.load_target(target, *deck) {
+                Ok(r) => (
+                    format!("{target} to deck {deck}: {} — {}", r.artist, r.title),
+                    Ok(()),
+                ),
+                Err(e) => (format!("{target} to deck {deck}"), Err(e.to_string())),
+            },
+            BrowseStep::Survey(source) => match hands.survey(*source) {
+                Ok(read) => (surveyed(*source, &read), Ok(())),
+                Err(e) => (format!("{} surveyed", source.name()), Err(e.to_string())),
+            },
+        };
+        let kept = inventory
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .save(&path);
+        kept.map_err(|e| anyhow!(e))?;
+        hands.keys.wait(300);
+        let secs = started.elapsed().as_secs_f32();
+        match &done {
+            Ok(()) => println!("{}. {what}: done in {secs:.1} s", i + 1),
+            Err(e) => {
+                failed += 1;
+                println!("{}. {what}: FAILED in {secs:.1} s: {e}", i + 1)
+            }
+        }
+        let l = hands.keys.look(true).map_err(|e| anyhow!(e))?;
+        let row = l
+            .list
+            .as_ref()
+            .and_then(|b| Some((b.selected?, b.selected_row()?)))
+            .map_or("nothing selected".into(), |(n, r)| {
+                format!("row {n} {} — {}", r.artist, r.title)
+            });
+        println!(
+            "   at {:?}, {row}; deck 1 {}; deck 2 {}",
+            l.place,
+            l.said(1),
+            l.said(2)
+        );
+    }
+    match failed {
+        0 => Ok(()),
+        n => Err(anyhow!("{n} of {} steps failed", steps.len())),
+    }
+}
+
+/// What the browse tree's items' classes are named with: its sources',
+/// folders' and playlists', all rekordbox's own (`browse::`) — JUCE's base
+/// class's vtable is in every freed item too.
+const TREE_ITEMS: &str = "TreeViewItem";
+const TREE_SPACE: &str = "browse::";
+
+/// The browse tree, an item a line, each indented under its parent, its
+/// fields said; `classes` names each item class's vtable.
+fn tree_lines(process: &MemProcess, classes: &HashMap<u64, String>) -> Vec<String> {
+    fn say(item: &tree::Item, depth: usize, classes: &HashMap<u64, String>, out: &mut Vec<String>) {
+        let class = classes.get(&item.vtable).map_or("?", |c| c.as_str());
+        out.push(format!(
+            "{}{:?} {class} {:#x} uid {:#x} y {} h {} total {} flags {:#x} {:?}",
+            "  ".repeat(depth),
+            item.name,
+            item.at,
+            item.uid,
+            item.y,
+            item.height,
+            item.total,
+            item.flags,
+            item.openness
+        ));
+        for c in &item.children {
+            say(c, depth + 1, classes, out);
+        }
+    }
+    let objects: Vec<usize> = classes
+        .keys()
+        .flat_map(|&vt| heap::words(process, vt, 512))
+        .collect();
+    let mut out = Vec::new();
+    for root in tree::roots(process, &objects) {
+        if let Some(item) = tree::item(process, root) {
+            say(&item, 0, classes, &mut out);
+        }
+    }
+    out
+}
+
+/// `zenj browser`: rekordbox's browser from its memory — found afresh each
+/// time, as a playlist opened makes its objects anew — with every text its
+/// display data holds, before and after each of `times` presses of each of
+/// `press` in turn.
+fn browser_watch(
+    config: &Config,
+    press: &[String],
+    times: usize,
+    tree: bool,
+) -> anyhow::Result<()> {
+    let process = MemProcess::open(EXE).map_err(|e| anyhow!(e.to_string()))?;
+    let exe = executable(config)?;
+    let objects = |name: &str| -> Vec<usize> {
+        classes(&exe, name)
+            .into_iter()
+            .filter(|c| c.name == name && c.offset == 0)
+            .flat_map(|c| heap::words(&process, (process.base() + c.vtable as usize) as u64, 512))
+            .collect()
+    };
+    let list_bases = bases(&exe, LIST);
+    let tree_classes: HashMap<u64, String> = classes(&exe, TREE_ITEMS)
+        .into_iter()
+        .filter(|c| c.offset == 0 && c.name.starts_with(TREE_SPACE))
+        .map(|c| ((process.base() + c.vtable as usize) as u64, c.name))
+        .collect();
+    let shown = RefCell::new(Vec::<String>::new());
+    let say = |when: &str| {
+        let lists = browser::at_bases(&objects(LIST), &list_bases);
+        let views = objects(ROWS);
+        let displays = objects(DISPLAY);
+        let line = match browser::find(&process, &lists, &views, &displays)
+            .and_then(|f| browser::read(&process, &f))
+        {
+            Some(b) => {
+                let sel = match (b.selected, b.selected_row()) {
+                    (Some(i), Some(r)) => format!("row {i}: {} — {}", r.artist, r.title),
+                    _ => "nothing selected".into(),
+                };
+                format!("{} ({} rows), {sel}", b.playlist, b.rows.len())
+            }
+            None => format!(
+                "unread:\n  {}",
+                browser::explain(&process, &lists, &views).join("\n  ")
+            ),
+        };
+        println!("{when}: {line}");
+        for d in displays {
+            let texts: Vec<String> = display::texts(&process, d)
+                .into_iter()
+                .map(|(o, t)| format!("+{o:X} {t:?}"))
+                .collect();
+            println!("  display: {}", texts.join(" · "));
+        }
+        if !tree {
+            return;
+        }
+        let lines = tree_lines(&process, &tree_classes);
+        let old = shown.replace(lines.clone());
+        for l in lines.iter().filter(|l| !old.contains(l)) {
+            println!("  {l}");
+        }
+    };
+    say("now");
+    for p in press {
+        for i in 1..=times {
+            send(config, p, None)?;
+            thread::sleep(Duration::from_millis(PROBE_SETTLE_MS));
+            say(&format!("after {p} #{i}"));
+        }
+    }
+    Ok(())
 }
 
 /// `zenj screen`: one of `zenj_screen`'s acts on this machine's rekordbox,
 /// its text said and its picture written beside the state.
 fn screen_act(config: &Config, args: &str) -> anyhow::Result<()> {
     let args: serde_json::Value = serde_json::from_str(args).context("the arguments' JSON")?;
-    let answer = screen::act(EXE, &args).map_err(|e| anyhow!(e))?;
+    let answer = screen::act_holding(EXE, &config.state, &args).map_err(|e| anyhow!(e))?;
     println!("{}", answer.text);
     if let Some(png) = answer.png {
         let path = config.state.join("screen.png");
@@ -714,6 +1053,29 @@ async fn sign_in(config: &Config, name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `zenj library playlists <person>`: every playlist of theirs with every
+/// track in it, a line each (`spotify::listing::lines`).
+async fn playlists(config: &Config, person: &str) -> anyhow::Result<()> {
+    let spotify = Spotify::new(account(config, &Config::spotify_account(person))?);
+    let mut lists = listing::read(&spotify).await.map_err(|e| anyhow!(e))?;
+    let export = config
+        .people
+        .iter()
+        .find(|p| p.name == person)
+        .and_then(|p| p.export.clone())
+        .filter(|d| d.is_dir());
+    if let Some(dir) = export {
+        let taste = read_export(&dir).map_err(|e| anyhow!(e))?;
+        let more = listing::from_export(&taste, &lists);
+        lists.extend(more);
+    }
+    let mut out = io::stdout().lock();
+    for line in listing::lines(&lists) {
+        writeln!(out, "{line}")?;
+    }
+    Ok(())
+}
+
 /// `zenj library sync`: the library built from everyone's taste — matched on
 /// TIDAL when ZenJ is signed in to it, Spotify's alone when not — and its
 /// crates filed on the service rekordbox plays from.
@@ -1070,8 +1432,12 @@ fn night(config: Config) -> anyhow::Result<()> {
 
     // The deck reader, which also says whether rekordbox runs.
     let snapshot = Arc::new(ArcSwap::from_pointee(Snapshot::blind("not read yet")));
+    let browser: Arc<ArcSwap<Option<Browser>>> = Arc::new(ArcSwap::from_pointee(None));
     let rekordbox_running = Arc::new(AtomicBool::new(false));
+    // The browser's classes, for its reader and the scenario's keys.
+    let mut browser_vt = None;
     let off = offsets_of(&config)?;
+    let chains = off.decks.clone();
     let shipped = offsets::parse(OFFSETS).map_err(|e| anyhow!(e))?;
     if !shipped.contains_key(&off.version) {
         // A release found by its code: its block, to be kept in the file.
@@ -1098,15 +1464,40 @@ fn night(config: Config) -> anyhow::Result<()> {
         // Each deck's song, as rekordbox's players show it: the players
         // found by their class's vtable, named in the executable.
         let songs = Arc::new(ArcSwap::from_pointee(HashMap::new()));
-        match classes(&executable(&config)?, PLAYER)
-            .into_iter()
-            .find(|c| c.name == PLAYER && c.offset == 0)
-        {
-            Some(c) => {
+        let exe = executable(&config)?;
+        let vtable = |name: &str| {
+            classes(&exe, name)
+                .into_iter()
+                .find(|c| c.name == name && c.offset == 0)
+                .map(|c| c.vtable)
+        };
+        match browser_vtables(&exe) {
+            Some(vt) => {
+                browser_vt = Some(vt.clone());
+                let (out, stop) = (browser.clone(), stop.clone());
+                thread::Builder::new()
+                    .name("zenj-browser".into())
+                    .spawn(move || browser::run(vt, out, stop))?;
+            }
+            None => {
+                events.push(
+                    Kind::Fault,
+                    format!(
+                        "rekordbox's executable names no {LIST} or {ROWS}: the browser is unread"
+                    ),
+                );
+            }
+        }
+        match vtable(PLAYER) {
+            Some(player) => {
+                let vt = Vtables {
+                    player,
+                    state: vtable(STATE),
+                };
                 let (songs, stop) = (songs.clone(), stop.clone());
                 thread::Builder::new()
                     .name("zenj-players".into())
-                    .spawn(move || players::run(c.vtable, songs, stop))?;
+                    .spawn(move || players::run(vt, songs, stop))?;
             }
             None => {
                 events.push(
@@ -1163,8 +1554,8 @@ fn night(config: Config) -> anyhow::Result<()> {
             None
         }
     };
-    let out = match Out::open(&service::send_name(&hands_map.port)) {
-        Ok(o) => Some(o),
+    let out: Option<Box<dyn Sink>> = match Out::open(&service::send_name(&hands_map.port)) {
+        Ok(o) => Some(Box::new(o)),
         Err(e) => {
             events.push(
                 Kind::Fault,
@@ -1185,6 +1576,7 @@ fn night(config: Config) -> anyhow::Result<()> {
             touches: touch_rx,
             commands: cmd_rx,
             snapshot: snapshot.clone(),
+            browser: browser.clone(),
             state: conductor_state.clone(),
             events: events.clone(),
             hands: Hands::new(config.midi.combos.clone()),
@@ -1283,6 +1675,9 @@ fn night(config: Config) -> anyhow::Result<()> {
                     landing,
                     rekordbox_running,
                     heard,
+                    browser,
+                    browser_vt,
+                    chains,
                 )) {
                     tracing::error!("zenj: {e:#}");
                 }
@@ -1326,6 +1721,9 @@ async fn serve(
     landing: Arc<AtomicU32>,
     rekordbox_running: Arc<AtomicBool>,
     heard: Arc<Mutex<Option<Mood>>>,
+    browser: Arc<ArcSwap<Option<Browser>>>,
+    browser_vt: Option<BrowserVtables>,
+    chains: Vec<DeckChains>,
 ) -> anyhow::Result<()> {
     // What plays, as the house's lights and the decks' terminal ask for it
     // over the bus: the music's feed — the track on air as the decks know
@@ -1361,6 +1759,8 @@ async fn serve(
         curve,
         budget,
         config.midnight().map_err(|e| anyhow!(e))?,
+        config.end().map_err(|e| anyhow!(e))?,
+        config.ambience().map_err(|e| anyhow!(e))?,
     );
     let zen = match Zen::new(config.zen.clone(), Path::new(".")) {
         Ok(z) => Some(Arc::new(z)),
@@ -1412,23 +1812,56 @@ async fn serve(
         tidal: tidal_next,
     });
     let (ask_tx, ask_rx) = tokio::sync::mpsc::channel::<Ask>(256);
+    let inventory = Arc::new(Mutex::new(
+        Inventory::load(&config.inventory_path()).map_err(|e| anyhow!(e))?,
+    ));
+    // The house's stereo: held for the decks while someone is connected to
+    // the decks' terminal, asked over the bus.
+    let stereo_said: Arc<ArcSwap<Option<String>>> = Arc::new(ArcSwap::from_pointee(None));
+    let stereo = match Stereo::new(
+        config.stereo.clone(),
+        live.clone(),
+        commands.clone(),
+        stereo_said.clone(),
+    ) {
+        Ok(s) => {
+            let s = Arc::new(s);
+            tokio::spawn(s.clone().run());
+            Some(s)
+        }
+        Err(e) => {
+            events.push(Kind::Fault, format!("the stereo is not held: {e}"));
+            None
+        }
+    };
     let brain = Brain {
         night,
         snapshot,
         conductor,
-        commands,
+        commands: commands.clone(),
         events: events.clone(),
         live: live.clone(),
         zen,
-        next: nye_next,
-        exe: EXE.to_string(),
-        source: config.rekordbox.source,
+        effects: Arc::new(World {
+            next: nye_next,
+            exe: EXE.to_string(),
+            source: config.rekordbox.source,
+            browser: browser.clone(),
+            keys: browser_vt,
+            commands,
+            inventory: inventory.clone(),
+            inventory_path: config.inventory_path(),
+            hands: config.state.clone(),
+            chains,
+        }),
+        browser,
         stocked: Arc::new(Mutex::new(None)),
         prepared: Arc::new(Mutex::new(None)),
         preparing: Arc::new(AtomicBool::new(false)),
         landing,
         rekordbox: rekordbox_running.clone(),
         known: known.clone(),
+        through: Arc::new(Mutex::new(None)),
     };
     tokio::spawn(brain.run(ask_rx));
 
@@ -1455,7 +1888,7 @@ async fn serve(
     match fs::read_to_string(&config.zen.key_file) {
         Ok(key) => {
             let bus = Bus::at(&config.zen.gateway, &config.zen.host, key.trim());
-            tokio::spawn(bus.serve(rekordbox.clone(), music));
+            tokio::spawn(bus.serve(rekordbox.clone(), stereo, music));
         }
         Err(e) => {
             events.push(
@@ -1533,6 +1966,7 @@ async fn serve(
 
     let dj = Arc::new(Dj {
         live,
+        stereo: stereo_said,
         events,
         asks: ask_tx,
         rekordbox,
@@ -1542,6 +1976,8 @@ async fn serve(
             .filter_map(|p| Some((p.email.clone()?.to_ascii_lowercase(), p.name.clone())))
             .collect(),
         store: Arc::new(SealedStore),
+        inventory,
+        hands: config.state.clone(),
     });
     let app = router(dj, config.trusted_gateways.clone().into());
     let listener = TcpListener::bind(&config.bind)
@@ -1556,4 +1992,28 @@ async fn serve(
     )
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **Any button is pressed by its map name**: a loop on deck 1, its
+    /// length doubled; a knob, or a name no control has, is refused.
+    #[test]
+    fn a_button_is_pressed_by_its_name() {
+        let pressed = |s: &str| match browse_step(s) {
+            Ok(BrowseStep::Key(b)) => Ok(b),
+            Ok(_) => Err("not a key".to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        assert_eq!(pressed("press=deck1.auto_loop"), Ok(Button::AutoLoop(1)));
+        assert_eq!(
+            pressed("press=deck1.loop_double"),
+            Ok(Button::LoopDouble(1))
+        );
+        assert_eq!(pressed("play=2"), Ok(Button::Play(2)));
+        assert!(pressed("press=deck1.fader").is_err());
+        assert!(pressed("press=deck9.nothing").is_err());
+    }
 }

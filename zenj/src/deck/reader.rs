@@ -18,7 +18,7 @@ use arc_swap::ArcSwap;
 use super::lamps::Feedback;
 use super::memory::{MemError, Memory, Process};
 use super::offsets::Offsets;
-use super::players::Song;
+use super::players::Held;
 use super::state::{Judge, Raw, Snapshot, Tracks};
 
 /// How often the decks are read.
@@ -38,15 +38,17 @@ pub fn read(
     mem: &dyn Memory,
     offsets: &Offsets,
     decks: usize,
-    songs: &HashMap<String, Song>,
+    held: &HashMap<String, Held>,
 ) -> Result<Vec<Raw>, MemError> {
     let mut raws = Vec::with_capacity(decks);
     for d in offsets.decks.iter().take(decks) {
         let path = mem.text_at(&d.info, PATH_MAX)?;
+        let h = held.get(&path);
         raws.push(Raw {
             bpm: mem.f32_at(&d.bpm)?,
             samples: mem.i64_at(&d.samples)?,
-            song: songs.get(&path).cloned(),
+            song: h.map(|h| h.song.clone()),
+            playing: h.and_then(|h| h.playing),
             path,
         });
     }
@@ -61,15 +63,15 @@ pub struct Published {
     pub running: Arc<AtomicBool>,
 }
 
-/// Run the reader until `stop`, publishing to `out`; each deck's song, as
-/// rekordbox's players show it, taken from `songs` by its path
+/// Run the reader until `stop`, publishing to `out`; what each deck holds,
+/// as rekordbox's players show it, taken from `songs` by its path
 /// (`deck::players`).
 pub fn run(
     offsets: Offsets,
     decks: usize,
     tracks: Arc<dyn Tracks + Send + Sync>,
     lamps: Arc<Mutex<Feedback>>,
-    songs: Arc<ArcSwap<HashMap<String, Song>>>,
+    songs: Arc<ArcSwap<HashMap<String, Held>>>,
     out: Published,
     stop: Arc<AtomicBool>,
 ) {
@@ -125,6 +127,7 @@ mod tests {
     use super::*;
     use crate::deck::memory::fake::Image;
     use crate::deck::offsets::{parse, Chain, DeckChains, Offsets};
+    use crate::deck::players::Song;
 
     fn chain(last: usize) -> Chain {
         Chain { hops: vec![], last }
@@ -161,8 +164,14 @@ mod tests {
             album: String::new(),
             artwork: String::new(),
         };
-        let songs = HashMap::from([("C:/Music/Demo Track 1.mp3".to_string(), song.clone())]);
-        let raws = read(&m, &o, 2, &songs).unwrap();
+        let held = HashMap::from([(
+            "C:/Music/Demo Track 1.mp3".to_string(),
+            Held {
+                song: song.clone(),
+                playing: Some(true),
+            },
+        )]);
+        let raws = read(&m, &o, 2, &held).unwrap();
         assert_eq!(
             raws,
             vec![Raw {
@@ -170,6 +179,7 @@ mod tests {
                 samples: 88_200,
                 path: "C:/Music/Demo Track 1.mp3".into(),
                 song: Some(song),
+                playing: Some(true),
             }]
         );
         assert!(parse("").unwrap().is_empty());

@@ -1,0 +1,119 @@
+//! What goes wrong on a real night, made to happen to the simulated
+//! rekordbox at a given time (`docs/zenj_simulation.md` §6): a MIDI message
+//! lost, a dialog over the browser, a person's hands on the decks, the
+//! service losing the stocked playlist. ZenJ recovers from some, and the
+//! night is clean; the judge catches the rest.
+
+use chrono::{DateTime, Local};
+
+use super::rekordbox::Rekordbox;
+use crate::music::TrackId;
+use crate::next::NAME;
+
+/// One thing that goes wrong.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Mishap {
+    /// The next load pressed is lost on its way to rekordbox.
+    LostLoad,
+    /// A dialog opens over the browser: nothing loads until one is closed.
+    Dialog,
+    /// The tempo fader on air knocked to `0..=1`, its sync dropped.
+    KnockTempo(f32),
+    /// The fader on air pulled down.
+    FaderDown,
+    /// The deck on air stopped.
+    Stop,
+    /// Sync dropped on every deck.
+    SyncOff,
+    /// *NYE Next* emptied by the service.
+    LostPlaylist,
+    /// A person starts a track on deck 3, its fader up, unsynced and a
+    /// quarter beat off.
+    ByHand(TrackId),
+    /// Automix pressed.
+    Automix,
+}
+
+/// A mishap, and when it happens.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Befalls {
+    pub at: DateTime<Local>,
+    pub what: Mishap,
+}
+
+/// The deck heard loudest, 1-based.
+fn on_air(rb: &Rekordbox) -> Option<u8> {
+    (1..=rb.decks.len() as u8)
+        .filter(|&n| rb.heard(n))
+        .max_by(|&a, &b| rb.level(a).total_cmp(&rb.level(b)))
+}
+
+impl Mishap {
+    pub fn befall(&self, rb: &mut Rekordbox) {
+        let air = on_air(rb).map(|n| usize::from(n) - 1);
+        match self {
+            Mishap::LostLoad => rb.lose_loads += 1,
+            Mishap::Dialog => rb.dialog = true,
+            Mishap::KnockTempo(at) => {
+                if let Some(i) = air {
+                    rb.decks[i].sync = false;
+                    rb.decks[i].tempo_fader(*at);
+                }
+            }
+            Mishap::FaderDown => {
+                if let Some(i) = air {
+                    rb.decks[i].fader = 0.0;
+                }
+            }
+            Mishap::Stop => {
+                if let Some(i) = air {
+                    rb.decks[i].playing = false;
+                }
+            }
+            Mishap::SyncOff => rb.decks.iter_mut().for_each(|d| d.sync = false),
+            Mishap::LostPlaylist => {
+                rb.playlists.insert(NAME.into(), Vec::new());
+            }
+            Mishap::ByHand(track) => {
+                if rb.load(3, track) {
+                    let d = &mut rb.decks[2];
+                    d.position_ms += d.grid.ms_per_beat() / 4.0;
+                    d.fader = 1.0;
+                    d.playing = true;
+                }
+            }
+            Mishap::Automix => rb.automix = true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::music::track::fixture::club;
+
+    #[test]
+    fn mishaps_befall_the_deck_on_air() {
+        let mut rb = Rekordbox::new([club("a", 120.0, "8A", 0.5), club("b", 126.0, "9A", 0.5)]);
+        rb.load(2, &TrackId("a".into()));
+        rb.decks[1].playing = true;
+        rb.decks[1].fader = 1.0;
+        rb.decks[1].sync = true;
+        Mishap::KnockTempo(1.0).befall(&mut rb);
+        assert_eq!((rb.decks[1].bpm, rb.decks[1].sync), (132.0, false));
+        Mishap::FaderDown.befall(&mut rb);
+        assert!(!rb.heard(2));
+        Mishap::ByHand(TrackId("b".into())).befall(&mut rb);
+        let d = &rb.decks[2];
+        assert_eq!((d.playing, d.fader, d.bpm), (true, 1.0, 126.0));
+        assert!((d.beat() - 0.25).abs() < 1e-9);
+        Mishap::Stop.befall(&mut rb);
+        assert!(!rb.decks[2].playing, "deck 3 was on air");
+        Mishap::LostLoad.befall(&mut rb);
+        Mishap::Dialog.befall(&mut rb);
+        Mishap::LostPlaylist.befall(&mut rb);
+        Mishap::Automix.befall(&mut rb);
+        assert_eq!((rb.lose_loads, rb.dialog, rb.automix), (1, true, true));
+        assert_eq!(rb.playlists[NAME], Vec::<TrackId>::new());
+    }
+}

@@ -10,10 +10,12 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone};
 use serde::Deserialize;
 
+use crate::brain::ambience::Ambience;
 use crate::brain::curve::PointCfg;
 use crate::hands::Combos;
 use crate::next::Source;
 use crate::oauth::Provider;
+use crate::stereo::run::StereoCfg;
 use crate::zen::ZenCfg;
 
 /// The gateway it joins, as the other members name one.
@@ -118,6 +120,24 @@ pub struct ScreensCfg {
     pub outputs: Vec<ScreenCfg>,
 }
 
+/// The afternoon before the doors, as the file writes it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AmbienceCfg {
+    /// The doors, `2026-12-31T20:00:00`.
+    pub until: NaiveDateTime,
+    pub tags: Vec<String>,
+    /// The channel level tracks come in at, `0..=1`.
+    pub level: f32,
+}
+
+/// `t` on this machine's clock.
+fn local(t: NaiveDateTime) -> Result<DateTime<Local>, String> {
+    Local
+        .from_local_datetime(&t)
+        .earliest()
+        .ok_or_else(|| format!("{t} does not exist here"))
+}
+
 /// What the file says.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Config {
@@ -135,6 +155,9 @@ pub struct Config {
     pub night: NaiveDate,
     /// When midnight is, `2027-01-01T00:00:00`.
     pub midnight: NaiveDateTime,
+    /// When the set ends, `2027-01-01T03:00:00`: no track starts after it.
+    pub end: NaiveDateTime,
+    pub ambience: AmbienceCfg,
     pub curve: Vec<PointCfg>,
     pub spotify: SpotifyCfg,
     pub tidal: TidalCfg,
@@ -144,6 +167,8 @@ pub struct Config {
     pub audio_device: String,
     pub zen: ZenCfg,
     pub screens: ScreensCfg,
+    /// The house's stereo the FLX4 plays through, and its volume plan.
+    pub stereo: StereoCfg,
 }
 
 impl Config {
@@ -162,10 +187,23 @@ impl Config {
     }
 
     pub fn midnight(&self) -> Result<DateTime<Local>, String> {
-        Local
-            .from_local_datetime(&self.midnight)
-            .earliest()
-            .ok_or_else(|| format!("{} does not exist here", self.midnight))
+        local(self.midnight)
+    }
+
+    pub fn end(&self) -> Result<DateTime<Local>, String> {
+        local(self.end)
+    }
+
+    pub fn ambience(&self) -> Result<Ambience, String> {
+        let a = &self.ambience;
+        if !(0.0..=1.0).contains(&a.level) {
+            return Err(format!("the ambience's level is 0 to 1, not {}", a.level));
+        }
+        Ok(Ambience {
+            until: local(a.until)?,
+            tags: a.tags.clone(),
+            level: a.level,
+        })
     }
 
     /// The emails that may use ZenJ's tools.
@@ -200,6 +238,12 @@ impl Config {
         self.state.join("library.json")
     }
 
+    /// What rekordbox's browser holds, as the MIDI hands read it
+    /// (`rekordbox::scenario::inventory`).
+    pub fn inventory_path(&self) -> PathBuf {
+        self.state.join("inventory.json")
+    }
+
     pub fn record_path(&self) -> PathBuf {
         self.state
             .join("nights")
@@ -210,6 +254,7 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::stereo::plan::Plan;
 
     /// **BlackWorld's file reads**: its shares add up, midnight is the new
     /// year's, its maps and offsets are the shipped ones.
@@ -224,6 +269,15 @@ mod tests {
         assert_eq!(
             c.midnight().unwrap().format("%Y-%m-%d %H:%M").to_string(),
             "2027-01-01 00:00"
+        );
+        assert_eq!(
+            c.end().unwrap().format("%Y-%m-%d %H:%M").to_string(),
+            "2027-01-01 03:00"
+        );
+        let a = c.ambience().unwrap();
+        assert_eq!(
+            (a.until.format("%H:%M").to_string(), a.tags, a.level),
+            ("20:00".to_string(), vec!["r&b".to_string()], 0.4)
         );
         assert!(
             c.rekordbox
@@ -241,6 +295,31 @@ mod tests {
             c.state.join("nights").join("2026-12-31.jsonl")
         );
         assert!(!c.midi.combos.zenj.is_empty() && !c.midi.combos.assist.is_empty());
+        // The stereo's plan, taken by the decks at 20:00 on the night: −30
+        // at the doors, −20 at midnight, −40 by two.
+        let at = |h, m| {
+            let day = if h >= 12 {
+                c.night
+            } else {
+                c.night.succ_opt().unwrap()
+            };
+            Local
+                .from_local_datetime(&day.and_hms_opt(h, m, 0).unwrap())
+                .earliest()
+                .unwrap()
+        };
+        let doors = at(20, 0);
+        let plan = Plan::tonight(doors, &c.stereo.volume)
+            .unwrap()
+            .anchored(doors, c.stereo.start_db)
+            .unwrap();
+        let level = |h, m| plan.level(at(h, m)).db();
+        assert_eq!(c.stereo.model, "VSX-935");
+        assert_eq!(c.stereo.input().unwrap().1, "CD");
+        assert_eq!(
+            [level(20, 0), level(0, 0), level(1, 0), level(2, 0)],
+            [-30.0, -20.0, -20.0, -40.0]
+        );
     }
 
     #[test]

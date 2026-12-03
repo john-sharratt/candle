@@ -71,13 +71,14 @@ impl Runner {
             && self.seeks.is_empty()
     }
 
-    /// Where `knob` is: where it was last sent, else where the hardware
-    /// sits, else — the playing deck's fader, which is heard — up, else at
-    /// rest.
+    /// Where `knob` is: where this plan last sent it, else where ZenJ last
+    /// left it, else where the hardware sits, else — the playing deck's
+    /// fader, which is heard — up, else at rest.
     fn value_of(&self, knob: Knob, hands: &Hands) -> f32 {
         self.sent
             .get(&knob)
             .copied()
+            .or_else(|| hands.held(knob))
             .or_else(|| hands.physical(knob))
             .unwrap_or(if knob == Knob::Fader(self.plan.from_deck) {
                 1.0
@@ -301,6 +302,7 @@ mod tests {
             to_deck: 2,
             now: 100.0,
             night: 0.5,
+            level: 1.0,
         });
         let mut r = Runner::new(p, 100.0);
         let mut h = mixing();
@@ -363,6 +365,7 @@ mod tests {
             to_deck: 2,
             now: 100.0,
             night: 0.5,
+            level: 1.0,
         });
         let step = |at, act| Step { at, act };
         p.steps = vec![
@@ -409,6 +412,7 @@ mod tests {
             to_deck: 2,
             now: 100.0,
             night: 0.5,
+            level: 1.0,
         });
         p.steps = vec![Step {
             at: 104.0,
@@ -450,6 +454,7 @@ mod tests {
             to_deck: 2,
             now: 100.0,
             night: 0.5,
+            level: 1.0,
         });
         let mut r = Runner::new(p, 100.0);
         let mut h = mixing();

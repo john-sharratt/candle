@@ -1,0 +1,251 @@
+//! The brain's effects on the simulated rekordbox (§2), each taking the
+//! time it takes on a real night: *NYE Next* stocked as Spotify's API and
+//! rekordbox's refresh of a streamed playlist take, the load scenario run
+//! by its own eyes and hands as the screen's hands take through the
+//! browser's goals. Each is done when the virtual clock reaches it, so the
+//! brain has nothing sooner than it would live.
+
+use std::mem::take;
+use std::ptr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use super::rekordbox::Rekordbox;
+use super::scenario::{SimEyes, SimHands};
+use crate::brain::effects::{surveyed, Done, Effects, Listed, Prepared, Stocked};
+use crate::deck::browser::Row;
+use crate::deck::tree::same_name;
+use crate::music::Profile;
+use crate::next::{Source, NAME};
+use crate::rekordbox::scenario::goal::Song;
+use crate::rekordbox::scenario::load::ready_to_load;
+use crate::rekordbox::scenario::midi_hands::Surveyed;
+use crate::rekordbox::scenario::runner::run;
+use crate::rekordbox::scenario::target::{pick, Target};
+
+/// *NYE Next* replaced and shown in rekordbox's browser.
+pub const STOCK_MS: u64 = 2_500;
+/// The browser made ready for a load: a dialog closed, the source, the
+/// playlist opened, the row selected.
+pub const PREPARE_MS: u64 = 6_000;
+/// A song loaded by where it is: its playlist opened and fetched, its row
+/// selected, the deck showing it (BlackWorld, 2026-12-03: 3–5 s).
+pub const LOAD_MS: u64 = 4_000;
+/// Each playlist of a survey opened and fetched.
+pub const SURVEY_MS_EACH: u64 = 3_000;
+
+type Job = Box<dyn FnOnce() + Send>;
+
+/// The brain's effects, on the simulated rekordbox, in virtual time.
+pub struct SimEffects {
+    pub rekordbox: Arc<Mutex<Rekordbox>>,
+    /// The virtual clock: milliseconds since the night began.
+    pub clock: Arc<AtomicU64>,
+    due: Mutex<Vec<(u64, Job)>>,
+}
+
+impl SimEffects {
+    pub fn new(rekordbox: Arc<Mutex<Rekordbox>>, clock: Arc<AtomicU64>) -> SimEffects {
+        SimEffects {
+            rekordbox,
+            clock,
+            due: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn after(&self, ms: u64, job: Job) {
+        let at = self.clock.load(Ordering::Relaxed) + ms;
+        self.due
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((at, job));
+    }
+
+    /// Every effect the virtual clock has reached, done, in the order they
+    /// were asked.
+    pub fn run_due(&self) {
+        let now = self.clock.load(Ordering::Relaxed);
+        let ready: Vec<Job> = {
+            let mut due = self.due.lock().unwrap_or_else(|e| e.into_inner());
+            let (ready, waiting) = take(&mut *due).into_iter().partition(|(at, _)| *at <= now);
+            *due = waiting;
+            ready.into_iter().map(|(_, j)| j).collect()
+        };
+        for job in ready {
+            job();
+        }
+    }
+}
+
+/// `source`'s `playlist` opened in `rb`'s browser, by the name `rb` keeps
+/// it under: that name, and the rows it shows.
+fn open(rb: &mut Rekordbox, source: Source, playlist: &str) -> Result<(String, Vec<Row>), String> {
+    let name = rb
+        .playlists
+        .keys()
+        .find(|k| same_name(k, playlist))
+        .cloned()
+        .ok_or_else(|| format!("\"{playlist}\" in {}", source.name()))?;
+    rb.open = Some(name.clone());
+    Ok((name, rb.browser().map(|b| b.rows).unwrap_or_default()))
+}
+
+/// `target`'s song loaded to `deck` of `rb`: its playlist open, its row
+/// picked and selected, loaded. The row loaded, said.
+fn load_target(rb: &mut Rekordbox, target: &Target, deck: u8) -> Result<String, String> {
+    let (name, rows) = open(rb, target.source, &target.playlist)?;
+    let ids = rb.playlists[&name].clone();
+    let row = pick(&rows, &target.song).map_err(|e| format!("{target}: {e}"))?;
+    let at = rows.iter().position(|r| ptr::eq(r, row)).unwrap_or(0);
+    let said = format!("{target} to deck {deck}: {} — {}", row.artist, row.title);
+    rb.selected = Some(at);
+    match rb.load(deck, &ids[at]) {
+        true => Ok(said),
+        false => Err(format!(
+            "deck {deck} did not take row {at} of {}",
+            target.playlist
+        )),
+    }
+}
+
+impl Effects for SimEffects {
+    fn stock(&self, track: Profile, done: Stocked) {
+        let rb = self.rekordbox.clone();
+        self.after(
+            STOCK_MS,
+            Box::new(move || {
+                rb.lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .playlists
+                    .insert(NAME.into(), vec![track.id]);
+                done(Vec::new());
+            }),
+        );
+    }
+
+    fn prepare(&self, song: Song, done: Prepared) {
+        let rb = self.rekordbox.clone();
+        self.after(
+            PREPARE_MS,
+            Box::new(move || {
+                let eyes = SimEyes(rb.clone());
+                let mut hands = SimHands(rb);
+                done(run(
+                    &ready_to_load(Source::Spotify, &song),
+                    &eyes,
+                    &mut [&mut hands],
+                    &|_| {},
+                ));
+            }),
+        );
+    }
+
+    /// The target's playlist opened, its row picked and loaded, as the keys
+    /// take: the playlist's name as the simulated rekordbox keeps it, the
+    /// source aside.
+    fn load(&self, target: Target, deck: u8, done: Done) {
+        let rb = self.rekordbox.clone();
+        self.after(
+            LOAD_MS,
+            Box::new(move || {
+                let mut rb = rb.lock().unwrap_or_else(|e| e.into_inner());
+                done(load_target(&mut rb, &target, deck));
+            }),
+        );
+    }
+
+    /// The simulated rekordbox's playlists, each read as it holds them.
+    fn survey(&self, source: Source, done: Done) {
+        let rb = self.rekordbox.clone();
+        let ms =
+            SURVEY_MS_EACH * rb.lock().unwrap_or_else(|e| e.into_inner()).playlists.len() as u64;
+        self.after(
+            ms,
+            Box::new(move || {
+                let rb = rb.lock().unwrap_or_else(|e| e.into_inner());
+                let read: Surveyed = rb
+                    .playlists
+                    .iter()
+                    .map(|(n, ids)| (n.clone(), Ok(ids.len())))
+                    .collect();
+                done(Ok(surveyed(source, &read)));
+            }),
+        );
+    }
+
+    /// The playlist opened and its rows read, as long as a load's fetch.
+    fn rows(&self, source: Source, playlist: String, done: Listed) {
+        let rb = self.rekordbox.clone();
+        self.after(
+            LOAD_MS,
+            Box::new(move || {
+                let mut rb = rb.lock().unwrap_or_else(|e| e.into_inner());
+                done(open(&mut rb, source, &playlist).map(|(_, rows)| rows));
+            }),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::music::track::fixture::club;
+    use crate::rekordbox::scenario::target::parse;
+
+    /// **A target is loaded from its playlist, named as rekordbox keeps
+    /// it**, its row picked; a playlist not there is said.
+    #[test]
+    fn a_target_is_loaded_from_its_playlist() {
+        let a = club("a", 120.0, "8A", 0.5);
+        let mut rb = Rekordbox::new([a.clone()]);
+        rb.playlists.insert("NYE 2027".into(), vec![a.id.clone()]);
+        let said = load_target(&mut rb, &parse("spotify/nye 2027/#0").unwrap(), 2).unwrap();
+        assert!(
+            said.starts_with("Spotify/nye 2027/#0 to deck 2: "),
+            "{said}"
+        );
+        assert_eq!(rb.decks[1].track.as_ref(), Some(&a.id));
+        assert_eq!(rb.selected, Some(0));
+        assert_eq!(
+            load_target(&mut rb, &parse("spotify/Nowhere/#0").unwrap(), 1),
+            Err("\"Nowhere\" in Spotify".into())
+        );
+    }
+
+    /// **A playlist's rows are read as its browser shows them**, by the
+    /// name rekordbox keeps, its order kept.
+    #[test]
+    fn a_playlists_rows_are_read() {
+        let (a, b) = (club("a", 120.0, "8A", 0.5), club("b", 122.0, "9A", 0.6));
+        let mut rb = Rekordbox::new([a.clone(), b.clone()]);
+        rb.playlists
+            .insert("NYE 2027".into(), vec![b.id.clone(), a.id.clone()]);
+        let (name, rows) = open(&mut rb, Source::Spotify, "nye 2027").unwrap();
+        assert_eq!(name, "NYE 2027");
+        let titles: Vec<&str> = rows.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(titles, [b.title.as_str(), a.title.as_str()]);
+    }
+
+    /// **Stocking takes its time**: *NYE Next* holds the track, and the
+    /// brain hears it is done, only once the virtual clock reaches it.
+    #[test]
+    fn an_effect_is_done_when_the_clock_reaches_it() {
+        let rb = Arc::new(Mutex::new(Rekordbox::new([club("a", 120.0, "8A", 0.5)])));
+        let clock = Arc::new(AtomicU64::new(1_000));
+        let fx = SimEffects::new(rb.clone(), clock.clone());
+        let heard = Arc::new(Mutex::new(false));
+        let h = heard.clone();
+        fx.stock(
+            club("a", 120.0, "8A", 0.5),
+            Box::new(move |_| *h.lock().unwrap() = true),
+        );
+        clock.store(1_000 + STOCK_MS - 1, Ordering::Relaxed);
+        fx.run_due();
+        assert!(!*heard.lock().unwrap());
+        assert!(!rb.lock().unwrap().playlists.contains_key(NAME));
+        clock.store(1_000 + STOCK_MS, Ordering::Relaxed);
+        fx.run_due();
+        assert!(*heard.lock().unwrap());
+        assert_eq!(rb.lock().unwrap().playlists[NAME].len(), 1);
+    }
+}

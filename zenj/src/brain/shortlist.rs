@@ -1,7 +1,9 @@
 //! The shortlist (§5.2): every candidate scored against this moment, in
 //! milliseconds and with no model, so a hard rule can never pick a clash.
 //! Out first — played tonight, an artist heard too recently, a tempo too far,
-//! a key that clashes — then the rest scored on tempo and key fit, distance
+//! a key that clashes, a swing in mood, a climb while the curve falls or a
+//! sink under it, a track not of the ambience before the doors — then
+//! the rest scored on tempo and key fit, distance
 //! from the curve's target, taste and balance, requests, and likeness to what
 //! is landing now. The top entries go to Zen.
 
@@ -9,12 +11,23 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 
+use super::ambience::tagged;
 use super::budget::Budget;
 use super::transition::tempo_gap;
 use crate::music::{Profile, TrackId};
 
 /// The widest tempo gap a candidate may have, allowing half and double time.
 pub const TEMPO_MAX: f32 = 0.06;
+/// The widest step in energy from the playing track: the mood moves by
+/// steps, never swings.
+pub const MOOD_STEP: f32 = 0.2;
+/// How far over the playing track's energy a candidate may be while the
+/// curve falls: the wind-down never climbs.
+pub const FALLING_RISE: f32 = 0.02;
+/// How far under the curve a candidate may be while it falls: the
+/// wind-down follows the curve down, never sinks past it, since it cannot
+/// climb back.
+pub const FALLING_BELOW: f32 = 0.1;
 /// How many recent tracks an artist must be absent from.
 pub const ARTIST_GAP: usize = 6;
 /// How many go to Zen.
@@ -36,6 +49,11 @@ pub struct Moment<'a> {
     pub after: Option<&'a Profile>,
     /// The curve's target energy when the candidate will play.
     pub target: f32,
+    /// Whether the curve falls then.
+    pub falling: bool,
+    /// The tags a candidate must have one of then: the ambience's before the
+    /// doors, none after.
+    pub tags: &'a [String],
     pub played: &'a HashSet<TrackId>,
     /// The artists of the last tracks, newest first.
     pub recent_artists: &'a [String],
@@ -68,12 +86,23 @@ pub enum Out {
     Artist,
     Tempo,
     Key,
+    /// Too far in energy from the playing track.
+    Mood,
+    /// Above the playing track while the curve falls.
+    Rise,
+    /// Under the falling curve, past holding level.
+    Sink,
+    /// Not of the ambience's tags before the doors.
+    Genre,
 }
 
 /// The hard rules: why `c` cannot follow now, if it cannot.
 pub fn out(c: &Profile, m: &Moment<'_>) -> Option<Out> {
     if m.played.contains(&c.id) || m.after.is_some_and(|a| a.id == c.id) {
         return Some(Out::Played);
+    }
+    if !tagged(c, m.tags) {
+        return Some(Out::Genre);
     }
     let recent = &m.recent_artists[..m.recent_artists.len().min(ARTIST_GAP)];
     if c.artists
@@ -89,6 +118,19 @@ pub fn out(c: &Profile, m: &Moment<'_>) -> Option<Out> {
     if let (Some(x), Some(y)) = (after.key, c.key) {
         if !x.fit(y).mixes() {
             return Some(Out::Key);
+        }
+    }
+    if (c.energy - after.energy).abs() > MOOD_STEP {
+        return Some(Out::Mood);
+    }
+    if m.falling {
+        if c.energy > after.energy + FALLING_RISE {
+            return Some(Out::Rise);
+        }
+        // Holding level is always in, when the set already stands under.
+        let floor = (m.target - FALLING_BELOW).min(after.energy - FALLING_RISE);
+        if c.energy < floor {
+            return Some(Out::Sink);
         }
     }
     None
@@ -217,6 +259,8 @@ mod tests {
             Moment {
                 after: Some(after),
                 target,
+                falling: false,
+                tags: &[],
                 played: &self.played,
                 recent_artists: &self.recent,
                 requests: &self.requests,
@@ -228,7 +272,9 @@ mod tests {
 
     /// **The hard rules put a clash out whatever else it has**: played
     /// tonight, an artist heard within six tracks, a tempo gap past 6%, a
-    /// clashing key — even a request.
+    /// clashing key — even a request; an energy 0.2 from the playing
+    /// track's, or over it while the curve falls, or more than 0.1 under the
+    /// falling curve when that is not holding level.
     #[test]
     fn hard_rules_put_clashes_out() {
         let now = club("now", 128.0, "8A", 0.6);
@@ -249,6 +295,41 @@ mod tests {
         assert_eq!(out(&fast, &m), Some(Out::Tempo));
         assert_eq!(out(&double, &m), None, "half time is in");
         assert_eq!(out(&clash, &m), Some(Out::Key), "a request too");
+        let swing = club("swing", 128.0, "8A", 0.85);
+        let lift = club("lift", 128.0, "8A", 0.65);
+        assert_eq!(out(&swing, &m), Some(Out::Mood), "0.25 over");
+        assert_eq!(out(&lift, &m), None, "a step up");
+        let falling = Moment { falling: true, ..m };
+        assert_eq!(
+            out(&lift, &falling),
+            Some(Out::Rise),
+            "not as the curve falls"
+        );
+        let level = club("level", 128.0, "8A", 0.61);
+        assert_eq!(out(&level, &falling), None);
+        let step = club("step", 128.0, "8A", 0.51);
+        let sink = club("sink", 128.0, "8A", 0.49);
+        assert_eq!(out(&step, &falling), None, "down with the curve at 0.6");
+        assert_eq!(out(&sink, &falling), Some(Out::Sink), "under it by 0.11");
+        let under = club("under", 128.0, "8A", 0.3);
+        let low = Moment {
+            after: Some(&under),
+            falling: true,
+            ..w.moment(&now, 0.6)
+        };
+        let hold = club("hold", 128.0, "8A", 0.29);
+        assert_eq!(out(&hold, &low), None, "holding level, under the curve");
+        let lower = club("lower", 128.0, "8A", 0.27);
+        assert_eq!(out(&lower, &low), Some(Out::Sink));
+        let rnb = ["r&b".to_string()];
+        let afternoon = Moment {
+            tags: &rnb,
+            ..w.moment(&now, 0.6)
+        };
+        assert_eq!(out(&lift, &afternoon), Some(Out::Genre), "before the doors");
+        let mut slow = club("slow", 64.0, "8A", 0.6);
+        slow.tags = vec!["R&B".into()];
+        assert_eq!(out(&slow, &afternoon), None, "R&B in half time");
     }
 
     /// **The score is its parts, exactly**: a candidate on tempo, key and

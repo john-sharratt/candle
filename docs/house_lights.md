@@ -175,8 +175,9 @@ lights are doing is the same for everyone in the house — so the link is the wo
 
 - **The decks are a terminal** (`Kind::Decks`, `the decks`, `npcd::authority::decks`, built):
   connecting to it, a mind's `terminal_connect` and a person's `home_terminal_connect` alike, has
-  `zenj` open rekordbox, so the decks are up for whoever connected, and says how that went;
-  `dj_start` has `zenj` open rekordbox (the bus's `dj/rekordbox`) and links the lights to the
+  `zenj` open rekordbox, so the decks are up for whoever connected, and take the house's stereo
+  (`dj/stereo`, `docs/zenj.md` §11.1), and says how that went; disconnecting, or connecting to
+  another terminal, has `zenj` put the stereo back as it was; `dj_start` has `zenj` open rekordbox (the bus's `dj/rekordbox`) and links the lights to the
   decks; `dj_stop` unlinks them, hands the room back and has `zenj` close rekordbox — which it
   refuses while a deck plays; `dj_status` reads what plays now from the music's feed
   (`dj/song`) and the decks' view `zenj` sends with it (`docs/zenj.md` §4.2): each deck's track,

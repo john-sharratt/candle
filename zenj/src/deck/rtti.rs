@@ -40,6 +40,24 @@ pub fn undecorate(name: &str) -> String {
     parts.join("::")
 }
 
+/// The start of the object a pointer to one of its bases points into: a
+/// pointer at a base's vtable less that vtable's offset in the whole object,
+/// as its locator records it. None where no locator stands behind it.
+pub fn whole(mem: &dyn Memory, at: usize) -> Option<usize> {
+    if at < 0x10000 || !at.is_multiple_of(8) {
+        return None;
+    }
+    let vtable = mem.read_u64(at).ok()? as usize;
+    if vtable < 0x10000 || !vtable.is_multiple_of(8) {
+        return None;
+    }
+    let locator = mem.read_u64(vtable - 8).ok()? as usize;
+    if u32_of(mem, locator)? != LOCATOR_X64 {
+        return None;
+    }
+    at.checked_sub(u32_of(mem, locator + 4)? as usize)
+}
+
 /// The class of the object at `obj`, if it is one with a vtable the module
 /// describes.
 pub fn class_of(mem: &dyn Memory, obj: usize) -> Option<String> {
@@ -87,6 +105,20 @@ pub mod build {
         vtable: usize,
         obj: usize,
     ) {
+        base_of(m, decorated, ty, locator, vtable, obj, 0);
+    }
+
+    /// As [`object`], the vtable a base's `offset` bytes into the object at
+    /// `obj - offset`.
+    pub fn base_of(
+        m: &mut Image,
+        decorated: &str,
+        ty: usize,
+        locator: usize,
+        vtable: usize,
+        obj: usize,
+        offset: u32,
+    ) {
         let base = m.base;
         let mut name = vec![0u8; 0x10];
         name.extend_from_slice(decorated.as_bytes());
@@ -94,7 +126,7 @@ pub mod build {
         name.resize(0x10 + 160, 0);
         m.write(base + ty, &name);
         let mut loc = Vec::new();
-        for w in [1u32, 0, 0, ty as u32, 0, 0] {
+        for w in [1u32, offset, 0, ty as u32, 0, 0] {
             loc.extend_from_slice(&w.to_le_bytes());
         }
         m.write(locator, &loc);
@@ -133,5 +165,33 @@ mod tests {
         m.pointer(0x2100_0000, 0x3000_0000);
         assert_eq!(class_of(&m, 0x2100_0000), None);
         assert_eq!(class_of(&m, 0x2000_0004), None);
+    }
+
+    /// **A pointer into an object at a base is taken back to the object's
+    /// start** by the offset its base's locator records; an object's own
+    /// start is itself.
+    #[test]
+    fn a_base_pointer_finds_its_whole_object() {
+        let mut m = Image::at(0x1_4000_0000);
+        super::build::base_of(
+            &mut m,
+            ".?AVBrowseListViewer@browse@@",
+            0x700_0000,
+            0x1_4600_0000,
+            0x1_4500_0010,
+            0x2000_0128,
+            0x128,
+        );
+        assert_eq!(whole(&m, 0x2000_0128), Some(0x2000_0000));
+        object(
+            &mut m,
+            ".?AVPlayer@djplay@@",
+            0x700_1000,
+            0x1_4600_1000,
+            0x1_4500_1010,
+            0x2100_0000,
+        );
+        assert_eq!(whole(&m, 0x2100_0000), Some(0x2100_0000));
+        assert_eq!(whole(&m, 0x2200_0000), None);
     }
 }

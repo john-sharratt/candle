@@ -119,6 +119,11 @@ impl Hands {
         self.held.insert(knob, to);
     }
 
+    /// Where ZenJ last left `knob`, while it holds it.
+    pub fn held(&self, knob: Knob) -> Option<f32> {
+        self.held.get(&knob).copied()
+    }
+
     pub fn physical(&self, knob: Knob) -> Option<f32> {
         self.physical.get(&knob).copied()
     }
@@ -217,6 +222,7 @@ mod tests {
         h.set_holder(Holder::Zenj);
         h.moved(Knob::Fader(2), 1.0);
         assert!(h.may_move(Knob::Fader(2)));
+        assert_eq!(h.held(Knob::Fader(2)), Some(1.0), "where ZenJ left it");
         assert_eq!(
             h.touch(&knob(Knob::Fader(1), 0.8)),
             None,

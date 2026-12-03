@@ -1,0 +1,177 @@
+//! When each track comes in: a deck started under another heard starts on
+//! that one's bar and at one of its phrases' starts, and the two are heard
+//! together no longer than a long blend.
+
+use super::episode::Episode;
+use super::failure::{Failure, Rule};
+use super::moment::{octave, Moment, Seen};
+use super::Check;
+
+/// How far off the playing track's bar, in beats, a start may land.
+pub const BAR_SLACK: f64 = 0.25;
+/// How far from a phrase's start of the playing track, in beats.
+pub const PHRASE_SLACK: f64 = 1.0;
+/// Bars two tracks may be heard together.
+pub const BLEND_BARS: f64 = 64.0;
+
+#[derive(Default)]
+pub struct Blend {
+    together: Episode,
+    pair: (u8, u8),
+}
+
+/// How far apart two beats stand within a bar, `0..=2`.
+fn bar_apart(a: f64, b: f64) -> f64 {
+    let d = (a - b).rem_euclid(4.0);
+    d.min(4.0 - d)
+}
+
+impl Blend {
+    fn tell_long(&mut self, m: &Moment<'_>, out: &mut Vec<Failure>, close: bool) {
+        let bar_ms = 4.0 * m.beat_ms();
+        let s = match close {
+            true => self.together.close(BLEND_BARS * bar_ms),
+            false => None,
+        };
+        if let Some(s) = s {
+            out.push(Failure {
+                at: s.from,
+                phase: s.phase,
+                rule: Rule::LongBlend,
+                what: format!(
+                    "decks {} and {} heard together for {:.0} bars",
+                    self.pair.0,
+                    self.pair.1,
+                    s.ms / bar_ms
+                ),
+            });
+        }
+    }
+}
+
+impl Check for Blend {
+    fn see(&mut self, m: &Moment<'_>, out: &mut Vec<Failure>) {
+        for &n in &m.started {
+            let d = m.deck(n);
+            let Some(o) = m
+                .heard()
+                .filter(|o| o.number != n)
+                .max_by(|a, b| a.level.total_cmp(&b.level))
+            else {
+                continue;
+            };
+            let (Some(p), Some(q)) = (m.profile(d), m.profile(o)) else {
+                continue;
+            };
+            let off = bar_apart(d.beat, o.beat * octave(o, d));
+            if off > BAR_SLACK {
+                out.push(Failure {
+                    at: m.at,
+                    phase: m.phase,
+                    rule: Rule::OffBar,
+                    what: format!(
+                        "{} started {off:.2} beats off the bar of {}",
+                        p.title, q.title
+                    ),
+                });
+            }
+            let near = q
+                .boundaries()
+                .iter()
+                .map(|&b| (o.beat - f64::from(b)).abs())
+                .fold(f64::MAX, f64::min);
+            if near > PHRASE_SLACK {
+                out.push(Failure {
+                    at: m.at,
+                    phase: m.phase,
+                    rule: Rule::OffPhrase,
+                    what: format!(
+                        "{} started on beat {:.1} of {}, {near:.1} beats from a phrase's start",
+                        p.title, o.beat, q.title
+                    ),
+                });
+            }
+        }
+
+        let pair = m
+            .pair()
+            .map(|(a, b): (&Seen, &Seen)| (a.number.min(b.number), a.number.max(b.number)));
+        if pair.is_some_and(|p| p != self.pair) || pair.is_none() {
+            self.tell_long(m, out, true);
+        }
+        if let Some(p) = pair {
+            self.pair = p;
+            let bar_ms = 4.0 * m.beat_ms();
+            self.together
+                .step(true, m.at, m.phase, m.step_ms, BLEND_BARS * bar_ms);
+        }
+    }
+
+    fn finish(&mut self, m: &Moment<'_>, out: &mut Vec<Failure>) {
+        self.tell_long(m, out, true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::failure::Rule;
+    use crate::music::track::fixture::{club, track};
+    use crate::sim::judge::tests::{at, Rig};
+
+    fn told(r: Rig) -> Vec<String> {
+        r.verdict()
+            .failures
+            .iter()
+            .filter(|f| matches!(f.rule, Rule::OffBar | Rule::OffPhrase | Rule::LongBlend))
+            .map(|f| f.to_string())
+            .collect()
+    }
+
+    fn rig() -> Rig {
+        let mut r = Rig::new(
+            vec![club("a", 120.0, "8A", 0.5), club("b", 120.0, "8A", 0.5)],
+            at(22, 0),
+        );
+        r.play(1, "a");
+        r
+    }
+
+    /// **Started at the outgoing's phrase, on its bar, for 16 bars: clean.**
+    /// Beat 64 of a 120 BPM track is 32 s in.
+    #[test]
+    fn on_the_phrase_and_the_bar() {
+        let mut r = rig();
+        r.run(31_995.0);
+        r.play(2, "b");
+        r.run(32_000.0);
+        r.rb.decks[0].playing = false;
+        r.run(1_000.0);
+        assert!(told(r).is_empty());
+    }
+
+    /// **Started a beat and a half off the bar and mid-phrase, then held
+    /// together for 70 bars.** Tracks of 512 beats with no phrases, so a
+    /// phrase starts every 32 beats.
+    #[test]
+    fn off_the_bar_off_the_phrase_and_too_long() {
+        let mut r = Rig::new(
+            vec![
+                track("a", 120.0, "8A", 0.5, 512, &[]),
+                track("b", 120.0, "8A", 0.5, 512, &[]),
+            ],
+            at(22, 0),
+        );
+        r.play(1, "a");
+        r.run(20_745.0);
+        r.play(2, "b");
+        r.run(140_000.0);
+        assert_eq!(
+            told(r),
+            [
+                "22:00:20.750 [the party] off the bar: b title started 1.49 beats off the bar of a title",
+                "22:00:20.750 [the party] off the phrase: b title started on beat 41.5 of a title, 9.5 beats from a phrase's start",
+                "22:00:20.750 [the party] long blend: decks 1 and 2 heard together for 70 bars",
+            ]
+        );
+    }
+}

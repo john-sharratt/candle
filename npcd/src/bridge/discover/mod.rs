@@ -11,7 +11,6 @@
 pub mod mdns;
 pub mod neighbours;
 pub mod scope;
-pub mod ssdp;
 pub mod wiz;
 
 use std::collections::BTreeMap;
@@ -20,17 +19,15 @@ use std::time::Duration;
 
 use anyhow::{bail, Result};
 use dns_lookup::lookup_addr;
+use effector_bridge::proto::ssdp::{self, describe, Announce, Description};
 use futures::future::join_all;
 use if_addrs::{get_if_addrs, IfAddr};
-use reqwest::redirect::Policy;
-use reqwest::Client;
 use tokio::task::spawn_blocking;
 
 use super::finding::{profile_of, Finding, WIZ_MAKER};
 use mdns::Announced;
 use neighbours::Neighbour;
 use scope::{in_house, local_nets, LocalNet};
-use ssdp::{Announce, Description};
 use wiz::{with_bulbs, Bulbs};
 
 /// How long a survey listens for answers to its multicast questions.
@@ -173,10 +170,7 @@ pub async fn survey() -> Result<Vec<Finding>> {
 
     // **A redirect is never followed**: a description is read from the
     // device's own address or not at all, never from wherever it points.
-    let client = Client::builder()
-        .timeout(DESCRIBE)
-        .redirect(Policy::none())
-        .build()?;
+    let client = ssdp::client(DESCRIBE)?;
     let mut seen: Vec<(Ipv4Addr, String)> = Vec::new();
     let mut asked: Vec<(Ipv4Addr, Announce)> = Vec::new();
     for (from, announce) in answered {
@@ -190,20 +184,12 @@ pub async fn survey() -> Result<Vec<Finding>> {
     }
     // Every description asked for at once, so a survey takes as long as its
     // slowest device rather than all of them.
-    let described = join_all(asked.iter().map(|(from, announce)| {
-        let client = &client;
-        async move {
-            // Only from the device itself, on the house network.
-            if ssdp::location_host(&announce.location) != Some(*from) {
-                return None;
-            }
-            let reply = client.get(&announce.location).send().await.ok()?;
-            if !reply.status().is_success() {
-                return None;
-            }
-            reply.text().await.ok().map(|x| ssdp::parse_description(&x))
-        }
-    }))
+    // Each only from the device itself, on the house network.
+    let described = join_all(
+        asked
+            .iter()
+            .map(|(from, announce)| describe(&client, *from, announce)),
+    )
     .await;
     let mut upnp: BTreeMap<Ipv4Addr, Vec<Upnp>> = BTreeMap::new();
     for ((from, announce), description) in asked.into_iter().zip(described) {

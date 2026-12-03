@@ -20,12 +20,40 @@ fn a_tidal_playlist_opens_from_the_collection() {
     assert_eq!(d.ui.open.as_deref(), Some("NYE Next"));
 }
 
-/// **A Spotify playlist opens through Your Library** (D22).
+/// **A Spotify playlist opens through its Your Library tab** (C17, D22):
+/// Spotify is known by its tabs — no root line, the selected tab not read —
+/// and left on Made to DJ, Your Library is chosen first.
 #[test]
 fn a_spotify_playlist_opens_through_your_library() {
     let mut d = drive();
+    d.ui.tab = 1;
     assert_eq!(d.open_playlist(Source::Spotify, "NYE 2027"), Ok(Some(1)));
     assert_eq!(d.ui.open.as_deref(), Some("NYE 2027"));
+    assert_eq!(d.ui.tab, 0, "Your Library");
+}
+
+/// **TIDAL left scrolled down is still known** (C17): its root, out of
+/// sight, is scrolled back to before the tree is judged.
+#[test]
+fn a_tree_left_scrolled_down_is_known_by_its_root() {
+    let mut d = drive();
+    d.ui.expanded = ["Tidal", "My Collection", "Playlists"]
+        .map(String::from)
+        .into();
+    d.ui.visible = 3;
+    d.ui.scrolls.insert(Some(Source::Tidal), 4);
+    assert_eq!(d.open_playlist(Source::Tidal, "NYE Next"), Ok(Some(1)));
+}
+
+/// **A Spotify list is refreshed by leaving its tab and coming back** (E33).
+#[test]
+fn a_spotify_list_is_refreshed_through_its_tabs() {
+    let mut d = drive();
+    d.open_playlist(Source::Spotify, "NYE 2027").unwrap();
+    d.ui.pending
+        .push(("NYE 2027".into(), ("Reserva".into(), "MRAK".into())));
+    assert_eq!(d.refresh(Source::Spotify, "NYE 2027"), Ok(Some(2)));
+    assert_eq!(d.ui.tab, 0);
 }
 
 /// **A source already on, or found before, costs no search** (C18): the

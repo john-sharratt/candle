@@ -25,7 +25,8 @@ pub enum Kind {
     Transition,
     Request,
     Hands,
-    /// rekordbox opened or closed.
+    /// rekordbox opened or closed, or its browser worked when asked: a song
+    /// loaded by where it is, a source's playlists surveyed.
     Rekordbox,
     /// A light came back, or the lights changed hands.
     Lights,
