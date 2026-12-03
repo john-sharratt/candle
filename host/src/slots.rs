@@ -140,6 +140,7 @@ mod tests {
             max_concurrent: 1,
             thinking: None,
             guests: GuestRegistry::new(),
+            guest_block_bytes: 0,
         }
     }
 
