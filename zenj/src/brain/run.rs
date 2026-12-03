@@ -5,6 +5,7 @@
 //! arms the transition. It never touches MIDI: everything it does to the
 //! decks is a command to the conductor.
 
+use std::mem::take;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -15,6 +16,7 @@ use chrono::{DateTime, Local, TimeDelta};
 use tokio::sync::{mpsc, oneshot};
 
 use super::choose::{prompt, read, Choice, SYSTEM};
+use super::effects::Effects;
 use super::night::{Booked, Booking, Night, Request, Seen};
 use super::shortlist::Scored;
 use super::steer::{steer, Steer};
@@ -27,14 +29,8 @@ use crate::events::{Events, Kind};
 use crate::hands::Holder;
 use crate::live::{DeckView, Live, NextView};
 use crate::music::{Grid, Profile, TrackId};
-use crate::next::{Next, Source, NAME as NEXT};
-use crate::rekordbox::scenario::eyes::Memory;
+use crate::next::NAME as NEXT;
 use crate::rekordbox::scenario::goal::Song;
-use crate::rekordbox::scenario::load::ready_to_load;
-use crate::rekordbox::scenario::runner::run;
-use crate::rekordbox::scenario::screen_hands::ScreenHands;
-use crate::rekordbox::screen::drive::ui::Screen;
-use crate::rekordbox::screen::drive::Drive;
 use crate::zen::Zen;
 
 /// How often the brain looks.
@@ -114,13 +110,9 @@ pub struct Brain {
     pub events: Arc<Events>,
     pub live: Arc<ArcSwap<Live>>,
     pub zen: Option<Arc<Zen>>,
-    /// *NYE Next* on each service signed in.
-    pub next: Arc<Next>,
-    /// rekordbox's process, whose browser is made ready on its screen before
-    /// each load.
-    pub exe: String,
-    /// The service rekordbox's browser takes *NYE Next* from.
-    pub source: Source,
+    /// *NYE Next* stocked and the browser made ready: the world's, or a
+    /// simulated night's (`effects`).
+    pub effects: Arc<dyn Effects>,
     /// rekordbox's browser as its memory shows it (`deck::browser`).
     pub browser: Arc<ArcSwap<Option<Browser>>>,
     /// The track *NYE Next* was last stocked with, once the services answered.
@@ -432,63 +424,53 @@ impl Brain {
             self.preparing.store(false, Ordering::SeqCst);
             return;
         };
-        let (exe, source) = (self.exe.clone(), self.source);
         let (prepared, preparing, events) = (
             self.prepared.clone(),
             self.preparing.clone(),
             self.events.clone(),
         );
-        let eyes = Memory {
-            browser: self.browser.clone(),
+        let (track, title) = (track.clone(), p.title.clone());
+        let song = Song {
+            title: p.title,
+            artists: p.artists,
         };
-        let track = track.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut screen = ScreenHands {
-                drive: Drive::new(Screen::new(exe)),
-            };
-            let song = Song {
-                title: p.title.clone(),
-                artists: p.artists.clone(),
-            };
-            let goals = ready_to_load(source, &song);
-            let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
-            match run(&goals, &eyes, &mut [&mut screen], &wait) {
-                Ok(()) => {
-                    *locked(&prepared) = Some(track);
-                    events.push(
-                        Kind::Transition,
-                        format!("{} ready to load from {NEXT}", p.title),
-                    );
+        self.effects.prepare(
+            song,
+            Box::new(move |done| {
+                match done {
+                    Ok(()) => {
+                        *locked(&prepared) = Some(track);
+                        events.push(
+                            Kind::Transition,
+                            format!("{title} ready to load from {NEXT}"),
+                        );
+                    }
+                    Err(f) => {
+                        events.push(Kind::Fault, format!("{title} is not ready to load: {f}"));
+                    }
                 }
-                Err(f) => {
-                    events.push(
-                        Kind::Fault,
-                        format!("{} is not ready to load: {f}", p.title),
-                    );
-                }
-            }
-            preparing.store(false, Ordering::SeqCst);
-        });
+                preparing.store(false, Ordering::SeqCst);
+            }),
+        );
     }
 
     /// Put `track` alone on *NYE Next*, for the loader to find at its top;
     /// once the services have answered, it is the track stocked.
     fn stock(&self, track: &TrackId) {
-        if !self.next.kept() {
-            return;
-        }
         let Some(profile) = self.known.profile(track) else {
             return;
         };
-        let (next, events, stocked) =
-            (self.next.clone(), self.events.clone(), self.stocked.clone());
+        let (events, stocked) = (self.events.clone(), self.stocked.clone());
         let track = track.clone();
-        tokio::spawn(async move {
-            for e in next.stock(&profile).await {
-                events.push(Kind::Fault, format!("{NEXT} could not be stocked: {e}"));
-            }
-            *locked(&stocked) = Some(track);
-        });
+        self.effects.stock(
+            profile,
+            Box::new(move |faults| {
+                for e in faults {
+                    events.push(Kind::Fault, format!("{NEXT} could not be stocked: {e}"));
+                }
+                *locked(&stocked) = Some(track);
+            }),
+        );
     }
 
     fn publish(
@@ -565,16 +547,10 @@ impl Brain {
         }));
     }
 
-    /// Run until the asks' sender is gone.
+    /// Run until the asks' sender is gone, a look every [`PERIOD`] on the
+    /// wall clock and at each ask.
     pub async fn run(mut self, mut asks: mpsc::Receiver<Ask>) {
-        let mut asking: Option<Asking> = None;
-        let mut stocked: Option<TrackId> = None;
-        let mut armed_for: Option<TrackId> = None;
-        let mut banner: Option<String> = None;
-        // A load sent, until the conductor says it is loading; and when the
-        // screen last made the browser ready.
-        let mut sent = false;
-        let mut prepared_at: Option<Instant> = None;
+        let mut l = Loop::default();
         let mut tick = tokio::time::interval(PERIOD);
         loop {
             tokio::select! {
@@ -584,7 +560,23 @@ impl Brain {
                 },
                 _ = tick.tick() => {}
             }
-            let now = Local::now();
+            self.tick(&mut l, Local::now(), Instant::now());
+        }
+    }
+
+    /// One look at `now` (`at` on the monotonic clock): what came on air,
+    /// the next chosen, booked moments due, the next stocked, made ready,
+    /// loaded and armed, and the view published.
+    pub fn tick(&mut self, l: &mut Loop, now: DateTime<Local>, at: Instant) {
+        let Loop {
+            asking,
+            stocked,
+            armed_for,
+            banner,
+            sent,
+            prepared_at,
+        } = l;
+        {
             let snap = self.snapshot.load_full();
             let cond = self.conductor.load_full();
 
@@ -603,7 +595,7 @@ impl Brain {
                     })
                     .collect();
                 let _ = self.commands.send(Command::Tracks(tracks));
-                armed_for = None;
+                *armed_for = None;
             }
 
             // The next: forced, or chosen.
@@ -616,7 +608,7 @@ impl Brain {
                         format!("next: {} — {why}", self.title(&track)),
                     );
                     self.night.choose(track, why);
-                    asking = None;
+                    *asking = None;
                 }
             }
             for b in self.night.due(now) {
@@ -629,15 +621,15 @@ impl Brain {
                     }
                     Booked::Dedication(text) => {
                         self.events.push_at(now, Kind::Moment, text.clone());
-                        banner = Some(text);
+                        *banner = Some(text);
                     }
                     Booked::Track(_) => {}
                 }
             }
             if let Some(a) = asking.as_mut() {
                 if let Ok(answer) = a.answer.try_recv() {
-                    let list = std::mem::take(&mut a.list);
-                    asking = None;
+                    let list = take(&mut a.list);
+                    *asking = None;
                     self.settle(&list, answer, now);
                 }
             }
@@ -646,7 +638,7 @@ impl Brain {
                 let landing = f32::from_bits(self.landing.load(Ordering::Relaxed));
                 let list = self.night.shortlist(when, landing);
                 if !list.is_empty() {
-                    asking = match self.ask_zen(list.clone(), now) {
+                    *asking = match self.ask_zen(list.clone(), now) {
                         Some(a) => Some(a),
                         None => {
                             self.settle(&list, Err("not reachable".into()), now);
@@ -656,7 +648,7 @@ impl Brain {
                 }
             }
             if let Some(n) = &self.night.next {
-                banner = Some(n.why.clone())
+                *banner = Some(n.why.clone())
                     .filter(|w| !w.is_empty())
                     .or(banner.take());
             }
@@ -665,7 +657,7 @@ impl Brain {
             if let Some(next) = self.night.next.clone() {
                 if stocked.as_ref() != Some(&next.track) {
                     self.stock(&next.track);
-                    stocked = Some(next.track.clone());
+                    *stocked = Some(next.track.clone());
                 }
                 let on_air = self.night.on_air.as_ref().map(|(d, _)| *d);
                 let idle = match on_air {
@@ -677,7 +669,7 @@ impl Brain {
                     .iter()
                     .any(|(d, t)| *d == idle && *t == next.track);
                 let ours = matches!(cond.holder, Holder::Assist | Holder::Zenj);
-                if ours && !loaded && cond.loading.is_none() && !sent {
+                if ours && !loaded && cond.loading.is_none() && !*sent {
                     match self.steer(&next.track) {
                         Steer::Wait => {}
                         Steer::Load => {
@@ -691,20 +683,20 @@ impl Brain {
                                         artists: p.artists,
                                     },
                                 });
-                                sent = true;
+                                *sent = true;
                             }
                         }
                         Steer::Prepare => {
-                            let due =
-                                prepared_at.is_none_or(|at: Instant| at.elapsed() >= PREPARE_AGAIN);
+                            let due = prepared_at
+                                .is_none_or(|t: Instant| at.duration_since(t) >= PREPARE_AGAIN);
                             if due && !self.preparing.load(Ordering::SeqCst) {
-                                prepared_at = Some(Instant::now());
+                                *prepared_at = Some(at);
                                 self.prepare(&next.track);
                             }
                         }
                     }
                 } else if cond.loading.is_some() || loaded || !ours {
-                    sent = false;
+                    *sent = false;
                 }
                 if cond.holder == Holder::Zenj
                     && loaded
@@ -725,12 +717,26 @@ impl Brain {
                                 format!("{} at beat {:.0}: {}", p.style.name(), p.start, p.why),
                             );
                             let _ = self.commands.send(Command::Arm(p));
-                            armed_for = Some(next.track.clone());
+                            *armed_for = Some(next.track.clone());
                         }
                     }
                 }
             }
-            self.publish(&snap, &cond, now, &banner);
+            self.publish(&snap, &cond, now, banner);
         }
     }
+}
+
+/// What the brain carries between looks: Zen's answer awaited, the track
+/// *NYE Next* was last stocked with, the next armed, the banner, whether a
+/// load was sent, and when the browser was last made ready.
+#[derive(Default)]
+pub struct Loop {
+    asking: Option<Asking>,
+    stocked: Option<TrackId>,
+    armed_for: Option<TrackId>,
+    banner: Option<String>,
+    /// A load sent, until the conductor says it is loading.
+    sent: bool,
+    prepared_at: Option<Instant>,
 }

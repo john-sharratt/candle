@@ -49,6 +49,7 @@ use web::log_file::RotatingFileLog;
 use winit::event_loop::EventLoop;
 use zenj::brain::budget::Budget;
 use zenj::brain::curve::Curve;
+use zenj::brain::effects::World;
 use zenj::brain::night::Night;
 use zenj::brain::run::{Ask, Brain};
 use zenj::bus::{music_answer, Bus, Music};
@@ -78,7 +79,7 @@ use zenj::lights::decks::view;
 use zenj::lights::feed::feed;
 use zenj::link::{self, LinkView};
 use zenj::live::Live;
-use zenj::midi::{ports, service, Map, Message, Out, Reading};
+use zenj::midi::{ports, service, Map, Message, Out, Reading, Sink};
 use zenj::mixer::Mixer;
 use zenj::music::{Profile, TrackId};
 use zenj::next::{self, Next, Source};
@@ -1243,8 +1244,8 @@ fn night(config: Config) -> anyhow::Result<()> {
             None
         }
     };
-    let out = match Out::open(&service::send_name(&hands_map.port)) {
-        Ok(o) => Some(o),
+    let out: Option<Box<dyn Sink>> = match Out::open(&service::send_name(&hands_map.port)) {
+        Ok(o) => Some(Box::new(o)),
         Err(e) => {
             events.push(
                 Kind::Fault,
@@ -1503,9 +1504,12 @@ async fn serve(
         events: events.clone(),
         live: live.clone(),
         zen,
-        next: nye_next,
-        exe: EXE.to_string(),
-        source: config.rekordbox.source,
+        effects: Arc::new(World {
+            next: nye_next,
+            exe: EXE.to_string(),
+            source: config.rekordbox.source,
+            browser: browser.clone(),
+        }),
         browser,
         stocked: Arc::new(Mutex::new(None)),
         prepared: Arc::new(Mutex::new(None)),

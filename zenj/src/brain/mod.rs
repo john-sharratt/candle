@@ -7,6 +7,7 @@
 pub mod budget;
 pub mod choose;
 pub mod curve;
+pub mod effects;
 pub mod entry;
 pub mod midnight;
 pub mod night;
