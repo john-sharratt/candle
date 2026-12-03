@@ -149,6 +149,15 @@ enum Cmd {
     /// `{"act":"read"}`; a picture is written to `screen.png` in the state
     /// folder.
     Screen { args: String },
+    /// rekordbox's browser as its memory shows it — the open playlist, its
+    /// rows, the selected row — and, with `press`, again after each of
+    /// `times` presses of that control over MIDI: what a key does where.
+    Browser {
+        #[arg(long)]
+        press: Option<String>,
+        #[arg(long, default_value_t = 1)]
+        times: usize,
+    },
 }
 
 /// The deck reader's offsets, studied in rekordbox's executable and memory.
@@ -309,7 +318,47 @@ fn main() -> anyhow::Result<()> {
         Some(Cmd::Link { seconds }) => link_watch(seconds),
         Some(Cmd::Anlz { files }) => anlz_sections(&files),
         Some(Cmd::Screen { args }) => screen_act(&config, &args),
+        Some(Cmd::Browser { press, times }) => browser_watch(&config, press.as_deref(), times),
     }
+}
+
+/// `zenj browser`: rekordbox's browser from its memory, before and after
+/// each press of `press`.
+fn browser_watch(config: &Config, press: Option<&str>, times: usize) -> anyhow::Result<()> {
+    let process = MemProcess::open(EXE).map_err(|e| anyhow!(e.to_string()))?;
+    let exe = executable(config)?;
+    let objects = |name: &str| -> Vec<usize> {
+        classes(&exe, name)
+            .into_iter()
+            .filter(|c| c.name == name && c.offset == 0)
+            .flat_map(|c| heap::words(&process, (process.base() + c.vtable as usize) as u64, 64))
+            .collect()
+    };
+    let found = browser::find(&process, &objects(LIST), &objects(ROWS), &objects(DISPLAY))
+        .ok_or_else(|| anyhow!("rekordbox's track list or its rows are not found"))?;
+    let say = |when: &str| {
+        let b = browser::read(&process, &found);
+        let line = match &b {
+            Some(b) => {
+                let sel = match (b.selected, b.selected_row()) {
+                    (Some(i), Some(r)) => format!("row {i}: {} — {}", r.artist, r.title),
+                    _ => "nothing selected".into(),
+                };
+                format!("{} ({} rows), {sel}", b.playlist, b.rows.len())
+            }
+            None => "unread".into(),
+        };
+        println!("{when}: {line}");
+    };
+    say("now");
+    if let Some(p) = press {
+        for i in 1..=times {
+            send(config, p, None)?;
+            thread::sleep(Duration::from_millis(PROBE_SETTLE_MS));
+            say(&format!("after {p} #{i}"));
+        }
+    }
+    Ok(())
 }
 
 /// `zenj screen`: one of `zenj_screen`'s acts on this machine's rekordbox,
