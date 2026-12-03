@@ -108,6 +108,12 @@ pub struct Fake {
     pub clicks: u32,
 }
 
+impl Default for Fake {
+    fn default() -> Fake {
+        Fake::new()
+    }
+}
+
 impl Fake {
     /// rekordbox on its collection: the strip of BlackWorld's (Collection,
     /// Playlists, Spotify, TIDAL, …), Spotify's Your Library and TIDAL's

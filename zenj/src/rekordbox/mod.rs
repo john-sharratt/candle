@@ -19,6 +19,7 @@ pub mod control;
 pub mod mapping;
 pub mod masterdb;
 pub mod process;
+pub mod scenario;
 pub mod screen;
 pub mod settings;
 pub mod shot;

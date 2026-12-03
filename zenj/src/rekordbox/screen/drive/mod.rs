@@ -12,17 +12,18 @@
 //! | [`browser`] | the tree, the open list's title and its rows, from one reading |
 //! | [`strip`] | the source icons' column, from the picture |
 //! | [`lit`] | whether a label is drawn lit |
-//! | [`prepare`] | the browser made ready to load the next track |
 //! | [`ui`] | the screen the commands read and work |
+//!
+//! They are one pair of hands of rekordbox's scenarios
+//! (`rekordbox::scenario::screen_hands`).
 
 pub mod browser;
 pub mod lit;
-pub mod prepare;
 pub mod strip;
 pub mod ui;
 
 #[cfg(test)]
-mod fake;
+pub mod fake;
 #[cfg(test)]
 mod tests;
 
@@ -367,6 +368,13 @@ impl<U: Ui> Drive<U> {
     /// The open list's rows as they show.
     pub fn rows(&mut self) -> Result<Vec<Row>, Fault> {
         Ok(Browser::of(&self.ready()?.read).rows)
+    }
+
+    /// Whether the open list shows the row `title` — by `artist` too, when
+    /// given.
+    pub fn shows_row(&mut self, title: &str, artist: Option<&str>) -> Result<bool, Fault> {
+        let v = self.ready()?;
+        Ok(Browser::of(&v.read).row(title, artist).is_some())
     }
 
     /// The open list's row `title` — by `artist` too, when given — selected.

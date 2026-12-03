@@ -586,6 +586,16 @@ source's notice) is closed and the way taken again, three times at most. A prepa
 the session disconnected or locked, say — is said and tried again 30 s later. With a person on the
 decks the screen is not touched.
 
+**Scenarios name states, not gestures** (`rekordbox::scenario`). The load's preparation is a list of
+goals — no dialog in front, the source, *NYE Next* open and holding the track, its row selected
+(`scenario::load`) — that a runner reaches in order (`scenario::runner`): each goal is first
+judged by rekordbox's memory (`scenario::eyes`: the browser's playlist, rows and selection), left
+alone when it holds, otherwise handed to each pair of hands in turn and judged again after; hands
+whose work memory denies are passed for the next; a dialog in the way is closed and the goal tried
+again; a goal not reached is tried again after 2 s, six times, before the scenario fails naming the
+goal and the last reason. The screen's commands are one pair of hands (`scenario::screen_hands`);
+MIDI steered by memory is another, put before them, so every scenario uses it without changing.
+
 **A deck that plays is never loaded.** rekordbox keeps a deck playing through a load, so a deck left
 playing past the end of its track starts the new one at once (BlackWorld, 2026-12-03: The Pact
 started on deck 2 that way). The loader refuses it and says so. A load that cannot be confirmed

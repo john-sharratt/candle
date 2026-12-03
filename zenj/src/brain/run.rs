@@ -28,7 +28,11 @@ use crate::hands::Holder;
 use crate::live::{DeckView, Live, NextView};
 use crate::music::{Grid, Profile, TrackId};
 use crate::next::{Next, Source, NAME as NEXT};
-use crate::rekordbox::screen::drive::prepare::prepare;
+use crate::rekordbox::scenario::eyes::Memory;
+use crate::rekordbox::scenario::goal::Song;
+use crate::rekordbox::scenario::load::ready_to_load;
+use crate::rekordbox::scenario::runner::run;
+use crate::rekordbox::scenario::screen_hands::ScreenHands;
 use crate::rekordbox::screen::drive::ui::Screen;
 use crate::rekordbox::screen::drive::Drive;
 use crate::zen::Zen;
@@ -414,10 +418,12 @@ impl Brain {
         steer(stocked, prepared)
     }
 
-    /// rekordbox's browser made ready to load `track`, on its screen, unless
-    /// that is under way: dialogs closed, *NYE Next* open on the source, read
-    /// again until the track shows, its row selected. A fault is said, and
-    /// the next look tries again after [`PREPARE_AGAIN`].
+    /// rekordbox's browser made ready to load `track`, unless that is under
+    /// way: the load scenario's goals (`rekordbox::scenario::load`) — no
+    /// dialog, the source, *NYE Next* open and holding the track, its row
+    /// selected — reached by the screen's hands and judged by rekordbox's
+    /// memory. A fault is said, and the next look tries again after
+    /// [`PREPARE_AGAIN`].
     fn prepare(&self, track: &TrackId) {
         if self.preparing.swap(true, Ordering::SeqCst) {
             return;
@@ -432,11 +438,21 @@ impl Brain {
             self.preparing.clone(),
             self.events.clone(),
         );
+        let eyes = Memory {
+            browser: self.browser.clone(),
+        };
         let track = track.clone();
         tokio::task::spawn_blocking(move || {
-            let mut d = Drive::new(Screen::new(exe));
-            let artist = p.artists.first().map(String::as_str);
-            match prepare(&mut d, source, &p.title, artist) {
+            let mut screen = ScreenHands {
+                drive: Drive::new(Screen::new(exe)),
+            };
+            let song = Song {
+                title: p.title.clone(),
+                artists: p.artists.clone(),
+            };
+            let goals = ready_to_load(source, &song);
+            let wait = |ms| std::thread::sleep(Duration::from_millis(ms));
+            match run(&goals, &eyes, &mut [&mut screen], &wait) {
                 Ok(()) => {
                     *locked(&prepared) = Some(track);
                     events.push(

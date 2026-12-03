@@ -1,5 +1,6 @@
 //! Closed-loop loading (§6.2): the next track's row has been selected on
-//! *NYE Next* by the screen (`drive::prepare`, sent by the brain), and "load
+//! *NYE Next* by the load scenario (`rekordbox::scenario::load`, run by the
+//! brain), and "load
 //! to deck *n*" is pressed over MIDI. "Load" takes the row selected in the
 //! list wherever the browse encoder is — a click selects the row but does not
 //! move the encoder, so the browser is never moved by MIDI (BlackWorld,
