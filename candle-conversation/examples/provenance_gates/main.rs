@@ -34,6 +34,8 @@
 //! - **Evaluate** (`evaluate`): a dump's production placement checked, each
 //!   answer followed through the phases, and every reading of phases 2 and 3
 //!   over the same data.
+//! - **Requantized keys** (`requant`): phase 3 over a dump's kept files with
+//!   the stored keys at L43 and L47 requantized, Q8_0 down to one bit a value.
 //! - **Logits from stored keys** (`qk-bench`): forward attention's logits on
 //!   the host decoded to floats and read directly from the stored codes,
 //!   timed on the same keys and compared.
@@ -70,6 +72,8 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     evaluate <dump.tpd>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     requant <dump.tpd> <capture dir> <workspace>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     qk-bench <dir> <questions.yaml> <workspace> [max depth]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     hit-map <dir> <questions.yaml> <workspace> <out dir> [question id...]
@@ -101,6 +105,7 @@ mod q_stats;
 mod qk_bench;
 mod queries;
 mod readings;
+mod requant;
 mod reverse;
 mod selection_probe;
 mod sig_params;
@@ -184,6 +189,11 @@ fn main() -> anyhow::Result<()> {
             selection_probe::run(questions, &dir, max_depth, &daemon)
         }
         "evaluate" => evaluate::run(&dir),
+        "requant" => {
+            let captured = Path::new(arg(&args, 2, "the capture directory")?);
+            let workspace = Path::new(arg(&args, 3, "the workspace")?);
+            requant::run(&dir, captured, workspace)
+        }
         "capture-diff" => {
             let new = Path::new(arg(&args, 2, "the second capture directory")?);
             let questions = Path::new(arg(&args, 3, "the questions file")?);
