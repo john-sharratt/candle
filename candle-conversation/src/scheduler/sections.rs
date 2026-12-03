@@ -343,7 +343,7 @@ impl Scheduler {
     pub(in super::super) fn prepare_section_ingest(
         &mut self,
         sequence_id: SequenceId,
-        #[cfg_attr(not(feature = "context-dump"), allow(unused_variables))] section_id: SectionId,
+        section_id: SectionId,
         prefix: &[PrefixItem],
         #[cfg_attr(not(feature = "context-dump"), allow(unused_variables))] tokens: &TokenBuffer,
     ) -> Result<usize, ConversationError> {
@@ -404,6 +404,10 @@ impl Scheduler {
                 // Prefix sections whose stored layers disagree, retired below
                 // once the read guard is gone — retiring takes the write lock.
                 let mut skewed: Vec<(SectionId, StreamId, &str)> = Vec::new();
+                // Each piece as placed: the position the K/V should reach past
+                // it, and where the index stands after it — read back only
+                // when the two disagree at the end.
+                let mut trail = PrefixTrail::default();
                 {
                     let view = conversation.read();
                     for &item in prefix {
@@ -420,6 +424,11 @@ impl Scheduler {
                                 self.model
                                     .push_positional_gap(sequence_id.0, positions)
                                     .map_err(ConversationError::Model)?;
+                                trail.placed(
+                                    PrefixItem::Hole(positions),
+                                    positions,
+                                    self.model.positional_coverage(sequence_id.0),
+                                );
                                 continue;
                             }
                         };
@@ -491,6 +500,11 @@ impl Scheduler {
                                 "index page sealed over another width than its K/V",
                             ));
                         }
+                        trail.placed(
+                            item,
+                            source[0].token_count,
+                            self.model.positional_coverage(sequence_id.0),
+                        );
                     }
                 }
                 for (section, stream, why) in skewed {
@@ -502,6 +516,19 @@ impl Scheduler {
                     }
                 }
                 self.inject_prefix_run(sequence_id, &mut run)?;
+                if self.model.carries_positional_state() {
+                    let kv = self.session.sequence_position(sequence_id.0);
+                    let index = self.model.positional_coverage(sequence_id.0);
+                    if let Some(parted) = trail.parted(kv, index) {
+                        tracing::warn!(
+                            section = section_id.raw(),
+                            kv_position = ?kv,
+                            index_position = ?index,
+                            "prepare_section_ingest: the prefix's K/V and its index end at \
+                             different positions — {parted}"
+                        );
+                    }
+                }
             }
         }
 

@@ -1152,6 +1152,8 @@ mod transplant;
 pub use slot_layout::{format_name, ChunkLayout, IndexPage, SlotLayout};
 mod prefix_run;
 use prefix_run::PrefixRun;
+mod prefix_trail;
+use prefix_trail::PrefixTrail;
 mod kb_residency;
 mod seal_turn;
 mod section_finish;
