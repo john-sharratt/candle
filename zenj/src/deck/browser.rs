@@ -7,7 +7,8 @@
 //! ```text
 //! browse::CustomTableListBox "TrackList" (+278)
 //!                                  +30 rows · +40 the selected row · +98 ──► a base inside its BrowseListViewer
-//! browse::BrowseColumnFilterView   +30 ──► its BrowseListViewer · +128 ──► [db::RowDataTrack*] · +134 how many
+//! browse::BrowseColumnFilterView   +30 ──► its BrowseListViewer · a juce::Array of [db::RowDataTrack*]
+//!                                  (data · room · how many), at +128 in one view, +258 in another
 //! db::RowDataTrack                 +20 title · +98 path · +D0 artist
 //! djplay::DisplayDataManager       +290 the open playlist's name
 //! ```
@@ -15,7 +16,9 @@
 //! Other filter views may hold the very same rows (the sub-browser's, the
 //! related tracks'), so the list's rows are the view whose viewer is the
 //! list's own model — the model's pointer taken back to its object's start
-//! by its run-time type information (`rtti::whole`). A selection past the
+//! by its run-time type information (`rtti::whole`) — and the array is
+//! found in the view by its shape, the list's count held, its first a row.
+//! A selection past the
 //! rows, or a row that is not a `RowDataTrack`, reads as none — never as
 //! another row.
 
@@ -46,8 +49,13 @@ const LIST_VIEWER: usize = 0x98;
 const LIST_ROWS: usize = 0x30;
 const LIST_SELECTED: usize = 0x40;
 const VIEW_VIEWER: usize = 0x30;
-const ROWS_DATA: usize = 0x128;
-const ROWS_SIZE: usize = 0x134;
+/// How far into a filter view its rows' array is looked for: it lies at
+/// +128 in one view and +258 in another of the same class.
+const VIEW_SPAN: usize = 0x600;
+/// A `juce::Array`: its data, then how many it holds room for, then how
+/// many it holds.
+const ARRAY_CAPACITY: usize = 0x8;
+const ARRAY_SIZE: usize = 0xC;
 const ROW_TITLE: usize = 0x20;
 const ROW_PATH: usize = 0x98;
 const ROW_ARTIST: usize = 0xD0;
@@ -84,6 +92,7 @@ impl Browser {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Found {
     pub list: usize,
+    /// The `juce::Array` of the list's rows, inside its filter view.
     pub rows: usize,
     pub display: Option<usize>,
 }
@@ -94,24 +103,40 @@ fn i32_at(mem: &dyn Memory, at: usize) -> Option<i32> {
     Some(i32::from_le_bytes(b))
 }
 
-/// The filter view holding `list`'s rows: the one whose viewer is the
-/// list's model, of the list's count.
+/// The array in `view` of `count` rows: data, room for at least `count`,
+/// `count` held, its first a `RowDataTrack`.
+fn rows_array(mem: &dyn Memory, view: usize, count: i32) -> Option<usize> {
+    (0..VIEW_SPAN).step_by(8).map(|o| view + o).find(|&a| {
+        i32_at(mem, a + ARRAY_SIZE) == Some(count)
+            && i32_at(mem, a + ARRAY_CAPACITY).is_some_and(|c| c >= count)
+            && mem.read_u64(a).ok().is_some_and(|d| {
+                mem.read_u64(d as usize)
+                    .ok()
+                    .and_then(|r| class_of(mem, r as usize))
+                    .as_deref()
+                    == Some(ROW)
+            })
+    })
+}
+
+/// The rows' array of `list`: in the filter view whose viewer is the list's
+/// model, of the list's count.
 fn rows_of(mem: &dyn Memory, list: usize, views: &[usize]) -> Option<usize> {
-    let count = i32_at(mem, list + LIST_ROWS)?;
+    let count = i32_at(mem, list + LIST_ROWS).filter(|&n| n > 0)?;
     let model = mem.read_u64(list + LIST_VIEWER).ok()? as usize;
     let viewer = whole(mem, model)? as u64;
-    let mut matching = views.iter().copied().filter(|&v| {
-        mem.read_u64(v + VIEW_VIEWER).ok() == Some(viewer)
-            && i32_at(mem, v + ROWS_SIZE) == Some(count)
-            && mem.read_u64(v + ROWS_DATA).is_ok_and(|d| d != 0)
-    });
+    let mut matching = views
+        .iter()
+        .copied()
+        .filter(|&v| mem.read_u64(v + VIEW_VIEWER).ok() == Some(viewer))
+        .filter_map(|v| rows_array(mem, v, count));
     let rows = matching.next()?;
     matching.next().is_none().then_some(rows)
 }
 
 /// Of the objects `lists`, `views` and `displays` of their classes, the
-/// track list, the filter view holding its rows, and the display data: the
-/// one list named "TrackList" whose model a filter view of its count shows.
+/// track list, its rows' array, and the display data: the one list named
+/// "TrackList" whose model a filter view shows with an array of its rows.
 pub fn find(
     mem: &dyn Memory,
     lists: &[usize],
@@ -145,11 +170,11 @@ pub fn selected(mem: &dyn Memory, f: &Found) -> Option<usize> {
 /// The list's rows, in its order; none when they cannot be vouched for — a
 /// slot that is not a `RowDataTrack`, a count past reason.
 pub fn rows(mem: &dyn Memory, f: &Found) -> Option<Vec<Row>> {
-    let n = usize::try_from(i32_at(mem, f.rows + ROWS_SIZE)?).ok()?;
+    let n = usize::try_from(i32_at(mem, f.rows + ARRAY_SIZE)?).ok()?;
     if n > ROWS_MAX {
         return None;
     }
-    let data = mem.read_u64(f.rows + ROWS_DATA).ok()? as usize;
+    let data = mem.read_u64(f.rows).ok()? as usize;
     (0..n)
         .map(|i| {
             let r = mem.read_u64(data + i * 8).ok()? as usize;
@@ -321,11 +346,13 @@ mod tests {
             m.write(l + LIST_SELECTED, &1i32.to_le_bytes());
         }
         // Both views hold the same rows, as the sub-browser holds the
-        // playlist the browser shows: only the viewer tells them apart.
-        for (v, viewer) in [(VIEW, VIEWER), (OTHER_VIEW, OTHER_VIEWER)] {
+        // playlist the browser shows: only the viewer tells them apart. Each
+        // keeps its array where rekordbox's do, at +258 and +128.
+        for (v, viewer, at) in [(VIEW, VIEWER, 0x258), (OTHER_VIEW, OTHER_VIEWER, 0x128)] {
             m.pointer(v + VIEW_VIEWER, viewer);
-            m.pointer(v + ROWS_DATA, DATA);
-            m.write(v + ROWS_SIZE, &3i32.to_le_bytes());
+            m.pointer(v + at, DATA);
+            m.write(v + at + ARRAY_CAPACITY, &64i32.to_le_bytes());
+            m.write(v + at + ARRAY_SIZE, &3i32.to_le_bytes());
         }
         put(
             &mut m,
@@ -346,7 +373,8 @@ mod tests {
         .unwrap()
     }
 
-    /// **The track list's rows are the view of its own model**, whatever
+    /// **The track list's rows are the array in the view of its own
+    /// model**, found by its shape wherever in the view it lies, whatever
     /// other track lists and views of the same rows stand beside them.
     #[test]
     fn the_track_list_and_its_rows_are_found() {
@@ -355,7 +383,7 @@ mod tests {
             found(&m),
             Found {
                 list: LIST_AT,
-                rows: VIEW,
+                rows: VIEW + 0x258,
                 display: Some(DISPLAY_AT)
             }
         );
