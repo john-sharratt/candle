@@ -25,6 +25,7 @@
 //! conductor's loader refuses to load it (`conductor::loader`).
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use super::goal::{Goal, Song};
 use super::hands::Hands;
@@ -573,8 +574,11 @@ impl<K: Keys> MidiHands<K> {
         if !same_name(&self.look(false)?.place, playlist) {
             self.playlist(source, playlist)?;
         }
+        // Bounded by the clock as well as the waits: a list memory does not
+        // hold is searched for in the heap, a second or more a look.
+        let start = Instant::now();
         let (mut last, mut still, mut waited) = (None::<Vec<Row>>, 0, 0);
-        while waited < ROWS_MS {
+        while waited < ROWS_MS && start.elapsed() < Duration::from_millis(ROWS_MS) {
             let l = self.look(true)?;
             let rows = l
                 .list
