@@ -393,7 +393,8 @@ enum BrowseStep {
 }
 
 /// A step as written: `back`, `forward`, `up`, `down`, `play=<deck>` (play
-/// or pause it), `<deck>=<source>/<playlist>/<song>`
+/// or pause it), `press=<button>` (any button of the virtual controller by
+/// its map name, `deck1.auto_loop`), `<deck>=<source>/<playlist>/<song>`
 /// (`rekordbox::scenario::target`), or `survey=<source>`.
 fn browse_step(s: &str) -> anyhow::Result<BrowseStep> {
     let key = |b| Ok(BrowseStep::Key(b));
@@ -405,10 +406,16 @@ fn browse_step(s: &str) -> anyhow::Result<BrowseStep> {
         _ => {}
     }
     let (deck, target) = s.split_once('=').ok_or_else(|| {
-        anyhow!("{s:?}: a key, play=<deck>, <deck>=<source>/<playlist>/<song> or survey=<source>")
+        anyhow!("{s:?}: a key, play=<deck>, press=<button>, <deck>=<source>/<playlist>/<song> or survey=<source>")
     })?;
     if deck.trim() == "play" {
         return key(Button::Play(target.trim().parse().context("the deck")?));
+    }
+    if deck.trim() == "press" {
+        return match target.trim().parse::<Control>().map_err(|e| anyhow!(e))? {
+            Control::Button(b) => key(b),
+            other => Err(anyhow!("{other} is a knob, not a button to press")),
+        };
     }
     if deck.trim() == "survey" {
         return match target.trim().to_lowercase().as_str() {
@@ -1937,4 +1944,28 @@ async fn serve(
     )
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **Any button is pressed by its map name**: a loop on deck 1, its
+    /// length doubled; a knob, or a name no control has, is refused.
+    #[test]
+    fn a_button_is_pressed_by_its_name() {
+        let pressed = |s: &str| match browse_step(s) {
+            Ok(BrowseStep::Key(b)) => Ok(b),
+            Ok(_) => Err("not a key".to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        assert_eq!(pressed("press=deck1.auto_loop"), Ok(Button::AutoLoop(1)));
+        assert_eq!(
+            pressed("press=deck1.loop_double"),
+            Ok(Button::LoopDouble(1))
+        );
+        assert_eq!(pressed("play=2"), Ok(Button::Play(2)));
+        assert!(pressed("press=deck1.fader").is_err());
+        assert!(pressed("press=deck9.nothing").is_err());
+    }
 }
