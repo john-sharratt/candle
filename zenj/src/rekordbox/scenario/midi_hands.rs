@@ -9,10 +9,12 @@
 //! in place — and back up one.
 //!
 //! In a tree and in a list memory shows where the cursor is (`deck::tree`,
-//! `deck::browser`), so the way to a playlist or a row is counted in rows,
-//! pressed in one burst, and counted again from where memory then shows the
-//! cursor, until it is there: a press lost is made up in the next burst. A
-//! closed folder the playlist is in is reached and opened on the way. At the
+//! `deck::browser`), so the cursor is *driven*: memory looked at every few
+//! milliseconds, the rows still to go counted each time, and a key pressed
+//! whenever fewer than three are on their way — the cursor never more than
+//! that past, a press lost made up as soon as it shows nothing. A closed
+//! folder the playlist is in is reached and opened on the way; a playlist
+//! the tree's tab in memory lacks is looked for in its other tab. At the
 //! top nothing shows the source under the cursor, so a source is found by
 //! *peeking*: forward into it, read its name, back out, and move on; at the
 //! end, the other way. Where each lies is remembered, so the next time it is
@@ -49,13 +51,22 @@ const LOAD_SHOWS_MS: u64 = 4000;
 const ROWS_MS: u64 = 8000;
 /// How long a move is let settle where memory does not show it.
 const SETTLE_MS: u64 = 300;
-/// Between the presses of a burst.
-const BURST_MS: u64 = 40;
-/// How long a burst in a tree may take to show: each row passed opens its
-/// playlist.
-const TREE_SHOWS_MS: u64 = 3000;
-/// Bursts counted afresh before the way is given up.
-const ROUNDS: u32 = 6;
+/// The most presses on their way that memory has not shown yet: a batch of
+/// them overshoots, or — 68 rows up Spotify's tree at once — takes the keys
+/// out of the tree (BlackWorld, 2026-12-03).
+const AHEAD: i64 = 3;
+/// How often memory is looked at while the cursor is driven.
+const DRIVE_POLL_MS: u64 = 10;
+/// How long presses on their way may show nothing before they are taken
+/// for lost.
+const LOST_MS: u64 = 500;
+/// Presses beyond the rows to go before a drive is given up.
+const SPARE: u64 = 40;
+/// The same, driving past a tree's edge to its other tab: an edge with
+/// none past it does not move, and is soon left for the other.
+const EDGE_SPARE: u64 = 2;
+/// Drives begun afresh before the way is given up.
+const ROUNDS: u32 = 8;
 /// Presses of a key whose effect does not show before it is given up.
 const PRESSES: u32 = 3;
 /// Presses of back before it is given up: in a source's tree back may take
@@ -235,60 +246,113 @@ impl<K: Keys> MidiHands<K> {
         Ok(())
     }
 
-    /// `by` rows down (up, below zero) in one burst, the presses a
-    /// [`BURST_MS`] apart.
-    fn burst(&mut self, by: i64) -> Result<(), Fault> {
-        let b = match by > 0 {
-            true => Button::BrowseDown,
-            false => Button::BrowseUp,
-        };
-        for i in 0..by.unsigned_abs() {
-            if i > 0 {
-                self.keys.wait(BURST_MS);
+    /// The cursor driven by memory: `rows` says, of each look, how many
+    /// rows down (up, below zero) the cursor still has to go — none when
+    /// the look is no longer one it counts in. Memory is looked at every
+    /// [`DRIVE_POLL_MS`]; a key is pressed whenever fewer than [`AHEAD`]
+    /// presses are on their way and fewer than the rows to go, so the
+    /// cursor never runs more than that past. Presses that show nothing
+    /// for [`LOST_MS`] are taken for lost. The last look: at the place,
+    /// out of `rows`' count, or given up after `spare` presses more than
+    /// the rows there were to go.
+    fn drive(
+        &mut self,
+        list: bool,
+        spare: u64,
+        rows: &dyn Fn(&Look) -> Option<i64>,
+    ) -> Result<Look, Fault> {
+        let (mut last, mut ahead, mut idle, mut pressed) = (None::<i64>, 0i64, 0, 0u64);
+        let mut budget = None;
+        loop {
+            let l = self.look(list)?;
+            let Some(to) = rows(&l) else {
+                return Ok(l);
+            };
+            if to == 0 {
+                return Ok(l);
             }
-            self.press(b)?;
+            let budget = *budget.get_or_insert(to.unsigned_abs() + spare);
+            if let Some(was) = last {
+                let moved = (was - to) * was.signum();
+                if moved != 0 {
+                    idle = 0;
+                }
+                // Past the place: what is still on its way runs further past.
+                ahead = match to.signum() == was.signum() {
+                    true => (ahead - moved).max(0),
+                    false => 0,
+                };
+            }
+            last = Some(to);
+            if ahead < AHEAD.min(to.abs()) {
+                if pressed >= budget {
+                    return Ok(l);
+                }
+                let b = match to > 0 {
+                    true => Button::BrowseDown,
+                    false => Button::BrowseUp,
+                };
+                self.press(b)?;
+                (ahead, idle, pressed) = (ahead + 1, 0, pressed + 1);
+                continue;
+            }
+            self.keys.wait(DRIVE_POLL_MS);
+            idle += DRIVE_POLL_MS;
+            if idle >= LOST_MS {
+                (ahead, idle) = (0, 0);
+            }
         }
-        Ok(())
     }
 
-    /// In `source`'s tree, its cursor on `playlist`: the rows to it counted
-    /// from where memory shows the cursor and pressed in a burst, until it
-    /// shows there; a closed folder it is in opened on the way.
+    /// In `source`'s tree, its cursor on `playlist`: driven there by the
+    /// rows memory shows between them (`drive`); a closed folder it is in
+    /// opened on the way, and the source's other tab passed into when the
+    /// tab memory holds has no such playlist.
     fn reach_playlist(&mut self, source: Source, playlist: &str) -> Result<(), Fault> {
         let name = source.name();
         let mut switched = false;
         for _ in 0..ROUNDS {
             let l = self.look(false)?;
             if !same_name(&l.place, name) {
-                return Err(Fault::NoEffect(format!(
-                    "the keys left {name}'s tree for {}",
-                    l.place
-                )));
+                // The keys are out of the tree: back into it.
+                tracing::info!(place = %l.place, "midi hands: back to the tree");
+                self.source(source)?;
+                continue;
             }
             let Some(tree) = l.tree else {
                 return Err(Fault::NotFound(format!("{name}'s tree in memory")));
             };
-            let place = l.place;
             let way = route(&tree, playlist);
             tracing::info!(playlist, ?way, "midi hands: in the tree");
-            let arrived = |n: &Look| {
-                n.place != place || n.tree.as_ref().is_some_and(|t| route(t, playlist) != way)
-            };
             match way {
                 Route::At => return Ok(()),
                 Route::Missing if !switched => {
                     switched = true;
                     self.switch_tab(&tree)?;
-                    continue;
                 }
                 Route::Missing => return Err(Fault::NotFound(format!("\"{playlist}\" in {name}"))),
-                Route::Open => self.press(Button::BrowseForward)?,
-                Route::Move(by) => self.burst(by)?,
+                Route::Open => {
+                    self.press(Button::BrowseForward)?;
+                    let opened = |n: &Look| {
+                        n.tree
+                            .as_ref()
+                            .is_some_and(|t| route(t, playlist) != Route::Open)
+                    };
+                    self.shows(SHOWS_MS, false, &opened)?;
+                }
+                Route::Move(_) => {
+                    let rows = |n: &Look| match route(n.tree.as_ref()?, playlist) {
+                        _ if !same_name(&n.place, name) => None,
+                        Route::Move(by) => Some(by),
+                        Route::At => Some(0),
+                        Route::Open | Route::Missing => None,
+                    };
+                    self.drive(false, SPARE, &rows)?;
+                }
             }
-            self.shows(TREE_SHOWS_MS, false, &arrived)?;
         }
         Err(Fault::NoEffect(format!(
-            "\"{playlist}\" in {name}: not reached in {ROUNDS} bursts"
+            "\"{playlist}\" in {name}: not reached in {ROUNDS} drives"
         )))
     }
 
@@ -300,14 +364,23 @@ impl<K: Keys> MidiHands<K> {
     fn switch_tab(&mut self, tree: &Item) -> Result<(), Fault> {
         let first = |t: &Item| t.children.first().map(|c| c.name.clone());
         let shown = first(tree);
-        let rows = tree.rows();
-        // Row 0 is the source's own, never under the cursor.
-        let at = rows.iter().position(|r| r.selected()).unwrap_or(1) as i64;
-        let other = |n: &Look| n.tree.as_ref().is_some_and(|t| first(t) != shown);
-        self.burst(-at)?;
-        if self.shows(TREE_SHOWS_MS, false, &other)?.is_none() {
-            self.burst(rows.len() as i64 - 1)?;
-            self.shows(TREE_SHOWS_MS, false, &other)?;
+        for up in [true, false] {
+            // The rows to just past the top, or the end; none once the
+            // other tab shows.
+            let past = |n: &Look| {
+                let t = n.tree.as_ref()?;
+                if first(t) != shown {
+                    return None;
+                }
+                let rows = t.rows();
+                // Row 0 is the source's own, never under the cursor.
+                let at = rows.iter().position(|r| r.selected()).unwrap_or(1) as i64;
+                Some(if up { -at } else { rows.len() as i64 - at })
+            };
+            let l = self.drive(false, EDGE_SPARE, &past)?;
+            if past(&l).is_none() {
+                return Ok(());
+            }
         }
         Ok(())
     }
@@ -496,7 +569,13 @@ impl<K: Keys> MidiHands<K> {
         let Some(want) = rows.iter().position(|r| is(r, song)) else {
             return Err(Fault::NotFound(format!("\"{}\" on {place}", song.title)));
         };
-        let selected = |n: &Look| n.list.as_ref().and_then(|b| b.selected);
+        // With none selected, the first down selects the first row.
+        let rows = |n: &Look| match n.list.as_ref().map(|b| b.selected) {
+            _ if n.place != place => None,
+            Some(Some(s)) => Some(want as i64 - s as i64),
+            Some(None) => Some(want as i64 + 1),
+            None => None,
+        };
         for _ in 0..ROUNDS {
             if l.place != place {
                 // The keys left the list: a move now would open playlists.
@@ -505,21 +584,18 @@ impl<K: Keys> MidiHands<K> {
                     l.place
                 )));
             }
-            // With none selected, the first down selects the first row.
-            let by = match selected(&l) {
-                Some(s) if s == want => return Ok(()),
-                Some(s) => want as i64 - s as i64,
-                None => want as i64 + 1,
-            };
-            self.burst(by)?;
-            let arrived = |n: &Look| n.place != place || selected(n) == Some(want);
-            l = match self.shows(SHOWS_MS, true, &arrived)? {
-                Some(n) => n,
-                None => self.look(true)?,
-            };
+            match rows(&l) {
+                Some(0) => return Ok(()),
+                // The list unread a moment, as it is made anew.
+                None => {
+                    self.keys.wait(POLL_MS);
+                    l = self.look(true)?;
+                }
+                Some(_) => l = self.drive(true, SPARE, &rows)?,
+            }
         }
         Err(Fault::NoEffect(format!(
-            "\"{}\" on {place}: not selected in {ROUNDS} bursts",
+            "\"{}\" on {place}: not selected in {ROUNDS} drives",
             song.title
         )))
     }
