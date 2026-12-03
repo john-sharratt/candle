@@ -42,6 +42,8 @@
 //! | [`model`] | The [`GuestModel`] trait and the registry of configured guests. |
 //! | [`progress`] | Watching a job while it runs, a token at a time. |
 //! | [`drain`] | The sequence: evict → claim → load → serve → hand back. |
+//! | [`duty`] | A realtime guest's share of the card, which the wave planner learns out. |
+//! | [`realtime`] | The voice parasite: its thread, its call slots, its frames in and out. |
 //! | [`tiled`] | The autoencoder a tile at a time, so its peak is fixed. |
 //! | [`varground`] | A `VarBuilder` that places into ground, so any candle model loads there. |
 //! | [`reach`] | How large a draw this node's card serves, from its size. |
@@ -51,6 +53,7 @@
 
 pub mod checkpoint;
 pub mod drain;
+pub mod duty;
 pub mod foreground;
 pub mod gguf_pick;
 pub mod ground;
@@ -61,6 +64,7 @@ pub mod model;
 pub mod progress;
 pub mod queue;
 pub mod reach;
+pub mod realtime;
 pub mod seed;
 pub mod staging;
 pub mod tiled;

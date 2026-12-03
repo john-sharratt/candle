@@ -291,7 +291,7 @@ fn read_one(
         return Ok(());
     }
     let hold = match ingest_lease::share(&job.key) {
-        Share::Theirs => return Ok(()),
+        Share::Left(_) => return Ok(()),
         Share::Mine(hold) => hold,
     };
     if hold.recheck() && is_committed(ctx.engine, &job.key) {
