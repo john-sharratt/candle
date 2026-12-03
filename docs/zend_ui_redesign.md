@@ -4,7 +4,8 @@
 > rebuilding the Zend daemon's web UI from the high-fidelity design prototype
 > that was imported to `docs/design/zend-ui/`. That prototype has since been
 > consumed into the shipped UI and removed from the repo; this document and
-> `zend/web/index.html` are now the reference. It is meant to be edited in place
+> `zend/web/index.html` with its code in `zend/web/index/` are now the
+> reference. It is meant to be edited in place
 > as we agree on details — design docs take precedence over the code (AGENTS.md),
 > so when we change our minds, we change this file in the same commit.
 
@@ -132,7 +133,10 @@ The single integration seam is **`window.ZendAPI`**. We formalize it as one
 
 ```
 zend/web/
-  index.html        # UI (template + logic), unchanged seam usage
+  index.html        # UI shell: the page, the mock loader, the module importing the shared modules
+  index/            # its code: look.css, then content, actions, center, panes and boot
+                    #   (.js) — classic scripts, deferred, sharing one global scope, in that order;
+                    #   each under the ingest's 256 KiB cap (docs/zend_branch_ingest.md §5)
   zend-api.js        # defines window.ZendAPI by selecting an implementation
   zend-api.mock.js   # MockZendAPI  — in-memory, deterministic (from the design bundle)
   zend-api.live.js   # LiveZendAPI  — real fetch/SSE/WebSocket against the daemon

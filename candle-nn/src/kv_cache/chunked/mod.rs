@@ -43,6 +43,7 @@ mod block_round_trip;
 #[cfg(feature = "cuda")]
 pub(crate) mod bump_arena;
 mod chunk_ops;
+mod cold_keys;
 // Quantize-on-evict drives the palette-4 selection/convert CUDA kernels end to
 // end — every one of its imports is already `cfg(cuda)`, and there is no CPU
 // form of it. Gated whole rather than shot through with per-item cfgs.
@@ -168,6 +169,7 @@ pub use backing::{
 pub use backing::{ChunkedKvBacking, DecodeGpuChunkSyncStats, DecodeSlot};
 pub use chunk_ops::MIGRATION_STAGING_CAP_BYTES;
 pub use chunk_ops::{BlockAllocSpec, ColdChunk};
+pub use cold_keys::decode_cold_keys;
 #[cfg(feature = "cuda")]
 pub use compact::{
     compact_backings, compaction_epoch, compaction_tally, CompactionRefused, CompactionReport,
@@ -258,7 +260,7 @@ pub use region_pool::{
     forget_recent_tiers, freeze_dense, held_ground_next_claim, held_ground_sites,
     held_ground_stats, held_ground_top_rank, initial_weight_bytes, kv_spare_regions,
     provision_held_ground, quiesce_wait_ns, reclaim_empty_arenas, region_ground, region_stats,
-    set_ground_broker, set_kv_free_target, set_prompts_waiting, set_weight_floor,
+    set_ground_broker, set_kv_free_target, set_prompts_waiting, set_weight_floor, set_weight_lent,
     settle_held_ground, span_end, span_layout, span_partition, span_partition_now,
     span_region_refusal, spare_tally, weight_capacity_bytes, weight_floor_after, RegionGround,
     RegionStats, SpanClaims, SpanLayout, SpanPartition, SpanRegion, REGION_BYTES,
