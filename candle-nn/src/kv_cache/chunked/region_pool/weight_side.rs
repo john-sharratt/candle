@@ -223,6 +223,19 @@ pub fn set_weight_floor(stream: &std::sync::Arc<CudaStream>, floor: u64) -> Resu
     })
 }
 
+/// Publish how many of the weight side's bytes are lent to a guest: the expert
+/// cache's lent block (`WeightZone::lend`), zero once it is returned.
+///
+/// The boundary does not move — lent ground stays the weight side's — so this
+/// changes no region count. It is what the residency readings net out, since a
+/// lent block holds no expert.
+pub fn set_weight_lent(stream: &std::sync::Arc<CudaStream>, bytes: usize) -> Result<()> {
+    with_pool(stream, |pool| {
+        pool.weight_lent = bytes;
+        Ok(())
+    })
+}
+
 /// The address the weight floor would sit at if the weight side gave up
 /// `regions` more regions (positive) or took `regions` fewer (negative).
 ///

@@ -24,6 +24,7 @@ use crate::api::now_ms;
 use crate::bridge;
 use crate::discord::server::apply::channel_message;
 use crate::discord::server::guild::became_the_worlds;
+use crate::discord::voice::apply::{call_ended, call_heard, call_opened};
 use crate::discord::world::apply::mirrored_message;
 use crate::effector::reshape::reshape_here;
 use crate::engine::act::Act;
@@ -260,6 +261,35 @@ impl Runtime {
                 ok: self.hosted.get(world).is_some_and(|hosted| {
                     channel_message(&hosted, npc, channel, &from, &text, origin, to.as_deref())
                 }),
+            },
+            WorldOp::CallOpened {
+                guild,
+                channel,
+                name,
+                character,
+            } => OpReply::Done {
+                ok: self.hosted.get(world).is_some_and(|hosted| {
+                    call_opened(&hosted, guild, channel, &name, &character);
+                    true
+                }),
+            },
+            WorldOp::CallLine {
+                guild,
+                channel,
+                from,
+                text,
+                to,
+            } => OpReply::Done {
+                ok: self
+                    .hosted
+                    .get(world)
+                    .is_some_and(|hosted| call_heard(&hosted, guild, channel, &from, &text, &to)),
+            },
+            WorldOp::CallEnded { guild, channel } => OpReply::Done {
+                ok: self
+                    .hosted
+                    .get(world)
+                    .is_some_and(|hosted| call_ended(&hosted, guild, channel)),
             },
             WorldOp::Notice { npc, text } => {
                 self.tell(
