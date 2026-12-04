@@ -515,6 +515,7 @@ mod lifecycle;
 mod load;
 mod passthrough_turns;
 mod prompt_text;
+mod ranking;
 mod status;
 mod submission;
 mod substrate_lock;

@@ -12,6 +12,7 @@
 //! forward can succeed without the pipeline.
 
 use super::*;
+use crate::tuning::ranking::fit_to_card;
 
 impl Scheduler {
     /// Main scheduler loop. Runs on the scheduler thread until shutdown.
@@ -50,6 +51,11 @@ impl Scheduler {
         // and the two would trade them every step.
         if let DeviceLocation::Cuda { gpu_id } = self.session.device().location() {
             set_kv_free_target(gpu_id, LOAD_TARGET);
+        }
+        // **A ranked section's questions, by the card's size**
+        // (`docs/calibration_ranking.md` §5.1), read from the device.
+        if let Ok((_, total)) = self.session.device().mem_get_info() {
+            fit_to_card(total);
         }
         // One-time snapshot of the governor's budget partition (capacity C, KV
         // floor, ladder thresholds, per-class reserved, live headroom) so a run's

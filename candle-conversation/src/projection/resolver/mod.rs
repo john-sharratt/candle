@@ -304,6 +304,8 @@ mod log_read;
 mod log_reconstruct;
 mod maintenance;
 mod metadata;
+mod question_ranks;
+pub use question_ranks::RankPass;
 mod recurrent_state;
 mod sections;
 mod targeted_read;

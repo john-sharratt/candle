@@ -226,6 +226,7 @@ mod policy;
 mod prefix_item;
 mod project;
 mod prompt_tokens;
+pub mod question_order;
 mod reconcile;
 pub mod replication;
 mod resolver;
@@ -303,8 +304,8 @@ pub use project::{
 pub use reconcile::{EPSILON_TOKENS, MAX_ITERATIONS};
 pub(crate) use resolver::SubstrateRef;
 pub use resolver::{
-    Conversation, GalleryPreload, MaintenanceOp, SampledSection, SectionLoads, SectionScore,
-    TargetedRead,
+    Conversation, GalleryPreload, MaintenanceOp, RankPass, SampledSection, SectionLoads,
+    SectionScore, TargetedRead,
 };
 pub use schema::{
     collection_of, node_options_tokens, node_slot, section_slot, summary_points, tree_prefix,

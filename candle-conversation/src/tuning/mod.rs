@@ -11,16 +11,19 @@
 //! - `handoff`: which finished prefills are checkpointed at the handoff to
 //!   decode when the decode floor cannot carry them.
 //! - `projection`: how reprojections gather into batches.
+//! - `ranking`: how much of each ranked section the knowledge-base scan reads.
 
 pub mod forward;
 pub mod handoff;
 pub mod projection;
+pub mod ranking;
 mod scheduler;
 mod tunable;
 
 pub use forward::FORWARD;
 pub use handoff::HANDOFF;
 pub use projection::PROJECTION;
+pub use ranking::RANKING;
 
 pub use scheduler::{
     ADMIT_QUANTUM_MIB, DECODE_WIDTH, DECODE_WIDTH_DEFAULT, EVICTION_MARGIN_MIB,

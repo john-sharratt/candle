@@ -23,9 +23,11 @@ use std::sync::Arc;
 
 use super::belief_files::FileScan;
 use super::ids::{TimelineId, TurnIndex};
+use super::question_order::{kept_questions, question_order};
 use crate::files::SectionKey;
 use crate::persistence::streams::StreamId;
 use crate::substrate::{FileGallery, Substrate};
+use crate::tuning::ranking::QUESTIONS_PER_SECTION;
 
 /// The id the scan names `section` by ([`SectionKey::scan_id`]).
 pub(crate) fn scan_id(section: SectionKey) -> TimelineId {
@@ -67,6 +69,13 @@ pub(crate) fn member_gallery(sub: &Substrate, chunks: &[StreamId]) -> FileGaller
 /// Every section of `sections` — `(section, its member stream)` — assembled
 /// for the scan from `sub`, with its calibrations; a section with no window
 /// is left out.
+///
+/// **A ranked section brings its best questions only**
+/// (`docs/calibration_ranking.md` §5): `ranking.questions_per_section` of
+/// them, by the order the ranking stored for it, when that order ranked
+/// exactly the questions it holds now. Any other section brings every
+/// question, as an unranked one always did ([`kept_questions`]). A question
+/// left out is not scanned, and the gallery's keep trade gives its pages back.
 pub(crate) fn assemble_member_scans(
     sub: &Substrate,
     sections: &[(SectionKey, StreamId)],
@@ -74,6 +83,7 @@ pub(crate) fn assemble_member_scans(
     let records = sub.calibration_snapshot();
     let mut fresh = Vec::new();
     let mut out = Vec::with_capacity(sections.len());
+    let per_section = QUESTIONS_PER_SECTION.count();
     for &(section, stream) in sections {
         let gallery = member_gallery(sub, &[stream]);
         if gallery.windows.is_empty() {
@@ -83,9 +93,15 @@ pub(crate) fn assemble_member_scans(
         let cal = sub.calibration_record(id, &records, &mut fresh);
         let own = gallery.arcs_kept.len();
         let cal_windows: Vec<(usize, usize, usize)> = cal.as_ref().map_or(Vec::new(), |r| {
+            let kept = if per_section == 0 {
+                None
+            } else {
+                kept_questions(question_order(sub, id).as_deref(), &r.sids, per_section)
+            };
             r.sigs
                 .iter()
                 .enumerate()
+                .filter(|&(i, _)| kept.as_ref().is_none_or(|k| k.contains(&r.sids[i])))
                 .map(|(i, w)| (own + i, 0, w.len()))
                 .collect()
         });

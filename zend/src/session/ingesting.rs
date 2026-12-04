@@ -76,6 +76,9 @@ impl InferenceState {
     pub(super) fn calibrate_layers(&self) {
         // Every sealed calibration, of any layer, declaring one or not.
         mark_sealed(&self.engine);
+        // Whatever is calibrated already is ranked first, so its scan narrows
+        // without waiting on the calibrations still owed (`session::ranking`).
+        self.rank_calibrations("before calibration");
         for (il, _) in &self.branch_layers {
             if crate::ingest_cancel::cancelled() {
                 return;
@@ -101,6 +104,8 @@ impl InferenceState {
                 },
             );
         }
+        // And what that calibration just sealed.
+        self.rank_calibrations("after calibration");
     }
 
     /// Fold the chunk exclusions ([`Self::fold_chunk_exclusions`]) on a
