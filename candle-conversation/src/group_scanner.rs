@@ -67,12 +67,18 @@ impl GroupScanner {
         kind: &GroupSchema,
         probes: &[Vec<ProbeRows>],
         exclude: &[Option<StreamId>],
+        questions_per_section: usize,
     ) -> Result<(Vec<SampledSection>, Vec<Vec<SectionScore>>, usize), ScanRefused> {
         let arena =
             RemoteArena::connect_background(&self.scheduler_tx).ok_or(ScanRefused::NoArena)?;
-        Ok(self
-            .conversation
-            .section_scores(kinds, kind, probes, exclude, Some(&arena)))
+        Ok(self.conversation.section_scores(
+            kinds,
+            kind,
+            probes,
+            exclude,
+            questions_per_section,
+            Some(&arena),
+        ))
     }
 
     /// Rank up to `limit` of the knowledge base's `kind`'s sections whose

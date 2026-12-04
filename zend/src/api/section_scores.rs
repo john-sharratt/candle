@@ -12,7 +12,10 @@
 //! the kind still competes in the scan. A section's gallery holds its own
 //! calibration questions, so a calibration question sent as a probe names its
 //! turn stream in `exclude` and is scored without itself — as a new question
-//! would be, its section's other calibrations still there.
+//! would be, its section's other calibrations still there. With
+//! `questions_per_section`, the scan runs under that ranking cut rather than
+//! the member's own, so a sweep measures each cut on the same data and the live
+//! scan never sees it.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -22,6 +25,7 @@ use serde::{Deserialize, Serialize};
 
 use candle_conversation::persistence::streams::StreamId;
 use candle_conversation::projection::{SampledSection, SectionScore};
+use candle_conversation::tuning::ranking::QUESTIONS_PER_SECTION;
 use candle_conversation::ScanRefused;
 
 use super::probe_wire::decode_probes;
@@ -48,6 +52,12 @@ pub struct SectionScoresReq {
     /// section of the kind.
     #[serde(default)]
     pub files: Vec<String>,
+    /// The calibration ranking's cut to scan under: the questions a ranked
+    /// section brings, 0 for every one (`docs/calibration_ranking.md` §5) —
+    /// absent, this member's own `ranking.questions_per_section`, as the live
+    /// scan reads it. A battery sweeps it here without moving the live dial.
+    #[serde(default)]
+    pub questions_per_section: Option<usize>,
 }
 
 /// One reported section.
@@ -150,6 +160,9 @@ pub async fn section_scores(
         "the model is not loaded".to_string(),
     ))?;
     let group = req.group.clone();
+    let per_section = req
+        .questions_per_section
+        .unwrap_or_else(|| QUESTIONS_PER_SECTION.count());
     let out = tokio::task::spawn_blocking(move || {
         let kinds: Vec<_> = schema
             .layers
@@ -163,7 +176,7 @@ pub async fn section_scores(
             ));
         };
         scanner
-            .section_scores(&kinds, kind, &probes, &exclude)
+            .section_scores(&kinds, kind, &probes, &exclude, per_section)
             .map_err(|e| match e {
                 ScanRefused::NoArena => "this daemon has no GPU gallery arena".to_string(),
                 ScanRefused::Gone => "the scheduler has shut down".to_string(),

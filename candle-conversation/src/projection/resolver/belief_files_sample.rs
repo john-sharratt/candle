@@ -52,12 +52,19 @@ impl Conversation {
     /// that one window is left out of its section's gallery for that probe, so
     /// the question does not find itself. Its section keeps its other
     /// calibrations, as it does for a live question.
+    ///
+    /// `questions_per_section` is the ranking's cut to scan under — the
+    /// questions a ranked section brings (`docs/calibration_ranking.md` §5),
+    /// 0 for every one — so one setting is measured against another on the
+    /// same data without moving the member's own dial, which the live scan
+    /// reads.
     pub fn section_scores(
         &self,
         kinds: &[&GroupSchema],
         kind: &GroupSchema,
         probes: &[Vec<ProbeRows>],
         exclude: &[Option<StreamId>],
+        questions_per_section: usize,
         arena: Option<&dyn BeliefArena>,
     ) -> (Vec<SampledSection>, Vec<Vec<SectionScore>>, usize) {
         let records = self.files_records();
@@ -73,7 +80,7 @@ impl Conversation {
         }
         let scans = {
             let sub = self.inner.read();
-            assemble_member_scans(&sub, &members)
+            assemble_member_scans(&sub, &members, questions_per_section)
         };
         let sections: Vec<SampledSection> = scans
             .iter()

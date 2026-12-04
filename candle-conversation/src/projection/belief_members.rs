@@ -29,6 +29,12 @@ use crate::persistence::streams::StreamId;
 use crate::substrate::{FileGallery, Substrate};
 use crate::tuning::ranking::QUESTIONS_PER_SECTION;
 
+/// The questions a ranked section brings to the live scan: this member's
+/// `ranking.questions_per_section`.
+pub(crate) fn live_questions_per_section() -> usize {
+    QUESTIONS_PER_SECTION.count()
+}
+
 /// The id the scan names `section` by ([`SectionKey::scan_id`]).
 pub(crate) fn scan_id(section: SectionKey) -> TimelineId {
     section.scan_id()
@@ -71,19 +77,21 @@ pub(crate) fn member_gallery(sub: &Substrate, chunks: &[StreamId]) -> FileGaller
 /// is left out.
 ///
 /// **A ranked section brings its best questions only**
-/// (`docs/calibration_ranking.md` §5): `ranking.questions_per_section` of
-/// them, by the order the ranking stored for it, when that order ranked
-/// exactly the questions it holds now. Any other section brings every
-/// question, as an unranked one always did ([`kept_questions`]). A question
-/// left out is not scanned, and the gallery's keep trade gives its pages back.
+/// (`docs/calibration_ranking.md` §5): `per_section` of them, by the order
+/// the ranking stored for it, when that order ranked exactly the questions it
+/// holds now; 0 keeps every one. Any other section brings every question, as
+/// an unranked one always did ([`kept_questions`]). A question left out is not
+/// scanned, and the gallery's keep trade gives its pages back. The live scan
+/// passes the member's dial ([`live_questions_per_section`]); a measurement
+/// passes the setting it measures.
 pub(crate) fn assemble_member_scans(
     sub: &Substrate,
     sections: &[(SectionKey, StreamId)],
+    per_section: usize,
 ) -> Vec<FileScan> {
     let records = sub.calibration_snapshot();
     let mut fresh = Vec::new();
     let mut out = Vec::with_capacity(sections.len());
-    let per_section = QUESTIONS_PER_SECTION.count();
     for &(section, stream) in sections {
         let gallery = member_gallery(sub, &[stream]);
         if gallery.windows.is_empty() {
@@ -142,6 +150,6 @@ mod tests {
         assert_eq!(g.arc_turn, vec![TurnIndex(0), TurnIndex(1)]);
         assert_eq!(g.ex_ranges, vec![0..1, 1..2]);
         assert!(g.windows.is_empty());
-        assert!(assemble_member_scans(&sub, &[(SectionKey(5), StreamId(11))]).is_empty());
+        assert!(assemble_member_scans(&sub, &[(SectionKey(5), StreamId(11))], 0).is_empty());
     }
 }

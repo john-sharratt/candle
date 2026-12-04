@@ -12,7 +12,7 @@
 //! score with its file, what the knowledge base's working set builds its
 //! momentum from.
 
-use super::super::belief_members::{assemble_member_scans, section_of};
+use super::super::belief_members::{assemble_member_scans, live_questions_per_section, section_of};
 use super::super::files_kinds::kind_records;
 use super::*;
 use crate::files::{FileKey, FileRecord, FreshSection, SectionKey};
@@ -57,7 +57,7 @@ impl Conversation {
             }
             let sections = {
                 let sub = self.inner.read();
-                assemble_member_scans(&sub, &members)
+                assemble_member_scans(&sub, &members, live_questions_per_section())
             };
             if sections.is_empty() {
                 continue;
