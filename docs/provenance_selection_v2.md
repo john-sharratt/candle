@@ -768,13 +768,16 @@ files.
 - Phase 2: the reverse modes of `bdp_v2_heads.cu` on the resident gallery, every question's keys
   as probe rows (int8 with a scale a head, from the captured K as `prov_probe_rows` makes them),
   the sections of the union of the shortlists as cases. One max pass, then one exp-sum pass at
-  each of the 5 temperatures.
+  each of the 5 temperatures. A scan scores every key against every case, so its accumulators
+  grow with the square of the questions — 128 battery questions at once wanted 1.7 GB a buffer —
+  and the questions run in groups whose accumulators stay within 16 M elements (about 16
+  questions), phases 2 and 3 a group at a time.
 - Phase 3: on the card (§9.11), over **every section of each question's 100 shortlisted files**,
   not only the survivors, so the dump can serve any cut. Each section's L43 K pages come from the
   host's cache, or from its stored K chunk records of L43, read as `vfs_events` and `blob` read
   (the owner makes one short call to say where they are, the reads run on the caller's thread
   through the sealed reader, and the owner reads only what maintenance moved in between),
-  decoded and quantized to Q2_K. One launch takes every (question, section) pair.
+  decoded and quantized to Q2_K. One launch takes every (question, section) pair of a group.
 
 **The dump** (`provenance::three_phase::dump`, little-endian, versioned) holds, per question:
 - its id, its answer files, its token count;

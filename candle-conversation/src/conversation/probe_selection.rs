@@ -9,14 +9,16 @@
 //!    lock for every question; each question's best files
 //!    (`three_phase::formulas::SHORTLIST`).
 //! 2. **Phase 2**, the reverse passes over the sections of every shortlisted
-//!    file, every question's keys (int8 rows from its captured K) against them
-//!    in one scan: each section's summary over each of its readers' keys.
+//!    file, a group of questions' keys (int8 rows from their captured K)
+//!    against every section the group reads in one scan: each section's
+//!    summary over each of its readers' keys. A group is as many questions as
+//!    keep the scan's accumulators within [`REVERSE_WIDTH`].
 //! 3. **Phase 3**, on the card, over the same sections (§9.11): each
 //!    section's L43 K pages — the host's copy (`three_phase::kstrip_cache`),
 //!    or its stored keys read off the log's owner
 //!    ([`Conversation::read_stored_chunks`]) and quantized to Q2_K — written
 //!    beside its signatures where the card holds none, and every (question,
-//!    section) pair attended in one launch.
+//!    section) pair of the group attended in one launch.
 //!
 //! What production places is then computed from that data
 //! ([`crate::provenance::three_phase::place`]), and the data is the
@@ -130,6 +132,41 @@ fn launches(rows: &[usize], limit: usize) -> Vec<Range<usize>> {
         }
         out.push(at..end.max(at + 1));
         at = end.max(at + 1);
+    }
+    out
+}
+
+/// Elements each of a reverse launch's two accumulators holds at most: its
+/// questions' keys × the signed layers × the sections they read × the heads.
+/// A launch scores every key of its questions against every section any of
+/// them reads, so the width grows with the square of the questions; 16 M is
+/// 64 MB a buffer, about 16 battery questions, where all 128 at once wanted
+/// 1.7 GB a buffer.
+const REVERSE_WIDTH: usize = 1 << 24;
+
+/// The questions cut into groups, in order, whose reverse launch holds at most
+/// `limit` elements: `keys[q]` is question `q`'s keys, `read_by[q]` the
+/// sections it reads, `per` the elements one key costs a section. A question
+/// past the limit alone is its own group.
+fn groups(read_by: &[Vec<usize>], keys: &[usize], per: usize, limit: usize) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while at < read_by.len() {
+        let mut union: BTreeSet<usize> = BTreeSet::new();
+        let mut n_keys = 0usize;
+        let mut end = at;
+        while end < read_by.len() {
+            let mut grown = union.clone();
+            grown.extend(read_by[end].iter().copied());
+            if end > at && (n_keys + keys[end]) * grown.len() * per > limit {
+                break;
+            }
+            union = grown;
+            n_keys += keys[end];
+            end += 1;
+        }
+        out.push(at..end);
+        at = end;
     }
     out
 }
@@ -270,54 +307,71 @@ impl ProbeCtx {
                     .collect()
             })
             .collect();
-        let union: Vec<usize> = read_by
-            .iter()
-            .flatten()
-            .copied()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let turn_of: BTreeMap<usize, usize> =
-            union.iter().enumerate().map(|(i, &s)| (s, i)).collect();
+        let union: BTreeSet<usize> = read_by.iter().flatten().copied().collect();
         timings.sections = union.len();
         timings.tokens = union
             .iter()
             .map(|&s| dump.sections[s].tokens as usize)
             .sum();
 
-        // Phase 2: every question's keys against every section read, one scan.
-        let t = Instant::now();
-        let mut key_at = Vec::with_capacity(caps.len());
-        let mut keys: Vec<ProbeRows> = Vec::new();
-        for c in &caps {
-            key_at.push(keys.len()..keys.len() + c.n);
-            keys.extend(c.keys.iter().cloned());
+        let layer = FORWARD_LAYERS[0];
+        let kv_layer = params.capture[layer] as usize;
+        let nh = params.n_kv_head;
+        if params.head_dim != K_DIM {
+            return Err(fail(format!(
+                "selection probe: phase 3's K pages hold heads of {K_DIM} dims, not {}",
+                params.head_dim
+            )));
         }
-        let (tx, rx) = flume::bounded(1);
-        self.scheduler_tx
-            .send(SchedulerRequest::ArenaReverse {
-                pool: union.iter().map(|&s| pool[s].clone()).collect(),
-                keys,
-                temps: TEMPS.to_vec(),
-                response_tx: tx,
-            })
-            .map_err(|_| ConversationError::SchedulerGone)?;
-        let scan: ReverseScan = replied(&rx)
-            .map_err(|_| ConversationError::SchedulerGone)?
-            .map_err(fail)?;
         let all_temps: Vec<usize> = (0..TEMPS.len()).collect();
-        let shape = ReverseShape {
-            max: &scan.max,
-            sums: &scan.sums,
-            temps: &all_temps,
-            keys: key_at.last().map_or(0, |r| r.end),
-            turns: union.len(),
-            heads: params.n_kv_head,
-        };
-        let reverse: Vec<Vec<SectionAttn>> = read_by
-            .iter()
-            .zip(&key_at)
-            .map(|(sections, keys)| {
+        let built = AtomicUsize::new(0);
+        let mut reverse: Vec<Vec<SectionAttn>> = Vec::with_capacity(caps.len());
+        let mut forward: Vec<Vec<SectionAttn>> = Vec::with_capacity(caps.len());
+        // Phases 2 and 3 a group of questions at a time, each group's reverse
+        // accumulators within `REVERSE_WIDTH`.
+        for group in groups(&read_by, &counts, SIG_LAYERS * nh, REVERSE_WIDTH) {
+            let read = &read_by[group.clone()];
+            let group_caps = &caps[group.clone()];
+            let union: Vec<usize> = read
+                .iter()
+                .flatten()
+                .copied()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let turn_of: BTreeMap<usize, usize> =
+                union.iter().enumerate().map(|(i, &s)| (s, i)).collect();
+            let group_pool: Vec<HeldLockTurn> = union.iter().map(|&s| pool[s].clone()).collect();
+
+            // Phase 2: the group's keys against every section it reads, one scan.
+            let t = Instant::now();
+            let mut key_at = Vec::with_capacity(group_caps.len());
+            let mut keys: Vec<ProbeRows> = Vec::new();
+            for c in group_caps {
+                key_at.push(keys.len()..keys.len() + c.n);
+                keys.extend(c.keys.iter().cloned());
+            }
+            let (tx, rx) = flume::bounded(1);
+            self.scheduler_tx
+                .send(SchedulerRequest::ArenaReverse {
+                    pool: group_pool.clone(),
+                    keys,
+                    temps: TEMPS.to_vec(),
+                    response_tx: tx,
+                })
+                .map_err(|_| ConversationError::SchedulerGone)?;
+            let scan: ReverseScan = replied(&rx)
+                .map_err(|_| ConversationError::SchedulerGone)?
+                .map_err(fail)?;
+            let shape = ReverseShape {
+                max: &scan.max,
+                sums: &scan.sums,
+                temps: &all_temps,
+                keys: key_at.last().map_or(0, |r| r.end),
+                turns: union.len(),
+                heads: nh,
+            };
+            reverse.extend(read.iter().zip(&key_at).map(|(sections, keys)| {
                 sections
                     .iter()
                     .map(|&s| SectionAttn {
@@ -328,100 +382,86 @@ impl ProbeCtx {
                             dump.sections[s].tokens as usize,
                         ),
                     })
-                    .collect()
-            })
-            .collect();
-        timings.reverse_ms = t.elapsed().as_secs_f64() * 1e3;
+                    .collect::<Vec<_>>()
+            }));
+            timings.reverse_ms += t.elapsed().as_secs_f64() * 1e3;
 
-        // Phase 3 on the card: every section's L43 K pages — the host's copy,
-        // or read off the log and quantized — then every (question, section)
-        // pair in one launch.
-        let t = Instant::now();
-        let layer = FORWARD_LAYERS[0];
-        let kv_layer = params.capture[layer] as usize;
-        let nh = params.n_kv_head;
-        if params.head_dim != K_DIM {
-            return Err(fail(format!(
-                "selection probe: phase 3's K pages hold heads of {K_DIM} dims, not {}",
-                params.head_dim
-            )));
-        }
-        let built = AtomicUsize::new(0);
-        let strips: Vec<Arc<Vec<u8>>> = union
-            .par_iter()
-            .map(|&s| -> crate::Result<Arc<Vec<u8>>> {
-                let turn = &pool[s];
-                let fingerprint = turn.window.fingerprint();
-                if let Some(strip) = kstrips().get(turn.sid, fingerprint) {
-                    return Ok(strip);
-                }
-                let tokens = dump.sections[s].tokens as usize;
-                if tokens == 0 {
-                    return Ok(Arc::new(Vec::new()));
-                }
-                let counts: Vec<u64> = self
-                    .substrate
-                    .read()
-                    .stream_of(turn.sid)
-                    .map(|e| e.chunks.values().map(|c| c.token_count).collect())
-                    .unwrap_or_default();
-                let cpl = chunks_per_layer(&counts, tokens).ok_or_else(|| {
-                    fail(format!(
-                        "selection probe: stream {}'s chunks never cover its {tokens} tokens",
-                        turn.sid.0
-                    ))
-                })?;
-                let records = self
-                    .substrate
-                    .read_stored_chunks(turn.sid, layer_chunks(kv_layer, cpl))?;
-                let strip =
-                    kstrip_from_records(&records, nh, tokens).map_err(ConversationError::Model)?;
-                built.fetch_add(1, Ordering::Relaxed);
-                Ok(kstrips().put(turn.sid, fingerprint, strip))
-            })
-            .collect::<crate::Result<_>>()?;
-        timings.strips_built = built.into_inner();
-        timings.forward_keys_ms = t.elapsed().as_secs_f64() * 1e3;
-        // The questions' queries at the layer, `[row][head][dim]`.
-        let mut queries: Vec<f32> = Vec::with_capacity(counts.iter().sum::<usize>() * nh * K_DIM);
-        for c in &caps {
-            let at_layer = &c.queries[layer];
-            for i in 0..c.n {
-                for h in 0..nh {
-                    queries.extend_from_slice(&at_layer[(h * c.n + i) * K_DIM..][..K_DIM]);
+            // Phase 3 on the card: every section's L43 K pages — the host's
+            // copy, or read off the log and quantized — then every (question,
+            // section) pair of the group in one launch.
+            let t = Instant::now();
+            let strips: Vec<Arc<Vec<u8>>> = union
+                .par_iter()
+                .map(|&s| -> crate::Result<Arc<Vec<u8>>> {
+                    let turn = &pool[s];
+                    let fingerprint = turn.window.fingerprint();
+                    if let Some(strip) = kstrips().get(turn.sid, fingerprint) {
+                        return Ok(strip);
+                    }
+                    let tokens = dump.sections[s].tokens as usize;
+                    if tokens == 0 {
+                        return Ok(Arc::new(Vec::new()));
+                    }
+                    let counts: Vec<u64> = self
+                        .substrate
+                        .read()
+                        .stream_of(turn.sid)
+                        .map(|e| e.chunks.values().map(|c| c.token_count).collect())
+                        .unwrap_or_default();
+                    let cpl = chunks_per_layer(&counts, tokens).ok_or_else(|| {
+                        fail(format!(
+                            "selection probe: stream {}'s chunks never cover its {tokens} tokens",
+                            turn.sid.0
+                        ))
+                    })?;
+                    let records = self
+                        .substrate
+                        .read_stored_chunks(turn.sid, layer_chunks(kv_layer, cpl))?;
+                    let strip = kstrip_from_records(&records, nh, tokens)
+                        .map_err(ConversationError::Model)?;
+                    built.fetch_add(1, Ordering::Relaxed);
+                    Ok(kstrips().put(turn.sid, fingerprint, strip))
+                })
+                .collect::<crate::Result<_>>()?;
+            timings.forward_keys_ms += t.elapsed().as_secs_f64() * 1e3;
+            // The group's queries at the layer, `[row][head][dim]`.
+            let rows: usize = group_caps.iter().map(|c| c.n).sum();
+            let mut queries: Vec<f32> = Vec::with_capacity(rows * nh * K_DIM);
+            for c in group_caps {
+                let at_layer = &c.queries[layer];
+                for i in 0..c.n {
+                    for h in 0..nh {
+                        queries.extend_from_slice(&at_layer[(h * c.n + i) * K_DIM..][..K_DIM]);
+                    }
                 }
             }
-        }
-        let pairs: Vec<(usize, usize)> = read_by
-            .iter()
-            .enumerate()
-            .flat_map(|(qi, sections)| {
-                let turn_of = &turn_of;
-                sections.iter().map(move |&s| (qi, turn_of[&s]))
-            })
-            .collect();
-        let t_card = Instant::now();
-        let (tx, rx) = flume::bounded(1);
-        self.scheduler_tx
-            .send(SchedulerRequest::ArenaForward {
-                pool: union.iter().map(|&s| pool[s].clone()).collect(),
-                strips,
-                queries,
-                q_rows: counts.clone(),
-                pairs,
-                response_tx: tx,
-            })
-            .map_err(|_| ConversationError::SchedulerGone)?;
-        let scan: ForwardScan = replied(&rx)
-            .map_err(|_| ConversationError::SchedulerGone)?
-            .map_err(fail)?;
-        timings.forward_card_ms = t_card.elapsed().as_secs_f64() * 1e3;
-        timings.k_written = scan.k_written;
-        let mut answers = scan.pairs.iter();
-        let forward: Vec<Vec<SectionAttn>> = read_by
-            .iter()
-            .zip(&caps)
-            .map(|(sections, c)| {
+            let pairs: Vec<(usize, usize)> = read
+                .iter()
+                .enumerate()
+                .flat_map(|(qi, sections)| {
+                    let turn_of = &turn_of;
+                    sections.iter().map(move |&s| (qi, turn_of[&s]))
+                })
+                .collect();
+            let t_card = Instant::now();
+            let (tx, rx) = flume::bounded(1);
+            self.scheduler_tx
+                .send(SchedulerRequest::ArenaForward {
+                    pool: group_pool,
+                    strips,
+                    queries,
+                    q_rows: counts[group.clone()].to_vec(),
+                    pairs,
+                    response_tx: tx,
+                })
+                .map_err(|_| ConversationError::SchedulerGone)?;
+            let scan: ForwardScan = replied(&rx)
+                .map_err(|_| ConversationError::SchedulerGone)?
+                .map_err(fail)?;
+            timings.forward_card_ms += t_card.elapsed().as_secs_f64() * 1e3;
+            timings.k_written += scan.k_written;
+            let mut answers = scan.pairs.iter();
+            forward.extend(read.iter().zip(group_caps).map(|(sections, c)| {
                 sections
                     .iter()
                     .zip(answers.by_ref())
@@ -436,10 +476,11 @@ impl ProbeCtx {
                             SIG_LAYERS,
                         ),
                     })
-                    .collect()
-            })
-            .collect();
-        timings.forward_ms = t.elapsed().as_secs_f64() * 1e3;
+                    .collect::<Vec<_>>()
+            }));
+            timings.forward_ms += t.elapsed().as_secs_f64() * 1e3;
+        }
+        timings.strips_built = built.into_inner();
 
         for (((q, c), l), (rev, fwd)) in questions
             .iter()
@@ -481,5 +522,17 @@ mod tests {
         assert_eq!(launches(&[40, 50, 30, 70], 100), vec![0..2, 2..4]);
         assert_eq!(launches(&[120, 10], 100), vec![0..1, 1..2]);
         assert!(launches(&[], 100).is_empty());
+    }
+
+    /// **A group's width is its keys × the union of its sections**: questions
+    /// of 2 keys reading {0,1}, {1,2} and {3} under 12 are [0, 1] (4 keys × 3
+    /// sections) and [2]; a question alone past the limit is its own group.
+    #[test]
+    fn a_groups_width_is_its_keys_times_its_sections() {
+        let read_by = vec![vec![0, 1], vec![1, 2], vec![3]];
+        assert_eq!(groups(&read_by, &[2, 2, 2], 1, 12), vec![0..2, 2..3]);
+        assert_eq!(groups(&read_by, &[2, 2, 2], 1, 1), vec![0..1, 1..2, 2..3]);
+        assert_eq!(groups(&read_by, &[2, 2, 2], 2, 12), vec![0..1, 1..2, 2..3]);
+        assert!(groups(&[], &[], 1, 12).is_empty());
     }
 }
