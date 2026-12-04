@@ -306,6 +306,8 @@ mod maintenance;
 mod metadata;
 mod question_ranks;
 pub use question_ranks::RankPass;
+mod rank_pace;
+pub use rank_pace::RankPace;
 mod recurrent_state;
 mod sections;
 mod targeted_read;

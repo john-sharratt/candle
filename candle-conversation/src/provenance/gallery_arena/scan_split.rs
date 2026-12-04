@@ -80,6 +80,27 @@ pub struct ArenaScanSplit {
 }
 
 impl ArenaScanSplit {
+    /// What the scans held the arena's scan thread — the scheduler's wave
+    /// thread, which issues no forward meanwhile: finding the index, laying
+    /// out held segments, the upload, the kernel to its completion (with
+    /// whatever was queued ahead of it on the stream), the readback, the row
+    /// cache and the tally.
+    pub fn wave_us(&self) -> u64 {
+        self.index_us
+            + self.view_us
+            + self.upload_us
+            + self.kernel_us
+            + self.readback_us
+            + self.rows_us
+            + self.tally_us
+    }
+
+    /// [`Self::wave_us`] with the kernel at its own device time: what the
+    /// scans themselves cost, without the work queued ahead of them.
+    pub fn own_us(&self) -> u64 {
+        self.wave_us() - self.kernel_us + self.kernel_gpu_us.min(self.kernel_us)
+    }
+
     /// Keep `(fresh, tokens, gpu_us)` as the widest launch when it took more
     /// device time than the widest so far.
     pub(crate) fn note_launch(&mut self, fresh: u64, tokens: u64, gpu_us: u64) {
@@ -307,6 +328,35 @@ mod tests {
                 checks_whole: 58,
             }
         );
+    }
+
+    /// **The wave thread's time is every part it runs**; its own leaves out
+    /// what was queued ahead of the kernel.
+    #[test]
+    fn the_wave_threads_time_is_every_part_it_runs() {
+        let s = ArenaScanSplit {
+            index_us: 1,
+            fingerprint_us: 1,
+            view_us: 2,
+            upload_us: 4,
+            kernel_us: 100,
+            kernel_gpu_us: 60,
+            readback_us: 8,
+            rows_us: 16,
+            tally_us: 32,
+            hold_us: 1_000,
+            queue_us: 2_000,
+            ..ArenaScanSplit::default()
+        };
+        assert_eq!(s.wave_us(), 163);
+        assert_eq!(s.own_us(), 123);
+        // A device time past the wall time (clock skew) counts as the wall.
+        let skewed = ArenaScanSplit {
+            kernel_us: 10,
+            kernel_gpu_us: 12,
+            ..ArenaScanSplit::default()
+        };
+        assert_eq!(skewed.own_us(), 10);
     }
 
     /// **The widest launch is the one with the most device time**, a later

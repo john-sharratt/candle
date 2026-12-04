@@ -677,6 +677,10 @@ pub(crate) fn scan_file_scans(
 }
 
 #[cfg(test)]
+#[path = "belief_files_rank_tests.rs"]
+mod rank_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::card_alone::cuda_alone;

@@ -34,11 +34,11 @@ unfindable.
 
 ## 3. The phase
 
-**Ranking runs on a thread of its own, started on both sides of each ingest pass's calibration**
-(`session::ranking`): before it, so whatever is calibrated already is ranked without waiting for
-the calibrations still owed, and after it, so what that calibration sealed is ranked too. A start
-while it runs is left to the running one, which ranks until nothing is owed; calibration never
-waits on it. Its plan is calibration's:
+**Ranking runs on one thread of its own, woken by what owes a rank** (`session::ranking`,
+`calibrate::rank_wake`): each section's calibration as it is sealed, and either end of an ingest
+pass. A section is ranked behind its seal; the sections calibrated before the ranking existed are
+ranked by the same path. A wake while it ranks owes it one more look when it is done; calibration
+never waits on it. Its launches are paced (§4.1). Its plan is calibration's:
 
 - **Its unit is a section**, as calibration's is: `{content key}#{first}-{last}`.
 - **A unit is owed a rank** when it has a current calibration and no rank carrying the current
@@ -62,7 +62,9 @@ section's content, and with no calibration in the gallery no question can find i
 only its own window (§4.1, `exclude`) gives every question a gallery of its own and so a launch of
 its own; leaving out its section's gave a launch a section, ~16,900 over the knowledge base, each
 behind a ~2-minute assembly — most of a day, measured on the first build. Against content alone
-every question faces one gallery, half the size, 256 questions a launch.
+every question faces one gallery, half the size, and any number of questions share a launch and
+one cached index — the content-only index sits in the arena's index cache beside the live one (the
+cache is bounded by bytes, not count), so the live scans keep theirs.
 
 From each question's phase-1 scores:
 
@@ -105,12 +107,43 @@ the next pass.
 
 ## 4. The cost
 
-- **Scoring** — every question once through phase 1 over the pool: ~200,000 stored probes. Phase 1
-  scored 13,312 sections in 91 ms a launch on BlackWorld (`provenance_selection_v2.md` §9.11), and
-  a section's questions go in one launch: ~16,000 launches over the whole knowledge base.
+- **Scoring** — every question once through phase 1 over the content: ~200,000 stored probes.
+  The scan is compute-bound — a question costs its probe tokens times the gallery's — so it is
+  **~35–45 ms of kernel a question** over BlackWorld's 25.7M content tokens (measured live,
+  2026-12-04: 1,024 questions in 36 s), **~2.2 hours of the wave thread** for the whole
+  knowledge base. Batching does not change that sum (§4.1).
 - **Attribution** — per question, `R + 1` sections' pages, a few hundred cases.
-- **The backfill** is the first pass over every unit; afterwards a pass ranks only what
-  calibration just sealed. To be measured on a thousand units before the full pass is sized.
+- **The backfill** is the first pass over every unit; afterwards ranking follows each seal, ~0.5 s
+  of wave thread a section against the ~300 s of decode its calibration took.
+
+### 4.1 The pace
+
+Every gallery launch runs on the scheduler's wave thread, which issues no forward until it is done
+(`scheduler::remote_arena`, `background_scans`: one background launch a loop pass). A launch of
+1,024 questions held it 36 s — every live turn waited it out, and calibration turns failed for
+making no progress in 60 s. So the ranking is paced (`RankPace`), by two limits:
+
+- **A launch fits a budget**: 80 ms, 2 to 8 questions, sized from the last launch's *own* time a
+  question — the kernel at its device time, not the wall, which also counts the forward queued
+  ahead of it and the wait in the background queue.
+- **A duty cycle**: after a launch that held the wave thread `t`, the ranking rests
+  `t × (1 − duty) / duty` before the next — a tenth of the wave thread, whatever the loop's cadence.
+  The backfill then takes ~22 hours beside live work.
+
+Why 2 to 8: `bench_question_ranking_launch` (21,000 sections, the `scopes` policy, BlackWorld
+2026-12-04) — a question's cost falls with the launch's width only until the tail of its last
+32-token query tile is shared:
+
+| Question tokens | 1 a launch | 2 | 8 | 64 |
+|---:|---:|---:|---:|---:|
+| 48 | 3.74 ms | 2.61 | 2.11 | 2.05 |
+| 128 | 5.82 | 5.14 | 5.24 | 5.56 |
+| 256 | 10.04 | 10.10 | 11.64 | 11.43 |
+
+(wave-thread time a question over 5.4M gallery tokens; the kernel is 90–95% of it and scales with
+the gallery). Past eight a launch only stands longer between two forwards: 731 ms at 64 questions
+of 256 tokens. A question's scores do not depend on the launch it rides
+(`a_questions_scores_do_not_depend_on_its_launch`: bit-identical).
 
 ## 5. The cut
 

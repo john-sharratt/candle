@@ -56,6 +56,7 @@ use super::owed;
 use super::permits::{Permit, Permits};
 use super::plan::{plan, Prior, Unit};
 use super::questions::questions;
+use super::rank_wake;
 use super::retire_replies::retire_reply_records;
 use super::seal::seal_framed;
 use super::sections::{compose, grammar, split};
@@ -651,6 +652,8 @@ fn calibrate_section(
         FilesPin::Empty,
         frame_selection(),
     )?;
+    // Its questions are owed a rank: the ranking's thread wakes to them.
+    rank_wake::owed();
     tracing::debug!(
         target: "zend::calibrate",
         layer = %spec.layer,

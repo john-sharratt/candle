@@ -10,8 +10,8 @@ use flume::Sender;
 
 use crate::persistence::streams::StreamId;
 use crate::projection::{
-    Conversation, ExclusionLearner, FoldReport, GroupId, GroupSchema, GroupVotes, RankPass,
-    SampledSection, SectionScore,
+    Conversation, ExclusionLearner, FoldReport, GroupId, GroupSchema, GroupVotes, RankPace,
+    RankPass, SampledSection, SectionScore,
 };
 use crate::provenance::gallery_arena::{GroupSet, Keep};
 use crate::provenance::ProbeRows;
@@ -78,18 +78,21 @@ impl GroupScanner {
     /// Rank up to `limit` of the knowledge base's `kind`'s sections whose
     /// calibrations hold no standing order — see
     /// [`Conversation::rank_section_questions`] — its launches run on the
-    /// scheduler's wave thread at background priority (`RemoteArena`).
+    /// scheduler's wave thread at background priority (`RemoteArena`), at
+    /// `pace`, until `stop`.
     pub fn rank_questions(
         &self,
         kinds: &[&GroupSchema],
         kind: &GroupSchema,
         limit: usize,
+        pace: &RankPace,
+        stop: &dyn Fn() -> bool,
     ) -> Result<RankPass, ScanRefused> {
         let arena =
             RemoteArena::connect_background(&self.scheduler_tx).ok_or(ScanRefused::NoArena)?;
         Ok(self
             .conversation
-            .rank_section_questions(kinds, kind, limit, Some(&arena)))
+            .rank_section_questions(kinds, kind, limit, Some(&arena), pace, stop))
     }
 
     /// `probes`' raw votes against every active file of `group` — see

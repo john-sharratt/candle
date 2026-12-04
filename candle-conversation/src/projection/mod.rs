@@ -304,7 +304,7 @@ pub use project::{
 pub use reconcile::{EPSILON_TOKENS, MAX_ITERATIONS};
 pub(crate) use resolver::SubstrateRef;
 pub use resolver::{
-    Conversation, GalleryPreload, MaintenanceOp, RankPass, SampledSection, SectionLoads,
+    Conversation, GalleryPreload, MaintenanceOp, RankPace, RankPass, SampledSection, SectionLoads,
     SectionScore, TargetedRead,
 };
 pub use schema::{

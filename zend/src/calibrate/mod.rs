@@ -35,6 +35,7 @@ pub mod permits;
 pub mod plan;
 pub mod profile;
 pub mod questions;
+pub mod rank_wake;
 pub mod retire_replies;
 pub mod review;
 pub mod run;
