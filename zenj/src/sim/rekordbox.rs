@@ -119,13 +119,21 @@ impl Rekordbox {
     }
 
     /// `track` loaded on deck `n` — what a load of the selected row does, and
-    /// what a person starting the night does by hand.
+    /// what a person starting the night does by hand. A synced deck takes the
+    /// master's tempo in the octave nearest its new track's own.
     pub fn load(&mut self, n: u8, track: &TrackId) -> bool {
         let Some(p) = self.library.get(track).cloned() else {
             return false;
         };
+        let master = self
+            .master_beat()
+            .filter(|_| self.master != Some(n))
+            .map(|(_, bpm)| bpm);
         let Some(d) = self.deck(n) else { return false };
         d.load(&p);
+        if let (true, Some(bpm)) = (d.sync, master) {
+            (d.bpm, d.octave) = synced(bpm, p.grid.bpm);
+        }
         true
     }
 
@@ -182,6 +190,7 @@ impl Rekordbox {
                         if let Some((beat, bpm)) = master {
                             let (bpm, octave) = synced(bpm, d.grid.bpm);
                             d.bpm = bpm;
+                            d.octave = octave;
                             d.phase_to(beat * octave);
                         }
                     }
@@ -210,12 +219,15 @@ impl Rekordbox {
                     });
                 }
             }
-            Button::Master(n) => self.master = Some(n),
+            Button::Master(n) => {
+                self.master = Some(n);
+                self.take_octaves();
+            }
             Button::Sync(n) => {
                 if let Some(d) = self.deck(n) {
                     d.sync = !d.sync;
                     if let (true, Some((_, bpm))) = (d.sync, master) {
-                        d.bpm = synced(bpm, d.grid.bpm).0;
+                        (d.bpm, d.octave) = synced(bpm, d.grid.bpm);
                     }
                 }
             }
@@ -244,14 +256,15 @@ impl Rekordbox {
     }
 
     /// `ms` of wall time: every deck plays on; a synced deck holds the
-    /// master's tempo; a master that stops hands the master to a deck still
-    /// playing, as rekordbox's beat sync does.
+    /// master's tempo in the octave sync chose, however the master rides; a
+    /// master that stops hands the master to a deck still playing, as
+    /// rekordbox's beat sync does.
     pub fn advance(&mut self, ms: f64) {
         let master = self.master_beat().map(|(_, bpm)| bpm);
         for (i, d) in self.decks.iter_mut().enumerate() {
             if let (true, Some(bpm)) = (d.sync, master) {
                 if self.master != Some(i as u8 + 1) {
-                    d.bpm = synced(bpm, d.grid.bpm).0;
+                    d.bpm = (f64::from(bpm) * d.octave) as f32;
                 }
             }
             d.advance(ms);
@@ -279,6 +292,26 @@ impl Rekordbox {
         if stopped {
             if let Some(i) = self.decks.iter().position(|d| d.playing) {
                 self.master = Some(i as u8 + 1);
+                self.take_octaves();
+            }
+        }
+    }
+
+    /// Each synced deck's octave against a new master: a playing deck's the
+    /// one its tempo already stands in, so it goes on at the tempo it had; a
+    /// stopped deck's the one nearest its track's own tempo.
+    fn take_octaves(&mut self) {
+        let Some((_, bpm)) = self.master_beat() else {
+            return;
+        };
+        let master = self.master.map(|m| usize::from(m) - 1);
+        for (i, d) in self.decks.iter_mut().enumerate() {
+            if d.sync && Some(i) != master {
+                let at = match d.playing {
+                    true => d.bpm,
+                    false => d.grid.bpm,
+                };
+                d.octave = synced(bpm, at).1;
             }
         }
     }
@@ -453,6 +486,40 @@ mod tests {
         assert_eq!(rb.decks[1].bpm, 62.0);
         let d = (a * 0.5 - b).rem_euclid(1.0);
         assert!(d.min(1.0 - d) < 1e-9, "{a} {b}");
+    }
+
+    /// **Sync holds the octave it took while the master rides**: a track at
+    /// 89, synced to a 126 master in half time (63), stays in half time as
+    /// the master rides down to 124 — though 124 is now nearer its own — so
+    /// it never jumps a tempo, nor out of phase.
+    #[test]
+    fn sync_holds_its_octave_through_a_ride() {
+        let mut rb = Rekordbox::new([club("a", 126.0, "8A", 0.5), club("b", 89.0, "8A", 0.5)]);
+        rb.load(1, &TrackId("a".into()));
+        rb.load(2, &TrackId("b".into()));
+        rb.master = Some(1);
+        rb.decks[0].playing = true;
+        rb.advance(3_000.0);
+        rb.apply(Control::Button(Button::Sync(2)), Reading::Pressed);
+        rb.apply(Control::Button(Button::Play(2)), Reading::Pressed);
+        assert_eq!(rb.decks[1].bpm, 63.0);
+        assert_eq!(
+            synced(124.0, 89.0),
+            (124.0, 1.0),
+            "124 alone would sync in full"
+        );
+        rb.decks[0].bpm = 124.0;
+        rb.advance(10_000.0);
+        assert_eq!(rb.decks[1].bpm, 62.0);
+        let (a, b) = (rb.decks[0].beat(), rb.decks[1].beat());
+        let d = (a * 0.5 - b).rem_euclid(1.0);
+        assert!(d.min(1.0 - d) < 1e-6, "{a} {b}");
+        // A new track on the synced deck takes its own octave.
+        rb.apply(Control::Button(Button::Play(2)), Reading::Pressed);
+        rb.load(2, &TrackId("a".into()));
+        assert_eq!((rb.decks[1].bpm, rb.decks[1].octave), (124.0, 1.0));
+        rb.advance(1_000.0);
+        assert_eq!(rb.decks[1].bpm, 124.0);
     }
 
     /// **What is heard is the decks playing through their faders and the

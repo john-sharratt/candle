@@ -445,7 +445,8 @@ a song keep their own ranks and one recording from any service is one rank.
   keys (R&B near 95 BPM, trance near 134), so the tempo and key rules are lifted then: a step too far
   to blend is swept in (§5.3) and scored down, never ruled out, or the walk would stall at the
   first stage it crossed. A leap is taken once: after a track that came in on one, the shortlist
-  keeps only what can be blended, while anything can.
+  keeps only what can be blended and lies within the pace's twenty ranks, while anything does — a
+  step that blends is no reason to leave the walk.
 - **Zen is asked over the knowledge base** (`ascent::question`, `ascent::pick`). The question is
   the scene — the clock, the pace's sentence, the tracks played, the room's last lines, every
   promise due, the playing track — and the shortlist, each candidate with its rank, its tempo and

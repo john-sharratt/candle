@@ -257,12 +257,14 @@ pub fn score(c: &Profile, m: &Moment<'_>) -> Option<Scored> {
 
 /// The best `n` of `candidates` now, best first; ties go to the id, so one
 /// moment has one shortlist. Walking a ranking, a leap in tempo is taken
-/// now and then, never twice running: after one, only steps that ride
-/// are offered while any does.
+/// now and then, never twice running: after one, only steps that ride and
+/// keep near the pace are offered while any does — a step that rides is
+/// never worth leaving the walk for.
 pub fn shortlist(candidates: &[Profile], m: &Moment<'_>, n: usize) -> Vec<Scored> {
     let mut scored: Vec<Scored> = candidates.iter().filter_map(|c| score(c, m)).collect();
-    if m.pace.is_some() && m.leapt && scored.iter().any(|s| s.tempo > 0.0) {
-        scored.retain(|s| s.tempo > 0.0);
+    let rides = |s: &Scored| s.tempo > 0.0 && s.pace > 0.0;
+    if m.pace.is_some() && m.leapt && scored.iter().any(rides) {
+        scored.retain(rides);
     }
     scored.sort_by(|a, b| b.score.total_cmp(&a.score).then_with(|| a.id.cmp(&b.id)));
     scored.truncate(n);
@@ -380,7 +382,7 @@ mod tests {
     fn walking_a_ranking_never_leaps_twice_running() {
         let r = crate::ascent::ranking::fixture::nye();
         let now = ranked(&r, 216, 134.0, "8A", 0.8);
-        let rides = ranked(&r, 200, 134.0, "8A", 0.8);
+        let rides = ranked(&r, 212, 134.0, "8A", 0.8);
         let leaps = ranked(&r, 220, 120.0, "8A", 0.8);
         let w = World::new();
         let paced = Moment {
@@ -392,13 +394,25 @@ mod tests {
         };
         let ids = |l: Vec<Scored>| l.into_iter().map(|s| s.id.0).collect::<Vec<_>>();
         let both = [rides.clone(), leaps.clone()];
-        assert_eq!(ids(shortlist(&both, &paced, 8)), ["r220", "r200"]);
+        assert_eq!(ids(shortlist(&both, &paced, 8)), ["r220", "r212"]);
         let after = Moment {
             leapt: true,
             ..paced
         };
-        assert_eq!(ids(shortlist(&both, &after, 8)), ["r200"]);
-        assert_eq!(ids(shortlist(&[leaps], &after, 8)), ["r220"], "none rides");
+        assert_eq!(ids(shortlist(&both, &after, 8)), ["r212"]);
+        assert_eq!(
+            ids(shortlist(&both[1..], &after, 8)),
+            ["r220"],
+            "none rides"
+        );
+        // A step that rides but leaves the walk is no reason to skip ahead:
+        // #300, 80 ranks past the want, is not kept alone after a leap.
+        let off = ranked(&r, 300, 134.0, "8A", 0.8);
+        assert_eq!(
+            ids(shortlist(&[off, leaps], &after, 8)),
+            ["r220", "r300"],
+            "none rides near the pace"
+        );
     }
 
     /// **The hard rules put a clash out whatever else it has**: played

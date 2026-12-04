@@ -56,7 +56,7 @@ Four decks, each holding a library track: its position advancing with the virtua
 while it plays, its grid giving its beat; the master deck; the mixer — each channel's fader, trim, EQ
 and filter, the crossfader — from the controls the conductor sends; sync, which sets a deck's tempo to
 the master's — in half or double time when that is nearer the deck's own, as an R&B track at 62 BPM
-syncs to house at 124 — and the master handed to the first playing deck when the master stops; the
+syncs to house at 124, that octave held while it stays synced however the master rides — and the master handed to the first playing deck when the master stops; the
 tempo buttons a ride presses, each a step; "load to deck *n*", which puts the browser's selected row
 on a stopped deck 2 s later and refuses a playing one as rekordbox would play it at once, and is
 refused while a dialog is open. Its browser holds the playlists — *NYE Next* among them, fed by the
