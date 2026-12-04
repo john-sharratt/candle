@@ -6,11 +6,11 @@
 //! **Against content alone, every calibration left out.** A question is
 //! judged by whether it finds its section's content, which is what makes it
 //! worth scanning; and with every section's calibrations out, no question can
-//! find itself, so all of them face the same gallery and share launches — a
-//! launch per [`PROBES_PER_LAUNCH`] questions over many sections, where
-//! leaving one section's calibrations out took a launch a section. The scan
-//! is production's (`scan_file_scans`) over the kind's content as the live
-//! scan sees it.
+//! find itself, so all of them face the same gallery and share one scan plan
+//! and index, where leaving one section's calibrations out took a launch and
+//! an index a section. The scan is production's (`scan_file_scans`) over the
+//! kind's content as the live scan sees it, each launch sized to a time
+//! budget ([`LAUNCH_BUDGET_MS`]) so live waves run between them.
 
 use super::super::belief_members::{assemble_member_scans, section_of};
 use super::super::files_kinds::kind_records;
@@ -21,10 +21,28 @@ use crate::persistence::content_hash::section_stream_id;
 use crate::provenance::sig_v2::stored_probe;
 use crate::substrate::calibration_record::CalRecord;
 
-/// Questions one launch scores: ~90 sections' worth, so the kernel's fixed
-/// cost — the index walk, the upload, the readback — is spread over many
-/// probes, as a batched projection's is.
-const PROBES_PER_LAUNCH: usize = 1024;
+/// How long one launch may hold the card. The scan is compute-bound — its
+/// cost is the question tokens times the gallery's, ~35 ms a question over a
+/// 25.7M-token gallery on BlackWorld — so a wider launch saves only its fixed
+/// cost, while every wave waits it out: 1,024 questions a launch held the
+/// card 36 s and stalled every live turn behind it. Each launch is sized from
+/// the last one's time a question to fit this budget, so ranking runs between
+/// waves.
+const LAUNCH_BUDGET_MS: f64 = 150.0;
+
+/// Questions the first launch scores, before any time a question is known.
+const FIRST_LAUNCH: usize = 2;
+
+/// The widest launch, whatever the measured rate.
+const MAX_LAUNCH: usize = 256;
+
+/// Questions the next launch scores, from the last launch's `n` questions in
+/// `ms`: as many as fit [`LAUNCH_BUDGET_MS`] at that rate, at least one and
+/// at most [`MAX_LAUNCH`].
+fn next_launch(n: usize, ms: f64) -> usize {
+    let per_question = ms.max(f64::EPSILON) / n.max(1) as f64;
+    ((LAUNCH_BUDGET_MS / per_question) as usize).clamp(1, MAX_LAUNCH)
+}
 
 /// What one ranking call did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -126,9 +144,15 @@ impl Conversation {
         // by its key alone.
         let plans = ScanPlans::default();
         let t_scan = Instant::now();
-        for batch in questions.chunks(PROBES_PER_LAUNCH) {
+        let mut width = FIRST_LAUNCH;
+        let mut at = 0usize;
+        while at < questions.len() {
+            let batch = &questions[at..(at + width).min(questions.len())];
+            at += batch.len();
             let refs: Vec<&[ProbeRows]> = batch.iter().map(|(_, _, p)| p.as_slice()).collect();
+            let t_launch = Instant::now();
             let raws = scan_file_scans(&scans, kind, &refs, arena, Holder::Shared, &plans);
+            width = next_launch(batch.len(), t_launch.elapsed().as_secs_f64() * 1e3);
             pass.launches += 1;
             for ((j, sid, _), per) in batch.iter().zip(&raws) {
                 let raw: Vec<f32> = per
@@ -168,5 +192,24 @@ impl Conversation {
             }
         }
         pass
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_launch_is_sized_to_the_budget_at_the_last_launchs_rate() {
+        // 2 questions in 70 ms: 35 ms a question, 4 fit 150 ms.
+        assert_eq!(next_launch(2, 70.0), 4);
+        // 1,024 questions in 36 s: the same rate, the same width.
+        assert_eq!(next_launch(1024, 36_000.0), 4);
+        // Slower than the budget a question: still one.
+        assert_eq!(next_launch(1, 400.0), 1);
+        // Fast: capped.
+        assert_eq!(next_launch(10, 1.0), MAX_LAUNCH);
+        // A launch that took no measurable time does not divide by zero.
+        assert_eq!(next_launch(3, 0.0), MAX_LAUNCH);
     }
 }
