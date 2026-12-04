@@ -7,6 +7,7 @@
 //! there is not asked again.
 
 use std::fs;
+use std::io::Read;
 use std::path::Path;
 
 use anyhow::Context;
@@ -37,7 +38,15 @@ pub fn run(batteries: &[&Path], limit: usize, dir: &Path, daemon: &Daemon) -> an
         }
         let body = json!({ "text": q.question, "decode": REPROJECT_MAX_PROBE_TOKENS });
         let answer = match req.send_string(&body.to_string()) {
-            Ok(resp) => resp.into_string().context("reading the daemon's answer")?,
+            // `into_string` refuses anything over 10 MB, and a long turn's
+            // Q and K at every capture layer is more.
+            Ok(resp) => {
+                let mut answer = String::new();
+                resp.into_reader()
+                    .read_to_string(&mut answer)
+                    .context("reading the daemon's answer")?;
+                answer
+            }
             Err(ureq::Error::Status(code, resp)) => anyhow::bail!(
                 "the daemon refused {}: {code} {}",
                 q.id,
