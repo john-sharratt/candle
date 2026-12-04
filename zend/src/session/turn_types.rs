@@ -77,9 +77,14 @@ pub enum StreamItem {
     /// how it ended, which becomes its `finish_reason`. Sent once per turn; a
     /// reply the daemon answers over several turns sends one for each and ends
     /// the way its last turn did.
+    ///
+    /// `last` marks the reply's final turn: everything of the answer has been
+    /// sent before it, and what follows is the turn's seal, its commit and the
+    /// journal's draft, which a collected reply does not wait for.
     TurnEnd {
         usage: Usage,
         finish: FinishReason,
+        last: bool,
     },
     /// The turn failed: what the engine reported, worded for the user. Its own
     /// item rather than text, because text lands wherever the reply has got to

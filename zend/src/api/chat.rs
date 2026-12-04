@@ -493,7 +493,7 @@ fn stream_sse(
 
             Ok(StreamItem::Token(text)) => tokens.token(text),
 
-            Ok(StreamItem::TurnEnd { usage, finish }) => {
+            Ok(StreamItem::TurnEnd { usage, finish, .. }) => {
                 tokens.turn_end(usage, finish);
                 tokens.end_turn()
             }
@@ -580,9 +580,15 @@ async fn collect_completion(
             Ok(StreamItem::TurnEnd {
                 usage: turn,
                 finish: ended,
+                last,
             }) => {
                 usage = Some(usage.map_or(turn, |before| before.then(turn)));
                 finish = ended;
+                // The answer is whole: the client has it while the turn seals,
+                // commits and drafts its journal (1.2–1.5 s on BlackWorld).
+                if last {
+                    break;
+                }
             }
             Err(e) => {
                 failed.get_or_insert(format!("{e:#}"));
@@ -749,6 +755,53 @@ mod collect_tests {
             "{body}"
         );
         assert!(body.ends_with("data: [DONE]\n\n"), "{body}");
+    }
+
+    /// **A collected reply is answered at its last turn's end**, not when the
+    /// stream closes: what follows it is the turn's seal, commit and journal
+    /// draft. The stream here never closes after it, so a collector that waited
+    /// for the close would never answer. A tool round's end does not finish it.
+    #[tokio::test]
+    async fn the_reply_is_answered_at_its_last_turns_end() {
+        let usage = |prompt, completion| Usage {
+            prompt_tokens: prompt,
+            completion_tokens: completion,
+            total_tokens: prompt + completion,
+        };
+        let items = vec![
+            StreamItem::Token("<tool_call>x</tool_call>".into()),
+            StreamItem::TurnEnd {
+                usage: usage(100, 5),
+                finish: FinishReason::Stop,
+                last: false,
+            },
+            StreamItem::Token("{\"pick\": 3}".into()),
+            StreamItem::TurnEnd {
+                usage: usage(120, 7),
+                finish: FinishReason::Stop,
+                last: true,
+            },
+        ];
+        let stream: TokenStream = Box::pin(
+            futures::stream::iter(items.into_iter().map(Ok)).chain(futures::stream::pending()),
+        );
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            collect_completion(stream, "zen-code".into(), "id-1".into(), 7, framing()),
+        )
+        .await
+        .expect("the reply is answered without the stream closing");
+        assert_eq!(res.status(), StatusCode::OK);
+        let body = to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            body["choices"][0]["message"]["content"],
+            "<tool_call>x</tool_call>{\"pick\": 3}"
+        );
+        assert_eq!(
+            body["usage"],
+            serde_json::json!({"prompt_tokens": 120, "completion_tokens": 12, "total_tokens": 132})
+        );
     }
 
     /// A turn with no failure is the completion it always was.

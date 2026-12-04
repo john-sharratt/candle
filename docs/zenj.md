@@ -413,8 +413,11 @@ never felt. If Zen does not answer in time (20 s), the shortlist's top entry is 
 
 Zen is asked through the gateway's `/v1/chat/completions`, as the service `zenj` — a service key,
 as yenbot acts as itself (`web.yaml` `cluster.service_keys`, `host/roles.yaml`) — with no tools and
-no thinking, on one conversation for the night (`zenj-2026-12-31`). Every choice and its reason
-therefore stays in Zen's memory of the night. The key is made once on BlackWorld, **before the
+no thinking, on one conversation for the night (`mcp:<zenj's key>:zenj/2026-12-31`, the night
+named in `zenj.yaml`). Every choice and its reason therefore stays in Zen's memory of the night.
+The id names ZenJ as its owner: zend opens a conversation to a caller below an admin only when
+its id names them (`zend/src/mcp/ownership.rs`), and `service:zenj` is a user, so a plain id is
+answered `404`. The key is made once on BlackWorld, **before the
 gateway next starts** (a missing key file stops it): `target\release\web.exe --new-ops-key
 web/secrets/zenj.key`.
 

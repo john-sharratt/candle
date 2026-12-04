@@ -405,6 +405,7 @@ pub(in super::super) fn run_inference_stream(
         // recorded: its knowledge base pinned to the files it names, and the
         // stencil its answer's schema holds the reply to, with the prefill
         // that opens it. Either refused ends the turn here.
+        let t_pin = Instant::now();
         let pinned = pin_knowledge_base(
             &state.engine,
             timeline,
@@ -414,6 +415,8 @@ pub(in super::super) fn run_inference_stream(
             let _ = tx.send(Err(anyhow::anyhow!("{why}"))).await;
             return;
         }
+        let pin_ms = t_pin.elapsed().as_millis() as u64;
+        let t_grammar = Instant::now();
         let answer = match start
             .shape
             .answer
@@ -429,6 +432,14 @@ pub(in super::super) fn run_inference_stream(
                 return;
             }
         };
+        if start.shape.knowledge_base.is_some() || answer.is_some() {
+            tracing::info!(
+                conv_id = %conv_id,
+                pin_ms,
+                grammar_ms = t_grammar.elapsed().as_millis() as u64,
+                "turn shaped",
+            );
+        }
 
         let original_user_message = user_message.clone();
         let mut current_message = TurnText::from(user_message);
@@ -764,7 +775,12 @@ pub(in super::super) fn run_inference_stream(
             // object is held back (not streamed live) and re-emitted wrapped in
             // <tool_call> tags at the flush, so the GUI renders a card instead of
             // showing the bare JSON the model emits when it drops the wrapper.
-            let mut hold_from: Option<usize> = None;
+            //
+            // An answer held to a schema is held whole, from its first byte: its
+            // opening scaffold is written into the prefill, not decoded, so the
+            // stream never carries it, and the flush sends the object as the
+            // turn wrote it (`answer_text`).
+            let mut hold_from: Option<usize> = answer.is_some().then_some(0);
             // **A collapsed `<think></think>` must not reach the client.**
             //
             // The engine strips empty think blocks from the text it STORES
@@ -785,7 +801,7 @@ pub(in super::super) fn run_inference_stream(
             let mut think_progress = ThinkProgress::default();
             let mut done_resp = None;
             // The finished turn's report, sent once its last text is out.
-            let mut turn_end: Option<StreamItem> = None;
+            let mut turn_end: Option<(Usage, FinishReason)> = None;
             let mut turn_error: Option<anyhow::Error> = None;
             // Whether the client stopped reading. Observational only: a turn is
             // not abandoned because nobody is listening. It decodes, runs its
@@ -962,13 +978,13 @@ pub(in super::super) fn run_inference_stream(
                             // tail and a cut-off call's close are still to come,
                             // and a reader that ends the turn on this item would
                             // take them for the next turn's.
-                            turn_end = Some(StreamItem::TurnEnd {
-                                usage: Usage::for_turn(
+                            turn_end = Some((
+                                Usage::for_turn(
                                     resp.stats.context_tokens,
                                     resp.stats.tokens_generated,
                                 ),
-                                finish: resp.stats.finish,
-                            });
+                                resp.stats.finish,
+                            ));
                             done_resp = Some(resp);
                         }
                         TurnEvent::Error(e) => {
@@ -1050,7 +1066,12 @@ pub(in super::super) fn run_inference_stream(
                 );
                 // As a turn that ended without its Done: the scope it was given
                 // goes with it.
-                if let Some(end) = turn_end.take() {
+                if let Some((usage, finish)) = turn_end.take() {
+                    let end = StreamItem::TurnEnd {
+                        usage,
+                        finish,
+                        last: true,
+                    };
                     let _ = tx.send(Ok(end)).await;
                 }
                 state.engine.clear_retrieval_scope(timeline);
@@ -1102,19 +1123,32 @@ pub(in super::super) fn run_inference_stream(
                 }
             };
 
-            // Flush the tail.  If we held back the answer's tool-call object, emit
+            // Flush the tail.  An answer held to a schema goes out whole, as the
+            // turn wrote it.  If we held back the answer's tool-call object, emit
             // it wrapped in <tool_call> tags so the GUI renders a card (the model
             // dropped the wrapper); a held object that isn't a recognized call is
             // flushed verbatim by `render_held_tail`.  Otherwise flush the raw tail
             // the byte-fallback guard held back.
-            if let Some(hf) = hold_from {
-                if resp.text.is_char_boundary(hf) {
-                    if let Some(out) = render_held_tail(&resp.text[hf..]) {
+            //
+            // The held and emitted offsets index the STREAMED text, so the tail is
+            // cut from it, never from `resp.text`: the turn's text also holds what
+            // was written into its prefill — a caller's seed, a grammar's opening
+            // scaffold — which the stream never carried, and an offset into the
+            // one is not an offset into the other.
+            let streamed = text_stream.text();
+            if answer.is_some() {
+                let object = answer_text(&resp.text);
+                if !object.is_empty() {
+                    let _ = tx.send(Ok(StreamItem::Token(object.to_string()))).await;
+                }
+            } else if let Some(hf) = hold_from {
+                if streamed.is_char_boundary(hf) {
+                    if let Some(out) = render_held_tail(&streamed[hf..]) {
                         let _ = tx.send(Ok(StreamItem::Token(out))).await;
                     }
                 }
-            } else if resp.text.len() > emitted_len && resp.text.is_char_boundary(emitted_len) {
-                let tail = &resp.text[emitted_len..];
+            } else if streamed.len() > emitted_len && streamed.is_char_boundary(emitted_len) {
+                let tail = &streamed[emitted_len..];
                 if !tail.is_empty() {
                     let _ = tx.send(Ok(StreamItem::Token(tail.to_string()))).await;
                 }
@@ -1153,7 +1187,14 @@ pub(in super::super) fn run_inference_stream(
                     .send(Ok(StreamItem::Token("\n</tool_call>".to_string())))
                     .await;
             }
-            if let Some(end) = turn_end.take() {
+            // The final round's end is the reply's: its text is all out above,
+            // and the seal, commit and draft below are the turn's own.
+            if let Some((usage, finish)) = turn_end.take() {
+                let end = StreamItem::TurnEnd {
+                    usage,
+                    finish,
+                    last: is_final,
+                };
                 let _ = tx.send(Ok(end)).await;
             }
 

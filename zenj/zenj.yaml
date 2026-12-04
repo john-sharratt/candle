@@ -109,7 +109,7 @@ zen:
   gateway: "http://127.0.0.1"
   host: code.tokera.com
   key_file: web/secrets/zenj.key
-  conversation: zenj-2026-12-31
+  night: 2026-12-31
   deadline_s: 20
 
 screens:

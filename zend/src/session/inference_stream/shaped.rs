@@ -67,6 +67,26 @@ pub(in super::super) fn answer_grammar(
     Ok((TurnGrammar::of(Arc::new(compiled)), answer_prefill(dialect)))
 }
 
+/// The object a schema's turn wrote, from the turn's whole assistant text:
+/// what follows the closed reasoning block its prefill may open with, trimmed.
+///
+/// Taken from the turn's text, not its token stream: the grammar's opening
+/// scaffold (`{"pick": ` and the like) is written into the prefill rather than
+/// decoded, so it is in the text and never in the stream.
+pub(in super::super) fn answer_text(reply: &str) -> &str {
+    const OPEN: &str = "<think>";
+    const CLOSE: &str = "</think>";
+    let reply = reply.trim();
+    let after = match reply
+        .strip_prefix(OPEN)
+        .and_then(|rest| rest.find(CLOSE).map(|at| (rest, at)))
+    {
+        Some((rest, at)) => &rest[at + CLOSE.len()..],
+        None => reply,
+    };
+    after.trim()
+}
+
 /// The closed reasoning block a schema's answer is prefilled with: the
 /// dialect's own block where its suppression is the `/no_think` switch,
 /// nothing where the block is already the turn's lead.
@@ -88,6 +108,20 @@ mod tests {
             answer_prefill(&qwen3).as_deref(),
             Some("<think>\n\n</think>\n\n")
         );
+    }
+
+    #[test]
+    fn the_answer_is_the_whole_object_the_turn_wrote() {
+        let object = r#"{"pick": 3, "reason": "the peak", "screen": "Here it is!"}"#;
+        assert_eq!(answer_text(object), object);
+        assert_eq!(
+            answer_text(&format!("<think>\n\n</think>\n\n{object}")),
+            object
+        );
+        assert_eq!(answer_text(&format!("\n{object}\n")), object);
+        // Only a leading block is reasoning; one inside a value is the value.
+        let quoting = r#"{"pick": 1, "reason": "it ends </think> here", "screen": "Go"}"#;
+        assert_eq!(answer_text(quoting), quoting);
     }
 
     #[test]
