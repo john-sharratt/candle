@@ -902,6 +902,32 @@ In order, once version-2 signatures exist:
    exclusion's cut on version-2 statistics (§9.8).
 9. The signature's own questions (`docs/provenance_signature_v2.md` §7).
 
+### 10.1 The dials, and how they are swept
+
+Every number the host chooses after the launches is one `three_phase::dials::Dials` value —
+shortlist, phase 2's temperature, layers and cut, phase 3's temperature, layers and reading, and
+the budget — and `place` computes a placement under any of them. Production's is
+`Dials::production()`, from the constants of `three_phase::formulas`. The selection probe takes
+each as an optional field of its request (`zend::api::selection_probe`); an absent one is
+production's, so a sweep never moves the member's own. Phase 1's two device-side dials ride the
+same request: the run threshold `theta`, sent with each lock launch, and `questions_per_section`,
+the calibration questions locked beside the content (`docs/calibration_ranking.md` §8). The
+probe's shortlist is also how many files' sections phases 2 and 3 read, so one dump read at a
+shortlist of 150 serves every shorter one offline.
+
+`provenance_gates sweep <dump> [held-out dump]` reads every setting of the host-side dials from
+the dump: each dial alone around production, then every combination, ranked on a **tuning set**
+and reported on a **held-out set**, with the files kept, the sections phases 2 and 3 read and the
+tokens placed. The tuning sets are `zend/examples/dependency_battery/battery_tuning.yaml` (80
+direct questions drawn by `direct`'s rule under another seed, none asking about a function the
+battery asks about) and `battery_tuning_written.yaml` (22 architectural questions); the battery's
+128 are held out.
+
+**Where the probe's buffers stand.** The reverse and forward launches carve their accumulators
+from the wave thread's transient tier (`gallery_arena::transient`), as a draft walk does between
+forwards; held ground, provisioned for what forwards take, spilled a 128-question probe's two
+1.7 GB reverse buffers to the driver and ran the card out of memory.
+
 ## 11. Decisions
 
 Settled with the user on 2026-12-02, each written into the section it belongs to:

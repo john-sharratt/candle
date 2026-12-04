@@ -106,6 +106,7 @@ impl Conversation {
                 .collect();
             // Its calibrations are left out whole, so no order is read.
             let competing: Vec<FileScan> = assemble_member_scans(&sub, &field_members, 0)
+                .0
                 .into_iter()
                 .map(|f| FileScan {
                     cal_windows: Vec::new(),

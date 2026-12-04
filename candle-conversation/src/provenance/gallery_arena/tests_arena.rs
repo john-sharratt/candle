@@ -288,6 +288,36 @@ pub(super) mod tests {
         assert_eq!(arena.resident_turns(), 0);
     }
 
+    /// **A turn let go of is given up, unless it is pinned**: of three
+    /// resident turns, the released unpinned one goes, the released pinned
+    /// one stays, and the one nobody released stays.
+    #[test]
+    fn a_released_turn_is_given_up_unless_pinned() {
+        let device = match cuda_alone(0) {
+            Some(d) => d,
+            None => return,
+        };
+        let _pool = gallery_pool();
+        let arena = GalleryArena::new(&device).unwrap();
+        // Ids no other test releases.
+        let s = |t: u64| sid(0x7e1e_a5ed_0000 + t);
+        for t in 0..3u64 {
+            let sigs: Vec<SigRecord> = (0..32).map(|k| sig(t * 1000 + k)).collect();
+            arena.shared(s(t), &sigs, t + 1).unwrap();
+        }
+        let dummy: Vec<SigRecord> = (0..32).map(sig).collect();
+        arena.pinned(s(1), &dummy, 2).unwrap();
+        release([s(0), s(1)]);
+        assert_eq!(arena.evict_released(), PAGE_BYTES);
+        {
+            let res = arena.residency.lock().unwrap();
+            assert!(!res.contains_key(&s(0)), "released and unpinned: given up");
+            assert!(res.contains_key(&s(1)), "released but pinned: kept");
+            assert!(res.contains_key(&s(2)), "never released: kept");
+        }
+        arena.unpin_all(&[s(1)]);
+    }
+
     /// Eviction frees LRU turns and skips the pinned working set.
     #[test]
     fn evict_lru_skips_pins() {

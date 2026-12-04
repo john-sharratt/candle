@@ -17,6 +17,7 @@ use super::super::files_kinds::kind_records;
 use super::*;
 use crate::files::{FileKey, FileRecord, FreshSection, SectionKey};
 use crate::persistence::content_hash::section_stream_id;
+use crate::provenance::gallery_arena::release;
 
 impl Conversation {
     /// Every live file record of the knowledge base.
@@ -55,10 +56,12 @@ impl Conversation {
                     of.insert(key, (r.key(), r.path.as_str()));
                 }
             }
-            let sections = {
+            let (sections, cut) = {
                 let sub = self.inner.read();
                 assemble_member_scans(&sub, &members, live_questions_per_section())
             };
+            // The questions the cut leaves out hold no ground the scan reads.
+            release(cut);
             if sections.is_empty() {
                 continue;
             }

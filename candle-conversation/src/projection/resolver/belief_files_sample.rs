@@ -78,7 +78,8 @@ impl Conversation {
                 of.insert(key, (r.key(), r.path.as_str()));
             }
         }
-        let scans = {
+        // A measurement lets go of nothing: the live scan's cut is its own.
+        let (scans, _) = {
             let sub = self.inner.read();
             assemble_member_scans(&sub, &members, questions_per_section)
         };

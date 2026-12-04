@@ -209,6 +209,16 @@ enum Cmd {
         count: usize,
         #[arg(long, default_value_t = analyse::SEED)]
         seed: u64,
+        /// A battery whose functions are not asked again.
+        #[arg(long)]
+        exclude: Option<PathBuf>,
+        /// The ids' letter, `d` by default.
+        #[arg(long, default_value = "d")]
+        prefix: String,
+        /// Write a whole battery file here, under its `questions:` key,
+        /// instead of printing the entries.
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
 }
 
@@ -425,12 +435,31 @@ async fn main() -> anyhow::Result<()> {
             )
             .await
         }
-        Cmd::Direct { repo, count, seed } => {
+        Cmd::Direct {
+            repo,
+            count,
+            seed,
+            exclude,
+            prefix,
+            out,
+        } => {
             let files = direct::sources(&repo)?;
             let all: Vec<String> = files.iter().map(|(rel, _)| rel.clone()).collect();
-            let cands = direct::candidates(&files);
+            let mut cands = direct::candidates(&files);
+            if let Some(path) = exclude {
+                let asked = std::fs::read_to_string(&path)
+                    .with_context(|| format!("reading {}", path.display()))?;
+                cands = direct::not_asked(cands, &asked);
+            }
             eprintln!("{} candidates", cands.len());
-            print!("{}", direct::yaml(&direct::pick(cands, count, seed, &all)));
+            let picked = direct::renumbered(direct::pick(cands, count, seed, &all), &prefix);
+            match out {
+                Some(path) => {
+                    std::fs::write(&path, format!("questions:\n{}", direct::yaml(&picked)))
+                        .with_context(|| format!("writing {}", path.display()))?
+                }
+                None => print!("{}", direct::yaml(&picked)),
+            }
             Ok(())
         }
     }

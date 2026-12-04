@@ -199,14 +199,18 @@ fn main() -> anyhow::Result<()> {
                     "`selection-probe` asks a running daemon: give --daemon <url> --node <hex>"
                 )
             })?;
-            let questions = Path::new(arg(&args, 2, "the questions file")?);
+            // One questions file, or several separated by commas.
+            let questions: Vec<&Path> = arg(&args, 2, "the questions file")?
+                .split(',')
+                .map(Path::new)
+                .collect();
             let max_depth = args
                 .get(3)
                 .filter(|a| a.as_str() != "-")
                 .map(|a| a.parse())
                 .transpose()?;
             let settings = args.get(4).map(String::as_str);
-            selection_probe::run(questions, &dir, max_depth, settings, &daemon)
+            selection_probe::run(&questions, &dir, max_depth, settings, &daemon)
         }
         "scan-rank" => {
             let daemon = daemon.ok_or_else(|| {

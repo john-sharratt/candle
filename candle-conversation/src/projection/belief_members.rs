@@ -81,17 +81,19 @@ pub(crate) fn member_gallery(sub: &Substrate, chunks: &[StreamId]) -> FileGaller
 /// the ranking stored for it, when that order ranked exactly the questions it
 /// holds now; 0 keeps every one. Any other section brings every question, as
 /// an unranked one always did ([`kept_questions`]). A question left out is not
-/// scanned, and the gallery's keep trade gives its pages back. The live scan
-/// passes the member's dial ([`live_questions_per_section`]); a measurement
-/// passes the setting it measures.
+/// scanned; its turn is answered beside the scans, for the live scan to let
+/// the gallery give it up. The live scan passes the member's dial
+/// ([`live_questions_per_section`]); a measurement passes the setting it
+/// measures.
 pub(crate) fn assemble_member_scans(
     sub: &Substrate,
     sections: &[(SectionKey, StreamId)],
     per_section: usize,
-) -> Vec<FileScan> {
+) -> (Vec<FileScan>, Vec<StreamId>) {
     let records = sub.calibration_snapshot();
     let mut fresh = Vec::new();
     let mut out = Vec::with_capacity(sections.len());
+    let mut cut = Vec::new();
     for &(section, stream) in sections {
         let gallery = member_gallery(sub, &[stream]);
         if gallery.windows.is_empty() {
@@ -106,6 +108,9 @@ pub(crate) fn assemble_member_scans(
             } else {
                 kept_questions(question_order(sub, id).as_deref(), &r.sids, per_section)
             };
+            if let Some(k) = &kept {
+                cut.extend(r.sids.iter().filter(|s| !k.contains(s)).copied());
+            }
             r.sigs
                 .iter()
                 .enumerate()
@@ -122,7 +127,7 @@ pub(crate) fn assemble_member_scans(
         });
     }
     sub.publish_calibration_records(fresh);
-    out
+    (out, cut)
 }
 
 #[cfg(test)]
@@ -150,6 +155,10 @@ mod tests {
         assert_eq!(g.arc_turn, vec![TurnIndex(0), TurnIndex(1)]);
         assert_eq!(g.ex_ranges, vec![0..1, 1..2]);
         assert!(g.windows.is_empty());
-        assert!(assemble_member_scans(&sub, &[(SectionKey(5), StreamId(11))], 0).is_empty());
+        assert!(
+            assemble_member_scans(&sub, &[(SectionKey(5), StreamId(11))], 0)
+                .0
+                .is_empty()
+        );
     }
 }

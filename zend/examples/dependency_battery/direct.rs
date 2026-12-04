@@ -175,6 +175,25 @@ fn rank(name: &str, seed: u64) -> u64 {
     SplitMix64::new(h).next_u64()
 }
 
+/// `candidates` less every function `asked` — another battery's text — already
+/// asks about, by its name in backticks: a second set drawn from the same
+/// repository shares no question with the first.
+pub fn not_asked(candidates: Vec<Candidate>, asked: &str) -> Vec<Candidate> {
+    candidates
+        .into_iter()
+        .filter(|c| !asked.contains(&format!("`{}`", c.name)))
+        .collect()
+}
+
+/// `questions` with their ids under `prefix` in place of `d`, numbered as
+/// they stand.
+pub fn renumbered(mut questions: Vec<Question>, prefix: &str) -> Vec<Question> {
+    for (i, q) in questions.iter_mut().enumerate() {
+        q.id = format!("{prefix}{:02}", i + 1);
+    }
+    questions
+}
+
 /// `n` questions from `candidates`, in the seeded order, at most one per
 /// defining file and [`PER_CRATE`] per crate; `all` is every source path, for
 /// spelling the files.
@@ -343,5 +362,31 @@ mod tests {
         assert_eq!((a[0].id.as_str(), a[1].id.as_str()), ("d01", "d02"));
         assert_eq!(a[0].expect.len(), 2);
         assert!(!a[0].names_file);
+    }
+
+    /// **A second set asks nothing the first asked, under ids of its own.**
+    #[test]
+    fn a_second_set_asks_nothing_the_first_did() {
+        let c = |name: &str| Candidate {
+            name: name.into(),
+            krate: "zend".into(),
+            def: format!("zend/src/{name}.rs"),
+            callers: vec!["zend/src/b.rs".into()],
+        };
+        let kept = not_asked(
+            vec![c("alpha_beta"), c("gamma_delta")],
+            "where is the function `alpha_beta` defined",
+        );
+        let names: Vec<&str> = kept.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["gamma_delta"]);
+        let all = vec![
+            "zend/src/gamma_delta.rs".to_string(),
+            "zend/src/b.rs".into(),
+        ];
+        let qs = renumbered(pick(kept, 5, 1, &all), "u");
+        assert_eq!(
+            qs.iter().map(|q| q.id.as_str()).collect::<Vec<_>>(),
+            vec!["u01"]
+        );
     }
 }

@@ -1,0 +1,229 @@
+# Written tuning questions for the selection dials (docs/provenance_selection_v2.md §10):
+# architectural questions about the provenance, ranking and memory code, each with the
+# files that answer it. A tuning set only: the dials are chosen on these and on
+# battery_tuning.yaml's generated direct questions, and reported on battery.yaml's 128,
+# which share no question with either.
+questions:
+  - id: w01
+    category: architectural
+    question: >-
+      How does the calibration ranking decide how many questions go in one gallery launch,
+      and how long it rests before the next, so that it never holds the wave thread for long?
+    expect: ["rank_pace.rs"]
+    files:
+      - candle-conversation/src/projection/resolver/rank_pace.rs
+    names_file: false
+
+  - id: w02
+    category: architectural
+    question: >-
+      When a batch of sections is ranked, which sections do their calibration questions
+      compete among, and how is that neighbourhood widened to a minimum size?
+    expect: ["rank_field.rs"]
+    files:
+      - candle-conversation/src/projection/resolver/rank_field.rs
+    names_file: false
+
+  - id: w03
+    category: architectural
+    question: >-
+      What wakes the thread that ranks calibration questions when a section's calibration is
+      sealed, and where does that thread wait between passes?
+    expect: ["rank_wake.rs", "calibrate/run.rs", "session/ranking.rs"]
+    files:
+      - zend/src/calibrate/rank_wake.rs
+      - zend/src/calibrate/run.rs
+      - zend/src/session/ranking.rs
+    names_file: false
+
+  - id: w04
+    category: architectural
+    question: >-
+      Where are a section's calibration questions put in their forced order, and how is it
+      decided which of them the scan keeps at a given number per section?
+    expect: ["question_order.rs"]
+    files:
+      - candle-conversation/src/projection/question_order.rs
+    names_file: false
+
+  - id: w05
+    category: architectural
+    question: >-
+      Which code ranks the calibration questions of a batch of sections against their field,
+      writing each section's order as soon as it is complete?
+    expect: ["question_ranks.rs"]
+    files:
+      - candle-conversation/src/projection/resolver/question_ranks.rs
+    names_file: false
+
+  - id: w06
+    category: architectural
+    question: >-
+      How does the HTTP route that scores probes against every section of a knowledge-base
+      kind let a caller leave out a calibration window or scan under a different ranking cut?
+    expect: ["section_scores.rs"]
+    files:
+      - zend/src/api/section_scores.rs
+    names_file: false
+
+  - id: w07
+    category: architectural
+    question: >-
+      Where are the production constants of the three selection phases defined — the
+      shortlist, the reverse temperature, the cut and the budget — and how is a file's reverse
+      score computed?
+    expect: ["three_phase/formulas.rs"]
+    files:
+      - candle-conversation/src/provenance/three_phase/formulas.rs
+    names_file: false
+
+  - id: w08
+    category: architectural
+    question: >-
+      How are the reverse attention passes launched over resident turns, and how are the
+      kernel's order-preserving max words turned back into floats?
+    expect: ["gallery_arena/reverse.rs"]
+    files:
+      - candle-conversation/src/provenance/gallery_arena/reverse.rs
+    names_file: false
+
+  - id: w09
+    category: architectural
+    question: >-
+      Where does phase 3 write a turn's Q2_K key pages beside its signature pages, and how are
+      the segments of one question-turn pair merged after the launch?
+    expect: ["gallery_arena/forward.rs"]
+    files:
+      - candle-conversation/src/provenance/gallery_arena/forward.rs
+    names_file: false
+
+  - id: w10
+    category: architectural
+    question: >-
+      Where are calibration failures counted for each unit, and which failures count against
+      a unit rather than against a stall?
+    expect: ["calibrate/failures.rs"]
+    files:
+      - zend/src/calibrate/failures.rs
+    names_file: false
+
+  - id: w11
+    category: architectural
+    question: >-
+      Where is a forward's transient tier priced and reserved, and why is the previous
+      forward's tier released before the next one admits its KV?
+    expect: ["bump_arena/plan.rs"]
+    files:
+      - candle-nn/src/kv_cache/chunked/bump_arena/plan.rs
+    names_file: false
+
+  - id: w12
+    category: architectural
+    question: >-
+      How does the reservation's held ground provision buffers that outlive a forward, and
+      what happens to a take that finds no room inside a forward?
+    expect: ["held_ground.rs"]
+    files:
+      - candle-nn/src/kv_cache/chunked/held_ground.rs
+    names_file: false
+
+  - id: w13
+    category: architectural
+    question: >-
+      How are a model load's transient device allocations served from the top of the span,
+      and why does closing that scratch refuse while an allocation is still live?
+    expect: ["load_scratch/mod.rs"]
+    files:
+      - candle-core/src/cuda_backend/load_scratch/mod.rs
+    names_file: false
+
+  - id: w14
+    category: architectural
+    question: >-
+      What is a phase lock's run threshold, and how is a question row's reading turned into
+      integer levels before runs along a diagonal are summed?
+    expect: ["sig_v2/lock_score.rs"]
+    files:
+      - candle-conversation/src/provenance/sig_v2/lock_score.rs
+    names_file: false
+
+  - id: w15
+    category: architectural
+    question: >-
+      How is each knowledge-base section assembled for the live scan with its calibration
+      windows, and how does a ranked section bring only its best questions?
+    expect: ["belief_members.rs"]
+    files:
+      - candle-conversation/src/projection/belief_members.rs
+    names_file: false
+
+  - id: w16
+    category: architectural
+    question: >-
+      How does the live selection score every section of each knowledge-base kind, and how
+      are the tail probe's and the question window's bands fused?
+    expect: ["belief_files_kinds.rs"]
+    files:
+      - candle-conversation/src/projection/resolver/belief_files_kinds.rs
+    names_file: false
+
+  - id: w17
+    category: architectural
+    question: >-
+      How is the wave thread's time in a gallery scan split into its parts — index, view,
+      upload, kernel, readback — and what counts as the scan's own time?
+    expect: ["scan_split.rs"]
+    files:
+      - candle-conversation/src/provenance/gallery_arena/scan_split.rs
+    names_file: false
+
+  - id: w18
+    category: architectural
+    question: >-
+      How does a launch fed by several host arrays upload them in one copy and get room for
+      its outputs without zeroing or uploading that room?
+    expect: ["device/memory.rs"]
+    files:
+      - candle-core/src/cuda_backend/device/memory.rs
+    names_file: false
+
+  - id: w19
+    category: architectural
+    question: >-
+      How is a selection probe's dump laid out on the wire — the pool, each question's locks
+      and its phase 2 and phase 3 summaries — and how is it read back?
+    expect: ["three_phase/dump.rs"]
+    files:
+      - candle-conversation/src/provenance/three_phase/dump.rs
+    names_file: false
+
+  - id: w20
+    category: architectural
+    question: >-
+      How is a section's calibration record built from its calibration turns' signature
+      windows, and how is a stale record recognised?
+    expect: ["calibration_record.rs"]
+    files:
+      - candle-conversation/src/substrate/calibration_record.rs
+    names_file: false
+
+  - id: w21
+    category: architectural
+    question: >-
+      Where does the scheduler serve a request to score phase locks or reverse attention on
+      the gallery arena, on the thread that runs the forwards?
+    expect: ["handle_request_now/submit_turn.rs"]
+    files:
+      - candle-conversation/src/scheduler/handle_request_now/submit_turn.rs
+    names_file: false
+
+  - id: w22
+    category: architectural
+    question: >-
+      How are a forward's per-layer phases given their buffers from one bump arena, and what
+      stops a buffer from outliving the generation it was carved from?
+    expect: ["bump_arena/mod.rs", "bump_arena/wave.rs"]
+    files:
+      - candle-nn/src/kv_cache/chunked/bump_arena/mod.rs
+      - candle-nn/src/kv_cache/chunked/bump_arena/wave.rs
+    names_file: false

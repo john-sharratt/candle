@@ -230,8 +230,26 @@ lands; a scan never filters per row.
   its share at rank 1. A set flagged `invented` (`calibrate::grounding`) is expected at the bottom;
   one that grounds and still ranks low is a finding.
 
-## 7. Later
+## 7. Residency
 
-**Residency.** Pages and questions below the cut need not be resident at all; evicting them from
-the gallery would hand their VRAM to the experts. Kept apart from this design until the dial curve
-says where it bends: scanning less is reversible per scan, evicting is not.
+**A question below the cut is given up.** The live scan names the calibration turns its cut
+leaves out (`assemble_member_scans`), and the gallery drops each one it holds unpinned at its
+next index build (`gallery_arena::released`), beside the turns past their keep time. A turn the
+scan stops reading would otherwise stand until its keep time ran out, and a card under no
+pressure sets none: on BlackWorld (2026-12-05, `keep_within_secs: null`) a question cut on the
+first scan after its rank landed held its pages for the life of the process. A reader that wants
+one again — a dial raised, a probe that locks every question — uploads it again, as any turn not
+resident. Only the live scan lets go; a measurement at another cut (`section-scores`) and the
+ranking's own content-only scans leave residency alone.
+
+Pages are not cut yet: `content_page_share` needs the page ranks of §3.2 and a keep by page in
+the gallery's dedup overlay, neither built.
+
+## 8. Under the three phases
+
+The selection of `docs/provenance_selection_v2.md` locks content in phase 1. The selection
+probe takes `questions_per_section` per request: with it set, phase 1 also locks each section's
+kept questions, and a section's lock is the best of its content's and its questions'
+(`conversation::probe_calibrations`). The questions are read in phase 1 only — they hold no K.
+The dial curve under the three phases is measured with `provenance_gates sweep`
+(`docs/provenance_selection_v2.md` §10).

@@ -18,13 +18,13 @@ use crate::daemon::Daemon;
 /// `cut_tau`, `theta`, `questions_per_section`, …) — over the body: each it
 /// names is sent, the rest left to the member's production.
 pub fn run(
-    questions_file: &Path,
+    question_files: &[&Path],
     out: &Path,
     max_depth: Option<usize>,
     settings: Option<&str>,
     daemon: &Daemon,
 ) -> anyhow::Result<()> {
-    let questions = read_questions(&[questions_file], usize::MAX)?;
+    let questions = read_questions(question_files, usize::MAX)?;
     let mut body = json!({
         "decode": REPROJECT_MAX_PROBE_TOKENS,
         "max_depth": max_depth,

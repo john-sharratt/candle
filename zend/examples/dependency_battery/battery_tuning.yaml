@@ -1,0 +1,826 @@
+questions:
+  - id: u01
+    category: direct
+    question: >-
+      In the candle-core crate, where is the function `select_kv_format_palette4_paged` defined, and which source files call it outside of tests?
+    expect: ["kv_format_select.rs", "palette4_block.rs"]
+    files:
+      - candle-core/src/quantized/cuda/kv_format_select.rs
+      - candle-core/src/quantized/cuda/palette4_block.rs
+    names_file: false
+
+  - id: u02
+    category: direct
+    question: >-
+      In the candle-conversation crate, where is the function `warm_backlog_split` defined, and which source files call it outside of tests?
+    expect: ["tiers.rs", "thread/pass.rs"]
+    files:
+      - candle-conversation/src/substrate/tiers.rs
+      - candle-conversation/src/persistence/thread/pass.rs
+    names_file: false
+
+  - id: u03
+    category: direct
+    question: >-
+      In the candle-core crate, where is the function `normalize_axis` defined, and which source files call it outside of tests?
+    expect: ["concat.rs", "eval.rs"]
+    files:
+      - candle-core/src/tensor/concat.rs
+      - candle-onnx/src/eval.rs
+    names_file: false
+
+  - id: u04
+    category: direct
+    question: >-
+      In the candle-conversation crate, where is the function `release_timeline` defined, and which source files call it outside of tests?
+    expect: ["tenancy.rs", "session/conversations.rs"]
+    files:
+      - candle-conversation/src/vision/tenancy.rs
+      - zend/src/session/conversations.rs
+    names_file: false
+
+  - id: u05
+    category: direct
+    question: >-
+      In the candle-core crate, where is the function `dense_k_split_depth` defined, and which source files call it outside of tests?
+    expect: ["int8_split_k.rs", "split_k.rs", "bench_ko.rs"]
+    files:
+      - candle-core/src/quantized/int8_split_k.rs
+      - candle-core/src/quantized/cuda/split_k.rs
+      - candle-transformers/src/models/qwen4exp/hyper/bench_ko.rs
+    names_file: false
+
+  - id: u06
+    category: direct
+    question: >-
+      In the candle-conversation crate, where is the function `set_group_mass` defined, and which source files call it outside of tests?
+    expect: ["scored.rs", "belief_groups.rs"]
+    files:
+      - candle-conversation/src/substrate/scored.rs
+      - candle-conversation/src/projection/resolver/belief_groups.rs
+    names_file: false
+
+  - id: u07
+    category: direct
+    question: >-
+      In the candle-nn crate, where is the function `process_side` defined, and which source files call it outside of tests?
+    expect: ["side.rs", "cpu_selection/mod.rs"]
+    files:
+      - candle-nn/src/kv_cache/chunked/cpu_selection/side.rs
+      - candle-nn/src/kv_cache/chunked/cpu_selection/mod.rs
+    names_file: false
+
+  - id: u08
+    category: direct
+    question: >-
+      In the candle-conversation crate, where is the function `persisted_owned_streams` defined, and which source files call it outside of tests?
+    expect: ["transient_owned.rs", "resolver/lifecycle.rs"]
+    files:
+      - candle-conversation/src/substrate/transient_owned.rs
+      - candle-conversation/src/projection/resolver/lifecycle.rs
+    names_file: false
+
+  - id: u09
+    category: direct
+    question: >-
+      In the candle-transformers crate, where is the function `put_recurrent` defined, and which source files call it outside of tests?
+    expect: ["batched/recurrent_state.rs", "layer_sweep.rs"]
+    files:
+      - candle-transformers/src/models/qwen35/batched/recurrent_state.rs
+      - candle-transformers/src/models/qwen35/forward/layer_sweep.rs
+    names_file: false
+
+  - id: u10
+    category: direct
+    question: >-
+      In the candle-core crate, where is the function `host_pinned_breakdown` defined, and which source files call it outside of tests?
+    expect: ["vram/mod.rs", "print_expert.rs"]
+    files:
+      - candle-core/src/vram/mod.rs
+      - candle-transformers/src/models/batch_test/utils/print_expert.rs
+    names_file: false
+
+  - id: u11
+    category: direct
+    question: >-
+      In the candle-conversation crate, where is the function `is_member_stream_name` defined, and which source files call it outside of tests?
+    expect: ["stream_name.rs", "perform_seal.rs", "transient_owned.rs"]
+    files:
+      - candle-conversation/src/files/stream_name.rs
+      - candle-conversation/src/scheduler/perform_seal.rs
+      - candle-conversation/src/substrate/transient_owned.rs
+    names_file: true
+
+  - id: u12
+    category: direct
+    question: >-
+      In the host crate, where is the function `run_seated` defined, and which source files call it outside of tests?
+    expect: ["host/src/run.rs", "motherd/src/main.rs"]
+    files:
+      - host/src/run.rs
+      - motherd/src/main.rs
+    names_file: false
+
+  - id: u13
+    category: direct
+    question: >-
+      In the candle-nn crate, where is the function `freeze_dense` defined, and which source files call it outside of tests?
+    expect: ["dense_block.rs", "dense_span.rs"]
+    files:
+      - candle-nn/src/kv_cache/chunked/region_pool/dense_block.rs
+      - candle-transformers/src/models/dense_span.rs
+    names_file: false
+
+  - id: u14
+    category: direct
+    question: >-
+      In the web crate, where is the function `on_failure` defined, and which source files call it outside of tests?
+    expect: ["health.rs", "proxy.rs"]
+    files:
+      - web/src/health.rs
+      - web/src/proxy.rs
+    names_file: false
+
+  - id: u15
+    category: direct
+    question: >-
+      In the candle-conversation crate, where is the function `last_selected_in` defined, and which source files call it outside of tests?
+    expect: ["live_state.rs", "belief_gallery.rs"]
+    files:
+      - candle-conversation/src/substrate/live_state.rs
+      - candle-conversation/src/projection/resolver/belief_gallery.rs
+    names_file: false
+
+  - id: u16
+    category: direct
+    question: >-
+      In the candle-core crate, where is the function `from_host_mapped` defined, and which source files call it outside of tests?
+    expect: ["storage_io.rs", "qtensor.rs"]
+    files:
+      - candle-core/src/quantized/cuda/storage_io.rs
+      - candle-core/src/quantized/qtensor.rs
+    names_file: false
+
+  - id: u17
+    category: direct
+    question: >-
+      In the candle-core crate, where is the function `to_cpu_storage_scalar` defined, and which source files call it outside of tests?
+    expect: ["host_transfer.rs", "tensor/readback.rs"]
+    files:
+      - candle-core/src/cuda_backend/host_transfer.rs
+      - candle-core/src/tensor/readback.rs
+    names_file: false
+
+  - id: u18
+    category: direct
+    question: >-
+      In the candle-conversation crate, where is the function `apply_tree_metadata_payload` defined, and which source files call it outside of tests?
+    expect: ["apply_records.rs", "substrate/loading.rs", "substrate/registry.rs"]
+    files:
+      - candle-conversation/src/substrate/apply_records.rs
+      - candle-conversation/src/substrate/loading.rs
+      - candle-conversation/src/substrate/registry.rs
+    names_file: false
+
+  - id: u19
+    category: direct
+    question: >-
+      In the candle-transformers crate, where is the function `two_stage_select_causal` defined, and which source files call it outside of tests?
+    expect: ["gallery/mod.rs", "kernel_attention.rs"]
+    files:
+      - candle-transformers/src/models/latent_moe/gallery/mod.rs
+      - candle-transformers/src/models/latent_moe/kernel_attention.rs
+    names_file: false
+
+  - id: u20
+    category: direct
+    question: >-
+      In the candle-transformers crate, where is the function `build_based` defined, and which source files call it outside of tests?
+    expect: ["synthetic.rs", "latent_moe/bench.rs"]
+    files:
+      - candle-transformers/src/models/latent_moe/paged/synthetic.rs
+      - candle-transformers/src/models/latent_moe/bench.rs
+    names_file: false
+
+  - id: u21
+    category: direct
+    question: >-
+      In the candle-core crate, where is the function `submit_launches` defined, and which source files call it outside of tests?
+    expect: ["device/stream.rs", "dispatch/launch.rs"]
+    files:
+      - candle-core/src/cuda_backend/device/stream.rs
+      - candle-transformers/src/models/expert_lre/dispatch/launch.rs
+    names_file: true
+
+  - id: u22
+    category: direct
+    question: >-
+      In the candle-transformers crate, where is the function `stored_name` defined, and which source files call it outside of tests?
+    expect: ["ggml_names.rs", "pack_names.rs"]
+    files:
+      - candle-transformers/src/models/mimi/ggml_names.rs
+      - candle-transformers/src/models/mimi/pack_names.rs
+    names_file: false
+
+  - id: u23
+    category: direct
+    question: >-
+      In the candle-conversation crate, where is the function `belief_gallery` defined, and which source files call it outside of tests?
+    expect: ["belief_gallery.rs", "belief_collections.rs"]
+    files:
+      - candle-conversation/src/projection/resolver/belief_gallery.rs
+      - candle-conversation/src/projection/resolver/belief_collections.rs
+    names_file: true
+
+  - id: u24
+    category: direct
+    question: >-
+      In the zend crate, where is the function `calibration_frame` defined, and which source files call it outside of tests?
+    expect: ["tools/catalog.rs", "load/startup.rs"]
+    files:
+      - zend/src/tools/catalog.rs
+      - zend/src/session/load/startup.rs
+    names_file: false
+
+  - id: u25
+    category: direct
+    question: >-
+      In the candle-transformers crate, where is the function `load_adapter` defined, and which source files call it outside of tests?
+    expect: ["batched/mod.rs", "load_arch.rs"]
+    files:
+      - candle-transformers/src/models/qwen35/batched/mod.rs
+      - candle-conversation/src/models/builder/load_arch.rs
+    names_file: false
+
+  - id: u26
+    category: direct
+    question: >-
+      In the candle-transformers crate, where is the function `with_majority_pass_threshold` defined, and which source files call it outside of tests?
+    expect: ["utils/params.rs", "quantized_qwen2.rs"]
+    files:
+      - candle-transformers/src/models/batch_test/utils/params.rs
+      - candle-transformers/src/models/quantized_qwen2.rs
+    names_file: false
+
+  - id: u27
+    category: direct
+    question: >-
+      In the cluster crate, where is the function `gateway_proof` defined, and which source files call it outside of tests?
+    expect: ["proof.rs", "gateway.rs"]
+    files:
+      - cluster/src/handshake/proof.rs
+      - cluster/src/handshake/gateway.rs
+    names_file: true
+
+  - id: u28
+    category: direct
+    question: >-
+      In the candle-core crate, where is the function `snapshot_launch` defined, and which source files call it outside of tests?
+    expect: ["host_probe.rs", "device/backend_device.rs"]
+    files:
+      - candle-core/src/vram/host_probe.rs
+      - candle-core/src/cuda_backend/device/backend_device.rs
+    names_file: false
+
+  - id: u29
+    category: direct
+    question: >-
+      In the candle-transformers crate, where is the function `solve_unit_lower` defined, and which source files call it outside of tests?
+    expect: ["cuda/prefill.rs", "recurrence.rs"]
+    files:
+      - candle-transformers/src/models/delta_net/cuda/prefill.rs
+      - candle-transformers/src/models/delta_net/mix/recurrence.rs
+    names_file: false
+
+  - id: u30
+    category: direct
+    question: >-
+      In the zend crate, where is the function `fold_failed` defined, and which source files call it outside of tests?
+    expect: ["src/journal/state.rs", "session/journaling.rs"]
+    files:
+      - zend/src/journal/state.rs
+      - zend/src/session/journaling.rs
+    names_file: false
+
+  - id: u31
+    category: direct
+    question: >-
+      In the candle-transformers crate, where is the function `with_pinned` defined, and which source files call it outside of tests?
+    expect: ["selection_strata.rs", "engine_asks.rs"]
+    files:
+      - candle-transformers/src/models/selection_strata.rs
+      - zend/src/engine_asks.rs
+    names_file: false
+
+  - id: u32
+    category: direct
+    question: >-
+      In the zend crate, where is the function `status_of_journal` defined, and which source files call it outside of tests?
+    expect: ["journals/mod.rs", "journals/write.rs"]
+    files:
+      - zend/src/api/journals/mod.rs
+      - zend/src/api/journals/write.rs
+    names_file: false
+
+  - id: u33
+    category: direct
+    question: >-
+      In the cluster crate, where is the function `catch_up_now` defined, and which source files call it outside of tests?
+    expect: ["replicate/drain.rs", "commands/exec.rs"]
+    files:
+      - cluster/src/replicate/drain.rs
+      - host/src/commands/exec.rs
+    names_file: false
+
+  - id: u34
+    category: direct
+    question: >-
+      In the candle-nn crate, where is the function `ensure_chunked_capacity_batch` defined, and which source files call it outside of tests?
+    expect: ["kv_cache_pair.rs", "fallbacks.rs", "wave_admit.rs"]
+    files:
+      - candle-nn/src/kv_cache/cache/kv_cache_pair.rs
+      - candle-transformers/src/models/batched_layer/fallbacks.rs
+      - candle-transformers/src/models/wave_admit.rs
+    names_file: false
+
+  - id: u35
+    category: direct
+    question: >-
+      In the zend crate, where is the function `ensure_sweeper` defined, and which source files call it outside of tests?
+    expect: ["passthrough.rs", "passthrough_turns.rs"]
+    files:
+      - zend/src/passthrough.rs
+      - zend/src/session/passthrough_turns.rs
+    names_file: false
+
+  - id: u36
+    category: direct
+    question: >-
+      In the host crate, where is the function `ensure_model_pack` defined, and which source files call it outside of tests?
+    expect: ["src/download.rs", "runtime/loader.rs", "session/lifecycle.rs"]
+    files:
+      - host/src/download.rs
+      - npcd/src/engine/runtime/loader.rs
+      - zend/src/session/lifecycle.rs
+    names_file: false
+
+  - id: u37
+    category: direct
+    question: >-
+      In the candle-nn crate, where is the function `region_end` defined, and which source files call it outside of tests?
+    expect: ["span_layout.rs", "chunked/guard.rs"]
+    files:
+      - candle-nn/src/kv_cache/chunked/region_pool/span_layout.rs
+      - candle-nn/src/kv_cache/chunked/guard.rs
+    names_file: false
+
+  - id: u38
+    category: direct
+    question: >-
+      In the web crate, where is the function `install_stored` defined, and which source files call it outside of tests?
+    expect: ["manager.rs", "web/src/server.rs"]
+    files:
+      - web/src/acme/manager.rs
+      - web/src/server.rs
+    names_file: false
+
+  - id: u39
+    category: direct
+    question: >-
+      In the zend crate, where is the function `ends_inside_a_call` defined, and which source files call it outside of tests?
+    expect: ["tool_round.rs", "stream_turn.rs"]
+    files:
+      - zend/src/tool_round.rs
+      - zend/src/session/inference_stream/stream_turn.rs
+    names_file: false
+
+  - id: u40
+    category: direct
+    question: >-
+      In the candle-nn crate, where is the function `per_head_table_buf` defined, and which source files call it outside of tests?
+    expect: ["paged_inputs.rs", "sampled_selection/sampler.rs", "sampled_selection/workflow.rs"]
+    files:
+      - candle-nn/src/kv_cache/chunked/sampled_selection/gpu/paged_inputs.rs
+      - candle-nn/src/kv_cache/chunked/sampled_selection/sampler.rs
+      - candle-nn/src/kv_cache/chunked/sampled_selection/workflow.rs
+    names_file: false
+
+  - id: u41
+    category: direct
+    question: >-
+      In the web crate, where is the function `record_account` defined, and which source files call it outside of tests?
+    expect: ["acme/ledger.rs", "manager.rs"]
+    files:
+      - web/src/acme/ledger.rs
+      - web/src/acme/manager.rs
+    names_file: false
+
+  - id: u42
+    category: direct
+    question: >-
+      In the zend crate, where is the function `render_journal` defined, and which source files call it outside of tests?
+    expect: ["mcp/threads.rs", "tools/attach.rs", "journal_read.rs"]
+    files:
+      - zend/src/mcp/threads.rs
+      - zend/src/mcp/tools/attach.rs
+      - zend/src/mcp/tools/journal_read.rs
+    names_file: false
+
+  - id: u43
+    category: direct
+    question: >-
+      In the zend crate, where is the function `compare_turns` defined, and which source files call it outside of tests?
+    expect: ["session/replay.rs", "session/diag.rs", "session/restore.rs"]
+    files:
+      - zend/src/session/replay.rs
+      - zend/src/session/diag.rs
+      - zend/src/session/restore.rs
+    names_file: false
+
+  - id: u44
+    category: direct
+    question: >-
+      In the zend-vfs crate, where is the function `is_repository_program` defined, and which source files call it outside of tests?
+    expect: ["sandbox/command.rs", "sandbox/policy.rs", "sandbox/process.rs"]
+    files:
+      - zend-vfs/src/sandbox/command.rs
+      - zend-vfs/src/sandbox/policy.rs
+      - zend-vfs/src/sandbox/process.rs
+    names_file: false
+
+  - id: u45
+    category: direct
+    question: >-
+      In the candle-nn crate, where is the function `gumbel_softmax` defined, and which source files call it outside of tests?
+    expect: ["candle-nn/src/sampling.rs", "generation/mod.rs"]
+    files:
+      - candle-nn/src/sampling.rs
+      - candle-transformers/src/generation/mod.rs
+    names_file: false
+
+  - id: u46
+    category: direct
+    question: >-
+      In the web crate, where is the function `stamp_served_by` defined, and which source files call it outside of tests?
+    expect: ["web/src/cluster/mod.rs", "host/src/server.rs", "web/src/server.rs"]
+    files:
+      - web/src/cluster/mod.rs
+      - host/src/server.rs
+      - web/src/server.rs
+    names_file: false
+
+  - id: u47
+    category: direct
+    question: >-
+      In the zend-tools crate, where is the function `insert_tls` defined, and which source files call it outside of tests?
+    expect: ["sessions.rs", "tls_session/open.rs"]
+    files:
+      - zend-tools/src/state/sessions.rs
+      - zend-tools/src/tools/tls_session/open.rs
+    names_file: false
+
+  - id: u48
+    category: direct
+    question: >-
+      In the candle-nn crate, where is the function `sample_error_surface_cpu` defined, and which source files call it outside of tests?
+    expect: ["cpu.rs", "sampled_selection/sampler.rs"]
+    files:
+      - candle-nn/src/kv_cache/chunked/sampled_selection/cpu.rs
+      - candle-nn/src/kv_cache/chunked/sampled_selection/sampler.rs
+    names_file: false
+
+  - id: u49
+    category: direct
+    question: >-
+      In the web crate, where is the function `first_image` defined, and which source files call it outside of tests?
+    expect: ["tokera/page.rs", "blog.rs"]
+    files:
+      - web/src/site/tokera/page.rs
+      - web/src/site/tokera/blog.rs
+    names_file: false
+
+  - id: u50
+    category: direct
+    question: >-
+      In the zend-tools crate, where is the function `http_client_builder` defined, and which source files call it outside of tests?
+    expect: ["net.rs", "public_fetch/client.rs", "http_session/open.rs"]
+    files:
+      - zend-tools/src/net.rs
+      - zend-tools/src/public_fetch/client.rs
+      - zend-tools/src/tools/http_session/open.rs
+    names_file: true
+
+  - id: u51
+    category: direct
+    question: >-
+      In the host crate, where is the function `from_member` defined, and which source files call it outside of tests?
+    expect: ["up.rs", "authority/routes.rs", "authorize/route.rs", "worker_continue.rs"]
+    files:
+      - host/src/cluster/up.rs
+      - npcd/src/authority/routes.rs
+      - npcd/src/authorize/route.rs
+      - zend/src/api/worker_continue.rs
+    names_file: false
+
+  - id: u52
+    category: direct
+    question: >-
+      In the zend crate, where is the function `proves_the_build` defined, and which source files call it outside of tests?
+    expect: ["zend/src/loading.rs", "zend/src/tenant.rs"]
+    files:
+      - zend/src/loading.rs
+      - zend/src/tenant.rs
+    names_file: false
+
+  - id: u53
+    category: direct
+    question: >-
+      In the candle-nn crate, where is the function `quantize_sealed` defined, and which source files call it outside of tests?
+    expect: ["cycle.rs", "batched_inference/gap.rs"]
+    files:
+      - candle-nn/src/kv_cache/chunked/gap/cycle.rs
+      - candle-transformers/src/models/batched_inference/gap.rs
+    names_file: false
+
+  - id: u54
+    category: direct
+    question: >-
+      In the zend-tools crate, where is the function `with_journals` defined, and which source files call it outside of tests?
+    expect: ["zend-tools/src/context.rs", "beyond.rs", "tool_host.rs"]
+    files:
+      - zend-tools/src/context.rs
+      - npcd/src/authority/beyond.rs
+      - zend/src/tools/tool_host.rs
+    names_file: false
+
+  - id: u55
+    category: direct
+    question: >-
+      In the zend-vfs crate, where is the function `changed_paths` defined, and which source files call it outside of tests?
+    expect: ["vfs/session.rs", "drafts/mod.rs", "opstore/mod.rs", "retrieval_scope.rs"]
+    files:
+      - zend-vfs/src/vfs/session.rs
+      - npcd/src/drafts/mod.rs
+      - npcd/src/opstore/mod.rs
+      - zend/src/retrieval_scope.rs
+    names_file: false
+
+  - id: u56
+    category: direct
+    question: >-
+      In the cluster crate, where is the function `member_host` defined, and which source files call it outside of tests?
+    expect: ["hub/members.rs", "merge_ws.rs"]
+    files:
+      - cluster/src/gateway/hub/members.rs
+      - web/src/cluster/merge_ws.rs
+    names_file: false
+
+  - id: u57
+    category: direct
+    question: >-
+      In the web crate, where is the function `is_resuming` defined, and which source files call it outside of tests?
+    expect: ["src/log_file.rs", "src/process.rs"]
+    files:
+      - web/src/log_file.rs
+      - host/src/process.rs
+    names_file: false
+
+  - id: u58
+    category: direct
+    question: >-
+      In the zend-tools crate, where is the function `sqlite_open` defined, and which source files call it outside of tests?
+    expect: ["zend-tools/src/disk.rs", "sql_session/open.rs"]
+    files:
+      - zend-tools/src/disk.rs
+      - zend-tools/src/tools/sql_session/open.rs
+    names_file: false
+
+  - id: u59
+    category: direct
+    question: >-
+      In the cluster crate, where is the function `owner_path` defined, and which source files call it outside of tests?
+    expect: ["src/dispatch/mod.rs", "route_table.rs", "authority/routes.rs"]
+    files:
+      - cluster/src/dispatch/mod.rs
+      - npcd/src/api/route_table.rs
+      - npcd/src/authority/routes.rs
+    names_file: false
+
+  - id: u60
+    category: direct
+    question: >-
+      In the web crate, where is the function `order_site` defined, and which source files call it outside of tests?
+    expect: ["acme/order.rs", "manager.rs"]
+    files:
+      - web/src/acme/order.rs
+      - web/src/acme/manager.rs
+    names_file: false
+
+  - id: u61
+    category: direct
+    question: >-
+      In the zend-tools crate, where is the function `for_workspace` defined, and which source files call it outside of tests?
+    expect: ["sandboxes/mod.rs", "tool_host.rs"]
+    files:
+      - zend-tools/src/sandboxes/mod.rs
+      - zend/src/tools/tool_host.rs
+    names_file: false
+
+  - id: u62
+    category: direct
+    question: >-
+      In the zend-tools crate, where is the function `extract_ip` defined, and which source files call it outside of tests?
+    expect: ["network_diag/mod.rs", "trace_route.rs"]
+    files:
+      - zend-tools/src/tools/network_diag/mod.rs
+      - zend-tools/src/tools/network_diag/trace_route.rs
+    names_file: false
+
+  - id: u63
+    category: direct
+    question: >-
+      In the zend-tools crate, where is the function `is_private_url` defined, and which source files call it outside of tests?
+    expect: ["public_fetch/address.rs", "public_fetch/client.rs", "http_session/request.rs"]
+    files:
+      - zend-tools/src/public_fetch/address.rs
+      - zend-tools/src/public_fetch/client.rs
+      - zend-tools/src/tools/http_session/request.rs
+    names_file: false
+
+  - id: u64
+    category: direct
+    question: >-
+      In the web crate, where is the function `origin_form` defined, and which source files call it outside of tests?
+    expect: ["tls/origin.rs", "quic.rs", "tcp.rs"]
+    files:
+      - web/src/tls/origin.rs
+      - web/src/tls/quic.rs
+      - web/src/tls/tcp.rs
+    names_file: true
+
+  - id: u65
+    category: direct
+    question: >-
+      In the zend-tools crate, where is the function `pack_field` defined, and which source files call it outside of tests?
+    expect: ["bytes/mod.rs", "bytes/pack.rs"]
+    files:
+      - zend-tools/src/tools/bytes/mod.rs
+      - zend-tools/src/tools/bytes/pack.rs
+    names_file: false
+
+  - id: u66
+    category: direct
+    question: >-
+      In the cluster crate, where is the function `prune_builds` defined, and which source files call it outside of tests?
+    expect: ["runtime/commands.rs", "commands/exec.rs"]
+    files:
+      - cluster/src/upgrade/runtime/commands.rs
+      - host/src/commands/exec.rs
+    names_file: false
+
+  - id: u67
+    category: direct
+    question: >-
+      In the zend-vfs crate, where is the function `push_timed` defined, and which source files call it outside of tests?
+    expect: ["file_changes.rs", "vfs/snapshot.rs"]
+    files:
+      - zend-vfs/src/file_changes.rs
+      - zend-vfs/src/vfs/snapshot.rs
+    names_file: false
+
+  - id: u68
+    category: direct
+    question: >-
+      In the host crate, where is the function `on_applied` defined, and which source files call it outside of tests?
+    expect: ["cluster/store.rs", "src/handover.rs"]
+    files:
+      - host/src/cluster/store.rs
+      - zend/src/handover.rs
+    names_file: false
+
+  - id: u69
+    category: direct
+    question: >-
+      In the host crate, where is the function `host_used_mib` defined, and which source files call it outside of tests?
+    expect: ["telemetry/sample.rs", "telemetry/ring.rs"]
+    files:
+      - host/src/telemetry/sample.rs
+      - host/src/telemetry/ring.rs
+    names_file: false
+
+  - id: u70
+    category: direct
+    question: >-
+      In the cluster crate, where is the function `file_sha256` defined, and which source files call it outside of tests?
+    expect: ["sum.rs", "artifacts.rs", "upgrade/parts.rs", "swap.rs"]
+    files:
+      - cluster/src/upgrade/sum.rs
+      - cluster/src/upgrade/artifacts.rs
+      - cluster/src/upgrade/parts.rs
+      - cluster/src/upgrade/swap.rs
+    names_file: false
+
+  - id: u71
+    category: direct
+    question: >-
+      In the zend-vfs crate, where is the function `ls_remote_here` defined, and which source files call it outside of tests?
+    expect: ["ls_remote.rs", "src/jobs.rs", "remote/fetcher.rs"]
+    files:
+      - zend-vfs/src/remote/ls_remote.rs
+      - agent/src/jobs.rs
+      - zend-vfs/src/remote/fetcher.rs
+    names_file: true
+
+  - id: u72
+    category: direct
+    question: >-
+      In the cluster crate, where is the function `write_plan` defined, and which source files call it outside of tests?
+    expect: ["upgrade/watchdog.rs", "upgrade/handoff.rs"]
+    files:
+      - cluster/src/upgrade/watchdog.rs
+      - cluster/src/upgrade/handoff.rs
+    names_file: false
+
+  - id: u73
+    category: direct
+    question: >-
+      In the cluster crate, where is the function `headers_done` defined, and which source files call it outside of tests?
+    expect: ["replicate/catchup.rs", "receive.rs"]
+    files:
+      - cluster/src/replicate/catchup.rs
+      - cluster/src/replicate/receive.rs
+    names_file: false
+
+  - id: u74
+    category: direct
+    question: >-
+      In the zend-vfs crate, where is the function `read_committed_all` defined, and which source files call it outside of tests?
+    expect: ["execution.rs", "checkout/capture.rs", "materialize.rs"]
+    files:
+      - zend-vfs/src/execution.rs
+      - zend-vfs/src/checkout/capture.rs
+      - zend-vfs/src/checkout/materialize.rs
+    names_file: false
+
+  - id: u75
+    category: direct
+    question: >-
+      In the host crate, where is the function `init_logging` defined, and which source files call it outside of tests?
+    expect: ["src/process.rs", "host/src/run.rs"]
+    files:
+      - host/src/process.rs
+      - host/src/run.rs
+    names_file: false
+
+  - id: u76
+    category: direct
+    question: >-
+      In the host crate, where is the function `wave_series` defined, and which source files call it outside of tests?
+    expect: ["waves.rs", "endpoints/telemetry.rs"]
+    files:
+      - host/src/endpoints/waves.rs
+      - host/src/endpoints/telemetry.rs
+    names_file: false
+
+  - id: u77
+    category: direct
+    question: >-
+      In the zend-vfs crate, where is the function `has_object` defined, and which source files call it outside of tests?
+    expect: ["remote/packs.rs", "src/import.rs", "src/publish.rs", "substrate-git/src/store.rs"]
+    files:
+      - zend-vfs/src/remote/packs.rs
+      - substrate-git/src/import.rs
+      - substrate-git/src/publish.rs
+      - substrate-git/src/store.rs
+    names_file: false
+
+  - id: u78
+    category: direct
+    question: >-
+      In the host crate, where is the function `nest_self_authenticating` defined, and which source files call it outside of tests?
+    expect: ["host/src/guard.rs", "routes_and_sinks.rs"]
+    files:
+      - host/src/guard.rs
+      - npcd/src/tenant/routes_and_sinks.rs
+    names_file: false
+
+  - id: u79
+    category: direct
+    question: >-
+      In the zend-vfs crate, where is the function `set_remote_url` defined, and which source files call it outside of tests?
+    expect: ["manage.rs", "substrate-git/src/store.rs"]
+    files:
+      - zend-vfs/src/remote/manage.rs
+      - substrate-git/src/store.rs
+    names_file: false
+
+  - id: u80
+    category: direct
+    question: >-
+      In the zend-vfs crate, where is the function `diff_worktree` defined, and which source files call it outside of tests?
+    expect: ["read/diff.rs", "read/patch.rs"]
+    files:
+      - zend-vfs/src/read/diff.rs
+      - zend-vfs/src/read/patch.rs
+    names_file: false
+

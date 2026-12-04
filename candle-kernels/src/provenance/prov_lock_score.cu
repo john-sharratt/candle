@@ -410,8 +410,10 @@ __global__ void __launch_bounds__(LS_SCORE_THREADS, 1) prov_ls_score_kernel(
     unsigned int *__restrict__ out_score)   // [question][section]
 {
 #if BDP2_DEVICE_OK && defined(__CUDA_ARCH__)
-    const int qi = blockIdx.x;
-    const LsSegment seg = segments[blockIdx.y];
+    // Segments on x, whose limit is 2^31 − 1: a pool with its calibration
+    // questions runs to hundreds of thousands, past y's 65,535.
+    const int qi = blockIdx.y;
+    const LsSegment seg = segments[blockIdx.x];
     const LsQuestion qn = questions[qi];
     const int tid = threadIdx.x;
     const int lane = tid & 31;
@@ -716,7 +718,7 @@ extern "C" int run_prov_lock_score(
         err = cudaFuncSetAttribute(prov_ls_score_kernel,
                                    cudaFuncAttributeMaxDynamicSharedMemorySize, (int)dyn);
         if (err == cudaSuccess) {
-            const dim3 grid(n_questions, n_segments);
+            const dim3 grid(n_segments, n_questions);
             prov_ls_score_kernel<<<grid, LS_SCORE_THREADS, dyn, s>>>(
                 page_ptr, page_head, entry_page, entry_slots, n_slots, scale_lut, d_frag,
                 probe_scales, out_sd, d_q, d_seg, n_blocks, n_sections, theta, out_score);

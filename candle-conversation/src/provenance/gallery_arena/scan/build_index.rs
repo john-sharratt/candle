@@ -88,6 +88,8 @@ impl GalleryArena {
         // turns). What the build uploads is held by its own pins until the
         // launch, so nothing it admits is given up under it.
         self.evict_past_keep();
+        // And the turns their readers have let go of, whatever their keep.
+        self.evict_released();
         // What the build cost, and why: the turns it had to upload against the
         // turns already resident.
         let t_build = Instant::now();
