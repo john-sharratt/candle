@@ -1,7 +1,6 @@
 //! The ranking phase (`docs/calibration_ranking.md` §3): every calibrated
 //! section of the knowledge base whose questions hold no standing order is
-//! ranked, kind by kind, in batches between which a shutdown or a newer pass
-//! stops it.
+//! ranked, kind by kind, in batches between which a shutdown stops it.
 //!
 //! **Run on both sides of calibration** (`calibrate_layers`): before, so
 //! every section already calibrated is ranked without waiting for the
@@ -14,8 +13,8 @@ use candle_conversation::projection::GroupSchema;
 use super::*;
 
 /// Sections ranked a call: each call assembles the kind's scans once, so a
-/// batch spreads that over many launches, and a shutdown or a newer pass
-/// waits at most one batch.
+/// batch spreads that over many launches, and a shutdown waits at most one
+/// batch.
 const RANK_BATCH: usize = 32;
 
 impl InferenceState {
@@ -32,9 +31,11 @@ impl InferenceState {
         let scanner = self.engine.group_scanner();
         let (mut sections, mut questions) = (0usize, 0usize);
         let started = Instant::now();
+        // A newer pass asked for is no reason to stop: calibration does not
+        // stop for one either, and every start asks for one.
         for kind in &kinds {
             loop {
-                if crate::ingest_cancel::cancelled() || crate::ingest_worker::preempted() {
+                if crate::ingest_cancel::cancelled() {
                     return;
                 }
                 match scanner.rank_questions(&kinds, kind, RANK_BATCH) {
@@ -56,15 +57,14 @@ impl InferenceState {
                 }
             }
         }
-        if sections > 0 {
-            tracing::info!(
-                target: "zend::calibrate",
-                when,
-                sections,
-                questions,
-                secs = started.elapsed().as_secs(),
-                "calibrations ranked",
-            );
-        }
+        tracing::info!(
+            target: "zend::calibrate",
+            when,
+            kinds = kinds.len(),
+            sections,
+            questions,
+            secs = started.elapsed().as_secs(),
+            "calibrations ranked",
+        );
     }
 }
