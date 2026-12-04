@@ -81,11 +81,11 @@ mod tests {
             .collect();
         let q_rows: Vec<usize> = questions.iter().map(Vec::len).collect();
 
-        let first = arena.lock_scores(&pool, &rows, &q_rows).unwrap();
+        let first = arena.lock_scores(&pool, &rows, &q_rows, THETA).unwrap();
         assert_eq!(first.uploaded_turns, 4, "every turn goes up");
         assert_eq!(first.tokens, 300 + 700 + 41 + 6);
         assert_eq!(first.pages, 10 + 22 + 2 + 1);
-        let again = arena.lock_scores(&pool, &rows, &q_rows).unwrap();
+        let again = arena.lock_scores(&pool, &rows, &q_rows, THETA).unwrap();
         assert_eq!(again.uploaded_turns, 0, "every turn is found resident");
         assert_eq!(
             (&again.sd, &again.scores),
@@ -159,9 +159,9 @@ mod tests {
         let params = qwen4exp::params();
         let long = records(&params, 70_000, 129);
         let rows: Vec<ProbeRows> = long.iter().map(|r| stored_rows(&params, r)).collect();
-        let err = arena.lock_scores(&[], &rows, &[129]).unwrap_err();
+        let err = arena.lock_scores(&[], &rows, &[129], THETA).unwrap_err();
         assert!(err.to_string().contains("129 rows"), "{err}");
-        let err = arena.lock_scores(&[], &rows, &[12]).unwrap_err();
+        let err = arena.lock_scores(&[], &rows, &[12], THETA).unwrap_err();
         assert!(
             err.to_string().contains("129 rows for questions of 12"),
             "{err}"

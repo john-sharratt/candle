@@ -14,14 +14,18 @@ use serde_json::json;
 use crate::battery::{kb_path, read_questions};
 use crate::daemon::Daemon;
 
+/// `settings` — a JSON object of the route's optional settings (`shortlist`,
+/// `cut_tau`, `theta`, `questions_per_section`, …) — over the body: each it
+/// names is sent, the rest left to the member's production.
 pub fn run(
     questions_file: &Path,
     out: &Path,
     max_depth: Option<usize>,
+    settings: Option<&str>,
     daemon: &Daemon,
 ) -> anyhow::Result<()> {
     let questions = read_questions(&[questions_file], usize::MAX)?;
-    let body = json!({
+    let mut body = json!({
         "decode": REPROJECT_MAX_PROBE_TOKENS,
         "max_depth": max_depth,
         "questions": questions
@@ -33,6 +37,13 @@ pub fn run(
             }))
             .collect::<Vec<_>>(),
     });
+    if let Some(s) = settings {
+        let extra: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(s).context("the settings are not a JSON object")?;
+        for (k, v) in extra {
+            body[k] = v;
+        }
+    }
     let mut req = ureq::AgentBuilder::new()
         .build()
         .post(&format!("{}/v1/substrate/zend/selection-probe", daemon.url))

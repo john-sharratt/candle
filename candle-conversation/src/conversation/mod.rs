@@ -294,6 +294,7 @@ use sequence_fork::*;
 mod lock_check;
 mod lock_ranking;
 mod probe_assembly;
+mod probe_calibrations;
 mod probe_lock;
 mod probe_selection;
 mod sequence_history;

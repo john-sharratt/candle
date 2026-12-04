@@ -13,8 +13,8 @@
 use std::ffi::c_void;
 use std::time::Instant;
 
-use candle::cuda_backend::cudarc::driver::{DevicePtr, DevicePtrMut};
-use candle::cuda_backend::{Held, WrapErr};
+use candle::cuda_backend::cudarc::driver::DevicePtr;
+use candle::cuda_backend::Held;
 use candle::{CudaDevice, Device, Result};
 use candle_kernels::provenance::run_bdp_v2_heads;
 
@@ -23,6 +23,7 @@ use super::super::sig_v2::{ProbeRows, SIG_LAYERS};
 use super::batch_ensure::Wanted;
 use super::lock_score::{lock_tables, LockTurn};
 use super::pages::PAGE_TOKENS;
+use super::transient::{read_back, zero, Transient};
 use super::{Ensured, GalleryArena, Holder, Keep};
 use crate::persistence::streams::StreamId;
 
@@ -165,15 +166,20 @@ impl GalleryArena {
         let width = keys.len() * SIG_LAYERS * pool.len() * HEADS;
         let row_stride = (values.len() / keys.len()) as i32;
         let stream = dev.cuda_stream();
-        // SAFETY: zeroed below, before any pass accumulates into them.
-        let mut d_max = unsafe { Held::<u32>::alloc(dev, width)? };
-        let mut d_sum = unsafe { Held::<f32>::alloc(dev, width)? };
+        let max_bytes = width * std::mem::size_of::<u32>();
+        let sum_bytes = width * std::mem::size_of::<f32>();
+        // The accumulators stand in the wave thread's transient tier for the
+        // passes and go with them.
+        let tier = Transient::open(&stream, &[max_bytes, sum_bytes])?;
+        let p_max = tier.carve(max_bytes)?;
+        let p_sum = tier.carve(sum_bytes)?;
         let _eager = dev.pause_capture()?;
         let t_kernel = Instant::now();
         // The accumulators' zero is what every atomic starts from.
-        stream.memset_zeros(&mut *d_max).w()?;
+        // SAFETY: both ranges are this launch's, carved above.
+        unsafe { zero(&stream, p_max, max_bytes)? };
 
-        let run = |mode: i32, temp: f32, d_max: &mut Held<u32>, d_sum: &mut Held<f32>| {
+        let run = |mode: i32, temp: f32| {
             let (p_case, _a) = d_case.device_ptr(&stream);
             let (p_rows, _b) = d_rows.device_ptr(&stream);
             let (p_scales, _c) = d_scales.device_ptr(&stream);
@@ -183,8 +189,6 @@ impl GalleryArena {
             let (p_entry_page, _g) = d_entry_page.device_ptr(&stream);
             let (p_entry_slots, _h) = d_entry_slots.device_ptr(&stream);
             let (p_lut, _i) = d_lut.device_ptr(&stream);
-            let (p_max, _j) = d_max.device_ptr_mut(&stream);
-            let (p_sum, _k) = d_sum.device_ptr_mut(&stream);
             // SAFETY: every array is sized as the launcher's contract states,
             // and every page it names is pinned until the caller unpins. The
             // exp-sum pass reads the max pass's words as `max_in`.
@@ -224,25 +228,27 @@ impl GalleryArena {
                 pool.len()
             )
         };
-        let rc = run(REVMAX, 0.0, &mut d_max, &mut d_sum);
+        let rc = run(REVMAX, 0.0);
         if rc != 0 {
             return fail(rc, "max");
         }
         let mut sums = Vec::with_capacity(temps.len() * width);
         for &temp in temps {
-            stream.memset_zeros(&mut *d_sum).w()?;
-            let rc = run(REVEXP, temp, &mut d_max, &mut d_sum);
+            // SAFETY: the sum range is this launch's; each pass reads it back
+            // before the next zeroes it.
+            unsafe { zero(&stream, p_sum, sum_bytes)? };
+            let rc = run(REVEXP, temp);
             if rc != 0 {
                 return fail(rc, "exp-sum");
             }
-            sums.extend(stream.memcpy_dtov(&*d_sum).w()?);
+            sums.extend(unsafe { read_back::<f32>(&stream, p_sum, width)? });
         }
-        let max: Vec<f32> = stream
-            .memcpy_dtov(&*d_max)
-            .w()?
+        // SAFETY: the max pass wrote every word in stream order.
+        let max: Vec<f32> = unsafe { read_back::<u32>(&stream, p_max, width)? }
             .into_iter()
             .map(ordered_float)
             .collect();
+        drop(tier);
         Ok(ReverseScan {
             max,
             sums,

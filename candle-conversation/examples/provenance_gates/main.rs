@@ -40,6 +40,10 @@
 //! - **Evaluate** (`evaluate`): a dump's production placement checked, each
 //!   answer followed through the phases, and every reading of phases 2 and 3
 //!   over the same data.
+//! - **Sweep** (`sweep <dump> [held-out dump]`): every host-side dial of the
+//!   three phases, each alone and then in every combination, chosen on a
+//!   tuning set and reported on a held-out one, with what each setting reads
+//!   and places.
 //! - **Requantized keys** (`requant`): phase 3 over a dump's kept files with
 //!   the stored keys at L43 and L47 requantized, Q8_0 down to one bit a value.
 //! - **Logits from stored keys** (`qk-bench`): forward attention's logits on
@@ -120,6 +124,7 @@ mod scan_rank;
 mod selection_probe;
 mod sig_params;
 mod summary;
+mod sweep;
 
 use std::path::{Path, PathBuf};
 
@@ -195,8 +200,13 @@ fn main() -> anyhow::Result<()> {
                 )
             })?;
             let questions = Path::new(arg(&args, 2, "the questions file")?);
-            let max_depth = args.get(3).map(|a| a.parse()).transpose()?;
-            selection_probe::run(questions, &dir, max_depth, &daemon)
+            let max_depth = args
+                .get(3)
+                .filter(|a| a.as_str() != "-")
+                .map(|a| a.parse())
+                .transpose()?;
+            let settings = args.get(4).map(String::as_str);
+            selection_probe::run(questions, &dir, max_depth, settings, &daemon)
         }
         "scan-rank" => {
             let daemon = daemon.ok_or_else(|| {
@@ -210,6 +220,13 @@ fn main() -> anyhow::Result<()> {
             scan_rank::run(&dir, questions, group, &cuts, &daemon)
         }
         "evaluate" => evaluate::run(&dir),
+        "sweep" => {
+            let mut dumps = vec![dir.as_path()];
+            if let Some(held) = args.get(2) {
+                dumps.push(Path::new(held));
+            }
+            sweep::run(&dumps)
+        }
         "requant" => {
             let captured = Path::new(arg(&args, 2, "the capture directory")?);
             let workspace = Path::new(arg(&args, 3, "the workspace")?);

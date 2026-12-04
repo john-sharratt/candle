@@ -1,14 +1,14 @@
-//! What production selection places for one question, from its data
-//! ([`super::formulas`] over a [`QuestionDump`]): the shortlist, the files the
-//! cut keeps, their forward order, and the files placed in the budget.
+//! What selection places for one question under a set of [`Dials`], from its
+//! data ([`super::formulas`] over a [`QuestionDump`]): the shortlist, the files
+//! the cut keeps, their forward order, and the files placed in the budget.
 
 use std::collections::BTreeMap;
 
 use super::attn::Attn;
+use super::dials::Dials;
 use super::dump::{Dump, QuestionDump};
 use super::formulas::{
     best_first, cut, file_locks, fill, forward_scores, layer_heads, reverse_scores, standardised,
-    BUDGET, CUT_TAU, FORWARD_LAYERS, FORWARD_TEMP, REVERSE_TEMP, SHORTLIST,
 };
 
 /// One question's placement, every list of files as indices into
@@ -25,13 +25,13 @@ pub struct Placement {
     pub placed: Vec<u32>,
 }
 
-/// Phase 1's shortlist from every pool section's lock, best first.
-pub fn shortlist(dump: &Dump, locks: &[u32]) -> Vec<u32> {
+/// Phase 1's best `n` files from every pool section's lock, best first.
+pub fn shortlist(dump: &Dump, locks: &[u32], n: usize) -> Vec<u32> {
     let section_file: Vec<u32> = dump.sections.iter().map(|s| s.file).collect();
     let files = file_locks(locks, &section_file, dump.files.len());
     best_first(&files)
         .into_iter()
-        .take(SHORTLIST)
+        .take(n)
         .map(|f| f as u32)
         .collect()
 }
@@ -60,19 +60,26 @@ pub fn by_file<'a>(
     out
 }
 
-/// What production places for `q`.
-pub fn place(dump: &Dump, q: &QuestionDump) -> Placement {
-    let shortlist = shortlist(dump, &q.locks);
+/// What selection places for `q` under `dials`. A shortlist longer than the
+/// one the dump was read for reads no phase-2 or phase-3 data for the files
+/// past it.
+pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
+    let nh = dump.n_kv_head as usize;
+    let shortlist = shortlist(dump, &q.locks, dials.shortlist);
     let reverse = by_file(dump, &q.reverse);
     let files: Vec<Vec<&Attn>> = shortlist
         .iter()
         .map(|f| reverse.get(f).cloned().unwrap_or_default())
         .collect();
-    let z = standardised(&reverse_scores(&files, REVERSE_TEMP));
-    let kept: Vec<u32> = cut(&z, CUT_TAU).into_iter().map(|i| shortlist[i]).collect();
+    let reverse_lhs = layer_heads(&dials.reverse_layers, nh);
+    let z = standardised(&reverse_scores(&files, dials.reverse_temp, &reverse_lhs));
+    let kept: Vec<u32> = cut(&z, dials.cut_tau)
+        .into_iter()
+        .map(|i| shortlist[i])
+        .collect();
 
     let forward = by_file(dump, &q.forward);
-    let lhs = layer_heads(&FORWARD_LAYERS, dump.n_kv_head as usize);
+    let lhs = layer_heads(&dials.forward_layers, nh);
     let merged: Vec<Attn> = kept
         .iter()
         .map(|f| {
@@ -88,12 +95,12 @@ pub fn place(dump: &Dump, q: &QuestionDump) -> Placement {
         })
         .collect();
     let refs: Vec<&Attn> = merged.iter().collect();
-    let scores = forward_scores(&refs, FORWARD_TEMP, &lhs);
+    let scores = forward_scores(&refs, dials.forward_temp, &lhs, dials.forward_agg);
     let order: Vec<u32> = best_first(&scores).into_iter().map(|i| kept[i]).collect();
     let all_tokens = file_tokens(dump);
     let tokens: Vec<usize> = order.iter().map(|&f| all_tokens[f as usize]).collect();
     let ranks: Vec<usize> = (0..order.len()).collect();
-    let placed = fill(&ranks, &tokens, usize::MAX, BUDGET)
+    let placed = fill(&ranks, &tokens, usize::MAX, dials.budget)
         .into_iter()
         .map(|i| order[i])
         .collect();
@@ -176,7 +183,7 @@ mod tests {
             forward: (0..6).map(|s| fwd(s, s as f32 % 3.0)).collect(),
             placed: Vec::new(),
         };
-        let p = place(&dump, &q);
+        let p = place(&dump, &q, &Dials::production());
         assert_eq!(p.shortlist, vec![1, 2, 0, 3, 4, 5]);
         assert_eq!(p.kept, vec![1, 2]);
         assert_eq!(p.order, vec![2, 1]);

@@ -1,15 +1,57 @@
 //! Answers `POST /v1/substrate/zend/selection-probe`: the base conversation's
 //! probe captures each question, and the engine runs it through the three
-//! phases of selection (`candle_conversation::ProbeCtx::selection_probe`).
+//! phases of selection (`candle_conversation::ProbeCtx::selection_probe`)
+//! under the settings the request names over production's.
 
 use super::*;
 use crate::api::selection_probe::{SelectionAnswer, SelectionProbeReq, SelectionTimingsView};
+use candle_conversation::provenance::sig_v2::lock_score::THETA;
+use candle_conversation::provenance::three_phase::dials::Dials;
+use candle_conversation::provenance::three_phase::readings::Agg;
 use candle_conversation::{SelectionOptions, SelectionQuestion};
+
+/// The settings `req` asks to place under: production's, each one it names
+/// replaced.
+pub fn requested_dials(req: &SelectionProbeReq) -> Dials {
+    let mut d = Dials::production();
+    if let Some(v) = req.shortlist {
+        d.shortlist = v;
+    }
+    if let Some(v) = req.reverse_temp {
+        d.reverse_temp = v;
+    }
+    if let Some(v) = &req.reverse_layers {
+        d.reverse_layers = v.clone();
+    }
+    if let Some(v) = req.cut_tau {
+        d.cut_tau = v;
+    }
+    if let Some(v) = req.forward_temp {
+        d.forward_temp = v;
+    }
+    if let Some(v) = req.forward_top {
+        d.forward_agg = match v {
+            0 => Agg::Mean,
+            k => Agg::Top(k),
+        };
+    }
+    if let Some(v) = req.budget {
+        d.budget = v;
+    }
+    d
+}
 
 impl ZendSession {
     /// `None` until the model is loaded; a failed probe answers its error.
     pub fn substrate_selection_probe(&self, req: SelectionProbeReq) -> Option<SelectionAnswer> {
         let state = self.inference.load_full()?;
+        let opts = SelectionOptions {
+            decode: req.decode.max(1),
+            max_depth: req.max_depth,
+            dials: requested_dials(&req),
+            theta: req.theta.unwrap_or(THETA),
+            questions_per_section: req.questions_per_section,
+        };
         let questions: Vec<SelectionQuestion> = req
             .questions
             .into_iter()
@@ -19,10 +61,6 @@ impl ZendSession {
                 answers: q.answers,
             })
             .collect();
-        let opts = SelectionOptions {
-            decode: req.decode.max(1),
-            max_depth: req.max_depth,
-        };
         let ctx = { state.base_conv.probe_ctx() };
         Some(match ctx.selection_probe(&questions, opts) {
             Ok(report) => {
@@ -41,6 +79,8 @@ impl ZendSession {
                         k_written: t.k_written,
                         sections: t.sections,
                         tokens: t.tokens,
+                        calibrations: t.calibrations,
+                        gallery_bytes: t.gallery_bytes,
                     },
                 }
             }
@@ -49,5 +89,26 @@ impl ZendSession {
                 SelectionAnswer::Failed(format!("{e:#}"))
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A request places under production's settings, each one it names
+    /// replaced.**
+    #[test]
+    fn a_request_replaces_only_the_settings_it_names() {
+        let req: SelectionProbeReq =
+            serde_json::from_str(r#"{"questions": [], "cut_tau": 0.5, "forward_top": 3}"#).unwrap();
+        let d = requested_dials(&req);
+        let p = Dials::production();
+        assert_eq!(d.cut_tau, 0.5);
+        assert_eq!(d.forward_agg, Agg::Top(3));
+        assert_eq!(
+            (d.shortlist, d.reverse_temp, d.forward_temp, d.budget),
+            (p.shortlist, p.reverse_temp, p.forward_temp, p.budget)
+        );
     }
 }

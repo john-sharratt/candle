@@ -33,6 +33,7 @@ use std::time::Instant;
 use rayon::prelude::*;
 
 use super::lock_ranking::{kb_depth, kb_file_path};
+use super::probe_calibrations::fold_calibrations;
 use super::*;
 use crate::persistence::streams::StreamDecl;
 use crate::provenance::gallery_arena::{
@@ -41,6 +42,7 @@ use crate::provenance::gallery_arena::{
 use crate::provenance::sig_v2::{active_params, live_rows, stored_probe, SigParams, SIG_LAYERS};
 use crate::provenance::three_phase::attn::TEMPS;
 use crate::provenance::three_phase::card::pair_attn;
+use crate::provenance::three_phase::dials::Dials;
 use crate::provenance::three_phase::dump::{Dump, PoolSection, QuestionDump, SectionAttn};
 use crate::provenance::three_phase::formulas::FORWARD_LAYERS;
 use crate::provenance::three_phase::forward::{chunks_per_layer, layer_chunks, layer_queries};
@@ -60,12 +62,25 @@ pub struct SelectionQuestion {
 }
 
 /// How a selection probe runs.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct SelectionOptions {
     /// Tokens of the answer decoded after each captured question.
     pub decode: usize,
     /// Pool only the files no deeper than this below their repository.
     pub max_depth: Option<usize>,
+    /// The settings placement is computed under; its shortlist is also how
+    /// many files' sections phases 2 and 3 read, so an offline reading of the
+    /// dump can take any shortlist up to it.
+    pub dials: Dials,
+    /// Phase 1's run threshold, in levels (`sig_v2::lock_score::THETA` in
+    /// production).
+    pub theta: i32,
+    /// The calibration questions phase 1 locks beside each section's content
+    /// (`docs/calibration_ranking.md` §5): none when absent, as production
+    /// runs; every one at 0; a ranked section's best `k` at `k`, an unranked
+    /// section's every one. A section's lock is then the best of its
+    /// content's and its kept questions'.
+    pub questions_per_section: Option<usize>,
 }
 
 /// What each step cost, in milliseconds, and how much it read.
@@ -87,6 +102,10 @@ pub struct SelectionTimings {
     /// Sections phases 2 and 3 read: every section of every shortlisted file.
     pub sections: usize,
     pub tokens: usize,
+    /// Calibration questions phase 1 locked beside the content.
+    pub calibrations: usize,
+    /// The gallery's resident bytes after phase 1.
+    pub gallery_bytes: u64,
 }
 
 /// A selection probe's answer: the data, what production placed for each
@@ -238,6 +257,13 @@ impl ProbeCtx {
                 })
                 .unzip()
         };
+        // Phase 1's calibration entries: each kept question of each section,
+        // and the pool section it is.
+        let (cal_pool, cal_owner) = match opts.questions_per_section {
+            None => (Vec::new(), Vec::new()),
+            Some(k) => self.calibration_entries(&pool, k),
+        };
+        timings.calibrations = cal_pool.len();
         let files: Vec<String> = paths
             .iter()
             .cloned()
@@ -259,10 +285,13 @@ impl ProbeCtx {
             .collect();
         timings.pool_ms = t.elapsed().as_secs_f64() * 1e3;
 
-        // Phase 1: every section's lock, launches of as many questions as fit.
+        // Phase 1: every section's lock — the best of its content's and its
+        // kept questions' — launches of as many questions as fit.
         let t = Instant::now();
         let mut locks: Vec<Vec<u32>> = Vec::with_capacity(caps.len());
         let counts: Vec<usize> = caps.iter().map(|c| c.n).collect();
+        let lock_pool: Vec<HeldLockTurn> = pool.iter().chain(&cal_pool).cloned().collect();
+        let n_lock = lock_pool.len();
         for batch in launches(&counts, LOCK_LAUNCH_ROWS) {
             let rows: Vec<ProbeRows> = caps[batch.clone()]
                 .iter()
@@ -271,17 +300,20 @@ impl ProbeCtx {
             let (tx, rx) = flume::bounded(1);
             self.scheduler_tx
                 .send(SchedulerRequest::ArenaLockScore {
-                    pool: pool.clone(),
+                    pool: lock_pool.clone(),
                     rows,
                     q_rows: counts[batch.clone()].to_vec(),
+                    theta: opts.theta,
                     response_tx: tx,
                 })
                 .map_err(|_| ConversationError::SchedulerGone)?;
             let scores = replied(&rx)
                 .map_err(|_| ConversationError::SchedulerGone)?
                 .map_err(fail)?;
+            timings.gallery_bytes = scores.gallery_bytes;
             for k in 0..batch.len() {
-                locks.push(scores.scores[k * pool.len()..(k + 1) * pool.len()].to_vec());
+                let row = &scores.scores[k * n_lock..(k + 1) * n_lock];
+                locks.push(fold_calibrations(row, pool.len(), &cal_owner));
             }
         }
         timings.lock_ms = t.elapsed().as_secs_f64() * 1e3;
@@ -301,7 +333,7 @@ impl ProbeCtx {
         let read_by: Vec<Vec<usize>> = locks
             .iter()
             .map(|l| {
-                shortlist(&dump, l)
+                shortlist(&dump, l, opts.dials.shortlist)
                     .iter()
                     .flat_map(|f| by_file[f].iter().copied())
                     .collect()
@@ -498,7 +530,11 @@ impl ProbeCtx {
                 placed: Vec::new(),
             });
         }
-        let placements: Vec<Placement> = dump.questions.iter().map(|q| place(&dump, q)).collect();
+        let placements: Vec<Placement> = dump
+            .questions
+            .iter()
+            .map(|q| place(&dump, q, &opts.dials))
+            .collect();
         for (q, p) in dump.questions.iter_mut().zip(&placements) {
             q.placed = p.placed.clone();
         }

@@ -11,6 +11,7 @@ use std::path::Path;
 
 use anyhow::Context;
 use candle_conversation::provenance::three_phase::attn::{Attn, TEMPS};
+use candle_conversation::provenance::three_phase::dials::Dials;
 use candle_conversation::provenance::three_phase::dump::{Dump, QuestionDump};
 use candle_conversation::provenance::three_phase::formulas::{
     best_first, file_locks, fill, standardised, BUDGET, CUT_TAU, FORWARD_TEMP,
@@ -121,7 +122,12 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
     );
 
     // Production, again from the data, and each answer through the phases.
-    let placements: Vec<Placement> = dump.questions.iter().map(|q| place(&dump, q)).collect();
+    let production = Dials::production();
+    let placements: Vec<Placement> = dump
+        .questions
+        .iter()
+        .map(|q| place(&dump, q, &production))
+        .collect();
     let differ = dump
         .questions
         .iter()

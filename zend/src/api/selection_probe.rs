@@ -40,6 +40,32 @@ pub struct SelectionProbeReq {
     /// whole knowledge base when absent.
     #[serde(default)]
     pub max_depth: Option<usize>,
+    /// The settings to place under, each absent one production's
+    /// (`three_phase::dials`): a sweep moves them here without moving the
+    /// member's own. `shortlist` is also how many files' sections phases 2 and
+    /// 3 read.
+    #[serde(default)]
+    pub shortlist: Option<usize>,
+    #[serde(default)]
+    pub reverse_temp: Option<usize>,
+    #[serde(default)]
+    pub reverse_layers: Option<Vec<usize>>,
+    #[serde(default)]
+    pub cut_tau: Option<f32>,
+    #[serde(default)]
+    pub forward_temp: Option<usize>,
+    /// Phase 3's mean of the best this many query tokens; 0 the mean of all.
+    #[serde(default)]
+    pub forward_top: Option<usize>,
+    #[serde(default)]
+    pub budget: Option<usize>,
+    /// Phase 1's run threshold, in levels.
+    #[serde(default)]
+    pub theta: Option<i32>,
+    /// The calibration questions phase 1 locks beside each section's
+    /// content: none when absent, every one at 0, a ranked section's best `k`.
+    #[serde(default)]
+    pub questions_per_section: Option<usize>,
 }
 
 /// What each step cost, in milliseconds, and what phases 2 and 3 read.
@@ -56,6 +82,8 @@ pub struct SelectionTimingsView {
     pub k_written: usize,
     pub sections: usize,
     pub tokens: usize,
+    pub calibrations: usize,
+    pub gallery_bytes: u64,
 }
 
 /// A probe's answer, or why there is none.

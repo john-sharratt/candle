@@ -19,6 +19,7 @@
 
 pub mod attn;
 pub mod card;
+pub mod dials;
 pub mod dump;
 pub mod exp_sum;
 pub mod formulas;

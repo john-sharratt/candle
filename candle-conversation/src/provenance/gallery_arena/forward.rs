@@ -12,8 +12,8 @@ use std::collections::HashMap;
 use std::ffi::c_void;
 use std::time::Instant;
 
-use candle::cuda_backend::cudarc::driver::{DevicePtr, DevicePtrMut};
-use candle::cuda_backend::{Held, WrapErr};
+use candle::cuda_backend::cudarc::driver::DevicePtr;
+use candle::cuda_backend::Held;
 use candle::{CudaDevice, Device, Result};
 use candle_kernels::provenance::run_prov_forward_q2k;
 use candle_nn::kv_cache::{claim_arena_slots, SlotTenant};
@@ -24,6 +24,7 @@ use super::lock_score::LockTurn;
 use super::page_io;
 use super::pages::pages_for;
 use super::resident_turn::{PageRun, ResidentTurn};
+use super::transient::{read_back, Transient};
 use super::{GalleryArena, Holder, Keep};
 use crate::persistence::streams::StreamId;
 
@@ -304,9 +305,13 @@ impl GalleryArena {
         let d_seg_pages = Held::from_host(dev, &seg_pages)?;
         let d_seg_tokens = Held::from_host(dev, &seg_tokens)?;
         let width = segs.len() * K_HEADS * FORWARD_QUESTION_ROWS * PARTIAL;
-        // SAFETY: the kernel writes every (segment, head, row) the merge reads.
-        let mut d_out = unsafe { Held::<f32>::alloc(dev, width)? };
+        let out_bytes = width * std::mem::size_of::<f32>();
         let stream = dev.cuda_stream();
+        // The partials stand in the wave thread's transient tier for the launch
+        // and go with it; the kernel writes every (segment, head, row) the
+        // merge reads.
+        let tier = Transient::open(&stream, &[out_bytes])?;
+        let p_out = tier.carve(out_bytes)?;
         let _eager = dev.pause_capture()?;
         let t_kernel = Instant::now();
         let rc = {
@@ -318,7 +323,6 @@ impl GalleryArena {
             let (p_seg_page0, _f) = d_seg_page0.device_ptr(&stream);
             let (p_seg_pages, _g) = d_seg_pages.device_ptr(&stream);
             let (p_seg_tokens, _h) = d_seg_tokens.device_ptr(&stream);
-            let (p_out, _i) = d_out.device_ptr_mut(&stream);
             // SAFETY: every array is sized as the launcher's contract states,
             // and every page it names is pinned until the caller unpins.
             unsafe {
@@ -350,7 +354,9 @@ impl GalleryArena {
                 table.len()
             );
         }
-        let out = stream.memcpy_dtov(&*d_out).w()?;
+        // SAFETY: the launch wrote the partials in stream order.
+        let out = unsafe { read_back::<f32>(&stream, p_out, width)? };
+        drop(tier);
         let kernel_ms = t_kernel.elapsed().as_secs_f64() * 1e3;
         let block = K_HEADS * FORWARD_QUESTION_ROWS * PARTIAL;
         let mut by_pair: Vec<Vec<usize>> = vec![Vec::new(); pairs.len()];

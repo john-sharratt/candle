@@ -26,6 +26,7 @@ use candle::{Device, Tensor};
 use candle_conversation::persistence::SubstratePersistence;
 use candle_conversation::provenance::sig_v2::models::qwen4exp;
 use candle_conversation::provenance::three_phase::attn::{Attn, AttnAcc};
+use candle_conversation::provenance::three_phase::dials::Dials;
 use candle_conversation::provenance::three_phase::dump::Dump;
 use candle_conversation::provenance::three_phase::formulas::{best_first, fill, BUDGET};
 use candle_conversation::provenance::three_phase::forward::cold_view;
@@ -121,7 +122,12 @@ pub fn run(dump_path: &Path, captured: &Path, workspace: &Path) -> anyhow::Resul
     let params = qwen4exp::params();
     let bytes = fs::read(dump_path).with_context(|| format!("reading {}", dump_path.display()))?;
     let dump = Dump::decode(&bytes)?;
-    let placements: Vec<_> = dump.questions.iter().map(|q| place(&dump, q)).collect();
+    let production = Dials::production();
+    let placements: Vec<_> = dump
+        .questions
+        .iter()
+        .map(|q| place(&dump, q, &production))
+        .collect();
     let all_tokens = file_tokens(&dump);
     let kept_paths: HashSet<String> = placements
         .iter()

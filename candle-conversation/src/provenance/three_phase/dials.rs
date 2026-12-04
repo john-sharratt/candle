@@ -1,0 +1,57 @@
+//! The settings the three phases are computed under
+//! (`docs/provenance_selection_v2.md` §9.10): every number the host chooses
+//! after the launches, so one set of launches serves any of them and a
+//! request, a sweep or the production path differ in this value alone.
+
+use super::formulas::{
+    BUDGET, CUT_TAU, FORWARD_LAYERS, FORWARD_TEMP, FORWARD_TOP, REVERSE_LAYERS, REVERSE_TEMP,
+    SHORTLIST,
+};
+use super::readings::Agg;
+
+/// One setting of the three phases' host-side choices.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Dials {
+    /// Files phase 1 keeps a question.
+    pub shortlist: usize,
+    /// Phase 2's temperature, an index into the summaries' temperatures.
+    pub reverse_temp: usize,
+    /// The signed layers phase 2 averages over.
+    pub reverse_layers: Vec<usize>,
+    /// Phase 2's cut, in standard deviations across the shortlist.
+    pub cut_tau: f32,
+    /// Phase 3's temperature, an index into the summaries' temperatures.
+    pub forward_temp: usize,
+    /// The signed layers phase 3 reads; only those the card holds K pages of
+    /// carry data.
+    pub forward_layers: Vec<usize>,
+    /// How phase 3 makes a file's per-query-token values one.
+    pub forward_agg: Agg,
+    /// Tokens the files range places.
+    pub budget: usize,
+}
+
+impl Dials {
+    /// The settings production selection runs under.
+    pub fn production() -> Self {
+        Dials {
+            shortlist: SHORTLIST,
+            reverse_temp: REVERSE_TEMP,
+            reverse_layers: REVERSE_LAYERS.to_vec(),
+            cut_tau: CUT_TAU,
+            forward_temp: FORWARD_TEMP,
+            forward_layers: FORWARD_LAYERS.to_vec(),
+            forward_agg: match FORWARD_TOP {
+                0 => Agg::Mean,
+                k => Agg::Top(k),
+            },
+            budget: BUDGET,
+        }
+    }
+}
+
+impl Default for Dials {
+    fn default() -> Self {
+        Self::production()
+    }
+}

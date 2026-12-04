@@ -17,7 +17,6 @@ use candle::cuda_backend::{Held, WrapErr};
 use candle::{CudaDevice, Device, Result};
 use candle_kernels::provenance::run_prov_lock_score;
 
-use super::super::sig_v2::lock_score::THETA;
 use super::super::sig_v2::scale::decode_scale;
 use super::super::sig_v2::{ProbeRows, SIG_LAYERS};
 use super::super::SigWindow;
@@ -139,13 +138,16 @@ fn probe_buffers(rows: &[ProbeRows]) -> (Vec<i8>, Vec<f32>) {
 
 impl GalleryArena {
     /// Score `questions` — each one's rows, `rows[..]` in question order with
-    /// `q_rows[i]` of them — against every turn of `pool`, the pool made
-    /// resident whole and pinned for the launch.
+    /// `q_rows[i]` of them — against every turn of `pool` with runs at
+    /// `theta` levels (`sig_v2::lock_score::THETA` in production), the pool
+    /// made resident whole
+    /// and pinned for the launch.
     pub fn lock_scores(
         &self,
         pool: &[LockTurn<'_>],
         rows: &[ProbeRows],
         q_rows: &[usize],
+        theta: i32,
     ) -> Result<LockScores> {
         let Device::Cuda(dev) = &self.device else {
             candle::bail!("lock scores require CUDA");
@@ -182,7 +184,7 @@ impl GalleryArena {
         let t_ensure = Instant::now();
         let ensured = self.scan_ensure_all(&wanted)?;
         let ensure_ms = t_ensure.elapsed().as_secs_f64() * 1e3;
-        let scored = self.launch_lock_score(dev, pool, &ensured, rows, q_rows);
+        let scored = self.launch_lock_score(dev, pool, &ensured, rows, q_rows, theta);
         self.unpin_all(&sids);
         let mut scores = scored?;
         scores.ensure_ms = ensure_ms;
@@ -205,6 +207,7 @@ impl GalleryArena {
         ensured: &[Ensured],
         rows: &[ProbeRows],
         q_rows: &[usize],
+        theta: i32,
     ) -> Result<LockScores> {
         let all = self.all_groups();
         if let Some((t, e)) = pool
@@ -275,7 +278,7 @@ impl GalleryArena {
                     t.sec_len.as_ptr(),
                     n_sec as i32,
                     SEG_TOKENS,
-                    THETA,
+                    theta,
                     p_sd as *mut f32,
                     p_score as *mut u32,
                     stream.cu_stream() as *mut c_void,

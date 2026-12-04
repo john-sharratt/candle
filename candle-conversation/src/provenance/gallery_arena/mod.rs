@@ -46,6 +46,7 @@ mod scan_plan;
 pub mod scan_split;
 mod token_stats;
 mod token_votes;
+mod transient;
 mod turn_sigs;
 
 pub use belief_arena::BeliefArena;

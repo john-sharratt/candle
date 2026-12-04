@@ -24,6 +24,7 @@ use crate::persistence::streams::StreamDecl;
 use crate::provenance::gallery_arena::{
     HeldLockTurn, LockScores, LOCK_LAUNCH_ROWS, LOCK_QUESTION_ROWS,
 };
+use crate::provenance::sig_v2::lock_score::THETA;
 use crate::provenance::sig_v2::{active_params, stored_probe, SigRecord, SIG_LAYERS};
 
 /// One question to score, and the files that answer it, as the knowledge base
@@ -201,6 +202,7 @@ impl ProbeCtx {
                     pool: pool.clone(),
                     rows: batch_rows,
                     q_rows,
+                    theta: THETA,
                     response_tx: tx,
                 })
                 .map_err(|_| ConversationError::SchedulerGone)?;

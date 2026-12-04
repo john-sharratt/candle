@@ -24,6 +24,8 @@ use super::readings::{aggregate, token_values, Agg, Kind};
 pub const SHORTLIST: usize = 100;
 /// Phase 2's temperature, ×4 (an index into [`TEMPS`]).
 pub const REVERSE_TEMP: usize = 2;
+/// The signed layers phase 2 averages over: all three.
+pub const REVERSE_LAYERS: [usize; 3] = [0, 1, 2];
 /// Phase 2's cut, in standard deviations across the shortlist.
 pub const CUT_TAU: f32 = 1.0;
 /// Phase 3's temperature, ×8: the best on Q2_K keys (§9.11).
@@ -31,6 +33,9 @@ pub const FORWARD_TEMP: usize = 3;
 /// Phase 3's signed layer, L43 (an index into the signed layers): the one the
 /// card's K pages hold.
 pub const FORWARD_LAYERS: [usize; 1] = [1];
+/// Phase 3's per-query-token values made one by the mean of the largest this
+/// many; 0 is the mean of every one.
+pub const FORWARD_TOP: usize = 0;
 /// Tokens the files range places: what is left of the range's 114,688 past
 /// the seed's half.
 pub const BUDGET: usize = 57_344;
@@ -66,25 +71,25 @@ pub fn densities(section: &Attn, temp: usize, lh: usize) -> Vec<f32> {
         .collect()
 }
 
-/// Each file's reverse score: per layer-head its best section's densities at
-/// `temp` averaged over the keys, then averaged over every layer-head.
+/// Each file's reverse score: per layer-head of `lhs` its best section's
+/// densities at `temp` averaged over the keys, then averaged over `lhs`.
 /// `files[f]` is file `f`'s sections' phase-2 summaries.
-pub fn reverse_scores(files: &[Vec<&Attn>], temp: usize) -> Vec<f32> {
+pub fn reverse_scores(files: &[Vec<&Attn>], temp: usize, lhs: &[usize]) -> Vec<f32> {
     files
         .iter()
         .map(|sections| {
-            let Some(lh) = sections.first().map(|s| s.lh) else {
+            if sections.is_empty() || lhs.is_empty() {
                 return f32::NEG_INFINITY;
-            };
-            (0..lh)
-                .map(|h| {
+            }
+            lhs.iter()
+                .map(|&h| {
                     sections
                         .iter()
                         .map(|s| aggregate(&densities(s, temp, h), Agg::Mean))
                         .fold(f32::NEG_INFINITY, f32::max)
                 })
                 .sum::<f32>()
-                / lh as f32
+                / lhs.len() as f32
         })
         .collect()
 }
@@ -113,12 +118,12 @@ pub fn layer_heads(layers: &[usize], n_kv_head: usize) -> Vec<usize> {
         .collect()
 }
 
-/// Each file's forward score: per key at `temp` over `lhs`, averaged over the
-/// question's tokens. `files` are the files' merged summaries.
-pub fn forward_scores(files: &[&Attn], temp: usize, lhs: &[usize]) -> Vec<f32> {
+/// Each file's forward score: per key at `temp` over `lhs`, made one over the
+/// question's tokens by `agg`. `files` are the files' merged summaries.
+pub fn forward_scores(files: &[&Attn], temp: usize, lhs: &[usize], agg: Agg) -> Vec<f32> {
     token_values(files, Kind::PerKey, temp, lhs)
         .iter()
-        .map(|v| aggregate(v, Agg::Mean))
+        .map(|v| aggregate(v, agg))
         .collect()
 }
 
@@ -180,7 +185,14 @@ mod tests {
     #[test]
     fn a_files_reverse_score_is_its_best_sections() {
         let (a, b) = (section(3, 1.0, 1), section(3, 5.0, 1));
-        assert_eq!(reverse_scores(&[vec![&a, &b]], REVERSE_TEMP), vec![1.25]);
+        assert_eq!(
+            reverse_scores(&[vec![&a, &b]], REVERSE_TEMP, &[0]),
+            vec![1.25]
+        );
+        assert_eq!(
+            reverse_scores(&[Vec::new()], REVERSE_TEMP, &[0]),
+            vec![f32::NEG_INFINITY]
+        );
     }
 
     /// **Standardised scores and the cut**: 1, 2, 3, 6 have mean 3 and spread
