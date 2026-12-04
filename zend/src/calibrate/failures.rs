@@ -5,6 +5,7 @@
 //! `"{marker} {n}"` — which replicates as the record does: a member that
 //! takes the unit over knows how often it failed elsewhere.
 
+use candle_conversation::persistence::identity::wall_ms;
 use candle_conversation::persistence::record::CustomObjectPayload;
 use candle_conversation::projection::Conversation;
 use serde_json::Value;
@@ -22,16 +23,31 @@ pub fn recorded(conversation: &Conversation, unit: &str) -> Option<String> {
     obj.blob.as_str().map(str::to_owned)
 }
 
-/// Every unit's failures: `(unit, "{marker} {n}")`, in unit order.
-pub fn all(conversation: &Conversation) -> Vec<(String, String)> {
+/// One unit's failures as recorded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recorded {
+    pub unit: String,
+    /// `"{marker} {n}"`.
+    pub recorded: String,
+    /// When the count was last written, in milliseconds since the epoch: its
+    /// record's clock reading — what tells the failures of one stretch, such
+    /// as a stall, from the rest.
+    pub written_ms: u64,
+}
+
+/// Every unit's failures, in unit order.
+pub fn all(conversation: &Conversation) -> Vec<Recorded> {
     conversation
         .shared()
         .custom_objects_under(PREFIX)
         .into_iter()
         .filter(|(obj, _)| !obj.ceased)
-        .filter_map(|(obj, _)| {
-            let unit = obj.key.strip_prefix(PREFIX)?.to_string();
-            Some((unit, obj.blob.as_str()?.to_owned()))
+        .filter_map(|(obj, stamp)| {
+            Some(Recorded {
+                unit: obj.key.strip_prefix(PREFIX)?.to_string(),
+                recorded: obj.blob.as_str()?.to_owned(),
+                written_ms: wall_ms(stamp.hlc),
+            })
         })
         .collect()
 }
@@ -96,19 +112,30 @@ mod tests {
             1,
         )
         .unwrap();
+        let listed = all(&conversation);
         assert_eq!(
-            all(&conversation),
+            listed
+                .iter()
+                .map(|r| (r.unit.as_str(), r.recorded.as_str()))
+                .collect::<Vec<_>>(),
             vec![
-                (
-                    "v8:a.rs@1#1-4".to_string(),
-                    "code_reading|ab|v8:a.rs@1#1-4 1".to_string()
-                ),
-                (
-                    "v8:b.rs@2#1-9".to_string(),
-                    "code_reading|cd|v8:b.rs@2#1-9 3".to_string()
-                ),
+                ("v8:a.rs@1#1-4", "code_reading|ab|v8:a.rs@1#1-4 1"),
+                ("v8:b.rs@2#1-9", "code_reading|cd|v8:b.rs@2#1-9 3"),
             ]
         );
+        // Each carries when it was written: the record's clock, which follows
+        // the wall.
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        for r in &listed {
+            assert!(
+                r.written_ms <= now_ms && now_ms - r.written_ms < 60_000,
+                "{r:?} written at {}, now {now_ms}",
+                r.written_ms
+            );
+        }
         clear(&conversation, "v8:b.rs@2#1-9").unwrap();
         assert_eq!(recorded(&conversation, "v8:b.rs@2#1-9"), None);
         assert_eq!(all(&conversation).len(), 1);

@@ -11,9 +11,9 @@
 //! is production's (`scan_file_scans`), its launches paced ([`RankPace`]) so
 //! the wave thread they run on keeps its forwards.
 
-use super::super::belief_members::{assemble_member_scans, section_of};
+use super::super::belief_members::{assemble_member_scans, scan_id, section_of};
 use super::super::files_kinds::kind_records;
-use super::super::question_order::{question_order, standing, QuestionOrder, RankedQuestion};
+use super::super::question_order::{owing_ranks, standing, QuestionOrder, RankedQuestion};
 use super::rank_field::field;
 use super::rank_pace::RankPace;
 use super::*;
@@ -78,49 +78,60 @@ impl Conversation {
                 path_of.insert(key, r.path.as_str());
             }
         }
-        let (scans, owed) = {
+        // The owed sections from their calibration records and stored orders
+        // alone, and galleries only for the batch's field: the kind's ~21,000
+        // galleries, built to find a few hundred owed sections, held the
+        // substrate's read lock 27 s after a restart.
+        let ids: Vec<TimelineId> = members.iter().map(|&(key, _)| scan_id(key)).collect();
+        let (owed, total, competing) = {
             let sub = self.inner.read();
-            let scans = assemble_member_scans(&sub, &members);
-            let owed: Vec<usize> = scans
-                .iter()
-                .enumerate()
-                .filter(|(_, f)| {
-                    f.cal.as_ref().is_some_and(|r| {
-                        !r.sids.is_empty()
-                            && question_order(&sub, f.timeline).is_none_or(|o| !o.covers(&r.sids))
-                    })
+            let owing = owing_ranks(&sub, &ids);
+            let total = owing.len();
+            // A section with no signature window has no content to be found
+            // by, and is left out as the scan leaves it out.
+            let owed: Vec<(usize, Arc<CalRecord>)> = owing
+                .into_iter()
+                .filter(|&(j, _)| {
+                    sub.wide_sig_window(members[j].1)
+                        .is_some_and(|w| !w.is_empty())
                 })
-                .map(|(j, _)| j)
+                .take(limit)
                 .collect();
-            (scans, owed)
+            // The batch's field: its sections and their neighbours, each by
+            // its content alone.
+            let owed_at: Vec<usize> = owed.iter().map(|(j, _)| *j).collect();
+            let field_members: Vec<(SectionKey, StreamId)> = field(&owed_at, members.len(), FIELD)
+                .into_iter()
+                .map(|j| members[j])
+                .collect();
+            let competing: Vec<FileScan> = assemble_member_scans(&sub, &field_members)
+                .into_iter()
+                .map(|f| FileScan {
+                    cal_windows: Vec::new(),
+                    ..f
+                })
+                .collect();
+            (owed, total, competing)
         };
         let mut pass = RankPass {
-            remaining: owed.len().saturating_sub(limit),
+            remaining: total.saturating_sub(owed.len()),
             assemble_ms: t_assemble.elapsed().as_millis() as u64,
+            field: competing.len(),
             ..RankPass::default()
         };
         if owed.is_empty() {
             return pass;
         }
+        let in_field: HashMap<TimelineId, usize> = competing
+            .iter()
+            .enumerate()
+            .map(|(p, f)| (f.timeline, p))
+            .collect();
+        // Every owed section has a window, so the assembly kept it.
         let owed: Vec<(usize, Arc<CalRecord>)> = owed
             .into_iter()
-            .take(limit)
-            .filter_map(|j| scans[j].cal.clone().map(|c| (j, c)))
+            .map(|(j, cal)| (in_field[&ids[j]], cal))
             .collect();
-        // The batch's field: its sections and their neighbours, each by its
-        // content alone.
-        let owed_at: Vec<usize> = owed.iter().map(|(j, _)| *j).collect();
-        let field_at = field(&owed_at, scans.len(), FIELD);
-        let in_field: HashMap<usize, usize> =
-            field_at.iter().enumerate().map(|(p, &j)| (j, p)).collect();
-        let competing: Vec<FileScan> = field_at
-            .iter()
-            .map(|&j| FileScan {
-                cal_windows: Vec::new(),
-                ..scans[j].clone()
-            })
-            .collect();
-        pass.field = competing.len();
         let extensions: Option<Vec<String>> =
             (kind.policy.scan.normalize == ScanNorm::Kind).then(|| {
                 competing
@@ -135,8 +146,7 @@ impl Conversation {
         // Each question: its section's place in the field, and its stream.
         let questions: Vec<(usize, StreamId, Vec<ProbeRows>)> = owed
             .iter()
-            .flat_map(|(j, cal)| {
-                let p = in_field[j];
+            .flat_map(|&(p, ref cal)| {
                 cal.sigs
                     .iter()
                     .zip(&cal.sids)
@@ -198,7 +208,7 @@ impl Conversation {
             while kept < owed.len() && ends[kept] <= at {
                 let start = if kept == 0 { 0 } else { ends[kept - 1] };
                 let order = QuestionOrder::forced(ranked[start..ends[kept]].to_vec());
-                let timeline = scans[owed[kept].0].timeline;
+                let timeline = competing[owed[kept].0].timeline;
                 if self
                     .shared()
                     .put_custom_object(order.to_object(timeline))

@@ -18,6 +18,7 @@ use serde_json::Value;
 use crate::persistence::record::CustomObjectPayload;
 use crate::persistence::streams::StreamId;
 use crate::projection::TimelineId;
+use crate::substrate::calibration_record::CalRecord;
 use crate::substrate::Substrate;
 
 /// Where a section's order is kept: `calibration/rank/{section scan id}`.
@@ -33,8 +34,8 @@ pub fn question_order_key(section: TimelineId) -> String {
 pub struct RankedQuestion {
     /// Its signature stream.
     pub sid: u64,
-    /// Where its own section landed among every section of the kind, 1 the
-    /// best.
+    /// Where its own section landed among the sections it competed with (its
+    /// batch's field), 1 the best.
     pub own_rank: u32,
     /// Its own section's band less the best other section's.
     pub margin: f32,
@@ -105,6 +106,28 @@ pub fn question_order(sub: &Substrate, section: TimelineId) -> Option<Arc<Questi
     Some(order)
 }
 
+/// Which of `sections` owe a rank — calibrated, and holding no order that
+/// ranked exactly the questions their calibration holds now — by index, with
+/// that calibration. Reads each section's calibration record and order and
+/// builds no gallery: the ranking assembles galleries only for the sections a
+/// batch competes among.
+pub fn owing_ranks(sub: &Substrate, sections: &[TimelineId]) -> Vec<(usize, Arc<CalRecord>)> {
+    let records = sub.calibration_snapshot();
+    let mut fresh = Vec::new();
+    let owing = sections
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &id)| {
+            let cal = sub.calibration_record(id, &records, &mut fresh)?;
+            let owes = !cal.sids.is_empty()
+                && question_order(sub, id).is_none_or(|o| !o.covers(&cal.sids));
+            owes.then_some((i, cal))
+        })
+        .collect();
+    sub.publish_calibration_records(fresh);
+    owing
+}
+
 /// Which of a section's questions `sids` the scan keeps at `k` a section:
 /// `None` keeps every one — no order, an order that ranked other questions,
 /// `k` of 0, or `k` at least the questions there are — and otherwise the best
@@ -168,6 +191,14 @@ mod tests {
 
     fn sids(of: &[u64]) -> Vec<StreamId> {
         of.iter().map(|&s| StreamId(s)).collect()
+    }
+
+    /// **A section with no calibration owes no rank.**
+    #[test]
+    fn an_uncalibrated_section_owes_no_rank() {
+        let sub = Substrate::default();
+        let ids = [TimelineId::for_test(1), TimelineId::for_test(2)];
+        assert!(owing_ranks(&sub, &ids).is_empty());
     }
 
     /// **A forced order is by own rank, then margin, then stream**: no two

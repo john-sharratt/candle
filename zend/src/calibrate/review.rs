@@ -47,6 +47,8 @@ pub struct FailureView {
     pub subject: String,
     pub marker: String,
     pub tries: u32,
+    /// When its count was last written, in milliseconds since the epoch.
+    pub written_ms: u64,
 }
 
 /// Every calibration and every recorded failure.
@@ -323,13 +325,14 @@ pub fn review(engine: &ConversationEngine) -> Review {
     calibrations.sort_by(|a, b| (&a.subject, a.timeline).cmp(&(&b.subject, b.timeline)));
     let failures = failures::all(&engine.conversation())
         .into_iter()
-        .filter_map(|(unit, recorded)| {
-            let (marker, tries) = parse_failure(&recorded)?;
+        .filter_map(|r| {
+            let (marker, tries) = parse_failure(&r.recorded)?;
             Some(FailureView {
-                subject: subject_of_unit(&unit).to_string(),
+                subject: subject_of_unit(&r.unit).to_string(),
                 marker: marker.to_string(),
                 tries,
-                unit,
+                written_ms: r.written_ms,
+                unit: r.unit,
             })
         })
         .collect();
@@ -463,6 +466,7 @@ mod tests {
             subject: String::new(),
             marker: String::new(),
             tries,
+            written_ms: 0,
         };
         let review = Review {
             calibrations: vec![
@@ -542,6 +546,7 @@ mod tests {
                 subject: "r/c.rs".into(),
                 marker: "m".into(),
                 tries: 3,
+                written_ms: 0,
             }],
         };
         assert_eq!(

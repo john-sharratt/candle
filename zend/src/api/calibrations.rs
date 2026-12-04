@@ -2,7 +2,9 @@
 //!
 //! - `GET /v1/substrate/zend/calibrations?format=&offset=&limit=&flagged=` —
 //!   every calibration's subject, unit, marker, questions and grounding, and
-//!   every unit's recorded failures: `json` whole, `text` a block per
+//!   every unit's recorded failures with when each count was last written
+//!   (`written_ms`, so the failures of one stretch can be told apart and
+//!   cleared through `retire`): `json` whole, `text` a block per
 //!   calibration with its flags (`calibrate::review::render_text`), a page at
 //!   a time, or `summary` counted; `flagged=true` keeps only the calibrations
 //!   showing a flag;
