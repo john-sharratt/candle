@@ -1,0 +1,9 @@
+# Swedish House Mafia – Don't You Worry Child
+
+NYE Ascent rank #148 of 307, dance / edm.
+Tempo 129 BPM. Key 10B (D major); mixes cleanly with 10B, 9B, 11B, 10A.
+Energy 0.80; lifts the room; a vocal (male, verses+hook); a sing-along.
+Set position: peak, singalong-moment, closer.
+Fit for an NYE party: 0.9 of 1.
+Played in 3 published NYE sets, the anthem measure: 2012-12-31 - Dada Life @ Dada Land - New Years Eve 2013, Dada Land Compound, Brooklyn; 2012-12-31 - Benny Benassi @ New Years Eve, Marquee, Las Vegas; 2012-12-31 - Martin Solveig @ Fire Mix Party, Tignes, France.
+DJs have followed it with: Avicii, Nicky Romero – I Could Be The One (#166, 2012-12-31 - Benny Benassi @ New Years Eve, Marquee, Las Vegas); David Guetta – Memories (#186, 2012-12-31 - Martin Solveig @ Fire Mix Party, Tignes, France).

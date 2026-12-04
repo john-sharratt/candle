@@ -1,0 +1,10 @@
+# Boney M. – Rasputin
+
+NYE Ascent rank #48 of 307, pop / disco.
+Tempo unknown. Key unknown.
+Energy 0.80; lifts the room; a vocal (male, female, choir, throughout); a sing-along.
+Set position: singalong-moment, peak.
+Fit for an NYE party: 0.8 of 1.
+Played in 2 published NYE sets, the anthem measure: 2023-12-31 - Majestic - KISS NYE; 2023-12-31 - Flight Facilities @ Beyond The Valley, Austalia.
+DJs have played it straight after: BURNS – Talamanca (#106, 2023-12-31 - Majestic - KISS NYE).
+DJs have followed it with: cassö, RAYE, D-Block Europe – Prada (#269, 2023-12-31 - Majestic - KISS NYE).

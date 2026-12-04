@@ -1,0 +1,8 @@
+# Disclosure – Latch
+
+NYE Ascent rank #81 of 307, house.
+Tempo 122 BPM. Key 3B (C# major); mixes cleanly with 3B, 2B, 4B, 3A.
+Energy 0.75; lifts the room; a vocal (male, throughout); a sing-along.
+Set position: build, peak, singalong-moment.
+Fit for an NYE party: 0.8 of 1.
+Played in 4 published NYE sets, the anthem measure: 2012-12-31 - Annie Mac @ Channel 4 House Party NYE; 2012-12-31 - Mark Knight @ Toolroom Knights NYE - Theatre Of Dreams, Ministry Of Sound, London; 2012-12-31 - Groove Armada - 6 Mix (Superstar DJ New Year's Eve); ….

@@ -1,0 +1,10 @@
+# Jagged Edge – Where the Party At
+
+NYE Ascent rank #30 of 307, hip hop.
+Tempo 97 BPM. Key 5A (C minor); mixes cleanly with 5A, 4A, 6A, 5B.
+Energy 0.65; lifts the room; a vocal (male, rap, throughout); a sing-along.
+Set position: build, singalong-moment.
+Fit for an NYE party: 0.7 of 1.
+Played in 1 published NYE set, the anthem measure: 2023-12-31 - Matchstick - KISSTORY NYE.
+DJs have played it straight after: Brandy – Baby (#24, 2023-12-31 - Matchstick - KISSTORY NYE).
+DJs have followed it with: Ruff Endz – No More (#8, 2023-12-31 - Matchstick - KISSTORY NYE).

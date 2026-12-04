@@ -1,0 +1,8 @@
+# Madonna – Vogue
+
+NYE Ascent rank #71 of 307, house.
+Tempo 116 BPM. Key 1A (Ab minor); mixes cleanly with 1A, 12A, 2A, 1B.
+Energy 0.80; lifts the room; a vocal (female, spoken, verses+hook); a sing-along.
+Set position: build, singalong-moment.
+Fit for an NYE party: 0.8 of 1.
+Played in 1 published NYE set, the anthem measure: 1991-12-31 - Sasha @ Kaos, Warehouse, Leeds.

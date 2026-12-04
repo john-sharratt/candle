@@ -1,0 +1,9 @@
+# cassö, RAYE, D-Block Europe – Prada
+
+NYE Ascent rank #269 of 307, trance / techno.
+Tempo unknown. Key unknown.
+Energy 0.80; lifts the room; a vocal (female, rap, throughout); a sing-along.
+Set position: peak, singalong-moment.
+Fit for an NYE party: 0.8 of 1.
+Played in 3 published NYE sets, the anthem measure: 2023-12-31 - Hix - KISS NYE; 2023-12-31 - Majestic - KISS NYE; 2023-12-31 - Anton Powers - KISS NYE.
+DJs have played it straight after: Boney M. – Rasputin (#48, 2023-12-31 - Majestic - KISS NYE).
