@@ -209,6 +209,13 @@ the turn warm → cold (`persistence/thread/mod.rs`, `persistence/writer.rs`). T
 follow on the ordered lane one persistence pass after the response, and the affinity
 catch-up barrier (§5.4) is what keeps a moved conversation from outrunning them.
 
+A collected (non-streaming) chat reply ends at its last turn's end, before that turn's
+seal: the client has the whole answer, and the seal, its commit and the journal draft
+follow (`zend::api::chat::collect_completion`). The sealed turn's records are therefore
+written after the response ends, outside its write ticket. They are covered as a sticky
+key's are: the conversation's claim stays with this member until the turn's last record
+is written (`turn_claims::hold`), so the next request on it is served here.
+
 ### 6.5 Applying a remote record
 
 The member's cluster client applies `EVENT`s itself, in batches, under the substrate
