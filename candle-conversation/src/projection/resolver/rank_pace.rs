@@ -3,8 +3,8 @@
 //!
 //! Every gallery launch runs on the scheduler's wave thread, which issues no
 //! forward until it is done, and the ranking's are compute-bound: a question
-//! costs its tokens times the gallery's, ~35 ms over the 25.7M content tokens
-//! of BlackWorld's knowledge base. Two limits keep that off the live turns:
+//! costs its tokens times its field's (`rank_field`). Two limits keep that off
+//! the live turns:
 //!
 //! - **a launch fits a budget** — sized from the last launch's own time a
 //!   question, the kernel at its device time, so neither the work queued
@@ -31,22 +31,23 @@ pub struct RankPace {
 }
 
 impl RankPace {
-    /// The ranking's pace beside live work: a tenth of the wave thread, in
-    /// launches of at most 80 ms and 2 to 8 questions.
+    /// The ranking's pace beside live work: at most a tenth of the wave
+    /// thread, in launches of at most 80 ms — the stall one decode step's
+    /// order.
     ///
-    /// Measured (`bench_question_ranking_launch`, BlackWorld, 2026-12-04, 21,000
-    /// sections in one competition): a question's cost falls with width only
-    /// until its last query tile is shared — 48-token questions 3.74 ms alone,
-    /// 2.11 ms eight to a launch, the same at 64 — and is flat beyond, where a
-    /// wider launch only stands longer between two forwards (731 ms at 64
-    /// questions of 256 tokens). Over the 25.7M-token knowledge base a
-    /// question is ~35–45 ms, so the budget holds two: the tiles packed, the
-    /// stall one decode step's order.
+    /// The width is the budget's to set: the scheduler serves one background
+    /// launch a loop pass (~2.3 s under load), so a launch's width is the
+    /// ranking's rate. Measured (`bench_question_ranking_launch`, BlackWorld,
+    /// 2026-12-04): a question's cost falls with width until its last query
+    /// tile is shared — 48-token questions 3.74 ms alone, 2.11 ms eight to a
+    /// launch — and is flat beyond, so a wide launch costs its questions and
+    /// nothing more. Against a field of ~512 sections (~0.6M tokens) a
+    /// question is ~1 ms: ~80 to a launch.
     pub const BACKGROUND: RankPace = RankPace {
         budget_ms: 80.0,
         duty: 0.10,
-        first: 2,
-        widest: 8,
+        first: 8,
+        widest: 256,
     };
 
     /// Questions the next launch scores, after `n` questions whose launch
@@ -94,10 +95,12 @@ mod tests {
         assert_eq!(pace.width_after(2, &split(40_000, 40_000, 20_000)), 2);
         // Slower than the budget a question: still one.
         assert_eq!(pace.width_after(1, &split(400_000, 400_000, 0)), 1);
+        // A field's ~1 ms a question: eighty fit.
+        assert_eq!(pace.width_after(8, &split(8_000, 8_000, 0)), 80);
         // Fast: capped.
-        assert_eq!(pace.width_after(8, &split(800, 800, 0)), 8);
+        assert_eq!(pace.width_after(8, &split(800, 800, 0)), 256);
         // Nothing measured: capped, not divided by zero.
-        assert_eq!(pace.width_after(3, &ArenaScanSplit::default()), 8);
+        assert_eq!(pace.width_after(3, &ArenaScanSplit::default()), 256);
     }
 
     /// **The rest keeps the ranking at its duty**, counting everything the

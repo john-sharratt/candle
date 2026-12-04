@@ -210,83 +210,94 @@ impl Cost {
     }
 }
 
+/// Every width's cost a question, scoring `q_lengths`-token questions against
+/// `sections` sections of `content` tokens each in one competition, the
+/// `scopes` policy. Fresh questions every launch, so the row cache never
+/// answers.
+fn bench_shape(sections: usize, content: usize, q_lengths: &[usize], widths: &[usize]) {
+    let device = cuda_alone(0).expect("a CUDA card");
+    let group = scopes();
+    let t_build = Instant::now();
+    let files: Vec<FileScan> = (0..sections)
+        .map(|i| section(i as u64 + 1, i as u64 + 1, content))
+        .collect();
+    let arena = GalleryArena::new(&device).unwrap();
+    let plans = ScanPlans::default();
+    println!(
+        "{sections} sections x {content} tokens = {} gallery tokens (built in {:.1} s)",
+        sections * content,
+        t_build.elapsed().as_secs_f64()
+    );
+    // The first launch uploads the gallery and builds the index.
+    let warm = questions(1, 8, sections, content, 1);
+    let warm_refs: Vec<&[ProbeRows]> = warm.iter().map(Vec::as_slice).collect();
+    let t_warm = Instant::now();
+    scan_file_scans(
+        &files,
+        &group,
+        &warm_refs,
+        Some(&arena),
+        Holder::Shared,
+        &plans,
+    );
+    println!(
+        "  first launch (upload + index): {:.1} s",
+        t_warm.elapsed().as_secs_f64()
+    );
+    let mut seed = 100u64;
+    for &q_tokens in q_lengths {
+        println!(" questions of {q_tokens} tokens");
+        for &width in widths {
+            let mut cost = Cost::default();
+            // At least 16 questions and 4 launches a width.
+            let launches = (16 / width).max(4);
+            for _ in 0..launches {
+                seed += 1;
+                let qs = questions(width, q_tokens, sections, content, seed);
+                let refs: Vec<&[ProbeRows]> = qs.iter().map(Vec::as_slice).collect();
+                scan_split::take();
+                let t = Instant::now();
+                let raws =
+                    scan_file_scans(&files, &group, &refs, Some(&arena), Holder::Shared, &plans);
+                let wall = t.elapsed().as_micros() as u64;
+                let split = scan_split::take();
+                cost.add(&split);
+                cost.caller_us += wall.saturating_sub(split.wave_us());
+                let t = Instant::now();
+                for per in heads(&raws) {
+                    let band = pooled_band(&robust_band::<&str>(&per, None), &per, Pool::START);
+                    std::hint::black_box(band);
+                }
+                cost.standing_us += t.elapsed().as_micros() as u64;
+                cost.questions += width;
+                cost.launches += 1;
+            }
+            cost.print(width);
+        }
+    }
+}
+
 /// **What a ranking launch costs the wave thread, a question, at each
-/// width** — over 21,000 sections in one competition, top-8 votes, three fold
-/// groups: the `scopes` kind's shape, its content scaled by `CONTENT`. Fresh
-/// questions every launch, so the row cache never answers. Run with the card
-/// otherwise idle:
+/// width, against the whole kind** — 21,000 sections in one competition,
+/// top-8 votes, three fold groups: the `scopes` kind's shape, its content
+/// scaled down. Run with the card otherwise idle:
 ///
 /// `cargo test --release -p candle-conversation --lib bench_question_ranking_launch -- --ignored --nocapture`
 #[test]
 #[ignore = "benchmark: needs an idle card"]
 fn bench_question_ranking_launch() {
-    let device = cuda_alone(0).expect("a CUDA card");
-    let group = scopes();
-    const SECTIONS: usize = 21_000;
     for content in [64usize, 256] {
-        let t_build = Instant::now();
-        let files: Vec<FileScan> = (0..SECTIONS)
-            .map(|i| section(i as u64 + 1, i as u64 + 1, content))
-            .collect();
-        let arena = GalleryArena::new(&device).unwrap();
-        let plans = ScanPlans::default();
-        println!(
-            "{SECTIONS} sections x {content} tokens = {} gallery tokens (built in {:.1} s)",
-            SECTIONS * content,
-            t_build.elapsed().as_secs_f64()
-        );
-        // The first launch uploads the gallery and builds the index.
-        let warm = questions(1, 8, SECTIONS, content, 1);
-        let warm_refs: Vec<&[ProbeRows]> = warm.iter().map(Vec::as_slice).collect();
-        let t_warm = Instant::now();
-        scan_file_scans(
-            &files,
-            &group,
-            &warm_refs,
-            Some(&arena),
-            Holder::Shared,
-            &plans,
-        );
-        println!(
-            "  first launch (upload + index): {:.1} s",
-            t_warm.elapsed().as_secs_f64()
-        );
-        let mut seed = 100u64;
-        for q_tokens in [48usize, 128, 256] {
-            println!(" questions of {q_tokens} tokens");
-            for width in [1usize, 2, 4, 8, 16, 32, 64] {
-                let mut cost = Cost::default();
-                // At least 16 questions and 4 launches a width.
-                let launches = (16 / width).max(4);
-                for _ in 0..launches {
-                    seed += 1;
-                    let qs = questions(width, q_tokens, SECTIONS, content, seed);
-                    let refs: Vec<&[ProbeRows]> = qs.iter().map(Vec::as_slice).collect();
-                    scan_split::take();
-                    let t = Instant::now();
-                    let raws = scan_file_scans(
-                        &files,
-                        &group,
-                        &refs,
-                        Some(&arena),
-                        Holder::Shared,
-                        &plans,
-                    );
-                    let wall = t.elapsed().as_micros() as u64;
-                    let split = scan_split::take();
-                    cost.add(&split);
-                    cost.caller_us += wall.saturating_sub(split.wave_us());
-                    let t = Instant::now();
-                    for per in heads(&raws) {
-                        let band = pooled_band(&robust_band::<&str>(&per, None), &per, Pool::START);
-                        std::hint::black_box(band);
-                    }
-                    cost.standing_us += t.elapsed().as_micros() as u64;
-                    cost.questions += width;
-                    cost.launches += 1;
-                }
-                cost.print(width);
-            }
-        }
+        bench_shape(21_000, content, &[48, 128, 256], &[1, 2, 4, 8, 16, 32, 64]);
     }
+}
+
+/// **The same against a ranking batch's field** (`rank_field`): 512 sections
+/// at the knowledge base's ~1,224 content tokens a section, the widths the
+/// pace reaches at ~1 ms a question.
+///
+/// `cargo test --release -p candle-conversation --lib bench_question_ranking_field -- --ignored --nocapture`
+#[test]
+#[ignore = "benchmark: needs an idle card"]
+fn bench_question_ranking_field() {
+    bench_shape(512, 1_224, &[128, 256], &[8, 32, 80, 128, 256]);
 }

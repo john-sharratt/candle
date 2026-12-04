@@ -53,9 +53,18 @@ never waits on it. Its launches are paced (§4.1). Its plan is calibration's:
 ### 3.1 Scoring a question
 
 Each of a section's questions is scored as a **stored probe** — its calibration record used as
-the question (`provenance_selection_v2.md` §3.2) — through **phase 1** over every section of the
-kind's **content**, every section's calibrations left out. No prefill and no capture: the record
+the question (`provenance_selection_v2.md` §3.2) — through **phase 1** over the **content** of
+the sections it competes with, every calibration left out. No prefill and no capture: the record
 is the question as production scans it.
+
+**Its field, not the whole kind.** A section's order needs its questions compared on the same
+evidence against the sections that could be taken for it — its file's other sections and its
+neighbours' — not against every section of the knowledge base. The kind's sections are taken in
+path order and ranked a batch at a time, so a batch is a neighbourhood: its questions compete among
+the batch's own sections, widened by the sections nearest them until there are at least 512
+(`rank_field`) — which is what a section ranked behind its seal competes among. The scan costs its
+gallery's tokens, so this is the whole saving: ~0.6M tokens against the kind's 25.7M, a question
+~1 ms where it was ~35 ms.
 
 **Content alone, so the questions share launches.** A question is worth scanning when it finds its
 section's content, and with no calibration in the gallery no question can find itself. Leaving out
@@ -68,7 +77,7 @@ cache is bounded by bytes, not count), so the live scans keep theirs.
 
 From each question's phase-1 scores:
 
-- **own rank**: where its own section's content lands among every section, 1 the best;
+- **own rank**: where its own section's content lands among its field, 1 the best;
 - **margin**: its own section's normalised score less the best other section's;
 - **best other**: that section, when it is not its own.
 
@@ -107,11 +116,12 @@ the next pass.
 
 ## 4. The cost
 
-- **Scoring** — every question once through phase 1 over the content: ~200,000 stored probes.
-  The scan is compute-bound — a question costs its probe tokens times the gallery's — so it is
-  **~35–45 ms of kernel a question** over BlackWorld's 25.7M content tokens (measured live,
-  2026-12-04: 1,024 questions in 36 s), **~2.2 hours of the wave thread** for the whole
-  knowledge base. Batching does not change that sum (§4.1).
+- **Scoring** — every question once through phase 1 over its field's content: ~200,000 stored
+  probes. The scan is compute-bound — a question costs its probe tokens times the gallery's — so
+  against the whole kind it was **~35–45 ms a question** over BlackWorld's 25.7M content tokens
+  (measured live, 2026-12-04: 1,024 questions in 36 s), ~2.2 hours of the wave thread; against a
+  512-section field (~0.6M tokens) it is **~0.75–1.5 ms** (`bench_question_ranking_field`), ~4
+  minutes. Batching does not change that sum (§4.1).
 - **Attribution** — per question, `R + 1` sections' pages, a few hundred cases.
 - **The backfill** is the first pass over every unit; afterwards ranking follows each seal, ~0.5 s
   of wave thread a section against the ~300 s of decode its calibration took.
@@ -123,16 +133,21 @@ Every gallery launch runs on the scheduler's wave thread, which issues no forwar
 1,024 questions held it 36 s — every live turn waited it out, and calibration turns failed for
 making no progress in 60 s. So the ranking is paced (`RankPace`), by two limits:
 
-- **A launch fits a budget**: 80 ms, 2 to 8 questions, sized from the last launch's *own* time a
-  question — the kernel at its device time, not the wall, which also counts the forward queued
-  ahead of it and the wait in the background queue.
+- **A launch fits a budget**: 80 ms, sized from the last launch's *own* time a question — the
+  kernel at its device time, not the wall, which also counts the forward queued ahead of it and
+  the wait in the background queue — from 8 questions up to 256.
 - **A duty cycle**: after a launch that held the wave thread `t`, the ranking rests
-  `t × (1 − duty) / duty` before the next — a tenth of the wave thread, whatever the loop's cadence.
-  The backfill then takes ~22 hours beside live work.
+  `t × (1 − duty) / duty` before the next — at most a tenth of the wave thread, whatever the
+  loop's cadence.
 
-Why 2 to 8: `bench_question_ranking_launch` (21,000 sections, the `scopes` policy, BlackWorld
-2026-12-04) — a question's cost falls with the launch's width only until the tail of its last
-32-token query tile is shared:
+The scheduler serves one background launch a loop pass — ~2.3 s under load — so a launch's width
+is the ranking's rate: against its field a question is ~1 ms, ~80 to a launch, ~35 questions a
+second, the knowledge base's ~200,000 in ~1.5 hours at ~3% of the wave thread. Against the whole
+kind a question was ~35 ms, two to a launch: ~2.5 days.
+
+Width costs nothing per question: `bench_question_ranking_launch` (21,000 sections, the `scopes`
+policy, BlackWorld 2026-12-04) — a question's cost falls with the launch's width only until the
+tail of its last 32-token query tile is shared, and is flat beyond:
 
 | Question tokens | 1 a launch | 2 | 8 | 64 |
 |---:|---:|---:|---:|---:|
@@ -141,8 +156,15 @@ Why 2 to 8: `bench_question_ranking_launch` (21,000 sections, the `scopes` polic
 | 256 | 10.04 | 10.10 | 11.64 | 11.43 |
 
 (wave-thread time a question over 5.4M gallery tokens; the kernel is 90–95% of it and scales with
-the gallery). Past eight a launch only stands longer between two forwards: 731 ms at 64 questions
-of 256 tokens. A question's scores do not depend on the launch it rides
+the gallery). Against a field (`bench_question_ranking_field`, 512 sections × 1,224 tokens):
+
+| Question tokens | 8 a launch | 32 | 80 | 256 |
+|---:|---:|---:|---:|---:|
+| 128 | 0.82 ms | 0.84 | 0.89 | 0.75 |
+| 256 | 0.74 | 1.52 | 1.43 | 1.02 |
+
+— the kernel ~0.3–0.8 ms of it and the row cache, which a probe asked once never reads back,
+0.3–1.0 ms. A question's scores do not depend on the launch it rides
 (`a_questions_scores_do_not_depend_on_its_launch`: bit-identical).
 
 ## 5. The cut

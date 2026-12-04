@@ -86,6 +86,7 @@ impl InferenceState {
                                 ranked = pass.ranked,
                                 questions = pass.questions,
                                 remaining = pass.remaining,
+                                field = pass.field,
                                 launches = pass.launches,
                                 assemble_ms = pass.assemble_ms,
                                 wave_ms = pass.wave_ms,

@@ -1,20 +1,20 @@
 //! Ranking the knowledge base's calibration questions
 //! (`docs/calibration_ranking.md` §3): each unranked section's questions
-//! scored as stored probes against every section's **content**, and stored in
-//! forced order ([`QuestionOrder`]).
+//! scored as stored probes against the **content** of the sections they
+//! compete with, and stored in forced order ([`QuestionOrder`]).
 //!
-//! **Against content alone, every calibration left out.** A question is
-//! judged by whether it finds its section's content, which is what makes it
-//! worth scanning; and with every section's calibrations out, no question can
-//! find itself, so all of them face the same gallery and share one scan plan
-//! and index, where leaving one section's calibrations out took a launch and
-//! an index a section. The scan is production's (`scan_file_scans`) over the
-//! kind's content as the live scan sees it, its launches paced
-//! ([`RankPace`]) so the wave thread they run on keeps its forwards.
+//! **Against a field, by content alone.** A question is judged by whether it
+//! finds its section's content among the sections that could be taken for it
+//! — the batch's own and their neighbours in path order ([`field`]) — with
+//! every calibration left out, so no question finds itself and all of a
+//! batch's questions face one gallery, one scan plan and one index. The scan
+//! is production's (`scan_file_scans`), its launches paced ([`RankPace`]) so
+//! the wave thread they run on keeps its forwards.
 
 use super::super::belief_members::{assemble_member_scans, section_of};
 use super::super::files_kinds::kind_records;
 use super::super::question_order::{question_order, standing, QuestionOrder, RankedQuestion};
+use super::rank_field::field;
 use super::rank_pace::RankPace;
 use super::*;
 use crate::files::SectionKey;
@@ -22,6 +22,10 @@ use crate::persistence::content_hash::section_stream_id;
 use crate::provenance::gallery_arena::scan_split;
 use crate::provenance::sig_v2::stored_probe;
 use crate::substrate::calibration_record::CalRecord;
+
+/// The fewest sections a batch's questions compete among: a section ranked
+/// behind its seal is widened by its neighbours to this many.
+const FIELD: usize = 512;
 
 /// What one ranking call did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -32,6 +36,8 @@ pub struct RankPass {
     /// Sections of the kind with calibrations and no standing order, besides
     /// those this call ranked.
     pub remaining: usize,
+    /// The sections its questions competed among.
+    pub field: usize,
     /// Where the call's time went: assembling the kind's scans, and the
     /// launches that scored its questions — their wall time, rests included,
     /// what they held the wave thread, and their kernels' device time.
@@ -60,7 +66,9 @@ impl Conversation {
     ) -> RankPass {
         let t_assemble = Instant::now();
         let records = self.files_records();
-        let held = kind_records(kind, kinds, &records);
+        // In path order, so a run of sections is a neighbourhood (`field`).
+        let mut held = kind_records(kind, kinds, &records);
+        held.sort_by(|a, b| a.path.cmp(&b.path));
         let mut members: Vec<(SectionKey, StreamId)> = Vec::new();
         let mut path_of: HashMap<SectionKey, &str> = HashMap::new();
         for r in &held {
@@ -70,7 +78,7 @@ impl Conversation {
                 path_of.insert(key, r.path.as_str());
             }
         }
-        let (mut scans, owed) = {
+        let (scans, owed) = {
             let sub = self.inner.read();
             let scans = assemble_member_scans(&sub, &members);
             let owed: Vec<usize> = scans
@@ -94,18 +102,28 @@ impl Conversation {
         if owed.is_empty() {
             return pass;
         }
-        // Every section's content, and none of its calibrations.
         let owed: Vec<(usize, Arc<CalRecord>)> = owed
             .into_iter()
             .take(limit)
             .filter_map(|j| scans[j].cal.clone().map(|c| (j, c)))
             .collect();
-        for f in &mut scans {
-            f.cal_windows.clear();
-        }
+        // The batch's field: its sections and their neighbours, each by its
+        // content alone.
+        let owed_at: Vec<usize> = owed.iter().map(|(j, _)| *j).collect();
+        let field_at = field(&owed_at, scans.len(), FIELD);
+        let in_field: HashMap<usize, usize> =
+            field_at.iter().enumerate().map(|(p, &j)| (j, p)).collect();
+        let competing: Vec<FileScan> = field_at
+            .iter()
+            .map(|&j| FileScan {
+                cal_windows: Vec::new(),
+                ..scans[j].clone()
+            })
+            .collect();
+        pass.field = competing.len();
         let extensions: Option<Vec<String>> =
             (kind.policy.scan.normalize == ScanNorm::Kind).then(|| {
-                scans
+                competing
                     .iter()
                     .map(|f| {
                         path_of
@@ -114,14 +132,15 @@ impl Conversation {
                     })
                     .collect()
             });
-        // Each question: its section's scan index and its stream.
+        // Each question: its section's place in the field, and its stream.
         let questions: Vec<(usize, StreamId, Vec<ProbeRows>)> = owed
             .iter()
             .flat_map(|(j, cal)| {
+                let p = in_field[j];
                 cal.sigs
                     .iter()
                     .zip(&cal.sids)
-                    .map(move |(w, &sid)| (*j, sid, stored_probe(&w.decode())))
+                    .map(move |(w, &sid)| (p, sid, stored_probe(&w.decode())))
             })
             .collect();
         // Where each owed section's questions end in `questions`: its order is
@@ -136,10 +155,9 @@ impl Conversation {
             .collect();
         let mut ranked: Vec<RankedQuestion> = Vec::new();
         let mut kept = 0usize;
-        // One plan for every launch of the call: the gallery they scan is the
-        // same, so its segments are built and keyed once, as a live
-        // projection's are, and every later launch reaches the arena's index
-        // by its key alone.
+        // One plan for every launch of the call: the field they scan is the
+        // same, so its segments are built and keyed once, and every later
+        // launch reaches the arena's index by its key alone.
         let plans = ScanPlans::default();
         let t_scan = Instant::now();
         let mut width = pace.first;
@@ -149,12 +167,12 @@ impl Conversation {
         while at < questions.len() && !stop() {
             let batch = &questions[at..(at + width).min(questions.len())];
             let refs: Vec<&[ProbeRows]> = batch.iter().map(|(_, _, p)| p.as_slice()).collect();
-            let raws = scan_file_scans(&scans, kind, &refs, arena, Holder::Shared, &plans);
+            let raws = scan_file_scans(&competing, kind, &refs, arena, Holder::Shared, &plans);
             let split = scan_split::take();
             pass.launches += 1;
             pass.wave_ms += split.wave_us() / 1000;
             pass.kernel_ms += split.kernel_gpu_us / 1000;
-            for ((j, sid, _), per) in batch.iter().zip(&raws) {
+            for ((p, sid, _), per) in batch.iter().zip(&raws) {
                 let raw: Vec<f32> = per
                     .iter()
                     .map(|(f, _)| f.first().copied().unwrap_or(0.0))
@@ -162,18 +180,18 @@ impl Conversation {
                 // Every probe token votes for its best files, so a question
                 // scored nowhere is a scan that failed — and scores a failed
                 // scan reads as would rank every question alike.
-                if raw.len() != scans.len() || raw.iter().all(|&v| v == 0.0) {
+                if raw.len() != competing.len() || raw.iter().all(|&v| v == 0.0) {
                     pass.failed = true;
                     return pass;
                 }
                 let band =
                     pooled_band(&robust_band(&raw, extensions.as_deref()), &raw, Pool::START);
-                let (own_rank, margin, best) = standing(&band, &raw, *j);
+                let (own_rank, margin, best) = standing(&band, &raw, *p);
                 ranked.push(RankedQuestion {
                     sid: sid.0,
                     own_rank,
                     margin,
-                    best_other: best.map(|b| scans[b].timeline.raw()),
+                    best_other: best.map(|b| competing[b].timeline.raw()),
                 });
             }
             at += batch.len();
