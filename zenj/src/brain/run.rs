@@ -17,7 +17,7 @@ use arc_swap::ArcSwap;
 use chrono::{DateTime, Local, TimeDelta};
 use tokio::sync::{mpsc, oneshot};
 
-use super::choose::{prompt, read, Choice, SYSTEM};
+use super::choose::{choice, question};
 use super::effects::{Done, Effects};
 use super::night::{Booked, Booking, Night, Request, Seen};
 use super::play_through::{Deck, PlayThrough, Step, View};
@@ -36,7 +36,6 @@ use crate::music::{Grid, Profile, TrackId};
 use crate::next::{Source, NAME as NEXT};
 use crate::rekordbox::scenario::goal::Song;
 use crate::rekordbox::scenario::target::Target;
-use crate::zen::Zen;
 
 /// How often the brain looks.
 pub const PERIOD: Duration = Duration::from_millis(500);
@@ -144,9 +143,8 @@ pub struct Brain {
     pub commands: Sender<Command>,
     pub events: Arc<Events>,
     pub live: Arc<ArcSwap<Live>>,
-    pub zen: Option<Arc<Zen>>,
-    /// *NYE Next* stocked and the browser made ready: the world's, or a
-    /// simulated night's (`effects`).
+    /// Zen asked, *NYE Next* stocked and the browser made ready: the
+    /// world's, or a simulated night's (`effects`).
     pub effects: Arc<dyn Effects>,
     /// rekordbox's browser as its memory shows it (`deck::browser`).
     pub browser: Arc<ArcSwap<Option<Browser>>>,
@@ -629,56 +627,41 @@ impl Brain {
         Ok(line)
     }
 
-    /// Start asking Zen to choose from `list`.
-    fn ask_zen(&self, list: Vec<Scored>, now: DateTime<Local>) -> Option<Asking> {
-        let zen = self.zen.clone()?;
-        let said: Vec<String> = self.night.said.iter().cloned().collect();
-        let owed = self.night.owed();
-        let clock = now.format("%H:%M").to_string();
-        let target = self.night.curve.target(now);
-        let offers = self.night.offers(&list);
-        let p = prompt(
-            &self.night.scene(&clock, now, target, &said, &owed),
-            &offers,
-        );
+    /// Start asking Zen to choose from `list`, or say why it is not asked.
+    fn ask_zen(&self, list: Vec<Scored>, now: DateTime<Local>) -> Result<Asking, String> {
+        let q = question(&self.night, &list, now)?;
         let (tx, rx) = oneshot::channel();
-        tokio::spawn(async move {
-            let _ = tx.send(zen.ask(SYSTEM, &p).await);
-        });
-        Some(Asking { list, answer: rx })
+        self.effects.ask(
+            q,
+            Box::new(move |answer| {
+                let _ = tx.send(answer);
+            }),
+        );
+        Ok(Asking { list, answer: rx })
     }
 
-    /// Settle a choice from Zen's `answer` to `list`.
+    /// Settle a choice from Zen's `answer` to `list`: the track it names,
+    /// or the shortlist's best when it names none.
     fn settle(&mut self, list: &[Scored], answer: Result<String, String>, now: DateTime<Local>) {
         let Some(top) = list.first() else { return };
-        let choice = match &answer {
-            Ok(text) => {
-                let offers = self.night.offers(list);
-                read(text, &offers)
-            }
-            Err(_) => None,
-        };
-        let (track, why) = match choice {
-            Some(Choice::Pick { id, why }) => (id, why),
-            Some(Choice::Search { query, why }) => match self.find(&query) {
-                Some(id) => (id, why),
-                None => (
-                    top.id.clone(),
-                    format!("{query} is not in tonight's library; the best fit instead"),
-                ),
-            },
+        let picked = answer.as_ref().ok().and_then(|text| choice(text, list));
+        let (track, why, screen) = match picked {
+            Some(c) => (c.id, c.why, c.screen),
             None => {
                 let why = match answer {
-                    Err(e) => format!("the best fit (Zen: {e})"),
-                    Ok(_) => "the best fit".into(),
+                    Err(e) => format!("the best fit ({e})"),
+                    Ok(text) => format!("the best fit (Zen named no track: {text})"),
                 };
-                (top.id.clone(), why)
+                (top.id.clone(), why, String::new())
             }
         };
         let title = self.title(&track);
-        self.events
-            .push_at(now, Kind::Next, format!("next: {title} — {why}"));
-        self.night.choose(track, why);
+        let line = match screen.is_empty() {
+            true => format!("next: {title} — {why}"),
+            false => format!("next: {title} — {why} — “{screen}”"),
+        };
+        self.events.push_at(now, Kind::Next, line);
+        self.night.choose_said(track, why, screen);
     }
 
     /// What the loader is sent for `track` now, if anything (`steer`).
@@ -1041,9 +1024,9 @@ impl Brain {
                     self.settle(&list, Err("no time to ask: the next is late".into()), now);
                 } else if !list.is_empty() {
                     *asking = match self.ask_zen(list.clone(), now) {
-                        Some(a) => Some(a),
-                        None => {
-                            self.settle(&list, Err("not reachable".into()), now);
+                        Ok(a) => Some(a),
+                        Err(why) => {
+                            self.settle(&list, Err(why), now);
                             None
                         }
                     };
@@ -1062,8 +1045,13 @@ impl Brain {
                     }
                 }
             }
+            // The screens say Zen's line for the room, else why.
             if let Some(n) = &self.night.next {
-                *banner = Some(n.why.clone())
+                let said = match n.screen.is_empty() {
+                    true => &n.why,
+                    false => &n.screen,
+                };
+                *banner = Some(said.clone())
                     .filter(|w| !w.is_empty())
                     .or(banner.take());
             }

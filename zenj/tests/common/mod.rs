@@ -1,23 +1,30 @@
 //! New Year's Eve as the night tests run it: the shipped config's curve,
-//! midnight, set end, ambience and people; a seeded library; the party's
-//! phases — R&B in the background until the doors at 20:00, the wind-down
-//! from 01:30, the end at 03:00.
+//! midnight, set end, ambience and people; a seeded library, or the night's
+//! own ranking as one; the party's phases — R&B in the background until the
+//! doors at 20:00, the wind-down from 01:30, the end at 03:00; and Zen, when
+//! a night asks it live.
 //!
 //! Each test binary includes this module and uses its own part of it.
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
+use zenj::ascent::Ranking;
 use zenj::brain::curve::Curve;
 use zenj::config::Config;
 use zenj::midi::Map;
 use zenj::music::{Profile, TrackId};
+use zenj::sim::ascent;
+use zenj::sim::effects::SimZen;
 use zenj::sim::judge::phase::Party;
 use zenj::sim::library::library;
 use zenj::sim::mishap::{Befalls, Mishap};
 use zenj::sim::night::{run, Asked, Outcome, Setup};
+use zenj::zen::{Zen, ZenCfg};
 
 /// `h:m:s` of New Year's Eve, or of New Year's Day for an hour before noon.
 pub fn at(h: u32, m: u32, s: u32) -> DateTime<Local> {
@@ -40,6 +47,62 @@ pub fn tracks(seed: u64) -> Vec<Profile> {
     library(seed, 800, &config().names())
 }
 
+/// The repository's root, which ZenJ is started from.
+pub fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+/// The knowledge base the shipped config names.
+pub fn ranking() -> Arc<Ranking> {
+    let kb = config().kb;
+    Arc::new(Ranking::load(&root().join(&kb), &kb).unwrap())
+}
+
+/// The ranking as a library, from `seed`.
+pub fn ranked_tracks(seed: u64) -> Vec<Profile> {
+    ascent::library(&ranking(), seed, &config().names())
+}
+
+/// Zen as the night asks it, through the gateway, as the service `zenj`, on
+/// a conversation of its own for the run `name`. The gateway is the shipped
+/// config's — the machine ZenJ runs on reaches it at 127.0.0.1 — unless
+/// `ZENJ_GATEWAY` names the one this machine reaches.
+pub fn zen(name: &str) -> SimZen {
+    let c = config();
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let cfg = ZenCfg {
+        gateway: std::env::var("ZENJ_GATEWAY").unwrap_or(c.zen.gateway),
+        night: format!("sim-{name}-{stamp}"),
+        ..c.zen
+    };
+    SimZen::new(Zen::new(cfg, &root()).unwrap()).unwrap()
+}
+
+/// A night from `from` until `until` on `library`, walking `ranking` from
+/// the doors, Zen asked when it is given, the brain asked `asks`.
+pub fn ascent_night(
+    library: Vec<Profile>,
+    ranking: Arc<Ranking>,
+    zen: Option<SimZen>,
+    from: DateTime<Local>,
+    until: DateTime<Local>,
+    asks: Vec<Asked>,
+) -> Outcome {
+    setup_night(
+        library,
+        Some(ranking),
+        zen,
+        from,
+        until,
+        &[],
+        BTreeMap::new(),
+        asks,
+    )
+}
+
 /// The night from `from` until `until`, on library `seed`, with `mishaps`.
 pub fn nye(
     seed: u64,
@@ -60,6 +123,29 @@ pub fn nye_with(
     playlists: BTreeMap<String, Vec<TrackId>>,
     asks: Vec<Asked>,
 ) -> Outcome {
+    setup_night(
+        tracks(seed),
+        None,
+        None,
+        from,
+        until,
+        mishaps,
+        playlists,
+        asks,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn setup_night(
+    library: Vec<Profile>,
+    ranking: Option<Arc<Ranking>>,
+    zen: Option<SimZen>,
+    from: DateTime<Local>,
+    until: DateTime<Local>,
+    mishaps: &[(DateTime<Local>, Mishap)],
+    playlists: BTreeMap<String, Vec<TrackId>>,
+    asks: Vec<Asked>,
+) -> Outcome {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let c = config();
     let people: BTreeMap<String, f32> =
@@ -67,7 +153,7 @@ pub fn nye_with(
     let end = c.end().unwrap();
     let ambience = c.ambience().unwrap();
     run(Setup {
-        library: tracks(seed),
+        library,
         people,
         request_share: c.request_share,
         curve: Curve::of(c.night, &c.curve).unwrap(),
@@ -91,6 +177,8 @@ pub fn nye_with(
             .collect(),
         playlists,
         asks,
+        ranking,
+        zen,
     })
 }
 

@@ -1,18 +1,30 @@
 //! The brain's effects on the simulated rekordbox (§2), each taking the
-//! time it takes on a real night: *NYE Next* stocked as Spotify's API and
-//! rekordbox's refresh of a streamed playlist take, the load scenario run
-//! by its own eyes and hands as the screen's hands take through the
-//! browser's goals. Each is done when the virtual clock reaches it, so the
-//! brain has nothing sooner than it would live.
+//! time it takes on a real night: Zen's pick as long as Zen took to answer
+//! it, *NYE Next* stocked as Spotify's API and rekordbox's refresh of a
+//! streamed playlist take, the load scenario run by its own eyes and hands
+//! as the screen's hands take through the browser's goals. Each is done when
+//! the virtual clock reaches it, so the brain has nothing sooner than it
+//! would live.
+//!
+//! Zen is the real one when the night is given it ([`SimZen`]): each pick
+//! is asked through the gateway as on the night, the virtual clock held
+//! while Zen answers, and the answer reaches the brain when the virtual
+//! clock has moved on by as long as it took. A night without Zen is told at
+//! once that it is not asked, and the shortlist's best is taken, as when
+//! Zen is late.
 
 use std::mem::take;
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use tokio::runtime::{Builder, Runtime};
 
 use super::rekordbox::Rekordbox;
 use super::scenario::{SimEyes, SimHands};
-use crate::brain::effects::{surveyed, Done, Effects, Listed, Prepared, Stocked};
+use crate::ascent::Question;
+use crate::brain::effects::{surveyed, Answered, Done, Effects, Listed, Prepared, Stocked};
 use crate::deck::browser::Row;
 use crate::deck::tree::same_name;
 use crate::music::Profile;
@@ -22,6 +34,34 @@ use crate::rekordbox::scenario::load::ready_to_load;
 use crate::rekordbox::scenario::midi_hands::Surveyed;
 use crate::rekordbox::scenario::runner::run;
 use crate::rekordbox::scenario::target::{pick, Target};
+use crate::zen::Zen;
+
+/// The real Zen, asked from a simulated night on a runtime of its own.
+pub struct SimZen {
+    pub zen: Zen,
+    runtime: Runtime,
+}
+
+impl SimZen {
+    pub fn new(zen: Zen) -> Result<SimZen, String> {
+        let runtime = Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        Ok(SimZen { zen, runtime })
+    }
+}
+
+/// One pick Zen was asked in a simulated night.
+#[derive(Debug, Clone)]
+pub struct ZenCall {
+    /// When it was asked, in virtual milliseconds since the night began.
+    pub at_ms: u64,
+    /// How long Zen took to answer, on the wall clock.
+    pub took_ms: u64,
+    pub question: Question,
+    pub answer: Result<String, String>,
+}
 
 /// *NYE Next* replaced and shown in rekordbox's browser.
 pub const STOCK_MS: u64 = 2_500;
@@ -41,16 +81,29 @@ pub struct SimEffects {
     pub rekordbox: Arc<Mutex<Rekordbox>>,
     /// The virtual clock: milliseconds since the night began.
     pub clock: Arc<AtomicU64>,
+    zen: Option<SimZen>,
+    calls: Mutex<Vec<ZenCall>>,
     due: Mutex<Vec<(u64, Job)>>,
 }
 
 impl SimEffects {
-    pub fn new(rekordbox: Arc<Mutex<Rekordbox>>, clock: Arc<AtomicU64>) -> SimEffects {
+    pub fn new(
+        rekordbox: Arc<Mutex<Rekordbox>>,
+        clock: Arc<AtomicU64>,
+        zen: Option<SimZen>,
+    ) -> SimEffects {
         SimEffects {
             rekordbox,
             clock,
+            zen,
+            calls: Mutex::new(Vec::new()),
             due: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Every pick Zen was asked, in order.
+    pub fn calls(&self) -> Vec<ZenCall> {
+        self.calls.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn after(&self, ms: u64, job: Job) {
@@ -109,6 +162,29 @@ fn load_target(rb: &mut Rekordbox, target: &Target, deck: u8) -> Result<String, 
 }
 
 impl Effects for SimEffects {
+    /// The real Zen asked, the virtual clock held until it answers; the
+    /// answer reaches the brain once the virtual clock has moved on by as
+    /// long as it took.
+    fn ask(&self, question: Question, done: Answered) {
+        let Some(z) = &self.zen else {
+            return done(Err("Zen is not asked in this simulated night".into()));
+        };
+        let at_ms = self.clock.load(Ordering::Relaxed);
+        let t = Instant::now();
+        let answer = z.runtime.block_on(z.zen.pick(&question));
+        let took_ms = t.elapsed().as_millis() as u64;
+        self.calls
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(ZenCall {
+                at_ms,
+                took_ms,
+                question,
+                answer: answer.clone(),
+            });
+        self.after(took_ms, Box::new(move || done(answer)));
+    }
+
     fn stock(&self, track: Profile, done: Stocked) {
         let rb = self.rekordbox.clone();
         self.after(
@@ -232,13 +308,34 @@ mod tests {
         assert_eq!(titles, [b.title.as_str(), a.title.as_str()]);
     }
 
+    /// **A night without Zen is told at once that Zen is not asked**, and
+    /// keeps no call.
+    #[test]
+    fn a_night_without_zen_is_told_at_once() {
+        let rb = Arc::new(Mutex::new(Rekordbox::new([club("a", 120.0, "8A", 0.5)])));
+        let fx = SimEffects::new(rb, Arc::new(AtomicU64::new(0)), None);
+        let said = Arc::new(Mutex::new(None));
+        let s = said.clone();
+        let q = Question {
+            user: "U".into(),
+            knowledge_base: Vec::new(),
+            offers: 1,
+        };
+        fx.ask(q, Box::new(move |a| *s.lock().unwrap() = Some(a)));
+        assert_eq!(
+            *said.lock().unwrap(),
+            Some(Err("Zen is not asked in this simulated night".into()))
+        );
+        assert!(fx.calls().is_empty());
+    }
+
     /// **Stocking takes its time**: *NYE Next* holds the track, and the
     /// brain hears it is done, only once the virtual clock reaches it.
     #[test]
     fn an_effect_is_done_when_the_clock_reaches_it() {
         let rb = Arc::new(Mutex::new(Rekordbox::new([club("a", 120.0, "8A", 0.5)])));
         let clock = Arc::new(AtomicU64::new(1_000));
-        let fx = SimEffects::new(rb.clone(), clock.clone());
+        let fx = SimEffects::new(rb.clone(), clock.clone(), None);
         let heard = Arc::new(Mutex::new(false));
         let h = heard.clone();
         fx.stock(

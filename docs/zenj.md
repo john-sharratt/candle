@@ -368,11 +368,25 @@ An **energy curve** over the night, from the start time to the end, with fixed p
   its drop is bar *n*, it must start at 00:00:00 − *n* bars at its tempo, so the plan works backwards:
   the track before it must reach its outro then, and so on for the last four or five tracks. From
   23:40 the run-in is locked and only a person can change it. If no one has chosen the midnight
-  track by the lock, the brain chooses it then: the unplayed track nearest midnight's energy, with a
-  chorus to drop on, whose tempo and key mix with the one playing. It is next once the playing track
-  still plays a minute past its start; until then another comes between. Its transition is moved so
-  the drop lands on midnight, never past the playing track's end — a drop short of midnight is a
-  miss, a plan past the end is silence.
+  track by the lock, the brain chooses it then: of the unplayed tracks with a chorus to drop on
+  whose song has not played under another id — and, unless the night walks a ranking, whose tempo
+  and key mix with the one playing (a ranking's stages lie apart in tempo, and the run-in sweeps
+  across) — the biggest anthem at the trance end when the night walks a ranking (§5.2 — the most
+  published NYE sets, rank 240 or above), then the one nearest midnight's energy. It is next once
+  another could not come between: once the playing track ends later than a minute before its
+  start. Until then the shortlist leaves out any track that would end inside that minute either
+  side of its start, too late to leave another a minute on air and too soon to hand over to it
+  itself, so the run-in never strands it.
+  **The leg that lands the drop** (`brain::landing`) is timed as a DJ times a countdown. The
+  handover starts on a phrase of the playing track, never past its end; the midnight track runs
+  straight from a bar of its own (sought there, `Move::Seek`) to its drop, with no entry loop to
+  hold it back, and when blended the blend ends on the drop, so the drop comes in alone and with its
+  bass. The beats from now to the drop rarely fill the seconds to midnight at the playing tempo, so
+  the playing track is nudged by a ride of at most 2% — and no more than it can ride before the
+  handover — to the tempo at which they do; of the phrases and entry bars that could carry the drop,
+  the one landing it with the least nudge is taken, or, when none can, the one missing by least,
+  and the plan says so. With no phrase of the playing track left to start on, the plan is the
+  pair's own and says the drop cannot land.
 - **The afternoon.** Before the doors the night is ambience (`ambience` in `zenj.yaml`: R&B from
   14:00, at fader 0.4, until 20:00): the shortlist keeps to its tags, and each incoming comes in at
   the level of the hour its blend starts in, so the blend that opens the party brings it in at full.
@@ -401,15 +415,45 @@ The main decision, split so that hard rules can never pick a clash and Zen suppl
    within N tracks, request priority, taste weight (liked by both above one), and similarity to what
    is landing well now. Hard rules leave a candidate out: an energy step over 0.2 from the playing
    track; while the curve falls, any rise over 0.02, or a fall below the curve's target by more than
-   0.1; before the doors, anything not tagged as the ambience asks. The top eight, with their scores,
-   go to Zen.
+   0.1; before the doors, anything not tagged as the ambience asks; a song already played tonight
+   under another id (another file of it, or another mix). The top eight, with their scores, go to
+   Zen.
 2. **Zen chooses.** It reads the shortlist with what only it has — the conversation, the moment, the
-   note on a request, who has not heard one of theirs in a while — and picks one, or reaches outside
-   the list when someone asked for something specific. It says why in one line. The line goes on the
-   screens and into the journal.
+   note on a request, who has not heard one of theirs in a while — and picks one of it. It says why in
+   one line for John, and one line for the room. The reason goes into the journal; the room's line
+   goes on the screens.
 
 The next track is decided as soon as the current one is on air, so a slow or failed model call is
-never felt. If Zen does not answer in time (20 s), the shortlist's top entry is taken.
+never felt. If Zen does not answer in time (30 s — a night's first pick pins its knowledge base cold,
+up to 20 s), or answers out of form, the shortlist's top entry is taken and the reason says why.
+
+**The night's ranking — *NYE Ascent*** (`zenj::ascent`, the knowledge base `zenj/kb/nye`, named by
+`kb` in `zenj.yaml`). From the doors the party walks one ranked list of 307 songs, #1 the coolest
+R&B to #307 the hardest trance (`ranking.md`), each rank with a card of facts (`cards/NNN-*.md`:
+tempo, key, energy, voice, the published NYE sets that played it and what they played beside it)
+and the craft of choosing among them (`craft.md`). A library track is found in it by its first
+artist and exact title, else by its title as services dress it (`ascent::ranking`), so two mixes of
+a song keep their own ranks and one recording from any service is one rank.
+
+- **The pace** (`ascent::pace`): a track is taken to last four minutes and only unplayed ranks count.
+  Until midnight the night walks toward #250; from midnight to 1:00 it holds #240–#307; from 1:00 it
+  walks back to #40 by 3:00. What is left is spread over the time left, giving the rank the next
+  should be near (*want*).
+- **The shortlist walks it.** While the night walks its ranking, a track the ranking does not hold is
+  out (`Out::Unranked`), and the pace's fit — 1 at the want, falling to 0 twenty ranks off — takes
+  the energy term's place at twice its weight. The ranking's stages lie at their own tempos and
+  keys (R&B near 95 BPM, trance near 134), so the tempo and key rules are lifted then: a step too far
+  to blend is swept in (§5.3) and scored down, never ruled out, or the walk would stall at the
+  first stage it crossed. A leap is taken once: after a track that came in on one, the shortlist
+  keeps only what can be blended, while anything can.
+- **Zen is asked over the knowledge base** (`ascent::question`, `ascent::pick`). The question is
+  the scene — the clock, the pace's sentence, the tracks played, the room's last lines, every
+  promise due, the playing track — and the shortlist, each candidate with its rank, its tempo and
+  key fit to the playing track and any promise it keeps. The request pins the cards it needs as
+  `knowledge_base` (twelve neighbours of the want, the history's and the promises', the ranking,
+  the craft, the playing track's, then the candidates'), and locks the answer to one form with a
+  `response_format` JSON schema: `{"pick": 1..N, "reason": ≤300, "screen": ≤60}`. A request becomes
+  a promise in the question; midnight's anthems are listed as saved until 23:45.
 
 Zen is asked through the gateway's `/v1/chat/completions`, as the service `zenj` — a service key,
 as yenbot acts as itself (`web.yaml` `cluster.service_keys`, `host/roles.yaml`) — with no tools and
@@ -513,7 +557,9 @@ research agree on:
 - **Meet in the middle.** A pair a BPM or more apart is not stretched by the whole gap: the two meet
   at the midpoint (`Move::Ride`, `conductor::ride`). The playing deck rides to it over the beats before
   the blend, arriving as the next starts; the next, synced, plays at the midpoint through the blend;
-  once alone it rides back to its own tempo. A ride moves a BPM every eight bars, slow enough that a
+  once alone it rides back to its own tempo. An echo out or a cut syncs its next too, so it rides
+  the same way, its overlap being the echo's tail or the cut's; only a sweep's next comes in at its
+  own tempo. A ride moves a BPM every eight bars, slow enough that a
   dancefloor does not notice — or as fast as the beats left before the start allow. It steps
   rekordbox's tempo up and down (`TempoIncMedium`, `TempoDecMedium`), so it needs no knowledge of the
   deck's tempo range: pressed whenever the tempo the reader sees falls behind a straight line to the
@@ -525,6 +571,12 @@ research agree on:
   other. Since each track moves only half the gap, a ridden pair blends up to 12% apart — each within
   6% of its own tempo, short of where a stretch is heard — when the playing deck has the beats before
   the blend to ride its half at that pace; otherwise the 8% bound holds.
+- **A sweep comes in at its own tempo.** A pair too far apart to blend is swept: the playing track
+  is filtered down over four bars, and the next starts on the phrase at its own tempo — its sync let
+  go and its tempo reset (`Move::Own`) rather than matched, or it would play the whole track
+  stretched to the old one's tempo and hand that tempo on to every track after it — and is
+  filtered in from where the playing one was filtered to over two bars, so the level never jumps.
+  The playing deck plays on unheard until then, since the plan runs by its beat.
 
 `zenj_mix` mixes whatever waits on the other deck into the track on air, now: the plan for the pair
 as rekordbox's collection knows them, armed, with ZenJ holding the decks until a touch hands them

@@ -3,6 +3,7 @@
 //! | Module | What |
 //! |---|---|
 //! | [`music`] | A track: its key on the Camelot wheel, its profile |
+//! | [`ascent`] | The night's ranking, its pace, and the question Zen picks the next track from |
 //! | [`control`] | Every control a mixer has, by one name |
 //! | [`plan`] | A transition plan: moves at beats |
 //! | [`beat`] | The beat as a clock: predicted, coasting, and when it jumps |
@@ -31,6 +32,7 @@
 //! | [`config`] | The machine's file |
 //! | [`zen`] | Asking Zen, through the gateway, as the service `zenj` |
 
+pub mod ascent;
 pub mod beat;
 pub mod brain;
 pub mod bus;

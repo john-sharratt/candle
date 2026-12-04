@@ -1,8 +1,8 @@
 //! The midnight run-in (§5.1): the midnight track's drop lands on 00:00:00.
 //! If the drop is beat *n* of the midnight track, it must start *n* beats
 //! before midnight at its tempo; the track before must reach its out point
-//! then; and so on back through the run-in. From the lock time only a person
-//! changes it.
+//! then (`landing`, which nudges it there); and so on back through the
+//! run-in. From the lock time only a person changes it.
 
 use chrono::{DateTime, Duration, Local};
 
@@ -48,21 +48,6 @@ pub fn schedule(midnight: DateTime<Local>, legs: &[Leg<'_>]) -> Vec<Slot> {
     }
     out.reverse();
     out
-}
-
-/// The playing track's beat at which the next must start to start at
-/// `target`, given it is at `beat` now at `bpm`: on the bar nearest. `None`
-/// when that is already past.
-pub fn out_beat_for(
-    target: DateTime<Local>,
-    now: DateTime<Local>,
-    beat: f64,
-    bpm: f32,
-) -> Option<f64> {
-    let secs = (target - now).num_microseconds()? as f64 / 1e6;
-    let exact = beat + secs * bpm as f64 / 60.0;
-    let bar = (exact / 4.0).round() * 4.0;
-    (bar > beat).then_some(bar)
 }
 
 /// Whether the run-in is locked at `now`.
@@ -124,15 +109,6 @@ mod tests {
         assert_eq!(t(&slots[0]), 30_000 + 107_520 + 112_000, "224 at 120");
         assert_eq!(slots[1].hands_over, slots[2].starts);
         assert_eq!(slots[2].hands_over, midnight());
-    }
-
-    #[test]
-    fn the_out_point_for_a_target_is_the_nearest_bar_ahead() {
-        let now = midnight() - Duration::seconds(60);
-        // 60 s at 120 BPM is 120 beats; from beat 30.0 that is 150, nearest
-        // bar 152.
-        assert_eq!(out_beat_for(midnight(), now, 30.0, 120.0), Some(152.0));
-        assert_eq!(out_beat_for(now, midnight(), 30.0, 120.0), None, "past");
     }
 
     #[test]

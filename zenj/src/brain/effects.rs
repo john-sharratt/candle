@@ -1,12 +1,12 @@
-//! What the brain has done beside its loop (§2): *NYE Next* stocked with the
-//! next track through the services, the browser made ready to load it
-//! (`rekordbox::scenario::load`), a song loaded by where it is
-//! (`scenario::target`), a playlist's rows read for a set played through
-//! (`brain::play_through`), and a source's playlists all read into the
-//! inventory (`scenario::inventory`). Each says when it is done through the
-//! callback it is given. The world's effects run on the runtime — the
-//! services awaited, the scenario on the blocking pool — while a simulated
-//! night's run at once, in its virtual time (`sim`).
+//! What the brain has done beside its loop (§2): Zen asked for the next
+//! track (`ascent`), *NYE Next* stocked with it through the services, the
+//! browser made ready to load it (`rekordbox::scenario::load`), a song
+//! loaded by where it is (`scenario::target`), a playlist's rows read for a
+//! set played through (`brain::play_through`), and a source's playlists all
+//! read into the inventory (`scenario::inventory`). Each says when it is
+//! done through the callback it is given. The world's effects run on the
+//! runtime — Zen and the services awaited, the scenario on the blocking
+//! pool — while a simulated night's run in its virtual time (`sim`).
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use arc_swap::ArcSwap;
 
+use crate::ascent::Question;
 use crate::conductor::Command;
 use crate::deck::browser::{Browser, Row, Vtables};
 use crate::deck::offsets::DeckChains;
@@ -33,7 +34,10 @@ use crate::rekordbox::scenario::screen_hands::ScreenHands;
 use crate::rekordbox::scenario::target::Target;
 use crate::rekordbox::screen::drive::ui::Screen;
 use crate::rekordbox::screen::drive::Drive;
+use crate::zen::Zen;
 
+/// When Zen has answered a pick: its answer, or why there is none.
+pub type Answered = Box<dyn FnOnce(Result<String, String>) + Send>;
 /// When *NYE Next* is stocked: each service's fault, none when all took it.
 pub type Stocked = Box<dyn FnOnce(Vec<String>) + Send>;
 /// When the browser is ready to load, or why it is not.
@@ -46,6 +50,9 @@ pub type Listed = Box<dyn FnOnce(Result<Vec<Row>, String>) + Send>;
 
 /// The brain's effects on the world.
 pub trait Effects: Send + Sync {
+    /// Zen asked `question`; `done` with its answer, or why there is none
+    /// within its deadline.
+    fn ask(&self, question: Question, done: Answered);
     /// *NYE Next* holding `track` alone; `done` once the services answered —
     /// never, when no service keeps it.
     fn stock(&self, track: Profile, done: Stocked);
@@ -67,6 +74,8 @@ pub trait Effects: Send + Sync {
 /// controller's port — and by its screen for what the keys cannot reach,
 /// each judged by its memory.
 pub struct World {
+    /// Zen, through the gateway; none when its key could not be read.
+    pub zen: Option<Arc<Zen>>,
     pub next: Arc<Next>,
     /// rekordbox's process, whose screen the scenario works.
     pub exe: String,
@@ -143,6 +152,15 @@ fn keep(inventory: &Mutex<Inventory>, path: &Path) {
 }
 
 impl Effects for World {
+    fn ask(&self, question: Question, done: Answered) {
+        let Some(zen) = self.zen.clone() else {
+            return done(Err("Zen is not reachable".into()));
+        };
+        tokio::spawn(async move {
+            done(zen.pick(&question).await);
+        });
+    }
+
     fn stock(&self, track: Profile, done: Stocked) {
         if !self.next.kept() {
             return;

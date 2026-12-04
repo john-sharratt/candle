@@ -51,6 +51,8 @@ pub enum Rule {
     MoodSwing,
     /// The tempo leapt from one track to the next.
     TempoLeap,
+    /// A step along the night's ranking far the wrong way.
+    WrongWay,
     /// A peak-time track before the party.
     EarlyPeak,
     /// The energy rose in the wind-down.
@@ -96,6 +98,7 @@ impl fmt::Display for Rule {
             Rule::OffCurve => "off the curve",
             Rule::MoodSwing => "mood swing",
             Rule::TempoLeap => "tempo leap",
+            Rule::WrongWay => "wrong way",
             Rule::EarlyPeak => "early peak",
             Rule::WindDownRise => "wind-down rise",
             Rule::OffBar => "off the bar",

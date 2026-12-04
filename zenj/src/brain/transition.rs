@@ -24,8 +24,8 @@ use crate::plan::{Move, Plan, Step, Style};
 pub const LEAD: f64 = 32.0;
 
 /// A blend's length bounds, in beats: four bars to 32.
-const BLEND_MIN: u32 = 16;
-const BLEND_MAX: u32 = 128;
+pub const BLEND_MIN: u32 = 16;
+pub const BLEND_MAX: u32 = 128;
 /// A blend's length when neither track's phrases say: 16 bars.
 const BLEND_DEFAULT: u32 = 64;
 /// A phrase, in beats: what a blend's length and its bass swap land on.
@@ -44,6 +44,11 @@ const TEMPO_BLEND: f32 = 0.08;
 /// Only when the playing deck has the beats before the start to ride half of
 /// it unheard.
 const TEMPO_RIDE: f32 = 0.12;
+/// Where a filter sweep takes the playing track's filter, and where the next
+/// one's starts from.
+const SWEEP_LOW: f32 = 0.1;
+/// How long the next is filtered in over after a sweep, in beats.
+const SWEEP_IN: f64 = 8.0;
 /// The energy rise past which the next comes in on a cut.
 const ENERGY_CUT: f32 = 0.25;
 /// The least tempo gap a blend rides out: under a BPM, the sync alone is
@@ -54,12 +59,12 @@ const RIDE_MIN: f32 = 1.0;
 const RIDE_BEATS_PER_BPM: f64 = 32.0;
 
 /// How long a ride of `bpm` BPM takes, in beats.
-fn ride_beats(bpm: f32) -> f64 {
+pub fn ride_beats(bpm: f32) -> f64 {
     bpm.abs() as f64 * RIDE_BEATS_PER_BPM
 }
 
 /// `beats` at a tempo riding from `a` to `b`, in seconds.
-fn seconds(beats: f64, a: f32, b: f32) -> f64 {
+pub fn seconds(beats: f64, a: f32, b: f32) -> f64 {
     beats * 60.0 / ((a + b) as f64 / 2.0)
 }
 
@@ -153,7 +158,7 @@ fn swap_at(len: u32) -> u32 {
 }
 
 /// The first bar after the playing track's beat `now`.
-fn first_bar(now: f64) -> f64 {
+pub fn first_bar(now: f64) -> f64 {
     (now / 4.0).floor() * 4.0 + 4.0
 }
 
@@ -173,7 +178,7 @@ fn blendable(pair: &Pair<'_>, gap: f32) -> bool {
 }
 
 /// The style for the pair, and why.
-fn style(pair: &Pair<'_>) -> (Style, String) {
+pub fn style(pair: &Pair<'_>) -> (Style, String) {
     let (a, b) = (pair.from, pair.to);
     let gap = tempo_gap(a.grid.bpm, b.grid.bpm);
     let keys = match (a.key, b.key) {
@@ -225,21 +230,38 @@ fn at(at: f64, act: Move) -> Step {
     Step { at, act }
 }
 
-/// The moves that bring deck `b` in at `e`, the blend starting at `s`: the
-/// cued deck sought to the entry point, its loop set there — stems muted
-/// when the loop is not clean of itself — before it is synced, and the loop
-/// left half way through its last pass, the stems back with it.
-fn entering(e: &Entry, b: u8, s: f64) -> Vec<Step> {
+/// Where the next enters: at an entry point, looped there while the blend
+/// fills; or run straight from a beat, for a next that must reach a beat of
+/// its own at a set time (`landing`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Enter {
+    Looped(Entry),
+    Run(u32),
+}
+
+/// The moves that bring deck `b` in as `enter` says, the next starting at
+/// `s`: the cued deck sought to where it enters; looped, its loop set there
+/// — stems muted when the loop is not clean of itself — before it is
+/// synced, and the loop left half way through its last pass, the stems back
+/// with it.
+fn entering(enter: &Enter, b: u8, s: f64) -> Vec<Step> {
     let mut out = Vec::new();
-    if e.at > 0 {
+    let from = match enter {
+        Enter::Looped(e) => e.at,
+        Enter::Run(beat) => *beat,
+    };
+    if from > 0 {
         out.push(at(
             s - 24.0,
             Move::Seek {
                 deck: b,
-                beat: e.at,
+                beat: from,
             },
         ));
     }
+    let Enter::Looped(e) = enter else {
+        return out;
+    };
     out.push(at(
         s - 16.0,
         Move::Loop {
@@ -259,11 +281,11 @@ fn entering(e: &Entry, b: u8, s: f64) -> Vec<Step> {
     out
 }
 
-/// A blend's tempo rides: the two tracks meet in the middle, so neither is
-/// stretched by the whole gap. The playing track rides to the midpoint
-/// before the next comes in, arriving as it starts; the next, synced to it,
-/// plays at the midpoint through the blend and rides back to its own tempo
-/// once alone. Each ride moves a BPM every eight bars, or as fast as the beats
+/// The tempo rides of a synced next: the two tracks meet in the middle, so
+/// neither is stretched by the whole gap. The playing track rides to the
+/// midpoint before the next comes in, arriving as it starts; the next, synced
+/// to it, plays at the midpoint while they overlap (`len` beats — a blend,
+/// an echo's tail, a cut's) and rides back to its own tempo once alone. Each ride moves a BPM every eight bars, or as fast as the beats
 /// before the start allow. None for a pair under a BPM apart, or matched at
 /// half or double time.
 fn rides(pair: &Pair<'_>, s: f64, len: f64) -> Vec<Step> {
@@ -297,21 +319,55 @@ fn rides(pair: &Pair<'_>, s: f64, len: f64) -> Vec<Step> {
 
 /// The plan for `pair`.
 pub fn plan(pair: &Pair<'_>) -> Plan {
-    let (a, b) = (pair.from_deck, pair.to_deck);
     let (style, why) = style(pair);
     let room = match style {
         Style::Blend => BLEND_DEFAULT,
         _ => 8,
     };
     let start = out_point(pair.from, pair.now + LEAD, room);
+    let len = blend_len(pair.from, start);
+    let enter = match style {
+        Style::Blend => Enter::Looped(entry(pair.to, len, pair.night)),
+        _ => Enter::Run(0),
+    };
+    let mut p = build(pair, style, why, start, len, &enter);
+    // A synced next meets the playing one in the middle whatever the style;
+    // a sweep's comes in at its own tempo.
+    let together = match style {
+        Style::Blend => len as f64,
+        Style::FilterSweep => return p,
+        _ => p.end - p.start,
+    };
+    p.steps.extend(rides(pair, p.start, together));
+    p.steps.sort_by(|x, y| x.at.total_cmp(&y.at));
+    p
+}
+
+/// The plan for `pair` mixed in `style` for `why`, the next starting on the
+/// playing track's beat `start` and entering as `enter` says; a blend lasts
+/// `len` beats. No tempo rides: the caller adds the ones it needs.
+pub fn build(
+    pair: &Pair<'_>,
+    style: Style,
+    why: String,
+    start: u32,
+    len: u32,
+    enter: &Enter,
+) -> Plan {
+    let (a, b) = (pair.from_deck, pair.to_deck);
     let s = start as f64;
     let low = |deck| Knob::Eq(deck, Band::Low);
     let mid = |deck| Knob::Eq(deck, Band::Mid);
     let high = |deck| Knob::Eq(deck, Band::High);
-    // Before any style: the next deck silent, key locked and synced.
+    // Before any style: the next deck silent, key locked, and synced — or,
+    // too far in tempo to meet the playing one, at its own tempo.
+    let tempo = match style {
+        Style::FilterSweep => Move::Own { deck: b },
+        _ => Move::Match { deck: b },
+    };
     let mut steps = vec![
         at(s - 16.0, Move::KeyLock { deck: b }),
-        at(s - 16.0, Move::Match { deck: b }),
+        at(s - 16.0, tempo),
         at(
             s - 16.0,
             Move::Set {
@@ -327,14 +383,13 @@ pub fn plan(pair: &Pair<'_>) -> Plan {
             },
         ),
     ];
+    // Sought, and looped, after the key lock, before it is synced.
+    steps.splice(1..1, entering(enter, b, s));
     let end = match style {
         Style::Blend => {
-            let len_beats = blend_len(pair.from, start);
+            let len_beats = len;
             let len = len_beats as f64;
             let half = swap_at(len_beats) as f64;
-            // Looped after the key lock, before it is synced.
-            let e = entry(pair.to, len_beats, pair.night);
-            steps.splice(1..1, entering(&e, b, s));
             steps.extend([
                 at(
                     s - 16.0,
@@ -414,7 +469,6 @@ pub fn plan(pair: &Pair<'_>) -> Plan {
                     },
                 ),
             ]);
-            steps.extend(rides(pair, s, len));
             s + len
         }
         Style::Cut => {
@@ -506,7 +560,7 @@ pub fn plan(pair: &Pair<'_>) -> Plan {
                     s - 16.0,
                     Move::Ramp {
                         knob: Knob::Filter(a),
-                        to: 0.1,
+                        to: SWEEP_LOW,
                         beats: 16.0,
                     },
                 ),
@@ -515,6 +569,15 @@ pub fn plan(pair: &Pair<'_>) -> Plan {
                     Move::Set {
                         knob: Knob::Fader(a),
                         to: 0.0,
+                    },
+                ),
+                // The next filtered in from where the playing one was
+                // filtered out to, so the level never jumps.
+                at(
+                    s,
+                    Move::Set {
+                        knob: Knob::Filter(b),
+                        to: SWEEP_LOW,
                     },
                 ),
                 at(s, Move::Start { deck: b }),
@@ -526,15 +589,25 @@ pub fn plan(pair: &Pair<'_>) -> Plan {
                     },
                 ),
                 at(
-                    s + 4.0,
+                    s,
+                    Move::Ramp {
+                        knob: Knob::Filter(b),
+                        to: 0.5,
+                        beats: SWEEP_IN,
+                    },
+                ),
+                // The playing deck, unheard, keeps the plan's beat until the
+                // next is filtered in.
+                at(
+                    s + SWEEP_IN,
                     Move::Set {
                         knob: Knob::Filter(a),
                         to: 0.5,
                     },
                 ),
-                at(s + 4.0, Move::Stop { deck: a }),
+                at(s + SWEEP_IN, Move::Stop { deck: a }),
             ]);
-            s + 4.0
+            s + SWEEP_IN
         }
     };
     steps.sort_by(|x, y| x.at.total_cmp(&y.at));
@@ -798,6 +871,44 @@ mod tests {
         assert_eq!(early.start, 224.0);
     }
 
+    /// **An echo out meets in the middle too**: a clash 8.6% slower is
+    /// synced, so the playing one rides half way down before the start and
+    /// the next, alone after the echo's tail, rides on to its own tempo —
+    /// neither heard more than 4.3% off its own.
+    #[test]
+    fn an_echo_out_rides_like_a_blend() {
+        let a = club("a", 128.0, "8A", 0.5);
+        let clash = club("c", 117.0, "3B", 0.5);
+        let p = plan(&pair(&a, &clash, 0.0));
+        assert_eq!(p.style, Style::EchoOut);
+        assert_eq!((p.start, p.end), (224.0, 232.0));
+        let rides: Vec<(f64, Move)> = moves(&p)
+            .into_iter()
+            .filter(|(_, m)| matches!(m, Move::Ride { .. }))
+            .collect();
+        assert_eq!(
+            rides,
+            vec![
+                (
+                    48.0,
+                    Move::Ride {
+                        deck: 1,
+                        bpm: 122.5,
+                        seconds: 176.0 * 60.0 / 125.25
+                    }
+                ),
+                (
+                    232.0,
+                    Move::Ride {
+                        deck: 2,
+                        bpm: 117.0,
+                        seconds: 176.0 * 60.0 / 119.75
+                    }
+                ),
+            ]
+        );
+    }
+
     #[test]
     fn a_clash_echoes_out_a_lift_cuts_and_a_tempo_gap_sweeps() {
         let a = club("a", 128.0, "8A", 0.5);
@@ -937,7 +1048,7 @@ mod tests {
             passes: 3,
             stems: true,
         };
-        let steps: Vec<(f64, Move)> = entering(&e, 2, 224.0)
+        let steps: Vec<(f64, Move)> = entering(&Enter::Looped(e), 2, 224.0)
             .into_iter()
             .map(|s| (s.at, s.act))
             .collect();
@@ -954,6 +1065,48 @@ mod tests {
                 (238.0, press(Button::StemInst(2))),
             ]
         );
+        let run = |beat| -> Vec<(f64, Move)> {
+            entering(&Enter::Run(beat), 2, 224.0)
+                .into_iter()
+                .map(|s| (s.at, s.act))
+                .collect()
+        };
+        assert_eq!(run(16), [(200.0, Move::Seek { deck: 2, beat: 16 })]);
+        assert_eq!(run(0), [], "run from its cue: no moves");
+    }
+
+    /// **A sweep brings the next in at its own tempo, filtered in**: too far
+    /// to blend, its sync is let go and its tempo reset rather than matched,
+    /// and it rises out of the filter the playing one went into while the
+    /// playing one, unheard, keeps the plan's beat until it is in.
+    #[test]
+    fn a_sweep_comes_in_at_its_own_tempo_filtered_in() {
+        let a = club("a", 98.0, "8A", 0.6);
+        let b = club("b", 115.0, "8A", 0.6);
+        let p = plan(&pair(&a, &b, 100.0));
+        assert_eq!(p.style, Style::FilterSweep);
+        let s = p.start;
+        let m = moves(&p);
+        assert!(m.contains(&(s - 16.0, Move::Own { deck: 2 })));
+        assert!(!m.iter().any(|(_, x)| matches!(x, Move::Match { .. })));
+        let filter = |deck| Knob::Filter(deck);
+        assert!(m.contains(&(
+            s,
+            Move::Set {
+                knob: filter(2),
+                to: SWEEP_LOW
+            }
+        )));
+        assert!(m.contains(&(
+            s,
+            Move::Ramp {
+                knob: filter(2),
+                to: 0.5,
+                beats: SWEEP_IN
+            }
+        )));
+        assert!(m.contains(&(s + SWEEP_IN, Move::Stop { deck: 1 })));
+        assert_eq!(p.end, s + SWEEP_IN);
     }
 
     /// **Meeting in the middle blends wider gaps**: 128 into 116 (9.4%) is a

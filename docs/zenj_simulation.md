@@ -17,7 +17,7 @@ track landing on the beat. What a night must never do, the judge (§5) refuses:
 | Music | something audible from the first track to the end, but for a gap of at most one beat; never too loud, never a murmur through the party, never a jump in level |
 | Transitions | never more than two decks heard; two only in tempo and in phase, in the same time or half or double it; never both basslines up, never two clashing keys; each start on the outgoing's bar and phrase; no blend past 64 bars |
 | Decks | never a track run out with nothing ready behind it; never a loop held for 64 bars; nothing after the set's end |
-| The set | no track twice, nor the same song under another id; no artist again within three; the energy near the curve, stepping by moods and tempos; nothing peak-time before the doors; never rising through the wind-down |
+| The set | no track twice, nor the same song under another id; no artist again within three; the energy near the curve, stepping by moods and tempos; nothing peak-time before the doors; never rising through the wind-down. A night walking a ranking: along it, never more than 20 ranks the wrong way, its stages' tempo leaps cut in, never two in a row |
 | The afternoon | R&B only, at the background's level, until the doors |
 | Midnight | the midnight track's drop on midnight's beat |
 | Faults | none said by ZenJ; Automix never taken over |
@@ -38,7 +38,7 @@ simulated side; the night's code is the same on both.
 | **The decks** (what the reader publishes) | `deck::reader` over rekordbox's memory | `sim::Rekordbox`'s decks, published each step |
 | **The virtual controller** (`midi::Sink`) | the MIDI port | `sim::Rekordbox`, which decodes each message with the same map and acts on it |
 | **The browser** (eyes and hands of `rekordbox::scenario`) | memory as eyes, the screen and MIDI as hands | the simulated browser as both |
-| **The services** (*NYE Next* stocked; Zen asked) | Spotify's API; Zen | the simulated playlist; the shortlist's best, as when Zen is late |
+| **The services** (*NYE Next* stocked; Zen asked) | Spotify's API; Zen | the simulated playlist; the shortlist's best, as when Zen is late — or the real Zen (`SimZen`), its answer reaching the brain after the wall time it took, in virtual time |
 
 **Loops become steps.** The conductor and the brain each keep their state in a struct and do one look
 per `tick(now)`; the real loops call `tick` on their schedule (every 2 ms, every 500 ms) with the wall
@@ -77,6 +77,14 @@ profiles — the night's own when one is given, else a seeded synthetic library 
 low in energy, in half time of house's tempos) with grids, phrases, keys and energies — so a run is
 deterministic: one seed, one timeline.
 
+**The ranking as a library** (`sim::ascent`). A night may walk the knowledge base's ranking
+(`Setup::ranking`, `docs/zenj.md` §5.2): its library is then one analysed track per ranked mix
+(`nye{rank}`), its tempo, key and energy from its card, and what a card does not know its stage's —
+R&B and hip hop at 95 BPM, pop at 115, house 122, dance 126, trance 134 — its length and first beat
+from the seed. A night given a live Zen (`Setup::zen`, a `SimZen` over the real client) asks it
+every pick through the gateway, blocking the step for the call and delivering the answer after its
+wall time; `Outcome::zen` holds each call — when, how long, the question, the answer.
+
 **The afternoon.** From 14:00 until the doors at 20:00 the night is R&B at background level
 (`ambience` in `zenj.yaml`: the tags, the level 0.4, until when). The brain's shortlist keeps to the
 tags; each incoming comes in at the level of the hour it comes in at, so the blend that opens the party
@@ -95,7 +103,8 @@ each failure carries its time and phase.
 Each rule is a `Check` in a file of its own: `sound` (silence, too loud, too quiet, volume jump),
 `tempo` (pitched off the track's own tempo, a tempo lurch), `herd` (more than two decks, trainwreck,
 bass clash, key clash), `idle` (ran out, unready, stuck loop, after the end), `choices` (repeat, same
-song, same artist, off the curve, mood swing, tempo leap, early peak, wind-down rise), `blend` (off the
+song, same artist, off the curve, mood swing, tempo leap, wrong way, early peak, wind-down rise; on a
+night walking a ranking a ranked track is judged by its step along it, not by the curve), `blend` (off the
 bar, off the phrase, long blend), `midnight`, `ambience` (genre, over the background). A condition that
 must last to be a fault — a silence of a beat, a trainwreck of a beat, two basslines for two bars — is
 an `Episode`, told once from when it began with its length. Every fault ZenJ says, and Automix taken
@@ -120,6 +129,9 @@ makes it, and its answer is written in the night's log.
 
 `cargo test -p zenj --test night` runs the afternoon into the doors, an hour of the party, and New
 Year's Eve from 14:00 to 03:20, each clean; `--test mishaps` runs the mishaps; `--test play_through`
-plays a playlist through as listed (`docs/zenj.md` §5.4). `zenj simulate` runs a
+plays a playlist through as listed (`docs/zenj.md` §5.4); `--test ascent` walks the ranking from
+the doors past midnight and New Year's Eve from 14:00 to 03:20 on the ranking, each clean, and —
+`-- --ignored`, with the gateway (`ZENJ_GATEWAY`) and ZenJ's key — the same nights with every pick
+asked of the real Zen, each answer in the schema's form, a request kept. `zenj simulate` runs a
 night and writes its timeline. Against rekordbox the same harness runs in real time with the real
 seams, and its timeline is compared with the simulated one.

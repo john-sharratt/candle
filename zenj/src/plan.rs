@@ -24,6 +24,10 @@ pub enum Move {
     Stop { deck: u8 },
     /// Sync a deck to the master if its tempo differs from the master's.
     Match { deck: u8 },
+    /// Play a deck at its track's own tempo: its beat sync off if lit, its
+    /// tempo fader reset — for a next too far in tempo to meet the playing
+    /// one, which comes in at its own tempo and leads from there.
+    Own { deck: u8 },
     /// Key lock a deck if rekordbox does not light it as locked, so a tempo
     /// matched to another's leaves its key where it is.
     KeyLock { deck: u8 },

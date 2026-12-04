@@ -1,0 +1,319 @@
+//! The midnight leg (§5.1): the plan that lands the midnight track's drop
+//! on 00:00:00, as a DJ times a countdown. The handover starts on a phrase
+//! of the playing track; the midnight track runs straight from a bar of its
+//! own to its drop, with no entry loop to hold it back, and when blended the
+//! blend ends on the drop, so the drop comes in alone and with its bass.
+//! The beats from now to the drop rarely fill the seconds to midnight at
+//! the playing tempo, so the playing track is nudged, by a ride of at most
+//! [`NUDGE`], to the tempo at which they do. Of the phrases and entry bars
+//! that could carry the drop, the one needing the least nudge is taken.
+
+use std::cmp::Reverse;
+
+use super::transition::{
+    build, first_bar, ride_beats, seconds, style, Enter, Pair, BLEND_MAX, BLEND_MIN, LEAD,
+};
+use crate::plan::{Move, Plan, Step, Style};
+
+/// The most the playing track's tempo is nudged, as a share: under what a
+/// dancefloor hears.
+pub const NUDGE: f32 = 0.02;
+/// A nudge smaller than this, in BPM, is not ridden.
+const STILL: f32 = 0.01;
+/// The beats a cut, an echo-out or a sweep plays on past its start.
+const TAIL: u32 = 8;
+
+/// The midnight leg's plan, the playing track's tempo it rides to, and
+/// whether the drop lands on midnight or the nudge could not reach it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Landing {
+    pub plan: Plan,
+    pub bpm: f32,
+    pub lands: bool,
+}
+
+/// The next's tempo synced to a master at `master`: the octave of it
+/// nearest the next's own `own`, as beat sync takes it.
+fn synced(master: f32, own: f32) -> f32 {
+    [master, master * 2.0, master / 2.0]
+        .into_iter()
+        .min_by(|x, y| (x / own - 1.0).abs().total_cmp(&(y / own - 1.0).abs()))
+        .unwrap_or(master)
+}
+
+/// One way to carry the drop: the playing track's phrase the next starts
+/// on, and the beats the next runs from there to its drop.
+#[derive(Debug, Clone, Copy)]
+struct Way {
+    start: u32,
+    run: u32,
+}
+
+/// What a way is timed by: the playing track at `bpm` on beat `now`, the
+/// ride starting on beat `ride_at`, the next's own tempo `own`, synced to
+/// the playing one or at its own.
+struct Clock {
+    now: f64,
+    bpm: f32,
+    ride_at: f64,
+    own: f32,
+    synced: bool,
+}
+
+impl Clock {
+    /// The seconds from now to the drop, the playing track nudged to
+    /// `to`; `None` when the ride would not be over by the way's start.
+    fn to_drop(&self, w: Way, to: f32) -> Option<f64> {
+        let ride = match (to - self.bpm).abs() > STILL {
+            true => seconds(ride_beats(to - self.bpm), self.bpm, to),
+            false => 0.0,
+        };
+        let riding = (self.bpm + to) as f64 / 2.0 * ride / 60.0;
+        let after = w.start as f64 - self.ride_at - riding;
+        if after < 0.0 {
+            return None;
+        }
+        let next = match self.synced {
+            true => synced(to, self.own),
+            false => self.own,
+        };
+        Some(
+            (self.ride_at - self.now) * 60.0 / self.bpm as f64
+                + ride
+                + after * 60.0 / to as f64
+                + w.run as f64 * 60.0 / next as f64,
+        )
+    }
+
+    /// The tempo within the nudge, and within what a ride can reach by the
+    /// way's start, that brings the drop `secs` from now on way `w`, and by
+    /// how many seconds it misses; `None` when the start is not ahead of
+    /// the ride.
+    fn tempo(&self, w: Way, secs: f64) -> Option<(f32, f64)> {
+        let reach = (w.start as f64 - self.ride_at) / ride_beats(1.0) * 0.99;
+        let span = (self.bpm * NUDGE).min(reach.max(0.0) as f32);
+        let (mut lo, mut hi) = (self.bpm - span, self.bpm + span);
+        let (slow, fast) = (self.to_drop(w, lo)?, self.to_drop(w, hi)?);
+        if secs > slow {
+            return Some((lo, secs - slow));
+        }
+        if secs < fast {
+            return Some((hi, fast - secs));
+        }
+        for _ in 0..48 {
+            let mid = (lo + hi) / 2.0;
+            match self.to_drop(w, mid)? > secs {
+                true => lo = mid,
+                false => hi = mid,
+            }
+        }
+        Some(((lo + hi) / 2.0, 0.0))
+    }
+}
+
+/// The plan that lands `drop`, a beat of the next, `secs` from now, the
+/// playing track at `bpm` now; `None` when no phrase of the playing track is
+/// left to start it on.
+pub fn land(pair: &Pair<'_>, bpm: f32, secs: f64, drop: u32) -> Option<Landing> {
+    let (style, why) = style(pair);
+    let clock = Clock {
+        now: pair.now,
+        bpm,
+        ride_at: first_bar(pair.now),
+        own: pair.to.grid.bpm,
+        synced: style != Style::FilterSweep,
+    };
+    let blended = style == Style::Blend;
+    let total = pair.from.beats();
+    let runs: Vec<u32> = (0..=drop)
+        .rev()
+        .step_by(4)
+        .map(|enter| drop - enter)
+        .filter(|&run| !blended || (BLEND_MIN..=BLEND_MAX).contains(&run))
+        .collect();
+    // The way that lands with the least nudge; failing that, the one that
+    // misses by least.
+    let mut best: Option<(Way, f32, f64)> = None;
+    for start in pair.from.boundaries() {
+        if (start as f64) < pair.now + LEAD {
+            continue;
+        }
+        for &run in &runs {
+            let tail = match blended {
+                true => run,
+                false => TAIL,
+            };
+            if start + tail > total {
+                continue;
+            }
+            let w = Way { start, run };
+            let Some((to, miss)) = clock.tempo(w, secs) else {
+                continue;
+            };
+            let better = best.is_none_or(|(b, t, m)| {
+                (-miss, -(to - bpm).abs(), run, Reverse(start))
+                    > (-m, -(t - bpm).abs(), b.run, Reverse(b.start))
+            });
+            if better {
+                best = Some((w, to, miss));
+            }
+        }
+    }
+    let (w, to, miss) = best?;
+    let lands = miss == 0.0;
+    let why = match lands {
+        true => format!("{why}; timed so the drop lands on midnight"),
+        false => format!("{why}; as near midnight as the nudge allows"),
+    };
+    let mut plan = build(pair, style, why, w.start, w.run, &Enter::Run(drop - w.run));
+    if (to - bpm).abs() > STILL {
+        plan.steps.push(Step {
+            at: clock.ride_at,
+            act: Move::Ride {
+                deck: pair.from_deck,
+                bpm: to,
+                seconds: seconds(ride_beats(to - bpm), bpm, to),
+            },
+        });
+    }
+    // Synced to the playing one, the next rides back to its own tempo once
+    // it is alone.
+    let next = synced(to, clock.own);
+    if clock.synced && (next - clock.own).abs() > STILL {
+        plan.steps.push(Step {
+            at: plan.end,
+            act: Move::Ride {
+                deck: pair.to_deck,
+                bpm: clock.own,
+                seconds: seconds(ride_beats(next - clock.own), next, clock.own),
+            },
+        });
+    }
+    plan.steps.sort_by(|x, y| x.at.total_cmp(&y.at));
+    Some(Landing {
+        plan,
+        bpm: to,
+        lands,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::music::track::fixture::club;
+    use crate::music::Profile;
+
+    fn pair<'a>(from: &'a Profile, to: &'a Profile, now: f64) -> Pair<'a> {
+        Pair {
+            from,
+            from_deck: 1,
+            to,
+            to_deck: 2,
+            now,
+            night: 0.8,
+            level: 1.0,
+        }
+    }
+
+    /// The seconds from beat `now` of the playing track, at `bpm` and
+    /// ridden as `plan` says, until the next, `to`, reaches `drop`, synced
+    /// to it from the start: what the decks would do, step by step.
+    fn played(plan: &Plan, to: &Profile, now: f64, bpm: f32, drop: u32) -> f64 {
+        let ride = plan.steps.iter().find_map(|s| match s.act {
+            Move::Ride {
+                deck: 1,
+                bpm,
+                seconds,
+            } => Some((s.at, bpm, seconds)),
+            _ => None,
+        });
+        let enter = plan.steps.iter().find_map(|s| match s.act {
+            Move::Seek { deck: 2, beat } => Some(beat as f64),
+            _ => None,
+        });
+        let dt = 0.001;
+        let (mut t, mut beat, mut tempo) = (0.0, now, bpm as f64);
+        let mut riding: Option<(f64, f64, f64)> = None;
+        while beat < plan.start {
+            if let Some((at, to, secs)) = ride {
+                if riding.is_none() && beat >= at {
+                    riding = Some((t, to as f64, secs));
+                }
+            }
+            if let Some((t0, to, secs)) = riding {
+                let f = ((t - t0) / secs).min(1.0);
+                tempo = bpm as f64 + (to - bpm as f64) * f;
+            }
+            beat += tempo / 60.0 * dt;
+            t += dt;
+        }
+        let next = synced(tempo as f32, to.grid.bpm) as f64;
+        let run = drop as f64 - enter.unwrap_or(0.0);
+        t - (beat - plan.start) * 60.0 / tempo + run * 60.0 / next
+    }
+
+    /// **The drop lands on the second, the handover on a phrase**: a 134
+    /// BPM track on beat 100.3 blended into a 136 BPM midnight track whose
+    /// drop is beat 64, 70.5 s before midnight — 157.4 beats at 134, where
+    /// the playing track has 155.7 to its end. The playing track is nudged
+    /// under 2%, the next starts on its outro's phrase, sought to beat 32,
+    /// and runs straight to its drop as the blend ends there; played out
+    /// step by step the drop falls within a tenth of a beat of midnight.
+    #[test]
+    fn the_drop_lands_on_midnight() {
+        let from = club("from", 134.0, "8A", 0.8);
+        let to = club("to", 136.0, "8A", 0.85);
+        let secs = 70.5;
+        let l = land(&pair(&from, &to, 100.3), 134.0, secs, 64).unwrap();
+        assert!(l.lands, "{l:?}");
+        assert!((l.bpm / 134.0 - 1.0).abs() <= NUDGE, "{}", l.bpm);
+        assert_eq!(l.plan.style, Style::Blend);
+        assert_eq!(l.plan.start, 224.0, "the outro's phrase");
+        let run = l.plan.end - l.plan.start;
+        let enter = l
+            .plan
+            .steps
+            .iter()
+            .find_map(|s| match s.act {
+                Move::Seek { deck: 2, beat } => Some(beat as f64),
+                _ => None,
+            })
+            .unwrap_or(0.0);
+        assert_eq!((enter, run), (32.0, 32.0), "the blend ends on the drop");
+        assert!(
+            !l.plan
+                .steps
+                .iter()
+                .any(|s| matches!(s.act, Move::Loop { .. })),
+            "no entry loop"
+        );
+        let off = played(&l.plan, &to, 100.3, 134.0, 64) - secs;
+        assert!(off.abs() * 136.0 / 60.0 < 0.1, "{off} s off");
+        assert!(l.plan.why.ends_with("timed so the drop lands on midnight"));
+    }
+
+    /// **Too little time for any nudge to reach it**: the drop as near as
+    /// the nudge allows, and said so.
+    #[test]
+    fn too_late_is_as_near_as_the_nudge_allows() {
+        let from = club("from", 134.0, "8A", 0.8);
+        let to = club("to", 136.0, "8A", 0.85);
+        let l = land(&pair(&from, &to, 100.3), 134.0, 60.0, 64).unwrap();
+        assert!(!l.lands);
+        assert!(
+            ((l.bpm / 134.0 - 1.0).abs() - NUDGE).abs() < 1e-5,
+            "{}",
+            l.bpm
+        );
+        assert!(l.plan.why.ends_with("as near midnight as the nudge allows"));
+    }
+
+    /// **With no phrase left to start on, there is no landing.**
+    #[test]
+    fn no_phrase_left_no_landing() {
+        let from = club("from", 134.0, "8A", 0.8);
+        let to = club("to", 136.0, "8A", 0.85);
+        let end = from.beats() as f64 - 8.0;
+        assert_eq!(land(&pair(&from, &to, end), 134.0, 200.0, 64), None);
+    }
+}
