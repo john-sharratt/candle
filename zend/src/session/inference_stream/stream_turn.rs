@@ -401,6 +401,35 @@ pub(in super::super) fn run_inference_stream(
                 .insert(conv_id.clone(), tools_mode);
         }
 
+        // What the request fixed about the turn, before anything of it is
+        // recorded: its knowledge base pinned to the files it names, and the
+        // stencil its answer's schema holds the reply to, with the prefill
+        // that opens it. Either refused ends the turn here.
+        let pinned = pin_knowledge_base(
+            &state.engine,
+            timeline,
+            start.shape.knowledge_base.as_deref(),
+        );
+        if let Err(why) = pinned {
+            let _ = tx.send(Err(anyhow::anyhow!("{why}"))).await;
+            return;
+        }
+        let answer = match start
+            .shape
+            .answer
+            .as_ref()
+            .map(|a| answer_grammar(&state, a))
+        {
+            None => None,
+            Some(Ok(answer)) => Some(answer),
+            Some(Err(e)) => {
+                let _ = tx
+                    .send(Err(anyhow::anyhow!("the answer's schema: {e}")))
+                    .await;
+                return;
+            }
+        };
+
         let original_user_message = user_message.clone();
         let mut current_message = TurnText::from(user_message);
 
@@ -666,12 +695,15 @@ pub(in super::super) fn run_inference_stream(
                 sampling: Some(this_turn),
                 // Apply the caller's assistant prefill only on the first tool
                 // iteration — re-prefilling it on every chained iteration would
-                // prevent the model ever reaching a final answer.
-                assistant_prefill: if iteration == 0 {
-                    assistant_prefill.clone()
-                } else {
-                    None
+                // prevent the model ever reaching a final answer. An answer held
+                // to a schema opens on its own prefill instead (`answer_grammar`),
+                // and its grammar makes it the turn's only round.
+                assistant_prefill: match (&answer, iteration) {
+                    (Some((_, open)), _) => open.clone(),
+                    (None, 0) => assistant_prefill.clone(),
+                    (None, _) => None,
                 },
+                turn_grammar: answer.as_ref().map(|(grammar, _)| grammar.clone()),
                 selection: round_selection,
                 triggers,
                 // The message's images belong to its own turn; a tool round's

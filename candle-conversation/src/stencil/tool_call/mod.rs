@@ -12,6 +12,7 @@
 //! - `builder`: the argument grammar for one tool's parameters.
 //! - `call_tree`: the single-call tree and the multi-call action loop.
 //! - `envelope`: the dialect's strings that wrap a call.
+//! - `json_answer`: an answer that is one JSON object of a schema's fields.
 //! - `param`: a tool's parameters and the schema facts that bound them.
 //! - `tests_envelope`: the envelope and the grammar's shapes.
 //! - `tests_schema`: schema reading into parameter trees.
@@ -112,13 +113,17 @@ pub const MAX_INTEGER_DIGITS: usize = 19;
 mod builder;
 mod call_tree;
 mod envelope;
+mod json_answer;
 mod param;
 #[cfg(test)]
 mod tests_envelope;
+#[cfg(test)]
+mod tests_json_answer;
 #[cfg(test)]
 mod tests_schema;
 
 use builder::*;
 pub use call_tree::*;
 pub use envelope::*;
+pub use json_answer::*;
 pub use param::*;

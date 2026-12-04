@@ -8,10 +8,14 @@
 //! turn decided by a socket. Each round seals before its tools run, and the tool
 //! loop is bounded by a cap.
 //!
+//! - `shaped`: what a chat request fixes about its turn — its knowledge base
+//!   and its answer's schema.
 //! - `stream_turn`: the turn task itself.
 
 use super::*;
 
+mod shaped;
 mod stream_turn;
 
+use shaped::{answer_grammar, pin_knowledge_base};
 pub(super) use stream_turn::*;

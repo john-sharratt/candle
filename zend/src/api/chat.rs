@@ -18,6 +18,7 @@ use candle_conversation::{
 use host::access::role;
 
 use super::chat_frames::{call_id, finish_reason, Framer, Framing};
+use super::chat_shape::shape_of;
 use super::CONVERSATION_HEADER;
 use crate::access;
 use crate::images;
@@ -129,6 +130,21 @@ pub async fn completions(
     let force_hires = req.force_high_resolution;
     let assistant_prefill = req.assistant_prefill;
     let lossless_kv = req.lossless_kv;
+    // What the request fixes about the turn: its answer's schema and its
+    // knowledge base. A schema's answer does not think.
+    let shape = match shape_of(
+        req.response_format,
+        req.knowledge_base,
+        req.think,
+        assistant_prefill.is_some(),
+    ) {
+        Ok(shape) => shape,
+        Err(why) => return invalid_request("response_format", &why),
+    };
+    let think = match shape.answer {
+        Some(_) => Some(false),
+        None => req.think,
+    };
     // Composer "tools" dial — which slice of the catalog this conversation
     // projects, and whether its file tools change the disk. Resolved against
     // the caller's role (`crate::access`): absent is the role's default, and a
@@ -147,7 +163,7 @@ pub async fn completions(
     // projection emits the matching thinking-effort / response-length directive
     // sections (and the `/no_think` node) on this and every subsequent turn until
     // the dials change.
-    let mut selection = dial_selection(req.effort, req.verbosity, req.think);
+    let mut selection = dial_selection(req.effort, req.verbosity, think);
     // Gate the WHOLE tool block (overview, `<tools>`, catalog + glue, `</tools>`)
     // on the tools dial via the `tools_enabled` optional_group: `None` omits the
     // entire block (markers included), the other modes show it. Which *members*
@@ -169,6 +185,14 @@ pub async fn completions(
     // would be dropped, and a reply that never saw it read as one that had.
     if passthrough && messages.iter().any(|m| !m.images.is_empty()) {
         return invalid_image("the passthrough model reads text only; send images to zen-code");
+    }
+    // The passthrough runs the client's own context: there is no knowledge
+    // base to pin, and its reply is the client's to parse.
+    if passthrough && (shape.answer.is_some() || shape.knowledge_base.is_some()) {
+        return invalid_request(
+            "response_format",
+            "the passthrough model runs the client's own context; send response_format and knowledge_base to zen-code",
+        );
     }
     let framing = Framing {
         split_reasoning: passthrough,
@@ -211,7 +235,7 @@ pub async fn completions(
             Caller::of(&headers, session.roles()).map(|c| c.person),
         );
         session
-            .submit(
+            .submit_shaped(
                 messages,
                 max_tokens,
                 conv_id,
@@ -221,6 +245,7 @@ pub async fn completions(
                 tools_mode,
                 identity,
                 selection,
+                shape,
             )
             .await
     };
@@ -250,6 +275,22 @@ fn missing_conv_id() -> Response {
                 "type": "invalid_request_error",
                 "param": "conv_id",
                 "code": "missing_conv_id",
+            }
+        })),
+    )
+        .into_response()
+}
+
+/// `400` for a request whose `param` asks for what this turn cannot be.
+fn invalid_request(param: &str, why: &str) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(serde_json::json!({
+            "error": {
+                "message": why,
+                "type": "invalid_request_error",
+                "param": param,
+                "code": "invalid_request",
             }
         })),
     )

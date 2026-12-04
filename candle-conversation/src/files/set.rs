@@ -103,32 +103,31 @@ fn order_score(
 }
 
 impl FilesSet {
+    /// Whether the provenance scan feeds this set. A pinned set is never
+    /// scanned: the pin says what is placed, the pin's own order stands where
+    /// the index has not read a section, and the index's hit momentum orders
+    /// the rest (`docs/placed_section_layout.md` §3.2) — so a pinned knowledge
+    /// base costs no scan of the whole corpus.
+    pub fn scanned(&self) -> bool {
+        self.pin == FilesPin::Free
+    }
+
     /// Fold one scan's fresh scores into the momentum: every member decays by
     /// `beta`, a scored section gains its fresh score, and a section left
-    /// under `min_momentum` leaves the set. A pinned set folds the scores of
-    /// its pinned sections alone: the pin says what is placed, and the scan
-    /// still ranks it, so the range opens in relevance order
-    /// (`docs/placed_section_layout.md` §3.2). An empty pin folds nothing.
+    /// under `min_momentum` leaves the set. Only a set that is
+    /// [`Self::scanned`] is folded.
     pub fn observe(
         &mut self,
         fresh: &[(GroupId, Vec<FreshSection>)],
         beta: f32,
         min_momentum: f32,
     ) {
-        let pinned: Option<BTreeSet<SectionKey>> = match &self.pin {
-            FilesPin::Free => None,
-            FilesPin::Empty => return,
-            FilesPin::Only(sections) => Some(sections.iter().copied().collect()),
-        };
         let members = Arc::make_mut(&mut self.members);
         for s in members.values_mut() {
             s.momentum *= 1.0 - beta;
         }
         for (kind, scores) in fresh {
             for &(section, file, score) in scores {
-                if pinned.as_ref().is_some_and(|p| !p.contains(&section)) {
-                    continue;
-                }
                 let entry = members.entry(section).or_insert(SectionStanding {
                     momentum: 0.0,
                     kind: *kind,
@@ -508,31 +507,17 @@ mod tests {
         assert!(!set.evicted.contains(&a));
     }
 
-    /// **A pinned set folds the scan for its pinned sections alone, and an
-    /// empty pin folds nothing**: pinned to 9, the scan's 9 (500) is ranked and
-    /// its 1 (500) is not.
+    /// **Only a free set is scanned**: a pinned set — sections named, or
+    /// nothing — takes no scan.
     #[test]
-    fn a_pinned_set_folds_the_scan_for_its_own_sections() {
-        let scan = [(
-            kind(1),
-            vec![
-                (SectionKey(1), FileKey(1), 500.0),
-                (SectionKey(9), FileKey(2), 500.0),
-            ],
-        )];
-        let mut set = FilesSet {
-            pin: FilesPin::Only(vec![SectionKey(9)]),
+    fn only_a_free_set_is_scanned() {
+        let pinned = |pin| FilesSet {
+            pin,
             ..FilesSet::default()
         };
-        set.observe(&scan, 0.2, 100.0);
-        assert_eq!(set.momentum_of(SectionKey(9)), Some(500.0));
-        assert_eq!(set.momentum_of(SectionKey(1)), None);
-        let mut empty = FilesSet {
-            pin: FilesPin::Empty,
-            ..FilesSet::default()
-        };
-        empty.observe(&scan, 0.2, 100.0);
-        assert!(empty.members.is_empty());
+        assert!(FilesSet::default().scanned());
+        assert!(!pinned(FilesPin::Only(vec![SectionKey(9)])).scanned());
+        assert!(!pinned(FilesPin::Empty).scanned());
     }
 
     /// **The index orders the range, the scan only what the index has not
