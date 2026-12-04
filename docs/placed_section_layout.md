@@ -202,11 +202,13 @@ every other section, and sink back from the question as they stop being read.
   steps move only what the decode reads differently. A section the index has
   not read this question is ordered by its scan momentum (the provenance
   scan's fold, §3.4), taken off its 0–1000 band into 0–1, so nearly every
-  section the index reads ranks above it. A pinned knowledge base,
-  such as a test's or a calibration's frame, is ordered the same way. The pin
-  says what is placed and its sections never leave, but the index rates them
-  and the scan still folds their scores (`FilesSet::observe`), so it too
-  opens with the question's strongest beside it.
+  section the index reads ranks above it. A pinned knowledge base — a
+  test's or a calibration's frame, or the files a chat request names
+  (`knowledge_base`) — is never scanned (`FilesSet::scanned`): the pin says
+  what is placed and its sections never leave, the pin's own order stands
+  for a section the index has not read, its last section beside the
+  question, and the index's rates order the rest, so it too opens with the
+  question's strongest beside it and costs no scan of the corpus.
 - **The decode reorders it every step.** Each section's **hit momentum** is
   an exponential average of its hit rate (§3.4), held on the
   files set beside the range (`FilesSet::hits`, `files/scope/momentum.rs`). A

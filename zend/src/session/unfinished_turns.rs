@@ -439,8 +439,7 @@ pub(super) async fn resume_conversation(
                     dispatch: Dispatch::Resumed,
                     iteration: 0,
                 }),
-                may_hand: false,
-                images: Vec::new(),
+                ..TurnStart::default()
             },
         ),
         // The first round never sealed: its message is asked again, its images

@@ -34,6 +34,7 @@ pub mod approvals;
 pub mod calibrations;
 pub mod chat;
 mod chat_frames;
+mod chat_shape;
 mod compressed;
 pub mod conversations;
 pub mod deploys;

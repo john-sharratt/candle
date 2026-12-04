@@ -206,6 +206,35 @@ pub struct ChatCompletionRequest {
     /// each absent for the production default ([`RetrievalDials`]).
     #[serde(flatten)]
     pub dials: RetrievalDials,
+    /// OpenAI `response_format`. `json_schema` holds the answer to one JSON
+    /// object of the schema's fields — a stencil from its first token to the
+    /// turn's end, thinking off — and `text`, like absence, leaves it free.
+    #[serde(default)]
+    pub response_format: Option<ResponseFormat>,
+    /// The knowledge base this turn places: these files, by workspace path,
+    /// whole, and nothing else — pinned, so no scan of the corpus chooses it
+    /// (`docs/placed_section_layout.md` §3.2). Listed from the range's front
+    /// to its top: where the index has not read them, the last sits beside
+    /// the question. Absent, provenance chooses.
+    #[serde(default)]
+    pub knowledge_base: Option<Vec<String>>,
+}
+
+/// The request's `response_format`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ResponseFormat {
+    /// Free text.
+    Text,
+    /// One JSON object of `json_schema.schema`'s fields.
+    JsonSchema { json_schema: JsonSchemaFormat },
+}
+
+/// `response_format.json_schema`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct JsonSchemaFormat {
+    pub name: String,
+    pub schema: Value,
 }
 
 /// The request's `stream_options`.

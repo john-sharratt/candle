@@ -128,8 +128,20 @@ pub struct Resume {
     pub iteration: usize,
 }
 
+/// What a chat request fixes about its turn beyond the message
+/// (`response_format`, `knowledge_base`).
+#[derive(Debug, Clone, Default)]
+pub struct TurnShape {
+    /// The answer's fields: the reply is one JSON object of them, held by a
+    /// stencil from its first token, thinking off. `None` decodes free.
+    pub answer: Option<ToolSpec>,
+    /// The knowledge base, pinned to these files by workspace path, in order
+    /// from the range's front to its top. `None` lets provenance choose.
+    pub knowledge_base: Option<Vec<String>>,
+}
+
 /// How a turn begins (`run_inference_stream`).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct TurnStart {
     /// A sealed call turn whose round this turn finishes; `None` for a turn
     /// that begins from its message.
@@ -140,6 +152,8 @@ pub struct TurnStart {
     pub may_hand: bool,
     /// The images the message carries, read before its first round.
     pub images: Vec<ImageSource>,
+    /// What the request fixes about the turn ([`TurnShape`]).
+    pub shape: TurnShape,
 }
 
 /// [`StreamItem::Closing`]'s reason when the repeat guard closed the loop.

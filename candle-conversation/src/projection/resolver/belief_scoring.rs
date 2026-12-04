@@ -7,6 +7,7 @@
 //! while a focused projection scans none of them.
 
 use super::*;
+use crate::files::FilesSet;
 
 /// A belief scan longer than this, collections and groups together, is logged
 /// with its whole phase split.
@@ -128,8 +129,15 @@ impl Conversation {
         // The knowledge base's files, kind by kind — the working-set groups'
         // policies, each file one case — folded into the target's files set,
         // whose momentum the fill places from (docs/provenance_system_collection.md
-        // §4). A focused projection carries no knowledge base.
-        if let (false, Some(cfg)) = (schema.focus, working_set_config(schema, target)) {
+        // §4). A focused projection carries no knowledge base, and a pinned one
+        // is not scanned (`FilesSet::scanned`).
+        let scanned = self
+            .read()
+            .files_set_of(target.timeline)
+            .is_none_or(FilesSet::scanned);
+        if let (false, true, Some(cfg)) =
+            (schema.focus, scanned, working_set_config(schema, target))
+        {
             let kinds: Vec<&GroupSchema> = schema
                 .layers
                 .iter()

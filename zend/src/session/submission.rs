@@ -1,8 +1,9 @@
 //! The entry points that submit a user message to a conversation and return
 //! its reply as a stream.
 //!
-//! `submit` takes the message and returns a stream of status and token items.
-//! `submit_with_sampling` also takes an explicit sampling config, which tests
+//! `submit` takes the message and returns a stream of status and token items;
+//! `submit_shaped` also takes what a chat request fixes about the turn — its
+//! answer's schema and its knowledge base. `submit_with_sampling` also takes an explicit sampling config, which tests
 //! use for deterministic greedy decoding, and an optional collection to force
 //! to full resolution for capture. A worker's turn resumes a sealed call turn
 //! by running its tools, and may move to a faster member at a round boundary.
@@ -27,7 +28,39 @@ impl ZendSession {
         identity: Option<String>,
         selection: candle_conversation::SelectionState,
     ) -> Pin<Box<dyn Stream<Item = anyhow::Result<StreamItem>> + Send + 'static>> {
-        self.submit_with_sampling(
+        self.submit_shaped(
+            messages,
+            max_tokens,
+            conv_id,
+            force_hires,
+            assistant_prefill,
+            lossless_kv,
+            tools_mode,
+            identity,
+            selection,
+            TurnShape::default(),
+        )
+        .await
+    }
+
+    /// [`Self::submit`], with what the request fixes about the turn — its
+    /// answer's schema, its knowledge base ([`TurnShape`]).
+    // See the note on `run_inference_stream`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn submit_shaped(
+        &self,
+        messages: Vec<ChatMessage>,
+        max_tokens: Option<usize>,
+        conv_id: String,
+        force_hires: Option<String>,
+        assistant_prefill: Option<String>,
+        lossless_kv: bool,
+        tools_mode: ToolMode,
+        identity: Option<String>,
+        selection: candle_conversation::SelectionState,
+        shape: TurnShape,
+    ) -> Pin<Box<dyn Stream<Item = anyhow::Result<StreamItem>> + Send + 'static>> {
+        self.submit_turn(
             messages,
             max_tokens,
             conv_id,
@@ -38,6 +71,10 @@ impl ZendSession {
             tools_mode,
             identity,
             selection,
+            TurnStart {
+                shape,
+                ..TurnStart::default()
+            },
         )
         .await
     }
@@ -113,7 +150,7 @@ impl ZendSession {
             TurnStart {
                 resume,
                 may_hand,
-                images: Vec::new(),
+                ..TurnStart::default()
             },
         )
         .await
