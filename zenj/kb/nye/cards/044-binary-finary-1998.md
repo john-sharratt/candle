@@ -1,0 +1,8 @@
+# Binary Finary – 1998
+
+NYE Ascent rank #44 of 307, pop / disco.
+Tempo unknown. Key unknown.
+Played in 5 published NYE sets, the anthem measure: 2002-12-31 - Scott Bond b2b Matt Hardwick @ Gatecrasher Wet Disco; 2005-12-31 - Dumonde @ NYE, The Docks, Toronto; 2016-12-31 - Binary Finary @ Wax Format NYE, The Warehouse, Leeds, UK; ….
+DJs have played it straight after: Paul van Dyk – For An Angel (#271, 2016-12-31 - Binary Finary @ Wax Format NYE, The Warehouse, Leeds, UK).
+DJs have followed it with: Push – Universal Nation (Tiësto Techrave Mix) (#304, 2002-12-31 - Scott Bond b2b Matt Hardwick @ Gatecrasher Wet Disco); Rank 1 – Airwave (Radio Vocal Edit) (#230, 2016-12-31 - Binary Finary @ Wax Format NYE, The Warehouse, Leeds, UK).
+No research on file: only its rank and stage are known.

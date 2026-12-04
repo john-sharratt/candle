@@ -1,0 +1,9 @@
+# Andain – Beautiful Things
+
+NYE Ascent rank #224 of 307, trance / techno.
+Tempo 131 BPM. Key unknown.
+Energy 0.60; holds it; a vocal (female, verses+hook); a sing-along.
+Set position: build, sunset.
+Fit for an NYE party: 0.5 of 1.
+Played in 5 published NYE sets, the anthem measure: 2003-12-31 - VA - Global DJ Broadcast (New Year's Eve Special); 2003-12-31 - Tiësto @ New Years Eve Party, Together, Melbourne; 2013-12-31 - Gabriel & Dresden @ NYE - Giving Back 2 The Fans, Republic Live, Austin, Texas; ….
+DJs have played it straight after: 4 Strings – Take Me Away (Into the Night) (Vocal Mix) (#220, 2003-12-31 - VA - Global DJ Broadcast (New Year's Eve Special)); Skin – Faithfulness (Tiësto Remix) (#253, 2003-12-31 - Tiësto @ New Years Eve Party, Together, Melbourne); Gareth Emery – Until We Meet Again (Ben Nicky Remix / original (feat. Ben Gold)) (#259, 2017-12-31 - Fady & Mina @ FSOE 500, Brooklyn Hangar, NYC).

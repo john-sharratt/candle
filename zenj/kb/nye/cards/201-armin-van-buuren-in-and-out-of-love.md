@@ -1,0 +1,8 @@
+# Armin van Buuren – In and out of Love
+
+NYE Ascent rank #201 of 307, trance / techno.
+Tempo 124 BPM. Key unknown.
+Energy 0.60; holds it; a vocal (female, verses+hook); a sing-along.
+Set position: warm-up, sunset.
+Fit for an NYE party: 0.6 of 1.
+Played in 1 published NYE set, the anthem measure: 2009-12-31 - Richard Durand @ Sensation - The Ocean Of White, Melbourne.

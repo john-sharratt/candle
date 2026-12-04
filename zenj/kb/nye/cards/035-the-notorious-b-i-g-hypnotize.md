@@ -1,0 +1,8 @@
+# The Notorious B.I.G. – Hypnotize
+
+NYE Ascent rank #35 of 307, hip hop.
+Tempo unknown. Key unknown.
+Energy 0.70; lifts the room; a vocal (rap, female, throughout); a sing-along.
+Set position: build, peak, singalong-moment.
+Fit for an NYE party: 0.6 of 1.
+Played in 1 published NYE set, the anthem measure: 2000-12-31 - VA @ NYE, UK - Essential Mix.

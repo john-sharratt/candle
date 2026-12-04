@@ -1,0 +1,9 @@
+# Hot Natured – Benediction
+
+NYE Ascent rank #72 of 307, house.
+Tempo 116 BPM. Key 8A (A minor); mixes cleanly with 8A, 7A, 9A, 8B.
+Energy 0.45; holds it; a vocal (male, verses+hook); a sing-along.
+Set position: warm-up, build.
+Fit for an NYE party: 0.5 of 1.
+Played in 2 published NYE sets, the anthem measure: 2012-12-31 - Groove Armada - 6 Mix (Superstar DJ New Year's Eve); 2023-12-31 - Low Steppa @ Defected Worldwide NYE, OVO Wembley Arena, London.
+DJs have played it straight after: Yeah Yeah Yeahs – Heads Will Roll (A-Trak Remix) (#181, 2023-12-31 - Low Steppa @ Defected Worldwide NYE, OVO Wembley Arena, London).

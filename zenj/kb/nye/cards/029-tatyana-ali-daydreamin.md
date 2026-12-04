@@ -1,0 +1,8 @@
+# Tatyana Ali – Daydreamin'
+
+NYE Ascent rank #29 of 307, hip hop.
+Tempo 97 BPM. Key 3B (C# major); mixes cleanly with 3B, 2B, 4B, 3A.
+Energy 0.50; holds it; a vocal (female, rap, throughout); a sing-along.
+Set position: warm-up, singalong-moment.
+Fit for an NYE party: 0.4 of 1.
+Played in 1 published NYE set, the anthem measure: 1998-12-31 - Chilly T., Frank Lorber @ Silvester Clubnight.

@@ -1,0 +1,8 @@
+# 2Pac – Changes
+
+NYE Ascent rank #40 of 307, hip hop.
+Tempo 111 BPM. Key 9B (G major); mixes cleanly with 9B, 8B, 10B, 9A.
+Energy 0.70; holds it; a vocal (rap, male, throughout); a sing-along.
+Set position: singalong-moment, warm-up.
+Fit for an NYE party: 0.4 of 1.
+Played in 1 published NYE set, the anthem measure: 2023-12-31 - Matchstick - KISSTORY NYE.

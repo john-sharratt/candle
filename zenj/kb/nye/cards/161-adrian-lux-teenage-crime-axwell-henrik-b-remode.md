@@ -1,0 +1,7 @@
+# Adrian Lux – Teenage Crime (Axwell & Henrik B Remode)
+
+NYE Ascent rank #161 of 307, dance / edm.
+Tempo unknown. Key unknown.
+Played in 4 published NYE sets, the anthem measure: 2010-12-31 - Gabriel & Dresden @ New Years Eve 2011, Palladium, Los Angeles; 2010-12-31 - Sebastian Ingrosso @ Sensation - Celebrate Life, Düsseldorf, Germany; 2011-12-31 - Kaskade @ New Year's Eve, Marquee, Las Vegas (Part 2); ….
+DJs have followed it with: Pendulum – The Island (Steve Angello & AN21 & Max Vangeli Remix) (#139, 2010-12-31 - Sebastian Ingrosso @ Sensation - Celebrate Life, Düsseldorf, Germany).
+No research on file: only its rank and stage are known.
