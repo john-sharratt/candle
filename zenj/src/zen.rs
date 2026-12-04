@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 /// What ZenJ needs to reach Zen.
 #[derive(Debug, Clone, Deserialize)]
@@ -20,8 +21,9 @@ pub struct ZenCfg {
     pub host: String,
     /// The service key's file (`web/secrets/zenj.key`).
     pub key_file: PathBuf,
-    /// The conversation the night is kept on.
-    pub conversation: String,
+    /// The night the conversation is kept for, `2026-12-31`: the conversation
+    /// itself is [`conv_id`] of it.
+    pub night: String,
     /// How long a choice may take.
     #[serde(default = "default_deadline")]
     pub deadline_s: u64,
@@ -35,6 +37,24 @@ pub struct Zen {
     cfg: ZenCfg,
     key: String,
     http: reqwest::Client,
+}
+
+/// The identity the gateway gives a request bearing ZenJ's service key.
+const PROVIDER: &str = "service-key";
+const SUBJECT: &str = "service:zenj";
+
+/// The key ZenJ's records are kept under, as zend derives a caller's: the
+/// first 16 hex digits of `sha256(provider \0 subject)`.
+pub fn owner_key() -> String {
+    let digest = Sha256::digest(format!("{PROVIDER}\0{SUBJECT}").as_bytes());
+    digest[..8].iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The conversation `night` is kept on. It names ZenJ as its owner, because
+/// zend opens a conversation to anyone below an admin only when its id names
+/// them (`zend::mcp::ownership`), and `service:zenj` is a user.
+pub fn conv_id(night: &str) -> String {
+    format!("mcp:{}:zenj/{night}", owner_key())
 }
 
 /// The request's body.
@@ -96,7 +116,7 @@ impl Zen {
             .post(&url)
             .header("host", &self.cfg.host)
             .bearer_auth(&self.key)
-            .json(&body(&self.cfg.conversation, system, user))
+            .json(&body(&conv_id(&self.cfg.night), system, user))
             .send();
         let res = tokio::time::timeout(self.deadline(), send)
             .await
@@ -118,9 +138,16 @@ mod tests {
     #[test]
     fn the_request_is_one_turn_on_the_nights_conversation() {
         assert_eq!(
-            body("zenj-2026-12-31", "S", "U").to_string(),
-            r#"{"model":"zen-code","conv_id":"zenj-2026-12-31","stream":false,"think":false,"tools":"none","max_tokens":200,"messages":[{"role":"system","content":"S"},{"role":"user","content":"U"}]}"#
+            body(&conv_id("2026-12-31"), "S", "U").to_string(),
+            r#"{"model":"zen-code","conv_id":"mcp:1f4a71d405ec76da:zenj/2026-12-31","stream":false,"think":false,"tools":"none","max_tokens":200,"messages":[{"role":"system","content":"S"},{"role":"user","content":"U"}]}"#
         );
+    }
+
+    /// The key zend derives for `service:zenj` through the gateway's service
+    /// key, read off a conversation it opened to ZenJ on BlackWorld.
+    #[test]
+    fn the_owner_key_is_zends_for_the_service() {
+        assert_eq!(owner_key(), "1f4a71d405ec76da");
     }
 
     #[test]
