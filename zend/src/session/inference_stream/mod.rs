@@ -17,5 +17,5 @@ use super::*;
 mod shaped;
 mod stream_turn;
 
-use shaped::{answer_grammar, pin_knowledge_base};
+use shaped::{answer_grammar, answer_text, pin_knowledge_base};
 pub(super) use stream_turn::*;

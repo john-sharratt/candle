@@ -764,7 +764,12 @@ pub(in super::super) fn run_inference_stream(
             // object is held back (not streamed live) and re-emitted wrapped in
             // <tool_call> tags at the flush, so the GUI renders a card instead of
             // showing the bare JSON the model emits when it drops the wrapper.
-            let mut hold_from: Option<usize> = None;
+            //
+            // An answer held to a schema is held whole, from its first byte: its
+            // opening scaffold is written into the prefill, not decoded, so the
+            // stream never carries it, and the flush sends the object as the
+            // turn wrote it (`answer_text`).
+            let mut hold_from: Option<usize> = answer.is_some().then_some(0);
             // **A collapsed `<think></think>` must not reach the client.**
             //
             // The engine strips empty think blocks from the text it STORES
@@ -1102,19 +1107,32 @@ pub(in super::super) fn run_inference_stream(
                 }
             };
 
-            // Flush the tail.  If we held back the answer's tool-call object, emit
+            // Flush the tail.  An answer held to a schema goes out whole, as the
+            // turn wrote it.  If we held back the answer's tool-call object, emit
             // it wrapped in <tool_call> tags so the GUI renders a card (the model
             // dropped the wrapper); a held object that isn't a recognized call is
             // flushed verbatim by `render_held_tail`.  Otherwise flush the raw tail
             // the byte-fallback guard held back.
-            if let Some(hf) = hold_from {
-                if resp.text.is_char_boundary(hf) {
-                    if let Some(out) = render_held_tail(&resp.text[hf..]) {
+            //
+            // The held and emitted offsets index the STREAMED text, so the tail is
+            // cut from it, never from `resp.text`: the turn's text also holds what
+            // was written into its prefill — a caller's seed, a grammar's opening
+            // scaffold — which the stream never carried, and an offset into the
+            // one is not an offset into the other.
+            let streamed = text_stream.text();
+            if answer.is_some() {
+                let object = answer_text(&resp.text);
+                if !object.is_empty() {
+                    let _ = tx.send(Ok(StreamItem::Token(object.to_string()))).await;
+                }
+            } else if let Some(hf) = hold_from {
+                if streamed.is_char_boundary(hf) {
+                    if let Some(out) = render_held_tail(&streamed[hf..]) {
                         let _ = tx.send(Ok(StreamItem::Token(out))).await;
                     }
                 }
-            } else if resp.text.len() > emitted_len && resp.text.is_char_boundary(emitted_len) {
-                let tail = &resp.text[emitted_len..];
+            } else if streamed.len() > emitted_len && streamed.is_char_boundary(emitted_len) {
+                let tail = &streamed[emitted_len..];
                 if !tail.is_empty() {
                     let _ = tx.send(Ok(StreamItem::Token(tail.to_string()))).await;
                 }
