@@ -10,8 +10,19 @@ use std::time::Duration;
 
 use super::api::Spotify;
 
-/// Attempts per search before a song is given up as not found.
-const TRIES: u32 = 3;
+/// Attempts per call to Spotify before it is given up: a search's song as
+/// not found, an add as the build's failure.
+const TRIES: u32 = 10;
+
+/// The longest wait between attempts.
+const BACKOFF_MAX: Duration = Duration::from_secs(120);
+
+/// The wait after failed attempt `attempt` (from 0): 2 s, doubling, at most
+/// [`BACKOFF_MAX`] — about ten minutes over [`TRIES`], long enough to ride
+/// out Spotify's rate limit.
+pub fn backoff(attempt: u32) -> Duration {
+    Duration::from_secs(2u64 << attempt.min(16)).min(BACKOFF_MAX)
+}
 
 /// Tracks per call to add to a playlist, Spotify's limit.
 const PER_ADD: usize = 100;
@@ -105,7 +116,7 @@ pub async fn build(spotify: &Spotify, target: &str, rows: &[Row]) -> Result<Buil
             .id
     };
     for chunk in ids.chunks(PER_ADD) {
-        spotify.add(&playlist, chunk).await?;
+        add(spotify, &playlist, chunk).await?;
     }
     Ok(Built {
         playlist,
@@ -120,11 +131,27 @@ async fn search(spotify: &Spotify, query: &str) -> Option<String> {
             Ok(found) => return found.and_then(|t| t.id),
             Err(e) => {
                 tracing::warn!(error = %e, attempt, "spotify search");
-                tokio::time::sleep(Duration::from_secs(2 << attempt)).await;
+                tokio::time::sleep(backoff(attempt)).await;
             }
         }
     }
     None
+}
+
+/// `ids` added to the end of `playlist`, tried again after [`backoff`].
+async fn add(spotify: &Spotify, playlist: &str, ids: &[String]) -> Result<(), String> {
+    let mut last = String::new();
+    for attempt in 0..TRIES {
+        match spotify.add(playlist, ids).await {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                tracing::warn!(error = %e, attempt, "spotify add");
+                last = e;
+                tokio::time::sleep(backoff(attempt)).await;
+            }
+        }
+    }
+    Err(last)
 }
 
 #[cfg(test)]
@@ -162,6 +189,16 @@ mod tests {
             query("Avicii", "In My Mind (Axwell Mix) [Remastered]"),
             "track:In My Mind artist:Avicii"
         );
+    }
+
+    /// **The wait doubles from 2 s and stops at two minutes**, about ten
+    /// minutes over every attempt.
+    #[test]
+    fn the_backoff_doubles_to_two_minutes() {
+        let waits: Vec<u64> = (0..TRIES).map(|a| backoff(a).as_secs()).collect();
+        assert_eq!(waits, [2, 4, 8, 16, 32, 64, 120, 120, 120, 120]);
+        assert_eq!(waits.iter().sum::<u64>(), 606);
+        assert_eq!(backoff(40).as_secs(), 120);
     }
 
     /// **A playlist id is told from a playlist name.**
