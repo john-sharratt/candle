@@ -49,6 +49,9 @@ curve:
   - {at: "00:30", energy: 0.9}
   - {at: "02:00", energy: 0.6}
   - {at: "04:00", energy: 0.4}
+# The night's knowledge base (§5.2): from the doors the party walks its
+# ranking, NYE Ascent, and Zen picks each next track over its cards.
+kb: zenj/kb/nye
 
 # The apps ZenJ signs in as (§4.1): each one's Client ID from its developer
 # dashboard, registered with this redirect. No secret: the sign-in is PKCE.
@@ -110,7 +113,7 @@ zen:
   host: code.tokera.com
   key_file: web/secrets/zenj.key
   night: 2026-12-31
-  deadline_s: 20
+  deadline_s: 30
 
 screens:
   presets: D:/zenj/presets

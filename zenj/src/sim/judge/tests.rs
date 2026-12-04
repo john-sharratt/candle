@@ -57,7 +57,7 @@ impl Rig {
     pub fn new(tracks: Vec<Profile>, from: DateTime<Local>) -> Rig {
         Rig {
             rb: Rekordbox::new(tracks),
-            judge: Judge::new(party(), at(0, 0), ambience()),
+            judge: Judge::new(party(), at(0, 0), ambience(), None),
             at: from,
             target: 0.5,
         }

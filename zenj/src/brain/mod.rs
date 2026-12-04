@@ -1,5 +1,6 @@
 //! The brain (§5): the night's energy curve ([`curve`]) and balance
-//! ([`budget`]), the midnight run-in ([`midnight`]), the shortlist
+//! ([`budget`]), the midnight run-in ([`midnight`]) and the leg that lands
+//! its drop ([`landing`]), the shortlist
 //! ([`shortlist`]), Zen's choice among it ([`choose`]), and the transition
 //! plan for the pair ([`transition`]) with the point the next enters from
 //! ([`entry`]), and how the next is loaded ([`steer`]); the afternoon's
@@ -12,6 +13,7 @@ pub mod choose;
 pub mod curve;
 pub mod effects;
 pub mod entry;
+pub mod landing;
 pub mod midnight;
 pub mod night;
 pub mod play_through;

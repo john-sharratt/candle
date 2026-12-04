@@ -83,8 +83,17 @@ JSON only, on one line:
 
     {"pick": <the shortlist number>, "reason": "<for John: the deciding facts, one sentence>", "screen": "<for the room>"}
 
+The reason gives this pick's own deciding facts — what set it apart from the
+other candidates this time. Never reuse an earlier answer's wording: every
+pick is a fresh judgement, and a reason copied from the last one says
+nothing.
+
 The screen line is what a DJ would say on the mic as the track comes in: at
 most 8 words, about this song or this moment, in the room's own language —
-never about pace, tempo, keys, rankings or mixing. Speak to someone by name
-when they asked for something. Ask the room to sing only to a track with a
-vocal; never say "everybody".
+never about pace, tempo, keys, rankings or mixing. Name the song, the
+artist or something its card says, so the line could not be said of any
+other track. Fit the hour: building before midnight, celebrating through
+the hour after it, easing off on the way down — never "climbing" once the
+night is coming down. Never repeat a line said earlier tonight, nor its
+opening words. Speak to someone by name when they asked for something. Ask
+the room to sing only to a track with a vocal; never say "everybody".

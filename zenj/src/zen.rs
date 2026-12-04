@@ -2,7 +2,9 @@
 //! service `zenj` (a service key, as yenbot acts as itself), on the night's
 //! own conversation — so every choice and its reason stays in Zen's memory of
 //! the night. No tools and no thinking: Zen chooses from what it is given,
-//! inside a deadline, and a call that misses it is not waited for.
+//! inside a deadline, and a call that misses it is not waited for. The
+//! night's pick is asked over its knowledge base (`ascent::pick`); a plain
+//! question (`ask`) is a system prompt and a user line.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -11,6 +13,9 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+
+use crate::ascent::pick;
+use crate::ascent::Question;
 
 /// What ZenJ needs to reach Zen.
 #[derive(Debug, Clone, Deserialize)]
@@ -30,7 +35,7 @@ pub struct ZenCfg {
 }
 
 fn default_deadline() -> u64 {
-    20
+    30
 }
 
 pub struct Zen {
@@ -105,28 +110,47 @@ impl Zen {
         Duration::from_secs(self.cfg.deadline_s)
     }
 
+    /// The conversation the night is kept on.
+    pub fn conversation(&self) -> String {
+        conv_id(&self.cfg.night)
+    }
+
     /// Zen's answer to `user` under `system`, or why there is none in time.
     pub async fn ask(&self, system: &str, user: &str) -> Result<String, String> {
+        self.post(body(&self.conversation(), system, user)).await
+    }
+
+    /// Zen's pick for `q`, or why there is none in time.
+    pub async fn pick(&self, q: &Question) -> Result<String, String> {
+        self.post(pick::body(&self.conversation(), q)).await
+    }
+
+    /// The answer to the completion `body`, whole within the deadline.
+    async fn post(&self, body: Value) -> Result<String, String> {
         let url = format!(
             "{}/v1/chat/completions",
             self.cfg.gateway.trim_end_matches('/')
         );
-        let send = self
-            .http
-            .post(&url)
-            .header("host", &self.cfg.host)
-            .bearer_auth(&self.key)
-            .json(&body(&conv_id(&self.cfg.night), system, user))
-            .send();
-        let res = tokio::time::timeout(self.deadline(), send)
+        let call = async {
+            let res = self
+                .http
+                .post(&url)
+                .header("host", &self.cfg.host)
+                .bearer_auth(&self.key)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| format!("{url}: {e}"))?;
+            let status = res.status();
+            let text = res.text().await.map_err(|e| e.to_string())?;
+            match status.is_success() {
+                true => Ok(text),
+                false => Err(format!("{url}: {status}: {text}")),
+            }
+        };
+        let text = tokio::time::timeout(self.deadline(), call)
             .await
-            .map_err(|_| format!("Zen did not answer within {} s", self.cfg.deadline_s))?
-            .map_err(|e| format!("{url}: {e}"))?;
-        let status = res.status();
-        let text = res.text().await.map_err(|e| e.to_string())?;
-        if !status.is_success() {
-            return Err(format!("{url}: {status}: {text}"));
-        }
+            .map_err(|_| format!("Zen did not answer within {} s", self.cfg.deadline_s))??;
         answer(&text)
     }
 }

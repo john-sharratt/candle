@@ -3,13 +3,23 @@
 //! energy near what the curve asks, the mood and the tempo moving by steps
 //! from the track before; nothing peak-time before the party, and the
 //! energy never rising through the wind-down.
+//!
+//! A night that walks a ranking is shaped by it, not by the curve: a track
+//! the ranking holds is judged by its step along it — never far the wrong
+//! way, up before midnight, held through the hour after, down from 01:00 —
+//! instead of by the curve; and since its stages lie at their own tempos, a
+//! leap into a ranked track is cut in, and a failure only when the track
+//! before also came in on one.
 
-use chrono::{DateTime, Local};
+use std::sync::Arc;
+
+use chrono::{DateTime, Duration, Local};
 
 use super::failure::{Failure, Rule};
 use super::moment::Moment;
 use super::phase::Phase;
 use super::Check;
+use crate::ascent::Ranking;
 use crate::brain::transition::tempo_gap;
 use crate::library::matching::same_song;
 use crate::music::Profile;
@@ -27,10 +37,50 @@ pub const ARTIST_GAP: usize = 2;
 pub const PEAK: f32 = 0.65;
 /// How far the energy may rise from one track to the next in the wind-down.
 pub const WIND_DOWN_RISE: f32 = 0.05;
+/// How many ranks a step along the ranking may go the wrong way.
+pub const WRONG_WAY: u32 = 20;
+
+/// The ranking a night walks, and its midnight: up to it, held for the
+/// hour after, down from there.
+pub struct Walked {
+    pub ranking: Arc<Ranking>,
+    pub midnight: DateTime<Local>,
+}
 
 #[derive(Default)]
 pub struct Choices {
     played: Vec<(Profile, DateTime<Local>)>,
+    walked: Option<Walked>,
+    /// Whether the last track came in on a tempo leap.
+    leapt: bool,
+}
+
+impl Choices {
+    /// The choices of a night walking `walked`, when it walks one.
+    pub fn new(walked: Option<Walked>) -> Choices {
+        Choices {
+            walked,
+            ..Choices::default()
+        }
+    }
+
+    /// `p`'s rank, when the night walks a ranking that holds it.
+    fn rank(&self, p: &Profile) -> Option<u32> {
+        self.walked.as_ref()?.ranking.rank_of(p)
+    }
+
+    /// How far the step from rank `from` to `to` at `at` goes against the
+    /// night's way, in ranks.
+    fn wrong_way(&self, from: u32, to: u32, at: DateTime<Local>) -> u32 {
+        let Some(w) = &self.walked else { return 0 };
+        if at < w.midnight {
+            from.saturating_sub(to)
+        } else if at < w.midnight + Duration::hours(1) {
+            0
+        } else {
+            to.saturating_sub(from)
+        }
+    }
 }
 
 impl Check for Choices {
@@ -76,7 +126,8 @@ impl Check for Choices {
                     format!("{a} again within {} tracks", ARTIST_GAP + 1),
                 );
             }
-            if (p.energy - m.target).abs() > CURVE {
+            let rank = self.rank(p);
+            if rank.is_none() && (p.energy - m.target).abs() > CURVE {
                 fail(
                     Rule::OffCurve,
                     format!(
@@ -91,6 +142,7 @@ impl Check for Choices {
                     format!("{t} at energy {:.2} before the doors", p.energy),
                 );
             }
+            let mut leapt = false;
             if let Some((q, _)) = self.played.last() {
                 if (p.energy - q.energy).abs() > MOOD_STEP {
                     fail(
@@ -98,11 +150,28 @@ impl Check for Choices {
                         format!("energy {:.2} to {:.2} into {t}", q.energy, p.energy),
                     );
                 }
-                if tempo_gap(q.grid.bpm, p.grid.bpm) > TEMPO_STEP {
+                let before = self.rank(q);
+                let leap = tempo_gap(q.grid.bpm, p.grid.bpm) > TEMPO_STEP;
+                let walking = rank.is_some();
+                if leap && (!walking || self.leapt) {
+                    let again = match walking {
+                        true => ", a leap again",
+                        false => "",
+                    };
                     fail(
                         Rule::TempoLeap,
-                        format!("{:.1} to {:.1} BPM into {t}", q.grid.bpm, p.grid.bpm),
+                        format!("{:.1} to {:.1} BPM into {t}{again}", q.grid.bpm, p.grid.bpm),
                     );
+                }
+                leapt = leap;
+                if let (Some(from), Some(to)) = (before, rank) {
+                    let back = self.wrong_way(from, to, m.at);
+                    if back > WRONG_WAY {
+                        fail(
+                            Rule::WrongWay,
+                            format!("#{from} to #{to} into {t}, {back} ranks the wrong way"),
+                        );
+                    }
                 }
                 if m.phase == Phase::WindDown && p.energy > q.energy + WIND_DOWN_RISE {
                     fail(
@@ -111,6 +180,7 @@ impl Check for Choices {
                     );
                 }
             }
+            self.leapt = leapt;
             self.played.push((p.clone(), m.at));
         }
     }

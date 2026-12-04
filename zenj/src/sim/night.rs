@@ -21,7 +21,7 @@ use rtrb::RingBuffer;
 use tokio::sync::oneshot;
 use tokio::sync::oneshot::error::TryRecvError;
 
-use super::effects::SimEffects;
+use super::effects::{SimEffects, SimZen, ZenCall};
 use super::judge::failure::Verdict;
 use super::judge::moment::Moment;
 use super::judge::phase::Party;
@@ -29,6 +29,7 @@ use super::judge::Judge;
 use super::mishap::Befalls;
 use super::rekordbox::Rekordbox;
 use super::sink::SimSink;
+use crate::ascent::Ranking;
 use crate::brain::ambience::{tagged, Ambience};
 use crate::brain::budget::Budget;
 use crate::brain::curve::Curve;
@@ -81,6 +82,11 @@ pub struct Setup {
     pub playlists: BTreeMap<String, Vec<TrackId>>,
     /// What the tools ask of the brain, and when.
     pub asks: Vec<Asked>,
+    /// The ranking the party walks from the doors, when the night has one.
+    pub ranking: Option<Arc<Ranking>>,
+    /// Zen, asked live for each pick; without it the shortlist's best is
+    /// taken, as when Zen is late.
+    pub zen: Option<SimZen>,
 }
 
 /// An ask of the brain at a time of the night, made as a tool makes it: its
@@ -111,6 +117,8 @@ pub struct Outcome {
     pub log: Vec<(DateTime<Local>, String)>,
     /// Controls the simulated rekordbox took and does not act on.
     pub ignored: BTreeMap<String, u32>,
+    /// Every pick Zen was asked, with its answer and how long it took.
+    pub zen: Vec<ZenCall>,
 }
 
 fn locked(rb: &Mutex<Rekordbox>) -> MutexGuard<'_, Rekordbox> {
@@ -126,7 +134,7 @@ pub fn run(setup: Setup) -> Outcome {
         library.clone(),
         Arc::new(Collection::new(&setup.collection, &setup.collection)),
     ));
-    let night = Night::new(
+    let mut night = Night::new(
         library,
         setup.curve.clone(),
         Budget::new(setup.people.clone(), setup.request_share),
@@ -134,6 +142,7 @@ pub fn run(setup: Setup) -> Outcome {
         setup.party.end,
         setup.ambience.clone(),
     );
+    night.ranking = setup.ranking.clone();
     let events = Arc::new(Events::new());
     let snapshot = Arc::new(ArcSwap::from_pointee(locked(&rb).snapshot()));
     let browser = Arc::new(ArcSwap::from_pointee(None));
@@ -158,7 +167,7 @@ pub fn run(setup: Setup) -> Outcome {
     };
     conductor.start();
     let clock = Arc::new(AtomicU64::new(0));
-    let effects = Arc::new(SimEffects::new(rb.clone(), clock.clone()));
+    let effects = Arc::new(SimEffects::new(rb.clone(), clock.clone(), setup.zen));
     let mut brain = Brain {
         night,
         snapshot: snapshot.clone(),
@@ -166,7 +175,6 @@ pub fn run(setup: Setup) -> Outcome {
         commands: commands.clone(),
         events: events.clone(),
         live: Arc::new(ArcSwap::from_pointee(Live::default())),
-        zen: None,
         effects: effects.clone(),
         browser: browser.clone(),
         stocked: Arc::new(Mutex::new(None)),
@@ -212,7 +220,12 @@ pub fn run(setup: Setup) -> Outcome {
     });
     let _ = commands.send(Command::Hand(Holder::Zenj));
 
-    let mut judge = Judge::new(setup.party, setup.midnight, setup.ambience.clone());
+    let mut judge = Judge::new(
+        setup.party,
+        setup.midnight,
+        setup.ambience.clone(),
+        setup.ranking.clone(),
+    );
     let mut mishaps = setup.mishaps.clone();
     mishaps.sort_by_key(|m| m.at);
     let mut mishaps = mishaps.into_iter().peekable();
@@ -297,5 +310,6 @@ pub fn run(setup: Setup) -> Outcome {
         verdict: judge.finish(&m),
         log,
         ignored: r.ignored.clone(),
+        zen: effects.calls(),
     }
 }

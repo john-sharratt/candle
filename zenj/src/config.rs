@@ -159,6 +159,11 @@ pub struct Config {
     pub end: NaiveDateTime,
     pub ambience: AmbienceCfg,
     pub curve: Vec<PointCfg>,
+    /// The night's knowledge base, `zenj/kb/nye`: the ranking the party
+    /// walks from the doors and the cards Zen picks over. The path is the
+    /// repository's, which ZenJ is started from, and is how zend names its
+    /// files.
+    pub kb: String,
     pub spotify: SpotifyCfg,
     pub tidal: TidalCfg,
     pub rekordbox: RekordboxCfg,

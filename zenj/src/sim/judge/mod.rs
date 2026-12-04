@@ -14,7 +14,7 @@
 //! | [`tempo`] | a deck pitched too far, a tempo lurching |
 //! | [`herd`] | decks heard together: too many, out of time, basses, keys |
 //! | [`idle`] | a deck run out, nothing ready, a stuck loop, the end |
-//! | [`choices`] | the songs chosen: repeats, artists, mood, curve |
+//! | [`choices`] | the songs chosen: repeats, artists, mood, curve or ranking |
 //! | [`blend`] | when each track comes in: on the bar, on the phrase, how long |
 //! | [`midnight`] | midnight's beat on the drop |
 //! | [`ambience`] | the afternoon: its genre, at background |
@@ -32,11 +32,13 @@ pub mod phase;
 pub mod sound;
 pub mod tempo;
 
+use std::sync::Arc;
+
 use chrono::{DateTime, Local};
 
 use self::ambience::Afternoon;
 use self::blend::Blend;
-use self::choices::Choices;
+use self::choices::{Choices, Walked};
 use self::failure::{Failure, Rule, Verdict};
 use self::herd::Herd;
 use self::idle::Idle;
@@ -45,6 +47,7 @@ use self::moment::Moment;
 use self::phase::{Party, Phase};
 use self::sound::Sound;
 use self::tempo::Tempo;
+use crate::ascent::Ranking;
 use crate::brain::ambience::Ambience;
 use crate::music::TrackId;
 
@@ -69,7 +72,15 @@ pub struct Judge {
 }
 
 impl Judge {
-    pub fn new(party: Party, midnight: DateTime<Local>, ambience: Ambience) -> Judge {
+    /// The judge of a night with `party`'s phases, `midnight` and
+    /// `ambience`, walking `ranking` when it walks one.
+    pub fn new(
+        party: Party,
+        midnight: DateTime<Local>,
+        ambience: Ambience,
+        ranking: Option<Arc<Ranking>>,
+    ) -> Judge {
+        let walked = ranking.map(|ranking| Walked { ranking, midnight });
         Judge {
             party,
             checks: vec![
@@ -78,7 +89,7 @@ impl Judge {
                 Box::new(Tempo::default()),
                 Box::new(Herd::default()),
                 Box::new(Idle::new(party.end)),
-                Box::new(Choices::default()),
+                Box::new(Choices::new(walked)),
                 Box::new(Blend::default()),
                 Box::new(Midnight::new(midnight)),
             ],

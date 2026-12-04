@@ -191,6 +191,12 @@ impl Runner {
                         out.push(Send::Press(Button::KeyLock(d)));
                     }
                 }
+                Move::Own { deck: d } if zenj => {
+                    if deck.deck(d).is_some_and(|x| x.lamps.sync) {
+                        out.push(Send::Press(Button::Sync(d)));
+                    }
+                    out.push(Send::Press(Button::TempoReset(d)));
+                }
                 Move::Match { deck: d } if zenj => {
                     let master = deck.deck(self.plan.from_deck).map(|x| x.bpm);
                     let this = deck.deck(d).map(|x| x.bpm);

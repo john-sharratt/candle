@@ -5,18 +5,23 @@
 //! snapshot, Zen's answer — so a night replays in a test.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
-use chrono::{DateTime, Duration, Local};
+use chrono::{DateTime, Duration, Local, Timelike};
 use serde::Serialize;
 
 use super::ambience::Ambience;
 use super::budget::Budget;
-use super::choose::{Offer, Scene};
+use super::choose::played_ranks;
 use super::curve::Curve;
-use super::midnight::{locked, out_beat_for};
-use super::shortlist::{shortlist, Moment, Scored, SHORTLIST, TEMPO_MAX};
+use super::landing::land;
+use super::midnight::locked;
+use super::shortlist::{shortlist, Moment, Paced, Scored, SHORTLIST, TEMPO_MAX};
 use super::transition::{plan, tempo_gap, Pair};
+use crate::ascent::pace::{minutes, PEAK_LO};
+use crate::ascent::{pace, Ranking};
 use crate::deck::Snapshot;
+use crate::library::matching::same_song;
 use crate::library::Library;
 use crate::music::{PhraseKind, Profile, Sound, TrackId};
 use crate::plan::Plan;
@@ -71,6 +76,8 @@ pub struct Booking {
 pub struct Next {
     pub track: TrackId,
     pub why: String,
+    /// Zen's line for the room as it comes in; empty when Zen gave none.
+    pub screen: String,
     /// Who asked for it, when it is a request.
     pub requested_by: Option<String>,
 }
@@ -91,6 +98,9 @@ pub struct Night {
     pub end: DateTime<Local>,
     /// The afternoon before the doors.
     pub ambience: Ambience,
+    /// The night's ranking (`ascent`), which the party walks from the doors;
+    /// none when the night has none, and the shortlist follows the curve.
+    pub ranking: Option<Arc<Ranking>>,
     pub midnight_track: Option<TrackId>,
     pub played: Vec<(TrackId, DateTime<Local>)>,
     played_set: HashSet<TrackId>,
@@ -121,6 +131,7 @@ impl Night {
             midnight,
             end,
             ambience,
+            ranking: None,
             midnight_track: None,
             played: Vec::new(),
             played_set: HashSet::new(),
@@ -188,14 +199,51 @@ impl Night {
             .collect()
     }
 
+    /// The rank the track after the playing one should be near, when it
+    /// plays at `when` and the night walks its ranking then: from the doors,
+    /// the night at the playing track's rank — or the last ranked one's,
+    /// or before the first.
+    pub fn want(&self, when: DateTime<Local>) -> Option<u32> {
+        let r = self.ranking.as_deref()?;
+        if when < self.ambience.until {
+            return None;
+        }
+        let played = played_ranks(self, r);
+        let here = self
+            .playing()
+            .and_then(|p| r.rank_of(p))
+            .or_else(|| played.last().copied())
+            .unwrap_or(0);
+        let done: HashSet<u32> = played.into_iter().chain([here]).collect();
+        let now = minutes(when.hour(), when.minute());
+        Some(pace(now, here, &done, r.len()).want)
+    }
+
+    /// Whether `c`'s song has played tonight under another id: another
+    /// file of it, or another mix the ranking holds at a rank of its own.
+    fn sung(&self, c: &Profile) -> bool {
+        self.played
+            .iter()
+            .filter(|(id, _)| *id != c.id)
+            .filter_map(|(id, _)| self.library.get(id))
+            .any(|p| same_song(&p.title, &p.artist_line(), &c.title, &c.artists))
+    }
+
     /// The shortlist for the track after the playing one, which plays at
-    /// `when`.
+    /// `when`. The midnight track, once chosen, waits for its run-in, and a
+    /// track that would leave it stranded is not offered; a song heard
+    /// tonight is not offered again under another id.
     pub fn shortlist(&self, when: DateTime<Local>, landing: f32) -> Vec<Scored> {
         let candidates: Vec<Profile> = self
             .library
             .playable()
             .into_iter()
-            .filter(|c| !self.refused.contains(&c.id))
+            .filter(|c| {
+                !self.refused.contains(&c.id)
+                    && !(when < self.midnight && self.midnight_track.as_ref() == Some(&c.id))
+                    && !self.sung(c)
+                    && !self.strands_midnight(c, when)
+            })
             .collect();
         let requests: HashMap<TrackId, f32> = self
             .requests
@@ -203,6 +251,16 @@ impl Night {
             .map(|r| (r.track.clone(), r.urgency))
             .collect();
         let artists = self.recent_artists();
+        let mut last_two = self
+            .played
+            .iter()
+            .rev()
+            .take(2)
+            .filter_map(|(id, _)| self.library.get(id));
+        let leapt = match (last_two.next(), last_two.next()) {
+            (Some(now), Some(before)) => tempo_gap(before.grid.bpm, now.grid.bpm) > TEMPO_MAX,
+            _ => false,
+        };
         let m = Moment {
             after: self.playing(),
             target: self.curve.target(when),
@@ -213,58 +271,23 @@ impl Night {
             requests: &requests,
             budget: &self.budget,
             landing,
+            pace: self
+                .ranking
+                .as_deref()
+                .zip(self.want(when))
+                .map(|(ranking, want)| Paced { ranking, want }),
+            leapt,
         };
         shortlist(&candidates, &m, SHORTLIST)
     }
 
-    /// The scene and offers Zen is shown for `list`.
-    pub fn offers<'a>(&'a self, list: &'a [Scored]) -> Vec<Offer<'a>> {
-        list.iter()
-            .filter_map(|s| {
-                let track = self.library.get(&s.id)?;
-                let request = self
-                    .requests
-                    .iter()
-                    .find(|r| r.track == s.id)
-                    .map(|r| (r.by.as_str(), r.note.as_str()));
-                Some(Offer {
-                    track,
-                    scored: s,
-                    request,
-                })
-            })
-            .collect()
-    }
-
-    /// What is owed, for Zen to read.
-    pub fn owed(&self) -> Vec<(String, f32)> {
-        self.budget
-            .people()
-            .map(|p| (p.clone(), self.budget.owed(p)))
-            .filter(|(_, o)| *o > 0.05)
-            .collect()
-    }
-
-    pub fn scene<'a>(
-        &'a self,
-        clock: &'a str,
-        now: DateTime<Local>,
-        target: f32,
-        said: &'a [String],
-        owed: &'a [(String, f32)],
-    ) -> Scene<'a> {
-        Scene {
-            clock,
-            to_midnight_min: (self.midnight - now).num_minutes(),
-            playing: self.playing(),
-            target,
-            said,
-            owed,
-        }
-    }
-
     /// Choose `track` as next, for `why`.
     pub fn choose(&mut self, track: TrackId, why: String) {
+        self.choose_said(track, why, String::new());
+    }
+
+    /// Choose `track` as next, for `why`, with Zen's line for the room.
+    pub fn choose_said(&mut self, track: TrackId, why: String, screen: String) {
         let requested_by = self
             .requests
             .iter()
@@ -273,6 +296,7 @@ impl Night {
         self.next = Some(Next {
             track,
             why,
+            screen,
             requested_by,
         });
     }
@@ -303,9 +327,25 @@ impl Night {
         self.requests.push(r);
     }
 
+    /// How big an anthem `c` is for midnight: with a ranking, the number of
+    /// published NYE sets that played it when it is at the trance end, and
+    /// nothing elsewhere; without one, all tracks are alike.
+    fn anthem(&self, c: &Profile) -> u32 {
+        let Some(r) = self.ranking.as_deref() else {
+            return 0;
+        };
+        r.rank_of(c)
+            .filter(|x| *x >= PEAK_LO)
+            .and_then(|x| r.get(x))
+            .map_or(0, |t| t.sets + 1)
+    }
+
     /// The midnight track, chosen at the run-in's lock when no one has
-    /// chosen it: the unplayed track nearest midnight's energy, with a chorus
-    /// to drop on, whose tempo and key mix with the one playing.
+    /// chosen it: of the unplayed tracks with a chorus to drop on whose song
+    /// has not played, the biggest anthem at the trance end when the night
+    /// walks a ranking — its walk reaches the anthem's stage by midnight —
+    /// else one whose tempo and key mix with the one playing; then the one
+    /// nearest midnight's energy.
     pub fn choose_midnight(&mut self, now: DateTime<Local>) -> Option<TrackId> {
         if self.midnight_track.is_some() || !locked(now, self.midnight) || now >= self.midnight {
             return None;
@@ -313,30 +353,59 @@ impl Night {
         let after = self.playing()?;
         let target = self.curve.target(self.midnight);
         let next = self.next.as_ref().map(|n| &n.track);
+        let walking = self.ranking.is_some();
         let pick = self
             .library
             .playable()
             .into_iter()
             .filter(|c| {
                 !self.played_set.contains(&c.id)
+                    && !self.sung(c)
                     && !self.refused.contains(&c.id)
                     && c.id != after.id
                     && Some(&c.id) != next
                     && c.phrase_from(PhraseKind::Chorus, 0).is_some()
-                    && tempo_gap(after.grid.bpm, c.grid.bpm) <= TEMPO_MAX
-                    && match (after.key, c.key) {
-                        (Some(x), Some(y)) => x.fit(y).mixes(),
-                        _ => true,
-                    }
+                    && (walking
+                        || tempo_gap(after.grid.bpm, c.grid.bpm) <= TEMPO_MAX
+                            && match (after.key, c.key) {
+                                (Some(x), Some(y)) => x.fit(y).mixes(),
+                                _ => true,
+                            })
             })
             .min_by(|a, b| {
-                (a.energy - target)
-                    .abs()
-                    .total_cmp(&(b.energy - target).abs())
+                self.anthem(b)
+                    .cmp(&self.anthem(a))
+                    .then_with(|| {
+                        (a.energy - target)
+                            .abs()
+                            .total_cmp(&(b.energy - target).abs())
+                    })
                     .then_with(|| a.id.cmp(&b.id))
             })?;
         self.midnight_track = Some(pick.id.clone());
         Some(pick.id)
+    }
+
+    /// The midnight track while it is still to play, and when it must start
+    /// for its drop to land on midnight.
+    fn midnight_due(&self) -> Option<(TrackId, DateTime<Local>)> {
+        let m = self.midnight_track.as_ref()?;
+        if self.played_set.contains(m) || self.refused.contains(m) {
+            return None;
+        }
+        let t = self.library.get(m)?;
+        Some((m.clone(), starts_for(t, self.midnight)))
+    }
+
+    /// Whether `c`, played from `when`, would end in the run-in's dead
+    /// zone: too late to leave another a handover's time on air before the
+    /// midnight track starts, too soon to hand over to it itself.
+    fn strands_midnight(&self, c: &Profile, when: DateTime<Local>) -> bool {
+        let Some((m, starts)) = self.midnight_due() else {
+            return false;
+        };
+        let ends = when + Duration::milliseconds(c.duration_ms as i64);
+        c.id != m && when < starts && ends + HANDOVER > starts && ends < starts + HANDOVER
     }
 
     /// The forced next, ahead of any choice: the midnight track when its
@@ -346,17 +415,12 @@ impl Night {
         now: DateTime<Local>,
         ends: Option<DateTime<Local>>,
     ) -> Option<(TrackId, String)> {
-        if let (Some(m), Some(ends)) = (&self.midnight_track, ends) {
-            if !self.played_set.contains(m) && !self.refused.contains(m) {
-                if let Some(t) = self.library.get(m) {
-                    let starts = starts_for(t, self.midnight);
-                    // The track before it must hand over at `starts`: when the
-                    // playing one still plays a handover past that, it is
-                    // next; when it ends sooner, another comes between.
-                    if ends >= starts + HANDOVER && now < self.midnight {
-                        return Some((m.clone(), "the midnight track".into()));
-                    }
-                }
+        if let (Some((m, starts)), Some(ends)) = (self.midnight_due(), ends) {
+            // The track before it hands over at `starts`. Another comes
+            // between only when it has a handover's time on air before
+            // then; else the playing one is the track before.
+            if ends + HANDOVER > starts && now < self.midnight {
+                return Some((m, "the midnight track".into()));
             }
         }
         self.bookings
@@ -409,23 +473,11 @@ impl Night {
             pair.level = level;
             p = plan(&pair);
         }
-        if self.midnight_track.as_ref() == Some(&next.track) {
-            if let Some(at) = out_beat_for(starts_for(&to, self.midnight), now, beat, bpm) {
-                // Never past the playing track's last beat: a drop off
-                // midnight is a miss, a plan past the end is silence.
-                let last =
-                    (from.duration_ms as f64 - from.grid.first_beat_ms) / from.grid.ms_per_beat();
-                let room = ((last - (p.end - p.start)) / 4.0).floor() * 4.0;
-                let shift = at.min(room) - p.start;
-                for s in &mut p.steps {
-                    s.at += shift;
-                }
-                p.start += shift;
-                p.end += shift;
-                p.why = match at <= room {
-                    true => format!("{}; timed so the drop lands on midnight", p.why),
-                    false => format!("{}; as late as the track allows, short of midnight", p.why),
-                };
+        if self.midnight_track.as_ref() == Some(&next.track) && now < self.midnight {
+            let secs = (self.midnight - now).num_microseconds()? as f64 / 1e6;
+            match land(&pair, bpm, secs, drop_beat(&to)) {
+                Some(l) => p = l.plan,
+                None => p.why = format!("{}; no phrase left to land the drop on", p.why),
             }
         }
         Some(p)
@@ -461,6 +513,7 @@ mod tests {
     use crate::deck::lamps::Lamps;
     use crate::deck::Deck;
     use crate::music::track::fixture::club;
+    use crate::plan::Move;
 
     fn at(h: u32, m: u32) -> DateTime<Local> {
         let d = if h < 12 {
@@ -538,6 +591,26 @@ mod tests {
         }
     }
 
+    /// **A song heard tonight is not offered again under another id**: c's
+    /// remaster, its own file, is out once c has played, for the shortlist
+    /// and for midnight alike.
+    #[test]
+    fn a_song_heard_is_not_offered_under_another_id() {
+        let mut n = night();
+        let mut remaster = analysed("c2", 128.0, "8A", 0.5);
+        remaster.title = "c title (Remastered)".into();
+        remaster.artists = vec!["c artist".into()];
+        let mut tracks = n.library.playable();
+        tracks.push(remaster);
+        n.library = Library::new(tracks);
+        let ids = |l: Vec<Scored>| l.into_iter().map(|s| s.id.0).collect::<Vec<_>>();
+        n.see(&on("a", 0.0), at(22, 0));
+        assert!(ids(n.shortlist(at(22, 2), 0.5)).contains(&"c2".to_string()));
+        n.see(&on("c", 0.0), at(22, 5));
+        n.see(&on("a", 0.0), at(22, 10));
+        assert!(!ids(n.shortlist(at(22, 12), 0.5)).contains(&"c2".to_string()));
+    }
+
     /// **A new track on air is played once, and clears the next if it was
     /// the next**; the same track seen again changes nothing.
     #[test]
@@ -579,9 +652,6 @@ mod tests {
             now: false,
         });
         assert_eq!(ids(n.shortlist(at(22, 2), 0.5))[0], "c");
-        let list = n.shortlist(at(22, 2), 0.5);
-        let offers = n.offers(&list);
-        assert_eq!(offers[0].request, Some(("yen", "for mum")));
         n.request(Request {
             track: TrackId("b".into()),
             by: "john".into(),
@@ -636,20 +706,60 @@ mod tests {
         );
         let near = at(23, 58);
         assert_eq!(
-            n.forced(near, Some(near + Duration::seconds(120))),
+            n.forced(near, Some(near + Duration::seconds(20))),
             None,
-            "the playing one ends 30 s after m's start, short of a handover"
+            "the playing one ends 70 s before m's start: another has a handover's time"
+        );
+        assert_eq!(
+            n.forced(near, Some(near + Duration::seconds(40)))
+                .map(|f| f.0),
+            Some(TrackId("m".into())),
+            "it ends 50 s before m's start: no other has a handover's time"
         );
         assert_eq!(
             n.forced(near, Some(near + Duration::seconds(150)))
                 .map(|f| f.0),
             Some(TrackId("m".into()))
         );
+        // A track that would end in the run-in's dead zone is never offered.
+        let c = n.library.get(&TrackId("c".into())).unwrap().clone();
+        let starts = near + Duration::seconds(90);
+        let when = |ends_before: i64| {
+            starts - Duration::milliseconds(c.duration_ms as i64) - Duration::seconds(ends_before)
+        };
+        assert!(
+            n.strands_midnight(&c, when(30)),
+            "ends 30 s before m starts"
+        );
+        assert!(
+            n.strands_midnight(&c, when(-30)),
+            "ends 30 s after m starts"
+        );
+        assert!(
+            !n.strands_midnight(&c, when(70)),
+            "leaves a handover's time"
+        );
+        assert!(!n.strands_midnight(&c, when(-70)), "hands over to m itself");
+        let m = n.library.get(&TrackId("m".into())).unwrap().clone();
+        assert!(!n.strands_midnight(&m, when(30)), "m itself");
         n.choose(TrackId("m".into()), "the midnight track".into());
-        // At 23:58:00 on beat 0, the start must be 90 s on: beat 192.
+        // At 23:58:00 on beat 0, midnight is a's beat 256: m, cut in on a's
+        // outro at beat 224, runs from its beat 32 to its drop there — no
+        // nudge, no loop.
         let p = n.plan_next(2, 0.0, 128.0, near, Sound::default()).unwrap();
-        assert_eq!(p.start, 192.0);
+        assert_eq!(p.start, 224.0);
+        assert!(p
+            .steps
+            .iter()
+            .any(|s| s.act == Move::Seek { deck: 2, beat: 32 }));
         assert!(p.why.ends_with("timed so the drop lands on midnight"));
+        assert!(
+            !p.steps
+                .iter()
+                .any(|s| matches!(s.act, Move::Ride { .. } | Move::Loop { .. })),
+            "{:?}",
+            p.steps
+        );
         // From late in a, 90 s on is past its end: the plan stops short.
         let a = n.library.get(&TrackId("a".into())).unwrap().clone();
         let last = (a.duration_ms as f64 - a.grid.first_beat_ms) / a.grid.ms_per_beat();
@@ -661,7 +771,11 @@ mod tests {
             p.start,
             p.end
         );
-        assert!(p.why.ends_with("short of midnight"), "{}", p.why);
+        assert!(
+            p.why.ends_with("as near midnight as the nudge allows"),
+            "{}",
+            p.why
+        );
     }
 
     /// **The incoming comes in at the level of the hour it comes in at**: a

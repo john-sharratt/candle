@@ -32,6 +32,9 @@ pub struct Deck {
     /// The tempo it plays at.
     pub bpm: f32,
     pub sync: bool,
+    /// While synced, the master's tempo times this: half, the same or double
+    /// time, as beat sync chose it when it took hold.
+    pub octave: f64,
     pub key_lock: bool,
     pub looping: Option<Loop>,
     /// The last loop left, for reloop.
@@ -56,6 +59,7 @@ impl Default for Deck {
             playing: false,
             bpm: 0.0,
             sync: false,
+            octave: 1.0,
             key_lock: false,
             looping: None,
             last_loop: None,

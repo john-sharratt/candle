@@ -52,6 +52,7 @@ use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 use web::log_file::RotatingFileLog;
 use winit::event_loop::EventLoop;
+use zenj::ascent::Ranking;
 use zenj::brain::budget::Budget;
 use zenj::brain::curve::Curve;
 use zenj::brain::effects::{surveyed, World};
@@ -1813,7 +1814,7 @@ async fn serve(
         config.request_share,
     );
     let tidal_next_id = library.playlists.get(next::NAME).cloned();
-    let night = Night::new(
+    let mut night = Night::new(
         library,
         curve,
         budget,
@@ -1821,6 +1822,16 @@ async fn serve(
         config.end().map_err(|e| anyhow!(e))?,
         config.ambience().map_err(|e| anyhow!(e))?,
     );
+    night.ranking = match Ranking::load(Path::new(&config.kb), &config.kb) {
+        Ok(r) => Some(Arc::new(r)),
+        Err(e) => {
+            events.push(
+                Kind::Fault,
+                format!("the night's ranking is not read, the curve chooses: {e}"),
+            );
+            None
+        }
+    };
     let zen = match Zen::new(config.zen.clone(), Path::new(".")) {
         Ok(z) => Some(Arc::new(z)),
         Err(e) => {
@@ -1900,8 +1911,8 @@ async fn serve(
         commands: commands.clone(),
         events: events.clone(),
         live: live.clone(),
-        zen,
         effects: Arc::new(World {
+            zen,
             next: nye_next,
             exe: EXE.to_string(),
             source: config.rekordbox.source,
