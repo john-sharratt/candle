@@ -300,6 +300,14 @@ enum LibraryCmd {
         target: String,
         songs: Vec<String>,
     },
+    /// `person`'s playlist `playlist` (its id) made exactly `songs`, in
+    /// order, replacing what it held, and the songs Spotify did not find
+    /// (`spotify::ordered`).
+    Refill {
+        person: String,
+        playlist: String,
+        songs: Vec<String>,
+    },
     /// `person`'s playlist `playlist` (its id) renamed `name`.
     Rename {
         person: String,
@@ -361,6 +369,7 @@ fn main() -> anyhow::Result<()> {
     match args.command {
         Some(Cmd::Watch) | Some(Cmd::Library(LibraryCmd::Playlists { .. })) => {}
         Some(Cmd::Library(LibraryCmd::Build { .. }))
+        | Some(Cmd::Library(LibraryCmd::Refill { .. }))
         | Some(Cmd::Library(LibraryCmd::Rename { .. })) => to_stderr(),
         _ => logging(&config.state),
     }
@@ -379,7 +388,12 @@ fn main() -> anyhow::Result<()> {
             person,
             target,
             songs,
-        })) => runtime()?.block_on(build_playlist(&config, &person, &target, &songs)),
+        })) => runtime()?.block_on(build_playlist(&config, &person, &target, &songs, false)),
+        Some(Cmd::Library(LibraryCmd::Refill {
+            person,
+            playlist,
+            songs,
+        })) => runtime()?.block_on(build_playlist(&config, &person, &playlist, &songs, true)),
         Some(Cmd::Library(LibraryCmd::Rename {
             person,
             playlist,
@@ -1112,18 +1126,22 @@ async fn playlists(config: &Config, person: &str) -> anyhow::Result<()> {
 }
 
 /// `zenj library build <person> <target> <songs>…`: the songs added in order
-/// to a playlist of theirs (`spotify::ordered`).
+/// to a playlist of theirs; `zenj library refill`, with `refill`, the
+/// playlist made exactly them (`spotify::ordered`).
 async fn build_playlist(
     config: &Config,
     person: &str,
     target: &str,
     songs: &[String],
+    refill: bool,
 ) -> anyhow::Result<()> {
     let rows = ordered::parse(songs);
     let spotify = Spotify::new(account(config, &Config::spotify_account(person))?);
-    let built = ordered::build(&spotify, target, &rows)
-        .await
-        .map_err(|e| anyhow!(e))?;
+    let built = match refill {
+        true => ordered::refill(&spotify, target, &rows).await,
+        false => ordered::build(&spotify, target, &rows).await,
+    }
+    .map_err(|e| anyhow!(e))?;
     let mut out = io::stdout().lock();
     writeln!(
         out,
