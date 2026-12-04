@@ -5,6 +5,10 @@
 //! track found by its ISRC. Responses page at 50 (`next`). Playlists' items
 //! are at `/items`, as the API has named them since February 2026.
 
+use std::time::Duration;
+
+use reqwest::header::RETRY_AFTER;
+use reqwest::Response;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer};
 
@@ -140,6 +144,24 @@ pub fn uris(ids: &[String]) -> serde_json::Value {
     serde_json::json!({ "uris": uris })
 }
 
+/// What an error says of the wait Spotify asks for: `retry after <n>s: `
+/// when a refusal carries `Retry-After`, read back by [`asked_wait`].
+fn retry_after(res: &Response) -> String {
+    res.headers()
+        .get(RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|s| format!("retry after {s}s: "))
+        .unwrap_or_default()
+}
+
+/// The wait an error from this API says Spotify asked for, if it said one.
+pub fn asked_wait(err: &str) -> Option<Duration> {
+    let (_, rest) = err.split_once("retry after ")?;
+    let (secs, _) = rest.split_once("s: ")?;
+    secs.parse().ok().map(Duration::from_secs)
+}
+
 /// One person's Spotify.
 pub struct Spotify {
     pub account: Account,
@@ -164,9 +186,10 @@ impl Spotify {
             .await
             .map_err(|e| format!("{url}: {e}"))?;
         let status = res.status();
+        let wait = retry_after(&res);
         let text = res.text().await.map_err(|e| e.to_string())?;
         if !status.is_success() {
-            return Err(format!("{url}: {status}: {text}"));
+            return Err(format!("{url}: {status}: {wait}{text}"));
         }
         serde_json::from_str(&text).map_err(|e| format!("{url}: {e}"))
     }
@@ -188,9 +211,10 @@ impl Spotify {
             .await
             .map_err(|e| format!("{url}: {e}"))?;
         let status = res.status();
+        let wait = retry_after(&res);
         let text = res.text().await.map_err(|e| e.to_string())?;
         if !status.is_success() {
-            return Err(format!("{url}: {status}: {text}"));
+            return Err(format!("{url}: {status}: {wait}{text}"));
         }
         match text.trim().is_empty() {
             true => Ok(serde_json::Value::Null),

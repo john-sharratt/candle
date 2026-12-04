@@ -8,11 +8,18 @@
 
 use std::time::Duration;
 
-use super::api::Spotify;
+use super::api::{asked_wait, Spotify};
 
 /// Attempts per call to Spotify before it is given up: a search's song as
 /// not found, an add as the build's failure.
 const TRIES: u32 = 10;
+
+/// The longest `Retry-After` the build waits out; a longer one stops it,
+/// since nothing has been added and a later run loses nothing.
+const ASKED_MAX: Duration = Duration::from_secs(15 * 60);
+
+/// Songs read between progress lines.
+const PROGRESS_EVERY: usize = 25;
 
 /// The longest wait between attempts.
 const BACKOFF_MAX: Duration = Duration::from_secs(120);
@@ -92,11 +99,11 @@ pub struct Built {
 pub async fn build(spotify: &Spotify, target: &str, rows: &[Row]) -> Result<Built, String> {
     let mut ids: Vec<String> = Vec::new();
     let mut missing = Vec::new();
-    for row in rows {
+    for (n, row) in rows.iter().enumerate() {
         let id = match row {
             Row::Id(id) => Some(id.clone()),
             Row::Song { artist, title } => {
-                let found = search(spotify, &query(artist, title)).await;
+                let found = search(spotify, &query(artist, title)).await?;
                 if found.is_none() {
                     missing.push(format!("{artist} – {title}"));
                 }
@@ -106,7 +113,21 @@ pub async fn build(spotify: &Spotify, target: &str, rows: &[Row]) -> Result<Buil
         if let Some(id) = id.filter(|id| !ids.contains(id)) {
             ids.push(id);
         }
+        if (n + 1) % PROGRESS_EVERY == 0 {
+            tracing::info!(
+                read = n + 1,
+                of = rows.len(),
+                found = ids.len(),
+                missing = missing.len(),
+                "build"
+            );
+        }
     }
+    tracing::info!(
+        found = ids.len(),
+        missing = missing.len(),
+        "searched; adding"
+    );
     let playlist = if is_id(target) {
         target.to_string()
     } else {
@@ -125,29 +146,48 @@ pub async fn build(spotify: &Spotify, target: &str, rows: &[Row]) -> Result<Buil
     })
 }
 
-async fn search(spotify: &Spotify, query: &str) -> Option<String> {
+/// The wait before trying again after failed attempt `attempt` with error
+/// `err`: the longer of [`backoff`] and what Spotify's `Retry-After` asked,
+/// or the build's failure when Spotify asks for more than [`ASKED_MAX`].
+pub fn wait_after(attempt: u32, err: &str) -> Result<Duration, String> {
+    let asked = asked_wait(err).unwrap_or_default();
+    if asked > ASKED_MAX {
+        return Err(format!(
+            "Spotify asks to wait {} minutes before the next call: {err}",
+            asked.as_secs() / 60
+        ));
+    }
+    Ok(backoff(attempt).max(asked))
+}
+
+/// The track a search finds, `None` when it finds nothing or every attempt
+/// fails; an error only when Spotify asks for a longer wait than the build
+/// will give it.
+async fn search(spotify: &Spotify, query: &str) -> Result<Option<String>, String> {
     for attempt in 0..TRIES {
         match spotify.find(query).await {
-            Ok(found) => return found.and_then(|t| t.id),
+            Ok(found) => return Ok(found.and_then(|t| t.id)),
             Err(e) => {
-                tracing::warn!(error = %e, attempt, "spotify search");
-                tokio::time::sleep(backoff(attempt)).await;
+                let wait = wait_after(attempt, &e)?;
+                tracing::warn!(error = %e, attempt, wait_s = wait.as_secs(), "spotify search");
+                tokio::time::sleep(wait).await;
             }
         }
     }
-    None
+    Ok(None)
 }
 
-/// `ids` added to the end of `playlist`, tried again after [`backoff`].
+/// `ids` added to the end of `playlist`, tried again after [`wait_after`].
 async fn add(spotify: &Spotify, playlist: &str, ids: &[String]) -> Result<(), String> {
     let mut last = String::new();
     for attempt in 0..TRIES {
         match spotify.add(playlist, ids).await {
             Ok(()) => return Ok(()),
             Err(e) => {
-                tracing::warn!(error = %e, attempt, "spotify add");
+                let wait = wait_after(attempt, &e)?;
+                tracing::warn!(error = %e, attempt, wait_s = wait.as_secs(), "spotify add");
                 last = e;
-                tokio::time::sleep(backoff(attempt)).await;
+                tokio::time::sleep(wait).await;
             }
         }
     }
@@ -199,6 +239,27 @@ mod tests {
         assert_eq!(waits, [2, 4, 8, 16, 32, 64, 120, 120, 120, 120]);
         assert_eq!(waits.iter().sum::<u64>(), 606);
         assert_eq!(backoff(40).as_secs(), 120);
+    }
+
+    /// **Spotify's `Retry-After` is read back from the error and waited
+    /// out when longer than the backoff; past 15 minutes the build stops.**
+    #[test]
+    fn the_wait_honours_retry_after() {
+        let url = "https://api.spotify.com/v1/search";
+        let asked = format!("{url}: 429 Too Many Requests: retry after 90s: rate limited");
+        assert_eq!(asked_wait(&asked), Some(Duration::from_secs(90)));
+        assert_eq!(asked_wait(&format!("{url}: 500: oops")), None);
+        assert_eq!(wait_after(0, &asked), Ok(Duration::from_secs(90)));
+        assert_eq!(wait_after(7, &asked), Ok(Duration::from_secs(120)));
+        let long = format!("{url}: 429 Too Many Requests: retry after 901s: ");
+        assert_eq!(
+            wait_after(0, &long),
+            Err(format!(
+                "Spotify asks to wait 15 minutes before the next call: {long}"
+            ))
+        );
+        let edge = format!("{url}: 429 Too Many Requests: retry after 900s: ");
+        assert_eq!(wait_after(0, &edge), Ok(Duration::from_secs(900)));
     }
 
     /// **A playlist id is told from a playlist name.**

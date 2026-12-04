@@ -340,21 +340,28 @@ fn logging(state: &Path) {
         .init();
 }
 
+/// Logging to standard error alone.
+fn to_stderr() {
+    tracing_subscriber::fmt()
+        .with_writer(io::stderr)
+        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
+        .init();
+}
+
 fn main() -> anyhow::Result<()> {
     answer_if_asked(ZENJ, Opens::default);
     let args = Args::parse();
     let config = Config::load(&args.config).map_err(|e| anyhow!(e))?;
     std::fs::create_dir_all(&config.state).with_context(|| config.state.display().to_string())?;
     // The watchdog logs nothing of its own: the zenj it runs does. A
-    // playlists listing runs beside the night's zenj and leaves its log alone.
-    if !matches!(
-        args.command,
-        Some(Cmd::Watch)
-            | Some(Cmd::Library(LibraryCmd::Playlists { .. }))
-            | Some(Cmd::Library(LibraryCmd::Build { .. }))
-            | Some(Cmd::Library(LibraryCmd::Rename { .. }))
-    ) {
-        logging(&config.state);
+    // playlists listing runs beside the night's zenj and leaves its log
+    // alone; a build or a rename says what Spotify answers on standard error
+    // only, so a long build shows its waits.
+    match args.command {
+        Some(Cmd::Watch) | Some(Cmd::Library(LibraryCmd::Playlists { .. })) => {}
+        Some(Cmd::Library(LibraryCmd::Build { .. }))
+        | Some(Cmd::Library(LibraryCmd::Rename { .. })) => to_stderr(),
+        _ => logging(&config.state),
     }
     match args.command {
         Some(Cmd::Watch) => watch(&args.config),
