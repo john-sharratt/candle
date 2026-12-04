@@ -231,8 +231,8 @@ pub struct GrowthReserve {
     pub relief_regions: usize,
     /// The widest tier of the recent forwards.
     pub recent_tier_regions: usize,
-    /// The tier the last prefill placed, kept while prompts wait; zero while
-    /// none do.
+    /// The widest tier of the recent prefill steps, kept while prompts wait;
+    /// zero while none do.
     pub waiting_tier_regions: usize,
     /// Whether the scheduler last said prompts are waiting.
     pub prompts_waiting: bool,
@@ -246,7 +246,7 @@ pub fn growth_reserve(ordinal: usize) -> Option<GrowthReserve> {
         free_regions: pool.free_count(),
         relief_regions: pool.kv_target.relieved(pool.total),
         recent_tier_regions: pool.recent_tier_bytes().div_ceil(REGION_BYTES),
-        waiting_tier_regions: pool.waiting_tier_bytes.div_ceil(REGION_BYTES),
+        waiting_tier_regions: pool.waiting_tier_bytes().div_ceil(REGION_BYTES),
         prompts_waiting: pool.prompts_waiting,
     })
 }

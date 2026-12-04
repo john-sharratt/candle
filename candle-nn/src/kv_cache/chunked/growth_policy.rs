@@ -215,8 +215,9 @@ pub struct Occupancy {
     /// are a few regions to a verify's width, so once the prefill has left the
     /// window the weight side grows back into everything its tier held.
     pub recent_tier_bytes: usize,
-    /// The tier the last forward carrying prefill rows stood, bytes, while
-    /// prompts wait — zero while none do ([`super::region_pool::set_prompts_waiting`],
+    /// The widest tier the recent forwards carrying prefill rows stood, bytes,
+    /// while prompts wait — zero while none do
+    /// ([`super::region_pool::set_prompts_waiting`],
     /// [`super::region_pool::note_prefill_tier`]).
     ///
     /// **The next prefill's tier, while one is coming.** `recent_tier_bytes` predicts
@@ -230,11 +231,13 @@ pub struct Occupancy {
     /// 1.6–12 s. Prompts waiting is a statement about now, and the tier their
     /// prefill stands is known — it stood a few forwards ago.
     ///
-    /// **The last prefill's, not the widest since prompts began waiting.** An
-    /// ingest's backlog never empties, so a widest kept for as long as prompts
-    /// waited was one wide prefill's ground held from the weights for hours:
-    /// 11.6 GiB of free KV beside an expert zone refused 94 growths a minute
-    /// (BlackWorld, 2026-12-04).
+    /// **The widest of the recent prefill steps, not since prompts began waiting
+    /// and not the last one alone.** An ingest's backlog never empties, so a
+    /// widest kept for as long as prompts waited was one wide prefill's ground
+    /// held from the weights for hours: 11.6 GiB of free KV beside an expert zone
+    /// refused 94 growths a minute. The last prefill alone swung with the
+    /// ingest's interleave of small and large files, and the zone was granted
+    /// ground and bought back 108 times a minute (BlackWorld, 2026-12-04).
     pub waiting_tier_bytes: usize,
     /// The widest tier this process has stood, bytes.
     ///

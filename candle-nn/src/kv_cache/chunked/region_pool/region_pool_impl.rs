@@ -257,7 +257,8 @@ impl RegionPool {
             recent_tiers: [0; RECENT_FORWARDS],
             recent_at: 0,
             prompts_waiting: false,
-            waiting_tier_bytes: 0,
+            prefill_tiers: [0; RECENT_PREFILLS],
+            prefill_at: 0,
             tier_peak: 0,
             tiers_placed: 0,
             persist_carved: held_bytes,
@@ -402,6 +403,12 @@ impl RegionPool {
     /// The tier the last forward placed.
     pub(super) fn last_tier_bytes(&self) -> usize {
         self.recent_tiers[(self.recent_at + RECENT_FORWARDS - 1) % RECENT_FORWARDS]
+    }
+
+    /// The widest tier of the last [`RECENT_PREFILLS`] prefill steps while
+    /// prompts wait; zero while none do.
+    pub(super) fn waiting_tier_bytes(&self) -> usize {
+        self.prefill_tiers.iter().copied().max().unwrap_or(0)
     }
 
     /// Regions that are unowned but sit above the ceiling, so cannot be claimed
@@ -622,7 +629,7 @@ impl RegionPool {
             tier_bytes: self.transient_bytes,
             tier_high_water: self.transient_high_water,
             recent_tier_bytes: self.recent_tier_bytes(),
-            waiting_tier_bytes: self.waiting_tier_bytes,
+            waiting_tier_bytes: self.waiting_tier_bytes(),
         };
         match self.growth.spare(occ, slack, REGION_BYTES) {
             Ok(spare) => {

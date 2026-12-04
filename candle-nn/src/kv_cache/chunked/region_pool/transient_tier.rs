@@ -25,6 +25,20 @@ use super::*;
 /// so the window's widest is still the next chunk's.
 pub(super) const RECENT_FORWARDS: usize = 16;
 
+/// Prefill steps whose tiers the growth negotiation keeps free while prompts
+/// wait — the widest of them ([`note_prefill_tier`]).
+///
+/// **The widest of a window, not the last one and not the widest since prompts
+/// began waiting.** The widest since prompts began held one wide prefill's ground
+/// for as long as an ingest's backlog lasted — hours: 220 regions kept against 11
+/// the forwards stood. The last one alone swung with every prefill an ingest
+/// interleaves, small file then large: 6 regions kept, then 218 needed, and the
+/// expert zone was granted 2,501 regions a minute and bought back 108 times,
+/// the experts resident falling from 39.6 to 36.9 GB (BlackWorld, 2026-12-04).
+/// Thirty-two prefill steps span the interleave and still let a wide prefill's
+/// ground go once the backlog's prefills have narrowed.
+pub(super) const RECENT_PREFILLS: usize = 32;
+
 /// **Place the wave transient tier for the forward about to run.**
 ///
 /// The tier does not exist between forwards. This brings it into being with

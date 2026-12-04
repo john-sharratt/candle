@@ -270,12 +270,15 @@ struct RegionPool {
     /// Whether prompts are waiting to be prefilled, as the scheduler last said
     /// ([`set_prompts_waiting`]).
     prompts_waiting: bool,
-    /// The tier the last forward carrying prefill rows placed, while prompts
-    /// wait ([`note_prefill_tier`]); zero while none do. The growth negotiation
-    /// leaves it free (see [`Occupancy::waiting_tier_bytes`]): between two
+    /// The tiers the last [`RECENT_PREFILLS`] forwards carrying prefill rows
+    /// placed while prompts waited ([`note_prefill_tier`]), as a ring written at
+    /// [`Self::prefill_at`]; emptied when none wait. The growth negotiation leaves
+    /// the widest free (see [`Occupancy::waiting_tier_bytes`]): between two
     /// prefills the last forward is a decode, and the next prefill needs this
     /// ground back.
-    waiting_tier_bytes: usize,
+    prefill_tiers: [usize; RECENT_PREFILLS],
+    /// Where the next prefill's tier is written in [`Self::prefill_tiers`].
+    prefill_at: usize,
     /// The largest tier placed since [`span_partition`] last read it — the
     /// wave's activation ground, which a reading taken between forwards would
     /// otherwise always see as zero.
