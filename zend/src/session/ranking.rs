@@ -76,6 +76,9 @@ impl InferenceState {
                             ranked = pass.ranked,
                             questions = pass.questions,
                             remaining = pass.remaining,
+                            launches = pass.launches,
+                            assemble_ms = pass.assemble_ms,
+                            scan_ms = pass.scan_ms,
                             batch_secs = batch.elapsed().as_secs(),
                             "calibration ranking batch",
                         );

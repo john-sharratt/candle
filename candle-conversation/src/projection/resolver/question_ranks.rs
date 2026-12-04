@@ -21,9 +21,10 @@ use crate::persistence::content_hash::section_stream_id;
 use crate::provenance::sig_v2::stored_probe;
 use crate::substrate::calibration_record::CalRecord;
 
-/// Questions one launch scores: a few sections' worth, so a launch is long
-/// enough to keep the card busy and short enough to sit between waves.
-const PROBES_PER_LAUNCH: usize = 256;
+/// Questions one launch scores: ~90 sections' worth, so the kernel's fixed
+/// cost — the index walk, the upload, the readback — is spread over many
+/// probes, as a batched projection's is.
+const PROBES_PER_LAUNCH: usize = 1024;
 
 /// What one ranking call did.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -34,6 +35,11 @@ pub struct RankPass {
     /// Sections of the kind with calibrations and no standing order, besides
     /// those this call ranked.
     pub remaining: usize,
+    /// Where the call's time went: assembling the kind's scans, and the
+    /// launches that scored its questions.
+    pub launches: usize,
+    pub assemble_ms: u64,
+    pub scan_ms: u64,
 }
 
 impl Conversation {
@@ -47,6 +53,7 @@ impl Conversation {
         limit: usize,
         arena: Option<&dyn BeliefArena>,
     ) -> RankPass {
+        let t_assemble = Instant::now();
         let records = self.files_records();
         let held = kind_records(kind, kinds, &records);
         let mut members: Vec<(SectionKey, StreamId)> = Vec::new();
@@ -76,6 +83,7 @@ impl Conversation {
         };
         let mut pass = RankPass {
             remaining: owed.len().saturating_sub(limit),
+            assemble_ms: t_assemble.elapsed().as_millis() as u64,
             ..RankPass::default()
         };
         if owed.is_empty() {
@@ -112,16 +120,16 @@ impl Conversation {
             })
             .collect();
         let mut scored: HashMap<usize, Vec<RankedQuestion>> = HashMap::new();
+        // One plan for every launch of the call: the gallery they scan is the
+        // same, so its segments are built and keyed once, as a live
+        // projection's are, and every later launch reaches the arena's index
+        // by its key alone.
+        let plans = ScanPlans::default();
+        let t_scan = Instant::now();
         for batch in questions.chunks(PROBES_PER_LAUNCH) {
             let refs: Vec<&[ProbeRows]> = batch.iter().map(|(_, _, p)| p.as_slice()).collect();
-            let raws = scan_file_scans(
-                &scans,
-                kind,
-                &refs,
-                arena,
-                Holder::Shared,
-                &ScanPlans::default(),
-            );
+            let raws = scan_file_scans(&scans, kind, &refs, arena, Holder::Shared, &plans);
+            pass.launches += 1;
             for ((j, sid, _), per) in batch.iter().zip(&raws) {
                 let raw: Vec<f32> = per
                     .iter()
@@ -141,6 +149,7 @@ impl Conversation {
                 });
             }
         }
+        pass.scan_ms = t_scan.elapsed().as_millis() as u64;
         for (j, cal) in &owed {
             let Some(ranked) = scored.remove(j) else {
                 continue;
