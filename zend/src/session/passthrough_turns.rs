@@ -207,6 +207,8 @@ pub(super) async fn passthrough_turn(
         .send(Ok(StreamItem::TurnEnd {
             usage: Usage::for_turn(resp.stats.context_tokens, resp.stats.tokens_generated),
             finish: resp.stats.finish,
+            // A passthrough request is one turn: the client runs its own tools.
+            last: true,
         }))
         .await;
     if let Err(e) = live.seq.finish_turn(handle, &resp) {

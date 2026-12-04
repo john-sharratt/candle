@@ -405,6 +405,7 @@ pub(in super::super) fn run_inference_stream(
         // recorded: its knowledge base pinned to the files it names, and the
         // stencil its answer's schema holds the reply to, with the prefill
         // that opens it. Either refused ends the turn here.
+        let t_pin = Instant::now();
         let pinned = pin_knowledge_base(
             &state.engine,
             timeline,
@@ -414,6 +415,8 @@ pub(in super::super) fn run_inference_stream(
             let _ = tx.send(Err(anyhow::anyhow!("{why}"))).await;
             return;
         }
+        let pin_ms = t_pin.elapsed().as_millis() as u64;
+        let t_grammar = Instant::now();
         let answer = match start
             .shape
             .answer
@@ -429,6 +432,14 @@ pub(in super::super) fn run_inference_stream(
                 return;
             }
         };
+        if start.shape.knowledge_base.is_some() || answer.is_some() {
+            tracing::info!(
+                conv_id = %conv_id,
+                pin_ms,
+                grammar_ms = t_grammar.elapsed().as_millis() as u64,
+                "turn shaped",
+            );
+        }
 
         let original_user_message = user_message.clone();
         let mut current_message = TurnText::from(user_message);
@@ -790,7 +801,7 @@ pub(in super::super) fn run_inference_stream(
             let mut think_progress = ThinkProgress::default();
             let mut done_resp = None;
             // The finished turn's report, sent once its last text is out.
-            let mut turn_end: Option<StreamItem> = None;
+            let mut turn_end: Option<(Usage, FinishReason)> = None;
             let mut turn_error: Option<anyhow::Error> = None;
             // Whether the client stopped reading. Observational only: a turn is
             // not abandoned because nobody is listening. It decodes, runs its
@@ -967,13 +978,13 @@ pub(in super::super) fn run_inference_stream(
                             // tail and a cut-off call's close are still to come,
                             // and a reader that ends the turn on this item would
                             // take them for the next turn's.
-                            turn_end = Some(StreamItem::TurnEnd {
-                                usage: Usage::for_turn(
+                            turn_end = Some((
+                                Usage::for_turn(
                                     resp.stats.context_tokens,
                                     resp.stats.tokens_generated,
                                 ),
-                                finish: resp.stats.finish,
-                            });
+                                resp.stats.finish,
+                            ));
                             done_resp = Some(resp);
                         }
                         TurnEvent::Error(e) => {
@@ -1055,7 +1066,12 @@ pub(in super::super) fn run_inference_stream(
                 );
                 // As a turn that ended without its Done: the scope it was given
                 // goes with it.
-                if let Some(end) = turn_end.take() {
+                if let Some((usage, finish)) = turn_end.take() {
+                    let end = StreamItem::TurnEnd {
+                        usage,
+                        finish,
+                        last: true,
+                    };
                     let _ = tx.send(Ok(end)).await;
                 }
                 state.engine.clear_retrieval_scope(timeline);
@@ -1171,7 +1187,14 @@ pub(in super::super) fn run_inference_stream(
                     .send(Ok(StreamItem::Token("\n</tool_call>".to_string())))
                     .await;
             }
-            if let Some(end) = turn_end.take() {
+            // The final round's end is the reply's: its text is all out above,
+            // and the seal, commit and draft below are the turn's own.
+            if let Some((usage, finish)) = turn_end.take() {
+                let end = StreamItem::TurnEnd {
+                    usage,
+                    finish,
+                    last: is_final,
+                };
                 let _ = tx.send(Ok(end)).await;
             }
 
