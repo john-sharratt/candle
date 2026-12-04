@@ -31,6 +31,9 @@
 //! - **Selection probe** (`selection-probe`): a battery's questions through a
 //!   running daemon's three phases on its real path, the dump of every phase's
 //!   data written to a file (`docs/provenance_selection_v2.md` §9.10).
+//! - **Scan rank** (`scan-rank`): a battery's captured questions through a
+//!   running daemon's production scan over one kind, and where each answer
+//!   lands — one scan setting measured against another on the same data.
 //! - **Evaluate** (`evaluate`): a dump's production placement checked, each
 //!   answer followed through the phases, and every reading of phases 2 and 3
 //!   over the same data.
@@ -70,6 +73,9 @@
 //!     selection-probe <out.tpd> <questions.yaml> [max depth] --daemon <url> --node <hex> \
 //!     --admin-sub <google:email> --admin-email <email>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     scan-rank <dir> <questions.yaml> [group] --daemon <url> --node <hex> \
+//!     --admin-sub <google:email> --admin-email <email>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     evaluate <dump.tpd>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     requant <dump.tpd> <capture dir> <workspace>
@@ -107,6 +113,7 @@ mod queries;
 mod readings;
 mod requant;
 mod reverse;
+mod scan_rank;
 mod selection_probe;
 mod sig_params;
 mod summary;
@@ -187,6 +194,16 @@ fn main() -> anyhow::Result<()> {
             let questions = Path::new(arg(&args, 2, "the questions file")?);
             let max_depth = args.get(3).map(|a| a.parse()).transpose()?;
             selection_probe::run(questions, &dir, max_depth, &daemon)
+        }
+        "scan-rank" => {
+            let daemon = daemon.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "`scan-rank` asks a running daemon: give --daemon <url> --node <hex>"
+                )
+            })?;
+            let questions = Path::new(arg(&args, 2, "the questions file")?);
+            let group = args.get(3).map(String::as_str).unwrap_or("scopes");
+            scan_rank::run(&dir, questions, group, &daemon)
         }
         "evaluate" => evaluate::run(&dir),
         "requant" => {
