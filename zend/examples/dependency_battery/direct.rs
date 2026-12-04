@@ -227,6 +227,7 @@ pub fn pick(mut candidates: Vec<Candidate>, n: usize, seed: u64, all: &[String])
             question,
             expect,
             files: answer_files,
+            retired: None,
         });
     }
     out

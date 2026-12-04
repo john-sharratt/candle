@@ -177,6 +177,7 @@ mod tests {
             expect: vec!["a".into(), "b".into()],
             files: vec!["x.rs".into()],
             names_file: false,
+            retired: None,
         };
         let mut l = scored(
             &q,

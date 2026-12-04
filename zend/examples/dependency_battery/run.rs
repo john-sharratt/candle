@@ -595,6 +595,7 @@ mod tests {
             expect: vec!["scan.rs".into(), "gpu.rs".into()],
             files: vec!["a/scan.rs".into()],
             names_file: false,
+            retired: None,
         }
     }
 

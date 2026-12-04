@@ -33,6 +33,11 @@ pub struct Question {
     pub files: Vec<String>,
     /// Whether the question names one of its answer files.
     pub names_file: bool,
+    /// Why the question is no longer asked, when it is not: kept as the battery
+    /// committed it, held to the design's counts, and left out of every run
+    /// and every check of its own files and answers.
+    #[serde(default)]
+    pub retired: Option<String>,
 }
 
 impl Battery {
@@ -80,6 +85,9 @@ pub fn violations(battery: &Battery, repo: &Path) -> Vec<String> {
         if !battery.categories.contains_key(&q.category) {
             out.push(format!("{}: no category `{}`", q.id, q.category));
         }
+        if q.retired.is_some() {
+            continue;
+        }
         if q.expect.is_empty() {
             out.push(format!("{}: expects nothing", q.id));
         }
@@ -123,7 +131,7 @@ pub fn violations(battery: &Battery, repo: &Path) -> Vec<String> {
 /// and each caller. A file the repository lacks is [`violations`]' to report.
 pub fn stale(battery: &Battery, repo: &Path) -> Vec<String> {
     let mut out = Vec::new();
-    for q in &battery.questions {
+    for q in battery.questions.iter().filter(|q| q.retired.is_none()) {
         let held: Vec<(String, String)> = q
             .files
             .iter()
@@ -175,14 +183,33 @@ fn one_space(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// `lines` less those about a question not in `asked`: a line about a question
+/// begins with its id and a colon. Empty `asked` keeps every line.
+fn about_asked(lines: Vec<String>, battery: &Battery, asked: &[String]) -> Vec<String> {
+    if asked.is_empty() {
+        return lines;
+    }
+    let ids: HashSet<&str> = battery.questions.iter().map(|q| q.id.as_str()).collect();
+    lines
+        .into_iter()
+        .filter(|l| match l.split_once(':') {
+            Some((id, _)) if ids.contains(id) => asked.iter().any(|a| a == id),
+            _ => true,
+        })
+        .collect()
+}
+
 /// `battery`, or every way it breaks the design or no longer has the answers
-/// it was written against.
-pub fn checked(battery: Battery, repo: &Path) -> anyhow::Result<Battery> {
-    let v = violations(&battery, repo);
+/// it was written against. The design's counts are the whole battery's; a
+/// question's own checks — its files there, its answers in them — are made
+/// only for the questions in `asked`, every one when it is empty, so a run of
+/// the questions that still stand is not refused for one whose files are gone.
+pub fn checked(battery: Battery, repo: &Path, asked: &[String]) -> anyhow::Result<Battery> {
+    let v = about_asked(violations(&battery, repo), &battery, asked);
     if !v.is_empty() {
         bail!("the battery breaks its design:\n  {}", v.join("\n  "));
     }
-    let s = stale(&battery, repo);
+    let s = about_asked(stale(&battery, repo), &battery, asked);
     if !s.is_empty() {
         bail!(
             "the battery's answers have left their files:\n  {}",
@@ -240,6 +267,36 @@ mod tests {
         assert_eq!(battery.categories, want);
         let v = violations(&battery, &repo());
         assert!(v.is_empty(), "{}", v.join("\n"));
+        // The questions whose answer files the version-2 signature switch
+        // removed, and no others, are retired.
+        let retired: Vec<&str> = battery
+            .questions
+            .iter()
+            .filter(|q| q.retired.is_some())
+            .map(|q| q.id.as_str())
+            .collect();
+        assert_eq!(
+            retired,
+            vec!["t01", "t19", "a06", "a18", "a19", "a20", "a21", "a23"]
+        );
+    }
+
+    /// **A question's own checks are the asked questions'**: a missing file
+    /// of `b` is reported when every question is asked and when `b` is, and
+    /// not when only `a` is; the design's counts are checked whole.
+    #[test]
+    fn a_questions_own_checks_are_made_only_when_it_is_asked() {
+        let battery: Battery = serde_yaml::from_str(
+            "categories: { direct: 3 }\nquestions:\n  - { id: a, category: direct, question: q, expect: [x], files: [Cargo.toml], names_file: false }\n  - { id: b, category: direct, question: q, expect: [y], files: [gone.rs], names_file: false }\n",
+        )
+        .unwrap();
+        let v = violations(&battery, &repo());
+        let all = about_asked(v.clone(), &battery, &[]);
+        assert!(all.contains(&"b: no file gone.rs".to_string()), "{all:?}");
+        let b = about_asked(v.clone(), &battery, &["b".to_string()]);
+        assert!(b.contains(&"b: no file gone.rs".to_string()), "{b:?}");
+        let a = about_asked(v, &battery, &["a".to_string()]);
+        assert_eq!(a, vec!["2 direct questions, not 3".to_string()]);
     }
 
     /// **The depth-1 battery holds to its design**: 15, 3 and 6 questions over

@@ -475,6 +475,8 @@ questions:
 
   # ── Transitive ────────────────────────────────────────────────────────────
   - id: t01
+    retired: >-
+      Its answer files were removed by the version-2 signature switch (2026-12-02); kept as committed, not asked.
     category: transitive
     question: >-
       The provenance signature's fold is derived per model. Trace what has to
@@ -720,6 +722,8 @@ questions:
     names_file: false
 
   - id: t19
+    retired: >-
+      Its answer files were removed by the version-2 signature switch (2026-12-02); kept as committed, not asked.
     category: transitive
     question: >-
       In the GPU arena's paged belief scan, which function decides whether to
@@ -1125,6 +1129,8 @@ questions:
     names_file: false
 
   - id: a06
+    retired: >-
+      Its answer files were removed by the version-2 signature switch (2026-12-02); kept as committed, not asked.
     category: architectural
     question: >-
       What happens when two provenance signatures folded with different fold
@@ -1281,6 +1287,8 @@ questions:
     names_file: true
 
   - id: a18
+    retired: >-
+      Its answer files were removed by the version-2 signature switch (2026-12-02); kept as committed, not asked.
     category: architectural
     question: >-
       To size a signature window stored in the log without reading its
@@ -1294,6 +1302,8 @@ questions:
     names_file: false
 
   - id: a19
+    retired: >-
+      Its answer files were removed by the version-2 signature switch (2026-12-02); kept as committed, not asked.
     category: architectural
     question: >-
       The Rust host code and the CUDA scalar provenance kernel must agree on
@@ -1307,6 +1317,8 @@ questions:
     names_file: false
 
   - id: a20
+    retired: >-
+      Its answer files were removed by the version-2 signature switch (2026-12-02); kept as committed, not asked.
     category: architectural
     question: >-
       The GPU gallery arena stores each turn's signatures in fixed-size
@@ -1321,6 +1333,8 @@ questions:
     names_file: false
 
   - id: a21
+    retired: >-
+      Its answer files were removed by the version-2 signature switch (2026-12-02); kept as committed, not asked.
     category: architectural
     question: >-
       Four separate scoring paths each keep only the top share of probe
@@ -1349,6 +1363,8 @@ questions:
     names_file: false
 
   - id: a23
+    retired: >-
+      Its answer files were removed by the version-2 signature switch (2026-12-02); kept as committed, not asked.
     category: architectural
     question: >-
       Three fast paths assume the locked width of one layer group in the

@@ -309,11 +309,11 @@ async fn main() -> anyhow::Result<()> {
         } => {
             let arms = arm_runs(&arms, runs)?;
             let battery_path = battery.unwrap_or_else(default_battery);
-            let battery = checked(Battery::load(&battery_path)?, &repo)?;
+            let battery = checked(Battery::load(&battery_path)?, &repo, &only)?;
             let questions: Vec<Question> = battery
                 .questions
                 .into_iter()
-                .filter(|q| only.is_empty() || only.contains(&q.id))
+                .filter(|q| q.retired.is_none() && (only.is_empty() || only.contains(&q.id)))
                 .collect();
             let results_dir = out.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
             fs::create_dir_all(&results_dir)?;
@@ -409,11 +409,12 @@ async fn main() -> anyhow::Result<()> {
             let battery = checked(
                 Battery::load(&battery.unwrap_or_else(default_battery))?,
                 &repo,
+                &only,
             )?;
             let questions: Vec<Question> = battery
                 .questions
                 .into_iter()
-                .filter(|q| only.is_empty() || only.contains(&q.id))
+                .filter(|q| q.retired.is_none() && (only.is_empty() || only.contains(&q.id)))
                 .collect();
             let admin = lock::Admin {
                 sub: admin_sub,
