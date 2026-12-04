@@ -353,6 +353,10 @@ impl ZendSession {
                             let pass_state = Arc::clone(&state);
                             let retry_wake = Arc::clone(&wake);
                             let pass: Arc<dyn Fn() -> bool + Send + Sync> = Arc::new(move || {
+                                // What is calibrated already is ranked beside
+                                // the pass, before its calibration and without
+                                // waiting on it (`session::ranking`).
+                                pass_state.rank_calibrations_behind();
                                 let changed = match pass_state.refresh_ingest_layers() {
                                     Ok(true) => {
                                         tracing::info!("ingest pass: layers updated");
@@ -374,6 +378,9 @@ impl ZendSession {
                                 // branch move or layer clock, and what it did
                                 // write is folded now rather than then.
                                 pass_state.fold_chunk_exclusions_behind();
+                                // And what its calibration sealed, unless a
+                                // ranking is still going, which takes it up.
+                                pass_state.rank_calibrations_behind();
                                 // What the calibration pass left owed is taken
                                 // up again on its own, not at the next commit.
                                 if crate::calibrate::owed::global().total() > 0 {

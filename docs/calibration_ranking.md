@@ -34,8 +34,11 @@ unfindable.
 
 ## 3. The phase
 
-**Ranking runs after calibration, in the same ingest pass** (`session::ingesting`:
-`calibrate_layers`, then `rank_layers`), on the same plan:
+**Ranking runs on a thread of its own, started on both sides of each ingest pass's calibration**
+(`session::ranking`): before it, so whatever is calibrated already is ranked without waiting for
+the calibrations still owed, and after it, so what that calibration sealed is ranked too. A start
+while it runs is left to the running one, which ranks until nothing is owed; calibration never
+waits on it. Its plan is calibration's:
 
 - **Its unit is a section**, as calibration's is: `{content key}#{first}-{last}`.
 - **A unit is owed a rank** when it has a current calibration and no rank carrying the current
@@ -51,8 +54,15 @@ unfindable.
 
 Each of a section's questions is scored as a **stored probe** — its calibration record used as
 the question (`provenance_selection_v2.md` §3.2) — through **phase 1** over every section of the
-kind, its own calibration window excluded (§4.1, `exclude`), its own section's content included.
-No prefill and no capture: the record is the question as production scans it.
+kind's **content**, every section's calibrations left out. No prefill and no capture: the record
+is the question as production scans it.
+
+**Content alone, so the questions share launches.** A question is worth scanning when it finds its
+section's content, and with no calibration in the gallery no question can find itself. Leaving out
+only its own window (§4.1, `exclude`) gives every question a gallery of its own and so a launch of
+its own; leaving out its section's gave a launch a section, ~16,900 over the knowledge base, each
+behind a ~2-minute assembly — most of a day, measured on the first build. Against content alone
+every question faces one gallery, half the size, 256 questions a launch.
 
 From each question's phase-1 scores:
 
