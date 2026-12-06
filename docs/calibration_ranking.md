@@ -232,15 +232,14 @@ lands; a scan never filters per row.
 
 ## 7. Residency
 
-**A question below the cut is given up.** The live scan names the calibration turns its cut
-leaves out (`assemble_member_scans`), and the gallery drops each one it holds unpinned at its
-next index build (`gallery_arena::released`), beside the turns past their keep time. A turn the
-scan stops reading would otherwise stand until its keep time ran out, and a card under no
-pressure sets none: on BlackWorld (2026-12-05, `keep_within_secs: null`) a question cut on the
-first scan after its rank landed held its pages for the life of the process. A reader that wants
-one again — a dial raised, a probe that locks every question — uploads it again, as any turn not
-resident. Only the live scan lets go; a measurement at another cut (`section-scores`) and the
-ranking's own content-only scans leave residency alone.
+**A question below the cut is given up.** A scan names the calibration turns its cut leaves out
+(`assemble_member_scans`), and the gallery drops each one it holds unpinned at its next index
+build (`gallery_arena::released`), beside the turns past their keep time. A turn no scan reads
+would otherwise stand until its keep time ran out, and a card under no pressure sets none: on
+BlackWorld (2026-12-05, `keep_within_secs: null`) a question cut on the first scan after its rank
+landed held its pages for the life of the process. A reader that wants one again — a dial raised,
+a probe that locks every question — uploads it again, as any turn not resident. Live selection
+reads no calibration question at all (§8), so after a start none is resident for it.
 
 Pages are not cut yet: `content_page_share` needs the page ranks of §3.2 and a keep by page in
 the gallery's dedup overlay, neither built.
@@ -250,6 +249,23 @@ the gallery's dedup overlay, neither built.
 The selection of `docs/provenance_selection_v2.md` locks content in phase 1. The selection
 probe takes `questions_per_section` per request: with it set, phase 1 also locks each section's
 kept questions, and a section's lock is the best of its content's and its questions'
-(`conversation::probe_calibrations`). The questions are read in phase 1 only — they hold no K.
-The dial curve under the three phases is measured with `provenance_gates sweep`
-(`docs/provenance_selection_v2.md` §10).
+(`provenance::three_phase::run::fold_calibrations`). The questions are read in phase 1 only —
+they hold no K. The dial curve under the three phases is measured with `provenance_gates
+evaluate` on the probe's dumps (`docs/provenance_selection_v2.md` §10).
+
+**Measured on the 102 tuning questions (BlackWorld, 2026-12-05), phase 1 alone:**
+
+| Calibration questions locked | Top 10 | MRR | Answer file shortlisted | Placed |
+|---|---:|---:|---:|---:|
+| none (content alone) | **26** | **0.198** | **59** | **18** |
+| best 6 a section | 10 | 0.035 | 29 | 8 |
+| best 4 a section | 10 | 0.042 | 26 | 10 |
+| best 2 a section | 7 | 0.031 | 26 | 8 |
+| every one | 10 | 0.054 | 36 | 9 |
+
+A calibration question locks on far more questions than its own section answers, so every
+section that has them climbs past the content that answers. **Live selection locks the content
+alone**: the knowledge base is chosen at each question's first reading by the three phases with
+no calibration question in the pool, and no live scan reads a section's calibrations any more —
+none is made resident in the gallery for selection. The ranking (§2–§4) and its dial remain for
+the `section-scores` route and the probe.

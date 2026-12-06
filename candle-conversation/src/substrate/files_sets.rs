@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::Substrate;
 use crate::files::scope::{Candidate, RangeScope};
-use crate::files::{FileKey, FilesPin, FilesSet, FreshSection, SectionKey};
+use crate::files::{FileKey, FilesPin, FilesSet, SectionKey};
 use crate::projection::{GroupId, TimelineId};
 
 impl Substrate {
@@ -17,19 +17,14 @@ impl Substrate {
         self.files_sets.get(&target).map(|s| &**s)
     }
 
-    /// Fold one scan's fresh section scores into `target`'s files set.
-    pub fn files_observe(
+    /// `target`'s question's first reading chose `sections`, best first
+    /// ([`FilesSet::choose`]).
+    pub fn files_choose(
         &mut self,
         target: TimelineId,
-        fresh: &[(GroupId, Vec<FreshSection>)],
-        beta: f32,
-        min_momentum: f32,
+        sections: &[(SectionKey, FileKey, GroupId)],
     ) {
-        Arc::make_mut(self.files_sets.entry(target).or_default()).observe(
-            fresh,
-            beta,
-            min_momentum,
-        );
+        Arc::make_mut(self.files_sets.entry(target).or_default()).choose(sections);
     }
 
     /// Record `scope` as the range a projection of `target` placed.

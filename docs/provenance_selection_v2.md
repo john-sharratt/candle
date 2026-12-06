@@ -1,9 +1,10 @@
 # Provenance selection, version 2: two phases, entirely on the GPU
 
-**Status: phase 1 built and switched; phase 2 in progress (2026-12-02).** The capture, the
-record, the pages, the IMMA scan and the robust-z normalisation with its pool cut run in
-production (§9.9); the device reductions, locks, reverse attention and fusion are built while
-the re-ingest runs. It is built on the version-2 signature
+**Status: the three phases select the knowledge base live (2026-12-06).** The capture, the
+record, the pages, the IMMA scan and the robust-z normalisation run in production (§9.9); the
+lock, reverse attention and phase 3 on the card choose the knowledge base at each question's
+first reading, at the swept formulas (§9.10). The other groups — the tool catalog, dialogue,
+repo_map — are still scored by phase 1's scan alone. It is built on the version-2 signature
 (`docs/provenance_signature_v2.md`) and replaces today's one-phase scan, host tally and host
 re-rank. The evidence:
 - `docs/results/provenance_hit_maps_2026-12-01.md` (§6 gathers the learnings);
@@ -754,14 +755,27 @@ harness.
 its raw Q and K bands at the signed layers, the prefilled turn's tokens. Each names its answer
 files.
 
-**The production formulas** (`provenance::three_phase`, one constant each, measured in hit maps
-§7.7–§7.8):
+**The production formulas** (`provenance::three_phase`, one constant each). They started from
+hit maps §7.7–§7.8; the sweep of §10.1 on the 102 tuning questions moved them to what is below,
+which on the held-out battery placed an answer file for 42 of 128 questions against 33 at the
+starting point (shortlist 100, ×4 over all three layers, τ 1, ×8 averaged over every token) while
+phases 2 and 3 read half the sections (171 a question against 345):
 
 | Phase | Formula |
 |---|---|
-| 1 | the lock (§5.4), sum θ 1; a file its best section; the best **100** files a question |
-| 2 | reverse attention (§6), `lse ×4`, the question's keys' densities averaged, a file its best section, the layer-heads averaged, z across the shortlist, **cut at τ 1** |
-| 3 | forward attention (§6.6, §9.11) over the survivors, `per-key ×8` on L43's Q2_K keys, the question's tokens averaged; files placed in that order into **57,344 tokens**, a file too large for what remains passed over |
+| 1 | the lock (§5.4) over the content alone, sum θ 1; a file its best section; the best **50** files a question |
+| 2 | reverse attention (§6), `lse ×4`, the question's keys' densities averaged, a file its best section, **L47's heads** averaged, z across the shortlist, **cut at τ 0.5** |
+| 3 | forward attention (§6.6, §9.11) over the survivors, `per-key ×2` on L43's Q2_K keys, **the mean of the question's 8 largest tokens**; files placed in that order into **57,344 tokens**, a file too large for what remains passed over |
+
+**Live selection is these three phases** (`provenance::three_phase::run`, the selection probe's
+own code). A question's first reading (`scheduler::first_reading`) reads the question alone on a
+view carved native, so its blocks are still R16 when it is read; its raw Q and K come off them,
+and the phases run on the scheduler thread against the resident gallery. The placed files'
+sections become the knowledge base's working set in placing order (`FilesSet::choose`), and
+they stand until the next question: no reprojection scans the knowledge base, and the decode's
+hit momentum orders, admits and evicts among them (`docs/placed_section_layout.md` §3.2). No
+calibration question is locked beside the content (`docs/calibration_ranking.md` §8), so none
+is made resident in the gallery for it.
 
 **Where each phase runs.**
 - Phase 1: the lock kernel on the resident gallery (§5.6), every pool section scored.

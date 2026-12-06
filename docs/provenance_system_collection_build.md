@@ -160,7 +160,10 @@ The text below is the plan this replaced, kept for reference:
   `an_only_pin_emits_that_files_members_alone`; update
   `tests_schema_validation.rs`.
 
-**4b, the scan.**
+**4b, the scan.** *Replaced (2026-12-06): the knowledge base is no longer scanned by phase 1
+alone. A question's first reading chooses it by the three phases
+(`docs/provenance_selection_v2.md` §9.10, `provenance::three_phase::chosen`), and
+`score_belief_files` and its file were removed. The steps below are the build as it stood.*
 - `belief_files.rs:44-61` `FileScan` takes `ScanId::{Timeline, File}`;
   `assemble_member_scans`.
 - `resolver/belief_files_kinds.rs` `score_belief_files` mirrors

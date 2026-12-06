@@ -7,7 +7,6 @@
 //! while a focused projection scans none of them.
 
 use super::*;
-use crate::files::FilesSet;
 
 /// A belief scan longer than this, collections and groups together, is logged
 /// with its whole phase split.
@@ -126,31 +125,9 @@ impl Conversation {
                 arena,
             ));
         }
-        // The knowledge base's files, kind by kind — the working-set groups'
-        // policies, each file one case — folded into the target's files set,
-        // whose momentum the fill places from (docs/provenance_system_collection.md
-        // §4). A focused projection carries no knowledge base, and a pinned one
-        // is not scanned (`FilesSet::scanned`).
-        let scanned = self
-            .read()
-            .files_set_of(target.timeline)
-            .is_none_or(FilesSet::scanned);
-        if let (false, true, Some(cfg)) =
-            (schema.focus, scanned, working_set_config(schema, target))
-        {
-            let kinds: Vec<&GroupSchema> = schema
-                .layers
-                .iter()
-                .flat_map(|l| l.groups.iter())
-                .filter(|g| g.is_working_set())
-                .collect();
-            if !kinds.is_empty() {
-                let fresh = self.score_belief_files(&kinds, probe, probe_q, arena);
-                self.update(|s| {
-                    s.files_observe(target.timeline, &fresh, cfg.beta, cfg.min_momentum)
-                });
-            }
-        }
+        // The knowledge base's files are not scanned here: a question's first
+        // reading chooses them by the three phases (`Conversation::choose_files`),
+        // and they stand until the next question.
         // Phase split for the reproject `scan_ms`: which side of the scan the
         // time went to (the collection scan vs the per-layer group scans), and
         // within the groups which phase — so a silent GPU→CPU fallback, a

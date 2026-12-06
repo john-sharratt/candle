@@ -75,6 +75,7 @@ mod ephemeral_fork;
 mod expert_counters;
 pub mod exported_state;
 mod first_reading;
+mod first_reading_choice;
 mod first_sample;
 mod frame;
 mod gallery_sweep;

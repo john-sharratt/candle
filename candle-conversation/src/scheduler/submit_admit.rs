@@ -396,6 +396,9 @@ impl Scheduler {
                 return None;
             }
         };
+        if work.rereads {
+            self.seal_first_reading_natively(view_id);
+        }
 
         // Step 4: anchor the active turn's start index in the
         // view's chunk list.

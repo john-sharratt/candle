@@ -63,6 +63,14 @@ impl Scheduler {
         self.set_seal(slot, GapSeal::Native);
     }
 
+    /// Leave a first reading's view native for the gap
+    /// (`first_reading`): the three phases read its question's raw Q and K
+    /// from the R16 blocks, and a block the gap converts keeps only its
+    /// signs. The view is discarded once read, so nothing it holds is sealed.
+    pub(super) fn seal_first_reading_natively(&mut self, view: SequenceId) {
+        self.set_seal(view, GapSeal::Native);
+    }
+
     fn set_seal(&mut self, slot: SequenceId, seal: GapSeal) {
         if let Err(e) = self.session.set_sequence_seal(slot.0, seal) {
             tracing::warn!("gap seal for slot {}: {e}", slot.0);

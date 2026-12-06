@@ -14,11 +14,16 @@
 //! - [`readings`]: the ways a pool of runs is read from its summaries;
 //! - [`formulas`]: the production formulas, one constant each;
 //! - [`place`]: what production places for one question, from its data;
+//! - [`run`]: the three phases run over captured questions, the launches the
+//!   live first reading and the selection probe share;
+//! - [`chosen`]: what the live first reading hands the knowledge base's
+//!   working set from a placement;
 //! - [`dump`]: the selection probe's data, every phase's raw summaries, for
 //!   formulas to be evaluated offline.
 
 pub mod attn;
 pub mod card;
+pub mod chosen;
 pub mod dials;
 pub mod dump;
 pub mod exp_sum;
@@ -29,3 +34,4 @@ pub mod kstrip_cache;
 pub mod place;
 pub mod readings;
 pub mod reverse;
+pub mod run;

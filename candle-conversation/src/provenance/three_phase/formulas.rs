@@ -1,41 +1,43 @@
 //! The production formulas of the three phases
-//! (`docs/provenance_selection_v2.md` §9.10, measured in
-//! `docs/results/provenance_hit_maps_2026-12-01.md` §7.7–§7.8), each a function
-//! of the data a [`super::dump::QuestionDump`] holds, so the daemon's answer and
-//! an offline evaluation of the same data are one computation.
+//! (`docs/provenance_selection_v2.md` §9.10), each a function of the data a
+//! [`super::dump::QuestionDump`] holds, so the daemon's answer and an offline
+//! evaluation of the same data are one computation. The constants are the
+//! sweep's best on the tuning questions (§10.1: 102 questions none of the
+//! battery's 128 asks), which on the held-out 128 placed an answer file for 42
+//! against 33 at the measured starting point while reading half the sections.
 //!
 //! 1. **Shortlist**: a file's lock is its best section's; the best
 //!    [`SHORTLIST`] files, a tie by file order.
 //! 2. **Cut**: each shortlisted file's reverse score — per layer-head its best
 //!    section's density `(lse_T − ln tokens) / T` at [`REVERSE_TEMP`], averaged
-//!    over the question's keys, then averaged over every layer-head — is
-//!    standardised across the shortlist, and the files at [`CUT_TAU`] or above
-//!    are kept.
+//!    over the question's keys, then averaged over [`REVERSE_LAYERS`]'
+//!    layer-heads — is standardised across the shortlist, and the files at
+//!    [`CUT_TAU`] or above are kept.
 //! 3. **Order and budget**: each kept file's forward score — its sections'
-//!    summaries merged, per key at [`FORWARD_TEMP`] on [`FORWARD_LAYERS`],
-//!    averaged over the question's tokens — orders them, and they are placed in
-//!    that order into [`BUDGET`] tokens, a file too large for what remains
-//!    passed over.
+//!    summaries merged, per key at [`FORWARD_TEMP`] on [`FORWARD_LAYERS`], the
+//!    mean of the question's [`FORWARD_TOP`] largest tokens — orders them, and
+//!    they are placed in that order into [`BUDGET`] tokens, a file too large for
+//!    what remains passed over.
 
 use super::attn::{Attn, TEMPS};
 use super::readings::{aggregate, token_values, Agg, Kind};
 
 /// Files phase 1 keeps a question.
-pub const SHORTLIST: usize = 100;
+pub const SHORTLIST: usize = 50;
 /// Phase 2's temperature, ×4 (an index into [`TEMPS`]).
 pub const REVERSE_TEMP: usize = 2;
-/// The signed layers phase 2 averages over: all three.
-pub const REVERSE_LAYERS: [usize; 3] = [0, 1, 2];
+/// The signed layers phase 2 averages over: L47 alone.
+pub const REVERSE_LAYERS: [usize; 1] = [2];
 /// Phase 2's cut, in standard deviations across the shortlist.
-pub const CUT_TAU: f32 = 1.0;
-/// Phase 3's temperature, ×8: the best on Q2_K keys (§9.11).
-pub const FORWARD_TEMP: usize = 3;
+pub const CUT_TAU: f32 = 0.5;
+/// Phase 3's temperature, ×2 (an index into [`TEMPS`]).
+pub const FORWARD_TEMP: usize = 1;
 /// Phase 3's signed layer, L43 (an index into the signed layers): the one the
 /// card's K pages hold.
 pub const FORWARD_LAYERS: [usize; 1] = [1];
 /// Phase 3's per-query-token values made one by the mean of the largest this
 /// many; 0 is the mean of every one.
-pub const FORWARD_TOP: usize = 0;
+pub const FORWARD_TOP: usize = 8;
 /// Tokens the files range places: what is left of the range's 114,688 past
 /// the seed's half.
 pub const BUDGET: usize = 57_344;

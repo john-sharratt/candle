@@ -1,5 +1,7 @@
-//! How much of each ranked section the knowledge-base scan reads
-//! (`docs/calibration_ranking.md` §5).
+//! How much of each ranked section a scan of the knowledge base's sections
+//! reads by default — the section-scores route's, when its request names no
+//! count (`docs/calibration_ranking.md` §5). Live selection locks a question
+//! over the sections' content alone and reads no calibration question (§8).
 //!
 //! A section whose calibration questions have been ranked is scanned with its
 //! best `questions_per_section` of them; an unranked section, or one ranked

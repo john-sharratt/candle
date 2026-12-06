@@ -3,9 +3,10 @@
 //! `docs/placed_section_layout.md` §3.5c): each section's momentum, the kind
 //! it was scored in and its file, and the order the placed sections keep.
 //!
-//! Provenance proposes: every scan's fresh score for a section feeds its
-//! momentum, `m ← (1 − β)·m + fresh`, and a section whose momentum falls below
-//! the floor leaves the set. The fill decides what of the set is placed; the
+//! Provenance proposes: a question's first reading runs the three phases
+//! (`docs/provenance_selection_v2.md` §9.10) and the files they place become
+//! the set's members, in placing order ([`FilesSet::choose`]), until the next
+//! question. The fill decides what of the set is placed; the
 //! set keeps the knowledge base's range as it was placed ([`RangeScope`]), so
 //! a reprojection never moves a section it keeps — a newcomer enters in front
 //! of the placed ones, and a section that leaves leaves a hole.
@@ -54,9 +55,6 @@ pub struct SectionStanding {
     pub file: FileKey,
 }
 
-/// One section's fresh score from a scan, with its file.
-pub type FreshSection = (SectionKey, FileKey, f32);
-
 /// One conversation's sections and their momentum.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FilesSet {
@@ -87,7 +85,16 @@ pub struct FilesSet {
     /// nucleus of the range's attention ([`Self::relock`]) — each with the
     /// share it locked at. Emptied by a new question.
     pub locked: BTreeMap<SectionKey, f32>,
+    /// The question's first reading chose the set's members by the three
+    /// phases ([`Self::choose`]): they stand until the next question, and no
+    /// scan feeds the set meanwhile. Cleared by a new question.
+    pub chosen: bool,
 }
+
+/// The momentum the first of a chosen set's sections stands at: the top of
+/// the band, each later one a step down, so the set's order is the order the
+/// placement chose and every chosen section ranks above an unread one.
+pub const CHOSEN_TOP: f32 = 1000.0;
 
 /// `section`'s place in the order: its hit momentum on the 0–1000 band, or —
 /// not yet read by the index this question — its scan momentum taken off the
@@ -107,38 +114,35 @@ impl FilesSet {
     /// scanned: the pin says what is placed, the pin's own order stands where
     /// the index has not read a section, and the index's hit momentum orders
     /// the rest (`docs/placed_section_layout.md` §3.2) — so a pinned knowledge
-    /// base costs no scan of the whole corpus.
+    /// base costs no scan of the whole corpus. Nor is a set its question's
+    /// first reading chose ([`Self::chosen`]).
     pub fn scanned(&self) -> bool {
-        self.pin == FilesPin::Free
+        self.pin == FilesPin::Free && !self.chosen
     }
 
-    /// Fold one scan's fresh scores into the momentum: every member decays by
-    /// `beta`, a scored section gains its fresh score, and a section left
-    /// under `min_momentum` leaves the set. Only a set that is
-    /// [`Self::scanned`] is folded.
-    pub fn observe(
-        &mut self,
-        fresh: &[(GroupId, Vec<FreshSection>)],
-        beta: f32,
-        min_momentum: f32,
-    ) {
-        let members = Arc::make_mut(&mut self.members);
-        for s in members.values_mut() {
-            s.momentum *= 1.0 - beta;
-        }
-        for (kind, scores) in fresh {
-            for &(section, file, score) in scores {
-                let entry = members.entry(section).or_insert(SectionStanding {
-                    momentum: 0.0,
-                    kind: *kind,
-                    file,
-                });
-                entry.momentum += score.max(0.0);
-                entry.kind = *kind;
-                entry.file = file;
-            }
-        }
-        members.retain(|_, s| s.momentum >= min_momentum);
+    /// The question's first reading chose `sections`, best first: they are
+    /// the set's members, the first at [`CHOSEN_TOP`] and each next a step
+    /// down, the rest of the set gone, and no scan feeds it until the next
+    /// question (`docs/provenance_selection_v2.md` §8).
+    pub fn choose(&mut self, sections: &[(SectionKey, FileKey, GroupId)]) {
+        let n = sections.len().max(1) as f32;
+        self.members = Arc::new(
+            sections
+                .iter()
+                .enumerate()
+                .map(|(i, &(section, file, kind))| {
+                    (
+                        section,
+                        SectionStanding {
+                            momentum: CHOSEN_TOP * (n - i as f32) / n,
+                            kind,
+                            file,
+                        },
+                    )
+                })
+                .collect(),
+        );
+        self.chosen = true;
     }
 
     /// Keep `files` from being placed until [`Self::clear_withheld`]: a file
@@ -157,6 +161,7 @@ impl FilesSet {
         self.evicted.clear();
         self.hits = Momentum::default();
         self.locked.clear();
+        self.chosen = false;
         if let Some(scope) = self.scope.as_mut() {
             scope.compact();
         }
@@ -368,24 +373,38 @@ mod tests {
         }
     }
 
-    /// **Momentum decays by β and gains each fresh score; a section under the
-    /// floor leaves.**
+    /// **A chosen set ranks in the order chosen and stands until the next
+    /// question**: of four chosen sections the first is at the top of the
+    /// band and each next a quarter lower; what was there before is gone; no
+    /// scan feeds the set until a new question, which keeps the members.
     #[test]
-    fn momentum_decays_gains_and_drops_under_the_floor() {
+    fn a_chosen_set_ranks_in_the_order_chosen() {
+        let (a, b, c, old) = (SectionKey(1), SectionKey(2), SectionKey(3), SectionKey(9));
         let mut set = FilesSet::default();
-        let (a, b) = (SectionKey(1), SectionKey(2));
-        let f = FileKey(10);
-        set.observe(&[(kind(1), vec![(a, f, 500.0), (b, f, 120.0)])], 0.2, 100.0);
-        assert_eq!(set.members[&a], standing(500.0, 10));
-        assert_eq!(set.members[&b], standing(120.0, 10));
-        set.observe(&[(kind(1), vec![(a, f, 100.0)])], 0.2, 100.0);
-        assert_eq!(set.members[&a].momentum, 500.0 * 0.8 + 100.0);
-        assert!(
-            !set.members.contains_key(&b),
-            "120 × 0.8 = 96 is under the floor"
+        Arc::make_mut(&mut set.members).insert(old, standing(900.0, 1));
+        set.choose(&[
+            (a, FileKey(7), kind(1)),
+            (b, FileKey(8), kind(2)),
+            (c, FileKey(8), kind(1)),
+            (SectionKey(4), FileKey(9), kind(1)),
+        ]);
+        assert_eq!(
+            set.ranked(kind(1)),
+            vec![(a, 1000.0), (c, 500.0), (SectionKey(4), 250.0)]
         );
-        assert_eq!(set.ranked(kind(1)), vec![(a, 500.0)]);
-        assert!(set.ranked(kind(2)).is_empty());
+        assert_eq!(set.ranked(kind(2)), vec![(b, 750.0)]);
+        assert_eq!(set.members[&b].file, FileKey(8));
+        assert!(
+            !set.members.contains_key(&old),
+            "the choice replaces the set"
+        );
+        assert!(
+            !set.scanned(),
+            "chosen, it is scanned no more this question"
+        );
+        set.clear_withheld();
+        assert!(set.scanned());
+        assert_eq!(set.members.len(), 4);
     }
 
     /// **A new question compacts the range**: the hole a section left
@@ -430,27 +449,19 @@ mod tests {
     fn what_may_enter_is_every_kinds_but_the_evicted_and_withheld() {
         let (a, b, c, d) = (SectionKey(1), SectionKey(2), SectionKey(3), SectionKey(4));
         let mut set = FilesSet::default();
-        set.observe(
-            &[
-                (
-                    kind(1),
-                    vec![(a, FileKey(7), 500.0), (b, FileKey(8), 400.0)],
-                ),
-                (
-                    kind(2),
-                    vec![(c, FileKey(9), 450.0), (d, FileKey(9), 300.0)],
-                ),
-            ],
-            0.2,
-            100.0,
-        );
+        set.choose(&[
+            (a, FileKey(7), kind(1)),
+            (c, FileKey(9), kind(2)),
+            (b, FileKey(8), kind(1)),
+            (d, FileKey(9), kind(2)),
+        ]);
         set.evicted.insert(b);
         set.withhold([FileKey(9)]);
-        assert_eq!(set.may_enter(), vec![(a, 500.0)]);
+        assert_eq!(set.may_enter(), vec![(a, 1000.0)]);
         set.clear_withheld();
         assert_eq!(
             set.may_enter(),
-            vec![(a, 500.0), (c, 450.0), (b, 400.0), (d, 300.0)]
+            vec![(a, 1000.0), (c, 750.0), (b, 500.0), (d, 250.0)]
         );
         set.pin = FilesPin::Empty;
         assert!(set.may_enter().is_empty());
@@ -518,12 +529,17 @@ mod tests {
         assert!(FilesSet::default().scanned());
         assert!(!pinned(FilesPin::Only(vec![SectionKey(9)])).scanned());
         assert!(!pinned(FilesPin::Empty).scanned());
+        let chosen = FilesSet {
+            chosen: true,
+            ..FilesSet::default()
+        };
+        assert!(!chosen.scanned(), "nor is a chosen one");
     }
 
-    /// **The index orders the range, the scan only what the index has not
+    /// **The index orders the range, the choice only what the index has not
     /// read, the nucleus of its attention locks where it stands, and a new
-    /// question starts the index afresh**: a scanned 900 over b's 300, c
-    /// unread at its scan 500, ranked as 0.5. Top first a, b, c, ten
+    /// question starts the index afresh**: a chosen first at 1000, c second
+    /// at 667 and b last at 333; c unread ranks as 0.667. Top first a, b, c, ten
     /// positions each. A step reads a at 30 and b at 600: unlocked, b climbs
     /// to the top, and then — 95% of the range's attention — locks there.
     /// The next reads c at 900 and a at 0: c (59%) climbs to just under b,
@@ -534,18 +550,11 @@ mod tests {
     fn the_index_orders_the_range_and_the_scan_what_it_has_not_read() {
         let (a, b, c) = (SectionKey(1), SectionKey(2), SectionKey(3));
         let mut set = FilesSet::default();
-        set.observe(
-            &[(
-                kind(1),
-                vec![
-                    (a, FileKey(7), 900.0),
-                    (b, FileKey(8), 300.0),
-                    (c, FileKey(9), 500.0),
-                ],
-            )],
-            0.2,
-            100.0,
-        );
+        set.choose(&[
+            (a, FileKey(7), kind(1)),
+            (c, FileKey(9), kind(1)),
+            (b, FileKey(8), kind(1)),
+        ]);
         let mut scope = RangeScope::new(1_000);
         for k in [a, b, c] {
             scope.enter(k, 10, false);
@@ -566,7 +575,11 @@ mod tests {
             set.relock(engaged);
             moved
         };
-        assert_eq!(set.order_score(c), Some(0.5), "unread: its scan, scaled");
+        assert_eq!(
+            set.order_score(c),
+            Some(CHOSEN_TOP * 2.0 / 3.0 / 1000.0),
+            "unread: its choice, scaled"
+        );
         let locked = |set: &FilesSet| set.locked.keys().copied().collect::<Vec<_>>();
         assert!(step(&mut set, &[(a, 30.0), (b, 600.0)], true));
         assert_eq!(top_first(&set), vec![b, a, c]);
@@ -578,7 +591,11 @@ mod tests {
         step(&mut set, &[], false);
         assert!(set.locked.is_empty(), "not engaged, nothing locks");
         set.clear_withheld();
-        assert_eq!(set.order_score(a), Some(0.9), "a new question: the scan's");
+        assert_eq!(
+            set.order_score(a),
+            Some(1.0),
+            "a new question: the choice's"
+        );
         assert_eq!(set.hits, Momentum::default());
         assert!(set.locked.is_empty());
     }
@@ -589,37 +606,31 @@ mod tests {
     fn a_withheld_files_sections_wait_and_a_placed_one_stays() {
         let (a, b, c) = (SectionKey(1), SectionKey(2), SectionKey(3));
         let mut set = FilesSet::default();
-        set.observe(
-            &[(
-                kind(1),
-                vec![
-                    (a, FileKey(7), 500.0),
-                    (b, FileKey(7), 400.0),
-                    (c, FileKey(8), 300.0),
-                ],
-            )],
-            0.2,
-            100.0,
-        );
+        set.choose(&[
+            (a, FileKey(7), kind(1)),
+            (b, FileKey(7), kind(1)),
+            (c, FileKey(8), kind(1)),
+            (SectionKey(4), FileKey(8), kind(2)),
+        ]);
         let mut scope = RangeScope::new(1_000);
         scope.enter(a, 10, false);
         set.set_scope(scope);
         set.withhold([FileKey(7)]);
-        assert_eq!(set.ranked(kind(1)), vec![(a, 500.0), (c, 300.0)]);
+        assert_eq!(set.ranked(kind(1)), vec![(a, 1000.0), (c, 500.0)]);
         set.clear_withheld();
         assert_eq!(
             set.ranked(kind(1)),
-            vec![(a, 500.0), (b, 400.0), (c, 300.0)]
+            vec![(a, 1000.0), (b, 750.0), (c, 500.0)]
         );
     }
 
     /// **A step's edit of a set another version holds shares its members;
-    /// a scan's copies them and leaves the other version as it was.**
+    /// a choice replaces them and leaves the other version as it was.**
     #[test]
-    fn a_step_shares_the_members_and_a_scan_copies_them() {
+    fn a_step_shares_the_members_and_a_choice_replaces_them() {
         let (a, b) = (SectionKey(1), SectionKey(2));
         let mut held = FilesSet::default();
-        held.observe(&[(kind(1), vec![(a, FileKey(7), 500.0)])], 0.2, 100.0);
+        held.choose(&[(a, FileKey(7), kind(1))]);
         let mut scope = RangeScope::new(1_000);
         scope.enter(a, 10, false);
         held.set_scope(scope);
@@ -630,13 +641,13 @@ mod tests {
         step.relock(true);
         assert!(Arc::ptr_eq(&step.members, &held.members));
 
-        let mut scan = held.clone();
-        scan.observe(&[(kind(1), vec![(b, FileKey(8), 300.0)])], 0.2, 100.0);
-        assert!(!Arc::ptr_eq(&scan.members, &held.members));
+        let mut chosen = held.clone();
+        chosen.choose(&[(b, FileKey(8), kind(1))]);
+        assert!(!Arc::ptr_eq(&chosen.members, &held.members));
         assert_eq!(held.members.len(), 1);
-        assert_eq!(held.members[&a], standing(500.0, 7));
-        assert_eq!(scan.members[&a].momentum, 400.0);
-        assert_eq!(scan.members[&b], standing(300.0, 8));
+        assert_eq!(held.members[&a], standing(1000.0, 7));
+        assert_eq!(chosen.members.len(), 1);
+        assert_eq!(chosen.members[&b], standing(1000.0, 8));
     }
 
     /// `cargo test --release -p candle-conversation --lib files_set_clone_bench
@@ -649,10 +660,10 @@ mod tests {
         use std::hint::black_box;
         use std::time::Instant;
         let mut set = FilesSet::default();
-        let fresh: Vec<FreshSection> = (0..9_000u64)
-            .map(|i| (SectionKey(i), FileKey(i / 3), 500.0))
+        let sections: Vec<(SectionKey, FileKey, GroupId)> = (0..9_000u64)
+            .map(|i| (SectionKey(i), FileKey(i / 3), kind(1)))
             .collect();
-        set.observe(&[(kind(1), fresh)], 0.2, 100.0);
+        set.choose(&sections);
         let mut scope = RangeScope::new(1_000_000);
         for i in 0..300 {
             scope.enter(SectionKey(i), 100, false);

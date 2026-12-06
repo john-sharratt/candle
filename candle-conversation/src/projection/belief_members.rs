@@ -27,13 +27,6 @@ use super::question_order::{kept_questions, question_order};
 use crate::files::SectionKey;
 use crate::persistence::streams::StreamId;
 use crate::substrate::{FileGallery, Substrate};
-use crate::tuning::ranking::QUESTIONS_PER_SECTION;
-
-/// The questions a ranked section brings to the live scan: this member's
-/// `ranking.questions_per_section`.
-pub(crate) fn live_questions_per_section() -> usize {
-    QUESTIONS_PER_SECTION.count()
-}
 
 /// The id the scan names `section` by ([`SectionKey::scan_id`]).
 pub(crate) fn scan_id(section: SectionKey) -> TimelineId {
@@ -81,10 +74,8 @@ pub(crate) fn member_gallery(sub: &Substrate, chunks: &[StreamId]) -> FileGaller
 /// the ranking stored for it, when that order ranked exactly the questions it
 /// holds now; 0 keeps every one. Any other section brings every question, as
 /// an unranked one always did ([`kept_questions`]). A question left out is not
-/// scanned; its turn is answered beside the scans, for the live scan to let
-/// the gallery give it up. The live scan passes the member's dial
-/// ([`live_questions_per_section`]); a measurement passes the setting it
-/// measures.
+/// scanned; its turn is answered beside the scans, for the caller to let the
+/// gallery give it up. A measurement passes the setting it measures.
 pub(crate) fn assemble_member_scans(
     sub: &Substrate,
     sections: &[(SectionKey, StreamId)],

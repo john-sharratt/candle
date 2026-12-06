@@ -1,0 +1,621 @@
+//! The three phases run over captured questions against the knowledge base
+//! (`docs/provenance_selection_v2.md` §9.10): what the live first reading
+//! selects by and what the selection probe answers with are one computation.
+//!
+//! 1. **Phase 1**, the lock kernel over the pool: every section's lock for
+//!    every question; each question's best files ([`Dials::shortlist`]).
+//! 2. **Phase 2**, the reverse passes over the sections of every shortlisted
+//!    file, a group of questions' keys against every section the group reads
+//!    in one scan. A group is as many questions as keep the scan's
+//!    accumulators within [`REVERSE_WIDTH`].
+//! 3. **Phase 3**, on the card (§9.11), over the same sections: each section's
+//!    L43 K pages — the host's copy ([`kstrips`]), or its stored keys read off
+//!    the log's owner and quantized to Q2_K — written beside its signatures
+//!    where the card holds none, and every (question, section) pair of the
+//!    group attended in one launch.
+//!
+//! What production places is then computed from that data ([`place`]).
+//! The launches go through [`PhaseLaunches`]: on the scheduler thread the
+//! arena runs them in place, and a caller off it sends each one there.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::Instant;
+
+use rayon::prelude::*;
+
+use super::attn::TEMPS;
+use super::card::pair_attn;
+use super::dials::Dials;
+use super::dump::{Dump, PoolSection, QuestionDump, SectionAttn};
+use super::formulas::FORWARD_LAYERS;
+use super::forward::{chunks_per_layer, layer_chunks, layer_queries};
+use super::kstrip::{kstrip_from_records, K_DIM};
+use super::kstrip_cache::kstrips;
+use super::place::{place, shortlist, Placement};
+use super::reverse::ReverseShape;
+use crate::conversation::lock_ranking::{kb_depth, kb_file_path};
+use crate::error::ConversationError;
+use crate::persistence::streams::StreamDecl;
+use crate::projection::Conversation;
+use crate::provenance::gallery_arena::{
+    ForwardScan, GalleryArena, HeldLockTurn, LockScores, LockTurn, ReverseScan, LOCK_LAUNCH_ROWS,
+};
+use crate::provenance::probe_q::ProbeBand;
+use crate::provenance::sig_v2::{live_rows, SigParams, SIG_LAYERS};
+use crate::provenance::ProbeRows;
+
+/// The launches the three phases make on the gallery, each error as its text.
+pub trait PhaseLaunches {
+    /// [`GalleryArena::lock_scores`] over `pool`.
+    fn lock(
+        &self,
+        pool: Vec<HeldLockTurn>,
+        rows: Vec<ProbeRows>,
+        q_rows: Vec<usize>,
+        theta: i32,
+    ) -> Result<LockScores, String>;
+
+    /// [`GalleryArena::reverse_scan`] over `pool`.
+    fn reverse(
+        &self,
+        pool: Vec<HeldLockTurn>,
+        keys: Vec<ProbeRows>,
+        temps: Vec<f32>,
+    ) -> Result<ReverseScan, String>;
+
+    /// [`GalleryArena::forward_scan`] over `pool`.
+    fn forward(
+        &self,
+        pool: Vec<HeldLockTurn>,
+        strips: Vec<Arc<Vec<u8>>>,
+        queries: Vec<f32>,
+        q_rows: Vec<usize>,
+        pairs: Vec<(usize, usize)>,
+    ) -> Result<ForwardScan, String>;
+}
+
+impl PhaseLaunches for GalleryArena {
+    fn lock(
+        &self,
+        pool: Vec<HeldLockTurn>,
+        rows: Vec<ProbeRows>,
+        q_rows: Vec<usize>,
+        theta: i32,
+    ) -> Result<LockScores, String> {
+        let turns: Vec<LockTurn<'_>> = pool.iter().map(HeldLockTurn::view).collect();
+        self.lock_scores(&turns, &rows, &q_rows, theta)
+            .map_err(|e| format!("{e:#}"))
+    }
+
+    fn reverse(
+        &self,
+        pool: Vec<HeldLockTurn>,
+        keys: Vec<ProbeRows>,
+        temps: Vec<f32>,
+    ) -> Result<ReverseScan, String> {
+        let turns: Vec<LockTurn<'_>> = pool.iter().map(HeldLockTurn::view).collect();
+        self.reverse_scan(&turns, &keys, &temps)
+            .map_err(|e| format!("{e:#}"))
+    }
+
+    fn forward(
+        &self,
+        pool: Vec<HeldLockTurn>,
+        strips: Vec<Arc<Vec<u8>>>,
+        queries: Vec<f32>,
+        q_rows: Vec<usize>,
+        pairs: Vec<(usize, usize)>,
+    ) -> Result<ForwardScan, String> {
+        let turns: Vec<LockTurn<'_>> = pool.iter().map(HeldLockTurn::view).collect();
+        let strips: Vec<&[u8]> = strips.iter().map(|s| s.as_slice()).collect();
+        self.forward_scan(&turns, &strips, &queries, &q_rows, &pairs)
+            .map_err(|e| format!("{e:#}"))
+    }
+}
+
+/// What each step cost, in milliseconds, and how much it read.
+#[derive(Debug, Clone, Default)]
+pub struct SelectionTimings {
+    pub capture_ms: f64,
+    pub pool_ms: f64,
+    pub lock_ms: f64,
+    pub reverse_ms: f64,
+    pub forward_ms: f64,
+    /// Of phase 3: its K pages found or built on the host, and the card's
+    /// launch, its K pages written included.
+    pub forward_keys_ms: f64,
+    pub forward_card_ms: f64,
+    /// Sections whose K pages phase 3 built on the host, and whose it wrote to
+    /// the card.
+    pub strips_built: usize,
+    pub k_written: usize,
+    /// Sections phases 2 and 3 read: every section of every shortlisted file.
+    pub sections: usize,
+    pub tokens: usize,
+    /// Calibration questions phase 1 locked beside the content.
+    pub calibrations: usize,
+    /// The gallery's resident bytes after phase 1.
+    pub gallery_bytes: u64,
+}
+
+/// One captured question: its lock rows, its queries at the signed layers
+/// (`[head][query][dim]`), its keys as int8 rows, and its tokens.
+pub struct Captured {
+    pub rows: Vec<ProbeRows>,
+    pub queries: Vec<Vec<f32>>,
+    pub keys: Vec<ProbeRows>,
+    pub n: usize,
+}
+
+/// Token `t`'s K at the signed layers as the reverse passes read a key.
+fn key_rows(band: &ProbeBand, params: &SigParams, t: usize) -> ProbeRows {
+    let w = band.width();
+    let span = band.n_kv_head * band.head_dim;
+    let at = |l: usize| {
+        let c = params.capture[l] as usize * span;
+        &band.values[t * w + c..t * w + c + span]
+    };
+    live_rows(params, [at(0), at(1), at(2)])
+}
+
+impl Captured {
+    /// A question of `n` tokens from its lock `rows` and its raw `q` and `k`
+    /// bands, each holding at least its `n` tokens.
+    pub fn of(
+        rows: Vec<ProbeRows>,
+        q: &ProbeBand,
+        k: &ProbeBand,
+        params: &SigParams,
+        n: usize,
+    ) -> candle::Result<Self> {
+        if rows.len() < n || q.tokens() < n || k.tokens() < n {
+            candle::bail!(
+                "a question of {n} tokens holds {} lock rows, {} Q and {} K tokens",
+                rows.len(),
+                q.tokens(),
+                k.tokens()
+            );
+        }
+        Ok(Captured {
+            queries: layer_queries(q, params, 0..n)?,
+            keys: (0..n).map(|t| key_rows(k, params, t)).collect(),
+            rows: rows.into_iter().take(n).collect(),
+            n,
+        })
+    }
+}
+
+/// The questions of `rows` (one count a question) cut into launches of at most
+/// `limit` rows, in order.
+pub(crate) fn launches(rows: &[usize], limit: usize) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while at < rows.len() {
+        let mut end = at;
+        let mut sum = 0usize;
+        while end < rows.len() && sum + rows[end] <= limit {
+            sum += rows[end];
+            end += 1;
+        }
+        out.push(at..end.max(at + 1));
+        at = end.max(at + 1);
+    }
+    out
+}
+
+/// Elements each of a reverse launch's two accumulators holds at most: its
+/// questions' keys × the signed layers × the sections they read × the heads.
+/// A launch scores every key of its questions against every section any of
+/// them reads, so the width grows with the square of the questions; 16 M is
+/// 64 MB a buffer, about 16 battery questions, where all 128 at once wanted
+/// 1.7 GB a buffer.
+const REVERSE_WIDTH: usize = 1 << 24;
+
+/// The questions cut into groups, in order, whose reverse launch holds at most
+/// `limit` elements: `keys[q]` is question `q`'s keys, `read_by[q]` the
+/// sections it reads, `per` the elements one key costs a section. A question
+/// past the limit alone is its own group.
+pub(crate) fn groups(
+    read_by: &[Vec<usize>],
+    keys: &[usize],
+    per: usize,
+    limit: usize,
+) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while at < read_by.len() {
+        let mut union: BTreeSet<usize> = BTreeSet::new();
+        let mut n_keys = 0usize;
+        let mut end = at;
+        while end < read_by.len() {
+            let mut grown = union.clone();
+            grown.extend(read_by[end].iter().copied());
+            if end > at && (n_keys + keys[end]) * grown.len() * per > limit {
+                break;
+            }
+            union = grown;
+            n_keys += keys[end];
+            end += 1;
+        }
+        out.push(at..end);
+        at = end;
+    }
+    out
+}
+
+/// The knowledge base as phase 1 reads it: every file section with a
+/// signature window, and each one's file.
+pub struct KbPool {
+    pub turns: Vec<HeldLockTurn>,
+    pub paths: Vec<String>,
+}
+
+/// One question as the phases are asked it: its id and the files that
+/// answer it, both carried into the dump.
+pub struct Asked {
+    pub id: String,
+    pub answers: Vec<String>,
+}
+
+/// Phase 1's calibration entries: each kept question of each section, and the
+/// pool section it is; none locks the content alone.
+#[derive(Default)]
+pub struct CalibrationEntries {
+    pub turns: Vec<HeldLockTurn>,
+    pub owner: Vec<usize>,
+}
+
+/// A question's locks over the content pool: the first `n_content` of `row`
+/// are the content sections', each one after them a calibration question's,
+/// `owner[j]` the content section question `j` is; each section keeps the
+/// best of its own and its questions'.
+pub fn fold_calibrations(row: &[u32], n_content: usize, owner: &[usize]) -> Vec<u32> {
+    let mut out = row[..n_content].to_vec();
+    for (j, &s) in owner.iter().enumerate() {
+        out[s] = out[s].max(row[n_content + j]);
+    }
+    out
+}
+
+impl Conversation {
+    /// Every file section of the knowledge base with a signature window, of
+    /// files no deeper than `max_depth` below their repository.
+    pub fn kb_pool(&self, max_depth: Option<usize>) -> KbPool {
+        let view = self.read();
+        let (turns, paths) = view
+            .all_streams()
+            .filter_map(|(sid, e)| {
+                let Some(StreamDecl::PromptSection(d)) = e.decl.as_ref() else {
+                    return None;
+                };
+                let path = kb_file_path(&d.debug_name)?.to_string();
+                if max_depth.is_some_and(|m| kb_depth(&path) > m) {
+                    return None;
+                }
+                let window = view.wide_sig_window(sid)?;
+                Some((HeldLockTurn { sid, window }, path))
+            })
+            .unzip();
+        KbPool { turns, paths }
+    }
+
+    /// Run `caps` — asked as `asked` — through the three phases against
+    /// `pool`, phase 1 locking `cal`'s questions beside the content at run
+    /// threshold `theta`, and answer with the data and what `dials` place for
+    /// each question. `timings` gathers the cost.
+    #[allow(clippy::too_many_arguments)]
+    pub fn three_phases(
+        &self,
+        caps: &[Captured],
+        asked: &[Asked],
+        pool: &KbPool,
+        cal: &CalibrationEntries,
+        dials: &Dials,
+        theta: i32,
+        params: &SigParams,
+        launches_to: &dyn PhaseLaunches,
+        timings: &mut SelectionTimings,
+    ) -> crate::Result<(Dump, Vec<Placement>)> {
+        let fail = |m: String| ConversationError::Model(candle::Error::Msg(m));
+        let t = Instant::now();
+        timings.calibrations = cal.turns.len();
+        let files: Vec<String> = pool
+            .paths
+            .iter()
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let file_of: BTreeMap<&str, u32> = files
+            .iter()
+            .enumerate()
+            .map(|(i, f)| (f.as_str(), i as u32))
+            .collect();
+        let sections: Vec<PoolSection> = pool
+            .turns
+            .iter()
+            .zip(&pool.paths)
+            .map(|(t, p)| PoolSection {
+                file: file_of[p.as_str()],
+                tokens: t.window.len() as u32,
+            })
+            .collect();
+        timings.pool_ms += t.elapsed().as_secs_f64() * 1e3;
+
+        // Phase 1: every section's lock — the best of its content's and its
+        // kept questions' — launches of as many questions as fit.
+        let t = Instant::now();
+        let mut locks: Vec<Vec<u32>> = Vec::with_capacity(caps.len());
+        let counts: Vec<usize> = caps.iter().map(|c| c.n).collect();
+        let lock_pool: Vec<HeldLockTurn> = pool.turns.iter().chain(&cal.turns).cloned().collect();
+        let n_lock = lock_pool.len();
+        for batch in launches(&counts, LOCK_LAUNCH_ROWS) {
+            let rows: Vec<ProbeRows> = caps[batch.clone()]
+                .iter()
+                .flat_map(|c| c.rows.iter().cloned())
+                .collect();
+            let scores = launches_to
+                .lock(
+                    lock_pool.clone(),
+                    rows,
+                    counts[batch.clone()].to_vec(),
+                    theta,
+                )
+                .map_err(fail)?;
+            timings.gallery_bytes = scores.gallery_bytes;
+            for k in 0..batch.len() {
+                let row = &scores.scores[k * n_lock..(k + 1) * n_lock];
+                locks.push(fold_calibrations(row, pool.turns.len(), &cal.owner));
+            }
+        }
+        timings.lock_ms += t.elapsed().as_secs_f64() * 1e3;
+
+        let mut dump = Dump {
+            n_kv_head: params.n_kv_head as u32,
+            head_dim: params.head_dim as u32,
+            files,
+            sections,
+            questions: Vec::with_capacity(caps.len()),
+        };
+        // Each question's sections: every section of its shortlisted files.
+        let mut by_file: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+        for (s, sec) in dump.sections.iter().enumerate() {
+            by_file.entry(sec.file).or_default().push(s);
+        }
+        let read_by: Vec<Vec<usize>> = locks
+            .iter()
+            .map(|l| {
+                shortlist(&dump, l, dials.shortlist)
+                    .iter()
+                    .flat_map(|f| by_file[f].iter().copied())
+                    .collect()
+            })
+            .collect();
+        let union: BTreeSet<usize> = read_by.iter().flatten().copied().collect();
+        timings.sections += union.len();
+        timings.tokens += union
+            .iter()
+            .map(|&s| dump.sections[s].tokens as usize)
+            .sum::<usize>();
+
+        let layer = FORWARD_LAYERS[0];
+        let kv_layer = params.capture[layer] as usize;
+        let nh = params.n_kv_head;
+        if params.head_dim != K_DIM {
+            return Err(fail(format!(
+                "three phases: phase 3's K pages hold heads of {K_DIM} dims, not {}",
+                params.head_dim
+            )));
+        }
+        let all_temps: Vec<usize> = (0..TEMPS.len()).collect();
+        let built = AtomicUsize::new(0);
+        let mut reverse: Vec<Vec<SectionAttn>> = Vec::with_capacity(caps.len());
+        let mut forward: Vec<Vec<SectionAttn>> = Vec::with_capacity(caps.len());
+        // Phases 2 and 3 a group of questions at a time, each group's reverse
+        // accumulators within `REVERSE_WIDTH`.
+        for group in groups(&read_by, &counts, SIG_LAYERS * nh, REVERSE_WIDTH) {
+            let read = &read_by[group.clone()];
+            let group_caps = &caps[group.clone()];
+            let union: Vec<usize> = read
+                .iter()
+                .flatten()
+                .copied()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let turn_of: BTreeMap<usize, usize> =
+                union.iter().enumerate().map(|(i, &s)| (s, i)).collect();
+            let group_pool: Vec<HeldLockTurn> =
+                union.iter().map(|&s| pool.turns[s].clone()).collect();
+
+            // Phase 2: the group's keys against every section it reads, one scan.
+            let t = Instant::now();
+            let mut key_at = Vec::with_capacity(group_caps.len());
+            let mut keys: Vec<ProbeRows> = Vec::new();
+            for c in group_caps {
+                key_at.push(keys.len()..keys.len() + c.n);
+                keys.extend(c.keys.iter().cloned());
+            }
+            let scan: ReverseScan = launches_to
+                .reverse(group_pool.clone(), keys, TEMPS.to_vec())
+                .map_err(fail)?;
+            let shape = ReverseShape {
+                max: &scan.max,
+                sums: &scan.sums,
+                temps: &all_temps,
+                keys: key_at.last().map_or(0, |r| r.end),
+                turns: union.len(),
+                heads: nh,
+            };
+            reverse.extend(read.iter().zip(&key_at).map(|(sections, keys)| {
+                sections
+                    .iter()
+                    .map(|&s| SectionAttn {
+                        section: s as u32,
+                        attn: shape.summary(
+                            keys.clone(),
+                            turn_of[&s],
+                            dump.sections[s].tokens as usize,
+                        ),
+                    })
+                    .collect::<Vec<_>>()
+            }));
+            timings.reverse_ms += t.elapsed().as_secs_f64() * 1e3;
+
+            // Phase 3 on the card: every section's L43 K pages — the host's
+            // copy, or read off the log and quantized — then every (question,
+            // section) pair of the group in one launch.
+            let t = Instant::now();
+            let strips: Vec<Arc<Vec<u8>>> = union
+                .par_iter()
+                .map(|&s| -> crate::Result<Arc<Vec<u8>>> {
+                    let turn = &pool.turns[s];
+                    let fingerprint = turn.window.fingerprint();
+                    if let Some(strip) = kstrips().get(turn.sid, fingerprint) {
+                        return Ok(strip);
+                    }
+                    let tokens = dump.sections[s].tokens as usize;
+                    if tokens == 0 {
+                        return Ok(Arc::new(Vec::new()));
+                    }
+                    let counts: Vec<u64> = self
+                        .read()
+                        .stream_of(turn.sid)
+                        .map(|e| e.chunks.values().map(|c| c.token_count).collect())
+                        .unwrap_or_default();
+                    let cpl = chunks_per_layer(&counts, tokens).ok_or_else(|| {
+                        fail(format!(
+                            "three phases: stream {}'s chunks never cover its {tokens} tokens",
+                            turn.sid.0
+                        ))
+                    })?;
+                    let records = self.read_stored_chunks(turn.sid, layer_chunks(kv_layer, cpl))?;
+                    let strip = kstrip_from_records(&records, nh, tokens)
+                        .map_err(ConversationError::Model)?;
+                    built.fetch_add(1, Ordering::Relaxed);
+                    Ok(kstrips().put(turn.sid, fingerprint, strip))
+                })
+                .collect::<crate::Result<_>>()?;
+            timings.forward_keys_ms += t.elapsed().as_secs_f64() * 1e3;
+            // The group's queries at the layer, `[row][head][dim]`.
+            let rows: usize = group_caps.iter().map(|c| c.n).sum();
+            let mut queries: Vec<f32> = Vec::with_capacity(rows * nh * K_DIM);
+            for c in group_caps {
+                let at_layer = &c.queries[layer];
+                for i in 0..c.n {
+                    for h in 0..nh {
+                        queries.extend_from_slice(&at_layer[(h * c.n + i) * K_DIM..][..K_DIM]);
+                    }
+                }
+            }
+            let pairs: Vec<(usize, usize)> = read
+                .iter()
+                .enumerate()
+                .flat_map(|(qi, sections)| {
+                    let turn_of = &turn_of;
+                    sections.iter().map(move |&s| (qi, turn_of[&s]))
+                })
+                .collect();
+            let t_card = Instant::now();
+            let scan: ForwardScan = launches_to
+                .forward(
+                    group_pool,
+                    strips,
+                    queries,
+                    counts[group.clone()].to_vec(),
+                    pairs,
+                )
+                .map_err(fail)?;
+            timings.forward_card_ms += t_card.elapsed().as_secs_f64() * 1e3;
+            timings.k_written += scan.k_written;
+            let mut answers = scan.pairs.iter();
+            forward.extend(read.iter().zip(group_caps).map(|(sections, c)| {
+                sections
+                    .iter()
+                    .zip(answers.by_ref())
+                    .map(|(&s, pair)| SectionAttn {
+                        section: s as u32,
+                        attn: pair_attn(
+                            pair,
+                            c.n,
+                            nh,
+                            dump.sections[s].tokens as usize,
+                            layer,
+                            SIG_LAYERS,
+                        ),
+                    })
+                    .collect::<Vec<_>>()
+            }));
+            timings.forward_ms += t.elapsed().as_secs_f64() * 1e3;
+        }
+        timings.strips_built += built.into_inner();
+
+        for (((q, c), l), (rev, fwd)) in asked
+            .iter()
+            .zip(caps)
+            .zip(locks)
+            .zip(reverse.into_iter().zip(forward))
+        {
+            dump.questions.push(QuestionDump {
+                id: q.id.clone(),
+                answers: q.answers.clone(),
+                tokens: c.n as u32,
+                locks: l,
+                reverse: rev,
+                forward: fwd,
+                placed: Vec::new(),
+            });
+        }
+        let placements: Vec<Placement> = dump
+            .questions
+            .iter()
+            .map(|q| place(&dump, q, dials))
+            .collect();
+        for (q, p) in dump.questions.iter_mut().zip(&placements) {
+            q.placed = p.placed.clone();
+        }
+        Ok((dump, placements))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **Questions go in launches of as many as fit**: rows 40, 50, 30 and
+    /// 70 under a limit of 100 are [0, 1], [2, 3]; one alone past the limit
+    /// is its own launch.
+    #[test]
+    fn questions_go_in_launches_of_as_many_as_fit() {
+        assert_eq!(launches(&[40, 50, 30, 70], 100), vec![0..2, 2..4]);
+        assert_eq!(launches(&[120, 10], 100), vec![0..1, 1..2]);
+        assert!(launches(&[], 100).is_empty());
+    }
+
+    /// **A group's width is its keys × the union of its sections**: questions
+    /// of 2 keys reading {0,1}, {1,2} and {3} under 12 are [0, 1] (4 keys × 3
+    /// sections) and [2]; a question alone past the limit is its own group.
+    #[test]
+    fn a_groups_width_is_its_keys_times_its_sections() {
+        let read_by = vec![vec![0, 1], vec![1, 2], vec![3]];
+        assert_eq!(groups(&read_by, &[2, 2, 2], 1, 12), vec![0..2, 2..3]);
+        assert_eq!(groups(&read_by, &[2, 2, 2], 1, 1), vec![0..1, 1..2, 2..3]);
+        assert_eq!(groups(&read_by, &[2, 2, 2], 2, 12), vec![0..1, 1..2, 2..3]);
+        assert!(groups(&[], &[], 1, 12).is_empty());
+    }
+
+    /// **A section keeps the best of its content's and its questions'
+    /// locks**: content 5, 2, 9 with questions of 7 and 1 on section 0 and 4
+    /// on section 1 read 7, 4, 9.
+    #[test]
+    fn a_section_keeps_the_best_of_its_content_and_questions() {
+        assert_eq!(
+            fold_calibrations(&[5, 2, 9, 7, 1, 4], 3, &[0, 0, 1]),
+            vec![7, 4, 9]
+        );
+        assert_eq!(fold_calibrations(&[5, 2], 2, &[]), vec![5, 2]);
+    }
+}
