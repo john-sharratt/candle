@@ -4,7 +4,9 @@
 //! `Artists – Title`, which Spotify's search finds on its title and first
 //! artist; one the search does not find is left out and reported. A list too
 //! long for one command line is sent over several, the first making the
-//! playlist and each after it adding to the end of it.
+//! playlist and each after it adding to the end of it. `zenj library refill`
+//! makes a playlist exactly its list instead, replacing what it held, so its
+//! order holds however the playlist was filled before.
 
 use std::time::Duration;
 
@@ -94,9 +96,70 @@ pub struct Built {
     pub missing: Vec<String>,
 }
 
+/// How one call of a write places its tracks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Put {
+    /// The playlist's items replaced by them.
+    Replace,
+    /// Them added at the end of its items.
+    Add,
+}
+
+/// The calls that add `ids` in order: a hundred to a call, the first
+/// replacing what the playlist holds when `refill`, all of them adding to
+/// its end when not. A refill of no tracks is one call that empties it.
+pub fn calls(ids: &[String], refill: bool) -> Vec<(Put, &[String])> {
+    let mut out: Vec<(Put, &[String])> = ids.chunks(PER_ADD).map(|c| (Put::Add, c)).collect();
+    match out.first_mut() {
+        Some(first) if refill => first.0 = Put::Replace,
+        None if refill => out.push((Put::Replace, &[])),
+        _ => {}
+    }
+    out
+}
+
 /// `rows` added in order to the end of `target` when it is a playlist id,
 /// or to a new playlist named `target` when it is not.
 pub async fn build(spotify: &Spotify, target: &str, rows: &[Row]) -> Result<Built, String> {
+    let (ids, missing) = found(spotify, rows).await?;
+    let playlist = if is_id(target) {
+        target.to_string()
+    } else {
+        spotify
+            .make(target, "In order, R&B up to trance, joined by DJ transitions where a tracklist has one and by tempo and key otherwise.")
+            .await?
+            .id
+    };
+    for (how, chunk) in calls(&ids, false) {
+        put(spotify, &playlist, how, chunk).await?;
+    }
+    Ok(Built {
+        playlist,
+        placed: ids.len(),
+        missing,
+    })
+}
+
+/// `playlist` (its id) made exactly `rows`, in order: what it held before is
+/// replaced, so a list built in parts or added to twice comes out whole.
+pub async fn refill(spotify: &Spotify, playlist: &str, rows: &[Row]) -> Result<Built, String> {
+    if !is_id(playlist) {
+        return Err(format!("{playlist:?} is not a playlist id"));
+    }
+    let (ids, missing) = found(spotify, rows).await?;
+    for (how, chunk) in calls(&ids, true) {
+        put(spotify, playlist, how, chunk).await?;
+    }
+    Ok(Built {
+        playlist: playlist.to_string(),
+        placed: ids.len(),
+        missing,
+    })
+}
+
+/// The tracks `rows` name, in order and each once, and the songs the search
+/// did not find.
+async fn found(spotify: &Spotify, rows: &[Row]) -> Result<(Vec<String>, Vec<String>), String> {
     let mut ids: Vec<String> = Vec::new();
     let mut missing = Vec::new();
     for (n, row) in rows.iter().enumerate() {
@@ -128,22 +191,7 @@ pub async fn build(spotify: &Spotify, target: &str, rows: &[Row]) -> Result<Buil
         missing = missing.len(),
         "searched; adding"
     );
-    let playlist = if is_id(target) {
-        target.to_string()
-    } else {
-        spotify
-            .make(target, "In order, R&B up to trance, joined by DJ transitions where a tracklist has one and by tempo and key otherwise.")
-            .await?
-            .id
-    };
-    for chunk in ids.chunks(PER_ADD) {
-        add(spotify, &playlist, chunk).await?;
-    }
-    Ok(Built {
-        playlist,
-        placed: ids.len(),
-        missing,
-    })
+    Ok((ids, missing))
 }
 
 /// The wait before trying again after failed attempt `attempt` with error
@@ -177,15 +225,20 @@ async fn search(spotify: &Spotify, query: &str) -> Result<Option<String>, String
     Ok(None)
 }
 
-/// `ids` added to the end of `playlist`, tried again after [`wait_after`].
-async fn add(spotify: &Spotify, playlist: &str, ids: &[String]) -> Result<(), String> {
+/// `ids` placed in `playlist` as `how` says, tried again after
+/// [`wait_after`].
+async fn put(spotify: &Spotify, playlist: &str, how: Put, ids: &[String]) -> Result<(), String> {
     let mut last = String::new();
     for attempt in 0..TRIES {
-        match spotify.add(playlist, ids).await {
+        let done = match how {
+            Put::Replace => spotify.replace(playlist, ids).await,
+            Put::Add => spotify.add(playlist, ids).await,
+        };
+        match done {
             Ok(()) => return Ok(()),
             Err(e) => {
                 let wait = wait_after(attempt, &e)?;
-                tracing::warn!(error = %e, attempt, wait_s = wait.as_secs(), "spotify add");
+                tracing::warn!(error = %e, attempt, wait_s = wait.as_secs(), ?how, "spotify write");
                 last = e;
                 tokio::time::sleep(wait).await;
             }
@@ -260,6 +313,38 @@ mod tests {
         );
         let edge = format!("{url}: 429 Too Many Requests: retry after 900s: ");
         assert_eq!(wait_after(0, &edge), Ok(Duration::from_secs(900)));
+    }
+
+    /// **A refill replaces with its first hundred and adds the rest; a
+    /// build only adds; a refill of nothing empties the playlist.**
+    #[test]
+    fn a_refill_replaces_then_adds() {
+        let ids: Vec<String> = (0..205).map(|n| format!("t{n}")).collect();
+        let shape = |refill| -> Vec<(Put, usize, String)> {
+            calls(&ids, refill)
+                .into_iter()
+                .map(|(how, c)| (how, c.len(), c[0].clone()))
+                .collect()
+        };
+        assert_eq!(
+            shape(true),
+            [
+                (Put::Replace, 100, "t0".to_string()),
+                (Put::Add, 100, "t100".to_string()),
+                (Put::Add, 5, "t200".to_string()),
+            ]
+        );
+        assert_eq!(
+            shape(false),
+            [
+                (Put::Add, 100, "t0".to_string()),
+                (Put::Add, 100, "t100".to_string()),
+                (Put::Add, 5, "t200".to_string()),
+            ]
+        );
+        let none: Vec<String> = Vec::new();
+        assert_eq!(calls(&none, true), [(Put::Replace, &[][..])]);
+        assert!(calls(&none, false).is_empty());
     }
 
     /// **A playlist id is told from a playlist name.**
