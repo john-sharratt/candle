@@ -196,7 +196,7 @@ impl Zend {
         if answered_nothing(&text, completion_tokens) {
             bail!("the turn answered nothing: no text and no tokens decoded");
         }
-        let history = self.get_json(&self.path(conv_id, "")).await?;
+        let history = self.recorded_history(conv_id).await?;
         let think = thinking_of(&history);
         let placements = self.get_json(&self.path(conv_id, "/placements")).await?;
         let points = last_turn_points(&placements)?;
@@ -223,6 +223,28 @@ impl Zend {
             tool_calls: tool_calls_of(&history),
             secs,
         })
+    }
+
+    /// `conv_id`'s history once its reply is recorded. The chat answer returns
+    /// as the decode ends, while the turn is still being sealed: until then the
+    /// history says the reply is `live` and holds no assistant bubble, and the
+    /// placements route holds none of its points. Read before that, a turn
+    /// reads as one that reasoned nothing and placed nothing.
+    async fn recorded_history(&self, conv_id: &str) -> anyhow::Result<Value> {
+        let since = Instant::now();
+        loop {
+            let history = self.get_json(&self.path(conv_id, "")).await?;
+            if is_recorded(&history) {
+                return Ok(history);
+            }
+            if since.elapsed() >= RECORD_WAIT {
+                bail!(
+                    "the turn was not recorded within {}s of its answer",
+                    RECORD_WAIT.as_secs()
+                );
+            }
+            sleep(RECORD_POLL).await;
+        }
     }
 
     /// Ask `user` under the system prompt `system` on the passthrough route.
@@ -332,6 +354,29 @@ impl Zend {
             }
         }
     }
+}
+
+/// How often a conversation whose reply is still being sealed is read again.
+pub const RECORD_POLL: Duration = Duration::from_secs(1);
+
+/// The longest an answered turn may take to be recorded.
+pub const RECORD_WAIT: Duration = Duration::from_secs(600);
+
+/// Whether a history holds its reply recorded: no reply in flight, and an
+/// assistant bubble.
+pub fn is_recorded(history: &Value) -> bool {
+    let live = history
+        .get("live")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let answered = history
+        .get("messages")
+        .and_then(Value::as_array)
+        .is_some_and(|m| {
+            m.iter()
+                .any(|m| m.get("role").and_then(Value::as_str) == Some("assistant"))
+        });
+    !live && answered
 }
 
 /// How often a down member is asked whether it serves again.
@@ -550,6 +595,26 @@ mod tests {
         ]});
         assert_eq!(thinking_of(&h), Some(812));
         assert_eq!(thinking_of(&json!({"messages": []})), None);
+    }
+
+    /// **A reply still being sealed is not recorded**: the history the daemon
+    /// gives the moment the answer returns says `live` and holds the question
+    /// alone (read off the live member, 2026-12-06); once sealed the flag is
+    /// gone and the assistant bubble is there.
+    #[test]
+    fn a_reply_is_read_only_once_recorded() {
+        let sealing = json!({
+            "id": "c", "messages": [{"role": "user", "content": "Where?"}],
+            "live": true, "turns": 1,
+        });
+        assert!(!is_recorded(&sealing));
+        let sealed = json!({"id": "c", "turns": 1, "messages": [
+            {"role": "user", "content": "Where?"},
+            {"role": "assistant", "content": "a", "thinking": {"tokens": 594}},
+        ]});
+        assert!(is_recorded(&sealed));
+        let no_reply = json!({"messages": [{"role": "user", "content": "Where?"}]});
+        assert!(!is_recorded(&no_reply), "no assistant bubble yet");
     }
 
     #[test]
