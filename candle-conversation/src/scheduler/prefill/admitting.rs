@@ -623,7 +623,10 @@ impl Scheduler {
             return Err(Box::new((work, ConversationError::Model(e))));
         }
         let t = Instant::now();
-        self.seal_turn_under_its_conversation(work.sequence_id);
+        match work.rereads {
+            true => self.seal_first_reading_natively(work.sequence_id),
+            false => self.seal_turn_under_its_conversation(work.sequence_id),
+        }
         self.wave_stats
             .admission_split
             .part(AdmitPart::BeginSeal, t.elapsed());

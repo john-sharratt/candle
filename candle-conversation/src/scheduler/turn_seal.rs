@@ -64,9 +64,10 @@ impl Scheduler {
     }
 
     /// Leave a first reading's view native for the gap
-    /// (`first_reading`): the three phases read its question's raw Q and K
-    /// from the R16 blocks, and a block the gap converts keeps only its
-    /// signs. The view is discarded once read, so nothing it holds is sealed.
+    /// (`first_reading`), in place of the conversation's policy its admission
+    /// would set: the three phases read its question's raw Q and K from the
+    /// R16 blocks, and a block the gap converts keeps only its signs. The view
+    /// is discarded once read, so nothing it holds is sealed.
     pub(super) fn seal_first_reading_natively(&mut self, view: SequenceId) {
         self.set_seal(view, GapSeal::Native);
     }

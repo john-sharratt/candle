@@ -3,8 +3,8 @@
 //! on the view the first reading prefilled, through the three phases.
 //!
 //! The question window is the turn's user half, as the probe's `question`
-//! rows hold it. Its raw Q and K come off the view's R16 blocks — the view is
-//! carved native for exactly this (`seal_first_reading_natively`) — and the
+//! rows hold it. Its raw Q and K come off the view's R16 blocks — its
+//! admission leaves it native for exactly this (`seal_first_reading_natively`) — and the
 //! phases' launches run here, on the scheduler thread, where the gallery arena
 //! is. A question past the lock kernel's rows is read by its head. With no
 //! arena nothing can be scored, and the knowledge base is chosen empty.

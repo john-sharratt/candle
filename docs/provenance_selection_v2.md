@@ -769,7 +769,8 @@ phases 2 and 3 read half the sections (171 a question against 345):
 
 **Live selection is these three phases** (`provenance::three_phase::run`, the selection probe's
 own code). A question's first reading (`scheduler::first_reading`) reads the question alone on a
-view carved native, so its blocks are still R16 when it is read; its raw Q and K come off them,
+view its admission leaves native, so its blocks are still R16 when it is read; its raw Q and K
+come off them,
 and the phases run on the scheduler thread against the resident gallery. The placed files'
 sections become the knowledge base's working set in placing order (`FilesSet::choose`), and
 they stand until the next question: no reprojection scans the knowledge base, and the decode's
