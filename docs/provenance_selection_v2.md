@@ -313,6 +313,12 @@ pool, its score exactly `sig_v2::lock_score`'s given the same spreads:
      columns, so every run that ends in it is whole there; a run it sees cut is a part of one
      that is whole elsewhere, never larger.
 
+   A question's levels and filtered sums are held whole in the CTA's shared memory, two
+   `[rows][129]` int planes beside ~20 KB of static arrays, so a question brings at most **72
+   rows** (`LOCK_QUESTION_ROWS`, `LS_NQ_MAX`): the most that fits the 99 KB a block may opt into
+   on sm_86, sm_89 and sm_120, which a `static_assert` in the kernel holds. A longer question is
+   read by its first 72 tokens. A bound of 128 refused every question past ~75 rows at launch.
+
 Past the levels everything is integer, exact in any order. Measured on BlackWorld (RTX PRO 5000):
 16 questions (617 rows) against the depth-2 pool's 3.0 M tokens in **91 ms a launch**, every one
 of 13,312 section scores equal to the reference's (`provenance_gates lock-score-gpu`). The

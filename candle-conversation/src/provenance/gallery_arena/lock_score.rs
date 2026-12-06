@@ -29,7 +29,9 @@ use crate::persistence::streams::StreamId;
 const SEG_TOKENS: i32 = 1024;
 
 /// Rows one question may bring, and a launch in all (`prov_lock_score.cu`).
-pub const LOCK_QUESTION_ROWS: usize = 128;
+/// A question's rows are held in the score pass's shared memory, and 72 is
+/// what fits the 99 KB a block may opt into on every card the kernel ships for.
+pub const LOCK_QUESTION_ROWS: usize = 72;
 pub const LOCK_LAUNCH_ROWS: usize = 2048;
 
 /// One turn of a lock-score pool.

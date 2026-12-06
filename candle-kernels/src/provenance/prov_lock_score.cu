@@ -48,7 +48,8 @@
 #define LS_LAYERS 3
 #define LS_HALF 3
 #define LS_STEP (V2_TC - 2 * LS_HALF) // filtered columns a chunk
-#define LS_NQ_MAX 128                 // rows a question
+#define LS_NQ_MAX 72                  // rows a question: the score pass's shared
+                                      // memory at this many fits 99 KB (below)
 #define LS_ROWS_MAX 2048              // rows a launch
 #define LS_YS 129                     // a staged row's stride, in words: odd, so a
                                       // warp walking diagonals hits 32 banks
@@ -97,6 +98,19 @@ struct LsPages {
     unsigned int slots[LS_PAGES];
     int e0;
 };
+
+// The score pass's shared memory for a question of `nq` rows: its static
+// arrays (chunk, pages, scales, row factors, carries, warp bests) and the two
+// dynamic `[nq][LS_YS]` int planes.
+#define LS_SCORE_STATIC_BYTES                                                              \
+    (sizeof(LsChunk) + sizeof(LsPages) + sizeof(float2) * LS_LAYERS * V2_TC +              \
+     sizeof(float4) * LS_LAYERS * LS_NQ_MAX + sizeof(int) * 2 * LS_NQ_MAX +                \
+     sizeof(unsigned int) * LS_SCORE_WARPS)
+#define LS_SCORE_DYN_BYTES(nq) ((size_t)2 * (nq) * LS_YS * sizeof(int))
+// The opt-in shared memory a block may hold on sm_86, sm_89 and sm_120: 99 KB.
+#define LS_SMEM_OPTIN 101376
+static_assert(LS_SCORE_STATIC_BYTES + LS_SCORE_DYN_BYTES(LS_NQ_MAX) <= LS_SMEM_OPTIN,
+              "a question of LS_NQ_MAX rows must fit the score pass's shared memory");
 
 // The probe's fragment image, `[layer][block][ks][lane]` uint4: block `b`
 // holds rows `rb_row0[b] ..` (at most 16, `rb_rows[b]` of them), zero past
@@ -714,7 +728,7 @@ extern "C" int run_prov_lock_score(
     }
     if (err == cudaSuccess) {
         stage = LS_STAGE_SCORE;
-        const size_t dyn = (size_t)2 * nq_max * LS_YS * sizeof(int);
+        const size_t dyn = LS_SCORE_DYN_BYTES(nq_max);
         err = cudaFuncSetAttribute(prov_ls_score_kernel,
                                    cudaFuncAttributeMaxDynamicSharedMemorySize, (int)dyn);
         if (err == cudaSuccess) {
@@ -725,5 +739,9 @@ extern "C" int run_prov_lock_score(
             err = cudaGetLastError();
         }
     }
+    // A refused attribute or launch leaves its error on the thread; read it
+    // here, where it is reported, so the next launch on the stream is not
+    // blamed for it.
+    (void)cudaGetLastError();
     return err == cudaSuccess ? 0 : -(stage * 1000 + (int)err);
 }

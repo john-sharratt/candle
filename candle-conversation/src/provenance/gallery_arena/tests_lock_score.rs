@@ -5,7 +5,7 @@
 #[cfg(test)]
 mod tests {
     use super::super::tests_arena::tests::gallery_pool;
-    use super::super::{GalleryArena, LockTurn, TurnSigs};
+    use super::super::{GalleryArena, LockTurn, TurnSigs, LOCK_QUESTION_ROWS};
     use crate::card_alone::cuda_alone;
     use crate::persistence::content_hash::turn_stream_id;
     use crate::provenance::sig_v2::capture::sign_token;
@@ -147,6 +147,55 @@ mod tests {
         assert_eq!((at(0, 3), at(1, 3)), (0, 0), "no interior, no lock");
     }
 
+    /// **A question of the kernel's full rows launches and scores as the
+    /// reference does**: 72 rows against a turn echoing it and a turn of
+    /// other tokens. The score pass holds every row in shared memory, so this
+    /// is the shape that would not launch were the bound past what fits.
+    #[test]
+    fn a_question_of_the_kernels_full_rows_scores() {
+        let Some(device) = cuda_alone(0) else {
+            return;
+        };
+        let _pool = gallery_pool();
+        let arena = GalleryArena::new(&device).unwrap();
+        let params = qwen4exp::params();
+        let q = records(&params, 80_000, LOCK_QUESTION_ROWS);
+        let mut echo = records(&params, 81_000, 90);
+        echo.extend(q.iter().cloned());
+        echo.extend(records(&params, 82_000, 60));
+        let turns = [echo, records(&params, 83_000, 300)];
+        let pool: Vec<LockTurn<'_>> = turns
+            .iter()
+            .enumerate()
+            .map(|(i, t)| LockTurn {
+                sid: turn_stream_id(11, i as u32),
+                fingerprint: 300 + i as u64,
+                sigs: TurnSigs::from(t),
+            })
+            .collect();
+        let rows: Vec<ProbeRows> = q.iter().map(|r| stored_rows(&params, r)).collect();
+        let got = arena
+            .lock_scores(&pool, &rows, &[LOCK_QUESTION_ROWS], THETA)
+            .unwrap();
+        let n = LOCK_QUESTION_ROWS;
+        let sd: Vec<Vec<f32>> = (0..3)
+            .map(|l| (0..n).map(|i| got.sd[i * 3 + l]).collect())
+            .collect();
+        let p = &params;
+        for (s, turn) in turns.iter().enumerate() {
+            let m: Vec<Vec<f32>> = (0..3)
+                .map(|l| {
+                    turn.iter()
+                        .flat_map(|r| rows.iter().map(move |row| scaled(p, row, r, l)))
+                        .collect()
+                })
+                .collect();
+            let want = section_score([&m[0], &m[1], &m[2]], n, [&sd[0], &sd[1], &sd[2]], THETA);
+            assert_eq!(got.scores[s], want, "turn {s}");
+        }
+        assert!(got.scores[0] > got.scores[1], "the echo over the other");
+    }
+
     /// **A question past the kernel's rows is refused before anything goes
     /// up**, and so is a row count that disagrees with the questions'.
     #[test]
@@ -157,13 +206,14 @@ mod tests {
         let _pool = gallery_pool();
         let arena = GalleryArena::new(&device).unwrap();
         let params = qwen4exp::params();
-        let long = records(&params, 70_000, 129);
+        let past = LOCK_QUESTION_ROWS + 1;
+        let long = records(&params, 70_000, past);
         let rows: Vec<ProbeRows> = long.iter().map(|r| stored_rows(&params, r)).collect();
-        let err = arena.lock_scores(&[], &rows, &[129], THETA).unwrap_err();
-        assert!(err.to_string().contains("129 rows"), "{err}");
+        let err = arena.lock_scores(&[], &rows, &[past], THETA).unwrap_err();
+        assert!(err.to_string().contains("73 rows"), "{err}");
         let err = arena.lock_scores(&[], &rows, &[12], THETA).unwrap_err();
         assert!(
-            err.to_string().contains("129 rows for questions of 12"),
+            err.to_string().contains("73 rows for questions of 12"),
             "{err}"
         );
     }
