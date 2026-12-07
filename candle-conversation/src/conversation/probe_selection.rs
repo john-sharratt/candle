@@ -3,7 +3,8 @@
 //! production places and with every phase's raw data.
 //!
 //! Each question is captured as [`ProbeCtx::probe_q`] captures it — its
-//! signatures, raw Q and raw K — and the pool is every file section with a
+//! signatures, raw Q and raw K — and read over the window a first reading
+//! reads, and the pool is every file section with a
 //! signature window, those of files no deeper than the option's limit. The
 //! phases are the live first reading's ([`three_phase::run`]), their launches
 //! sent to the scheduler thread, where the gallery arena is; the data is the
@@ -15,13 +16,12 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::*;
-use crate::provenance::gallery_arena::{
-    ForwardScan, HeldLockTurn, LockScores, ReverseScan, LOCK_QUESTION_ROWS,
-};
+use crate::provenance::gallery_arena::{ForwardScan, HeldLockTurn, LockScores, ReverseScan};
 use crate::provenance::sig_v2::{active_params, stored_probe};
 use crate::provenance::three_phase::dials::Dials;
 use crate::provenance::three_phase::dump::Dump;
 use crate::provenance::three_phase::place::Placement;
+use crate::provenance::three_phase::question_window::question_window;
 pub use crate::provenance::three_phase::run::SelectionTimings;
 use crate::provenance::three_phase::run::{
     Asked, CalibrationEntries, Captured, KbPool, PhaseLaunches,
@@ -138,8 +138,8 @@ impl ProbeCtx {
     /// Run `questions` through the three phases against every file section
     /// of the knowledge base — those of files no deeper than
     /// `opts.max_depth` — and answer with the data and production's
-    /// placement. A question longer than [`LOCK_QUESTION_ROWS`] tokens is
-    /// read by its head, as a first reading reads it.
+    /// placement. Each question is read as a first reading reads it, by the
+    /// last tokens of its turn's user half ([`question_window`]).
     pub fn selection_probe(
         &self,
         questions: &[SelectionQuestion],
@@ -154,11 +154,12 @@ impl ProbeCtx {
         let t = Instant::now();
         let mut caps: Vec<Captured> = Vec::with_capacity(questions.len());
         for q in questions {
+            let window = question_window(probe_user_half(&self.tokenizer, &self.dialect, &q.text)?);
             let (capture, turn) = self.probe_q(&q.text, opts.decode)?;
-            let n = turn.min(LOCK_QUESTION_ROWS);
-            if n == 0 || capture.sigs.len() < n {
+            if window.is_empty() || turn < window.end || capture.sigs.len() < window.end {
                 return Err(fail(format!(
-                    "selection probe: {} is {turn} tokens with {} signatures",
+                    "selection probe: {} is {turn} tokens with {} signatures, its question \
+                     at {window:?}",
                     q.id,
                     capture.sigs.len(),
                 )));
@@ -166,9 +167,9 @@ impl ProbeCtx {
             let (qb, kb) = capture
                 .qk
                 .ok_or_else(|| fail(format!("selection probe: {} captured no Q or K", q.id)))?;
+            let rows = stored_probe(&capture.sigs[..window.end]);
             caps.push(
-                Captured::of(stored_probe(&capture.sigs[..n]), &qb, &kb, params, n)
-                    .map_err(ConversationError::Model)?,
+                Captured::of(&rows, &qb, &kb, params, window).map_err(ConversationError::Model)?,
             );
         }
         timings.capture_ms = t.elapsed().as_secs_f64() * 1e3;

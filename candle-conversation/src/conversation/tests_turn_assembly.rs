@@ -11,7 +11,7 @@ use super::*;
 
 #[cfg(test)]
 pub(super) mod probe_turn_tests {
-    use super::probe_turn_tokens;
+    use super::{probe_turn_tokens, probe_user_half};
     use candle_transformers::models::dialect::Dialect;
     use tokenizers::Tokenizer;
 
@@ -38,6 +38,17 @@ pub(super) mod probe_turn_tests {
             vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 3]
         );
         assert!(probe_turn_tokens(&t, &d, "").unwrap().is_empty());
+    }
+
+    /// **A probe's user half is its opener and its question**, as a dialogue
+    /// turn's `user_content_end` counts it: `hi` alone on Llama 2, whose opener
+    /// is empty; `<|im_start|>user\n` (17 characters) and `hi` on ChatML.
+    #[test]
+    fn a_probes_user_half_is_its_opener_and_question() {
+        let t: Tokenizer = CHARS.parse().unwrap();
+        assert_eq!(probe_user_half(&t, &Dialect::llama2(), "hi").unwrap(), 2);
+        assert_eq!(probe_user_half(&t, &Dialect::chat_ml(), "hi").unwrap(), 19);
+        assert_eq!(probe_user_half(&t, &Dialect::chat_ml(), "").unwrap(), 0);
     }
 }
 

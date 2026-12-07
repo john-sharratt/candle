@@ -186,7 +186,7 @@ impl Scheduler {
         let choice = self.choose_first_reading_files(
             view_id,
             view_state.turn_start_parent_blocks,
-            &probe.question,
+            view_state.question_tokens,
             &policy,
         )?;
         tracing::info!(

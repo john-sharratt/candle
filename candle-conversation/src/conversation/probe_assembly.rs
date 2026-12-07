@@ -429,3 +429,23 @@ pub(super) fn probe_turn_tokens(
     ))?);
     Ok(tokens)
 }
+
+/// The user half of the turn [`probe_turn_tokens`] frames `text` as —
+/// `user_start` and the question, what a dialogue turn's `user_content_end`
+/// counts — in tokens. 0 when `text` encodes to nothing.
+pub(super) fn probe_user_half(
+    tokenizer: &tokenizers::Tokenizer,
+    dialect: &Dialect,
+    text: &str,
+) -> crate::Result<usize> {
+    let count = |s: &str| {
+        tokenizer
+            .encode(s, false)
+            .map(|enc| enc.get_ids().len())
+            .map_err(|e| ConversationError::Tokenizer(e.to_string()))
+    };
+    match count(text)? {
+        0 => Ok(0),
+        body => Ok(count(dialect.user_start)? + body),
+    }
+}

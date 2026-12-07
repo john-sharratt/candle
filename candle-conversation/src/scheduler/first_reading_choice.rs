@@ -2,35 +2,45 @@
 //! (`docs/provenance_selection_v2.md` §3.1, §9.10): the question read alone,
 //! on the view the first reading prefilled, through the three phases.
 //!
-//! The question window is the turn's user half, as the probe's `question`
-//! rows hold it. Its raw Q and K come off the view's R16 blocks — its
-//! admission leaves it native for exactly this (`seal_first_reading_natively`) — and the
-//! phases' launches run here, on the scheduler thread, where the gallery arena
-//! is. A question past the lock kernel's rows is read by its head. With no
-//! arena nothing can be scored, and the knowledge base is chosen empty.
+//! The question is the last [`QUESTION_WINDOW`] tokens of the turn's user half
+//! ([`question_window`]), so whatever frames it — the turn's header, a standing
+//! instruction ahead of it — is read only as far as the window reaches back.
+//! Its lock rows, raw Q and raw K come off the view's R16 blocks — its
+//! admission leaves it native for exactly this (`seal_first_reading_natively`)
+//! — and the phases' launches run here, on the scheduler thread, where the
+//! gallery arena is. With no arena nothing can be scored, and the knowledge
+//! base is chosen empty.
+//!
+//! [`QUESTION_WINDOW`]: crate::provenance::three_phase::question_window::QUESTION_WINDOW
+
+use std::ops::Range;
 
 use super::*;
-use crate::provenance::gallery_arena::LOCK_QUESTION_ROWS;
 use crate::provenance::sig_v2::active_params;
 use crate::provenance::three_phase::chosen::FilesChoice;
+use crate::provenance::three_phase::question_window::question_window;
 use crate::provenance::three_phase::run::Captured;
 
-/// The question tokens the phases read of a question of `question` rows with
-/// `q_tokens` and `k_tokens` captured: as many as all three hold, at most the
-/// lock kernel's [`LOCK_QUESTION_ROWS`].
-pub(super) fn question_tokens(question: usize, q_tokens: usize, k_tokens: usize) -> usize {
-    question.min(q_tokens).min(k_tokens).min(LOCK_QUESTION_ROWS)
+/// Where the question at turn tokens `window` sits in blocks of `chunk`
+/// tokens: the blocks, counted from the turn's first, that hold it, and how
+/// many of their leading tokens come before it.
+pub(super) fn window_blocks(window: &Range<usize>, chunk: usize) -> (Range<usize>, usize) {
+    let first = window.start / chunk;
+    (
+        first..window.end.div_ceil(chunk),
+        window.start - first * chunk,
+    )
 }
 
 impl Scheduler {
-    /// Choose the knowledge base of `policy`'s target for the question
-    /// `question` holds — its rows, the view `view_id`'s blocks from
-    /// `turn_start` holding its tokens.
+    /// Choose the knowledge base of `policy`'s target for the question of the
+    /// view `view_id`'s turn, which begins at block `turn_start` with a user
+    /// half of `user_half` tokens.
     pub(super) fn choose_first_reading_files(
         &self,
         view_id: SequenceId,
         turn_start: usize,
-        question: &[ProbeRows],
+        user_half: usize,
         policy: &ReprojectionPolicy,
     ) -> Result<FilesChoice, ConversationError> {
         let fail = |m: String| ConversationError::Other(format!("first reading: {m}"));
@@ -42,22 +52,29 @@ impl Scheduler {
         };
         let params =
             active_params().ok_or_else(|| fail("no signature parameters published".into()))?;
-        let q_hi = (turn_start + question.len().div_ceil(self.chunk_size))
-            .min(self.session.sequence_block_count(view_id.0).unwrap_or(0));
-        let (q, k) = self
-            .gather_probe_qk(view_id, (turn_start, q_hi))
-            .ok_or_else(|| {
-                fail(format!(
-                    "view {view_id}'s question holds no R16 Q and K to read"
-                ))
-            })?;
-        let n = question_tokens(question.len(), q.tokens(), k.tokens());
-        if n == 0 {
+        let window = question_window(user_half);
+        let (blocks, skip) = window_blocks(&window, self.chunk_size);
+        let held = self.session.sequence_block_count(view_id.0).unwrap_or(0);
+        let range = (
+            turn_start + blocks.start,
+            (turn_start + blocks.end).min(held),
+        );
+        let rows = self.gather_probe_rows(view_id, range);
+        let (q, k) = self.gather_probe_qk(view_id, range).ok_or_else(|| {
+            fail(format!(
+                "view {view_id}'s question holds no R16 Q and K to read"
+            ))
+        })?;
+        let end = (skip + window.len())
+            .min(rows.len())
+            .min(q.tokens())
+            .min(k.tokens());
+        if end <= skip {
             policy.substrate.update(|s| s.files_choose(target, &[]));
             return Ok(FilesChoice::default());
         }
-        let captured = Captured::of(question[..n].to_vec(), &q, &k, params, n)
-            .map_err(ConversationError::Model)?;
+        let captured =
+            Captured::of(&rows, &q, &k, params, skip..end).map_err(ConversationError::Model)?;
         policy
             .substrate
             .choose_files(schema, target, captured, params, arena)
@@ -68,14 +85,13 @@ impl Scheduler {
 mod tests {
     use super::*;
 
-    /// **The phases read the question's head**: as many tokens as the rows,
-    /// the Q and the K all hold, never past the lock kernel's rows.
+    /// **The question's blocks and its offset in them**: a window inside one
+    /// block, one across two, one starting on a block's edge.
     #[test]
-    fn the_phases_read_what_every_capture_holds() {
-        assert_eq!(question_tokens(40, 64, 64), 40);
-        assert_eq!(question_tokens(40, 32, 64), 32);
-        assert_eq!(question_tokens(40, 64, 30), 30);
-        assert_eq!(question_tokens(500, 512, 512), LOCK_QUESTION_ROWS);
-        assert_eq!(question_tokens(0, 64, 64), 0);
+    fn a_window_is_found_in_its_blocks() {
+        assert_eq!(window_blocks(&(0..20), 32), (0..1, 0));
+        assert_eq!(window_blocks(&(36..100), 32), (1..4, 4));
+        assert_eq!(window_blocks(&(64..128), 32), (2..4, 0));
+        assert_eq!(window_blocks(&(1..65), 32), (0..3, 1));
     }
 }

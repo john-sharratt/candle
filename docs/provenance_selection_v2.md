@@ -98,6 +98,13 @@ The question window is the turn's **user text** in every group:
 - in code reading, tools and dialogue, the user's message;
 - in npcd, the inbound event or message the character is answering.
 
+The three phases read the **last 64 tokens** of it (`QUESTION_WINDOW`, two blocks): a user half
+ends with what is asked, and whatever frames it — the turn's header, a standing instruction, pasted
+context — is the same for every question it frames. A message of 64 tokens or fewer is read whole.
+Read by its head instead, the window was mostly framing: the battery's memory arms open every
+question with a 30-token instruction, and on the selection probe that alone took the answer file's
+placement from 39 of 128 questions to 27.
+
 At the opening only the question window exists. Phase 2 reads the **question window only**:
 - locks read against reasoning are noise, because prose locks with prose (rerank §3);
 - reverse attention was measured against the question's keys.
@@ -316,8 +323,8 @@ pool, its score exactly `sig_v2::lock_score`'s given the same spreads:
    A question's levels and filtered sums are held whole in the CTA's shared memory, two
    `[rows][129]` int planes beside ~20 KB of static arrays, so a question brings at most **72
    rows** (`LOCK_QUESTION_ROWS`, `LS_NQ_MAX`): the most that fits the 99 KB a block may opt into
-   on sm_86, sm_89 and sm_120, which a `static_assert` in the kernel holds. A longer question is
-   read by its first 72 tokens. A bound of 128 refused every question past ~75 rows at launch.
+   on sm_86, sm_89 and sm_120, which a `static_assert` in the kernel holds. The question window
+   (§3.1, 64 tokens) sits under it. A bound of 128 refused every question past ~75 rows at launch.
 
 Past the levels everything is integer, exact in any order. Measured on BlackWorld (RTX PRO 5000):
 16 questions (617 rows) against the depth-2 pool's 3.0 M tokens in **91 ms a launch**, every one

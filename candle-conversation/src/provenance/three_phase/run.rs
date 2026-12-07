@@ -162,28 +162,30 @@ fn key_rows(band: &ProbeBand, params: &SigParams, t: usize) -> ProbeRows {
 }
 
 impl Captured {
-    /// A question of `n` tokens from its lock `rows` and its raw `q` and `k`
-    /// bands, each holding at least its `n` tokens.
+    /// The question at `tokens` of a capture: its lock `rows` and its raw `q`
+    /// and `k` bands, one entry a token of the capture, each reaching past
+    /// `tokens.end`.
     pub fn of(
-        rows: Vec<ProbeRows>,
+        rows: &[ProbeRows],
         q: &ProbeBand,
         k: &ProbeBand,
         params: &SigParams,
-        n: usize,
+        tokens: Range<usize>,
     ) -> candle::Result<Self> {
-        if rows.len() < n || q.tokens() < n || k.tokens() < n {
+        let end = tokens.end;
+        if tokens.is_empty() || rows.len() < end || q.tokens() < end || k.tokens() < end {
             candle::bail!(
-                "a question of {n} tokens holds {} lock rows, {} Q and {} K tokens",
+                "a question at tokens {tokens:?} holds {} lock rows, {} Q and {} K tokens",
                 rows.len(),
                 q.tokens(),
                 k.tokens()
             );
         }
         Ok(Captured {
-            queries: layer_queries(q, params, 0..n)?,
-            keys: (0..n).map(|t| key_rows(k, params, t)).collect(),
-            rows: rows.into_iter().take(n).collect(),
-            n,
+            queries: layer_queries(q, params, tokens.clone())?,
+            keys: tokens.clone().map(|t| key_rows(k, params, t)).collect(),
+            rows: rows[tokens.clone()].to_vec(),
+            n: tokens.len(),
         })
     }
 }
