@@ -139,7 +139,7 @@ impl ProbeCtx {
     /// of the knowledge base — those of files no deeper than
     /// `opts.max_depth` — and answer with the data and production's
     /// placement. A question longer than [`LOCK_QUESTION_ROWS`] tokens is
-    /// refused before anything is scored.
+    /// read by its head, as a first reading reads it.
     pub fn selection_probe(
         &self,
         questions: &[SelectionQuestion],
@@ -154,13 +154,13 @@ impl ProbeCtx {
         let t = Instant::now();
         let mut caps: Vec<Captured> = Vec::with_capacity(questions.len());
         for q in questions {
-            let (capture, n) = self.probe_q(&q.text, opts.decode)?;
-            if n == 0 || n > LOCK_QUESTION_ROWS || capture.sigs.len() < n {
+            let (capture, turn) = self.probe_q(&q.text, opts.decode)?;
+            let n = turn.min(LOCK_QUESTION_ROWS);
+            if n == 0 || capture.sigs.len() < n {
                 return Err(fail(format!(
-                    "selection probe: {} is {n} tokens with {} signatures, not 1 to {} tokens",
+                    "selection probe: {} is {turn} tokens with {} signatures",
                     q.id,
                     capture.sigs.len(),
-                    LOCK_QUESTION_ROWS
                 )));
             }
             let (qb, kb) = capture

@@ -14,14 +14,25 @@ use serde_json::json;
 use crate::battery::{kb_path, read_questions};
 use crate::daemon::Daemon;
 
+/// The text a question is asked as: the question alone, or after an
+/// `instruction` and a blank line, as the battery's memory arms ask it.
+pub fn asked(instruction: Option<&str>, question: &str) -> String {
+    match instruction {
+        Some(i) => format!("{i}\n\n{question}"),
+        None => question.to_string(),
+    }
+}
+
 /// `settings` — a JSON object of the route's optional settings (`shortlist`,
 /// `cut_tau`, `theta`, `questions_per_section`, …) — over the body: each it
-/// names is sent, the rest left to the member's production.
+/// names is sent, the rest left to the member's production. `instruction`,
+/// when given, is set ahead of every question ([`asked`]).
 pub fn run(
     question_files: &[&Path],
     out: &Path,
     max_depth: Option<usize>,
     settings: Option<&str>,
+    instruction: Option<&str>,
     daemon: &Daemon,
 ) -> anyhow::Result<()> {
     let questions = read_questions(question_files, usize::MAX)?;
@@ -32,7 +43,7 @@ pub fn run(
             .iter()
             .map(|q| json!({
                 "id": q.id,
-                "text": q.question,
+                "text": asked(instruction, &q.question),
                 "answers": q.files.iter().map(|f| kb_path(f)).collect::<Vec<_>>(),
             }))
             .collect::<Vec<_>>(),
@@ -74,4 +85,20 @@ pub fn run(
     );
     println!("timings: {timings}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A question is asked alone, or after its instruction and a blank
+    /// line**, as the battery's memory arms send it.
+    #[test]
+    fn a_question_is_asked_after_its_instruction() {
+        assert_eq!(asked(None, "Where?"), "Where?");
+        assert_eq!(
+            asked(Some("Answer briefly."), "Where?"),
+            "Answer briefly.\n\nWhere?"
+        );
+    }
 }

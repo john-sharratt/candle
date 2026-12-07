@@ -77,8 +77,8 @@
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     lock-reverse <dir> <questions.yaml> <workspace> [shortlist] [max depth] [forward reading]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
-//!     selection-probe <out.tpd> <questions.yaml> [max depth] --daemon <url> --node <hex> \
-//!     --admin-sub <google:email> --admin-email <email>
+//!     selection-probe <out.tpd> <questions.yaml> [max depth|-] [settings json|-] [instruction] \
+//!     --daemon <url> --node <hex> --admin-sub <google:email> --admin-email <email>
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     scan-rank <dir> <questions.yaml> [group] [cuts, e.g. 0,1,2,4,6] --daemon <url> --node <hex> \
 //!     --admin-sub <google:email> --admin-email <email>
@@ -209,8 +209,12 @@ fn main() -> anyhow::Result<()> {
                 .filter(|a| a.as_str() != "-")
                 .map(|a| a.parse())
                 .transpose()?;
-            let settings = args.get(4).map(String::as_str);
-            selection_probe::run(&questions, &dir, max_depth, settings, &daemon)
+            let settings = args
+                .get(4)
+                .filter(|a| a.as_str() != "-")
+                .map(String::as_str);
+            let instruction = args.get(5).map(String::as_str);
+            selection_probe::run(&questions, &dir, max_depth, settings, instruction, &daemon)
         }
         "scan-rank" => {
             let daemon = daemon.ok_or_else(|| {
