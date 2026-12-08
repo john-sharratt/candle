@@ -8,7 +8,8 @@ use super::attn::Attn;
 use super::dials::Dials;
 use super::dump::{Dump, QuestionDump};
 use super::formulas::{
-    best_first, cut, file_locks, fill, forward_scores, layer_heads, reverse_scores, standardised,
+    best_first, cut, file_locks, fill, forward_scores, layer_heads, lock_first, reverse_scores,
+    standardised,
 };
 
 /// One question's placement, every list of files as indices into
@@ -19,7 +20,8 @@ pub struct Placement {
     pub shortlist: Vec<u32>,
     /// Those phase 2's cut keeps, in shortlist order.
     pub kept: Vec<u32>,
-    /// The kept files in phase 3's order.
+    /// The placing order: phase 1's reserved best, then the kept files in
+    /// phase 3's order.
     pub order: Vec<u32>,
     /// The files placed in the budget, in placing order.
     pub placed: Vec<u32>,
@@ -73,10 +75,8 @@ pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
         .collect();
     let reverse_lhs = layer_heads(&dials.reverse_layers, nh);
     let z = standardised(&reverse_scores(&files, dials.reverse_temp, &reverse_lhs));
-    let kept: Vec<u32> = cut(&z, dials.cut_tau)
-        .into_iter()
-        .map(|i| shortlist[i])
-        .collect();
+    let kept_at = cut(&z, dials.cut_tau);
+    let kept: Vec<u32> = kept_at.iter().map(|&i| shortlist[i]).collect();
 
     let forward = by_file(dump, &q.forward);
     let lhs = layer_heads(&dials.forward_layers, nh);
@@ -96,7 +96,14 @@ pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
         .collect();
     let refs: Vec<&Attn> = merged.iter().collect();
     let scores = forward_scores(&refs, dials.forward_temp, &lhs, dials.forward_agg);
-    let order: Vec<u32> = best_first(&scores).into_iter().map(|i| kept[i]).collect();
+    let forward_at: Vec<usize> = best_first(&scores)
+        .into_iter()
+        .map(|i| kept_at[i])
+        .collect();
+    let order: Vec<u32> = lock_first(&forward_at, dials.lock_reserve, shortlist.len())
+        .into_iter()
+        .map(|i| shortlist[i])
+        .collect();
     let all_tokens = file_tokens(dump);
     let tokens: Vec<usize> = order.iter().map(|&f| all_tokens[f as usize]).collect();
     let ranks: Vec<usize> = (0..order.len()).collect();
@@ -183,10 +190,37 @@ mod tests {
             forward: (0..6).map(|s| fwd(s, s as f32 % 3.0)).collect(),
             placed: Vec::new(),
         };
-        let p = place(&dump, &q, &Dials::production());
+        let forward_only = Dials {
+            lock_reserve: 0,
+            ..Dials::production()
+        };
+        let p = place(&dump, &q, &forward_only);
         assert_eq!(p.shortlist, vec![1, 2, 0, 3, 4, 5]);
         assert_eq!(p.kept, vec![1, 2]);
         assert_eq!(p.order, vec![2, 1]);
         assert_eq!(p.placed, vec![2]);
+
+        // Phase 1's best two go first: file 1 (20,000 tokens) then file 2
+        // (40,000), which no longer fits; file 0, cut by phase 2, is not
+        // among them.
+        let reserved = Dials {
+            lock_reserve: 2,
+            ..Dials::production()
+        };
+        let p = place(&dump, &q, &reserved);
+        assert_eq!(p.order, vec![1, 2]);
+        assert_eq!(p.placed, vec![1]);
+
+        // A reserve of three places file 0 though the cut dropped it.
+        let p = place(
+            &dump,
+            &q,
+            &Dials {
+                lock_reserve: 3,
+                ..Dials::production()
+            },
+        );
+        assert_eq!(p.order, vec![1, 2, 0]);
+        assert_eq!(p.placed, vec![1, 0]);
     }
 }

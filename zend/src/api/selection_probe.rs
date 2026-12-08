@@ -59,6 +59,9 @@ pub struct SelectionProbeReq {
     pub forward_top: Option<usize>,
     #[serde(default)]
     pub budget: Option<usize>,
+    /// Phase 1's best this many files placed before phase 3's order.
+    #[serde(default)]
+    pub lock_reserve: Option<usize>,
     /// Phase 1's run threshold, in levels.
     #[serde(default)]
     pub theta: Option<i32>,

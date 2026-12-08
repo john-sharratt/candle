@@ -14,11 +14,12 @@
 //!    over the question's keys, then averaged over [`REVERSE_LAYERS`]'
 //!    layer-heads — is standardised across the shortlist, and the files at
 //!    [`CUT_TAU`] or above are kept.
-//! 3. **Order and budget**: each kept file's forward score — its sections'
-//!    summaries merged, per key at [`FORWARD_TEMP`] on [`FORWARD_LAYERS`], the
-//!    mean of the question's [`FORWARD_TOP`] largest tokens — orders them, and
-//!    they are placed in that order into [`BUDGET`] tokens, a file too large for
-//!    what remains passed over.
+//! 3. **Order and budget**: phase 1's best [`LOCK_RESERVE`] files go first;
+//!    after them each kept file's forward score — its sections' summaries
+//!    merged, per key at [`FORWARD_TEMP`] on [`FORWARD_LAYERS`], the mean of the
+//!    question's [`FORWARD_TOP`] largest tokens — orders the rest, and they are
+//!    placed in that order into [`BUDGET`] tokens, a file too large for what
+//!    remains passed over.
 
 use super::attn::{Attn, TEMPS};
 use super::readings::{aggregate, token_values, Agg, Kind};
@@ -42,6 +43,12 @@ pub const FORWARD_TOP: usize = 8;
 /// Tokens the files range places: what is left of the range's 114,688 past
 /// the seed's half.
 pub const BUDGET: usize = 57_344;
+/// Phase 1's best this many files are placed first, whether phase 2's cut
+/// kept them or not; phase 3's order fills what they leave of the budget.
+/// Phase 3 ranks a file phase 1 put first below the budget's reach often
+/// enough that keeping it places more: 52 of the 102 tuning questions against
+/// 49, and 57 of the battery's 128 against 54.
+pub const LOCK_RESERVE: usize = 1;
 
 /// Each file's lock, its best section's: `section_file[s]` is section `s`'s
 /// file.
@@ -130,6 +137,16 @@ pub fn forward_scores(files: &[&Attn], temp: usize, lhs: &[usize], agg: Agg) -> 
         .collect()
 }
 
+/// The placing order over shortlist positions: the first `reserve` of a
+/// shortlist of `n` files, best lock first, then `forward` — the kept
+/// positions in phase 3's order — less those already placed first.
+pub fn lock_first(forward: &[usize], reserve: usize, n: usize) -> Vec<usize> {
+    let reserve = reserve.min(n);
+    (0..reserve)
+        .chain(forward.iter().copied().filter(|&i| i >= reserve))
+        .collect()
+}
+
 /// The files of `order` (indices into `tokens`, best first) a budget of
 /// `files` files and `limit` tokens takes: in order, a file too large for
 /// what remains passed over.
@@ -213,6 +230,17 @@ mod tests {
     fn the_forward_layer_heads() {
         assert_eq!(layer_heads(&FORWARD_LAYERS, 2), vec![2, 3]);
         assert_eq!(layer_heads(&[1, 2], 2), vec![2, 3, 4, 5]);
+    }
+
+    /// **The lock's best go first**: with 6 shortlisted and phase 3's order
+    /// 4, 1, 3 over the kept, a reserve of 2 places 0 and 1 first — 0 though
+    /// the cut dropped it — then 4 and 3; a reserve of none is phase 3's
+    /// order; a reserve past the shortlist is the whole shortlist.
+    #[test]
+    fn the_locks_best_go_first() {
+        assert_eq!(lock_first(&[4, 1, 3], 2, 6), vec![0, 1, 4, 3]);
+        assert_eq!(lock_first(&[4, 1, 3], 0, 6), vec![4, 1, 3]);
+        assert_eq!(lock_first(&[1], 9, 3), vec![0, 1, 2]);
     }
 
     /// **A budget takes files in order, passing over one too large for what

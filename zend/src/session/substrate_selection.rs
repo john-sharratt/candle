@@ -38,6 +38,9 @@ pub fn requested_dials(req: &SelectionProbeReq) -> Dials {
     if let Some(v) = req.budget {
         d.budget = v;
     }
+    if let Some(v) = req.lock_reserve {
+        d.lock_reserve = v;
+    }
     d
 }
 
@@ -100,12 +103,15 @@ mod tests {
     /// replaced.**
     #[test]
     fn a_request_replaces_only_the_settings_it_names() {
-        let req: SelectionProbeReq =
-            serde_json::from_str(r#"{"questions": [], "cut_tau": 0.5, "forward_top": 3}"#).unwrap();
+        let req: SelectionProbeReq = serde_json::from_str(
+            r#"{"questions": [], "cut_tau": 0.5, "forward_top": 3, "lock_reserve": 4}"#,
+        )
+        .unwrap();
         let d = requested_dials(&req);
         let p = Dials::production();
         assert_eq!(d.cut_tau, 0.5);
         assert_eq!(d.forward_agg, Agg::Top(3));
+        assert_eq!(d.lock_reserve, 4);
         assert_eq!(
             (d.shortlist, d.reverse_temp, d.forward_temp, d.budget),
             (p.shortlist, p.reverse_temp, p.forward_temp, p.budget)

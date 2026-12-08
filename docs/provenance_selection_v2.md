@@ -785,7 +785,14 @@ about three placements, so a difference of one or two between neighbouring setti
 |---|---|
 | 1 | the lock (§5.4) over the content alone, sum **θ 2**; a file its best section; the best **50** files a question |
 | 2 | reverse attention (§6), **`lse ×8`**, the question's keys' densities averaged, a file its best section, **L47's heads** averaged, z across the shortlist, **cut at τ 0.25** |
-| 3 | forward attention (§6.6, §9.11) over the survivors, `per-key ×2` on L43's Q2_K keys, **the mean of the question's 8 largest tokens**; files placed in that order into **57,344 tokens**, a file too large for what remains passed over |
+| 3 | **phase 1's best file placed first**, whether the cut kept it or not; then forward attention (§6.6, §9.11) over the survivors, `per-key ×2` on L43's Q2_K keys, **the mean of the question's 8 largest tokens**; files placed in that order into **57,344 tokens**, a file too large for what remains passed over |
+
+**Phase 1's best goes first.** Under the settings above phase 3 ordered a file phase 1 ranked
+first past the budget's reach for 4 of the battery's 128 (d11, d19, t30, a18), and phase 2 cut
+one ranked second for 2 more. Placing phase 1's best `k` files ahead of phase 3's order, swept at
+0, 1, 2, 3, 5 and 8, is best at **1** on the tuning questions: 52 of 102 against 49, and 57 of the
+battery's 128 against 54. Reserves of 2 to 5 place 60 of the battery's 128 but no more than 49 of
+the tuning 102, so they are not taken.
 
 **Live selection is these three phases** (`provenance::three_phase::run`, the selection probe's
 own code). A question's first reading (`scheduler::first_reading`) reads the question alone on a

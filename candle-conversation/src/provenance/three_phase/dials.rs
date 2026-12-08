@@ -4,8 +4,8 @@
 //! request, a sweep or the production path differ in this value alone.
 
 use super::formulas::{
-    BUDGET, CUT_TAU, FORWARD_LAYERS, FORWARD_TEMP, FORWARD_TOP, REVERSE_LAYERS, REVERSE_TEMP,
-    SHORTLIST,
+    BUDGET, CUT_TAU, FORWARD_LAYERS, FORWARD_TEMP, FORWARD_TOP, LOCK_RESERVE, REVERSE_LAYERS,
+    REVERSE_TEMP, SHORTLIST,
 };
 use super::readings::Agg;
 
@@ -29,6 +29,8 @@ pub struct Dials {
     pub forward_agg: Agg,
     /// Tokens the files range places.
     pub budget: usize,
+    /// Phase 1's best this many files, placed before phase 3's order.
+    pub lock_reserve: usize,
 }
 
 impl Dials {
@@ -46,6 +48,7 @@ impl Dials {
                 k => Agg::Top(k),
             },
             budget: BUDGET,
+            lock_reserve: LOCK_RESERVE,
         }
     }
 }

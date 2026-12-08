@@ -20,7 +20,7 @@ use candle_conversation::provenance::three_phase::attn::{Attn, TEMPS};
 use candle_conversation::provenance::three_phase::dials::Dials;
 use candle_conversation::provenance::three_phase::dump::{Dump, QuestionDump};
 use candle_conversation::provenance::three_phase::formulas::{
-    cut, fill, forward_scores, layer_heads, reverse_scores, standardised,
+    cut, fill, forward_scores, layer_heads, lock_first, reverse_scores, standardised,
 };
 use candle_conversation::provenance::three_phase::place::{by_file, file_tokens, shortlist};
 use candle_conversation::provenance::three_phase::readings::Agg;
@@ -46,6 +46,8 @@ const TAUS: [f32; 10] = [
 const FORWARD_AGGS: [Agg; 3] = [Agg::Mean, Agg::Top(3), Agg::Top(8)];
 /// Budgets tried, in tokens.
 const BUDGETS: [usize; 3] = [16_384, 32_768, 57_344];
+/// Phase 1's best files placed before phase 3's order, tried.
+const LOCK_RESERVES: [usize; 6] = [0, 1, 2, 3, 5, 8];
 
 /// One question's precomputed readings over its read shortlist.
 struct Prepared {
@@ -74,6 +76,7 @@ pub struct Setting {
     pub forward_temp: usize,
     pub forward_agg: usize,
     pub budget: usize,
+    pub lock_reserve: usize,
 }
 
 /// What a setting did over a set of questions.
@@ -159,13 +162,14 @@ fn run_one(p: &Prepared, s: &Setting) -> (bool, bool, usize, usize, usize) {
     let z = standardised(&p.reverse[s.reverse_temp][s.reverse_layers][..n]);
     let kept = cut(&z, s.tau);
     let fwd = &p.forward[s.forward_temp][s.forward_agg];
-    let mut order = kept.clone();
-    order.sort_by(|&a, &b| {
+    let mut forward = kept.clone();
+    forward.sort_by(|&a, &b| {
         fwd[b]
             .partial_cmp(&fwd[a])
             .unwrap_or(std::cmp::Ordering::Equal)
             .then(a.cmp(&b))
     });
+    let order = lock_first(&forward, s.lock_reserve, n);
     let tokens: Vec<usize> = order.iter().map(|&i| p.tokens[i]).collect();
     let ranks: Vec<usize> = (0..order.len()).collect();
     let placed: Vec<usize> = fill(&ranks, &tokens, usize::MAX, s.budget)
@@ -219,12 +223,13 @@ fn production() -> Setting {
             .position(|&a| a == d.forward_agg)
             .unwrap_or(0),
         budget: d.budget,
+        lock_reserve: d.lock_reserve,
     }
 }
 
 fn describe(s: &Setting) -> String {
     format!(
-        "short {:>3} rev x{:<2} {:<7} τ {:>5} fwd x{:<2} {:<6} budget {:>5}",
+        "short {:>3} rev x{:<2} {:<7} τ {:>5} fwd x{:<2} {:<6} budget {:>5} lock {}",
         s.shortlist,
         TEMPS[s.reverse_temp],
         format!("{:?}", REVERSE_LAYER_SETS[s.reverse_layers]),
@@ -238,7 +243,8 @@ fn describe(s: &Setting) -> String {
             Agg::Mean => "mean".to_string(),
             Agg::Top(k) => format!("top{k}"),
         },
-        s.budget
+        s.budget,
+        s.lock_reserve
     )
 }
 
@@ -356,6 +362,15 @@ pub fn run(dumps: &[&Path]) -> anyhow::Result<()> {
     for &b in &BUDGETS {
         alone.push((format!("budget {b}"), Setting { budget: b, ..prod }));
     }
+    for &k in &LOCK_RESERVES {
+        alone.push((
+            format!("lock reserve {k}"),
+            Setting {
+                lock_reserve: k,
+                ..prod
+            },
+        ));
+    }
     for (label, s) in &alone {
         row(
             &format!("{label:<18}"),
@@ -373,16 +388,19 @@ pub fn run(dumps: &[&Path]) -> anyhow::Result<()> {
                     for forward_temp in 0..TEMPS.len() {
                         for forward_agg in 0..FORWARD_AGGS.len() {
                             for &budget in &BUDGETS {
-                                let s = Setting {
-                                    shortlist,
-                                    reverse_temp,
-                                    reverse_layers,
-                                    tau,
-                                    forward_temp,
-                                    forward_agg,
-                                    budget,
-                                };
-                                all.push((s, outcome(&tune, &s)));
+                                for &lock_reserve in &LOCK_RESERVES {
+                                    let s = Setting {
+                                        shortlist,
+                                        reverse_temp,
+                                        reverse_layers,
+                                        tau,
+                                        forward_temp,
+                                        forward_agg,
+                                        budget,
+                                        lock_reserve,
+                                    };
+                                    all.push((s, outcome(&tune, &s)));
+                                }
                             }
                         }
                     }
@@ -455,6 +473,7 @@ mod tests {
             forward_temp: 0,
             forward_agg: 0,
             budget,
+            lock_reserve: 0,
         }
     }
 
