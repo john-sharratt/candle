@@ -60,6 +60,44 @@ pub fn file_locks(section_locks: &[u32], section_file: &[u32], n_files: usize) -
     out
 }
 
+/// Each file's lock corrected for how many sections it takes its best of: a
+/// file of `n` sections whose best scores `s` scores `−ln(1 − F(s)^(n^α))`,
+/// where `F` is the question's background — the share of every pool
+/// section scoring below `s`, half of those tied with it counted — so a file
+/// is ranked by how unlikely its best would be among `n^α` sections that do
+/// not answer. `alpha` 0 ranks as [`file_locks`]; 1 is the full correction for
+/// a maximum of `n`. A file with no section scores negative infinity.
+pub fn file_locks_corrected(
+    section_locks: &[u32],
+    section_file: &[u32],
+    n_files: usize,
+    alpha: f64,
+) -> Vec<f64> {
+    let mut sorted = section_locks.to_vec();
+    sorted.sort_unstable();
+    let total = sorted.len().max(1) as f64;
+    let background = |s: u32| {
+        let below = sorted.partition_point(|&x| x < s);
+        let tied = sorted.partition_point(|&x| x <= s) - below;
+        (below as f64 + 0.5 * tied as f64) / total
+    };
+    let best = file_locks(section_locks, section_file, n_files);
+    let mut sections = vec![0usize; n_files];
+    for &f in section_file {
+        sections[f as usize] += 1;
+    }
+    best.iter()
+        .zip(&sections)
+        .map(|(&s, &n)| {
+            if n == 0 {
+                return f64::NEG_INFINITY;
+            }
+            let draws = (n as f64).powf(alpha);
+            -(1.0 - background(s).powf(draws)).ln()
+        })
+        .collect()
+}
+
 /// The indices of `scores` best first, a tie by index.
 pub fn best_first<T: PartialOrd + Copy>(scores: &[T]) -> Vec<usize> {
     let mut idx: Vec<usize> = (0..scores.len()).collect();
@@ -183,6 +221,25 @@ mod tests {
     #[test]
     fn a_files_lock_is_its_best_sections() {
         assert_eq!(file_locks(&[3, 9, 0, 4], &[0, 0, 2, 1], 3), vec![9, 4, 0]);
+    }
+
+    /// **A file's lock is corrected for its sections**: sections score 1, 2,
+    /// 3, 3 and 0; file 0 holds four of them, its best 3, file 1 one, also 3,
+    /// and file 2 none. Three sections score below 3 and two tie it, so
+    /// `F(3)` is 4/5. Uncorrected the two files tie; fully corrected file 0
+    /// scores −ln(1 − 0.8⁴) and file 1 −ln(1 − 0.8), and file 1 ranks first.
+    #[test]
+    fn a_files_lock_is_corrected_for_its_sections() {
+        let locks = [1, 2, 3, 3, 0];
+        let files = [0, 0, 0, 1, 0];
+        let raw = file_locks_corrected(&locks, &files, 3, 0.0);
+        assert_eq!(raw[0], raw[1]);
+        assert_eq!(raw[0], -(1.0 - 0.8f64).ln());
+        let full = file_locks_corrected(&locks, &files, 3, 1.0);
+        assert_eq!(full[0], -(1.0 - 0.8f64.powf(4.0)).ln());
+        assert_eq!(full[1], -(1.0 - 0.8f64).ln());
+        assert_eq!(full[2], f64::NEG_INFINITY);
+        assert_eq!(best_first(&full), vec![1, 0, 2]);
     }
 
     /// **Best first, a tie by index.**

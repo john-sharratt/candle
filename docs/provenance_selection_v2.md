@@ -289,6 +289,13 @@ so does plain smoothness. Only an ordered run survives.
   places 8).
 - **A section's score is its largest run sum**; a file takes its best section. Phase 1 keeps each
   question's **100** best files.
+- **A file's best is not corrected for how many sections it has.** Ranked instead by how unlikely
+  its best would be among `n^α` sections that do not answer — `−ln(1 − F(s)^(n^α))`, `F` the
+  question's own section scores (`three_phase::formulas::file_locks_corrected`, tabled by
+  `provenance_gates evaluate`) — every strength from 0.25 to 1.25 puts the answer in the top 50
+  less often: 62 of the 102 tuning questions uncorrected, 62, 61, 60, 57 and 55 corrected, and on
+  the battery 73 against 73, 72, 71, 69 and 67. The answers are themselves files of many
+  sections; what buries them is files whose runs score higher, not files with more draws.
 
 Measured (hit maps §7.5–§7.8): over the depth-2 knowledge base (16 questions, 392 files, 3.0 M
 tokens), sum θ 1 puts the answer first on 7, in the top 10 on 12, and in the top 100 on all 16.

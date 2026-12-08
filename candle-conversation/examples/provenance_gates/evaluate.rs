@@ -14,8 +14,8 @@ use candle_conversation::provenance::three_phase::attn::{Attn, TEMPS};
 use candle_conversation::provenance::three_phase::dials::Dials;
 use candle_conversation::provenance::three_phase::dump::{Dump, QuestionDump};
 use candle_conversation::provenance::three_phase::formulas::{
-    best_first, file_locks, fill, standardised, BUDGET, CUT_TAU, FORWARD_TEMP, REVERSE_LAYERS,
-    REVERSE_TEMP,
+    best_first, file_locks, file_locks_corrected, fill, standardised, BUDGET, CUT_TAU,
+    FORWARD_TEMP, REVERSE_LAYERS, REVERSE_TEMP,
 };
 use candle_conversation::provenance::three_phase::place::{by_file, file_tokens, place, Placement};
 use candle_conversation::provenance::three_phase::readings::{aggregate, standardise_tokens, Kind};
@@ -26,6 +26,8 @@ use crate::summary::Record;
 
 /// The cuts tabled, in standard deviations across the shortlist.
 const TAUS: [f32; 7] = [-1.0, -0.5, 0.0, 0.5, 1.0, 1.5, 2.0];
+/// Strengths of phase 1's correction for a file's sections tabled.
+const SECTION_ALPHAS: [f64; 6] = [0.0, 0.25, 0.5, 0.75, 1.0, 1.25];
 /// Readings shown, the best by mean reciprocal rank.
 const TOP_SHOWN: usize = 8;
 /// Readings whose cuts or budgets are tabled.
@@ -108,6 +110,19 @@ fn merged(dump: &Dump, q: &QuestionDump, files: &[u32]) -> Vec<Attn> {
         .collect()
 }
 
+/// How many files score strictly above the best-scoring answer; `usize::MAX`
+/// when no file is an answer.
+fn rank_above(scores: &[f64], is_answer: impl Fn(u32) -> bool) -> usize {
+    let best = (0..scores.len() as u32)
+        .filter(|&f| is_answer(f))
+        .map(|f| scores[f as usize])
+        .fold(f64::NEG_INFINITY, f64::max);
+    if best == f64::NEG_INFINITY {
+        return usize::MAX;
+    }
+    scores.iter().filter(|&&s| s > best).count()
+}
+
 pub fn run(path: &Path) -> anyhow::Result<()> {
     let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let dump = Dump::decode(&bytes).with_context(|| format!("decoding {}", path.display()))?;
@@ -186,6 +201,30 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
         kept as f64 / n_q,
         tokens as f64 / n_q
     );
+
+    // Phase 1 corrected for each file's sections, at each strength.
+    println!("\nphase 1 corrected for a file's sections (α 0 is production's):");
+    println!("     α   top1 top5 top10 top50 top100");
+    for alpha in SECTION_ALPHAS {
+        let ranks: Vec<usize> = dump
+            .questions
+            .iter()
+            .map(|q| {
+                let answers = answers_of(&dump, q);
+                let scores = file_locks_corrected(&q.locks, &section_file, dump.files.len(), alpha);
+                rank_above(&scores, |f| answers.contains(&f))
+            })
+            .collect();
+        let within = |k: usize| ranks.iter().filter(|&&r| r < k).count();
+        println!(
+            "  {alpha:>4.2}   {:>4} {:>4} {:>5} {:>5} {:>6}",
+            within(1),
+            within(5),
+            within(10),
+            within(50),
+            within(100)
+        );
+    }
 
     // Phase 2: every reverse reading within each shortlist.
     struct Cut {
@@ -435,4 +474,19 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
         "{differ} placements differ from what the daemon placed"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **An answer ranks behind the files strictly above its best**: answers
+    /// 1 and 3 score 2 and 5, and one file scores above 5; with no answer
+    /// there is no rank.
+    #[test]
+    fn an_answer_ranks_behind_the_files_above_its_best() {
+        let scores = [7.0, 2.0, 5.0, 5.0, 1.0];
+        assert_eq!(rank_above(&scores, |f| f == 1 || f == 3), 1);
+        assert_eq!(rank_above(&scores, |_| false), usize::MAX);
+    }
 }
