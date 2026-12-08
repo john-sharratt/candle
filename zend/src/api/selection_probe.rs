@@ -65,6 +65,9 @@ pub struct SelectionProbeReq {
     /// Phase 1's run threshold, in levels.
     #[serde(default)]
     pub theta: Option<i32>,
+    /// How strongly phase 1 weighs a common row down (`sig_v2::lock_weights`).
+    #[serde(default)]
+    pub lock_beta: Option<f64>,
     /// The calibration questions phase 1 locks beside each section's
     /// content: none when absent, every one at 0, a ranked section's best `k`.
     #[serde(default)]

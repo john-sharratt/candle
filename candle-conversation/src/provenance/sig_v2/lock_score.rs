@@ -122,10 +122,18 @@ pub fn summed(f: [&[i32]; SIG_LAYERS]) -> Vec<i32> {
         .collect()
 }
 
+/// What a pair of value `v` adds to a run under its row's weight `w`:
+/// `round(v · w)`, ties to even, as u32 (saturating) — the kernel's
+/// `ls_weighted`.
+pub fn weighted(v: i32, w: f32) -> u32 {
+    (v as f32 * w).round_ties_even() as u32
+}
+
 /// The largest run sum of `w` (`[t][i]`, `n_q` question tokens), a run being
-/// consecutive pairs along one diagonal each at least `theta`. 0 when no pair
-/// reaches it.
-pub fn best_run(w: &[i32], n_q: usize, theta: i32) -> u32 {
+/// consecutive pairs along one diagonal each at least `theta`, each adding
+/// its value under its row's weight `weights[i]` ([`weighted`]), the sum held
+/// at `u32::MAX`. 0 when no pair reaches `theta`.
+pub fn best_run(w: &[i32], n_q: usize, theta: i32, weights: &[f32]) -> u32 {
     let n_t = w.len() / n_q.max(1);
     let mut best = 0u32;
     // Diagonal `d = t − i + (n_q − 1)`.
@@ -140,7 +148,7 @@ pub fn best_run(w: &[i32], n_q: usize, theta: i32) -> u32 {
             }
             let v = w[t * n_q + i];
             if v >= theta {
-                sum += v as u32;
+                sum = sum.saturating_add(weighted(v, weights[i]));
                 best = best.max(sum);
             } else {
                 sum = 0;
@@ -150,18 +158,38 @@ pub fn best_run(w: &[i32], n_q: usize, theta: i32) -> u32 {
     best
 }
 
-/// A section's score from its readings `x` (`[layer]` of `[t][i]`) and the
-/// question rows' spreads `sd` (`[layer]` of `[i]`).
+/// Each question row of `w` (`[t][i]`, `n_q` question tokens): whether any
+/// of its pairs reaches `theta`.
+pub fn row_hits(w: &[i32], n_q: usize, theta: i32) -> Vec<bool> {
+    let mut hit = vec![false; n_q];
+    for (j, &v) in w.iter().enumerate() {
+        if v >= theta {
+            hit[j % n_q] = true;
+        }
+    }
+    hit
+}
+
+/// The layers' filtered values of a section summed, from its readings `x`
+/// (`[layer]` of `[t][i]`) and the question rows' spreads `sd` (`[layer]` of
+/// `[i]`).
+pub fn section_locks(x: [&[f32]; SIG_LAYERS], n_q: usize, sd: [&[f32]; SIG_LAYERS]) -> Vec<i32> {
+    let f: Vec<Vec<i32>> = (0..SIG_LAYERS)
+        .map(|l| filter(&levels(x[l], n_q, sd[l]), n_q))
+        .collect();
+    summed([&f[0], &f[1], &f[2]])
+}
+
+/// A section's score from its readings `x` (`[layer]` of `[t][i]`), the
+/// question rows' spreads `sd` (`[layer]` of `[i]`) and their weights.
 pub fn section_score(
     x: [&[f32]; SIG_LAYERS],
     n_q: usize,
     sd: [&[f32]; SIG_LAYERS],
     theta: i32,
+    weights: &[f32],
 ) -> u32 {
-    let f: Vec<Vec<i32>> = (0..SIG_LAYERS)
-        .map(|l| filter(&levels(x[l], n_q, sd[l]), n_q))
-        .collect();
-    best_run(&summed([&f[0], &f[1], &f[2]]), n_q, theta)
+    best_run(&section_locks(x, n_q, sd), n_q, theta, weights)
 }
 
 #[cfg(test)]
@@ -237,11 +265,44 @@ mod tests {
         w[2 * n_q + 1] = 3; // (t 2, i 1)
         w[3 * n_q + 2] = 4; // (t 3, i 2)
         w[4 * n_q] = 6; // (t 4, i 0): alone
-        assert_eq!(best_run(&w, n_q, 1), 9);
+        let ones = [1.0f32; 3];
+        assert_eq!(best_run(&w, n_q, 1, &ones), 9);
         // At θ 3 the run breaks at its first pair: 3 + 4 = 7 still beats 6.
-        assert_eq!(best_run(&w, n_q, 3), 7);
-        assert_eq!(best_run(&w, n_q, 5), 6);
-        assert_eq!(best_run(&w, n_q, 10), 0);
+        assert_eq!(best_run(&w, n_q, 3, &ones), 7);
+        assert_eq!(best_run(&w, n_q, 5, &ones), 6);
+        assert_eq!(best_run(&w, n_q, 10, &ones), 0);
+    }
+
+    /// **A row's weight moves what a run adds, never whether a pair joins
+    /// one.** The same map: row 0 at ×0.5 and rows 1 and 2 at ×1.25 make the
+    /// run 1 + 4 + 5 = 10 (3.75 rounds to 4) and the lone 6 a 3. At θ 3 the
+    /// unweighted 2 breaks the run as before, leaving 4 + 5. A weight of 0
+    /// leaves a run unbroken and adds nothing: 2 + 0 + 4.
+    #[test]
+    fn a_rows_weight_moves_what_a_run_adds() {
+        let n_q = 3;
+        let mut w = vec![0i32; 5 * n_q];
+        w[n_q] = 2;
+        w[2 * n_q + 1] = 3;
+        w[3 * n_q + 2] = 4;
+        w[4 * n_q] = 6;
+        let weights = [0.5f32, 1.25, 1.25];
+        assert_eq!(best_run(&w, n_q, 1, &weights), 1 + 4 + 5);
+        assert_eq!(best_run(&w, n_q, 3, &weights), 4 + 5);
+        assert_eq!(best_run(&w, n_q, 1, &[1.0, 0.0, 1.0]), 6);
+        assert_eq!(weighted(3, 1.25), 4);
+        assert_eq!(weighted(5, 0.5), 2);
+        assert_eq!(weighted(i32::MAX, 4.0), u32::MAX);
+    }
+
+    /// **A row is hit where any of its pairs reaches θ.**
+    #[test]
+    fn a_row_is_hit_where_a_pair_reaches_theta() {
+        // `[t][i]` of 3 tokens over 2 rows.
+        let w = [1, 0, 5, 2, 0, 3];
+        assert_eq!(row_hits(&w, 2, 3), vec![true, true]);
+        assert_eq!(row_hits(&w, 2, 4), vec![true, false]);
+        assert_eq!(row_hits(&w, 2, 9), vec![false, false]);
     }
 
     /// **A section's score is the steps composed**: a 12 × 9 section whose
@@ -260,20 +321,44 @@ mod tests {
         // A pair on the line levels to 7168; D − A = 6 · 7168 = 43008 a layer
         // at the three interior pairs (rows 3 to 5).
         assert_eq!(
-            section_score([&line, &line, &line], n_q, [&ones, &ones, &ones], THETA),
+            section_score(
+                [&line, &line, &line],
+                n_q,
+                [&ones, &ones, &ones],
+                THETA,
+                &ones
+            ),
             3 * 3 * 43_008
         );
         let flat = vec![0.0f32; n_t * n_q];
         assert_eq!(
-            section_score([&line, &flat, &line], n_q, [&ones, &ones, &ones], THETA),
+            section_score(
+                [&line, &flat, &line],
+                n_q,
+                [&ones, &ones, &ones],
+                THETA,
+                &ones
+            ),
             3 * 2 * 43_008
         );
         assert_eq!(
-            section_score([&flat, &flat, &line], n_q, [&ones, &ones, &ones], THETA),
+            section_score(
+                [&flat, &flat, &line],
+                n_q,
+                [&ones, &ones, &ones],
+                THETA,
+                &ones
+            ),
             3 * 43_008
         );
         assert_eq!(
-            section_score([&flat, &flat, &flat], n_q, [&ones, &ones, &ones], THETA),
+            section_score(
+                [&flat, &flat, &flat],
+                n_q,
+                [&ones, &ones, &ones],
+                THETA,
+                &ones
+            ),
             0
         );
     }

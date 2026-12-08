@@ -125,6 +125,7 @@ pub fn run(
     let n_sec = sections.len();
     let DeviceLocks {
         sd,
+        weights,
         scores: words,
         first_ms,
         median_ms,
@@ -165,6 +166,7 @@ pub fn run(
                         q.n,
                         [&sds[0], &sds[1], &sds[2]],
                         THETA,
+                        &weights[q.at..q.at + q.n],
                     )
                 })
                 .collect();

@@ -24,6 +24,7 @@ use crate::files::{mandatory_records, FileKey, FileRecord, SectionKey};
 use crate::projection::files_kinds::kind_records;
 use crate::projection::{Conversation, GroupId, GroupSchema, Schema, TimelineId};
 use crate::provenance::sig_v2::lock_score::THETA;
+use crate::provenance::sig_v2::lock_weights::LOCK_BETA;
 use crate::provenance::sig_v2::SigParams;
 
 /// What a first reading chose: the files placed, in placing order, the
@@ -72,6 +73,7 @@ impl Conversation {
                     &CalibrationEntries::default(),
                     &Dials::production(),
                     THETA,
+                    LOCK_BETA,
                     params,
                     launches,
                     &mut timings,

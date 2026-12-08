@@ -50,6 +50,9 @@ pub struct SelectionOptions {
     /// Phase 1's run threshold, in levels (`sig_v2::lock_score::THETA` in
     /// production).
     pub theta: i32,
+    /// How strongly phase 1 weighs a common row down
+    /// (`sig_v2::lock_weights::LOCK_BETA` in production).
+    pub beta: f64,
     /// The calibration questions phase 1 locks beside each section's content
     /// (`docs/calibration_ranking.md` §5): none when absent, as production
     /// runs; every one at 0; a ranked section's best `k` at `k`, an unranked
@@ -91,12 +94,14 @@ impl PhaseLaunches for ToScheduler<'_> {
         rows: Vec<ProbeRows>,
         q_rows: Vec<usize>,
         theta: i32,
+        beta: f64,
     ) -> Result<LockScores, String> {
         self.ask(|response_tx| SchedulerRequest::ArenaLockScore {
             pool,
             rows,
             q_rows,
             theta,
+            beta,
             response_tx,
         })
     }
@@ -198,6 +203,7 @@ impl ProbeCtx {
             &cal,
             &opts.dials,
             opts.theta,
+            opts.beta,
             params,
             &ToScheduler(&self.scheduler_tx),
             &mut timings,

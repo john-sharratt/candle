@@ -6,6 +6,7 @@
 use super::*;
 use crate::api::selection_probe::{SelectionAnswer, SelectionProbeReq, SelectionTimingsView};
 use candle_conversation::provenance::sig_v2::lock_score::THETA;
+use candle_conversation::provenance::sig_v2::lock_weights::LOCK_BETA;
 use candle_conversation::provenance::three_phase::dials::Dials;
 use candle_conversation::provenance::three_phase::readings::Agg;
 use candle_conversation::{SelectionOptions, SelectionQuestion};
@@ -53,6 +54,7 @@ impl ZendSession {
             max_depth: req.max_depth,
             dials: requested_dials(&req),
             theta: req.theta.unwrap_or(THETA),
+            beta: req.lock_beta.unwrap_or(LOCK_BETA),
             questions_per_section: req.questions_per_section,
         };
         let questions: Vec<SelectionQuestion> = req

@@ -25,6 +25,7 @@ use crate::provenance::gallery_arena::{
     HeldLockTurn, LockScores, LOCK_LAUNCH_ROWS, LOCK_QUESTION_ROWS,
 };
 use crate::provenance::sig_v2::lock_score::THETA;
+use crate::provenance::sig_v2::lock_weights::LOCK_BETA;
 use crate::provenance::sig_v2::{active_params, stored_probe, SigRecord, SIG_LAYERS};
 
 /// One question to score, and the files that answer it, as the knowledge base
@@ -203,6 +204,7 @@ impl ProbeCtx {
                     rows: batch_rows,
                     q_rows,
                     theta: THETA,
+                    beta: LOCK_BETA,
                     response_tx: tx,
                 })
                 .map_err(|_| ConversationError::SchedulerGone)?;
@@ -227,13 +229,16 @@ impl ProbeCtx {
                 let top = top_files(&files, opts.top);
                 let check = if opts.check {
                     let sd = &scores.sd[row_at * SIG_LAYERS..(row_at + rows_q.len()) * SIG_LAYERS];
+                    let weights = &scores.weights[row_at..row_at + rows_q.len()];
                     let answers: HashSet<&str> = q.answers.iter().map(String::as_str).collect();
                     let named: HashSet<&str> = answers
                         .iter()
                         .copied()
                         .chain(top.iter().map(|(p, _)| *p))
                         .collect();
-                    check_sections(&pool, &path_refs, own, rows_q, sd, &named, &answers)
+                    check_sections(
+                        &pool, &path_refs, own, rows_q, sd, weights, &named, &answers,
+                    )
                 } else {
                     Checked::default()
                 };
@@ -287,15 +292,18 @@ struct Checked {
 }
 
 /// Every section of the files `named`, scored again on the host from the
-/// question's `rows` and the launch's spreads `sd`, against the launch's
-/// `own` scores: how many were checked, their levels at the clamp, the best
-/// float score among the `answers`' sections, and each score that differs.
+/// question's `rows`, the launch's spreads `sd` and its row weights
+/// `weights`, against the launch's `own` scores: how many were checked, their
+/// levels at the clamp, the best float score among the `answers`' sections,
+/// and each score that differs.
+#[allow(clippy::too_many_arguments)]
 fn check_sections(
     pool: &[HeldLockTurn],
     paths: &[&str],
     own: &[u32],
     rows: &[ProbeRows],
     sd: &[f32],
+    weights: &[f32],
     named: &HashSet<&str>,
     answers: &HashSet<&str>,
 ) -> Checked {
@@ -307,7 +315,7 @@ fn check_sections(
             continue;
         }
         out.checked += 1;
-        let host = reference_score(params, rows, &turn.window.decode(), sd);
+        let host = reference_score(params, rows, &turn.window.decode(), sd, weights);
         out.clamped += host.clamped;
         if answers.contains(paths[t]) {
             out.answer_float = out.answer_float.max(host.float_score);

@@ -56,6 +56,7 @@ pub trait PhaseLaunches {
         rows: Vec<ProbeRows>,
         q_rows: Vec<usize>,
         theta: i32,
+        beta: f64,
     ) -> Result<LockScores, String>;
 
     /// [`GalleryArena::reverse_scan`] over `pool`.
@@ -84,9 +85,10 @@ impl PhaseLaunches for GalleryArena {
         rows: Vec<ProbeRows>,
         q_rows: Vec<usize>,
         theta: i32,
+        beta: f64,
     ) -> Result<LockScores, String> {
         let turns: Vec<LockTurn<'_>> = pool.iter().map(HeldLockTurn::view).collect();
-        self.lock_scores(&turns, &rows, &q_rows, theta)
+        self.lock_scores(&turns, &rows, &q_rows, theta, beta)
             .map_err(|e| format!("{e:#}"))
     }
 
@@ -306,8 +308,9 @@ impl Conversation {
 
     /// Run `caps` — asked as `asked` — through the three phases against
     /// `pool`, phase 1 locking `cal`'s questions beside the content at run
-    /// threshold `theta`, and answer with the data and what `dials` place for
-    /// each question. `timings` gathers the cost.
+    /// threshold `theta`, each row weighted by how common it is at `beta`,
+    /// and answer with the data and what `dials` place for each question.
+    /// `timings` gathers the cost.
     #[allow(clippy::too_many_arguments)]
     pub fn three_phases(
         &self,
@@ -317,6 +320,7 @@ impl Conversation {
         cal: &CalibrationEntries,
         dials: &Dials,
         theta: i32,
+        beta: f64,
         params: &SigParams,
         launches_to: &dyn PhaseLaunches,
         timings: &mut SelectionTimings,
@@ -365,6 +369,7 @@ impl Conversation {
                     rows,
                     counts[batch.clone()].to_vec(),
                     theta,
+                    beta,
                 )
                 .map_err(fail)?;
             timings.gallery_bytes = scores.gallery_bytes;

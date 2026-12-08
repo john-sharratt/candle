@@ -125,28 +125,72 @@ extern "C" {
         stream: *mut c_void,
     ) -> i32;
 
-    /// The phase-lock score, fused (`prov_lock_score.cu`,
-    /// docs/provenance_selection_v2.md §5): each question's best ordered run
-    /// in each section of the pool, from both sides' signatures with their
-    /// magnitudes — `sig_v2::lock_score`'s score, exactly, given the same
-    /// spreads.
+    /// The phase lock's first launch (`prov_lock_score.cu`,
+    /// docs/provenance_selection_v2.md §5.7): each question row's spread over
+    /// the pool, and the sections of a sample it reaches θ in — how common
+    /// its lock is.
     ///
     /// - `page_ptr[page × 3 + l]`, `page_head[page]`, `entry_page`,
     ///   `entry_slots`, `n_slots`: the gallery, as `run_bdp_v2_heads` reads it.
     /// - `scale_lut`: 256 f32, a scale byte's magnitude.
     /// - `probe_rows`: every question's rows back to back, `row_stride` bytes
     ///   each (three layers of 512 int8); `probe_scales`: `rows × 3 × 2` f32.
-    /// - `q_rows`: HOST, `n_questions` — each question's rows, 1 to 128, and
+    /// - `q_rows`: HOST, `n_questions` — each question's rows, 1 to 72, and
     ///   2048 rows in all at most.
     /// - `sec_slot`, `sec_len`: HOST, `n_sections` — each section's slots, a
     ///   contiguous range of scanned slots in token order. Every scanned slot
     ///   is in one section: the sections are the pool the spreads are over.
-    /// - `seg_tokens`: the columns one CTA scores of a section.
-    /// - `theta`: a run's threshold on the three layers' `D − A` added, in
-    ///   levels (1/1024ths of a row's spread), above 0.
+    /// - `sample`: HOST, `n_sample` — the sections, by index, the hits are
+    ///   counted in.
+    /// - `seg_tokens`: the columns one CTA reads of a section.
+    /// - `theta`: the threshold on the three layers' `D − A` added, in levels
+    ///   (1/1024ths of a row's spread), above 0.
     /// - `out_sd`: `rows × 3` f32 (device) — each row's spread at each layer.
+    /// - `out_hit`: `rows × n_sample` u8 (device) — 1 where the row reaches
+    ///   `theta` at any pair of the sample's section, else 0.
+    ///
+    /// Returns 0, 1 when the device or the shape cannot run it, or a negative
+    /// stage-encoded cudaError.
+    pub fn run_prov_lock_count(
+        page_ptr: *const u64,
+        page_head: *const u64,
+        entry_page: *const u32,
+        entry_slots: *const u32,
+        n_slots: i32,
+        scale_lut: *const f32,
+        probe_rows: *const i8,
+        row_stride: i32,
+        probe_scales: *const f32,
+        q_rows: *const i32,
+        n_questions: i32,
+        sec_slot: *const i32,
+        sec_len: *const i32,
+        n_sections: i32,
+        sample: *const i32,
+        n_sample: i32,
+        seg_tokens: i32,
+        theta: i32,
+        out_sd: *mut f32,
+        out_hit: *mut u8,
+        stream: *mut c_void,
+    ) -> i32;
+
+    /// The phase-lock score, fused (`prov_lock_score.cu`,
+    /// docs/provenance_selection_v2.md §5): each question's best ordered run
+    /// in each section of the pool, from both sides' signatures with their
+    /// magnitudes — `sig_v2::lock_score`'s score, exactly, given the same
+    /// spreads and weights.
+    ///
+    /// - The gallery, `probe_rows`, `probe_scales`, `q_rows`, `sec_slot`,
+    ///   `sec_len`, `seg_tokens` and `theta` as [`run_prov_lock_count`]
+    ///   takes them; every section is scored.
+    /// - `sd`: `rows × 3` f32 (device) — each row's spread at each layer, as
+    ///   [`run_prov_lock_count`] measured it.
+    /// - `row_weight`: `rows` f32 (device) — what each row's pairs are
+    ///   multiplied by in a run's sum; whether a pair joins a run is decided
+    ///   unweighted.
     /// - `out_score`: `n_questions × n_sections` u32 (device) — each section's
-    ///   largest run sum in levels, 0 where no pair reaches `theta`.
+    ///   largest weighted run sum, 0 where no pair reaches `theta`.
     ///
     /// Returns 0, 1 when the device or the shape cannot run it, or a negative
     /// stage-encoded cudaError.
@@ -167,7 +211,8 @@ extern "C" {
         n_sections: i32,
         seg_tokens: i32,
         theta: i32,
-        out_sd: *mut f32,
+        sd: *const f32,
+        row_weight: *const f32,
         out_score: *mut u32,
         stream: *mut c_void,
     ) -> i32;

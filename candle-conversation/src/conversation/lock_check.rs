@@ -120,12 +120,13 @@ fn float_filter(z: &[f32], n_q: usize) -> Vec<f32> {
 
 /// The score of `recs`, one section's records, for a question of `rows`,
 /// levelled by `sd` — the kernel's spreads for these rows, `[row × 3 +
-/// layer]`.
+/// layer]` — and weighted by `weights`, the launch's, `[row]`.
 pub fn reference_score(
     params: &SigParams,
     rows: &[ProbeRows],
     recs: &[SigRecord],
     sd: &[f32],
+    weights: &[f32],
 ) -> Reference {
     let n_q = rows.len();
     let x: Vec<Vec<f32>> = (0..SIG_LAYERS)
@@ -152,6 +153,7 @@ pub fn reference_score(
             n_q,
             [&sds[0], &sds[1], &sds[2]],
             THETA,
+            weights,
         ),
         clamped,
         float_score: float_score(&x, n_q, &sds),
@@ -199,10 +201,11 @@ mod tests {
         // A spread of a few hundred: a self-match reads in the hundreds of
         // spreads, every mismatch near none.
         let sd = vec![200.0f32; rows.len() * SIG_LAYERS];
-        let forward = reference_score(&params, &rows, &recs, &sd);
+        let ones = vec![1.0f32; rows.len()];
+        let forward = reference_score(&params, &rows, &recs, &sd, &ones);
         let mut backwards = recs.clone();
         backwards.reverse();
-        let reversed = reference_score(&params, &rows, &backwards, &sd);
+        let reversed = reference_score(&params, &rows, &backwards, &sd, &ones);
         assert!(forward.score > 0, "the question's own order locks");
         assert_eq!(forward.clamped, 0, "nothing near the clamp");
         let as_float = forward.score as f32 / LEVEL / 7.0;
@@ -227,7 +230,7 @@ mod tests {
         let recs: Vec<SigRecord> = (0..8).map(record).collect();
         let rows: Vec<ProbeRows> = recs.iter().map(|r| stored_rows(&params, r)).collect();
         let sd = vec![1e-6f32; rows.len() * SIG_LAYERS];
-        let got = reference_score(&params, &rows, &recs, &sd);
+        let got = reference_score(&params, &rows, &recs, &sd, &vec![1.0; rows.len()]);
         assert!(got.clamped > 0);
     }
 
@@ -258,6 +261,7 @@ mod tests {
         let recs: Vec<SigRecord> = (0..4).map(record).collect();
         let rows: Vec<ProbeRows> = (0..24).map(|i| stored_rows(&params, &record(i))).collect();
         let sd = vec![200.0f32; rows.len() * SIG_LAYERS];
-        assert_eq!(reference_score(&params, &rows, &recs, &sd).score, 0);
+        let ones = vec![1.0f32; rows.len()];
+        assert_eq!(reference_score(&params, &rows, &recs, &sd, &ones).score, 0);
     }
 }

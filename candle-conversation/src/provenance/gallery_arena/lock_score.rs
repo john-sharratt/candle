@@ -15,8 +15,9 @@ use std::time::Instant;
 use candle::cuda_backend::cudarc::driver::{DevicePtr, DevicePtrMut};
 use candle::cuda_backend::{Held, WrapErr};
 use candle::{CudaDevice, Device, Result};
-use candle_kernels::provenance::run_prov_lock_score;
+use candle_kernels::provenance::{run_prov_lock_count, run_prov_lock_score};
 
+use super::super::sig_v2::lock_weights::{hit_counts, row_weights, sample_sections, LOCK_SAMPLE};
 use super::super::sig_v2::scale::decode_scale;
 use super::super::sig_v2::{ProbeRows, SIG_LAYERS};
 use super::super::SigWindow;
@@ -66,6 +67,10 @@ impl HeldLockTurn {
 pub struct LockScores {
     /// Each question row's spread at each signed layer, `[row × 3 + layer]`.
     pub sd: Vec<f32>,
+    /// Each question row's sections of the sample it reaches θ in, and the
+    /// weight that gave it (`sig_v2::lock_weights`), `[row]`.
+    pub counts: Vec<u32>,
+    pub weights: Vec<f32>,
     /// Each question's score in each turn, `[question × turns + turn]`: the
     /// largest run sum in levels, 0 where no pair reaches θ.
     pub scores: Vec<u32>,
@@ -141,15 +146,17 @@ fn probe_buffers(rows: &[ProbeRows]) -> (Vec<i8>, Vec<f32>) {
 impl GalleryArena {
     /// Score `questions` — each one's rows, `rows[..]` in question order with
     /// `q_rows[i]` of them — against every turn of `pool` with runs at
-    /// `theta` levels (`sig_v2::lock_score::THETA` in production), the pool
-    /// made resident whole
-    /// and pinned for the launch.
+    /// `theta` levels (`sig_v2::lock_score::THETA` in production), each row
+    /// weighted by how common its lock is at `beta`
+    /// (`sig_v2::lock_weights::LOCK_BETA` in production), the pool made
+    /// resident whole and pinned for the launches.
     pub fn lock_scores(
         &self,
         pool: &[LockTurn<'_>],
         rows: &[ProbeRows],
         q_rows: &[usize],
         theta: i32,
+        beta: f64,
     ) -> Result<LockScores> {
         let Device::Cuda(dev) = &self.device else {
             candle::bail!("lock scores require CUDA");
@@ -186,7 +193,7 @@ impl GalleryArena {
         let t_ensure = Instant::now();
         let ensured = self.scan_ensure_all(&wanted)?;
         let ensure_ms = t_ensure.elapsed().as_secs_f64() * 1e3;
-        let scored = self.launch_lock_score(dev, pool, &ensured, rows, q_rows, theta);
+        let scored = self.launch_lock_score(dev, pool, &ensured, rows, q_rows, theta, beta);
         self.unpin_all(&sids);
         let mut scores = scored?;
         scores.ensure_ms = ensure_ms;
@@ -200,8 +207,9 @@ impl GalleryArena {
         Ok(scores)
     }
 
-    /// The launch over turns already resident and pinned (`ensured`, in pool
-    /// order).
+    /// The launches over turns already resident and pinned (`ensured`, in
+    /// pool order).
+    #[allow(clippy::too_many_arguments)]
     fn launch_lock_score(
         &self,
         dev: &CudaDevice,
@@ -210,6 +218,7 @@ impl GalleryArena {
         rows: &[ProbeRows],
         q_rows: &[usize],
         theta: i32,
+        beta: f64,
     ) -> Result<LockScores> {
         let all = self.all_groups();
         if let Some((t, e)) = pool
@@ -243,14 +252,18 @@ impl GalleryArena {
         let d_rows = Held::from_host(dev, &values)?;
         let d_scales = Held::from_host(dev, &scales)?;
         let n_sec = pool.len();
-        // SAFETY: both are written whole by the launch.
+        let sample = sample_sections(n_sec, LOCK_SAMPLE);
+        let row_stride = (values.len() / rows.len().max(1)) as i32;
+        // SAFETY: each is written whole by the launch that fills it.
         let mut d_sd = unsafe { Held::<f32>::alloc(dev, rows.len() * SIG_LAYERS)? };
+        let mut d_hit = unsafe { Held::<u8>::alloc(dev, rows.len() * sample.len())? };
         let mut d_score = unsafe { Held::<u32>::alloc(dev, q_rows.len() * n_sec)? };
         let tables_ms = t_tables.elapsed().as_secs_f64() * 1e3;
 
         let stream = dev.cuda_stream();
         let _eager = dev.pause_capture()?;
         let t_kernel = Instant::now();
+        // The spreads, and each row's hits over the sample.
         let rc = {
             let (p_page_ptr, _a) = d_page_ptr.device_ptr(&stream);
             let (p_page_head, _b) = d_page_head.device_ptr(&stream);
@@ -260,9 +273,60 @@ impl GalleryArena {
             let (p_rows, _f) = d_rows.device_ptr(&stream);
             let (p_scales, _g) = d_scales.device_ptr(&stream);
             let (p_sd, _h) = d_sd.device_ptr_mut(&stream);
-            let (p_score, _i) = d_score.device_ptr_mut(&stream);
+            let (p_hit, _i) = d_hit.device_ptr_mut(&stream);
             // SAFETY: every array is sized as the launcher's contract states,
             // and every page it names is pinned until the caller unpins.
+            unsafe {
+                run_prov_lock_count(
+                    p_page_ptr as *const u64,
+                    p_page_head as *const u64,
+                    p_entry_page as *const u32,
+                    p_entry_slots as *const u32,
+                    (n_pages * PAGE_TOKENS) as i32,
+                    p_lut as *const f32,
+                    p_rows as *const i8,
+                    row_stride,
+                    p_scales as *const f32,
+                    q.as_ptr(),
+                    q.len() as i32,
+                    t.sec_slot.as_ptr(),
+                    t.sec_len.as_ptr(),
+                    n_sec as i32,
+                    sample.as_ptr(),
+                    sample.len() as i32,
+                    SEG_TOKENS,
+                    theta,
+                    p_sd as *mut f32,
+                    p_hit as *mut u8,
+                    stream.cu_stream() as *mut c_void,
+                )
+            }
+        };
+        if rc != 0 {
+            // Work may be in flight: drain before the caller unpins the pages.
+            let _ = stream.synchronize();
+            candle::bail!(
+                "lock scores: run_prov_lock_count returned {rc} over {n_pages} pages, {} \
+                 rows, {n_sec} turns",
+                rows.len()
+            );
+        }
+        let counts = hit_counts(&stream.memcpy_dtov(&*d_hit).w()?, sample.len());
+        let weights = row_weights(&counts, q_rows, beta);
+        let d_weight = Held::from_host(dev, &weights)?;
+        // Every section, under those spreads and weights.
+        let rc = {
+            let (p_page_ptr, _a) = d_page_ptr.device_ptr(&stream);
+            let (p_page_head, _b) = d_page_head.device_ptr(&stream);
+            let (p_entry_page, _c) = d_entry_page.device_ptr(&stream);
+            let (p_entry_slots, _d) = d_entry_slots.device_ptr(&stream);
+            let (p_lut, _e) = d_lut.device_ptr(&stream);
+            let (p_rows, _f) = d_rows.device_ptr(&stream);
+            let (p_scales, _g) = d_scales.device_ptr(&stream);
+            let (p_sd, _h) = d_sd.device_ptr(&stream);
+            let (p_weight, _i) = d_weight.device_ptr(&stream);
+            let (p_score, _j) = d_score.device_ptr_mut(&stream);
+            // SAFETY: as the count launch's.
             unsafe {
                 run_prov_lock_score(
                     p_page_ptr as *const u64,
@@ -272,7 +336,7 @@ impl GalleryArena {
                     (n_pages * PAGE_TOKENS) as i32,
                     p_lut as *const f32,
                     p_rows as *const i8,
-                    (values.len() / rows.len().max(1)) as i32,
+                    row_stride,
                     p_scales as *const f32,
                     q.as_ptr(),
                     q.len() as i32,
@@ -281,14 +345,14 @@ impl GalleryArena {
                     n_sec as i32,
                     SEG_TOKENS,
                     theta,
-                    p_sd as *mut f32,
+                    p_sd as *const f32,
+                    p_weight as *const f32,
                     p_score as *mut u32,
                     stream.cu_stream() as *mut c_void,
                 )
             }
         };
         if rc != 0 {
-            // Work may be in flight: drain before the caller unpins the pages.
             let _ = stream.synchronize();
             candle::bail!(
                 "lock scores: run_prov_lock_score returned {rc} over {n_pages} pages, {} \
@@ -301,6 +365,8 @@ impl GalleryArena {
         let kernel_ms = t_kernel.elapsed().as_secs_f64() * 1e3;
         Ok(LockScores {
             sd,
+            counts,
+            weights,
             scores,
             tokens: lens.iter().sum(),
             pages: n_pages,

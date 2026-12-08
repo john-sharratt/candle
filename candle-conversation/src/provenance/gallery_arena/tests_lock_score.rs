@@ -10,7 +10,10 @@ mod tests {
     use crate::persistence::content_hash::turn_stream_id;
     use crate::provenance::sig_v2::capture::sign_token;
     use crate::provenance::sig_v2::dot::scaled;
-    use crate::provenance::sig_v2::lock_score::{section_score, RowStats, THETA};
+    use crate::provenance::sig_v2::lock_score::{
+        row_hits, section_locks, section_score, RowStats, THETA,
+    };
+    use crate::provenance::sig_v2::lock_weights::row_weights;
     use crate::provenance::sig_v2::models::qwen4exp;
     use crate::provenance::sig_v2::{stored_rows, ProbeRows, SigParams, SigRecord};
 
@@ -38,8 +41,11 @@ mod tests {
     /// against four turns: one echoing question A across a chunk's edge, one
     /// of 700 tokens echoing question B and then A, one of other tokens, and
     /// one too short for the filter. The spreads match the reference's to f32
-    /// rounding over the whole pool; every score matches `section_score` given
-    /// them. A second call finds every turn resident and scores the same.
+    /// rounding over the whole pool; each row's hits are the turns (the whole
+    /// pool is the sample) where the reference's summed locks reach θ in its
+    /// row; the weights at β 1 follow from them; every score matches
+    /// `section_score` given the spreads and weights. A second call finds every
+    /// turn resident and scores the same.
     #[test]
     fn lock_scores_over_resident_turns_are_the_references() {
         let Some(device) = cuda_alone(0) else {
@@ -81,17 +87,22 @@ mod tests {
             .collect();
         let q_rows: Vec<usize> = questions.iter().map(Vec::len).collect();
 
-        let first = arena.lock_scores(&pool, &rows, &q_rows, THETA).unwrap();
+        let first = arena
+            .lock_scores(&pool, &rows, &q_rows, THETA, 1.0)
+            .unwrap();
         assert_eq!(first.uploaded_turns, 4, "every turn goes up");
         assert_eq!(first.tokens, 300 + 700 + 41 + 6);
         assert_eq!(first.pages, 10 + 22 + 2 + 1);
-        let again = arena.lock_scores(&pool, &rows, &q_rows, THETA).unwrap();
+        let again = arena
+            .lock_scores(&pool, &rows, &q_rows, THETA, 1.0)
+            .unwrap();
         assert_eq!(again.uploaded_turns, 0, "every turn is found resident");
         assert_eq!(
-            (&again.sd, &again.scores),
-            (&first.sd, &first.scores),
+            (&again.sd, &again.counts, &again.scores),
+            (&first.sd, &first.counts, &first.scores),
             "the same pool scores the same"
         );
+        assert_eq!(first.weights, row_weights(&first.counts, &q_rows, 1.0));
 
         let (sd, score) = (&first.sd, &first.scores);
         let p = &params;
@@ -130,12 +141,30 @@ mod tests {
                     );
                 }
             }
+            let mut hits = vec![0u32; q.len()];
+            for m in &maps {
+                let locks = section_locks(
+                    [&m[0], &m[1], &m[2]],
+                    q.len(),
+                    [&got_sd[0], &got_sd[1], &got_sd[2]],
+                );
+                for (h, hit) in hits.iter_mut().zip(row_hits(&locks, q.len(), THETA)) {
+                    *h += u32::from(hit);
+                }
+            }
+            assert_eq!(
+                &first.counts[row0..row0 + q.len()],
+                &hits[..],
+                "question {qi}"
+            );
+            let weights = &first.weights[row0..row0 + q.len()];
             for (s, m) in maps.iter().enumerate() {
                 let want = section_score(
                     [&m[0], &m[1], &m[2]],
                     q.len(),
                     [&got_sd[0], &got_sd[1], &got_sd[2]],
                     THETA,
+                    weights,
                 );
                 assert_eq!(score[qi * turns.len() + s], want, "question {qi} turn {s}");
             }
@@ -175,8 +204,13 @@ mod tests {
             .collect();
         let rows: Vec<ProbeRows> = q.iter().map(|r| stored_rows(&params, r)).collect();
         let got = arena
-            .lock_scores(&pool, &rows, &[LOCK_QUESTION_ROWS], THETA)
+            .lock_scores(&pool, &rows, &[LOCK_QUESTION_ROWS], THETA, 0.0)
             .unwrap();
+        assert_eq!(
+            got.weights,
+            vec![1.0f32; LOCK_QUESTION_ROWS],
+            "β 0 is unweighted"
+        );
         let n = LOCK_QUESTION_ROWS;
         let sd: Vec<Vec<f32>> = (0..3)
             .map(|l| (0..n).map(|i| got.sd[i * 3 + l]).collect())
@@ -190,7 +224,13 @@ mod tests {
                         .collect()
                 })
                 .collect();
-            let want = section_score([&m[0], &m[1], &m[2]], n, [&sd[0], &sd[1], &sd[2]], THETA);
+            let want = section_score(
+                [&m[0], &m[1], &m[2]],
+                n,
+                [&sd[0], &sd[1], &sd[2]],
+                THETA,
+                &got.weights,
+            );
             assert_eq!(got.scores[s], want, "turn {s}");
         }
         assert!(got.scores[0] > got.scores[1], "the echo over the other");
@@ -209,9 +249,13 @@ mod tests {
         let past = LOCK_QUESTION_ROWS + 1;
         let long = records(&params, 70_000, past);
         let rows: Vec<ProbeRows> = long.iter().map(|r| stored_rows(&params, r)).collect();
-        let err = arena.lock_scores(&[], &rows, &[past], THETA).unwrap_err();
+        let err = arena
+            .lock_scores(&[], &rows, &[past], THETA, 0.0)
+            .unwrap_err();
         assert!(err.to_string().contains("73 rows"), "{err}");
-        let err = arena.lock_scores(&[], &rows, &[12], THETA).unwrap_err();
+        let err = arena
+            .lock_scores(&[], &rows, &[12], THETA, 0.0)
+            .unwrap_err();
         assert!(
             err.to_string().contains("73 rows for questions of 12"),
             "{err}"

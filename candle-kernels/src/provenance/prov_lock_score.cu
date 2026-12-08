@@ -19,17 +19,26 @@
 //            anti-diagonal; elsewhere 0;
 //   SUMMED   w = f_0 + f_1 + f_2: a lock held on every layer counts three
 //            times, one held on a single layer once;
-//   RUN      consecutive pairs along one diagonal with w ≥ θ, their w added; a
-//            section's score is its largest run sum.
+//   RUN      consecutive pairs along one diagonal with w ≥ θ, each adding
+//            round(w · ω(i)), its row's weight; a section's score is its
+//            largest run sum. The weight moves what a run adds, never whether
+//            a pair joins one.
 //
 // Every layer is read for every chunk: a pair below θ after one layer can
 // still reach it with the next.
 //
-// Past the levels every step is integer arithmetic, exact in any order, so a
-// section's score is the CPU reference's (`sig_v2::lock_score`) exactly given
-// the same spreads. The spreads are sums over the pool in an order the shape
-// fixes — f32 within a warp's 16 tokens, f64 past them — so a launch's are the
-// same every time, and agree with the reference's to f32 rounding.
+// Two launches. `run_prov_lock_count` measures each row's spread over the
+// whole pool and, over a sample of its sections, the sections in which the
+// row reaches θ anywhere — how common the row's lock is, from which the host
+// weighs it. `run_prov_lock_score` scores every section under those spreads
+// and weights.
+//
+// Past the levels every step is integer arithmetic or one rounded product,
+// exact in any order, so a section's score is the CPU reference's
+// (`sig_v2::lock_score`) exactly given the same spreads and weights. The
+// spreads are sums over the pool in an order the shape fixes — f32 within a
+// warp's 16 tokens, f64 past them — so a launch's are the same every time, and
+// agree with the reference's to f32 rounding.
 //
 // The score pass runs a CTA per (question, segment): a segment is up to
 // `seg_tokens` columns of one section, and its CTA reads them in chunks of 128
@@ -100,11 +109,11 @@ struct LsPages {
 };
 
 // The score pass's shared memory for a question of `nq` rows: its static
-// arrays (chunk, pages, scales, row factors, carries, warp bests) and the two
-// dynamic `[nq][LS_YS]` int planes.
+// arrays (chunk, pages, scales, row factors, carries, row hits, warp bests)
+// and the two dynamic `[nq][LS_YS]` int planes.
 #define LS_SCORE_STATIC_BYTES                                                              \
     (sizeof(LsChunk) + sizeof(LsPages) + sizeof(float2) * LS_LAYERS * V2_TC +              \
-     sizeof(float4) * LS_LAYERS * LS_NQ_MAX + sizeof(int) * 2 * LS_NQ_MAX +                \
+     sizeof(float4) * LS_LAYERS * LS_NQ_MAX + sizeof(int) * 3 * LS_NQ_MAX +                \
      sizeof(unsigned int) * LS_SCORE_WARPS)
 #define LS_SCORE_DYN_BYTES(nq) ((size_t)2 * (nq) * LS_YS * sizeof(int))
 // The opt-in shared memory a block may hold on sm_86, sm_89 and sm_120: 99 KB.
@@ -261,6 +270,17 @@ __device__ __forceinline__ int ls_level(float x, float k) {
     const int y = __float2int_rn(__fmul_rn(x, k));
     return y > LS_LEVEL_MAX ? LS_LEVEL_MAX : (y < -LS_LEVEL_MAX ? -LS_LEVEL_MAX : y);
 }
+
+// What a pair of value `v` adds to a run under its row's weight `w`:
+// `round(v · w)`, ties to even, as u32 (saturating).
+__device__ __forceinline__ unsigned int ls_weighted(int v, float w) {
+    return __float2uint_rn(__fmul_rn(__int2float_rn(v), w));
+}
+
+// `a + b`, held at the u32 ceiling.
+__device__ __forceinline__ unsigned int ls_add_sat(unsigned int a, unsigned int b) {
+    return a > 0xFFFFFFFFu - b ? 0xFFFFFFFFu : a + b;
+}
 #endif
 
 // Each row's readings over the pool, summed, in an order fixed by the shape
@@ -406,6 +426,12 @@ __global__ void prov_ls_spread_kernel(const double2 *__restrict__ part, int n_ro
 // The score pass: a CTA per (question, segment). Dynamic shared memory holds
 // the chunk's levels `ys[row][LS_YS]` at one layer and its filtered values
 // summed over the layers so far, `ws[row][LS_YS]`, a question's rows each.
+//
+// `COUNT`: instead of runs, mark each row that reaches θ at any pair of the
+// segment, `out_hit[row × n_sections + section] = 1`. Otherwise each
+// section's largest weighted run sum, `out_score[question × n_sections +
+// section]`.
+template <bool COUNT>
 __global__ void __launch_bounds__(LS_SCORE_THREADS, 1) prov_ls_score_kernel(
     const unsigned long long *__restrict__ page_ptr,
     const unsigned long long *__restrict__ page_head,
@@ -416,12 +442,14 @@ __global__ void __launch_bounds__(LS_SCORE_THREADS, 1) prov_ls_score_kernel(
     const uint4 *__restrict__ frag,
     const float *__restrict__ probe_scales,
     const float *__restrict__ sd,           // [row][layer]
+    const float *__restrict__ row_weight,   // [row]; read when scoring
     const LsQuestion *__restrict__ questions,
     const LsSegment *__restrict__ segments,
     int n_blocks,
     int n_sections,
     int theta,
-    unsigned int *__restrict__ out_score)   // [question][section]
+    unsigned int *__restrict__ out_score,   // [question][section]; when scoring
+    unsigned char *__restrict__ out_hit)    // [row][section]; when counting
 {
 #if BDP2_DEVICE_OK && defined(__CUDA_ARCH__)
     // Segments on x, whose limit is 2^31 − 1: a pool with its calibration
@@ -440,10 +468,12 @@ __global__ void __launch_bounds__(LS_SCORE_THREADS, 1) prov_ls_score_kernel(
     __shared__ LsChunk ch;
     __shared__ LsPages pg;
     __shared__ float2 gs[LS_LAYERS][V2_TC];
-    // Each row's factors at each layer: qs₀, qs₁ and k = 1024 / σ.
+    // Each row's factors at each layer: qs₀, qs₁, k = 1024 / σ and its
+    // weight.
     __shared__ float4 rowf[LS_LAYERS][LS_NQ_MAX];
     __shared__ int carry[2][LS_NQ_MAX];
     __shared__ unsigned int wbest[LS_SCORE_WARPS];
+    __shared__ int hit[LS_NQ_MAX];
     extern __shared__ int dyn[];
     int *ys = dyn;                          // [nq][LS_YS]
     int *ws = dyn + (size_t)nq * LS_YS;     // [nq][LS_YS]
@@ -455,10 +485,12 @@ __global__ void __launch_bounds__(LS_SCORE_THREADS, 1) prov_ls_score_kernel(
         const int row = qn.row0 + i;
         const float k = __fmul_rn(__frcp_rn(sd[(size_t)row * LS_LAYERS + l]), LS_LEVEL);
         rowf[l][i] = make_float4(probe_scales[(size_t)row * 6 + l * 2],
-                                 probe_scales[(size_t)row * 6 + l * 2 + 1], k, 0.0f);
+                                 probe_scales[(size_t)row * 6 + l * 2 + 1], k,
+                                 COUNT ? 1.0f : row_weight[row]);
     }
     for (int i = tid; i < LS_NQ_MAX; i += blockDim.x) {
         carry[0][i] = 0;
+        hit[i] = 0;
     }
     unsigned int best = 0u;
     int cur = 0;
@@ -517,9 +549,21 @@ __global__ void __launch_bounds__(LS_SCORE_THREADS, 1) prov_ls_score_kernel(
             }
             __syncthreads();
         }
+        const int ncol = t_end - LS_HALF;
+        if (COUNT) {
+            // The rows that reach θ anywhere in the chunk's filtered columns.
+            for (int idx = tid; idx < nq * ncol; idx += blockDim.x) {
+                const int i = idx / ncol;
+                const int n = LS_HALF + idx % ncol;
+                if (i >= LS_HALF && i + LS_HALF < nq && ws[i * LS_YS + n] >= theta) {
+                    hit[i] = 1;
+                }
+            }
+            __syncthreads();
+            continue;
+        }
         // The runs: a thread a diagonal through columns [LS_HALF, t_end), the
         // rows the filter reaches.
-        const int ncol = t_end - LS_HALF;
         for (int d = tid; d < nq + ncol - 1; d += blockDim.x) {
             int i, n;
             unsigned int sum;
@@ -535,7 +579,7 @@ __global__ void __launch_bounds__(LS_SCORE_THREADS, 1) prov_ls_score_kernel(
             for (; i < nq && n < t_end; i++, n++) {
                 const int v = (i >= LS_HALF && i + LS_HALF < nq) ? ws[i * LS_YS + n] : 0;
                 if (v >= theta) {
-                    sum += (unsigned int)v;
+                    sum = ls_add_sat(sum, ls_weighted(v, rowf[0][i].w));
                     best = sum > best ? sum : best;
                 } else {
                     sum = 0u;
@@ -552,6 +596,14 @@ __global__ void __launch_bounds__(LS_SCORE_THREADS, 1) prov_ls_score_kernel(
         __syncthreads();
     }
 
+    if (COUNT) {
+        for (int i = tid; i < nq; i += blockDim.x) {
+            if (hit[i]) {
+                out_hit[(size_t)(qn.row0 + i) * n_sections + seg.sec] = 1;
+            }
+        }
+        return;
+    }
 #pragma unroll
     for (int off = 16; off > 0; off >>= 1) {
         const unsigned int o = __shfl_xor_sync(0xFFFFFFFFu, best, off);
@@ -573,8 +625,9 @@ __global__ void __launch_bounds__(LS_SCORE_THREADS, 1) prov_ls_score_kernel(
     }
 #else
     (void)page_ptr; (void)page_head; (void)entry_page; (void)entry_slots; (void)n_slots;
-    (void)scale_lut; (void)frag; (void)probe_scales; (void)sd; (void)questions; (void)segments;
-    (void)n_blocks; (void)n_sections; (void)theta; (void)out_score;
+    (void)scale_lut; (void)frag; (void)probe_scales; (void)sd; (void)row_weight;
+    (void)questions; (void)segments; (void)n_blocks; (void)n_sections; (void)theta;
+    (void)out_score; (void)out_hit;
 #endif
 }
 
@@ -583,8 +636,211 @@ __global__ void __launch_bounds__(LS_SCORE_THREADS, 1) prov_ls_score_kernel(
 #define LS_STAGE_STATS 3
 #define LS_STAGE_SCORE 4
 
-// The launcher (see `api.rs`): 0 ok, 1 when the device or the shape cannot run
-// it, or a negative stage-encoded cudaError (`-(stage · 1000 + err)`).
+// A launch's host tables — its questions, their 16-row blocks and the segments
+// of the sections it reads — in one allocation, and what they measure.
+struct LsHost {
+    unsigned char *bytes;
+    size_t size;
+    size_t q_bytes;
+    size_t seg_bytes;
+    int n_rows;
+    int n_blocks;
+    int nq_max;
+    int n_segments;
+    long long n_pool;
+};
+
+// The tables for `q_rows` against the sections `read` names (each segment's
+// section the index of its entry in `read`), every section of the pool
+// checked against `n_slots` and counted into `n_pool`. False when the shape
+// cannot run.
+static bool ls_host(const int *q_rows, int n_questions, const int *sec_slot, const int *sec_len,
+                    int n_sections, const int *read, int n_read, int seg_tokens, int n_slots,
+                    LsHost *h) {
+    *h = LsHost{};
+    for (int q = 0; q < n_questions; q++) {
+        if (q_rows[q] <= 0 || q_rows[q] > LS_NQ_MAX) {
+            return false;
+        }
+        h->n_rows += q_rows[q];
+        h->n_blocks += (q_rows[q] + 15) / 16;
+        h->nq_max = q_rows[q] > h->nq_max ? q_rows[q] : h->nq_max;
+    }
+    if (h->n_rows > LS_ROWS_MAX) {
+        return false;
+    }
+    for (int s = 0; s < n_sections; s++) {
+        if (sec_len[s] < 0 || sec_slot[s] < 0 || sec_slot[s] + sec_len[s] > n_slots) {
+            return false;
+        }
+        h->n_pool += sec_len[s];
+    }
+    for (int k = 0; k < n_read; k++) {
+        if (read[k] < 0 || read[k] >= n_sections) {
+            return false;
+        }
+        h->n_segments += (sec_len[read[k]] + seg_tokens - 1) / seg_tokens;
+    }
+    if (h->n_pool <= 0) {
+        return false;
+    }
+    h->q_bytes = (size_t)n_questions * sizeof(LsQuestion);
+    h->seg_bytes = (size_t)h->n_segments * sizeof(LsSegment);
+    const size_t rb_bytes = (size_t)2 * h->n_blocks * sizeof(int);
+    h->size = (h->q_bytes + h->seg_bytes + rb_bytes + 255) & ~(size_t)255;
+    h->bytes = new unsigned char[h->size];
+    LsQuestion *h_q = reinterpret_cast<LsQuestion *>(h->bytes);
+    LsSegment *h_seg = reinterpret_cast<LsSegment *>(h->bytes + h->q_bytes);
+    int *h_rb_row0 = reinterpret_cast<int *>(h->bytes + h->q_bytes + h->seg_bytes);
+    int *h_rb_rows = h_rb_row0 + h->n_blocks;
+    for (int q = 0, row = 0, b = 0; q < n_questions; q++) {
+        h_q[q] = LsQuestion{row, q_rows[q], b};
+        for (int r = 0; r < q_rows[q]; r += 16, b++) {
+            h_rb_row0[b] = row + r;
+            h_rb_rows[b] = (q_rows[q] - r) < 16 ? (q_rows[q] - r) : 16;
+        }
+        row += q_rows[q];
+    }
+    // A segment's CTA reads from a question's length and the filter's reach
+    // before its first column, and the filter's reach past its last.
+    const int lead = h->nq_max + LS_HALF;
+    for (int k = 0, g = 0; k < n_read; k++) {
+        const int a = sec_slot[read[k]];
+        const int e = a + sec_len[read[k]];
+        for (int s0 = a; s0 < e; s0 += seg_tokens, g++) {
+            const int s1 = (s0 + seg_tokens) < e ? (s0 + seg_tokens) : e;
+            const int y0 = (s0 - lead) > a ? (s0 - lead) : a;
+            const int y1 = (s1 + LS_HALF) < e ? (s1 + LS_HALF) : e;
+            h_seg[g] = LsSegment{k, a, e, y0, y1};
+        }
+    }
+    return true;
+}
+
+// Whether the device runs the kernels: sm_80 or later.
+static bool ls_device_ok() {
+    int dev = 0, major = 0;
+    return cudaGetDevice(&dev) == cudaSuccess &&
+           cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev) ==
+               cudaSuccess &&
+           major >= 8;
+}
+
+// The counting launcher (see `api.rs`): each row's spread over the pool into
+// `out_sd`, and `out_hit[row × n_sample + k]` 1 where the row reaches θ in
+// section `sample[k]`. 0 ok, 1 when the device or the shape cannot run it, or
+// a negative stage-encoded cudaError (`-(stage · 1000 + err)`).
+extern "C" int run_prov_lock_count(
+    const unsigned long long *page_ptr,
+    const unsigned long long *page_head,
+    const unsigned int *entry_page,
+    const unsigned int *entry_slots,
+    int n_slots,
+    const float *scale_lut,
+    const signed char *probe_rows,
+    int row_stride,
+    const float *probe_scales,
+    const int *q_rows,
+    int n_questions,
+    const int *sec_slot,
+    const int *sec_len,
+    int n_sections,
+    const int *sample,
+    int n_sample,
+    int seg_tokens,
+    int theta,
+    float *out_sd,
+    unsigned char *out_hit,
+    void *stream)
+{
+    if (page_ptr == nullptr || page_head == nullptr || entry_page == nullptr ||
+        entry_slots == nullptr || scale_lut == nullptr || probe_rows == nullptr ||
+        probe_scales == nullptr || q_rows == nullptr || sec_slot == nullptr ||
+        sec_len == nullptr || sample == nullptr || out_sd == nullptr || out_hit == nullptr ||
+        n_slots <= 0 || n_questions <= 0 || n_sections <= 0 || n_sample <= 0 ||
+        seg_tokens <= 0 || row_stride <= 0 || row_stride % 16 != 0 || theta <= 0 ||
+        !ls_device_ok()) {
+        return 1;
+    }
+    LsHost h;
+    if (!ls_host(q_rows, n_questions, sec_slot, sec_len, n_sections, sample, n_sample,
+                 seg_tokens, n_slots, &h)) {
+        return 1;
+    }
+
+    cudaStream_t s = (cudaStream_t)stream;
+    (void)cudaGetLastError();
+    static void *s_block = nullptr;
+    static size_t s_cap = 0;
+    static unsigned long long s_epoch = 0;
+    const size_t frag_bytes = (size_t)LS_LAYERS * h.n_blocks * V2_KSTEPS * 32 * sizeof(uint4);
+    const size_t stats_bytes =
+        ((size_t)LS_LAYERS * LS_STATS_CTAS * h.n_rows * sizeof(double2) + 255) & ~(size_t)255;
+    int stage = LS_STAGE_ALLOC;
+    cudaError_t err = grow_scratch(&s_block, &s_cap, &s_epoch, frag_bytes + stats_bytes + h.size);
+    uint4 *d_frag = nullptr;
+    double2 *d_part = nullptr;
+    unsigned char *d_host = nullptr;
+    if (err == cudaSuccess) {
+        d_frag = (uint4 *)s_block;
+        d_part = (double2 *)((char *)s_block + frag_bytes);
+        d_host = (unsigned char *)s_block + frag_bytes + stats_bytes;
+        stage = LS_STAGE_UPLOAD;
+        err = cudaMemcpyAsync(d_host, h.bytes, h.size, cudaMemcpyHostToDevice, s);
+    }
+    // A pageable copy returns once the source is staged.
+    delete[] h.bytes;
+    const LsQuestion *d_q = reinterpret_cast<const LsQuestion *>(d_host);
+    const LsSegment *d_seg = reinterpret_cast<const LsSegment *>(d_host + h.q_bytes);
+    const int *d_rb_row0 = reinterpret_cast<const int *>(d_host + h.q_bytes + h.seg_bytes);
+    const int *d_rb_rows = d_rb_row0 + h.n_blocks;
+    if (err == cudaSuccess) {
+        // Hits are marked, never cleared: every flag starts at 0.
+        err = cudaMemsetAsync(out_hit, 0, (size_t)h.n_rows * n_sample, s);
+    }
+    if (err == cudaSuccess) {
+        stage = LS_STAGE_STATS;
+        const size_t acc_rows = (size_t)h.n_rows * sizeof(double2);
+        err = cudaFuncSetAttribute(prov_ls_stats_kernel,
+                                   cudaFuncAttributeMaxDynamicSharedMemorySize, (int)acc_rows);
+        if (err == cudaSuccess) {
+            prov_ls_swizzle_kernel<<<256, 256, 0, s>>>(probe_rows, row_stride, d_rb_row0,
+                                                       d_rb_rows, h.n_blocks, d_frag);
+            const dim3 grid(LS_STATS_CTAS, LS_LAYERS);
+            prov_ls_stats_kernel<<<grid, LS_STATS_THREADS, acc_rows, s>>>(
+                page_ptr, page_head, entry_page, entry_slots, scale_lut, d_frag, probe_scales,
+                d_rb_row0, d_rb_rows, h.n_blocks, h.n_rows, n_slots, d_part);
+            const int n_entries = h.n_rows * LS_LAYERS;
+            prov_ls_spread_kernel<<<(n_entries + 255) / 256, 256, 0, s>>>(
+                d_part, h.n_rows, (double)h.n_pool, out_sd);
+            err = cudaGetLastError();
+        }
+    }
+    if (err == cudaSuccess && h.n_segments > 0) {
+        stage = LS_STAGE_SCORE;
+        const size_t dyn = LS_SCORE_DYN_BYTES(h.nq_max);
+        err = cudaFuncSetAttribute(prov_ls_score_kernel<true>,
+                                   cudaFuncAttributeMaxDynamicSharedMemorySize, (int)dyn);
+        if (err == cudaSuccess) {
+            const dim3 grid(h.n_segments, n_questions);
+            prov_ls_score_kernel<true><<<grid, LS_SCORE_THREADS, dyn, s>>>(
+                page_ptr, page_head, entry_page, entry_slots, n_slots, scale_lut, d_frag,
+                probe_scales, out_sd, nullptr, d_q, d_seg, h.n_blocks, n_sample, theta, nullptr,
+                out_hit);
+            err = cudaGetLastError();
+        }
+    }
+    // A refused attribute or launch leaves its error on the thread; read it
+    // here, where it is reported, so the next launch on the stream is not
+    // blamed for it.
+    (void)cudaGetLastError();
+    return err == cudaSuccess ? 0 : -(stage * 1000 + (int)err);
+}
+
+// The scoring launcher (see `api.rs`): each question's largest weighted run
+// sum in each section under the spreads `sd` and the row weights
+// `row_weight`. 0 ok, 1 when the device or the shape cannot run it, or a
+// negative stage-encoded cudaError (`-(stage · 1000 + err)`).
 extern "C" int run_prov_lock_score(
     const unsigned long long *page_ptr,
     const unsigned long long *page_head,
@@ -602,80 +858,29 @@ extern "C" int run_prov_lock_score(
     int n_sections,
     int seg_tokens,
     int theta,
-    float *out_sd,
+    const float *sd,
+    const float *row_weight,
     unsigned int *out_score,
     void *stream)
 {
     if (page_ptr == nullptr || page_head == nullptr || entry_page == nullptr ||
         entry_slots == nullptr || scale_lut == nullptr || probe_rows == nullptr ||
         probe_scales == nullptr || q_rows == nullptr || sec_slot == nullptr ||
-        sec_len == nullptr || out_sd == nullptr || out_score == nullptr || n_slots <= 0 ||
-        n_questions <= 0 || n_sections <= 0 || seg_tokens <= 0 || row_stride <= 0 ||
-        row_stride % 16 != 0 || theta <= 0) {
+        sec_len == nullptr || sd == nullptr || row_weight == nullptr || out_score == nullptr ||
+        n_slots <= 0 || n_questions <= 0 || n_sections <= 0 || seg_tokens <= 0 ||
+        row_stride <= 0 || row_stride % 16 != 0 || theta <= 0 || !ls_device_ok()) {
         return 1;
     }
-    int dev = 0, major = 0;
-    if (cudaGetDevice(&dev) != cudaSuccess ||
-        cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev) != cudaSuccess ||
-        major < 8) {
+    int *every = new int[n_sections];
+    for (int k = 0; k < n_sections; k++) {
+        every[k] = k;
+    }
+    LsHost h;
+    const bool ok = ls_host(q_rows, n_questions, sec_slot, sec_len, n_sections, every,
+                            n_sections, seg_tokens, n_slots, &h);
+    delete[] every;
+    if (!ok) {
         return 1;
-    }
-
-    // The host tables: questions and their 16-row blocks, then segments.
-    int n_rows = 0, n_blocks = 0, nq_max = 0;
-    for (int q = 0; q < n_questions; q++) {
-        if (q_rows[q] <= 0 || q_rows[q] > LS_NQ_MAX) {
-            return 1;
-        }
-        n_rows += q_rows[q];
-        n_blocks += (q_rows[q] + 15) / 16;
-        nq_max = q_rows[q] > nq_max ? q_rows[q] : nq_max;
-    }
-    if (n_rows > LS_ROWS_MAX) {
-        return 1;
-    }
-    long long n_pool = 0;
-    int n_segments = 0;
-    for (int s = 0; s < n_sections; s++) {
-        if (sec_len[s] < 0 || sec_slot[s] < 0 || sec_slot[s] + sec_len[s] > n_slots) {
-            return 1;
-        }
-        n_pool += sec_len[s];
-        n_segments += (sec_len[s] + seg_tokens - 1) / seg_tokens;
-    }
-    if (n_pool <= 0) {
-        return 1;
-    }
-    const size_t q_bytes = (size_t)n_questions * sizeof(LsQuestion);
-    const size_t seg_bytes = (size_t)n_segments * sizeof(LsSegment);
-    const size_t rb_bytes = (size_t)2 * n_blocks * sizeof(int);
-    size_t host_bytes = q_bytes + seg_bytes + rb_bytes;
-    host_bytes = (host_bytes + 255) & ~(size_t)255;
-    unsigned char *host = new unsigned char[host_bytes];
-    LsQuestion *h_q = reinterpret_cast<LsQuestion *>(host);
-    LsSegment *h_seg = reinterpret_cast<LsSegment *>(host + q_bytes);
-    int *h_rb_row0 = reinterpret_cast<int *>(host + q_bytes + seg_bytes);
-    int *h_rb_rows = h_rb_row0 + n_blocks;
-    for (int q = 0, row = 0, b = 0; q < n_questions; q++) {
-        h_q[q] = LsQuestion{row, q_rows[q], b};
-        for (int r = 0; r < q_rows[q]; r += 16, b++) {
-            h_rb_row0[b] = row + r;
-            h_rb_rows[b] = (q_rows[q] - r) < 16 ? (q_rows[q] - r) : 16;
-        }
-        row += q_rows[q];
-    }
-    // A segment's CTA reads from a question's length and the filter's reach
-    // before its first column, and the filter's reach past its last.
-    const int lead = nq_max + LS_HALF;
-    for (int s = 0, g = 0; s < n_sections; s++) {
-        const int a = sec_slot[s];
-        const int e = a + sec_len[s];
-        for (int s0 = a; s0 < e; s0 += seg_tokens, g++) {
-            const int s1 = (s0 + seg_tokens) < e ? (s0 + seg_tokens) : e;
-            const int y0 = (s0 - lead) > a ? (s0 - lead) : a;
-            const int y1 = (s1 + LS_HALF) < e ? (s1 + LS_HALF) : e;
-            h_seg[g] = LsSegment{s, a, e, y0, y1};
-        }
     }
 
     cudaStream_t s = (cudaStream_t)stream;
@@ -683,65 +888,44 @@ extern "C" int run_prov_lock_score(
     static void *s_block = nullptr;
     static size_t s_cap = 0;
     static unsigned long long s_epoch = 0;
-    const size_t frag_bytes = (size_t)LS_LAYERS * n_blocks * V2_KSTEPS * 32 * sizeof(uint4);
-    const size_t stats_bytes =
-        ((size_t)LS_LAYERS * LS_STATS_CTAS * n_rows * sizeof(double2) + 255) & ~(size_t)255;
+    const size_t frag_bytes = (size_t)LS_LAYERS * h.n_blocks * V2_KSTEPS * 32 * sizeof(uint4);
     int stage = LS_STAGE_ALLOC;
-    cudaError_t err = grow_scratch(&s_block, &s_cap, &s_epoch, frag_bytes + stats_bytes + host_bytes);
+    cudaError_t err = grow_scratch(&s_block, &s_cap, &s_epoch, frag_bytes + h.size);
     uint4 *d_frag = nullptr;
-    double2 *d_part = nullptr;
     unsigned char *d_host = nullptr;
     if (err == cudaSuccess) {
         d_frag = (uint4 *)s_block;
-        d_part = (double2 *)((char *)s_block + frag_bytes);
-        d_host = (unsigned char *)s_block + frag_bytes + stats_bytes;
+        d_host = (unsigned char *)s_block + frag_bytes;
         stage = LS_STAGE_UPLOAD;
-        err = cudaMemcpyAsync(d_host, host, host_bytes, cudaMemcpyHostToDevice, s);
+        err = cudaMemcpyAsync(d_host, h.bytes, h.size, cudaMemcpyHostToDevice, s);
     }
     // A pageable copy returns once the source is staged.
-    delete[] host;
+    delete[] h.bytes;
     const LsQuestion *d_q = reinterpret_cast<const LsQuestion *>(d_host);
-    const LsSegment *d_seg = reinterpret_cast<const LsSegment *>(d_host + q_bytes);
-    const int *d_rb_row0 = reinterpret_cast<const int *>(d_host + q_bytes + seg_bytes);
-    const int *d_rb_rows = d_rb_row0 + n_blocks;
+    const LsSegment *d_seg = reinterpret_cast<const LsSegment *>(d_host + h.q_bytes);
+    const int *d_rb_row0 = reinterpret_cast<const int *>(d_host + h.q_bytes + h.seg_bytes);
+    const int *d_rb_rows = d_rb_row0 + h.n_blocks;
     if (err == cudaSuccess) {
-        err = cudaMemsetAsync(out_score, 0, (size_t)n_questions * n_sections * sizeof(unsigned int),
-                              s);
-    }
-    if (err == cudaSuccess) {
-        stage = LS_STAGE_STATS;
-        const size_t acc_rows = (size_t)n_rows * sizeof(double2);
-        err = cudaFuncSetAttribute(prov_ls_stats_kernel,
-                                   cudaFuncAttributeMaxDynamicSharedMemorySize, (int)acc_rows);
-        if (err == cudaSuccess) {
-            prov_ls_swizzle_kernel<<<256, 256, 0, s>>>(probe_rows, row_stride, d_rb_row0,
-                                                       d_rb_rows, n_blocks, d_frag);
-            const dim3 grid(LS_STATS_CTAS, LS_LAYERS);
-            prov_ls_stats_kernel<<<grid, LS_STATS_THREADS, acc_rows, s>>>(
-                page_ptr, page_head, entry_page, entry_slots, scale_lut, d_frag, probe_scales,
-                d_rb_row0, d_rb_rows, n_blocks, n_rows, n_slots, d_part);
-            const int n_entries = n_rows * LS_LAYERS;
-            prov_ls_spread_kernel<<<(n_entries + 255) / 256, 256, 0, s>>>(
-                d_part, n_rows, (double)n_pool, out_sd);
-            err = cudaGetLastError();
-        }
+        // A section no run reaches keeps 0: the scores are maxima over CTAs.
+        err = cudaMemsetAsync(out_score, 0,
+                              (size_t)n_questions * n_sections * sizeof(unsigned int), s);
     }
     if (err == cudaSuccess) {
         stage = LS_STAGE_SCORE;
-        const size_t dyn = LS_SCORE_DYN_BYTES(nq_max);
-        err = cudaFuncSetAttribute(prov_ls_score_kernel,
+        const size_t dyn = LS_SCORE_DYN_BYTES(h.nq_max);
+        err = cudaFuncSetAttribute(prov_ls_score_kernel<false>,
                                    cudaFuncAttributeMaxDynamicSharedMemorySize, (int)dyn);
         if (err == cudaSuccess) {
-            const dim3 grid(n_segments, n_questions);
-            prov_ls_score_kernel<<<grid, LS_SCORE_THREADS, dyn, s>>>(
+            prov_ls_swizzle_kernel<<<256, 256, 0, s>>>(probe_rows, row_stride, d_rb_row0,
+                                                       d_rb_rows, h.n_blocks, d_frag);
+            const dim3 grid(h.n_segments, n_questions);
+            prov_ls_score_kernel<false><<<grid, LS_SCORE_THREADS, dyn, s>>>(
                 page_ptr, page_head, entry_page, entry_slots, n_slots, scale_lut, d_frag,
-                probe_scales, out_sd, d_q, d_seg, n_blocks, n_sections, theta, out_score);
+                probe_scales, sd, row_weight, d_q, d_seg, h.n_blocks, n_sections, theta,
+                out_score, nullptr);
             err = cudaGetLastError();
         }
     }
-    // A refused attribute or launch leaves its error on the thread; read it
-    // here, where it is reported, so the next launch on the stream is not
-    // blamed for it.
     (void)cudaGetLastError();
     return err == cudaSuccess ? 0 : -(stage * 1000 + (int)err);
 }

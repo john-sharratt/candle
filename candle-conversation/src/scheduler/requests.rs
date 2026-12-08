@@ -305,13 +305,14 @@ pub(crate) enum SchedulerRequest {
 
     /// Score `rows` — questions of `q_rows` rows each — against every turn of
     /// `pool` by the phase lock ([`GalleryArena::lock_scores`]) with runs at
-    /// `theta` levels, the pool made resident whole. The error crosses the
-    /// thread as its text.
+    /// `theta` levels and common rows weighed down at `beta`, the pool made
+    /// resident whole. The error crosses the thread as its text.
     ArenaLockScore {
         pool: Vec<HeldLockTurn>,
         rows: Vec<ProbeRows>,
         q_rows: Vec<usize>,
         theta: i32,
+        beta: f64,
         response_tx: Sender<Result<LockScores, String>>,
     },
 

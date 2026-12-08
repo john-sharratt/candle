@@ -29,6 +29,7 @@ pub mod fixtures;
 pub mod gpu_capture;
 pub mod gpu_probe;
 pub mod lock_score;
+pub mod lock_weights;
 pub mod locks_ref;
 pub mod models;
 pub mod params;

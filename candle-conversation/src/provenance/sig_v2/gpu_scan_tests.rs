@@ -8,12 +8,13 @@ use candle::cuda_backend::cudarc::driver::{CudaSlice, DevicePtr, DevicePtrMut};
 use candle::cuda_backend::{stream_alloc, stream_memcpy_stod};
 use candle::Device;
 use candle_kernels::provenance::{
-    run_bdp_v2_heads, run_bdp_v2_scan, run_prov_lock_score, BdpStats,
+    run_bdp_v2_heads, run_bdp_v2_scan, run_prov_lock_count, run_prov_lock_score, BdpStats,
 };
 
 use super::capture::sign_token;
 use super::dot::{reverse_logit, scaled};
-use super::lock_score::{section_score, RowStats, THETA};
+use super::lock_score::{row_hits, section_locks, section_score, RowStats, THETA};
+use super::lock_weights::{hit_counts, row_weights};
 use super::models::qwen4exp;
 use super::probe::{live_rows, stored_rows, ProbeRows};
 use super::record::{SigRecord, LEVELS_AT, SIGNS_AT};
@@ -457,7 +458,9 @@ fn records(params: &SigParams, seed: usize, n: usize) -> Vec<SigRecord> {
 }
 
 /// **The fused lock score matches the reference exactly**, given the spreads
-/// it measured, and its spreads match the reference's to f32 rounding.
+/// it measured and the row weights its hits give at β 1; its spreads match
+/// the reference's to f32 rounding, and each row's hits are the sections
+/// (the whole pool its sample) where the reference's locks reach θ in it.
 ///
 /// Two questions (20 and 12 tokens, their rows the stored signatures of their
 /// own records) against four sections:
@@ -539,9 +542,13 @@ fn the_fused_lock_score_matches_the_reference() {
     let d_rows = stream_memcpy_stod(&stream, &probe_bytes).unwrap();
     let d_scales = stream_memcpy_stod(&stream, &probe_scales).unwrap();
 
-    let launch = |seg_tokens: i32| -> (Vec<f32>, Vec<u32>) {
-        // SAFETY: both outputs are written whole by the launch.
+    // The sample is the whole pool: every section's hits are counted.
+    let sample: Vec<i32> = (0..sections.len() as i32).collect();
+    let q_rows_us: Vec<usize> = q_rows.iter().map(|&n| n as usize).collect();
+    let launch = |seg_tokens: i32| -> (Vec<f32>, Vec<u32>, Vec<f32>, Vec<u32>) {
+        // SAFETY: every output is written whole by the launch that fills it.
         let mut d_sd = unsafe { stream_alloc::<f32>(&stream, rows.len() * LAYERS) }.unwrap();
+        let mut d_hit = unsafe { stream_alloc::<u8>(&stream, rows.len() * sample.len()) }.unwrap();
         let mut d_score =
             unsafe { stream_alloc::<u32>(&stream, questions.len() * sections.len()) }.unwrap();
         {
@@ -553,7 +560,50 @@ fn the_fused_lock_score_matches_the_reference() {
             let (p_rows, _f) = d_rows.device_ptr(&stream);
             let (p_scales, _g) = d_scales.device_ptr(&stream);
             let (p_sd, _h) = d_sd.device_ptr_mut(&stream);
-            let (p_score, _i) = d_score.device_ptr_mut(&stream);
+            let (p_hit, _i) = d_hit.device_ptr_mut(&stream);
+            // SAFETY: every array is sized as the launcher's contract states.
+            let rc = unsafe {
+                run_prov_lock_count(
+                    p_page_ptr as *const u64,
+                    p_page_head as *const u64,
+                    p_entry_page as *const u32,
+                    p_entry_slots as *const u32,
+                    (n_entries * PAGE) as i32,
+                    p_lut as *const f32,
+                    p_rows as *const i8,
+                    ROW as i32,
+                    p_scales as *const f32,
+                    q_rows.as_ptr(),
+                    q_rows.len() as i32,
+                    sec_slot.as_ptr(),
+                    sec_len.as_ptr(),
+                    sections.len() as i32,
+                    sample.as_ptr(),
+                    sample.len() as i32,
+                    seg_tokens,
+                    THETA,
+                    p_sd as *mut f32,
+                    p_hit as *mut u8,
+                    stream.cu_stream() as *mut c_void,
+                )
+            };
+            assert_eq!(rc, 0, "count launch, segments of {seg_tokens}");
+            stream.synchronize().unwrap();
+        }
+        let counts = hit_counts(&stream.memcpy_dtov(&d_hit).unwrap(), sample.len());
+        let weights = row_weights(&counts, &q_rows_us, 1.0);
+        let d_weight = stream_memcpy_stod(&stream, &weights).unwrap();
+        {
+            let (p_page_ptr, _a) = d_page_ptr.device_ptr(&stream);
+            let (p_page_head, _b) = d_page_head.device_ptr(&stream);
+            let (p_entry_page, _c) = d_entry_page.device_ptr(&stream);
+            let (p_entry_slots, _d) = d_entry_slots.device_ptr(&stream);
+            let (p_lut, _e) = d_lut.device_ptr(&stream);
+            let (p_rows, _f) = d_rows.device_ptr(&stream);
+            let (p_scales, _g) = d_scales.device_ptr(&stream);
+            let (p_sd, _h) = d_sd.device_ptr(&stream);
+            let (p_weight, _i) = d_weight.device_ptr(&stream);
+            let (p_score, _j) = d_score.device_ptr_mut(&stream);
             // SAFETY: every array is sized as the launcher's contract states.
             let rc = unsafe {
                 run_prov_lock_score(
@@ -573,22 +623,26 @@ fn the_fused_lock_score_matches_the_reference() {
                     sections.len() as i32,
                     seg_tokens,
                     THETA,
-                    p_sd as *mut f32,
+                    p_sd as *const f32,
+                    p_weight as *const f32,
                     p_score as *mut u32,
                     stream.cu_stream() as *mut c_void,
                 )
             };
-            assert_eq!(rc, 0, "launch, segments of {seg_tokens}");
+            assert_eq!(rc, 0, "score launch, segments of {seg_tokens}");
             stream.synchronize().unwrap();
         }
         (
             stream.memcpy_dtov(&d_sd).unwrap(),
+            counts,
+            weights,
             stream.memcpy_dtov(&d_score).unwrap(),
         )
     };
-    let (sd, score) = launch(64);
-    let (sd_wide, score_wide) = launch(1024);
+    let (sd, counts, weights, score) = launch(64);
+    let (sd_wide, counts_wide, _, score_wide) = launch(1024);
     assert_eq!(sd, sd_wide, "spreads, whatever the segments");
+    assert_eq!(counts, counts_wide, "hits, whatever the segments");
     assert_eq!(score, score_wide, "scores, whatever the segments");
 
     // Each question's readings against each section, `[layer][t][i]`.
@@ -626,12 +680,26 @@ fn the_fused_lock_score_matches_the_reference() {
                 );
             }
         }
+        // The hits: the sections where the summed locks reach θ in a row.
+        let mut hits = vec![0u32; q.len()];
+        for m in &maps {
+            let locks = section_locks(
+                [&m[0], &m[1], &m[2]],
+                q.len(),
+                [&got_sd[0], &got_sd[1], &got_sd[2]],
+            );
+            for (h, hit) in hits.iter_mut().zip(row_hits(&locks, q.len(), THETA)) {
+                *h += u32::from(hit);
+            }
+        }
+        assert_eq!(&counts[row0..row0 + q.len()], &hits[..], "question {qi}");
         for (s, m) in maps.iter().enumerate() {
             let want = section_score(
                 [&m[0], &m[1], &m[2]],
                 q.len(),
                 [&got_sd[0], &got_sd[1], &got_sd[2]],
                 THETA,
+                &weights[row0..row0 + q.len()],
             );
             assert_eq!(
                 score[qi * sections.len() + s],

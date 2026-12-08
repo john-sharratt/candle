@@ -313,15 +313,19 @@ The question window is fixed for the turn, so a file's locks are read **once per
 
 ### 5.6 The kernel
 
-`prov_lock_score.cu` (`run_prov_lock_score`), one launch for a batch of questions against the
-pool, its score exactly `sig_v2::lock_score`'s given the same spreads:
+`prov_lock_score.cu`, two launches for a batch of questions against the pool, the score exactly
+`sig_v2::lock_score`'s given the same spreads and row weights. `run_prov_lock_count` runs the
+statistics and counts each row's hits over a sample of the pool (§5.7); the host turns the hits
+into weights; `run_prov_lock_score` scores every section under the spreads and the weights:
 1. **Statistics** (`prov_ls_stats_kernel`): every question row's readings over every pool token,
    at each layer, summed — INT8 MMA on the scan's chunk machinery (`bdp_v2_chunk.cuh`), f32 within
    a warp, f64 past it, in an order the shape alone fixes (a fixed grid of CTAs, each warp's sums
    added in order), so a launch's spreads are the same every time. `prov_ls_spread_kernel` turns
    the sums into `σ_l(i)`.
-2. **Score** (`prov_ls_score_kernel`): a CTA per (question, segment of up to 1,024 columns of a
-   section), reading its segment in chunks of 128 tokens, 122 filtered columns each:
+2. **Hits** (`prov_ls_score_kernel<true>`): the score pass below over the sample's sections only,
+   marking each row that reaches θ at any pair instead of following runs.
+3. **Score** (`prov_ls_score_kernel<false>`): a CTA per (question, segment of up to 1,024 columns
+   of a section), reading its segment in chunks of 128 tokens, 122 filtered columns each:
    - each layer's levels from the MMA into shared memory, filtered, added to the layers before
      it. Every layer is read for every chunk: a pair below θ after one layer can still reach it
      with the next;
@@ -342,6 +346,34 @@ of 13,312 section scores equal to the reference's (`provenance_gates lock-score-
 weakest-layer score took 43 ms, because most chunks stopped after L15. In the three-phase harness
 phase 1 takes 0.7 s with the pool's layout and copy, against 32.4 s for the same reading on the
 host, and gives the same shortlists.
+
+### 5.7 Common rows weigh less
+
+A deep miss — an answer file thousands of files down the lock's ranking — is a file whose run is
+outscored, not one that fails to lock (§10.1): every one of the battery's misses locks somewhere.
+What outscores it is a run over the question's framing, the words every question shares ("in the
+candle-conversation crate", "which source files call it outside of tests"), which phrases in
+docs and comments across the knowledge base echo in order. The identifier the question turns on
+is a few tokens, so its run is short.
+
+So each question row is weighted by how common its lock is, and the weight moves what a run adds,
+never whether a pair joins one:
+- **The count.** Over a fixed sample of the pool — `LOCK_SAMPLE` (512) sections spread evenly by
+  index, `sig_v2::lock_weights::sample_sections` — the sections in which the row reaches θ at any
+  pair. Commonness is a property of the row in its question, so a sample measures it: a framing
+  row locks in many of the 512, a distinctive one in few or none. The count launch costs the
+  statistics pass and 2% of a score pass.
+- **The weight.** `(count + 1)^(−β)`, divided by its mean over the question's rows the filter
+  reaches (`row_weights`), so the rows average 1: a run over every row adds what it did
+  unweighted, a run over framing adds less, a run over the identifier more. β = 0 is the
+  unweighted lock exactly.
+- **Gate unweighted, sum weighted.** A pair joins a run at θ on its unweighted value, and adds
+  `round(value · weight)` (`ls_weighted`, `lock_score::weighted`). Weighting before the gate would
+  split a genuine run at every common token in it, and let noise on a rare row cross θ.
+
+The weight is the row's alone, the same at every layer: a per-layer weight needs the layers'
+filtered values held apart in shared memory, a third `[rows][129]` plane the score pass has no
+room for (§5.6).
 
 ## 6. Phase 2b: reverse attention
 
