@@ -33,11 +33,11 @@ pub const LEVEL: f32 = 1024.0;
 /// A level's magnitude, at most.
 pub const LEVEL_MAX: i32 = 1 << 19;
 
-/// A run's threshold on the layers' summed `D − A`: 1 standard deviation of
-/// the mean over the filter's 7 pairs, `7 · 1 ·` [`LEVEL`] — the phase-1
-/// reading the three-phase pipeline is measured with
-/// (`docs/provenance_selection_v2.md` §5.4).
-pub const THETA: i32 = 7 * 1024;
+/// A run's threshold on the layers' summed `D − A`: 2 standard deviations of
+/// the mean over the filter's 7 pairs, `7 · 2 ·` [`LEVEL`] — the best of the
+/// sweep over 0.5–5.7 on the tuning questions
+/// (`docs/provenance_selection_v2.md` §5.4, §10.1).
+pub const THETA: i32 = 7 * 2 * 1024;
 
 /// One question row's readings over a pool, summed for its mean and spread.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]

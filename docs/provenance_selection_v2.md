@@ -282,8 +282,11 @@ so does plain smoothness. Only an ordered run survives.
 
 - **The layers added**: `w = f_15 + f_43 + f_47`. A lock held on every layer counts three times;
   one held on a single layer still counts.
-- **A run** is consecutive pairs along one diagonal with `w ≥ θ`, **θ = 1 standard deviation**
-  of the 7-pair mean, `7 · 1 · 1024` in levels.
+- **A run** is consecutive pairs along one diagonal with `w ≥ θ`, **θ = 2 standard deviations**
+  of the 7-pair mean, `7 · 2 · 1024` in levels. The sweep of §10.1 chose it among 0.5, 0.7, 1,
+  1.4, 2, 2.9, 4 and 5.7 on the tuning questions: below 2 weak agreement adds up into noise, and
+  above it too few sections clear θ to fill the shortlist (4 places 32 of the battery's 128, 5.7
+  places 8).
 - **A section's score is its largest run sum**; a file takes its best section. Phase 1 keeps each
   question's **100** best files.
 
@@ -769,15 +772,19 @@ its raw Q and K bands at the signed layers, the prefilled turn's tokens. Each na
 files.
 
 **The production formulas** (`provenance::three_phase`, one constant each). They started from
-hit maps §7.7–§7.8; the sweep of §10.1 on the 102 tuning questions moved them to what is below,
-which on the held-out battery placed an answer file for 42 of 128 questions against 33 at the
-starting point (shortlist 100, ×4 over all three layers, τ 1, ×8 averaged over every token) while
-phases 2 and 3 read half the sections (171 a question against 345):
+hit maps §7.7–§7.8; the sweep of §10.1 on the 102 tuning questions moved them to what is below.
+Swept with each question bare and read by the last 64 tokens of its user half (§3.1), with a
+shortlist of 150 read so that any shorter one is a prefix, they placed an answer file for 49 of
+the 102 and, on the held-out battery, for 54 of 128, against 40 under the settings before them
+(θ 1, `lse ×4`, τ 0.5), while phases 2 and 3 read 167 sections a question against 180.
+Calibration questions locked beside each section's content (§5.2) cost placements under every
+setting (23 of 128 at production's) and stay off. A probe run again on the same settings moves by
+about three placements, so a difference of one or two between neighbouring settings is noise.
 
 | Phase | Formula |
 |---|---|
-| 1 | the lock (§5.4) over the content alone, sum θ 1; a file its best section; the best **50** files a question |
-| 2 | reverse attention (§6), `lse ×4`, the question's keys' densities averaged, a file its best section, **L47's heads** averaged, z across the shortlist, **cut at τ 0.5** |
+| 1 | the lock (§5.4) over the content alone, sum **θ 2**; a file its best section; the best **50** files a question |
+| 2 | reverse attention (§6), **`lse ×8`**, the question's keys' densities averaged, a file its best section, **L47's heads** averaged, z across the shortlist, **cut at τ 0.25** |
 | 3 | forward attention (§6.6, §9.11) over the survivors, `per-key ×2` on L43's Q2_K keys, **the mean of the question's 8 largest tokens**; files placed in that order into **57,344 tokens**, a file too large for what remains passed over |
 
 **Live selection is these three phases** (`provenance::three_phase::run`, the selection probe's

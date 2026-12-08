@@ -3,8 +3,9 @@
 //! [`super::dump::QuestionDump`] holds, so the daemon's answer and an offline
 //! evaluation of the same data are one computation. The constants are the
 //! sweep's best on the tuning questions (§10.1: 102 questions none of the
-//! battery's 128 asks), which on the held-out 128 placed an answer file for 42
-//! against 33 at the measured starting point while reading half the sections.
+//! battery's 128 asks), each question read by the last tokens of its user
+//! half and phase 1 at its θ of 2: 49 of the 102, and on the held-out 128 an
+//! answer file placed for 54 against 40 under the settings before it.
 //!
 //! 1. **Shortlist**: a file's lock is its best section's; the best
 //!    [`SHORTLIST`] files, a tie by file order.
@@ -24,12 +25,12 @@ use super::readings::{aggregate, token_values, Agg, Kind};
 
 /// Files phase 1 keeps a question.
 pub const SHORTLIST: usize = 50;
-/// Phase 2's temperature, ×4 (an index into [`TEMPS`]).
-pub const REVERSE_TEMP: usize = 2;
+/// Phase 2's temperature, ×8 (an index into [`TEMPS`]).
+pub const REVERSE_TEMP: usize = 3;
 /// The signed layers phase 2 averages over: L47 alone.
 pub const REVERSE_LAYERS: [usize; 1] = [2];
 /// Phase 2's cut, in standard deviations across the shortlist.
-pub const CUT_TAU: f32 = 0.5;
+pub const CUT_TAU: f32 = 0.25;
 /// Phase 3's temperature, ×2 (an index into [`TEMPS`]).
 pub const FORWARD_TEMP: usize = 1;
 /// Phase 3's signed layer, L43 (an index into the signed layers): the one the
@@ -175,21 +176,21 @@ mod tests {
     }
 
     /// **A density is the lse less ln tokens, over the temperature**: lse 3
-    /// over 4 tokens at ×4 is (3 − ln 4) / 4.
+    /// over 4 tokens at ×8 is (3 − ln 4) / 8.
     #[test]
     fn a_density_is_free_of_length_and_temperature() {
         let d = densities(&section(2, 3.0, 4), REVERSE_TEMP, 0);
-        assert_eq!(d, vec![(3.0 - 4f32.ln()) / 4.0; 2]);
+        assert_eq!(d, vec![(3.0 - 4f32.ln()) / 8.0; 2]);
     }
 
     /// **A file's reverse score is its best section's**: sections of lse 1
-    /// and 5 over 1 token each read (5 − 0) / 4 at ×4.
+    /// and 5 over 1 token each read (5 − 0) / 8 at ×8.
     #[test]
     fn a_files_reverse_score_is_its_best_sections() {
         let (a, b) = (section(3, 1.0, 1), section(3, 5.0, 1));
         assert_eq!(
             reverse_scores(&[vec![&a, &b]], REVERSE_TEMP, &[0]),
-            vec![1.25]
+            vec![0.625]
         );
         assert_eq!(
             reverse_scores(&[Vec::new()], REVERSE_TEMP, &[0]),
@@ -198,7 +199,7 @@ mod tests {
     }
 
     /// **Standardised scores and the cut**: 1, 2, 3, 6 have mean 3 and spread
-    /// √3.5; only 6 is a standard deviation above.
+    /// √3.5; only 6 stands above the mean, and 3 at it falls short of the cut.
     #[test]
     fn the_cut_keeps_what_stands_a_spread_above() {
         let z = standardised(&[1.0, 2.0, 3.0, 6.0]);

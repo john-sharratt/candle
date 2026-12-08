@@ -14,7 +14,8 @@ use candle_conversation::provenance::three_phase::attn::{Attn, TEMPS};
 use candle_conversation::provenance::three_phase::dials::Dials;
 use candle_conversation::provenance::three_phase::dump::{Dump, QuestionDump};
 use candle_conversation::provenance::three_phase::formulas::{
-    best_first, file_locks, fill, standardised, BUDGET, CUT_TAU, FORWARD_TEMP,
+    best_first, file_locks, fill, standardised, BUDGET, CUT_TAU, FORWARD_TEMP, REVERSE_LAYERS,
+    REVERSE_TEMP,
 };
 use candle_conversation::provenance::three_phase::place::{by_file, file_tokens, place, Placement};
 use candle_conversation::provenance::three_phase::readings::{aggregate, standardise_tokens, Kind};
@@ -263,7 +264,10 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
             );
         }
     }
-    println!("(production cuts at τ {CUT_TAU} on lse x4 mean all)");
+    println!(
+        "(production cuts at τ {CUT_TAU} on lse x{} mean {:?})",
+        TEMPS[REVERSE_TEMP], REVERSE_LAYERS
+    );
 
     // Phase 3: every forward reading over the files production's cut keeps.
     struct Order {
