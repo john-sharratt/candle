@@ -95,7 +95,8 @@ fn prepare(dump: &Dump, q: &QuestionDump, n: usize, all_tokens: &[usize]) -> Pre
     let reverse_map = by_file(dump, &q.reverse);
     // The shortlist as far as the probe read it: a file past what it read
     // holds no phase-2 data.
-    let files: Vec<u32> = shortlist(dump, &q.locks, n)
+    let weight = Dials::production().exact_weight;
+    let files: Vec<u32> = shortlist(dump, &q.locks, &q.exact, weight, n)
         .into_iter()
         .take_while(|f| reverse_map.contains_key(f))
         .collect();

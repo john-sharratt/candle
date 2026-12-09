@@ -42,6 +42,9 @@ pub fn requested_dials(req: &SelectionProbeReq) -> Dials {
     if let Some(v) = req.lock_reserve {
         d.lock_reserve = v;
     }
+    if let Some(v) = req.exact_weight {
+        d.exact_weight = v;
+    }
     d
 }
 
@@ -76,6 +79,7 @@ impl ZendSession {
                         capture_ms: t.capture_ms,
                         pool_ms: t.pool_ms,
                         lock_ms: t.lock_ms,
+                        exact_ms: t.exact_ms,
                         reverse_ms: t.reverse_ms,
                         forward_ms: t.forward_ms,
                         forward_keys_ms: t.forward_keys_ms,
@@ -106,7 +110,8 @@ mod tests {
     #[test]
     fn a_request_replaces_only_the_settings_it_names() {
         let req: SelectionProbeReq = serde_json::from_str(
-            r#"{"questions": [], "cut_tau": 0.5, "forward_top": 3, "lock_reserve": 4}"#,
+            r#"{"questions": [], "cut_tau": 0.5, "forward_top": 3, "lock_reserve": 4,
+                "exact_weight": 0}"#,
         )
         .unwrap();
         let d = requested_dials(&req);
@@ -114,6 +119,7 @@ mod tests {
         assert_eq!(d.cut_tau, 0.5);
         assert_eq!(d.forward_agg, Agg::Top(3));
         assert_eq!(d.lock_reserve, 4);
+        assert_eq!(d.exact_weight, 0.0);
         assert_eq!(
             (d.shortlist, d.reverse_temp, d.forward_temp, d.budget),
             (p.shortlist, p.reverse_temp, p.forward_temp, p.budget)

@@ -35,12 +35,13 @@ pub(super) fn window_blocks(window: &Range<usize>, chunk: usize) -> (Range<usize
 impl Scheduler {
     /// Choose the knowledge base of `policy`'s target for the question of the
     /// view `view_id`'s turn, which begins at block `turn_start` with a user
-    /// half of `user_half` tokens.
+    /// half of `user_half` tokens; `turn_tokens` are the turn's prefill.
     pub(super) fn choose_first_reading_files(
         &self,
         view_id: SequenceId,
         turn_start: usize,
         user_half: usize,
+        turn_tokens: &[u32],
         policy: &ReprojectionPolicy,
     ) -> Result<FilesChoice, ConversationError> {
         let fail = |m: String| ConversationError::Other(format!("first reading: {m}"));
@@ -73,8 +74,17 @@ impl Scheduler {
             policy.substrate.update(|s| s.files_choose(target, &[]));
             return Ok(FilesChoice::default());
         }
-        let captured =
-            Captured::of(&rows, &q, &k, params, skip..end).map_err(ConversationError::Model)?;
+        // The question's token ids: the turn's prefill from the window's
+        // first token, one for each token read.
+        let ids_at = window.start..window.start + (end - skip);
+        let ids = turn_tokens.get(ids_at.clone()).ok_or_else(|| {
+            fail(format!(
+                "the question's tokens {ids_at:?} run past the turn's {}",
+                turn_tokens.len()
+            ))
+        })?;
+        let captured = Captured::of(&rows, &q, &k, params, skip..end, ids)
+            .map_err(ConversationError::Model)?;
         policy
             .substrate
             .choose_files(schema, target, captured, params, arena)

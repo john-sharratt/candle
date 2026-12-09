@@ -13,6 +13,9 @@
 //! - [`card`]: what phase 3 on the card answers, read as summaries;
 //! - [`readings`]: the ways a pool of runs is read from its summaries;
 //! - [`formulas`]: the production formulas, one constant each;
+//! - [`exact`]: phase 1's exact matches, the question's tokens found written
+//!   in a file, joined with the lock; [`pool_tokens`] the pool's token ids
+//!   they read, kept between calls;
 //! - [`place`]: what production places for one question, from its data;
 //! - [`question_window`]: the tokens of a turn read as its question;
 //! - [`run`]:the three phases run over captured questions, the launches the
@@ -27,12 +30,14 @@ pub mod card;
 pub mod chosen;
 pub mod dials;
 pub mod dump;
+pub mod exact;
 pub mod exp_sum;
 pub mod formulas;
 pub mod forward;
 pub mod kstrip;
 pub mod kstrip_cache;
 pub mod place;
+pub mod pool_tokens;
 pub mod question_window;
 pub mod readings;
 pub mod reverse;

@@ -422,6 +422,39 @@ such dumps, tuning on one and reporting on the other:
 A formula's rank is among the candidates, not the whole pool, so the sweep screens; a live probe
 measures what it chooses.
 
+**Measured** (2026-12-09, dumps of the lock's best 300 files; an answer among the best 1 / 5 / 10 /
+50 of its question's candidates):
+
+| formula | tuning (102) | battery (128) |
+|---|---|---|
+| the lock | 14 / 32 / 41 / 60 | 15 / 37 / 45 / 69 |
+| + exact match ×1 | 17 / 50 / 60 / 80 | 16 / 54 / 68 / 97 |
+| **+ exact match ×2** | 21 / 52 / 58 / 82 | 19 / 60 / 72 / 100 |
+| best of 216 combinations on tuning (best 5 pairs of a run, + exact ×2) | 14 / 52 / 60 / 84 | 16 / 61 / 68 / 104 |
+
+The exact match is the lever; nothing else moved the held-out set reliably:
+- Q magnitude, at any power or on any one layer: 68–69 of 128, flat — once a row's levels are
+  normalised, its Q scale ranks nothing.
+- The token's rarity as a row weight: the tuning set's top 1 rises (23 against 14) and the
+  battery's falls (11 against 15) — fitted to the tuning set.
+- The rows the best files' runs share, weighted down: as low as 51.
+- The sample count: 81 at β 1 against 60 of the tuning set's — the sets disagree.
+- Run caps, decays and capped mean × length: mixed. Multi-run joins: 73–75.
+- Combined, the best of the grid adds about 4 to exact ×2, inside a run's spread.
+
+**In production.** Phase 1 ranks each question's candidates — the lock's best
+`exact::EXACT_CANDIDATES` (300) files and the files of its best `EXACT_SEEDS` (50) rare matches,
+seeded at tokens held by at most `EXACT_RARE` (1%) of the sections — by the file's lock and its
+exact value, each standardised over the candidates, the exact value weighted `EXACT_WEIGHT` (2),
+and shortlists the best (`three_phase::exact::joined_order`). A file's exact value is its best
+section's longest match with the question's tokens, each matched token weighted by
+`ln(n / (df + 1))` over the pool's `n` sections, floored at 0.01. The pool's token ids come from
+its signature windows' records (`SigWindow::tokens`) and are kept between calls by window
+fingerprint (`three_phase::pool_tokens`), so an unchanged pool is read once. The question's are
+the turn's prefill over its question window on the live path, and the tokenizer's in the probe.
+The dump carries each question's candidates and values, and the weight is the dials'
+`exact_weight`: at 0 the shortlist is the lock's.
+
 ## 6. Phase 2b: reverse attention
 
 ### 6.1 The idea
@@ -1033,8 +1066,9 @@ In order, once version-2 signatures exist:
 ### 10.1 The dials, and how they are swept
 
 Every number the host chooses after the launches is one `three_phase::dials::Dials` value —
-shortlist, phase 2's temperature, layers and cut, phase 3's temperature, layers and reading, and
-the budget — and `place` computes a placement under any of them. Production's is
+shortlist and phase 1's exact-match weight, phase 2's temperature, layers and cut, phase 3's
+temperature, layers and reading, the lock reserve and the budget — and `place` computes a
+placement under any of them. Production's is
 `Dials::production()`, from the constants of `three_phase::formulas`. The selection probe takes
 each as an optional field of its request (`zend::api::selection_probe`); an absent one is
 production's, so a sweep never moves the member's own. Phase 1's two device-side dials ride the

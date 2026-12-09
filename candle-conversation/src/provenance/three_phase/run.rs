@@ -3,7 +3,9 @@
 //! selects by and what the selection probe answers with are one computation.
 //!
 //! 1. **Phase 1**, the lock kernel over the pool: every section's lock for
-//!    every question; each question's best files ([`Dials::shortlist`]).
+//!    every question; then on the host each question's candidates valued by
+//!    its tokens found written in them ([`super::exact`]), and its best files
+//!    by both ([`Dials::shortlist`]).
 //! 2. **Phase 2**, the reverse passes over the sections of every shortlisted
 //!    file, a group of questions' keys against every section the group reads
 //!    in one scan. A group is as many questions as keep the scan's
@@ -30,11 +32,13 @@ use super::attn::TEMPS;
 use super::card::pair_attn;
 use super::dials::Dials;
 use super::dump::{Dump, PoolSection, QuestionDump, SectionAttn};
-use super::formulas::FORWARD_LAYERS;
+use super::exact::{question_exact, seed_sections, FileExact};
+use super::formulas::{file_locks, FORWARD_LAYERS};
 use super::forward::{chunks_per_layer, layer_chunks, layer_queries};
 use super::kstrip::{kstrip_from_records, K_DIM};
 use super::kstrip_cache::kstrips;
 use super::place::{place, shortlist, Placement};
+use super::pool_tokens::pool_tokens;
 use super::reverse::ReverseShape;
 use crate::conversation::lock_ranking::{kb_depth, kb_file_path};
 use crate::error::ConversationError;
@@ -124,6 +128,9 @@ pub struct SelectionTimings {
     pub capture_ms: f64,
     pub pool_ms: f64,
     pub lock_ms: f64,
+    /// Phase 1's exact matches: the pool's tokens, read or held, and every
+    /// question's candidates valued.
+    pub exact_ms: f64,
     pub reverse_ms: f64,
     pub forward_ms: f64,
     /// Of phase 3: its K pages found or built on the host, and the card's
@@ -144,11 +151,13 @@ pub struct SelectionTimings {
 }
 
 /// One captured question: its lock rows, its queries at the signed layers
-/// (`[head][query][dim]`), its keys as int8 rows, and its tokens.
+/// (`[head][query][dim]`), its keys as int8 rows, its token ids, and how many
+/// tokens it is.
 pub struct Captured {
     pub rows: Vec<ProbeRows>,
     pub queries: Vec<Vec<f32>>,
     pub keys: Vec<ProbeRows>,
+    pub tokens: Vec<u32>,
     pub n: usize,
 }
 
@@ -166,13 +175,14 @@ fn key_rows(band: &ProbeBand, params: &SigParams, t: usize) -> ProbeRows {
 impl Captured {
     /// The question at `tokens` of a capture: its lock `rows` and its raw `q`
     /// and `k` bands, one entry a token of the capture, each reaching past
-    /// `tokens.end`.
+    /// `tokens.end`, and `ids`, its token ids, one a token of the question.
     pub fn of(
         rows: &[ProbeRows],
         q: &ProbeBand,
         k: &ProbeBand,
         params: &SigParams,
         tokens: Range<usize>,
+        ids: &[u32],
     ) -> candle::Result<Self> {
         let end = tokens.end;
         if tokens.is_empty() || rows.len() < end || q.tokens() < end || k.tokens() < end {
@@ -183,10 +193,17 @@ impl Captured {
                 k.tokens()
             );
         }
+        if ids.len() != tokens.len() {
+            candle::bail!(
+                "a question at tokens {tokens:?} has {} token ids",
+                ids.len()
+            );
+        }
         Ok(Captured {
             queries: layer_queries(q, params, tokens.clone())?,
             keys: tokens.clone().map(|t| key_rows(k, params, t)).collect(),
             rows: rows[tokens.clone()].to_vec(),
+            tokens: ids.to_vec(),
             n: tokens.len(),
         })
     }
@@ -387,17 +404,44 @@ impl Conversation {
             sections,
             questions: Vec::with_capacity(caps.len()),
         };
-        // Each question's sections: every section of its shortlisted files.
-        let mut by_file: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
-        for (s, sec) in dump.sections.iter().enumerate() {
-            by_file.entry(sec.file).or_default().push(s);
+        let section_file: Vec<u32> = dump.sections.iter().map(|s| s.file).collect();
+        let mut file_sections: Vec<Vec<usize>> = vec![Vec::new(); dump.files.len()];
+        for (s, &f) in section_file.iter().enumerate() {
+            file_sections[f as usize].push(s);
         }
+
+        // Phase 1's exact matches: each question's candidates — the lock's
+        // best files and its rare matches' — valued by its tokens found
+        // written in them.
+        let t = Instant::now();
+        let pool_tokens = pool_tokens(&pool.turns);
+        let questions: Vec<Vec<u32>> = caps.iter().map(|c| c.tokens.clone()).collect();
+        let seeds = seed_sections(&pool_tokens, &questions);
+        let exact: Vec<Vec<FileExact>> = locks
+            .par_iter()
+            .zip(&questions)
+            .zip(&seeds)
+            .map(|((l, q), seeds)| {
+                question_exact(
+                    q,
+                    &pool_tokens,
+                    &file_locks(l, &section_file, dump.files.len()),
+                    &section_file,
+                    &file_sections,
+                    seeds,
+                )
+            })
+            .collect();
+        timings.exact_ms += t.elapsed().as_secs_f64() * 1e3;
+
+        // Each question's sections: every section of its shortlisted files.
         let read_by: Vec<Vec<usize>> = locks
             .iter()
-            .map(|l| {
-                shortlist(&dump, l, dials.shortlist)
+            .zip(&exact)
+            .map(|(l, e)| {
+                shortlist(&dump, l, e, dials.exact_weight, dials.shortlist)
                     .iter()
-                    .flat_map(|f| by_file[f].iter().copied())
+                    .flat_map(|&f| file_sections[f as usize].iter().copied())
                     .collect()
             })
             .collect();
@@ -567,10 +611,11 @@ impl Conversation {
         }
         timings.strips_built += built.into_inner();
 
-        for (((q, c), l), (rev, fwd)) in asked
+        for ((((q, c), l), e), (rev, fwd)) in asked
             .iter()
             .zip(caps)
             .zip(locks)
+            .zip(exact)
             .zip(reverse.into_iter().zip(forward))
         {
             dump.questions.push(QuestionDump {
@@ -578,6 +623,7 @@ impl Conversation {
                 answers: q.answers.clone(),
                 tokens: c.n as u32,
                 locks: l,
+                exact: e,
                 reverse: rev,
                 forward: fwd,
                 placed: Vec::new(),

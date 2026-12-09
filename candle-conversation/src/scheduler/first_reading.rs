@@ -187,6 +187,7 @@ impl Scheduler {
             view_id,
             view_state.turn_start_parent_blocks,
             view_state.question_tokens,
+            &work.tokens,
             &policy,
         )?;
         tracing::info!(

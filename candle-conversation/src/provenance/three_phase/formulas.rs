@@ -7,8 +7,9 @@
 //! half and phase 1 at its θ of 2: 49 of the 102, and on the held-out 128 an
 //! answer file placed for 54 against 40 under the settings before it.
 //!
-//! 1. **Shortlist**: a file's lock is its best section's; the best
-//!    [`SHORTLIST`] files, a tie by file order.
+//! 1. **Shortlist**: a file's lock is its best section's; the lock's
+//!    candidates ranked by it and their exact matches with the question
+//!    ([`super::exact`]), the best [`SHORTLIST`] files, a tie by file order.
 //! 2. **Cut**: each shortlisted file's reverse score — per layer-head its best
 //!    section's density `(lse_T − ln tokens) / T` at [`REVERSE_TEMP`], averaged
 //!    over the question's keys, then averaged over [`REVERSE_LAYERS`]'

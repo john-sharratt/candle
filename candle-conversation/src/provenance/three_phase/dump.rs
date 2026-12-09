@@ -6,14 +6,16 @@
 //! Little-endian. A dump starts `TPD1` and a version; a string is its byte
 //! length (u32) then its UTF-8; a list is its length (u32) then its items; an
 //! [`Attn`] is `n`, `lh`, `tokens` (u32 each), then its log-sum-exps
-//! (`TEMPS.len() · lh · n` f32) and its maxima (`lh · n` f32).
+//! (`TEMPS.len() · lh · n` f32) and its maxima (`lh · n` f32); a
+//! [`FileExact`] is its file (u32) and value (f32).
 
 use std::io::{Error, ErrorKind, Result};
 
 use super::attn::{Attn, TEMPS};
+use super::exact::FileExact;
 
 const MAGIC: &[u8; 4] = b"TPD1";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// One pool section: its file (an index into [`Dump::files`]) and tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +42,8 @@ pub struct QuestionDump {
     pub tokens: u32,
     /// Every pool section's lock, in pool order.
     pub locks: Vec<u32>,
+    /// Phase 1's candidate files and their exact values, by file.
+    pub exact: Vec<FileExact>,
     /// Phase 2: every section of its shortlisted files, its summaries over
     /// the question's keys.
     pub reverse: Vec<SectionAttn>,
@@ -124,6 +128,11 @@ impl Dump {
             }
             put_u32(&mut out, q.tokens);
             put_u32s(&mut out, &q.locks);
+            put_u32(&mut out, q.exact.len() as u32);
+            for e in &q.exact {
+                put_u32(&mut out, e.file);
+                put_f32s(&mut out, &[e.value]);
+            }
             put_sections(&mut out, &q.reverse);
             put_sections(&mut out, &q.forward);
             put_u32s(&mut out, &q.placed);
@@ -158,6 +167,14 @@ impl Dump {
                     answers: (0..r.u32()?).map(|_| r.string()).collect::<Result<_>>()?,
                     tokens: r.u32()?,
                     locks: r.u32s()?,
+                    exact: (0..r.u32()?)
+                        .map(|_| {
+                            Ok(FileExact {
+                                file: r.u32()?,
+                                value: r.f32s(1)?[0],
+                            })
+                        })
+                        .collect::<Result<_>>()?,
                     reverse: r.sections()?,
                     forward: r.sections()?,
                     placed: r.u32s()?,
@@ -276,6 +293,10 @@ mod tests {
                 answers: vec!["a".into()],
                 tokens: 1,
                 locks: vec![9],
+                exact: vec![FileExact {
+                    file: 0,
+                    value: 1.5,
+                }],
                 reverse: vec![SectionAttn {
                     section: 0,
                     attn: attn(),
@@ -295,7 +316,7 @@ mod tests {
         let u = |v: u32| v.to_le_bytes().to_vec();
         let f = |v: f32| v.to_le_bytes().to_vec();
         for part in [
-            u(1),
+            u(2),
             u(2),
             u(256),
             u(1),
@@ -313,6 +334,9 @@ mod tests {
             u(1),
             u(1),
             u(9),
+            u(1),
+            u(0),
+            f(1.5),
             u(1),
             u(0),
             u(1),
@@ -343,9 +367,9 @@ mod tests {
         let mut long = bytes.clone();
         long.push(0);
         assert!(Dump::decode(&long).is_err());
-        let mut v2 = bytes.clone();
-        v2[4] = 2;
-        assert!(Dump::decode(&v2).is_err());
+        let mut v1 = bytes.clone();
+        v1[4] = 1;
+        assert!(Dump::decode(&v1).is_err());
         assert!(Dump::decode(b"nope").is_err());
     }
 }

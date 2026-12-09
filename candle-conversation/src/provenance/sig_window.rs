@@ -158,6 +158,20 @@ impl SigWindow {
             .unwrap_or_default()
     }
 
+    /// The window's token ids, read now from each record's token field
+    /// without decoding its signatures. Empty when a stored window cannot be
+    /// read back.
+    pub fn tokens(&self) -> Vec<u32> {
+        let n = self.head.n_tokens;
+        self.with_bytes(|b| {
+            b[HISTORY_HEADER..HISTORY_HEADER + n * SIG_BYTES]
+                .chunks_exact(SIG_BYTES)
+                .map(|r| u32::from_le_bytes([r[8], r[9], r[10], r[11]]))
+                .collect()
+        })
+        .unwrap_or_default()
+    }
+
     /// `f` over the window's bytes: the held buffer, or the record read back.
     fn with_bytes<R>(&self, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
         match &self.bytes {
@@ -223,6 +237,19 @@ mod tests {
         assert_eq!(bytes[0], 0xAA);
         assert_eq!(bytes[SIG_BYTES], 0x55);
         assert_eq!(bytes[3 * SIG_BYTES - 1], 7);
+    }
+
+    /// **A window's tokens are its records' token fields**, read without
+    /// decoding: records filled 0x01 and 0x02 hold tokens 0x01010101 and
+    /// 0x02020202.
+    #[test]
+    fn a_windows_tokens_are_its_records_token_fields() {
+        let w = SigWindow::new(blob(&[sig(1), sig(2)])).unwrap();
+        assert_eq!(w.tokens(), vec![0x0101_0101, 0x0202_0202]);
+        assert_eq!(
+            w.tokens(),
+            w.decode().iter().map(SigRecord::token).collect::<Vec<_>>()
+        );
     }
 
     /// The header alone sizes a window: its first bytes parse to what the

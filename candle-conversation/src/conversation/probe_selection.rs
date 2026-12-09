@@ -173,8 +173,10 @@ impl ProbeCtx {
                 .qk
                 .ok_or_else(|| fail(format!("selection probe: {} captured no Q or K", q.id)))?;
             let rows = stored_probe(&capture.sigs[..window.end]);
+            let ids = probe_turn_tokens(&self.tokenizer, &self.dialect, &q.text)?;
             caps.push(
-                Captured::of(&rows, &qb, &kb, params, window).map_err(ConversationError::Model)?,
+                Captured::of(&rows, &qb, &kb, params, window.clone(), &ids[window])
+                    .map_err(ConversationError::Model)?,
             );
         }
         timings.capture_ms = t.elapsed().as_secs_f64() * 1e3;

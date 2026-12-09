@@ -17,16 +17,13 @@ use super::lock_check::reference_locks;
 use crate::provenance::gallery_arena::HeldLockTurn;
 use crate::provenance::sig_v2::lock_runs::{runs, top_distinct, Run};
 use crate::provenance::sig_v2::lock_score::THETA;
-use crate::provenance::sig_v2::token_match::{longest_match, ExactMatch, SeedIndex};
+use crate::provenance::sig_v2::token_match::{longest_match, ExactMatch};
 use crate::provenance::sig_v2::{ProbeRows, SigParams, SigRecord, SIG_LAYERS};
+use crate::provenance::three_phase::exact::seed_sections;
+use crate::provenance::three_phase::pool_tokens::pool_tokens;
 
 /// Runs a candidate section brings.
 pub const DUMP_RUNS: usize = 3;
-/// Sections a question adds by its rare exact matches.
-pub const DUMP_EXACT: usize = 50;
-/// A token seeds an exact match when no more than this share of the pool's
-/// sections holds it.
-pub const DUMP_RARE: f64 = 0.01;
 
 /// One question row as the lock read it.
 #[derive(Debug, Clone, PartialEq)]
@@ -73,87 +70,23 @@ pub struct LockCandidates {
     pub files: Vec<DumpFile>,
 }
 
-/// The pool read for its tokens once: each section's token ids, each token's
-/// sections, and each question's best rare exact matches.
+/// The pool read for its tokens once: each token's sections, and each
+/// question's best rare exact matches.
 pub struct PoolText {
     pub df: HashMap<u32, u32>,
-    /// Per question, its best `DUMP_EXACT` sections by rare match: `(section,
-    /// value)`, best first.
+    /// Per question, its best sections by rare match: `(section, value)`,
+    /// best first (`three_phase::exact::seed_sections`).
     pub exact: Vec<Vec<(usize, f32)>>,
 }
 
-/// A token's rarity over `n` sections, `ln(n / (df + 1))`.
-pub fn rarity(df: u32, n: usize) -> f32 {
-    (n as f32 / (df as f32 + 1.0)).ln()
-}
-
-/// Read `pool` for its tokens against `questions` (each its rows' tokens).
+/// Read `pool` for its tokens against `questions` (each its rows' tokens), as
+/// phase 1's exact matches read it.
 pub fn pool_text(pool: &[HeldLockTurn], questions: &[Vec<u32>]) -> PoolText {
-    let tokens =
-        |t: &HeldLockTurn| -> Vec<u32> { t.window.decode().iter().map(SigRecord::token).collect() };
-    let df: HashMap<u32, u32> = pool
-        .par_iter()
-        .map(|t| tokens(t).into_iter().collect::<BTreeSet<u32>>())
-        .fold(HashMap::new, |mut m: HashMap<u32, u32>, set| {
-            for t in set {
-                *m.entry(t).or_default() += 1;
-            }
-            m
-        })
-        .reduce(HashMap::new, |mut a, b| {
-            for (t, n) in b {
-                *a.entry(t).or_default() += n;
-            }
-            a
-        });
-    let n = pool.len();
-    let rare_at = (n as f64 * DUMP_RARE) as u32;
-    let index = SeedIndex::new(questions, |t| df.get(&t).copied().unwrap_or(0) <= rare_at);
-    let value: Vec<Vec<f32>> = questions
-        .iter()
-        .map(|q| {
-            q.iter()
-                .map(|t| rarity(df.get(t).copied().unwrap_or(0), n))
-                .collect()
-        })
-        .collect();
-    let found: Vec<Vec<(usize, f32)>> = pool
-        .par_iter()
-        .enumerate()
-        .map(|(s, t)| {
-            index
-                .best_matches(&tokens(t), &value)
-                .into_iter()
-                .map(|(q, v, _)| (q, s, v))
-                .collect::<Vec<_>>()
-        })
-        .fold(
-            || vec![Vec::new(); questions.len()],
-            |mut acc: Vec<Vec<(usize, f32)>>, hits| {
-                for (q, s, v) in hits {
-                    acc[q].push((s, v));
-                }
-                acc
-            },
-        )
-        .reduce(
-            || vec![Vec::new(); questions.len()],
-            |mut a, b| {
-                for (x, y) in a.iter_mut().zip(b) {
-                    x.extend(y);
-                }
-                a
-            },
-        );
-    let exact = found
-        .into_iter()
-        .map(|mut hits| {
-            hits.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-            hits.truncate(DUMP_EXACT);
-            hits
-        })
-        .collect();
-    PoolText { df, exact }
+    let tokens = pool_tokens(pool);
+    PoolText {
+        exact: seed_sections(&tokens, questions),
+        df: tokens.df.clone(),
+    }
 }
 
 /// One question as its launch read it: its rows, their tokens and texts, the
@@ -259,18 +192,4 @@ pub fn candidates(
         })
         .collect();
     LockCandidates { rows, files }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// **A token's rarity is the log of the pool over its sections**, one
-    /// added so a token no section holds is finite.
-    #[test]
-    fn a_tokens_rarity_is_the_log_of_the_pool_over_its_sections() {
-        assert_eq!(rarity(0, 100), 100f32.ln());
-        assert_eq!(rarity(99, 100), 0.0);
-        assert_eq!(rarity(9, 100), 10f32.ln());
-    }
 }

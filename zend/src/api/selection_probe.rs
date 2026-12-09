@@ -62,6 +62,9 @@ pub struct SelectionProbeReq {
     /// Phase 1's best this many files placed before phase 3's order.
     #[serde(default)]
     pub lock_reserve: Option<usize>,
+    /// Phase 1's exact value's weight beside the lock; 0 is the lock alone.
+    #[serde(default)]
+    pub exact_weight: Option<f64>,
     /// Phase 1's run threshold, in levels.
     #[serde(default)]
     pub theta: Option<i32>,
@@ -80,6 +83,7 @@ pub struct SelectionTimingsView {
     pub capture_ms: f64,
     pub pool_ms: f64,
     pub lock_ms: f64,
+    pub exact_ms: f64,
     pub reverse_ms: f64,
     pub forward_ms: f64,
     pub forward_keys_ms: f64,

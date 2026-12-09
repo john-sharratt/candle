@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use super::attn::Attn;
 use super::dials::Dials;
 use super::dump::{Dump, QuestionDump};
+use super::exact::{joined_order, FileExact};
 use super::formulas::{
     best_first, cut, file_locks, fill, forward_scores, layer_heads, lock_first, reverse_scores,
     standardised,
@@ -27,15 +28,21 @@ pub struct Placement {
     pub placed: Vec<u32>,
 }
 
-/// Phase 1's best `n` files from every pool section's lock, best first.
-pub fn shortlist(dump: &Dump, locks: &[u32], n: usize) -> Vec<u32> {
+/// Phase 1's best `n` files, best first: its candidates (`exact`) ranked by
+/// their files' locks — each pool section's in `locks` — and their exact
+/// values weighted `weight` ([`joined_order`]).
+pub fn shortlist(
+    dump: &Dump,
+    locks: &[u32],
+    exact: &[FileExact],
+    weight: f64,
+    n: usize,
+) -> Vec<u32> {
     let section_file: Vec<u32> = dump.sections.iter().map(|s| s.file).collect();
     let files = file_locks(locks, &section_file, dump.files.len());
-    best_first(&files)
-        .into_iter()
-        .take(n)
-        .map(|f| f as u32)
-        .collect()
+    let mut order = joined_order(&files, exact, weight);
+    order.truncate(n);
+    order
 }
 
 /// Each file's tokens: its pool sections' summed.
@@ -67,7 +74,13 @@ pub fn by_file<'a>(
 /// past it.
 pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
     let nh = dump.n_kv_head as usize;
-    let shortlist = shortlist(dump, &q.locks, dials.shortlist);
+    let shortlist = shortlist(
+        dump,
+        &q.locks,
+        &q.exact,
+        dials.exact_weight,
+        dials.shortlist,
+    );
     let reverse = by_file(dump, &q.reverse);
     let files: Vec<Vec<&Attn>> = shortlist
         .iter()
@@ -184,6 +197,7 @@ mod tests {
             answers: Vec::new(),
             tokens: 2,
             locks: vec![5, 7, 6, 0, 0, 0],
+            exact: (0..6).map(|file| FileExact { file, value: 0.0 }).collect(),
             reverse: (0..6)
                 .map(|s| rev(s, if s == 1 || s == 2 { 3.0 } else { 0.0 }))
                 .collect(),
@@ -222,5 +236,32 @@ mod tests {
         );
         assert_eq!(p.order, vec![1, 2, 0]);
         assert_eq!(p.placed, vec![1, 0]);
+    }
+
+    /// **The shortlist is the candidates by lock and exact value**: three
+    /// files of one section each, locked 10, 0, 5, file 1 alone written
+    /// with the question (value 9). At weight 0 the lock orders them; at 2
+    /// file 1 leads (`exact::joined_order`); a file no candidate names is
+    /// never shortlisted.
+    #[test]
+    fn the_shortlist_joins_the_exact_value() {
+        let dump = Dump {
+            n_kv_head: 2,
+            head_dim: 256,
+            files: (0..4).map(|i| format!("f{i}")).collect(),
+            sections: (0..4).map(|f| PoolSection { file: f, tokens: 1 }).collect(),
+            questions: Vec::new(),
+        };
+        let exact: Vec<FileExact> = [0.0, 9.0, 0.0]
+            .iter()
+            .enumerate()
+            .map(|(f, &value)| FileExact {
+                file: f as u32,
+                value,
+            })
+            .collect();
+        let locks = [10, 0, 5, 20];
+        assert_eq!(shortlist(&dump, &locks, &exact, 0.0, 9), vec![0, 2, 1]);
+        assert_eq!(shortlist(&dump, &locks, &exact, 2.0, 2), vec![1, 0]);
     }
 }
