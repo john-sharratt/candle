@@ -112,6 +112,7 @@ mod capture_q;
 mod captured;
 mod daemon;
 mod evaluate;
+mod fills;
 mod forward_cut;
 mod gallery_pages;
 mod hit_grid;

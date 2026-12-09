@@ -21,13 +21,15 @@ use candle_conversation::provenance::three_phase::attn::{Attn, TEMPS};
 use candle_conversation::provenance::three_phase::dials::Dials;
 use candle_conversation::provenance::three_phase::dump::{Dump, QuestionDump};
 use candle_conversation::provenance::three_phase::formulas::{
-    best_first, cut, cut_scores, fill, fill_sections, forward_scores, layer_heads, lock_first,
-    order_scores, reverse_scores,
+    best_first, cut, cut_scores, forward_scores, layer_heads, lock_first, order_scores,
+    reverse_scores,
 };
 use candle_conversation::provenance::three_phase::place::{
     by_file, file_sections, file_tokens, shortlist_scores,
 };
 use candle_conversation::provenance::three_phase::readings::Agg;
+
+use crate::fills::{place, Fill};
 
 /// Shortlists tried, each at most the dump's.
 const SHORTLISTS: [usize; 7] = [10, 20, 30, 50, 75, 100, 150];
@@ -61,6 +63,26 @@ const ORDER_PRIORS: [f32; 5] = [0.0, 0.25, 0.5, 1.0, 2.0];
 /// Weights of a kept file's size (its tokens' log, standardised over the
 /// kept files) taken from phase 3's order.
 const SIZE_WEIGHTS: [f32; 4] = [0.0, 0.25, 0.5, 1.0];
+/// Ways to fill the budget tried.
+const FILLS: [Fill; 17] = [
+    Fill::Whole,
+    Fill::WholeFirst,
+    Fill::Cap(2_048),
+    Fill::Cap(4_096),
+    Fill::Cap(8_192),
+    Fill::Cap(16_384),
+    Fill::Quota(0.7),
+    Fill::Quota(0.8),
+    Fill::Quota(0.9),
+    Fill::Quota(0.95),
+    Fill::RoundRobin,
+    Fill::Global(0.0),
+    Fill::Global(0.5),
+    Fill::Global(1.0),
+    Fill::Global(2.0),
+    Fill::Global(4.0),
+    Fill::Global(8.0),
+];
 
 /// One question's precomputed readings over its read shortlist.
 struct Prepared {
@@ -100,9 +122,8 @@ pub struct Setting {
     pub size_weight: usize,
     pub budget: usize,
     pub lock_reserve: usize,
-    /// A file too large for what is left gives its best sections that fit,
-    /// rather than being passed over.
-    pub partial: bool,
+    /// How the budget is filled from the placing order.
+    pub fill: Fill,
 }
 
 /// What a setting did over a set of questions.
@@ -112,6 +133,11 @@ pub struct Outcome {
     pub placed: usize,
     /// Questions with an answer file placed whole.
     pub whole: usize,
+    /// Questions with an answer file's best section by its own forward
+    /// score placed.
+    pub best: usize,
+    /// Answer files' tokens placed, a question.
+    pub answer_tokens: f64,
     pub kept: usize,
     pub questions: usize,
     pub files_kept: f64,
@@ -229,6 +255,9 @@ struct One {
     placed: bool,
     /// An answer file placed whole.
     whole: bool,
+    /// An answer file's best section by its own forward score placed.
+    best: bool,
+    answer_tokens: usize,
     kept: bool,
     files_kept: usize,
     sections_read: usize,
@@ -255,47 +284,48 @@ fn run_one(p: &Prepared, s: &Setting) -> One {
     );
     let forward: Vec<usize> = best_first(&score).into_iter().map(|i| kept[i]).collect();
     let order = lock_first(&forward, s.lock_reserve, n);
-    let ranks: Vec<usize> = (0..order.len()).collect();
-    // Each placed file and its placed sections' tokens, and whether it went
-    // whole.
-    let placed: Vec<(usize, usize, bool)> = if s.partial {
-        let per_file: Vec<Vec<(usize, f32)>> = order
-            .iter()
-            .map(|&i| {
-                p.section_tokens[i]
-                    .iter()
-                    .copied()
-                    .zip(
-                        p.section_forward[s.forward_temp][s.forward_agg][i]
-                            .iter()
-                            .copied(),
-                    )
-                    .collect()
-            })
-            .collect();
-        fill_sections(&ranks, &per_file, s.budget)
-            .into_iter()
-            .map(|(r, part)| {
-                let i = order[r];
-                let whole = part.len() == p.section_tokens[i].len();
-                let t = part.iter().map(|&j| p.section_tokens[i][j]).sum();
-                (i, t, whole)
-            })
-            .collect()
-    } else {
-        let tokens: Vec<usize> = order.iter().map(|&i| p.tokens[i]).collect();
-        fill(&ranks, &tokens, usize::MAX, s.budget)
-            .into_iter()
-            .map(|r| (order[r], p.tokens[order[r]], true))
-            .collect()
-    };
+    // A file placed ahead of phase 3's order ranks above every kept file.
+    let top = score.iter().copied().fold(f32::MIN, f32::max);
+    let file_score: Vec<f32> = order
+        .iter()
+        .map(|i| kept.iter().position(|k| k == i).map_or(top, |k| score[k]))
+        .collect();
+    let section_fwd = &p.section_forward[s.forward_temp][s.forward_agg];
+    let per_file: Vec<Vec<(usize, f32)>> = order
+        .iter()
+        .map(|&i| {
+            p.section_tokens[i]
+                .iter()
+                .copied()
+                .zip(section_fwd[i].iter().copied())
+                .collect()
+        })
+        .collect();
+    // Each placed file, its placed sections' tokens, whether it went whole,
+    // and whether its best section by its own forward score is placed.
+    let placed: Vec<(usize, usize, bool, bool)> = place(s.fill, &per_file, &file_score, s.budget)
+        .into_iter()
+        .map(|(r, part)| {
+            let i = order[r];
+            let whole = part.len() == p.section_tokens[i].len();
+            let t = part.iter().map(|&j| p.section_tokens[i][j]).sum();
+            let best = best_first(&section_fwd[i]).first().copied();
+            (i, t, whole, best.is_some_and(|b| part.contains(&b)))
+        })
+        .collect();
     One {
-        placed: placed.iter().any(|&(i, _, _)| p.answer[i]),
-        whole: placed.iter().any(|&(i, _, w)| w && p.answer[i]),
+        placed: placed.iter().any(|&(i, ..)| p.answer[i]),
+        whole: placed.iter().any(|&(i, _, w, _)| w && p.answer[i]),
+        best: placed.iter().any(|&(i, _, _, b)| b && p.answer[i]),
+        answer_tokens: placed
+            .iter()
+            .filter(|&&(i, ..)| p.answer[i])
+            .map(|&(_, t, ..)| t)
+            .sum(),
         kept: kept.iter().any(|&i| p.answer[i]),
         files_kept: kept.len(),
         sections_read: p.sections[..n].iter().sum(),
-        tokens_placed: placed.iter().map(|&(_, t, _)| t).sum(),
+        tokens_placed: placed.iter().map(|&(_, t, ..)| t).sum(),
     }
 }
 
@@ -309,6 +339,8 @@ fn outcome(set: &[&Prepared], s: &Setting) -> Outcome {
         let one = run_one(p, s);
         o.placed += usize::from(one.placed);
         o.whole += usize::from(one.whole);
+        o.best += usize::from(one.best);
+        o.answer_tokens += one.answer_tokens as f64;
         o.kept += usize::from(one.kept);
         o.files_kept += one.files_kept as f64;
         o.sections_read += one.sections_read as f64;
@@ -318,6 +350,7 @@ fn outcome(set: &[&Prepared], s: &Setting) -> Outcome {
     o.files_kept /= n;
     o.sections_read /= n;
     o.tokens_placed /= n;
+    o.answer_tokens /= n;
     o
 }
 
@@ -351,7 +384,7 @@ fn production() -> Setting {
             .unwrap_or(0),
         budget: d.budget,
         lock_reserve: d.lock_reserve,
-        partial: true,
+        fill: Fill::WholeFirst,
     }
 }
 
@@ -394,6 +427,21 @@ fn row(label: &str, tune: &Outcome, held: &Outcome) {
         held.kept,
         (tune.files_kept + held.files_kept) / 2.0,
         (tune.sections_read + held.sections_read) / 2.0,
+        (tune.tokens_placed + held.tokens_placed) / 2.0,
+    );
+}
+
+fn fill_row(label: &str, tune: &Outcome, held: &Outcome) {
+    println!(
+        "    {label:<28} placed {:>3}/{:<3} best {:>3}/{:<3} whole {:>3}/{:<3} | answer {:>6.0} \
+         of {:>6.0} tokens",
+        tune.placed,
+        held.placed,
+        tune.best,
+        held.best,
+        tune.whole,
+        held.whole,
+        (tune.answer_tokens + held.answer_tokens) / 2.0,
         (tune.tokens_placed + held.tokens_placed) / 2.0,
     );
 }
@@ -443,6 +491,57 @@ pub fn run(dumps: &[&Path]) -> anyhow::Result<()> {
     let ph = outcome(&held, &prod);
     println!("\nproduction: {}", describe(&prod));
     row("production", &pt, &ph);
+
+    // Each fill at each budget, phases 1 to 3 at production's.
+    println!(
+        "\nfills by budget: answer placed (any section), its best section placed, placed whole \
+         (tune/held), answer and all tokens placed a question:"
+    );
+    for &budget in &BUDGETS {
+        println!("  budget {budget}:");
+        for fill in FILLS {
+            let s = Setting {
+                fill,
+                budget,
+                ..prod
+            };
+            fill_row(&fill.label(), &outcome(&tune, &s), &outcome(&held, &s));
+        }
+    }
+    // Each fill with phase 3's order weights re-chosen for it on the tuning
+    // set, at each budget.
+    println!(
+        "\nfills with phase 3's order prior and size weight chosen for each on the tuning set:"
+    );
+    for &budget in &BUDGETS {
+        println!("  budget {budget}:");
+        for fill in FILLS {
+            let best = (0..ORDER_PRIORS.len())
+                .flat_map(|order_prior| {
+                    (0..SIZE_WEIGHTS.len()).map(move |size_weight| Setting {
+                        fill,
+                        budget,
+                        order_prior,
+                        size_weight,
+                        ..prod
+                    })
+                })
+                .map(|s| (s, outcome(&tune, &s)))
+                .max_by_key(|(_, o)| (o.placed, o.best));
+            if let Some((s, t)) = best {
+                fill_row(
+                    &format!(
+                        "{} oprior {} size {}",
+                        fill.label(),
+                        ORDER_PRIORS[s.order_prior],
+                        SIZE_WEIGHTS[s.size_weight]
+                    ),
+                    &t,
+                    &outcome(&held, &s),
+                );
+            }
+        }
+    }
 
     // Each dial alone, the others at production's.
     println!("\neach dial alone:");
@@ -534,8 +633,8 @@ pub fn run(dumps: &[&Path]) -> anyhow::Result<()> {
             },
         ));
     }
-    for partial in [false, true] {
-        alone.push((format!("partial {partial}"), Setting { partial, ..prod }));
+    for fill in [Fill::Whole, Fill::WholeFirst] {
+        alone.push((format!("fill {}", fill.label()), Setting { fill, ..prod }));
     }
     for (i, w) in ORDER_PRIORS.iter().enumerate() {
         alone.push((
@@ -650,7 +749,7 @@ pub fn run(dumps: &[&Path]) -> anyhow::Result<()> {
                                             size_weight: prod.size_weight,
                                             budget,
                                             lock_reserve,
-                                            partial: prod.partial,
+                                            fill: prod.fill,
                                         };
                                         all.push((s, outcome(&tune, &s)));
                                     }
@@ -736,14 +835,30 @@ mod tests {
             size_weight: 0,
             budget,
             lock_reserve: 0,
-            partial,
+            fill: if partial {
+                Fill::WholeFirst
+            } else {
+                Fill::Whole
+            },
         }
     }
 
-    fn one(placed: bool, whole: bool, kept: bool, files: usize, read: usize, tokens: usize) -> One {
+    #[allow(clippy::too_many_arguments)]
+    fn one(
+        placed: bool,
+        whole: bool,
+        best: bool,
+        answer_tokens: usize,
+        kept: bool,
+        files: usize,
+        read: usize,
+        tokens: usize,
+    ) -> One {
         One {
             placed,
             whole,
+            best,
+            answer_tokens,
             kept,
             files_kept: files,
             sections_read: read,
@@ -760,17 +875,25 @@ mod tests {
     fn a_setting_cuts_orders_and_fills() {
         let p = prepared(2, vec![0.0, 0.0, 0.0, 3.0], vec![0.1, 0.2, 0.9, 0.3]);
         let cut_hard = run_one(&p, &setting(4, 1.0, 100, false));
-        assert_eq!(cut_hard, one(false, false, false, 1, 8, 10));
+        assert_eq!(cut_hard, one(false, false, false, 0, false, 1, 8, 10));
         let keep_all = run_one(&p, &setting(4, f32::NEG_INFINITY, 15, false));
-        assert_eq!(keep_all, one(true, true, true, 4, 8, 10));
+        assert_eq!(keep_all, one(true, true, true, 10, true, 4, 8, 10));
         let partial = run_one(&p, &setting(4, f32::NEG_INFINITY, 15, true));
-        assert_eq!(partial, one(true, true, true, 4, 8, 15));
+        assert_eq!(partial, one(true, true, true, 10, true, 4, 8, 15));
         // A budget of 5 places only the answer's best section: placed, not
         // whole.
         let part = run_one(&p, &setting(4, f32::NEG_INFINITY, 5, true));
-        assert_eq!(part, one(true, false, true, 4, 8, 5));
+        assert_eq!(part, one(true, false, true, 5, true, 4, 8, 5));
         // A shortlist of 2 never reads file 2.
         let short = run_one(&p, &setting(2, f32::NEG_INFINITY, 100, false));
-        assert_eq!(short, one(false, false, false, 2, 4, 20));
+        assert_eq!(short, one(false, false, false, 0, false, 2, 4, 20));
+        // Round robin at 15 gives the first three files in order (the
+        // answer first) their best section, 5 tokens each: the answer is
+        // placed by its best section, not whole.
+        let rr = Setting {
+            fill: Fill::RoundRobin,
+            ..setting(4, f32::NEG_INFINITY, 15, true)
+        };
+        assert_eq!(run_one(&p, &rr), one(true, false, true, 5, true, 4, 8, 15));
     }
 }
