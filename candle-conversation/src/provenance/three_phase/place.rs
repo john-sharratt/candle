@@ -1,6 +1,7 @@
 //! What selection places for one question under a set of [`Dials`], from its
 //! data ([`super::formulas`] over a [`QuestionDump`]): the shortlist, the files
-//! the cut keeps, their forward order, and the files placed in the budget.
+//! the cut keeps, their forward order, and the files placed in the budget —
+//! each whole, or by its best sections when the whole does not fit.
 
 use std::collections::BTreeMap;
 
@@ -9,8 +10,8 @@ use super::dials::Dials;
 use super::dump::{Dump, QuestionDump};
 use super::exact::{joined_scores, FileExact};
 use super::formulas::{
-    best_first, cut, cut_scores, file_locks, fill, forward_scores, layer_heads, lock_first,
-    order_scores, reverse_scores,
+    best_first, cut, cut_scores, file_locks, fill_sections, forward_scores, layer_heads,
+    lock_first, order_scores, reverse_scores,
 };
 
 /// One question's placement, every list of files as indices into
@@ -24,8 +25,12 @@ pub struct Placement {
     /// The placing order: phase 1's reserved best, then the kept files in
     /// phase 3's order.
     pub order: Vec<u32>,
-    /// The files placed in the budget, in placing order.
+    /// The files placed in the budget, in placing order: each whole when it
+    /// fits in what is left, otherwise by its best sections that do.
     pub placed: Vec<u32>,
+    /// Each placed file's placed sections, indices into [`Dump::sections`]
+    /// in pool order: all of them for a file placed whole.
+    pub sections: Vec<Vec<u32>>,
 }
 
 /// Phase 1's best `n` files, best first: its candidates (`exact`) ranked by
@@ -150,18 +155,54 @@ pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
         .into_iter()
         .map(|i| shortlist[i])
         .collect();
-    let tokens: Vec<usize> = order.iter().map(|&f| all_tokens[f as usize]).collect();
-    let ranks: Vec<usize> = (0..order.len()).collect();
-    let placed = fill(&ranks, &tokens, usize::MAX, dials.budget)
-        .into_iter()
-        .map(|i| order[i])
+    // Each placing-order file's pool sections with their own forward
+    // scores, so a file too large for what is left gives its best.
+    let pool = file_sections(dump);
+    let fwd_of: BTreeMap<u32, &Attn> = q.forward.iter().map(|s| (s.section, &s.attn)).collect();
+    let per_file: Vec<Vec<(usize, f32)>> = order
+        .iter()
+        .map(|&f| {
+            let ids = &pool[f as usize];
+            let attn: Vec<Option<&Attn>> = ids.iter().map(|s| fwd_of.get(s).copied()).collect();
+            let read: Vec<&Attn> = attn.iter().flatten().copied().collect();
+            let mut scores =
+                forward_scores(&read, dials.forward_temp, &lhs, dials.forward_agg).into_iter();
+            ids.iter()
+                .zip(&attn)
+                .map(|(&s, a)| {
+                    let score = match a {
+                        Some(_) => scores.next().unwrap_or(f32::MIN),
+                        None => f32::MIN,
+                    };
+                    (dump.sections[s as usize].tokens as usize, score)
+                })
+                .collect()
+        })
         .collect();
+    let ranks: Vec<usize> = (0..order.len()).collect();
+    let (placed, sections) = fill_sections(&ranks, &per_file, dials.budget)
+        .into_iter()
+        .map(|(i, part)| {
+            let f = order[i];
+            (f, part.into_iter().map(|j| pool[f as usize][j]).collect())
+        })
+        .unzip();
     Placement {
         shortlist,
         kept,
         order,
         placed,
+        sections,
     }
+}
+
+/// Each file's pool sections, in pool order.
+pub fn file_sections(dump: &Dump) -> Vec<Vec<u32>> {
+    let mut out = vec![Vec::new(); dump.files.len()];
+    for (s, p) in dump.sections.iter().enumerate() {
+        out[p.file as usize].push(s as u32);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -249,6 +290,7 @@ mod tests {
         assert_eq!(p.kept, vec![1, 2]);
         assert_eq!(p.order, vec![2, 1]);
         assert_eq!(p.placed, vec![2]);
+        assert_eq!(p.sections, vec![vec![2]]);
 
         // Phase 3's order joined with the cut score and the size: of the two
         // kept, file 2 reads better forward (+1 standardised), file 1 stood

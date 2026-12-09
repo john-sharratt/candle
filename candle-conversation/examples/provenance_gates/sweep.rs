@@ -21,10 +21,12 @@ use candle_conversation::provenance::three_phase::attn::{Attn, TEMPS};
 use candle_conversation::provenance::three_phase::dials::Dials;
 use candle_conversation::provenance::three_phase::dump::{Dump, QuestionDump};
 use candle_conversation::provenance::three_phase::formulas::{
-    best_first, cut, cut_scores, fill, forward_scores, layer_heads, lock_first, order_scores,
-    reverse_scores,
+    best_first, cut, cut_scores, fill, fill_sections, forward_scores, layer_heads, lock_first,
+    order_scores, reverse_scores,
 };
-use candle_conversation::provenance::three_phase::place::{by_file, file_tokens, shortlist_scores};
+use candle_conversation::provenance::three_phase::place::{
+    by_file, file_sections, file_tokens, shortlist_scores,
+};
 use candle_conversation::provenance::three_phase::readings::Agg;
 
 /// Shortlists tried, each at most the dump's.
@@ -75,6 +77,11 @@ struct Prepared {
     tokens: Vec<usize>,
     /// Each shortlisted file's sections, what phases 2 and 3 read of it.
     sections: Vec<usize>,
+    /// Each shortlisted file's sections' tokens, in pool order.
+    section_tokens: Vec<Vec<usize>>,
+    /// `[temp][reading]`: each shortlisted file's sections' own forward
+    /// scores, in pool order.
+    section_forward: Vec<Vec<Vec<Vec<f32>>>>,
     /// Whether each shortlisted file is an answer.
     answer: Vec<bool>,
 }
@@ -93,12 +100,18 @@ pub struct Setting {
     pub size_weight: usize,
     pub budget: usize,
     pub lock_reserve: usize,
+    /// A file too large for what is left gives its best sections that fit,
+    /// rather than being passed over.
+    pub partial: bool,
 }
 
 /// What a setting did over a set of questions.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Outcome {
+    /// Questions with a section of an answer file placed.
     pub placed: usize,
+    /// Questions with an answer file placed whole.
+    pub whole: usize,
     pub kept: usize,
     pub questions: usize,
     pub files_kept: f64,
@@ -160,9 +173,43 @@ fn prepare(dump: &Dump, q: &QuestionDump, n: usize, all_tokens: &[usize]) -> Pre
     for s in &dump.sections {
         sections[s.file as usize] += 1;
     }
+    let pool = file_sections(dump);
+    let fwd_of: HashMap<u32, &Attn> = q.forward.iter().map(|s| (s.section, &s.attn)).collect();
+    let section_tokens: Vec<Vec<usize>> = files
+        .iter()
+        .map(|&f| {
+            pool[f as usize]
+                .iter()
+                .map(|&s| dump.sections[s as usize].tokens as usize)
+                .collect()
+        })
+        .collect();
+    let section_forward = (0..TEMPS.len())
+        .map(|t| {
+            FORWARD_AGGS
+                .iter()
+                .map(|&agg| {
+                    files
+                        .iter()
+                        .map(|&f| {
+                            pool[f as usize]
+                                .iter()
+                                .map(|s| match fwd_of.get(s) {
+                                    Some(&a) => forward_scores(&[a], t, &fwd_lhs, agg)[0],
+                                    None => f32::MIN,
+                                })
+                                .collect()
+                        })
+                        .collect()
+                })
+                .collect()
+        })
+        .collect();
     Prepared {
         class: q.id.chars().next().unwrap_or('?'),
         prior,
+        section_tokens,
+        section_forward,
         tokens: files.iter().map(|&f| all_tokens[f as usize]).collect(),
         sections: files.iter().map(|&f| sections[f as usize]).collect(),
         answer: files
@@ -175,9 +222,20 @@ fn prepare(dump: &Dump, q: &QuestionDump, n: usize, all_tokens: &[usize]) -> Pre
     }
 }
 
-/// What `s` does for one prepared question: (answer placed, answer kept,
-/// files kept, sections read, tokens placed).
-fn run_one(p: &Prepared, s: &Setting) -> (bool, bool, usize, usize, usize) {
+/// What `s` does for one prepared question.
+#[derive(Debug, PartialEq)]
+struct One {
+    /// A section of an answer file placed.
+    placed: bool,
+    /// An answer file placed whole.
+    whole: bool,
+    kept: bool,
+    files_kept: usize,
+    sections_read: usize,
+    tokens_placed: usize,
+}
+
+fn run_one(p: &Prepared, s: &Setting) -> One {
     let n = s.shortlist.min(p.files.len());
     let z = cut_scores(
         &p.reverse[s.reverse_temp][s.reverse_layers][..n],
@@ -197,19 +255,48 @@ fn run_one(p: &Prepared, s: &Setting) -> (bool, bool, usize, usize, usize) {
     );
     let forward: Vec<usize> = best_first(&score).into_iter().map(|i| kept[i]).collect();
     let order = lock_first(&forward, s.lock_reserve, n);
-    let tokens: Vec<usize> = order.iter().map(|&i| p.tokens[i]).collect();
     let ranks: Vec<usize> = (0..order.len()).collect();
-    let placed: Vec<usize> = fill(&ranks, &tokens, usize::MAX, s.budget)
-        .into_iter()
-        .map(|i| order[i])
-        .collect();
-    (
-        placed.iter().any(|&i| p.answer[i]),
-        kept.iter().any(|&i| p.answer[i]),
-        kept.len(),
-        p.sections[..n].iter().sum(),
-        placed.iter().map(|&i| p.tokens[i]).sum(),
-    )
+    // Each placed file and its placed sections' tokens, and whether it went
+    // whole.
+    let placed: Vec<(usize, usize, bool)> = if s.partial {
+        let per_file: Vec<Vec<(usize, f32)>> = order
+            .iter()
+            .map(|&i| {
+                p.section_tokens[i]
+                    .iter()
+                    .copied()
+                    .zip(
+                        p.section_forward[s.forward_temp][s.forward_agg][i]
+                            .iter()
+                            .copied(),
+                    )
+                    .collect()
+            })
+            .collect();
+        fill_sections(&ranks, &per_file, s.budget)
+            .into_iter()
+            .map(|(r, part)| {
+                let i = order[r];
+                let whole = part.len() == p.section_tokens[i].len();
+                let t = part.iter().map(|&j| p.section_tokens[i][j]).sum();
+                (i, t, whole)
+            })
+            .collect()
+    } else {
+        let tokens: Vec<usize> = order.iter().map(|&i| p.tokens[i]).collect();
+        fill(&ranks, &tokens, usize::MAX, s.budget)
+            .into_iter()
+            .map(|r| (order[r], p.tokens[order[r]], true))
+            .collect()
+    };
+    One {
+        placed: placed.iter().any(|&(i, _, _)| p.answer[i]),
+        whole: placed.iter().any(|&(i, _, w)| w && p.answer[i]),
+        kept: kept.iter().any(|&i| p.answer[i]),
+        files_kept: kept.len(),
+        sections_read: p.sections[..n].iter().sum(),
+        tokens_placed: placed.iter().map(|&(_, t, _)| t).sum(),
+    }
 }
 
 /// `s` over `set`.
@@ -219,12 +306,13 @@ fn outcome(set: &[&Prepared], s: &Setting) -> Outcome {
         ..Outcome::default()
     };
     for p in set {
-        let (placed, kept, files, sections, tokens) = run_one(p, s);
-        o.placed += usize::from(placed);
-        o.kept += usize::from(kept);
-        o.files_kept += files as f64;
-        o.sections_read += sections as f64;
-        o.tokens_placed += tokens as f64;
+        let one = run_one(p, s);
+        o.placed += usize::from(one.placed);
+        o.whole += usize::from(one.whole);
+        o.kept += usize::from(one.kept);
+        o.files_kept += one.files_kept as f64;
+        o.sections_read += one.sections_read as f64;
+        o.tokens_placed += one.tokens_placed as f64;
     }
     let n = set.len().max(1) as f64;
     o.files_kept /= n;
@@ -263,6 +351,7 @@ fn production() -> Setting {
             .unwrap_or(0),
         budget: d.budget,
         lock_reserve: d.lock_reserve,
+        partial: true,
     }
 }
 
@@ -293,12 +382,14 @@ fn describe(s: &Setting) -> String {
 
 fn row(label: &str, tune: &Outcome, held: &Outcome) {
     println!(
-        "  {label}  tune {:>3}/{:<3} held {:>3}/{:<3} (kept {:>3}/{:>3}) | kept {:>5.1} files, \
-         {:>6.0} sections read, {:>6.0} tokens placed",
+        "  {label}  tune {:>3}/{:<3} held {:>3}/{:<3} (whole {:>3}/{:>3}, kept {:>3}/{:>3}) | kept \
+         {:>5.1} files, {:>6.0} sections read, {:>6.0} tokens placed",
         tune.placed,
         tune.questions,
         held.placed,
         held.questions,
+        tune.whole,
+        held.whole,
         tune.kept,
         held.kept,
         (tune.files_kept + held.files_kept) / 2.0,
@@ -443,6 +534,9 @@ pub fn run(dumps: &[&Path]) -> anyhow::Result<()> {
             },
         ));
     }
+    for partial in [false, true] {
+        alone.push((format!("partial {partial}"), Setting { partial, ..prod }));
+    }
     for (i, w) in ORDER_PRIORS.iter().enumerate() {
         alone.push((
             format!("order prior {w}"),
@@ -556,6 +650,7 @@ pub fn run(dumps: &[&Path]) -> anyhow::Result<()> {
                                             size_weight: prod.size_weight,
                                             budget,
                                             lock_reserve,
+                                            partial: prod.partial,
                                         };
                                         all.push((s, outcome(&tune, &s)));
                                     }
@@ -610,7 +705,9 @@ pub fn run(dumps: &[&Path]) -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
-    fn prepared(answer_at: usize, rev: Vec<f32>, fwd: Vec<f32>, tokens: Vec<usize>) -> Prepared {
+    /// Files of two 5-token sections each, the first section reading 1 and
+    /// the second 0 forward.
+    fn prepared(answer_at: usize, rev: Vec<f32>, fwd: Vec<f32>) -> Prepared {
         let n = rev.len();
         Prepared {
             class: 'd',
@@ -618,13 +715,15 @@ mod tests {
             prior: vec![0.0; n],
             reverse: vec![vec![rev; 1]; 1],
             forward: vec![vec![fwd; 1]; 1],
-            sections: vec![1; n],
+            sections: vec![2; n],
+            section_tokens: vec![vec![5, 5]; n],
+            section_forward: vec![vec![vec![vec![1.0, 0.0]; n]; 1]; 1],
             answer: (0..n).map(|i| i == answer_at).collect(),
-            tokens,
+            tokens: vec![10; n],
         }
     }
 
-    fn setting(shortlist: usize, tau: f32, budget: usize) -> Setting {
+    fn setting(shortlist: usize, tau: f32, budget: usize, partial: bool) -> Setting {
         Setting {
             shortlist,
             reverse_temp: 0,
@@ -637,27 +736,41 @@ mod tests {
             size_weight: 0,
             budget,
             lock_reserve: 0,
+            partial,
+        }
+    }
+
+    fn one(placed: bool, whole: bool, kept: bool, files: usize, read: usize, tokens: usize) -> One {
+        One {
+            placed,
+            whole,
+            kept,
+            files_kept: files,
+            sections_read: read,
+            tokens_placed: tokens,
         }
     }
 
     /// **A setting cuts, orders and fills**: reverse 0, 0, 0, 3 stand file 3
     /// alone at √3 spreads; with no cut every file is kept, forward puts file
     /// 2 first, and a budget of 15 takes it (10 tokens) and passes the rest
-    /// (10 each) after the first.
+    /// (10 each) after the first — or, placing in part, takes the next
+    /// file's (3's) best section, 5 tokens.
     #[test]
     fn a_setting_cuts_orders_and_fills() {
-        let p = prepared(
-            2,
-            vec![0.0, 0.0, 0.0, 3.0],
-            vec![0.1, 0.2, 0.9, 0.3],
-            vec![10, 10, 10, 10],
-        );
-        let cut_hard = run_one(&p, &setting(4, 1.0, 100));
-        assert_eq!(cut_hard, (false, false, 1, 4, 10));
-        let keep_all = run_one(&p, &setting(4, f32::NEG_INFINITY, 15));
-        assert_eq!(keep_all, (true, true, 4, 4, 10));
+        let p = prepared(2, vec![0.0, 0.0, 0.0, 3.0], vec![0.1, 0.2, 0.9, 0.3]);
+        let cut_hard = run_one(&p, &setting(4, 1.0, 100, false));
+        assert_eq!(cut_hard, one(false, false, false, 1, 8, 10));
+        let keep_all = run_one(&p, &setting(4, f32::NEG_INFINITY, 15, false));
+        assert_eq!(keep_all, one(true, true, true, 4, 8, 10));
+        let partial = run_one(&p, &setting(4, f32::NEG_INFINITY, 15, true));
+        assert_eq!(partial, one(true, true, true, 4, 8, 15));
+        // A budget of 5 places only the answer's best section: placed, not
+        // whole.
+        let part = run_one(&p, &setting(4, f32::NEG_INFINITY, 5, true));
+        assert_eq!(part, one(true, false, true, 4, 8, 5));
         // A shortlist of 2 never reads file 2.
-        let short = run_one(&p, &setting(2, f32::NEG_INFINITY, 100));
-        assert_eq!(short, (false, false, 2, 2, 20));
+        let short = run_one(&p, &setting(2, f32::NEG_INFINITY, 100, false));
+        assert_eq!(short, one(false, false, false, 2, 4, 20));
     }
 }

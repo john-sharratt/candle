@@ -42,6 +42,7 @@ use super::pool_tokens::pool_tokens;
 use super::reverse::ReverseShape;
 use crate::conversation::lock_ranking::{kb_depth, kb_file_path};
 use crate::error::ConversationError;
+use crate::files::member_name;
 use crate::persistence::streams::StreamDecl;
 use crate::projection::Conversation;
 use crate::provenance::gallery_arena::{
@@ -268,10 +269,12 @@ pub(crate) fn groups(
 }
 
 /// The knowledge base as phase 1 reads it: every file section with a
-/// signature window, and each one's file.
+/// signature window, each one's file, and each one's member name
+/// (`files::names::chunk_name`), by which the files set names its sections.
 pub struct KbPool {
     pub turns: Vec<HeldLockTurn>,
     pub paths: Vec<String>,
+    pub names: Vec<String>,
 }
 
 /// One question as the phases are asked it: its id and the files that
@@ -306,21 +309,26 @@ impl Conversation {
     /// files no deeper than `max_depth` below their repository.
     pub fn kb_pool(&self, max_depth: Option<usize>) -> KbPool {
         let view = self.read();
-        let (turns, paths) = view
+        let (turns, (paths, names)): (Vec<HeldLockTurn>, (Vec<String>, Vec<String>)) = view
             .all_streams()
             .filter_map(|(sid, e)| {
                 let Some(StreamDecl::PromptSection(d)) = e.decl.as_ref() else {
                     return None;
                 };
                 let path = kb_file_path(&d.debug_name)?.to_string();
+                let name = member_name(&d.debug_name)?.to_string();
                 if max_depth.is_some_and(|m| kb_depth(&path) > m) {
                     return None;
                 }
                 let window = view.wide_sig_window(sid)?;
-                Some((HeldLockTurn { sid, window }, path))
+                Some((HeldLockTurn { sid, window }, (path, name)))
             })
             .unzip();
-        KbPool { turns, paths }
+        KbPool {
+            turns,
+            paths,
+            names,
+        }
     }
 
     /// Run `caps` — asked as `asked` — through the three phases against

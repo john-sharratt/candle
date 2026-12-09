@@ -26,6 +26,14 @@ pub fn is_member_stream_name(debug_name: &str) -> bool {
         .is_some_and(|rest| rest.starts_with(MEMBER_NAME_PREFIX))
 }
 
+/// The name of the member a stream declared under `debug_name` is
+/// ([`member_stream_name`]'s inverse); `None` for a stream no member's.
+pub fn member_name(debug_name: &str) -> Option<&str> {
+    debug_name
+        .strip_prefix(SHARED_SECTION_NAME_PREFIX)?
+        .strip_prefix(MEMBER_NAME_PREFIX)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -42,5 +50,14 @@ mod tests {
         assert!(!is_member_stream_name("shared/journal/1"));
         assert!(!is_member_stream_name("files/candle/zend/src/lib.rs#1-200"));
         assert!(!is_member_stream_name("conv/77/files/x"));
+    }
+
+    /// **A member's stream gives back its name**, and no other stream one.
+    #[test]
+    fn a_members_stream_gives_back_its_name() {
+        let name = "candle/zend/src/lib.rs@b#1-200";
+        assert_eq!(member_name(&member_stream_name(name)), Some(name));
+        assert_eq!(member_name("shared/journal/1"), None);
+        assert_eq!(member_name("files/candle/a.rs@b#1-2"), None);
     }
 }

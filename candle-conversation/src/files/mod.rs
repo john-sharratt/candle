@@ -30,4 +30,4 @@ pub use placed::PlacedFile;
 pub use record::{path_prefix, ChunkRecord, FileRecord, FileUnit, MemberRef, FILES_PREFIX};
 pub use render::{assemble_pieces, knowledge_text, RenderedFile};
 pub use set::{FilesPin, FilesSet, SectionStanding, CHOSEN_TOP};
-pub use stream_name::{is_member_stream_name, member_stream_name};
+pub use stream_name::{is_member_stream_name, member_name, member_stream_name};

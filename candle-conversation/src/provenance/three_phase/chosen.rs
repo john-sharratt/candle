@@ -1,7 +1,8 @@
 //! What a question's placement hands the knowledge base's working set
-//! (`docs/provenance_selection_v2.md` §8, §9.10): every section of each placed
-//! file, in the order the files were placed, each with its file and the kind
-//! that holds it.
+//! (`docs/provenance_selection_v2.md` §8, §9.10): the placed sections of each
+//! placed file — every one of a file placed whole, the best that fit of one
+//! placed in part — files in the order they were placed and each file's
+//! sections in line order, each with its file and the kind that holds it.
 //!
 //! A path the knowledge base holds in several versions is the version most
 //! branches hold, as the mandatory files are read
@@ -16,10 +17,13 @@
 //! set.
 
 use std::borrow::Borrow;
+use std::collections::BTreeSet;
 use std::time::Instant;
 
 use super::dials::Dials;
+use super::place::file_sections;
 use super::run::{Asked, CalibrationEntries, Captured, PhaseLaunches, SelectionTimings};
+use crate::files::names::chunk_name;
 use crate::files::{mandatory_records, FileKey, FileRecord, SectionKey};
 use crate::projection::files_kinds::kind_records;
 use crate::projection::{Conversation, GroupId, GroupSchema, Schema, TimelineId};
@@ -78,12 +82,26 @@ impl Conversation {
                     launches,
                     &mut timings,
                 )?;
+                let pool_sections = file_sections(&dump);
                 placements
                     .first()
                     .map(|p| {
                         p.placed
                             .iter()
-                            .map(|&f| dump.files[f as usize].clone())
+                            .zip(&p.sections)
+                            .map(|(&f, placed)| {
+                                let part = if placed.len() == pool_sections[f as usize].len() {
+                                    Part::Whole
+                                } else {
+                                    Part::Sections(
+                                        placed
+                                            .iter()
+                                            .map(|&s| pool.names[s as usize].clone())
+                                            .collect(),
+                                    )
+                                };
+                                (dump.files[f as usize].clone(), part)
+                            })
                             .collect()
                     })
                     .unwrap_or_default()
@@ -100,7 +118,7 @@ impl Conversation {
         let sections = chosen_sections(&files, &records, kind_of);
         self.update(|s| s.files_choose(target, &sections));
         Ok(FilesChoice {
-            files,
+            files: files.into_iter().map(|(path, _)| path).collect(),
             sections: sections.len(),
             timings,
         })
@@ -110,22 +128,42 @@ impl Conversation {
 /// One chosen section: its key, its file and the kind that holds it.
 pub type ChosenSection = (SectionKey, FileKey, GroupId);
 
-/// The sections of `placed`, files in placing order and each file's sections
-/// in line order, read off `records`; `kind_of` names the kind a record is
-/// held by.
+/// What of a placed file is placed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    /// Every section.
+    Whole,
+    /// The sections of these member names ([`chunk_name`]).
+    Sections(BTreeSet<String>),
+}
+
+/// The placed sections of `placed`, files in placing order and each file's
+/// sections in line order, read off `records`; `kind_of` names the kind a
+/// record is held by.
 pub fn chosen_sections<R: Borrow<FileRecord>>(
-    placed: &[String],
+    placed: &[(String, Part)],
     records: &[R],
     kind_of: impl Fn(&FileRecord) -> Option<GroupId>,
 ) -> Vec<ChosenSection> {
     let mut out = Vec::new();
-    for path in placed {
+    for (path, part) in placed {
         for record in mandatory_records(records, std::slice::from_ref(path)) {
             let Some(kind) = kind_of(record) else {
                 continue;
             };
             let file = record.key();
-            out.extend(record.section_keys().into_iter().map(|s| (s, file, kind)));
+            out.extend(
+                (0..record.chunks.len())
+                    .filter(|&i| match part {
+                        Part::Whole => true,
+                        Part::Sections(names) => names.contains(&chunk_name(
+                            &record.path,
+                            &record.blob,
+                            record.chunks[i].lines,
+                        )),
+                    })
+                    .map(|i| (record.section_key(i), file, kind)),
+            );
         }
     }
     out
@@ -177,13 +215,13 @@ mod tests {
         let records = vec![a_old, a.clone(), b.clone(), doc];
         let code = GroupId::from_raw(7).unwrap();
         let kind_of = |r: &FileRecord| r.path.ends_with(".rs").then_some(code);
-        let placed: Vec<String> = [
+        let placed: Vec<(String, Part)> = [
             "candle/b.rs",
             "candle/gone.rs",
             "candle/a.rs",
             "candle/c.md",
         ]
-        .map(String::from)
+        .map(|p| (p.to_string(), Part::Whole))
         .to_vec();
         assert_eq!(
             chosen_sections(&placed, &records, kind_of),
@@ -191,6 +229,35 @@ mod tests {
                 (b.section_key(0), b.key(), code),
                 (b.section_key(1), b.key(), code),
                 (a.section_key(0), a.key(), code),
+            ]
+        );
+    }
+
+    /// **A file placed in part hands only its placed sections, in line
+    /// order**: of c's three, the third and first are placed, by their
+    /// member names, and come back first then third; a name of another
+    /// version of the file matches nothing.
+    #[test]
+    fn a_file_placed_in_part_hands_its_placed_sections() {
+        let c = record("candle/c.rs", "05", &["main"], 3);
+        let code = GroupId::from_raw(7).unwrap();
+        let name = |i: usize| chunk_name(&c.path, &c.blob, c.chunks[i].lines);
+        let names: BTreeSet<String> = [
+            name(2),
+            name(0),
+            chunk_name(&c.path, "99", c.chunks[1].lines),
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(
+            chosen_sections(
+                &[("candle/c.rs".to_string(), Part::Sections(names))],
+                std::slice::from_ref(&c),
+                |_| Some(code),
+            ),
+            vec![
+                (c.section_key(0), c.key(), code),
+                (c.section_key(2), c.key(), code),
             ]
         );
     }
