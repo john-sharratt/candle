@@ -914,7 +914,7 @@ about three placements, so a difference of one or two between neighbouring setti
 |---|---|
 | 1 | the lock (§5.4) over the content alone, sum **θ 2**; a file its best section; the best **50** files a question |
 | 2 | reverse attention (§6), **`lse ×8`**, the question's keys' densities averaged, a file its best section, **L47's heads** averaged, z across the shortlist; **joined with phase 1's score** (its z across the shortlist, weighted **0.5**), the sum's z **cut at τ 0** |
-| 3 | forward attention (§6.6, §9.11) over the survivors, `per-key ×4` on L43's Q2_K keys, **the mean of the question's 3 largest tokens**; **joined with phase 2's cut score** (weight **0.5**) **less the file's size** (its tokens' log, weight **0.5**), each z across the survivors; files placed in that order into **57,344 tokens**: first each that fits whole, then **each passed over by its best sections that fit what is left** |
+| 3 | forward attention (§6.6, §9.11) over the survivors, `per-key ×4` on L43's Q2_K keys, **the mean of the question's 3 largest tokens**; **joined with phase 2's cut score** (weight **0.5**) **less the file's size** (its tokens' log, weight **0.5**), each z across the survivors; sections placed in that order into **57,344 tokens** **in rounds: each file its best section not yet placed that fits** |
 
 **Phase 1's best goes first.** Under the settings above phase 3 ordered a file phase 1 ranked
 first past the budget's reach for 4 of the battery's 128 (d11, d19, t30, a18), and phase 2 cut
@@ -965,29 +965,33 @@ order, so the reserve that placed phase 1's best first is dropped. Of the answer
 phase 3 now places all but 3 and 8. Live on the battery it shortlisted an answer for 94, kept
 one for 88 and placed one for 80.
 
-**A file too large for what is left gives its best sections.** A section is sealed on its own,
-under its file's heading and with the cut marker where more of the file follows
-(`files::render`), so the files set takes any of a file's sections without the rest. The budget
-is filled in two passes over phase 3's order (`formulas::fill_sections`): every file that fits
-whole, as before; then each file passed over gives the best of its sections by their own
-forward scores that fit in what the whole files left. The placed sections go to the files set
+**Each file gives its best section a round.** A section is sealed on its own, under its file's
+heading and with the cut marker where more of the file follows (`files::render`), so the files
+set takes any of a file's sections without the rest. The budget is filled in rounds over phase
+3's order (`formulas::fill_sections`): each file in order gives the best of its sections not yet
+placed, by their own forward scores, that fits in what is left, until a round places nothing.
+Every kept file is read by its best section before any is read by its second, so a large file
+early in the order cannot drown the files after it. The placed sections go to the files set
 files in placing order, each file's in line order (`three_phase::chosen`), a pool section named
 to the files set by its member name (`files::names::chunk_name`).
 
-Filling greedily in one pass — a file that does not fit giving its best sections at once — cost
-placements: a large file's sections spent the budget a smaller answer file after it would have
-had, and an answer section was placed for 77 of the battery's 128 against 80, an answer file
-whole for 76. Whole files first never displaces one:
+Six fills were swept over phase 3's order (`provenance_gates sweep`, `fills.rs`): whole files
+only; every file that fits whole and then the best sections of those passed over; a per-file
+cap of 2,048 to 16,384 tokens and then the rest; a geometric share of the budget per rank; every
+section ranked together by its forward score plus its file's order score weighted 0 to 8; and
+rounds. An answer placed (any of its sections), tuning 102 / battery 128:
 
-| Budget | tuning 102: whole files / an answer section | battery 128: whole files / an answer section |
-|---|---|---|
-| 57,344 | 69 / 69 | 80 / 81 |
-| 32,768 | 60 / 63 | 68 / 70 |
-| 16,384 | 46 / 56 | 52 / 59 |
+| Budget | whole files | whole files first | cap 4,096 | together, weight 1 | **rounds** |
+|---|---|---|---|---|---|
+| 57,344 | 69 / 80 | 69 / 81 | 72 / 85 | 72 / 83 | **72 / 85** |
+| 32,768 | 60 / 68 | 63 / 69 | 71 / 81 | 69 / 73 | **71 / 83** |
+| 16,384 | 46 / 52 | 56 / 58 | 67 / 70 | 57 / 65 | **65 / 72** |
 
-At the production budget the whole files leave about 2,000 tokens, so the parts add little; an
-answer section is a weaker hit than its whole file, since the part that answers may not be the
-one placed.
+Whole files first lets a large file that fits spend the budget on sections that do not answer;
+at 57,344 the kept answers are 72 and 87, so rounds leave placement almost nothing to lose. The
+answer's own best section by its forward score is placed for 72 and 84 of those 72 and 85. The
+price is depth: an answer file is placed whole for 27 of the battery's questions against 80, and
+about 3,300 of its tokens are placed a question against 7,100.
 
 **Live selection is these three phases** (`provenance::three_phase::run`, the selection probe's
 own code). A question's first reading (`scheduler::first_reading`) reads the question alone on a

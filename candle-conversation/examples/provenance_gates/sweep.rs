@@ -384,7 +384,7 @@ fn production() -> Setting {
             .unwrap_or(0),
         budget: d.budget,
         lock_reserve: d.lock_reserve,
-        fill: Fill::WholeFirst,
+        fill: Fill::RoundRobin,
     }
 }
 

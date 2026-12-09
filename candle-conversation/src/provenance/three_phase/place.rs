@@ -1,7 +1,7 @@
 //! What selection places for one question under a set of [`Dials`], from its
 //! data ([`super::formulas`] over a [`QuestionDump`]): the shortlist, the files
-//! the cut keeps, their forward order, and the files placed in the budget —
-//! each whole, or by its best sections when the whole does not fit.
+//! the cut keeps, their forward order, and the sections placed in the budget,
+//! each file in turn giving its best section not yet placed.
 
 use std::collections::BTreeMap;
 
@@ -25,8 +25,8 @@ pub struct Placement {
     /// The placing order: phase 1's reserved best, then the kept files in
     /// phase 3's order.
     pub order: Vec<u32>,
-    /// The files placed in the budget, in placing order: each whole when it
-    /// fits in what is left, otherwise by its best sections that do.
+    /// The files a section of which is placed in the budget, in placing
+    /// order ([`fill_sections`]).
     pub placed: Vec<u32>,
     /// Each placed file's placed sections, indices into [`Dump::sections`]
     /// in pool order: all of them for a file placed whole.
@@ -156,7 +156,7 @@ pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
         .map(|i| shortlist[i])
         .collect();
     // Each placing-order file's pool sections with their own forward
-    // scores, so a file too large for what is left gives its best.
+    // scores, by which each file gives its best section a round.
     let pool = file_sections(dump);
     let fwd_of: BTreeMap<u32, &Attn> = q.forward.iter().map(|s| (s.section, &s.attn)).collect();
     let per_file: Vec<Vec<(usize, f32)>> = order

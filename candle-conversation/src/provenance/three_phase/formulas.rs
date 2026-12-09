@@ -24,9 +24,9 @@
 //!    tokens — joined with their cut score weighted [`ORDER_PRIOR`] and less
 //!    their size weighted [`ORDER_SIZE`], each standardised over the kept
 //!    files ([`order_scores`]), and placed in that order into [`BUDGET`]
-//!    tokens: first each file that fits whole, then each file passed over
-//!    by the best of its sections, by their own forward scores, that fit in
-//!    what is left ([`fill_sections`]).
+//!    tokens in rounds: each file in order gives its best section not yet
+//!    placed, by the sections' own forward scores, that fits in what is left,
+//!    until a round places nothing ([`fill_sections`]).
 
 use super::attn::{Attn, TEMPS};
 use super::readings::{aggregate, token_values, Agg, Kind};
@@ -264,48 +264,47 @@ pub fn fill(order: &[usize], tokens: &[usize], files: usize, limit: usize) -> Ve
 
 /// The sections of `order`'s files (indices into `sections`, best first) a
 /// budget of `limit` tokens takes, `sections[f]` being file `f`'s sections
-/// as (tokens, score) in line order. First each file that fits in what
-/// remains is taken whole, in order, as [`fill`] takes files; then each file
-/// passed over gives, in order, the best of its sections by score that fit
-/// in what the whole files left. A part never displaces a whole file. Each
-/// taken file is answered with its taken sections in line order, files in
-/// `order`'s.
+/// as (tokens, score) in line order. In rounds, each file in order gives the
+/// best of its sections by score not yet taken that fits in what is left,
+/// until a round takes nothing: every file is read by its best section before
+/// any is read by its second, so a large file early in the order cannot take
+/// the budget from the files after it. Each taken file is answered with its
+/// taken sections in line order, files in `order`'s.
 pub fn fill_sections(
     order: &[usize],
     sections: &[Vec<(usize, f32)>],
     limit: usize,
 ) -> Vec<(usize, Vec<usize>)> {
-    let mut taken: Vec<Option<Vec<usize>>> = vec![None; order.len()];
+    // Each file's sections best first, and how far down them it has taken
+    // or passed over.
+    let best: Vec<Vec<usize>> = order
+        .iter()
+        .map(|&f| best_first(&sections[f].iter().map(|&(_, v)| v).collect::<Vec<f32>>()))
+        .collect();
+    let mut taken: Vec<Vec<bool>> = order
+        .iter()
+        .map(|&f| vec![false; sections[f].len()])
+        .collect();
     let mut left = limit;
-    for (k, &f) in order.iter().enumerate() {
-        let whole: usize = sections[f].iter().map(|&(t, _)| t).sum();
-        if whole <= left {
-            left -= whole;
-            taken[k] = Some((0..sections[f].len()).collect());
-        }
-    }
-    for (k, &f) in order.iter().enumerate() {
-        if taken[k].is_some() {
-            continue;
-        }
-        let s = &sections[f];
-        let scores: Vec<f32> = s.iter().map(|&(_, v)| v).collect();
-        let mut part: Vec<usize> = Vec::new();
-        for i in best_first(&scores) {
-            if s[i].0 <= left {
+    loop {
+        let mut any = false;
+        for (k, &f) in order.iter().enumerate() {
+            let s = &sections[f];
+            if let Some(&i) = best[k].iter().find(|&&i| !taken[k][i] && s[i].0 <= left) {
                 left -= s[i].0;
-                part.push(i);
+                taken[k][i] = true;
+                any = true;
             }
         }
-        if !part.is_empty() {
-            part.sort_unstable();
-            taken[k] = Some(part);
+        if !any {
+            break;
         }
     }
     order
         .iter()
         .zip(taken)
-        .filter_map(|(&f, t)| t.map(|t| (f, t)))
+        .filter(|(_, t)| t.contains(&true))
+        .map(|(&f, t)| (f, (0..t.len()).filter(|&i| t[i]).collect()))
         .collect()
 }
 
@@ -313,13 +312,13 @@ pub fn fill_sections(
 mod tests {
     use super::*;
 
-    /// **Whole files first, then the best sections of those passed over**:
-    /// under 100 tokens file 0 (30 + 20) and file 2 (5) are taken whole,
-    /// leaving 45; file 1's 40 + 40 + 10 does not fit, so it then gives its
-    /// best section (the second, 0.9, 40), and neither its third (10) nor its
-    /// first fits the 5 left. Files answer in order, file 1 at its place.
+    /// **Each file gives its best section a round**: under 100 tokens the
+    /// first round takes file 0's best (20), file 1's best (the second, 0.9,
+    /// 40) and file 2's 5, leaving 35; the second takes file 0's 30, leaving
+    /// 5, which neither of file 1's others fits. Files answer in order, each
+    /// file's sections in line order.
     #[test]
-    fn a_file_that_does_not_fit_gives_its_best_sections() {
+    fn each_file_gives_its_best_section_a_round() {
         let sections = vec![
             vec![(30, 0.1), (20, 0.2)],
             vec![(40, 0.5), (40, 0.9), (10, 0.1)],
@@ -329,18 +328,19 @@ mod tests {
             fill_sections(&[0, 1, 2], &sections, 100),
             vec![(0, vec![0, 1]), (1, vec![1]), (2, vec![0])]
         );
-        // With 135, file 1 still passed over by the whole pass (50 + 5 leave
-        // 80 < 90), gives its second (40), its first (40) and then nothing
-        // more: its third (10) does not fit the 0 left. In line order.
+        // With 135 the second round also takes file 1's first (40), leaving
+        // nothing for its third (10).
         assert_eq!(
             fill_sections(&[0, 1, 2], &sections, 135),
             vec![(0, vec![0, 1]), (1, vec![0, 1]), (2, vec![0])]
         );
-        // In another order file 1 is whole, file 2 fits, and none of file
-        // 0's sections fits the 5 left.
+        // File 1 first is not taken whole: its 40, file 2's 5 and file 0's
+        // 20 in the first round leave 35, and the second round gives file 1
+        // the best of its others that fits (the 10), file 0 nothing (30 >
+        // 25).
         assert_eq!(
             fill_sections(&[1, 2, 0], &sections, 100),
-            vec![(1, vec![0, 1, 2]), (2, vec![0])]
+            vec![(1, vec![1, 2]), (2, vec![0]), (0, vec![1])]
         );
     }
 

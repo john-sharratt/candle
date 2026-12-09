@@ -18,7 +18,7 @@ pub enum Fill {
     /// passed over.
     Whole,
     /// Every file that fits whole, in order, then the best sections of each
-    /// file passed over that fit what is left (`fill_sections`).
+    /// file passed over that fit what is left.
     WholeFirst,
     /// In order, each file gives its best sections within `cap` tokens; then
     /// what is left takes each file's remaining sections, best first, in
@@ -29,7 +29,7 @@ pub enum Fill {
     /// remaining sections, best first, in order.
     Quota(f32),
     /// In rounds, each file in order gives its best remaining section that
-    /// fits, until a round places nothing.
+    /// fits, until a round places nothing (production's `fill_sections`).
     RoundRobin,
     /// Every section of every file ranked by its forward score plus `w` times
     /// its file's order score, each standardised (the forward over every
@@ -72,12 +72,12 @@ pub fn place(
             }
             out
         }
-        Fill::WholeFirst => fill_sections(&ranks, sections, limit),
+        Fill::WholeFirst => whole_first(sections, limit),
         Fill::Cap(cap) => shares(sections, limit, |_| cap),
         Fill::Quota(d) => shares(sections, limit, |r| {
             (limit as f64 * (1.0 - d as f64) * (d as f64).powi(r as i32)) as usize
         }),
-        Fill::RoundRobin => round_robin(sections, limit),
+        Fill::RoundRobin => fill_sections(&ranks, sections, limit),
         Fill::Global(w) => global(sections, file_score, w, limit),
     }
 }
@@ -136,26 +136,29 @@ fn shares(
     answer(taken)
 }
 
-/// In rounds, each file in order gives its best remaining section that fits,
-/// until a round places nothing.
-fn round_robin(sections: &[Vec<(usize, f32)>], limit: usize) -> Vec<(usize, Vec<usize>)> {
+/// Every file that fits whole in what is left, in order; then each file passed
+/// over gives, in order, the best of its sections that fit in what the whole
+/// files left.
+fn whole_first(sections: &[Vec<(usize, f32)>], limit: usize) -> Vec<(usize, Vec<usize>)> {
     let best = best_of(sections);
     let mut taken: Vec<Vec<usize>> = vec![Vec::new(); sections.len()];
     let mut left = limit;
-    loop {
-        let mut any = false;
-        for (r, s) in sections.iter().enumerate() {
-            if let Some(&i) = best[r]
-                .iter()
-                .find(|&&i| !taken[r].contains(&i) && s[i].0 <= left)
-            {
+    for (r, s) in sections.iter().enumerate() {
+        let whole: usize = s.iter().map(|&(t, _)| t).sum();
+        if whole <= left {
+            left -= whole;
+            taken[r] = (0..s.len()).collect();
+        }
+    }
+    for (r, s) in sections.iter().enumerate() {
+        if !taken[r].is_empty() {
+            continue;
+        }
+        for &i in &best[r] {
+            if s[i].0 <= left {
                 left -= s[i].0;
                 taken[r].push(i);
-                any = true;
             }
-        }
-        if !any {
-            break;
         }
     }
     answer(taken)
@@ -230,6 +233,12 @@ mod tests {
         assert_eq!(
             at(Fill::WholeFirst, 60),
             vec![(0, vec![0, 1]), (2, vec![0])]
+        );
+        // Under 100 whole first leaves 45 after files 0 and 2, and file 1
+        // gives its best section (40) of those.
+        assert_eq!(
+            at(Fill::WholeFirst, 100),
+            vec![(0, vec![0, 1]), (1, vec![1]), (2, vec![0])]
         );
     }
 
