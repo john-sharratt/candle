@@ -181,7 +181,13 @@ pub fn run(path: &Path, exact_weight: f64) -> anyhow::Result<()> {
         in_kept += hit(&p.kept) as usize;
         in_placed += hit(&p.placed) as usize;
         kept += p.kept.len();
-        let placed_tokens: usize = p.placed.iter().map(|&f| all_tokens[f as usize]).sum();
+        // A file placed in part counts its placed sections alone.
+        let placed_tokens: usize = p
+            .sections
+            .iter()
+            .flatten()
+            .map(|&s| dump.sections[s as usize].tokens as usize)
+            .sum();
         tokens += placed_tokens;
         println!(
             "  {:<5} lock rank {:>4}  shortlisted {:<3} kept {:<3} ({:>2} files) placed {:<3} ({} files, {} tokens)",
