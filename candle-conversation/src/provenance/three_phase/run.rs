@@ -433,6 +433,13 @@ impl Conversation {
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect();
+            // A group that reads nothing — a shortlist of none, phase 1 alone
+            // — has no section for phases 2 and 3 to read.
+            if union.is_empty() {
+                reverse.extend(read.iter().map(|_| Vec::new()));
+                forward.extend(read.iter().map(|_| Vec::new()));
+                continue;
+            }
             let turn_of: BTreeMap<usize, usize> =
                 union.iter().enumerate().map(|(i, &s)| (s, i)).collect();
             let group_pool: Vec<HeldLockTurn> =

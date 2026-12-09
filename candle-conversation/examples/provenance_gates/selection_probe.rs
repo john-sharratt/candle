@@ -8,7 +8,6 @@ use std::io::Read;
 use std::path::Path;
 
 use anyhow::Context;
-use candle_conversation::REPROJECT_MAX_PROBE_TOKENS;
 use serde_json::json;
 
 use crate::battery::{kb_path, read_questions};
@@ -24,9 +23,11 @@ pub fn asked(instruction: Option<&str>, question: &str) -> String {
 }
 
 /// `settings` — a JSON object of the route's optional settings (`shortlist`,
-/// `cut_tau`, `theta`, `questions_per_section`, …) — over the body: each it
-/// names is sent, the rest left to the member's production. `instruction`,
-/// when given, is set ahead of every question ([`asked`]).
+/// `cut_tau`, `theta`, `lock_beta`, `questions_per_section`, …) — over the
+/// body: each it names is sent, the rest left to the member's production. A
+/// `shortlist` of 0 runs phase 1 alone: its locks, no section read by phases 2
+/// and 3. `instruction`, when given, is set ahead of every question
+/// ([`asked`]).
 pub fn run(
     question_files: &[&Path],
     out: &Path,
@@ -36,8 +37,10 @@ pub fn run(
     daemon: &Daemon,
 ) -> anyhow::Result<()> {
     let questions = read_questions(question_files, usize::MAX)?;
+    // Selection reads the question alone; one decoded token is the least
+    // a capture takes.
     let mut body = json!({
-        "decode": REPROJECT_MAX_PROBE_TOKENS,
+        "decode": 1,
         "max_depth": max_depth,
         "questions": questions
             .iter()

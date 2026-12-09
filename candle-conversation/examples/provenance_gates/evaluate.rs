@@ -226,6 +226,11 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
         );
     }
 
+    if dump.questions.iter().all(|q| q.reverse.is_empty()) {
+        println!("\nphase 1 alone: the probe read no section for phases 2 and 3");
+        return Ok(());
+    }
+
     // Phase 2: every reverse reading within each shortlist.
     struct Cut {
         reading: ReverseReading,
