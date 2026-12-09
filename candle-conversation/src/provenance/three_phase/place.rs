@@ -7,10 +7,10 @@ use std::collections::BTreeMap;
 use super::attn::Attn;
 use super::dials::Dials;
 use super::dump::{Dump, QuestionDump};
-use super::exact::{joined_order, FileExact};
+use super::exact::{joined_scores, FileExact};
 use super::formulas::{
-    best_first, cut, file_locks, fill, forward_scores, layer_heads, lock_first, reverse_scores,
-    standardised,
+    best_first, cut, cut_scores, file_locks, fill, forward_scores, layer_heads, lock_first,
+    reverse_scores,
 };
 
 /// One question's placement, every list of files as indices into
@@ -30,7 +30,7 @@ pub struct Placement {
 
 /// Phase 1's best `n` files, best first: its candidates (`exact`) ranked by
 /// their files' locks — each pool section's in `locks` — and their exact
-/// values weighted `weight` ([`joined_order`]).
+/// values weighted `weight` ([`joined_scores`]).
 pub fn shortlist(
     dump: &Dump,
     locks: &[u32],
@@ -38,9 +38,23 @@ pub fn shortlist(
     weight: f64,
     n: usize,
 ) -> Vec<u32> {
+    shortlist_scores(dump, locks, exact, weight, n)
+        .into_iter()
+        .map(|(f, _)| f)
+        .collect()
+}
+
+/// [`shortlist`] with each file's joined score ([`joined_scores`]).
+pub fn shortlist_scores(
+    dump: &Dump,
+    locks: &[u32],
+    exact: &[FileExact],
+    weight: f64,
+    n: usize,
+) -> Vec<(u32, f64)> {
     let section_file: Vec<u32> = dump.sections.iter().map(|s| s.file).collect();
     let files = file_locks(locks, &section_file, dump.files.len());
-    let mut order = joined_order(&files, exact, weight);
+    let mut order = joined_scores(&files, exact, weight);
     order.truncate(n);
     order
 }
@@ -74,20 +88,27 @@ pub fn by_file<'a>(
 /// past it.
 pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
     let nh = dump.n_kv_head as usize;
-    let shortlist = shortlist(
+    let (shortlist, prior): (Vec<u32>, Vec<f32>) = shortlist_scores(
         dump,
         &q.locks,
         &q.exact,
         dials.exact_weight,
         dials.shortlist,
-    );
+    )
+    .into_iter()
+    .map(|(f, s)| (f, s as f32))
+    .unzip();
     let reverse = by_file(dump, &q.reverse);
     let files: Vec<Vec<&Attn>> = shortlist
         .iter()
         .map(|f| reverse.get(f).cloned().unwrap_or_default())
         .collect();
     let reverse_lhs = layer_heads(&dials.reverse_layers, nh);
-    let z = standardised(&reverse_scores(&files, dials.reverse_temp, &reverse_lhs));
+    let z = cut_scores(
+        &reverse_scores(&files, dials.reverse_temp, &reverse_lhs),
+        &prior,
+        dials.cut_prior,
+    );
     let kept_at = cut(&z, dials.cut_tau);
     let kept: Vec<u32> = kept_at.iter().map(|&i| shortlist[i]).collect();
 
@@ -153,7 +174,9 @@ mod tests {
     /// question of 2 tokens over 6 layer-heads. Files 3 to 5 have no lock and
     /// are shortlisted last, in file order. Phase 2's densities are 3 for
     /// files 1 and 2 and 0 for the rest: mean 1, spread √2, so those two stand
-    /// √2 spreads above and the cut keeps them. Phase 3 puts file 2 before
+    /// √2 spreads above; joined with the locks 7, 6, 5, 0, 0, 0 at the
+    /// prior's 0.5 they stand at 1.44 and 1.33 and file 0 at −0.26, and the
+    /// cut keeps the two. Phase 3 puts file 2 before
     /// file 1, and a budget of 57,344 takes file 2 (40,000 tokens) and passes
     /// over file 1 (20,000).
     #[test]

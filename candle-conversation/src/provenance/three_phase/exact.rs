@@ -152,10 +152,10 @@ fn standardised(x: &[f64]) -> Vec<f64> {
     x.iter().map(|v| (v - mean) / sd).collect()
 }
 
-/// The candidates of `exact`, best first by their lock (`file_locks`) and
-/// exact value, each standardised over the candidates, the exact value
-/// weighted `weight`; a tie by file. At `weight` 0 this is the lock's order.
-pub fn joined_order(file_locks: &[u32], exact: &[FileExact], weight: f64) -> Vec<u32> {
+/// The candidates of `exact` with their joined scores, best first: the lock
+/// (`file_locks`) and the exact value, each standardised over the
+/// candidates, the exact value weighted `weight`; a tie by file.
+pub fn joined_scores(file_locks: &[u32], exact: &[FileExact], weight: f64) -> Vec<(u32, f64)> {
     let lock: Vec<f64> = exact
         .iter()
         .map(|e| file_locks[e.file as usize] as f64)
@@ -169,7 +169,19 @@ pub fn joined_order(file_locks: &[u32], exact: &[FileExact], weight: f64) -> Vec
         .collect();
     let files: Vec<u32> = joined.keys().copied().collect();
     let scores: Vec<f64> = joined.values().copied().collect();
-    best_first(&scores).into_iter().map(|i| files[i]).collect()
+    best_first(&scores)
+        .into_iter()
+        .map(|i| (files[i], scores[i]))
+        .collect()
+}
+
+/// The candidates of `exact`, best first by [`joined_scores`]. At `weight` 0
+/// this is the lock's order.
+pub fn joined_order(file_locks: &[u32], exact: &[FileExact], weight: f64) -> Vec<u32> {
+    joined_scores(file_locks, exact, weight)
+        .into_iter()
+        .map(|(f, _)| f)
+        .collect()
 }
 
 #[cfg(test)]
@@ -275,5 +287,13 @@ mod tests {
         assert_eq!(joined_order(&locks, &exact, 0.0), vec![0, 2, 1]);
         assert_eq!(joined_order(&locks, &exact, 2.0), vec![1, 0, 2]);
         assert!(joined_order(&locks, &[], 2.0).is_empty());
+        let (r15, r2) = (1.5f64.sqrt(), 2f64.sqrt());
+        let got = joined_scores(&locks, &exact, 2.0);
+        let want = [(1, -r15 + 2.0 * r2), (0, r15 - r2), (2, -r2)];
+        assert_eq!(got.len(), 3);
+        for ((f, s), (wf, ws)) in got.iter().zip(want) {
+            assert_eq!(*f, wf);
+            assert!((s - ws).abs() < 1e-12, "{f}: {s} against {ws}");
+        }
     }
 }

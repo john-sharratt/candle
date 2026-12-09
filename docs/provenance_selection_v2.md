@@ -913,7 +913,7 @@ about three placements, so a difference of one or two between neighbouring setti
 | Phase | Formula |
 |---|---|
 | 1 | the lock (§5.4) over the content alone, sum **θ 2**; a file its best section; the best **50** files a question |
-| 2 | reverse attention (§6), **`lse ×8`**, the question's keys' densities averaged, a file its best section, **L47's heads** averaged, z across the shortlist, **cut at τ 0.25** |
+| 2 | reverse attention (§6), **`lse ×8`**, the question's keys' densities averaged, a file its best section, **L47's heads** averaged, z across the shortlist; **joined with phase 1's score** (its z across the shortlist, weighted **0.5**), the sum's z **cut at τ 0** |
 | 3 | **phase 1's best file placed first**, whether the cut kept it or not; then forward attention (§6.6, §9.11) over the survivors, `per-key ×2` on L43's Q2_K keys, **the mean of the question's 8 largest tokens**; files placed in that order into **57,344 tokens**, a file too large for what remains passed over |
 
 **Phase 1's best goes first.** Under the settings above phase 3 ordered a file phase 1 ranked
@@ -922,6 +922,27 @@ one ranked second for 2 more. Placing phase 1's best `k` files ahead of phase 3'
 0, 1, 2, 3, 5 and 8, is best at **1** on the tuning questions: 52 of 102 against 49, and 57 of the
 battery's 128 against 54. Reserves of 2 to 5 place 60 of the battery's 128 but no more than 49 of
 the tuning 102, so they are not taken.
+
+**Phase 2 cuts on phase 1's evidence too.** Once phase 1 joined exact matches (§5.8), its order
+carried what reverse attention alone discarded: phase 2's cut on the reverse score kept an
+answer for 77 of the battery's 94 shortlisted, and keeping the whole shortlist placed no more (63
+against 64), since phase 3 then orders more files into the same budget. Cutting instead on the
+reverse score and phase 1's joined score (`exact::joined_scores`), each standardised across the
+shortlist, the joined weighted `w`, and the sum standardised again (`formulas::cut_scores`), was
+swept at `w` 0, 0.25, 0.5, 1 and 2 against every τ, the other dials at production's, over a
+tuning dump and a battery dump probed on the same build:
+
+| Cut | tuning 102: kept / placed | battery 128: kept / placed |
+|---|---|---|
+| reverse alone, τ 0.25 (before) | 61 / 58 | 77 / 64 |
+| `w` 0.5, τ 0.25 | 70 / 67 | 85 / 68 |
+| **`w` 0.5, τ 0** | **72 / 65** | **88 / 74** |
+| `w` 1, τ 0 | 70 / 64 | 89 / 71 |
+| `w` 1, τ 0.25 | 68 / 65 | 84 / 70 |
+| `w` 2, τ 0.25 | 65 / 62 | 79 / 69 |
+
+Every weight from 0.5 to 1 at τ 0 to 0.25 places more on both sets, so **`w` 0.5, τ 0** is taken.
+Phases 2 and 3 read every shortlisted file's sections whatever the cut, so it costs no launch.
 
 **Live selection is these three phases** (`provenance::three_phase::run`, the selection probe's
 own code). A question's first reading (`scheduler::first_reading`) reads the question alone on a
@@ -1076,7 +1097,8 @@ In order, once version-2 signatures exist:
 ### 10.1 The dials, and how they are swept
 
 Every number the host chooses after the launches is one `three_phase::dials::Dials` value —
-shortlist and phase 1's exact-match weight, phase 2's temperature, layers and cut, phase 3's
+shortlist and phase 1's exact-match weight, phase 2's temperature, layers, cut and the weight of
+phase 1's score in it, phase 3's
 temperature, layers and reading, the lock reserve and the budget — and `place` computes a
 placement under any of them. Production's is
 `Dials::production()`, from the constants of `three_phase::formulas`. The selection probe takes

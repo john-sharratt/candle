@@ -27,6 +27,9 @@ pub fn requested_dials(req: &SelectionProbeReq) -> Dials {
     if let Some(v) = req.cut_tau {
         d.cut_tau = v;
     }
+    if let Some(v) = req.cut_prior {
+        d.cut_prior = v;
+    }
     if let Some(v) = req.forward_temp {
         d.forward_temp = v;
     }
@@ -110,13 +113,14 @@ mod tests {
     #[test]
     fn a_request_replaces_only_the_settings_it_names() {
         let req: SelectionProbeReq = serde_json::from_str(
-            r#"{"questions": [], "cut_tau": 0.5, "forward_top": 3, "lock_reserve": 4,
-                "exact_weight": 0}"#,
+            r#"{"questions": [], "cut_tau": 0.5, "cut_prior": 0, "forward_top": 3,
+                "lock_reserve": 4, "exact_weight": 0}"#,
         )
         .unwrap();
         let d = requested_dials(&req);
         let p = Dials::production();
         assert_eq!(d.cut_tau, 0.5);
+        assert_eq!(d.cut_prior, 0.0);
         assert_eq!(d.forward_agg, Agg::Top(3));
         assert_eq!(d.lock_reserve, 4);
         assert_eq!(d.exact_weight, 0.0);

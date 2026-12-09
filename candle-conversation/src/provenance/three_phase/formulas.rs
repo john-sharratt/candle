@@ -13,8 +13,10 @@
 //! 2. **Cut**: each shortlisted file's reverse score — per layer-head its best
 //!    section's density `(lse_T − ln tokens) / T` at [`REVERSE_TEMP`], averaged
 //!    over the question's keys, then averaged over [`REVERSE_LAYERS`]'
-//!    layer-heads — is standardised across the shortlist, and the files at
-//!    [`CUT_TAU`] or above are kept.
+//!    layer-heads — and its phase-1 joined score are each standardised
+//!    across the shortlist, the joined score weighted [`CUT_PRIOR`], and the
+//!    files whose sum, standardised again, stands at [`CUT_TAU`] or above are
+//!    kept ([`cut_scores`]).
 //! 3. **Order and budget**: phase 1's best [`LOCK_RESERVE`] files go first;
 //!    after them each kept file's forward score — its sections' summaries
 //!    merged, per key at [`FORWARD_TEMP`] on [`FORWARD_LAYERS`], the mean of the
@@ -32,7 +34,13 @@ pub const REVERSE_TEMP: usize = 3;
 /// The signed layers phase 2 averages over: L47 alone.
 pub const REVERSE_LAYERS: [usize; 1] = [2];
 /// Phase 2's cut, in standard deviations across the shortlist.
-pub const CUT_TAU: f32 = 0.25;
+pub const CUT_TAU: f32 = 0.0;
+/// Phase 1's joined score's weight beside the reverse score in phase 2's
+/// cut. The reverse score alone keeps an answer for 61 of the 102 tuning
+/// questions and places one for 58; joined at 0.5 and cut at 0 it keeps 72
+/// and places 65, and on the held-out 128 keeps 88 against 77 and places 74
+/// against 64.
+pub const CUT_PRIOR: f32 = 0.5;
 /// Phase 3's temperature, ×2 (an index into [`TEMPS`]).
 pub const FORWARD_TEMP: usize = 1;
 /// Phase 3's signed layer, L43 (an index into the signed layers): the one the
@@ -154,6 +162,20 @@ pub fn standardised(scores: &[f32]) -> Vec<f32> {
     scores.iter().map(|&s| (s - mean as f32) / sd).collect()
 }
 
+/// Phase 2's cut scores: the reverse scores and phase 1's joined scores
+/// (`prior`), each standardised over the shortlist, the joined weighted `w`,
+/// and the sum standardised again so a cut means the same spread at every
+/// weight. At `w` 0 they are the reverse scores standardised.
+pub fn cut_scores(reverse: &[f32], prior: &[f32], w: f32) -> Vec<f32> {
+    let zr = standardised(reverse);
+    if w == 0.0 {
+        return zr;
+    }
+    let zp = standardised(prior);
+    let sum: Vec<f32> = zr.iter().zip(&zp).map(|(r, p)| r + w * p).collect();
+    standardised(&sum)
+}
+
 /// The indices whose standardised score is at `tau` or above.
 pub fn cut(z: &[f32], tau: f32) -> Vec<usize> {
     (0..z.len()).filter(|&i| z[i] >= tau).collect()
@@ -207,6 +229,22 @@ pub fn fill(order: &[usize], tokens: &[usize], files: usize, limit: usize) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **The prior joins the reverse score in the cut**: reverse 0, 0, 3 and
+    /// prior 3, 0, 0. At weight 0 the scores are the reverse's standardised;
+    /// at weight 1 the standardised (−1, −1, 2)/√2 and (2, −1, −1)/√2 sum to
+    /// (1, −2, 1)/√2, already standardised: files 0 and 2 tie above file 1.
+    #[test]
+    fn the_prior_joins_the_reverse_score() {
+        let (rev, prior) = ([0.0, 0.0, 3.0], [3.0, 0.0, 0.0]);
+        assert_eq!(cut_scores(&rev, &prior, 0.0), standardised(&rev));
+        let r = 1.0 / 2f32.sqrt();
+        let got = cut_scores(&rev, &prior, 1.0);
+        let want = [r, -2.0 * r, r];
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() < 1e-5, "{got:?} against {want:?}");
+        }
+    }
 
     /// A section summary of one layer-head over `n` keys, every key's lse
     /// `lse` at every temperature.
@@ -274,13 +312,15 @@ mod tests {
     }
 
     /// **Standardised scores and the cut**: 1, 2, 3, 6 have mean 3 and spread
-    /// √3.5; only 6 stands above the mean, and 3 at it falls short of the cut.
+    /// √3.5; only 6 stands above the mean, so a cut at 0.25 keeps it alone,
+    /// and one at 0 keeps 3 too, standing at the mean.
     #[test]
     fn the_cut_keeps_what_stands_a_spread_above() {
         let z = standardised(&[1.0, 2.0, 3.0, 6.0]);
         let sd = 3.5f32.sqrt();
         assert!((z[3] - 3.0 / sd).abs() < 1e-6);
-        assert_eq!(cut(&z, CUT_TAU), vec![3]);
+        assert_eq!(cut(&z, 0.25), vec![3]);
+        assert_eq!(cut(&z, 0.0), vec![2, 3]);
     }
 
     /// **The forward layer is L43's heads**, and layer sets read in order.

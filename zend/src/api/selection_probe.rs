@@ -52,6 +52,10 @@ pub struct SelectionProbeReq {
     pub reverse_layers: Option<Vec<usize>>,
     #[serde(default)]
     pub cut_tau: Option<f32>,
+    /// Phase 1's joined score's weight in phase 2's cut; 0 is the reverse
+    /// score alone.
+    #[serde(default)]
+    pub cut_prior: Option<f32>,
     #[serde(default)]
     pub forward_temp: Option<usize>,
     /// Phase 3's mean of the best this many query tokens; 0 the mean of all.

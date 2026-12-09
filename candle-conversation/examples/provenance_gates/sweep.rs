@@ -20,9 +20,9 @@ use candle_conversation::provenance::three_phase::attn::{Attn, TEMPS};
 use candle_conversation::provenance::three_phase::dials::Dials;
 use candle_conversation::provenance::three_phase::dump::{Dump, QuestionDump};
 use candle_conversation::provenance::three_phase::formulas::{
-    cut, fill, forward_scores, layer_heads, lock_first, reverse_scores, standardised,
+    cut, cut_scores, fill, forward_scores, layer_heads, lock_first, reverse_scores,
 };
-use candle_conversation::provenance::three_phase::place::{by_file, file_tokens, shortlist};
+use candle_conversation::provenance::three_phase::place::{by_file, file_tokens, shortlist_scores};
 use candle_conversation::provenance::three_phase::readings::Agg;
 
 /// Shortlists tried, each at most the dump's.
@@ -48,6 +48,9 @@ const FORWARD_AGGS: [Agg; 3] = [Agg::Mean, Agg::Top(3), Agg::Top(8)];
 const BUDGETS: [usize; 3] = [16_384, 32_768, 57_344];
 /// Phase 1's best files placed before phase 3's order, tried.
 const LOCK_RESERVES: [usize; 6] = [0, 1, 2, 3, 5, 8];
+/// Weights of phase 1's joined score beside the reverse score in phase 2's
+/// cut, both standardised over the shortlist.
+const PRIOR_WEIGHTS: [f32; 5] = [0.0, 0.25, 0.5, 1.0, 2.0];
 
 /// One question's precomputed readings over its read shortlist.
 struct Prepared {
@@ -58,6 +61,8 @@ struct Prepared {
     reverse: Vec<Vec<Vec<f32>>>,
     /// `[temp][reading]`: each shortlisted file's forward score.
     forward: Vec<Vec<Vec<f32>>>,
+    /// Each shortlisted file's phase-1 joined score.
+    prior: Vec<f32>,
     /// Each shortlisted file's tokens.
     tokens: Vec<usize>,
     /// Each shortlisted file's sections, what phases 2 and 3 read of it.
@@ -73,6 +78,7 @@ pub struct Setting {
     pub reverse_temp: usize,
     pub reverse_layers: usize,
     pub tau: f32,
+    pub prior_weight: usize,
     pub forward_temp: usize,
     pub forward_agg: usize,
     pub budget: usize,
@@ -96,10 +102,12 @@ fn prepare(dump: &Dump, q: &QuestionDump, n: usize, all_tokens: &[usize]) -> Pre
     // The shortlist as far as the probe read it: a file past what it read
     // holds no phase-2 data.
     let weight = Dials::production().exact_weight;
-    let files: Vec<u32> = shortlist(dump, &q.locks, &q.exact, weight, n)
-        .into_iter()
-        .take_while(|f| reverse_map.contains_key(f))
-        .collect();
+    let (files, prior): (Vec<u32>, Vec<f32>) =
+        shortlist_scores(dump, &q.locks, &q.exact, weight, n)
+            .into_iter()
+            .take_while(|(f, _)| reverse_map.contains_key(f))
+            .map(|(f, s)| (f, s as f32))
+            .unzip();
     let answers: HashSet<&str> = q.answers.iter().map(String::as_str).collect();
     let forward_map = by_file(dump, &q.forward);
     let rev_files: Vec<Vec<&Attn>> = files
@@ -144,6 +152,7 @@ fn prepare(dump: &Dump, q: &QuestionDump, n: usize, all_tokens: &[usize]) -> Pre
     }
     Prepared {
         class: q.id.chars().next().unwrap_or('?'),
+        prior,
         tokens: files.iter().map(|&f| all_tokens[f as usize]).collect(),
         sections: files.iter().map(|&f| sections[f as usize]).collect(),
         answer: files
@@ -160,7 +169,11 @@ fn prepare(dump: &Dump, q: &QuestionDump, n: usize, all_tokens: &[usize]) -> Pre
 /// files kept, sections read, tokens placed).
 fn run_one(p: &Prepared, s: &Setting) -> (bool, bool, usize, usize, usize) {
     let n = s.shortlist.min(p.files.len());
-    let z = standardised(&p.reverse[s.reverse_temp][s.reverse_layers][..n]);
+    let z = cut_scores(
+        &p.reverse[s.reverse_temp][s.reverse_layers][..n],
+        &p.prior[..n],
+        PRIOR_WEIGHTS[s.prior_weight],
+    );
     let kept = cut(&z, s.tau);
     let fwd = &p.forward[s.forward_temp][s.forward_agg];
     let mut forward = kept.clone();
@@ -218,6 +231,10 @@ fn production() -> Setting {
             .position(|ls| *ls == d.reverse_layers.as_slice())
             .unwrap_or(0),
         tau: d.cut_tau,
+        prior_weight: PRIOR_WEIGHTS
+            .iter()
+            .position(|&w| w == d.cut_prior)
+            .unwrap_or(0),
         forward_temp: d.forward_temp,
         forward_agg: FORWARD_AGGS
             .iter()
@@ -230,7 +247,7 @@ fn production() -> Setting {
 
 fn describe(s: &Setting) -> String {
     format!(
-        "short {:>3} rev x{:<2} {:<7} τ {:>5} fwd x{:<2} {:<6} budget {:>5} lock {}",
+        "short {:>3} rev x{:<2} {:<7} τ {:>5} prior {:<4} fwd x{:<2} {:<6} budget {:>5} lock {}",
         s.shortlist,
         TEMPS[s.reverse_temp],
         format!("{:?}", REVERSE_LAYER_SETS[s.reverse_layers]),
@@ -239,6 +256,7 @@ fn describe(s: &Setting) -> String {
         } else {
             "none".into()
         },
+        PRIOR_WEIGHTS[s.prior_weight],
         TEMPS[s.forward_temp],
         match FORWARD_AGGS[s.forward_agg] {
             Agg::Mean => "mean".to_string(),
@@ -251,12 +269,14 @@ fn describe(s: &Setting) -> String {
 
 fn row(label: &str, tune: &Outcome, held: &Outcome) {
     println!(
-        "  {label}  tune {:>3}/{:<3} held {:>3}/{:<3} | kept {:>5.1} files, {:>6.0} sections \
-         read, {:>6.0} tokens placed",
+        "  {label}  tune {:>3}/{:<3} held {:>3}/{:<3} (kept {:>3}/{:>3}) | kept {:>5.1} files, \
+         {:>6.0} sections read, {:>6.0} tokens placed",
         tune.placed,
         tune.questions,
         held.placed,
         held.questions,
+        tune.kept,
+        held.kept,
         (tune.files_kept + held.files_kept) / 2.0,
         (tune.sections_read + held.sections_read) / 2.0,
         (tune.tokens_placed + held.tokens_placed) / 2.0,
@@ -342,6 +362,33 @@ pub fn run(dumps: &[&Path]) -> anyhow::Result<()> {
     for &tau in &TAUS {
         alone.push((format!("τ {tau}"), Setting { tau, ..prod }));
     }
+    for (i, w) in PRIOR_WEIGHTS.iter().enumerate() {
+        alone.push((
+            format!("prior {w}"),
+            Setting {
+                prior_weight: i,
+                ..prod
+            },
+        ));
+    }
+    // Phase 2 alone: every cut at every prior weight, the other dials at
+    // production's.
+    println!("\nphase 2's cut by prior weight, tune then held kept/placed at each τ of {TAUS:?}:");
+    for (i, w) in PRIOR_WEIGHTS.iter().enumerate() {
+        let cells: Vec<String> = TAUS
+            .iter()
+            .map(|&tau| {
+                let s = Setting {
+                    tau,
+                    prior_weight: i,
+                    ..prod
+                };
+                let (t, h) = (outcome(&tune, &s), outcome(&held, &s));
+                format!("{}/{} {}/{}", t.kept, t.placed, h.kept, h.placed)
+            })
+            .collect();
+        println!("  prior {w:<4} {}", cells.join(" | "));
+    }
     for (t, temp) in TEMPS.iter().enumerate() {
         alone.push((
             format!("forward x{temp}"),
@@ -381,26 +428,36 @@ pub fn run(dumps: &[&Path]) -> anyhow::Result<()> {
     }
 
     // Every combination, ranked on the tuning set.
+    // A shortlist longer than any the dumps read is the longest they read.
+    let read = sets
+        .iter()
+        .flatten()
+        .map(|p| p.files.len())
+        .max()
+        .unwrap_or(0);
     let mut all: Vec<(Setting, Outcome)> = Vec::new();
-    for &shortlist in &SHORTLISTS {
+    for &shortlist in SHORTLISTS.iter().filter(|&&n| n <= read) {
         for reverse_temp in 0..TEMPS.len() {
             for reverse_layers in 0..REVERSE_LAYER_SETS.len() {
                 for &tau in &TAUS {
-                    for forward_temp in 0..TEMPS.len() {
-                        for forward_agg in 0..FORWARD_AGGS.len() {
-                            for &budget in &BUDGETS {
-                                for &lock_reserve in &LOCK_RESERVES {
-                                    let s = Setting {
-                                        shortlist,
-                                        reverse_temp,
-                                        reverse_layers,
-                                        tau,
-                                        forward_temp,
-                                        forward_agg,
-                                        budget,
-                                        lock_reserve,
-                                    };
-                                    all.push((s, outcome(&tune, &s)));
+                    for prior_weight in 0..PRIOR_WEIGHTS.len() {
+                        for forward_temp in 0..TEMPS.len() {
+                            for forward_agg in 0..FORWARD_AGGS.len() {
+                                for &budget in &BUDGETS {
+                                    for &lock_reserve in &LOCK_RESERVES {
+                                        let s = Setting {
+                                            shortlist,
+                                            reverse_temp,
+                                            reverse_layers,
+                                            tau,
+                                            prior_weight,
+                                            forward_temp,
+                                            forward_agg,
+                                            budget,
+                                            lock_reserve,
+                                        };
+                                        all.push((s, outcome(&tune, &s)));
+                                    }
                                 }
                             }
                         }
@@ -457,6 +514,7 @@ mod tests {
         Prepared {
             class: 'd',
             files: (0..n as u32).collect(),
+            prior: vec![0.0; n],
             reverse: vec![vec![rev; 1]; 1],
             forward: vec![vec![fwd; 1]; 1],
             sections: vec![1; n],
@@ -471,6 +529,7 @@ mod tests {
             reverse_temp: 0,
             reverse_layers: 0,
             tau,
+            prior_weight: 0,
             forward_temp: 0,
             forward_agg: 0,
             budget,

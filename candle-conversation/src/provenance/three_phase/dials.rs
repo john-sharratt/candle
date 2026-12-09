@@ -5,8 +5,8 @@
 
 use super::exact::EXACT_WEIGHT;
 use super::formulas::{
-    BUDGET, CUT_TAU, FORWARD_LAYERS, FORWARD_TEMP, FORWARD_TOP, LOCK_RESERVE, REVERSE_LAYERS,
-    REVERSE_TEMP, SHORTLIST,
+    BUDGET, CUT_PRIOR, CUT_TAU, FORWARD_LAYERS, FORWARD_TEMP, FORWARD_TOP, LOCK_RESERVE,
+    REVERSE_LAYERS, REVERSE_TEMP, SHORTLIST,
 };
 use super::readings::Agg;
 
@@ -21,6 +21,8 @@ pub struct Dials {
     pub reverse_layers: Vec<usize>,
     /// Phase 2's cut, in standard deviations across the shortlist.
     pub cut_tau: f32,
+    /// Phase 1's joined score's weight beside the reverse score in the cut.
+    pub cut_prior: f32,
     /// Phase 3's temperature, an index into the summaries' temperatures.
     pub forward_temp: usize,
     /// The signed layers phase 3 reads; only those the card holds K pages of
@@ -44,6 +46,7 @@ impl Dials {
             reverse_temp: REVERSE_TEMP,
             reverse_layers: REVERSE_LAYERS.to_vec(),
             cut_tau: CUT_TAU,
+            cut_prior: CUT_PRIOR,
             forward_temp: FORWARD_TEMP,
             forward_layers: FORWARD_LAYERS.to_vec(),
             forward_agg: match FORWARD_TOP {
