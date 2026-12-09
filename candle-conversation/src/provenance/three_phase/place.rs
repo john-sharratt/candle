@@ -10,7 +10,7 @@ use super::dump::{Dump, QuestionDump};
 use super::exact::{joined_scores, FileExact};
 use super::formulas::{
     best_first, cut, cut_scores, file_locks, fill, forward_scores, layer_heads, lock_first,
-    reverse_scores,
+    order_scores, reverse_scores,
 };
 
 /// One question's placement, every list of files as indices into
@@ -129,7 +129,19 @@ pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
         })
         .collect();
     let refs: Vec<&Attn> = merged.iter().collect();
-    let scores = forward_scores(&refs, dials.forward_temp, &lhs, dials.forward_agg);
+    let all_tokens = file_tokens(dump);
+    let ln_tokens: Vec<f32> = kept
+        .iter()
+        .map(|&f| (all_tokens[f as usize].max(1) as f32).ln())
+        .collect();
+    let kept_cut: Vec<f32> = kept_at.iter().map(|&i| z[i]).collect();
+    let scores = order_scores(
+        &forward_scores(&refs, dials.forward_temp, &lhs, dials.forward_agg),
+        &kept_cut,
+        &ln_tokens,
+        dials.order_prior,
+        dials.order_size,
+    );
     let forward_at: Vec<usize> = best_first(&scores)
         .into_iter()
         .map(|i| kept_at[i])
@@ -138,7 +150,6 @@ pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
         .into_iter()
         .map(|i| shortlist[i])
         .collect();
-    let all_tokens = file_tokens(dump);
     let tokens: Vec<usize> = order.iter().map(|&f| all_tokens[f as usize]).collect();
     let ranks: Vec<usize> = (0..order.len()).collect();
     let placed = fill(&ranks, &tokens, usize::MAX, dials.budget)
@@ -229,6 +240,8 @@ mod tests {
         };
         let forward_only = Dials {
             lock_reserve: 0,
+            order_prior: 0.0,
+            order_size: 0.0,
             ..Dials::production()
         };
         let p = place(&dump, &q, &forward_only);
@@ -236,6 +249,21 @@ mod tests {
         assert_eq!(p.kept, vec![1, 2]);
         assert_eq!(p.order, vec![2, 1]);
         assert_eq!(p.placed, vec![2]);
+
+        // Phase 3's order joined with the cut score and the size: of the two
+        // kept, file 2 reads better forward (+1 standardised), file 1 stood
+        // higher in the cut (+1) and is half the size (+1), so at weights
+        // 0.5 and 0.5 they tie at 0 and file 1, first in the shortlist, goes
+        // first; at size 1 alone file 1 leads outright.
+        let p = place(&dump, &q, &Dials::production());
+        assert_eq!(p.order, vec![1, 2]);
+        assert_eq!(p.placed, vec![1]);
+        let sized = Dials {
+            order_prior: 0.0,
+            order_size: 1.0,
+            ..Dials::production()
+        };
+        assert_eq!(place(&dump, &q, &sized).order, vec![1, 2]);
 
         // Phase 1's best two go first: file 1 (20,000 tokens) then file 2
         // (40,000), which no longer fits; file 0, cut by phase 2, is not

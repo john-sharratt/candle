@@ -12,6 +12,7 @@
 //! id's letter) and the held-out set the rest; given two, the first tunes and
 //! the second is held out.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -20,7 +21,8 @@ use candle_conversation::provenance::three_phase::attn::{Attn, TEMPS};
 use candle_conversation::provenance::three_phase::dials::Dials;
 use candle_conversation::provenance::three_phase::dump::{Dump, QuestionDump};
 use candle_conversation::provenance::three_phase::formulas::{
-    cut, cut_scores, fill, forward_scores, layer_heads, lock_first, reverse_scores,
+    best_first, cut, cut_scores, fill, forward_scores, layer_heads, lock_first, order_scores,
+    reverse_scores,
 };
 use candle_conversation::provenance::three_phase::place::{by_file, file_tokens, shortlist_scores};
 use candle_conversation::provenance::three_phase::readings::Agg;
@@ -51,6 +53,12 @@ const LOCK_RESERVES: [usize; 6] = [0, 1, 2, 3, 5, 8];
 /// Weights of phase 1's joined score beside the reverse score in phase 2's
 /// cut, both standardised over the shortlist.
 const PRIOR_WEIGHTS: [f32; 5] = [0.0, 0.25, 0.5, 1.0, 2.0];
+/// Weights of phase 2's cut score beside the forward score in phase 3's
+/// order, both standardised over the kept files.
+const ORDER_PRIORS: [f32; 5] = [0.0, 0.25, 0.5, 1.0, 2.0];
+/// Weights of a kept file's size (its tokens' log, standardised over the
+/// kept files) taken from phase 3's order.
+const SIZE_WEIGHTS: [f32; 4] = [0.0, 0.25, 0.5, 1.0];
 
 /// One question's precomputed readings over its read shortlist.
 struct Prepared {
@@ -81,6 +89,8 @@ pub struct Setting {
     pub prior_weight: usize,
     pub forward_temp: usize,
     pub forward_agg: usize,
+    pub order_prior: usize,
+    pub size_weight: usize,
     pub budget: usize,
     pub lock_reserve: usize,
 }
@@ -176,13 +186,16 @@ fn run_one(p: &Prepared, s: &Setting) -> (bool, bool, usize, usize, usize) {
     );
     let kept = cut(&z, s.tau);
     let fwd = &p.forward[s.forward_temp][s.forward_agg];
-    let mut forward = kept.clone();
-    forward.sort_by(|&a, &b| {
-        fwd[b]
-            .partial_cmp(&fwd[a])
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(a.cmp(&b))
-    });
+    let at = |v: &[f32]| kept.iter().map(|&i| v[i]).collect::<Vec<f32>>();
+    let ln_tokens: Vec<f32> = p.tokens.iter().map(|&t| (t.max(1) as f32).ln()).collect();
+    let score = order_scores(
+        &at(fwd),
+        &at(&z),
+        &at(&ln_tokens),
+        ORDER_PRIORS[s.order_prior],
+        SIZE_WEIGHTS[s.size_weight],
+    );
+    let forward: Vec<usize> = best_first(&score).into_iter().map(|i| kept[i]).collect();
     let order = lock_first(&forward, s.lock_reserve, n);
     let tokens: Vec<usize> = order.iter().map(|&i| p.tokens[i]).collect();
     let ranks: Vec<usize> = (0..order.len()).collect();
@@ -240,6 +253,14 @@ fn production() -> Setting {
             .iter()
             .position(|&a| a == d.forward_agg)
             .unwrap_or(0),
+        order_prior: ORDER_PRIORS
+            .iter()
+            .position(|&w| w == d.order_prior)
+            .unwrap_or(0),
+        size_weight: SIZE_WEIGHTS
+            .iter()
+            .position(|&w| w == d.order_size)
+            .unwrap_or(0),
         budget: d.budget,
         lock_reserve: d.lock_reserve,
     }
@@ -247,7 +268,8 @@ fn production() -> Setting {
 
 fn describe(s: &Setting) -> String {
     format!(
-        "short {:>3} rev x{:<2} {:<7} τ {:>5} prior {:<4} fwd x{:<2} {:<6} budget {:>5} lock {}",
+        "short {:>3} rev x{:<2} {:<7} τ {:>5} prior {:<4} fwd x{:<2} {:<6} oprior {:<4} size \
+         {:<4} budget {:>5} lock {}",
         s.shortlist,
         TEMPS[s.reverse_temp],
         format!("{:?}", REVERSE_LAYER_SETS[s.reverse_layers]),
@@ -262,6 +284,8 @@ fn describe(s: &Setting) -> String {
             Agg::Mean => "mean".to_string(),
             Agg::Top(k) => format!("top{k}"),
         },
+        ORDER_PRIORS[s.order_prior],
+        SIZE_WEIGHTS[s.size_weight],
         s.budget,
         s.lock_reserve
     )
@@ -419,12 +443,87 @@ pub fn run(dumps: &[&Path]) -> anyhow::Result<()> {
             },
         ));
     }
+    for (i, w) in ORDER_PRIORS.iter().enumerate() {
+        alone.push((
+            format!("order prior {w}"),
+            Setting {
+                order_prior: i,
+                ..prod
+            },
+        ));
+    }
+    for (i, w) in SIZE_WEIGHTS.iter().enumerate() {
+        alone.push((
+            format!("order size {w}"),
+            Setting {
+                size_weight: i,
+                ..prod
+            },
+        ));
+    }
     for (label, s) in &alone {
         row(
             &format!("{label:<18}"),
             &outcome(&tune, s),
             &outcome(&held, s),
         );
+    }
+
+    // Phase 3 alone: its order's prior and size weights at each reserve,
+    // phases 1 and 2 and the budget at production's.
+    println!(
+        "\nphase 3's order, tune/held placed, by lock reserve, then order prior (rows) and size \
+         {SIZE_WEIGHTS:?} (columns):"
+    );
+    for &lock_reserve in &LOCK_RESERVES {
+        println!("  lock reserve {lock_reserve}:");
+        for (i, w) in ORDER_PRIORS.iter().enumerate() {
+            let cells: Vec<String> = (0..SIZE_WEIGHTS.len())
+                .map(|j| {
+                    let s = Setting {
+                        order_prior: i,
+                        size_weight: j,
+                        lock_reserve,
+                        ..prod
+                    };
+                    format!(
+                        "{:>2}/{:>2}",
+                        outcome(&tune, &s).placed,
+                        outcome(&held, &s).placed
+                    )
+                })
+                .collect();
+            println!("    prior {w:<4} {}", cells.join(" | "));
+        }
+    }
+    let mut phase3: Vec<(Setting, Outcome)> = Vec::new();
+    for forward_temp in 0..TEMPS.len() {
+        for forward_agg in 0..FORWARD_AGGS.len() {
+            for order_prior in 0..ORDER_PRIORS.len() {
+                for size_weight in 0..SIZE_WEIGHTS.len() {
+                    for &lock_reserve in &LOCK_RESERVES {
+                        let s = Setting {
+                            forward_temp,
+                            forward_agg,
+                            order_prior,
+                            size_weight,
+                            lock_reserve,
+                            ..prod
+                        };
+                        phase3.push((s, outcome(&tune, &s)));
+                    }
+                }
+            }
+        }
+    }
+    phase3.sort_by_key(|a| Reverse(a.1.placed));
+    println!(
+        "\nphase 3's dials together ({}), phases 1 and 2 and the budget at production's, best on \
+         the tuning set:",
+        phase3.len()
+    );
+    for (s, t) in phase3.iter().take(25) {
+        row(&describe(s), t, &outcome(&held, s));
     }
 
     // Every combination, ranked on the tuning set.
@@ -453,6 +552,8 @@ pub fn run(dumps: &[&Path]) -> anyhow::Result<()> {
                                             prior_weight,
                                             forward_temp,
                                             forward_agg,
+                                            order_prior: prod.order_prior,
+                                            size_weight: prod.size_weight,
                                             budget,
                                             lock_reserve,
                                         };
@@ -532,6 +633,8 @@ mod tests {
             prior_weight: 0,
             forward_temp: 0,
             forward_agg: 0,
+            order_prior: 0,
+            size_weight: 0,
             budget,
             lock_reserve: 0,
         }

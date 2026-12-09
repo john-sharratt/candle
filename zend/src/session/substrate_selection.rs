@@ -39,6 +39,12 @@ pub fn requested_dials(req: &SelectionProbeReq) -> Dials {
             k => Agg::Top(k),
         };
     }
+    if let Some(v) = req.order_prior {
+        d.order_prior = v;
+    }
+    if let Some(v) = req.order_size {
+        d.order_size = v;
+    }
     if let Some(v) = req.budget {
         d.budget = v;
     }
@@ -113,15 +119,16 @@ mod tests {
     #[test]
     fn a_request_replaces_only_the_settings_it_names() {
         let req: SelectionProbeReq = serde_json::from_str(
-            r#"{"questions": [], "cut_tau": 0.5, "cut_prior": 0, "forward_top": 3,
-                "lock_reserve": 4, "exact_weight": 0}"#,
+            r#"{"questions": [], "cut_tau": 0.5, "cut_prior": 0, "forward_top": 5,
+                "order_prior": 0, "order_size": 1, "lock_reserve": 4, "exact_weight": 0}"#,
         )
         .unwrap();
         let d = requested_dials(&req);
         let p = Dials::production();
         assert_eq!(d.cut_tau, 0.5);
         assert_eq!(d.cut_prior, 0.0);
-        assert_eq!(d.forward_agg, Agg::Top(3));
+        assert_eq!((d.order_prior, d.order_size), (0.0, 1.0));
+        assert_eq!(d.forward_agg, Agg::Top(5));
         assert_eq!(d.lock_reserve, 4);
         assert_eq!(d.exact_weight, 0.0);
         assert_eq!(

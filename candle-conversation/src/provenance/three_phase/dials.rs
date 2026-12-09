@@ -6,7 +6,7 @@
 use super::exact::EXACT_WEIGHT;
 use super::formulas::{
     BUDGET, CUT_PRIOR, CUT_TAU, FORWARD_LAYERS, FORWARD_TEMP, FORWARD_TOP, LOCK_RESERVE,
-    REVERSE_LAYERS, REVERSE_TEMP, SHORTLIST,
+    ORDER_PRIOR, ORDER_SIZE, REVERSE_LAYERS, REVERSE_TEMP, SHORTLIST,
 };
 use super::readings::Agg;
 
@@ -30,6 +30,11 @@ pub struct Dials {
     pub forward_layers: Vec<usize>,
     /// How phase 3 makes a file's per-query-token values one.
     pub forward_agg: Agg,
+    /// Phase 2's cut score's weight beside the forward score in phase 3's
+    /// order.
+    pub order_prior: f32,
+    /// The weight of a file's size taken from phase 3's order.
+    pub order_size: f32,
     /// Tokens the files range places.
     pub budget: usize,
     /// Phase 1's best this many files, placed before phase 3's order.
@@ -53,6 +58,8 @@ impl Dials {
                 0 => Agg::Mean,
                 k => Agg::Top(k),
             },
+            order_prior: ORDER_PRIOR,
+            order_size: ORDER_SIZE,
             budget: BUDGET,
             lock_reserve: LOCK_RESERVE,
             exact_weight: EXACT_WEIGHT,

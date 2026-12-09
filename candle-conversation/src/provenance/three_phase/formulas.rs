@@ -18,11 +18,13 @@
 //!    files whose sum, standardised again, stands at [`CUT_TAU`] or above are
 //!    kept ([`cut_scores`]).
 //! 3. **Order and budget**: phase 1's best [`LOCK_RESERVE`] files go first;
-//!    after them each kept file's forward score — its sections' summaries
-//!    merged, per key at [`FORWARD_TEMP`] on [`FORWARD_LAYERS`], the mean of the
-//!    question's [`FORWARD_TOP`] largest tokens — orders the rest, and they are
-//!    placed in that order into [`BUDGET`] tokens, a file too large for what
-//!    remains passed over.
+//!    after them the kept files are ordered by their forward score — its
+//!    sections' summaries merged, per key at [`FORWARD_TEMP`] on
+//!    [`FORWARD_LAYERS`], the mean of the question's [`FORWARD_TOP`] largest
+//!    tokens — joined with their cut score weighted [`ORDER_PRIOR`] and less
+//!    their size weighted [`ORDER_SIZE`], each standardised over the kept
+//!    files ([`order_scores`]), and placed in that order into [`BUDGET`]
+//!    tokens, a file too large for what remains passed over.
 
 use super::attn::{Attn, TEMPS};
 use super::readings::{aggregate, token_values, Agg, Kind};
@@ -41,23 +43,31 @@ pub const CUT_TAU: f32 = 0.0;
 /// and places 65, and on the held-out 128 keeps 88 against 77 and places 74
 /// against 64.
 pub const CUT_PRIOR: f32 = 0.5;
-/// Phase 3's temperature, ×2 (an index into [`TEMPS`]).
-pub const FORWARD_TEMP: usize = 1;
+/// Phase 3's temperature, ×4 (an index into [`TEMPS`]).
+pub const FORWARD_TEMP: usize = 2;
 /// Phase 3's signed layer, L43 (an index into the signed layers): the one the
 /// card's K pages hold.
 pub const FORWARD_LAYERS: [usize; 1] = [1];
 /// Phase 3's per-query-token values made one by the mean of the largest this
 /// many; 0 is the mean of every one.
-pub const FORWARD_TOP: usize = 8;
+pub const FORWARD_TOP: usize = 3;
+/// Phase 2's cut score's weight beside the forward score in phase 3's order:
+/// it carries phase 1's evidence into the order, which the forward score
+/// alone discards.
+pub const ORDER_PRIOR: f32 = 0.5;
+/// The weight of a kept file's size (its tokens' log) taken from phase 3's
+/// order: of two files read alike, the smaller leaves more of the budget.
+/// With [`ORDER_PRIOR`], [`FORWARD_TEMP`] and [`FORWARD_TOP`] and no
+/// reserve, it places an answer for 69 of the 102 tuning questions against
+/// 65, and for 80 of the battery's 128 against 74.
+pub const ORDER_SIZE: f32 = 0.5;
 /// Tokens the files range places: what is left of the range's 114,688 past
 /// the seed's half.
 pub const BUDGET: usize = 57_344;
 /// Phase 1's best this many files are placed first, whether phase 2's cut
 /// kept them or not; phase 3's order fills what they leave of the budget.
-/// Phase 3 ranks a file phase 1 put first below the budget's reach often
-/// enough that keeping it places more: 52 of the 102 tuning questions against
-/// 49, and 57 of the battery's 128 against 54.
-pub const LOCK_RESERVE: usize = 1;
+/// None: phase 3's order reads phase 1's evidence through [`ORDER_PRIOR`].
+pub const LOCK_RESERVE: usize = 0;
 
 /// Each file's lock, its best section's: `section_file[s]` is section `s`'s
 /// file.
@@ -176,6 +186,30 @@ pub fn cut_scores(reverse: &[f32], prior: &[f32], w: f32) -> Vec<f32> {
     standardised(&sum)
 }
 
+/// Phase 3's order scores over the kept files: the forward score, plus the
+/// cut score weighted `prior`, less the tokens' log weighted `size`, each
+/// standardised over the kept files. At both weights 0 they are the forward
+/// scores themselves.
+pub fn order_scores(
+    forward: &[f32],
+    cut: &[f32],
+    ln_tokens: &[f32],
+    prior: f32,
+    size: f32,
+) -> Vec<f32> {
+    if prior == 0.0 && size == 0.0 {
+        return forward.to_vec();
+    }
+    let (zf, zc, zt) = (
+        standardised(forward),
+        standardised(cut),
+        standardised(ln_tokens),
+    );
+    (0..forward.len())
+        .map(|i| zf[i] + prior * zc[i] - size * zt[i])
+        .collect()
+}
+
 /// The indices whose standardised score is at `tau` or above.
 pub fn cut(z: &[f32], tau: f32) -> Vec<usize> {
     (0..z.len()).filter(|&i| z[i] >= tau).collect()
@@ -244,6 +278,30 @@ mod tests {
         for (g, w) in got.iter().zip(want) {
             assert!((g - w).abs() < 1e-5, "{got:?} against {want:?}");
         }
+    }
+
+    /// **Phase 3's order joins the cut score and the size**: at both weights
+    /// 0 it is the forward scores. Forward 0, 0, 3 standardise to
+    /// (−1, −1, 2)/√2 and the cut scores 3, 0, 0 to (2, −1, −1)/√2: at prior
+    /// 1 the sum is (1, −2, 1)/√2. Sizes 0, 1, 2 standardise to
+    /// (−1, 0, 1)·√1.5, so size 1 takes them from forward alone to
+    /// (−1/√2 + √1.5, −1/√2, √2 − √1.5).
+    #[test]
+    fn phase_3_order_joins_the_cut_and_the_size() {
+        let (fwd, cut, size) = ([0.0, 0.0, 3.0], [3.0, 0.0, 0.0], [0.0, 1.0, 2.0]);
+        assert_eq!(order_scores(&fwd, &cut, &size, 0.0, 0.0), fwd.to_vec());
+        let r = 1.0 / 2f32.sqrt();
+        let s = 1.5f32.sqrt();
+        let close = |got: Vec<f32>, want: [f32; 3]| {
+            for (g, w) in got.iter().zip(want) {
+                assert!((g - w).abs() < 1e-5, "{got:?} against {want:?}");
+            }
+        };
+        close(order_scores(&fwd, &cut, &size, 1.0, 0.0), [r, -2.0 * r, r]);
+        close(
+            order_scores(&fwd, &cut, &size, 0.0, 1.0),
+            [-r + s, -r, 2.0 * r - s],
+        );
     }
 
     /// A section summary of one layer-head over `n` keys, every key's lse

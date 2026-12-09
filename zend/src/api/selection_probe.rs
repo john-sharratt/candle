@@ -61,6 +61,13 @@ pub struct SelectionProbeReq {
     /// Phase 3's mean of the best this many query tokens; 0 the mean of all.
     #[serde(default)]
     pub forward_top: Option<usize>,
+    /// Phase 2's cut score's weight in phase 3's order; 0 the forward score
+    /// alone.
+    #[serde(default)]
+    pub order_prior: Option<f32>,
+    /// The weight of a file's size taken from phase 3's order.
+    #[serde(default)]
+    pub order_size: Option<f32>,
     #[serde(default)]
     pub budget: Option<usize>,
     /// Phase 1's best this many files placed before phase 3's order.

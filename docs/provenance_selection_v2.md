@@ -914,14 +914,15 @@ about three placements, so a difference of one or two between neighbouring setti
 |---|---|
 | 1 | the lock (§5.4) over the content alone, sum **θ 2**; a file its best section; the best **50** files a question |
 | 2 | reverse attention (§6), **`lse ×8`**, the question's keys' densities averaged, a file its best section, **L47's heads** averaged, z across the shortlist; **joined with phase 1's score** (its z across the shortlist, weighted **0.5**), the sum's z **cut at τ 0** |
-| 3 | **phase 1's best file placed first**, whether the cut kept it or not; then forward attention (§6.6, §9.11) over the survivors, `per-key ×2` on L43's Q2_K keys, **the mean of the question's 8 largest tokens**; files placed in that order into **57,344 tokens**, a file too large for what remains passed over |
+| 3 | forward attention (§6.6, §9.11) over the survivors, `per-key ×4` on L43's Q2_K keys, **the mean of the question's 3 largest tokens**; **joined with phase 2's cut score** (weight **0.5**) **less the file's size** (its tokens' log, weight **0.5**), each z across the survivors; files placed in that order into **57,344 tokens**, a file too large for what remains passed over |
 
 **Phase 1's best goes first.** Under the settings above phase 3 ordered a file phase 1 ranked
 first past the budget's reach for 4 of the battery's 128 (d11, d19, t30, a18), and phase 2 cut
 one ranked second for 2 more. Placing phase 1's best `k` files ahead of phase 3's order, swept at
 0, 1, 2, 3, 5 and 8, is best at **1** on the tuning questions: 52 of 102 against 49, and 57 of the
 battery's 128 against 54. Reserves of 2 to 5 place 60 of the battery's 128 but no more than 49 of
-the tuning 102, so they are not taken.
+the tuning 102, so they are not taken. Phase 3's order has since come to read phase 1's evidence
+through the cut score (below), and the reserve is 0.
 
 **Phase 2 cuts on phase 1's evidence too.** Once phase 1 joined exact matches (§5.8), its order
 carried what reverse attention alone discarded: phase 2's cut on the reverse score kept an
@@ -943,6 +944,25 @@ tuning dump and a battery dump probed on the same build:
 
 Every weight from 0.5 to 1 at τ 0 to 0.25 places more on both sets, so **`w` 0.5, τ 0** is taken.
 Phases 2 and 3 read every shortlisted file's sections whatever the cut, so it costs no launch.
+Live on the battery it shortlisted an answer for 93, kept one for 87 and placed one for 73.
+
+**Phase 3 orders on the same evidence, and on size.** With the cut keeping 72 and 88, phase 3
+placed 65 and 74. Its order was swept with the cut score joined to the forward score (weights 0,
+0.25, 0.5, 1, 2) and the file's size, its tokens' log, taken from it (0, 0.25, 0.5, 1), each
+standardised over the kept files (`formulas::order_scores`), against every forward temperature,
+reading and lock reserve, phases 1 and 2 and the budget at production's:
+
+| Phase 3 | tuning 102 placed | battery 128 placed |
+|---|---|---|
+| `×2`, best 8, phase 1's best first (before) | 65 | 74 |
+| **`×4`, best 3, cut score 0.5, size 0.5, no reserve** | **69** | **80** |
+| the same, cut score 0.25–0.5, size 0.25–1 | 69–70 | 75–79 |
+| `×2`, best 8, phase 1's best 3 first | 68 | 75 |
+
+The gain is within a re-probe's noise of three on either set alone but holds across the
+neighbourhood on both, so the centre is taken. The cut score carries phase 1's evidence into the
+order, so the reserve that placed phase 1's best first is dropped. Of the answers the cut keeps,
+phase 3 now places all but 3 and 8.
 
 **Live selection is these three phases** (`provenance::three_phase::run`, the selection probe's
 own code). A question's first reading (`scheduler::first_reading`) reads the question alone on a
@@ -1098,7 +1118,8 @@ In order, once version-2 signatures exist:
 
 Every number the host chooses after the launches is one `three_phase::dials::Dials` value —
 shortlist and phase 1's exact-match weight, phase 2's temperature, layers, cut and the weight of
-phase 1's score in it, phase 3's
+phase 1's score in it, the weights of the cut score and the file's size in phase 3's order,
+phase 3's
 temperature, layers and reading, the lock reserve and the budget — and `place` computes a
 placement under any of them. Production's is
 `Dials::production()`, from the constants of `three_phase::formulas`. The selection probe takes
