@@ -4,7 +4,8 @@
 //! open — its rows, and its candidate files' best runs and exact matches —
 //! written as the route's JSON for `rescore`.
 
-use std::fs;
+use std::fs::File;
+use std::io;
 use std::path::Path;
 
 use anyhow::Context;
@@ -42,19 +43,22 @@ pub fn run(
     for (k, v) in daemon.admin_headers() {
         req = req.set(k, v);
     }
-    let text = match req.send_string(&body.to_string()) {
-        Ok(resp) => resp.into_string().context("reading the dump")?,
+    // A dump runs to hundreds of MB, past what a response may be read into
+    // a string: it is streamed to the file.
+    let resp = match req.send_string(&body.to_string()) {
+        Ok(resp) => resp,
         Err(ureq::Error::Status(code, resp)) => anyhow::bail!(
             "the daemon refused the dump: {code} {}",
             resp.into_string().unwrap_or_default()
         ),
         Err(e) => return Err(e).context("reaching the daemon"),
     };
-    fs::write(out, &text).with_context(|| format!("writing {}", out.display()))?;
+    let mut file = File::create(out).with_context(|| format!("creating {}", out.display()))?;
+    let bytes = io::copy(&mut resp.into_reader(), &mut file).context("reading the dump")?;
     println!(
         "{} questions dumped, {:.1} MB, to {}",
         questions.len(),
-        text.len() as f64 / 1e6,
+        bytes as f64 / 1e6,
         out.display()
     );
     Ok(())
