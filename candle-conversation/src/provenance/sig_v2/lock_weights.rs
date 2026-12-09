@@ -3,9 +3,9 @@
 //!
 //! A row is common where it reaches θ in many sections that cannot all be
 //! what the question asks about — framing a question shares with every other
-//! ("which source files call it outside of tests"). The count launch
-//! (`run_prov_lock_count`) counts the sections of a fixed sample of the pool
-//! each row reaches θ in, and each row is weighted `(count + 1)^(−β)`,
+//! of its kind, the crate it names or the request for the callers. The count
+//! launch (`run_prov_lock_count`) counts the sections of a fixed sample of the
+//! pool each row reaches θ in, and each row is weighted `(count + 1)^(−β)`,
 //! renormalised so a question's rows the filter reaches average 1: a run over
 //! every row adds what it did unweighted, a run over common rows less, one
 //! over rare rows more. β = 0 is the lock unweighted.

@@ -351,10 +351,11 @@ host, and gives the same shortlists.
 
 A deep miss — an answer file thousands of files down the lock's ranking — is a file whose run is
 outscored, not one that fails to lock (§10.1): every one of the battery's misses locks somewhere.
-What outscores it is a run over the question's framing, the words every question shares ("in the
-candle-conversation crate", "which source files call it outside of tests"), which phrases in
-docs and comments across the knowledge base echo in order. The identifier the question turns on
-is a few tokens, so its run is short.
+What outscores it is a run over the question's framing, the words every question of a kind
+shares — the crate it names, the request for the callers — which phrases in docs and comments
+across the knowledge base echo in order. The identifier the question turns on is a few tokens,
+so its run is short. (The battery's framing is never quoted here: a doc that quotes it locks on
+every question that uses it.)
 
 So each question row is weighted by how common its lock is, and the weight moves what a run adds,
 never whether a pair joins one:
@@ -387,9 +388,11 @@ production runs β 0.
 Read run by run (`lock-score` with `check`: each file's best run as the question text and the
 section text it spans), eight deep misses of the battery (answers ranked 239 to 5,969) fail in
 four ways, and in none of them does the answer fail to lock:
-- **Structure over identity.** "where is the function `X` defined" lines up with the header
-  `scope="fn Y"` of any function, a run of 10 tokens; the identifier's own run, where it locks at
+- **Structure over identity.** A direct question's phrase naming a function lines up with the
+  section header of any function, a run of 10 tokens; the identifier's own run, where it locks at
   all, is 3 to 6. In two of three direct questions the identifier did not lock in its own file.
+- **The battery quoted.** Two docs that quoted the direct questions' framing word for word
+  (since rephrased) were the best two files for every direct question.
 - **A long name floods.** A model name of 15 tokens, written in hundreds of files, runs at ten
   times the answer's score.
 - **The question's own words elsewhere.** Docs and comments that phrase the question's framing
