@@ -37,7 +37,8 @@
 //!   brings, 0 for all), each sent with its request, so the cuts are measured
 //!   against one another on the same data and the daemon's live dial is never
 //!   moved.
-//! - **Evaluate** (`evaluate`): a dump's production placement checked, each
+//! - **Evaluate** (`evaluate <dump> [exact weight]`): a dump's production
+//!   placement checked at the exact-match weight its probe ran at, each
 //!   answer followed through the phases, and every reading of phases 2 and 3
 //!   over the same data.
 //! - **Sweep** (`sweep <dump> [held-out dump]`): every host-side dial of the
@@ -139,6 +140,7 @@ mod sweep;
 
 use std::path::{Path, PathBuf};
 
+use candle_conversation::provenance::three_phase::exact::EXACT_WEIGHT;
 use daemon::Daemon;
 
 /// Where the captures are kept, from the repository root.
@@ -238,7 +240,14 @@ fn main() -> anyhow::Result<()> {
             let cuts = scan_rank::parse_cuts(args.get(4).map(String::as_str))?;
             scan_rank::run(&dir, questions, group, &cuts, &daemon)
         }
-        "evaluate" => evaluate::run(&dir),
+        "evaluate" => {
+            let weight = args
+                .get(2)
+                .map(|a| a.parse())
+                .transpose()?
+                .unwrap_or(EXACT_WEIGHT);
+            evaluate::run(&dir, weight)
+        }
         "lock-dump" => {
             let daemon = daemon.ok_or_else(|| {
                 anyhow::anyhow!(

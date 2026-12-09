@@ -123,7 +123,10 @@ fn rank_above(scores: &[f64], is_answer: impl Fn(u32) -> bool) -> usize {
     scores.iter().filter(|&&s| s > best).count()
 }
 
-pub fn run(path: &Path) -> anyhow::Result<()> {
+/// Evaluate the dump at `path`, its placements computed again under
+/// production's dials with phase 1's exact-match weight `exact_weight` —
+/// the weight the probe ran at.
+pub fn run(path: &Path, exact_weight: f64) -> anyhow::Result<()> {
     let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let dump = Dump::decode(&bytes).with_context(|| format!("decoding {}", path.display()))?;
     let section_file: Vec<u32> = dump.sections.iter().map(|s| s.file).collect();
@@ -138,7 +141,10 @@ pub fn run(path: &Path) -> anyhow::Result<()> {
     );
 
     // Production, again from the data, and each answer through the phases.
-    let production = Dials::production();
+    let production = Dials {
+        exact_weight,
+        ..Dials::production()
+    };
     let placements: Vec<Placement> = dump
         .questions
         .iter()

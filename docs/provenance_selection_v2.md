@@ -455,6 +455,16 @@ the turn's prefill over its question window on the live path, and the tokenizer'
 The dump carries each question's candidates and values, and the weight is the dials'
 `exact_weight`: at 0 the shortlist is the lock's.
 
+**Live** (BlackWorld, 2026-12-09, the battery's 128 through the selection probe on one build, the
+weight its only difference; `evaluate <dump> <weight>`):
+
+| phase 1 | shortlisted | kept | placed | exact matching |
+|---|---|---|---|---|
+| the lock alone (weight 0) | 72 | 65 | 54 | 3.6 s |
+| **+ exact ×2** | **94** | **77** | **64** | 2.7 s |
+
+The exact matching costs about 25 ms a question once the pool's tokens are held.
+
 ## 6. Phase 2b: reverse attention
 
 ### 6.1 The idea
