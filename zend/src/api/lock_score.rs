@@ -51,6 +51,11 @@ pub struct LockScoreReq {
     /// the host, from the launch's own spreads, and report every difference.
     #[serde(default)]
     pub check: bool,
+    /// Lay open each question's candidates for offline scoring: its best
+    /// this many files by the lock, with the answers and the files of its
+    /// rarest exact matches, each section's best runs whole. None at 0.
+    #[serde(default)]
+    pub dump: usize,
 }
 
 fn one() -> usize {
@@ -83,6 +88,58 @@ pub struct LockQuestionView {
     pub window: Vec<(String, u32)>,
     /// Each checked file's best run, best first, with `check`.
     pub runs: Vec<LockRunView>,
+    /// Its candidates laid open, with `dump`.
+    pub candidates: Option<CandidatesView>,
+}
+
+/// One question's candidates (`candle_conversation`'s `lock_dump`).
+#[derive(Serialize)]
+pub struct CandidatesView {
+    pub rows: Vec<DumpRowView>,
+    pub files: Vec<DumpFileView>,
+}
+
+/// One question row: its token and text, its scales (two heads at each
+/// signed layer), its spreads, the sample sections its lock reaches θ in, and
+/// the pool's sections holding its token.
+#[derive(Serialize)]
+pub struct DumpRowView {
+    pub token: u32,
+    pub text: String,
+    pub scales: [f32; 6],
+    pub sd: [f32; 3],
+    pub count: u32,
+    pub df: u32,
+}
+
+/// One candidate file.
+#[derive(Serialize)]
+pub struct DumpFileView {
+    pub path: String,
+    pub answer: bool,
+    pub score: u32,
+    pub rank: usize,
+    pub exact_value: f32,
+    pub sections: Vec<DumpSectionView>,
+}
+
+/// One candidate section: its lock, its length, its best runs and its
+/// longest exact match, each range `[from, to)`.
+#[derive(Serialize)]
+pub struct DumpSectionView {
+    pub score: u32,
+    pub tokens: usize,
+    pub runs: Vec<DumpRunView>,
+    pub exact_rows: (usize, usize),
+    pub exact_tokens: (usize, usize),
+}
+
+/// One run whole.
+#[derive(Serialize)]
+pub struct DumpRunView {
+    pub rows: (usize, usize),
+    pub tokens: (usize, usize),
+    pub values: Vec<i32>,
 }
 
 /// Where a checked file's best run lies.

@@ -44,6 +44,13 @@
 //!   three phases, each alone and then in every combination, chosen on a
 //!   tuning set and reported on a held-out one, with what each setting reads
 //!   and places.
+//! - **Lock dump** (`lock-dump <out.json> <questions.yaml> [top]`): a
+//!   battery's questions through a running daemon's lock score, each one's
+//!   candidates laid open — its rows, and its best files', answers' and rare
+//!   exact matches' runs whole — for `rescore`.
+//! - **Rescore** (`rescore <tune.json> <held.json>`): phase 1 scored again
+//!   offline from two lock dumps under row weights, run shapes, joins and
+//!   exact matches, each alone and in a grid, chosen on the tuning dump.
 //! - **Requantized keys** (`requant`): phase 3 over a dump's kept files with
 //!   the stored keys at L43 and L47 requantized, Q8_0 down to one bit a value.
 //! - **Logits from stored keys** (`qk-bench`): forward attention's logits on
@@ -109,6 +116,7 @@ mod gallery_pages;
 mod hit_grid;
 mod hit_map;
 mod key_reads;
+mod lock_dump;
 mod lock_gpu;
 mod lock_reverse;
 mod lock_score;
@@ -119,6 +127,9 @@ mod qk_bench;
 mod queries;
 mod readings;
 mod requant;
+mod rescore;
+mod rescore_data;
+mod rescore_formulas;
 mod reverse;
 mod scan_rank;
 mod selection_probe;
@@ -228,6 +239,23 @@ fn main() -> anyhow::Result<()> {
             scan_rank::run(&dir, questions, group, &cuts, &daemon)
         }
         "evaluate" => evaluate::run(&dir),
+        "lock-dump" => {
+            let daemon = daemon.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "`lock-dump` asks a running daemon: give --daemon <url> --node <hex>"
+                )
+            })?;
+            let questions: Vec<&Path> = arg(&args, 2, "the questions file")?
+                .split(',')
+                .map(Path::new)
+                .collect();
+            let top = args.get(3).map(|a| a.parse()).transpose()?.unwrap_or(300);
+            lock_dump::run(&questions, &dir, top, &daemon)
+        }
+        "rescore" => {
+            let held = Path::new(arg(&args, 2, "the held-out dump")?);
+            rescore::run(&dir, held)
+        }
         "sweep" => {
             let mut dumps = vec![dir.as_path()];
             if let Some(held) = args.get(2) {

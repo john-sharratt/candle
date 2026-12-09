@@ -122,6 +122,44 @@ fn float_filter(z: &[f32], n_q: usize) -> Vec<f32> {
     f
 }
 
+/// The readings of `recs` against `rows`, `[layer]` of `[t][i]`, and the
+/// spreads `sd` (`[row × 3 + layer]`) laid out `[layer]` of `[i]`.
+fn readings_and_spreads(
+    params: &SigParams,
+    rows: &[ProbeRows],
+    recs: &[SigRecord],
+    sd: &[f32],
+) -> (Vec<Vec<f32>>, Vec<Vec<f32>>) {
+    let x: Vec<Vec<f32>> = (0..SIG_LAYERS)
+        .map(|l| {
+            recs.iter()
+                .flat_map(|rec| rows.iter().map(move |row| scaled(params, row, rec, l)))
+                .collect()
+        })
+        .collect();
+    let sds: Vec<Vec<f32>> = (0..SIG_LAYERS)
+        .map(|l| (0..rows.len()).map(|i| sd[i * SIG_LAYERS + l]).collect())
+        .collect();
+    (x, sds)
+}
+
+/// The summed locks of `recs`, one section's records, for a question of
+/// `rows` levelled by `sd` (`[row × 3 + layer]`): `[t][i]`, what a run is
+/// read from.
+pub fn reference_locks(
+    params: &SigParams,
+    rows: &[ProbeRows],
+    recs: &[SigRecord],
+    sd: &[f32],
+) -> Vec<i32> {
+    let (x, sds) = readings_and_spreads(params, rows, recs, sd);
+    section_locks(
+        [&x[0], &x[1], &x[2]],
+        rows.len(),
+        [&sds[0], &sds[1], &sds[2]],
+    )
+}
+
 /// The score of `recs`, one section's records, for a question of `rows`,
 /// levelled by `sd` — the kernel's spreads for these rows, `[row × 3 +
 /// layer]` — and weighted by `weights`, the launch's, `[row]`.
@@ -133,16 +171,7 @@ pub fn reference_score(
     weights: &[f32],
 ) -> Reference {
     let n_q = rows.len();
-    let x: Vec<Vec<f32>> = (0..SIG_LAYERS)
-        .map(|l| {
-            recs.iter()
-                .flat_map(|rec| rows.iter().map(move |row| scaled(params, row, rec, l)))
-                .collect()
-        })
-        .collect();
-    let sds: Vec<Vec<f32>> = (0..SIG_LAYERS)
-        .map(|l| (0..n_q).map(|i| sd[i * SIG_LAYERS + l]).collect())
-        .collect();
+    let (x, sds) = readings_and_spreads(params, rows, recs, sd);
     let clamped = (0..SIG_LAYERS)
         .map(|l| {
             levels(&x[l], n_q, &sds[l])

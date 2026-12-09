@@ -5,7 +5,8 @@
 
 use super::*;
 use crate::api::lock_score::{
-    LockLaunchView, LockQuestionReq, LockQuestionView, LockRunView, LockScoreReq, LockScoreView,
+    CandidatesView, DumpFileView, DumpRowView, DumpRunView, DumpSectionView, LockLaunchView,
+    LockQuestionReq, LockQuestionView, LockRunView, LockScoreReq, LockScoreView,
 };
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -70,6 +71,7 @@ impl ZendSession {
             top: req.top,
             max_depth: req.max_depth,
             check: req.check,
+            dump: req.dump,
         };
         let ctx = { state.base_conv.probe_ctx() };
         Some(match ctx.lock_score(&questions, opts) {
@@ -118,6 +120,50 @@ fn view(report: LockReport) -> LockScoreView {
                         context: r.context,
                     })
                     .collect(),
+                candidates: q.candidates.map(|c| CandidatesView {
+                    rows: c
+                        .rows
+                        .into_iter()
+                        .map(|r| DumpRowView {
+                            token: r.token,
+                            text: r.text,
+                            scales: r.scales,
+                            sd: r.sd,
+                            count: r.count,
+                            df: r.df,
+                        })
+                        .collect(),
+                    files: c
+                        .files
+                        .into_iter()
+                        .map(|f| DumpFileView {
+                            path: f.path,
+                            answer: f.answer,
+                            score: f.score,
+                            rank: f.rank,
+                            exact_value: f.exact_value,
+                            sections: f
+                                .sections
+                                .into_iter()
+                                .map(|s| DumpSectionView {
+                                    score: s.score,
+                                    tokens: s.tokens,
+                                    runs: s
+                                        .runs
+                                        .into_iter()
+                                        .map(|r| DumpRunView {
+                                            rows: (r.rows.start, r.rows.end),
+                                            tokens: (r.tokens.start, r.tokens.end),
+                                            values: r.values,
+                                        })
+                                        .collect(),
+                                    exact_rows: (s.exact.rows.start, s.exact.rows.end),
+                                    exact_tokens: (s.exact.tokens.start, s.exact.tokens.end),
+                                })
+                                .collect(),
+                        })
+                        .collect(),
+                }),
             })
             .collect(),
         pool_sections: report.pool_sections,

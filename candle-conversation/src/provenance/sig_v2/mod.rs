@@ -28,6 +28,7 @@ pub mod dot;
 pub mod fixtures;
 pub mod gpu_capture;
 pub mod gpu_probe;
+pub mod lock_runs;
 pub mod lock_score;
 pub mod lock_weights;
 pub mod locks_ref;
@@ -37,6 +38,7 @@ pub mod probe;
 pub mod record;
 pub mod scale;
 pub mod scan_ref;
+pub mod token_match;
 
 #[cfg(test)]
 mod gpu_scan_tests;

@@ -21,7 +21,9 @@ use std::ops::Range;
 use std::time::Instant;
 
 use super::lock_check::{host_spread, reference_score, Reference};
+use super::lock_dump::{self, pool_text, DumpQuestion, LockCandidates};
 use super::lock_ranking::{answer_rank, file_scores, kb_depth, kb_file_path, top_files};
+use super::probe_assembly::probe_turn_tokens;
 use super::*;
 use crate::persistence::streams::StreamDecl;
 use crate::provenance::gallery_arena::{
@@ -56,6 +58,10 @@ pub struct LockOptions {
     /// Score each question's answer files' and best files' sections again on
     /// the host and report every difference.
     pub check: bool,
+    /// Lay open each question's candidates for offline scoring
+    /// ([`super::lock_dump`]): its best this many files by the lock, with the
+    /// answers and the files of its rarest exact matches. None at 0.
+    pub dump: usize,
 }
 
 /// A section the launch scored otherwise than the host reference.
@@ -111,6 +117,8 @@ pub struct LockQuestionScore {
     /// Each checked file's best run, best score first, with
     /// [`LockOptions::check`].
     pub runs: Vec<LockRun>,
+    /// Its candidates laid open, with [`LockOptions::dump`].
+    pub candidates: Option<LockCandidates>,
 }
 
 /// One launch's first row's spread at each signed layer, as the kernel
@@ -153,13 +161,18 @@ impl ProbeCtx {
             Vec::with_capacity(questions.len());
         for q in questions {
             let t = Instant::now();
-            let recs: Vec<SigRecord> = match &q.records {
-                Some(recs) => recs.clone(),
+            let (recs, tokens): (Vec<SigRecord>, Vec<u32>) = match &q.records {
+                Some(recs) => (recs.clone(), recs.iter().map(SigRecord::token).collect()),
                 None => {
                     let window =
                         question_window(probe_user_half(&self.tokenizer, &self.dialect, &q.text)?);
+                    let turn = probe_turn_tokens(&self.tokenizer, &self.dialect, &q.text)?;
                     let (capture, n) = self.probe_q(&q.text, opts.decode)?;
-                    if window.is_empty() || n < window.end || capture.sigs.len() < window.end {
+                    if window.is_empty()
+                        || n < window.end
+                        || capture.sigs.len() < window.end
+                        || turn.len() < window.end
+                    {
                         return Err(fail(format!(
                             "lock score: {} captured {} signatures for its {n} turn tokens, its \
                              question at {window:?}",
@@ -167,11 +180,10 @@ impl ProbeCtx {
                             capture.sigs.len()
                         )));
                     }
-                    capture.sigs[window].to_vec()
+                    (capture.sigs[window.clone()].to_vec(), turn[window].to_vec())
                 }
             };
             let rows = stored_probe(&recs);
-            let tokens: Vec<u32> = recs.iter().map(SigRecord::token).collect();
             if rows.is_empty() || rows.len() > LOCK_QUESTION_ROWS {
                 return Err(fail(format!(
                     "lock score: {} is {} tokens, not 1 to the kernel's {LOCK_QUESTION_ROWS} \
@@ -210,6 +222,12 @@ impl ProbeCtx {
         } else {
             Vec::new()
         };
+
+        // The pool's tokens, read once, for the dump's rare matches.
+        let text = (opts.dump > 0).then(|| {
+            let tokens: Vec<Vec<u32>> = captured.iter().map(|(_, t, _)| t.clone()).collect();
+            pool_text(&pool, &tokens)
+        });
 
         // The launches, each as many questions as fit.
         let mut launches: Vec<LockScores> = Vec::new();
@@ -289,6 +307,29 @@ impl ProbeCtx {
                 } else {
                     Checked::default()
                 };
+                let candidates = text.as_ref().map(|text| {
+                    let params = active_params().expect(
+                        "a lock dump needs this process's signature parameters, published first",
+                    );
+                    lock_dump::candidates(
+                        params,
+                        &pool,
+                        &path_refs,
+                        own,
+                        &DumpQuestion {
+                            rows: rows_q,
+                            tokens: tokens_q,
+                            texts: window.iter().map(|(t, _)| t.clone()).collect(),
+                            sd: &scores.sd
+                                [row_at * SIG_LAYERS..(row_at + rows_q.len()) * SIG_LAYERS],
+                            counts,
+                        },
+                        &q.answers,
+                        &text.exact[qi],
+                        &text.df,
+                        opts.dump,
+                    )
+                });
                 row_at += rows_q.len();
                 out.push(LockQuestionScore {
                     id: q.id.clone(),
@@ -308,6 +349,7 @@ impl ProbeCtx {
                     mismatches: check.mismatches,
                     window,
                     runs: check.runs,
+                    candidates,
                 });
             }
             scores.scores = Vec::new();

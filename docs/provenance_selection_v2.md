@@ -375,6 +375,50 @@ The weight is the row's alone, the same at every layer: a per-layer weight needs
 filtered values held apart in shared memory, a third `[rows][129]` plane the score pass has no
 room for (§5.6).
 
+Measured with the β swept on the tuning questions and the battery (same session, β 0 the
+control): β 0.25 took the answer into the top 50 for 3 more questions of each set but put it first
+for 7 against 17 of the tuning questions and 11 against 16 of the battery's, and placed fewer; β
+1 lost on every count. The sample counts saturate — nearly every row, an identifier's included,
+reaches θ somewhere in 100 to 500 of the 512 — so they cannot tell framing from content, and
+production runs β 0.
+
+### 5.8 Why a deep miss misses, and the formulas swept against it
+
+Read run by run (`lock-score` with `check`: each file's best run as the question text and the
+section text it spans), eight deep misses of the battery (answers ranked 239 to 5,969) fail in
+four ways, and in none of them does the answer fail to lock:
+- **Structure over identity.** "where is the function `X` defined" lines up with the header
+  `scope="fn Y"` of any function, a run of 10 tokens; the identifier's own run, where it locks at
+  all, is 3 to 6. In two of three direct questions the identifier did not lock in its own file.
+- **A long name floods.** A model name of 15 tokens, written in hundreds of files, runs at ten
+  times the answer's score.
+- **The question's own words elsewhere.** Docs and comments that phrase the question's framing
+  win; one battery answer is better given by the file whose sentence the question copies.
+- **No shared words.** A question about how a mechanism works, in words its answer file never
+  uses, finds the files that use them.
+
+Per pair the answers' runs are as sharp as the winners' (17–22k levels against 19–42k): they lose
+on length and on what they match, not on strength, so a run's shape alone cannot lift them.
+
+`lock-score` with `dump` lays each question open for offline scoring (`conversation::lock_dump`):
+its rows (token, scales, spreads, sample count, the pool's sections holding the token) and its
+candidate files — its best `dump` files by the lock, its answers, and the files of its rarest exact
+token matches over the whole pool (`sig_v2::token_match`, seeded at tokens held by at most 1% of
+the sections) — each section with its three best runs on distinct rows, value by value
+(`sig_v2::lock_runs`), and its longest exact match. `provenance_gates rescore` sweeps over two
+such dumps, tuning on one and reporting on the other:
+- **row weights** — the model's Q magnitude, which the levels cancel; the rows the best files'
+  runs share; the token's rarity in the pool; the sample count;
+- **run shapes** — the sum, the best window of a length, a diminishing sum, the mean times a
+  capped length, the rarity of the rows covered;
+- **joins** — a file's best run, its best runs on distinct rows added, its best section and a
+  share of its second;
+- **exact matches** — the rarity of the longest match, added in standard deviations, or given
+  slots of the shortlist.
+
+A formula's rank is among the candidates, not the whole pool, so the sweep screens; a live probe
+measures what it chooses.
+
 ## 6. Phase 2b: reverse attention
 
 ### 6.1 The idea

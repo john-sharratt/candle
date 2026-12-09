@@ -292,6 +292,7 @@ mod window_slices;
 #[cfg(test)]
 use sequence_fork::*;
 mod lock_check;
+pub mod lock_dump;
 pub(crate) mod lock_ranking;
 mod probe_assembly;
 mod probe_calibrations;
