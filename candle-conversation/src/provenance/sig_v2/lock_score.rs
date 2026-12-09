@@ -24,6 +24,8 @@
 //! kernel can add in whatever order its threads take and still agree to the
 //! last unit.
 
+use std::ops::Range;
+
 use super::locks_ref::HALF;
 use super::params::SIG_LAYERS;
 
@@ -129,16 +131,28 @@ pub fn weighted(v: i32, w: f32) -> u32 {
     (v as f32 * w).round_ties_even() as u32
 }
 
-/// The largest run sum of `w` (`[t][i]`, `n_q` question tokens), a run being
-/// consecutive pairs along one diagonal each at least `theta`, each adding
-/// its value under its row's weight `weights[i]` ([`weighted`]), the sum held
-/// at `u32::MAX`. 0 when no pair reaches `theta`.
-pub fn best_run(w: &[i32], n_q: usize, theta: i32, weights: &[f32]) -> u32 {
+/// Where a section's best run lies: its sum, the question rows it spans and
+/// the section tokens beside them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunAt {
+    pub sum: u32,
+    pub rows: Range<usize>,
+    pub tokens: Range<usize>,
+}
+
+/// The largest run of `w` (`[t][i]`, `n_q` question tokens) and where it
+/// lies, a run being consecutive pairs along one diagonal each at least
+/// `theta`, each adding its value under its row's weight `weights[i]`
+/// ([`weighted`]), the sum held at `u32::MAX`. Of equal sums the first found
+/// — the lowest diagonal, then the earliest row — is kept. A sum of 0 and
+/// empty ranges when no pair reaches `theta`.
+pub fn best_run_at(w: &[i32], n_q: usize, theta: i32, weights: &[f32]) -> RunAt {
     let n_t = w.len() / n_q.max(1);
-    let mut best = 0u32;
+    let mut best = RunAt::default();
     // Diagonal `d = t − i + (n_q − 1)`.
     for d in 0..n_t + n_q.saturating_sub(1) {
         let mut sum = 0u32;
+        let mut from = (0usize, 0usize);
         for i in 0..n_q {
             let Some(t) = (d + i).checked_sub(n_q - 1) else {
                 continue;
@@ -148,14 +162,28 @@ pub fn best_run(w: &[i32], n_q: usize, theta: i32, weights: &[f32]) -> u32 {
             }
             let v = w[t * n_q + i];
             if v >= theta {
+                if sum == 0 {
+                    from = (i, t);
+                }
                 sum = sum.saturating_add(weighted(v, weights[i]));
-                best = best.max(sum);
+                if sum > best.sum {
+                    best = RunAt {
+                        sum,
+                        rows: from.0..i + 1,
+                        tokens: from.1..t + 1,
+                    };
+                }
             } else {
                 sum = 0;
             }
         }
     }
     best
+}
+
+/// The largest run sum of `w`: [`best_run_at`]'s sum.
+pub fn best_run(w: &[i32], n_q: usize, theta: i32, weights: &[f32]) -> u32 {
+    best_run_at(w, n_q, theta, weights).sum
 }
 
 /// Each question row of `w` (`[t][i]`, `n_q` question tokens): whether any
@@ -293,6 +321,46 @@ mod tests {
         assert_eq!(weighted(3, 1.25), 4);
         assert_eq!(weighted(5, 0.5), 2);
         assert_eq!(weighted(i32::MAX, 4.0), u32::MAX);
+    }
+
+    /// **The best run is found where it lies**: the run of 2, 3, 4 along
+    /// `t = i + 1` spans rows 0 to 2 and tokens 1 to 3; at θ 3 it is rows 1
+    /// and 2, tokens 2 and 3; at θ 5 the lone 6 at (t 4, i 0); nothing at 10.
+    #[test]
+    fn the_best_run_is_found_where_it_lies() {
+        let n_q = 3;
+        let mut w = vec![0i32; 5 * n_q];
+        w[n_q] = 2;
+        w[2 * n_q + 1] = 3;
+        w[3 * n_q + 2] = 4;
+        w[4 * n_q] = 6;
+        let ones = [1.0f32; 3];
+        let at = |theta| best_run_at(&w, n_q, theta, &ones);
+        assert_eq!(
+            at(1),
+            RunAt {
+                sum: 9,
+                rows: 0..3,
+                tokens: 1..4
+            }
+        );
+        assert_eq!(
+            at(3),
+            RunAt {
+                sum: 7,
+                rows: 1..3,
+                tokens: 2..4
+            }
+        );
+        assert_eq!(
+            at(5),
+            RunAt {
+                sum: 6,
+                rows: 0..1,
+                tokens: 4..5
+            }
+        );
+        assert_eq!(at(10), RunAt::default());
     }
 
     /// **A row is hit where any of its pairs reaches θ.**

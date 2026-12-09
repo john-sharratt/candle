@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::api::lock_score::{
-    LockLaunchView, LockQuestionReq, LockQuestionView, LockScoreReq, LockScoreView,
+    LockLaunchView, LockQuestionReq, LockQuestionView, LockRunView, LockScoreReq, LockScoreView,
 };
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
@@ -103,6 +103,20 @@ fn view(report: LockReport) -> LockScoreView {
                     .mismatches
                     .into_iter()
                     .map(|m| (m.path, m.device, m.host))
+                    .collect(),
+                window: q.window,
+                runs: q
+                    .runs
+                    .into_iter()
+                    .map(|r| LockRunView {
+                        path: r.path,
+                        answer: r.answer,
+                        score: r.score,
+                        rows: (r.rows.start, r.rows.end),
+                        question: r.question,
+                        text: r.text,
+                        context: r.context,
+                    })
                     .collect(),
             })
             .collect(),

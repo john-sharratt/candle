@@ -79,6 +79,24 @@ pub struct LockQuestionView {
     pub answer_float: f32,
     /// Those the launch scored otherwise: `(path, device, host)`.
     pub mismatches: Vec<(String, u32, u32)>,
+    /// Each row's token and the sample sections its lock reaches θ in.
+    pub window: Vec<(String, u32)>,
+    /// Each checked file's best run, best first, with `check`.
+    pub runs: Vec<LockRunView>,
+}
+
+/// Where a checked file's best run lies.
+#[derive(Serialize)]
+pub struct LockRunView {
+    pub path: String,
+    pub answer: bool,
+    pub score: u32,
+    /// The question rows it spans, `[from, to)`, and their text.
+    pub rows: (usize, usize),
+    pub question: String,
+    /// The section text it spans, and with 12 tokens either side.
+    pub text: String,
+    pub context: String,
 }
 
 /// One launch's figures.

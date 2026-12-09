@@ -16,7 +16,9 @@
 use rayon::prelude::*;
 
 use crate::provenance::sig_v2::dot::scaled;
-use crate::provenance::sig_v2::lock_score::{levels, section_score, RowStats, LEVEL_MAX, THETA};
+use crate::provenance::sig_v2::lock_score::{
+    best_run_at, levels, section_locks, RowStats, RunAt, LEVEL_MAX, THETA,
+};
 use crate::provenance::sig_v2::{ProbeRows, SigParams, SigRecord, SIG_LAYERS};
 
 /// `row`'s spread at each signed layer over every record of `pool`, as
@@ -49,10 +51,12 @@ pub fn host_spread(params: &SigParams, row: &ProbeRows, pool: &[Vec<SigRecord>])
 /// the readings over their spreads, the filter's mean `(D − A) / 7`, the
 /// layers added, and the best run of pairs at 1 spread or more, in spreads.
 /// The two read the same run: the float score is the integer's over the
-/// levels a spread holds and 7, to rounding.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// levels a spread holds and 7, to rounding. `run` is where the integer
+/// score's run lies.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Reference {
     pub score: u32,
+    pub run: RunAt,
     pub clamped: usize,
     pub float_score: f32,
 }
@@ -147,14 +151,11 @@ pub fn reference_score(
                 .count()
         })
         .sum();
+    let locks = section_locks([&x[0], &x[1], &x[2]], n_q, [&sds[0], &sds[1], &sds[2]]);
+    let run = best_run_at(&locks, n_q, THETA, weights);
     Reference {
-        score: section_score(
-            [&x[0], &x[1], &x[2]],
-            n_q,
-            [&sds[0], &sds[1], &sds[2]],
-            THETA,
-            weights,
-        ),
+        score: run.sum,
+        run,
         clamped,
         float_score: float_score(&x, n_q, &sds),
     }
