@@ -16,6 +16,7 @@ use super::*;
 pub(super) mod tests {
     use super::*;
 
+    use crate::persistence::segment::FIRST_SEGMENT;
     use crate::persistence::streams::TurnDecl;
 
     use crate::projection::{TimelineAllocator, TimelineId};
@@ -115,6 +116,34 @@ pub(super) mod tests {
         let empty = turn_stream_id(1, 1);
         sub.set_wide_q_sigs_blob(empty, history(&[]));
         assert!(sub.wide_sig_window(empty).is_none(), "empty");
+    }
+
+    /// **A window is readable only over chunks that cover it**: a seal stopped
+    /// after its signatures and before its chunks reads as no window, as does
+    /// one with part of its first layer, and the whole layer reads as the
+    /// window.
+    #[test]
+    fn a_window_is_readable_only_over_chunks_that_cover_it() {
+        let mut sub = Substrate::new();
+        let sid = StreamId(77);
+        sub.set_wide_q_sigs_blob(sid, history(&[record(1), record(2), record(3)]));
+        assert!(sub.wide_sig_window(sid).is_some());
+        assert!(sub.readable_sig_window(sid).is_none(), "no chunk written");
+
+        let loc = |token_count: u64| ChunkLoc {
+            segment: FIRST_SEGMENT,
+            offset: 4096,
+            payload_len: 100,
+            record_size: 4096,
+            token_count,
+            format: 4,
+        };
+        sub.apply_chunk_loc(sid, 0, loc(2), RecordIdentity::NONE);
+        assert!(sub.readable_sig_window(sid).is_none(), "2 of 3 tokens");
+
+        sub.apply_chunk_loc(sid, 1, loc(1), RecordIdentity::NONE);
+        let window = sub.readable_sig_window(sid).expect("the layer covers it");
+        assert_eq!(window.len(), 3);
     }
 
     /// **Every tombstone moves the tombstone epoch, and nothing else does.**

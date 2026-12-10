@@ -89,7 +89,7 @@ pub fn read_signed_keys(
         .stream_of(s.stream)
         .with_context(|| format!("{}: no stream", s.path))?;
     let counts: Vec<u64> = stream.chunks.values().map(|l| l.token_count).collect();
-    let cpl = chunks_per_layer(&counts, s.tokens)
+    let cpl = chunks_per_layer(counts.iter().copied(), s.tokens)
         .with_context(|| format!("{}: chunks never cover its {} tokens", s.path, s.tokens))?;
     let layers = counts.len() / cpl;
     anyhow::ensure!(
@@ -123,7 +123,7 @@ pub fn read_signed_records(
         .stream_of(s.stream)
         .with_context(|| format!("{}: no stream", s.path))?;
     let counts: Vec<u64> = stream.chunks.values().map(|l| l.token_count).collect();
-    let cpl = chunks_per_layer(&counts, s.tokens)
+    let cpl = chunks_per_layer(counts.iter().copied(), s.tokens)
         .with_context(|| format!("{}: chunks never cover its {} tokens", s.path, s.tokens))?;
     let kv = params.capture[l] as usize;
     anyhow::ensure!(

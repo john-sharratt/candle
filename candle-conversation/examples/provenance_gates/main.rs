@@ -63,6 +63,13 @@
 //! - **Hit grid** (`hit-grid`): a captured question against its answer and
 //!   fifteen random sections, signatures with their magnitudes on both sides,
 //!   drawn as one 4 × 4 picture.
+//! - **Audit** (`audit <workspace> <out>`): every knowledge-base section,
+//!   read-only, checked whole — no index missing, committed through its last,
+//!   covering its tokens in whole layers — and the paths of the files holding
+//!   a broken one written to `out`, for `/v1/substrate/zend/files/reseal`.
+//! - **Inspect** (`inspect <workspace> <path>`): every writer's copy of every
+//!   section stream of one file, read-only, with the copy a reader resolves to
+//!   marked.
 //!
 //! Run, from the repository root:
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
@@ -100,12 +107,17 @@
 //!     hit-map <dir> <questions.yaml> <workspace> <out dir> [question id...]
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
 //!     hit-grid <dir> <questions.yaml> <workspace> <out dir> <question id> [seed]
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     audit <workspace> <out.txt>
+//!   cargo run -p candle-conversation --release --example provenance_gates -- \
+//!     inspect <workspace> <path>
 //!
 //! A questions file is the dependency battery's shape: `questions:` of `id`,
 //! `question` and the answer `files`.
 
 mod attend;
 mod attention;
+mod audit;
 mod battery;
 mod capture_diff;
 mod capture_q;
@@ -117,6 +129,7 @@ mod forward_cut;
 mod gallery_pages;
 mod hit_grid;
 mod hit_map;
+mod inspect;
 mod key_reads;
 mod lock_dump;
 mod lock_gpu;
@@ -282,6 +295,11 @@ fn main() -> anyhow::Result<()> {
             let questions = Path::new(arg(&args, 3, "the questions file")?);
             capture_diff::run(&dir, new, questions)
         }
+        "audit" => {
+            let out = Path::new(arg(&args, 2, "the file for the broken files' paths")?);
+            audit::run(&dir, out)
+        }
+        "inspect" => inspect::run(&dir, arg(&args, 2, "the file's path")?),
         "q-stats" => q_stats::run(&dir),
         "sig-params" => sig_params::run(&dir),
         "attend" => {
@@ -352,7 +370,7 @@ fn main() -> anyhow::Result<()> {
         }
         other => {
             anyhow::bail!(
-                "unknown command `{other}`: capture-q, capture-diff, q-stats, sig-params, attend, reverse, lock-score, lock-score-gpu, hit-map or hit-grid"
+                "unknown command `{other}`: capture-q, capture-diff, q-stats, sig-params, attend, reverse, lock-score, lock-score-gpu, hit-map, hit-grid, audit or inspect"
             )
         }
     }

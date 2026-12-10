@@ -305,8 +305,9 @@ pub fn fold_calibrations(row: &[u32], n_content: usize, owner: &[usize]) -> Vec<
 }
 
 impl Conversation {
-    /// Every file section of the knowledge base with a signature window, of
-    /// files no deeper than `max_depth` below their repository.
+    /// Every file section of the knowledge base with a signature window over
+    /// K/V that reads whole (`Substrate::readable_sig_window`), of files no
+    /// deeper than `max_depth` below their repository.
     pub fn kb_pool(&self, max_depth: Option<usize>) -> KbPool {
         let view = self.read();
         let (turns, (paths, names)): (Vec<HeldLockTurn>, (Vec<String>, Vec<String>)) = view
@@ -320,7 +321,7 @@ impl Conversation {
                 if max_depth.is_some_and(|m| kb_depth(&path) > m) {
                     return None;
                 }
-                let window = view.wide_sig_window(sid)?;
+                let window = view.readable_sig_window(sid)?;
                 Some((HeldLockTurn { sid, window }, (path, name)))
             })
             .unzip();
@@ -547,17 +548,18 @@ impl Conversation {
                     if tokens == 0 {
                         return Ok(Arc::new(Vec::new()));
                     }
-                    let counts: Vec<u64> = self
+                    let cpl = self
                         .read()
                         .stream_of(turn.sid)
-                        .map(|e| e.chunks.values().map(|c| c.token_count).collect())
-                        .unwrap_or_default();
-                    let cpl = chunks_per_layer(&counts, tokens).ok_or_else(|| {
-                        fail(format!(
-                            "three phases: stream {}'s chunks never cover its {tokens} tokens",
-                            turn.sid.0
-                        ))
-                    })?;
+                        .and_then(|e| {
+                            chunks_per_layer(e.chunks.values().map(|c| c.token_count), tokens)
+                        })
+                        .ok_or_else(|| {
+                            fail(format!(
+                                "three phases: stream {}'s chunks never cover its {tokens} tokens",
+                                turn.sid.0
+                            ))
+                        })?;
                     let records = self.read_stored_chunks(turn.sid, layer_chunks(kv_layer, cpl))?;
                     let strip = kstrip_from_records(&records, nh, tokens)
                         .map_err(ConversationError::Model)?;

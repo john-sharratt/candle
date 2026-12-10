@@ -20,10 +20,14 @@ use crate::provenance::sig_v2::{SigParams, SIG_LAYERS};
 use crate::provenance::ProbeBand;
 
 /// Chunks per layer: the records, in index order, whose token counts first
-/// sum to `tokens`. `None` when they never do.
-pub fn chunks_per_layer(token_counts: &[u64], tokens: usize) -> Option<usize> {
+/// sum to `tokens`. `None` when they never do — a section whose chunks were
+/// never all written, which phase 3 cannot read.
+pub fn chunks_per_layer(
+    token_counts: impl IntoIterator<Item = u64>,
+    tokens: usize,
+) -> Option<usize> {
     let mut sum = 0u64;
-    for (i, &n) in token_counts.iter().enumerate() {
+    for (i, n) in token_counts.into_iter().enumerate() {
         sum += n;
         if sum as usize == tokens {
             return Some(i + 1);
@@ -169,8 +173,9 @@ mod tests {
     #[test]
     fn a_layer_is_the_records_that_cover_the_tokens() {
         let counts = [32, 32, 6, 32, 32, 6];
-        assert_eq!(chunks_per_layer(&counts, 70), Some(3));
-        assert_eq!(chunks_per_layer(&counts, 60), None);
+        assert_eq!(chunks_per_layer(counts, 70), Some(3));
+        assert_eq!(chunks_per_layer(counts, 60), None);
+        assert_eq!(chunks_per_layer([], 70), None);
         assert_eq!(layer_chunks(2, 3), 6..9);
     }
 
