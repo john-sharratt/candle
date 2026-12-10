@@ -1,0 +1,102 @@
+{
+  "chunks": 23367162,
+  "tokens": 740342291,
+  "stored_bytes": 469697261420,
+  "by_lead_format": {
+    "Q4_0": {
+      "chunks": 10709053,
+      "tokens": 336058122,
+      "bytes": 207242257462
+    },
+    "Q4_1": {
+      "chunks": 7650865,
+      "tokens": 244413794,
+      "bytes": 156327655758
+    },
+    "Q5_0": {
+      "chunks": 4698290,
+      "tokens": 150101890,
+      "bytes": 98948136636
+    },
+    "Q5_1": {
+      "chunks": 56491,
+      "tokens": 1793837,
+      "bytes": 1282697722
+    },
+    "Q8_0": {
+      "chunks": 238423,
+      "tokens": 7613287,
+      "bytes": 5389080162
+    },
+    "Q8_KS": {
+      "chunks": 14040,
+      "tokens": 361361,
+      "bytes": 507433680
+    }
+  },
+  "sample": {
+    "asked": 4096,
+    "unreadable": 0,
+    "tally": {
+      "chunks": 4049,
+      "tokens": 128204,
+      "formats": {
+        "Q1_S": {
+          "k_bands": 0,
+          "v_bands": 1779,
+          "bytes": 569280
+        },
+        "Q2_A": {
+          "k_bands": 0,
+          "v_bands": 5816,
+          "bytes": 3722240
+        },
+        "Q2_S": {
+          "k_bands": 0,
+          "v_bands": 1341,
+          "bytes": 772416
+        },
+        "Q3_0": {
+          "k_bands": 0,
+          "v_bands": 9970,
+          "bytes": 8933120
+        },
+        "Q3_1": {
+          "k_bands": 0,
+          "v_bands": 5761,
+          "bytes": 5899264
+        },
+        "Q4_0": {
+          "k_bands": 5586,
+          "v_bands": 3960,
+          "bytes": 10996992
+        },
+        "Q4_1": {
+          "k_bands": 5439,
+          "v_bands": 0,
+          "bytes": 6961920
+        },
+        "Q5_0": {
+          "k_bands": 10306,
+          "v_bands": 3631,
+          "bytes": 19623296
+        },
+        "Q5_1": {
+          "k_bands": 3154,
+          "v_bands": 0,
+          "bytes": 4844544
+        },
+        "Q8_0": {
+          "k_bands": 7907,
+          "v_bands": 134,
+          "bytes": 17497216
+        }
+      },
+      "kv_bytes": 79820288,
+      "bf16_bytes": 265355264,
+      "side_bytes": 1481934,
+      "unresolved": 0
+    }
+  },
+  "bf16_bytes_estimate": 1533004114010
+}
