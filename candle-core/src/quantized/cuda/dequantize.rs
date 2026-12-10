@@ -321,6 +321,9 @@ impl QCudaStorage {
             GgmlDType::MXFP4 => {
                 deq::<crate::quantized::k_quants::BlockMXFP4>(&buffer, block_len, &mut out)
             }
+            GgmlDType::Iq4Nl => {
+                deq::<crate::quantized::k_quants::BlockIq4Nl>(&buffer, block_len, &mut out)
+            }
             GgmlDType::Q4_0 => deq::<crate::quantized::BlockQ4_0>(&buffer, block_len, &mut out),
             GgmlDType::Q4_1 => deq::<crate::quantized::BlockQ4_1>(&buffer, block_len, &mut out),
             GgmlDType::Q5_0 => deq::<crate::quantized::BlockQ5_0>(&buffer, block_len, &mut out),

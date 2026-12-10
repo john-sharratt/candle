@@ -133,6 +133,7 @@ pub(super) mod ggml_dtype_lock_tests {
         GgmlDType::MXFP4_KO,
         GgmlDType::Q2_KO,
         GgmlDType::Q3_KO,
+        GgmlDType::Iq4Nl,
     ];
 
     /// [`ALL_DTYPES`] lists every variant, once.
@@ -197,7 +198,8 @@ pub(super) mod ggml_dtype_lock_tests {
                 | GgmlDType::MXFP4
                 | GgmlDType::MXFP4_KO
                 | GgmlDType::Q2_KO
-                | GgmlDType::Q3_KO => true,
+                | GgmlDType::Q3_KO
+                | GgmlDType::Iq4Nl => true,
             }
         }
         let mut seen: Vec<u32> = ALL_DTYPES
@@ -211,7 +213,7 @@ pub(super) mod ggml_dtype_lock_tests {
         seen.sort_unstable();
         seen.dedup();
         assert_eq!(seen.len(), n, "ALL_DTYPES has a duplicate");
-        assert_eq!(n, 53, "ALL_DTYPES must list every variant exactly once");
+        assert_eq!(n, 54, "ALL_DTYPES must list every variant exactly once");
     }
 
     /// Every dtype survives a GGUF file-code round trip.

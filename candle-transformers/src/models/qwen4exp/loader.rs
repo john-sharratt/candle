@@ -31,7 +31,7 @@ use super::model::{ExpertSource, LayerMix, PleSource, Qwen4ExpLayer, Qwen4ExpMod
 use super::ple::PleWeights;
 #[cfg(feature = "cuda")]
 use super::ple_cache::dequant_rows_on_device;
-use super::ple_cache::{PleCacheStats, PleRowCache, PleRowFetch, RECORD_BYTES, RECORD_ELEMS};
+use super::ple_cache::{record_bytes_for, PleCacheStats, PleRowCache, PleRowFetch};
 use super::qsa::IndexerWeights;
 use super::record_windows;
 use crate::models::delta_net::{DeltaNetWeights, LayerKind};
@@ -263,7 +263,14 @@ impl PleSource for CachedPle {
         self.cache.gather(ids, &mut buf)?;
         #[cfg(feature = "cuda")]
         if self.device.is_cuda() {
-            return dequant_rows_on_device(&self.device, buf, ids.len(), root);
+            return dequant_rows_on_device(
+                &self.device,
+                buf,
+                ids.len(),
+                self.dtype,
+                self.head_dim,
+                root,
+            );
         }
         let _ = root;
         qtensor_from_ggml(
@@ -286,6 +293,40 @@ const PLE_CACHE_BYTES: usize = 2 << 30;
 /// Dequantize one whole tensor to F32.
 fn f32t(gguf: &mut GgufModel, name: &str, device: &Device) -> Result<Tensor> {
     gguf.qtensor(name, device)?.dequantize(device)
+}
+
+/// Split a weight the converter writes fused as `[a | b]` along its output
+/// dimension (candle axis 0) into `a` (the first `len_a` rows) and `b` (the
+/// rest). Mirrors llama.cpp `create_merged` in `src/models/qwen4exp.cpp`: the
+/// first tensor of the tuple occupies the low rows, the second the high rows.
+fn split_out_dim(w: &Tensor, len_a: usize) -> Result<(Tensor, Tensor)> {
+    let total = w.dim(0)?;
+    if len_a == 0 || len_a >= total {
+        candle::bail!("qwen4exp: merged weight out dim {total}, split at {len_a} out of range");
+    }
+    Ok((
+        w.narrow(0, 0, len_a)?.contiguous()?,
+        w.narrow(0, len_a, total - len_a)?.contiguous()?,
+    ))
+}
+
+/// Load a `[a | b]` weight pair, preferring the fused tensor the current
+/// converter writes and falling back to the separate `a`/`b` tensors an older
+/// converter wrote (the Flash-Next pin predates the fusion). Both spellings are
+/// real upstream artifacts, so this is format variance, not a feature flag.
+fn load_merged(
+    gguf: &mut GgufModel,
+    fused: &str,
+    name_a: &str,
+    name_b: &str,
+    len_a: usize,
+    device: &Device,
+) -> Result<(Tensor, Tensor)> {
+    if gguf.info(fused).is_some() {
+        split_out_dim(&f32t(gguf, fused, device)?, len_a)
+    } else {
+        Ok((f32t(gguf, name_a, device)?, f32t(gguf, name_b, device)?))
+    }
 }
 
 /// The n-gram (PLE) table's name in the artifact.
@@ -388,12 +429,22 @@ fn hc_weights(
     // The inject rows are stacked under the down projection, exactly as the
     // engine loader does it — `HcWeights::down` says why. The oracle has to
     // build the same layout or it would not be reading the same weight.
-    let down = f32t(gguf, &format!("{prefix}_down.weight"), device)?;
-    let down = if with_inject {
-        let inject = f32t(gguf, &format!("{prefix}_inject.weight"), device)?;
-        Tensor::cat(&[&down, &inject], 0)?.contiguous()?
+    // The current converter fuses `down` and `inject` into one `[down | inject]`
+    // tensor stacked on the output dim — exactly the layout this loader builds
+    // by hand from the separate tensors an older converter wrote, so a fused
+    // tensor is used directly. Only the per-layer HC modules carry inject;
+    // `output_hc` has no inject and no fused form.
+    let fused = format!("{prefix}_down_inject.weight");
+    let down = if with_inject && gguf.info(&fused).is_some() {
+        f32t(gguf, &fused, device)?
     } else {
-        down
+        let down = f32t(gguf, &format!("{prefix}_down.weight"), device)?;
+        if with_inject {
+            let inject = f32t(gguf, &format!("{prefix}_inject.weight"), device)?;
+            Tensor::cat(&[&down, &inject], 0)?.contiguous()?
+        } else {
+            down
+        }
     };
     HcWeights::from_checkpoint(
         f32t(gguf, &format!("{prefix}_norm.weight"), device)?,
@@ -436,17 +487,37 @@ pub fn load_oracle_model(one_split: &Path, device: &Device) -> Result<Qwen4ExpMo
         let hc_ffn = hc_weights(g, &format!("{p}.hc_ffn"), true, hc, device)?;
 
         let mix = match cfg.layer_kinds[li] {
-            LayerKind::DeltaNet => LayerMix::DeltaNet(DeltaNetWeights {
-                wqkv: f32t(g, &format!("{p}.attn_qkv.weight"), device)?,
-                wz: f32t(g, &format!("{p}.attn_gate.weight"), device)?,
-                w_beta: f32t(g, &format!("{p}.ssm_beta.weight"), device)?,
-                w_alpha: f32t(g, &format!("{p}.ssm_alpha.weight"), device)?,
-                dt_bias: f32t(g, &format!("{p}.ssm_dt.bias"), device)?,
-                a: f32t(g, &format!("{p}.ssm_a"), device)?,
-                conv: f32t(g, &format!("{p}.ssm_conv1d.weight"), device)?,
-                norm: f32t(g, &format!("{p}.ssm_norm.weight"), device)?,
-                w_out: f32t(g, &format!("{p}.ssm_out.weight"), device)?,
-            }),
+            LayerKind::DeltaNet => {
+                let dn = &cfg.delta_net;
+                let qkv_out = (2 * dn.n_k_heads + dn.n_v_heads) * dn.head_dim;
+                let (wqkv, wz) = load_merged(
+                    g,
+                    &format!("{p}.attn_qkv_gate.weight"),
+                    &format!("{p}.attn_qkv.weight"),
+                    &format!("{p}.attn_gate.weight"),
+                    qkv_out,
+                    device,
+                )?;
+                let (w_beta, w_alpha) = load_merged(
+                    g,
+                    &format!("{p}.ssm_beta_alpha.weight"),
+                    &format!("{p}.ssm_beta.weight"),
+                    &format!("{p}.ssm_alpha.weight"),
+                    dn.n_v_heads,
+                    device,
+                )?;
+                LayerMix::DeltaNet(DeltaNetWeights {
+                    wqkv,
+                    wz,
+                    w_beta,
+                    w_alpha,
+                    dt_bias: f32t(g, &format!("{p}.ssm_dt.bias"), device)?,
+                    a: f32t(g, &format!("{p}.ssm_a"), device)?,
+                    conv: f32t(g, &format!("{p}.ssm_conv1d.weight"), device)?,
+                    norm: f32t(g, &format!("{p}.ssm_norm.weight"), device)?,
+                    w_out: f32t(g, &format!("{p}.ssm_out.weight"), device)?,
+                })
+            }
             LayerKind::Attention => LayerMix::Attention {
                 attn: AttentionWeights {
                     wq: f32t(g, &format!("{p}.attn_q.weight"), device)?,
@@ -566,20 +637,21 @@ pub(crate) fn open_cached_ple(
             cfg.ple.head_dim
         );
     }
-    // The card widens rows with a kernel built for exactly one record
-    // geometry; anything else would be read as garbage, so refuse it here.
-    if device.is_cuda()
-        && (ple_slab.dtype != GgmlDType::Q8_0
-            || ple_slab.dims[1] != RECORD_ELEMS
-            || ple_slab.outer_bytes != RECORD_BYTES)
-    {
-        candle::bail!(
-            "qwen4exp: the device PLE gather needs a Q8_0 table {RECORD_ELEMS} wide \
-             ({RECORD_BYTES}-byte records), got {:?} × {} ({} bytes)",
-            ple_slab.dtype,
-            ple_slab.dims[1],
-            ple_slab.outer_bytes
-        );
+    // The card widens rows with a per-format kernel (Q8_0 or IQ4_NL) over whole
+    // 32-element blocks; any other dtype or a record stride that disagrees with the
+    // table's own width would be read as garbage, so refuse it here.
+    if device.is_cuda() {
+        let n_elems = ple_slab.dims[1];
+        let kernel_dtype = matches!(ple_slab.dtype, GgmlDType::Q8_0 | GgmlDType::Iq4Nl);
+        let want_bytes = record_bytes_for(ple_slab.dtype, n_elems);
+        if !kernel_dtype || !n_elems.is_multiple_of(32) || ple_slab.outer_bytes != want_bytes {
+            candle::bail!(
+                "qwen4exp: the device PLE gather supports Q8_0 or IQ4_NL tables in whole \
+                 32-element blocks; got {:?} × {n_elems} ({} bytes/row, expected {want_bytes})",
+                ple_slab.dtype,
+                ple_slab.outer_bytes
+            );
+        }
     }
     let table_rows = ple_slab.dims[0] as u64;
     for (h, (&off, &vocab)) in cfg
@@ -741,5 +813,32 @@ mod tests {
             tensor_data_offset: 0,
         };
         assert!(offloaded_bytes(&content).is_err());
+    }
+
+    /// The fused-weight split takes the first `len_a` output rows as `a` and the
+    /// rest as `b` — the order and axis llama.cpp's `create_merged` uses. A
+    /// wrong axis or order here is wrong attention with no error, so assert the
+    /// exact rows, not just the shapes.
+    #[test]
+    fn split_out_dim_is_first_a_then_b_on_axis_0() -> Result<()> {
+        let dev = &Device::Cpu;
+        // out = 5 (a = 2, b = 3), in = 2. Row r holds [2r, 2r+1].
+        let w = Tensor::from_vec(
+            (0..10u32).map(|x| x as f32).collect::<Vec<_>>(),
+            (5, 2),
+            dev,
+        )?;
+        let (a, b) = split_out_dim(&w, 2)?;
+        assert_eq!(a.dims(), &[2, 2]);
+        assert_eq!(b.dims(), &[3, 2]);
+        assert_eq!(a.flatten_all()?.to_vec1::<f32>()?, vec![0., 1., 2., 3.]);
+        assert_eq!(
+            b.flatten_all()?.to_vec1::<f32>()?,
+            vec![4., 5., 6., 7., 8., 9.]
+        );
+        // Out-of-range splits are refused rather than producing an empty tensor.
+        assert!(split_out_dim(&w, 0).is_err());
+        assert!(split_out_dim(&w, 5).is_err());
+        Ok(())
     }
 }

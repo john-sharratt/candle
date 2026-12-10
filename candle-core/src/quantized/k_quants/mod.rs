@@ -60,6 +60,8 @@ pub const QK3_0: usize = 32;
 
 pub const QK_MXFP4: usize = 32;
 
+pub const QK4_NL: usize = 32;
+
 pub const QK_R16: usize = 32;
 
 pub const QK_Q0: usize = 32;
@@ -204,6 +206,7 @@ verify_block_sizes!(
     BlockQ8_K,
     BlockQAWQ,
     BlockQAWQ_G64,
+    BlockIq4Nl,
     f32,
     f16,
     bf16
@@ -212,6 +215,7 @@ verify_block_sizes!(
 mod awq_blocks;
 mod candle_blocks;
 mod cpu_ko_codecs;
+mod iq4_nl;
 mod kquants_q2_q4;
 mod kquants_q5_q8;
 mod ks_blocks;
@@ -222,11 +226,14 @@ mod q0_family;
 mod q0_outlier;
 mod q0_v_codec;
 #[cfg(test)]
+mod tests_iq4_nl;
+#[cfg(test)]
 mod tests_mxfp4;
 
 pub use awq_blocks::*;
 pub use candle_blocks::*;
 pub use cpu_ko_codecs::*;
+pub use iq4_nl::*;
 pub use kquants_q2_q4::*;
 pub use kquants_q5_q8::*;
 pub use ks_blocks::*;
