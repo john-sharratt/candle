@@ -273,6 +273,14 @@ impl GgmlDType {
                 // requant to a wider grid; the kernel folds each per-32 E8M0 sub exactly),
                 // so it fits in RAM where Q6_KO/Q8_KO don't, with no weight-side loss.
                 Self::MXFP4 => Self::MXFP4_KO,
+                // IQ4_NL is a gather-only lookup format (the PLE n-gram table): its rows are
+                // widened by `ple_gather_dequant` and never enter a matmul, so it has no KO
+                // twin by design. Refuse it by name rather than let the catch-all imply the
+                // absence is an oversight a future weight path could expect to be filled.
+                Self::Iq4Nl => crate::bail!(
+                    "Iq4Nl has no KO weight form: it is a gather-only lookup format (the PLE \
+                     n-gram table), not a matmul weight"
+                ),
                 other => crate::bail!("no KO weight form for {other:?}"),
             }),
             Int8Mode::Precision => Ok(match self {
@@ -296,6 +304,11 @@ impl GgmlDType {
                 // Same 4-bit per-sub twin as Performance — the per-sub fold is already
                 // weight-exact, so there is no wider grid to step up to.
                 Self::MXFP4 => Self::MXFP4_KO,
+                // Gather-only lookup format, no matmul form — see the Performance arm.
+                Self::Iq4Nl => crate::bail!(
+                    "Iq4Nl has no KO weight form: it is a gather-only lookup format (the PLE \
+                     n-gram table), not a matmul weight"
+                ),
                 other => crate::bail!("no KO weight form for {other:?}"),
             }),
         }

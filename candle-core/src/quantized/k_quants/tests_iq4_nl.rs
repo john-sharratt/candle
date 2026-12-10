@@ -13,8 +13,27 @@ use super::*;
 #[cfg(test)]
 pub(super) mod iq4_nl_tests {
     use super::{best_index_iq4nl, BlockIq4Nl, BlockQ8_0, GgmlType, IQ4NL_KVALUES, QK4_NL};
-    use crate::quantized::GgmlDType;
+    use crate::quantized::{GgmlDType, Int8Mode};
     use half::f16;
+
+    /// IQ4_NL is a gather-only lookup format (the PLE n-gram table), never a matmul
+    /// weight, so it has no KO twin — `to_ko` refuses it explicitly in every mode and
+    /// `is_ko` is false. Pinned so the absence reads as a design decision, not an
+    /// oversight a future weight path could expect to be filled.
+    #[test]
+    fn iq4_nl_has_no_ko_or_matmul_form() {
+        assert!(!GgmlDType::Iq4Nl.is_ko());
+        for mode in [Int8Mode::Off, Int8Mode::Performance, Int8Mode::Precision] {
+            let err = GgmlDType::Iq4Nl
+                .to_ko(mode)
+                .expect_err("Iq4Nl must have no KO form")
+                .to_string();
+            assert!(
+                err.contains("KO"),
+                "{mode:?}: refusal should name the missing KO form, got {err}"
+            );
+        }
+    }
 
     /// The 18-byte block layout `{ d: f16, qs: [u8; 16] }` is what we assert against —
     /// `#[repr(C)]` makes the field bytes the on-disk bytes. Byte-identical to Q4_0.

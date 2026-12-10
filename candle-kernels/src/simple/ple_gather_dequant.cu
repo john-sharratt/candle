@@ -39,8 +39,8 @@ extern "C" __global__ void ple_dequant_q8_kernel(
     int n_elems)
 {
     const int row = blockIdx.x;
-    const int t = threadIdx.x; // 0..n_elems-1
-    if (row >= n_rows || t >= n_elems) return;
+    const int t = threadIdx.x; // 0..n_elems-1 (blockDim.x == n_elems)
+    if (row >= n_rows) return;
     const int n_blocks = n_elems / PLE_BLOCK_ELEMS;
     const size_t row_bytes = (size_t)n_blocks * PLE_Q8_BLOCK_BYTES;
     const uint8_t* r = records + (size_t)row * row_bytes;
@@ -62,8 +62,8 @@ extern "C" __global__ void ple_dequant_iq4nl_kernel(
     int n_elems)
 {
     const int row = blockIdx.x;
-    const int t = threadIdx.x; // 0..n_elems-1
-    if (row >= n_rows || t >= n_elems) return;
+    const int t = threadIdx.x; // 0..n_elems-1 (blockDim.x == n_elems)
+    if (row >= n_rows) return;
     const int n_blocks = n_elems / PLE_BLOCK_ELEMS;
     const size_t row_bytes = (size_t)n_blocks * PLE_IQ4NL_BLOCK_BYTES;
     const uint8_t* r = records + (size_t)row * row_bytes;
