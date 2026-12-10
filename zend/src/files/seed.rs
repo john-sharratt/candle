@@ -8,13 +8,20 @@
 //! seed dial leaves on places whole, inside the `files` range and outside the
 //! competition. The range must hold them with room for the rest; a schema
 //! whose range does not is refused.
+//!
+//! A turn with no tools opens on the seed without the anchor documents that
+//! mention calling a tool (`tool_free`): the listings, and each anchor that
+//! never does.
 
-use candle_conversation::files::{leaves_room, mandatory_records};
+use std::collections::HashSet;
+
+use candle_conversation::files::{leaves_room, mandatory_records, MandatoryFiles};
 use candle_conversation::projection::{Builder, SystemPromptItem};
 use candle_conversation::ConversationEngine;
 use zend_vfs::vfs::Tree;
-use zend_vfs::{GitError, Rev};
+use zend_vfs::{GitError, RepoPath, Rev};
 
+use super::tool_free::{mentions_tools, tool_names};
 use super::{records, FILES_COLLECTION};
 use crate::branch_ingest::walk::RepoBranches;
 use crate::journal::opening::SeedRead;
@@ -26,24 +33,39 @@ pub const ANCHOR_FILES: [&str; 4] = ["README.md", "ARCHITECTURE.md", "AGENTS.md"
 
 /// The workspace paths of one repository's seed: its root listing, then each
 /// anchor document its default branch holds at the root, matched
-/// case-insensitively, in [`ANCHOR_FILES`] order. A repository with no branch
-/// contributes nothing.
-pub fn repo_seed(repo: &RepoBranches) -> Result<Vec<String>, GitError> {
+/// case-insensitively, in [`ANCHOR_FILES`] order — every one for a turn with
+/// tools, and for a turn without, those that never mention a tool of `tools`
+/// ([`mentions_tools`]). A repository with no branch contributes nothing.
+pub fn repo_seed(repo: &RepoBranches, tools: &HashSet<&str>) -> Result<MandatoryFiles, GitError> {
     let Some(tip) = repo.tips.first() else {
-        return Ok(Vec::new());
+        return Ok(MandatoryFiles::default());
     };
-    let Some((_, tree_id)) = repo.repo.blobs().commit_of(&Rev::Oid(tip.tip.clone()))? else {
-        return Ok(Vec::new());
+    let rev = Rev::Oid(tip.tip.clone());
+    let blobs = repo.repo.blobs();
+    let Some((_, tree_id)) = blobs.commit_of(&rev)? else {
+        return Ok(MandatoryFiles::default());
     };
     let tree = Tree::read(&repo.repo, &tree_id)?;
     let children = tree.children("");
-    let mut out = vec![format!("{}/", repo.name)];
+    let listing = format!("{}/", repo.name);
+    let mut out = MandatoryFiles {
+        with_tools: vec![listing.clone()],
+        without_tools: vec![listing],
+    };
     for anchor in ANCHOR_FILES {
         let found = children
             .iter()
             .find(|(path, _, is_dir)| !is_dir && path.eq_ignore_ascii_case(anchor));
         if let Some((path, _, _)) = found {
-            out.push(format!("{}/{path}", repo.name));
+            let at = format!("{}/{path}", repo.name);
+            let text = blobs
+                .read_at(&rev, &RepoPath::parse(path)?)?
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                .unwrap_or_default();
+            if !mentions_tools(&text, tools) {
+                out.without_tools.push(at.clone());
+            }
+            out.with_tools.push(at);
         }
     }
     Ok(out)
@@ -77,19 +99,23 @@ fn files_range(builder: &Builder, native: Option<usize>) -> Option<usize> {
         .map(|range| range.positions(native))
 }
 
-/// Name the seed of `repos` as `engine`'s mandatory files, returning what it
-/// reads. A repository whose tree cannot be read is left out of the seed, and
-/// said so. Refused when the mandatory files the substrate already holds take
-/// more than half of `builder`'s `files` range.
+/// Name the seed of `repos` as `engine`'s mandatory files, returning them. A
+/// repository whose tree cannot be read is left out of the seed, and said so.
+/// Refused when the mandatory files the substrate already holds take more
+/// than half of `builder`'s `files` range.
 pub fn install(
     engine: &ConversationEngine,
     builder: &Builder,
     repos: &[RepoBranches],
-) -> anyhow::Result<SeedRead> {
-    let mut paths = Vec::new();
+) -> anyhow::Result<MandatoryFiles> {
+    let tools = tool_names();
+    let mut files = MandatoryFiles::default();
     for repo in repos {
-        match repo_seed(repo) {
-            Ok(of_repo) => paths.extend(of_repo),
+        match repo_seed(repo, &tools) {
+            Ok(of_repo) => {
+                files.with_tools.extend(of_repo.with_tools);
+                files.without_tools.extend(of_repo.without_tools);
+            }
             Err(e) => tracing::warn!(
                 repo = %repo.name,
                 "the seed leaves this repository out: its tree could not be read: {e}"
@@ -100,7 +126,7 @@ pub fn install(
     let native = conversation.read().trained_window();
     if let Some(positions) = files_range(builder, native) {
         let held = records::all(&conversation);
-        let mandatory = mandatory_records(&held, &paths);
+        let mandatory = mandatory_records(&held, &files.with_tools);
         anyhow::ensure!(
             leaves_room(&mandatory, positions),
             "the seed's {} files take {} tokens, more than half the knowledge base's \
@@ -109,12 +135,19 @@ pub fn install(
             mandatory.iter().map(|r| r.tokens()).sum::<u32>(),
         );
     }
-    engine.set_mandatory_files(paths.clone());
+    engine.set_mandatory_files(files.clone());
+    let left_out: Vec<&String> = files
+        .with_tools
+        .iter()
+        .filter(|p| !files.without_tools.contains(p))
+        .collect();
     tracing::info!(
-        files = paths.len(),
-        "seed installed: the repositories' roots, the knowledge base's mandatory files",
+        files = files.with_tools.len(),
+        ?left_out,
+        "seed installed: the repositories' roots, the knowledge base's mandatory files; \
+         a turn with no tools leaves out the documents that mention calling one",
     );
-    Ok(seed_read(&paths))
+    Ok(files)
 }
 
 #[cfg(test)]
@@ -148,7 +181,7 @@ mod tests {
         git(dir, &["config", "user.email", "t@t"]);
         git(dir, &["config", "user.name", "t"]);
         write(dir, "README.md", "# R\n");
-        write(dir, "agents.md", "rules");
+        write(dir, "agents.md", "read files with `Read` only");
         write(dir, "src/lib.rs", "fn x() {}\n");
         write(dir, "docs/README.md", "not the root's\n");
         git(dir, &["add", "-A"]);
@@ -159,13 +192,16 @@ mod tests {
 
     /// **The seed names a repository's root listing and its anchor
     /// documents**: the listing first, then README and the lower-case
-    /// `agents.md` matched as AGENTS, a subfolder's README left out.
+    /// `agents.md` matched as AGENTS, a subfolder's README left out. A turn
+    /// with no tools leaves out `agents.md`, which names a tool.
     #[test]
     fn the_seed_names_the_root_listing_and_its_anchor_documents() {
         let (_tmp, repo) = repo();
-        let paths = repo_seed(&repo).unwrap();
-        assert_eq!(paths, ["r/", "r/README.md", "r/agents.md"]);
-        let read = seed_read(&paths);
+        let tools: HashSet<&str> = ["Read"].into_iter().collect();
+        let seed = repo_seed(&repo, &tools).unwrap();
+        assert_eq!(seed.with_tools, ["r/", "r/README.md", "r/agents.md"]);
+        assert_eq!(seed.without_tools, ["r/", "r/README.md"]);
+        let read = seed_read(&seed.with_tools);
         assert_eq!(read.listings, ["r"]);
         assert_eq!(read.documents, ["r/README.md", "r/agents.md"]);
     }

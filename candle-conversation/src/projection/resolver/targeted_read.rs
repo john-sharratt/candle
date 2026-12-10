@@ -330,8 +330,8 @@ impl<'a> ContentResolver for TargetedRead<'a> {
         self.read.file_section(key)
     }
 
-    fn files_mandatory(&self) -> Vec<String> {
-        self.read.mandatory_files().to_vec()
+    fn files_mandatory(&self, tools: bool) -> Vec<String> {
+        self.read.mandatory_files(tools).to_vec()
     }
 
     fn member_section(&self, name: &str) -> Option<SectionId> {

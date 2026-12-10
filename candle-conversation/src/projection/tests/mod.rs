@@ -43,7 +43,7 @@ use super::project::{
     OptionalState, ProjectionMode, ProjectionTarget, SelectionState, TOOL_ROUND_SELECTOR,
 };
 use super::schema::{Content, CorruptTurnPolicy, DecodePriority, GatherScope, SelectionRule};
-use crate::files::{FileRecord, FilesSet, SectionKey};
+use crate::files::{FileRecord, FilesSet, MandatoryFiles, SectionKey};
 use crate::substrate::ContentResolver;
 use crate::summary_tree::exchange::{exchanges, over_normals};
 use crate::summary_tree::{SelectionOrigin, TurnKind};
@@ -101,7 +101,7 @@ struct MockResolver {
     /// The knowledge base's file records.
     file_records: Vec<FileRecord>,
     /// The knowledge base's mandatory files by path.
-    mandatory_files: Vec<String>,
+    mandatory_files: MandatoryFiles,
     /// Each member's section by the name it is registered under.
     members: HashMap<String, SectionId>,
 }
@@ -263,8 +263,8 @@ impl ContentResolver for MockResolver {
         found.map(|(r, i)| (Arc::new(r.clone()), i))
     }
 
-    fn files_mandatory(&self) -> Vec<String> {
-        self.mandatory_files.clone()
+    fn files_mandatory(&self, tools: bool) -> Vec<String> {
+        self.mandatory_files.paths(tools).to_vec()
     }
 
     fn member_section(&self, name: &str) -> Option<SectionId> {

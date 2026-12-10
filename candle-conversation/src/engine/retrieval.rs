@@ -58,10 +58,11 @@ impl ConversationEngine {
     }
 
     /// Name the knowledge base's mandatory files by workspace path
-    /// (`files::mandatory`), placed whole in every free knowledge base.
-    pub fn set_mandatory_files(&self, paths: Vec<String>) {
+    /// (`files::mandatory`), placed whole in every free knowledge base — the
+    /// tool-free ones alone on a turn with no tools.
+    pub fn set_mandatory_files(&self, files: MandatoryFiles) {
         self.conversation
-            .update(|s| s.set_mandatory_files(paths.clone()));
+            .update(|s| s.set_mandatory_files(files.clone()));
     }
 
     /// Pin what `target`'s knowledge base holds: nothing, or one file whole

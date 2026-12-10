@@ -521,9 +521,11 @@ impl ZendSession {
             ),
         };
         // The seed's files, placed as members ahead of the file as every
-        // knowledge base places its mandatory files; then the files placed
-        // after the needle, to `after_tokens`.
-        let seed_paths = seed_paths(&state.branch_ingest.seed_read());
+        // knowledge base places its mandatory files — the tool-free ones alone
+        // under `tools: none`; then the files placed after the needle, to
+        // `after_tokens`.
+        let tools = req.tools != Some(ToolMode::None);
+        let seed_paths = seed_paths(&state.branch_ingest.seed_read(tools));
         let seed_files = placeable_records(&engine.conversation(), &seed_paths);
         let after = match &record {
             Some(r) => files_after(&engine.conversation(), r, &seed_paths, req.after_tokens),

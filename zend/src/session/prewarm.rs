@@ -222,11 +222,13 @@ fn digest(sections: &[Section], sharing: &[Sharing]) -> u64 {
 
 /// The shared run a new conversation of `scope` carries at `at_ms`, and each
 /// section's sharing: the journal sections a conversation builds, with the
-/// opening dated `at_ms`, up to the first that is the conversation's own.
+/// opening dated `at_ms`, up to the first that is the conversation's own. The
+/// opening is a conversation with tools's, which reads the whole seed; one
+/// without seals its own as it opens.
 fn run_of(state: &InferenceState, scope: &Scope, at_ms: u64) -> (Vec<Section>, Vec<Sharing>) {
     let conv_id = scope.conv_id();
     let mut journal = SessionJournal::new().in_style(style_for(&conv_id));
-    for entry in state.branch_ingest.seed_read().entries(at_ms) {
+    for entry in state.branch_ingest.seed_read(true).entries(at_ms) {
         journal.journal_mut().keep_closing(entry);
     }
     let (_, sections, sharing) = journal_sections(state, &conv_id, &Mutex::new(journal));

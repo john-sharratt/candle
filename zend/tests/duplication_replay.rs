@@ -59,7 +59,7 @@ mod replay {
         sel.select("thinking_effort", "off");
         sel.select("response_length", "standard");
         sel.set_optional(NO_THINK_SELECTOR, OptionalState::Present);
-        sel.set_optional("reasoning_stance", OptionalState::Absent);
+        sel.select("reasoning_stance", "off");
         sel.set_optional("tools_enabled", OptionalState::Absent);
         sel
     }

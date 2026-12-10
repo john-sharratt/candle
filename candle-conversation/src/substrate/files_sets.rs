@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::Substrate;
 use crate::files::scope::{Candidate, RangeScope};
-use crate::files::{FileKey, FilesPin, FilesSet, SectionKey};
+use crate::files::{FileKey, FilesPin, FilesSet, MandatoryFiles, SectionKey};
 use crate::projection::{GroupId, TimelineId};
 
 impl Substrate {
@@ -110,13 +110,14 @@ impl Substrate {
         self.files_sets.remove(&target);
     }
 
-    /// The knowledge base's mandatory files, by workspace path, in order.
-    pub fn mandatory_files(&self) -> &[String] {
-        &self.mandatory_files
+    /// The knowledge base's mandatory files a turn places, by workspace path,
+    /// in order; `tools` whether the turn has any.
+    pub fn mandatory_files(&self, tools: bool) -> &[String] {
+        self.mandatory_files.paths(tools)
     }
 
     /// Name the knowledge base's mandatory files (`files::mandatory`).
-    pub fn set_mandatory_files(&mut self, paths: Vec<String>) {
-        self.mandatory_files = Arc::new(paths);
+    pub fn set_mandatory_files(&mut self, files: MandatoryFiles) {
+        self.mandatory_files = Arc::new(files);
     }
 }

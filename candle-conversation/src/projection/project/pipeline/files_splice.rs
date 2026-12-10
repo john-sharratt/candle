@@ -68,7 +68,8 @@ fn runs(sections: &[(FileKey, LineSpan)]) -> Vec<PlacedFile> {
 /// The sections to place under `kind_cap` — each working-set group of
 /// `schema` a kind, its cap the tokens its share allows — and the segments
 /// they are placed as; with `mandatory`, a free knowledge base opens on the
-/// mandatory files whole (`files::mandatory`), outside every cap. Empty when
+/// mandatory files whole (`files::mandatory`), outside every cap, the
+/// tool-free ones alone when the turn has no `tools`. Empty when
 /// the target has no files set; a section whose member this process does not
 /// hold is left out.
 pub(crate) fn files_splice<R: ContentResolver>(
@@ -76,6 +77,7 @@ pub(crate) fn files_splice<R: ContentResolver>(
     resolver: &R,
     kind_cap: impl Fn(WorkingSetShare) -> usize,
     mandatory: bool,
+    tools: bool,
 ) -> FilesSplice {
     let nothing = || FilesSplice {
         placed: Vec::new(),
@@ -140,7 +142,7 @@ pub(crate) fn files_splice<R: ContentResolver>(
         }
         FilesPin::Free => {
             let paths = match mandatory {
-                true => resolver.files_mandatory(),
+                true => resolver.files_mandatory(tools),
                 false => Vec::new(),
             };
             // The records are read only to find the mandatory files by path.

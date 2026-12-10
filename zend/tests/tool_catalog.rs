@@ -242,12 +242,13 @@ fn install_tool_catalog_leaves_static_sections_untouched() {
     }
 }
 
-/// Every turn — ingested or live — is sealed under the one dialogue persona.
+/// Every turn — ingested or live — is sealed under the dialogue persona.
 /// Ingested turns are borrowed into dialogue projections, and borrowed K/V
 /// carries the framing it was computed under: turns sealed under a second,
 /// summarizer persona made a dialogue answer the ingest's request instead of the
-/// user's. Pin that the schema offers no second persona anything could select,
-/// and no worked summarize examples to stuff.
+/// user's. Pin that the schema offers the dialogue frame and its no-tools
+/// wording alone — no frame of another kind anything could select — and no
+/// worked summarize examples to stuff.
 #[test]
 fn persona_offers_only_the_dialogue_frame() {
     let builder = build_test_projection();
@@ -262,7 +263,11 @@ fn persona_offers_only_the_dialogue_frame() {
         .find(|n| n.name == "persona")
         .expect("section_tree has a `persona` node");
     let opt_ids: Vec<&str> = persona.options.iter().map(|o| o.id.as_str()).collect();
-    assert_eq!(opt_ids, vec!["assistant"], "persona options: {opt_ids:?}");
+    assert_eq!(
+        opt_ids,
+        vec!["assistant", "assistant_no_tools"],
+        "persona options: {opt_ids:?}"
+    );
     assert!(
         nodes.iter().all(|n| n.name != "summarize_examples"),
         "no worked summarize examples — stuffed into an ingest prefix they teach \

@@ -8,8 +8,8 @@ use super::*;
 use crate::files::names::chunk_name;
 use crate::files::scope::RangeScope;
 use crate::files::{
-    ChunkRecord, FileKey, FileUnit, FilesPin, LineSpan, MemberRef, PlacedFile, SectionKey,
-    SectionStanding,
+    ChunkRecord, FileKey, FileUnit, FilesPin, LineSpan, MandatoryFiles, MemberRef, PlacedFile,
+    SectionKey, SectionStanding,
 };
 use crate::persistence::content_hash::ContentHash;
 use crate::persistence::streams::ContentAddress;
@@ -161,7 +161,7 @@ fn the_opening_places_the_strongest_at_the_top() {
         &[(fa.key(), 800.0), (fb.key(), 900.0)],
         vec![],
     );
-    let splice = files_splice(b.schema(), &mock, |_| 10_000, true);
+    let splice = files_splice(b.schema(), &mock, |_| 10_000, true, true);
     assert_eq!(splice.order(), vec![fa.key(), fb.key()]);
     // Each run names the lines of the sections it placed, in the order they
     // sit.
@@ -228,7 +228,7 @@ fn a_pinned_knowledge_base_holds_its_file_whole_or_nothing() {
         vec![],
     );
     mock.files.as_mut().unwrap().pin = FilesPin::Only(fa.section_keys());
-    let splice = files_splice(b.schema(), &mock, |_| 0, true);
+    let splice = files_splice(b.schema(), &mock, |_| 0, true, true);
     assert_eq!(splice.order(), vec![fa.key()]);
     assert_eq!(
         ids(&splice.segments),
@@ -259,7 +259,7 @@ fn a_pinned_knowledge_base_holds_its_file_whole_or_nothing() {
         "no pinned section leaves"
     );
     mock.files.as_mut().unwrap().pin = FilesPin::Empty;
-    let empty = files_splice(b.schema(), &mock, |_| 10_000, true);
+    let empty = files_splice(b.schema(), &mock, |_| 10_000, true, true);
     assert!(empty.placed.is_empty());
     assert!(empty.segments.is_empty());
     assert!(empty.sections.is_empty());
@@ -284,7 +284,7 @@ fn pinned_files_sit_in_relevance_order() {
     );
     let pin = FilesPin::Only([fa.section_keys(), fb.section_keys()].concat());
     mock.files.as_mut().unwrap().pin = pin.clone();
-    let splice = files_splice(b.schema(), &mock, |_| 0, true);
+    let splice = files_splice(b.schema(), &mock, |_| 0, true, true);
     assert_eq!(splice.order(), vec![fb.key(), fa.key()]);
     let chunk = |path: &str| m[&chunk_name(path, "b", LineSpan { first: 1, last: 10 })];
     assert_eq!(
@@ -294,7 +294,7 @@ fn pinned_files_sit_in_relevance_order() {
     let (mut unranked, _) = resolver(&b, &records, &[], vec![]);
     unranked.files.as_mut().unwrap().pin = pin;
     assert_eq!(
-        files_splice(b.schema(), &unranked, |_| 0, true).order(),
+        files_splice(b.schema(), &unranked, |_| 0, true, true).order(),
         vec![fa.key(), fb.key()]
     );
 }
@@ -384,7 +384,7 @@ fn kept_sections_and_newcomers_sit_by_relevance() {
         vec![fa.key(), fb.key()],
     );
     assert_eq!(
-        files_splice(b.schema(), &mock, |_| 10_000, true).order(),
+        files_splice(b.schema(), &mock, |_| 10_000, true, true).order(),
         vec![fa.key(), fb.key(), fc.key()]
     );
 }
@@ -392,8 +392,9 @@ fn kept_sections_and_newcomers_sit_by_relevance() {
 /// **The mandatory files open a free knowledge base, whole and outside the
 /// caps, ordered like the rest, and the seed dial leaves them out**: m, bigger
 /// than the cap, is placed whole but, weaker than a, at the front, a's one
-/// section (under a 150-token cap) at the top; with the dial off, a alone. A
-/// pinned knowledge base holds its pin alone.
+/// section (under a 150-token cap) at the top; with the dial off, a alone; on a
+/// turn with no tools, the tool-free files alone, so m, which mentions tools,
+/// is left out. A pinned knowledge base holds its pin alone.
 #[test]
 fn the_mandatory_files_open_a_free_knowledge_base() {
     let b = Builder::from_yaml(YAML).unwrap();
@@ -401,8 +402,11 @@ fn the_mandatory_files_open_a_free_knowledge_base() {
     let fa = record("candle/a.rs", &[(1, 10)]);
     let records = [fm.clone(), fa.clone()];
     let (mut mock, _) = resolver(&b, &records, &[(fm.key(), 10.0), (fa.key(), 900.0)], vec![]);
-    mock.mandatory_files = vec!["candle/README.md".into(), "candle/AGENTS.md".into()];
-    let on = files_splice(b.schema(), &mock, |_| 150, true);
+    mock.mandatory_files = MandatoryFiles {
+        with_tools: vec!["candle/README.md".into(), "candle/AGENTS.md".into()],
+        without_tools: Vec::new(),
+    };
+    let on = files_splice(b.schema(), &mock, |_| 150, true, true);
     assert_eq!(on.order(), vec![fm.key(), fa.key()]);
     assert_eq!(on.placed[0].chunks.len(), 2, "whole, whatever the cap");
     assert!(
@@ -414,10 +418,12 @@ fn the_mandatory_files_open_a_free_knowledge_base() {
             .mandatory
     );
     assert_eq!(on.segments.len(), 3);
-    let off = files_splice(b.schema(), &mock, |_| 150, false);
+    let off = files_splice(b.schema(), &mock, |_| 150, false, true);
     assert_eq!(off.order(), vec![fa.key()]);
+    let no_tools = files_splice(b.schema(), &mock, |_| 150, true, false);
+    assert_eq!(no_tools.order(), vec![fa.key()]);
     mock.files.as_mut().unwrap().pin = FilesPin::Only(fa.section_keys());
-    let pinned = files_splice(b.schema(), &mock, |_| 150, true);
+    let pinned = files_splice(b.schema(), &mock, |_| 150, true, true);
     assert_eq!(pinned.order(), vec![fa.key()]);
 }
 
@@ -434,9 +440,12 @@ fn the_first_reading_orders_the_opening_the_seed_among_the_rest() {
     let fa = record("candle/a.rs", &[(1, 10)]);
     let records = [fm.clone(), fa.clone()];
     let (mut mock, _) = resolver(&b, &records, &[(fm.key(), 10.0), (fa.key(), 900.0)], vec![]);
-    mock.mandatory_files = vec!["candle/README.md".into()];
+    mock.mandatory_files = MandatoryFiles {
+        with_tools: vec!["candle/README.md".into()],
+        without_tools: Vec::new(),
+    };
     assert_eq!(
-        files_splice(b.schema(), &mock, |_| 150, true).order(),
+        files_splice(b.schema(), &mock, |_| 150, true, true).order(),
         vec![fm.key(), fa.key()],
         "by the scan alone"
     );
@@ -448,7 +457,7 @@ fn the_first_reading_orders_the_opening_the_seed_among_the_rest() {
     .into_iter()
     .collect();
     mock.files.as_mut().unwrap().observe_hits(&rates);
-    let read = files_splice(b.schema(), &mock, |_| 150, true);
+    let read = files_splice(b.schema(), &mock, |_| 150, true, true);
     assert_eq!(read.order(), vec![fa.key(), fm.key()]);
     assert_eq!(
         read.sections,
@@ -479,7 +488,7 @@ fn a_files_sections_compete_apart() {
         .get_mut(&second)
         .unwrap()
         .momentum = 100.0;
-    let splice = files_splice(b.schema(), &mock, |_| 200, true);
+    let splice = files_splice(b.schema(), &mock, |_| 200, true, true);
     assert_eq!(splice.order(), vec![fb.key(), fa.key()]);
     assert_eq!(splice.sections, vec![fb.section_key(0), fa.section_key(0)]);
     assert_eq!(

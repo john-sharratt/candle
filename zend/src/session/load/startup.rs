@@ -597,7 +597,7 @@ impl InferenceState {
         // repositories are up to the log, or a fresh substrate's seed reads no
         // repository at all (docs/placed_section_layout.md §3.5b).
         let (seed_repos, _) = crate::branch_ingest::record_branches(&workspace);
-        let seed_read = crate::files::seed::install(&engine, &proj_builder, &seed_repos)?;
+        let seed = crate::files::seed::install(&engine, &proj_builder, &seed_repos)?;
 
         let formatted_prompt = builder.format_system_prompt();
         let decoder = engine.token_decoder();
@@ -1217,7 +1217,7 @@ impl InferenceState {
                 worker_hop::install(Arc::clone(member), join.derive_key(worker_hop::PURPOSE));
             }
         }
-        state.branch_ingest.set_seed_read(seed_read);
+        state.branch_ingest.set_seed(seed);
         let worker_state = Arc::clone(&state);
         // Spawned on the daemon's runtime — the loader thread holds an enter
         // guard for exactly this kind of arming (see `start_loading`).

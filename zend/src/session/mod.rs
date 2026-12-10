@@ -215,7 +215,7 @@ use crate::think_budget;
 use crate::think_progress::{answer_start, ThinkProgress, ThinkUpdate};
 use crate::tool_availability::{announce_returned, unavailable, Unavailable};
 use crate::tool_def;
-use crate::tool_round;
+use crate::tool_round::{self, Step};
 use crate::tools::{
     calibration_frame, extract_tool_calls, format_tool_responses, install_tool_catalog,
     memory_hidden, run_tool_calls, Dispatch, ToolCall, ToolHost, ToolResult,

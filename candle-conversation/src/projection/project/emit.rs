@@ -166,24 +166,21 @@ pub(super) fn emit_system_prompt_items<R: ContentResolver>(
         }
         match item {
             SystemPromptItem::Section(s) => {
-                let should_emit = match (
-                    s.depends_on,
-                    s.depends_on_absent,
-                    s.depends_on_configured,
-                    s.depends_on_unconfigured,
-                ) {
-                    // `depends_on`: emit only when the collection materialised ≥1.
-                    (Some(cid), _, _, _) => non_empty_collections.contains(&cid),
-                    // `depends_on_absent`: the inverse — emit only when it
-                    // materialised zero (the no-tools variant).
-                    (None, Some(cid), _, _) => !non_empty_collections.contains(&cid),
-                    // `depends_on_configured` / `_unconfigured`: keyed on whether
-                    // the collection HAS members, independent of this
-                    // projection's selection.
-                    (None, None, Some(cid), _) => configured_collections.contains(&cid),
-                    (None, None, None, Some(cid)) => !configured_collections.contains(&cid),
-                    (None, None, None, None) => true,
-                };
+                // Every gate the section names must hold.
+                // `depends_on`: the collection materialised ≥1; `depends_on_absent`:
+                // it materialised zero (the no-tools variant);
+                // `depends_on_configured` / `_unconfigured`: keyed on whether the
+                // collection HAS members, independent of this projection's
+                // selection.
+                let should_emit = s
+                    .depends_on
+                    .is_none_or(|cid| non_empty_collections.contains(&cid))
+                    && s.depends_on_absent
+                        .is_none_or(|cid| !non_empty_collections.contains(&cid))
+                    && s.depends_on_configured
+                        .is_none_or(|cid| configured_collections.contains(&cid))
+                    && s.depends_on_unconfigured
+                        .is_none_or(|cid| !configured_collections.contains(&cid));
                 if should_emit {
                     // Emit the collection's catalog summary just before its opening
                     // structural template (e.g. `<tools>`), so it sits OUTSIDE the

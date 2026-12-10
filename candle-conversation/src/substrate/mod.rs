@@ -76,7 +76,7 @@ use std::sync::Arc;
 use crate::conversation::{
     is_shared_stream_name, window_sealed_tokens, SHARED_SECTION_NAME_PREFIX,
 };
-use crate::files::{FileRecord, FilesSet, SectionKey};
+use crate::files::{FileRecord, FilesSet, MandatoryFiles, SectionKey};
 use crate::index_pages::{self, StoredPages};
 use crate::normalization::Phase;
 use crate::persistence::blob::{retired_blob, BlobKey};
@@ -267,9 +267,10 @@ pub struct Substrate {
 
     /// The knowledge base's mandatory files by workspace path
     /// (`docs/placed_section_layout.md` §3.5b): placed whole in every free
-    /// knowledge base the seed dial leaves on, outside the competition.
-    /// Installed by the daemon at startup.
-    mandatory_files: Arc<Vec<String>>,
+    /// knowledge base the seed dial leaves on, outside the competition, the
+    /// tool-free ones alone on a turn with no tools. Installed by the daemon at
+    /// startup.
+    mandatory_files: Arc<MandatoryFiles>,
 
     /// Each calibrated conversation's calibrations, by the timeline each
     /// names under [`Self::CALIBRATES_KEY`] — kept as that metadata is applied,

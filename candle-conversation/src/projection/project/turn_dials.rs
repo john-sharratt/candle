@@ -20,7 +20,7 @@
 //! An unset dial is the production default: full projection, seeds on, and
 //! the conversation's configured reprojection.
 
-use super::section_tree::{OptionalState, SelectionState};
+use super::section_tree::{OptionalState, SelectionState, TOOLS_ENABLED_SELECTOR};
 use crate::projection::fill::Kind;
 
 /// Selector for [`ProjectionLevel`].
@@ -134,6 +134,13 @@ impl SelectionState {
         self.optional(SEED_SELECTOR) != Some(OptionalState::Absent)
     }
 
+    /// Whether the turn has tools: yes unless the tools dial
+    /// ([`TOOLS_ENABLED_SELECTOR`]) is [`OptionalState::Absent`]. A turn
+    /// without places only the tool-free mandatory files.
+    pub fn tools(&self) -> bool {
+        self.optional(TOOLS_ENABLED_SELECTOR) != Some(OptionalState::Absent)
+    }
+
     /// Set the seed dial.
     pub fn set_seeds(&mut self, on: bool) -> &mut Self {
         self.set_optional(
@@ -169,7 +176,19 @@ mod tests {
         let s = SelectionState::new();
         assert_eq!(s.projection_level(), ProjectionLevel::Full);
         assert!(s.seeds());
+        assert!(s.tools());
         assert_eq!(s.reprojection_mode(), None);
+    }
+
+    /// **The tools dial reads off the tool block's selector**: a turn has
+    /// tools unless the block is absent.
+    #[test]
+    fn a_turn_has_tools_unless_the_block_is_absent() {
+        let mut s = SelectionState::new();
+        s.set_optional(TOOLS_ENABLED_SELECTOR, OptionalState::Present);
+        assert!(s.tools());
+        s.set_optional(TOOLS_ENABLED_SELECTOR, OptionalState::Absent);
+        assert!(!s.tools());
     }
 
     #[test]

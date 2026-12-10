@@ -47,7 +47,7 @@ pub(super) async fn carry_journal(
     let journal = state
         .journals
         .of(conv_id, || journal_record(state, timeline));
-    let opened = open_journal(state, timeline, &journal);
+    let opened = open_journal(state, timeline, &journal, selection.tools());
     // A journal this process has not seen a round of yet — after a restart, a
     // takeover or a resume — reads the request's steps from its turns, once.
     if !journal.lock().unwrap().steps().known() {
@@ -215,11 +215,13 @@ pub(super) fn journal_section_is_shareable(name: &str, journal: &Journal) -> boo
 /// before its session began (`journal::opening`): the two entries, kept and
 /// recorded, for a conversation that descends from the priming chain and
 /// whose journal has never kept an entry. A forgotten opening is not written
-/// again. Whether it wrote them.
+/// again. `tools` is whether the round has any: one without read only the
+/// seed's tool-free documents. Whether it wrote them.
 pub(super) fn open_journal(
     state: &InferenceState,
     timeline: TimelineId,
     journal: &Mutex<SessionJournal>,
+    tools: bool,
 ) -> bool {
     if journal.lock().unwrap().journal().written() > 0 {
         return false;
@@ -228,7 +230,7 @@ pub(super) fn open_journal(
         .engine
         .conversation_metadata_value(timeline, Substrate::FORKED_FROM_KEY)
         .is_some_and(|parent| parent == Substrate::SEED_PARENT);
-    let entries = state.branch_ingest.seed_read().entries(now_ms());
+    let entries = state.branch_ingest.seed_read(tools).entries(now_ms());
     if !seeded || entries.is_empty() {
         return false;
     }

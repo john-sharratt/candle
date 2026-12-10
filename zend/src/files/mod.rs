@@ -15,6 +15,8 @@
 //!   read;
 //! - [`seed`] — the seed every conversation opens on, rendered from the
 //!   repositories' roots and installed into the schema at startup;
+//! - [`tool_free`] — whether a seed document mentions calling a tool, which
+//!   keeps it out of a turn with no tools;
 //! - [`unit_sections`] — one unit's sealed sections, decoded, for the
 //!   substrate inspector.
 
@@ -27,6 +29,7 @@ pub mod listing_shown;
 pub mod records;
 pub mod sections;
 pub mod seed;
+pub mod tool_free;
 pub mod unit_sections;
 
 /// The collection the knowledge base's files are placed through: filled per

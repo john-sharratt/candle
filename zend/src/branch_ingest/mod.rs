@@ -22,6 +22,7 @@ pub mod walk;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
+use candle_conversation::files::MandatoryFiles;
 use candle_conversation::projection::{GroupId, TimelineId};
 use candle_conversation::Sequence;
 use zend_vfs::Workspace;
@@ -31,6 +32,7 @@ use self::monitored::{keep_monitored, monitored};
 use self::plan::{plan, Committed, Live};
 use self::walk::{walk, Corpus, FileItem, RepoBranches, TreeCache};
 use crate::code_read::{self, is_upload_path, FileJob};
+use crate::files::seed::seed_read;
 use crate::ingest::IngestMode;
 use crate::journal::opening::SeedRead;
 use crate::layers::plan::Below;
@@ -81,24 +83,26 @@ pub struct BranchIngest {
     trees: Mutex<TreeCache>,
     /// File keys found to be binary: never read again.
     binary: Mutex<HashSet<String>>,
-    /// What the seed installed into the prompt read, for the journal's
-    /// opening ([`crate::journal::opening`]).
-    seed_read: Mutex<SeedRead>,
+    /// The seed installed into the prompt, for the journal's opening
+    /// ([`crate::journal::opening`]).
+    seed: Mutex<MandatoryFiles>,
 }
 
 impl BranchIngest {
-    /// What the seed read: empty on a member with no repository.
-    pub fn seed_read(&self) -> SeedRead {
-        self.seed_read
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+    /// What the seed a turn opens on read, `tools` whether the turn has any:
+    /// empty on a member with no repository.
+    pub fn seed_read(&self, tools: bool) -> SeedRead {
+        seed_read(
+            self.seed
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .paths(tools),
+        )
     }
 
-    /// Record what the seed installed at startup read
-    /// (`crate::files::seed::install`).
-    pub fn set_seed_read(&self, read: SeedRead) {
-        *self.seed_read.lock().unwrap_or_else(|e| e.into_inner()) = read;
+    /// Record the seed installed at startup (`crate::files::seed::install`).
+    pub fn set_seed(&self, seed: MandatoryFiles) {
+        *self.seed.lock().unwrap_or_else(|e| e.into_inner()) = seed;
     }
 
     /// The file keys found to be binary: this process's, and every one a

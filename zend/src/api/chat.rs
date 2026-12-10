@@ -38,18 +38,36 @@ use crate::types::{
 /// the tools dial so a no-tools turn omits the block entirely.
 const TOOLS_ENABLED_SELECTOR: &str = "tools_enabled";
 
-/// Map the composer's tools dial onto the tool block (`tools_enabled`): present
-/// for every mode that offers tools, absent for `None`.
+/// The persona selector and its frame for a turn with no tools
+/// (`projection.yaml`).
+const PERSONA_SELECTOR: &str = "persona";
+const PERSONA_NO_TOOLS: &str = "assistant_no_tools";
+
+/// The reasoning-stance selector and its options (`projection.yaml`): `off`
+/// for a turn that does not think, `tools` and `no_tools` for one that does.
+const REASONING_STANCE_SELECTOR: &str = "reasoning_stance";
+const STANCE_OFF: &str = "off";
+const STANCE_TOOLS: &str = "tools";
+const STANCE_NO_TOOLS: &str = "no_tools";
+
+/// Map the composer's tools dial onto the prompt: the tool block
+/// (`tools_enabled`) present for every mode that offers tools, absent for
+/// `None` — and for `None`, the persona and the reasoning stance that never
+/// mention a tool. Applied after [`dial_selection`], whose thinking-off stance
+/// it keeps.
 ///
 /// Public so a harness driving the session directly projects the same tool
 /// prompt the HTTP API does.
 pub fn apply_tools_dial(selection: &mut SelectionState, tools_mode: ToolMode) {
-    let tools_present = if matches!(tools_mode, ToolMode::None) {
-        OptionalState::Absent
-    } else {
-        OptionalState::Present
-    };
-    selection.set_optional(TOOLS_ENABLED_SELECTOR, tools_present);
+    if !matches!(tools_mode, ToolMode::None) {
+        selection.set_optional(TOOLS_ENABLED_SELECTOR, OptionalState::Present);
+        return;
+    }
+    selection.set_optional(TOOLS_ENABLED_SELECTOR, OptionalState::Absent);
+    selection.select(PERSONA_SELECTOR, PERSONA_NO_TOOLS);
+    if selection.get(REASONING_STANCE_SELECTOR) != Some(STANCE_OFF) {
+        selection.select(REASONING_STANCE_SELECTOR, STANCE_NO_TOOLS);
+    }
 }
 
 /// The selection for a tool round — a turn whose user message is the results
@@ -395,10 +413,10 @@ pub fn dial_selection(
     }
     if effort.is_some() || think.is_some() {
         // `no_think` present (the /no_think prefix) ⇔ thinking off. The
-        // `reasoning_stance` toggle (its `<think>`-block guidance) is the
-        // inverse — present only when the model will actually think — so a
-        // /no_think turn never sees instructions on how to use a block it won't
-        // open. Both ids match the section-tree nodes in `projection.yaml`.
+        // `reasoning_stance` (its `<think>`-block guidance) is the inverse —
+        // shown only when the model will actually think — so a /no_think turn
+        // never sees instructions on how to use a block it won't open. Both ids
+        // match the section-tree nodes in `projection.yaml`.
         sel.set_optional(
             NO_THINK_SELECTOR,
             if off {
@@ -407,13 +425,9 @@ pub fn dial_selection(
                 OptionalState::Absent
             },
         );
-        sel.set_optional(
-            "reasoning_stance",
-            if off {
-                OptionalState::Absent
-            } else {
-                OptionalState::Present
-            },
+        sel.select(
+            REASONING_STANCE_SELECTOR,
+            if off { STANCE_OFF } else { STANCE_TOOLS },
         );
     }
     sel
@@ -827,12 +841,9 @@ mod dial_tests {
             sel.optional(NO_THINK_SELECTOR),
             Some(OptionalState::Present)
         );
-        // Thinking off → the reasoning-stance toggle is the inverse (absent), so
-        // its <think>-block guidance is not shown.
-        assert_eq!(
-            sel.optional("reasoning_stance"),
-            Some(OptionalState::Absent)
-        );
+        // Thinking off → the reasoning stance is off, so its <think>-block
+        // guidance is not shown.
+        assert_eq!(sel.get(REASONING_STANCE_SELECTOR), Some(STANCE_OFF));
     }
 
     #[test]
@@ -851,10 +862,7 @@ mod dial_tests {
             sel.optional(NO_THINK_SELECTOR),
             Some(OptionalState::Present)
         );
-        assert_eq!(
-            sel.optional("reasoning_stance"),
-            Some(OptionalState::Absent)
-        );
+        assert_eq!(sel.get(REASONING_STANCE_SELECTOR), Some(STANCE_OFF));
         // The response-length dial is unaffected.
         assert_eq!(sel.get("response_length"), Some("standard"));
     }
@@ -872,6 +880,35 @@ mod dial_tests {
             apply_tools_dial(&mut sel, mode);
             assert_eq!(sel.optional(TOOLS_ENABLED_SELECTOR), Some(want), "{mode:?}");
         }
+    }
+
+    /// **A turn with no tools is shown no tool anywhere in its frame**: the
+    /// no-tools persona and, when it thinks, the no-tools reasoning stance; a
+    /// thinking-off turn keeps its stance off. A turn with tools keeps the
+    /// schema's persona and the tools stance.
+    #[test]
+    fn a_turn_without_tools_gets_the_frames_that_name_none() {
+        let mut thinking = dial_selection(Some(2), Some(2), Some(true));
+        apply_tools_dial(&mut thinking, ToolMode::None);
+        assert_eq!(thinking.get(PERSONA_SELECTOR), Some(PERSONA_NO_TOOLS));
+        assert_eq!(
+            thinking.get(REASONING_STANCE_SELECTOR),
+            Some(STANCE_NO_TOOLS)
+        );
+        let mut undialled = SelectionState::new();
+        apply_tools_dial(&mut undialled, ToolMode::None);
+        assert_eq!(
+            undialled.get(REASONING_STANCE_SELECTOR),
+            Some(STANCE_NO_TOOLS)
+        );
+        let mut off = dial_selection(Some(0), Some(2), None);
+        apply_tools_dial(&mut off, ToolMode::None);
+        assert_eq!(off.get(PERSONA_SELECTOR), Some(PERSONA_NO_TOOLS));
+        assert_eq!(off.get(REASONING_STANCE_SELECTOR), Some(STANCE_OFF));
+        let mut tools = dial_selection(Some(2), Some(2), Some(true));
+        apply_tools_dial(&mut tools, ToolMode::Restricted);
+        assert_eq!(tools.get(PERSONA_SELECTOR), None);
+        assert_eq!(tools.get(REASONING_STANCE_SELECTOR), Some(STANCE_TOOLS));
     }
 
     /// A tool round keeps everything the reply selected — the dials and the
@@ -902,11 +939,8 @@ mod dial_tests {
         assert_eq!(sel.get("thinking_effort"), Some("balanced"));
         assert_eq!(sel.get("response_length"), Some("standard"));
         assert_eq!(sel.optional(NO_THINK_SELECTOR), Some(OptionalState::Absent));
-        // Thinking on → reasoning-stance present.
-        assert_eq!(
-            sel.optional("reasoning_stance"),
-            Some(OptionalState::Present)
-        );
+        // Thinking on → the tools reasoning stance.
+        assert_eq!(sel.get(REASONING_STANCE_SELECTOR), Some(STANCE_TOOLS));
     }
 
     #[test]
@@ -922,8 +956,8 @@ mod dial_tests {
         assert_eq!(sel.get("thinking_effort"), None);
         assert_eq!(sel.get("response_length"), None);
         assert_eq!(sel.optional(NO_THINK_SELECTOR), None);
-        // Unset → both toggles fall to their schema defaults (no_think absent,
-        // reasoning_stance present — i.e. thinking on).
-        assert_eq!(sel.optional("reasoning_stance"), None);
+        // Unset → both fall to their schema defaults (no_think absent, the
+        // tools reasoning stance — i.e. thinking on).
+        assert_eq!(sel.get(REASONING_STANCE_SELECTOR), None);
     }
 }

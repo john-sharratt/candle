@@ -170,13 +170,18 @@ system_prompt:
           dialect: no_think_prefix
           default: absent
 
-        # Persona frame — the ONE framing every turn is sealed under, the
+        # Persona frame — the framing every turn is sealed under, the
         # code_reading / repo_map ingest included. An ingested turn's K/V is later
         # borrowed into dialogue projections, and borrowed K/V carries the framing
         # it was computed under: turns sealed under a second, summarizer persona
         # (with worked request→summary examples) made a dialogue answer the
-        # ingest's request instead of the user's. So there is no second persona to
-        # select; the ingest changes only its length and thinking dials.
+        # ingest's request instead of the user's. So no ingest selects another
+        # persona; it changes only its length and thinking dials.
+        #
+        # `assistant_no_tools` is the same frame for a chat turn whose tools dial
+        # is `none` (`api::chat::apply_tools_dial`), with every mention of a tool
+        # taken out: told it had tools and should look things up, a turn with
+        # none wrote calls in a coding agent's words that nothing could run.
         - kind: selector
           id: persona
           pin: true
@@ -208,21 +213,44 @@ system_prompt:
                 unless asked.
                 If the user asks
                 a simple question that needs no code or files, answer it directly without tools.
+            - id: assistant_no_tools
+              content: |+
+                You are Zen, an AI coding assistant running on {model}, working in the {workspace}
+                workspace, which holds one or more repositories. Your goal is to help the user with their coding
+                tasks, using your knowledge and what this conversation holds.
 
-        # Binary toggle driven by zend (`set_optional("reasoning_stance", …)`,
-        # see api/chat.rs): present ⇔ the turn thinks, the inverse of
-        # `no_think` — a /no_think turn never sees guidance for a <think>
-        # block it won't open.
-        - kind: optional
+                Build on the context this conversation holds — the files in it and what has been
+                said — and follow the conventions, frameworks, and libraries the codebase already
+                uses. If the question is about a specific document or file, base your view of it on
+                what it says: its reading in this conversation. Change what you were asked to change
+                and the places that restate it; propose anything beyond that rather than doing it,
+                and never add instructions to an agent's instruction file (AGENTS.md)
+                unless asked.
+
+        # Driven by zend (`api::chat::dial_selection`, `apply_tools_dial`): `off`
+        # when the turn does not think — the inverse of `no_think`, so a
+        # /no_think turn never sees guidance for a <think> block it won't open —
+        # and otherwise `tools`, or `no_tools` for a turn whose tools dial is
+        # `none`.
+        - kind: selector
           id: reasoning_stance
-          default: present
+          default: tools
           # 61 today.
           min_tokens: 128
-          content: |+
-            Use your <think> block to plan: work out what the user needs and which files or
-            tools will answer it. Reason from the actual files, code, and decisions in this
-            conversation, not from how things usually look. Once you know what to do, stop
-            thinking and do it.
+          options:
+            - id: off
+            - id: tools
+              content: |+
+                Use your <think> block to plan: work out what the user needs and which files or
+                tools will answer it. Reason from the actual files, code, and decisions in this
+                conversation, not from how things usually look. Once you know what to do, stop
+                thinking and do it.
+            - id: no_tools
+              content: |+
+                Use your <think> block to plan: work out what the user needs and what in this
+                conversation answers it. Reason from the actual files, code, and decisions in this
+                conversation, not from how things usually look. Once you know what to do, stop
+                thinking and do it.
 
         # Thinking depth, in the checkpoint's OWN reasoning-effort vocabulary.
         # Qwen3.8's chat template carries three trained levels — `low`,
@@ -532,20 +560,33 @@ system_prompt:
     # Straight after the grounding and ahead of the tool block: "answer from
     # what is in this conversation" is followed at once by what this
     # conversation has read and done, and only then by what can be called.
+    #
+    # Its tool paragraph is a section of its own, `journal_tools`, emitted only
+    # while tools are configured: a turn with none is not sent to tools it
+    # cannot call. The two share the one slot the intro took, so nothing after
+    # them moves.
     - kind: section
       id: journal_intro
       pin: true
       depends_on: journal
-      # Its slot: ~300 today.
-      min_tokens: 576
+      # Its slot: ~220 today.
+      min_tokens: 448
       content: |+
         # Your journal
 
-        This is your journal for this conversation: entries you wrote yourself about earlier stretches of it, kept here so you do not lose them as the conversation grows. It is not the notes tool — the notes tools hold something else, and you never need a tool to read your journal: it is right here. When you are asked what you have written down, what your journal says, or what happened earlier in this conversation, answer from these entries.
+        This is your journal for this conversation: entries you wrote yourself about earlier stretches of it, kept here so you do not lose them as the conversation grows. You never need a tool to read your journal: it is right here. When you are asked what you have written down, what your journal says, or what happened earlier in this conversation, answer from these entries.
 
         It reads in two parts. Under "Journal history", each entry is one line: its number and the task or step that stretch of the conversation was, with the day and hour above the entries where they changed. Under "Current request" are the notes you have made so far in the request you are working on now, as numbered steps — what you have already found and decided in it, so you build on them rather than work them out again. "Still open:", when it is there, is what you have left unfinished, and the journal ends where it says so.
 
-        Behind each entry are the turns it was written from, whole. When a line is not enough — the exact words, a file's contents, an error from back then — read them with journal_read, giving journal "self" and the entry's number, or find which entry holds something with journal_grep.
+    - kind: section
+      id: journal_tools
+      pin: true
+      depends_on: journal
+      depends_on_configured: tools
+      # Its slot: ~80 today.
+      min_tokens: 128
+      content: |+
+        The journal is not the notes tool — the notes tools hold something else. Behind each entry are the turns it was written from, whole. When a line is not enough — the exact words, a file's contents, an error from back then — read them with journal_read, giving journal "self" and the entry's number, or find which entry holds something with journal_grep.
 
     # Its reserved range (docs/placed_section_layout.md §3.7, §3.7b): the
     # journal's chain from the range's bottom, the rest a hole, so the tools and

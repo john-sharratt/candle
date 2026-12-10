@@ -473,8 +473,15 @@ pub(in super::super) fn run_inference_stream(
                 &conv_id,
                 journal_shelf(&state, &conv_id, timeline),
             );
-            let dispatched =
-                tokio::task::spawn_blocking(move || run_tool_calls(&ctx, calls, dispatch)).await;
+            // A conversation now held with no tools runs none of them.
+            let dispatched = tokio::task::spawn_blocking(move || match tools_mode {
+                ToolMode::None => tool_round::run(
+                    &ctx,
+                    tool_round::without_tools(calls.into_iter().map(Step::Run).collect()),
+                ),
+                _ => run_tool_calls(&ctx, calls, dispatch),
+            })
+            .await;
             conv_overlay::save(&state.engine, timeline, &cs.files, &cs.mirror);
             let results = match dispatched {
                 Ok(results) => results,
@@ -556,13 +563,25 @@ pub(in super::super) fn run_inference_stream(
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or_else(|_| cs.conv.default_sampling().seed);
-        let sampling = turn_sampling(
+        let mut sampling = turn_sampling(
             &cs.conv,
             sampling,
             &selection,
             &state.think_closer_phrase,
             seed,
         );
+        // A turn with no tools may not open a call: nothing would run it. An
+        // explicit caller config may carry no resolved id; the conversation's
+        // own config always does.
+        if tools_mode == ToolMode::None {
+            let open = match sampling.tool_call_open_token_id {
+                id if id >= 0 => id,
+                _ => cs.conv.default_sampling().tool_call_open_token_id,
+            };
+            if open >= 0 {
+                sampling.banned_tokens.push(open);
+            }
+        }
 
         // The tool loop runs until the model stops emitting tool calls (i.e.
         // produces a final answer). A workflow is as long as it needs to be, so
@@ -1158,7 +1177,13 @@ pub(in super::super) fn run_inference_stream(
             // not be read, which are answered with an error rather than dropped
             // (see `tool_round`), so a broken call is a failed round the model
             // and the GUI both see, not a turn that silently reads as final.
-            let round = tool_round::plan(&resp.answer);
+            // A turn with no tools runs none of the calls it writes: each is
+            // answered that there are no tools, and the turn answers from what
+            // it holds.
+            let round = match tools_mode {
+                ToolMode::None => tool_round::without_tools(tool_round::plan(&resp.answer)),
+                _ => tool_round::plan(&resp.answer),
+            };
             // Force-high-resolution is a capture mode: seal the first turn (the
             // tool invocation) into the substrate as the dataset baseline, but
             // do NOT execute the tools — capture-only, so `code_run` / network

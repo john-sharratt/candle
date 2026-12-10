@@ -298,9 +298,9 @@ pub trait ContentResolver {
         None
     }
 
-    /// The knowledge base's mandatory files by workspace path
-    /// (`files::mandatory`). Default none.
-    fn files_mandatory(&self) -> Vec<String> {
+    /// The knowledge base's mandatory files a turn places, by workspace path
+    /// (`files::mandatory`); `tools` whether the turn has any. Default none.
+    fn files_mandatory(&self, _tools: bool) -> Vec<String> {
         Vec::new()
     }
 

@@ -3,6 +3,10 @@
 //! anchor documents — and placed whole in every free knowledge base the seed
 //! dial leaves on, inside the range and outside the competition.
 //!
+//! A turn with no tools places only the mandatory files that never mention
+//! calling a tool: a document that names tools teaches a model with none to
+//! write calls it cannot make.
+//!
 //! A path can have a record per version the branches hold; the one placed is
 //! the version most branches hold, ties to the lower content key, so every
 //! projection picks the same one.
@@ -10,6 +14,25 @@
 use std::borrow::Borrow;
 
 use super::record::FileRecord;
+
+/// The knowledge base's mandatory files by workspace path, in seed order:
+/// every one for a turn with tools, and for a turn without, those that never
+/// mention calling a tool.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MandatoryFiles {
+    pub with_tools: Vec<String>,
+    pub without_tools: Vec<String>,
+}
+
+impl MandatoryFiles {
+    /// The paths a turn places, `tools` whether it has any.
+    pub fn paths(&self, tools: bool) -> &[String] {
+        match tools {
+            true => &self.with_tools,
+            false => &self.without_tools,
+        }
+    }
+}
 
 /// The record placed for each of `paths` that `records` holds one of, in
 /// `paths`' order.
@@ -93,6 +116,18 @@ mod tests {
             .map(|r| r.content_key.as_str())
             .collect();
         assert_eq!(keys, ["v1:r/@c", "v1:r/README.md@a"]);
+    }
+
+    /// **A turn with tools places every mandatory file, a turn without only
+    /// the tool-free ones.**
+    #[test]
+    fn a_turn_without_tools_places_the_tool_free_files() {
+        let m = MandatoryFiles {
+            with_tools: vec!["r/".into(), "r/README.md".into(), "r/AGENTS.md".into()],
+            without_tools: vec!["r/".into(), "r/README.md".into()],
+        };
+        assert_eq!(m.paths(true), ["r/", "r/README.md", "r/AGENTS.md"]);
+        assert_eq!(m.paths(false), ["r/", "r/README.md"]);
     }
 
     /// **The mandatory files may take half the range, no more.**

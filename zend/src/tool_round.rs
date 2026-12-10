@@ -248,6 +248,36 @@ fn note_reading(ctx: &ToolContext, call: &ToolCall) {
     }
 }
 
+/// `steps` as a turn with no tools takes them: every call refused, none run,
+/// each answered that the turn has no tools — whatever the turn wrote,
+/// readable or not.
+pub fn without_tools(steps: Vec<Step>) -> Vec<Step> {
+    steps
+        .into_iter()
+        .map(|step| {
+            let call = match step {
+                Step::Run(call) => call,
+                Step::Refuse(result) | Step::Withheld(result) => result.call,
+            };
+            Step::Refuse(ToolResult {
+                response: no_tools(&call.name),
+                call,
+            })
+        })
+        .collect()
+}
+
+/// The answer a call of a turn with no tools gets.
+fn no_tools(name: &str) -> Value {
+    json!({
+        "error": "no_tools",
+        "detail": format!(
+            "This turn has no tools, so this {name} call was not run and nothing changed. \
+             Answer from what this conversation holds."
+        ),
+    })
+}
+
 /// Run a planned round in order, results in the order of the calls. A
 /// [`Step::Refuse`] contributes its result without running anything. Every
 /// call runs alone and in turn, since a write and the read after it depend on
@@ -440,6 +470,29 @@ mod tests {
             Step::Run(c) => panic!("{} was planned to run", c.name),
             Step::Withheld(r) => panic!("{} was withheld from a resumed turn", r.call.name),
         }
+    }
+
+    /// **A turn with no tools runs none of its calls**: a readable call and an
+    /// unreadable one are both refused as `no_tools`, under their own names,
+    /// in the order written, and running the round runs nothing.
+    #[test]
+    fn a_turn_without_tools_refuses_every_call() {
+        let answer = tagged(
+            "<tool_call>\n{\"name\": \"datetime\", \"arguments\": {}}\n</tool_call>\n\
+             <tool_call>\n{\"pattern\": \"x\"}\n</tool_call>",
+        );
+        let steps = without_tools(plan(&answer));
+        assert_eq!(steps.len(), 2);
+        assert_eq!(runs(&steps)[0], "datetime");
+        assert!(steps.iter().all(|s| error_of(s) == "no_tools"));
+        let results = run(&ToolContext::new(), steps);
+        assert_eq!(results[0].call.name, "datetime");
+        assert_eq!(results[0].response["error"], "no_tools");
+        assert_eq!(
+            results[0].response["detail"],
+            "This turn has no tools, so this datetime call was not run and nothing changed. \
+             Answer from what this conversation holds."
+        );
     }
 
     /// **The live failure: a `write` whose content was cut short.** The value
