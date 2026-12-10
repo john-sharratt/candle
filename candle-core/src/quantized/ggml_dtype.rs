@@ -125,6 +125,12 @@ pub enum GgmlDType {
     /// KO twins; read by the `q3_ko_int8_f32_grouped` int8 kernel. Value 52 mirrors
     /// `QTYPE_Q3_KO` / `QType::Q3_KO`. See [`ko_quant::ko_params`].
     Q3_KO = 52,
+
+    /// IQ4_NL: llama.cpp's 4-bit non-linear quant (ggml file code 20). 32 elems/block,
+    /// one f16 scale + 16 nibbles indexing a fixed 16-entry non-linear codebook; byte-identical
+    /// block layout to `Q4_0`. The on-disk format of the Qwen4 PLE n-gram table. Read-only here
+    /// (never written to disk). See [`k_quants::BlockIq4Nl`].
+    Iq4Nl = 53,
 }
 
 impl GgmlDType {
@@ -363,6 +369,7 @@ impl GgmlDType {
             50 => Self::MXFP4_KO,
             51 => Self::Q2_KO,
             52 => Self::Q3_KO,
+            53 => Self::Iq4Nl,
             _ => crate::bail!("unknown dtype discriminant {u}"),
         };
         Ok(dtype)
@@ -413,6 +420,8 @@ impl GgmlDType {
             28 => Self::F64,
             // https://github.com/ggerganov/ggml/blob/29d87fc6676e7ed0cdfdec0804b06001d9c2bb44/include/ggml.h#L389
             30 => Self::BF16,
+            // IQ4_NL (4-bit non-linear) — the Qwen4 PLE n-gram table's on-disk format.
+            20 => Self::Iq4Nl,
             // MXFP4 (OCP micro-scaling FP4) — DeepSeek-V4 routed experts.
             39 => Self::MXFP4,
             // AWQ types use IDs 100+ to avoid conflicts with GGML types
@@ -506,6 +515,7 @@ impl GgmlDType {
             Self::F8E4M3 => 217,
             Self::F8E5M2 => 218,
             Self::MXFP4 => 39,
+            Self::Iq4Nl => 20,
             Self::F64 => 230,
             Self::U8 => 231,
             Self::I8 => 232,
@@ -604,6 +614,10 @@ impl GgmlDType {
                 BlockMXFP4::zeros();
                 elem_count / BlockMXFP4::BLCK_SIZE
             ]),
+            Self::Iq4Nl => Box::new(vec![
+                BlockIq4Nl::zeros();
+                elem_count / BlockIq4Nl::BLCK_SIZE
+            ]),
             // MXFP4_KO is a GPU-only lane-major chunk (built by repacking MXFP4 on-device,
             // never as CPU blocks) — there is no host block struct to zero-fill.
             Self::MXFP4_KO => {
@@ -682,6 +696,7 @@ impl GgmlDType {
             Self::Q6_KO => 100, // ko_chunk_bytes 800 / 8
             Self::Q8_KO => 132, // ko_chunk_bytes 1056 / 8
             Self::MXFP4 => std::mem::size_of::<BlockMXFP4>(),
+            Self::Iq4Nl => std::mem::size_of::<BlockIq4Nl>(),
             // 576-byte GPU chunk per 1024 elements (512 nibbles + 32 E8M0 + 32 dm) → 72 B
             // per 128, keeping bytes == n_blocks × type_size for the [N,K] storage.
             Self::MXFP4_KO => 72,
@@ -741,6 +756,7 @@ impl GgmlDType {
             Self::Q6_KO => BlockQ6_KO::BLCK_SIZE,
             Self::Q8_KO => BlockQ8_KO::BLCK_SIZE,
             Self::MXFP4 => k_quants::QK_MXFP4,
+            Self::Iq4Nl => k_quants::QK4_NL,
             // K/128 granularity (the collapse is per 128-K tile), like the other KO twins.
             Self::MXFP4_KO => 128,
             // K/128 granularity like the other KO twins (per-128 affine).

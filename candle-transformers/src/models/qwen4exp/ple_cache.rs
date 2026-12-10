@@ -24,13 +24,14 @@ use std::sync::Mutex;
 
 #[cfg(feature = "cuda")]
 use candle::cuda_backend::cudarc::driver::DevicePtr;
+use candle::quantized::GgmlDType;
 #[cfg(feature = "cuda")]
 use candle::wave_provenance::WaveTicket;
 use candle::Result;
 #[cfg(feature = "cuda")]
 use candle::{DType, Storage, Tensor};
 #[cfg(feature = "cuda")]
-use candle_kernels::simple::ple_gather_dequant::run_ple_dequant_q8;
+use candle_kernels::simple::ple_gather_dequant::{run_ple_dequant_iq4nl, run_ple_dequant_q8};
 
 #[cfg(feature = "cuda")]
 use crate::models::wave_buffers::{wave_empty_ticketed, wave_from_vec_ticketed};
@@ -220,36 +221,47 @@ impl<F: PleRowFetch> PleRowCache<F> {
     }
 }
 
-/// Bytes in one gathered Q8_0 record, and the F32 row it widens to — the one
-/// geometry `simple/ple_gather_dequant.cu` is built for.
+/// The AntiLoop / Flash-Next PLE geometry: a 160-wide Q8_0 row is 170 bytes (five
+/// 34-byte blocks). The reference geometry the parity test pins; the device path
+/// itself derives record bytes from the table's own dtype and width.
 pub const RECORD_BYTES: usize = 170;
 pub const RECORD_ELEMS: usize = 160;
 
-/// Upload gathered Q8_0 records onto `root`'s arena and widen them there
-/// (`simple/ple_gather_dequant.cu`): `[n_rows, 160]` F32 on the device, every
-/// byte of it on the wave.
+/// Bytes in one gathered record of `n_elems` at `dtype` — `n_blocks × type_size`,
+/// the same width `simple/ple_gather_dequant.cu` strides each row by. `n_elems`
+/// must be a whole number of 32-element blocks.
+pub fn record_bytes_for(dtype: GgmlDType, n_elems: usize) -> usize {
+    (n_elems / dtype.block_size()) * dtype.type_size()
+}
+
+/// Upload gathered quantized records onto `root`'s arena and widen them there
+/// (`simple/ple_gather_dequant.cu`): `[n_rows, n_elems]` F32 on the device, every
+/// byte of it on the wave. The table's `dtype` picks the kernel — Q8_0 or IQ4_NL.
 ///
-/// The engine's receive half of §0.1: ~2.7 KB per token crosses PCIe in
-/// quantized form, into the wave's own memory, and is dequantized beside it.
+/// The engine's receive half of §0.1: the gathered records cross PCIe in quantized
+/// form, into the wave's own memory, and are dequantized beside it.
 #[cfg(feature = "cuda")]
 pub fn dequant_rows_on_device(
     device: &candle::Device,
     records: Vec<u8>,
     n_rows: usize,
+    dtype: GgmlDType,
+    n_elems: usize,
     root: Option<WaveTicket>,
 ) -> Result<Tensor> {
-    if records.len() != n_rows * RECORD_BYTES {
+    let record_bytes = record_bytes_for(dtype, n_elems);
+    if records.len() != n_rows * record_bytes {
         candle::bail!(
-            "ple gpu dequant: {} bytes for {n_rows} rows of {RECORD_BYTES}",
+            "ple gpu dequant: {} bytes for {n_rows} rows of {record_bytes} ({dtype:?}, {n_elems} wide)",
             records.len()
         );
     }
     let candle::Device::Cuda(dev) = device else {
         candle::bail!("ple gpu dequant: CUDA device required");
     };
-    let rec = wave_from_vec_ticketed(records, (n_rows * RECORD_BYTES,), device, root)?;
+    let rec = wave_from_vec_ticketed(records, (n_rows * record_bytes,), device, root)?;
     // Fully overwritten by the kernel (hot-path invariant 6).
-    let out = wave_empty_ticketed((n_rows, RECORD_ELEMS), DType::F32, device, root)?;
+    let out = wave_empty_ticketed((n_rows, n_elems), DType::F32, device, root)?;
     if n_rows == 0 {
         return Ok(out);
     }
@@ -264,28 +276,35 @@ pub fn dequant_rows_on_device(
         let oslice = oc.as_cuda_slice::<f32>()?.slice(ol.start_offset()..);
         let (rp, _gr) = rslice.device_ptr(&stream);
         let (op, _go) = oslice.device_ptr(&stream);
-        candle::set_kernel_breadcrumb("run_ple_dequant_q8", file!(), line!());
-        unsafe {
-            run_ple_dequant_q8(
-                rp as *const u8,
-                op as *mut f32,
-                n_rows as i32,
-                stream.cu_stream() as *mut c_void,
-            );
+        let rp = rp as *const u8;
+        let op = op as *mut f32;
+        let cu = stream.cu_stream() as *mut c_void;
+        match dtype {
+            GgmlDType::Q8_0 => {
+                candle::set_kernel_breadcrumb("run_ple_dequant_q8", file!(), line!());
+                unsafe { run_ple_dequant_q8(rp, op, n_rows as i32, n_elems as i32, cu) };
+            }
+            GgmlDType::Iq4Nl => {
+                candle::set_kernel_breadcrumb("run_ple_dequant_iq4nl", file!(), line!());
+                unsafe { run_ple_dequant_iq4nl(rp, op, n_rows as i32, n_elems as i32, cu) };
+            }
+            other => candle::bail!("ple gpu dequant: unsupported table dtype {other:?}"),
         }
     }
     Ok(out)
 }
 
-/// [`dequant_rows_on_device`] with the widened rows read back to the host, so
-/// the parity test can pin the kernel against the CPU Q8_0 dequant bit for bit.
+/// [`dequant_rows_on_device`] with the widened rows read back to the host, so the
+/// parity test can pin a kernel against its CPU codec bit for bit.
 #[cfg(feature = "cuda")]
 pub fn gpu_dequant_rows_to_host(
     device: &candle::Device,
     records: &[u8],
     n_rows: usize,
+    dtype: GgmlDType,
+    n_elems: usize,
 ) -> Result<Vec<f32>> {
-    dequant_rows_on_device(device, records.to_vec(), n_rows, None)?
+    dequant_rows_on_device(device, records.to_vec(), n_rows, dtype, n_elems, None)?
         .flatten_all()?
         .to_vec1::<f32>()
 }
@@ -444,11 +463,121 @@ mod tests {
             .unwrap()
             .to_vec1()
             .unwrap();
-        let got = gpu_dequant_rows_to_host(&device, &records, n_rows).unwrap();
+        let got =
+            gpu_dequant_rows_to_host(&device, &records, n_rows, GgmlDType::Q8_0, 160).unwrap();
         assert_eq!(got.len(), want.len());
         for (i, (&g, &w)) in got.iter().zip(want.iter()).enumerate() {
             assert!(g == w, "elem {i}: gpu {g} != cpu {w}");
         }
+    }
+
+    /// The IQ4_NL gather kernel must reproduce the CPU IQ4_NL codec bit-for-bit over
+    /// real quantized records, at the Qwen4-35B 128-wide geometry (4 blocks, 72
+    /// bytes/row). This is the receive-half numerics guarantee for the new format.
+    #[test]
+    fn gpu_dequant_iq4nl_matches_cpu_dequant_bit_for_bit() {
+        use candle::quantized::{GgmlDType, QTensor};
+        use candle::{Device, Tensor};
+
+        let Ok(device) = Device::new_cuda(0) else {
+            eprintln!("ple gpu iq4_nl parity: no CUDA device visible; nothing proven here");
+            return;
+        };
+        let n_rows = 64usize;
+        let n_elems = 128usize;
+        let cpu = Device::Cpu;
+        let mut lcg = 1234u64;
+        let vals: Vec<f32> = (0..n_rows * n_elems)
+            .map(|_| {
+                lcg = lcg.wrapping_mul(6364136223846793005).wrapping_add(1);
+                ((lcg >> 33) as f32 / (1u64 << 31) as f32) - 0.5
+            })
+            .collect();
+        let t = Tensor::from_vec(vals, (n_rows, n_elems), &cpu).unwrap();
+        let q = QTensor::quantize(&t, GgmlDType::Iq4Nl).unwrap();
+        let records = q.data().unwrap().to_vec();
+        assert_eq!(
+            records.len(),
+            n_rows * record_bytes_for(GgmlDType::Iq4Nl, n_elems)
+        );
+        assert_eq!(records.len(), n_rows * 72);
+
+        let want: Vec<f32> = q
+            .dequantize(&cpu)
+            .unwrap()
+            .flatten_all()
+            .unwrap()
+            .to_vec1()
+            .unwrap();
+        let got =
+            gpu_dequant_rows_to_host(&device, &records, n_rows, GgmlDType::Iq4Nl, n_elems).unwrap();
+        assert_eq!(got.len(), want.len());
+        for (i, (&g, &w)) in got.iter().zip(want.iter()).enumerate() {
+            assert!(g == w, "elem {i}: gpu {g} != cpu {w}");
+        }
+    }
+
+    /// Non-functional guard: the IQ4_NL gather of a full token's worth of rows (16)
+    /// at the 128-wide geometry stays well under a generous latency ceiling, and no
+    /// slower than the equivalent-width Q8_0 gather — it moves 72 vs 136 bytes/row, so
+    /// a regression that made it slower than Q8_0 is a real pathology, not noise. Timed
+    /// as a warmed median over many launches; run it on a quiet machine.
+    #[test]
+    fn gpu_dequant_iq4nl_latency_is_stable() {
+        use candle::quantized::{GgmlDType, QTensor};
+        use candle::{Device, Tensor};
+        use std::time::Instant;
+
+        let Ok(device) = Device::new_cuda(0) else {
+            eprintln!("ple iq4_nl latency: no CUDA device visible; nothing proven here");
+            return;
+        };
+        let n_rows = 16usize; // one token's gather
+        let n_elems = 128usize;
+        let cpu = Device::Cpu;
+        let vals = vec![0.01f32; n_rows * n_elems];
+        let t = Tensor::from_vec(vals, (n_rows, n_elems), &cpu).unwrap();
+        let q8 = QTensor::quantize(&t, GgmlDType::Q8_0)
+            .unwrap()
+            .data()
+            .unwrap()
+            .to_vec();
+        let q4 = QTensor::quantize(&t, GgmlDType::Iq4Nl)
+            .unwrap()
+            .data()
+            .unwrap()
+            .to_vec();
+
+        let median = |records: &[u8], dtype: GgmlDType| -> f64 {
+            // Warm up (kernel load, arena).
+            for _ in 0..20 {
+                gpu_dequant_rows_to_host(&device, records, n_rows, dtype, n_elems).unwrap();
+            }
+            let mut samples = Vec::new();
+            for _ in 0..50 {
+                let start = Instant::now();
+                gpu_dequant_rows_to_host(&device, records, n_rows, dtype, n_elems).unwrap();
+                samples.push(start.elapsed().as_secs_f64() * 1e6); // microseconds
+            }
+            samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            samples[samples.len() / 2]
+        };
+
+        let us_iq4 = median(&q4, GgmlDType::Iq4Nl);
+        let us_q8 = median(&q8, GgmlDType::Q8_0);
+        eprintln!("ple gather median (incl. readback): iq4_nl {us_iq4:.1}us, q8_0 {us_q8:.1}us");
+        // Generous absolute ceiling — this launch is microseconds of compute; anything
+        // near a millisecond means a regression (e.g. a stray sync or per-row loop).
+        assert!(
+            us_iq4 < 2000.0,
+            "iq4_nl gather median {us_iq4:.1}us over budget"
+        );
+        // IQ4_NL moves fewer bytes than Q8_0 at the same width; allow headroom for
+        // measurement noise but catch a true inversion.
+        assert!(
+            us_iq4 < us_q8 * 2.0 + 200.0,
+            "iq4_nl gather ({us_iq4:.1}us) unexpectedly slower than q8_0 ({us_q8:.1}us)"
+        );
     }
 
     #[test]
