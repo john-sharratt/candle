@@ -120,6 +120,20 @@ section is persisted at once.
 
 - **Sections** are ordinary section streams: declared, chunked, tokens, index
   page, written to the redo log, replicated, tiered hot → warm → cold.
+- **A knowledge-base member's signatures are written after its chunks.** A
+  member is found by its signatures and read through its stored K/V, so the
+  seal declares the stream, queues its tokens and *holds* the signatures
+  (`Conversation::hold_section_sigs`); the persistence pass writes the chunks,
+  then the signatures, then the `Commit` (`Conversation::persist_section_chunks`,
+  `projection/resolver/section_sigs.rs`). The log is a prefix of what was
+  appended, so a stop leaves no signatures (nothing selects the stream, no
+  restore accepts it, and the member's next seal fills it at the same address),
+  signatures over chunks that are all there with no `Commit` (resealed the same
+  way), or the whole section — never signatures over chunks the log lacks. The
+  signatures' identity is minted at the append, so holding them back holds back
+  no other record's replication. Until the pass writes them no scan sees the
+  member; `Substrate::readable_sig_window` still refuses a window its chunks do
+  not cover, for a store written before this order.
 - **A section's end state** is a third kind of `Snapshot` record, beside a
   conversation's snapshot and a prompt branch's checkpoint, told apart by its
   stream id alone: `section_end_state_stream_id(section stream)`. Its payload
@@ -218,6 +232,9 @@ still sealing, so the current set it spares is whole. It retires by ending the g
 - **Lifetime** — releasing a shared section leaves its stream untombstoned; an
   owned one's is tombstoned; the sweep retires only unheld, unnamed, old shared
   streams.
+- **Member write order** (`section_sigs.rs`) — a seal stopped before its chunks
+  reloads with no signatures, chunks or commit; a persisted member's records
+  carry chunk, signature and commit stamps in that order and reload readable.
 - **End state** — the payload round-trips byte for byte; the writer lands it on
   the snapshot tail, now and on reload, reporting no slot's state; it goes with
   its section's generation and comes back with a later one.

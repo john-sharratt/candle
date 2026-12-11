@@ -580,11 +580,12 @@ impl Substrate {
     }
 
     /// [`Self::wide_sig_window`] of a stream whose K/V reads whole: its stored
-    /// chunks' first records cover the window's tokens. A seal stopped between
-    /// writing its signatures and writing its chunks leaves a window over
-    /// chunks that never reached the log, and a candidate whose keys cannot be
-    /// read fails every question that shortlists it. `None` for such a stream,
-    /// as for one with no window.
+    /// chunks' first records cover the window's tokens. A member's seal writes
+    /// its signatures after its chunks (`Conversation::persist_section_chunks`),
+    /// but a store written before that order held windows over chunks that
+    /// never reached the log, and a candidate whose keys cannot be read fails
+    /// every question that shortlists it. `None` for such a stream, as for one
+    /// with no window.
     pub fn readable_sig_window(&self, stream_id: StreamId) -> Option<SigWindow> {
         let window = self.wide_sig_window(stream_id)?;
         let stream = self.streams.get(stream_id)?;

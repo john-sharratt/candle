@@ -102,6 +102,7 @@ impl Conversation {
             gallery_cache: Arc::new(papaya::HashMap::new()),
             group_assemblies: Arc::new(Assemblies::new()),
             section_loads: Arc::default(),
+            held_section_sigs: Arc::default(),
         }
     }
 

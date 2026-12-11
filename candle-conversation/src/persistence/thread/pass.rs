@@ -643,7 +643,10 @@ pub(super) fn persist_section_group(
     let mut installs: Vec<(ResidenceIndex, Vec<StoredSequence>, u64)> =
         Vec::with_capacity(gathered.len());
     for (idx, (stream_id, grid)) in gathered {
-        let stored = match conversation.persist_turn_chunks_capture(stream_id, &grid) {
+        // Chunks, then the signatures the seal held, then the commit: a stop
+        // anywhere leaves no signatures over chunks the log lacks. A failure
+        // installs no cold copy, so the next pass writes the section again.
+        let stored = match conversation.persist_section_chunks(stream_id, &grid) {
             Ok(s) => s,
             Err(e) => {
                 tracing::warn!("persist: section write failed for {idx:?}: {e}");
@@ -652,11 +655,6 @@ pub(super) fn persist_section_group(
         };
         if stored.is_empty() {
             continue;
-        }
-        let total_chunks: usize = stored.iter().map(|s| s.chunks.len()).sum();
-        let through = (total_chunks.max(1) - 1) as u64;
-        if let Err(e) = conversation.commit_stream_through(stream_id, through) {
-            tracing::warn!("persist: section commit_stream for {idx:?} failed: {e}");
         }
         let bytes_for_item: u64 = stored
             .iter()

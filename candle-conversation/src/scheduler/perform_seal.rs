@@ -620,6 +620,40 @@ impl Scheduler {
                 let delta_gpu = slice_per_layer_sealed(&sealed_per_layer, block_from, block_to)?;
                 let stream_id = section_stream_id(*address);
                 let policy_active = self.session.compression_policy().is_some();
+                // A transient section — a throwaway conversation's frame — is
+                // never read back from disk, so it declares no stream and writes
+                // no tokens; its residence is already `no_cold_persist`, so its
+                // chunks stay off the cold tier too. See
+                // `Substrate::mark_section_transient`.
+                let durable = !conversation.is_section_transient(*section_id);
+                // Declared, its tokens queued and its signatures held before the
+                // residence is installed, so the persistence pass that writes the
+                // chunks finds the declaration's generation started and the
+                // signatures waiting for it.
+                if durable {
+                    if let Err(e) = conversation.declare_section_stream(*address, debug_name) {
+                        tracing::warn!("declare section stream failed: {e}");
+                    }
+                    // Off-thread writer, so the seal never blocks on the
+                    // persistence lock.
+                    conversation.enqueue_tokens(stream_id, tokens.to_vec());
+                    // A member of the knowledge base is retrieved by its
+                    // signatures, as a turn is, so its seal keeps them under its
+                    // own stream; no other section is retrieved, and none
+                    // carries any. They are held, not written: the persistence
+                    // pass writes them after the member's chunks and before its
+                    // commit (`Conversation::persist_section_chunks`), so a
+                    // stop between seal and pass leaves no signatures over
+                    // chunks that never reached the log.
+                    if let (Some(params), true, false) = (
+                        &self.sig_params,
+                        is_member_stream_name(debug_name),
+                        wide_sigs.is_empty(),
+                    ) {
+                        conversation
+                            .hold_section_sigs(stream_id, encode_history(params, &wide_sigs));
+                    }
+                }
                 // The pending-quantize flag is raised inside the edit that
                 // installs the residence, so no version publishes the section
                 // hot without it and the persistence thread never writes the
@@ -695,35 +729,8 @@ impl Scheduler {
                         "a shared section quantized at its seal"
                     );
                 }
-                // A transient section — a throwaway conversation's frame — is
-                // never read back from disk, so it declares no stream and writes
-                // no tokens; its residence is already `no_cold_persist`, so its
-                // chunks stay off the cold tier too. See
-                // `Substrate::mark_section_transient`.
-                if !conversation.is_section_transient(*section_id) {
-                    // Declare the section stream in the redo log so the
-                    // manifest knows the (address, debug_name) before any
-                    // chunks land.  Mirrors record_turn's StreamDecl write.
-                    if let Err(e) = conversation.declare_section_stream(*address, debug_name) {
-                        tracing::warn!("declare section stream failed: {e}");
-                    }
-                    // Persist the section's token ids (off-thread writer, so the
-                    // seal never blocks on the persistence lock), then fire the
-                    // persistence trigger so the chunks land on disk in the next
-                    // pass.
-                    conversation.enqueue_tokens(stream_id, tokens.to_vec());
-                    // A member of the knowledge base is retrieved by its
-                    // signatures, as a turn is, so its seal writes them under
-                    // its own stream; no other section is retrieved, and none
-                    // carries any.
-                    if let (Some(params), true, false) = (
-                        &self.sig_params,
-                        is_member_stream_name(debug_name),
-                        wide_sigs.is_empty(),
-                    ) {
-                        conversation
-                            .enqueue_wide_q_sigs(stream_id, encode_history(params, &wide_sigs));
-                    }
+                // The chunks land on disk in the next persistence pass.
+                if durable {
                     self.persist_triggers.fire();
                 }
             }

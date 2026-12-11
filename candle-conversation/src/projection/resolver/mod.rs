@@ -18,6 +18,7 @@
 //! - `maintenance`: group commit, shutdown drain and segment maintenance.
 //! - `metadata`: label, conv id and custom metadata records.
 //! - `recurrent_state`: recurrent snapshots and branch checkpoints in the log.
+//! - `section_sigs`: a member's write order — chunks, signatures, commit.
 //! - `sections`: section declaration, triage and load counts.
 //! - `targeted_read`: what a projection may select for one target.
 //! - `turn_log`: recording turns, declarations and summary nodes.
@@ -201,6 +202,9 @@ pub struct Conversation {
     /// log failed to bring back, paid as a forward pass on every boot. See
     /// [`Self::section_loads`].
     section_loads: Arc<SectionLoadCounters>,
+    /// Sealed knowledge-base members' signatures, held until the persistence
+    /// pass has written their chunks — see [`Self::persist_section_chunks`].
+    held_section_sigs: Arc<HeldSectionSigs>,
     /// The persistence handle was opened read-only
     /// ([`SharedSubstrate::open_in_read_only`]): every in-RAM change is made as
     /// usual, and every synchronous durable write is skipped and reported as a
@@ -310,6 +314,8 @@ mod rank_field;
 mod rank_pace;
 pub use rank_pace::RankPace;
 mod recurrent_state;
+mod section_sigs;
+use section_sigs::HeldSectionSigs;
 mod sections;
 mod targeted_read;
 #[cfg(test)]
