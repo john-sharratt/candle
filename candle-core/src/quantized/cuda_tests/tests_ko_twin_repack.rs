@@ -746,3 +746,103 @@ pub(super) fn ko_offline_load_forward_matches_gpu_repack() -> Result<()> {
     );
     Ok(())
 }
+
+/// **An IQ4_NL projection forwards through `forward_via_int8` — the real engine entry point.**
+///
+/// Everything else in this file stops at the repacked *bytes*. This drives the whole load-time
+/// path a checkpoint actually takes for an IQ4_NL matmul weight: `QMatMul::from_qtensor` keeps
+/// it quantized (IQ4_NL is not a float, so it is not dequantized at build like F32/F16/BF16),
+/// `repack_for_optimization(Performance)` widens it through `run_dequantize_iq4nl` and
+/// requantizes to its `Q4_KO` twin, and `forward_via_int8` runs the q8a128 int8 kernel over
+/// that twin. Two checks that each fail differently:
+///
+/// 1. **Byte-for-byte against a known-good twin, end to end through the forward.** Path B builds
+///    the `Q4_KO` twin a second, independent way — CPU `quantize_ko` of the same dequantized
+///    values, uploaded via `load_repacked`, which is the offline-GGUF path proven by
+///    `ko_offline_load_forward_matches_gpu_repack`. If the engine's GPU widen+requant of the
+///    IQ4_NL source produces a different twin, or routes IQ4_NL anywhere but the int8 kernel,
+///    the two forwards diverge. This is the tight guard: `rel_l2 < 1e-3`, same input → same
+///    kernel → same output.
+/// 2. **Absolute sanity against an f32 reference matmul.** Both twins could be wrong together if
+///    `quantize_ko` itself were broken, so this compares the int8 forward to a plain float
+///    matmul of the IQ4_NL-dequantized weight. `Q4_KO` is a 4-bit per-128 affine grid and the
+///    activations are quantized to int8, so the ceiling is a few percent, not `1e-3` — a loose
+///    bound whose only job is to catch a twin that forwards *self-consistently* but holds the
+///    wrong magnitudes.
+#[test]
+pub(super) fn iq4_nl_forwards_through_int8_like_its_q4_ko_twin() -> Result<()> {
+    use crate::quantized::ko_quant::quantize_ko;
+    use crate::quantized::{QMatMul, QTensor};
+    let dev = CudaDevice::new(0)?;
+    let device = crate::Device::Cuda(dev.clone());
+    let (nrows, ncols, m) = (256usize, 512usize, 32usize); // out, in, batch
+    let mut rng = rand::rng();
+    let wf32: Vec<f32> = (0..nrows * ncols)
+        .map(|_| rng.random_range(-0.1f32..0.1))
+        .collect();
+    let act: Vec<f32> = (0..m * ncols)
+        .map(|_| rng.random_range(-1.0f32..1.0))
+        .collect();
+    let w_t = crate::Tensor::from_vec(wf32, (nrows, ncols), &device)?;
+    let act_t = crate::Tensor::from_vec(act, (m, ncols), &device)?;
+
+    // The source weight, and its dequantized values — both the f32 reference and Path B's
+    // CPU-built twin are taken from these, so the only thing under test on each side is the
+    // engine's own GPU widen+requant of the IQ4_NL storage.
+    let iq4 = QTensor::quantize(&w_t, GgmlDType::Iq4Nl)?;
+    assert_eq!(iq4.dtype(), GgmlDType::Iq4Nl, "source did not keep IQ4_NL");
+    let w_deq = iq4.dequantize(&device)?;
+    let w_deq_vec = w_deq.flatten_all()?.to_vec1::<f32>()?;
+
+    // Path A: the real engine path. from_qtensor keeps IQ4_NL quantized, repack_for_optimization
+    // widens it (run_dequantize_iq4nl) and requantizes to Q4_KO, forward runs the int8 kernel.
+    let mm_a = QMatMul::from_qtensor(iq4)?;
+    assert!(
+        mm_a.qtensor().is_some(),
+        "from_qtensor dequantized IQ4_NL — it must stay quantized so repack sees its storage"
+    );
+    let opt_a = mm_a.repack_for_optimization(Int8Mode::Performance)?;
+    assert_eq!(
+        opt_a.qtensor().map(|q| q.dtype()),
+        Some(GgmlDType::Q4_KO),
+        "IQ4_NL did not repack to its Q4_KO Performance twin"
+    );
+    let y_a: Vec<f32> = opt_a
+        .forward_via_int8(&act_t, Int8Mode::Performance, act_t.dtype(), SumScale::Raw)?
+        .flatten_all()?
+        .to_vec1::<f32>()?;
+
+    // Path B: an independent Q4_KO twin of the same values, via the offline-GGUF load path.
+    let ko_bytes = quantize_ko(&w_deq_vec, nrows, ncols, GgmlDType::Q4_KO);
+    let storage_b = crate::quantized::cuda::load_repacked(&dev, &ko_bytes, GgmlDType::Q4_KO)?;
+    let qt_b = QTensor::new(storage_b, vec![nrows, ncols])?;
+    let mm_b = QMatMul::from_qtensor(qt_b)?;
+    let y_b: Vec<f32> = mm_b
+        .forward_via_int8(&act_t, Int8Mode::Performance, act_t.dtype(), SumScale::Raw)?
+        .flatten_all()?
+        .to_vec1::<f32>()?;
+
+    // (1) The engine's IQ4_NL forward is byte-for-byte the offline Q4_KO forward.
+    let rel_ab = rel_l2(&y_a, &y_b);
+    println!("IQ4_NL int8 forward vs offline-Q4_KO forward rel_l2 = {rel_ab:.3e}");
+    assert!(
+        rel_ab < 1e-3,
+        "the IQ4_NL int8 forward diverged from an independent Q4_KO twin of the same values \
+         (rel_l2={rel_ab}) — the engine widen+requant or the int8 routing differs from the \
+         offline-load path"
+    );
+
+    // (2) Absolute sanity: the int8 forward tracks a float matmul of the dequantized weight.
+    let y_ref: Vec<f32> = act_t
+        .matmul(&w_deq.t()?.contiguous()?)?
+        .flatten_all()?
+        .to_vec1::<f32>()?;
+    let rel_ref = rel_l2(&y_a, &y_ref);
+    println!("IQ4_NL int8 forward vs f32 reference rel_l2 = {rel_ref:.5}");
+    assert!(
+        rel_ref < 0.1,
+        "the IQ4_NL int8 forward does not track a float matmul of its own dequantized weight \
+         (rel_l2={rel_ref}) — the Q4_KO twin holds the wrong magnitudes"
+    );
+    Ok(())
+}
