@@ -16,23 +16,31 @@ pub(super) mod iq4_nl_tests {
     use crate::quantized::{GgmlDType, Int8Mode};
     use half::f16;
 
-    /// IQ4_NL is a gather-only lookup format (the PLE n-gram table), never a matmul
-    /// weight, so it has no KO twin — `to_ko` refuses it explicitly in every mode and
-    /// `is_ko` is false. Pinned so the absence reads as a design decision, not an
-    /// oversight a future weight path could expect to be filled.
+    /// IQ4_NL is a first-class 4-bit weight format: it is not itself a KO twin (`is_ko` false),
+    /// but it repacks to one exactly like every other 4-bit source — the same-width `Q4_KO` in
+    /// `Performance`, one notch up to `Q5_KO` in `Precision`. `Int8Mode::Off` has no twin for any
+    /// dtype. Pinned so the twin choice stays in step with the `Q4_0`/`Q4_1`/`Q4_K` rows.
     #[test]
-    fn iq4_nl_has_no_ko_or_matmul_form() {
+    fn iq4_nl_has_a_4bit_ko_twin() {
         assert!(!GgmlDType::Iq4Nl.is_ko());
-        for mode in [Int8Mode::Off, Int8Mode::Performance, Int8Mode::Precision] {
-            let err = GgmlDType::Iq4Nl
-                .to_ko(mode)
-                .expect_err("Iq4Nl must have no KO form")
-                .to_string();
-            assert!(
-                err.contains("KO"),
-                "{mode:?}: refusal should name the missing KO form, got {err}"
-            );
-        }
+        assert_eq!(
+            GgmlDType::Iq4Nl.to_ko(Int8Mode::Performance).unwrap(),
+            GgmlDType::Q4_KO
+        );
+        assert_eq!(
+            GgmlDType::Iq4Nl.to_ko(Int8Mode::Precision).unwrap(),
+            GgmlDType::Q5_KO
+        );
+        // Same twins the other 4-bit sources pick — IQ4_NL must not drift from them.
+        assert_eq!(
+            GgmlDType::Iq4Nl.to_ko(Int8Mode::Performance).unwrap(),
+            GgmlDType::Q4_0.to_ko(Int8Mode::Performance).unwrap()
+        );
+        assert_eq!(
+            GgmlDType::Iq4Nl.to_ko(Int8Mode::Precision).unwrap(),
+            GgmlDType::Q4_0.to_ko(Int8Mode::Precision).unwrap()
+        );
+        assert!(GgmlDType::Iq4Nl.to_ko(Int8Mode::Off).is_err());
     }
 
     /// The 18-byte block layout `{ d: f16, qs: [u8; 16] }` is what we assert against —

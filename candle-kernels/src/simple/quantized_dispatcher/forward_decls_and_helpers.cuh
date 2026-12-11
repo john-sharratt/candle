@@ -98,6 +98,9 @@ extern "C" __global__ void dequantize_block_q8_1_bf16(const void*, __nv_bfloat16
 extern "C" __global__ void dequantize_block_mxfp4_f32(const void*, float*, const int);
 extern "C" __global__ void dequantize_block_mxfp4_f16(const void*, __half*, const int);
 extern "C" __global__ void dequantize_block_mxfp4_bf16(const void*, __nv_bfloat16*, const int);
+extern "C" __global__ void dequantize_block_iq4_nl_f32(const void*, float*, const int);
+extern "C" __global__ void dequantize_block_iq4_nl_f16(const void*, __half*, const int);
+extern "C" __global__ void dequantize_block_iq4_nl_bf16(const void*, __nv_bfloat16*, const int);
 extern "C" __global__ void dequantize_block_q4_ks_f32(const void*, float*, const int);
 extern "C" __global__ void dequantize_block_q4_ks_f16(const void*, __half*, const int);
 extern "C" __global__ void dequantize_block_q4_ks_bf16(const void*, __nv_bfloat16*, const int);

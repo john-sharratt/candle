@@ -518,6 +518,184 @@ pub(super) fn every_ko_twin_loads_from_ggml_bytes() -> Result<()> {
     Ok(())
 }
 
+/// **An IQ4_NL weight repacks to its 4-bit KO twin, and the twin holds the codebook's numbers.**
+///
+/// IQ4_NL is the one block source with no `QType` slot and no GEMX kernel — it is widened by its
+/// own standalone dequant (`run_dequantize_iq4nl`, kept off the locked QTYPE tables like MXFP4),
+/// the same arrangement that lets the gather-fed PLE table coexist with a matmul-weight IQ4_NL.
+/// This proves the whole repack path end to end, three ways that each fail differently:
+///
+/// 1. **Bit-exact against an independent f32 reference.** The repack's only lossy step is the
+///    shared `quantize_ko`. So if the device IQ4_NL widen reproduces exactly what the CPU codec
+///    (`BlockIq4Nl::to_float`) produces, then feeding those same f32 to `quantize_ko` as a plain
+///    F32 source must yield byte-identical twin bytes. Any stride slip, swapped nibble half, or
+///    wrong codebook entry in the device kernel breaks this equality — and it shares nothing with
+///    the CPU codec but the codebook values themselves.
+/// 2. **Host-banded == device route**, as every other source in this file is held to: the loader
+///    picks between them on a condition unrelated to correctness.
+/// 3. **Semantic reconstruction** via `dequant_ko`, a CPU reference that shares no code with the
+///    CUDA repack, so a twin that passed (1) and (2) by a shared bug still has to hold the
+///    source's actual magnitudes.
+#[test]
+pub(super) fn an_iq4_nl_weight_repacks_to_its_4bit_twin() -> Result<()> {
+    use crate::quantized::k_quants::{BlockIq4Nl, GgmlType};
+    use crate::quantized::{QStorage, QTensor};
+    let dev = CudaDevice::new(0)?;
+    let device = crate::Device::Cuda(dev.clone());
+
+    // IQ4_NL's Performance twin is the same-width Q4_KO (the Q4_0/Q4_1/Q4_K row).
+    assert_eq!(
+        GgmlDType::Iq4Nl.to_ko(Int8Mode::Performance)?,
+        GgmlDType::Q4_KO
+    );
+    assert!(crate::quantized::cuda::repackable_to_ko(GgmlDType::Iq4Nl));
+
+    for (nrows, ncols) in [(256usize, 512usize), (512, 1024), (1024, 256)] {
+        let n = nrows * ncols;
+        // Not symmetric about zero and not a round power of two, so an affine twin that dropped
+        // its `min` or flipped a sign still would not reconstruct this passably.
+        let w: Vec<f32> = (0..n)
+            .map(|i| ((i % 397) as f32 - 120.0) * 0.011_718_75)
+            .collect();
+        let w_t = crate::Tensor::from_vec(w, (nrows, ncols), &device)?;
+        let iq4 = QTensor::quantize(&w_t, GgmlDType::Iq4Nl)?;
+        assert_eq!(iq4.dtype(), GgmlDType::Iq4Nl, "source did not keep IQ4_NL");
+        let shape = iq4.shape().clone();
+        let iq4_host: Vec<u8> = iq4.data()?.to_vec();
+
+        // Independent CPU reference: the exact f32 the device widen must reproduce.
+        let nblocks = n / GgmlDType::Iq4Nl.block_size();
+        let blocks =
+            unsafe { std::slice::from_raw_parts(iq4_host.as_ptr() as *const BlockIq4Nl, nblocks) };
+        let mut ref_f32 = vec![0f32; n];
+        BlockIq4Nl::to_float(blocks, &mut ref_f32);
+        let ref_t = crate::Tensor::from_vec(ref_f32.clone(), (nrows, ncols), &device)?;
+        let ref_src = QTensor::quantize(&ref_t, GgmlDType::F32)?;
+
+        let ko = GgmlDType::Q4_KO;
+        let twin_from_iq4 = {
+            let s = match iq4.storage() {
+                QStorage::Cuda(s) => s,
+                _ => panic!("expected CUDA storage"),
+            };
+            s.repack_ko(&shape, ko)?.data()?
+        };
+        let twin_from_f32 = {
+            let s = match ref_src.storage() {
+                QStorage::Cuda(s) => s,
+                _ => panic!("expected CUDA storage"),
+            };
+            s.repack_ko(&shape, ko)?.data()?
+        };
+        let twin_host = crate::quantized::cuda::repack_ko_from_host(
+            &dev,
+            &iq4_host,
+            &shape,
+            GgmlDType::Iq4Nl,
+            ko,
+            None,
+        )?
+        .data()?;
+
+        // (1) The device IQ4_NL widen reproduces the CPU codec exactly, so its twin equals the
+        //     F32-source twin of those same values — bit for bit, through the shared quantize_ko.
+        assert_eq!(
+            twin_from_iq4, twin_from_f32,
+            "[{nrows}, {ncols}]: the IQ4_NL device widen does not match BlockIq4Nl::to_float — \
+             its KO twin differs from the twin of the identical dequantized f32 values"
+        );
+        // (2) Both routes agree.
+        assert_eq!(
+            twin_from_iq4, twin_host,
+            "[{nrows}, {ncols}]: the host-banded IQ4_NL repack produced different bytes from the \
+             device one"
+        );
+
+        // (3) Semantic reconstruction holds the codebook's numbers. This is the weakest of the
+        //     three — check (1) is the real correctness guard, because a swapped nibble half or a
+        //     wrong codebook entry changes the widened f32 and so fails the bit-exact equality
+        //     against the independent F32-source twin long before it shows here. The point of (3)
+        //     is only that the magnitudes are sane. Q4_KO is a **4-bit per-128 affine** grid, so
+        //     the tolerance is one grid step over this data's range (`maxabs·2/15`, with margin),
+        //     not the Q8_KO float test's 0.05.
+        let back = crate::quantized::ko_quant::dequant_ko(&twin_from_iq4, nrows, ncols, ko);
+        assert_eq!(back.len(), n);
+        let maxabs = ref_f32.iter().fold(0f32, |m, &v| m.max(v.abs()));
+        let tol = (maxabs * 2.0 / 15.0) * 1.5;
+        let mut worst = 0f32;
+        let mut worst_at = 0usize;
+        for (i, (g, s)) in back.iter().zip(ref_f32.iter()).enumerate() {
+            let d = (g - s).abs();
+            if d > worst {
+                worst = d;
+                worst_at = i;
+            }
+        }
+        assert!(
+            worst <= tol,
+            "[{nrows}, {ncols}] → Q4_KO: reconstruction off by {worst} at {worst_at} (tol {tol}) \
+             (twin {}, source {ref})",
+            back[worst_at],
+            ref = ref_f32[worst_at],
+        );
+    }
+    Ok(())
+}
+
+/// **The IQ4_NL repack is no slower than the same repack from a Q4_K source — perf must not
+/// regress from adding the format.** Both repack the same shape to the same `Q4_KO` twin, so the
+/// only difference is the per-band widen: the standalone IQ4_NL codebook kernel against the
+/// QTYPE-indexed Q4_K block kernel. A warmed median over many repacks, with a generous relative
+/// ceiling, keeps the guard from being flaky on a shared card while still catching a widen that
+/// is, say, launched per element or reads with a device-wide sync.
+#[test]
+pub(super) fn the_iq4_nl_repack_is_within_noise_of_a_q4_k_repack() -> Result<()> {
+    use crate::quantized::{QStorage, QTensor};
+    let dev = CudaDevice::new(0)?;
+    let device = crate::Device::Cuda(dev.clone());
+    let (nrows, ncols) = (4096usize, 4096usize);
+    let n = nrows * ncols;
+    let w: Vec<f32> = (0..n)
+        .map(|i| ((i % 397) as f32 - 120.0) * 0.011_718_75)
+        .collect();
+    let w_t = crate::Tensor::from_vec(w, (nrows, ncols), &device)?;
+    let iq4 = QTensor::quantize(&w_t, GgmlDType::Iq4Nl)?;
+    let q4k = QTensor::quantize(&w_t, GgmlDType::Q4_K)?;
+    let shape = iq4.shape().clone();
+    let ko = GgmlDType::Q4_KO;
+
+    let median = |qt: &QTensor| -> Result<f64> {
+        let s = match qt.storage() {
+            QStorage::Cuda(s) => s,
+            _ => panic!("expected CUDA storage"),
+        };
+        // Warm up: first repack pays the scratch allocation and any JIT.
+        for _ in 0..5 {
+            let _ = s.repack_ko(&shape, ko)?;
+        }
+        dev.synchronize()?;
+        let mut us = Vec::new();
+        for _ in 0..40 {
+            let t = Instant::now();
+            let twin = s.repack_ko(&shape, ko)?;
+            let _ = twin.data()?; // force the stream to finish this repack
+            us.push(t.elapsed().as_secs_f64() * 1e6);
+        }
+        us.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        Ok(us[us.len() / 2])
+    };
+
+    let m_iq4 = median(&iq4)?;
+    let m_q4k = median(&q4k)?;
+    println!("repack median: IQ4_NL {m_iq4:.1} us, Q4_K {m_q4k:.1} us");
+    assert!(
+        m_iq4 <= m_q4k * 2.0 + 300.0,
+        "IQ4_NL repack ({m_iq4:.1} us) is far slower than Q4_K ({m_q4k:.1} us) to the same \
+         Q4_KO twin — the standalone widen has regressed the load path"
+    );
+    Ok(())
+}
+
 /// Repro guard for the offline-KO GGUF load path: a Q8_KO weight built from CPU
 /// `quantize_ko` bytes uploaded via `load_repacked` (what `qtensor_from_ggml` now does for a
 /// pre-KO GGUF) must forward-via-int8 identically to the same weight repacked on-GPU by

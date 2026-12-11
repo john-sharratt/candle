@@ -311,6 +311,9 @@ pub(super) mod ggml_dtype_lock_tests {
             (GgmlDType::Q8_K, GgmlDType::Q8_KO, GgmlDType::Q8_KO),
             // MXFP4 keeps its native nibbles in both modes — an exact permutation, no requant.
             (GgmlDType::MXFP4, GgmlDType::MXFP4_KO, GgmlDType::MXFP4_KO),
+            // IQ4_NL is a 4-bit value grid, so it takes the same 4-bit twins as every other
+            // 4-bit source (requant via its standalone device dequant → quantize_ko).
+            (GgmlDType::Iq4Nl, GgmlDType::Q4_KO, GgmlDType::Q5_KO),
             // A float source is widened band-by-band by `dequantize_f32_into` and quantized
             // straight into its twin, so it needs no intermediate and both modes agree on the
             // widest grid. A checkpoint that carves one tensor out at higher precision —

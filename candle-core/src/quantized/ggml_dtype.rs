@@ -128,16 +128,20 @@ pub enum GgmlDType {
 
     /// IQ4_NL: llama.cpp's 4-bit non-linear quant (ggml file code 20). 32 elems/block,
     /// one f16 scale + 16 nibbles indexing a fixed 16-entry non-linear codebook; byte-identical
-    /// block layout to `Q4_0`. The on-disk format of the Qwen4 PLE n-gram table. Read-only here
-    /// (never written to disk). See [`k_quants::BlockIq4Nl`].
+    /// block layout to `Q4_0`. The on-disk format of the Qwen4 PLE n-gram table, and a
+    /// first-class 4-bit weight format: its device dequant (a standalone kernel, kept off the
+    /// locked QTYPE tables like MXFP4) lets a weight-tensor IQ4_NL repack to a `Q4_KO`/`Q5_KO`
+    /// twin for the int8 matmul (`to_ko`), while the PLE table is still read by the
+    /// `ple_gather_dequant` gather. Candle never writes it to disk. See [`k_quants::BlockIq4Nl`].
     Iq4Nl = 53,
 }
 
 impl GgmlDType {
     /// Whether a CUDA tensor of this type dequantizes straight to BF16 on the device
     /// ([`QTensor::dequantize_bf16`]) with no F32 intermediate: the block formats the
-    /// dequantize kernel reads, and MXFP4. Float and integer storage, P2, and the KO twins
-    /// (which refuse any float dequantize) go through F32 instead.
+    /// dequantize kernel reads, plus MXFP4 and IQ4_NL (each with its own standalone narrow
+    /// kernel, kept off the locked QTYPE tables). Float and integer storage, P2, and the KO
+    /// twins (which refuse any float dequantize) go through F32 instead.
     pub fn dequantizes_to_bf16(self) -> bool {
         use GgmlDType::*;
         matches!(
@@ -172,6 +176,7 @@ impl GgmlDType {
                 | Q0_M2
                 | Q0_M4
                 | MXFP4
+                | Iq4Nl
         )
     }
 
@@ -273,14 +278,15 @@ impl GgmlDType {
                 // requant to a wider grid; the kernel folds each per-32 E8M0 sub exactly),
                 // so it fits in RAM where Q6_KO/Q8_KO don't, with no weight-side loss.
                 Self::MXFP4 => Self::MXFP4_KO,
-                // IQ4_NL is a gather-only lookup format (the PLE n-gram table): its rows are
-                // widened by `ple_gather_dequant` and never enter a matmul, so it has no KO
-                // twin by design. Refuse it by name rather than let the catch-all imply the
-                // absence is an oversight a future weight path could expect to be filled.
-                Self::Iq4Nl => crate::bail!(
-                    "Iq4Nl has no KO weight form: it is a gather-only lookup format (the PLE \
-                     n-gram table), not a matmul weight"
-                ),
+                // IQ4_NL is a 4-bit value grid (a fixed non-linear codebook), so it takes the
+                // same-width 4-bit twin as every other 4-bit source. The requant is the banded
+                // dequantize-then-`quantize_ko` route: `dequantize_f32_into` widens IQ4_NL
+                // through its own standalone kernel (it is a codebook lookup, kept off the
+                // locked QTYPE tables like MXFP4), exactly as it widens a float band. The
+                // codebook→per-128-affine step is lossy in the same way `Q4_K → Q4_KO` is.
+                // The PLE n-gram table stays a `ple_gather_dequant` gather — a *weight*-tensor
+                // IQ4_NL is what this row serves.
+                Self::Iq4Nl => Self::Q4_KO,
                 other => crate::bail!("no KO weight form for {other:?}"),
             }),
             Int8Mode::Precision => Ok(match self {
@@ -304,11 +310,9 @@ impl GgmlDType {
                 // Same 4-bit per-sub twin as Performance — the per-sub fold is already
                 // weight-exact, so there is no wider grid to step up to.
                 Self::MXFP4 => Self::MXFP4_KO,
-                // Gather-only lookup format, no matmul form — see the Performance arm.
-                Self::Iq4Nl => crate::bail!(
-                    "Iq4Nl has no KO weight form: it is a gather-only lookup format (the PLE \
-                     n-gram table), not a matmul weight"
-                ),
+                // 4-bit source: one notch up the ladder to absorb the per-128 granularity loss,
+                // exactly as `Q4_0`/`Q4_1`/`Q4_K` step up to `Q5_KO`. See the Performance arm.
+                Self::Iq4Nl => Self::Q5_KO,
                 other => crate::bail!("no KO weight form for {other:?}"),
             }),
         }

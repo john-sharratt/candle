@@ -315,6 +315,21 @@ __device__ __forceinline__ float mxfp4_e8m0_half(uint8_t e) {
     return __uint_as_float(bits);
 }
 
+// IQ4_NL (ggml file code 20): 32 elems, one f16 scale + 16 nibbles indexing a fixed
+// non-linear codebook. Wire-identical to llama.cpp `block_iq4_nl` and candle-core
+// `BlockIq4Nl`. The nibble layout is Q4_0's split-half (low nibble → y[0..16], high
+// nibble → y[16..32]); the value is `d * iq4nl_kvalues[nibble]` with no affine offset.
+#define QK4_NL 32
+typedef struct {
+    half    d;                  // f16 scale
+    uint8_t qs[QK4_NL / 2];     // 16 packed 4-bit codebook indices
+} block_iq4_nl;
+static_assert(sizeof(block_iq4_nl) == sizeof(ggml_fp16_t) + QK4_NL / 2, "wrong iq4_nl block size/padding");
+
+// ggml `kvalues_iq4nl` — the fixed asymmetric non-linear codebook. Verbatim.
+__device__ static const int iq4nl_kvalues[16] =
+    {-127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113};
+
 #define QK4_1 32
 #define QR4_1 2
 #define QI4_1 (QK4_1 / (4 * QR4_1))

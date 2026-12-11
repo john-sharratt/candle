@@ -101,6 +101,17 @@ block `d`), the record geometry becomes per-model (160-wide Q8_0 for Flash-Next,
 128-wide IQ4_NL for Qwen4-35B), and the loader gate accepts either. The 170-byte
 record and 160-element row stop being compile-time constants.
 
+IQ4_NL is also a **first-class repackable weight format**, not only a gather
+source. It gains a standalone device dequant (`run_dequantize_iq4nl`, kept off the
+locked QTYPE tables exactly like MXFP4's), so a *weight*-tensor IQ4_NL repacks to
+the same 4-bit KO twin every other 4-bit source does — `Q4_KO` in
+`Int8Mode::Performance`, `Q5_KO` in `Precision` — through the banded
+dequantize-then-`quantize_ko` route (`to_ko`, `repackable_to_ko`). The PLE table
+stays on the gather path; the repack serves any IQ4_NL matmul weight so it reaches
+the q8a128 int8 tensor-core kernel rather than a slow dequantize-and-requant
+fallback. The decode is bit-identical to `BlockIq4Nl::to_float`, pinned by the
+cuda_tests repack harness (functional + a warmed-median perf guard against Q4_K).
+
 ### 3. MTP drafter — a sidecar GGUF
 
 The NextN head is a separate file (`mtp-…-*.gguf`), not `blk.{num_layers}` of
