@@ -81,6 +81,10 @@ pub(super) fn dequantize_f32_into(
         Block(i32),
         /// MXFP4: no `QType` slot (kept off the locked QTYPE tables), standalone kernel.
         Mxfp4,
+        /// IQ4_NL: a codebook lookup, kept off the locked QTYPE tables like MXFP4, its own
+        /// standalone kernel. This is what lets an IQ4_NL weight (not only the gather-fed PLE
+        /// table) be repacked to a Q4_KO/Q5_KO twin — the banded repack widens it here.
+        Iq4Nl,
         /// **A source that is already float.** Not a dequant at all — a widening cast, or
         /// for F32 a straight copy. It is handled here rather than at the caller so that a
         /// float tensor takes the same banded route as every quantized one: without it
@@ -92,6 +96,7 @@ pub(super) fn dequantize_f32_into(
 
     let widen = match dtype {
         GgmlDType::MXFP4 => Widen::Mxfp4,
+        GgmlDType::Iq4Nl => Widen::Iq4Nl,
         GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16 => Widen::Float(dtype),
         _ => {
             require_block_dequant_kernel(dtype)?;
@@ -122,6 +127,15 @@ pub(super) fn dequantize_f32_into(
         match widen {
             Widen::Mxfp4 => unsafe {
                 candle_kernels::simple::quantized::run_dequantize_mxfp4(
+                    src as *const std::ffi::c_void,
+                    dst as *mut std::ffi::c_void,
+                    n as i32,
+                    0,
+                    launch_stream,
+                );
+            },
+            Widen::Iq4Nl => unsafe {
+                candle_kernels::simple::quantized::run_dequantize_iq4nl(
                     src as *const std::ffi::c_void,
                     dst as *mut std::ffi::c_void,
                     n as i32,
@@ -217,6 +231,24 @@ pub(super) fn dequantize_f16(
         }
         return Ok(CudaStorage::wrap_cuda_slice(dst, dev.clone()));
     }
+    if dtype == GgmlDType::Iq4Nl {
+        let dst = unsafe { dev.alloc::<f16>(elem_count)? };
+        {
+            let stream = dev.cuda_stream();
+            let (data_ptr, _dg) = data.inner.device_ptr(&stream);
+            let (dst_ptr, _og) = dst.device_ptr(&stream);
+            unsafe {
+                candle_kernels::simple::quantized::run_dequantize_iq4nl(
+                    data_ptr as *const std::ffi::c_void,
+                    dst_ptr as *mut std::ffi::c_void,
+                    elem_count as i32,
+                    1,
+                    stream.cu_stream() as *mut std::ffi::c_void,
+                );
+            }
+        }
+        return Ok(CudaStorage::wrap_cuda_slice(dst, dev.clone()));
+    }
     require_block_dequant_kernel(dtype)?;
     let qtype = dtype_to_qtype(dtype)?;
     let dst = unsafe { dev.alloc::<f16>(elem_count)? };
@@ -263,6 +295,24 @@ pub(super) fn dequantize_bf16(
         }
         return Ok(CudaStorage::wrap_cuda_slice(dst, dev.clone()));
     }
+    if dtype == GgmlDType::Iq4Nl {
+        let dst = unsafe { dev.alloc::<bf16>(elem_count)? };
+        {
+            let stream = dev.cuda_stream();
+            let (data_ptr, _dg) = data.inner.device_ptr(&stream);
+            let (dst_ptr, _og) = dst.device_ptr(&stream);
+            unsafe {
+                candle_kernels::simple::quantized::run_dequantize_iq4nl(
+                    data_ptr as *const std::ffi::c_void,
+                    dst_ptr as *mut std::ffi::c_void,
+                    elem_count as i32,
+                    2,
+                    stream.cu_stream() as *mut std::ffi::c_void,
+                );
+            }
+        }
+        return Ok(CudaStorage::wrap_cuda_slice(dst, dev.clone()));
+    }
     require_block_dequant_kernel(dtype)?;
     let qtype = dtype_to_qtype(dtype)?;
     let dst = unsafe { dev.alloc::<bf16>(elem_count)? };
@@ -292,7 +342,9 @@ impl QCudaStorage {
             T::to_float(&vec, dst)
         }
 
-        let fast_kernel = self.dtype == GgmlDType::MXFP4 || has_block_dequant_kernel(self.dtype);
+        let fast_kernel = self.dtype == GgmlDType::MXFP4
+            || self.dtype == GgmlDType::Iq4Nl
+            || has_block_dequant_kernel(self.dtype);
         if fast_kernel {
             return dequantize_f32(&self.data, self.dtype, elem_count, self.device());
         }

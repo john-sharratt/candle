@@ -218,7 +218,13 @@ pub fn repack_ko_from_host(
 /// 10,730 MiB to produce a twin the banded route builds inside 48 MiB. It OOMed a 24 GiB card.
 pub fn repackable_to_ko(dtype: GgmlDType) -> bool {
     gemx_repacking_supported(dtype)
-        || matches!(dtype, GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16)
+        // IQ4_NL qualifies for the same reason a float does: it has no GEMX repack kernel, but
+        // `dequantize_f32_into` widens it a band at a time through its own standalone kernel, so
+        // `repack_ko_into` reads it without the dequantize-whole-tensor-then-requant detour.
+        || matches!(
+            dtype,
+            GgmlDType::F32 | GgmlDType::F16 | GgmlDType::BF16 | GgmlDType::Iq4Nl
+        )
 }
 
 /// The f32 band [`QCudaStorage::repack_ko_into`] holds while it repacks.

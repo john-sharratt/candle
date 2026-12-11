@@ -199,6 +199,29 @@ static __device__ void dequantize_block_mxfp4(const void * __restrict__ vx, dst_
     }
 }
 
+// IQ4_NL dequant — same 256-elems-per-threadblock / 32-thread layout as q4_0 and mxfp4.
+// Split-half nibble layout like q4_0 (low nibble → y[0..16], high → y[16..32]) but the
+// value is a codebook lookup scaled by the block's f16 delta, with no affine offset.
+template<typename dst_t>
+static __device__ void dequantize_block_iq4_nl(const void * __restrict__ vx, dst_t * __restrict__ yy, int nb32) {
+    const int64_t i = blockIdx.x;
+    const int tid = threadIdx.x;
+    const int il  = tid/8;
+    const int ir  = tid%8;
+    const int64_t ib = 8*i + ir;
+    if (ib >= nb32) {
+        return;
+    }
+    dst_t * y = yy + 256*i + 32*ir + 4*il;
+    const block_iq4_nl * x = (const block_iq4_nl *)vx + ib;
+    const float d = __half2float(x->d);
+    const uint8_t * q = x->qs + 4*il;
+    for (int l = 0; l < 4; ++l) {
+        y[l+ 0] = d * iq4nl_kvalues[q[l] & 0xF];
+        y[l+16] = d * iq4nl_kvalues[q[l] >>  4];
+    }
+}
+
 template<typename dst_t>
 static __device__ void dequantize_block_q4_1(const void * __restrict__ vx, dst_t * __restrict__ yy, int nb32) {
 
@@ -752,6 +775,7 @@ DEQUANTIZE(q5_1)
 DEQUANTIZE(q8_0)
 DEQUANTIZE(q8_1)
 DEQUANTIZE(mxfp4)
+DEQUANTIZE(iq4_nl)
 DEQUANTIZE(q4_ks)
 DEQUANTIZE(q8_ks)
 DEQUANTIZE(q2_0)

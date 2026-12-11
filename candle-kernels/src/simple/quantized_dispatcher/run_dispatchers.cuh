@@ -299,6 +299,30 @@ extern "C" void run_dequantize_mxfp4(
         dequantize_block_mxfp4_bf16<<<grid, block, 0, s>>>(src, (__nv_bfloat16*)dst, nb32);
 }
 
+// Standalone IQ4_NL dequant (out_dtype: 0=F32, 1=F16, 2=BF16). Like MXFP4, kept separate
+// from the QTYPE-indexed run_dequantize_block dispatch so IQ4_NL (a codebook lookup, not an
+// affine quant) does not perturb the locked QTYPE_COUNT size tables. Same 256-elems-per-block
+// / 32-thread launch as q4_0.
+extern "C" void run_dequantize_iq4nl(
+    const void* src,
+    void* dst,
+    int32_t elem_count,
+    int32_t out_dtype,
+    void* stream
+) {
+    cudaStream_t s = (cudaStream_t)stream;
+    int num_blocks = (elem_count + 255) / 256;
+    if (num_blocks < 1) num_blocks = 1;
+    dim3 grid(num_blocks, 1, 1), block(32, 1, 1);
+    int nb32 = elem_count / 32;
+    if (out_dtype == 0)
+        dequantize_block_iq4_nl_f32<<<grid, block, 0, s>>>(src, (float*)dst, nb32);
+    else if (out_dtype == 1)
+        dequantize_block_iq4_nl_f16<<<grid, block, 0, s>>>(src, (__half*)dst, nb32);
+    else
+        dequantize_block_iq4_nl_bf16<<<grid, block, 0, s>>>(src, (__nv_bfloat16*)dst, nb32);
+}
+
 extern "C" void run_dequantize_block(
     const void* src,
     void* dst,
