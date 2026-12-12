@@ -8,7 +8,7 @@
 //! fill ranks it below every section it has a score for.
 
 use candle_conversation::provenance::three_phase::formulas::{
-    best_first, fill_sections, standardised,
+    best_first, fill_sections, standardised, TypeCaps,
 };
 
 /// How a budget is filled from the placing order.
@@ -29,7 +29,8 @@ pub enum Fill {
     /// remaining sections, best first, in order.
     Quota(f32),
     /// In rounds, each file in order gives its best remaining section that
-    /// fits, until a round places nothing (production's `fill_sections`).
+    /// fits, each type of file under its cap, until a round places nothing
+    /// (production's `fill_sections`). The other fills hold no type to a cap.
     RoundRobin,
     /// Every section of every file ranked by its forward score plus `w` times
     /// its file's order score, each standardised (the forward over every
@@ -51,12 +52,14 @@ impl Fill {
     }
 }
 
-/// The sections `fill` places under `limit` tokens.
+/// The sections `fill` places under `limit` tokens, `caps` each type's most
+/// for the fill that reads them.
 pub fn place(
     fill: Fill,
     sections: &[Vec<(usize, f32)>],
     file_score: &[f32],
     limit: usize,
+    caps: TypeCaps<'_>,
 ) -> Vec<(usize, Vec<usize>)> {
     let ranks: Vec<usize> = (0..sections.len()).collect();
     match fill {
@@ -77,7 +80,7 @@ pub fn place(
         Fill::Quota(d) => shares(sections, limit, |r| {
             (limit as f64 * (1.0 - d as f64) * (d as f64).powi(r as i32)) as usize
         }),
-        Fill::RoundRobin => fill_sections(&ranks, sections, limit),
+        Fill::RoundRobin => fill_sections(&ranks, sections, limit, caps),
         Fill::Global(w) => global(sections, file_score, w, limit),
     }
 }
@@ -222,7 +225,7 @@ mod tests {
     }
 
     fn at(fill: Fill, limit: usize) -> Vec<(usize, Vec<usize>)> {
-        place(fill, &files(), &[2.0, 1.0, 0.0], limit)
+        place(fill, &files(), &[2.0, 1.0, 0.0], limit, TypeCaps::NONE)
     }
 
     /// **Whole files and whole first**: under 60, file 0 (50) and file 2 (5)
@@ -305,7 +308,7 @@ mod tests {
         let mut s = files();
         s[1][1].1 = f32::MIN;
         assert_eq!(
-            place(Fill::Global(0.0), &s, &[2.0, 1.0, 0.0], 60),
+            place(Fill::Global(0.0), &s, &[2.0, 1.0, 0.0], 60, TypeCaps::NONE),
             vec![(1, vec![0, 2]), (2, vec![0])]
         );
     }

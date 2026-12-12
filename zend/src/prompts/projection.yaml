@@ -1421,8 +1421,17 @@ layers:
       # no type (code, tests, kernels, scripts) is unbounded, and provenance
       # orders the rest
       # (docs/zend_working_set.md §4.10). Patterns match a unit's subject,
-      # `<repo>/<path>`; the first type that matches is the unit's.
+      # `<repo>/<path>`; the first type that matches is the unit's. Selection
+      # shortlists each type in a lane of its own, `max_share` of the
+      # shortlist, and places at most `max_share` of its budget from it
+      # (docs/provenance_selection_v2.md §9.10).
       type_shares:
+        # Everything of the journal repository — its groups' notes, the
+        # memories, the imported conversations — before docs and config,
+        # which its files would otherwise match.
+        - name: journals
+          files: ['^journals/']
+          max_share: 0.15
         - name: docs
           files: ['\.(md|markdown|mdx|txt|rst|adoc)$']
           max_share: 0.35

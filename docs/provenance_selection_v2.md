@@ -912,9 +912,9 @@ about three placements, so a difference of one or two between neighbouring setti
 
 | Phase | Formula |
 |---|---|
-| 1 | the lock (§5.4) over the content alone, sum **θ 2**; a file its best section; the best **50** files a question |
+| 1 | the lock (§5.4) over the content alone, sum **θ 2**; a file its best section; the best **50** files of no type a question, and of each type (`working_set.type_shares`) its best **`max_share` × 50** |
 | 2 | reverse attention (§6), **`lse ×8`**, the question's keys' densities averaged, a file its best section, **L47's heads** averaged, z across the shortlist; **joined with phase 1's score** (its z across the shortlist, weighted **0.5**), the sum's z **cut at τ 0** |
-| 3 | forward attention (§6.6, §9.11) over the survivors, `per-key ×4` on L43's Q2_K keys, **the mean of the question's 3 largest tokens**; **joined with phase 2's cut score** (weight **0.5**) **less the file's size** (its tokens' log, weight **0.5**), each z across the survivors; sections placed in that order into **57,344 tokens** **in rounds: each file its best section not yet placed that fits** |
+| 3 | forward attention (§6.6, §9.11) over the survivors, `per-key ×4` on L43's Q2_K keys, **the mean of the question's 3 largest tokens**; **joined with phase 2's cut score** (weight **0.5**) **less the file's size** (its tokens' log, weight **0.5**), each z across the survivors; sections placed in that order into **57,344 tokens** **in rounds: each file its best section not yet placed that fits**, a typed file's within its type's **`max_share`** of the budget |
 
 **Phase 1's best goes first.** Under the settings above phase 3 ordered a file phase 1 ranked
 first past the budget's reach for 4 of the battery's 128 (d11, d19, t30, a18), and phase 2 cut
@@ -993,6 +993,29 @@ answer's own best section by its forward score is placed for 72 and 84 of those 
 price is depth: an answer file is placed whole for 27 of the battery's questions against 80, and
 about 3,300 of its tokens are placed a question against 7,100.
 
+**Each type of file has a lane.** The knowledge base holds the code beside documents, configuration
+and the journal repository, and phase 1 ranks them all together. Hub documents and journal notes
+are written in a question's own words about the mechanism it asks after, so on a question that
+names no identifier they outrank the code that answers it. On the battery's twelve architectural
+questions selection never placed (2026-12-13), 36 of the 180 files phase 1 ranked best for them
+were the journal repository's and 22 were docs. So the types of `working_set.type_shares`
+(`docs/zend_working_set.md` §4.10: journals 0.15, docs 0.35, config 0.15, each file the first
+type a pattern of which matches its `<repo>/<path>`) bind here as they bind the working set's
+pool:
+
+- **Phase 1 shortlists in lanes** (`place::lanes`). The files of no type take their own best 50;
+  each type takes its own best `max_share × 50`, rounded up. A burst of one type takes no place
+  from the code nor from another type. Phases 2 and 3 read the union, so they read up to 34 more
+  files a question (journals 8, docs 18, config 8).
+- **The fill holds each type to its cap** (`formulas::TypeCaps`): a typed file gives a section in
+  a round only while its type stays within `max_share` of the budget. A file of no type is
+  unbounded. The caps are maxima, not reservations: room a type leaves goes to the files after it.
+
+The pool reads each file's type from the classifier the engine installs at setup
+(`Substrate::working_set_type_shares`), and the dump carries the types and each file's, so
+`evaluate` and the sweep place as production does; the sweep takes each shortlist length's lanes
+of the longest it read.
+
 **Live selection is these three phases** (`provenance::three_phase::run`, the selection probe's
 own code). A question's first reading (`scheduler::first_reading`) reads the question alone on a
 view its admission leaves native, so its blocks are still R16 when it is read; its raw Q and K
@@ -1022,7 +1045,8 @@ is made resident in the gallery for it.
 
 **The dump** (`provenance::three_phase::dump`, little-endian, versioned) holds, per question:
 - its id, its answer files, its token count;
-- phase 1: every pool section's score, and the pool's sections (path, tokens);
+- phase 1: every pool section's score, and the pool's sections (path, tokens), the declared
+  types' caps and each file's type;
 - phase 2: for every section of its shortlist, at each of its keys and each layer-head, the
   largest logit and the log-sum-exp at the 5 temperatures, and the section's token count;
 - phase 3: for every section of its shortlist, at each of its query tokens and each layer-head,

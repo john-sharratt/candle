@@ -7,7 +7,9 @@
 //! length (u32) then its UTF-8; a list is its length (u32) then its items; an
 //! [`Attn`] is `n`, `lh`, `tokens` (u32 each), then its log-sum-exps
 //! (`TEMPS.len() · lh · n` f32) and its maxima (`lh · n` f32); a
-//! [`FileExact`] is its file (u32) and value (f32).
+//! [`FileExact`] is its file (u32) and value (f32). After the pool's sections
+//! come the declared types' caps (a list of u32, `max_share × 1000` each) and
+//! each file's type (a list of u32, an index into the caps or [`UNTYPED`]).
 
 use std::io::{Error, ErrorKind, Result};
 
@@ -15,7 +17,10 @@ use super::attn::{Attn, TEMPS};
 use super::exact::FileExact;
 
 const MAGIC: &[u8; 4] = b"TPD1";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
+
+/// A file of no declared type: unbounded.
+pub const UNTYPED: u32 = u32::MAX;
 
 /// One pool section: its file (an index into [`Dump::files`]) and tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +67,22 @@ pub struct Dump {
     /// The pool's files, in index order.
     pub files: Vec<String>,
     pub sections: Vec<PoolSection>,
+    /// Each declared type's most of the shortlist and the budget, `max_share
+    /// × 1000` (`working_set::TypeShares`).
+    pub types: Vec<u32>,
+    /// Each file's type, an index into [`Self::types`], or [`UNTYPED`].
+    pub file_types: Vec<u32>,
     pub questions: Vec<QuestionDump>,
+}
+
+impl Dump {
+    /// File `f`'s type, `None` when it has none.
+    pub fn type_of(&self, f: u32) -> Option<usize> {
+        match self.file_types[f as usize] {
+            UNTYPED => None,
+            t => Some(t as usize),
+        }
+    }
 }
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
@@ -119,6 +139,8 @@ impl Dump {
             put_u32(&mut out, s.file);
             put_u32(&mut out, s.tokens);
         }
+        put_u32s(&mut out, &self.types);
+        put_u32s(&mut out, &self.file_types);
         put_u32(&mut out, self.questions.len() as u32);
         for q in &self.questions {
             put_str(&mut out, &q.id);
@@ -151,7 +173,7 @@ impl Dump {
         }
         let n_kv_head = r.u32()?;
         let head_dim = r.u32()?;
-        let files = (0..r.u32()?).map(|_| r.string()).collect::<Result<_>>()?;
+        let files: Vec<String> = (0..r.u32()?).map(|_| r.string()).collect::<Result<_>>()?;
         let sections = (0..r.u32()?)
             .map(|_| {
                 Ok(PoolSection {
@@ -160,6 +182,24 @@ impl Dump {
                 })
             })
             .collect::<Result<_>>()?;
+        let types = r.u32s()?;
+        let file_types = r.u32s()?;
+        if file_types.len() != files.len() {
+            return Err(bad(&format!(
+                "{} file types for {} files",
+                file_types.len(),
+                files.len()
+            )));
+        }
+        if let Some(t) = file_types
+            .iter()
+            .find(|&&t| t != UNTYPED && t as usize >= types.len())
+        {
+            return Err(bad(&format!(
+                "a file of type {t}, of {} declared",
+                types.len()
+            )));
+        }
         let questions = (0..r.u32()?)
             .map(|_| {
                 Ok(QuestionDump {
@@ -192,6 +232,8 @@ impl Dump {
             head_dim,
             files,
             sections,
+            types,
+            file_types,
             questions,
         })
     }
@@ -288,6 +330,8 @@ mod tests {
             head_dim: 256,
             files: vec!["a".into()],
             sections: vec![PoolSection { file: 0, tokens: 7 }],
+            types: vec![350],
+            file_types: vec![0],
             questions: vec![QuestionDump {
                 id: "q".into(),
                 answers: vec!["a".into()],
@@ -316,7 +360,7 @@ mod tests {
         let u = |v: u32| v.to_le_bytes().to_vec();
         let f = |v: f32| v.to_le_bytes().to_vec();
         for part in [
-            u(2),
+            u(3),
             u(2),
             u(256),
             u(1),
@@ -325,6 +369,10 @@ mod tests {
             u(1),
             u(0),
             u(7),
+            u(1),
+            u(350),
+            u(1),
+            u(0),
             u(1),
             u(1),
             b"q".to_vec(),
@@ -371,5 +419,27 @@ mod tests {
         v1[4] = 1;
         assert!(Dump::decode(&v1).is_err());
         assert!(Dump::decode(b"nope").is_err());
+        let mut undeclared = dump();
+        undeclared.file_types = vec![1];
+        assert_eq!(
+            Dump::decode(&undeclared.encode()).unwrap_err().to_string(),
+            "a file of type 1, of 1 declared"
+        );
+        let mut short = dump();
+        short.file_types = Vec::new();
+        assert_eq!(
+            Dump::decode(&short.encode()).unwrap_err().to_string(),
+            "0 file types for 1 files"
+        );
+    }
+
+    /// **A file's type is its index into the declared types**, none for
+    /// [`UNTYPED`].
+    #[test]
+    fn a_files_type_is_its_index_or_none() {
+        let mut d = dump();
+        assert_eq!(d.type_of(0), Some(0));
+        d.file_types = vec![UNTYPED];
+        assert_eq!(d.type_of(0), None);
     }
 }

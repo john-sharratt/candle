@@ -457,6 +457,12 @@ impl Substrate {
         self.working_set_types = Some(Arc::new((types, subject_key.to_string())));
     }
 
+    /// The types installed by [`Self::set_working_set_types`]; none declared
+    /// until then.
+    pub fn working_set_type_shares(&self) -> Option<&TypeShares> {
+        self.working_set_types.as_ref().map(|t| &t.0)
+    }
+
     /// Record that `drawing` places units of `from`'s conversations: its
     /// candidates are `from`'s, as `drawing`'s own retrieval scope names them.
     /// Both are scoped, and the embedder gives each target scopes that do not

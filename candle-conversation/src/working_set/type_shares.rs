@@ -103,6 +103,12 @@ impl TypeShares {
         self.types.iter().map(|t| t.name.as_str())
     }
 
+    /// Each declared type's `max_share × 1000`, in order: [`TypeCap::id`]
+    /// indexes it.
+    pub fn per_mille(&self) -> Vec<u16> {
+        self.types.iter().map(|t| t.per_mille).collect()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.types.is_empty()
     }
@@ -139,6 +145,7 @@ mod tests {
 
     fn production() -> TypeShares {
         TypeShares::new(&[
+            spec("journals", &["^journals/"], 0.15),
             spec("docs", &[r"\.(md|markdown|mdx|txt|rst|adoc)$"], 0.35),
             spec(
                 "config",
@@ -152,19 +159,34 @@ mod tests {
         .unwrap()
     }
 
-    /// **A subject is the first type it matches, or none**: documents and
-    /// configuration are typed, code is unbounded.
+    /// **A subject is the first type it matches, or none**: the journal
+    /// repository's files, documents and configuration are typed — a
+    /// journal's note or imported conversation as journals, though docs and
+    /// config would match it — and code is unbounded.
     #[test]
     fn a_subject_is_the_first_type_it_matches() {
         let t = production();
-        let docs = Some(TypeCap {
+        let journals = Some(TypeCap {
             id: 0,
+            per_mille: 150,
+        });
+        let docs = Some(TypeCap {
+            id: 1,
             per_mille: 350,
         });
         let config = Some(TypeCap {
-            id: 1,
+            id: 2,
             per_mille: 150,
         });
+        assert_eq!(
+            t.classify("journals/groups/zen/topics/candle/2026-10-31-0035-f8c7.yaml"),
+            journals
+        );
+        assert_eq!(
+            t.classify("journals/imports/claude-ai/2026-09-18-0718-claude-ai-qwen38-weights.md"),
+            journals
+        );
+        assert_eq!(t.classify("candle/docs/journals.md"), docs);
         assert_eq!(t.classify("candle/README.md"), docs);
         assert_eq!(t.classify("candle/docs/zend_working_set.md"), docs);
         assert_eq!(t.classify("candle/mcp/src/guides/zend-thread.md"), docs);
@@ -236,8 +258,9 @@ mod tests {
         assert_ne!(production(), other);
         assert_eq!(
             production().names().collect::<Vec<_>>(),
-            vec!["docs", "config"]
+            vec!["journals", "docs", "config"]
         );
+        assert_eq!(production().per_mille(), vec![150, 350, 150]);
         assert!(TypeShares::default().is_empty());
     }
 }

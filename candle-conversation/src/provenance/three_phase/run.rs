@@ -31,7 +31,7 @@ use rayon::prelude::*;
 use super::attn::TEMPS;
 use super::card::pair_attn;
 use super::dials::Dials;
-use super::dump::{Dump, PoolSection, QuestionDump, SectionAttn};
+use super::dump::{Dump, PoolSection, QuestionDump, SectionAttn, UNTYPED};
 use super::exact::{question_exact, seed_sections, FileExact};
 use super::formulas::{file_locks, FORWARD_LAYERS};
 use super::forward::{chunks_per_layer, layer_chunks, layer_queries};
@@ -51,6 +51,7 @@ use crate::provenance::gallery_arena::{
 use crate::provenance::probe_q::ProbeBand;
 use crate::provenance::sig_v2::{live_rows, SigParams, SIG_LAYERS};
 use crate::provenance::ProbeRows;
+use crate::working_set::TypeShares;
 
 /// The launches the three phases make on the gallery, each error as its text.
 pub trait PhaseLaunches {
@@ -270,11 +271,29 @@ pub(crate) fn groups(
 
 /// The knowledge base as phase 1 reads it: every file section with a
 /// signature window, each one's file, and each one's member name
-/// (`files::names::chunk_name`), by which the files set names its sections.
+/// (`files::names::chunk_name`), by which the files set names its sections;
+/// with the working set's declared types (`working_set::TypeShares`), each
+/// one's most of the shortlist and the budget as `max_share × 1000`, and each
+/// section's file's type, an index into them or [`UNTYPED`].
 pub struct KbPool {
     pub turns: Vec<HeldLockTurn>,
     pub paths: Vec<String>,
     pub names: Vec<String>,
+    pub types: Vec<u32>,
+    pub section_types: Vec<u32>,
+}
+
+/// Each of `paths`' type under `declared`, an index into its types, or
+/// [`UNTYPED`] — every path when none are declared.
+pub fn path_types(paths: &[String], declared: Option<&TypeShares>) -> Vec<u32> {
+    paths
+        .iter()
+        .map(|p| {
+            declared
+                .and_then(|t| t.classify(p))
+                .map_or(UNTYPED, |c| u32::from(c.id))
+        })
+        .collect()
 }
 
 /// One question as the phases are asked it: its id and the files that
@@ -311,10 +330,17 @@ impl Conversation {
     /// deeper than `max_depth` below their repository. A version the ingest
     /// replaced keeps its streams but not its record, so it never competes
     /// with — or is placed beside — the version that replaced it; nor does a
-    /// file's earlier seal at addresses its record no longer names.
+    /// file's earlier seal at addresses its record no longer names. A
+    /// section's type is its file's, by its path (`<repo>/<path>`, the
+    /// subject a type's patterns match), under the types the engine installed
+    /// (`Substrate::working_set_type_shares`); none are declared before then.
     pub fn kb_pool(&self, max_depth: Option<usize>) -> KbPool {
         let view = self.read();
         let recorded = view.recorded_section_streams();
+        let declared = view.working_set_type_shares();
+        let types: Vec<u32> = declared
+            .map(|t| t.per_mille().into_iter().map(u32::from).collect())
+            .unwrap_or_default();
         let (turns, (paths, names)): (Vec<HeldLockTurn>, (Vec<String>, Vec<String>)) = view
             .all_streams()
             .filter_map(|(sid, e)| {
@@ -333,10 +359,13 @@ impl Conversation {
                 Some((HeldLockTurn { sid, window }, (path, name)))
             })
             .unzip();
+        let section_types = path_types(&paths, declared);
         KbPool {
             turns,
             paths,
             names,
+            types,
+            section_types,
         }
     }
 
@@ -383,6 +412,10 @@ impl Conversation {
                 tokens: t.window.len() as u32,
             })
             .collect();
+        let mut file_types = vec![UNTYPED; files.len()];
+        for (s, &t) in sections.iter().zip(&pool.section_types) {
+            file_types[s.file as usize] = t;
+        }
         timings.pool_ms += t.elapsed().as_secs_f64() * 1e3;
 
         // Phase 1: every section's lock — the best of its content's and its
@@ -419,6 +452,8 @@ impl Conversation {
             head_dim: params.head_dim as u32,
             files,
             sections,
+            types: pool.types.clone(),
+            file_types,
             questions: Vec::with_capacity(caps.len()),
         };
         let section_file: Vec<u32> = dump.sections.iter().map(|s| s.file).collect();
@@ -683,6 +718,27 @@ mod tests {
         assert_eq!(groups(&read_by, &[2, 2, 2], 1, 1), vec![0..1, 1..2, 2..3]);
         assert_eq!(groups(&read_by, &[2, 2, 2], 2, 12), vec![0..1, 1..2, 2..3]);
         assert!(groups(&[], &[], 1, 12).is_empty());
+    }
+
+    /// **A path's type is the first declared type it matches**: a journal
+    /// note as journals though docs would match it, a document as docs, code
+    /// untyped; with none declared, every path is untyped.
+    #[test]
+    fn a_paths_type_is_the_first_declared_it_matches() {
+        let declared = TypeShares::new(&[
+            ("journals".into(), vec!["^journals/".into()], 0.15),
+            ("docs".into(), vec![r"\.md$".into()], 0.35),
+        ])
+        .unwrap();
+        let paths: Vec<String> = [
+            "journals/groups/zen/topics/a.md",
+            "candle/docs/a.md",
+            "candle/zend/src/a.rs",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(path_types(&paths, Some(&declared)), vec![0, 1, UNTYPED]);
+        assert_eq!(path_types(&paths, None), vec![UNTYPED; 3]);
     }
 
     /// **A section keeps the best of its content's and its questions'

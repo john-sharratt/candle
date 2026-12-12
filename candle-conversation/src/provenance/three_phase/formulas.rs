@@ -262,18 +262,41 @@ pub fn fill(order: &[usize], tokens: &[usize], files: usize, limit: usize) -> Ve
     taken
 }
 
+/// The most of a budget each type of file may hold: `lane[f]` is file `f`'s
+/// type (an index into `tokens`), `None` for a file of no type, which is
+/// unbounded; `tokens[t]` is what type `t` may hold.
+#[derive(Debug, Clone, Copy)]
+pub struct TypeCaps<'a> {
+    pub lane: &'a [Option<usize>],
+    pub tokens: &'a [usize],
+}
+
+impl TypeCaps<'_> {
+    /// No file typed: every file unbounded.
+    pub const NONE: TypeCaps<'static> = TypeCaps {
+        lane: &[],
+        tokens: &[],
+    };
+
+    fn of(&self, f: usize) -> Option<usize> {
+        self.lane.get(f).copied().flatten()
+    }
+}
+
 /// The sections of `order`'s files (indices into `sections`, best first) a
 /// budget of `limit` tokens takes, `sections[f]` being file `f`'s sections
 /// as (tokens, score) in line order. In rounds, each file in order gives the
-/// best of its sections by score not yet taken that fits in what is left,
-/// until a round takes nothing: every file is read by its best section before
-/// any is read by its second, so a large file early in the order cannot take
-/// the budget from the files after it. Each taken file is answered with its
-/// taken sections in line order, files in `order`'s.
+/// best of its sections by score not yet taken that fits in what is left of
+/// the budget and of its type's cap (`caps`), until a round takes nothing:
+/// every file is read by its best section before any is read by its second,
+/// so a large file early in the order cannot take the budget from the files
+/// after it, and no type of file holds more than its cap. Each taken file is
+/// answered with its taken sections in line order, files in `order`'s.
 pub fn fill_sections(
     order: &[usize],
     sections: &[Vec<(usize, f32)>],
     limit: usize,
+    caps: TypeCaps<'_>,
 ) -> Vec<(usize, Vec<usize>)> {
     // Each file's sections best first, and how far down them it has taken
     // or passed over.
@@ -286,12 +309,20 @@ pub fn fill_sections(
         .map(|&f| vec![false; sections[f].len()])
         .collect();
     let mut left = limit;
+    let mut type_left: Vec<usize> = caps.tokens.to_vec();
     loop {
         let mut any = false;
         for (k, &f) in order.iter().enumerate() {
             let s = &sections[f];
-            if let Some(&i) = best[k].iter().find(|&&i| !taken[k][i] && s[i].0 <= left) {
+            let room = match caps.of(f) {
+                Some(t) => left.min(type_left[t]),
+                None => left,
+            };
+            if let Some(&i) = best[k].iter().find(|&&i| !taken[k][i] && s[i].0 <= room) {
                 left -= s[i].0;
+                if let Some(t) = caps.of(f) {
+                    type_left[t] -= s[i].0;
+                }
                 taken[k][i] = true;
                 any = true;
             }
@@ -325,13 +356,13 @@ mod tests {
             vec![(5, 1.0)],
         ];
         assert_eq!(
-            fill_sections(&[0, 1, 2], &sections, 100),
+            fill_sections(&[0, 1, 2], &sections, 100, TypeCaps::NONE),
             vec![(0, vec![0, 1]), (1, vec![1]), (2, vec![0])]
         );
         // With 135 the second round also takes file 1's first (40), leaving
         // nothing for its third (10).
         assert_eq!(
-            fill_sections(&[0, 1, 2], &sections, 135),
+            fill_sections(&[0, 1, 2], &sections, 135, TypeCaps::NONE),
             vec![(0, vec![0, 1]), (1, vec![0, 1]), (2, vec![0])]
         );
         // File 1 first is not taken whole: its 40, file 2's 5 and file 0's
@@ -339,8 +370,41 @@ mod tests {
         // the best of its others that fits (the 10), file 0 nothing (30 >
         // 25).
         assert_eq!(
-            fill_sections(&[1, 2, 0], &sections, 100),
+            fill_sections(&[1, 2, 0], &sections, 100, TypeCaps::NONE),
             vec![(1, vec![1, 2]), (2, vec![0]), (0, vec![1])]
+        );
+    }
+
+    /// **No type holds more than its cap; an untyped file is unbounded**:
+    /// files 0 and 2 of type 0, capped at 30 of 135. The first round takes
+    /// file 0's best (20), file 1's best (40) and file 2's 5, leaving type 0
+    /// with 5 and the budget 70; the rounds after take the rest of untyped
+    /// file 1 (40, then 10) and nothing of file 0's 30, which the cap refuses
+    /// though the budget has room for it.
+    #[test]
+    fn no_type_holds_more_than_its_cap() {
+        let sections = vec![
+            vec![(30, 0.1), (20, 0.2)],
+            vec![(40, 0.5), (40, 0.9), (10, 0.1)],
+            vec![(5, 1.0)],
+        ];
+        let caps = TypeCaps {
+            lane: &[Some(0), None, Some(0)],
+            tokens: &[30],
+        };
+        assert_eq!(
+            fill_sections(&[0, 1, 2], &sections, 135, caps),
+            vec![(0, vec![1]), (1, vec![0, 1, 2]), (2, vec![0])]
+        );
+        // A cap of 0 places nothing of the type, and the untyped file takes
+        // the rest.
+        let shut = TypeCaps {
+            lane: &[Some(0), None, Some(0)],
+            tokens: &[0],
+        };
+        assert_eq!(
+            fill_sections(&[0, 1, 2], &sections, 135, shut),
+            vec![(1, vec![0, 1, 2])]
         );
     }
 

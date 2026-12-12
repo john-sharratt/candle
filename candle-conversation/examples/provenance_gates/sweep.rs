@@ -5,8 +5,9 @@
 //! A question's reverse scores are computed once per temperature and layer set
 //! over its whole read shortlist, and its forward scores once per temperature
 //! and reading over every file of it: phase 3's per-key reading of a file does
-//! not depend on which other files the cut kept, and a shorter shortlist is a
-//! prefix of a longer one. A setting is then a cut, a sort and a fill.
+//! not depend on which other files the cut kept, and a shorter shortlist is
+//! the lanes of a longer one (`place::lanes`). A setting is then a cut, a sort
+//! and a fill, each type of file under its cap.
 //!
 //! Given one dump, the tuning set is every other question of each class (the
 //! id's letter) and the held-out set the rest; given two, the first tunes and
@@ -22,10 +23,10 @@ use candle_conversation::provenance::three_phase::dials::Dials;
 use candle_conversation::provenance::three_phase::dump::{Dump, QuestionDump};
 use candle_conversation::provenance::three_phase::formulas::{
     best_first, cut, cut_scores, forward_scores, layer_heads, lock_first, order_scores,
-    reverse_scores,
+    reverse_scores, TypeCaps,
 };
 use candle_conversation::provenance::three_phase::place::{
-    by_file, file_sections, file_tokens, shortlist_scores,
+    by_file, file_sections, file_tokens, lanes, shortlist_scores,
 };
 use candle_conversation::provenance::three_phase::readings::Agg;
 
@@ -89,6 +90,10 @@ struct Prepared {
     class: char,
     /// The read shortlist, file indices, best lock first.
     files: Vec<u32>,
+    /// Each shortlisted file's type, an index into `per_mille`, or none.
+    types: Vec<Option<usize>>,
+    /// Each declared type's most of the shortlist and the budget, per mille.
+    per_mille: Vec<u32>,
     /// `[temp][layer set]`: each shortlisted file's reverse score.
     reverse: Vec<Vec<Vec<f32>>>,
     /// `[temp][reading]`: each shortlisted file's forward score.
@@ -238,6 +243,8 @@ fn prepare(dump: &Dump, q: &QuestionDump, n: usize, all_tokens: &[usize]) -> Pre
         section_forward,
         tokens: files.iter().map(|&f| all_tokens[f as usize]).collect(),
         sections: files.iter().map(|&f| sections[f as usize]).collect(),
+        types: files.iter().map(|&f| dump.type_of(f)).collect(),
+        per_mille: dump.types.clone(),
         answer: files
             .iter()
             .map(|&f| answers.contains(dump.files[f as usize].as_str()))
@@ -265,30 +272,44 @@ struct One {
 }
 
 fn run_one(p: &Prepared, s: &Setting) -> One {
-    let n = s.shortlist.min(p.files.len());
+    // The setting's shortlist, positions into the read one; every index
+    // below to `local` is a position in it.
+    let pick = lanes(&p.types, &p.per_mille, s.shortlist);
+    let at_pick = |v: &[f32]| pick.iter().map(|&i| v[i]).collect::<Vec<f32>>();
     let z = cut_scores(
-        &p.reverse[s.reverse_temp][s.reverse_layers][..n],
-        &p.prior[..n],
+        &at_pick(&p.reverse[s.reverse_temp][s.reverse_layers]),
+        &at_pick(&p.prior),
         PRIOR_WEIGHTS[s.prior_weight],
     );
-    let kept = cut(&z, s.tau);
+    let kept_local = cut(&z, s.tau);
+    let kept: Vec<usize> = kept_local.iter().map(|&k| pick[k]).collect();
     let fwd = &p.forward[s.forward_temp][s.forward_agg];
     let at = |v: &[f32]| kept.iter().map(|&i| v[i]).collect::<Vec<f32>>();
     let ln_tokens: Vec<f32> = p.tokens.iter().map(|&t| (t.max(1) as f32).ln()).collect();
+    let kept_z: Vec<f32> = kept_local.iter().map(|&k| z[k]).collect();
     let score = order_scores(
         &at(fwd),
-        &at(&z),
+        &kept_z,
         &at(&ln_tokens),
         ORDER_PRIORS[s.order_prior],
         SIZE_WEIGHTS[s.size_weight],
     );
-    let forward: Vec<usize> = best_first(&score).into_iter().map(|i| kept[i]).collect();
-    let order = lock_first(&forward, s.lock_reserve, n);
+    let forward_local: Vec<usize> = best_first(&score)
+        .into_iter()
+        .map(|i| kept_local[i])
+        .collect();
+    let order_local = lock_first(&forward_local, s.lock_reserve, pick.len());
+    let order: Vec<usize> = order_local.iter().map(|&k| pick[k]).collect();
     // A file placed ahead of phase 3's order ranks above every kept file.
     let top = score.iter().copied().fold(f32::MIN, f32::max);
-    let file_score: Vec<f32> = order
+    let file_score: Vec<f32> = order_local
         .iter()
-        .map(|i| kept.iter().position(|k| k == i).map_or(top, |k| score[k]))
+        .map(|k| {
+            kept_local
+                .iter()
+                .position(|j| j == k)
+                .map_or(top, |j| score[j])
+        })
         .collect();
     let section_fwd = &p.section_forward[s.forward_temp][s.forward_agg];
     let per_file: Vec<Vec<(usize, f32)>> = order
@@ -301,18 +322,30 @@ fn run_one(p: &Prepared, s: &Setting) -> One {
                 .collect()
         })
         .collect();
+    // Each type's cap, read by the fill production runs.
+    let lane: Vec<Option<usize>> = order.iter().map(|&i| p.types[i]).collect();
+    let type_tokens: Vec<usize> = p
+        .per_mille
+        .iter()
+        .map(|&pm| s.budget * pm as usize / 1000)
+        .collect();
+    let caps = TypeCaps {
+        lane: &lane,
+        tokens: &type_tokens,
+    };
     // Each placed file, its placed sections' tokens, whether it went whole,
     // and whether its best section by its own forward score is placed.
-    let placed: Vec<(usize, usize, bool, bool)> = place(s.fill, &per_file, &file_score, s.budget)
-        .into_iter()
-        .map(|(r, part)| {
-            let i = order[r];
-            let whole = part.len() == p.section_tokens[i].len();
-            let t = part.iter().map(|&j| p.section_tokens[i][j]).sum();
-            let best = best_first(&section_fwd[i]).first().copied();
-            (i, t, whole, best.is_some_and(|b| part.contains(&b)))
-        })
-        .collect();
+    let placed: Vec<(usize, usize, bool, bool)> =
+        place(s.fill, &per_file, &file_score, s.budget, caps)
+            .into_iter()
+            .map(|(r, part)| {
+                let i = order[r];
+                let whole = part.len() == p.section_tokens[i].len();
+                let t = part.iter().map(|&j| p.section_tokens[i][j]).sum();
+                let best = best_first(&section_fwd[i]).first().copied();
+                (i, t, whole, best.is_some_and(|b| part.contains(&b)))
+            })
+            .collect();
     One {
         placed: placed.iter().any(|&(i, ..)| p.answer[i]),
         whole: placed.iter().any(|&(i, _, w, _)| w && p.answer[i]),
@@ -324,7 +357,7 @@ fn run_one(p: &Prepared, s: &Setting) -> One {
             .sum(),
         kept: kept.iter().any(|&i| p.answer[i]),
         files_kept: kept.len(),
-        sections_read: p.sections[..n].iter().sum(),
+        sections_read: pick.iter().map(|&i| p.sections[i]).sum(),
         tokens_placed: placed.iter().map(|&(_, t, ..)| t).sum(),
     }
 }
@@ -811,6 +844,8 @@ mod tests {
         Prepared {
             class: 'd',
             files: (0..n as u32).collect(),
+            types: vec![None; n],
+            per_mille: Vec::new(),
             prior: vec![0.0; n],
             reverse: vec![vec![rev; 1]; 1],
             forward: vec![vec![fwd; 1]; 1],

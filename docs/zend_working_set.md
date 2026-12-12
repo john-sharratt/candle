@@ -570,6 +570,9 @@ voluntary budget and the code that ranked below them never entered.
 
 ```yaml
       type_shares:
+        - name: journals
+          files: ['^journals/']
+          max_share: 0.15
         - name: docs
           files: ['\.(md|markdown|mdx|txt|rst|adoc)$']
           max_share: 0.35
@@ -579,6 +582,13 @@ voluntary budget and the code that ranked below them never entered.
             - '(^|/)(Cargo\.toml|package\.json|pyproject\.toml|go\.mod)$'
           max_share: 0.15
 ```
+
+`journals` comes first: the journal repository's groups' notes, its memories and
+the conversations imported into it are `.yaml` and `.md`, which docs and config
+would otherwise take. Measured 2026-12-13 on the battery's twelve architectural
+questions whose answer selection never placed: of the 15 files phase 1 ranked
+best for each, 36 of 180 were the journal repository's and 22 docs, and for one
+question (a13) 11 of its 15.
 
 A unit's type is the first type a pattern of which matches its subject — the
 `path` a `code_reading` unit records, `<repo>/<path>`. A unit matching none —
@@ -598,6 +608,16 @@ The substrate types each candidate (`Substrate::working_set_candidate`) from the
 classifier zend installs at setup beside the groups' shares
 (`ConversationEngine::set_working_set_types`), and every member carries its type
 and cap.
+
+**Selection holds to the same types.** A question's first reading chooses the
+knowledge base through the three phases (`docs/provenance_selection_v2.md`
+§9.10), and the types bind there as lanes: phase 1 shortlists the files of no
+type by their own best 50 and each type by its own best `max_share × 50`
+(`three_phase::place::lanes`), and the placing fill gives a typed file a
+section only while its type holds no more than `max_share` of the 57,344-token
+budget (`formulas::TypeCaps`). The pool reads each file's type from the same
+installed classifier (`Substrate::working_set_type_shares`), and the selection
+probe's dump carries it, so an offline evaluation places as production does.
 
 ## 5. Constraints and cost
 
