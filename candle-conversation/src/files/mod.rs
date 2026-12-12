@@ -7,7 +7,8 @@
 //! - [`mandatory`] — the files every free knowledge base places whole;
 //! - [`scope`] — a reserved range's placed sections in the order they
 //!   entered, and the per-step decisions that change them;
-//! - [`render`] — the notation, and the pieces the prompt seals it as.
+//! - [`render`] — the notation, and the pieces the prompt seals it as;
+//! - [`reader`] — which files a conversation may be shown.
 
 pub mod chunk;
 pub mod fill;
@@ -16,6 +17,7 @@ pub mod mandatory;
 pub mod names;
 pub mod owner;
 pub mod placed;
+pub mod reader;
 pub mod record;
 pub mod render;
 pub mod scope;
@@ -27,6 +29,7 @@ pub use key::{content_key, ChunkKey, FileKey, LineSpan, SectionKey};
 pub use mandatory::{leaves_room, mandatory_records, MandatoryFiles};
 pub use owner::files_owner;
 pub use placed::PlacedFile;
+pub use reader::FilesReader;
 pub use record::{path_prefix, ChunkRecord, FileRecord, FileUnit, MemberRef, FILES_PREFIX};
 pub use render::{assemble_pieces, knowledge_text, RenderedFile};
 pub use set::{FilesPin, FilesSet, SectionStanding, CHOSEN_TOP};

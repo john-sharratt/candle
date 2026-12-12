@@ -10,6 +10,8 @@
 
 use std::collections::BTreeSet;
 
+use candle_conversation::files::FilesReader;
+
 use crate::memory_paths::{self, is_memory_repo, Owner};
 
 /// The person a conversation reads the memory as, and the groups they read.
@@ -69,6 +71,13 @@ impl Reader {
     }
 }
 
+/// The knowledge base a conversation is chosen is the files its reader reads.
+impl FilesReader for Reader {
+    fn reads(&self, path: &str) -> bool {
+        Reader::reads(self, path)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +123,28 @@ mod tests {
         assert!(nobody.reads("candle/mcp/src/guides/memory.md"));
         assert!(nobody.reads("journals/README.md"));
         assert!(nobody.reads("journals"));
+    }
+
+    /// **The household's memories and imports are its group's**: a person of
+    /// the household reads them; nobody, a guest and a person of another
+    /// group do not — through the knowledge base's reader too.
+    #[test]
+    fn the_households_files_are_read_by_its_group_alone() {
+        let import = "journals/imports/claude-ai/2026-05-04-1037-pump.md";
+        let memory = "journals/memories/people/ben.md";
+        let listing = "journals/imports/claude-ai/";
+        let outsider = Reader::person("ag", ["battle-cities".to_string()]);
+        for at in [import, memory, listing] {
+            assert!(john().reads(at), "{at}");
+            assert!(!Reader::nobody().reads(at), "{at}");
+            assert!(!Reader::guest(["guest".to_string()]).reads(at), "{at}");
+            assert!(!outsider.reads(at), "{at}");
+        }
+        let kb: &dyn FilesReader = &Reader::nobody();
+        assert!(!kb.reads(import));
+        assert!(kb.reads("candle/zend/src/lib.rs"));
+        let kb: &dyn FilesReader = &john();
+        assert!(kb.reads(import));
     }
 
     /// **Nobody reads no journal; a guest reads only theirs.**

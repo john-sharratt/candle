@@ -663,9 +663,22 @@ impl Substrate {
         }
     }
 
+    /// Choose `target`'s knowledge base only from the files `reader` reads,
+    /// replacing the reader it had.
+    pub fn set_files_reader(&mut self, target: TimelineId, reader: Arc<dyn FilesReader>) {
+        self.files_readers.insert(target, reader);
+    }
+
+    /// Who `target`'s knowledge base is chosen for; `None` when no reader was
+    /// installed, and then nothing is chosen for it.
+    pub fn files_reader(&self, target: TimelineId) -> Option<Arc<dyn FilesReader>> {
+        self.files_readers.get(&target).cloned()
+    }
+
     /// Forget every scope `target` was given — it is going away.
     pub fn clear_retrieval_scope(&mut self, target: TimelineId) {
         self.retrieval_scopes.remove(&target);
+        self.files_readers.remove(&target);
         if let Some(scoped) = self.scope_digests.remove(&target) {
             for group in scoped.keys().copied().collect::<Vec<_>>() {
                 self.group_content_changed(group);

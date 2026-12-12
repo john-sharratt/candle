@@ -191,6 +191,14 @@ impl ConversationEngine {
             .update(|s| s.set_retrieval_scope(target, group, Arc::clone(&allowed)));
     }
 
+    /// Choose `target`'s knowledge base only from the files `reader` reads
+    /// (`files::reader`). Set before every turn; a target with none is chosen
+    /// nothing.
+    pub fn set_files_reader(&self, target: TimelineId, reader: Arc<dyn FilesReader>) {
+        self.conversation
+            .update(|s| s.set_files_reader(target, Arc::clone(&reader)));
+    }
+
     /// Forget every scope `target` was given.
     pub fn clear_retrieval_scope(&self, target: TimelineId) {
         self.conversation

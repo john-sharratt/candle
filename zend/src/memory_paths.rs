@@ -1,8 +1,11 @@
 //! Where the memory's files sit in the `journals` repository, as zend's
 //! ingest and retrieval read them (`docs/memory_backbone.md` §3.1): a group's
 //! journals under `groups/<group>/…`, a person's own file under
-//! `persons/<person>/…`, and each conversation's journal under its group's
-//! `conversations` section.
+//! `persons/<person>/…`, each conversation's journal under its group's
+//! `conversations` section, and the household's own files — its memories
+//! (`memories/`, `docs/memories.md`) and the conversations imported from
+//! elsewhere (`imports/`, `docs/memories.md` §6) — read as the [`HOUSEHOLD`]
+//! group's journals are.
 //!
 //! Paths here are repository-relative: what a branch walk lists for the
 //! memory's repository.
@@ -41,6 +44,14 @@ pub fn memory_repo() -> &'static str {
 /// The section every conversation's journal sits under.
 const CONVERSATIONS: &str = "conversations";
 
+/// The household's group (`groups/zen/group.yaml`: John, Yen and their
+/// family): whose the memories and the imported conversations are.
+pub const HOUSEHOLD: &str = "zen";
+
+/// The folders of the memory that hold the household's own files, beside the
+/// journals (`docs/memory_backbone.md` §3.1).
+const HOUSEHOLD_FOLDERS: [&str; 2] = ["memories", "imports"];
+
 /// Whose a file of the memory is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Owner<'a> {
@@ -65,6 +76,7 @@ pub fn owner(path: &str) -> Owner<'_> {
     match (parts.next(), parts.next(), parts.next()) {
         (Some("groups"), Some(group), Some(_)) => Owner::Group(group),
         (Some("persons"), Some(person), Some(_)) => Owner::Person(person),
+        (Some(top), Some(_), _) if HOUSEHOLD_FOLDERS.contains(&top) => Owner::Group(HOUSEHOLD),
         _ => Owner::Repository,
     }
 }
@@ -104,6 +116,24 @@ mod tests {
             Owner::Repository,
             "a bare folder name holds nothing"
         );
+    }
+
+    /// **The memories and the imported conversations are the household's**,
+    /// their folders' listings too: no one outside its group reads them.
+    #[test]
+    fn the_memories_and_imports_are_the_households() {
+        let household = Owner::Group(HOUSEHOLD);
+        assert_eq!(
+            owner("imports/claude-ai/2026-05-04-1037-pump.md"),
+            household
+        );
+        assert_eq!(owner("imports/claude-ai/"), household);
+        assert_eq!(owner("imports/README.md"), household);
+        assert_eq!(owner("imports/"), household);
+        assert_eq!(owner("memories/people/ben.md"), household);
+        assert_eq!(owner("memories/profile/profile.md"), household);
+        assert_eq!(owner("imports"), Owner::Repository, "a bare name");
+        assert_eq!(owner("importsx/a.md"), Owner::Repository);
     }
 
     /// **The memory is one repository**: until the session names it, the one

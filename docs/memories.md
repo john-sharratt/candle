@@ -183,3 +183,8 @@ sets a journal out: `imports/claude-ai/` is claude.ai's export of 2026-11-29,
 (`docs/journal_markdown.md` §6), which places each in its group's
 `conversations/`. Until then npcd's `household` layer holds them (§5), so Zen
 recalls what those conversations established.
+
+**They are the household's.** zend's ingest reads them, and the memories, into
+its knowledge base, and a conversation is shown them only when its person is in
+the household's group, `zen` (`docs/zen_memory_and_guides.md` D2): never a
+guest, a person of another group only, or a conversation nobody signed in to.

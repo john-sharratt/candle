@@ -191,7 +191,8 @@ impl RetrievalScope {
     }
 
     /// `target`'s scope from its files and the reader of `conv_id`, set on the
-    /// engine for each scoped group.
+    /// engine for each scoped group, and that reader set as whom its knowledge
+    /// base is chosen for.
     pub fn apply(
         &self,
         engine: &ConversationEngine,
@@ -202,8 +203,12 @@ impl RetrievalScope {
         let index = self.current(Instant::now(), |generation| {
             IngestIndex::read(engine, generation)
         });
-        let scope = self.scope_of(&index, files, &self.reader_of(conv_id));
+        let reader = self.reader_of(conv_id);
+        let scope = self.scope_of(&index, files, &reader);
         let e = engine;
+        // The knowledge base the first reading chooses for it holds only the
+        // files its reader reads (`candle_conversation::files::reader`).
+        e.set_files_reader(target, Arc::new(reader));
         if let Some(group) = self.files_group {
             e.set_retrieval_scope(target, group, scope.files);
         }

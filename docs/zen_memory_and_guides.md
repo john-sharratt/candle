@@ -209,9 +209,20 @@ quoted in Phase 8's report.
 - **The filter**, applied in `scope_of` to every route — `in_files`,
   `in_folders`, the derived layers and the drawn groups: a `journals/` key is in
   scope only when its path is `journals/groups/<g>/…` for a group the person
-  reads, or `journals/persons/<slug>/…` for that person. The groups a person
+  reads, or `journals/persons/<slug>/…` for that person. The household's own
+  files beside the journals — `journals/memories/…` and the conversations
+  imported from elsewhere, `journals/imports/…` (`docs/memories.md` §6), their
+  folders' listings included — are the household group's, `zen`
+  (`memory_paths::HOUSEHOLD`), and read as its journals are. The groups a person
   reads come from the memory tree's group membership (`journals` crate, the same
   check the MCP memory tools make), looked up from the in-memory tree.
+- **The knowledge base.** A question's first reading chooses the knowledge base
+  through the three phases (`docs/provenance_selection_v2.md` §9.10), over
+  sections, not over the scoped units above, so the same reader is installed on
+  the conversation beside its scope before every turn
+  (`ConversationEngine::set_files_reader`) and the pool holds only the files it
+  reads (`Conversation::choose_files`). A conversation with no reader installed
+  is chosen nothing.
 - **The cache.** `ScopeKey` gains the reader, so two people never share a scope;
   both caches keep their 16 entries.
 - **Exemplars.** A use-exemplar is sealed under its unit as now; Phase 1 asserts

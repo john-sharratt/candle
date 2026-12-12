@@ -14,7 +14,9 @@
 //! knowledge base's content alone — no calibration question is locked beside
 //! it (`docs/calibration_ranking.md` §8: they cost phase 1 more than half its
 //! top-10 hits) — and the placed files' sections handed to the target's files
-//! set.
+//! set. Only the files the target's reader reads are pooled
+//! (`files::reader`): the memory's journals are their groups' and people's, and
+//! a target no reader was installed for is chosen nothing.
 
 use std::borrow::Borrow;
 use std::collections::BTreeSet;
@@ -24,7 +26,7 @@ use super::dials::Dials;
 use super::place::file_sections;
 use super::run::{Asked, CalibrationEntries, Captured, PhaseLaunches, SelectionTimings};
 use crate::files::names::chunk_name;
-use crate::files::{mandatory_records, FileKey, FileRecord, SectionKey};
+use crate::files::{mandatory_records, FileKey, FileRecord, FilesReader, SectionKey};
 use crate::projection::files_kinds::kind_records;
 use crate::projection::{Conversation, GroupId, GroupSchema, Schema, TimelineId};
 use crate::provenance::sig_v2::lock_score::THETA;
@@ -63,7 +65,16 @@ impl Conversation {
             .collect();
         let mut timings = SelectionTimings::default();
         let t = Instant::now();
-        let pool = self.kb_pool(None);
+        let mut pool = self.kb_pool(None);
+        let reader = self.read().files_reader(target);
+        if reader.is_none() {
+            tracing::warn!(
+                target: "candle_conversation::files",
+                target_timeline = target.raw(),
+                "no reader was installed for this conversation: its knowledge base is chosen empty"
+            );
+        }
+        pool.retain_files(|path| readable(reader.as_deref(), path));
         timings.pool_ms = t.elapsed().as_secs_f64() * 1e3;
         let files = match (kinds.is_empty(), pool.turns.is_empty()) {
             (false, false) => {
@@ -123,6 +134,13 @@ impl Conversation {
             timings,
         })
     }
+}
+
+/// Whether a conversation whose reader is `reader` may be shown the file at
+/// `path`: never when no reader was installed, so a reader left out fails
+/// closed (`files::reader`).
+pub fn readable(reader: Option<&dyn FilesReader>, path: &str) -> bool {
+    reader.is_some_and(|r| r.reads(path))
 }
 
 /// One chosen section: its key, its file and the kind that holds it.
@@ -201,6 +219,26 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    /// Reads every path but those under `journals/`.
+    #[derive(Debug)]
+    struct NoJournals;
+
+    impl FilesReader for NoJournals {
+        fn reads(&self, path: &str) -> bool {
+            !path.starts_with("journals/")
+        }
+    }
+
+    /// **A conversation is shown only what its reader reads, and nothing
+    /// without one.**
+    #[test]
+    fn a_conversation_is_shown_only_what_its_reader_reads() {
+        let r = NoJournals;
+        assert!(readable(Some(&r), "candle/zend/src/lib.rs"));
+        assert!(!readable(Some(&r), "journals/imports/claude-ai/a.md"));
+        assert!(!readable(None, "candle/zend/src/lib.rs"));
     }
 
     /// **Placed files hand their sections in placing order**: b's two

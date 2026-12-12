@@ -283,6 +283,21 @@ pub struct KbPool {
     pub section_types: Vec<u32>,
 }
 
+impl KbPool {
+    /// Keep only the sections of the files `keep` takes, by their path.
+    pub fn retain_files(&mut self, keep: impl Fn(&str) -> bool) {
+        let kept: Vec<bool> = self.paths.iter().map(|p| keep(p)).collect();
+        let mut at = kept.iter();
+        self.turns.retain(|_| *at.next().unwrap_or(&false));
+        let mut at = kept.iter();
+        self.names.retain(|_| *at.next().unwrap_or(&false));
+        let mut at = kept.iter();
+        self.section_types.retain(|_| *at.next().unwrap_or(&false));
+        let mut at = kept.iter();
+        self.paths.retain(|_| *at.next().unwrap_or(&false));
+    }
+}
+
 /// Each of `paths`' type under `declared`, an index into its types, or
 /// [`UNTYPED`] — every path when none are declared.
 pub fn path_types(paths: &[String], declared: Option<&TypeShares>) -> Vec<u32> {
@@ -697,6 +712,8 @@ impl Conversation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::persistence::streams::StreamId;
+    use crate::provenance::sig_v2::fixtures::{record, window};
 
     /// **Questions go in launches of as many as fit**: rows 40, 50, 30 and
     /// 70 under a limit of 100 are [0, 1], [2, 3]; one alone past the limit
@@ -718,6 +735,39 @@ mod tests {
         assert_eq!(groups(&read_by, &[2, 2, 2], 1, 1), vec![0..1, 1..2, 2..3]);
         assert_eq!(groups(&read_by, &[2, 2, 2], 2, 12), vec![0..1, 1..2, 2..3]);
         assert!(groups(&[], &[], 1, 12).is_empty());
+    }
+
+    /// **A pool keeps only the files its reader takes**, every one of a
+    /// file's sections with its name and type, in pool order.
+    #[test]
+    fn a_pool_keeps_only_the_files_its_reader_takes() {
+        let turn = |sid: u64| HeldLockTurn {
+            sid: StreamId(sid),
+            window: window(&[record(sid as u8)]),
+        };
+        let mut pool = KbPool {
+            turns: vec![turn(1), turn(2), turn(3), turn(4)],
+            paths: [
+                "candle/a.rs",
+                "journals/groups/zen/n.yaml",
+                "candle/a.rs",
+                "journals/imports/claude-ai/c.md",
+            ]
+            .map(String::from)
+            .to_vec(),
+            names: ["a1", "n1", "a2", "c1"].map(String::from).to_vec(),
+            types: vec![150],
+            section_types: vec![UNTYPED, 0, UNTYPED, 0],
+        };
+        pool.retain_files(|p| !p.starts_with("journals/"));
+        assert_eq!(
+            pool.turns.iter().map(|t| t.sid.0).collect::<Vec<_>>(),
+            vec![1, 3]
+        );
+        assert_eq!(pool.paths, vec!["candle/a.rs", "candle/a.rs"]);
+        assert_eq!(pool.names, vec!["a1", "a2"]);
+        assert_eq!(pool.section_types, vec![UNTYPED, UNTYPED]);
+        assert_eq!(pool.types, vec![150]);
     }
 
     /// **A path's type is the first declared type it matches**: a journal

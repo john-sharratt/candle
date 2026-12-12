@@ -76,7 +76,7 @@ use std::sync::Arc;
 use crate::conversation::{
     is_shared_stream_name, window_sealed_tokens, SHARED_SECTION_NAME_PREFIX,
 };
-use crate::files::{FileRecord, FilesSet, MandatoryFiles, SectionKey};
+use crate::files::{FileRecord, FilesReader, FilesSet, MandatoryFiles, SectionKey};
 use crate::index_pages::{self, StoredPages};
 use crate::normalization::Phase;
 use crate::persistence::blob::{retired_blob, BlobKey};
@@ -333,6 +333,12 @@ pub struct Substrate {
     /// it ([`Self::scoped_timelines_for_group`]). In-memory only and derived:
     /// the embedder sets it before each turn from the target's own files.
     retrieval_scopes: PMap<TimelineId, PMap<GroupId, Arc<HashSet<TimelineId>>>>,
+
+    /// Per target, who its knowledge base is chosen for
+    /// ([`Self::set_files_reader`]): the files it may be shown. In-memory only;
+    /// the embedder sets it before each turn, and a target with none is chosen
+    /// nothing.
+    files_readers: PMap<TimelineId, Arc<dyn FilesReader>>,
 
     /// A digest of each scope in [`Self::retrieval_scopes`], taken when it is
     /// set: two targets whose scopes of a group name the same conversations
