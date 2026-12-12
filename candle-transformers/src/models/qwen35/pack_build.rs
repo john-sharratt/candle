@@ -32,13 +32,14 @@ use crate::models::layer_stream::descriptor::{LayerTensor, Projection};
 use crate::models::layer_stream::pack::{header_for, section_len, PackWriter};
 use crate::models::model_pack::build::{write_pack, PackBuild, Section, TokenizerSource};
 use crate::models::model_pack::compose::{checkpoint_bytes, Composition, MappedSource};
-use crate::models::model_pack::experts::qwen_expert_blocks;
+use crate::models::model_pack::draft_head::fold_draft_head;
+use crate::models::model_pack::experts::{qwen_expert_blocks, ExpertNames};
 use crate::models::model_pack::family::{cuda_of, expert_section};
 use crate::models::model_pack::provenance::Provenance;
-use crate::models::model_pack::request::PackRequest;
+use crate::models::model_pack::request::{PackRequest, MTP_ROLE, OVERRIDE_ROLE};
 use crate::models::quantized_matmul::WeightResidency;
 use crate::models::repack_fingerprint::pair_fingerprint;
-use candle::quantized::gguf_file::{Content, Value};
+use candle::quantized::gguf_file::Content;
 use candle::quantized::{GgmlDType, Int8Mode};
 use candle::{Device, Result};
 use std::collections::HashSet;
@@ -98,7 +99,7 @@ pub(crate) fn build_qwen35(
     let arch = detect_arch(&primary.content);
     let cfg = Qwen35Config::from_gguf_metadata(&arch, &primary.content.metadata)?;
     let role_of = |role: &str| request.sources.iter().position(|s| s.role == role);
-    let mtp = role_of("mtp");
+    let mtp = role_of(MTP_ROLE);
     let donor = role_of("gate-donor");
     let override_specs: Vec<(usize, TensorOverride)> = request
         .sources
@@ -106,7 +107,7 @@ pub(crate) fn build_qwen35(
         .enumerate()
         .filter_map(|(i, s)| {
             s.role
-                .strip_prefix("override:")
+                .strip_prefix(OVERRIDE_ROLE)
                 .map(|t| (i, TensorOverride::new(t, &sources[i].path)))
         })
         .collect();
@@ -150,28 +151,13 @@ pub(crate) fn build_qwen35(
 
     let mut composition = Composition::from_checkpoint(sources, &|n| !leaves.contains(n));
     if let Some(m) = mtp {
+        // The head's experts ride in the GGUF part with the rest of its block:
+        // this lineage's loader reads the head as a sidecar block, not as a
+        // layer of the expert grid.
+        fold_draft_head(&mut composition, sources, m, &arch, cfg.num_layers, &|_| {
+            true
+        })?;
         let side = &sources[m].content;
-        let n = Qwen35Config::mtp_layers_in(&side.metadata, &arch);
-        if n == 0 {
-            candle::bail!(
-                "model pack: the MTP sidecar declares no {arch}.nextn_predict_layers, so it \
-                 carries no draft head"
-            );
-        }
-        let mut head: Vec<&String> = side
-            .tensor_infos
-            .keys()
-            .filter(|k| {
-                k.strip_prefix("blk.")
-                    .and_then(|r| r.split_once('.'))
-                    .and_then(|(idx, _)| idx.parse::<usize>().ok())
-                    .is_some_and(|li| li >= cfg.num_layers)
-            })
-            .collect();
-        head.sort();
-        for name in head {
-            composition.take(sources, m, name)?;
-        }
         // The embedding table is read from whichever copy is wider — the
         // loader's `EmbeddingTable::widest_host_mapped` rule.
         let embed = "token_embd.weight";
@@ -183,16 +169,6 @@ pub(crate) fn build_qwen35(
                 composition.take(sources, m, embed)?;
             }
         }
-        // The embedded convention: the head counts in `block_count`, and
-        // `nextn_predict_layers` says how much of it is head.
-        composition.set_metadata(
-            &format!("{arch}.nextn_predict_layers"),
-            Value::U32(n as u32),
-        );
-        composition.set_metadata(
-            &format!("{arch}.block_count"),
-            Value::U32((cfg.num_layers + n) as u32),
-        );
     }
     if let Some(d) = donor {
         for name in donor_names.iter().filter(|n| !leaves.contains(*n)) {
@@ -209,7 +185,9 @@ pub(crate) fn build_qwen35(
     let experts = if expert_layers.is_empty() {
         None
     } else {
-        Some(expert_section(primary, &expert_layers, mode, cuda)?.0)
+        let layers: Vec<(usize, ExpertNames)> =
+            expert_layers.iter().map(|l| (0, l.clone())).collect();
+        Some(expert_section(sources, &layers, mode, cuda)?.0)
     };
     let layers = if dense {
         Some(layer_section(

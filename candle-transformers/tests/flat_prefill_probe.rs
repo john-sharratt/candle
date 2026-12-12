@@ -35,6 +35,7 @@ use candle::{Device, IndexOp, Result, Tensor};
 use candle_transformers::models::batched_inference::{
     BatchedConfig, BatchedInferenceSession, ManagedBatchedModel,
 };
+use candle_transformers::models::model_pack::TOKENIZER_FILE;
 use candle_transformers::models::quantized_qwen38_moe::{
     prepared_engine_pack, TOKENIZER_REPO, TOKENIZER_REV,
 };
@@ -47,29 +48,33 @@ use rand::{rngs::StdRng, Rng, SeedableRng};
 const IM_END: u32 = 248_046;
 const ENDOFTEXT: u32 = 248_044;
 
-/// `tokenizer.json` of `repo` at `rev`, through the hub cache.
-fn tokenizer_path(repo: &str, rev: &str) -> Result<PathBuf> {
+/// The `tokenizers` file at `file` of `repo` at `rev`, through the hub cache.
+fn tokenizer_path(repo: &str, rev: &str, file: &str) -> Result<PathBuf> {
     let repo = Repo::with_revision(repo.to_string(), RepoType::Model, rev.to_string());
     Api::new()
         .map_err(|e| candle::Error::Msg(format!("hf api: {e}")))?
         .repo(repo)
-        .get("tokenizer.json")
-        .map_err(|e| candle::Error::Msg(format!("fetch tokenizer.json: {e}")))
+        .get(file)
+        .map_err(|e| candle::Error::Msg(format!("fetch {file}: {e}")))
 }
 
 /// The checkpoint's own tokenizer, from the same repo + pinned revision the
 /// engine's tests use.
 fn tokenizer() -> Result<tokenizers::Tokenizer> {
-    tokenizers::Tokenizer::from_file(tokenizer_path(TOKENIZER_REPO, TOKENIZER_REV)?)
-        .map_err(|e| candle::Error::Msg(format!("load tokenizer: {e}")))
+    tokenizers::Tokenizer::from_file(tokenizer_path(
+        TOKENIZER_REPO,
+        TOKENIZER_REV,
+        TOKENIZER_FILE,
+    )?)
+    .map_err(|e| candle::Error::Msg(format!("load tokenizer: {e}")))
 }
 
 /// This card's engine at the mode the card picks, from its model pack — which
 /// is resolved, or built from an artifact already prepared, but never prepared
 /// here (`prepared_engine_pack`).
 fn engine(device: &Device) -> Result<Qwen4ExpGpu> {
-    let tokenizer_json = |repo: &str, rev: &str| -> Result<String> {
-        let p = tokenizer_path(repo, rev)?;
+    let tokenizer_json = |repo: &str, rev: &str, file: &str| -> Result<String> {
+        let p = tokenizer_path(repo, rev, file)?;
         std::fs::read_to_string(&p).map_err(|e| candle::Error::Msg(format!("read {p:?}: {e}")))
     };
     let pack = prepared_engine_pack(device, Some(Int8Mode::auto(device)), &tokenizer_json)?;

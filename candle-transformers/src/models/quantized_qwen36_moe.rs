@@ -20,7 +20,7 @@ use crate::models::batch_test::utils::{TestConfig, TestMode};
 #[cfg(all(feature = "cuda", any(test, feature = "ruler-bench")))]
 use crate::models::batched_inference::InferenceMode;
 use crate::models::draft_ladder::QWEN36_35B_A3B_DRAFT;
-use crate::models::model_pack::{PinnedFile, PinnedPack, PinnedTokenizer};
+use crate::models::model_pack::{PinnedFile, PinnedPack, PinnedTokenizer, TOKENIZER_FILE};
 use crate::models::qwen_vision::VISION_VERBATIM;
 
 use super::qwen35::{load_hybrid_pack, HybridBatched};
@@ -63,6 +63,7 @@ pub const QWEN36_VISION: PinnedPack = PinnedPack {
     tokenizer: PinnedTokenizer::Json {
         repo: TOKENIZER_REPO,
         rev: TOKENIZER_REV,
+        file: TOKENIZER_FILE,
     },
     verbatim: VISION_VERBATIM,
 };

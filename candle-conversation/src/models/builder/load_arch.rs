@@ -4,15 +4,17 @@
 //! The builder refuses settings its architecture cannot honour before anything is
 //! read, so a model is never loaded only to ignore what it was asked: a selection
 //! budget for an architecture that does not select, a RoPE preset from another
-//! lineage, or a tensor taken from another checkpoint on an architecture whose pack
-//! build does not read one. Every architecture loads through its own loader, and
+//! lineage, a tensor taken from another checkpoint on an architecture whose pack
+//! build does not read one, or a draft head for an engine that drafts from none. Every architecture loads through its own loader, and
 //! the loaded model reports the int8 mode it was loaded in rather than re-deriving
 //! it, since free memory read after the load would differ. Adapters load after the
 //! base weights, in the width the stack computes in.
 
 use super::*;
+use crate::models::pack_source::pack_family;
 use candle::DeviceLocation;
 use candle_transformers::models::expert_lre::set_guest_block_bytes;
+use candle_transformers::models::model_pack::PackFamily;
 
 /// A model [`ModelBuilder::load_model`] loaded, with the int8 mode it was
 /// loaded in — the value a report on the model names, never re-derived.
@@ -112,13 +114,13 @@ impl ModelBuilder {
     /// Refuse a setting this spec's architecture cannot honour — before anything
     /// is read, so a model is never loaded only to ignore what it was asked.
     pub(super) fn refuse_unsupported_settings(&self) -> crate::Result<()> {
-        // **Only the qwen35 pack build reads a tensor from another checkpoint.** A spec naming
-        // one for any other arch would load the primary's own copy and serve a model nobody
-        // asked for under this spec's name, so it is refused rather than served.
+        // **Only the qwen35 and routed pack builds read a tensor from another checkpoint.** A
+        // spec naming one for any other arch would load the primary's own copy and serve a
+        // model nobody asked for under this spec's name, so it is refused rather than served.
         if !self.spec.tensor_overrides.is_empty()
             && !matches!(
-                self.spec.arch,
-                ModelArch::Qwen35Hybrid | ModelArch::Qwen35Dense
+                pack_family(self.spec.arch),
+                PackFamily::Qwen35 | PackFamily::Routed
             )
         {
             return Err(ConversationError::Other(format!(
@@ -126,6 +128,19 @@ impl ModelBuilder {
                 self.spec.arch,
                 self.spec.tensor_overrides.len()
             )));
+        }
+        // **Only an engine that drafts from a head takes one.** Any other would fold the
+        // sidecar into its pack and never run it.
+        if let Some((repo, _, file)) = &self.spec.draft_head {
+            if !matches!(
+                self.spec.arch,
+                ModelArch::Qwen4Exp | ModelArch::Qwen35Hybrid | ModelArch::Qwen35Dense
+            ) {
+                return Err(ConversationError::Other(format!(
+                    "{:?} drafts from no head, and this spec names {repo}/{file} as one",
+                    self.spec.arch
+                )));
+            }
         }
         // **Only a selecting architecture takes a selection budget.** Any other
         // would load, ignore it, and report a dense control that was never run.

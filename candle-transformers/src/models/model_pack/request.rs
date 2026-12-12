@@ -81,6 +81,14 @@ impl SourceRef {
     }
 }
 
+/// Where a hub repo keeps its `tokenizers` file: at its root, under this name.
+pub const TOKENIZER_FILE: &str = "tokenizer.json";
+
+/// The role of a draft head published as its own file (`model_pack::draft_head`).
+pub const MTP_ROLE: &str = "mtp";
+/// The prefix of a tensor override's role: `override:<tensor>`.
+pub const OVERRIDE_ROLE: &str = "override:";
+
 /// A model, as a caller asks for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackRequest {
@@ -89,6 +97,12 @@ pub struct PackRequest {
     pub sources: Vec<SourceRef>,
     pub tokenizer_repo: String,
     pub tokenizer_rev: String,
+    /// The tokenizer's path within its repo at that revision —
+    /// [`TOKENIZER_FILE`] where the repo follows the hub's convention. A repo
+    /// whose native tokenizer is another format publishes its `tokenizer.json`
+    /// elsewhere (Qwen4's under `tokenizer-compat/`). Not recorded in the pack:
+    /// a preset fixes one file per `(repo, rev)`, so the pair still names it.
+    pub tokenizer_file: String,
     /// The numeric mode the pack's sections are built for — or `None` for the
     /// one [`Int8Mode::auto_sized`] picks for this checkpoint on the device that
     /// loads it ([`Self::mode_for`]).
@@ -118,8 +132,16 @@ impl PackRequest {
             sources: vec![SourceRef::checkpoint(repo, rev, file)],
             tokenizer_repo: tokenizer_repo.into(),
             tokenizer_rev: tokenizer_rev.into(),
+            tokenizer_file: TOKENIZER_FILE.into(),
             int8_mode,
         }
+    }
+
+    /// This request with its tokenizer read from `file` within the tokenizer's
+    /// repo, rather than the conventional [`TOKENIZER_FILE`] at its root.
+    pub fn with_tokenizer_file(mut self, file: &str) -> Self {
+        self.tokenizer_file = file.into();
+        self
     }
 
     /// This request with another source file completing the checkpoint —
@@ -235,11 +257,36 @@ mod tests {
             )],
             tokenizer_repo: "Qwen/Qwen3-30B-A3B".into(),
             tokenizer_rev: "main".into(),
+            tokenizer_file: TOKENIZER_FILE.into(),
             int8_mode: Some(Int8Mode::Performance),
         }
     }
 
     const PERF: Int8Mode = Int8Mode::Performance;
+
+    /// A request reads `tokenizer.json` at the tokenizer repo's root unless it
+    /// names another file, and naming one changes nothing else about it.
+    #[test]
+    fn a_request_reads_the_root_tokenizer_unless_it_names_another() {
+        let plain = PackRequest::of(
+            PackFamily::Plain,
+            ("o/m", "r", "m.gguf"),
+            ("o/t", "t"),
+            None,
+        );
+        assert_eq!(plain.tokenizer_file, "tokenizer.json");
+        let compat = plain
+            .clone()
+            .with_tokenizer_file("tokenizer-compat/tokenizer.json");
+        assert_eq!(compat.tokenizer_file, "tokenizer-compat/tokenizer.json");
+        assert_eq!(
+            PackRequest {
+                tokenizer_file: plain.tokenizer_file.clone(),
+                ..compat
+            },
+            plain
+        );
+    }
 
     #[test]
     fn a_pack_is_named_for_its_checkpoint_and_mode() {

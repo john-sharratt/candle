@@ -40,6 +40,7 @@ mod tests {
         tokenizer: PinnedTokenizer::Json {
             repo: "org/model",
             rev: "fedcba9876543210fedcba9876543210fedcba98",
+            file: "tokenizer.json",
         },
         verbatim: VISION_VERBATIM,
     };

@@ -73,11 +73,7 @@ impl Qwen4ExpBatched {
         // The card's total VRAM picks its place between the swept cards, read
         // once: a context bind per step would cost the decode loop.
         let (_, total) = model.device.mem_get_info()?;
-        let draft = DraftTable::new(blend(
-            &flash_next_sweep::CARD_24GB,
-            &flash_next_sweep::CARD_72GB,
-            (total / (1 << 20)) as u64,
-        ));
+        let draft = DraftTable::new(model.release.draft_ceilings((total / (1 << 20)) as u64));
         let mut built = Self {
             model,
             draft,

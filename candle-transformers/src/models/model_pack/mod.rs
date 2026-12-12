@@ -24,6 +24,7 @@ pub mod build;
 pub mod cache;
 pub mod compose;
 pub mod digest;
+pub mod draft_head;
 #[cfg(feature = "cuda")]
 pub mod experts;
 #[cfg(feature = "cuda")]
@@ -39,6 +40,8 @@ pub mod provenance;
 pub mod request;
 #[cfg(feature = "cuda")]
 pub mod resolve;
+#[cfg(feature = "cuda")]
+pub mod routed_build;
 pub mod twins;
 
 pub use cache::cache_root;
@@ -49,6 +52,6 @@ pub use local::{local_label, local_rev, LocalFetch};
 pub use open::{ModelPack, SectionRef};
 pub use pinned::{PinnedFile, PinnedPack, PinnedTokenizer};
 pub use provenance::SourceRecord;
-pub use request::{PackFamily, PackRequest, SourceRef};
+pub use request::{PackFamily, PackRequest, SourceRef, MTP_ROLE, OVERRIDE_ROLE, TOKENIZER_FILE};
 #[cfg(feature = "cuda")]
 pub use resolve::{existing_pack, model_pack, Fetched, SourceFetch};

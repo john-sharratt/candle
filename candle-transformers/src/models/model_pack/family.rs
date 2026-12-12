@@ -2,10 +2,11 @@
 
 use super::build::{write_pack, PackBuild, Section, TokenizerSource};
 use super::compose::{checkpoint_bytes, Composition, MappedSource};
-use super::experts::{expert_refs, latent_expert_blocks, qwen_expert_blocks, ExpertNames};
+use super::experts::{expert_refs, ExpertNames};
 use super::open::ModelPack;
 use super::provenance::Provenance;
 use super::request::{PackFamily, PackRequest};
+use super::routed_build::build_routed;
 use super::twins::{check_twins, twin_tensors};
 use crate::models::expert_lre::pack::section_len;
 use crate::models::expert_lre::section::{
@@ -29,21 +30,43 @@ pub(crate) fn cuda_of(device: &Device) -> Result<&CudaDevice> {
     }
 }
 
-/// The expert section of `layers` in `source`, and the tensor names it takes
-/// out of the GGUF part.
+/// The expert section of `layers`, each `(source, names)` read from
+/// `sources[source]`, and the tensor names it takes out of the GGUF part.
+///
+/// The layers of one checkpoint all name the same source; a draft head
+/// published apart names its sidecar for the head's block. Every layer must
+/// hold the same number of experts, whichever file it comes from — the section
+/// is one grid.
 pub(crate) fn expert_section<'a>(
-    source: &'a MappedSource,
-    layers: &[ExpertNames],
+    sources: &'a [MappedSource],
+    layers: &[(usize, ExpertNames)],
     mode: Int8Mode,
     cuda: &'a CudaDevice,
 ) -> Result<(Section<'a>, HashSet<String>)> {
-    let (refs, _) = expert_refs(&source.content, layers)?;
-    let blocks: Vec<u32> = layers.iter().map(|l| l.block).collect();
+    let mut refs = Vec::with_capacity(layers.len());
+    let mut mmaps: Vec<&'a [u8]> = Vec::with_capacity(layers.len());
+    let mut n_expert = None;
+    for (source, names) in layers {
+        let src = &sources[*source];
+        let (mut r, n) = expert_refs(&src.content, std::slice::from_ref(names))?;
+        match n_expert {
+            None => n_expert = Some(n),
+            Some(m) if m != n => candle::bail!(
+                "model pack: block {} of {} holds {n} experts where earlier blocks hold {m}",
+                names.block,
+                src.path.display()
+            ),
+            Some(_) => {}
+        }
+        refs.append(&mut r);
+        mmaps.push(&src.mmap[..]);
+    }
+    let blocks: Vec<u32> = layers.iter().map(|(_, l)| l.block).collect();
     let header = section_header(&refs, &blocks, mode, cuda)?;
     let len = section_len(&header);
     let names: HashSet<String> = layers
         .iter()
-        .flat_map(|l| l.all().map(str::to_string))
+        .flat_map(|(_, l)| l.all().map(str::to_string))
         .collect();
     let total = header.total_experts();
     let write = Box::new(move |w: &mut dyn Write| -> Result<u64> {
@@ -60,7 +83,7 @@ pub(crate) fn expert_section<'a>(
                 );
             }
         };
-        write_section(w, header, &source.mmap, &refs, mode, cuda, Some(&progress))
+        write_section(w, header, &mmaps, &refs, mode, cuda, Some(&progress))
     });
     Ok((Section { len, write }, names))
 }
@@ -102,34 +125,7 @@ pub(crate) fn build_pack(
             Ok(out)
         }
         PackFamily::Routed | PackFamily::Latent(_) => {
-            let cuda = cuda_of(device)?;
-            let layers = match request.family {
-                PackFamily::Latent(arch) => latent_expert_blocks(&sources[0].content, arch),
-                _ => qwen_expert_blocks(&sources[0].content),
-            };
-            if layers.is_empty() {
-                candle::bail!(
-                    "model pack: {} carries no merged expert tensors — not a routed checkpoint",
-                    sources[0].path.display()
-                );
-            }
-            let (section, names) = expert_section(&sources[0], &layers, mode, cuda)?;
-            let out = dir.join(request.file_name(mode, None));
-            write_pack(
-                PackBuild {
-                    sources,
-                    provenance,
-                    composition: Composition::from_checkpoint(sources, &|n| !names.contains(n)),
-                    int8_mode: mode,
-                    narrow: None,
-                    checkpoint_bytes: checkpoint,
-                    tokenizer,
-                    experts: Some(section),
-                    layers: None,
-                },
-                &out,
-            )?;
-            Ok(out)
+            build_routed(request, mode, sources, provenance, tokenizer, device, dir)
         }
         PackFamily::Qwen35 => {
             build_qwen35(request, mode, sources, provenance, tokenizer, device, dir)

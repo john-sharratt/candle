@@ -50,9 +50,12 @@ pub struct QuantDeltaNetWeights {
     /// A list rather than one weight because stacking is a byte append over the
     /// GGUF block layout and so must precede the KO repack, which a loader
     /// applying a *per-tensor* narrowing schedule cannot do for tensors it
-    /// narrows differently. qwen4exp stacks all four; qwen35's streaming loader
-    /// keeps them apart because its schedule narrows `attn_qkv` alone and a
-    /// stacked weight takes one target. `stacked_proj::project_grouped` walks
+    /// narrows differently, or for parts stored in different formats. qwen4exp
+    /// stacks each run of one stored format (`stacked_proj::same_format_runs`:
+    /// all four on Flash-Next, `[qkv|z]` and `[β|α]` apart on Qwen4-35B's
+    /// Q4_K_M, where the first is Q6_K and the second BF16); qwen35's streaming
+    /// loader keeps them apart because its schedule narrows `attn_qkv` alone and
+    /// a stacked weight takes one target. `stacked_proj::project_grouped` walks
     /// the same code for either and the unstacked case pays nothing.
     pub proj: Vec<QMatMul>,
     /// `[hidden, value_dim]`.

@@ -8,9 +8,9 @@
 //
 //   Q8_0   — {f16 scale | 32×i8} per 32 elems, 34 bytes/block. The AntiLoop /
 //            Flash-Next table is 160 wide (5 blocks, 170 bytes/row).
-//   IQ4_NL — {f16 scale | 16 nibbles} per 32 elems, 18 bytes/block, each nibble
-//            indexing the fixed `kvalues_iq4nl` codebook. The Qwen4-35B table is
-//            128 wide (4 blocks, 72 bytes/row).
+//   Q5_0   — {f16 scale | u32 high-bits | 16 low-nibble bytes} per 32 elems, 22
+//            bytes/block. The Qwen4-35B Uncensored Q4_K_M table is 128 wide
+//            (4 blocks, 88 bytes/row).
 //
 // Both are one thread per output element, blockDim.x == n_elems (a multiple of
 // 32). The whole forward gathers 16 rows per token, so the launch is
@@ -23,14 +23,9 @@
 
 #define PLE_BLOCK_ELEMS 32
 #define PLE_Q8_BLOCK_BYTES 34
-#define PLE_IQ4NL_BLOCK_BYTES 18
+#define PLE_Q5_0_BLOCK_BYTES 22
 
-// ggml `kvalues_iq4nl`, verbatim: the IQ4_NL non-linear codebook (asymmetric,
-// -127..113). A nibble decodes to `d * kvalues[nibble]`.
-__constant__ int8_t ple_kvalues_iq4nl[16] = {
-    -127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113};
-
-// Row stride is `n_blocks * block_bytes`, always even (block_bytes 34/18 are
+// Row stride is `n_blocks * block_bytes`, always even (block_bytes 34/22 are
 // even), so every block's f16 scale load is 2-byte aligned off an aligned upload.
 extern "C" __global__ void ple_dequant_q8_kernel(
     const uint8_t* __restrict__ records, // [n_rows, n_elems/32 * 34]
@@ -52,11 +47,14 @@ extern "C" __global__ void ple_dequant_q8_kernel(
     out[(size_t)row * n_elems + t] = d * static_cast<float>(q);
 }
 
-// IQ4_NL split-half layout, mirroring ggml `dequantize_row_iq4_nl`: within a
-// 32-block, positions 0..15 take the low nibble of qs[p], positions 16..31 take
-// the high nibble of qs[p-16]. Each value is `d * kvalues_iq4nl[nibble]`.
-extern "C" __global__ void ple_dequant_iq4nl_kernel(
-    const uint8_t* __restrict__ records, // [n_rows, n_elems/32 * 18]
+// Q5_0, mirroring ggml `dequantize_row_q5_0`: per 32-block, an f16 scale `d`, a
+// u32 `qh` of one high (5th) bit per element, and 16 bytes `qs` of low nibbles
+// (two per byte). For output position p in a block, the low nibble is
+// `qs[p] & 0x0F` for p<16 and `qs[p-16] >> 4` for p>=16, the 5th bit is bit p of
+// `qh`, and the value is `(nibble | (bit<<4) - 16) * d`. `qh` sits at a 2-byte
+// (not 4-byte) offset, so it is read byte-wise.
+extern "C" __global__ void ple_dequant_q5_0_kernel(
+    const uint8_t* __restrict__ records, // [n_rows, n_elems/32 * 22]
     float* __restrict__ out,             // [n_rows, n_elems]
     int n_rows,
     int n_elems)
@@ -65,15 +63,19 @@ extern "C" __global__ void ple_dequant_iq4nl_kernel(
     const int t = threadIdx.x; // 0..n_elems-1 (blockDim.x == n_elems)
     if (row >= n_rows) return;
     const int n_blocks = n_elems / PLE_BLOCK_ELEMS;
-    const size_t row_bytes = (size_t)n_blocks * PLE_IQ4NL_BLOCK_BYTES;
+    const size_t row_bytes = (size_t)n_blocks * PLE_Q5_0_BLOCK_BYTES;
     const uint8_t* r = records + (size_t)row * row_bytes;
     const int blk = t >> 5; // t / 32
     const int p = t & 31;   // within-block position 0..31
-    const uint8_t* b = r + (size_t)blk * PLE_IQ4NL_BLOCK_BYTES;
+    const uint8_t* b = r + (size_t)blk * PLE_Q5_0_BLOCK_BYTES;
     const float d = __half2float(*reinterpret_cast<const __half*>(b));
-    const uint8_t* qs = b + 2;
-    const int nib = (p < 16) ? (qs[p] & 0x0F) : (qs[p - 16] >> 4);
-    out[(size_t)row * n_elems + t] = d * static_cast<float>(ple_kvalues_iq4nl[nib]);
+    const uint32_t qh = (uint32_t)b[2] | ((uint32_t)b[3] << 8) |
+                        ((uint32_t)b[4] << 16) | ((uint32_t)b[5] << 24);
+    const uint8_t* qs = b + 6;
+    const uint8_t lo = (p < 16) ? (qs[p] & 0x0F) : (qs[p - 16] >> 4);
+    const int32_t hi = (int32_t)((qh >> p) & 1u) << 4;
+    const int32_t q = ((int32_t)lo | hi) - 16;
+    out[(size_t)row * n_elems + t] = static_cast<float>(q) * d;
 }
 
 extern "C" void run_ple_dequant_q8(
@@ -88,7 +90,7 @@ extern "C" void run_ple_dequant_q8(
         records, out, n_rows, n_elems);
 }
 
-extern "C" void run_ple_dequant_iq4nl(
+extern "C" void run_ple_dequant_q5_0(
     const uint8_t* records,
     float* out,
     int n_rows,
@@ -96,6 +98,6 @@ extern "C" void run_ple_dequant_iq4nl(
     void* stream)
 {
     if (n_rows <= 0 || n_elems <= 0) return;
-    ple_dequant_iq4nl_kernel<<<n_rows, n_elems, 0, (cudaStream_t)stream>>>(
+    ple_dequant_q5_0_kernel<<<n_rows, n_elems, 0, (cudaStream_t)stream>>>(
         records, out, n_rows, n_elems);
 }

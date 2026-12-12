@@ -43,6 +43,7 @@
 
 use super::{ModelArch, ModelSpec, RopePreset};
 use crate::{config::SamplingConfig, models::DialectType};
+use candle_transformers::models::model_pack::TOKENIZER_FILE;
 use candle_transformers::models::quantized_qwen38_moe;
 
 const PROMPT: &str = "You are a helpful, accurate, and concise assistant.";
@@ -79,6 +80,7 @@ pub(super) fn qwen38_flash_next() -> ModelSpec {
         // base checkpoint to fall back to for tensors this one got wrong.
         gate_donor: None,
         tensor_overrides: Vec::new(),
+        draft_head: None,
         // No adapter ships with this model. An adapter is opt-in per
         // conversation; an empty list is what makes the base model the default.
         loras: Vec::new(),
@@ -94,6 +96,7 @@ pub(super) fn qwen38_flash_next() -> ModelSpec {
         // and this vocabulary is not Qwen3's (`<|im_end|>` is 248046 here).
         tokenizer_repo: quantized_qwen38_moe::TOKENIZER_REPO.into(),
         tokenizer_rev: quantized_qwen38_moe::TOKENIZER_REV.into(),
+        tokenizer_file: TOKENIZER_FILE.into(),
         default_system_prompt: PROMPT.into(),
         // `qwen4exp.context_length` in the engine artifact, and backed: the
         // depth gate runs 32K and 128K at the same bulk rate.

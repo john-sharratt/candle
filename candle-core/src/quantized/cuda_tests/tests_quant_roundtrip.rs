@@ -1142,79 +1142,8 @@ pub(super) fn quantize_direct_comparison() -> Result<()> {
     Ok(())
 }
 
-/// IQ4_NL device dequant, in every width, matches the CPU codec — the standalone kernel
-/// (`run_dequantize_iq4nl`) is exercised through all three of `dequantize`/`dequantize_f16`/
-/// `dequantize_bf16`. F32 is bit-exact (the codebook values are integers and `d` is the same
-/// f16, so the device arithmetic is the CPU's); F16/BF16 are that f32 result narrowed, so they
-/// match within the format's own rounding. This also pins that `dequantizes_to_bf16()` routes
-/// IQ4_NL through the fused narrow path rather than the F32-then-convert fallback.
-#[test]
-pub(super) fn iq4_nl_device_dequant_matches_cpu_in_every_width() -> Result<()> {
-    use crate::quantized::k_quants::{BlockIq4Nl, GgmlType};
-    use crate::quantized::QTensor;
-    let dev = CudaDevice::new(0)?;
-    let device = crate::Device::Cuda(dev.clone());
-
-    assert!(
-        GgmlDType::Iq4Nl.dequantizes_to_bf16(),
-        "IQ4_NL must take the fused narrow-dequant path"
-    );
-
-    let (nrows, ncols) = (64usize, 512usize);
-    let n = nrows * ncols;
-    let w: Vec<f32> = (0..n).map(|i| ((i % 251) as f32 - 125.0) * 0.019).collect();
-    let w_t = crate::Tensor::from_vec(w, (nrows, ncols), &device)?;
-    let iq4 = QTensor::quantize(&w_t, GgmlDType::Iq4Nl)?;
-    assert_eq!(iq4.dtype(), GgmlDType::Iq4Nl);
-
-    // CPU reference from the exact stored bytes — shares only the codebook with the device.
-    let bytes: Vec<u8> = iq4.data()?.to_vec();
-    let blocks = unsafe {
-        std::slice::from_raw_parts(
-            bytes.as_ptr() as *const BlockIq4Nl,
-            n / GgmlDType::Iq4Nl.block_size(),
-        )
-    };
-    let mut cpu = vec![0f32; n];
-    BlockIq4Nl::to_float(blocks, &mut cpu);
-
-    // F32: bit-exact.
-    let got_f32 = iq4.dequantize(&device)?.flatten_all()?.to_vec1::<f32>()?;
-    assert_eq!(got_f32.len(), n);
-    for (i, (g, c)) in got_f32.iter().zip(cpu.iter()).enumerate() {
-        assert_eq!(g, c, "f32 element {i}: device {g}, CPU {c}");
-    }
-
-    // F16 / BF16: the f32 result narrowed, so within the format's own rounding.
-    let got_f16 = iq4
-        .dequantize_f16(&device)?
-        .flatten_all()?
-        .to_dtype(crate::DType::F32)?
-        .to_vec1::<f32>()?;
-    let got_bf16 = iq4
-        .dequantize_bf16(&device)?
-        .flatten_all()?
-        .to_dtype(crate::DType::F32)?
-        .to_vec1::<f32>()?;
-    for (i, c) in cpu.iter().enumerate() {
-        let rel = c.abs().max(1.0);
-        assert!(
-            (got_f16[i] - c).abs() <= 1e-3 * rel,
-            "f16 element {i}: device {}, CPU {c}",
-            got_f16[i]
-        );
-        assert!(
-            (got_bf16[i] - c).abs() <= 1e-2 * rel,
-            "bf16 element {i}: device {}, CPU {c}",
-            got_bf16[i]
-        );
-    }
-    Ok(())
-}
-
 /// `GgmlDType::dequantizes_to_bf16` must name exactly the types the device path accepts: a
-/// block type the dequantize kernel dispatches (not a KO twin, which refuses), or one of the
-/// two standalone narrow kernels (MXFP4, IQ4_NL) kept off the locked QTYPE tables.
+/// block type the dequantize kernel dispatches (not a KO twin, which refuses), or MXFP4.
 #[test]
 pub(super) fn the_bf16_dequantize_predicate_matches_the_kernel_dispatch() {
     // Every code the GGUF reader knows, whatever numbering it uses.
@@ -1232,8 +1161,7 @@ pub(super) fn the_bf16_dequantize_predicate_matches_the_kernel_dispatch() {
                 | GgmlDType::Q2_KO
                 | GgmlDType::Q3_KO
         );
-        let standalone = matches!(dtype, GgmlDType::MXFP4 | GgmlDType::Iq4Nl);
-        let dispatched = standalone || (!ko && dtype_to_qtype(dtype).is_ok());
+        let dispatched = dtype == GgmlDType::MXFP4 || (!ko && dtype_to_qtype(dtype).is_ok());
         assert_eq!(dtype.dequantizes_to_bf16(), dispatched, "{dtype:?}");
     }
 }

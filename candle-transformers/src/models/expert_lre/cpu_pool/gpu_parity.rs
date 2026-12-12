@@ -255,13 +255,13 @@ fn the_cpu_silu_parts_from_the_device_only_at_the_division() -> Result<()> {
     Ok(())
 }
 
-fn tokenizer_json(repo: &str, rev: &str) -> Result<String> {
+fn tokenizer_json(repo: &str, rev: &str, file: &str) -> Result<String> {
     let repo = Repo::with_revision(repo.to_string(), RepoType::Model, rev.to_string());
     let p: PathBuf = Api::new()
         .map_err(|e| candle::Error::Msg(format!("hf api: {e}")))?
         .repo(repo)
-        .get("tokenizer.json")
-        .map_err(|e| candle::Error::Msg(format!("fetch tokenizer.json: {e}")))?;
+        .get(file)
+        .map_err(|e| candle::Error::Msg(format!("fetch {file}: {e}")))?;
     std::fs::read_to_string(&p).map_err(|e| candle::Error::Msg(format!("read {p:?}: {e}")))
 }
 

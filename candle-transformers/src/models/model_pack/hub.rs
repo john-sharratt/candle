@@ -27,8 +27,8 @@ impl SourceFetch for HubFetch {
         })
     }
 
-    fn tokenizer_json(&self, repo_id: &str, rev: &str) -> Result<String> {
-        let p = repo_file(&repo(repo_id, rev), "tokenizer.json")?;
+    fn tokenizer_json(&self, repo_id: &str, rev: &str, file: &str) -> Result<String> {
+        let p = repo_file(&repo(repo_id, rev), file)?;
         std::fs::read_to_string(&p).map_err(|e| candle::Error::Msg(format!("read {p:?}: {e}")))
     }
 

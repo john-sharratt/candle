@@ -21,9 +21,9 @@ use super::*;
 /// **A target, not a guarantee.** The scheduler bounds every forward by the
 /// model's own width cap as well (`prefill_pass_budget`), and on a routed
 /// checkpoint that cap is the narrower of the two: the expert chain carries eight
-/// rows per token. Read alone, this number sized the world ingest on the routed
-/// Qwen3.6-35B-A3B for a 3.3 GB transient tier a 24 GB card's partition did not
-/// have, and every document in the wave failed.
+/// rows per token. Read alone, this number sizes the world ingest on a routed
+/// 35B-A3B for a 3.3 GB transient tier a 24 GB card's partition does not have,
+/// and every document in the wave fails.
 pub(super) const PREFILL_PASS_TOKENS: usize = 8192;
 
 /// The voice parasite's ground on the card, as `docs/npcd_discord_voice.md`

@@ -33,10 +33,12 @@ pub struct PinnedFile {
 /// Where a pack's `tokenizer.json` comes from.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PinnedTokenizer {
-    /// The `tokenizer.json` of `repo` at `rev`.
+    /// The `tokenizers` file at `file` within `repo` at `rev` —
+    /// `tokenizer.json` for a repo that keeps it at its root.
     Json {
         repo: &'static str,
         rev: &'static str,
+        file: &'static str,
     },
     /// A SentencePiece `.model`, converted.
     SentencePiece(PinnedFile),
@@ -46,8 +48,18 @@ impl PinnedTokenizer {
     /// The `(repo, rev)` the pack records its tokenizer as.
     pub fn source(&self) -> (&'static str, &'static str) {
         match self {
-            Self::Json { repo, rev } => (repo, rev),
+            Self::Json { repo, rev, .. } => (repo, rev),
             Self::SentencePiece(f) => (f.repo, f.rev),
+        }
+    }
+
+    /// The path the request reads the tokenizer from within [`Self::source`]'s
+    /// repo: a `Json` tokenizer's file, or a SentencePiece model's, which the
+    /// build converts.
+    pub fn file(&self) -> &'static str {
+        match self {
+            Self::Json { file, .. } => file,
+            Self::SentencePiece(f) => f.file.0,
         }
     }
 }
@@ -75,6 +87,7 @@ impl PinnedPack {
             self.tokenizer.source(),
             Some(mode),
         )
+        .with_tokenizer_file(self.tokenizer.file())
     }
 }
 
@@ -146,7 +159,7 @@ mod resolve {
         /// The `tokenizer.json` this names.
         pub fn json(&self) -> Result<String> {
             match self {
-                Self::Json { repo, rev } => HubFetch.tokenizer_json(repo, rev),
+                Self::Json { repo, rev, file } => HubFetch.tokenizer_json(repo, rev, file),
                 Self::SentencePiece(f) => tokenizer_json(&SpmModel::read(&fs::read(f.path()?)?)?),
             }
         }
@@ -218,12 +231,14 @@ mod resolve {
             })
         }
 
-        fn tokenizer_json(&self, repo: &str, rev: &str) -> Result<String> {
-            if (repo, rev) != self.0.tokenizer.source() {
+        fn tokenizer_json(&self, repo: &str, rev: &str, file: &str) -> Result<String> {
+            let (want_repo, want_rev) = self.0.tokenizer.source();
+            let want_file = self.0.tokenizer.file();
+            if (repo, rev, file) != (want_repo, want_rev, want_file) {
                 candle::bail!(
-                    "the {} pack's tokenizer is {:?}, not {repo}@{rev}",
-                    self.0.name,
-                    self.0.tokenizer.source()
+                    "the {} pack's tokenizer is {want_repo}@{want_rev}/{want_file}, not \
+                     {repo}@{rev}/{file}",
+                    self.0.name
                 );
             }
             self.0.tokenizer.json()
@@ -271,5 +286,21 @@ mod tests {
             (r.tokenizer_repo.as_str(), r.tokenizer_rev.as_str()),
             ("org/common", "fedcba9876543210fedcba9876543210fedcba98")
         );
+    }
+
+    /// A `Json` tokenizer's file is the one the request reads.
+    #[test]
+    fn a_json_tokenizer_names_its_file_in_the_request() {
+        let pack = PinnedPack {
+            tokenizer: PinnedTokenizer::Json {
+                repo: "org/text",
+                rev: "0123456789abcdef0123456789abcdef01234567",
+                file: "tokenizer-compat/tokenizer.json",
+            },
+            ..TEST_PACK
+        };
+        let r = pack.request(Int8Mode::Precision);
+        assert_eq!(r.tokenizer_file, "tokenizer-compat/tokenizer.json");
+        assert_eq!(r.tokenizer_repo, "org/text");
     }
 }

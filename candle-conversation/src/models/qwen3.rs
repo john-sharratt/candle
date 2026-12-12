@@ -6,6 +6,7 @@
 
 use super::{ModelArch, ModelSpec, RopePreset};
 use crate::{config::SamplingConfig, models::DialectType};
+use candle_transformers::models::model_pack::TOKENIZER_FILE;
 
 const PROMPT: &str = "You are a helpful, accurate, and concise assistant.";
 
@@ -30,11 +31,13 @@ pub(super) fn qwen3_8b_q4() -> ModelSpec {
         model_rev: String::new(),
         gate_donor: None,
         tensor_overrides: Vec::new(),
+        draft_head: None,
         tokenizer_repo: "Qwen/Qwen3-8B".into(),
         // Unpinned: no revision has been verified against this checkpoint's
         // `tokenizer.ggml.tokens`. The load-time check against that table is
         // what guards this pairing until one is.
         tokenizer_rev: String::new(),
+        tokenizer_file: TOKENIZER_FILE.into(),
         default_system_prompt: PROMPT.into(),
         max_seq_len: 8192,
         rope: RopePreset::qwen3(),
@@ -62,11 +65,13 @@ pub(super) fn qwen3_8b_q6() -> ModelSpec {
         model_rev: String::new(),
         gate_donor: None,
         tensor_overrides: Vec::new(),
+        draft_head: None,
         tokenizer_repo: "Qwen/Qwen3-8B".into(),
         // Unpinned: no revision has been verified against this checkpoint's
         // `tokenizer.ggml.tokens`. The load-time check against that table is
         // what guards this pairing until one is.
         tokenizer_rev: String::new(),
+        tokenizer_file: TOKENIZER_FILE.into(),
         default_system_prompt: PROMPT.into(),
         max_seq_len: 8192,
         rope: RopePreset::qwen3(),
@@ -98,8 +103,10 @@ pub(super) fn qwen3_14b_q4() -> ModelSpec {
         model_rev: String::new(),
         gate_donor: None,
         tensor_overrides: Vec::new(),
+        draft_head: None,
         tokenizer_repo: "Qwen/Qwen3-14B".into(),
         tokenizer_rev: String::new(),
+        tokenizer_file: TOKENIZER_FILE.into(),
         default_system_prompt: PROMPT.into(),
         max_seq_len: 8192,
         rope: RopePreset::qwen3(),
@@ -127,8 +134,10 @@ pub(super) fn qwen3_14b_q5() -> ModelSpec {
         model_rev: String::new(),
         gate_donor: None,
         tensor_overrides: Vec::new(),
+        draft_head: None,
         tokenizer_repo: "Qwen/Qwen3-14B".into(),
         tokenizer_rev: String::new(),
+        tokenizer_file: TOKENIZER_FILE.into(),
         default_system_prompt: PROMPT.into(),
         max_seq_len: 8192,
         rope: RopePreset::qwen3(),
@@ -156,8 +165,10 @@ pub(super) fn qwen3_14b_q6() -> ModelSpec {
         model_rev: String::new(),
         gate_donor: None,
         tensor_overrides: Vec::new(),
+        draft_head: None,
         tokenizer_repo: "Qwen/Qwen3-14B".into(),
         tokenizer_rev: String::new(),
+        tokenizer_file: TOKENIZER_FILE.into(),
         default_system_prompt: PROMPT.into(),
         max_seq_len: 8192,
         rope: RopePreset::qwen3(),

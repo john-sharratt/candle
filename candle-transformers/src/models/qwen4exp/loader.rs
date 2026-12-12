@@ -637,16 +637,16 @@ pub(crate) fn open_cached_ple(
             cfg.ple.head_dim
         );
     }
-    // The card widens rows with a per-format kernel (Q8_0 or IQ4_NL) over whole
-    // 32-element blocks; any other dtype or a record stride that disagrees with the
-    // table's own width would be read as garbage, so refuse it here.
+    // The card widens rows with a per-format kernel (Q8_0 or Q5_0) over whole
+    // 32-element blocks; any other dtype or a record stride that disagrees with
+    // the table's own width would be read as garbage, so refuse it here.
     if device.is_cuda() {
         let n_elems = ple_slab.dims[1];
-        let kernel_dtype = matches!(ple_slab.dtype, GgmlDType::Q8_0 | GgmlDType::Iq4Nl);
+        let kernel_dtype = matches!(ple_slab.dtype, GgmlDType::Q8_0 | GgmlDType::Q5_0);
         let want_bytes = record_bytes_for(ple_slab.dtype, n_elems);
         if !kernel_dtype || !n_elems.is_multiple_of(32) || ple_slab.outer_bytes != want_bytes {
             candle::bail!(
-                "qwen4exp: the device PLE gather supports Q8_0 or IQ4_NL tables in whole \
+                "qwen4exp: the device PLE gather supports Q8_0 or Q5_0 tables in whole \
                  32-element blocks; got {:?} × {n_elems} ({} bytes/row, expected {want_bytes})",
                 ple_slab.dtype,
                 ple_slab.outer_bytes

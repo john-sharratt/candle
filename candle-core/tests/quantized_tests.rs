@@ -1159,8 +1159,7 @@ fn ggml_reference_matmul_error(dtype: GgmlDType) -> Result<f32> {
         | GgmlDType::Q6_KO
         | GgmlDType::Q8_KO
         | GgmlDType::MXFP4
-        | GgmlDType::MXFP4_KO
-        | GgmlDType::Iq4Nl => {
+        | GgmlDType::MXFP4_KO => {
             panic!("matmul error not defined for this type")
         }
 

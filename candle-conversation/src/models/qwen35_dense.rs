@@ -38,6 +38,7 @@
 
 use super::{ModelArch, ModelSpec, RopePreset};
 use crate::{config::SamplingConfig, models::DialectType};
+use candle_transformers::models::model_pack::TOKENIZER_FILE;
 use candle_transformers::models::quantized_qwen35;
 
 /// Overridden per character at run time — a character's prompt is assembled from
@@ -110,8 +111,10 @@ pub(super) fn qwen35_9b_q6() -> ModelSpec {
         model_rev: quantized_qwen35::QWEN35_9B.1.into(),
         gate_donor: None,
         tensor_overrides: Vec::new(),
+        draft_head: None,
         tokenizer_repo: quantized_qwen35::TOKENIZER_REPO.into(),
         tokenizer_rev: quantized_qwen35::TOKENIZER_REV.into(),
+        tokenizer_file: TOKENIZER_FILE.into(),
         default_system_prompt: PROMPT.into(),
         max_seq_len: 8192,
         rope: RopePreset::Lineage,
@@ -147,8 +150,10 @@ pub(super) fn qwen35_0_8b_q8() -> ModelSpec {
         model_rev: quantized_qwen35::QWEN35_0_8B.1.into(),
         gate_donor: None,
         tensor_overrides: Vec::new(),
+        draft_head: None,
         tokenizer_repo: quantized_qwen35::TOKENIZER_REPO.into(),
         tokenizer_rev: quantized_qwen35::TOKENIZER_REV.into(),
+        tokenizer_file: TOKENIZER_FILE.into(),
         default_system_prompt: PROMPT.into(),
         max_seq_len: 8192,
         rope: RopePreset::Lineage,

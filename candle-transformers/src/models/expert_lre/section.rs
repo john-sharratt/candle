@@ -94,25 +94,34 @@ pub(crate) fn section_header(
     })
 }
 
-/// Repack every expert of every layer out of the checkpoint `mmap` and stream
+/// Repack every expert of every layer out of its checkpoint mapping and stream
 /// the section into `out`. Returns the bytes written.
 ///
+/// `mmaps[layer]` is the mapping `host_refs[layer]` points into — one file for
+/// every layer of a single checkpoint, a draft-head sidecar's for the head's.
 /// `progress` is called per expert against the total.
 pub(crate) fn write_section<W: Write + ?Sized>(
     out: &mut W,
     header: PackHeader,
-    mmap: &[u8],
+    mmaps: &[&[u8]],
     host_refs: &[Vec<MmapExpertRef>],
     int8mode: Int8Mode,
     device: &CudaDevice,
     progress: Option<&dyn Fn(usize, usize)>,
 ) -> Result<u64> {
+    if mmaps.len() != host_refs.len() {
+        candle::bail!(
+            "expert section: {} layer(s) of refs but {} mapping(s)",
+            host_refs.len(),
+            mmaps.len()
+        );
+    }
     let geoms = layer_geometries(host_refs, int8mode)?;
     let total = header.total_experts();
     let per_layer = header.experts_per_layer as usize;
     let t0 = std::time::Instant::now();
     let mut w = PackWriter::new(out, header)?;
-    for (layer, (geom, refs)) in geoms.iter().zip(host_refs).enumerate() {
+    for (layer, ((geom, refs), mmap)) in geoms.iter().zip(host_refs).zip(mmaps).enumerate() {
         for (expert, r) in refs.iter().enumerate() {
             // A repack that fails leaves an expert with no valid record, and a
             // record of zeroes reads back as a plausible expert. There is no

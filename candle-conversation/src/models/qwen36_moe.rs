@@ -15,6 +15,7 @@
 use super::{ModelArch, ModelSpec, RopePreset, TensorOverrideSpec};
 use crate::config::{ModeSampling, SamplingConfig};
 use crate::models::DialectType;
+use candle_transformers::models::model_pack::TOKENIZER_FILE;
 use candle_transformers::models::quantized_qwen36_moe;
 
 const PROMPT: &str = "You are a helpful, accurate, and concise assistant.";
@@ -67,8 +68,10 @@ pub(super) fn qwen36_35b_a3b_q4() -> ModelSpec {
         model_rev: String::new(),
         gate_donor: None,
         tensor_overrides: Vec::new(),
+        draft_head: None,
         tokenizer_repo: quantized_qwen36_moe::TOKENIZER_REPO.into(),
         tokenizer_rev: quantized_qwen36_moe::TOKENIZER_REV.into(),
+        tokenizer_file: TOKENIZER_FILE.into(),
         default_system_prompt: PROMPT.into(),
         max_seq_len: 4096,
         rope: RopePreset::Lineage,
@@ -155,8 +158,11 @@ pub(super) fn qwen36_35b_a3b_antiloop_styletune() -> ModelSpec {
             revision: head_rev.into(),
             filename: head_file.into(),
         }],
+        // AntiLoop's conversion embeds its NextN head.
+        draft_head: None,
         tokenizer_repo: quantized_qwen36_moe::TOKENIZER_REPO.into(),
         tokenizer_rev: quantized_qwen36_moe::TOKENIZER_REV.into(),
+        tokenizer_file: TOKENIZER_FILE.into(),
         default_system_prompt: PROMPT.into(),
         // Room for a character's history: the assembled prompt is large before
         // any of it, as it is for the dense 9B.

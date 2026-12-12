@@ -82,7 +82,7 @@ use crate::models::delta_net::{
     ReplyRows, SeqSpan, SpanArms, StagedSnapshot, ZGate, TIMELINE_ROWS,
 };
 use crate::models::dense_span;
-use crate::models::draft_blend::{blend, DraftTable};
+use crate::models::draft_blend::DraftTable;
 use crate::models::expert_lre::{
     PipelineStats, WeightPlan, WeightPlanning, LOOK_AHEAD_HOPS, LOOK_AHEAD_MAX_TOKENS, STAGED_HOPS,
 };
@@ -99,7 +99,6 @@ use crate::models::qsa_selection::QsaSelection;
 use crate::models::quantized_matmul::QMatMul;
 use crate::models::qwen35::quantized_weights::SHARED_GATE_TILE;
 use crate::models::qwen35::spec::split_block_rows;
-use crate::models::qwen38_flash_next_sweep as flash_next_sweep;
 use crate::models::residency_rows::residency_decode_rows;
 use crate::models::residual_rows::{CreepResidual, ResidualArena, ResidualIn};
 use crate::models::rope_schedule::{FactoredRope, RopeRungs, RopeSchedule, RungSelect};
@@ -151,9 +150,9 @@ pub struct Qwen4ExpBatched {
     /// `pub(super)` so the draft head's own module can reach the engine it runs
     /// against — the head is part of this model, not a consumer of it.
     pub(super) model: Qwen4ExpGpu,
-    /// The draft ceiling at each wave width on this card: the swept rows
-    /// blended by its VRAM, resolved once at load
-    /// ([`crate::models::qwen38_flash_next_sweep`]).
+    /// The draft ceiling at each wave width on this card: the release's swept
+    /// rows blended by its VRAM, resolved once at load
+    /// ([`super::release::Release::draft_ceilings`]).
     draft: DraftTable,
     /// Per-sequence GDN state (S + conv tails), wave-atomic.
     pub(super) recurrent: RwLock<HashMap<usize, RecurrentStateStore>>,

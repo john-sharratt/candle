@@ -37,7 +37,7 @@ use crate::registry::Registry;
 /// The world the schema's `{workspace}` names.
 pub(super) const WORLD: &str = "battle-cities";
 
-/// Qwen3.6's native context, which picks a range's full size.
+/// Qwen4's native context, which picks a range's full size.
 pub(super) const NATIVE: usize = 262_144;
 
 /// The collections the daemon declares and never fills: each holds nothing, so

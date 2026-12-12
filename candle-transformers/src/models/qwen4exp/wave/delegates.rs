@@ -610,7 +610,7 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
 
     /// The checkpoint's measured drafted-token cost.
     fn draft_token_cost(&self) -> f32 {
-        flash_next_sweep::TOKEN_COST
+        self.model.release.draft_token_cost()
     }
 
     /// The NextN head, when loaded: it runs over every row of a sweep that
@@ -970,9 +970,10 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
         // otherwise do it — the KV layer count differs from the transformer
         // depth on a hybrid, and dropping the fold would leave the per-model
         // row silently never reaching the compression policy. The row is the
-        // one calibrated for this artifact's expert format (`kv_factors_for`).
+        // one calibrated for this release at this artifact's expert format
+        // (`kv_factors_for`).
         let mut config = config;
-        let row = kv_factors_for(self.model.expert_format);
+        let row = kv_factors_for(self.model.release, self.model.expert_format);
         config.k_hi_error_threshold_factor *= row.k_hi;
         config.k_low_error_threshold_factor *= row.k_low;
         config.v_hi_error_threshold_factor *= row.v_hi;

@@ -80,8 +80,8 @@ impl SourceFetch for LocalFetch<'_> {
         })
     }
 
-    fn tokenizer_json(&self, repo: &str, rev: &str) -> Result<String> {
-        self.other.tokenizer_json(repo, rev)
+    fn tokenizer_json(&self, repo: &str, rev: &str, file: &str) -> Result<String> {
+        self.other.tokenizer_json(repo, rev, file)
     }
 
     fn release(&self, fetched: &Fetched) -> Result<()> {
@@ -117,8 +117,8 @@ mod tests {
                 cached: true,
             })
         }
-        fn tokenizer_json(&self, repo: &str, rev: &str) -> Result<String> {
-            Ok(format!("{repo}@{rev}"))
+        fn tokenizer_json(&self, repo: &str, rev: &str, file: &str) -> Result<String> {
+            Ok(format!("{repo}@{rev}/{file}"))
         }
         fn release(&self, f: &Fetched) -> Result<()> {
             self.released.borrow_mut().push(f.path.clone());
@@ -178,7 +178,12 @@ mod tests {
         fetch.release(&got).unwrap();
         assert_eq!(*other.asked.borrow(), ["gate-donor:donor.gguf"]);
         assert_eq!(*other.released.borrow(), [got.path]);
-        assert_eq!(fetch.tokenizer_json("org/t", "r").unwrap(), "org/t@r");
+        assert_eq!(
+            fetch
+                .tokenizer_json("org/t", "r", "sub/tokenizer.json")
+                .unwrap(),
+            "org/t@r/sub/tokenizer.json"
+        );
     }
 
     /// The label keeps the directory's name readable and tells two directories

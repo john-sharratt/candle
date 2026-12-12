@@ -527,3 +527,32 @@ pub const QWEN4EXP_Q2KO_KV_FACTORS: KvErrorThresholdFactors = KvErrorThresholdFa
     v_hi: 1.9,
     v_low: 1.9,
 };
+
+/// **Qwen4-35B-A3B**, the qwen4exp architecture at its own geometry (40 blocks,
+/// hidden 2048, 256 experts) and its own weights — a row of its own, because a
+/// C10 edge is a property of a checkpoint, not of the architecture it shares
+/// with Flash-Next.
+///
+/// Bracketed on the C-ladder gate (`qwen4exp::tests_gate::
+/// test_qwen4_35b_batched_forwarding`) on the RTX 3090, 2026-12-12, at the
+/// card's own mode — Precision, `Q5_KO` experts — starting from Flash-Next's
+/// row:
+///
+/// | k | v | C10×2 | C10×8 | C10 ratio | C5 ratio |
+/// |---|---|-------|-------|-----------|----------|
+/// | 1.7 | 2.6 | 2/2 | 7/8 | 6.61× | 4.07× |
+/// | 1.7 | 2.5 | 2/2 | 8/8 (twice) | 6.52× | 4.05× |
+/// | 1.9 | 2.5 | 1/2 | 6/8 | 6.82× | 4.10× |
+/// | **1.8** | **2.5** | **2/2** | **8/8** (twice) | **6.68×** | **4.07×** |
+///
+/// Each failure is the early-divergence shape of a row past the edge — a
+/// dropped word at character 82–87 of ~365 — so the row sits one notch under
+/// both edges: V's between 2.5 and 2.6, K's between 1.8 and 1.9. At the row the
+/// whole ladder (BF16 ×1/×4/×8/×16, C0/C5/C8/C10×2/C10×8) passed on two
+/// consecutive runs.
+pub const QWEN4_35B_KV_FACTORS: KvErrorThresholdFactors = KvErrorThresholdFactors {
+    k_hi: 1.8,
+    k_low: 1.8,
+    v_hi: 2.5,
+    v_low: 2.5,
+};

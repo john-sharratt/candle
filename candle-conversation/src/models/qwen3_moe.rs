@@ -7,6 +7,7 @@
 
 use super::{ModelArch, ModelSpec, RopePreset};
 use crate::{config::SamplingConfig, models::DialectType};
+use candle_transformers::models::model_pack::TOKENIZER_FILE;
 
 const PROMPT: &str = "You are a helpful, accurate, and concise assistant.";
 
@@ -36,10 +37,12 @@ pub(super) fn qwen3_30b_a3b_q6() -> ModelSpec {
         model_rev: String::new(),
         gate_donor: None,
         tensor_overrides: Vec::new(),
+        draft_head: None,
         tokenizer_repo: "Qwen/Qwen3-30B-A3B".into(),
         // Unpinned: no revision verified against this checkpoint's own token
         // table. The load-time check against it guards the pairing meanwhile.
         tokenizer_rev: String::new(),
+        tokenizer_file: TOKENIZER_FILE.into(),
         default_system_prompt: PROMPT.into(),
         max_seq_len: 4096,
         // The original release is trained at 32K with Qwen's published YaRN

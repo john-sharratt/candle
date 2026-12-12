@@ -49,7 +49,7 @@ use candle_transformers::models::load_phase::{LoadPhase, LoadProgress};
 use candle_transformers::models::model_pack::keys::TOKENIZER_JSON;
 #[cfg(feature = "hub")]
 use candle_transformers::models::model_pack::HubFetch;
-use candle_transformers::models::model_pack::{ModelPack, SourceFetch};
+use candle_transformers::models::model_pack::{ModelPack, SourceFetch, TOKENIZER_FILE};
 use candle_transformers::models::quantized_qwen38_moe::engine_model_digest;
 use candle_transformers::models::selection_strata::StrataTokens;
 use std::collections::HashMap;
@@ -546,10 +546,12 @@ impl ModelBuilder {
             gate_donor: None,
             // Nor anything to assemble it from: a custom model is the one file handed over.
             tensor_overrides: Vec::new(),
+            draft_head: None,
             tokenizer_repo: String::new(),
             // A custom model is built from local files; there is no repo to
             // pin a revision of.
             tokenizer_rev: String::new(),
+            tokenizer_file: TOKENIZER_FILE.into(),
             default_system_prompt: "You are a helpful, accurate, and concise assistant.".into(),
             max_seq_len: info.context_length.unwrap_or(8192),
             rope: arch.file_rope(),

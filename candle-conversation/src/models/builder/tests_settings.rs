@@ -53,6 +53,24 @@ pub(super) mod selection_budget_tests {
         );
     }
 
+    /// **A draft head is refused where nothing drafts from one.** Accepted, it
+    /// would be folded into the pack and never run. Like the budget, the
+    /// refusal comes before the checkpoint is opened.
+    #[test]
+    fn a_draft_head_is_refused_for_a_model_that_drafts_from_none() {
+        let mut spec = Model::Qwen3_30B_A3B_Q4.preset_spec();
+        spec.draft_head = Some(("org/m".into(), "rev".into(), "mtp.gguf".into()));
+        let err = Model::Custom(spec)
+            .builder()
+            .load_model(&WeightFiles::single("never-read.gguf"), &Device::Cpu, None)
+            .err()
+            .expect("a model that drafts from no head must refuse one");
+        assert_eq!(
+            err.to_string(),
+            "Qwen3Moe drafts from no head, and this spec names org/m/mtp.gguf as one"
+        );
+    }
+
     /// **Every model is built with the stratified selection unless told
     /// otherwise** — the setting is the engine's, not one architecture's, and a
     /// caller replaces it whole.

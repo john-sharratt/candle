@@ -15,7 +15,7 @@ use candle_transformers::models::deepseek4::DEEPSEEK_V4;
 use candle_transformers::models::model_pack::keys::VERSION_KEY;
 use candle_transformers::models::model_pack::{
     cache_root, existing_pack, local_label, local_rev, model_pack, Fetched, LocalFetch, ModelPack,
-    PackFamily, PackRequest, SourceFetch, SourceRef,
+    PackFamily, PackRequest, SourceFetch, SourceRef, MTP_ROLE, OVERRIDE_ROLE,
 };
 use candle_transformers::models::quantized_qwen38_moe::prepared_engine_pack;
 use candle_transformers::models::qwen35::quantized_weights::undersized_gates;
@@ -90,10 +90,14 @@ pub(crate) fn spec_request(spec: &ModelSpec, device: &Device) -> PackRequest {
         (&spec.model_repo, &spec.model_rev, &spec.model_filename),
         (&spec.tokenizer_repo, &spec.tokenizer_rev),
         pack_mode(spec.arch, device),
-    );
+    )
+    .with_tokenizer_file(&spec.tokenizer_file);
+    if let Some((repo, rev, file)) = &spec.draft_head {
+        request = request.with_source(MTP_ROLE, (repo, rev, file));
+    }
     for t in &spec.tensor_overrides {
         request = request.with_source(
-            &format!("override:{}", t.tensor),
+            &format!("{OVERRIDE_ROLE}{}", t.tensor),
             (&t.repo, &t.revision, &t.filename),
         );
     }
@@ -112,7 +116,7 @@ impl SourceFetch for FileTokenizer<'_> {
         self.inner.fetch(source)
     }
 
-    fn tokenizer_json(&self, _repo: &str, _rev: &str) -> candle::Result<String> {
+    fn tokenizer_json(&self, _repo: &str, _rev: &str, _file: &str) -> candle::Result<String> {
         std::fs::read_to_string(&self.path)
             .map_err(|e| candle::Error::Msg(format!("read {}: {e}", self.path.display())))
     }
@@ -137,7 +141,7 @@ impl SourceFetch for NoFetch {
         )
     }
 
-    fn tokenizer_json(&self, repo: &str, _rev: &str) -> candle::Result<String> {
+    fn tokenizer_json(&self, repo: &str, _rev: &str, _file: &str) -> candle::Result<String> {
         candle::bail!(
             "the tokenizer is read from {repo}, and this build has no `hub` feature to fetch \
              it with"
@@ -213,7 +217,7 @@ pub(crate) fn resolve_spec(
 ) -> crate::Result<ResolvedModel> {
     let root = cache_root();
     if spec.prepared_from_source {
-        let tokenizer = |repo: &str, rev: &str| fetch.tokenizer_json(repo, rev);
+        let tokenizer = |repo: &str, rev: &str, file: &str| fetch.tokenizer_json(repo, rev, file);
         // The card's rung: the preset names the model, and every rung holds it.
         let pack = prepared_engine_pack(device, pack_mode(spec.arch, device), &tokenizer)
             .map_err(ConversationError::Model)?;
@@ -272,6 +276,42 @@ mod tests {
         assert_eq!(pack_family(ModelArch::Llama), PackFamily::Plain);
     }
 
+    /// **A spec's every part is a source of its request** — the checkpoint,
+    /// then its draft head, then each borrowed tensor, each under its role.
+    /// Qwen4-35B StyleTune is all three: the uncensored trunk, the trunk's
+    /// sidecar head, and StyleTune's LM head.
+    #[test]
+    fn a_specs_head_and_borrowed_tensors_are_sources() {
+        use crate::models::qwen4::{
+            QWEN4_35B_A3B_STYLETUNE, QWEN4_35B_A3B_UNCENSORED, QWEN4_35B_MTP,
+        };
+        let spec = crate::models::Model::Qwen4_35B_A3B_StyleTune.preset_spec();
+        let r = spec_request(&spec, &Device::Cpu);
+        let got: Vec<(&str, &str, &str, &str)> = r
+            .sources
+            .iter()
+            .map(|s| {
+                (
+                    s.role.as_str(),
+                    s.repo.as_str(),
+                    s.rev.as_str(),
+                    s.file.as_str(),
+                )
+            })
+            .collect();
+        let (trunk_repo, trunk_rev, trunk_file, _) = QWEN4_35B_A3B_UNCENSORED;
+        let (head_repo, head_rev, head_file) = QWEN4_35B_A3B_STYLETUNE;
+        assert_eq!(
+            got,
+            [
+                ("checkpoint", trunk_repo, trunk_rev, trunk_file),
+                ("mtp", QWEN4_35B_MTP.0, QWEN4_35B_MTP.1, QWEN4_35B_MTP.2),
+                ("override:output.weight", head_repo, head_rev, head_file),
+            ]
+        );
+        assert_eq!(r.tokenizer_file, "tokenizer-compat/tokenizer.json");
+    }
+
     /// A caller's tokenizer file answers every tokenizer request; sources still
     /// go to the inner fetch.
     #[test]
@@ -283,7 +323,12 @@ mod tests {
             path: tok,
             inner: &NoFetch,
         };
-        assert_eq!(fetch.tokenizer_json("any", "rev").unwrap(), "{\"v\":1}");
+        assert_eq!(
+            fetch
+                .tokenizer_json("any", "rev", "tokenizer.json")
+                .unwrap(),
+            "{\"v\":1}"
+        );
         let e = fetch
             .fetch(&SourceRef::checkpoint("org/m", "", "m.gguf"))
             .err()
