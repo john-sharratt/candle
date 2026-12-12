@@ -58,16 +58,23 @@ fn loading_view(l: LoadingSnapshot) -> LoadingView {
 }
 
 /// npcd's line: its load while it loads, and its substrate's maintenance once
-/// an engine holds the substrate open.
+/// an engine holds the substrate open. Proven once the load is past
+/// calibration ([`LoadStep::proves_the_build`]), ready once it is done.
 fn status_of(authored: &Authored) -> TenantStatus {
     let runtime = authored.runtime.as_ref();
-    let mut status = TenantStatus::of(
-        runtime
-            .and_then(|rt| rt.progress.snapshot())
-            .map(loading_view),
-    );
+    let mut status = status_of_load(runtime.and_then(|rt| rt.progress.snapshot()));
     let minds = runtime.and_then(|rt| rt.minds.read().unwrap().clone());
     status.maintenance = minds.map(|minds| Maintenance::of(minds.substrate().maintenance_status()));
+    status
+}
+
+/// The line for a load at `snapshot` (`None`: loaded).
+fn status_of_load(snapshot: Option<LoadingSnapshot>) -> TenantStatus {
+    let proven = snapshot
+        .as_ref()
+        .is_none_or(|l| l.current.proves_the_build());
+    let mut status = TenantStatus::of(snapshot.map(loading_view));
+    status.proven = proven;
     status
 }
 
@@ -249,6 +256,54 @@ mod tests {
                 "waiting_for": ["zend"],
             })
         );
+    }
+
+    /// A load at `step`.
+    fn at(step: LoadStep) -> LoadingSnapshot {
+        LoadingSnapshot {
+            current: step,
+            label: step.label(),
+            progress: 0.0,
+            completed: Vec::new(),
+            progressed: 0,
+            total: 0,
+            unit: String::new(),
+            detail: String::new(),
+            elapsed_ms: 0,
+            prefill_tokens: 0,
+            prefill_tps: None,
+            waiting_for: Vec::new(),
+        }
+    }
+
+    /// **Proven past calibration, ready only once loaded.** A fresh substrate
+    /// ingests every document of the mind before the cast wakes, which outlasts
+    /// keep's trial; the build has shown it works once its acts are calibrated,
+    /// so the proof does not wait for the ingest.
+    #[test]
+    fn the_build_is_proven_once_its_acts_are_calibrated() {
+        let proven: Vec<(LoadStep, bool, &str)> = LoadStep::ALL
+            .iter()
+            .map(|&s| {
+                let st = status_of_load(Some(at(s)));
+                (s, st.proven, st.state)
+            })
+            .collect();
+        assert_eq!(
+            proven,
+            [
+                (LoadStep::Model, false, "loading"),
+                (LoadStep::Substrate, false, "loading"),
+                (LoadStep::Connecting, false, "loading"),
+                (LoadStep::CatchUp, false, "loading"),
+                (LoadStep::Tools, false, "loading"),
+                (LoadStep::Calibrating, false, "loading"),
+                (LoadStep::Layers, true, "loading"),
+                (LoadStep::Waking, true, "loading"),
+            ]
+        );
+        let loaded = status_of_load(None);
+        assert_eq!((loaded.proven, loaded.state), (true, "ready"));
     }
 
     /// There is no calibration pass to run for npcd, and it says why.
