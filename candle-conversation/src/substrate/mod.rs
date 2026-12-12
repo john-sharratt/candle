@@ -124,6 +124,7 @@ use deleted_set::DeletedSet;
 use ended_sections::EndedSections;
 pub use file_gallery::FileGallery;
 use file_gallery::{entry_mut, GalleryMemo};
+pub use file_records::UnrecordedMembers;
 use label_records::label_records;
 pub use located::{Located, PayloadSource};
 pub use lock::{SubstrateLock, SubstrateReadGuard};

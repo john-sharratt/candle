@@ -7,8 +7,19 @@
 //! write, none per reading.
 
 use super::*;
-use crate::files::{SectionKey, FILES_PREFIX};
+use crate::files::{is_member_stream_name, SectionKey, FILES_PREFIX};
 use crate::persistence::content_hash::section_stream_id;
+use crate::persistence::identity::wall_ms;
+
+/// What [`Substrate::unrecorded_member_streams`] found.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct UnrecordedMembers {
+    /// The member streams no live record names, declared before the cutoff,
+    /// by id.
+    pub streams: Vec<StreamId>,
+    /// Every member stream declared, recorded or not.
+    pub members: usize,
+}
 
 impl Substrate {
     /// Every live file record, in key order.
@@ -35,6 +46,32 @@ impl Substrate {
             .values()
             .flat_map(|r| r.chunks.iter().map(|c| section_stream_id(c.member.address)))
             .collect()
+    }
+
+    /// The knowledge base's member streams no live record names
+    /// ([`Self::recorded_section_streams`]), of those declared before
+    /// `declared_before_ms` (wall-clock milliseconds) — what the sweep of
+    /// `docs/provenance_system_collection.md` D18 releases — beside how many
+    /// member streams are declared in all. A member is sealed before its record
+    /// is written, and another member's seal arrives here before its record
+    /// does, so a stream declared since `declared_before_ms` is never one.
+    pub fn unrecorded_member_streams(&self, declared_before_ms: u64) -> UnrecordedMembers {
+        let recorded = self.recorded_section_streams();
+        let mut found = UnrecordedMembers::default();
+        for (sid, e) in self.all_streams() {
+            let Some(StreamDecl::PromptSection(d)) = e.decl.as_ref() else {
+                continue;
+            };
+            if !is_member_stream_name(&d.debug_name) {
+                continue;
+            }
+            found.members += 1;
+            if !recorded.contains(&sid) && wall_ms(e.ids.decl.hlc) < declared_before_ms {
+                found.streams.push(sid);
+            }
+        }
+        found.streams.sort_unstable_by_key(|s| s.0);
+        found
     }
 
     /// The section `key` names: the record holding it and its place there —
@@ -420,6 +457,62 @@ mod tests {
         assert_eq!(
             sub.recorded_section_streams(),
             HashSet::from([stream_of(&new), stream_of(&moved)])
+        );
+    }
+
+    /// Declare section `stream` under `debug_name` at wall-clock `ms`.
+    fn declare_at(sub: &mut Substrate, stream: StreamId, debug_name: &str, ms: u64) {
+        use crate::persistence::streams::SectionDecl;
+        sub.apply_stream_decl(
+            stream,
+            StreamDecl::PromptSection(SectionDecl {
+                address: ContentAddress::default(),
+                debug_name: debug_name.to_string(),
+            }),
+            stamp(ms << 16),
+        );
+    }
+
+    /// **The sweep's streams are the members no live record names, declared
+    /// before the cutoff**: a recorded member stays, as does one declared
+    /// since (a seal whose record is still to come) and a stream that is no
+    /// member; a retired one is not found again.
+    #[test]
+    fn unrecorded_members_are_the_old_members_no_record_names() {
+        let mut sub = Substrate::new();
+        let live = versioned("candle/a.rs", "bb", 2);
+        sub.apply_custom_object(live.to_object(), stamp(1));
+        let old = StreamId(901);
+        let sealing = StreamId(902);
+        declare_at(
+            &mut sub,
+            stream_of(&live),
+            "shared/files/candle/a.rs@bb#1-10",
+            1_000,
+        );
+        declare_at(&mut sub, old, "shared/files/candle/a.rs@aa#1-10", 1_000);
+        declare_at(&mut sub, sealing, "shared/files/candle/a.rs@cc#1-10", 5_000);
+        declare_at(&mut sub, StreamId(903), "shared/journal/1", 1_000);
+        assert_eq!(
+            sub.unrecorded_member_streams(2_000),
+            UnrecordedMembers {
+                streams: vec![old],
+                members: 3,
+            }
+        );
+        assert_eq!(
+            sub.unrecorded_member_streams(6_000).streams,
+            vec![old, sealing],
+            "past its seal, an unrecorded stream is one"
+        );
+
+        sub.retire_section_generation(old);
+        assert_eq!(
+            sub.unrecorded_member_streams(2_000),
+            UnrecordedMembers {
+                streams: vec![],
+                members: 2,
+            }
         );
     }
 

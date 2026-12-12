@@ -10,6 +10,8 @@
 //! - [`listing`] — a folder as the knowledge base shows it;
 //! - [`listing_shown`] — which lines a folder's listing shows: a crowded
 //!   folder's crowded extension as one;
+//! - [`member_sweep`] — the member streams no live record names, released
+//!   after a pass;
 //! - [`records`] — the file records in the substrate;
 //! - [`sections`] — a file cut where `file_read` pages it, each section its
 //!   read;
@@ -26,6 +28,7 @@ pub mod layer_tree;
 pub mod lead;
 pub mod listing;
 pub mod listing_shown;
+pub mod member_sweep;
 pub mod records;
 pub mod sections;
 pub mod seed;

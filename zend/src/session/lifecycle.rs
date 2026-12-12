@@ -10,6 +10,7 @@
 //! no one uses is released after a period, and a turn holding one keeps it.
 
 use super::*;
+use crate::files::member_sweep;
 
 /// How often a pass is asked for while a layer changes with time rather than
 /// with its branches: a day layer reads a day that closed
@@ -378,6 +379,17 @@ impl ZendSession {
                                 // branch move or layer clock, and what it did
                                 // write is folded now rather than then.
                                 pass_state.fold_chunk_exclusions_behind();
+                                // The member streams no live record names are
+                                // released while this member seals nothing.
+                                if let Err(refused) = member_sweep::sweep(
+                                    &pass_state.engine.conversation(),
+                                    member_sweep::now_ms(),
+                                ) {
+                                    tracing::warn!(
+                                        ?refused,
+                                        "the unrecorded member streams were left: the records do not look whole",
+                                    );
+                                }
                                 // And what its calibration sealed, unless a
                                 // ranking is still going, which takes it up.
                                 pass_state.rank_calibrations_behind();
