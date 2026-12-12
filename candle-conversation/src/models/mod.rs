@@ -279,9 +279,10 @@ pub enum Model {
 
     /// Qwen4-35B-A3B Uncensored — Qwen's first open-weight Qwen4 (2026-12-03),
     /// 35 B total, ~3 B active, arch `qwen4exp` at a 40-layer/hidden-2048
-    /// geometry. An abliteration of stock Qwen4-35B-A3B, the published Q4_K_M
-    /// loaded straight (experts repacked to their KO twin at load, IQ4_NL PLE
-    /// table read through its row cache). The base trunk of both Qwen4 presets.
+    /// geometry. An abliteration of stock Qwen4-35B-A3B, packed from the
+    /// published Q4_K_M with its MTP sidecar folded in as the draft head
+    /// (experts repacked to their KO twin at load, the Q5_0 PLE table read
+    /// through its row cache). The base trunk of both Qwen4 presets.
     Qwen4_35B_A3B_Uncensored,
 
     /// Qwen4-35B-A3B StyleTune — the uncensored base's trunk under StyleTune's
@@ -473,12 +474,23 @@ pub struct ModelSpec {
     /// fetched only when the primary turns out to need it, each of these is fetched on every
     /// load, because the model this spec names is made of them. The loader requires each to
     /// match the primary's shape, repacks it from its own quant type, and refuses a load that
-    /// never reads one. Only the qwen35 lineage's loader reads them; the builder refuses a spec
-    /// that names any for another arch.
+    /// never reads one. The qwen35 lineage's and the routed families' pack builds take them;
+    /// the builder refuses a spec that names any for another arch.
     ///
     /// Dropped by an override that replaces [`Self::model_repo`]: they were chosen against the
     /// checkpoint that override displaced.
     pub tensor_overrides: Vec<TensorOverrideSpec>,
+    /// The draft head's own file, `(repo, revision, filename)`, for a release that publishes
+    /// its NextN / MTP head as a sidecar beside the trunk rather than inside it.
+    ///
+    /// Part of the model like [`Self::tensor_overrides`]: fetched on every pack build and folded
+    /// in as the block past the trunk (`model_pack::draft_head`), so a load reads one file and
+    /// speculates exactly as a release with an embedded head would. `None` for a checkpoint
+    /// with no head and for one that embeds its own. Only an arch whose engine drafts from a
+    /// head takes one; the builder refuses it for any other.
+    ///
+    /// Dropped by an override that replaces [`Self::model_repo`], for the same reason.
+    pub draft_head: Option<(String, String, String)>,
     /// HuggingFace repository containing `tokenizer.json`.
     pub tokenizer_repo: String,
     /// Pinned revision of [`Self::tokenizer_repo`], as the gates pin theirs.
@@ -492,6 +504,10 @@ pub struct ModelSpec {
     /// behind it. Empty means unpinned, which is only appropriate for a custom
     /// model built from a local file.
     pub tokenizer_rev: String,
+    /// The tokenizer's path within [`Self::tokenizer_repo`] — `tokenizer.json`
+    /// for a repo that keeps it at its root, as nearly every one does. Qwen4's native tokenizer is tiktoken, so its repo publishes
+    /// the `tokenizers` form under `tokenizer-compat/`.
+    pub tokenizer_file: String,
     /// Default system prompt text (before chat-format wrapping).
     pub default_system_prompt: String,
     /// Maximum sequence length for KV cache allocation.

@@ -49,6 +49,7 @@ fn merge(o: &model_overrides::ModelOverride, mut spec: ModelSpec) -> ModelSpec {
         // and grafting them onto whatever an operator substitutes would run a model nobody chose.
         // A filename-only override stays in the preset's repository and keeps them.
         spec.tensor_overrides.clear();
+        spec.draft_head = None;
         spec.model_repo = r.clone();
         // **The preset's commit does not survive a change of repo.** A SHA identifies a commit
         // in the repository that produced it and means nothing in another one — carrying it
@@ -189,6 +190,26 @@ mod tests {
         let s = merge(&o, preset.clone());
         assert_eq!(s.tensor_overrides, preset.tensor_overrides);
         assert_eq!(s.gate_donor, preset.gate_donor);
+    }
+
+    /// **A draft head published apart follows its trunk's repository, not a substitute's.**
+    /// Qwen4-35B's head is a sidecar of the uncensored base; a substituted repo's trunk would
+    /// draft through a head trained on another model, so the head is dropped with the repo and
+    /// kept by a filename-only override.
+    #[test]
+    fn an_override_of_the_repo_drops_a_sidecar_draft_head() {
+        let preset = super::super::Model::Qwen4_35B_A3B_Uncensored.preset_spec();
+        assert!(preset.draft_head.is_some());
+        let o = ModelOverride {
+            repo: Some("Someone/Another-Finetune-GGUF".into()),
+            ..Default::default()
+        };
+        assert_eq!(merge(&o, preset.clone()).draft_head, None);
+        let o = ModelOverride {
+            filename: Some("Qwen4-35B-A3B-Uncensored-Q6_K.gguf".into()),
+            ..Default::default()
+        };
+        assert_eq!(merge(&o, preset.clone()).draft_head, preset.draft_head);
     }
 
     /// A partial override leaves what it does not name.

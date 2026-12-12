@@ -48,6 +48,8 @@
 //! weight holding exactly one part hands it over untouched, so the unstacked
 //! case pays nothing for the generality and issues no scatter at all.
 
+use std::ops::Range;
+
 use candle::quantized::cuda::DynamicActs;
 use candle::{DType, Device, LiveTensor, Result};
 use candle_nn::kv_cache::WaveGeneration;
@@ -222,6 +224,27 @@ pub fn split_group<'w>(
     Ok(parts)
 }
 
+/// The groups a loader can stack, given the parts' stored formats in order:
+/// each maximal run of consecutive parts sharing one format.
+///
+/// Stacking appends stored blocks, so it joins only parts of one format — a
+/// checkpoint quantized as a mix (Q4_K_M keeps `attn_v` at Q6_K beside a Q4_K
+/// `attn_q`/`attn_k`, and a small `ssm_beta_alpha` at BF16 beside a Q6_K
+/// `attn_qkv_gate`) stacks what it can and hands the rest over as their own
+/// weights, each repacked from its own format. Converting a part to a common
+/// format instead would replace the checkpoint's bytes with a second rounding
+/// of them and, for a narrow part, a wider twin than it shipped.
+pub fn same_format_runs<T: PartialEq>(formats: &[T]) -> Vec<Range<usize>> {
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    for (i, f) in formats.iter().enumerate() {
+        match runs.last_mut() {
+            Some(r) if formats[r.start] == *f => r.end = i + 1,
+            _ => runs.push(i..i + 1),
+        }
+    }
+    runs
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,6 +252,25 @@ mod tests {
     use candle::quantized::cuda::to_dynamic;
     use candle::quantized::{GgmlDType, Int8Mode, QTensor};
     use candle::Tensor;
+
+    #[test]
+    fn same_format_runs_splits_at_every_change_of_format() {
+        use GgmlDType::{BF16, Q4_K, Q6_K, Q8_0};
+        assert_eq!(
+            same_format_runs::<GgmlDType>(&[]),
+            Vec::<Range<usize>>::new()
+        );
+        assert_eq!(same_format_runs(&[Q8_0, Q8_0, Q8_0, Q8_0]), vec![0..4]);
+        // Qwen4-35B Q4_K_M: attention `[q, k, v]`, DeltaNet `[qkv_gate, beta_alpha]`.
+        assert_eq!(same_format_runs(&[Q4_K, Q4_K, Q6_K]), vec![0..2, 2..3]);
+        assert_eq!(same_format_runs(&[Q6_K, BF16]), vec![0..1, 1..2]);
+        // A format that returns after a change starts a new run: only
+        // neighbours stack, because the parts' order is the output's order.
+        assert_eq!(
+            same_format_runs(&[Q4_K, Q6_K, Q4_K, Q4_K]),
+            vec![0..1, 1..2, 2..4]
+        );
+    }
 
     fn lcg(shape: &[usize], seed: u64, scale: f32, dev: &Device) -> Tensor {
         let n: usize = shape.iter().product();

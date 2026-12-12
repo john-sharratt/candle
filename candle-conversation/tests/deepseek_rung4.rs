@@ -23,6 +23,7 @@ use candle_conversation::models::{Model, ModelArch, ModelSpec, RopePreset};
 use candle_conversation::persistence::SUBSTRATE_DIR;
 use candle_conversation::SamplingConfig;
 use candle_transformers::models::dialect::{Dialect, DialectType};
+use candle_transformers::models::model_pack::TOKENIZER_FILE;
 
 /// Route `tracing` warnings/errors to the test output — a swallowed seal or
 /// persistence failure must be visible, not silent. `RUST_LOG` overrides the
@@ -79,8 +80,10 @@ fn deepseek_spec(model_path: &std::path::Path) -> ModelSpec {
         model_rev: String::new(),
         gate_donor: None,
         tensor_overrides: Vec::new(),
+        draft_head: None,
         tokenizer_repo: "deepseek-ai/DeepSeek-V4-Flash-0731".to_string(),
         tokenizer_rev: String::new(),
+        tokenizer_file: TOKENIZER_FILE.to_string(),
         default_system_prompt: "You are a concise, factual assistant.".to_string(),
         max_seq_len: 4096,
         rope: RopePreset::Lineage,

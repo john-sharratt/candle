@@ -8,6 +8,7 @@
 
 use super::{ModelArch, ModelSpec, RopePreset};
 use crate::{config::SamplingConfig, models::DialectType};
+use candle_transformers::models::model_pack::TOKENIZER_FILE;
 
 // ────────────────────────────────────────────────────────────────────────────
 // Qwen2-0.5B-Instruct
@@ -30,10 +31,12 @@ pub(super) fn qwen2_0_5b() -> ModelSpec {
         model_rev: String::new(),
         gate_donor: None,
         tensor_overrides: Vec::new(),
+        draft_head: None,
         tokenizer_repo: "Qwen/Qwen2-0.5B-Instruct".into(),
         // Unpinned: no revision verified against this checkpoint's own token
         // table. The load-time check against it guards the pairing meanwhile.
         tokenizer_rev: String::new(),
+        tokenizer_file: TOKENIZER_FILE.into(),
         default_system_prompt: "You are a helpful assistant.".into(),
         max_seq_len: 4096,
         rope: RopePreset::FileStated,

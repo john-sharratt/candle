@@ -7,7 +7,7 @@
 // `qwen4exp::ple_cache` tests.
 //
 //   run_ple_dequant_q8     — Q8_0 records   (n_elems/32 * 34 bytes per row)
-//   run_ple_dequant_iq4nl  — IQ4_NL records (n_elems/32 * 18 bytes per row)
+//   run_ple_dequant_q5_0   — Q5_0 records   (n_elems/32 * 22 bytes per row)
 //
 //   records: device u8[n_rows * row_bytes]
 //   out:     device f32[n_rows * n_elems]
@@ -23,7 +23,7 @@ extern "C" {
         n_elems: i32,
         stream: *mut c_void,
     );
-    pub fn run_ple_dequant_iq4nl(
+    pub fn run_ple_dequant_q5_0(
         records: *const u8,
         out: *mut f32,
         n_rows: i32,

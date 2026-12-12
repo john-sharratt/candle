@@ -1,7 +1,8 @@
 //! A token-embedding table kept quantized in VRAM, looked up by one kernel.
 //!
 //! The table stays in its checkpoint form — Q8_0 for Qwen3.8-Flash-Next, where
-//! the 248,320 x 2,560 table is 644 MiB resident against 1,212 MiB as BF16 —
+//! the 248,320 x 2,560 table is 644 MiB resident against 1,212 MiB as BF16,
+//! and Q4_K for Qwen4-35B's Q4_K_M release (286 MiB) —
 //! and [`DeviceEmbedding::gather_into`] turns the rows a wave names into F32 in
 //! a single launch (`simple/embed_gather_dequant.cu`). There is no widened
 //! copy of the table, no staging buffer for the gathered bytes, and no
@@ -42,11 +43,12 @@ use crate::models::operand_guard::expect_dense_dtype;
 
 /// Elements one warp dequantizes in one step, per dispatched format — the
 /// granularity a row must be a whole number of. Mirrors the kernel's dispatch,
-/// which covers Q8_0 alone: its header records why the other formats'
+/// which covers Q8_0 and Q4_K: its header records why the other formats'
 /// `dequant.cuh` functions cannot stand in for `QTensor::dequantize`.
 fn unit_elems(dtype: GgmlDType) -> Option<usize> {
     match dtype {
         GgmlDType::Q8_0 => Some(2 * dtype.block_size()),
+        GgmlDType::Q4_K => Some(dtype.block_size()),
         _ => None,
     }
 }
@@ -82,7 +84,7 @@ impl DeviceEmbedding {
         let Some(unit) = unit_elems(dtype) else {
             candle::bail!(
                 "device embedding: {dtype:?} has no dequantize unit in the gather kernel, \
-                 which dispatches Q8_0 only (see `simple/embed_gather_dequant.cu`)"
+                 which dispatches Q8_0 and Q4_K only (see `simple/embed_gather_dequant.cu`)"
             );
         };
         if !ncols.is_multiple_of(unit) {
@@ -328,18 +330,87 @@ mod tests {
         // and copied a contiguous span cannot pass.
         let ids_host = [3u32, 0, 6, 3, 1];
         let ids = Tensor::new(ids_host.as_slice(), &dev).unwrap();
-        // Q8_0 is the one format the kernel dispatches. A format joins the
-        // kernel's switch only with a parity test of its own like this one.
-        let table = device_table(GgmlDType::Q8_0, n_rows, ncols, &dev);
-        let reference = table
-            .dequantize(&dev)
-            .unwrap()
-            .index_select(&ids, 0)
-            .unwrap();
+        // The formats the kernel dispatches. A format joins the kernel's switch
+        // only with a parity test of its own like this one. 512 columns is two
+        // Q4_K blocks a row, so every row past the first starts mid-table.
+        for dtype in [GgmlDType::Q8_0, GgmlDType::Q4_K] {
+            let table = device_table(dtype, n_rows, ncols, &dev);
+            let reference = table
+                .dequantize(&dev)
+                .unwrap()
+                .index_select(&ids, 0)
+                .unwrap();
+            let emb = DeviceEmbedding::new(table).unwrap();
+            let narrow = Tensor::empty((ids_host.len(), ncols), DType::F32, &dev).unwrap();
+            emb.gather_into(&ids, None, None, Some(&narrow)).unwrap();
+            assert_eq!(bits(&narrow), bits(&reference), "{dtype:?}");
+        }
+    }
+
+    /// Q4_K against values written out by hand, independent of either
+    /// dequantize: one block, `d = 0.5`, `dmin = 0.25`, sub-block scales
+    /// `sc = j + 1` and mins `m = 2j` (`j < 4` packs into bytes 0..8 directly;
+    /// `j ≥ 4` splits across bytes 8..12 and the top bits of 0..8), and quant
+    /// byte `i` holding nibbles `i % 16` (low) and `(i + 5) % 16` (high).
+    ///
+    /// Element `64s + l` is `d·sc(2s)·lo(32s + l) − dmin·m(2s)` and element
+    /// `64s + 32 + l` is `d·sc(2s+1)·hi(32s + l) − dmin·m(2s+1)`. Every product
+    /// and difference here is exact in f32, so the expectation is exact too.
+    #[test]
+    fn q4_k_rows_follow_the_block_layout() {
+        let _gpu = gpu_guard();
+        let Some(dev) = cuda() else { return };
+        let sc = |j: usize| (j + 1) as u8;
+        let mn = |j: usize| (2 * j) as u8;
+        let mut scales = [0u8; 12];
+        for j in 0..4 {
+            scales[j] = sc(j);
+            scales[j + 4] = mn(j);
+        }
+        for j in 4..8 {
+            scales[j + 4] = (sc(j) & 0xF) | ((mn(j) & 0xF) << 4);
+            scales[j - 4] |= (sc(j) >> 4) << 6;
+            scales[j] |= (mn(j) >> 4) << 6;
+        }
+        let mut block = Vec::with_capacity(144);
+        block.extend_from_slice(&half::f16::from_f32(0.5).to_le_bytes());
+        block.extend_from_slice(&half::f16::from_f32(0.25).to_le_bytes());
+        block.extend_from_slice(&scales);
+        for i in 0..128usize {
+            block.push(((i % 16) | (((i + 5) % 16) << 4)) as u8);
+        }
+        let mut expected = vec![0f32; 256];
+        for s in 0..4 {
+            for l in 0..32 {
+                let q = block[16 + 32 * s + l];
+                let (lo, hi) = ((q & 0xF) as f32, (q >> 4) as f32);
+                expected[64 * s + l] = 0.5 * sc(2 * s) as f32 * lo - 0.25 * mn(2 * s) as f32;
+                expected[64 * s + 32 + l] =
+                    0.5 * sc(2 * s + 1) as f32 * hi - 0.25 * mn(2 * s + 1) as f32;
+            }
+        }
+        // Two rows, the second a different block, so the row stride is exercised.
+        let mut second = block.clone();
+        second[0..2].copy_from_slice(&half::f16::from_f32(1.0).to_le_bytes());
+        let mut bytes = block;
+        bytes.extend_from_slice(&second);
+        let table = qtensor_from_ggml(GgmlDType::Q4_K, &bytes, vec![2, 256], &dev).unwrap();
         let emb = DeviceEmbedding::new(table).unwrap();
-        let narrow = Tensor::empty((ids_host.len(), ncols), DType::F32, &dev).unwrap();
+        let ids = Tensor::new([1u32, 0].as_slice(), &dev).unwrap();
+        let narrow = Tensor::empty((2, 256), DType::F32, &dev).unwrap();
         emb.gather_into(&ids, None, None, Some(&narrow)).unwrap();
-        assert_eq!(bits(&narrow), bits(&reference));
+        let got = narrow.to_vec2::<f32>().unwrap();
+        assert_eq!(got[1], expected);
+        // `d` doubled: every scaled term doubles, the mins do not.
+        let doubled: Vec<f32> = (0..256)
+            .map(|e| {
+                let (s, half) = (e / 64, (e % 64) / 32);
+                let j = 2 * s + half;
+                let min = 0.25 * mn(j) as f32;
+                (expected[e] + min) * 2.0 - min
+            })
+            .collect();
+        assert_eq!(got[0], doubled);
     }
 
     /// The production format against values written out by hand: Q8_0 is
@@ -455,7 +526,7 @@ mod tests {
         let err = DeviceEmbedding::new(device_table(GgmlDType::Q4_0, 2, 64, &dev))
             .err()
             .expect("Q4_0 is not dispatched");
-        assert!(err.to_string().contains("Q8_0 only"), "{err}");
+        assert!(err.to_string().contains("Q8_0 and Q4_K only"), "{err}");
     }
 
     #[test]

@@ -1779,17 +1779,6 @@ extern "C" {
         stream: *mut c_void,
     );
 
-    /// Standalone IQ4_NL (4-bit non-linear) dequantize. `out_dtype`: 0=F32, 1=F16, 2=BF16.
-    /// Kept separate from `run_dequantize_block` so IQ4_NL — a codebook lookup, not an affine
-    /// quant — stays off the locked QTYPE tables, exactly like `run_dequantize_mxfp4`.
-    pub fn run_dequantize_iq4nl(
-        src: *const c_void,
-        dst: *mut c_void,
-        elem_count: c_int,
-        out_dtype: c_int,
-        stream: *mut c_void,
-    );
-
     /// Q0_V decode oracle — decodes every element of `num_blocks` Q0_V blocks
     /// under side `is_k`'s codebook, at palette scale `scale`, through each
     /// production read path: the ArenaAccessor element dispatch

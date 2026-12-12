@@ -7,7 +7,7 @@
 //! Q8_0 shard objects as the earlier pin, so moving to it changed no weight. The
 //! tokenizer is pinned to the canonical base repository.
 
-use crate::models::model_pack::{PinnedFile, PinnedPack, PinnedTokenizer};
+use crate::models::model_pack::{PinnedFile, PinnedPack, PinnedTokenizer, TOKENIZER_FILE};
 use crate::models::qwen_vision::VISION_VERBATIM;
 
 /// The tokenizer, pinned to the canonical base repo.
@@ -103,6 +103,7 @@ pub const FLASH_NEXT_VISION: PinnedPack = PinnedPack {
     tokenizer: PinnedTokenizer::Json {
         repo: TOKENIZER_REPO,
         rev: TOKENIZER_REV,
+        file: TOKENIZER_FILE,
     },
     verbatim: VISION_VERBATIM,
 };

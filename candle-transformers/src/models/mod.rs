@@ -209,6 +209,7 @@ pub mod qwen2;
 pub mod qwen2_moe;
 pub mod qwen3;
 pub mod qwen38_flash_next_sweep;
+pub mod qwen4_35b_sweep;
 // The hybrid DeltaNet/attention lineage: it drives the batched wave engine and
 // the streaming expert cache, both CUDA-only. `delta_net` itself stays
 // unconditional — its reference recurrence runs anywhere.

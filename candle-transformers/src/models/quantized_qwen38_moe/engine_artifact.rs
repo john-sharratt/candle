@@ -137,7 +137,7 @@ impl SourceStore for PreparedOnly {
 pub fn prepared_engine_pack(
     device: &Device,
     mode: Option<Int8Mode>,
-    tokenizer: &dyn Fn(&str, &str) -> Result<String>,
+    tokenizer: &dyn Fn(&str, &str, &str) -> Result<String>,
 ) -> Result<PathBuf> {
     let experts = quant_ladder::expert_format(quant_ladder::device_vram_gib(device)?);
     let fetch = EngineFetch {
@@ -178,8 +178,8 @@ pub(crate) fn engine_pack(device: &Device, mode: Option<Int8Mode>) -> Result<Pat
     } else {
         &HfSourceStore
     };
-    let tokenizer = |repo: &str, rev: &str| -> Result<String> {
-        let p = hf_get(repo, RepoType::Model, rev, "tokenizer.json")?;
+    let tokenizer = |repo: &str, rev: &str, file: &str| -> Result<String> {
+        let p = hf_get(repo, RepoType::Model, rev, file)?;
         std::fs::read_to_string(&p).map_err(|e| candle::Error::Msg(format!("read {p:?}: {e}")))
     };
     let fetch = EngineFetch {

@@ -1,5 +1,6 @@
 //! The `qwen4exp` architecture — Qwen3.8-Flash-Next, Qwen's preview of the
-//! Qwen4 generation.
+//! Qwen4 generation, and Qwen4-35B-A3B, its first open-weight release at a
+//! smaller geometry (`docs/qwen4_35b_a3b.md`; [`release`] tells them apart).
 //!
 //! A hybrid 3:1 Gated-DeltaNet / sparse-attention stack over a 4-stream gated
 //! residual (hyper-connections in place of layer norms), with a 512-expert
@@ -50,7 +51,7 @@ mod index_keys;
 #[cfg(feature = "cuda")]
 pub mod indexer;
 pub mod key_q8;
-/// The KV threshold row by expert format.
+/// The KV threshold row by release and expert format.
 pub mod kv_row;
 pub mod loader;
 pub mod model;
@@ -73,6 +74,9 @@ pub mod prepare;
 pub mod qsa;
 pub mod qsa_select;
 pub mod record_windows;
+/// Which release a checkpoint is — the key its per-model measurements are
+/// looked up by.
+pub mod release;
 #[cfg(feature = "cuda")]
 pub mod resident_page;
 pub mod rope;
@@ -94,6 +98,16 @@ pub mod state_slots;
 pub mod sum_scale;
 #[cfg(feature = "cuda")]
 pub mod wave;
+
+/// Batched-forward gates over the released Qwen4-35B-A3B checkpoint.
+#[cfg(all(test, feature = "cuda"))]
+mod tests_gate;
+/// Where a Qwen4-35B speculative step spends its host time, by draft budget.
+#[cfg(all(test, feature = "cuda"))]
+mod tests_profile;
+/// Qwen4-35B-A3B's speculation sweep, one width per process.
+#[cfg(all(test, feature = "cuda"))]
+mod tests_sweep;
 
 pub use config::Qwen4ExpConfig;
 #[cfg(feature = "cuda")]

@@ -30,9 +30,8 @@ use candle_conversation::models::{cache_root, Fetched, Model, SourceFetch, Sourc
 //
 // The model repo/filename/size all come from the spec of the model being
 // loaded (`crate::MODEL`, or a harness's preset) — the downloader never names a
-// checkpoint itself, so it cannot drift from what is loaded.
-
-const TOK_FILE: &str = "tokenizer.json";
+// checkpoint itself, so it cannot drift from what is loaded. The tokenizer's
+// file comes from the spec too (`ModelSpec::tokenizer_file`).
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
@@ -108,13 +107,13 @@ impl SourceFetch for HostFetch<'_> {
         Ok(Fetched { path, cached: true })
     }
 
-    fn tokenizer_json(&self, repo: &str, rev: &str) -> candle::Result<String> {
+    fn tokenizer_json(&self, repo: &str, rev: &str, file: &str) -> candle::Result<String> {
         let path = self
             .runtime
             .block_on(resolve_file(
                 repo,
                 rev,
-                TOK_FILE,
+                file,
                 None,
                 &cache_root(),
                 self.status,

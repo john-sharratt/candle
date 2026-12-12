@@ -27,12 +27,21 @@ two.
 StyleTune *is* the uncensored base plus a styled head. So the registration
 reuses the current head-override mechanism, but only for the head:
 
-- **`Qwen4_35B_A3B_Uncensored`** — the base GGUF, loaded straight. Keeps its MTP
-  drafter sidecar.
+- **`Qwen4_35B_A3B_Uncensored`** — the base GGUF, packed by the routed build
+  with its MTP sidecar folded in as the draft head (`ModelSpec::draft_head`).
 - **`Qwen4_35B_A3B_StyleTune`** — the **uncensored base GGUF** as trunk, with
   StyleTune's `output.weight` swapped in (a `tensor_overrides` head read from
-  StyleTune's GGUF), and the **base's** MTP sidecar folded in. This avoids a
-  second 36 GB download and gives StyleTune the drafter its own GGUF lacks.
+  StyleTune's GGUF), and the **base's** MTP sidecar folded in. The pack build
+  fetches StyleTune's GGUF only to take that one tensor and releases it with
+  the other sources, and the base's sidecar gives StyleTune the drafter its own
+  GGUF lacks.
+
+`test_qwen4_35b_styletune_forward` gates the graft. Greedy decoding cannot tell
+the two presets apart: both read " Paris. The capital of Germany is Berlin. The
+capital of" from "The capital of France is", because on a factual prompt the
+shared trunk decides the argmax. So the gate also compares the prefill's logits
+row with the base's, and a build that dropped the override reads the base's row
+exactly.
 
 The hybrid pattern earns its keep here only to graft the MTP-carrying base under
 the styled head — not for the trunk, which is shared.
@@ -49,7 +58,7 @@ QSA), every layer MoE, hyper-connections in place of layer norms.
 | GDN heads | 32 value, 16 key, head_dim 128 |
 | experts | 256 routed, top-8, + 1 shared; expert ff 512 |
 | QSA indexer | 4 heads × 128, top-k 2048, compress ratio 4 |
-| PLE n-gram | 16 heads × **128**, ~160 M rows, **IQ4_NL**, injected at layer 2 (1-based `ple_layer_ids`) |
+| PLE n-gram | 16 heads × **128**, ~160 M rows, **Q5_0** (88 bytes/row) in the pinned Uncensored Q4_K_M, injected at layer 2 (1-based `ple_layer_ids`) |
 | MTP | 1 NextN layer, in a **sidecar GGUF** |
 | rope | theta 1e7, sections [11, 11, 10], partial 0.25 |
 | vocab / context | 248 320 / 1 048 576 |
@@ -86,45 +95,102 @@ no flag and no dual *behaviour*, just two spellings of one weight.
 The two `hc_*_down_inject` tensors are nearly free: the loader already stacks
 `down` over `inject`, so a fused tensor is used directly in that stacked layout.
 
-### 2. PLE n-gram table — IQ4_NL, 128-wide
+### 2. PLE n-gram table — per-format gather, 128-wide
 
-The published table is **IQ4_NL, 128 elements per row** (72 bytes: 4 blocks of
-32 at 18 bytes). The device gather
-([`ple_gather_dequant.cu`](../candle-kernels/src/simple/ple_gather_dequant.cu))
-reads only **Q8_0, 160-wide** (170-byte records), and the loader gate
+The pinned Uncensored Q4_K_M table is **Q5_0, 128 elements per row** (88 bytes:
+4 blocks of 32 at 22 — f16 `d`, u32 high-bits, 16 low-nibble bytes), ~14 GB. The
+device gather ([`ple_gather_dequant.cu`](../candle-kernels/src/simple/ple_gather_dequant.cu))
+once read only **Q8_0, 160-wide** (170-byte records), and the loader gate
 ([`open_cached_ple`](../candle-transformers/src/models/qwen4exp/loader.rs)) and
-`RECORD_ELEMS`/`RECORD_BYTES` pin that single geometry.
+`RECORD_ELEMS`/`RECORD_BYTES` pinned that single geometry.
 
-Decision: **teach the kernel IQ4_NL** rather than requant at prepare. The gather
-kernel gains an IQ4_NL decode path (nibble → `kvalues_iq4nl[16]` codebook ×
-block `d`), the record geometry becomes per-model (160-wide Q8_0 for Flash-Next,
-128-wide IQ4_NL for Qwen4-35B), and the loader gate accepts either. The 170-byte
-record and 160-element row stop being compile-time constants.
+Decision: **teach the kernel the on-disk format** rather than requant at prepare
+(the table is read only through its row cache, never resident). The gather kernel
+carries one decode path per format — Q8_0, and Q5_0 (low nibble | high bit − 16,
+× `d`, mirroring ggml `dequantize_row_q5_0`) — the record geometry is per-model
+(160-wide Q8_0 for Flash-Next, 128-wide Q5_0 for the Uncensored Q4_K_M), and the
+loader gate accepts either. Each kernel is pinned bit-for-bit against its CPU codec
+in `ple_cache` tests.
 
-IQ4_NL is also a **first-class repackable weight format**, not only a gather
-source. It gains a standalone device dequant (`run_dequantize_iq4nl`, kept off the
-locked QTYPE tables exactly like MXFP4's), so a *weight*-tensor IQ4_NL repacks to
-the same 4-bit KO twin every other 4-bit source does — `Q4_KO` in
-`Int8Mode::Performance`, `Q5_KO` in `Precision` — through the banded
-dequantize-then-`quantize_ko` route (`to_ko`, `repackable_to_ko`). The PLE table
-stays on the gather path; the repack serves any IQ4_NL matmul weight so it reaches
-the q8a128 int8 tensor-core kernel rather than a slow dequantize-and-requant
-fallback. The decode is bit-identical to `BlockIq4Nl::to_float`, pinned by the
-cuda_tests repack harness (functional + a warmed-median perf guard against Q4_K).
+The formats are the ones the fleet's files actually hold: a dtype census of every
+GGUF in the local caches finds Q8_0 and Q5_0 PLE tables and no IQ4_NL anywhere, so
+candle reads no IQ4_NL: a checkpoint that ships one fails at the GGUF read (file
+code 20 is unknown), and that file is what the format is added against.
 
 ### 3. MTP drafter — a sidecar GGUF
 
-The NextN head is a separate file (`mtp-…-*.gguf`), not `blk.{num_layers}` of
-the main file. The loader must open main + MTP together and fold the head in as
-`blk.{num_layers}` (as Flash-Next already assembles, `qwen38_flash_next.rs`).
-Head tensors: `nextn_fc_embedding`/`nextn_fc_hidden` (→ one `eh_proj`),
-`nextn_hc_head`, `enorm`, `hnorm`, `hc_head_norm`/`_up`/`_down`.
+The NextN head is a separate file
+(`mtp-Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf`, same repo and revision as the
+trunk), not `blk.{num_layers}` of the main file. The sidecar declares
+`qwen4exp.block_count = 41` and `nextn_predict_layers = 1` and carries only
+`blk.40.*` plus its own `token_embd`/`output`; the trunk declares 40 blocks and no
+head. Its experts are stored like the trunk's (Q4_K gate/up, Q6_K down), so they
+take the same KO-twin slot geometry.
+
+`ModelSpec::draft_head` names the sidecar, and `pack_source::spec_request` hands
+it to the pack build as the `mtp` source role. The build folds it in
+([`model_pack/draft_head.rs`](../candle-transformers/src/models/model_pack/draft_head.rs)):
+the trunk's block count is `block_count − nextn_predict_layers`, the head must be
+the contiguous blocks that start where the trunk ends, and its count must match
+the sidecar's declared `nextn_predict_layers` — any other shape is refused. The
+pack then declares `block_count = 41`, `nextn_predict_layers = 1`. In the routed
+build ([`routed_build.rs`](../candle-transformers/src/models/model_pack/routed_build.rs))
+the head's experts are written into the expert section as layer 40, after the
+trunk's 40, from the sidecar's own mapping; every other head tensor goes into the
+dense composition. The qwen35 build uses the same fold. The engine loads the head
+as block `num_layers` and drafts from it.
+
+The builder refuses a `draft_head` on an architecture that drafts from no head, and
+an override of a spec's repo drops the head (it belongs to the repo it names).
 
 ### 4. Vision tower
 
 Include it (NPCs may consume images). The tower is an unmodified Qwen3-VL ViT
 (27 layers, hidden 1152, patch 16, merge 2), with a Q8_0/F16 `mmproj`. Wire it
 through `qwen_vision` as Flash-Next's `FLASH_NEXT_VISION` does.
+
+### 5. Weights at the file's own formats
+
+The checkpoint stores its dense weights at several formats, and the engine reads
+each one as stored. Nothing is requantized at prepare to suit a loader:
+
+| Tensor | Stored | Read through |
+|---|---|---|
+| `token_embd` | Q4_K (286 MiB) | the embed gather kernel's Q4_K arm (`embed_gather_dequant.cu`), pinned bit for bit against the ordinary dequantize |
+| `output` | Q6_K | its KO twin |
+| `attn_qkv_gate` / `ssm_beta_alpha` | Q6_K / BF16 | split per §1, then stacked per format |
+| `attn_q`, `attn_k` / `attn_v` | Q4_K / Q6_K | stacked per format |
+| routed experts | Q4_K gate/up, Q6_K down | the expert section, KO twins (`Q4_KO` Performance / `Q5_KO` Precision for the 4-bit pair) |
+
+A projection group whose members are stored at different formats cannot be one
+stacked matrix of one dtype. `stacked_proj::same_format_runs` splits the group
+into its runs of a single format, and each run is stacked and dispatched as its
+own KO matmul; a group stored at one format (Flash-Next's) is still one run, one
+launch.
+
+### 6. Tokenizer
+
+The release's native tokenizer is tiktoken. Its `tokenizers` form is published
+beside it at `tokenizer-compat/tokenizer.json`, and the spec names that file
+(`ModelSpec::tokenizer_file`, carried through the pack request into the pack).
+`the_tokenizer_is_the_checkpoints_vocabulary` pins it against the GGUF's own
+`tokenizer.ggml.tokens`: 248 077 ids, every one naming the same string in the
+checkpoint's 248 320-entry table (the 243 past it are padding and never emitted).
+
+### 7. Its own measurements: KV row and draft sweep
+
+The architecture is Flash-Next's, but a C10 edge and a draft ceiling are
+properties of a checkpoint's weights. The engine reads which release it loaded
+from its geometry (`qwen4exp::release`, refusing a geometry no release has) and
+looks both up by it.
+
+- **KV row** — `QWEN4_35B_KV_FACTORS` (k 1.8 / v 2.5), bracketed on the
+  C-ladder gate on the RTX 3090 at Precision; the bracket is in the constant's
+  doc. At the row C5, the level zend runs, is 4.07× and C10 6.68×.
+- **Draft sweep** — `models::qwen4_35b_sweep`, from `qwen4exp::tests_sweep`:
+  ceiling 3 at width 1 and 2 from 2 through 32, 1.6–1.9× plain throughout, with
+  its own `TOKEN_COST` (0.19). One card is swept; every card reads its row until
+  another's is recorded beside it.
 
 ## Build & test
 
@@ -134,16 +200,29 @@ standalone `motherd` on a scratch config (no `clusters`/`cluster_name`/
 prompt, `/start/motherd`. Nothing replicates. Diff the oracle against llama.cpp
 on the same prompt before trusting decode.
 
-Footprint: Q4_K_M is 36 GB on disk, but ~11 GB of that is the IQ4_NL PLE table,
-read only through the row cache (not resident). Resident is the dense block plus
-the streaming expert working set — the same shape that fits a 35B-A3B on the
-16 GB card. Measure on WW's 24 GB before claiming it fits.
+Footprint: Q4_K_M is 36 GB on disk, but ~14 GB of that is the Q5_0 PLE table
+(160 M rows × 88 bytes), read only through the row cache (not resident). Resident
+is the dense block plus the streaming expert working set — the same shape that
+fits a 35B-A3B on the 16 GB card. Greedy continuation of "The capital of France
+is" on WW's 24 GB (RTX 3090) → " Paris. The capital of Germany is Berlin. The
+capital of", pinned token for token by `test_qwen4_35b_config_and_forward`.
+
+**The pack lives on NVMe.** Unlike a model whose pack is read once at load, this
+one is read during decode: a PLE row the cache does not hold is read from the
+pack on the step that needs it, and every drafted token forms n-grams the text
+never had. On WW's HDD (`E:\cold`) those reads were random seeks inside the
+step — a cold StoryRewrite at draft budget 2 ran 62.7 t/s against 180.6 t/s for
+the same run warm (`qwen4exp::tests_profile`, 2026-12-12), the difference all in
+the layer-2 DeltaNet span the PLE injects at. The pack cache's per-repo folder for
+this model therefore points at the NVMe volume (`D:\cold\zend\models` on WW).
 
 ## Order of work
 
 1. Fused split (gap 1) — oracle loader, then engine loader. Unit-tested.
-2. PLE IQ4_NL (gap 2) — loader gate + record geometry, then the kernel.
-3. MTP sidecar (gap 3).
+2. PLE gather (gap 2) — loader gate + record geometry, then a kernel decode path
+   per on-disk format (Q8_0 for Flash-Next, Q5_0 for the pinned Q4_K_M).
+3. MTP sidecar (gap 3) — folded into the pack by the routed build.
 4. Vision (gap 4).
 5. Register both models; add a 40-layer/35B config parse test.
-6. WW standalone smoke + oracle/llama.cpp diff.
+6. Its own KV row and draft sweep (§7).
+7. WW standalone smoke + oracle/llama.cpp diff.

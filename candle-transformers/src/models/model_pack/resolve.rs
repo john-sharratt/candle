@@ -36,8 +36,8 @@ pub struct Fetched {
 pub trait SourceFetch {
     /// A local copy of `source`, downloading it if there is none.
     fn fetch(&self, source: &SourceRef) -> Result<Fetched>;
-    /// `tokenizer.json`'s text from `repo` at `rev`.
-    fn tokenizer_json(&self, repo: &str, rev: &str) -> Result<String>;
+    /// The text of the `tokenizers` file at `file` within `repo` at `rev`.
+    fn tokenizer_json(&self, repo: &str, rev: &str, file: &str) -> Result<String>;
     /// Delete a cached source a pack now holds — the file and whatever cache
     /// object backs it.
     fn release(&self, fetched: &Fetched) -> Result<()>;
@@ -180,7 +180,11 @@ pub fn model_pack(
         records,
         digests: PendingDigests::start(fetched.iter().map(|f| f.path.clone()).collect()),
     };
-    let tokenizer = fetch.tokenizer_json(&request.tokenizer_repo, &request.tokenizer_rev)?;
+    let tokenizer = fetch.tokenizer_json(
+        &request.tokenizer_repo,
+        &request.tokenizer_rev,
+        &request.tokenizer_file,
+    )?;
     let mode = request.mode_for(device, checkpoint_bytes(&sources[0].content));
     let out = build_pack(request, mode, &sources, provenance, tokenizer, device, &dir)?;
     drop(sources);
@@ -269,8 +273,8 @@ mod tests {
             write_checkpoint(&path);
             Ok(Fetched { path, cached: true })
         }
-        fn tokenizer_json(&self, repo: &str, rev: &str) -> Result<String> {
-            Ok(format!("{{\"from\":\"{repo}@{rev}\"}}"))
+        fn tokenizer_json(&self, repo: &str, rev: &str, file: &str) -> Result<String> {
+            Ok(format!("{{\"from\":\"{repo}@{rev}/{file}\"}}"))
         }
         fn release(&self, f: &Fetched) -> Result<()> {
             if self.refuse_release {
@@ -327,7 +331,7 @@ mod tests {
         assert_eq!(opened.sources[0].sha256, sha256_file(&twin).unwrap());
         assert_eq!(
             opened.tokenizer_json().unwrap(),
-            "{\"from\":\"org/tok@t1\"}"
+            "{\"from\":\"org/tok@t1/tokenizer.json\"}"
         );
 
         let again = model_pack(&request("r1"), &root, &Device::Cpu, &hub).unwrap();
@@ -438,6 +442,21 @@ mod tests {
         assert_eq!(ModelPack::open(&rebuilt).unwrap().tokenizer_rev, "t2");
     }
 
+    /// A request naming its tokenizer's file builds from that file, not the
+    /// root `tokenizer.json`.
+    #[test]
+    fn a_named_tokenizer_file_is_the_one_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("models");
+        let hub = hub(dir.path());
+        let request = request("r1").with_tokenizer_file("tokenizer-compat/tokenizer.json");
+        let pack = model_pack(&request, &root, &Device::Cpu, &hub).unwrap();
+        assert_eq!(
+            ModelPack::open(&pack).unwrap().tokenizer_json().unwrap(),
+            "{\"from\":\"org/tok@t1/tokenizer-compat/tokenizer.json\"}"
+        );
+    }
+
     /// A hub stand-in whose checkpoint is two F16 `[32, 128]` matrices,
     /// `w.weight` and `table.weight`, the values `i % 23` scaled.
     struct HalfHub(Hub);
@@ -468,8 +487,8 @@ mod tests {
             w.finish().unwrap();
             Ok(Fetched { path, cached: true })
         }
-        fn tokenizer_json(&self, repo: &str, rev: &str) -> Result<String> {
-            self.0.tokenizer_json(repo, rev)
+        fn tokenizer_json(&self, repo: &str, rev: &str, file: &str) -> Result<String> {
+            self.0.tokenizer_json(repo, rev, file)
         }
         fn release(&self, f: &Fetched) -> Result<()> {
             self.0.release(f)

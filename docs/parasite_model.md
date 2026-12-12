@@ -8,7 +8,10 @@ Qwen3.6-35B from a substrate rebuilt from its cast and kept-object exports, with
 BlackWorld out of npcd's cluster, and npcd ingests on WhiteWorld since no other
 member writes the mind. Step 2's Flash-Next trunk pack is built and tested on
 branch `parasite-trunk-pack` (`7ebe5e309`), held off main until BlackWorld's
-re-prepare is scheduled (§5). Steps 2's Qwen3.6 pack, 3, 4, 5 and 6 are not
+re-prepare is scheduled (§5). On 2026-12-12 npcd moved again, to Qwen4-35B-A3B
+with the StyleTune head (`docs/qwen4_35b_a3b.md`), on a fresh substrate, and that
+model replaced Qwen3.6-35B as the small-card primary throughout this document.
+Steps 2's Qwen3.6 pack, 3, 4, 5 and 6 are not
 built, nor step 7's measurement of §8.2's constants, which needs step 6's switch
 mode. It replaces `docs/shared_model_host.md`'s single prescribed model
 (decision 7, §5), and it turns the guest drain (`candle-conversation/src/guest/`)
@@ -113,7 +116,7 @@ that wrote it (`shared_model_host.md` §4) and calibration lives in the substrat
 ## 2. Decisions
 
 1. **The card picks its primary by size.** Below 32 GB (decimal) the primary is
-   `Qwen36_35B_A3B_AntiLoop_StyleTune`; from 32 GB it is `Qwen38_FlashNext`
+   `Qwen4_35B_A3B_StyleTune`; from 32 GB it is `Qwen38_FlashNext`
    (§3).
 2. **A tenant names the model it runs.** `host::MODEL` goes. The host builds one
    engine core per distinct model named, plus the card's primary (§4).
@@ -147,7 +150,7 @@ that wrote it (`shared_model_host.md` §4) and calibration lives in the substrat
 /// The card's primary: the model resident from load to exit.
 pub fn primary_for(card_total_bytes: u64) -> Model {
     if card_total_bytes < PRIMARY_FLASH_NEXT_BYTES {
-        Model::Qwen36_35B_A3B_AntiLoop_StyleTune
+        Model::Qwen4_35B_A3B_StyleTune
     } else {
         Model::Qwen38_FlashNext
     }
@@ -162,8 +165,8 @@ RTX 5090 reports 32,607 MiB, which is 34.2e9 B but only 31.8 GiB.
 
 | Card | Reported | Primary |
 |---|---:|---|
-| RTX 4090 Mobile | 16 GB | Qwen3.6-35B |
-| RTX 3090 (WhiteWorld) | 24,576 MiB = 25.8e9 B | Qwen3.6-35B |
+| RTX 4090 Mobile | 16 GB | Qwen4-35B |
+| RTX 3090 (WhiteWorld) | 24,576 MiB = 25.8e9 B | Qwen4-35B |
 | RTX 5090 | 32,607 MiB = 34.2e9 B | Flash-Next |
 | RTX PRO 5000 (BlackWorld) | 72 GB | Flash-Next |
 
@@ -175,8 +178,8 @@ below 64 GiB, `Q4_KO` to 86 GiB, `Q8_0` above;
 
 **Which packs a machine holds.** A machine fetches and builds packs for its
 primary and for every model its tenants name. On WhiteWorld that is both
-Flash-Next and Qwen3.6. On BlackWorld it is Flash-Next only, until a tenant
-names Qwen3.6.
+Flash-Next and Qwen4-35B. On BlackWorld it is Flash-Next only, until a tenant
+names Qwen4-35B.
 
 ## 4. Tenants and engine cores
 
@@ -197,7 +200,7 @@ fn requires(&self) -> Capabilities; // as today
   (`cluster/src/upgrade/compat.rs:41`) compares each app's model — for the apps
   the member runs (`Setup::runs`). A daemon a member leaves out holds no
   substrate there, so BlackWorld, standing npcd, still takes the build that
-  moves npcd to Qwen3.6 in step 7.
+  moves npcd off Flash-Next in step 7.
 
 **One slot per model.**
 - `host::run` groups tenants by model and builds one `EngineSlot` per group,
@@ -766,7 +769,7 @@ are recorded before and after step 6, so the price is measured, not assumed.
 | Machine | Primary | Tenants | What runs |
 |---|---|---|---|
 | BlackWorld | Flash-Next | zend on Flash-Next | the primary only; guests as mounts |
-| WhiteWorld | Qwen3.6-35B AntiLoop | npcd on Qwen3.6 (the whole cast), zend on Flash-Next | the cast on the primary; Flash-Next mounted as a parasite when a zend conversation is placed there (one once BlackWorld holds four, `host/machines.yaml`) |
+| WhiteWorld | Qwen4-35B StyleTune | npcd on Qwen4-35B (the whole cast), zend on Flash-Next | the cast on the primary; Flash-Next mounted as a parasite when a zend conversation is placed there (one once BlackWorld holds four, `host/machines.yaml`) |
 
 From then on WhiteWorld is where two LLMs alternate. It is also where §8.2's
 constants are measured.
@@ -829,4 +832,4 @@ as before. Step 7 moves npcd. It runs once step 6 is proven live.
 | 4 | **The card driver** | `housekeep` and `quanta`; one driver over one core; the per-card calls moved; the wait across channels; the held clock and per-app capacity |
 | 5 | **Guests as mounts** | kept instances, per-mount arenas and heaps, cooldowns, rung c, companions, one tower per model, bands on jobs, the image generator's two stages together where they fit |
 | 6 | **LLM parasites** | `open` / `mount` / `unmount`; the `Ground` placer; `RECLAIM` entries carrying their backing (§12), now that two cores compact on one card; the switch mode; rung h; the primary by card size; several cores per driver. Live: BlackWorld unchanged, WhiteWorld with Flash-Next as its parasite |
-| 7 | **npcd on Qwen3.6, on WhiteWorld only** | in this order: (a) BlackWorld leaves npcd's cluster. Its motherd config drops npcd from its apps and `host/machines.yaml` drops its `characters` share, so WhiteWorld is npcd's only member and nothing can replicate the old substrate back. (b) `npcd::tenant::model` becomes `Qwen36_35B_A3B_AntiLoop_StyleTune`. (c) npcd's substrate on WhiteWorld is wiped, and npcd starts on a fresh one under Qwen3.6. The old one was written by Flash-Next and would be refused at open anyway (`shared_model_host.md` §4). (d) §8.2's constants are measured with the cast on Qwen3.6 and zend's overflow mounting Flash-Next beside it. The user approved the wipe and the change of cluster membership in advance (2026-11-25) |
+| 7 | **npcd on Qwen3.6, on WhiteWorld only** | in this order: (a) BlackWorld leaves npcd's cluster. Its motherd config drops npcd from its apps and `host/machines.yaml` drops its `characters` share, so WhiteWorld is npcd's only member and nothing can replicate the old substrate back. (b) `npcd::tenant::model` becomes `Qwen36_35B_A3B_AntiLoop_StyleTune`. (c) npcd's substrate on WhiteWorld is wiped, and npcd starts on a fresh one under Qwen3.6. The old one was written by Flash-Next and would be refused at open anyway (`shared_model_host.md` §4). (d) §8.2's constants are measured with the cast on Qwen3.6 and zend's overflow mounting Flash-Next beside it. The user approved the wipe and the change of cluster membership in advance (2026-11-25). On 2026-12-12 `npcd::model::MODEL` moved on to `Qwen4_35B_A3B_StyleTune` the same way: a fresh substrate under the new model, the Qwen3.6 one set aside, the cast re-ingested |

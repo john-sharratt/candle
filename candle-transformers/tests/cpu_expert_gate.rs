@@ -38,6 +38,7 @@ use candle_transformers::models::expert_lre::cpu_pool::params::shared;
 use candle_transformers::models::expert_lre::cpu_pool::service::{
     served_experts, served_ns, served_rows, served_total, stale_slots,
 };
+use candle_transformers::models::model_pack::TOKENIZER_FILE;
 use candle_transformers::models::quantized_qwen38_moe::{
     prepared_engine_pack, TOKENIZER_REPO, TOKENIZER_REV,
 };
@@ -63,18 +64,18 @@ const CALIBRATION_WAIT: Duration = Duration::from_secs(120);
 const KL_GATE: f64 = 0.1;
 const TOP1_GATE: f64 = 0.9;
 
-fn tokenizer_path(repo: &str, rev: &str) -> Result<PathBuf> {
+fn tokenizer_path(repo: &str, rev: &str, file: &str) -> Result<PathBuf> {
     let repo = Repo::with_revision(repo.to_string(), RepoType::Model, rev.to_string());
     Api::new()
         .map_err(|e| candle::Error::Msg(format!("hf api: {e}")))?
         .repo(repo)
-        .get("tokenizer.json")
-        .map_err(|e| candle::Error::Msg(format!("fetch tokenizer.json: {e}")))
+        .get(file)
+        .map_err(|e| candle::Error::Msg(format!("fetch {file}: {e}")))
 }
 
 fn engine(device: &Device) -> Result<Qwen4ExpGpu> {
-    let tokenizer_json = |repo: &str, rev: &str| -> Result<String> {
-        let p = tokenizer_path(repo, rev)?;
+    let tokenizer_json = |repo: &str, rev: &str, file: &str| -> Result<String> {
+        let p = tokenizer_path(repo, rev, file)?;
         std::fs::read_to_string(&p).map_err(|e| candle::Error::Msg(format!("read {p:?}: {e}")))
     };
     let pack = prepared_engine_pack(device, Some(Int8Mode::auto(device)), &tokenizer_json)?;
@@ -83,8 +84,12 @@ fn engine(device: &Device) -> Result<Qwen4ExpGpu> {
 
 /// The prompt: this design's own document, cut to [`PROMPT_TOKENS`].
 fn prompt_ids() -> Result<Vec<u32>> {
-    let tok = tokenizers::Tokenizer::from_file(tokenizer_path(TOKENIZER_REPO, TOKENIZER_REV)?)
-        .map_err(|e| candle::Error::Msg(format!("load tokenizer: {e}")))?;
+    let tok = tokenizers::Tokenizer::from_file(tokenizer_path(
+        TOKENIZER_REPO,
+        TOKENIZER_REV,
+        TOKENIZER_FILE,
+    )?)
+    .map_err(|e| candle::Error::Msg(format!("load tokenizer: {e}")))?;
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("crate dir has a parent")

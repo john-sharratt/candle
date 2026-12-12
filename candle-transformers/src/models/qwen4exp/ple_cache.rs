@@ -31,7 +31,7 @@ use candle::Result;
 #[cfg(feature = "cuda")]
 use candle::{DType, Storage, Tensor};
 #[cfg(feature = "cuda")]
-use candle_kernels::simple::ple_gather_dequant::{run_ple_dequant_iq4nl, run_ple_dequant_q8};
+use candle_kernels::simple::ple_gather_dequant::{run_ple_dequant_q5_0, run_ple_dequant_q8};
 
 #[cfg(feature = "cuda")]
 use crate::models::wave_buffers::{wave_empty_ticketed, wave_from_vec_ticketed};
@@ -236,7 +236,7 @@ pub fn record_bytes_for(dtype: GgmlDType, n_elems: usize) -> usize {
 
 /// Upload gathered quantized records onto `root`'s arena and widen them there
 /// (`simple/ple_gather_dequant.cu`): `[n_rows, n_elems]` F32 on the device, every
-/// byte of it on the wave. The table's `dtype` picks the kernel — Q8_0 or IQ4_NL.
+/// byte of it on the wave. The table's `dtype` picks the kernel — Q8_0 or Q5_0.
 ///
 /// The engine's receive half of §0.1: the gathered records cross PCIe in quantized
 /// form, into the wave's own memory, and are dequantized beside it.
@@ -284,9 +284,9 @@ pub fn dequant_rows_on_device(
                 candle::set_kernel_breadcrumb("run_ple_dequant_q8", file!(), line!());
                 unsafe { run_ple_dequant_q8(rp, op, n_rows as i32, n_elems as i32, cu) };
             }
-            GgmlDType::Iq4Nl => {
-                candle::set_kernel_breadcrumb("run_ple_dequant_iq4nl", file!(), line!());
-                unsafe { run_ple_dequant_iq4nl(rp, op, n_rows as i32, n_elems as i32, cu) };
+            GgmlDType::Q5_0 => {
+                candle::set_kernel_breadcrumb("run_ple_dequant_q5_0", file!(), line!());
+                unsafe { run_ple_dequant_q5_0(rp, op, n_rows as i32, n_elems as i32, cu) };
             }
             other => candle::bail!("ple gpu dequant: unsupported table dtype {other:?}"),
         }
@@ -471,22 +471,23 @@ mod tests {
         }
     }
 
-    /// The IQ4_NL gather kernel must reproduce the CPU IQ4_NL codec bit-for-bit over
-    /// real quantized records, at the Qwen4-35B 128-wide geometry (4 blocks, 72
-    /// bytes/row). This is the receive-half numerics guarantee for the new format.
+    /// The Q5_0 gather kernel must reproduce the CPU Q5_0 codec bit-for-bit over
+    /// real quantized records, at the Qwen4-35B-Uncensored 128-wide geometry (4
+    /// blocks, 88 bytes/row). This is the receive-half numerics guarantee for the
+    /// format the released Q4_K_M checkpoint ships its PLE table in.
     #[test]
-    fn gpu_dequant_iq4nl_matches_cpu_dequant_bit_for_bit() {
+    fn gpu_dequant_q5_0_matches_cpu_dequant_bit_for_bit() {
         use candle::quantized::{GgmlDType, QTensor};
         use candle::{Device, Tensor};
 
         let Ok(device) = Device::new_cuda(0) else {
-            eprintln!("ple gpu iq4_nl parity: no CUDA device visible; nothing proven here");
+            eprintln!("ple gpu q5_0 parity: no CUDA device visible; nothing proven here");
             return;
         };
         let n_rows = 64usize;
         let n_elems = 128usize;
         let cpu = Device::Cpu;
-        let mut lcg = 1234u64;
+        let mut lcg = 4321u64;
         let vals: Vec<f32> = (0..n_rows * n_elems)
             .map(|_| {
                 lcg = lcg.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -494,13 +495,13 @@ mod tests {
             })
             .collect();
         let t = Tensor::from_vec(vals, (n_rows, n_elems), &cpu).unwrap();
-        let q = QTensor::quantize(&t, GgmlDType::Iq4Nl).unwrap();
+        let q = QTensor::quantize(&t, GgmlDType::Q5_0).unwrap();
         let records = q.data().unwrap().to_vec();
         assert_eq!(
             records.len(),
-            n_rows * record_bytes_for(GgmlDType::Iq4Nl, n_elems)
+            n_rows * record_bytes_for(GgmlDType::Q5_0, n_elems)
         );
-        assert_eq!(records.len(), n_rows * 72);
+        assert_eq!(records.len(), n_rows * 88);
 
         let want: Vec<f32> = q
             .dequantize(&cpu)
@@ -510,26 +511,26 @@ mod tests {
             .to_vec1()
             .unwrap();
         let got =
-            gpu_dequant_rows_to_host(&device, &records, n_rows, GgmlDType::Iq4Nl, n_elems).unwrap();
+            gpu_dequant_rows_to_host(&device, &records, n_rows, GgmlDType::Q5_0, n_elems).unwrap();
         assert_eq!(got.len(), want.len());
         for (i, (&g, &w)) in got.iter().zip(want.iter()).enumerate() {
             assert!(g == w, "elem {i}: gpu {g} != cpu {w}");
         }
     }
 
-    /// Non-functional guard: the IQ4_NL gather of a full token's worth of rows (16)
+    /// Non-functional guard: the Q5_0 gather of a full token's worth of rows (16)
     /// at the 128-wide geometry stays well under a generous latency ceiling, and no
-    /// slower than the equivalent-width Q8_0 gather — it moves 72 vs 136 bytes/row, so
+    /// slower than the equivalent-width Q8_0 gather — it moves 88 vs 136 bytes/row, so
     /// a regression that made it slower than Q8_0 is a real pathology, not noise. Timed
     /// as a warmed median over many launches; run it on a quiet machine.
     #[test]
-    fn gpu_dequant_iq4nl_latency_is_stable() {
+    fn gpu_dequant_q5_0_latency_is_stable() {
         use candle::quantized::{GgmlDType, QTensor};
         use candle::{Device, Tensor};
         use std::time::Instant;
 
         let Ok(device) = Device::new_cuda(0) else {
-            eprintln!("ple iq4_nl latency: no CUDA device visible; nothing proven here");
+            eprintln!("ple q5_0 latency: no CUDA device visible; nothing proven here");
             return;
         };
         let n_rows = 16usize; // one token's gather
@@ -542,7 +543,7 @@ mod tests {
             .data()
             .unwrap()
             .to_vec();
-        let q4 = QTensor::quantize(&t, GgmlDType::Iq4Nl)
+        let q5 = QTensor::quantize(&t, GgmlDType::Q5_0)
             .unwrap()
             .data()
             .unwrap()
@@ -563,20 +564,20 @@ mod tests {
             samples[samples.len() / 2]
         };
 
-        let us_iq4 = median(&q4, GgmlDType::Iq4Nl);
+        let us_q5 = median(&q5, GgmlDType::Q5_0);
         let us_q8 = median(&q8, GgmlDType::Q8_0);
-        eprintln!("ple gather median (incl. readback): iq4_nl {us_iq4:.1}us, q8_0 {us_q8:.1}us");
+        eprintln!("ple gather median (incl. readback): q5_0 {us_q5:.1}us, q8_0 {us_q8:.1}us");
         // Generous absolute ceiling — this launch is microseconds of compute; anything
         // near a millisecond means a regression (e.g. a stray sync or per-row loop).
         assert!(
-            us_iq4 < 2000.0,
-            "iq4_nl gather median {us_iq4:.1}us over budget"
+            us_q5 < 2000.0,
+            "q5_0 gather median {us_q5:.1}us over budget"
         );
-        // IQ4_NL moves fewer bytes than Q8_0 at the same width; allow headroom for
+        // Q5_0 moves fewer bytes than Q8_0 at the same width; allow headroom for
         // measurement noise but catch a true inversion.
         assert!(
-            us_iq4 < us_q8 * 2.0 + 200.0,
-            "iq4_nl gather ({us_iq4:.1}us) unexpectedly slower than q8_0 ({us_q8:.1}us)"
+            us_q5 < us_q8 * 2.0 + 200.0,
+            "q5_0 gather ({us_q5:.1}us) unexpectedly slower than q8_0 ({us_q8:.1}us)"
         );
     }
 

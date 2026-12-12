@@ -8,6 +8,7 @@
 
 use super::{ModelArch, ModelSpec, RopePreset};
 use crate::{config::SamplingConfig, models::DialectType};
+use candle_transformers::models::model_pack::TOKENIZER_FILE;
 
 // ────────────────────────────────────────────────────────────────────────────
 // Hermes-3-Llama-3.2-3B
@@ -30,10 +31,12 @@ pub(super) fn hermes3_3b_q6() -> ModelSpec {
         model_rev: String::new(),
         gate_donor: None,
         tensor_overrides: Vec::new(),
+        draft_head: None,
         tokenizer_repo: "NousResearch/Hermes-3-Llama-3.2-3B".into(),
         // Unpinned: no revision verified against this checkpoint's own token
         // table. The load-time check against it guards the pairing meanwhile.
         tokenizer_rev: String::new(),
+        tokenizer_file: TOKENIZER_FILE.into(),
         default_system_prompt: "You are a helpful assistant.".into(),
         max_seq_len: 8192,
         // Llama 3 scaling, stated by the file's `rope_freqs.weight`.
@@ -66,8 +69,10 @@ pub(super) fn hermes3_70b_q4() -> ModelSpec {
         model_rev: String::new(),
         gate_donor: None,
         tensor_overrides: Vec::new(),
+        draft_head: None,
         tokenizer_repo: "NousResearch/Hermes-3-Llama-3.1-70B".into(),
         tokenizer_rev: String::new(),
+        tokenizer_file: TOKENIZER_FILE.into(),
         default_system_prompt: "You are a helpful assistant.".into(),
         max_seq_len: 8192,
         // Llama 3 scaling, stated by the file's `rope_freqs.weight`.

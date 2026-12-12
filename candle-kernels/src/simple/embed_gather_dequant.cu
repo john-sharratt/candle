@@ -10,8 +10,9 @@
 //
 // The table stays in its on-disk form. A 248,320 x 2,560 Q8_0 embedding is
 // 644 MiB resident this way against 1,212 MiB as BF16 or 2,425 MiB as F32,
-// and a forward reads one row per token, so the widened form buys nothing but
-// VRAM taken from the expert cache.
+// and a 248,320 x 2,048 Q4_K one is 286 MiB. A forward reads one row per
+// token, so a widened or requantized form buys nothing but VRAM taken from the
+// expert cache.
 //
 // TWO DESTINATIONS, EITHER OPTIONAL
 // ---------------------------------
@@ -25,7 +26,7 @@
 // Both come from the same dequantized values, so a caller asking for both gets
 // two views of one lookup rather than two lookups.
 //
-// NUMERICS, AND WHY ONLY Q8_0 IS DISPATCHED
+// NUMERICS, AND WHICH FORMATS ARE DISPATCHED
 // ------------------------------------------
 // Values come from `dequantize_block` in `dequant/dequant.cuh`, so this kernel
 // defines no arithmetic of its own. That header is NOT the code
@@ -34,14 +35,17 @@
 // agree bit for bit. The unit tests check exactly that, per format:
 //
 //   Q8_0 — `scale * q`, one f32 product per element in both. Identical.
+//   Q4_K — `fma(d·sc, q, −dmin·m)` in both (`quantized.cu`'s `d1 * q - m1`
+//          contracts to the same fused multiply-add). Identical. A 144-byte
+//          block keeps every block of a packed row 16-byte aligned.
 //   Q4_0 — `dequant.cuh` computes `(q - 8) * d`, `quantized.cu` computes
 //          `d * q - 8d`; they round differently in the last place.
-//   The K-quants and Q5_x — at least one of them faults with a misaligned
-//          address when handed blocks packed back to back in a table row
-//          (a 22-, 110- or 210-byte block is only 2-byte aligned there).
+//   Q5_x, Q3_K, Q6_K — fault with a misaligned address when handed blocks
+//          packed back to back in a table row (a 22-, 110- or 210-byte block
+//          is only 2-byte aligned there).
 //
-// So a format is dispatched only once the parity test covers it. Q8_0 is the
-// one every checkpoint that uses this lookup stores its embedding in.
+// So a format is dispatched only once the parity test covers it: Q8_0
+// (Qwen3.8-Flash-Next's table) and Q4_K (Qwen4-35B's Q4_K_M release).
 //
 // GRID AND BLOCK CONFIGURATION
 // ----------------------------
@@ -50,7 +54,8 @@
 //   Smem:  none
 //
 // The `dequantize_block` overloads are warp-cooperative: one warp turns one
-// UNIT into its elements — two Q8_0 blocks, 64 elements. Each warp walks units
+// UNIT into its elements — two Q8_0 blocks (64 elements), or one Q4_K block
+// (256 elements, four 64-element sub-blocks). Each warp walks units
 // `warp, warp + 4, ...`, so every lane of a warp takes the same iterations and
 // the warp stays converged, which those functions require.
 //
@@ -204,6 +209,7 @@ extern "C" int32_t run_embed_gather_dequant_f32(
   cudaStream_t s = (cudaStream_t)stream;
   switch (qtype) {
   case QTYPE_Q8_0: return launch<block_q8_0, 2, 2 * QK8_0>(table, ids, wide, replicas, narrow, extra, n_extra, ncols, n_src_rows, n_rows, s);
+  case QTYPE_Q4_K: return launch<block_q4_K, 1, QK_K>(table, ids, wide, replicas, narrow, extra, n_extra, ncols, n_src_rows, n_rows, s);
   default: return -1;
   }
 }

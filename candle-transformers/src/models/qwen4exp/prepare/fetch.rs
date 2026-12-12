@@ -26,8 +26,8 @@ pub struct EngineFetch<'a> {
     /// Where the artifact is prepared — the model cache's repo directory.
     pub dir: PathBuf,
     pub store: &'a dyn SourceStore,
-    /// `tokenizer.json`'s text from a repo at a revision.
-    pub tokenizer: &'a dyn Fn(&str, &str) -> Result<String>,
+    /// A `tokenizers` file's text: `(repo, rev, file)`.
+    pub tokenizer: &'a dyn Fn(&str, &str, &str) -> Result<String>,
     pub device: &'a Device,
 }
 
@@ -46,8 +46,8 @@ impl SourceFetch for EngineFetch<'_> {
         })
     }
 
-    fn tokenizer_json(&self, repo: &str, rev: &str) -> Result<String> {
-        (self.tokenizer)(repo, rev)
+    fn tokenizer_json(&self, repo: &str, rev: &str, file: &str) -> Result<String> {
+        (self.tokenizer)(repo, rev, file)
     }
 
     fn release(&self, fetched: &Fetched) -> Result<()> {

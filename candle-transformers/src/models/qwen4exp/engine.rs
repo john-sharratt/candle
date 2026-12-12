@@ -44,6 +44,7 @@ use super::mtp::{MtpDense, MtpHead};
 use super::ple::PleWeights;
 use super::ple_fused::PleFusedWeights;
 use super::qsa::IndexerWeights;
+use super::release::Release;
 use super::sum_scale::ACT_SUM_SCALE;
 use crate::models::delta_net::{KvLayerMap, QuantDeltaNetWeights};
 use crate::models::dense_span;
@@ -60,6 +61,7 @@ use crate::models::qwen35::expert_loader::build_expert_cache_for;
 use crate::models::qwen35::quantized_moe::Qwen35MoeBlock;
 use crate::models::qwen35::quantized_weights::{QuantAttentionWeights, SHARED_GATE_TILE};
 use crate::models::rotary_layout::RotaryLayout;
+use crate::models::stacked_proj::same_format_runs;
 use crate::quantized_nn::RmsNorm;
 
 /// The token-mixing half of a production layer.
@@ -95,10 +97,13 @@ pub struct GpuLayer {
 /// The resident engine.
 pub struct Qwen4ExpGpu {
     pub cfg: Qwen4ExpConfig,
+    /// Which release this checkpoint is — the key its KV threshold row and its
+    /// draft sweep are looked up by.
+    pub release: Release,
     pub device: Device,
-    /// `[vocab, hidden]` in the checkpoint's Q8_0, resident — 644 MiB for the
-    /// released 248,320-row table, where the widened BF16 copy it replaces took
-    /// 1,212 MiB from the expert zone.
+    /// `[vocab, hidden]` in the checkpoint's own format, resident — Flash-Next's
+    /// Q8_0 table is 644 MiB and Qwen4-35B's Q4_K one 286 MiB, where a widened
+    /// BF16 copy of the first took 1,212 MiB from the expert zone.
     pub embed: DeviceEmbedding,
     pub layers: Vec<GpuLayer>,
     /// The PLE block's weights, stacked and transposed for the fused launches.
@@ -153,6 +158,9 @@ impl Qwen4ExpGpu {
             ),
         }
         let cfg = Qwen4ExpConfig::from_gguf_metadata(&gguf.metadata)?;
+        // Before a byte is placed: a checkpoint with no measured rows is refused,
+        // not loaded and then run under another release's.
+        let release = Release::of(&cfg)?;
         let eps = cfg.rms_norm_eps;
         let content = &pack.content;
         // Claim the reservation before the first tensor, so every KO weight is
@@ -208,24 +216,47 @@ impl Qwen4ExpGpu {
         // rows interleaved, and the append is refused by name. This engine has
         // no per-tensor narrowing schedule — every projection takes the mode's
         // twin — so unlike the qwen35 streaming loader it is free to stack.
+        //
+        // **One format to a stack** (`stacked_proj::same_format_runs`): a mixed
+        // checkpoint's parts are grouped into runs of one stored format, each
+        // run one weight, so the group's projections are one GEMM per run and
+        // every part keeps the twin of the format it shipped in.
+        //
         // The parts and their concatenation are the repack's sources: transients
         // when every part takes a twin, as the stacked weight then does.
-        let stack = |g: &mut GgufModel, names: &[String]| -> Result<QMatMul> {
-            let read = |g: &mut GgufModel| {
-                let parts = names
-                    .iter()
-                    .map(|n| g.qtensor(n, device))
-                    .collect::<Result<Vec<_>>>()?;
-                let refs: Vec<&QTensor> = parts.iter().collect();
-                QMatMul::from_qtensor_with_mode(QTensor::concat_rows_cuda(&refs)?, int8mode)
-                    .map(|m| m.with_sum_scale(ACT_SUM_SCALE))
-            };
-            let parts: Vec<&str> = names.iter().map(String::as_str).collect();
-            if twins(g, &parts) {
-                dense_span::transient(|| read(g))
-            } else {
-                read(g)
-            }
+        let stack = |g: &mut GgufModel, names: &[String]| -> Result<Vec<QMatMul>> {
+            let formats = names
+                .iter()
+                .map(|n| {
+                    g.info(n)
+                        .map(|info| info.ggml_dtype)
+                        .ok_or_else(|| candle::Error::Msg(format!("qwen4exp: no tensor {n}")))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            same_format_runs(&formats)
+                .into_iter()
+                .map(|run| {
+                    let run = &names[run];
+                    let read = |g: &mut GgufModel| {
+                        let parts = run
+                            .iter()
+                            .map(|n| g.qtensor(n, device))
+                            .collect::<Result<Vec<_>>>()?;
+                        let source = match parts.len() {
+                            1 => parts.into_iter().next().expect("one part"),
+                            _ => QTensor::concat_rows_cuda(&parts.iter().collect::<Vec<_>>())?,
+                        };
+                        QMatMul::from_qtensor_with_mode(source, int8mode)
+                            .map(|m| m.with_sum_scale(ACT_SUM_SCALE))
+                    };
+                    let parts: Vec<&str> = run.iter().map(String::as_str).collect();
+                    if twins(g, &parts) {
+                        dense_span::transient(|| read(g))
+                    } else {
+                        read(g)
+                    }
+                })
+                .collect()
         };
         // The inject rows are stacked under the down projection at load, which
         // is what makes the read gate and the write weights one GEMM instead of
@@ -237,16 +268,27 @@ impl Qwen4ExpGpu {
         // module and 2.6 GB across the stack, resident beside a card that
         // streams its experts. The F32 module is a load-time intermediate.
         let hc = |g: &mut GgufModel, prefix: &str, with_inject: bool| -> Result<HcWeightsKo> {
-            let down = g
-                .qtensor(&format!("{prefix}_down.weight"), device)?
-                .dequantize(device)?;
-            let down = if with_inject {
-                let inject = g
-                    .qtensor(&format!("{prefix}_inject.weight"), device)?
-                    .dequantize(device)?;
-                Tensor::cat(&[&down, &inject], 0)?.contiguous()?
+            // The converter may fuse `[down | inject]` into one
+            // `{prefix}_down_inject` tensor (upstream `create_merged`), which is
+            // already the stacked layout this module wants — so a fused tensor is
+            // used directly. Else `down` and `inject` are separate and stacked by
+            // hand. Mirrors `loader::hc_weights`; `output_hc` has no inject and no
+            // fused form, so `with_inject` gates the fused name too.
+            let fused = format!("{prefix}_down_inject.weight");
+            let down = if with_inject && g.info(&fused).is_some() {
+                g.qtensor(&fused, device)?.dequantize(device)?
             } else {
-                down
+                let down = g
+                    .qtensor(&format!("{prefix}_down.weight"), device)?
+                    .dequantize(device)?;
+                if with_inject {
+                    let inject = g
+                        .qtensor(&format!("{prefix}_inject.weight"), device)?
+                        .dequantize(device)?;
+                    Tensor::cat(&[&down, &inject], 0)?.contiguous()?
+                } else {
+                    down
+                }
             };
             let f32_module = HcWeights::from_checkpoint(
                 g.qtensor(&format!("{prefix}_norm.weight"), device)?
@@ -267,6 +309,9 @@ impl Qwen4ExpGpu {
         // never stands on the card a second time beside its dense copy — the
         // largest tensor the load reads, which the load headroom therefore
         // leaves out (`load_headroom_bytes`).
+        // Q8_0 on Qwen3.8-Flash-Next, Q4_K on Qwen4-35B's Q4_K_M release; the
+        // gather kernel reads either as shipped (`DeviceEmbedding::new` refuses
+        // any other format by name).
         let embed = {
             let (bytes, info) = gguf.host_bytes(TOKEN_EMBD)?;
             DeviceEmbedding::new(dense_span::place_host_in_dense(
@@ -359,15 +404,29 @@ impl Qwen4ExpGpu {
             };
             let mix = match kind {
                 LayerKind::DeltaNet => GpuLayerMix::DeltaNet(QuantDeltaNetWeights {
-                    proj: vec![stack(
-                        g,
-                        &[
-                            format!("{p}.attn_qkv.weight"),
-                            format!("{p}.attn_gate.weight"),
-                            format!("{p}.ssm_beta.weight"),
-                            format!("{p}.ssm_alpha.weight"),
-                        ],
-                    )?],
+                    // The converter may fuse `attn_qkv_gate` = [attn_qkv |
+                    // attn_gate] and `ssm_beta_alpha` = [ssm_beta | ssm_alpha]
+                    // along the output dim, in the row order of the four
+                    // separate tensors, so either set covers the same
+                    // `[qkv, z, β, α]` parts. Mirrors `loader::load_merged`'s
+                    // "try the fused name, else the separate ones"
+                    // (`docs/qwen4_35b_a3b.md` gap 1).
+                    proj: {
+                        let fused = format!("{p}.attn_qkv_gate.weight");
+                        if g.info(&fused).is_some() {
+                            stack(g, &[fused, format!("{p}.ssm_beta_alpha.weight")])?
+                        } else {
+                            stack(
+                                g,
+                                &[
+                                    format!("{p}.attn_qkv.weight"),
+                                    format!("{p}.attn_gate.weight"),
+                                    format!("{p}.ssm_beta.weight"),
+                                    format!("{p}.ssm_alpha.weight"),
+                                ],
+                            )?
+                        }
+                    },
                     w_out: qm(g, &format!("{p}.ssm_out.weight"))?,
                     dt_bias: f32t(g, &format!("{p}.ssm_dt.bias"))?,
                     a: f32t(g, &format!("{p}.ssm_a"))?,
@@ -376,14 +435,14 @@ impl Qwen4ExpGpu {
                 }),
                 LayerKind::Attention => GpuLayerMix::Attention {
                     w: QuantAttentionWeights {
-                        wqkv: vec![stack(
+                        wqkv: stack(
                             g,
                             &[
                                 format!("{p}.attn_q.weight"),
                                 format!("{p}.attn_k.weight"),
                                 format!("{p}.attn_v.weight"),
                             ],
-                        )?],
+                        )?,
                         // `q` interleaves `[q|gate]` per head, hence the 2.
                         q_rows: 2 * cfg.attn_head_dim * cfg.num_attention_heads,
                         kv_rows: cfg.attn_head_dim * cfg.num_kv_heads,
@@ -594,6 +653,7 @@ impl Qwen4ExpGpu {
 
         Ok(Self {
             cfg,
+            release,
             device: device.clone(),
             embed,
             layers,

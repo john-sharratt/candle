@@ -133,7 +133,6 @@ pub(super) mod ggml_dtype_lock_tests {
         GgmlDType::MXFP4_KO,
         GgmlDType::Q2_KO,
         GgmlDType::Q3_KO,
-        GgmlDType::Iq4Nl,
     ];
 
     /// [`ALL_DTYPES`] lists every variant, once.
@@ -198,8 +197,7 @@ pub(super) mod ggml_dtype_lock_tests {
                 | GgmlDType::MXFP4
                 | GgmlDType::MXFP4_KO
                 | GgmlDType::Q2_KO
-                | GgmlDType::Q3_KO
-                | GgmlDType::Iq4Nl => true,
+                | GgmlDType::Q3_KO => true,
             }
         }
         let mut seen: Vec<u32> = ALL_DTYPES
@@ -213,7 +211,7 @@ pub(super) mod ggml_dtype_lock_tests {
         seen.sort_unstable();
         seen.dedup();
         assert_eq!(seen.len(), n, "ALL_DTYPES has a duplicate");
-        assert_eq!(n, 54, "ALL_DTYPES must list every variant exactly once");
+        assert_eq!(n, 53, "ALL_DTYPES must list every variant exactly once");
     }
 
     /// Every dtype survives a GGUF file-code round trip.
@@ -311,9 +309,6 @@ pub(super) mod ggml_dtype_lock_tests {
             (GgmlDType::Q8_K, GgmlDType::Q8_KO, GgmlDType::Q8_KO),
             // MXFP4 keeps its native nibbles in both modes — an exact permutation, no requant.
             (GgmlDType::MXFP4, GgmlDType::MXFP4_KO, GgmlDType::MXFP4_KO),
-            // IQ4_NL is a 4-bit value grid, so it takes the same 4-bit twins as every other
-            // 4-bit source (requant via its standalone device dequant → quantize_ko).
-            (GgmlDType::Iq4Nl, GgmlDType::Q4_KO, GgmlDType::Q5_KO),
             // A float source is widened band-by-band by `dequantize_f32_into` and quantized
             // straight into its twin, so it needs no intermediate and both modes agree on the
             // widest grid. A checkpoint that carves one tensor out at higher precision —

@@ -299,6 +299,7 @@ mod print_profile;
 mod reproducibility;
 mod run;
 mod run_batched;
+pub mod spec_sweep;
 mod speculative;
 mod validate;
 
