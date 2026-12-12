@@ -8,6 +8,7 @@
 
 use super::*;
 use crate::files::{SectionKey, FILES_PREFIX};
+use crate::persistence::content_hash::section_stream_id;
 
 impl Substrate {
     /// Every live file record, in key order.
@@ -22,6 +23,17 @@ impl Substrate {
             .range(prefix.to_string()..)
             .take_while(|(k, _)| k.starts_with(prefix))
             .map(|(_, r)| Arc::clone(r))
+            .collect()
+    }
+
+    /// The streams of every live record's members: the knowledge base's
+    /// sections as its records name them. A stream sealed for a version whose
+    /// record was retired, or at addresses its record no longer names, is
+    /// not among them.
+    pub fn recorded_section_streams(&self) -> HashSet<StreamId> {
+        self.file_records
+            .values()
+            .flat_map(|r| r.chunks.iter().map(|c| section_stream_id(c.member.address)))
             .collect()
     }
 
@@ -369,6 +381,46 @@ mod tests {
         assert_eq!(lines(&sub, &|_| true), Some(99));
         assert_eq!(lines(&sub, &|r| r.lines != 99), Some(10));
         assert_eq!(lines(&sub, &|_| false), None);
+    }
+
+    /// `path`'s record at `blob`, its one member at `section`.
+    fn versioned(path: &str, blob: &str, section: u64) -> FileRecord {
+        let mut r = record(path);
+        r.blob = blob.into();
+        r.content_key = format!("v1:{path}@{blob}");
+        r.chunks[0].member.address.section_hash = ContentHash { lo: section, hi: 0 };
+        r
+    }
+
+    fn stream_of(r: &FileRecord) -> StreamId {
+        section_stream_id(r.chunks[0].member.address)
+    }
+
+    /// **The recorded streams are the live records' members**: a version
+    /// whose record is retired leaves them, the version that replaced it and
+    /// another file's stay, and a record rewritten at other addresses names
+    /// only its new member.
+    #[test]
+    fn recorded_streams_are_the_live_records_members() {
+        let mut sub = Substrate::new();
+        let old = versioned("candle/a.rs", "aa", 1);
+        let new = versioned("candle/a.rs", "bb", 2);
+        let other = versioned("candle/b.rs", "cc", 3);
+        for (i, r) in [&old, &new, &other].into_iter().enumerate() {
+            sub.apply_custom_object(r.to_object(), stamp(i as u64 + 1));
+        }
+        assert_eq!(
+            sub.recorded_section_streams(),
+            HashSet::from([stream_of(&old), stream_of(&new), stream_of(&other)])
+        );
+
+        sub.apply_custom_object(CustomObjectPayload::ceased(old.object_key()), stamp(4));
+        let moved = versioned("candle/b.rs", "cc", 4);
+        sub.apply_custom_object(moved.to_object(), stamp(5));
+        assert_eq!(
+            sub.recorded_section_streams(),
+            HashSet::from([stream_of(&new), stream_of(&moved)])
+        );
     }
 
     /// **A version keeps the records it was taken with**: a write to a later

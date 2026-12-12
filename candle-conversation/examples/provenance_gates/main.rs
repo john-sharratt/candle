@@ -70,6 +70,10 @@
 //! - **Inspect** (`inspect <workspace> <path>`): every writer's copy of every
 //!   section stream of one file, read-only, with the copy a reader resolves to
 //!   marked.
+//! - **Versions** (`versions <workspace> <repos> <ref> <out>`): the selection
+//!   pool's sections, read-only, set against `ref` of each repository under
+//!   `repos` — its blob, another blob of a path it holds, or a path it no
+//!   longer holds — and the stale and gone ones written to `out`.
 //!
 //! Run, from the repository root:
 //!   cargo run -p candle-conversation --release --example provenance_gates -- \
@@ -151,6 +155,7 @@ mod selection_probe;
 mod sig_params;
 mod summary;
 mod sweep;
+mod versions;
 
 use std::path::{Path, PathBuf};
 
@@ -300,6 +305,12 @@ fn main() -> anyhow::Result<()> {
             audit::run(&dir, out)
         }
         "inspect" => inspect::run(&dir, arg(&args, 2, "the file's path")?),
+        "versions" => {
+            let repos = Path::new(arg(&args, 2, "the folder holding the repositories")?);
+            let rev = arg(&args, 3, "the ref to set the pool against")?;
+            let out = Path::new(arg(&args, 4, "the file for the stale and gone sections")?);
+            versions::run(&dir, repos, rev, out)
+        }
         "q-stats" => q_stats::run(&dir),
         "sig-params" => sig_params::run(&dir),
         "attend" => {

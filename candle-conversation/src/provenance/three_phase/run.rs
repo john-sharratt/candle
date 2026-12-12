@@ -305,17 +305,25 @@ pub fn fold_calibrations(row: &[u32], n_content: usize, owner: &[usize]) -> Vec<
 }
 
 impl Conversation {
-    /// Every file section of the knowledge base with a signature window over
+    /// Every section of the knowledge base a live file record names
+    /// (`Substrate::recorded_section_streams`) with a signature window over
     /// K/V that reads whole (`Substrate::readable_sig_window`), of files no
-    /// deeper than `max_depth` below their repository.
+    /// deeper than `max_depth` below their repository. A version the ingest
+    /// replaced keeps its streams but not its record, so it never competes
+    /// with — or is placed beside — the version that replaced it; nor does a
+    /// file's earlier seal at addresses its record no longer names.
     pub fn kb_pool(&self, max_depth: Option<usize>) -> KbPool {
         let view = self.read();
+        let recorded = view.recorded_section_streams();
         let (turns, (paths, names)): (Vec<HeldLockTurn>, (Vec<String>, Vec<String>)) = view
             .all_streams()
             .filter_map(|(sid, e)| {
                 let Some(StreamDecl::PromptSection(d)) = e.decl.as_ref() else {
                     return None;
                 };
+                if !recorded.contains(&sid) {
+                    return None;
+                }
                 let path = kb_file_path(&d.debug_name)?.to_string();
                 let name = member_name(&d.debug_name)?.to_string();
                 if max_depth.is_some_and(|m| kb_depth(&path) > m) {
