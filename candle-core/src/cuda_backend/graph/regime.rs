@@ -312,6 +312,14 @@ impl Regime {
         self.phase
     }
 
+    /// Lock now, keeping whatever the library holds unjudged: a device test's
+    /// way to a lock that holds a known topology, which a trial's verdict on
+    /// tiny kernels does not promise.
+    #[cfg(test)]
+    pub(crate) fn lock_now(&mut self) {
+        self.phase = Phase::Lock;
+    }
+
     /// Whether the library admits new executables.
     pub(crate) fn admits(&self) -> bool {
         self.phase == Phase::Learn
@@ -554,8 +562,15 @@ impl Regime {
 
     /// Whether a segment predicted to be topology `predicted` runs as issued on
     /// the prediction alone, unrecorded — `held` saying whether the library
-    /// holds an executable of it, which every shape of it folds into:
+    /// holds an executable of it, which every shape of it folds into, and
+    /// `missed_twice` whether the ordinal's last two recordings both missed
+    /// the library (`Ordinals::missed_twice`):
     ///
+    /// - **an ordinal that has not missed twice running, never.** One miss
+    ///   trusted sent its ordinal eager until the periodic recheck; recorded
+    ///   once more, a one-off costs one instantiation and the ordinal is back
+    ///   on what the library holds. An ordinal that misses twice running has
+    ///   really moved, whatever topologies it met, and the rules below apply;
     /// - a banned or benched topology, always: its graph was judged and lost,
     ///   or waits out the cycle — recording it would buy one launch of an
     ///   executable nothing keeps, at every segment it fills;
@@ -570,8 +585,14 @@ impl Regime {
     ///   that ordinal really runs collected no hits and were benched as rare.
     ///   Recorded, it is replayed once if it is not held and its prediction
     ///   follows what the wave put there.
-    pub(crate) fn runs_unkept(&self, predicted: Option<Key>, held: bool) -> bool {
+    pub(crate) fn runs_unkept(
+        &self,
+        predicted: Option<Key>,
+        held: bool,
+        missed_twice: bool,
+    ) -> bool {
         match (self.phase, predicted) {
+            (_, Some(_)) if !missed_twice => false,
             (_, Some(k)) if self.banned(k) => true,
             (Phase::Learn | Phase::Trial, _) => false,
             (Phase::Lock, None) => true,
@@ -741,8 +762,11 @@ mod tests {
     #[test]
     fn a_trial_records_what_it_does_not_hold() {
         let mut r = Regime::default();
-        assert!(!r.runs_unkept(None, false), "the learn records the unseen");
-        assert!(!r.runs_unkept(Some(A), false));
+        assert!(
+            !r.runs_unkept(None, false, false),
+            "the learn records the unseen"
+        );
+        assert!(!r.runs_unkept(Some(A), false, true));
         learned(&mut r, 2, &[A, B]);
         trial(&mut r, 2, &[(A, us(50), us(100)), (B, us(100), us(100))]);
         assert!(r.banned(B));
@@ -751,21 +775,66 @@ mod tests {
         let unheld: Key = 3;
         assert_eq!(r.begin_trial([A, unheld]), 1);
         assert_eq!(r.phase(), Phase::Trial);
-        assert!(!r.runs_unkept(None, false), "a trial records the unseen");
         assert!(
-            !r.runs_unkept(Some(4), false),
-            "a trial records an ordinal predicted as a shape it does not hold"
+            !r.runs_unkept(None, false, false),
+            "a trial records the unseen"
         );
-        assert!(!r.runs_unkept(Some(A), true));
-        assert!(r.runs_unkept(Some(B), true), "banned runs as issued");
+        assert!(
+            !r.runs_unkept(Some(4), false, true),
+            "a trial records an ordinal predicted as a topology it does not hold"
+        );
+        assert!(!r.runs_unkept(Some(A), true, true));
+        assert!(r.runs_unkept(Some(B), true, true), "banned runs as issued");
 
         let mut locked = Regime::default();
         learned(&mut locked, 2, &[A]);
         trial(&mut locked, 2, &[(A, us(100), us(100))]);
         assert_eq!(locked.phase(), Phase::Lock);
-        assert!(locked.runs_unkept(None, false));
-        assert!(locked.runs_unkept(Some(4), false));
-        assert!(locked.runs_unkept(Some(A), true), "A was banned as slower");
+        assert!(locked.runs_unkept(None, false, false));
+        assert!(locked.runs_unkept(Some(4), false, true));
+        assert!(
+            locked.runs_unkept(Some(A), true, true),
+            "A was banned as slower"
+        );
+    }
+
+    /// **An ordinal that has not missed twice running records, whatever it
+    /// predicts.** A one-off wave — a profiling sample's event records, a
+    /// kernel variant's other node count — leaves an unheld or benched
+    /// topology as the prediction; trusted, it ran its ordinal as issued until
+    /// the recheck. After one miss it records in every phase; after two, the
+    /// lock's and the bans' rules apply.
+    #[test]
+    fn one_miss_does_not_send_an_ordinal_eager() {
+        let mut locked = Regime::default();
+        learned(&mut locked, 2, &[A]);
+        trial(&mut locked, 2, &[(A, us(100), us(100))]);
+        assert_eq!(locked.phase(), Phase::Lock);
+        let unheld: Key = 4;
+        assert!(
+            !locked.runs_unkept(Some(unheld), false, false),
+            "a one-off unheld topology records"
+        );
+        assert!(
+            !locked.runs_unkept(Some(A), false, false),
+            "a one-off banned topology records"
+        );
+        assert!(
+            locked.runs_unkept(Some(unheld), false, true),
+            "missed twice running, an unheld topology runs as issued"
+        );
+        assert!(locked.runs_unkept(Some(A), false, true));
+
+        let mut learning = Regime::default();
+        learned(&mut learning, 2, &[A, B]);
+        trial(
+            &mut learning,
+            2,
+            &[(A, us(50), us(100)), (B, us(100), us(100))],
+        );
+        assert!(learning.banned(B) && learning.admits());
+        assert!(!learning.runs_unkept(Some(B), false, false));
+        assert!(learning.runs_unkept(Some(B), false, true));
     }
 
     /// A learn whose traffic has shown every shape ends on its own.
@@ -950,7 +1019,7 @@ mod tests {
         assert_eq!(r.phase(), Phase::Lock);
         assert!(r.banned(A), "benched: not kept this cycle");
         assert_eq!(r.counts(), (0, 0), "but not banned for good");
-        assert!(r.runs_unkept(Some(A), false));
+        assert!(r.runs_unkept(Some(A), false, true));
     }
 
     /// A trial over `held` from wave `start` in which only `B` is hit — every

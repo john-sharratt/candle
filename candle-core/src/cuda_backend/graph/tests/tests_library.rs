@@ -36,34 +36,40 @@ pub(super) fn a_budget_nothing_fits_locks_and_runs_eagerly() -> Result<()> {
         "the first admission does not fit: nothing is kept, and the library locks"
     );
 
-    assert_eq!(add_wave(&dev, &f, &x, &mut y, 3, 2.0)?, want(2.0));
+    // Locked, a topology it does not hold is recorded until it has missed the
+    // library twice running — run once each time, kept never.
+    for add in [2.0, 3.0] {
+        assert_eq!(add_wave(&dev, &f, &x, &mut y, 3, add)?, want(add));
+    }
     let s2 = dev.capture_stats();
     assert_eq!(
         (
             s2.eager_segments - s1.eager_segments,
             s2.segments - s1.segments,
+            s2.transient - s1.transient,
             s2.instantiated - s1.instantiated,
         ),
-        (1, 0, 0),
-        "locked, a shape it does not hold runs unrecorded"
+        (0, 2, 2, 0),
+        "two misses before the lock trusts its prediction"
     );
 
-    // Its ordinal rechecks once it has run eagerly `RECHECK_EVERY` times in a
-    // row: recorded, not held, so run once and not kept.
-    for wave in 0..super::super::hub::RECHECK_EVERY {
-        let add = 3.0 + wave as f32;
+    // Then it runs unrecorded, and its ordinal rechecks once it has run
+    // eagerly `RECHECK_EVERY` times in a row: recorded, not held, so run once
+    // and not kept.
+    let recheck = super::super::hub::RECHECK_EVERY;
+    for wave in 0..=recheck {
+        let add = 4.0 + wave as f32;
         assert_eq!(add_wave(&dev, &f, &x, &mut y, 3, add)?, want(add));
     }
     let s3 = dev.capture_stats();
     assert_eq!(
         (
-            s3.eager_segments - s1.eager_segments,
-            s3.transient - s1.transient,
+            s3.eager_segments - s2.eager_segments,
+            s3.transient - s2.transient,
             s3.execs_held,
         ),
-        (u64::from(super::super::hub::RECHECK_EVERY), 1, 0),
-        "{} eager runs, then one recorded to recheck its shape",
-        super::super::hub::RECHECK_EVERY
+        (u64::from(recheck), 1, 0),
+        "{recheck} eager runs, then one recorded to recheck its topology"
     );
 
     dev.capture_hub().reset_library(graph_budget_bytes()?);
@@ -105,6 +111,62 @@ pub(super) fn a_lock_reopens_for_shapes_it_keeps_meeting() -> Result<()> {
     assert!(
         u64::from(waves) >= MIN_LOCK_WAVES,
         "reopened after {waves} waves, before the lock's minimum"
+    );
+    dev.capture_hub().reset_library(graph_budget_bytes()?);
+    Ok(())
+}
+
+/// **A one-off wave does not take a locked ordinal off its graph.** The lock
+/// holds a three-launch topology; one wave of four launches records a
+/// topology it does not hold and runs once. The next three-launch wave is
+/// predicted as that unheld topology, but one miss is not trusted: it records,
+/// folds into the held executable, and every wave after it replays — none runs
+/// as issued. Every wave's result is what the eager forward would have
+/// produced.
+#[test]
+pub(super) fn a_one_off_wave_leaves_the_lock_on_its_graph() -> Result<()> {
+    use super::super::budget::graph_budget_bytes;
+    let _wave = wave_lock();
+    let dev = CudaDevice::new(0)?;
+    let f = scale_add(&dev)?;
+    let x = dev.memcpy_stod(&ramp(1.0))?;
+    let mut y = dev.alloc_zeros::<f32>(N)?;
+    let want = |add: f32| -> Vec<f32> { ramp(1.0).iter().map(|v| v + add).collect() };
+    dev.capture_hub().reset_library(graph_budget_bytes()?);
+    assert_eq!(add_wave(&dev, &f, &x, &mut y, 3, 1.0)?, want(1.0));
+    dev.capture_hub().lock_library();
+    let s0 = dev.capture_stats();
+    assert_eq!((s0.phase, s0.execs_held), (GraphPhase::Lock, 1));
+
+    assert_eq!(add_wave(&dev, &f, &x, &mut y, 4, 2.0)?, want(2.0));
+    let s1 = dev.capture_stats();
+    assert_eq!(
+        (
+            s1.transient - s0.transient,
+            s1.eager_segments - s0.eager_segments
+        ),
+        (1, 0),
+        "the one-off is recorded and run once"
+    );
+
+    for wave in 0..8u32 {
+        let add = 3.0 + wave as f32;
+        assert_eq!(
+            add_wave(&dev, &f, &x, &mut y, 3, add)?,
+            want(add),
+            "wave {wave}"
+        );
+    }
+    let s2 = dev.capture_stats();
+    assert_eq!(
+        (
+            s2.eager_segments - s1.eager_segments,
+            s2.updated - s1.updated,
+            s2.transient - s1.transient,
+            s2.instantiated - s1.instantiated,
+        ),
+        (0, 8, 0, 0),
+        "back on the held executable at once: {s2:?}"
     );
     dev.capture_hub().reset_library(graph_budget_bytes()?);
     Ok(())

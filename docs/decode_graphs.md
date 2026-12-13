@@ -176,6 +176,24 @@ executable (§2.2), so a new row count or kernel variant never costs a byte of i
    the library does not hold would buy one instantiation for one launch, which costs more
    than issuing it (10–90 ms of instantiation every two seconds in a lock that did).
 
+   **One miss does not send an ordinal eager.** An unrecorded segment never refreshes its
+   ordinal's prediction until the ordinal's recheck (`RECHECK_EVERY`, 32), so a prediction
+   trusted after a single recording handed any one-off wave the next 32 waves of every
+   ordinal it touched. On Qwen4-35B decode on the RTX 3090 (2026-12-14) a profiling build's
+   sample, one forward in 40, put event records into every segment of its wave; each ordinal
+   then predicted that unheld topology, ran as issued until its recheck, and the lock graphed
+   0.6 of ~4.3 segments a wave. A kernel variant that changes a segment's node count once in
+   a while does the same without profiling. So an ordinal runs as issued on a banned, benched
+   or unheld prediction only once its last two recordings both missed the library
+   (`Ordinals::missed_twice`), whatever topologies they were: a one-off costs one
+   instantiation and the ordinal is back on its executable the next wave, and an ordinal
+   that has really moved — or cycles among topologies the lock does not hold — is eager
+   after its second miss rather than instantiating every wave. Measured on the same decode
+   without profiling, against the build before it (its warm-up row excluded): segments run
+   as issued fell 767 → 529 (BF16 ×1), 923 → 492 (BF16 ×8) and 924 → 553 (C5 ×8) per
+   510 waves, while the mean step stayed at 10.2/10.0, 16.0/15.9 and 15.8/15.8 ms — at these
+   widths the step is bound by the device, and an eager segment's launches overlap it.
+
    The trial's summary line reports what its segment starts were predicted as
    (`starts_candidate`/`starts_other`/`starts_unpredicted`), the candidate segments whose
    prediction named another shape (`hits_missed`), and the most-hit candidates'
@@ -616,6 +634,8 @@ cost is left over.
 | `shapes_of_one_topology_fold_into_one_executable` | One kernel at two grids taking turns reshapes one executable every wave and instantiates nothing; each wave computes its own extent. |
 | `past_the_learn_every_shape_folds_into_one_executable` | Under the trial's and the lock's `Never`, a new shape of a held topology reshapes its executable rather than run once, and the first shape reshapes it back: one executable throughout. |
 | `a_recapture_nothing_takes_is_kept_only_in_the_learn` | A recapture the driver refuses for every held executable is kept beside them under `Keep` and run once under `Never`. |
+| `a_one_off_wave_leaves_the_lock_on_its_graph` | A locked library meets one wave of a topology it does not hold: that wave runs once, and the next waves fold into the held executable with none run as issued. |
+| `regime::tests::one_miss_does_not_send_an_ordinal_eager`, `ordinals::tests::an_ordinal_has_missed_twice_only_on_two_misses_running` | Only two misses running — of any topologies — let a banned, benched or unheld prediction run as issued. |
 | `tests_device_update::*`, `tests_device_fold::*` | Device-updatable kernel nodes reshaped by a head kernel, and recordings folded in from the device, are bit-identical to eager at every row count; their costs (ignored benchmarks) are §2.2's. |
 | `a_release_from_another_thread_waits_for_the_recording_segment` | Memory another thread releases while a segment records is freed only once that segment is launched. |
 | `a_retired_item_may_retire_from_its_own_drop` | The graveyard is emptied outside the hub's lock. |
@@ -667,13 +687,14 @@ per segment, in-place updates, instantiations — and is unit-tested on its text
 4. **Fuse MoE layers whose experts are all resident (not built).** With the flush schedule a segment
    already spans up to 32 MoE layers; what is left is the host protocol's per-invocation
    bookkeeping (`before`), not a segment cut.
-5. **A locked decode still runs most segments as issued.** With every shape folding into its
-   topology's executable, Qwen4-35B's decode profile locks holding 11 executables but graphs
-   0.6 of its ~2.7 segments a wave: the trial benches 36 topologies as hit fewer than
-   `MIN_HITS` times. They are distinct topologies — node-kind sequences the wave's cuts
-   produce — not shapes. The learning budgets and floors (`MIN_HITS`, `TRIAL_MAX_WAVES`) were
-   set while executables multiplied by shape; they can be relaxed now that a topology costs
-   one executable, and that is the next change to measure.
+5. **About one segment in four still runs as issued in a locked decode.** Without profiling,
+   Qwen4-35B's plain decode locks holding 11 executables and graphs ~2.8 of ~3.8 segments a
+   wave; the rest are topologies the trial benched (10–21 a cycle) or banned. The learning
+   budgets and floors (`MIN_HITS`, `TRIAL_MAX_WAVES`) were set while executables multiplied
+   by shape; they can be relaxed now that a topology costs one executable. At 1 and 8
+   sequences the step is device-bound and graphing more of it has not moved its time
+   (item 3 of §2.1.1), so the measure for that change is a host-bound mix — drafted decode,
+   wide waves, sessions joining and leaving.
 
 ---
 
