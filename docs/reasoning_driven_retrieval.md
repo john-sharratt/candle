@@ -61,10 +61,11 @@ with the model's own Q rows, and nothing is appended (§9).
   - On 12-14 (52 C1 answers), C1's placement rose from 61.5% at the opening to 69.2%
     at the first answer token, and it brought in 20.0% of the opening's misses
     (12-13: 0.7%).
-  - **Known gap:** the cadence counts decoded tokens of the turn, but its last window
-    carries across turns. A tool round is a fresh decode of about 150–200 tokens, so
-    after the first window no tool round reads one. §3 replaces the cadence rather
-    than patching it.
+  - **The cadence is per turn.** A question answered over tool rounds is a decode
+    a round, each about 150–230 tokens. The cadence once carried its last window
+    across turns, so after the first window no round reached the next: in the t28
+    run, 15 tool rounds read none. Each turn's first reprojection now restarts it,
+    so every round reads its early window at 64 tokens. §4 replaces the cadence.
 - **The think stencil** (`stencil/think.rs`): every effort dial is `Static("\n")` →
   one free span → `Static("</think>")`. The span carries `close_boost` and
   `suppress_penalty`.
@@ -107,8 +108,7 @@ At a branch point:
    Phase 1's exact matching locks onto these, and a paragraph of pure prose rarely
    carries a hop.
 
-This replaces the 64-then-every-256 cadence. Every tool round's reasoning has
-paragraphs, so the tool-round gap in §2 closes too.
+This replaces the 64-then-every-256 cadence, and is per turn by nature.
 
 **Cost.** A window measured 1.2–2.7 s on its thread, with 144–390 ms of lock
 launch on the wave thread. Admitting at once makes the slot wait on it: a branch
