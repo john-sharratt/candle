@@ -21,7 +21,28 @@
 //!   knowledge base, no answer asked (`lock.rs`): each answer file's rank,
 //!   top-1/5/10, MRR, and the launches' cost.
 //!
+//! **Start with the light battery.** C1 is the production system — seed files,
+//! full projection, re-selection through the reasoning — so a change to
+//! retrieval is measured first by C1 alone, one run of the 120 questions
+//! (about an hour), against the last full battery's C1:
+//!
+//! - recall (one run's 95% interval is about ±6 points: it catches a
+//!   regression or a large gain, not a point or two);
+//! - an answer file placed at the opening and for the first answer token, and
+//!   the share of the opening's misses brought in during reasoning — the rise
+//!   between the two needs no control arm;
+//! - recall with an answer file placed and without.
+//!
+//! The full battery — every arm, three runs, about eleven hours — is for
+//! confirming what the light one shows, the contrasts (C1 − B1 needs B1 on the
+//! same build) and any figure the paper quotes.
+//!
 //! ```sh
+//! # the light battery: C1, one run
+//! cargo run -p zend --release --example dependency_battery -- run \
+//!   --zend http://192.168.1.2:8081 --node 223ebb209828d84c --repo D:\prog\candle \
+//!   --out docs/results/battery_128_<date>/answers.jsonl --arms c1 --runs 1
+//! # the full battery
 //! cargo run -p zend --release --example dependency_battery -- run \
 //!   --zend http://192.168.1.2:8081 --node 223ebb209828d84c --repo D:\prog\candle \
 //!   --out docs/results/battery_128/answers.jsonl
