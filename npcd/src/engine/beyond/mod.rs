@@ -12,6 +12,7 @@
 //! | [`answer`] | a tool's answer as the mind reads it |
 //! | [`notes`] | the world's notebook, in the substrate |
 //! | [`within`] | the acts a turn is offered |
+//! | [`worldly`] | a world address handed to them, refused with the act that reaches it |
 //!
 //! The running itself reaches the network and is the runtime's
 //! (`crate::authority::beyond`).
@@ -23,6 +24,7 @@ pub mod call;
 pub mod carry;
 pub mod notes;
 pub mod within;
+pub mod worldly;
 
 use serde_json::Value;
 

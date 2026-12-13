@@ -129,6 +129,23 @@ impl ModelBuilder {
                 self.spec.tensor_overrides.len()
             )));
         }
+        // **A prepared artifact is read as it was prepared.** Resolution takes it whole
+        // (`prepared_engine_pack`), reading neither a borrowed tensor nor a draft head, so a
+        // spec naming one would serve the artifact's own under this spec's name.
+        if self.spec.prepared_from_source
+            && (!self.spec.tensor_overrides.is_empty() || self.spec.draft_head.is_some())
+        {
+            return Err(ConversationError::Other(format!(
+                "{:?} is read from a prepared artifact, which takes no tensor from another \
+                 checkpoint and no draft head, and this spec names {} tensor(s) and {} head",
+                self.spec.arch,
+                self.spec.tensor_overrides.len(),
+                match self.spec.draft_head {
+                    Some(_) => "a",
+                    None => "no",
+                },
+            )));
+        }
         // **Only an engine that drafts from a head takes one.** Any other would fold the
         // sidecar into its pack and never run it.
         if let Some((repo, _, file)) = &self.spec.draft_head {

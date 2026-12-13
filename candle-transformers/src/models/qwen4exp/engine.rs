@@ -62,6 +62,8 @@ use crate::models::qwen35::quantized_moe::Qwen35MoeBlock;
 use crate::models::qwen35::quantized_weights::{QuantAttentionWeights, SHARED_GATE_TILE};
 use crate::models::rotary_layout::RotaryLayout;
 use crate::models::stacked_proj::same_format_runs;
+
+use super::deltanet_names::delta_proj_names;
 use crate::quantized_nn::RmsNorm;
 
 /// The token-mixing half of a production layer.
@@ -404,28 +406,10 @@ impl Qwen4ExpGpu {
             };
             let mix = match kind {
                 LayerKind::DeltaNet => GpuLayerMix::DeltaNet(QuantDeltaNetWeights {
-                    // The converter may fuse `attn_qkv_gate` = [attn_qkv |
-                    // attn_gate] and `ssm_beta_alpha` = [ssm_beta | ssm_alpha]
-                    // along the output dim, in the row order of the four
-                    // separate tensors, so either set covers the same
-                    // `[qkv, z, β, α]` parts. Mirrors `loader::load_merged`'s
-                    // "try the fused name, else the separate ones"
-                    // (`docs/qwen4_35b_a3b.md` gap 1).
+                    // `[qkv, z, β, α]`, each fused pair resolved on its own.
                     proj: {
-                        let fused = format!("{p}.attn_qkv_gate.weight");
-                        if g.info(&fused).is_some() {
-                            stack(g, &[fused, format!("{p}.ssm_beta_alpha.weight")])?
-                        } else {
-                            stack(
-                                g,
-                                &[
-                                    format!("{p}.attn_qkv.weight"),
-                                    format!("{p}.attn_gate.weight"),
-                                    format!("{p}.ssm_beta.weight"),
-                                    format!("{p}.ssm_alpha.weight"),
-                                ],
-                            )?
-                        }
+                        let names = delta_proj_names(&p, |n| g.info(n).is_some());
+                        stack(g, &names)?
                     },
                     w_out: qm(g, &format!("{p}.ssm_out.weight"))?,
                     dt_bias: f32t(g, &format!("{p}.ssm_dt.bias"))?,

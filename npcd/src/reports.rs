@@ -58,8 +58,8 @@ fn loading_view(l: LoadingSnapshot) -> LoadingView {
 }
 
 /// npcd's line: its load while it loads, and its substrate's maintenance once
-/// an engine holds the substrate open. Proven once the load is past
-/// calibration ([`LoadStep::proves_the_build`]), ready once it is done.
+/// an engine holds the substrate open. Proven once the ingest has sealed a
+/// document ([`LoadingSnapshot::proves_the_build`]), ready once it is done.
 fn status_of(authored: &Authored) -> TenantStatus {
     let runtime = authored.runtime.as_ref();
     let mut status = status_of_load(runtime.and_then(|rt| rt.progress.snapshot()));
@@ -72,7 +72,7 @@ fn status_of(authored: &Authored) -> TenantStatus {
 fn status_of_load(snapshot: Option<LoadingSnapshot>) -> TenantStatus {
     let proven = snapshot
         .as_ref()
-        .is_none_or(|l| l.current.proves_the_build());
+        .is_none_or(LoadingSnapshot::proves_the_build);
     let mut status = TenantStatus::of(snapshot.map(loading_view));
     status.proven = proven;
     status
@@ -276,12 +276,13 @@ mod tests {
         }
     }
 
-    /// **Proven past calibration, ready only once loaded.** A fresh substrate
-    /// ingests every document of the mind before the cast wakes, which outlasts
-    /// keep's trial; the build has shown it works once its acts are calibrated,
-    /// so the proof does not wait for the ingest.
+    /// **Proven once the ingest has sealed a document, ready only once
+    /// loaded.** A fresh substrate ingests every document of the mind before
+    /// the cast wakes, which outlasts keep's trial; the build has shown it works
+    /// once its widest forward has landed a document, so the proof waits for
+    /// that and not for the rest of the ingest.
     #[test]
-    fn the_build_is_proven_once_its_acts_are_calibrated() {
+    fn the_build_is_proven_once_the_ingest_seals_a_document() {
         let proven: Vec<(LoadStep, bool, &str)> = LoadStep::ALL
             .iter()
             .map(|&s| {
@@ -298,10 +299,15 @@ mod tests {
                 (LoadStep::CatchUp, false, "loading"),
                 (LoadStep::Tools, false, "loading"),
                 (LoadStep::Calibrating, false, "loading"),
-                (LoadStep::Layers, true, "loading"),
+                (LoadStep::Layers, false, "loading"),
                 (LoadStep::Waking, true, "loading"),
             ]
         );
+        let sealed = LoadingSnapshot {
+            prefill_tokens: 1,
+            ..at(LoadStep::Layers)
+        };
+        assert!(status_of_load(Some(sealed)).proven, "a document has landed");
         let loaded = status_of_load(None);
         assert_eq!((loaded.proven, loaded.state), (true, "ready"));
     }

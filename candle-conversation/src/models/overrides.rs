@@ -100,6 +100,8 @@ mod tests {
     use super::*;
     use candle_transformers::model_overrides::{LoraOverride, ModelOverride};
 
+    use crate::models::Model;
+
     fn base() -> ModelSpec {
         super::super::Model::Qwen35_9B_Q6.preset_spec()
     }
@@ -166,7 +168,7 @@ mod tests {
     /// filename-only override — another quant of the same checkpoint — keeps it.
     #[test]
     fn an_override_keeps_a_presets_own_base_and_drops_its_borrowed_tensors() {
-        let preset = super::super::Model::Qwen36_35B_A3B_AntiLoop_StyleTune.preset_spec();
+        let preset = Model::Qwen36_35B_A3B_AntiLoop_StyleTune.preset_spec();
         assert!(preset.gate_donor.is_some() && !preset.tensor_overrides.is_empty());
 
         let o = ModelOverride {
@@ -198,7 +200,7 @@ mod tests {
     /// kept by a filename-only override.
     #[test]
     fn an_override_of_the_repo_drops_a_sidecar_draft_head() {
-        let preset = super::super::Model::Qwen4_35B_A3B_Uncensored.preset_spec();
+        let preset = Model::Qwen4_35B_A3B_Uncensored.preset_spec();
         assert!(preset.draft_head.is_some());
         let o = ModelOverride {
             repo: Some("Someone/Another-Finetune-GGUF".into()),

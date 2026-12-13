@@ -82,24 +82,6 @@ impl LoadStep {
         LoadStep::Waking,
     ];
 
-    /// Whether a load on this step has shown the build works
-    /// (`host::TenantStatus::proven`): the model loaded, the substrate opened,
-    /// and the acts installed and calibrated through real forwards. What is
-    /// left — ingesting the mind's documents, then waking the cast — is as long
-    /// as the mind is, and on a fresh substrate it is every document, far
-    /// longer than a supervisor's trial waits and nothing more about the binary.
-    pub fn proves_the_build(self) -> bool {
-        match self {
-            LoadStep::Model
-            | LoadStep::Substrate
-            | LoadStep::Connecting
-            | LoadStep::CatchUp
-            | LoadStep::Tools
-            | LoadStep::Calibrating => false,
-            LoadStep::Layers | LoadStep::Waking => true,
-        }
-    }
-
     /// The step's id on the wire — the `data-step` the console's overlay lists.
     pub fn id(self) -> &'static str {
         match self {
@@ -186,6 +168,31 @@ pub struct LoadingSnapshot {
     /// shared engine can be built — the last line of the overlay while any
     /// remain.
     pub waiting_for: Vec<&'static str>,
+}
+
+impl LoadingSnapshot {
+    /// Whether a load at this point has shown the build works
+    /// (`host::TenantStatus::proven`): the model loaded, the substrate opened,
+    /// the acts installed and calibrated, and the ingest's widest forward —
+    /// the prefill wave every document goes through — has sealed a document
+    /// into the substrate. That wave is the one a build has failed at for every
+    /// document while everything before it passed, so the proof waits for it.
+    /// What is left after — the rest of the mind's documents, then waking the
+    /// cast — is as long as the mind is: on a fresh substrate far longer than a
+    /// supervisor's trial waits, and nothing more about the binary. A mind with
+    /// nothing to ingest goes straight on to waking.
+    pub fn proves_the_build(&self) -> bool {
+        match self.current {
+            LoadStep::Model
+            | LoadStep::Substrate
+            | LoadStep::Connecting
+            | LoadStep::CatchUp
+            | LoadStep::Tools
+            | LoadStep::Calibrating => false,
+            LoadStep::Layers => self.prefill_tokens > 0,
+            LoadStep::Waking => true,
+        }
+    }
 }
 
 /// Shared, mutable load progress. A `None` snapshot means ready — the console

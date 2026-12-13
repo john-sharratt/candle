@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 use super::acts::{self, Reached};
 use super::carry::back;
 use super::notes::{NotesCall, LIST_MOST, SEARCH_MOST};
+use super::worldly::refuse_worldly;
 
 /// A call of a tool's, with its arguments as the tool takes them.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +42,7 @@ pub fn call_of(tool: &str, args: &Map<String, Value>) -> Result<Call, String> {
     let act = acts::of(tool).ok_or_else(|| format!("`{tool}` is no act beyond the world."))?;
     let args = carried_back(act, args)?;
     let name = act.tool.name;
+    refuse_worldly(name, &args)?;
     if name.starts_with("notes_") {
         return notes_call(name, &args).map(Call::Notebook);
     }
@@ -201,6 +203,18 @@ mod tests {
             call("notes_search", json!({})),
             Err("Say what to search for: the `query`, or `tags`.".into())
         );
+    }
+
+    /// **An address in the world is no call beyond it**: the refusal names
+    /// `invoke`, and nothing is sent.
+    #[test]
+    fn a_world_address_makes_no_call() {
+        let refused = call(
+            "web_fetch",
+            json!({"url": "http://local/command/order-table~0/report_done"}),
+        )
+        .unwrap_err();
+        assert!(refused.contains("`invoke` it"), "{refused}");
     }
 
     /// **The pictures are npcd's own tools, and the notes the world's

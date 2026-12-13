@@ -172,7 +172,10 @@ launch.
 
 The release's native tokenizer is tiktoken. Its `tokenizers` form is published
 beside it at `tokenizer-compat/tokenizer.json`, and the spec names that file
-(`ModelSpec::tokenizer_file`, carried through the pack request into the pack).
+(`ModelSpec::tokenizer_file`, carried through the pack request to the build,
+which embeds that file's contents). The path itself is not recorded in the
+pack: a preset fixes one file per pinned `(repo, rev)`, and a pack is judged
+against that pair.
 `the_tokenizer_is_the_checkpoints_vocabulary` pins it against the GGUF's own
 `tokenizer.ggml.tokens`: 248 077 ids, every one naming the same string in the
 checkpoint's 248 320-entry table (the 243 past it are padding and never emitted).
