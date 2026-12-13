@@ -11,6 +11,7 @@
 //! - `tests_library`: tests of the executable library's learning, trial and lock.
 //! - `tests_waves`: tests of wave recording and issue order across threads.
 //! - `tests_device_update`: one executable reshaped from the device to each wave's row count.
+//! - `tests_device_fold`: a recorded segment's grids and arguments applied from the device.
 
 use super::record_gate::{admit_this_thread, exclusive, Exclusive};
 use super::{CaptureSession, CaptureStream, ComputeStream, GraphPhase};
@@ -217,6 +218,7 @@ fn captured_n(
 }
 
 mod tests_capture;
+mod tests_device_fold;
 mod tests_device_update;
 mod tests_library;
 mod tests_waves;

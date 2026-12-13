@@ -165,10 +165,15 @@ fn cudadevrt() -> Result<PathBuf> {
     Ok(lib)
 }
 
-/// The three kernels, linked against the device runtime and loaded into the
-/// test's own module, unloaded when dropped.
-struct Linked {
+/// A CUDA source compiled relocatable, linked against the device runtime and
+/// loaded as a module of its own, unloaded when dropped.
+pub(super) struct LinkedModule {
     module: sys::CUmodule,
+}
+
+/// The three kernels of [`SHAPED`], in a module of their own.
+struct Linked {
+    _module: LinkedModule,
     shape: sys::CUfunction,
     fill: sys::CUfunction,
     mark_wide: sys::CUfunction,
@@ -188,9 +193,22 @@ impl Linked {
 
 impl Linked {
     fn new(ctx: &Arc<CudaContext>) -> Result<Self> {
+        let module = LinkedModule::new(ctx, SHAPED)?;
+        Ok(Self {
+            shape: module.function(c"shape_rows")?,
+            fill: module.function(c"fill_rows")?,
+            mark_wide: module.function(c"mark_wide")?,
+            mark_narrow: module.function(c"mark_narrow")?,
+            _module: module,
+        })
+    }
+}
+
+impl LinkedModule {
+    pub(super) fn new(ctx: &Arc<CudaContext>, source: &str) -> Result<Self> {
         let (major, minor) = ctx.compute_capability().w()?;
         let ptx = compile_ptx_with_opts(
-            SHAPED,
+            source,
             CompileOptions {
                 options: vec![
                     "-rdc=true".into(),
@@ -264,26 +282,22 @@ impl Linked {
             sys::cuLinkDestroy(state).result().w()?;
             linked.map_err(|e| Error::Msg(format!("link {e}: {}", linker_log(&log))))?
         };
-        let function = |name: &CStr| -> Result<sys::CUfunction> {
-            let mut f: sys::CUfunction = std::ptr::null_mut();
-            // SAFETY: a module loaded above; `name` is NUL-terminated.
-            unsafe { sys::cuModuleGetFunction(&mut f, module, name.as_ptr()).result() }.w()?;
-            Ok(f)
-        };
-        Ok(Self {
-            module,
-            shape: function(c"shape_rows")?,
-            fill: function(c"fill_rows")?,
-            mark_wide: function(c"mark_wide")?,
-            mark_narrow: function(c"mark_narrow")?,
-        })
+        Ok(Self { module })
+    }
+
+    /// The kernel `name` of this module.
+    pub(super) fn function(&self, name: &CStr) -> Result<sys::CUfunction> {
+        let mut f: sys::CUfunction = std::ptr::null_mut();
+        // SAFETY: a loaded module; `name` is NUL-terminated.
+        unsafe { sys::cuModuleGetFunction(&mut f, self.module, name.as_ptr()).result() }.w()?;
+        Ok(f)
     }
 }
 
-impl Drop for Linked {
+impl Drop for LinkedModule {
     fn drop(&mut self) {
         // SAFETY: the module loaded in `new`; every executable naming its
-        // functions is destroyed before it (`Shaped` is dropped first).
+        // functions is destroyed before it.
         let _ = unsafe { sys::cuModuleUnload(self.module) };
     }
 }
@@ -598,41 +612,48 @@ fn device_reshape_cost() -> Result<()> {
         );
     }
 
+    // Record and fold, at the changing row counts (grids and the variant's
+    // function rewritten) and, for comparison, at one fixed row count
+    // (arguments only).
     let mut folded: sys::CUgraphExec = std::ptr::null_mut();
-    let fold = timed(&mut |wave| {
-        let n = counts[wave % counts.len()];
-        // SAFETY: a created stream this test owns, not capturing.
-        let graph = unsafe {
-            super::super::capture::begin(&stream)?;
-            let issued = issue(n);
-            let graph = super::super::capture::end(&stream)?;
-            issued?;
-            graph
-        };
-        // SAFETY: `graph` was captured above and has the same topology every
-        // wave; it is destroyed once, after the fold.
-        unsafe {
-            if folded.is_null() {
-                sys::cuGraphInstantiateWithFlags(&mut folded, graph, 0)
-                    .result()
-                    .w()?;
-            } else {
-                let mut info = sys::CUgraphExecUpdateResultInfo {
-                    result: sys::CUgraphExecUpdateResult::CU_GRAPH_EXEC_UPDATE_SUCCESS,
-                    errorNode: std::ptr::null_mut(),
-                    errorFromNode: std::ptr::null_mut(),
-                };
-                sys::cuGraphExecUpdate_v2(folded, graph, &mut info)
+    let mut fold_at = |fixed_rows: Option<i32>| {
+        timed(&mut |wave| {
+            let n = fixed_rows.unwrap_or(counts[wave % counts.len()]);
+            // SAFETY: a created stream this test owns, not capturing.
+            let graph = unsafe {
+                super::super::capture::begin(&stream)?;
+                let issued = issue(n);
+                let graph = super::super::capture::end(&stream)?;
+                issued?;
+                graph
+            };
+            // SAFETY: `graph` was captured above and has the same topology every
+            // wave; it is destroyed once, after the fold.
+            unsafe {
+                if folded.is_null() {
+                    sys::cuGraphInstantiateWithFlags(&mut folded, graph, 0)
+                        .result()
+                        .w()?;
+                } else {
+                    let mut info = sys::CUgraphExecUpdateResultInfo {
+                        result: sys::CUgraphExecUpdateResult::CU_GRAPH_EXEC_UPDATE_SUCCESS,
+                        errorNode: std::ptr::null_mut(),
+                        errorFromNode: std::ptr::null_mut(),
+                    };
+                    sys::cuGraphExecUpdate_v2(folded, graph, &mut info)
+                        .result()
+                        .w()?;
+                }
+                sys::cuGraphDestroy(graph).result().w()?;
+                sys::cuGraphLaunch(folded, stream.cu_stream())
                     .result()
                     .w()?;
             }
-            sys::cuGraphDestroy(graph).result().w()?;
-            sys::cuGraphLaunch(folded, stream.cu_stream())
-                .result()
-                .w()?;
-        }
-        Ok(())
-    })?;
+            Ok(())
+        })
+    };
+    let fold = fold_at(None)?;
+    let fold_fixed = fold_at(Some(152))?;
 
     // SAFETY: the executable the fold kept, launched unchanged.
     let fixed = timed(&mut |_| {
@@ -657,7 +678,14 @@ fn device_reshape_cost() -> Result<()> {
     for (head, (host, total)) in device {
         println!("  device-reshaped replay, {head:?} head: {host:.1} / {total:.1}");
     }
-    println!("  record + fold: {:.1} / {:.1}", fold.0, fold.1);
+    println!(
+        "  record + fold, row count changing: {:.1} / {:.1}",
+        fold.0, fold.1
+    );
+    println!(
+        "  record + fold, row count fixed: {:.1} / {:.1}",
+        fold_fixed.0, fold_fixed.1
+    );
     println!("  eager: {:.1} / {:.1}", eager.0, eager.1);
     println!(
         "  replay unchanged (floor): {:.1} / {:.1}",
