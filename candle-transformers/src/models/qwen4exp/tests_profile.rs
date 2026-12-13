@@ -28,7 +28,8 @@ mod tests {
             .with_suppress_thinking(true)
             .with_int8mode(Int8Mode::auto(&device))
             .with_timeout_secs(3600)
-            .with_speculative(budget);
+            .with_speculative(budget)
+            .with_warmup(1);
         let one = || TestConfig {
             mode: InferenceMode::BF16,
             use_batched: true,
@@ -45,7 +46,9 @@ mod tests {
     /// eight — every forward would make the step the span events'
     /// (`set_gpu_span_period`) — and the totals scaled back by the period.
     /// `budget` pins the draft budget; `None` drafts as the gate does, at the
-    /// model's own budget for the width.
+    /// model's own budget for the width. The first row is the warm-up — the
+    /// cold run that loads kernels, learns the graph library and fills the
+    /// expert tier — and is marked so in the table; every caller repeats it.
     fn decode_device(budget: Option<usize>, rows: &[(InferenceMode, usize)]) -> Result<()> {
         set_gpu_span_period(8);
         let device = Device::new_cuda(0)?;
@@ -54,7 +57,8 @@ mod tests {
             .map_err(|e| candle::Error::Msg(format!("TestParams: {e}")))?
             .with_suppress_thinking(true)
             .with_int8mode(Int8Mode::auto(&device))
-            .with_timeout_secs(3600);
+            .with_timeout_secs(3600)
+            .with_warmup(1);
         let params = match budget {
             Some(budget) => params.with_speculative(budget),
             None => params,
@@ -75,7 +79,7 @@ mod tests {
     }
 
     /// **Where a plain decode step spends its time**, and what the compressed
-    /// path adds to it: BF16 ×1 (cold, then warm), BF16 ×8 and C5 ×8, all at
+    /// path adds to it: BF16 ×1 (a warm-up, then measured), BF16 ×8 and C5 ×8, all at
     /// draft budget 0 so the step is the trunk's alone.
     #[test]
     #[ignore = "profiling run: loads the Qwen4-35B pack. Run with: cargo test --release \

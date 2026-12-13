@@ -94,7 +94,19 @@ impl TestParams {
             override_k_quant: None,
             extra_rows: Vec::new(),
             routing_trace_dir: None,
+            warmup_rows: 0,
         })
+    }
+
+    /// Mark the first `rows` configs as warm-up — see [`Self::warmup_rows`].
+    pub fn with_warmup(mut self, rows: usize) -> Self {
+        self.warmup_rows = rows;
+        self
+    }
+
+    /// Whether config `n` (from 0) is a warm-up row.
+    pub fn is_warmup(&self, n: usize) -> bool {
+        n < self.warmup_rows
     }
 
     /// Write each config's expert routing into `dir` — see

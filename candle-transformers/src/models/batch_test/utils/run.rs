@@ -151,7 +151,8 @@ impl TestParams {
         // wraps its own load in it.
 
         for (n, config) in configs.into_iter().enumerate() {
-            println!("\n=== Running tests for config: {:?} ===", config);
+            let warmup = if self.is_warmup(n) { " (warm-up)" } else { "" };
+            println!("\n=== Running tests for config{warmup}: {:?} ===", config);
             #[cfg(feature = "cuda")]
             if let Some(log) = &wave_log {
                 log.set_config(&format!("{:?} x{}", config.mode, config.num_contexts));

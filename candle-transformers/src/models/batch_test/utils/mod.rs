@@ -186,6 +186,12 @@ pub struct TestParams {
     /// (`ExpertCache::write_routing_trace`) — for replaying residency and
     /// prediction policies offline. `None` writes nothing.
     pub routing_trace_dir: Option<PathBuf>,
+    /// How many leading configs are warm-up: run to bring the process to steady
+    /// state — kernels loaded, the graph library learned, the expert tier
+    /// filled — and marked `warm-up` in the comparison table rather than
+    /// measured. The baseline is the first config after them. See
+    /// [`Self::with_warmup`].
+    pub warmup_rows: usize,
 }
 
 #[derive(Debug, Clone)]

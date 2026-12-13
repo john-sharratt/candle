@@ -28,8 +28,11 @@ impl TestParams {
         println!("│ KvMode   │ int8 │ Batched │ Contexts │ Valid │ t/s (bulk) │ t/s (single) │ ex-gap bulk │ ex-gap single │ perf (bulk) │ perf (single) │ %Quantized│ Compress │ Peak Tokens│ Frontier │ Eff%  │");
         println!("├──────────┼──────┼─────────┼──────────┼───────┼────────────┼──────────────┼─────────────┼───────────────┼─────────────┼───────────────┼───────────┼──────────┼────────────┼──────────┼───────┤");
 
-        // Baseline is the first config
-        let baseline = &results[0];
+        // The baseline is the first config past the warm-up — the first one
+        // measured at steady state — or the last config when every one is
+        // warm-up.
+        let base = baseline_row(self.warmup_rows, results.len());
+        let baseline = &results[base];
         let baseline_prompt_tps = baseline.prompt_tokens_per_sec;
         let baseline_generate_tps = baseline.generate_tokens_per_sec;
 
@@ -55,23 +58,9 @@ impl TestParams {
             let prompt_tps = result.prompt_tokens_per_sec;
             let generate_tps = result.generate_tokens_per_sec;
 
-            let prompt_perf = if i == 0 {
-                "baseline".to_string()
-            } else {
-                format!(
-                    "{:+.1}%",
-                    ((prompt_tps / baseline_prompt_tps - 1.0) * 100.0)
-                )
-            };
-
-            let generate_perf = if i == 0 {
-                "baseline".to_string()
-            } else {
-                format!(
-                    "{:+.1}%",
-                    ((generate_tps / baseline_generate_tps - 1.0) * 100.0)
-                )
-            };
+            let warmup = self.is_warmup(i);
+            let prompt_perf = perf_cell(i, base, warmup, prompt_tps, baseline_prompt_tps);
+            let generate_perf = perf_cell(i, base, warmup, generate_tps, baseline_generate_tps);
 
             let quant_str = match result.quantized_token_percent {
                 Some(pct) => format!("{:>8.1}%", pct),
@@ -164,6 +153,13 @@ impl TestParams {
         }
 
         println!("└──────────┴──────┴─────────┴──────────┴───────┴────────────┴──────────────┴─────────────┴───────────────┴─────────────┴───────────────┴───────────┴──────────┴────────────┴──────────┴───────┘");
+        if self.warmup_rows > 0 {
+            println!(
+                "  Rows marked `warm-up` bring the process to steady state — kernels loaded, \
+                 the graph library\n  learned, the expert tier filled — and are not \
+                 measurements; the baseline is the first row after them."
+            );
+        }
         let side_rows: Vec<_> = results
             .iter()
             .filter(|r| r.compression_ratio.is_some())
@@ -227,5 +223,48 @@ impl TestParams {
         Self::print_blend_cells(results);
         Self::print_victim_tags(results);
         self.print_row_cache_report(results);
+    }
+}
+
+/// The row the `perf` columns compare against: the first of `rows` past the
+/// `warmup` ones, or the last row when every one is warm-up.
+fn baseline_row(warmup: usize, rows: usize) -> usize {
+    warmup.min(rows.saturating_sub(1))
+}
+
+/// A `perf` cell: `warm-up` for a warm-up row, `baseline` for the baseline row
+/// `base`, and otherwise `value` against `baseline` as a signed percentage.
+fn perf_cell(row: usize, base: usize, warmup: bool, value: f64, baseline: f64) -> String {
+    if warmup {
+        "warm-up".to_string()
+    } else if row == base {
+        "baseline".to_string()
+    } else {
+        format!("{:+.1}%", (value / baseline - 1.0) * 100.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{baseline_row, perf_cell};
+
+    /// The baseline is the first row past the warm-up, and the last row when
+    /// every row is warm-up.
+    #[test]
+    fn the_baseline_is_the_first_row_past_the_warmup() {
+        assert_eq!(baseline_row(0, 4), 0);
+        assert_eq!(baseline_row(1, 4), 1);
+        assert_eq!(baseline_row(4, 4), 3, "every row warm-up");
+        assert_eq!(baseline_row(0, 0), 0, "no rows");
+    }
+
+    /// A warm-up row is marked rather than compared; the baseline row says
+    /// so; every other row is its change against the baseline.
+    #[test]
+    fn a_warmup_row_is_marked_not_compared() {
+        assert_eq!(perf_cell(0, 1, true, 75.0, 100.0), "warm-up");
+        assert_eq!(perf_cell(1, 1, false, 100.0, 100.0), "baseline");
+        assert_eq!(perf_cell(2, 1, false, 125.0, 100.0), "+25.0%");
+        assert_eq!(perf_cell(3, 1, false, 80.0, 100.0), "-20.0%");
     }
 }
