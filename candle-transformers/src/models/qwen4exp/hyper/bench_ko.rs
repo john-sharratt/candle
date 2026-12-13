@@ -96,10 +96,43 @@ fn time_rotating(
     Ok(t0.elapsed().as_secs_f64() * 1e6 / iters as f64)
 }
 
+/// A hyper-connection module's shape: residual streams, the width of each, and
+/// the read gate's rank.
+#[derive(Debug, Clone, Copy)]
+pub struct HcGeometry {
+    pub hc: usize,
+    pub n_embd: usize,
+    pub low_rank: usize,
+}
+
+impl HcGeometry {
+    /// Qwen3.8-Flash-Next: 4 streams of 2560, rank 320.
+    pub const FLASH_NEXT: Self = Self {
+        hc: 4,
+        n_embd: 2560,
+        low_rank: 320,
+    };
+    /// Qwen4-35B-A3B: 4 streams of 2048, rank 256 (`docs/qwen4_35b_a3b.md`).
+    pub const QWEN4_35B: Self = Self {
+        hc: 4,
+        n_embd: 2048,
+        low_rank: 256,
+    };
+}
+
 /// Gate the KO module against the F32 module, then time each launch of
 /// `hc_mix:lowrank` at every width in `widths`.
-pub fn run_ko_projections(dev: &Device, widths: &[usize], iters: usize) -> Result<()> {
-    let (hc, n_embd, low_rank) = (4usize, 2560usize, 320usize);
+pub fn run_ko_projections(
+    dev: &Device,
+    geometry: HcGeometry,
+    widths: &[usize],
+    iters: usize,
+) -> Result<()> {
+    let HcGeometry {
+        hc,
+        n_embd,
+        low_rank,
+    } = geometry;
     let hc_dim = hc * n_embd;
     let mode = Int8Mode::auto(dev);
     let Device::Cuda(cuda) = dev else {
@@ -123,7 +156,7 @@ pub fn run_ko_projections(dev: &Device, widths: &[usize], iters: usize) -> Resul
     let down_bytes = (down_rows * hc_dim) as f64 * Q8_BYTES_PER_ELEM;
     let up_bytes = (hc_dim * gate_cols) as f64 * Q8_BYTES_PER_ELEM;
     println!(
-        "KO hyper-connection projections | {MODULES} modules rotated, {:.1} MB of weights \
+        "KO hyper-connection projections | {geometry:?} | {MODULES} modules rotated, {:.1} MB of weights \
          (L2 96 MiB) | down {down_rows}x{hc_dim} ({:.2} MB), up {hc_dim}x{gate_cols} ({:.2} MB) \
          | mode {mode:?}",
         MODULES as f64 * (down_bytes + up_bytes) / 1e6,
