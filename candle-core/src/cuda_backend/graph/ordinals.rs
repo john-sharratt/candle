@@ -43,13 +43,16 @@ pub(super) struct Ordinals {
     /// What each ordinal held in the last wave that recorded it — the
     /// prediction a segment's mode is decided by.
     pub(super) key: Vec<Option<Recorded>>,
-    /// Whether each ordinal's last two recordings held the same thing: its
+    /// Whether each ordinal's last two recordings held the same topology: its
     /// prediction has held at least once, so an eager run of it is likely what
     /// was predicted ([`Self::stable`]).
     stable: Vec<bool>,
     /// Segments each ordinal has run eagerly in a row on its prediction alone
     /// (`hub::RECHECK_EVERY`).
     pub(super) eager_runs: Vec<u32>,
+    /// Recordings in a row of each ordinal that the library held nothing for
+    /// — each run once and dropped ([`Self::missed_twice`]).
+    misses: Vec<u32>,
 }
 
 impl Ordinals {
@@ -58,11 +61,13 @@ impl Ordinals {
         self.key.get(ordinal).copied().flatten()
     }
 
-    /// `ordinal` recorded `what`: it becomes the prediction, stable if it is
-    /// what the prediction already was.
+    /// `ordinal` recorded `what`: it becomes the prediction, stable if its
+    /// topology is the one the prediction already named — at whatever shape,
+    /// since every shape of a topology folds into one executable and the
+    /// regime judges topologies.
     pub(super) fn recorded(&mut self, ordinal: usize, what: Recorded) {
         self.reach(ordinal);
-        self.stable[ordinal] = self.key[ordinal] == Some(what);
+        self.stable[ordinal] = self.key[ordinal].map(|(topology, _)| topology) == Some(what.0);
         self.key[ordinal] = Some(what);
     }
 
@@ -77,6 +82,33 @@ impl Ordinals {
     /// was predicted to be.
     pub(super) fn stable(&self, ordinal: usize) -> bool {
         self.stable.get(ordinal).copied().unwrap_or(false)
+    }
+
+    /// `ordinal`'s recording just ran: kept or folded (`missed` false), or
+    /// instantiated for its one launch because the library held nothing for
+    /// it (`missed` true).
+    pub(super) fn ran(&mut self, ordinal: usize, missed: bool) {
+        self.reach(ordinal);
+        self.misses[ordinal] = if missed {
+            self.misses[ordinal].saturating_add(1)
+        } else {
+            0
+        };
+    }
+
+    /// Whether `ordinal`'s last two recordings both missed the library.
+    ///
+    /// **What running an ordinal as issued on its prediction is trusted by.**
+    /// Unrecorded, a prediction never changes until the ordinal's periodic
+    /// recheck, so one miss trusted sent the ordinal eager for
+    /// `hub::RECHECK_EVERY` waves: on Qwen4-35B decode on the RTX 3090
+    /// (2026-12-14) a profiling sample one forward in 40 put event records into
+    /// every segment of its wave, each ordinal predicted that unheld topology,
+    /// and the lock graphed 0.6 of ~4.3 segments a wave. After one miss the
+    /// ordinal records again and is back on what the library holds; one that
+    /// misses twice running — whatever topologies it met — has really moved.
+    pub(super) fn missed_twice(&self, ordinal: usize) -> bool {
+        self.misses.get(ordinal).is_some_and(|&m| m >= 2)
     }
 
     /// Grow every table to hold `ordinal`.
@@ -96,6 +128,9 @@ impl Ordinals {
         }
         if self.eager_runs.len() < n {
             self.eager_runs.resize(n, 0);
+        }
+        if self.misses.len() < n {
+            self.misses.resize(n, 0);
         }
     }
 }
@@ -159,9 +194,9 @@ mod tests {
         );
     }
 
-    /// **A prediction is stable once it has held**: the first recording of an
-    /// ordinal is not, the same thing recorded again is, and anything else
-    /// recorded next is not again.
+    /// **A prediction is stable once its topology has held**: the first
+    /// recording of an ordinal is not, the same topology recorded again is —
+    /// at another shape too — and another topology recorded next is not.
     #[test]
     fn a_prediction_is_stable_once_it_has_held() {
         let mut h = OrdinalHistory::default();
@@ -172,9 +207,35 @@ mod tests {
         o.recorded(2, (1, 10));
         assert!(o.stable(2), "the same again: held");
         o.recorded(2, (1, 11));
-        assert!(!o.stable(2), "another shape: the prediction missed");
+        assert!(o.stable(2), "another shape of the topology: still held");
         assert_eq!(o.predicted(2), Some((1, 11)));
+        o.recorded(2, (2, 11));
+        assert!(!o.stable(2), "another topology: the prediction missed");
         assert!(!o.stable(9), "past the end: not stable");
+    }
+
+    /// **An ordinal has missed twice only when its last two recordings both
+    /// missed**: one miss is not enough, a fold or a kept instantiation between
+    /// two misses starts the count again, and misses of different topologies
+    /// count alike.
+    #[test]
+    fn an_ordinal_has_missed_twice_only_on_two_misses_running() {
+        let mut h = OrdinalHistory::default();
+        let o = h.at(VERIFY, 1);
+        assert!(!o.missed_twice(1), "never recorded");
+        o.ran(1, true);
+        assert!(!o.missed_twice(1), "one miss");
+        o.ran(1, false);
+        o.ran(1, true);
+        assert!(!o.missed_twice(1), "a fold between two misses");
+        o.recorded(1, (7, 70));
+        o.ran(1, true);
+        assert!(o.missed_twice(1), "two misses running, of any topologies");
+        o.ran(1, true);
+        assert!(o.missed_twice(1), "and every miss after them");
+        o.ran(1, false);
+        assert!(!o.missed_twice(1), "a fold clears it");
+        assert!(!o.missed_twice(9), "past the end");
     }
 
     /// A clear forgets every kind's predictions.

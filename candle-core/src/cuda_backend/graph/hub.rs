@@ -86,10 +86,11 @@ pub struct CaptureStats {
     /// records alike.
     pub nodes: u64,
     /// Segments instantiated for one launch and not kept — the library was not
-    /// admitting their shape, and no executable held it.
+    /// admitting their topology, and no executable of it would take them.
     pub transient: u64,
-    /// Segments run unrecorded: their predicted shape banned, not held once the
-    /// learn is over, or on the eager half of a trial.
+    /// Segments run unrecorded: their ordinal missed the library twice running
+    /// and its predicted topology is banned, or not held once the learn is
+    /// over; or on the eager half of a trial.
     pub eager_segments: u64,
     /// Of those, the ones that were to be recorded but ran as issued because
     /// another thread held a lease on the stream.
@@ -764,6 +765,9 @@ impl CaptureHub {
             }
         };
         let fold_us = started.elapsed().as_micros() as u64;
+        st.ordinals
+            .at(kind, segment)
+            .ran(segment, folded == Folded::Transient);
         // Both are routine — a wave's shape changes every few waves — so they
         // are debug: at info they were four lines in five of a daemon's log.
         if let Some(d) = departs {
@@ -866,6 +870,9 @@ impl CaptureHub {
     /// ordinal held the last time a wave of this kind recorded it
     /// (`ordinals`):
     ///
+    /// - an ordinal whose last two recordings did not both miss the library:
+    ///   recorded, so a one-off wave cannot send it eager until its recheck
+    ///   (`Ordinals::missed_twice`);
     /// - banned: as issued — its graph was not worth keeping;
     /// - its topology not held, in the lock: as issued — recording it would buy
     ///   one launch of an executable nothing keeps (in the trial it records, so
@@ -895,12 +902,13 @@ impl CaptureHub {
         // The regime judges topologies; the shape is the ordinal's own record.
         let predicted = o.predicted(ordinal).map(|(topology, _)| topology);
         let stable = o.stable(ordinal);
+        let missed_twice = o.missed_twice(ordinal);
         // Eager on the prediction alone (`Regime::runs_unkept`), as opposed to
         // the eager half of a trial. **Held means the predicted topology is**,
         // at whatever shape: every shape of it folds into its executable.
         let held = predicted.is_some_and(|t| st.library.holds(t));
         st.regime.start(predicted);
-        let unkept = st.regime.runs_unkept(predicted, held);
+        let unkept = st.regime.runs_unkept(predicted, held, missed_twice);
         let runs = &mut o.eager_runs[ordinal];
         let mode = if unkept {
             *runs += 1;
@@ -1125,6 +1133,12 @@ impl CaptureHub {
         st.regime = Regime::default();
         st.timer = SegmentTimer::default();
         st.ordinals.clear();
+    }
+
+    /// Lock the library holding what it holds now ([`Regime::lock_now`]).
+    #[cfg(test)]
+    pub(crate) fn lock_library(&self) {
+        self.lock().regime.lock_now();
     }
 
     /// Close the wave of a forward that failed, **launching what is recording**.
