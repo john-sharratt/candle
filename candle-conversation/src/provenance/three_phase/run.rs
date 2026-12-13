@@ -47,6 +47,7 @@ use crate::persistence::streams::StreamDecl;
 use crate::projection::Conversation;
 use crate::provenance::gallery_arena::{
     ForwardScan, GalleryArena, HeldLockTurn, LockScores, LockTurn, ReverseScan, LOCK_LAUNCH_ROWS,
+    LOCK_QUESTION_ROWS,
 };
 use crate::provenance::probe_q::ProbeBand;
 use crate::provenance::sig_v2::{live_rows, SigParams, SIG_LAYERS};
@@ -155,6 +156,13 @@ pub struct SelectionTimings {
 /// One captured question: its lock rows, its queries at the signed layers
 /// (`[head][query][dim]`), its keys as int8 rows, its token ids, and how many
 /// tokens it is.
+///
+/// Phase 1 reads `rows` and `tokens`; phases 2 and 3 read `keys` and
+/// `queries`, `n` of each. A question's own window fills all four. A
+/// reasoning window ([`Self::reasoning`]) brings its own `rows` and `tokens`
+/// to phase 1 and keeps the question's keys and queries, since phase 2 reads
+/// the question window only (`docs/provenance_selection_v2.md` §3.1).
+#[derive(Clone)]
 pub struct Captured {
     pub rows: Vec<ProbeRows>,
     pub queries: Vec<Vec<f32>>,
@@ -207,6 +215,29 @@ impl Captured {
             rows: rows[tokens.clone()].to_vec(),
             tokens: ids.to_vec(),
             n: tokens.len(),
+        })
+    }
+
+    /// `question` read by a window of its reasoning: phase 1 locks and
+    /// matches the window's `rows` and token `ids`, and phases 2 and 3 attend
+    /// with the question's keys and queries. The rows and ids are one each a
+    /// token of the window, at most [`LOCK_QUESTION_ROWS`] of them.
+    pub fn reasoning(
+        question: &Captured,
+        rows: Vec<ProbeRows>,
+        ids: Vec<u32>,
+    ) -> candle::Result<Self> {
+        if rows.is_empty() || rows.len() > LOCK_QUESTION_ROWS || rows.len() != ids.len() {
+            candle::bail!(
+                "a reasoning window of {} rows and {} token ids: one each a token, 1 to {LOCK_QUESTION_ROWS}",
+                rows.len(),
+                ids.len()
+            );
+        }
+        Ok(Captured {
+            rows,
+            tokens: ids,
+            ..question.clone()
         })
     }
 }
@@ -437,10 +468,12 @@ impl Conversation {
         // kept questions' — launches of as many questions as fit.
         let t = Instant::now();
         let mut locks: Vec<Vec<u32>> = Vec::with_capacity(caps.len());
+        // Phase 1 reads each question's rows, phases 2 and 3 its keys.
+        let lock_counts: Vec<usize> = caps.iter().map(|c| c.rows.len()).collect();
         let counts: Vec<usize> = caps.iter().map(|c| c.n).collect();
         let lock_pool: Vec<HeldLockTurn> = pool.turns.iter().chain(&cal.turns).cloned().collect();
         let n_lock = lock_pool.len();
-        for batch in launches(&counts, LOCK_LAUNCH_ROWS) {
+        for batch in launches(&lock_counts, LOCK_LAUNCH_ROWS) {
             let rows: Vec<ProbeRows> = caps[batch.clone()]
                 .iter()
                 .flat_map(|c| c.rows.iter().cloned())
@@ -449,7 +482,7 @@ impl Conversation {
                 .lock(
                     lock_pool.clone(),
                     rows,
-                    counts[batch.clone()].to_vec(),
+                    lock_counts[batch.clone()].to_vec(),
                     theta,
                     beta,
                 )
@@ -713,7 +746,7 @@ impl Conversation {
 mod tests {
     use super::*;
     use crate::persistence::streams::StreamId;
-    use crate::provenance::sig_v2::fixtures::{record, window};
+    use crate::provenance::sig_v2::fixtures::{probe, record, window};
 
     /// **Questions go in launches of as many as fit**: rows 40, 50, 30 and
     /// 70 under a limit of 100 are [0, 1], [2, 3]; one alone past the limit
@@ -801,5 +834,37 @@ mod tests {
             vec![7, 4, 9]
         );
         assert_eq!(fold_calibrations(&[5, 2], 2, &[]), vec![5, 2]);
+    }
+
+    /// **A reasoning window brings phase 1 its own rows and tokens, and
+    /// attends with the question's keys and queries**: a question of two
+    /// tokens read by a window of three keeps its two keys, its queries and
+    /// its `n`; a window of no rows, of more than a question may bring, or
+    /// whose rows and ids disagree is refused.
+    #[test]
+    fn a_reasoning_window_locks_its_own_rows_and_attends_with_the_question() {
+        let question = Captured {
+            rows: vec![probe(1), probe(2)],
+            queries: vec![vec![0.5; 4]],
+            keys: vec![probe(3), probe(4)],
+            tokens: vec![10, 11],
+            n: 2,
+        };
+        let w = Captured::reasoning(
+            &question,
+            vec![probe(7), probe(8), probe(9)],
+            vec![20, 21, 22],
+        )
+        .unwrap();
+        assert_eq!(w.rows, vec![probe(7), probe(8), probe(9)]);
+        assert_eq!(w.tokens, vec![20, 21, 22]);
+        assert_eq!(
+            (w.keys, w.queries, w.n),
+            (question.keys.clone(), question.queries.clone(), 2)
+        );
+        assert!(Captured::reasoning(&question, Vec::new(), Vec::new()).is_err());
+        assert!(Captured::reasoning(&question, vec![probe(7)], vec![20, 21]).is_err());
+        let long = LOCK_QUESTION_ROWS + 1;
+        assert!(Captured::reasoning(&question, vec![probe(7); long], vec![20; long]).is_err());
     }
 }

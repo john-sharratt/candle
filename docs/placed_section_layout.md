@@ -407,7 +407,11 @@ shadow scan can still raise it.
 the slot chooses its resident sections: twice the range's positions, less
 what is placed, from the files set's sections that may enter during the
 request (none an eviction sent out, none of a withheld file), strongest by
-momentum, those the shadow scan read since the last boundary first. Each
+momentum, those the shadow scan read since the last boundary first. The first
+reading's choice fills the range, so what is resident beyond it comes from the
+reasoning: each reasoning window's three phases join the files they place to
+the set at the top of its order (`docs/provenance_selection_v2.md` §3.1), and
+the next boundary makes them resident. Each
 resident section's index pages are held in the slot's pool and declared as
 pooled rounds under the section's round (one per page), so the shadow scan
 rates it at every step; its K/V is lifted hot when the decode floor holds

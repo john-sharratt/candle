@@ -3,7 +3,7 @@
 **Status: the three phases select the knowledge base live (2026-12-06).** The capture, the
 record, the pages, the IMMA scan and the robust-z normalisation run in production (§9.9); the
 lock, reverse attention and phase 3 on the card choose the knowledge base at each question's
-first reading, at the swept formulas (§9.10). The other groups — the tool catalog, dialogue,
+first reading, at the swept formulas (§9.10), and widen it by windows of the reasoning (§3.1). The other groups — the tool catalog, dialogue,
 repo_map — are still scored by phase 1's scan alone. It is built on the version-2 signature
 (`docs/provenance_signature_v2.md`) and replaces today's one-phase scan, host tally and host
 re-rank. The evidence:
@@ -108,6 +108,22 @@ placement from 39 of 128 questions to 27.
 At the opening only the question window exists. Phase 2 reads the **question window only**:
 - locks read against reasoning are noise, because prose locks with prose (rerank §3);
 - reverse attention was measured against the question's keys.
+
+**The reasoning windows, as built** (`scheduler/reasoning_widen.rs`). The first reading's choice
+fills the range, so without them a reprojection could only reorder the files the question alone
+found: on the 12-13 battery the memory arms placed an answer file for 60.4% of answers at the
+opening and for the same 60.4% at the first answer token, and brought in 0.8% of the opening's
+misses (v2's reprojecting path brought in 25.8%). At a reprojection, once the decode is 64 tokens
+in and every 256 tokens after the last window, the decode's last 64 tokens are a phase-1 window:
+their lock rows, read off the slot as a question's are, and their token ids for the exact matches.
+Phases 2 and 3 attend with the question's keys and queries, held from its first reading for the
+turn (`Captured::reasoning`). A window is at most the 64 tokens a question is, because the lock
+kernel holds a question's rows in shared memory (`LOCK_QUESTION_ROWS`, 72). What the window places
+and the files set does not hold joins the set at the top of its order (`FilesSet::widen`), so the
+next boundary's residency keeps it hot and the shadow scan rates it, and a decode step admits it
+when the reasoning reads it as hard as what is placed (`placed_section_layout.md` §3.4). The
+phases run on a thread of their own, one window of a turn at a time, and only their three launches
+go to the wave thread (`scheduler::remote_phases`).
 
 ### 3.2 What is captured
 

@@ -26,6 +26,7 @@
 //! slot chosen half-way.
 
 use super::projection_assembler::section_rates;
+use super::reasoning_widen::Widening;
 use super::*;
 
 /// What a submitted turn is, as far as reading it first depends on.
@@ -183,13 +184,22 @@ impl Scheduler {
         // The knowledge base first, from the question alone: chosen, the
         // files set takes no scan for the rest of the question.
         let t_choice = Instant::now();
-        let choice = self.choose_first_reading_files(
+        let (choice, question) = self.choose_first_reading_files(
             view_id,
             view_state.turn_start_parent_blocks,
             view_state.question_tokens,
             &work.tokens,
             &policy,
         )?;
+        // The question stays with the slot for the turn: its reasoning
+        // windows attend with it, and they start again from the early
+        // reasoning's (`reasoning_widen`).
+        let state = self
+            .slot_projection_state
+            .entry(view_state.parent_id)
+            .or_default();
+        state.question = question;
+        state.widening = Widening::default();
         tracing::info!(
             target: "candle_conversation::provenance",
             files = choice.files.len(),

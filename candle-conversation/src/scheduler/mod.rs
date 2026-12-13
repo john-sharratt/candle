@@ -116,11 +116,13 @@ pub(crate) mod profile;
 pub(crate) mod projection_assembler;
 mod projection_identity;
 mod rates_store;
+mod reasoning_widen;
 mod recurrent_park;
 mod recurrent_snapshot;
 mod relief_pacing;
 pub mod relief_trace;
 mod remote_arena;
+mod remote_phases;
 mod reproject_abandon;
 mod reproject_census;
 mod request_laps;
@@ -268,11 +270,12 @@ use self::projection_identity::{
     section_content_stamp, segments_identity, submit_identity, turn_start_identity,
 };
 pub(crate) use self::remote_arena::RemoteArena;
+pub(crate) use self::remote_phases::RemotePhases;
 pub use self::settle::SettleReport;
 use self::settle::SettledGround;
 use self::turn_group::{GroupCaseId, TurnGroup};
 use candle::engine_events::note;
-use flume::{Receiver, Sender};
+use flume::{Receiver, Sender, WeakSender};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::mem::take;
 use std::ops::Range;
@@ -580,6 +583,12 @@ pub(crate) struct Scheduler {
     /// projection is scored by them, so the question's files rank beside the
     /// seeds rather than every round reading zero.
     first_readings: HashMap<SequenceId, ProjectionScores>,
+
+    /// This thread's own request channel, held weakly so the loop still ends
+    /// when every caller has let go: a reasoning window's phases, run on a
+    /// thread of their own, send their launches back on it
+    /// (`reasoning_widen`). `None` until the engine hands it over.
+    request_tx: Option<WeakSender<SchedulerRequest>>,
 
     /// Per-slot `Conversation` (workspace) registry.  Registered when
     /// [`SchedulerRequest::NewSequence`] allocates the slot; removed

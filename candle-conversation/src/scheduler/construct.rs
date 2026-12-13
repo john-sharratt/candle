@@ -222,6 +222,7 @@ impl Scheduler {
             openings: HashMap::new(),
             pending_relayouts: Vec::new(),
             first_readings: HashMap::new(),
+            request_tx: None,
             slot_tokens: HashMap::new(),
             slot_projection_state: HashMap::new(),
             cold_load_stager: ColdLoadStager::with_preallocation(PINNED_PREALLOC_BYTES),
@@ -314,6 +315,14 @@ impl Scheduler {
             timeline_projections: HashMap::new(),
             workspace_projection: None,
         }
+    }
+
+    /// Hold `tx`, this thread's own request channel, weakly: what a reasoning
+    /// window's phases send their launches back on (`reasoning_widen`). A
+    /// strong sender held here would keep the loop from ever seeing its
+    /// callers go.
+    pub fn set_request_tx(&mut self, tx: WeakSender<SchedulerRequest>) {
+        self.request_tx = Some(tx);
     }
 
     /// Take this process's model's signature parameters, before the first

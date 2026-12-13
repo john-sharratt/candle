@@ -404,6 +404,9 @@ impl ConversationEngine {
         // A clone of the workspace conversation for the scheduler thread —
         // used on startup to rebuild the substrate from the redo log.
         let scheduler_conversation = conversation.clone();
+        // The scheduler's own channel, which it holds weakly: a reasoning
+        // window's phases send their launches back on it.
+        let scheduler_self_tx = tx.downgrade();
         // Shared reload-progress handle: the scheduler thread updates it during
         // the redo-log replay; the daemon polls it for the loading screen.
         let substrate_reload_status = Arc::new(SubstrateReloadStatus::default());
@@ -445,6 +448,7 @@ impl ConversationEngine {
                 // A capture the card cannot hold is no state to serve from:
                 // the process ends, as on a scheduler panic, for its
                 // supervisor to start again.
+                scheduler.set_request_tx(scheduler_self_tx);
                 if let Err(e) = scheduler.set_signature(sig_params) {
                     tracing::error!(error = %e, "the signature capture's device tables");
                     exit(SCHEDULER_PANIC_EXIT);

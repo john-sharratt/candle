@@ -17,6 +17,10 @@
 //! set. Only the files the target's reader reads are pooled
 //! (`files::reader`): the memory's journals are their groups' and people's, and
 //! a target no reader was installed for is chosen nothing.
+//!
+//! [`Conversation::widen_files`] runs a window of the question's reasoning the
+//! same way and joins what it places to the set beside the first reading's
+//! choice (`docs/provenance_selection_v2.md` §3.1).
 
 use std::borrow::Borrow;
 use std::collections::BTreeSet;
@@ -42,6 +46,14 @@ pub struct FilesChoice {
     pub timings: SelectionTimings,
 }
 
+/// What a reasoning window chose: [`FilesChoice`] and the sections of it
+/// that joined the files set, which held none of them before.
+#[derive(Debug, Clone, Default)]
+pub struct FilesWidening {
+    pub choice: FilesChoice,
+    pub joined: Vec<SectionKey>,
+}
+
 impl Conversation {
     /// Choose `target`'s knowledge base for the question `question` captured:
     /// the three phases over every file section, launched through
@@ -57,6 +69,43 @@ impl Conversation {
         params: &SigParams,
         launches: &dyn PhaseLaunches,
     ) -> crate::Result<FilesChoice> {
+        let (choice, sections) =
+            self.three_phase_choice(schema, target, question, params, launches)?;
+        self.update(|s| s.files_choose(target, &sections));
+        Ok(choice)
+    }
+
+    /// Widen `target`'s knowledge base by a window of its question's
+    /// reasoning (`docs/provenance_selection_v2.md` §3.1): `window` —
+    /// [`Captured::reasoning`] — through the three phases as
+    /// [`Self::choose_files`] runs its question, and the placed files'
+    /// sections the set does not hold joined to it
+    /// ([`crate::files::FilesSet::widen`]).
+    pub fn widen_files(
+        &self,
+        schema: &Schema,
+        target: TimelineId,
+        window: Captured,
+        params: &SigParams,
+        launches: &dyn PhaseLaunches,
+    ) -> crate::Result<FilesWidening> {
+        let (choice, sections) =
+            self.three_phase_choice(schema, target, window, params, launches)?;
+        let mut joined = Vec::new();
+        self.update(|s| joined = s.files_widen(target, &sections));
+        Ok(FilesWidening { choice, joined })
+    }
+
+    /// The three phases over every file section `target`'s reader reads, for
+    /// `question`: what was placed, and the placed files' sections.
+    fn three_phase_choice(
+        &self,
+        schema: &Schema,
+        target: TimelineId,
+        question: Captured,
+        params: &SigParams,
+        launches: &dyn PhaseLaunches,
+    ) -> crate::Result<(FilesChoice, Vec<ChosenSection>)> {
         let kinds: Vec<&GroupSchema> = schema
             .layers
             .iter()
@@ -127,12 +176,14 @@ impl Conversation {
                 .map(|k| k.id)
         };
         let sections = chosen_sections(&files, &records, kind_of);
-        self.update(|s| s.files_choose(target, &sections));
-        Ok(FilesChoice {
-            files: files.into_iter().map(|(path, _)| path).collect(),
-            sections: sections.len(),
-            timings,
-        })
+        Ok((
+            FilesChoice {
+                files: files.into_iter().map(|(path, _)| path).collect(),
+                sections: sections.len(),
+                timings,
+            },
+            sections,
+        ))
     }
 }
 

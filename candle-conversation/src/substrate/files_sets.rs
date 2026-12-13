@@ -27,6 +27,21 @@ impl Substrate {
         Arc::make_mut(self.files_sets.entry(target).or_default()).choose(sections);
     }
 
+    /// A window of `target`'s question's reasoning chose `sections`, best
+    /// first: those its files set does not hold join it
+    /// ([`FilesSet::widen`]). The sections that joined; none when `target`
+    /// has no set, since a question's first reading makes it.
+    pub fn files_widen(
+        &mut self,
+        target: TimelineId,
+        sections: &[(SectionKey, FileKey, GroupId)],
+    ) -> Vec<SectionKey> {
+        match self.files_sets.get_mut(&target) {
+            Some(set) => Arc::make_mut(set).widen(sections),
+            None => Vec::new(),
+        }
+    }
+
     /// Record `scope` as the range a projection of `target` placed.
     pub fn files_scope(&mut self, target: TimelineId, scope: RangeScope) {
         Arc::make_mut(self.files_sets.entry(target).or_default()).set_scope(scope);

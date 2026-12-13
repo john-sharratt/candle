@@ -14,6 +14,7 @@
 //! [`QUESTION_WINDOW`]: crate::provenance::three_phase::question_window::QUESTION_WINDOW
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use super::*;
 use crate::provenance::sig_v2::active_params;
@@ -35,7 +36,10 @@ pub(super) fn window_blocks(window: &Range<usize>, chunk: usize) -> (Range<usize
 impl Scheduler {
     /// Choose the knowledge base of `policy`'s target for the question of the
     /// view `view_id`'s turn, which begins at block `turn_start` with a user
-    /// half of `user_half` tokens; `turn_tokens` are the turn's prefill.
+    /// half of `user_half` tokens; `turn_tokens` are the turn's prefill. With
+    /// the choice, the question as captured, which the turn's reasoning
+    /// windows attend with (`reasoning_widen`); `None` when there was no
+    /// question to read.
     pub(super) fn choose_first_reading_files(
         &self,
         view_id: SequenceId,
@@ -43,13 +47,13 @@ impl Scheduler {
         user_half: usize,
         turn_tokens: &[u32],
         policy: &ReprojectionPolicy,
-    ) -> Result<FilesChoice, ConversationError> {
+    ) -> Result<(FilesChoice, Option<Arc<Captured>>), ConversationError> {
         let fail = |m: String| ConversationError::Other(format!("first reading: {m}"));
         let schema = policy.projection.schema();
         let target = policy.target.timeline;
         let Some(arena) = self.gallery_arena.as_deref() else {
             policy.substrate.update(|s| s.files_choose(target, &[]));
-            return Ok(FilesChoice::default());
+            return Ok((FilesChoice::default(), None));
         };
         let params =
             active_params().ok_or_else(|| fail("no signature parameters published".into()))?;
@@ -72,7 +76,7 @@ impl Scheduler {
             .min(k.tokens());
         if end <= skip {
             policy.substrate.update(|s| s.files_choose(target, &[]));
-            return Ok(FilesChoice::default());
+            return Ok((FilesChoice::default(), None));
         }
         // The question's token ids: the turn's prefill from the window's
         // first token, one for each token read.
@@ -85,9 +89,11 @@ impl Scheduler {
         })?;
         let captured = Captured::of(&rows, &q, &k, params, skip..end, ids)
             .map_err(ConversationError::Model)?;
-        policy
+        let question = Arc::new(captured.clone());
+        let choice = policy
             .substrate
-            .choose_files(schema, target, captured, params, arena)
+            .choose_files(schema, target, captured, params, arena)?;
+        Ok((choice, Some(question)))
     }
 }
 

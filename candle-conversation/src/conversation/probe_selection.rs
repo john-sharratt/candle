@@ -7,25 +7,23 @@
 //! reads, and the pool is every file section with a
 //! signature window, those of files no deeper than the option's limit. The
 //! phases are the live first reading's ([`three_phase::run`]), their launches
-//! sent to the scheduler thread, where the gallery arena is; the data is the
+//! sent to the scheduler thread, where the gallery arena is
+//! (`scheduler::remote_phases`); the data is the
 //! [`Dump`] an offline evaluation reads. Persists nothing.
 //!
 //! [`three_phase::run`]: crate::provenance::three_phase::run
 
-use std::sync::Arc;
 use std::time::Instant;
 
 use super::*;
-use crate::provenance::gallery_arena::{ForwardScan, HeldLockTurn, LockScores, ReverseScan};
 use crate::provenance::sig_v2::{active_params, stored_probe};
 use crate::provenance::three_phase::dials::Dials;
 use crate::provenance::three_phase::dump::Dump;
 use crate::provenance::three_phase::place::Placement;
 use crate::provenance::three_phase::question_window::question_window;
 pub use crate::provenance::three_phase::run::SelectionTimings;
-use crate::provenance::three_phase::run::{
-    Asked, CalibrationEntries, Captured, KbPool, PhaseLaunches,
-};
+use crate::provenance::three_phase::run::{Asked, CalibrationEntries, Captured, KbPool};
+use crate::scheduler::RemotePhases;
 
 /// One question, and the files that answer it, as the knowledge base names
 /// them (`candle/docs/a.md`).
@@ -68,75 +66,6 @@ pub struct SelectionReport {
     pub dump: Dump,
     pub placements: Vec<Placement>,
     pub timings: SelectionTimings,
-}
-
-/// The three phases' launches sent to the scheduler thread, each answered
-/// there by the gallery arena.
-struct ToScheduler<'a>(&'a Sender<SchedulerRequest>);
-
-impl ToScheduler<'_> {
-    fn ask<T>(
-        &self,
-        request: impl FnOnce(Sender<Result<T, String>>) -> SchedulerRequest,
-    ) -> Result<T, String> {
-        let (tx, rx) = flume::bounded(1);
-        self.0
-            .send(request(tx))
-            .map_err(|_| "the scheduler is gone".to_string())?;
-        replied(&rx).map_err(|_| "the scheduler is gone".to_string())?
-    }
-}
-
-impl PhaseLaunches for ToScheduler<'_> {
-    fn lock(
-        &self,
-        pool: Vec<HeldLockTurn>,
-        rows: Vec<ProbeRows>,
-        q_rows: Vec<usize>,
-        theta: i32,
-        beta: f64,
-    ) -> Result<LockScores, String> {
-        self.ask(|response_tx| SchedulerRequest::ArenaLockScore {
-            pool,
-            rows,
-            q_rows,
-            theta,
-            beta,
-            response_tx,
-        })
-    }
-
-    fn reverse(
-        &self,
-        pool: Vec<HeldLockTurn>,
-        keys: Vec<ProbeRows>,
-        temps: Vec<f32>,
-    ) -> Result<ReverseScan, String> {
-        self.ask(|response_tx| SchedulerRequest::ArenaReverse {
-            pool,
-            keys,
-            temps,
-            response_tx,
-        })
-    }
-
-    fn forward(
-        &self,
-        pool: Vec<HeldLockTurn>,
-        strips: Vec<Arc<Vec<u8>>>,
-        queries: Vec<f32>,
-        q_rows: Vec<usize>,
-        pairs: Vec<(usize, usize)>,
-    ) -> Result<ForwardScan, String> {
-        self.ask(|response_tx| SchedulerRequest::ArenaForward {
-            pool,
-            strips,
-            queries,
-            q_rows,
-            pairs,
-            response_tx,
-        })
-    }
 }
 
 impl ProbeCtx {
@@ -207,7 +136,7 @@ impl ProbeCtx {
             opts.theta,
             opts.beta,
             params,
-            &ToScheduler(&self.scheduler_tx),
+            &RemotePhases(&self.scheduler_tx),
             &mut timings,
         )?;
         Ok(SelectionReport {

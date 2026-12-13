@@ -6,7 +6,9 @@
 //! Provenance proposes: a question's first reading runs the three phases
 //! (`docs/provenance_selection_v2.md` §9.10) and the files they place become
 //! the set's members, in placing order ([`FilesSet::choose`]), until the next
-//! question. The fill decides what of the set is placed; the
+//! question; each window of the question's reasoning that places files the
+//! set does not hold joins them to it ([`FilesSet::widen`], §3.1). The fill
+//! decides what of the set is placed; the
 //! set keeps the knowledge base's range as it was placed ([`RangeScope`]), so
 //! a reprojection never moves a section it keeps — a newcomer enters in front
 //! of the placed ones, and a section that leaves leaves a hole.
@@ -143,6 +145,36 @@ impl FilesSet {
                 .collect(),
         );
         self.chosen = true;
+    }
+
+    /// A window of the question's reasoning chose `sections`, best first
+    /// (`docs/provenance_selection_v2.md` §3.1): those the set does not hold
+    /// join it, the first at [`CHOSEN_TOP`] and each next a step down, so the
+    /// newest reasoning's choice leads residency (`scope::resident`) and the
+    /// decode's own reads decide whether it enters the range. A member keeps
+    /// its standing, and nothing already placed moves. The sections that
+    /// joined.
+    pub fn widen(&mut self, sections: &[(SectionKey, FileKey, GroupId)]) -> Vec<SectionKey> {
+        let fresh: Vec<&(SectionKey, FileKey, GroupId)> = sections
+            .iter()
+            .filter(|(k, _, _)| !self.members.contains_key(k))
+            .collect();
+        if fresh.is_empty() {
+            return Vec::new();
+        }
+        let n = fresh.len() as f32;
+        let members = Arc::make_mut(&mut self.members);
+        for (i, &&(section, file, kind)) in fresh.iter().enumerate() {
+            members.insert(
+                section,
+                SectionStanding {
+                    momentum: CHOSEN_TOP * (n - i as f32) / n,
+                    kind,
+                    file,
+                },
+            );
+        }
+        fresh.iter().map(|(k, _, _)| *k).collect()
     }
 
     /// Keep `files` from being placed until [`Self::clear_withheld`]: a file
@@ -404,6 +436,32 @@ mod tests {
         );
         set.clear_withheld();
         assert!(set.scanned());
+        assert_eq!(set.members.len(), 4);
+    }
+
+    /// **A reasoning window's choice joins the set and leads it, and a member
+    /// keeps its standing**: of a chosen a and b, a window choosing b, c and
+    /// d adds c at the top of the band and d half way down; b, already a
+    /// member, keeps the 500 the question's choice gave it; the set stays
+    /// chosen, and a window choosing only members changes nothing.
+    #[test]
+    fn a_reasoning_windows_choice_joins_the_set() {
+        let (a, b, c, d) = (SectionKey(1), SectionKey(2), SectionKey(3), SectionKey(4));
+        let mut set = FilesSet::default();
+        set.choose(&[(a, FileKey(7), kind(1)), (b, FileKey(8), kind(1))]);
+        let joined = set.widen(&[
+            (b, FileKey(8), kind(1)),
+            (c, FileKey(9), kind(1)),
+            (d, FileKey(9), kind(2)),
+        ]);
+        assert_eq!(joined, vec![c, d]);
+        assert_eq!(
+            set.may_enter(),
+            vec![(a, 1000.0), (c, 1000.0), (b, 500.0), (d, 500.0)]
+        );
+        assert_eq!(set.members[&d].kind, kind(2));
+        assert!(set.chosen);
+        assert!(set.widen(&[(a, FileKey(7), kind(1))]).is_empty());
         assert_eq!(set.members.len(), 4);
     }
 

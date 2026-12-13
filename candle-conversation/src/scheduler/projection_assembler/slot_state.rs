@@ -8,7 +8,11 @@
 //! momentum is folded in at each reprojection and lifts the next selection's
 //! scores.
 
+use std::sync::Arc;
+
+use super::super::reasoning_widen::Widening;
 use super::*;
+use crate::provenance::three_phase::run::Captured;
 
 /// Per-slot state owned by the projection assembler.
 ///
@@ -109,6 +113,13 @@ pub(in super::super) struct SlotState {
     /// until an assembly lays it out or a rebuild finds the slot already
     /// holds it, so a re-layout that was declined is asked again.
     pub(in super::super) layout_owed: bool,
+    /// The question the turn's first reading captured, held for the turn:
+    /// each reasoning window widening the knowledge base attends with it
+    /// (`docs/provenance_selection_v2.md` §3.1, §3.2). Replaced by the next
+    /// question's first reading.
+    pub(in super::super) question: Option<Arc<Captured>>,
+    /// Where the turn's reasoning windows stand (`reasoning_widen`).
+    pub(in super::super) widening: Widening,
 }
 
 /// `hits` — one read of a declaration whose rounds are `keys` — folded into
@@ -508,6 +519,10 @@ impl SlotState {
             applied_segments: Vec::new(),
             applied_composition: None,
             layout_owed: false,
+            // A fork answers no question of the parent's: it widens nothing
+            // until a first reading of its own captures one.
+            question: None,
+            widening: Widening::default(),
         }
     }
 
