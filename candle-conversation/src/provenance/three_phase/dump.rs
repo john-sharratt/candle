@@ -67,8 +67,8 @@ pub struct Dump {
     /// The pool's files, in index order.
     pub files: Vec<String>,
     pub sections: Vec<PoolSection>,
-    /// Each declared type's most of the shortlist and the budget, `max_share
-    /// × 1000` (`working_set::TypeShares`).
+    /// Each declared type's most of the budget, `max_share × 1000`
+    /// (`working_set::TypeShares`).
     pub types: Vec<u32>,
     /// Each file's type, an index into [`Self::types`], or [`UNTYPED`].
     pub file_types: Vec<u32>,

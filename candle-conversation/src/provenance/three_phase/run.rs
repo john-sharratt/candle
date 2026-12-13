@@ -273,7 +273,7 @@ pub(crate) fn groups(
 /// signature window, each one's file, and each one's member name
 /// (`files::names::chunk_name`), by which the files set names its sections;
 /// with the working set's declared types (`working_set::TypeShares`), each
-/// one's most of the shortlist and the budget as `max_share × 1000`, and each
+/// one's most of the budget as `max_share × 1000`, and each
 /// section's file's type, an index into them or [`UNTYPED`].
 pub struct KbPool {
     pub turns: Vec<HeldLockTurn>,

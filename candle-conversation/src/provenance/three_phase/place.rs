@@ -33,12 +33,9 @@ pub struct Placement {
     pub sections: Vec<Vec<u32>>,
 }
 
-/// Phase 1's best files, best first: its candidates (`exact`) ranked by
+/// Phase 1's best `n` files, best first: its candidates (`exact`) ranked by
 /// their files' locks — each pool section's in `locks` — and their exact
-/// values weighted `weight` ([`joined_scores`]), shortlisted in lanes: the
-/// best `n` of no type, and of each type its best `max_share × n`, rounded
-/// up ([`Dump::types`]). A burst of one type cannot take the places of the
-/// files of no type, nor of another type.
+/// values weighted `weight` ([`joined_scores`]).
 pub fn shortlist(
     dump: &Dump,
     locks: &[u32],
@@ -62,35 +59,9 @@ pub fn shortlist_scores(
 ) -> Vec<(u32, f64)> {
     let section_file: Vec<u32> = dump.sections.iter().map(|s| s.file).collect();
     let files = file_locks(locks, &section_file, dump.files.len());
-    let order = joined_scores(&files, exact, weight);
-    let types: Vec<Option<usize>> = order.iter().map(|&(f, _)| dump.type_of(f)).collect();
-    lanes(&types, &dump.types, n)
-        .into_iter()
-        .map(|i| order[i])
-        .collect()
-}
-
-/// The positions of a ranking, best first, a shortlist of `n` takes in
-/// lanes: `types[i]` is position `i`'s type, an index into `per_mille`, or
-/// none. The lane of no type takes its best `n`; type `t`'s takes its best
-/// `per_mille[t] × n / 1000`, rounded up. In ranking order.
-pub fn lanes(types: &[Option<usize>], per_mille: &[u32], n: usize) -> Vec<usize> {
-    let places: Vec<usize> = per_mille
-        .iter()
-        .map(|&p| (p as usize * n).div_ceil(1000))
-        .collect();
-    let mut typed = vec![0usize; places.len()];
-    let mut untyped = 0usize;
-    (0..types.len())
-        .filter(|&i| {
-            let (held, room) = match types[i] {
-                Some(t) => (&mut typed[t], places[t]),
-                None => (&mut untyped, n),
-            };
-            *held += 1;
-            *held <= room
-        })
-        .collect()
+    let mut order = joined_scores(&files, exact, weight);
+    order.truncate(n);
+    order
 }
 
 /// The most of a budget of `budget` tokens each of `dump`'s types may hold.
@@ -405,41 +376,19 @@ mod tests {
         assert_eq!(shortlist(&dump, &locks, &exact, 2.0, 2), vec![1, 0]);
     }
 
-    /// **The shortlist is taken in lanes**: six candidates locked 60 down to
-    /// 10, files 0, 1, 2 and 4 of a type capped at 0.25. With a shortlist of
-    /// 2 the type holds 0.25 × 2 = 0.5, rounded up to 1 place — file 0 —
-    /// and the untyped lane its own 2 — files 3 and 5 — though files 1, 2 and
-    /// 4 lock above file 5. With 4 the type holds 1 place still; with 8 it
-    /// holds 2, files 0 and 1.
+    /// **A type holds its share of the budget, in whole tokens**: a cap of
+    /// 250 per mille of 57,344.
     #[test]
-    fn the_shortlist_is_taken_in_lanes() {
+    fn a_type_holds_its_share_of_the_budget() {
         let dump = Dump {
             n_kv_head: 2,
             head_dim: 256,
-            files: (0..6).map(|i| format!("f{i}")).collect(),
-            sections: (0..6).map(|f| PoolSection { file: f, tokens: 1 }).collect(),
+            files: vec!["f0".into()],
+            sections: vec![PoolSection { file: 0, tokens: 1 }],
             types: vec![250],
-            file_types: vec![0, 0, 0, UNTYPED, 0, UNTYPED],
+            file_types: vec![0],
             questions: Vec::new(),
         };
-        let exact: Vec<FileExact> = (0..6).map(|file| FileExact { file, value: 0.0 }).collect();
-        let locks = [60, 50, 40, 30, 20, 10];
-        assert_eq!(shortlist(&dump, &locks, &exact, 0.0, 2), vec![0, 3, 5]);
-        assert_eq!(shortlist(&dump, &locks, &exact, 0.0, 4), vec![0, 3, 5]);
-        assert_eq!(shortlist(&dump, &locks, &exact, 0.0, 8), vec![0, 1, 3, 5]);
         assert_eq!(type_tokens(&dump, 57_344), vec![14_336]);
-    }
-
-    /// **Lanes over a ranking**: positions of types 0, none, 1, 0, none, 1,
-    /// 0 at 500 and 200 per mille, a shortlist of 3 — type 0 takes 2 places
-    /// (positions 0, 3), type 1 one (2), no type its 3 (1, 4).
-    #[test]
-    fn lanes_take_each_types_places_in_ranking_order() {
-        let (a, b) = (Some(0), Some(1));
-        let types = [a, None, b, a, None, b, a];
-        assert_eq!(lanes(&types, &[500, 200], 3), vec![0, 1, 2, 3, 4]);
-        // A shortlist of 1: one untyped, and each type its one place.
-        assert_eq!(lanes(&types, &[500, 200], 1), vec![0, 1, 2]);
-        assert_eq!(lanes(&[None, None, None], &[], 2), vec![0, 1]);
     }
 }

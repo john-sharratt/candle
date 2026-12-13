@@ -5,9 +5,9 @@
 //! A question's reverse scores are computed once per temperature and layer set
 //! over its whole read shortlist, and its forward scores once per temperature
 //! and reading over every file of it: phase 3's per-key reading of a file does
-//! not depend on which other files the cut kept, and a shorter shortlist is
-//! the lanes of a longer one (`place::lanes`). A setting is then a cut, a sort
-//! and a fill, each type of file under its cap.
+//! not depend on which other files the cut kept, and a shorter shortlist is a
+//! prefix of a longer one. A setting is then a cut, a sort and a fill, each
+//! type of file under its cap of the budget.
 //!
 //! Given one dump, the tuning set is every other question of each class (the
 //! id's letter) and the held-out set the rest; given two, the first tunes and
@@ -26,7 +26,7 @@ use candle_conversation::provenance::three_phase::formulas::{
     reverse_scores, TypeCaps,
 };
 use candle_conversation::provenance::three_phase::place::{
-    by_file, file_sections, file_tokens, lanes, shortlist_scores,
+    by_file, file_sections, file_tokens, shortlist_scores,
 };
 use candle_conversation::provenance::three_phase::readings::Agg;
 
@@ -92,7 +92,7 @@ struct Prepared {
     files: Vec<u32>,
     /// Each shortlisted file's type, an index into `per_mille`, or none.
     types: Vec<Option<usize>>,
-    /// Each declared type's most of the shortlist and the budget, per mille.
+    /// Each declared type's most of the budget, per mille.
     per_mille: Vec<u32>,
     /// `[temp][layer set]`: each shortlisted file's reverse score.
     reverse: Vec<Vec<Vec<f32>>>,
@@ -272,9 +272,9 @@ struct One {
 }
 
 fn run_one(p: &Prepared, s: &Setting) -> One {
-    // The setting's shortlist, positions into the read one; every index
-    // below to `local` is a position in it.
-    let pick = lanes(&p.types, &p.per_mille, s.shortlist);
+    // The setting's shortlist, a prefix of the read one; every index below
+    // to `local` is a position in it.
+    let pick: Vec<usize> = (0..s.shortlist.min(p.files.len())).collect();
     let at_pick = |v: &[f32]| pick.iter().map(|&i| v[i]).collect::<Vec<f32>>();
     let z = cut_scores(
         &at_pick(&p.reverse[s.reverse_temp][s.reverse_layers]),

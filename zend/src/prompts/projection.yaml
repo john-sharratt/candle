@@ -1422,8 +1422,7 @@ layers:
       # orders the rest
       # (docs/zend_working_set.md §4.10). Patterns match a unit's subject,
       # `<repo>/<path>`; the first type that matches is the unit's. Selection
-      # shortlists each type in a lane of its own, `max_share` of the
-      # shortlist, and places at most `max_share` of its budget from it
+      # places at most `max_share` of its budget from each type
       # (docs/provenance_selection_v2.md §9.10).
       type_shares:
         # Everything of the journal repository — its groups' notes, the

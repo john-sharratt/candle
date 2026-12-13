@@ -611,11 +611,10 @@ and cap.
 
 **Selection holds to the same types.** A question's first reading chooses the
 knowledge base through the three phases (`docs/provenance_selection_v2.md`
-§9.10), and the types bind there as lanes: phase 1 shortlists the files of no
-type by their own best 50 and each type by its own best `max_share × 50`
-(`three_phase::place::lanes`), and the placing fill gives a typed file a
-section only while its type holds no more than `max_share` of the 57,344-token
-budget (`formulas::TypeCaps`). The pool reads each file's type from the same
+§9.10), and the types bind its placing fill: a typed file gives a section only
+while its type holds no more than `max_share` of the 57,344-token budget
+(`formulas::TypeCaps`). Its shortlist is one ranking of every file — a lane
+per type placed fewer answers (§9.10). The pool reads each file's type from the same
 installed classifier (`Substrate::working_set_type_shares`), and the selection
 probe's dump carries it, so an offline evaluation places as production does.
 
