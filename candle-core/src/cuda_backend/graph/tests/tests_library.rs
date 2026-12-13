@@ -1,9 +1,10 @@
-//! Tests of the executable library's lifecycle: which shapes it learns, trials and locks, and what it does with a
-//! shape it does not hold.
+//! Tests of the executable library's lifecycle: which topologies it learns, trials and locks, and what it does with
+//! a recapture it holds nothing for.
 //!
 //! A budget nothing fits locks the library at once, and every wave then runs as issued. A locked library with room
-//! reopens for traffic it did not learn. A proven topology keeps its executable when a one-off shape arrives, while
-//! an unproven one is reshaped by it. The library learns, trials and locks within a couple of hundred waves, and
+//! reopens for traffic it did not learn. Every shape of a held topology folds into its one executable, past the learn
+//! as in it; a recapture the driver will not fold is kept only while the library learns. The library learns, trials
+//! and locks within a couple of hundred waves, and
 //! every wave's result is what the eager forward would have produced. A finiteness assert recorded inside a wave
 //! must find a NaN, finish the wave, and leave the stream usable by other threads.
 
@@ -155,13 +156,13 @@ pub(super) fn the_library_learns_trials_and_locks_quickly() -> Result<()> {
     Ok(())
 }
 
-/// **Past the learn, a held topology at a shape it does not hold runs once,
-/// and the held executable keeps its own shape.** The same launch at another
-/// grid is one topology. Under `Never` — the trial's and the lock's mode — it
-/// is instantiated for its launch and computes its own extent, nothing in the
-/// slot is rewritten, and the held shape still folds in place after it.
+/// **Past the learn, every shape of a held topology folds into its one
+/// executable.** The same launch at another grid is one topology. Under
+/// `Never` — the trial's and the lock's mode — it reshapes the held executable
+/// rather than run once, computes its own extent, and the first shape reshapes
+/// it back: one executable throughout.
 #[test]
-pub(super) fn past_the_learn_a_new_shape_runs_once_and_reshapes_nothing() -> Result<()> {
+pub(super) fn past_the_learn_every_shape_folds_into_one_executable() -> Result<()> {
     use super::super::slot::{Admit, ExecSlot, Folded};
     let _wave = wave_lock();
     let dev = CudaDevice::new(0)?;
@@ -182,35 +183,46 @@ pub(super) fn past_the_learn_a_new_shape_runs_once_and_reshapes_nothing() -> Res
     };
 
     let (t, a) = captured_n(&f, &stream, &x, &mut y, N, 1.0)?;
-    let (once, how, _) = slot.fold(t, a, &compute, 1, Admit::Keep, false)?;
+    let (once, how, _) = slot.fold(t, a, &compute, 1, Admit::Keep)?;
     assert!(once.is_none());
     assert_eq!(how, Folded::Instantiated);
     slot.front().expect("kept").launch(&compute)?;
     assert_eq!(dev.memcpy_dtov(&y)?, want(N, 1.0, 1.0));
 
     let (t, a) = captured_n(&f, &stream, &x, &mut y, half, 2.0)?;
-    let (once, how, _) = slot.fold(t, a, &compute, 1, Admit::Never, false)?;
-    assert_eq!(how, Folded::Transient, "never: run once, kept nothing");
-    once.expect("instantiated for its launch")
-        .launch(&compute)?;
+    let (once, how, _) = slot.fold(t, a, &compute, 1, Admit::Never)?;
+    assert!(
+        once.is_none(),
+        "folded into the held executable, not run once"
+    );
+    assert_eq!(how, Folded::Reshaped);
+    slot.front().expect("held").launch(&compute)?;
     assert_eq!(dev.memcpy_dtov(&y)?, want(half, 2.0, 1.0));
 
     let (t, a) = captured_n(&f, &stream, &x, &mut y, N, 3.0)?;
-    let (once, how, _) = slot.fold(t, a, &compute, 1, Admit::Never, false)?;
+    let (once, how, _) = slot.fold(t, a, &compute, 1, Admit::Never)?;
     assert!(once.is_none());
-    assert_eq!(how, Folded::InPlace, "the held shape was not rewritten");
+    assert_eq!(how, Folded::Reshaped, "reshaped back to the first shape");
     slot.front().expect("held").launch(&compute)?;
     assert_eq!(dev.memcpy_dtov(&y)?, want(N, 3.0, 3.0));
-    assert_eq!(slot.held().0, 1);
+
+    let (t, a) = captured_n(&f, &stream, &x, &mut y, N, 4.0)?;
+    let (once, how, _) = slot.fold(t, a, &compute, 1, Admit::Never)?;
+    assert!(once.is_none());
+    assert_eq!(how, Folded::InPlace, "the shape it was last folded at");
+    slot.front().expect("held").launch(&compute)?;
+    assert_eq!(dev.memcpy_dtov(&y)?, want(N, 4.0, 4.0));
+    assert_eq!(slot.held().0, 1, "one executable for every shape");
     Ok(())
 }
 
-/// **A learn's one-off never reshapes a proven topology's executable.** In a
-/// learn, a shape seen once folds over another executable of its topology —
-/// unless the topology is proven: then it runs once, and the shape the trial
-/// proved still folds in place after it. Unproven, the same one-off reshapes.
+/// **A recapture the driver will not fold is kept beside the executable only
+/// while the library learns.** One launch and two launches are different node
+/// counts, so no executable of the one takes the other: under `Keep` the two
+/// launches are instantiated and kept beside it, under `Never` instantiated for
+/// their launch alone — and either way each computes its own result.
 #[test]
-pub(super) fn a_learns_one_off_leaves_a_proven_topology_alone() -> Result<()> {
+pub(super) fn a_recapture_nothing_takes_is_kept_only_in_the_learn() -> Result<()> {
     use super::super::slot::{Admit, ExecSlot, Folded};
     let _wave = wave_lock();
     let dev = CudaDevice::new(0)?;
@@ -219,27 +231,31 @@ pub(super) fn a_learns_one_off_leaves_a_proven_topology_alone() -> Result<()> {
     let mut y = dev.alloc_zeros::<f32>(N)?;
     let stream = dev.cuda_context().new_stream().w()?;
     let compute = ComputeStream::of(&dev);
-    let half = N / 2;
-    for proven in [true, false] {
+    for admit in [Admit::Keep, Admit::Never] {
         let mut slot = ExecSlot::default();
         let (t, a) = captured_n(&f, &stream, &x, &mut y, N, 1.0)?;
-        let (_, how, _) = slot.fold(t, a, &compute, 1, Admit::Keep, false)?;
+        let (_, how, _) = slot.fold(t, a, &compute, 1, Admit::Keep)?;
         assert_eq!(how, Folded::Instantiated);
 
-        let (t, a) = captured_n(&f, &stream, &x, &mut y, half, 2.0)?;
-        let (once, how, _) = slot.fold(t, a, &compute, 1, Admit::Keep, proven)?;
-        if proven {
-            assert_eq!(how, Folded::Transient, "proven: the one-off runs once");
-            once.expect("instantiated for its launch")
-                .launch(&compute)?;
-            let (t, a) = captured_n(&f, &stream, &x, &mut y, N, 3.0)?;
-            let (_, how, _) = slot.fold(t, a, &compute, 1, Admit::Never, proven)?;
-            assert_eq!(how, Folded::InPlace, "the proven shape is still held");
-        } else {
-            assert!(once.is_none());
-            assert_eq!(how, Folded::Reshaped, "unproven: the one-off reshapes");
+        let (t, a) = captured_twice(&f, &stream, &x, &mut y, 2.0)?;
+        let (once, how, _) = slot.fold(t, a, &compute, 2, admit)?;
+        match admit {
+            Admit::Keep => {
+                assert!(once.is_none());
+                assert_eq!(how, Folded::Instantiated);
+                slot.front().expect("kept").launch(&compute)?;
+                assert_eq!(slot.held(), (2, 3), "kept beside the first");
+            }
+            Admit::Never => {
+                assert_eq!(how, Folded::Transient);
+                once.expect("instantiated for its launch")
+                    .launch(&compute)?;
+                assert_eq!(slot.held(), (1, 1), "nothing kept");
+            }
         }
-        assert_eq!(slot.held().0, 1, "proven = {proven}");
+        // `y = x + 2`, twice over.
+        let want: Vec<f32> = ramp(1.0).iter().map(|v| v + 2.0).collect();
+        assert_eq!(dev.memcpy_dtov(&y)?, want, "{admit:?}");
     }
     Ok(())
 }

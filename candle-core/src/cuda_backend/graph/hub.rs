@@ -161,12 +161,12 @@ type Graveyard = Vec<Box<dyn Send>>;
 /// carries now.
 ///
 /// An eager segment is never recorded, so its ordinal's prediction is never
-/// refreshed: an ordinal that once carried a shape the library does not hold
-/// would run eagerly for good, even once the wave's composition puts a held,
-/// proven shape there — and a locked library would drift towards running
-/// everything eagerly. Recorded once in this many, the ordinal learns its
-/// shape again: a held one folds in place and it is back on graphs; anything
-/// else runs once, unkept, at the cost of one instantiation.
+/// refreshed: an ordinal that once carried a topology the library does not
+/// hold would run eagerly for good, even once the wave's composition puts a
+/// held, proven topology there — and a locked library would drift towards
+/// running everything eagerly. Recorded once in this many, the ordinal learns
+/// its topology again: a held one folds into its executable and it is back on
+/// graphs; anything else runs once, unkept, at the cost of one instantiation.
 pub(super) const RECHECK_EVERY: u32 = 32;
 
 #[derive(Default)]
@@ -701,7 +701,6 @@ impl CaptureHub {
         // a kernel chosen by width, a launch count that follows the wave.
         let first_sight = !st.library.holds(audited.key);
         let (key, shape) = (audited.key, audited.shape);
-        let holds_shape = st.library.holds_shape(key, shape);
         // The explanations name kernels through the driver; only for the log.
         let explain = explaining();
         let kind = wave.kind;
@@ -715,13 +714,12 @@ impl CaptureHub {
         if explain {
             o.topology[segment].clone_from(&audited.topology);
         }
-        // **A shape the library does not hold, of the topology this ordinal
-        // held last wave.** The same launches at other dimensions are a key of
-        // their own, so the launch whose grid or variant moved names what keeps
-        // a segment from recurring.
+        // **Another shape of the topology this ordinal held last wave.** It
+        // folds into the same executable; the launch whose grid or variant
+        // moved names what the fold rewrote.
         st.regime.recorded(o.key[segment].map(|(k, _)| k), key);
         let reshaped = match o.key[segment] {
-            Some((k, s)) if explain && k == key && s != shape && !holds_shape => {
+            Some((k, s)) if explain && k == key && s != shape => {
                 reshaped_at(&audited.dims, &o.dims[segment])
             }
             _ => None,
@@ -731,18 +729,18 @@ impl CaptureHub {
         }
         o.recorded(segment, (key, shape));
         let topologies = st.library.len() + usize::from(first_sight);
-        // Only the learn keeps anything new, and never a banned topology;
-        // after it, a shape the library does not hold runs once (`slot`).
+        // Every shape of a held topology folds into its executable; only the
+        // learn keeps a new one, and never for a banned topology — after it, a
+        // recapture no executable takes runs once (`slot`).
         let admit = if st.regime.admits() && !st.regime.banned(key) {
             Admit::Keep
         } else {
             Admit::Never
         };
-        let proven = st.regime.proven(key);
         let (transient, folded, refusal) = match st
             .library
             .slot(key)
-            .fold(template, audited, &on, nodes, admit, proven)
+            .fold(template, audited, &on, nodes, admit)
         {
             Ok(done) => done,
             Err(e) => {
@@ -869,7 +867,7 @@ impl CaptureHub {
     /// (`ordinals`):
     ///
     /// - banned: as issued — its graph was not worth keeping;
-    /// - its shape not held, in the lock: as issued — recording it would buy
+    /// - its topology not held, in the lock: as issued — recording it would buy
     ///   one launch of an executable nothing keeps (in the trial it records, so
     ///   its prediction follows the wave: [`Regime::runs_unkept`]);
     /// - on trial: graphed or eager by turns ([`Regime::mode_for`]), its start
@@ -895,16 +893,12 @@ impl CaptureHub {
         let ordinal = wave.segment;
         let o = st.ordinals.at(wave.kind, ordinal);
         // The regime judges topologies; the shape is the ordinal's own record.
-        let recorded = o.predicted(ordinal);
-        let predicted = recorded.map(|(topology, _)| topology);
+        let predicted = o.predicted(ordinal).map(|(topology, _)| topology);
         let stable = o.stable(ordinal);
         // Eager on the prediction alone (`Regime::runs_unkept`), as opposed to
-        // the eager half of a trial. **Held means the predicted shape is**: a
-        // held topology at a shape the library does not hold would be recorded
-        // only to be instantiated for its one launch, which costs more than
-        // issuing it — measured in the lock as 10–90 ms of instantiation every
-        // two seconds.
-        let held = recorded.is_some_and(|(t, s)| st.library.holds_shape(t, s));
+        // the eager half of a trial. **Held means the predicted topology is**,
+        // at whatever shape: every shape of it folds into its executable.
+        let held = predicted.is_some_and(|t| st.library.holds(t));
         st.regime.start(predicted);
         let unkept = st.regime.runs_unkept(predicted, held);
         let runs = &mut o.eager_runs[ordinal];

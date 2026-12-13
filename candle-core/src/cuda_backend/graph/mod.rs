@@ -16,11 +16,12 @@
 //!   so a run of layers folds into its own executables wherever the wave's
 //!   cuts put it, whichever kernel variants its width chose. Kept within a fixed
 //!   device-memory budget (`budget`), and decided by measurement (`regime`): a
-//!   learn fills it, a trial times each shape graphed against eager and bans
+//!   learn fills it, a trial times each topology graphed against eager and bans
 //!   what is rarely hit or not faster, and once a trial keeps nothing new the
 //!   library locks. Segment device time comes from event pairs (`timing`).
-//! * `ExecSlot` (`slot`) — one topology's executables, one per shape in steady
-//!   use, each recapture folded into them in place.
+//! * `ExecSlot` (`slot`) — one topology's executable, which every recapture
+//!   of it folds into whatever its grids and kernel variants; a second only
+//!   where the driver refuses the fold.
 //! * [`GraphExec`] — an instantiated graph, launched only into a
 //!   [`ComputeStream`]. A graph launched onto the device's stream orders against
 //!   everything else on it exactly as the eager launches it replaces did.

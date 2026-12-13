@@ -217,6 +217,26 @@ fn captured_n(
     Ok((template, audited))
 }
 
+/// `y = x + add` over every element twice, captured on `stream` and audited:
+/// a template of two nodes, which no executable of one will take.
+fn captured_twice(
+    f: &CudaFunction,
+    stream: &Arc<CudaStream>,
+    x: &CudaSlice<f32>,
+    y: &mut CudaSlice<f32>,
+    add: f32,
+) -> Result<(super::exec::Template, super::exec::Audited)> {
+    use super::exec::{audit, Template};
+    // SAFETY: a created stream the caller owns, not capturing.
+    unsafe { super::capture::begin(stream)? };
+    launch(f, stream, x, y, 1.0, add)?;
+    launch(f, stream, x, y, 1.0, add)?;
+    // SAFETY: the capture begun above, on this thread.
+    let template = Template(unsafe { super::capture::end(stream)? });
+    let audited = audit(template.0, 2)?;
+    Ok((template, audited))
+}
+
 mod tests_capture;
 mod tests_device_fold;
 mod tests_device_update;
