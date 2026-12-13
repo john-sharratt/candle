@@ -35,6 +35,8 @@ pub mod config;
 pub mod convert;
 pub mod convert_bench;
 pub mod coverage;
+/// The tensor names a DeltaNet layer's input projection is stacked from.
+pub mod deltanet_names;
 /// What the dense block holds, by kind of weight, off the pack's tensor table.
 pub mod dense_inventory;
 #[cfg(feature = "cuda")]

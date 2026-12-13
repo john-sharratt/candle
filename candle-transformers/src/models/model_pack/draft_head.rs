@@ -127,6 +127,7 @@ pub fn fold_draft_head(
     for name in head {
         composition.take(sources, side, name)?;
     }
+    extend_per_layer(composition, content, arch, trunk, n);
     composition.set_metadata(
         &format!("{arch}.nextn_predict_layers"),
         Value::U32(n as u32),
@@ -136,6 +137,32 @@ pub fn fold_draft_head(
         Value::U32((trunk + n) as u32),
     );
     Ok(n)
+}
+
+/// Extend each of the trunk's per-layer arrays — an `{arch}.*` array with one
+/// entry per trunk block, `attention.compress_ratios` among them — with the
+/// head's own entries, the last `n` of the sidecar's copy, which covers the
+/// trunk and the head. Left at the trunk's length, the head would read no
+/// entry of its own and fall back to whatever the engine infers for it.
+fn extend_per_layer(
+    composition: &mut Composition,
+    side: &Content,
+    arch: &str,
+    trunk: usize,
+    n: usize,
+) {
+    let prefix = format!("{arch}.");
+    for (key, value) in composition.metadata.iter_mut() {
+        let Value::Array(ours) = value else { continue };
+        if !key.starts_with(&prefix) || ours.len() != trunk {
+            continue;
+        }
+        if let Some(Value::Array(theirs)) = side.metadata.get(key.as_str()) {
+            if theirs.len() == trunk + n {
+                ours.extend_from_slice(&theirs[trunk..]);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -300,6 +327,51 @@ mod tests {
         let md: HashMap<&str, &Value> = c.metadata.iter().map(|(k, v)| (k.as_str(), v)).collect();
         assert_eq!(md["a.block_count"].to_u32().unwrap(), 41);
         assert_eq!(md["a.nextn_predict_layers"].to_u32().unwrap(), 1);
+    }
+
+    /// **The head keeps its own per-layer entries.** The trunk's arrays cover
+    /// its blocks alone; the fold appends the head's entry from the sidecar's
+    /// copy, so a head declared at a ratio of its own is read at it. An array
+    /// the sidecar does not cover past the trunk is left as the trunk wrote it.
+    #[test]
+    fn the_fold_carries_the_heads_per_layer_entries() {
+        let ratios = |v: &[u32]| Value::Array(v.iter().map(|r| Value::U32(*r)).collect());
+        let dir = tempfile::tempdir().unwrap();
+        let sources = [
+            source(
+                dir.path(),
+                "trunk.gguf",
+                &["blk.1.attn_q.weight"],
+                &[
+                    ("a.block_count", Value::U32(2)),
+                    ("a.attention.compress_ratios", ratios(&[0, 4])),
+                    ("a.feed_forward_length", ratios(&[8, 8])),
+                ],
+            ),
+            source(
+                dir.path(),
+                "head.gguf",
+                &["blk.2.attn_q.weight"],
+                &[
+                    ("a.block_count", Value::U32(3)),
+                    ("a.nextn_predict_layers", Value::U32(1)),
+                    ("a.attention.compress_ratios", ratios(&[0, 4, 0])),
+                ],
+            ),
+        ];
+        let mut c = Composition::from_checkpoint(&sources, &|_| true);
+        fold_draft_head(&mut c, &sources, 1, "a", 2, &|_| true).unwrap();
+        let md: HashMap<&str, &Value> = c.metadata.iter().map(|(k, v)| (k.as_str(), v)).collect();
+        let read = |key: &str| -> Vec<u32> {
+            md[key]
+                .to_vec()
+                .unwrap()
+                .iter()
+                .map(|v| v.to_u32().unwrap())
+                .collect()
+        };
+        assert_eq!(read("a.attention.compress_ratios"), [0, 4, 0]);
+        assert_eq!(read("a.feed_forward_length"), [8, 8]);
     }
 
     #[test]

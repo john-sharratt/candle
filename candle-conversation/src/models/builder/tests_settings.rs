@@ -71,6 +71,37 @@ pub(super) mod selection_budget_tests {
         );
     }
 
+    /// **A prepared artifact takes neither a borrowed tensor nor a draft head.**
+    /// Resolution reads it whole, so either would be ignored and the artifact's
+    /// own served under this spec's name. Refused before anything is read.
+    #[test]
+    fn a_prepared_artifact_refuses_overrides_and_a_draft_head() {
+        let refused = |spec| {
+            Model::Custom(spec)
+                .builder()
+                .load_model(&WeightFiles::single("never-read.gguf"), &Device::Cpu, None)
+                .err()
+                .expect("a prepared artifact must refuse what it cannot read")
+                .to_string()
+        };
+        let mut headed = Model::Qwen38_FlashNext.preset_spec();
+        headed.draft_head = Some(("org/m".into(), "rev".into(), "mtp.gguf".into()));
+        assert_eq!(
+            refused(headed),
+            "Qwen4Exp is read from a prepared artifact, which takes no tensor from another \
+             checkpoint and no draft head, and this spec names 0 tensor(s) and a head"
+        );
+        let mut grafted = Model::Qwen38_FlashNext.preset_spec();
+        grafted.tensor_overrides = Model::Qwen4_35B_A3B_StyleTune
+            .preset_spec()
+            .tensor_overrides;
+        assert_eq!(
+            refused(grafted),
+            "Qwen4Exp is read from a prepared artifact, which takes no tensor from another \
+             checkpoint and no draft head, and this spec names 1 tensor(s) and no head"
+        );
+    }
+
     /// **Every model is built with the stratified selection unless told
     /// otherwise** — the setting is the engine's, not one architecture's, and a
     /// caller replaces it whole.

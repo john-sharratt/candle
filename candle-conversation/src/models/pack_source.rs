@@ -261,6 +261,8 @@ pub(crate) fn resolve_spec(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::qwen4::{QWEN4_35B_A3B_STYLETUNE, QWEN4_35B_A3B_UNCENSORED, QWEN4_35B_MTP};
+    use crate::models::Model;
 
     #[test]
     fn each_arch_takes_its_familys_build() {
@@ -282,10 +284,7 @@ mod tests {
     /// sidecar head, and StyleTune's LM head.
     #[test]
     fn a_specs_head_and_borrowed_tensors_are_sources() {
-        use crate::models::qwen4::{
-            QWEN4_35B_A3B_STYLETUNE, QWEN4_35B_A3B_UNCENSORED, QWEN4_35B_MTP,
-        };
-        let spec = crate::models::Model::Qwen4_35B_A3B_StyleTune.preset_spec();
+        let spec = Model::Qwen4_35B_A3B_StyleTune.preset_spec();
         let r = spec_request(&spec, &Device::Cpu);
         let got: Vec<(&str, &str, &str, &str)> = r
             .sources
