@@ -84,8 +84,8 @@ it needs neither the key nor the combination.
 | `CaptureHub` | `cuda_backend/graph/hub.rs` | One per device, shared by every clone of the handle. Holds the open wave, the executables kept across waves, the graveyard and the two staging rings. A wave records on the device's one stream (§2.2). |
 | record gate | `cuda_backend/graph/record_gate.rs` | Keeps device-wide operations, stream leases and recordings apart. A lease from a thread that is not recording waits while a segment records on a device's stream, and is granted only once that segment's graph has been launched; a segment about to record while another thread holds a lease runs as issued instead of waiting (`CaptureStats::leased_eager`). A lease that waits 30 s is refused with a panic naming its site — a lease holder holding something the recording thread needs. |
 | `ExecLibrary` | `cuda_backend/graph/library.rs` | The executables kept across waves, by segment topology (node kinds in order), within a fixed device-memory budget sized by the card. Nothing is evicted to make room; only a trial's bans give ground back (§2.1.1). |
-| `ExecSlot` | `cuda_backend/graph/slot.rs` | One topology's executables — one per shape in steady use, most recently used first. A recapture is folded into the executable holding its shape; while the library learns, a recurring shape is otherwise given one of its own and a one-off folded over another's. Once it stops learning, a recapture folds only into its own shape's executable, or runs once. |
-| `Regime` | `cuda_backend/graph/regime.rs` | Which shapes the library keeps: learned, trialled, then locked (§2.1.1). |
+| `ExecSlot` | `cuda_backend/graph/slot.rs` | One topology's executable, which every recapture of the topology folds into whatever its grids and kernel variants — in the learn, the trial and the lock alike. The executable last at the recapture's shape is offered it first, then the rest most recently used first; only when the driver refuses every one is it instantiated, kept beside them while the library learns and run once otherwise. |
+| `Regime` | `cuda_backend/graph/regime.rs` | Which topologies the library keeps: learned, trialled, then locked (§2.1.1). |
 | `SegmentTimer` | `cuda_backend/graph/timing.rs` | Device time of the segments on trial: an event pair on the device's stream per segment, read once its end has fired — never a wait. |
 | `WaveCapture` | `cuda_backend/graph/hub.rs` | RAII for one forward. `CudaDevice::begin_wave_capture` opens it **held**; `finish` launches the last segment; dropping it unfinished discards what is recording (the forward has already failed). Not `Send`, like the `Paused` guard: the driver ends a thread-local capture only on the thread that began it. |
 | `Device::record_launches` | `eager.rs` | The model's mark: recording starts here. |
@@ -102,12 +102,14 @@ it needs neither the key nor the combination.
 
 #### 2.1.1 What the library keeps: learn, trial, lock
 
-A kept shape costs something every wave — it is recorded (that is how its arguments are
+A kept topology costs something every wave — it is recorded (that is how its arguments are
 refreshed), the record gate holds other threads' quiet calls while it records, and its
-executable is driver memory outside the reservation. A shape is worth that only if it recurs
-and its graph beats its launches issued one by one, so the library measures it and then stops
-changing. Kept instead by least-invoked eviction with a cooldown, a full library evicted 17–39
-executables per 2 s window on `.5` (2026-10-17) to admit shapes that were evicted again later.
+executable is driver memory outside the reservation. A topology is worth that only if it
+recurs and its graph beats its launches issued one by one, so the library measures it and then
+stops changing. Kept instead by least-invoked eviction with a cooldown, a full library evicted
+17–39 executables per 2 s window on `.5` (2026-10-17) to admit shapes that were evicted again
+later. The budget bounds topologies, not shapes: every shape of a topology folds into its one
+executable (§2.2), so a new row count or kernel variant never costs a byte of it.
 
 1. **Learn.** Segments record and the library admits what it folds into its fixed budget. The
    learn ends at the first admission that does not fit, or after `LEARN_IDLE_WAVES` (32) waves
@@ -132,10 +134,8 @@ executables per 2 s window on `.5` (2026-10-17) to admit shapes that were evicte
    **Judged by topology.** Judged by `(topology, shape)`, every combination of sessions and
    verify widths was a candidate of its own: decode waves carrying up to eight sequences
    (ingest and npcd riding a conversation) made hundreds of shapes, and a 512-wave trial of
-   352 proved 8. Past the learn, a shape the slot holds folds in place and any other is
-   instantiated for its one launch. A later learn never reshapes a proven topology's
-   executables for a one-off — it runs once instead — since nothing past the learn would
-   reshape them back, and the steady shape they held would be instantiated every launch.
+   352 proved 8. Every shape of a held topology folds into its executable, past the learn as
+   in it, so a proven topology's executable serves whatever shape the wave brings next.
 
    **An eager trial run is credited only where its prediction has held.** An eager segment is
    never recorded, so its timing goes to the topology its ordinal predicted; about a fifth of
@@ -143,11 +143,16 @@ executables per 2 s window on `.5` (2026-10-17) to admit shapes that were evicte
    twins' timings on the wrong median. An eager run is timed only once its ordinal recorded
    the same key twice running (`Ordinals::stable`).
 
-   **Nothing reshapes past the learn.** Reshaping a held executable to whatever shape the
-   trial and the lock met — the same topology at another row count, often another kernel
-   variant at a node — bought nothing measurable: on `.5` (2026-10-17) a lock that reshaped
-   replayed as few segments as one that ran them once, since what it missed were topologies
-   it did not hold at all.
+   **A held topology reshapes, in every phase.** Folding a recapture into an executable last
+   at another shape costs what folding it in place does: on Qwen4-35B decode on the RTX 3090
+   (`profile_plain_decode_device`, 2026-12-14), ~240-launch segments folded in 100–132 µs in
+   place and 130–186 µs reshaped, against 4–38 ms to instantiate one. Holding an
+   executable per shape instead, and running any other shape once, filled the budget with
+   copies of one topology and instantiated in the lock: the same profile held 19–29
+   executables in its lock windows, instantiated 6–10 times a window and graphed 23–95
+   segments; folding every shape into one, it holds 11, instantiates none, and graphs
+   247–291 (97–119 of them reshaped). Decode was unchanged (397–426 t/s at 8 sequences
+   either way): most of the lock's segments still run as issued, benched by the trial.
 
    **The trial waits for samples, not for a share of the waves.** A decode step opens waves of
    several kinds and its segments come at a few widths, so a segment every step uses is in a
@@ -165,11 +170,11 @@ executables per 2 s window on `.5` (2026-10-17) to admit shapes that were evicte
    `CU_EVENT_DEFAULT`, and a pair the driver will not time is an error.
 3. A trial that proved anything returns to the learn, which fills the ground the bans freed.
    One that proved nothing **locks** the library until new traffic reopens it (4): nothing is
-   admitted, evicted or timed, a segment predicted as a shape the library holds records and
-   replays, and every other segment — banned, benched, a shape not held, or an ordinal never
-   recorded — runs as issued. Recording a held topology at a shape it does not hold would buy
-   one instantiation for one launch, which costs more than issuing it (10–90 ms of
-   instantiation every two seconds in the lock before this).
+   admitted, evicted or timed, a segment predicted as a topology the library holds records
+   and folds into its executable at whatever shape, and every other segment — banned,
+   benched, a topology not held, or an ordinal never recorded — runs as issued. Recording one
+   the library does not hold would buy one instantiation for one launch, which costs more
+   than issuing it (10–90 ms of instantiation every two seconds in a lock that did).
 
    The trial's summary line reports what its segment starts were predicted as
    (`starts_candidate`/`starts_other`/`starts_unpredicted`), the candidate segments whose
@@ -178,8 +183,8 @@ executables per 2 s window on `.5` (2026-10-17) to admit shapes that were evicte
 4. **A lock with room reopens.** A learn's traffic is whatever ran while it learned, and one
    at startup sees startup's: on `.5` (2026-10-17) a learn went quiet after 185 waves of
    background ingest and locked at 185 MiB of a 2 GiB budget, to run every shape the
-   conversations brought later as issued. So an ordinal's recheck that meets a shape the lock
-   does not hold counts it, and once `REOPEN_SHAPES` (4) unbanned topologies — benched ones
+   conversations brought later as issued. So an ordinal's recheck that meets a topology the
+   lock does not hold counts it, and once `REOPEN_SHAPES` (4) unbanned topologies — benched ones
    included — have each been met their sightings, the lock has stood `MIN_LOCK_WAVES` (256)
    and the library is under half its budget, the learn begins again — keeping every topology
    already proven and banned, and taking back the benched ones that met their sightings.
@@ -213,8 +218,10 @@ append and carry launch every token over `AppendGrids` (`qwen4exp/append_grids.r
 paged scorer sizes its grid and tile arm by the candidate count rounded up to a power of two.
 `segment of a new shape` (debug, `candle_core::graph`) names the first launch whose grid or
 variant changed, against what that ordinal held last — on `.5` the append and the scorer were
-the first difference in 774 of 1,298 such segments. The wave line reports the phase, and how many shapes have
-been banned and proven (`graph_window.rs`).
+the first difference in 774 of 1,298 such segments. A new shape of a held topology now folds
+into its executable at no extra cost (§2.2), so a grid that follows the count costs nothing
+there; it still costs a topology whose node count follows the count. The wave line reports
+the phase, and how many topologies have been banned and proven (`graph_window.rs`).
 
 ### 2.2 One forward
 
@@ -246,12 +253,23 @@ executables kept for its **topology** — every node's kind, in order (`library`
 parameters a wave changes — tier addresses, row counts, the dispatch sequence number, grid
 sizes, and which kernel variant its width chose (an int8 projection's `_m4`/`_nw`/`_sk`, a
 GEMM tile) — are rewritten in place; the driver folds a changed function as it folds a
-changed grid (`a_recapture_with_another_kernel_at_a_node_folds_in_place`). Within a topology each shape
-in steady use keeps an executable of its own (a verify block of each length, a draft step),
-and only a one-off shape is folded over another's (`slot`). Each executable of the topology
-is offered the recapture, most recently used first, and the driver accepts only one it can
-update; when none does, it is instantiated beside them. Nothing is replayed stale, and there
-is no epoch to check.
+changed grid (`a_recapture_with_another_kernel_at_a_node_folds_in_place`). **A topology keeps
+one executable, and every shape folds into it** — a decode step, a verify block of each
+length, a draft step, a prompt at its own row count (`slot`) — since a fold to another shape
+costs what a fold in place does (§2.1.1). The executable last at the recapture's shape is
+offered it first, then the others most recently used first, and the driver accepts only one
+it can update; when none does — a dependency edge or node attribute it will not rewrite, or a
+colliding key — the recapture is instantiated beside them. Nothing is replayed stale, and
+there is no epoch to check.
+
+A device-side alternative was built and measured: kernel nodes opted in to device updates,
+reshaped each wave by a head kernel in the same graph (`tests_device_update`), or given each
+recording's grids and argument bytes read out of the capture (`tests_device_fold`). Both
+run bit-identical to eager, but neither saves host time: reading and packing a 33-kernel
+segment's recording costs 4.1 µs against 4.7 µs for `cuGraphExecUpdate` on the same
+recordings, and a device-reshaped replay of a 35-node segment 37–41 µs end to end against
+40–42 for record and fold. The device-updatable graph also cannot be folded with
+`cuGraphExecUpdate` at all, so it is not the path.
 
 **Why topology and not the segment's ordinal.** Segments end where the forward meets the
 device eagerly, and where those cuts fall moves with the wave: the MoE host protocol's
@@ -482,8 +500,9 @@ engine (12,700 copy-engine promotions, 16 GiB). In order of discovery:
    shortfall. Holding back only a window of rows just past the GPU's front measured the same
    as holding back every enqueued row once item 6 was in; not holding back at all cost
    Flash-Next's wide decode most of its gain.
-5. **Executables per wave shape** (§2.2), which took the re-instantiations after each prefill
-   to near zero.
+5. **Executables per wave shape**, which took the re-instantiations after each prefill to
+   near zero. Later folded into one executable per topology (§2.2), which every shape
+   reshapes at the same cost.
 6. **Decode misses credited, with a long memory beside the short one** (`cache/policy.rs`). A miss
    was scored as a fresh elevation (−0.1), so the expert the next decode step would route
    again was the zone's first victim: Flash-Next's wide rows thrashed (×16 225 t/s). Crediting
@@ -594,6 +613,10 @@ cost is left over.
 | `a_held_stream_in_an_eager_segment_stays_in_order` | In a trial, a stream taken while a segment records and launched after a flush into an eager segment is the stream that segment launches on, and lands after the eager launches before it and before the ones after it. |
 | `alternating_wave_shapes_each_fold_into_their_own_executable` | Two wave shapes taking turns at one ordinal each fold in place once both have run. |
 | `two_shapes_of_one_node_count_each_keep_their_executable` | The same, for two shapes of equal node count and different topology. |
+| `shapes_of_one_topology_fold_into_one_executable` | One kernel at two grids taking turns reshapes one executable every wave and instantiates nothing; each wave computes its own extent. |
+| `past_the_learn_every_shape_folds_into_one_executable` | Under the trial's and the lock's `Never`, a new shape of a held topology reshapes its executable rather than run once, and the first shape reshapes it back: one executable throughout. |
+| `a_recapture_nothing_takes_is_kept_only_in_the_learn` | A recapture the driver refuses for every held executable is kept beside them under `Keep` and run once under `Never`. |
+| `tests_device_update::*`, `tests_device_fold::*` | Device-updatable kernel nodes reshaped by a head kernel, and recordings folded in from the device, are bit-identical to eager at every row count; their costs (ignored benchmarks) are §2.2's. |
 | `a_release_from_another_thread_waits_for_the_recording_segment` | Memory another thread releases while a segment records is freed only once that segment is launched. |
 | `a_retired_item_may_retire_from_its_own_drop` | The graveyard is emptied outside the hub's lock. |
 | `a_pause_guard_outliving_its_wave_leaves_the_next_alone` | A pause guard acts only on the wave it paused. |
@@ -644,6 +667,13 @@ per segment, in-place updates, instantiations — and is unit-tested on its text
 4. **Fuse MoE layers whose experts are all resident (not built).** With the flush schedule a segment
    already spans up to 32 MoE layers; what is left is the host protocol's per-invocation
    bookkeeping (`before`), not a segment cut.
+5. **A locked decode still runs most segments as issued.** With every shape folding into its
+   topology's executable, Qwen4-35B's decode profile locks holding 11 executables but graphs
+   0.6 of its ~2.7 segments a wave: the trial benches 36 topologies as hit fewer than
+   `MIN_HITS` times. They are distinct topologies — node-kind sequences the wave's cuts
+   produce — not shapes. The learning budgets and floors (`MIN_HITS`, `TRIAL_MAX_WAVES`) were
+   set while executables multiplied by shape; they can be relaxed now that a topology costs
+   one executable, and that is the next change to measure.
 
 ---
 

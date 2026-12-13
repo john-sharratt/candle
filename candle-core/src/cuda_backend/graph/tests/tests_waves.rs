@@ -77,12 +77,11 @@ pub(super) fn alternating_wave_shapes_each_fold_into_their_own_executable() -> R
     Ok(())
 }
 
-/// One kernel at two grid sizes taking turns — the same topology, so either
-/// capture could be folded over the other — each keep an executable at their
-/// own shape once both have recurred: every later wave folds in place without
-/// rewriting another shape's executable, and each computes its own result.
+/// One kernel at two grid sizes taking turns — the same topology — fold into
+/// one executable: every wave reshapes it to its own grid and none is
+/// instantiated, and each computes its own result.
 #[test]
-pub(super) fn recurring_shapes_of_one_topology_each_keep_their_executable() -> Result<()> {
+pub(super) fn shapes_of_one_topology_fold_into_one_executable() -> Result<()> {
     let _wave = wave_lock();
     let dev = CudaDevice::new(0)?;
     let f = scale_add(&dev)?;
@@ -106,7 +105,7 @@ pub(super) fn recurring_shapes_of_one_topology_each_keep_their_executable() -> R
     }
     let after = dev.capture_stats();
     assert_eq!(after.instantiated - before.instantiated, 0, "{after:?}");
-    assert_eq!(after.reshaped - before.reshaped, 0, "{after:?}");
+    assert_eq!(after.reshaped - before.reshaped, 6, "{after:?}");
     assert_eq!(after.updated - before.updated, 6, "{after:?}");
     Ok(())
 }

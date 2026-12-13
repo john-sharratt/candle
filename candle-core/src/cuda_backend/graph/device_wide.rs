@@ -25,11 +25,12 @@
 
 #![allow(clippy::disallowed_methods)]
 
+use std::ffi::c_void;
 use std::sync::Arc;
 
 use cudarc::cublas::result::CublasError;
 use cudarc::cublas::CudaBlas;
-use cudarc::driver::{CudaContext, CudaModule, CudaStream, DriverError};
+use cudarc::driver::{sys, CudaContext, CudaModule, CudaStream, DriverError};
 use cudarc::nvrtc::Ptx;
 
 use super::record_gate::Quiet;
@@ -49,6 +50,24 @@ impl Quiet {
         ptx: Ptx,
     ) -> Result<Arc<CudaModule>, DriverError> {
         ctx.load_module(ptx)
+    }
+
+    /// Load a linked image — a cubin out of `cuLinkComplete` — as a raw module
+    /// of `ctx`, which the caller unloads with `cuModuleUnload`.
+    ///
+    /// # Safety
+    ///
+    /// `image` points at a complete cubin or fatbin, readable for the call.
+    pub unsafe fn load_image(
+        &self,
+        ctx: &Arc<CudaContext>,
+        image: *const c_void,
+    ) -> Result<sys::CUmodule, DriverError> {
+        ctx.bind_to_thread()?;
+        let mut module: sys::CUmodule = std::ptr::null_mut();
+        // SAFETY: the caller's contract on `image`; the context is bound.
+        unsafe { sys::cuModuleLoadData(&mut module, image) }.result()?;
+        Ok(module)
     }
 
     /// A cuBLAS handle on `stream`.

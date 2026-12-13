@@ -57,8 +57,9 @@ impl Drop for Template {
 /// for a memset or copy its extent. Two captures of one shape differ only in
 /// addresses and scalars, which is the cheap fold — `cuGraphExecUpdate` then
 /// rewrites arguments and nothing else. Folding a capture into an executable
-/// last shaped differently also succeeds, at several times the cost: measured
-/// on Flash-Next's adaptive-depth verify, 200–500 µs a segment against 2–60.
+/// last shaped differently also succeeds, and costs the same: grids and
+/// functions are rewritten with the arguments (`slot`). The shape says which
+/// executable a fold is offered first, and names how it got there.
 pub(super) fn audit(graph: sys::CUgraph, expected: usize) -> Result<Audited> {
     let mut shape = ShapeFold::default();
     let mut key = ShapeFold::default();

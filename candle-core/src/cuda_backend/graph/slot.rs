@@ -1,58 +1,47 @@
 //! The executables kept for one segment topology (`library`).
 //!
 //! Every recapture offered here has the same node kinds in the same order; they
-//! differ in kernel variants, grids, addresses and scalars. Each shape in steady use — a decode
-//! step, a verify block of each length an adaptive draft depth produces —
-//! keeps an executable of its own, so a recapture folds into the executable
-//! already holding its shape and the driver rewrites only addresses and
-//! scalars.
+//! differ in kernel variants, grids, addresses and scalars. **A topology keeps
+//! one executable, and every shape folds into it**: a decode step, a verify
+//! block of each length an adaptive draft depth produces, a prefill at the
+//! prompt's own row count. The driver rewrites what moved — arguments alone
+//! when the shape is the one the executable last held, grids and functions
+//! too when it is not — and the two cost the same: in a Qwen4-35B decode
+//! profile on the RTX 3090, ~200-launch segments folded in 132 µs at their
+//! executable's shape and 122 µs at another, against 3.8–74 ms to instantiate
+//! one. So a new shape is never a reason for a new executable; executables
+//! kept per shape were what the library's budget filled with.
 //!
-//! Folding into an executable of another shape also succeeds, since the
-//! topology matches, but it rewrites grids too and costs several times as much
-//! (see [`audit`](super::exec::audit)). So a shape that recurs is given an
-//! executable of its own while the library learns, and a shape seen once — a
-//! prompt's own length — is folded over another's. How many the slot holds is
-//! the library's budget to decide, not a count here.
-//!
-//! **Once the learn is over, nothing reshapes.** A shape the slot holds folds
-//! in place; any other is instantiated for its one launch. Reshaping a held
-//! executable to every shape the trial and the lock met instead — the same
-//! topology at another row count, often another kernel variant at a node —
-//! bought nothing measurable: on `.5` (2026-10-17) a lock that reshaped
-//! replayed as few segments as one that ran them once, since what it missed
-//! were topologies it did not hold at all.
-
-use std::collections::VecDeque;
+//! A second executable is instantiated beside the first only when the driver
+//! refuses every one the slot holds — something it will not rewrite differs
+//! (a dependency edge, a node attribute, a function's context), or the
+//! topology key collided ([`Refusal`]).
 
 use super::exec::{divergence, explaining, Audited, GraphExec, Template};
 use super::ComputeStream;
 use crate::Result;
 
-/// How many recent shapes a topology remembers, to tell a recurring shape from
-/// a one-off.
-const SHAPES_REMEMBERED: usize = 32;
-
 /// How a recapture reached its executable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Folded {
-    /// Into the executable already holding its shape: arguments rewritten.
+    /// Into an executable last at its shape: arguments rewritten.
     InPlace,
-    /// Into an executable of another shape: grids and functions rewritten too.
+    /// Into an executable last at another shape: grids and functions
+    /// rewritten too.
     Reshaped,
     /// Instantiated afresh and kept.
     Instantiated,
-    /// Instantiated for this launch alone: the library does not admit it and
-    /// the slot holds no executable it would fold into.
+    /// Instantiated for this launch alone: the driver refused every
+    /// executable the slot holds, and the library does not admit another.
     Transient,
 }
 
 /// Whether a fold may keep what it instantiates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Admit {
-    /// The learn: a recurring shape is given an executable of its own, and a
-    /// one-off is folded over another's.
+    /// The learn: a recapture no executable takes is instantiated and kept.
     Keep,
-    /// Nothing is kept or reshaped: into its own shape's executable, or once.
+    /// Nothing new is kept: a recapture no executable takes runs once.
     Never,
 }
 
@@ -60,23 +49,13 @@ pub(super) enum Admit {
 pub(super) struct ExecSlot {
     /// Most recently used first.
     execs: Vec<GraphExec>,
-    /// The shapes of the last [`SHAPES_REMEMBERED`] recaptures, newest last.
-    seen: VecDeque<u64>,
 }
 
 impl ExecSlot {
-    /// Fold `template` into the executable holding its shape. Failing that:
-    ///
-    /// - with [`Admit::Keep`], give a recurring shape a new executable, or fold
-    ///   a one-off into the first executable that accepts it, most recently
-    ///   used first — or instantiate it and keep it;
-    /// - with [`Admit::Never`], instantiate it for this launch alone.
-    ///
-    /// **A one-off never reshapes a `proven` topology's executables**: it runs
-    /// once instead. Each of them holds a shape the trial proved, and nothing
-    /// past the learn reshapes it back — reshaped by a prompt-length prefill in
-    /// a later learn, the steady shape it held was instantiated for every
-    /// launch of the lock that followed.
+    /// Fold `template` into an executable of the slot, whatever its shape:
+    /// the one last at this shape first, then the rest most recently used
+    /// first. Only when the driver refuses every one is it instantiated — and
+    /// kept beside them under [`Admit::Keep`], run once under [`Admit::Never`].
     ///
     /// Returns the executable to launch when it is not kept (`Some`, the
     /// [`Folded::Transient`] case) — otherwise it is [`Self::front`] — how it
@@ -90,32 +69,24 @@ impl ExecSlot {
         on: &ComputeStream,
         nodes: usize,
         admit: Admit,
-        proven: bool,
     ) -> Result<(Option<GraphExec>, Folded, Option<Refusal>)> {
         let Audited {
             shape, topology, ..
         } = audited;
-        let recurring = self.seen.contains(&shape);
-        self.seen.push_back(shape);
-        if self.seen.len() > SHAPES_REMEMBERED {
-            self.seen.pop_front();
-        }
-
+        let same = self.execs.iter().position(|e| e.shape() == shape);
+        let offered = same
+            .into_iter()
+            .chain((0..self.execs.len()).filter(|&i| Some(i) != same));
         let mut outcome = None;
-        if let Some(i) = self.execs.iter().position(|e| e.shape() == shape) {
+        for i in offered {
+            let how = if self.execs[i].shape() == shape {
+                Folded::InPlace
+            } else {
+                Folded::Reshaped
+            };
             if self.execs[i].try_fold(&template, on, nodes, shape)? {
-                outcome = Some((i, Folded::InPlace));
-            }
-        }
-        // A one-off of a proven topology runs once rather than reshape what the
-        // trial proved.
-        let one_off_of_proven = proven && !recurring;
-        if outcome.is_none() && admit == Admit::Keep && !recurring && !proven {
-            for i in 0..self.execs.len() {
-                if self.execs[i].try_fold(&template, on, nodes, shape)? {
-                    outcome = Some((i, Folded::Reshaped));
-                    break;
-                }
+                outcome = Some((i, how));
+                break;
             }
         }
         let mut refusal = None;
@@ -133,7 +104,7 @@ impl ExecSlot {
                     });
                 }
                 let exec = GraphExec::instantiate_audited(template, on, nodes, shape, topology)?;
-                if admit != Admit::Keep || one_off_of_proven {
+                if admit != Admit::Keep {
                     return Ok((Some(exec), Folded::Transient, refusal));
                 }
                 self.execs.insert(0, exec);
@@ -151,11 +122,6 @@ impl ExecSlot {
     /// Its executables, most recently used first.
     pub(super) fn execs(&self) -> &[GraphExec] {
         &self.execs
-    }
-
-    /// Whether an executable holds `shape`.
-    pub(super) fn holds_shape(&self, shape: u64) -> bool {
-        self.execs.iter().any(|e| e.shape() == shape)
     }
 
     /// Remove the executable at the front — the one the last kept fold put

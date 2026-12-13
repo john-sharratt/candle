@@ -25,8 +25,8 @@
 //! 3. A trial that proved anything returns to the learn, which fills the
 //!    ground the bans freed. One that proved nothing — no candidate left
 //!    worth keeping — **locks** the library: nothing is admitted or timed, a
-//!    held shape records and replays, a shape it does not hold runs once, and
-//!    every other runs eagerly.
+//!    held topology records and replays at whatever shape, a recapture no
+//!    executable takes runs once, and every other runs eagerly.
 //! 4. A lock with room **reopens** when traffic keeps bringing topologies it
 //!    does not hold — [`REOPEN_SHAPES`] of them met [`REOPEN_SIGHTINGS`] times each,
 //!    after it has stood [`MIN_LOCK_WAVES`], with the library under half its
@@ -50,7 +50,7 @@ use std::time::Duration;
 ///
 /// **Not its shape.** Judged by `(topology, shape)`, each combination of
 /// sessions and verify widths was a candidate of its own, hit too rarely to
-/// prove. A held topology's shapes fold in place; any other runs once (`slot`).
+/// prove. Every shape of a held topology folds into its executable (`slot`).
 pub(crate) type Key = u64;
 
 /// Waves a trial lasts at least. A trial whose every candidate has its
@@ -323,8 +323,8 @@ impl Regime {
         self.banned.contains(&key) || self.benched.contains(&key)
     }
 
-    /// Whether `key` was proven: kept, and never trialled again — and its
-    /// executables never reshaped for a one-off (`slot`).
+    /// Whether `key` was proven: kept, and never trialled again.
+    #[cfg(test)]
     pub(crate) fn proven(&self, key: Key) -> bool {
         self.proven.contains(&key)
     }
@@ -374,8 +374,8 @@ impl Regime {
         std::mem::take(&mut self.transitions)
     }
 
-    /// The lock met `key`, a topology at a shape it does not hold, on a segment
-    /// it recorded to see what the wave puts there. A banned topology does not
+    /// The lock met `key`, a recapture no executable of the library would
+    /// take, on a segment it recorded to see what the wave puts there. A banned topology does not
     /// count: its graph was judged and lost. A benched one does: it was never
     /// judged.
     pub(crate) fn missed(&mut self, key: Key) {
@@ -554,18 +554,18 @@ impl Regime {
 
     /// Whether a segment predicted to be topology `predicted` runs as issued on
     /// the prediction alone, unrecorded — `held` saying whether the library
-    /// holds the predicted shape of it:
+    /// holds an executable of it, which every shape of it folds into:
     ///
     /// - a banned or benched topology, always: its graph was judged and lost,
     ///   or waits out the cycle — recording it would buy one launch of an
     ///   executable nothing keeps, at every segment it fills;
     /// - in the learn, never otherwise: everything records, to be admitted;
-    /// - in the lock, a shape the library does not hold, or an ordinal never
+    /// - in the lock, a topology the library does not hold, or an ordinal never
     ///   recorded: recording it would buy one launch of an executable nothing
     ///   keeps, instantiated for that launch alone;
     /// - **in the trial, never otherwise.** Unrecorded, an ordinal's
-    ///   prediction never changes: one predicted as a shape the library does
-    ///   not hold — a width it did not admit, a one-off — ran as issued until
+    ///   prediction never changes: one predicted as a topology the library
+    ///   does not hold — one it did not admit, a one-off — ran as issued until
     ///   its periodic recheck, which outlasts the trial, so the held topologies
     ///   that ordinal really runs collected no hits and were benched as rare.
     ///   Recorded, it is replayed once if it is not held and its prediction

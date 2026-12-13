@@ -94,12 +94,6 @@ impl ExecLibrary {
             .collect()
     }
 
-    /// Whether an executable holds exactly `shape` of topology `key` — what a
-    /// segment needs to replay without reshaping anything.
-    pub(super) fn holds_shape(&self, key: Key, shape: u64) -> bool {
-        self.slots.get(&key).is_some_and(|s| s.holds_shape(shape))
-    }
-
     /// Executables kept across every topology, their nodes, and the bytes they
     /// are charged.
     pub(super) fn held(&self) -> (usize, usize, u64) {
