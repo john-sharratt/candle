@@ -6,6 +6,10 @@
 //! A run stopped part-way is taken up again from its results file: an answer
 //! already recorded is not asked twice. An answer whose turn fails is retried
 //! on a fresh conversation, and recorded as failed once its tries are spent.
+//!
+//! A run asks nothing until every conversation of the battery's thread is
+//! tombstoned and the listing holds none (`sweep`), and sweeps again at its
+//! end: no battery conversation stands as memory a later answer can be placed.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, OpenOptions};
@@ -30,6 +34,7 @@ use crate::rag::{mark, Retriever};
 use crate::schedule::{queue, Job, Recorded};
 use crate::score::{answer, grounding, recall};
 use crate::selected::selected;
+use crate::sweep::sweep;
 use crate::telemetry;
 use crate::view::{of_packed, of_point, with_named, View};
 
@@ -460,6 +465,10 @@ pub async fn run(plan: Plan<'_>) -> anyhow::Result<()> {
     // A measurement of retrieval is of a settled memory: every file read,
     // calibrated and normalized before the first question.
     zend.until_settled().await?;
+    // No conversation of an earlier run may stand as memory this one's answers
+    // could be placed (`sweep`).
+    let swept = sweep(&zend, plan.thread).await?;
+    println!("{swept} conversations of earlier runs tombstoned; none is left");
     census(&zend, &plan.census_dir.join("census_start.json")).await?;
     let in_flight = Arc::new(AtomicUsize::new(0));
     let stop = Arc::new(AtomicBool::new(false));
@@ -551,7 +560,10 @@ pub async fn run(plan: Plan<'_>) -> anyhow::Result<()> {
     }
     stop.store(true, Ordering::Release);
     sampler.await?;
-    census(&zend, &plan.census_dir.join("census_end.json")).await
+    census(&zend, &plan.census_dir.join("census_end.json")).await?;
+    let swept = sweep(&zend, plan.thread).await?;
+    println!("{swept} conversations left by failed deletes tombstoned; none is left");
+    Ok(())
 }
 
 /// The answering member's K/V census, written to `path`.
