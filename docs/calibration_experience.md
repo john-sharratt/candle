@@ -243,14 +243,15 @@ question (§6).
 
 | Genre | Shape | Profiles and budget | Rounds |
 |---|---|---|---|
-| `identify` (new) | Describe a function, type, constant or setting the section defines by what it does or the role it plays, **never naming it**, and ask what it is called or which one does it. Some ask for two or three names along one path. | code: 1 per 600 tokens, ≤10; kernels ≤8; config ≤6; docs ≤8, for the rules and terms it defines | 6 |
-| `sequence` (new) | When an event the file handles happens: which step here runs, what it hands on, what runs or wakes next. The steps are described by their roles; the names are asked for. | code: 1 per 1,500 tokens, ≤6; kernels ≤4, from the host's launch to the wait on its result | 10 |
-| `contract` (new, replaces `assumptions`) | A format, size, layout, tag or convention the file shares with code it never calls (another language, another crate, an unrelated writer), described without naming it: which side keeps it in step, and what each side calls it. | code ≤6; kernels ≤6 | 10 |
-| `calls` (widened) | Unchanged in shape: what the file uses from elsewhere, and which files call or use it. | code: 1 per 600 tokens, ≤12 (from 1 per 1,000, ≤8) | 10 |
+| `identify` (new) | Describe a function, type, constant or setting the section defines by what it does or the role it plays, **never naming it**, and ask what it is called or which one does it. Some ask for two or three names along one path. | code and kernels: 1 per 1,500 tokens, ≤6; config ≤6; docs ≤4; tests ≤4 (a behaviour → its test); every other profile its own (§5.3) | 6 |
+| `sequence` (new) | When an event the file handles happens: which step here runs, what it hands on, what runs or wakes next. The steps are described by their roles; the names are asked for. | code: 1 per 2,500 tokens, ≤3 | 10 |
+| `contract` (new, replaces `assumptions`) | A convention the file shares with code it never calls (another language, another crate, an unrelated writer): named where the file names it and the rest asked for, or described and each side's name asked for. | code and kernels: 1 per 3,000 tokens, ≤4 | 10 |
+| `calls` (widened) | Unchanged in shape: what the file uses from elsewhere, and which files call or use it. | code: 1 per 800 tokens, ≤10 (from 1 per 1,000, ≤8) | 10 |
 
 The code profile's budgets for these, and for everything else it asks, are set together in
-§5.2, within the 64 a calibration holds. The documents' `implements` widens to 1 per 600 tokens, ≤16; the other
-document prompts stand.
+§5.2, within the 64 a calibration holds. The documents' `implements` widens to 1 per 1,200
+tokens, ≤10, and their `concepts` and `architecture` narrow to ≤12 to pay for `identify` and
+`contrast`.
 
 A changed profile owes a new calibration to its own units alone (`calibrate::spec::marker`).
 Changing the code profile recalibrates every code section, about 170,000 questions, so it is
@@ -307,31 +308,55 @@ only by name; every genre below is asked both ways where the subject has a name.
   already forbids them, because drafts invent the answer.
 - **Counts over the whole repository** ("how many files use X"): no section answers them.
 
-**The added prompts.** Most of the gaps are asked only as far as the file shows them: `min: 0`,
-and "write none if it shows none". Rare genres then cost nothing where they do not apply. The
-per-file genres are asked once, of the file as a whole.
+**The added prompts.** A prompt's count is one question per `per_tokens` of the section,
+rounded up, then held to `min..max` (`calibrate::count`). So **every prompt costs at least one
+question per section**, `min: 0` or not; "write none if it shows none" saves only what the draft
+leaves out. The cost of a genre is therefore the number of prompts that ask it. The gaps are
+gathered into two prompts, one per section and one per file:
 
 | Prompt | Genres | Per | Profiles and budget | Rounds |
 |---|---|---|---|---|
-| `lifecycle` | 8 | section | code ≤3 | 10 |
-| `failure` | 9, with 22's checks | section | code ≤3, config ≤3 (a value missing or wrong), scripts ≤2 | 10 |
-| `concurrency` | 10, with 22's guards | section | code ≤2 | 10 |
-| `decisions` | 11, 12 | section | code ≤3, kernels ≤2 (tiling and launch shape) | 6 |
-| `extend` | 13, 16 | file | code ≤3, kernels ≤2, config ≤2 | 10 |
-| `diagnose` | 14, 19 | file | code ≤2, kernels ≤3 (wrong numbers, slow launches) | 10 |
-| `contrast` | 15 | file | code ≤2, docs ≤2 (two rules or terms) | 6 |
-| `tested` | 18 | file | code ≤2 | 10 |
+| `behaviour` | 8, 9, 10, 11, 12, with 22's checks and guards | section | code: 1 per 2,500 tokens, ≤4 | 10 |
+| `tasks` | 13, 14, 15, 16, 18, 19 | file | code ≤4; kernels ≤4 (launch shape and tiling, a new variant, wrong or slow results); manifest ≤3; config ≤3 and data ≤3 (a value missing or wrong, a new entry) | 10 |
 
-**The code profile within the 64.** With §5.1 and these, the code profile's caps become:
+Elsewhere the genres sit in prompts each profile already asks: tests' `purpose` asks what a
+failure means, schema's `purpose` how a definition differs from its neighbours, reference's
+`relations` which entries share a property, and documents gain `contrast`.
 
-| Kind | Prompts | Total |
+**The code profile within the 64:**
+
+| Kind | Prompts, at most | Total |
 |---|---|---:|
-| Per section | definitions 8, identify 7, uses 5, calls 9, contract 4, sequence 4, messages 2, lifecycle 3, failure 3, concurrency 2, decisions 3 | 50 |
-| Per file | purpose 3, extend 3, diagnose 2, contrast 2, tested 2 | 12 |
-| Spare | | 2 |
+| Per section | definitions 12 (1 per 800 tokens), identify 6 (1,500), uses 6 (1,500), calls 10 (800), sequence 3 (2,500), behaviour 4 (2,500), messages 4 (3,000), contract 4 (3,000) | 49 |
+| Per file | tasks 4 (4,000), purpose 4 (4,000) | 8 |
+| Spare | | 7 |
 
-These are maxima: a section that shows no lifecycle, lock or failure path writes none of those
-questions, so the usual set stays near today's size and spreads across more genres.
+`definitions` (from 1 per 600 tokens, ≤14) and `uses` (from 1 per 800, ≤10) narrow to pay for
+the rest, and `purpose` (from 1 per 3,000, 2 to 6) shares its file with `tasks`. A typical
+section of ~1,150 tokens is asked 10 questions where it was asked 8.
+
+**The cost, modelled on BlackWorld's calibrations (2026-12-14).** Each section's count under the
+old and the new rules, with its tokens estimated from its line span. At 14 tokens a line the old
+rules give 212,000 questions against the 224,000 actually held. Guides and journals keep the
+guidance prompt and are not counted.
+
+| Profile (old → new) | Sections | Old | New | Change |
+|---|---:|---:|---:|---:|
+| code | 13,893 | 174,890 | 221,705 | +27% |
+| tests | 1,513 | 11,132 | 13,695 | +23% |
+| docs | 978 | 8,233 | 11,277 | +37% |
+| docs → conversation | 954 | 4,770 | 4,770 | 0% |
+| kernels | 938 | 7,664 | 9,021 | +18% |
+| docs → reference | 312 | 1,567 | 1,571 | 0% |
+| config → schema | 171 | 1,480 | 1,875 | +27% |
+| default → web | 128 | 1,034 | 979 | −5% |
+| config, manifest, data, scripts | 233 | 1,481 | 1,769 | +19% |
+| **All** | **19,120** | **212,251** | **266,662** | **+26%** |
+
+About a quarter more questions buy the three genres calibration lacked, the gaps the audit
+found, and profiles that fit 1,500 files asked another kind's questions. A question costs its
+draft line, its thinking decode, its ranking (~1 ms, `calibration_ranking.md` §4) and its
+signature on disk (~23 KB). Live selection reads none (§4), so nothing on the live path grows.
 
 **Checked like §5.1.** Each genre is counted in live Zen Code questions, by the same
 classification, before its prompt is deployed. A genre real questions do not ask is not added,
@@ -357,17 +382,17 @@ Patterns are illustrative; the schema holds the exact regexes.
 
 | Profile | Takes | Files today | Genres asked |
 |---|---|---:|---|
-| `manifest` | package and build manifests: today's list, plus `Dockerfile`, `Justfile`, `*.nix`, `BUILD`/`*.bazel`, `meson.build` | 83 | dependencies, dependents, purpose; **identify** (which package provides a described capability), **failure** (what breaks the build), **extend** (adding a dependency or feature) |
-| `tests` | test files, as today | 580 | verifies, covers, purpose; **identify** (a described behaviour → the test that proves it), **diagnose** (what a failing test there means) |
-| `kernels` | `.cu`, `.cuh`, `.metal`, `.wgsl`, plus shaders: `.glsl`, `.hlsl`, `.vert`, `.frag`, `.comp` | 481 | kernels, launches, purpose; from §5.1–§5.2: identify, contract, sequence, decisions, diagnose, extend |
-| `scripts` | shell and batch scripts, as today | 12 | commands, outputs, purpose; **identify** (which script does a described job), **sequence** (its steps in order), **failure** |
-| `conversation` (new) | imported conversations and transcripts: `journals/imports/`, `transcripts/` | 954 | **problem** (what was being solved), **decisions** (what was settled, over what), **attempts** (what was tried and why it failed), **identify** (a described problem → the fix or name it reached), **sequence** (how the work went), **contrast** (options weighed) |
-| `reference` (new) | domain knowledge entries: `kb/`, `knowledge/`, `cards/`, `wiki/`, `glossary` | 311 | **facts** (an entry's attributes), **identify** (a description → the entry), **relations** (between entries), **contrast**, **enumeration** (entries sharing a property), **purpose** (what the collection is for) |
-| `schema` (new) | definitions and schemas: `definitions/`, `*.proto`, `*.graphql`, `*.schema.json`, `openapi*`, `*.avsc` | 170 | **fields** (parameters, types, constraints, defaults), **identify** (which definition does a described thing), **readers** (what implements, serves or calls it), **failure** (what input is refused, and how), **contrast** (two similar definitions), **purpose** |
-| `web` (new) | markup, styles and page templates: `.html`, `.htm`, `.css`, `.scss`, `.sass`, `.less`, `.hbs`, `.j2`, `.ejs`, `.liquid` | 115 | **structure** (its elements, sections, ids), **styling** (selectors, variables, what they style), **identify** (a described element or style → its selector or id), **contract** (classes, ids and data attributes shared with scripts), **readers** (which script or route serves or binds it), **purpose** |
+| `manifest` | package and build manifests: today's list, plus `Dockerfile`, `Justfile`, `*.nix`, `BUILD`/`*.bazel`, `meson.build` | 83 | dependencies, dependents; per file **tasks** (which dependency provides a described capability, what breaks the build, adding a dependency or feature) and purpose |
+| `tests` | test files, as today | 580 | verifies, covers; **identify** (a described behaviour → the test that checks it); purpose, which also asks what a failure there means |
+| `kernels` | `.cu`, `.cuh`, `.metal`, `.wgsl`, plus shaders: `.glsl`, `.hlsl`, `.vert`, `.frag`, `.comp` | 481 | kernels, launches; **identify**, **contract** (layouts shared with host code); per file **tasks** (launch shape and tiling, a new variant, wrong or slow results) and purpose |
+| `scripts` | shell and batch scripts, as today | 12 | commands, outputs; per file **identify** (the command or step that does a described job, the order of its steps, what makes it fail) and purpose |
 | `code` | source: today's list, plus `.vue`, `.svelte`, `.scala`, `.dart`, `.ex`, `.exs`, `.erl`, `.hs`, `.ml`, `.fs`, `.r`, `.jl`, `.nim`, `.clj`, `.groovy`, `.pl`, `.pm` | 7,815 | §5.2's allocation |
-| `data` (new) | data files: `.csv`, `.tsv`, `.jsonl`, `.ndjson` anywhere; `.yaml`, `.json` and `.toml` under `maps/`, `data/`, `levels/`, `worlds/`, `assets/`, `content/`, `fixtures/` | ~40 | **entries** (what an entry holds), **identify** (which entry has a described property), **relations** (entries and files it refers to), **readers** (what loads it), **enumeration**, **extend** (adding an entry), **purpose** |
-| `config` | configuration, as today, after `schema` and `data` take theirs | ~200 | settings, readers, purpose; **identify** (which setting controls a described behaviour), **failure** (a value missing or wrong), **extend** (adding a setting) |
+| `conversation` (new) | imported conversations and transcripts: `journals/imports/`, `transcripts/` | 954 | **decisions** (what was settled, over what, the cause found), **attempts** (what was tried and why it failed), **identify** (a described problem, fix or idea → its name); per file **sequence** (how the work went) and **problem** (what was being solved, what came of it) |
+| `reference` (new) | domain knowledge entries: `kb/`, `knowledge/`, `cards/`, `wiki/`, `glossary` | 311 | **facts** (an entry's attributes), **identify** (a description → the entry), **relations** (entries sharing a property, referring to each other, differing); per file **purpose** (what the collection is for) |
+| `schema` (new) | definitions and schemas: `definitions/`, `*.proto`, `*.graphql`, `*.schema.json`, `openapi*`, `*.avsc` | 170 | **fields** (parameters, types, constraints, defaults), **identify** (which definition does a described thing), **readers** (what implements, serves or calls it), **failure** (what input is refused, and how); per file **purpose**, which also asks how it differs from its neighbours |
+| `web` (new) | markup, styles and page templates: `.html`, `.htm`, `.css`, `.scss`, `.sass`, `.less`, `.hbs`, `.j2`, `.ejs`, `.liquid`, `.njk` | 115 | **elements** (elements, ids, classes, selectors, variables: what they hold, show or style), **identify** (a described part or style → its selector or id), **contract** (ids, classes and data attributes shared with scripts, and what serves or binds it); per file **purpose** |
+| `data` (new) | data files: `.csv`, `.tsv`, `.jsonl`, `.ndjson` anywhere; `.yaml`, `.json` and `.toml` under `maps/`, `data/`, `levels/`, `worlds/`, `assets/`, `content/`, `fixtures/` | ~40 | **entries** (what an entry holds), **identify** (which entry has described values), **relations** (entries and files it refers to, what loads it); per file **tasks** (adding an entry, what breaks when one is wrong) and **purpose** |
+| `config` | configuration, as today, after `schema` and `data` take theirs | ~200 | settings, readers; **identify** (which setting controls a described behaviour); per file **tasks** (a value missing or wrong, adding a setting) and purpose |
 | `docs` | prose, after `conversation` and `reference` take theirs | ~900 | concepts, implements, architecture; **identify** (a described rule or term → its name), **contrast** (two rules or terms) |
 | default | everything else | — | below |
 
