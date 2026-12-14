@@ -83,6 +83,7 @@ pub mod schema_layers;
 pub mod self_check;
 pub mod session;
 pub mod settled;
+pub mod stops;
 pub mod substrate_git;
 pub mod tenant;
 pub mod think_budget;

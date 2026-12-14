@@ -285,7 +285,7 @@ fn decoding_slot(last: u32, in_think_span: bool) -> Slot {
         vec![0u32].into(),
         VOCAB,
         8,
-        false,
+        Delimiters::none(),
         None,
         DecodeHealthConfig::default(),
         512,

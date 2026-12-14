@@ -10,6 +10,7 @@
 
 use super::*;
 use crate::conversation::run_state;
+use crate::decoded_text::decode_text;
 use crate::projection::TokenRun;
 use crate::scheduler::exported_state::SharedState;
 use crate::{CaptureValues, SlotLayout, SpanQuant, TransplantFrom};
@@ -220,9 +221,7 @@ impl ConversationEngine {
             return Ok(t);
         }
         // Fallback: decode whatever tokens we collected.
-        self.core
-            .tokenizer
-            .decode(&collected, true)
+        decode_text(&self.core.tokenizer, &collected, self.core.delimiters.ids())
             .map_err(|e| ConversationError::Channel(format!("decode failed: {e}")))
     }
 
@@ -542,7 +541,10 @@ impl ConversationEngine {
     ///
     /// The decoder is cheap to clone and can be used across threads.
     pub fn token_decoder(&self) -> TokenDecoder {
-        TokenDecoder::new(Arc::clone(&self.core.tokenizer))
+        TokenDecoder::new(
+            Arc::clone(&self.core.tokenizer),
+            self.core.delimiters.clone(),
+        )
     }
 
     /// Durably flush the substrate redo log — the group-commit point.

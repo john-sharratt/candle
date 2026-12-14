@@ -241,7 +241,7 @@ impl Scheduler {
                 .collect::<Vec<Vec<u32>>>()
         }
         .into_iter()
-        .map(|toks| self.tokenizer.decode(&toks, true).unwrap_or_default())
+        .map(|toks| decode_text(&self.tokenizer, &toks, self.delimiters.ids()).unwrap_or_default())
         .collect();
         let combined = scope.combine(&child_scopes, height);
         Ok(self
@@ -282,7 +282,9 @@ impl Scheduler {
         };
         let child_texts: Vec<String> = child_tokens
             .iter()
-            .map(|toks| self.tokenizer.decode(toks, true).unwrap_or_default())
+            .map(|toks| {
+                decode_text(&self.tokenizer, toks, self.delimiters.ids()).unwrap_or_default()
+            })
             .collect();
         let rollup = match kind {
             // Leaf: its one child is the raw Normal scan turn — strip annotations.
@@ -415,7 +417,7 @@ impl Scheduler {
     /// deterministic structural path — which never emits a think block — is a
     /// no-op.
     pub(super) fn strip_think_from_tokens(&self, tokens: &[u32]) -> Vec<u32> {
-        let Ok(text) = self.tokenizer.decode(tokens, true) else {
+        let Ok(text) = decode_text(&self.tokenizer, tokens, self.delimiters.ids()) else {
             return tokens.to_vec();
         };
         let lower = text.to_ascii_lowercase();
@@ -490,7 +492,7 @@ impl Scheduler {
         // Decode both halves' display text. On failure reply to the summariser
         // before returning — otherwise `response_tx` drops and its `recv()` turns
         // a soft, retryable error into a hard one.
-        let user_text = match self.tokenizer.decode(&user_tokens, true) {
+        let user_text = match decode_text(&self.tokenizer, &user_tokens, self.delimiters.ids()) {
             Ok(t) => t,
             Err(e) => {
                 let e = format!("SubmitSummaryProbe: decode user-half: {e}");
@@ -498,14 +500,15 @@ impl Scheduler {
                 return Err(e);
             }
         };
-        let assistant_text = match self.tokenizer.decode(&assistant_tokens, true) {
-            Ok(t) => t,
-            Err(e) => {
-                let e = format!("SubmitSummaryProbe: decode assistant-half: {e}");
-                let _ = response_tx.send(Err(ProbeError::Soft(e.clone())));
-                return Err(e);
-            }
-        };
+        let assistant_text =
+            match decode_text(&self.tokenizer, &assistant_tokens, self.delimiters.ids()) {
+                Ok(t) => t,
+                Err(e) => {
+                    let e = format!("SubmitSummaryProbe: decode assistant-half: {e}");
+                    let _ = response_tx.send(Err(ProbeError::Soft(e.clone())));
+                    return Err(e);
+                }
+            };
 
         // Create the scratch slot the wave will re-prefill the marker-framed turn
         // onto. Its question body lands in user-message position (user-role K/V),

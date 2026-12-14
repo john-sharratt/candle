@@ -146,11 +146,16 @@ impl Scheduler {
         turn_prefill_tokens: usize,
         finish: FinishReason,
     ) {
-        let skip = !self.show_special_tokens;
         // `None` for a turn with no decode budget, which has no reply.
         let ids: Vec<u32> = token.into_iter().collect();
         // Persist verbatim (see the main finish path) — no think-stripping here.
-        let answer = decode_turn_text(&self.tokenizer, &self.tag_ids, "", &ids, skip);
+        let answer = decode_turn_text(
+            &self.tokenizer,
+            &self.tag_ids,
+            "",
+            &ids,
+            self.delimiters.ids(),
+        );
         let total_ms = turn_start.elapsed().as_secs_f64() * 1000.0;
         let tokens_generated = ids.len();
         let _ = event_tx.send(TurnEvent::Done(TurnResponse {
@@ -247,7 +252,6 @@ impl Scheduler {
                     0.0
                 };
 
-                let skip = !self.show_special_tokens;
                 // Persist the reply VERBATIM — including its `<think>…</think>`
                 // reasoning — so the stored text matches the sealed token_ids and
                 // a substrate reload renders identically to the live stream. The
@@ -270,7 +274,7 @@ impl Scheduler {
                     &self.tag_ids,
                     &state.prefill_assistant_text,
                     &state.generated_tokens,
-                    skip,
+                    self.delimiters.ids(),
                 );
                 // Snapshot stats before any view finalize, since the view
                 // slot is dropped during finalize and its sequence stats

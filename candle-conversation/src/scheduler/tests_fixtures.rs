@@ -263,11 +263,11 @@ pub(super) mod tests {
             Box::new(DummyModel::new()),
             session,
             tokenizer,
-            vec![0u32].into(), // eos_tokens
-            64,                // vocab_size
-            8,                 // max_recent_len
-            false,             // show_special_tokens
-            None,              // penalty_log_path
+            vec![0u32].into(),  // eos_tokens
+            64,                 // vocab_size
+            8,                  // max_recent_len
+            Delimiters::none(), // these tests decode nothing
+            None,               // penalty_log_path
             DecodeHealthConfig::default(),
             512, // max_prefill_pass_tokens
             PersistenceTrigger::noop(),
@@ -298,7 +298,7 @@ pub(super) mod tests {
             vec![0u32].into(),
             64,
             8,
-            false,
+            Delimiters::none(),
             None,
             DecodeHealthConfig::default(),
             512,

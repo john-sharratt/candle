@@ -182,7 +182,7 @@ use crate::batched_sampler::{BatchedSampler, SequenceSamplingState};
 use crate::config::{DecodeHealthConfig, SamplingConfig};
 use crate::conversation::{is_shared_stream_name, slice_per_layer_sealed, Frame};
 use crate::decode_health::DecodeHealthState;
-use crate::decoded_text::{decode_turn_text, TagIds};
+use crate::decoded_text::{decode_text, decode_turn_text, Delimiters, TagIds};
 use crate::dry_reference::reference_flags;
 use crate::error::ConversationError;
 use crate::guest::Guests;
@@ -490,8 +490,9 @@ pub(crate) struct Scheduler {
     pub(super) section_positional: SectionPages,
     /// Batched sampler for token generation.
     sampler: BatchedSampler,
-    /// When `true`, special tokens are included in streamed text.
-    show_special_tokens: bool,
+    /// The ids a decoded turn leaves out ([`Delimiters`]): none when the engine
+    /// shows special tokens.
+    delimiters: Delimiters,
     /// Decode health monitoring configuration (always present; checks are
     /// compiled only with the `decode-health` feature).
     health_config: DecodeHealthConfig,

@@ -238,6 +238,10 @@
 
     archiveConversation(id) { return delay(60); },
 
+    // POST /v1/conversations/{id}/stop — the mock's replies end with their
+    // stream, so there is nothing running to stop.
+    stopConversation(id) { return delay(30); },
+
     // GET /v1/conversations/{id}/projections/{turn}/{event} — one recorded point
     // in full, with the panel context. `turn` counts the assistant bubbles that
     // carry points, as the daemon's records do.

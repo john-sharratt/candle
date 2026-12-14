@@ -1,4 +1,5 @@
 use crate::cancel::CancelToken;
+use crate::decoded_text::{decode_text, Delimiters};
 use crate::error::ConversationError;
 use crate::recurrent_span::ReplyRows;
 use crate::scheduler::exported_state::ExportedState;
@@ -422,28 +423,35 @@ pub struct TurnResponse {
 #[derive(Clone)]
 pub struct TokenDecoder {
     tokenizer: Arc<tokenizers::Tokenizer>,
+    delimiters: Delimiters,
 }
 
 impl TokenDecoder {
-    /// Create a new decoder from a shared tokenizer.
-    pub fn new(tokenizer: Arc<tokenizers::Tokenizer>) -> Self {
-        Self { tokenizer }
+    /// A decoder over a shared tokenizer, leaving `delimiters` out of its text.
+    pub fn new(tokenizer: Arc<tokenizers::Tokenizer>, delimiters: Delimiters) -> Self {
+        Self {
+            tokenizer,
+            delimiters,
+        }
     }
 
-    /// Decode token IDs into text, stripping special tokens.
+    /// Decode token IDs into text: every token but the delimiters
+    /// ([`Delimiters`]) — a reasoning or tool tag kept whatever the tokenizer
+    /// flags it.
     pub fn decode(&self, tokens: &[u32]) -> String {
-        self.tokenizer.decode(tokens, true).unwrap_or_default()
+        decode_text(&self.tokenizer, tokens, self.delimiters.ids()).unwrap_or_default()
     }
 
-    /// Decode token IDs into text, including special tokens verbatim.
+    /// Decode token IDs into text, every token verbatim, the delimiters too.
     pub fn decode_with_special(&self, tokens: &[u32]) -> String {
         self.tokenizer.decode(tokens, false).unwrap_or_default()
     }
 
     /// A round's text decoded token by token, each step costing what it adds
-    /// ([`TextStream`]) — special tokens skipped, as [`Self::decode`] skips them.
+    /// ([`TextStream`]) — the delimiters left out, as [`Self::decode`] leaves
+    /// them.
     pub fn stream(&self) -> TextStream<'_> {
-        TextStream::new(&self.tokenizer)
+        TextStream::new(&self.tokenizer, self.delimiters.ids())
     }
 }
 

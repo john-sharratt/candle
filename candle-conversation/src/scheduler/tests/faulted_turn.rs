@@ -101,7 +101,7 @@ fn stuck_slot() -> (Scheduler, SequenceId, Receiver<TurnEvent>) {
         vec![EOS].into(),
         VOCAB,
         8,
-        false,
+        Delimiters::none(),
         None,
         DecodeHealthConfig::default(),
         512,

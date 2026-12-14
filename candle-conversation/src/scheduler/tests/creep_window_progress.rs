@@ -142,7 +142,7 @@ fn four_layer_scheduler() -> Scheduler {
         vec![EOS].into(),
         VOCAB,
         8,
-        false,
+        Delimiters::none(),
         None,
         DecodeHealthConfig::default(),
         512,

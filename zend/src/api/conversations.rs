@@ -103,7 +103,19 @@ pub async fn delete(
     })
 }
 
-/// The answer to an archive or a delete of conversation `id`, `held` saying
+/// Stop conversation `id`'s running turn — the stop button. Routed to the
+/// member holding the conversation, which is the one running its turn
+/// ([`crate::stops`]).
+pub async fn stop(
+    State(session): State<Arc<ZendSession>>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, StatusCode> {
+    change_answer(&id, "stop", session.holds_conversation(&id), || {
+        session.stop_conversation(&id)
+    })
+}
+
+/// The answer to an archive, a delete or a stop of conversation `id`, `held` saying
 /// whether this daemon holds it and `act` making the change: `503` while the
 /// model loads, `404` for a conversation it does not hold — nothing would
 /// change, and answering done would hide a mistyped or not-yet-written id — and

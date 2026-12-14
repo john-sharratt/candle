@@ -136,7 +136,7 @@ fn drafting_slot(model: RefusingDrafter) -> (Scheduler, SequenceId, Receiver<Tur
         vec![0u32].into(),
         VOCAB,
         8,
-        false,
+        Delimiters::none(),
         None,
         DecodeHealthConfig::default(),
         512,

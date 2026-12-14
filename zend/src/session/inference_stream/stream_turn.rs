@@ -12,6 +12,7 @@
 
 use super::*;
 use crate::calibrate::experience::RUN_MODE_KEY;
+use crate::stops::STOPPED;
 use candle_conversation::projection::mark_tool_call;
 use serde_json::Value;
 
@@ -583,6 +584,12 @@ pub(in super::super) fn run_inference_stream(
         // conversation resumes it, so its entries stay (`crate::leaving`).
         let mut left = false;
         let mut leaving = state.leaving.watch();
+        // Set when the user stops the turn (`crate::stops`): it ends where it
+        // stands, and nothing resumes it. A stop asked before the turn began
+        // was for one already over.
+        state.stops.clear(&conv_id);
+        let mut stopped = false;
+        let mut stops = state.stops.watch();
 
         // The reflection-marker suppression ceiling is per-dial: derive the think
         // mode once, materialise the turn's sampling config (the conversation
@@ -692,6 +699,14 @@ pub(in super::super) fn run_inference_stream(
             // goes on from there.
             if *leaving.borrow() {
                 left = true;
+                break;
+            }
+            // The user stopped the turn: no further round starts. The tools
+            // the last round called have run, and their results are sealed
+            // with no reply to them.
+            if state.stops.is_stopped(&conv_id) {
+                tracing::info!(conv_id = %conv_id, iteration, "stopped by the user — ending the turn");
+                stopped = true;
                 break;
             }
             tracing::debug!(conv_id = %conv_id, iteration, "submitting turn");
@@ -910,6 +925,15 @@ pub(in super::super) fn run_inference_stream(
                         Ok(()) = leaving.changed() => {
                             if *leaving.borrow() {
                                 left = true;
+                                break;
+                            }
+                            continue;
+                        }
+                        // The user stops the turn mid-round: the round stops
+                        // where it stands, nothing of it sealed.
+                        Ok(()) = stops.changed() => {
+                            if state.stops.is_stopped(&conv_id) {
+                                stopped = true;
                                 break;
                             }
                             continue;
@@ -1135,6 +1159,23 @@ pub(in super::super) fn run_inference_stream(
                 );
                 // As a turn that ended without its Done: the scope it was given
                 // goes with it.
+                if let Some((usage, finish)) = turn_end.take() {
+                    let end = StreamItem::TurnEnd {
+                        usage,
+                        finish,
+                        last: true,
+                    };
+                    let _ = tx.send(Ok(end)).await;
+                }
+                state.engine.clear_retrieval_scope(timeline);
+                break;
+            }
+            if stopped {
+                tracing::info!(
+                    conv_id = %conv_id,
+                    iteration,
+                    "stopped by the user mid-round — ending the turn now",
+                );
                 if let Some((usage, finish)) = turn_end.take() {
                     let end = StreamItem::TurnEnd {
                         usage,
@@ -1713,6 +1754,36 @@ pub(in super::super) fn run_inference_stream(
         if !handed && !paused {
             resume::clear_call_turn(&state.engine, timeline);
         }
+        // A stopped turn is over, and nothing runs it again: its message, if no
+        // round of it sealed, is retracted; and its last sealed turn records the
+        // stop as the reason it ended, which the boot scan reads as a request
+        // that ended rather than one cut off (`resume::recovers_unasked`) — a
+        // stop between rounds leaves a tool round with no answer, the very
+        // shape a cut-off request has. The history shows it beside the turn.
+        if stopped {
+            if resume::marked_message(&state.engine, timeline).is_some() {
+                resume::clear_message(&state.engine, timeline);
+            }
+            let last = state
+                .engine
+                .timeline_turn_wall_ms(timeline)
+                .iter()
+                .map(|&(t, _)| t.0)
+                .max();
+            if let Some(turn) = last {
+                if let Err(err) =
+                    state
+                        .engine
+                        .set_conversation_metadata(timeline, &turn_error_key(turn), STOPPED)
+                {
+                    tracing::warn!(conv_id = %conv_id, "recording the stop failed: {err}");
+                }
+            }
+            if let Err(e) = state.engine.conversation().commit_persistence() {
+                tracing::warn!(conv_id = %conv_id, "persistence commit error: {e}");
+            }
+        }
+        state.stops.clear(&conv_id);
 
         // The answering round's placements count too: what was placed as the
         // turn answered without reading it is relevant or idle.

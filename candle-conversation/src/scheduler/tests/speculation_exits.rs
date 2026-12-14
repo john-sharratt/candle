@@ -234,7 +234,7 @@ fn decoding_pair(fail_rollback: bool) -> Pair {
         vec![0u32].into(),
         VOCAB,
         8,
-        false,
+        Delimiters::none(),
         None,
         DecodeHealthConfig::default(),
         512,

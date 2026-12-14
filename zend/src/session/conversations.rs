@@ -9,6 +9,8 @@
 //! once and leaves compaction to reclaim its records. Listing is gated on the
 //! redo log still existing, so a wiped substrate shows no ghost conversations.
 
+use std::convert::Infallible;
+
 use candle_conversation::files::FileKey;
 
 use super::*;
@@ -260,6 +262,16 @@ impl ZendSession {
             state.deletions.deleted();
         }
         Some(result)
+    }
+
+    /// Stop the turn running on `conv_id` — the path behind `POST
+    /// /v1/conversations/{id}/stop`. The turn ends where it stands: before its
+    /// next round, or mid-round with the round unsealed ([`crate::stops`]).
+    /// Returns `None` when the model isn't loaded yet.
+    pub fn stop_conversation(&self, conv_id: &str) -> Option<Result<(), Infallible>> {
+        let state = self.inference.load_full()?;
+        state.stops.stop(conv_id);
+        Some(Ok(()))
     }
 
     /// Tombstone a timeline by its RAW id — the derived-layer counterpart to

@@ -210,6 +210,7 @@ use crate::resume::{Unfinished, Wholeness};
 use crate::retrieval_scope::{Readers, RetrievalScope};
 use crate::round_timing::{self, RoundTiming};
 use crate::self_check::{self, Report as SelfCheckReport};
+use crate::stops::Stops;
 use crate::substrate_git::{self, Repositories};
 use crate::think_budget;
 use crate::think_progress::{answer_start, ThinkProgress, ThinkUpdate};
@@ -429,6 +430,9 @@ struct InferenceState {
     /// Moved by every conversation delete, so a reply running on the deleted
     /// conversation ends mid-round rather than at its next one.
     deletions: Deletions,
+    /// The conversations whose running turn the user stopped: it ends where it
+    /// stands, between rounds or mid-round ([`crate::stops`]).
+    stops: Stops,
     /// Raised when the member leaves its clusters: every live turn stops where
     /// it stands for another member to resume (`docs/turn_handover.md` §4).
     leaving: Leaving,

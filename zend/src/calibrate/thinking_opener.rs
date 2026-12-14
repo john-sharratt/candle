@@ -2,16 +2,15 @@
 //!
 //! Each question is decoded to the spec's short `think` budget, so the block is
 //! cut before the stencil closes it, and the question's thinking is read off
-//! the reply by its opening tag ([`super::thinking::thinking_of`]). A tokenizer
-//! that flags `<think>` special — Qwen4-35B's, unlike Qwen3.8-Flash-Next's —
-//! keeps a sampled tag out of the reply's text, as it is meant to: a tag pasted
-//! or quoted in a document must not read as one the model wrote. The question's
-//! turn therefore writes the tag itself, as Qwen4's own chat template does
+//! the reply by its opening tag ([`super::thinking::thinking_of`]). The
+//! question's turn writes the tag itself, as Qwen4's own chat template does
 //! (`<|im_start|>assistant\n<think>`): the tag is the turn's prefill, which the
 //! reply keeps as written markup, and the turn begins inside the tree the
 //! trigger would have started ([`TurnOptions::turn_grammar`]), so the block is
-//! steered and budgeted exactly as a sampled `<think>` would be. The trigger
-//! is spent with it, so a `<think>` the reasoning quotes starts nothing.
+//! steered and budgeted exactly as a sampled `<think>` would be, and opens
+//! whatever the model would have sampled first. The trigger is spent with it,
+//! so a `<think>` the reasoning quotes starts nothing — a tag quoted in pasted
+//! or document text is literal in any case (`candle_conversation::turn_text`).
 //!
 //! [`TurnOptions::turn_grammar`]: candle_conversation::TurnOptions
 

@@ -107,7 +107,7 @@ fn recording_scheduler() -> (Scheduler, Carried) {
         vec![EOS].into(),
         VOCAB,
         8,
-        false,
+        Delimiters::none(),
         None,
         DecodeHealthConfig::default(),
         512,

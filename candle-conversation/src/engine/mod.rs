@@ -23,6 +23,7 @@
 use crate::cancel::CancelToken;
 use crate::config::{EngineConfig, SamplingConfig, SequenceConfig};
 use crate::conversation::{install_branch_states, PendingBranchState, Sequence};
+use crate::decoded_text::Delimiters;
 use crate::engine_attachments::Attachments;
 use crate::error::ConversationError;
 use crate::files::{FileKey, FilesPin, FilesReader, MandatoryFiles};
@@ -159,6 +160,10 @@ struct EngineCore {
     /// is a copy of the whole vocabulary.
     literal_tokenizer: Arc<tokenizers::Tokenizer>,
 
+    /// The ids a decoded text leaves out ([`Delimiters`]): none when the
+    /// engine shows special tokens.
+    delimiters: Delimiters,
+
     /// The model's end-of-sequence tokens, vocabulary size and dialect — what
     /// the stencil compilers read.
     eos_tokens: TokenBuffer,
@@ -292,7 +297,12 @@ impl ConversationEngine {
         let eos_tokens = config.eos_tokens.clone();
         let vocab_size = config.vocab_size;
         let max_recent_len = config.max_recent_len;
-        let show_special_tokens = config.show_special_tokens;
+        let delimiters = if config.show_special_tokens {
+            Delimiters::none()
+        } else {
+            Delimiters::of(&tokenizer, &config.dialect, &config.eos_tokens)
+        };
+        let delimiters_for_scheduler = delimiters.clone();
         let tokenizer_for_scheduler = tokenizer.clone();
 
         // Pre-tokenise the dialect's `user_start` and `assistant_end`
@@ -436,7 +446,7 @@ impl ConversationEngine {
                     eos_tokens,
                     vocab_size,
                     max_recent_len,
-                    show_special_tokens,
+                    delimiters_for_scheduler,
                     penalty_log,
                     health_config,
                     config.scheduler.large_prefill_max_tokens,
@@ -493,6 +503,7 @@ impl ConversationEngine {
             scheduler_tx: tx,
             scheduler_handle: Mutex::new(Some(handle)),
             literal_tokenizer: Arc::new(literal_tokenizer(&tokenizer)),
+            delimiters,
             tokenizer: Arc::new(tokenizer),
             eos_tokens: config.eos_tokens.clone(),
             vocab_size: config.vocab_size,

@@ -140,3 +140,38 @@ answer called nothing ended, and is refused (`409`).
 - Live, on BlackWorld and WhiteWorld: a chat answering on one member when that
   member is restarted is answered by the other within `RESUME_SWEEP` of the
   drain.
+- `stops.rs`: a stop names its conversation alone, wakes a watcher, and is
+  spent by the turn's beginning and end.
+
+## 8. A turn the user stops
+
+A turn outlives its client (§2), so closing the stream ends nothing: the stop
+button that only aborted its fetch left the turn running, and the page,
+finding it still running, followed it again. A turn whose tool loop did not
+converge then ran until its round cap — conversation `b9a4b7d2`, BlackWorld,
+2026-12-14, past 80 rounds of `file_read` with the button pressed.
+
+**The stop is a request to the member running the turn**:
+`POST /v1/conversations/:id/stop`, routed like the conversation's other routes
+to the member that holds it (`api::conversations::stop`,
+`ZendSession::stop_conversation`). The page sends it, then lets its stream go
+(`zend/web/index/actions.js`, `stopStream`).
+
+The turn ends where it stands, as a leave ends it (§4), but nothing takes it up:
+
+- **Between rounds**, no further round starts. The tools the last round called
+  have run, and their results are sealed with no reply.
+- **Mid-round**, the round's handle is dropped, which withdraws it from the
+  engine. Nothing of the round is sealed.
+- **Its entries go.** The call turn's entry is cleared as at any end, and the
+  pending message is retracted if no round sealed.
+- **Its last sealed turn records `stopped by the user`** as the reason it
+  ended (`stops::STOPPED`, under the turn's error key). The boot scan reads a
+  request whose last turn recorded an error as one that ended
+  (`resume::recovers_unasked`), so a stop between rounds — which leaves a tool
+  round with no answer, exactly the shape of a cut-off request — is not asked
+  again at the next start. The history shows the reason beside the turn.
+
+A stop is for the turn running when it is asked: a turn clears its
+conversation's stop as it begins and as it ends (`crate::stops`), so a stop
+asked of a conversation with nothing running is spent on nothing.

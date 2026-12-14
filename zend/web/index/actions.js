@@ -343,13 +343,18 @@
     }
     scheduleLiveUpdate(convId);
   }
-  // Cancel the in-flight response stream. Aborts the underlying fetch, which
-  // rejects into the adapter's `.catch` → `onDone`, so `streaming` clears and
-  // the composer unlocks. This is the escape hatch when a turn wedges (e.g. the
-  // background summariser is monopolising GPU slots and the decode never
-  // starts) — without it a hung stream would lock the conversation permanently.
+  // Stop the reply. The daemon runs a turn on when its stream closes — a
+  // reload follows it — so the turn itself is stopped first, on the member
+  // running it, and then the stream is let go: aborting the fetch rejects into
+  // the adapter's `.catch` → `onDone`, so `streaming` clears and the composer
+  // unlocks whether or not the daemon answered.
   function stopStream() {
-    if (stream && streamConv === S.activeId) { try { stream.cancel(); } catch (_) {} }
+    if (!(stream && streamConv === S.activeId)) return;
+    const convId = streamConv;
+    Promise.resolve(API.stopConversation(convId)).catch((err) => {
+      console.warn('stop: the daemon did not take it', convId, err);
+    });
+    try { stream.cancel(); } catch (_) {}
   }
   // `follow`: the reply is already in flight on the daemon (the page reloaded
   // or lost its connection mid-turn) — attach to it instead of sending, and

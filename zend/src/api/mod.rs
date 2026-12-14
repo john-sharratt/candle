@@ -457,6 +457,12 @@ fn table(roles: Roles) -> Api<Arc<ZendSession>> {
             post(conversations::archive),
         )
         .route(
+            "/v1/conversations/:id/stop",
+            Role::User,
+            conversation(),
+            post(conversations::stop),
+        )
+        .route(
             "/v1/conversations/:id/live",
             Role::User,
             conversation(),
@@ -689,6 +695,7 @@ mod tests {
                 ("/v1/conversations/:id/files", "user"),
                 ("/v1/conversations/:id/files/:file_id", "user"),
                 ("/v1/conversations/:id/archive", "user"),
+                ("/v1/conversations/:id/stop", "user"),
                 ("/v1/conversations/:id/live", "user"),
                 ("/v1/conversations/:id/projections/:turn/:event", "user"),
                 ("/v1/conversations/:id/placements", "user"),
@@ -740,6 +747,7 @@ mod tests {
             ("POST", "/v1/conversations/c-1/files"),
             ("GET", "/v1/conversations/c-1/files/f-2"),
             ("POST", "/v1/conversations/c-1/archive"),
+            ("POST", "/v1/conversations/c-1/stop"),
             ("GET", "/v1/conversations/c-1/live"),
             ("GET", "/v1/conversations/c-1/projections/3/4"),
             ("GET", "/v1/conversations/c-1/placements"),

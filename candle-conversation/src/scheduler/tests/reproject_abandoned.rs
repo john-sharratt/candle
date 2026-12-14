@@ -21,7 +21,7 @@ fn decoding_turn() -> (Scheduler, SequenceId, SequenceId, Receiver<TurnEvent>) {
         vec![0].into(),
         512,
         8,
-        false,
+        Delimiters::none(),
         None,
         DecodeHealthConfig::default(),
         512,

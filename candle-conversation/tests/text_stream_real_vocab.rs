@@ -33,7 +33,7 @@ fn ids_with_a_split_character(name: &str, tok: &Tokenizer) -> Vec<u32> {
         .into_iter()
         .find(|c| {
             let ids = tok.encode(*c, false).unwrap().get_ids().to_vec();
-            ids.len() > 1 && tok.decode(&ids[..1], true).unwrap().ends_with('\u{FFFD}')
+            ids.len() > 1 && tok.decode(&ids[..1], false).unwrap().ends_with('\u{FFFD}')
         })
         .unwrap_or_else(|| panic!("{name}: none of {RARE:?} is split across byte tokens"));
     tok.encode(fixture(cut).as_str(), false)
@@ -46,8 +46,13 @@ fn ids_with_a_split_character(name: &str, tok: &Tokenizer) -> Vec<u32> {
 fn the_streamed_text_is_the_full_decode() {
     for_each_tokenizer(|name, tok| {
         let ids = ids_with_a_split_character(name, tok);
-        let full = tok.decode(&ids, true).unwrap();
-        let mut stream = TextStream::new(tok);
+        // The fixture holds no turn delimiter, so every token is decoded.
+        let full = tok.decode(&ids, false).unwrap();
+        assert!(
+            full.contains("<think>") && full.contains("</tool_call>"),
+            "{name}: the reply's tags are its text"
+        );
+        let mut stream = TextStream::new(tok, &[]);
         for &id in &ids {
             let from = stream.push(id);
             assert!(from <= stream.text().len(), "{name}");

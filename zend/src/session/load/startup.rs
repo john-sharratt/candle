@@ -1190,6 +1190,7 @@ impl InferenceState {
             think_steering,
             passthrough: PassthroughCache::new(),
             deletions: Deletions::default(),
+            stops: Stops::default(),
             leaving: Leaving::default(),
             resuming: resume::Resuming::default(),
             journaling,

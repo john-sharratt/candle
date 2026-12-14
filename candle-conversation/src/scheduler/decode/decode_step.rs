@@ -819,17 +819,17 @@ impl Scheduler {
         // with `|`.
         let want_token_str = tracing::enabled!(target: "candle_conversation::scheduler::timing", tracing::Level::TRACE);
         let token_str: String = if want_token_str {
-            let skip = !self.show_special_tokens;
             // Slot-labelled (`seq:token`): each fragment attributes to its slot
             // so a cross-slot row swap (one stream continuing another's text)
             // is directly visible in the trace instead of an anonymous mixture.
+            // Every token shown, the turn's ends included: it is a trace.
             emitted
                 .iter()
                 .zip(seq_ids.iter())
                 .map(|(toks, id)| {
                     let frag = self
                         .tokenizer
-                        .decode(toks, skip)
+                        .decode(toks, false)
                         .unwrap_or_else(|_| "<?>".to_string());
                     format!("{}:{}", id.0, frag)
                 })

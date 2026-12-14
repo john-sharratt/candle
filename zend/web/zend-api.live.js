@@ -8,6 +8,7 @@
  * gui_api_harness integration test):
  *   - seedConversations / getConversation   GET /v1/conversations[/{id}]
  *   - archiveConversation (one-way)          POST …/archive
+ *   - stopConversation (the running turn)    POST …/stop
  *   - getProjectionDetail                    GET …/{id}/projections/{turn}/{event}
  *   - getProjectionContext                   POST …/{id}/projection-context
  *   - streamChatCompletion (token + status + think + prefill)  POST /v1/chat/completions (SSE)
@@ -115,6 +116,9 @@
       };
     },
     archiveConversation(id) { return postVoid('/v1/conversations/' + enc(id) + '/archive'); },
+    // End the turn running on the conversation, on the member running it: the
+    // daemon runs a turn on when its stream closes, so closing it stops nothing.
+    stopConversation(id) { return postVoid('/v1/conversations/' + enc(id) + '/stop'); },
 
     // One recorded projection point in full — its selection and materialized
     // spine — with the panel context beside it.

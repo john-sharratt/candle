@@ -1,9 +1,11 @@
 //! A round's text, decoded token by token as it streams — each step costing
 //! what the step adds, not a decode of the whole round.
 //!
-//! Built on tokenizers' [`DecodeStream`] (special tokens skipped, as the full
-//! decode skips them): a step releases the text its token completes, holding a
-//! token back while it ends mid-character. **The text only ever grows.** Should
+//! Built on tokenizers' [`DecodeStream`], every token decoded but the
+//! delimiters ([`crate::decoded_text::Delimiters`]), as the full decode
+//! ([`decode_text`]) leaves them out: a step releases the text its token
+//! completes, holding a token back while it ends mid-character. A delimiter is
+//! taken in and releases nothing. **The text only ever grows.** Should
 //! a step fail — its window no longer decodes to a prefix of what it released
 //! (`InvalidPrefix`), or the decode itself errs — the stream falls back to the
 //! full decode of the round's ids until it can resume: a full decode that
@@ -18,6 +20,8 @@ use tokenizers::normalizers::NormalizerWrapper;
 use tokenizers::pre_tokenizers::PreTokenizerWrapper;
 use tokenizers::processors::PostProcessorWrapper;
 use tokenizers::{DecodeStream, Tokenizer};
+
+use crate::decoded_text::decode_text;
 
 /// The replacement character a decode ends in while a character is cut.
 const CUT: char = '\u{FFFD}';
@@ -34,18 +38,25 @@ type Stream<'t> = DecodeStream<
 /// One round's text, as its tokens stream.
 pub struct TextStream<'t> {
     tokenizer: &'t Tokenizer,
+    /// The ids left out of the text.
+    delimiters: &'t [u32],
     /// `None` while falling back to full decodes.
     stream: Option<Stream<'t>>,
+    /// The ids decoded: every one taken in but the delimiters.
     ids: Vec<u32>,
+    /// How many ids were taken in, delimiters included.
+    taken: usize,
     text: String,
 }
 
 impl<'t> TextStream<'t> {
-    pub fn new(tokenizer: &'t Tokenizer) -> Self {
+    pub fn new(tokenizer: &'t Tokenizer, delimiters: &'t [u32]) -> Self {
         TextStream {
             tokenizer,
-            stream: Some(tokenizer.decode_stream(true)),
+            delimiters,
+            stream: Some(tokenizer.decode_stream(false)),
             ids: Vec::new(),
+            taken: 0,
             text: String::new(),
         }
     }
@@ -54,6 +65,10 @@ impl<'t> TextStream<'t> {
     /// [`Self::text`] where the new bytes start — its length before the step.
     pub fn push(&mut self, id: u32) -> usize {
         let from = self.text.len();
+        self.taken += 1;
+        if self.delimiters.contains(&id) {
+            return from;
+        }
         self.ids.push(id);
         match self.stream.as_mut().map(|s| s.step(id)) {
             Some(Ok(Some(released))) => self.text.push_str(&released),
@@ -69,13 +84,13 @@ impl<'t> TextStream<'t> {
     /// Append what the full decode adds to the text, and resume streaming once
     /// it has extended the text by whole characters.
     fn fall_back(&mut self) {
-        let Ok(full) = self.tokenizer.decode(&self.ids, true) else {
+        let Ok(full) = decode_text(self.tokenizer, &self.ids, &[]) else {
             return;
         };
         if full.len() > self.text.len() && full.starts_with(&self.text) {
             self.text.push_str(&full[self.text.len()..]);
             if !full.ends_with(CUT) {
-                self.stream = Some(self.tokenizer.decode_stream(true));
+                self.stream = Some(self.tokenizer.decode_stream(false));
             }
         }
     }
@@ -85,9 +100,9 @@ impl<'t> TextStream<'t> {
         &self.text
     }
 
-    /// How many tokens have been taken in.
+    /// How many tokens have been taken in, delimiters included.
     pub fn tokens(&self) -> usize {
-        self.ids.len()
+        self.taken
     }
 }
 
@@ -100,6 +115,7 @@ mod tests {
     use tokenizers::decoders::sequence::Sequence;
     use tokenizers::models::bpe::BPE;
     use tokenizers::normalizers::replace::{Replace, ReplacePattern};
+    use tokenizers::AddedToken;
 
     use super::*;
 
@@ -129,7 +145,7 @@ mod tests {
             true,
             DecoderWrapper::ByteFallback(ByteFallback::new()),
         );
-        let mut s = TextStream::new(&t);
+        let mut s = TextStream::new(&t, &[]);
         assert_eq!(s.push(0), 0);
         assert_eq!(s.text(), "");
         assert_eq!(s.push(1), 0);
@@ -154,7 +170,7 @@ mod tests {
             ])),
         );
         assert_eq!(t.decode(&[0, 1], true).unwrap(), "XYZ");
-        let mut s = TextStream::new(&t);
+        let mut s = TextStream::new(&t, &[]);
         s.push(0);
         assert_eq!(s.text(), "a");
         assert_eq!(s.push(1), 1);
@@ -164,5 +180,26 @@ mod tests {
         assert_eq!(s.push(0), 3);
         assert_eq!(s.text(), t.decode(&[0, 1, 2, 0], true).unwrap());
         assert_eq!(s.text(), "abca");
+    }
+
+    /// **A tag flagged special streams as written; a delimiter streams
+    /// nothing.** `<think>` (2) is flagged special as Qwen4-35B's vocabulary
+    /// flags it, and `<|im_end|>` (3) is the turn's end.
+    #[test]
+    fn a_flagged_tag_streams_and_a_delimiter_does_not() {
+        let mut t = tokenizer(["a", "b"], false, DecoderWrapper::Fuse(Fuse::new()));
+        t.add_special_tokens(&[
+            AddedToken::from("<think>", true),
+            AddedToken::from("<|im_end|>", true),
+        ]);
+        assert_eq!(t.token_to_id("<think>"), Some(2));
+        assert_eq!(t.token_to_id("<|im_end|>"), Some(3));
+        let mut s = TextStream::new(&t, &[3]);
+        assert_eq!(s.push(2), 0);
+        assert_eq!(s.text(), "<think>");
+        assert_eq!(s.push(0), 7);
+        assert_eq!(s.push(3), 8);
+        assert_eq!(s.text(), "<think>a");
+        assert_eq!(s.tokens(), 3);
     }
 }
