@@ -26,6 +26,12 @@ npcd       = { path = "../npcd" }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
 web      = { path = "../web" }
+# The reading adapter's fit (`examples/reading_adapter.rs`, `docs/kv_reading_adapter.md`):
+# the model on the card, the fit itself, and the runtime the tenants load under.
+candle              = { workspace = true, features = ["cuda"] }
+candle-conversation = { path = "../candle-conversation", features = ["hub"] }
+tokio               = { version = "1", features = ["full"] }
+tracing-subscriber  = { workspace = true, features = ["env-filter"] }
 
 [features]
 default = []

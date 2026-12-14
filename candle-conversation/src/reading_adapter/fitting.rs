@@ -1,0 +1,218 @@
+//! A run's fit: every KV head's statistics over the fitting pairs and, apart,
+//! over the held-out ones; each head solved; the held-out share of the
+//! displacement explained at each rank; and the adapter written.
+
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::path::Path;
+
+use anyhow::Context;
+use candle::{Device, Tensor};
+use serde::Serialize;
+
+use super::fit::{explained, fit};
+use super::pair::ReadingPair;
+use super::stats::HeadStats;
+
+/// Per KV layer, per KV head.
+type Grid = Vec<Vec<HeadStats>>;
+
+/// The statistics of a run's pairs, the fitting ones and the held-out ones
+/// apart. Sized by the first pair added.
+#[derive(Debug, Default)]
+pub struct Fitting {
+    grids: Option<(Grid, Grid)>,
+}
+
+/// One rank's held-out share.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RankShare {
+    pub rank: usize,
+    pub explained: f64,
+}
+
+/// One KV head's fit.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct HeadReport {
+    pub kv_layer: usize,
+    pub head: usize,
+    pub fit_rows: u64,
+    pub held_rows: u64,
+    pub relative_displacement: f64,
+    pub held_relative_displacement: f64,
+    /// The held-out share of the displacement explained, by rank.
+    pub held_explained: Vec<RankShare>,
+    /// The share of the fitting pairs' own displacement at the adapter's rank.
+    pub fitted_explained: f64,
+}
+
+/// A run's fit, and the adapter it makes.
+#[derive(Debug, Clone, Serialize)]
+pub struct Report {
+    pub rank: usize,
+    pub ridge: f64,
+    pub heads: Vec<HeadReport>,
+    /// `(name, A or B, shape)` per head, `layers.{l}.heads.{h}.lora_A` (`r × d`)
+    /// and `lora_B` (`d × r`).
+    #[serde(skip)]
+    lora: Vec<(String, Vec<f32>, (usize, usize))>,
+}
+
+/// The ranks reported: powers of two below the head's width, the width, and
+/// the adapter's own.
+pub fn ranks(d: usize, rank: usize) -> Vec<usize> {
+    let mut out: Vec<usize> = (0..).map(|i| 1usize << i).take_while(|&r| r < d).collect();
+    out.push(d);
+    out.push(rank.min(d));
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
+impl Fitting {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Add `pair`'s placed rows at every KV layer, to the held-out statistics
+    /// when `held_out`.
+    pub fn add(&mut self, pair: &ReadingPair<'_>, held_out: bool) -> anyhow::Result<()> {
+        for layer in 0..pair.matched.layers {
+            let rows = pair.layer(layer)?;
+            let (fitting, held) = self.grids.get_or_insert_with(|| {
+                let grid = || -> Grid {
+                    (0..pair.matched.layers)
+                        .map(|_| {
+                            (0..rows.n_kv_head)
+                                .map(|_| HeadStats::new(rows.head_dim))
+                                .collect()
+                        })
+                        .collect()
+                };
+                (grid(), grid())
+            });
+            let grid = if held_out { held } else { fitting };
+            let heads = grid
+                .get_mut(layer)
+                .context("a pair with more KV layers than the first")?;
+            anyhow::ensure!(heads.len() == rows.n_kv_head, "a pair with other heads");
+            for (h, stats) in heads.iter_mut().enumerate() {
+                stats.add(&rows.sealed[h], &rows.fresh[h])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Fit every head at `rank` with ridge `ridge`, and test it held out.
+    pub fn report(&self, rank: usize, ridge: f64) -> anyhow::Result<Report> {
+        let (fitting, held) = self.grids.as_ref().context("no pair was added")?;
+        let mut heads = Vec::new();
+        let mut lora = Vec::new();
+        for (l, (fit_heads, held_heads)) in fitting.iter().zip(held).enumerate() {
+            for (h, (f, ho)) in fit_heads.iter().zip(held_heads).enumerate() {
+                let d = f.d;
+                let head = fit(f, ridge).with_context(|| format!("fitting layer {l} head {h}"))?;
+                let r = rank.min(d);
+                let (a, b) = head.lora(r);
+                lora.push((format!("layers.{l}.heads.{h}.lora_A"), a, (r, d)));
+                lora.push((format!("layers.{l}.heads.{h}.lora_B"), b, (d, r)));
+                heads.push(HeadReport {
+                    kv_layer: l,
+                    head: h,
+                    fit_rows: f.rows,
+                    held_rows: ho.rows,
+                    relative_displacement: f.relative_displacement(),
+                    held_relative_displacement: ho.relative_displacement(),
+                    held_explained: ranks(d, rank)
+                        .into_iter()
+                        .map(|r| RankShare {
+                            rank: r,
+                            explained: explained(ho, &head.reduced(r)),
+                        })
+                        .collect(),
+                    fitted_explained: explained(f, &head.reduced(r)),
+                });
+            }
+        }
+        Ok(Report {
+            rank,
+            ridge,
+            heads,
+            lora,
+        })
+    }
+}
+
+impl Report {
+    /// One line per head: its rows, its displacement, and its held-out share
+    /// by rank.
+    pub fn table(&self) -> String {
+        let mut out = format!(
+            "layer head  fit rows  held rows  |Δ|/|v|  held explained by rank  (fitted at rank {})\n",
+            self.rank
+        );
+        for h in &self.heads {
+            let sweep: Vec<String> = h
+                .held_explained
+                .iter()
+                .map(|s| format!("r{}:{:.3}", s.rank, s.explained))
+                .collect();
+            let _ = writeln!(
+                out,
+                "{:>5} {:>4} {:>9} {:>10} {:>8.4}  {}  ({:.3})",
+                h.kv_layer,
+                h.head,
+                h.fit_rows,
+                h.held_rows,
+                h.relative_displacement,
+                sweep.join(" "),
+                h.fitted_explained
+            );
+        }
+        out
+    }
+
+    /// Write `adapter.safetensors` and `report.json` — this report beside
+    /// `run`, what the caller drew — into `dir`.
+    pub fn save(&self, dir: &Path, run: &serde_json::Value) -> anyhow::Result<()> {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+        let tensors = self
+            .lora
+            .iter()
+            .map(|(name, values, shape)| {
+                Ok((
+                    name.clone(),
+                    Tensor::from_vec(values.clone(), *shape, &Device::Cpu)?,
+                ))
+            })
+            .collect::<anyhow::Result<HashMap<String, Tensor>>>()?;
+        let adapter = dir.join("adapter.safetensors");
+        candle::safetensors::save(&tensors, &adapter)
+            .with_context(|| format!("writing {}", adapter.display()))?;
+        let report = dir.join("report.json");
+        let body = serde_json::json!({ "run": run, "fit": self });
+        std::fs::write(&report, serde_json::to_string_pretty(&body)?)
+            .with_context(|| format!("writing {}", report.display()))?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **The ranks are the powers of two below the width, the width and the
+    /// adapter's own**, each once.
+    #[test]
+    fn the_ranks_reported() {
+        assert_eq!(ranks(8, 3), vec![1, 2, 3, 4, 8]);
+        assert_eq!(ranks(8, 4), vec![1, 2, 4, 8]);
+        assert_eq!(ranks(8, 64), vec![1, 2, 4, 8]);
+    }
+
+    /// **Nothing added, nothing to fit.**
+    #[test]
+    fn an_empty_fitting_has_no_report() {
+        assert!(Fitting::new().report(4, 1e-3).is_err());
+    }
+}

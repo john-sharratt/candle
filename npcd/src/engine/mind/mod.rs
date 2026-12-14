@@ -417,6 +417,7 @@ pub mod fork;
 mod journaling;
 mod mind_schema;
 mod perception;
+mod reading;
 mod reflecting;
 #[cfg(test)]
 mod tests_identity;
@@ -431,5 +432,6 @@ pub use fork::{Fork, ForkTurn};
 use journaling::*;
 pub use mind_schema::*;
 pub use perception::*;
+pub use reading::{reading_projection, talks, Talked};
 pub use think::*;
 pub use trial::TrialDecode;

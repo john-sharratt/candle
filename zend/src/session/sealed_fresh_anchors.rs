@@ -10,7 +10,7 @@
 
 /// The chunks, by index, holding the first `head` or last `tail` tokens of
 /// each section. `widths` is every chunk's token count; `cuts` is each piece's
-/// `(first, end)` chunks ([`super::sealed_fresh_layout::piece_chunks`]) and
+/// `(first, end)` chunks ([`candle_conversation::piece_chunks`]) and
 /// `sections` whether it is a section — glue and turns keep no anchor.
 pub fn anchor_chunks(
     widths: &[usize],

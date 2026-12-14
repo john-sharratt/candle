@@ -12,7 +12,7 @@ use super::*;
 use crate::conversation::run_state;
 use crate::projection::TokenRun;
 use crate::scheduler::exported_state::SharedState;
-use crate::{SlotLayout, SpanQuant, TransplantFrom};
+use crate::{CaptureValues, SlotLayout, SpanQuant, TransplantFrom};
 
 /// Live progress of the startup substrate reload (redo-log replay), shared
 /// between the scheduler thread (writer) and the daemon's load-state machine
@@ -254,6 +254,11 @@ impl ConversationEngine {
     /// gap quantizes none of it and every format is the piece's own. With
     /// `transplant`, the prompt's K/V, its index, or both are then taken from a
     /// described slot holding the same prompt in the same windows.
+    ///
+    /// The slot is described at the tail's end ([`RawDecode::layout`]), and the
+    /// description's capture is the caller's: read it
+    /// ([`Self::read_capture_values`]) and release it
+    /// ([`Self::release_capture`]).
     pub fn infer_raw_token_ids_swapped(
         &self,
         prompt: &[(Vec<u32>, SpanQuant)],
@@ -346,9 +351,10 @@ impl ConversationEngine {
                     .map_err(|_| ConversationError::SchedulerGone)?;
                 rx.recv().map_err(|_| ConversationError::SchedulerGone)??;
             }
-            // Described for its layout alone: no transplant takes from this
-            // slot, so its capture is released as soon as the description is
-            // in — on a failed turn too, when the seal got as far as making one.
+            // Described at the turn's end: the layout's capture is the
+            // caller's, to read from and release. A failed turn hands no
+            // layout back, so a capture its seal got as far as making is
+            // released here.
             let described = self.describe_at_seal(sequence_id)?;
             let mut decoded = match self.raw_turn(sequence_id, tail, max_decode_tokens) {
                 Ok(d) => d,
@@ -362,7 +368,6 @@ impl ConversationEngine {
             let layout = described
                 .recv()
                 .map_err(|_| ConversationError::SchedulerGone)??;
-            self.release_capture(layout.capture);
             decoded.layout = Some(layout);
             Ok(decoded)
         })();
@@ -415,6 +420,22 @@ impl ConversationEngine {
             .core
             .scheduler_tx
             .send(SchedulerRequest::ReleaseCapture { capture });
+    }
+
+    /// A described slot's V on KV layer `layer`, read from its capture: each
+    /// chunk `[head][token][dim]` over its window ([`CaptureValues`]). The
+    /// capture stays until it is released.
+    pub fn read_capture_values(&self, capture: u64, layer: usize) -> crate::Result<CaptureValues> {
+        let (tx, rx) = flume::bounded(1);
+        self.core
+            .scheduler_tx
+            .send(SchedulerRequest::ReadCaptureValues {
+                capture,
+                layer,
+                response_tx: tx,
+            })
+            .map_err(|_| ConversationError::SchedulerGone)?;
+        rx.recv().map_err(|_| ConversationError::SchedulerGone)?
     }
 
     /// A fresh slot bound to nothing: no projection, no substrate write.
