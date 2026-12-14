@@ -1,7 +1,13 @@
 # Reasoning-driven retrieval: the think block asks, reprojection answers
 
-**Status: design, for iteration.** Nothing here is built except what §2 lists as
-existing. It builds on `docs/provenance_selection_v2.md` (the three phases, §3.1's
+**Status: parked (2026-12-14).** Steering the think block (branch points, nudges, a
+recall branch, activation steering, forks) was judged too much work for its risk: every
+mechanism touches the model's own sampling, and a forced opener already broke half the
+turns it was tried on. The direction taken instead is `docs/section_graph.md`: a graph from
+calibration's questions, spread at every reprojection, with the think block left alone. The
+finding kept from this work is how a failed answer ends: it names what it lacks, then decides
+to stop (`docs/results/battery_128_2026-12-14_light/NOTE.md`). Nothing here is built except
+what §2 lists as existing. It builds on `docs/provenance_selection_v2.md` (the three phases, §3.1's
 windows), `docs/placed_section_layout.md` (the range, residency and step admission),
 `docs/stencil_tree.md` (the think-steering front-end) and
 `docs/thinking_span_projection.md`.
