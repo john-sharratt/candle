@@ -59,11 +59,11 @@ strongest section at the top, the seat beside the question and nearest the decod
   rated section's. The opening, ordered whole by momentum, puts it beside the question. The
   sections the three phases chose fill the rest of the range in their own order, the gaps
   around it included.
-- **Held through the start of the thinking.** From the opening through the first N = 64 decoded
+- **Held through the start of the thinking.** From the opening through the first N = 128 decoded
   tokens of the thinking block, the lead stays locked at the top, beside the question. The first
   steps would otherwise reorder it by rates taken before the model has begun reasoning about it.
-  64 is the early reasoning window (`reasoning_widen::EARLY_REASONING`), so the lead is released
-  at the same boundary where that window reprojects. While held:
+  The early reasoning window (`reasoning_widen::EARLY_REASONING`, 64 tokens) falls inside the
+  hold: what it brings in fills around the lead, which stays where it is. While held:
   - its momentum folds as any section's, so it is released at the momentum the decode gave it;
   - no step counts toward its eviction.
 - **Ordinary from then on.** It is neither pinned nor mandatory:
@@ -250,7 +250,7 @@ recalibrated once, under the new profiles, with its questions carrying their pro
 | Step | Builds | Ends with |
 |---|---|---|
 | 0 | The guards (§6) | A clean contamination check; `seal_prefix` passing |
-| 1 | **All the code, then one test run.** The run: the lead section (§2: placed ahead of the choice, highest momentum, locked at the top through the first 64 thinking tokens, then ordinary), tested to open beside the question, to hold through the window, and to leave on the ordinary bar afterwards; thinking sealed real; tool reads as placements; `rounds:` per prompt; the prompt name in each calibration record; the records as projection events; the round driver; `DistillMode::ProvenanceOnly` keeping tokens. Live proposals (§4). | Each part tested alone; a 20-section run end to end on a scratch substrate |
+| 1 | **All the code, then one test run.** The run: the lead section (§2: placed ahead of the choice, highest momentum, locked at the top through the first 128 thinking tokens, then ordinary), tested to open beside the question, to hold through the window, and to leave on the ordinary bar afterwards; thinking sealed real; tool reads as placements; `rounds:` per prompt; the prompt name in each calibration record; the records as projection events; the round driver; `DistillMode::ProvenanceOnly` keeping tokens. Live proposals (§4). | Each part tested alone; a 20-section run end to end on a scratch substrate |
 | 2 | **Deploy** the build with the genre prompts. Every unit whose profile or prompts changed is recalibrated, and each recalibrated section's best questions run as its experience. | Cost per round; bytes per unfinished run; records kept per run; `used` share; rounds used, by prompt |
 | 3 | **The test run:** the light battery | Placement and recall against 12-14 |
 
