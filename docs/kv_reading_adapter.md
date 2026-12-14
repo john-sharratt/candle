@@ -1,9 +1,13 @@
-# The reading adapter: a LoRA on o_proj that reads sealed K/V as fresh
+# The reading adapter: a low-rank V transform that reads sealed K/V as fresh
 
-**Status:** design, 2026-12-14. Nothing here is built. §3.3's gate is per chunk of K/V:
-the adapter corrects only what attention read from placed sections. It answers the reading gap of
-`docs/placed_section_layout.md` §6 from the model's side, and leaves ingest and placement
-as they are.
+**Status:** design, 2026-12-14. The fit is built (§9, steps 1–3): the binary
+`motherd/examples/reading_adapter` draws projections from either tenant's substrate,
+read-only, fits the adapter in closed form and tests it on held-out draws. Applying it at splice (step 4)
+is not built. The adapter is a LoRA on o_proj restricted to what attention read from placed
+sections, which by linearity is a low-rank transform of each KV head's V, applied to a
+placed section's chunks when they are spliced into a slot (§3.3). It needs no kernel
+change. It answers the reading gap of `docs/placed_section_layout.md` §6 from the model's
+side, and leaves ingest and placement as they are.
 
 ## 1. The problem
 
@@ -87,19 +91,23 @@ DeltaNet layers between them read nothing from storage; they carry what attentio
 into the residual stream. Nothing here names a layer by number: the adapter's layers are
 whichever attention layers the fit selects, read from the loaded config.
 
-**The adapter is a LoRA on o_proj of the attention layers the patching run selects (§4),
-applied to reader tokens only.** o_proj is where the attended V enters the residual
+**The adapter corrects what the attention layers read from placed sections, where it
+enters the residual stream: o_proj.** o_proj is where the attended V enters the residual
 stream, the first point at which the sealed K/V has been read through the model's own
-weights with the reading context present. Our failure is the reader's judgment of what it
-read, and that judgment is formed downstream of this point.
+weights. Our failure is the reader's judgment of what it read, and that judgment is formed
+downstream of this point. §3.3 shows that a LoRA there, restricted to the placed part of
+the attention output, is the same thing as a low-rank transform of each placed chunk's V,
+and that form is the one built.
+
+**What it can and cannot learn.** The transform sees the stored V and nothing else; the
+reading context reaches it only through the attention weights that sum it. It can learn
+the displacement shared across the places a section is read (§2, item 3: most of it), and
+none of what depends on where it is read. The held-out share of §5 measures which of the
+two the displacement is. An o_proj LoRA that also saw the live part of the output would
+see the reading context, at the price of correcting every row, placed or not (§3.3).
 
 Rejected placements:
 
-- **A transform on the stored K/V alone.** It sees only the section and what the section
-  was sealed behind, so it can learn the shared displacement and none of what depends on
-  where the section is read (§2, item 3), and it changes what is retrieved, not how it is
-  judged. KV Packet works because its tokens are read through the model beside the
-  document, not because the stored tensor is corrected.
 - **The first attention layer only.** A placed section is never forwarded: its K/V is read
   from storage separately at every attention layer. A correction at layer 3 reaches none
   of the member's stored K/V at layers 7–47, and layer 3 is likely the least displaced: an
@@ -110,69 +118,76 @@ Rejected placements:
   downstream of the error with nothing to anchor it.
 - **The recurrence.** It is not the cause (§1).
 
-### 3.2 What: a LoRA, not a retrained o_proj
+### 3.2 What: a low-rank delta, not retrained weights
 
-`y = W·x + B·(A·x)`, with W the base o_proj, frozen and quantized as the pack holds it, and
-A, B a rank-*r* BF16 pair per adapted layer.
+Per KV head of each adapted attention layer, `v' = v + B·(A·v)`, with A (`r × d`) and B
+(`d × r`) a rank-*r* pair and `d` the head's width (256). It is the LoRA of §3.3 written
+where it is applied.
 
-- **The seal path runs W alone.** A sealed section's tokens pass through every o_proj, and
-  its output feeds the K/V of every attention layer after it. A retrained o_proj would
-  change everything sealed from then on and orphan everything sealed before. With a LoRA,
-  stored K/V stays exactly what the base model writes, and the corpus stands as it is.
+- **The seal path runs base.** A sealed section's tokens pass through every attention
+  layer, and their output feeds the K/V of every layer after it. Retrained weights would
+  change everything sealed from then on and orphan everything sealed before. With the
+  delta applied only to placed chunks in a reader's slot, stored K/V stays exactly what
+  the base model writes, and the corpus stands as it is.
 - **The rank bounds the change.** The frozen-base methods of §2 kept general ability; the
   full fine-tunes did not.
-- **The quantized weights are untouched.** No training through the quantizer, no
-  requantization.
+- **The quantized weights are untouched.** o_proj and the V projection are read as the
+  pack holds them; nothing is trained through a quantizer.
 - **The rank is a measurement.** If a low rank matches the fresh read, the correction is
   the small, mostly shared shift §2 describes. If it needs a high rank, the problem is
   larger than a correction, and that is learned before anything is deployed.
 
-A retrained o_proj is considered only if the LoRA plateaus short of the fresh read at
-every rank, and it would still need W kept for the seal path.
-
-### 3.3 Which K/V: a flag per chunk
+### 3.3 Which K/V: the placed chunks, at splice
 
 **The delta reads only what attention took from placed sections.** A row's attention
-output is a sum over the K/V it attends, `x = g ⊙ Σⱼ aⱼ·vⱼ` per head (`g` the sigmoid
-output gate). Split by where each chunk came from:
+output per query head is a sum over the K/V it attends, `x = g ⊙ Σⱼ aⱼ·vⱼ` (`g` the sigmoid
+output gate, applied after the sum). Split by where each chunk came from:
 
 `x = x_placed + x_live`, `x_placed = g ⊙ Σ_{j ∈ placed} aⱼ·vⱼ`
 
-with the same softmax weights `aⱼ` in both halves. The adapter is
+with the same softmax weights `aⱼ` in both halves. An o_proj LoRA on the placed part,
+`y = W·x + B'·(A'·x_placed)`, is linear in `x_placed`, and so in each `vⱼ`. Restricted to act
+on each head's attended sum before its gate, one block per KV head, it is
 
-`y = W·x + B·(A·x_placed)`.
+`M·Σⱼ aⱼ·vⱼ = Σⱼ aⱼ·(M·vⱼ)`, `M = B·A`,
 
-A chunk is **placed** when its K/V was spliced in from a sealed section — a knowledge-base
+so the same delta is `vⱼ' = vⱼ + B·(A·vⱼ)`, applied to every placed chunk and nowhere else,
+and attention sums the corrected V with the weights it computes anyway. The restriction is
+what the form costs, and it is stated in three constraints:
+
+- **Before the gate.** The transform acts on `v`, so the gate multiplies the corrected sum,
+  as it multiplies the base one.
+- **Per KV head.** Under GQA a KV head is read by its whole query group. A transform of its
+  V is one delta shared by the group: block-diagonal on o_proj's input, one block per KV
+  head, the same for every query head of a group.
+- **V only.** A delta on o_proj's input changes what is read, not where attention looks. K
+  displacement is not covered; §4's patching run measures whether it matters.
+
+A chunk is **placed** when its K/V was spliced in from a sealed section: a knowledge-base
 member, a tool or system section the projection places. Everything else is live: the
 prompt's glue, the conversation's own turns, the reader's own rows. So:
 
-- a row that attends no placed chunk gets exactly `W·x`, whatever sequence it is in;
+- a row that attends no placed chunk reads exactly what the base model reads;
 - a prompt with nothing placed is the base model, bit for bit;
 - the adapter can stay installed for every conversation, because what it corrects is
   selected by the K/V it reads, not by which rows are asked for.
 
-**The flag is the chunk's.** Every paged attention kernel already reads a 16-byte
-`ChunkMeta` per block (`candle-kernels/src/arena_table.cuh`,
-`candle-nn/src/kv_cache/chunked/types/chunk_meta.rs`), two words of it reserved padding.
-Bit 0 of `_pad0` becomes `PLACED`. It is set where a section's chunks are spliced into a
-slot and nowhere else, so it costs no table, no upload and no host branch (`AGENTS.md`
-invariants 2b, 4 and 5). Sections already lie in whole chunks of their own, each ending in
-its own partial chunk, so a chunk is never half placed.
-
-**The kernels emit `x_placed` beside `x`.** The online softmax keeps one running max and
-one denominator; a second accumulator adds `aⱼ·vⱼ` only on `PLACED` chunks and is
-normalised by the same denominator. The second output is written only when an adapter or
-a capture asks for it; with neither, the kernels run as they do today.
+**Applied at splice, to the slot's copy.** Where a section's chunks are spliced into a
+slot, the adapted layers' V bands of those chunks are dequantized, multiplied through
+`I + B·A` per head, and quantized again into chunks the slot owns, in the formats the
+stored chunk holds. K is shared with the stored chunk as it is. Two small GEMMs per chunk
+and head: no kernel change, no flag, no table, and the attention kernels read the slot as
+they read it today. The stored chunk, every other slot and the corpus are untouched.
 
 **Seal slots run base.** Ingest seals a member behind its lead and the file's earlier
-sections, which are placed chunks, so the delta would fire there and stored K/V would
-depend on the adapter. A seal slot — a member seal, a reseal, the creation walk's system
-sections — has the adapter off for the whole slot. The stored corpus stays what the base
-model writes, and refitting never orphans it.
+sections, which are placed chunks, so an adapter applied there would make stored K/V
+depend on it. A seal slot (a member seal, a reseal, the creation walk's system sections)
+splices without the adapter. The stored corpus stays what the base model writes, and
+refitting never orphans it.
 
-The draft head's attention layer keeps its base o_proj. It proposes tokens; the main
-model's acceptance decides what is emitted. If acceptance falls on placed content, it gets
-its own adapter, fitted the same way.
+The draft head's attention layer reads base V. It proposes tokens; the main model's
+acceptance decides what is emitted. If acceptance falls on placed content, it gets its own
+adapter, fitted the same way.
 
 ## 4. Placement: the patching run
 
@@ -191,68 +206,76 @@ it):
    changes nothing is left base.
 
 The harness already swaps sealed for fresh chunks at a section's ends (the anchor arm);
-this swaps by layer and by K or V. The answer says which layers carry a LoRA, and whether
-V (the case if the read is found and misjudged) or K (if it is not found) carries the
-damage.
+this swaps by layer and by K or V. The answer says which layers carry the adapter, and
+whether V (the case if the read is found and misjudged, which the adapter covers) or K (if
+it is not found, which it does not) carries the damage.
 
 ## 5. Fitting: closed form, no backpropagation
 
-A LoRA on o_proj is linear in its input. At an adapted layer, with `x_s` the o_proj input
-(the attention's gated head outputs) in the sealed run, `p_s` its placed part (§3.3), and
-`x_f` the same position's input in the fresh run, the delta that makes the sealed output
-the fresh one is
+The delta is linear in the V it corrects, and its target is too: a placed token's V as the
+sealed slot read it, `x`, against the same token's V prefilled fresh, `v_f`. Per KV head of
+every attention layer, the fit makes `x + Mᵀ·x ≈ v_f`, with the displacement
+`y = v_f − x` regressed on `x`:
 
-`B·A·p_s ≈ W·(x_f − x_s)`.
+`M = (G + λI)⁻¹·C`, `G = Σ x·xᵀ`, `C = Σ x·yᵀ`,
 
-That is reduced-rank linear regression: ridge regression of the right side on `p_s`, then
-the best rank-*r* approximation of the fitted map. It needs only forward passes, which is
-what this engine runs.
+summed over the placed tokens of every fitting pair, with `λ` a small ridge relative to
+G's mean diagonal. The reduced rank keeps the `r` output directions the fitted map reaches
+with the most energy, the top eigenvectors `V_r` of `Cᵀ·M`, so `M_r = M·V_r·V_rᵀ`, and the
+LoRA pair is `A = (M·V_r)ᵀ`, `B = V_r`. It needs only forward passes and a `d × d` solve per
+head, which is what this engine runs.
 
-- **Sufficient statistics, not rows.** Per adapted layer and fitting pass, accumulate
-  `PᵀP` and `PᵀΔ` over the reader rows of every pair (d × d each), never the rows
-  themselves. Both `W·x` products come from the engine's own o_proj, so the quantized
-  weight is never read on the host.
-- **Matched rows by prefill.** Both runs prefill the same text, so every row is a matched
-  position; nothing is decoded (§5.1).
-- **Layer by layer, in order.** Layer *l* is fitted with the layers before it already
-  adapted, so its inputs are the ones it sees in production, not the fresh run's. Each fit
-  is one more sealed pass over the reader rows; the fresh side is never run again.
-- **A no-op where nothing is placed, by construction.** A row that attends no placed
-  chunk has `p_s = 0`, so the delta is 0 whatever the fit learns; no zero-target rows are
-  needed to teach it.
-- **The rank** is swept: the share of `W·(x_f − x_s)` explained on held-out pairs, at each
-  rank, per layer.
-- **The quantization production uses.** Sealed runs read the K/V at the levels the card
-  stores, so the fit covers the C-level mix the battery shows, not BF16 alone.
+- **V against V.** Both sides of the regression are V the engine wrote, read back from the
+  two slots (`ChunkedKvBacking::read_sealed_values`); o_proj, the gate and the attention
+  weights never enter the fit, because the delta of §3.3 acts before all three.
+- **Sufficient statistics, not rows.** Per KV head, `G`, `C` and the two energies `Σ|y|²`,
+  `Σ|x|²` (`d × d` each, `f64`), summed pair by pair; a pair's rows are read one KV layer at
+  a time and dropped.
+- **Matched rows by layout.** The fresh side prefills the prompt piece by piece, every
+  section in its own chunks, as the sealed side holds it, so a section's tokens lie in
+  matching chunks on both slots; nothing is decoded but the one token that ends each turn
+  (§5.1).
+- **Every placed token at once.** The transform reads a stored V and nothing that depends
+  on the layers before it, so every layer's fit is independent and one pass fits them all.
+- **A no-op where nothing is placed, by construction.** Only placed chunks are transformed
+  (§3.3); no zero-target rows are needed to teach it.
+- **The rank** is swept: the share of the held-out displacement energy explained,
+  `1 − Σ|y − M_rᵀ·x|² / Σ|y|²`, at each power-of-two rank, per KV head and layer, computed
+  from the held-out pairs' own `G`, `C` and `Σ|y|²`.
+- **The quantization production uses.** The sealed side reads the K/V at the levels the
+  card stores, so the fit covers the C-level mix the battery shows, not BF16 alone. The
+  fresh side's target is V as a fresh read sees it, under the session's turn policy.
 
-If the closed-form fit plateaus, the same captures train it end to end by distillation (KL
-to the fresh run's next-token distribution, as KV Packet trains), which needs a backward
-path the engine does not have. That is a fallback, not the plan.
+If the closed-form fit plateaus, the same captures train a correction end to end by
+distillation (KL to the fresh run's next-token distribution, as KV Packet trains), which
+needs a backward path the engine does not have. That is a fallback, not the plan.
 
 ### 5.1 The data: prefilled projections
 
 The training set is generated, not collected: projections drawn in their thousands to tens
 of thousands, each prefilled twice, nothing decoded, nothing labelled.
 
-**A pair.** A projection is a system prompt with its placed sections, followed by **reader
-text**. Its two prefills:
+**A pair.** A projection is a system prompt with its placed sections, followed by a
+reader text. Its two prefills (`candle-conversation/src/reading_adapter/`, which knows no
+tenant):
 
-- **sealed**: production's path. The placed sections are their stored K/V, and only the
-  reader text is forwarded. Gives `x_s` at every reader row, at every adapted layer.
-- **fresh**: the whole prompt forwarded. Gives `x_f` at the same rows.
+- **sealed** (`SealedSide`): production's path. The tenant opens the `Sequence` and its
+  selection as its own turns are projected; the placed sections are their stored K/V and
+  the reader text is forwarded over them. Gives `x` for every placed token, at every KV
+  layer.
+- **fresh** (`ReadingPair`): the same prompt prefilled piece by piece on a bare slot,
+  every section in its own chunks, then the same user half. Gives `v_f` for the same
+  tokens.
 
-A teacher-forced decode is a prefill of the text it is forced on, so the reader text is
-prefilled identically on both sides and every row is matched without decoding.
+Both slots are described at their turn's end and their chunks held as captures, so the V
+is read from exactly what each slot's last forward attended. The rows are the placed
+tokens themselves: every section of the projection gives one row per token, so a
+projection gives thousands of rows at every layer, and the question's length does not
+matter.
 
-**The reader text reads the sections.** A question alone gives 50–100 rows, and a row that
-does not attend placed content carries almost nothing (`x_s ≈ x_f`). The misjudgment forms
-while the model reasons over what it holds, so the question is followed by reasoning that
-reads the placed files: calibration runs with their thinking kept, and live answers, each
-over the sections its own question was answered from. A projection then gives a few
-hundred to a thousand rows, at almost no cost on the sealed side.
-
-**The combinations cover how production reads.** The correction depends on the reading
-context, so each projection draws what differs between a section's seal and its read:
+**The combinations cover how production reads.** The displacement depends on the
+reading context, so each projection draws what differs between a section's seal and its
+read:
 
 - which sections are placed, their order, and their place in the range;
 - the tree lead placed or not;
@@ -260,31 +283,42 @@ context, so each projection draws what differs between a section's seal and its 
 - how full the range is, and how deep;
 - the C-level mix the card stores.
 
-A blend: the selection's own choices for each question (the realistic clusters of related
-files), and random draws around them (the coverage that keeps the fit from learning one
-layout). Projections with nothing placed give `x_s = x_f`: the no-op rows, free.
+Each tenant draws its projections from what its substrate holds; the draw is seeded, so
+a run is reproduced from its seed.
 
-**The fresh side is the cost, and it runs once.** Each pair costs one full prefill of its
-prompt; the sealed side forwards only the reader rows. The fresh prefill sets the budget:
-thousands of pairs at production's range sizes are about a day of BlackWorld, and tens of
-thousands take shorter ranges or more time. Shorter ranges still carry the mismatch, but
-the gap grows with depth, so full-size ranges stay in the mix. Because the targets never
-change, the fresh pass keeps `W·x_f` per adapted layer for a sampled set of reader rows,
-and every fitting pass after it is sealed-only: it computes `Δ = W·x_f − W·x_s` with the
-layers before already adapted. What is kept scales with rows × adapted layers × hidden
-size, so the sample is sized to the disk, not to the fit.
+- **zend** (`zend/src/session/reading_pairs.rs`, over the sealed-fresh harness's
+  `SealedHalf`): a calibration question, its own file placed as the needle, the seed's
+  mandatory files ahead of it, other files after it up to a random token count, the
+  needle first or last among those, and a random tools mode, so the tool sections placed
+  vary with it.
+- **npcd** (`npcd/src/engine/mind/reading.rs`): a character's conversation, resumed under
+  the mind's projection as its talk turn resumes it, its acts and response templates
+  installed as the loader installs them, and one of the user texts its turns read. The
+  identities are not installed: they are built from the worlds the cast stands in and
+  selected by a persona, and a read of the substrate holds neither. The documents a talk
+  turn gathers are placed as turns, which §3.3 counts as live, so an npcd draw fits only
+  the sections its projection places.
 
-**More rows than the fit needs.** Each layer's solve is a d × d ridge regression with a
-capped rank. Ten thousand projections at a few hundred rows each is millions of rows;
-breadth of combinations matters more than their count.
+**The fresh side is the cost.** Each pair costs one full prefill of its prompt; the
+sealed side forwards only the question. The fresh prefill sets the budget: thousands of
+pairs at production's range sizes are about a day of BlackWorld. Shorter ranges still
+carry the mismatch, but the gap grows with depth, so full-size ranges stay in the mix.
+
+**More rows than the fit needs.** Each head's solve is a `d × d` ridge regression with a
+capped rank, and every placed token is a row. Breadth of combinations matters more than
+their count.
 
 **Held out.** The dependency battery's questions never enter the pool, as the battery
-never enters ingest (`zend.ignore`), so it stays the measure. A slice of the projections
-is held out for the rank sweep. Training decodes nothing; the evaluation does, since
-whether the model stops judging its sections absent is behaviour (§6).
+never enters ingest (`zend.ignore`), so it stays the measure. The binary draws its
+held-out questions apart from its fitting ones and sums their statistics apart, and the
+rank sweep is read from those. Fitting decodes nothing; the behavioural evaluation does,
+since whether the model stops judging its sections absent is behaviour (§6).
 
-**The generator.** Draw a projection; prefill it fresh once and keep its targets; prefill
-its sealed reader rows once per fitting pass; accumulate the statistics.
+**The generator** (`motherd/examples/reading_adapter`, `zend` or `npcd`): draw `--pairs`
+projections to fit and `--held-out` more to test; prefill each pair; read its placed
+tokens' V at every KV layer from both slots and add them to the fitting or held-out
+statistics (`Fitting`); solve; print each head's displacement and held-out share by rank;
+write `adapter.safetensors` (`layers.{l}.heads.{h}.lora_A`, `lora_B`) and `report.json`.
 
 ## 6. Measures
 
@@ -315,9 +349,15 @@ confirms the result.
    An adapted layer below a signed layer changes the residual stream that layer's Q is
    computed from, wherever the question attended a placed section. The selection probe
    measures placement with the adapter on and off.
-3. **Judgment may form past o_proj.** If the o_proj fit closes the displacement and the
-   misjudgment stays, the MLP after the adapted attention layers is next, with the
-   distillation fallback of §5, since it is not linear.
+3. **Judgment may form past o_proj, or in K.** If the V fit closes the displacement and the
+   misjudgment stays, the K displacement (§4) or the MLP after the adapted attention
+   layers is next, with the distillation fallback of §5, since neither is reached by a
+   delta on V.
+6. **The splice cost.** Every placement of an adapted section dequantizes, transforms and
+   requantizes its V at every adapted layer, and the slot holds its own copy of those
+   bands. The projection's timing and the slot's footprint are measured with the adapter
+   on (§6, the decode row); if a section placed in many slots makes the copies dear, the
+   adapted bands are cached per section beside the stored ones.
 4. **A uniform correction for a non-uniform context.** A section placed with its lead and
    predecessors needs less correction than one placed alone. The fit sees both in the
    live mix; the risk is a mix that leans one way.
@@ -332,9 +372,16 @@ confirms the result.
 - **Fine-tune the model on separately sealed K/V** (Block-Attention, KVLink, TurboRAG).
   Changes the weights that compute stored K/V, so the corpus is resealed, and costs
   general ability.
-- **A learned transform on the stored K/V** (C2C/LCF style), or learned tokens around each
-  section (KV Packet). The first sees no reading context (§3.1); the second is an ingest
-  change and needs resealing.
+- **A learned transform of K as well as V** (C2C/LCF style, a residual on both, gated per
+  layer and head). The V delta built here is the part of it an o_proj LoRA reaches (§3.3);
+  K is added only if §4 finds the damage there, and it changes where attention looks,
+  which the selection probe then has to measure.
+- **Learned tokens around each section** (KV Packet). An ingest change, and it needs
+  resealing.
+- **An o_proj LoRA on every row** (no restriction to the placed part). It sees the reading
+  context, but corrects every row whether it read a placed section or not, so it is no
+  longer a no-op without placed content and cannot stay installed for every
+  conversation (§3.3).
 - **Recompute a share of each section at placement** (CacheBlend, EPIC, CacheWeave). Costs
   a prefill per placement on the hot path and does not touch the judgment; it combines
   with the adapter if the adapter alone falls short.
@@ -342,21 +389,25 @@ confirms the result.
 
 ## 9. Build order
 
-1. The `PLACED` chunk flag: set where a section's chunks are spliced into a slot, carried
-   through fork, view carve, compaction and tier moves with the rest of `ChunkMeta`;
-   unit tests on the raw `ChunkMeta` bytes.
-2. The kernels' second accumulator: the paged decode and prefill attention kernels (the
-   QSA-selected paths included) emit `x_placed` beside `x` when asked; tests against a
-   host reference on exact values, and a test that a slot with no placed chunk gives
-   `x_placed = 0` and an unchanged `x`.
-3. The adapter in the wave: `y = W·x + B·(A·x_placed)` in qwen4exp's attention layers,
-   seal slots base, the refusal on a model or seal-version mismatch; a seal test that
-   stored K/V is bit-identical with the adapter installed.
-4. The capture and the fitting binary (`zend/examples/reading_adapter`): the draw of
-   §5.1 from a read-only substrate, the fresh pass keeping `W·x_f`, the layer-ordered
-   sealed passes accumulating `PᵀP` and `PᵀΔ`, the closed-form fit, the rank sweep and the
-   held-out test; the solver unit-tested against a direct regression on a small synthetic
-   layer with exact values.
+1. **Built.** Reading a sealed sequence's V back in logical order
+   (`ChunkedKvBacking::read_sealed_values`, `candle-nn/src/kv_cache/chunked/backing/values.rs`):
+   full quantized chunks dequantized into temporary F16 bands, the palettes gathered back
+   into dim order by each head's palette map; the gather unit-tested on exact values.
+2. **Built.** A described slot's capture read a KV layer at a time
+   (`SchedulerRequest::ReadCaptureValues`, `ConversationEngine::read_capture_values`), the
+   capture of a raw slot left to its caller (`infer_raw_token_ids_swapped`).
+3. **Built.** The pair and the fit, tenant-free, in `candle-conversation/src/reading_adapter/`:
+   the sealed side, the fresh side with the placed sections' chunks matched, the seeded
+   draw, the statistics, the Cholesky and Jacobi solves, the reduced-rank fit and the
+   held-out share, each unit-tested on exact values. Each tenant's projection beside its
+   own code (`zend/src/session/reading_pairs.rs`, `npcd/src/engine/mind/reading.rs`), and
+   one binary for both, `motherd/examples/reading_adapter`.
+4. The adapter at splice: where a section's chunks are spliced into a reader's slot, the
+   adapted layers' V dequantized, transformed per head and requantized into chunks the
+   slot owns, K shared; seal slots splice base; the refusal on a model or seal-version
+   mismatch. Tests that a slot with nothing placed is bit-identical with the adapter
+   installed, that stored chunks are untouched, and that a transformed band dequantizes
+   to `(I + B·A)·v` within its format's step.
 5. The patching run of §4 and the measures of §6, light battery first.
 
 ## Sources

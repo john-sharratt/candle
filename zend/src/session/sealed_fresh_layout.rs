@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use candle_conversation::{format_name, ChunkLayout, PromptDump, SlotLayout};
+use candle_conversation::{format_name, piece_chunks, ChunkLayout, PromptDump, SlotLayout};
 use serde::Serialize;
 
 /// One piece of the prompt on both sides.
@@ -51,40 +51,6 @@ pub struct LayoutComparison {
     pub pieces: Vec<PieceRow>,
     /// Why a side's chunks could not be cut into the prompt's pieces.
     pub layout_error: Option<String>,
-}
-
-/// Where each piece's chunks lie: `(first, end)` per piece, from the chunks'
-/// token counts. Chunks after the last piece — the turn — are left out; an
-/// empty chunk after a piece belongs to it; a chunk holding two pieces'
-/// tokens is refused.
-pub fn piece_chunks(
-    chunks: &[ChunkLayout],
-    piece_tokens: &[usize],
-) -> Result<Vec<(usize, usize)>, String> {
-    let mut out = Vec::with_capacity(piece_tokens.len());
-    let mut at = 0;
-    for (i, &want) in piece_tokens.iter().enumerate() {
-        let first = at;
-        let mut held = 0;
-        while held < want {
-            let c = chunks
-                .get(at)
-                .ok_or_else(|| format!("piece {i}: the slot ran out at {held} of {want} tokens"))?;
-            held += c.tokens as usize;
-            at += 1;
-        }
-        if held != want {
-            return Err(format!(
-                "piece {i} ends inside chunk {} ({held} tokens against {want})",
-                at - 1
-            ));
-        }
-        while chunks.get(at).is_some_and(|c| c.tokens == 0) {
-            at += 1;
-        }
-        out.push((first, at));
-    }
-    Ok(out)
 }
 
 fn windows(chunks: &[ChunkLayout]) -> String {
@@ -209,25 +175,6 @@ mod tests {
             v: vec![vec![2, 2]],
             layers_agree: true,
         }
-    }
-
-    /// **Each piece takes the chunks its tokens filled**; the turn's chunks
-    /// after the last piece are left out, and a writer left empty after a
-    /// piece goes with it.
-    #[test]
-    fn each_piece_takes_the_chunks_its_tokens_filled() {
-        let chunks = [chunk(32), chunk(8), chunk(5), chunk(0), chunk(20)];
-        assert_eq!(
-            piece_chunks(&chunks, &[40, 5]).unwrap(),
-            vec![(0, 2), (2, 4)]
-        );
-    }
-
-    /// **A chunk holding two pieces' tokens is refused**, naming the chunk.
-    #[test]
-    fn a_chunk_shared_by_two_pieces_is_refused() {
-        let err = piece_chunks(&[chunk(32), chunk(13)], &[40, 5]).unwrap_err();
-        assert!(err.contains("ends inside chunk 1"), "{err}");
     }
 
     /// **Equal bands are counted band by band**, over chunk pairs and layers.

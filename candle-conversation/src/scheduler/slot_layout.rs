@@ -60,6 +60,40 @@ pub fn format_name(tag: u8) -> String {
     format!("{:?}", ArenaFormatTag::from_u8(tag))
 }
 
+/// Where each piece of a prompt lies among a slot's `chunks`: `(first, end)`
+/// per piece, from the chunks' token counts and the pieces' `piece_tokens`.
+/// Chunks after the last piece — the turn — are left out; an empty chunk after
+/// a piece belongs to it; a chunk holding two pieces' tokens is refused.
+pub fn piece_chunks(
+    chunks: &[ChunkLayout],
+    piece_tokens: &[usize],
+) -> Result<Vec<(usize, usize)>, String> {
+    let mut out = Vec::with_capacity(piece_tokens.len());
+    let mut at = 0;
+    for (i, &want) in piece_tokens.iter().enumerate() {
+        let first = at;
+        let mut held = 0;
+        while held < want {
+            let c = chunks
+                .get(at)
+                .ok_or_else(|| format!("piece {i}: the slot ran out at {held} of {want} tokens"))?;
+            held += c.tokens as usize;
+            at += 1;
+        }
+        if held != want {
+            return Err(format!(
+                "piece {i} ends inside chunk {} ({held} tokens against {want})",
+                at - 1
+            ));
+        }
+        while chunks.get(at).is_some_and(|c| c.tokens == 0) {
+            at += 1;
+        }
+        out.push((first, at));
+    }
+    Ok(out)
+}
+
 impl Scheduler {
     /// Describe `slot` as it stands ([`SlotLayout`]), and what was read to
     /// describe it — its chunks on every layer and its index pages — as a
@@ -146,5 +180,34 @@ mod tests {
     fn a_tag_reads_as_its_formats_name() {
         assert_eq!(format_name(ArenaFormatTag::Q4_0.as_u8()), "Q4_0");
         assert_eq!(format_name(ArenaFormatTag::Q8_0.as_u8()), "Q8_0");
+    }
+
+    fn chunk(tokens: u16) -> ChunkLayout {
+        ChunkLayout {
+            offset: 0,
+            tokens,
+            k: vec![vec![2, 2]],
+            v: vec![vec![2, 2]],
+            layers_agree: true,
+        }
+    }
+
+    /// **Each piece takes the chunks its tokens filled**; the turn's chunks
+    /// after the last piece are left out, and a writer left empty after a
+    /// piece goes with it.
+    #[test]
+    fn each_piece_takes_the_chunks_its_tokens_filled() {
+        let chunks = [chunk(32), chunk(8), chunk(5), chunk(0), chunk(20)];
+        assert_eq!(
+            piece_chunks(&chunks, &[40, 5]).unwrap(),
+            vec![(0, 2), (2, 4)]
+        );
+    }
+
+    /// **A chunk holding two pieces' tokens is refused**, naming the chunk.
+    #[test]
+    fn a_chunk_shared_by_two_pieces_is_refused() {
+        let err = piece_chunks(&[chunk(32), chunk(13)], &[40, 5]).unwrap_err();
+        assert!(err.contains("ends inside chunk 1"), "{err}");
     }
 }

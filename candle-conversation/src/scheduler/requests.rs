@@ -452,6 +452,15 @@ pub(crate) enum SchedulerRequest {
     /// Drop a capture, once every slot it was to be given to has had it.
     ReleaseCapture { capture: u64 },
 
+    /// Read a capture's V on KV layer `layer` back to the host, each chunk in
+    /// logical `[head][token][dim]` order over its window. The capture stays
+    /// until it is released.
+    ReadCaptureValues {
+        capture: u64,
+        layer: usize,
+        response_tx: Sender<Result<CaptureValues, ConversationError>>,
+    },
+
     /// Leave `sequence_id`'s blocks native in the gap from here on, so the only
     /// quantization its K/V takes is a [`Self::QuantizeSpans`] asked for.
     SealNatively {
@@ -864,6 +873,7 @@ impl SchedulerRequest {
             Self::DescribeAtSeal { .. } => "req:describe_at_seal",
             Self::Transplant { .. } => "req:transplant",
             Self::ReleaseCapture { .. } => "req:release_capture",
+            Self::ReadCaptureValues { .. } => "req:read_capture_values",
             Self::SealNatively { .. } => "req:seal_natively",
             Self::QuantizeSpans { .. } => "req:quantize_spans",
             Self::SeedRecurrentFromLineage { .. } => "req:seed_recurrent_from_lineage",

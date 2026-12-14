@@ -1024,6 +1024,15 @@ impl Scheduler {
                 true
             }
 
+            SchedulerRequest::ReadCaptureValues {
+                capture,
+                layer,
+                response_tx,
+            } => {
+                let _ = response_tx.send(self.read_capture_values(capture, layer));
+                true
+            }
+
             SchedulerRequest::SealNatively {
                 sequence_id,
                 response_tx,

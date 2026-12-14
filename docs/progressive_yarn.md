@@ -417,8 +417,11 @@ and tested, so it becomes the engine's one RoPE table:
   - frequency innermost;
   - `rope_table_len = (2048 + 1024)·P·2` f32s (`Geometry::rope_table_len` in
     `latent_moe/geometry.rs`, `ROPE_TAB_LEN` in `latent_moe/paged/paged_geometry.rs`).
-- **Reach:** 2²¹ = 2,097,152 positions. No ceiling in §2 is past it: a schedule's rung that
-  would climb past the reach is not built (Qwen4-35B-A3B's ×4).
+- **Reach:** 2²¹ = 2,097,152 positions. A rung's ceiling is clamped to it, and
+  the ceilings end at the first that reaches it (`reachable` in
+  `rope_schedule/rungs.rs`); a ladder that climbs past it, as Qwen4-35B's ×4
+  rung would, does not build that rung (`qwen4exp/rope.rs`), so that model's
+  supported max is the reach, 2,097,152.
 - **Builder** (`latent_rope_table_kernel` in `latent_common.cuh`, launched by
   `build_rope_table` in `paged_geometry.rs`):
   - the angle is reduced in **f64** with `__dmul_rn/__dsub_rn/__dadd_rn`;

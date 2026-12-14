@@ -68,16 +68,7 @@ impl RopeRungs {
             inv_freq: rungs.into_iter().map(|r| r.inv_freq).collect(),
             lo_angle,
             pairs,
-            // No ceiling past the table's reach: the kernel lookup clamps a
-            // position beyond it, so a schedule "without a ceiling" still
-            // refuses one rather than rotating it wrongly.
-            select: RungSelect::new(
-                schedule
-                    .ceilings()
-                    .into_iter()
-                    .map(|c| c.min(ROPE_REACH))
-                    .collect(),
-            )?,
+            select: RungSelect::new(reachable(schedule.ceilings()))?,
         })
     }
 
@@ -156,6 +147,26 @@ impl RopeRungs {
             pairs: self.pairs as u32,
         })
     }
+}
+
+/// The ceilings a rung is chosen by, within the table's reach: each clamped to
+/// [`ROPE_REACH`], ending at the first that reaches it.
+///
+/// No ceiling lies past the reach: the kernel lookup clamps a position beyond
+/// it, so a schedule "without a ceiling" still refuses one rather than
+/// rotating it wrongly. A rung above the first that reaches it covers no
+/// position the table rotates — Qwen4-35B's ×4 rung, from 2,097,152 to
+/// 4,194,304 — so it is never chosen. Its table is still built: a rung's index
+/// is its place in the schedule.
+fn reachable(ceilings: Vec<usize>) -> Vec<usize> {
+    let mut out = Vec::with_capacity(ceilings.len());
+    for c in ceilings {
+        out.push(c.min(ROPE_REACH));
+        if c >= ROPE_REACH {
+            break;
+        }
+    }
+    out
 }
 
 /// Elements in one rung's table: `(HI + LO) · pairs` `(sin, cos)` pairs.
@@ -279,6 +290,52 @@ mod tests {
         assert_eq!(r.rung_for(262_144).unwrap(), 0);
         assert_eq!(r.rung_for(524_289).unwrap(), 2);
         assert_eq!(r.n_rungs(), 3);
+    }
+
+    /// **The ceilings end at the first that reaches the table**, clamped to
+    /// it; those below it are kept as they are.
+    #[test]
+    fn the_ceilings_end_at_the_tables_reach() {
+        assert_eq!(
+            reachable(vec![1_048_576, 2_097_152, 4_194_304]),
+            vec![1_048_576, ROPE_REACH]
+        );
+        assert_eq!(
+            reachable(vec![1_048_576, 3_000_000, 4_194_304]),
+            vec![1_048_576, ROPE_REACH]
+        );
+        assert_eq!(
+            reachable(vec![262_144, 524_288, 1_048_576]),
+            vec![262_144, 524_288, 1_048_576]
+        );
+        assert_eq!(reachable(vec![usize::MAX]), vec![ROPE_REACH]);
+    }
+
+    /// **A ladder past the table builds every rung and chooses among the
+    /// reachable ones**: Qwen4-35B's, trained to 1,048,576 with ×2 and ×4
+    /// rungs, rotates to the table's reach on its first two.
+    #[test]
+    fn a_ladder_past_the_table_chooses_among_the_reachable_rungs() {
+        let rung = |ceiling, factor| Rung { ceiling, factor };
+        let s = RopeSchedule::yarn(
+            64,
+            1e7,
+            1_048_576,
+            vec![
+                rung(1_048_576, 1.0),
+                rung(2_097_152, 2.0),
+                rung(4_194_304, 4.0),
+            ],
+            true,
+        )
+        .unwrap();
+        let r = RopeRungs::new(&s, &Device::Cpu).unwrap();
+        assert_eq!(r.n_rungs(), 3);
+        assert_eq!(r.ceilings(), &[1_048_576, ROPE_REACH]);
+        assert_eq!(r.rung_for(1_048_576).unwrap(), 0);
+        assert_eq!(r.rung_for(1_048_577).unwrap(), 1);
+        assert_eq!(r.rung_for(ROPE_REACH).unwrap(), 1);
+        assert!(r.rung_for(ROPE_REACH + 1).is_err());
     }
 
     /// A schedule with no ceiling of its own stops at the table's reach.

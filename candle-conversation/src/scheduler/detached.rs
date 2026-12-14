@@ -149,6 +149,7 @@ impl SchedulerRequest {
             | Self::DemoteTimelinesHot { .. }
             | Self::ElevateTurns { .. }
             | Self::ReleaseCapture { .. }
+            | Self::ReadCaptureValues { .. }
             | Self::Wake
             | Self::Settle { .. }
             | Self::Shutdown => Vec::new(),
@@ -195,6 +196,7 @@ impl SchedulerRequest {
             | Self::DescribeAtSeal { .. }
             | Self::Transplant { .. }
             | Self::ReleaseCapture { .. }
+            | Self::ReadCaptureValues { .. }
             | Self::SealNatively { .. }
             | Self::QuantizeSpans { .. }
             | Self::ProbeWideSigs { .. }

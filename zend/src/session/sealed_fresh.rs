@@ -43,14 +43,15 @@ use candle_conversation::projection::{
 };
 use candle_conversation::stencil::TriggerRegistry;
 use candle_conversation::{
-    format_name, ChunkLayout, PieceKind, PromptDump, SealAs, SlotLayout, SpanQuant, TransplantFrom,
+    format_name, piece_chunks, ChunkLayout, PieceKind, PromptDump, SealAs, SlotLayout, SpanQuant,
+    TransplantFrom,
 };
 use candle_conversation::{SamplingConfig, Sequence, TurnOptions};
 use serde::{Deserialize, Serialize};
 
 use super::builders::turn_projection;
 use super::sealed_fresh_anchors::anchor_chunks;
-use super::sealed_fresh_layout::{compare, piece_chunks, LayoutComparison};
+use super::sealed_fresh_layout::{compare, LayoutComparison};
 use super::sealed_fresh_reseal::{prefix_before, reseal_behind, reseal_led, DumpedPiece};
 use super::{InferenceState, ZendSession};
 use crate::files::records;
@@ -292,7 +293,7 @@ fn is_boundary(chunks: &[ChunkLayout]) -> bool {
 /// policy it is quantized under. [`Layout::Mirror`] reads each piece's policy
 /// off `sealed`, the sealed side's slot; a section it cannot place there takes
 /// the member level.
-fn fresh_pieces(
+pub(super) fn fresh_pieces(
     dump: &PromptDump,
     layout: Layout,
     level: Option<u8>,
@@ -474,14 +475,14 @@ fn selection() -> SelectionState {
 /// one run's, or each cell of a sweep — compares against and transplants from.
 /// Its capture and fork are released when it is dropped.
 pub struct SealedHalf {
-    state: Arc<InferenceState>,
+    pub(super) state: Arc<InferenceState>,
     _conv: Sequence,
     timeline: TimelineId,
     probe: Option<FileRecord>,
-    dump: PromptDump,
+    pub(super) dump: PromptDump,
     members: HashSet<u32>,
-    layout: SlotLayout,
-    user_half: Vec<u32>,
+    pub(super) layout: SlotLayout,
+    pub(super) user_half: Vec<u32>,
     sealed: Vec<u32>,
     sealed_prompt_tokens: usize,
     sealed_finish: String,
@@ -819,6 +820,10 @@ impl SealedHalf {
             )
         }
         .map_err(|e| anyhow::anyhow!("the fresh decode: {e}"))?;
+        // The fresh slot is described for its layout alone.
+        if let Some(f) = &fresh.layout {
+            engine.release_capture(f.capture);
+        }
         let fresh_finish = fresh.finish.map_or("none".into(), |f| format!("{f:?}"));
         let layout = fresh
             .layout

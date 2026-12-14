@@ -72,6 +72,13 @@ pub fn timeline(npc: u64, party: &Party, generation: u32) -> String {
     format!("{}{generation}", generations_of(npc, party))
 }
 
+/// The character a conversation timeline id is one of, when it names a
+/// conversation: `npc-{npc}-talk-…`.
+pub fn npc_of(timeline: &str) -> Option<u64> {
+    let (npc, _) = timeline.strip_prefix("npc-")?.split_once("-talk-")?;
+    npc.parse().ok()
+}
+
 /// The generation a timeline id names, when it is one of this conversation's.
 pub fn generation_of(npc: u64, party: &Party, timeline: &str) -> Option<u32> {
     timeline
@@ -108,6 +115,15 @@ mod tests {
         assert_eq!(generation_of(7, &mira, "npc-8-talk-u_8812-g4"), None);
         assert_eq!(generation_of(7, &mira, "npc-7-talk-npc12-g4"), None);
         assert_eq!(generation_of(7, &mira, "npc-7-day-3"), None);
+    }
+
+    #[test]
+    fn a_conversation_timeline_names_its_character() {
+        assert_eq!(npc_of("npc-7-talk-u_8812-g0"), Some(7));
+        assert_eq!(npc_of(&timeline(12, &Party::Npc(3), 2)), Some(12));
+        assert_eq!(npc_of("npc-7-day-3"), None);
+        assert_eq!(npc_of("npc-x-talk-u_8812-g0"), None);
+        assert_eq!(npc_of("file-7-talk-"), None);
     }
 
     #[test]
