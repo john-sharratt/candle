@@ -173,6 +173,9 @@ impl Scheduler {
         };
         let busy = state.widening.start(decoded);
         let experience = state.experience.clone();
+        // The turn the window's record belongs to: dropped if the turn ends
+        // before the window's phases do.
+        let turn = experience.turn();
         let target = policy.target.timeline;
         let conversation = policy.substrate.clone();
         // Where the reasoning stands as the window is taken: its record's
@@ -198,11 +201,10 @@ impl Scheduler {
                     Ok(w) => {
                         // What the window ranked, pending on the slot until the
                         // turn's seal (`experience_pending`).
-                        experience.push(ExperienceRecord::pending(
-                            span,
-                            &w.choice.ranked,
-                            &reading,
-                        ));
+                        experience.push_in(
+                            turn,
+                            ExperienceRecord::pending(span, &w.choice.ranked, &reading),
+                        );
                         tracing::info!(
                             target: "candle_conversation::provenance",
                             decoded,
