@@ -1054,13 +1054,13 @@ layers:
                 Now write <<n>> more questions, about how the kernels in `<<path>>` are reached and what they rely on: which host code or wrapper launches each, what it reads and writes, which header or helper it depends on, and what has to change with it when its layout or arguments change. Ask nothing you asked above.
             # By description: what a kernel computes, its name asked for.
             - name: identify
-              questions: { per_tokens: 1500, min: 1, max: 6 }
+              questions: { per_tokens: 1000, min: 1, max: 8 }
               prompt: |
                 Now write up to <<n>> questions that name nothing. Each describes a kernel, device function, template, constant or macro `<<path>>` defines by what it computes, what it reads and writes, or the part it plays in a launch, never by its name, and asks what it is called or which one does that. Some ask for two or three names along one path, from the host's launch to the result it hands back. Ask only about what the file defines, and about each only once. Ask nothing you asked above.
             # A layout the device and the host both keep, with no call between
             # them to keep it in step.
             - name: contract
-              questions: { per_tokens: 3000, min: 0, max: 4 }
+              questions: { per_tokens: 2000, min: 0, max: 5 }
               prompt: |
                 Now write up to <<n>> questions about layouts and conventions the kernels in `<<path>>` share with host code they never call: a struct's field order, a tile or block size, a format tag, an alignment, an index order. Each describes the convention without naming it and asks which host-side code must agree with it, and what each side calls it. Ask only about conventions the file itself shows; write none if it shows none. Ask nothing you asked above.
             - name: tasks
@@ -1119,7 +1119,7 @@ layers:
             # the behaviour and not the name asks (docs/calibration_experience.md
             # §5.1).
             - name: identify
-              questions: { per_tokens: 1500, min: 1, max: 6 }
+              questions: { per_tokens: 1000, min: 1, max: 8 }
               prompt: |
                 Now write up to <<n>> questions that name nothing. Each describes a function, type, constant, field or setting `<<path>>` defines by what it does, what it takes and gives back, or the part it plays, never by its name and never quoting it, and asks what it is called or which one does that. Some ask for two or three names along one path, as a developer does who knows what happens but not what it is called: "which function turns a raw header into a row count, and which type does it hand back?". Ask only about things the file defines, and about each only once; write fewer rather than describe something it does not hold. Ask nothing you asked above.
             # "what calls `tier_fits`?", "what breaks if it changes?" — the
@@ -1136,13 +1136,13 @@ layers:
             # by. Never "where is it defined": that would vote against the file
             # that defines it (docs/provenance_selection_v2.md §11).
             - name: calls
-              questions: { per_tokens: 800, min: 0, max: 10 }
+              questions: { per_tokens: 600, min: 0, max: 12 }
               prompt: |
                 Now write up to <<n>> questions about what `<<path>>` uses from elsewhere in the workspace. Each one names, exactly as written there, a function, method, type, macro or constant the file calls or uses that is defined in another file, and asks which files call or use it — "what else calls `x`?", "which modules use `Y`?". Never ask where it is defined. Scope some of them, as above, by the crate or folder it lives in, worded differently each time. Ask only about names the file shows it using, and ask about each only once; if it uses none from elsewhere, write none. Ask nothing you asked above.
             # A path through several files, asked by its steps: the event
             # described, each step's name asked for.
             - name: sequence
-              questions: { per_tokens: 2500, min: 0, max: 3 }
+              questions: { per_tokens: 1500, min: 0, max: 4 }
               prompt: |
                 Now write up to <<n>> questions about what happens, step by step, when something `<<path>>` handles occurs: a request arriving, a buffer filling, a timer firing, a task finishing. Each describes the event and its steps by what they do, not by name, and asks which function here runs, what it hands on, and what runs or wakes next, as far as the file shows: "when a batch is flushed, which call writes it out, and what is woken afterwards?". Ask only about paths the file itself shows; write none if it shows none. Ask nothing you asked above.
             # How it behaves, in one prompt for four kinds of question: states
@@ -1163,7 +1163,7 @@ layers:
             # them, asked from either end: by its name where the file names it,
             # by what it is where it does not, the other side's name asked for.
             - name: contract
-              questions: { per_tokens: 3000, min: 0, max: 4 }
+              questions: { per_tokens: 2000, min: 0, max: 5 }
               prompt: |
                 Now write up to <<n>> questions about conventions `<<path>>` must keep in step with code it never calls: a constant, size, format, layout, tag, ordering, unit or naming that another file, crate or language reads or writes as well. Some name the convention exactly as the file writes it and ask what else relies on it; some describe it without naming it and ask what each side calls it: "which other code must read this record's layout the same way, and what does each side name the field that tells records apart?". Ask only about conventions the file itself shows; write fewer rather than invent one, and none if it shows none. Ask nothing you asked above.
             # What a reader is trying to do with the file, once a file: add a
@@ -1365,7 +1365,7 @@ layers:
             # A rule or term described, its name asked for, in the document's
             # own words.
             - name: identify
-              questions: { per_tokens: 1500, min: 0, max: 4 }
+              questions: { per_tokens: 1200, min: 0, max: 6 }
               prompt: |
                 Now write up to <<n>> questions that name nothing. Each describes a rule, decision, term or procedure `<<path>>` states, by what it requires, forbids or means, and asks what it is called or which one it is, in the document's own terms. Ask only about what the document states, and about each only once. Ask nothing you asked above.
             - name: contrast

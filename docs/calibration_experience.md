@@ -205,7 +205,7 @@ reader's scope. The battery's identity never does.
 | 1 | The run: forced top-1 inclusion; thinking sealed real; tool reads as placements; `rounds:` per prompt, and the prompt name in each calibration record; the records as projection events; the round driver; `DistillMode::ProvenanceOnly` keeping tokens | Each tested alone; a 20-section run end to end on a scratch substrate |
 | 2 | **Pilot:** the ~1,800 sections of the ~700 ingested document files, best question each, on BlackWorld | Cost per round; bytes per unfinished run; records kept per run; `used` share; rounds used per run |
 | 3 | Live proposals (§4) | The light battery |
-| 4 | The genre prompts and profiles (§5.1–§5.3), checked against live questions; one pass recalibrating every unit whose profile or prompts changed, and running their questions | The light battery again |
+| 4 | The genre prompts and profiles (§5.1–§5.3); one pass recalibrating every unit whose profile or prompts changed, and running their questions | The light battery again |
 
 The pilot needs no recalibration: it runs the questions already stored. Questions sealed before
 calibration records carried a prompt name have none, so every pilot run takes the cap of 10; the
@@ -243,10 +243,13 @@ question (§6).
 
 | Genre | Shape | Profiles and budget | Rounds |
 |---|---|---|---|
-| `identify` (new) | Describe a function, type, constant or setting the section defines by what it does or the role it plays, **never naming it**, and ask what it is called or which one does it. Some ask for two or three names along one path. | code and kernels: 1 per 1,500 tokens, ≤6; config ≤6; docs ≤4; tests ≤4 (a behaviour → its test); every other profile its own (§5.3) | 6 |
-| `sequence` (new) | When an event the file handles happens: which step here runs, what it hands on, what runs or wakes next. The steps are described by their roles; the names are asked for. | code: 1 per 2,500 tokens, ≤3 | 10 |
-| `contract` (new, replaces `assumptions`) | A convention the file shares with code it never calls (another language, another crate, an unrelated writer): named where the file names it and the rest asked for, or described and each side's name asked for. | code and kernels: 1 per 3,000 tokens, ≤4 | 10 |
-| `calls` (widened) | Unchanged in shape: what the file uses from elsewhere, and which files call or use it. | code: 1 per 800 tokens, ≤10 (from 1 per 1,000, ≤8) | 10 |
+| `identify` (new) | Describe a function, type, constant or setting the section defines by what it does or the role it plays, **never naming it**, and ask what it is called or which one does it. Some ask for two or three names along one path. | code and kernels: 1 per 1,000 tokens, ≤8; config ≤6; docs 1 per 1,200, ≤6; tests ≤4 (a behaviour → its test); every other profile its own (§5.3) | 6 |
+| `sequence` (new) | When an event the file handles happens: which step here runs, what it hands on, what runs or wakes next. The steps are described by their roles; the names are asked for. | code: 1 per 1,500 tokens, ≤4 | 10 |
+| `contract` (new, replaces `assumptions`) | A convention the file shares with code it never calls (another language, another crate, an unrelated writer): named where the file names it and the rest asked for, or described and each side's name asked for. | code and kernels: 1 per 2,000 tokens, ≤5 | 10 |
+| `calls` (widened) | Unchanged in shape: what the file uses from elsewhere, and which files call or use it. | code: 1 per 600 tokens, ≤12 (from 1 per 1,000, ≤8) | 10 |
+
+The genres with the widest gap get the most: `identify` (a described thing, its name asked)
+and `calls` (a caller naming what it uses) most of all, then `sequence` and `contract`.
 
 The code profile's budgets for these, and for everything else it asks, are set together in
 §5.2, within the 64 a calibration holds. The documents' `implements` widens to 1 per 1,200
@@ -257,9 +260,8 @@ A changed profile owes a new calibration to its own units alone (`calibrate::spe
 Changing the code profile recalibrates every code section, about 170,000 questions, so it is
 done in the same pass as the code sections' runs (§5, step 4).
 
-**Checked against real use first.** Before these prompts are deployed, the genres are counted in
-live Zen Code questions from readers other than the battery's identity, by the same
-classification. A genre that real questions do not ask is not added.
+The genres are deployed on this evidence and the audit's reasoning (§5.2). Their use is read
+afterwards: by the light battery, and by the rounds each prompt's runs need (§2).
 
 ### 5.2 The genre audit
 
@@ -327,13 +329,14 @@ failure means, schema's `purpose` how a definition differs from its neighbours, 
 
 | Kind | Prompts, at most | Total |
 |---|---|---:|
-| Per section | definitions 12 (1 per 800 tokens), identify 6 (1,500), uses 6 (1,500), calls 10 (800), sequence 3 (2,500), behaviour 4 (2,500), messages 4 (3,000), contract 4 (3,000) | 49 |
+| Per section | definitions 12 (1 per 800 tokens), identify 8 (1,000), uses 6 (1,500), calls 12 (600), sequence 4 (1,500), behaviour 4 (2,500), messages 4 (3,000), contract 5 (2,000) | 55 |
 | Per file | tasks 4 (4,000), purpose 4 (4,000) | 8 |
-| Spare | | 7 |
+| Spare | | 1 |
 
-`definitions` (from 1 per 600 tokens, ≤14) and `uses` (from 1 per 800, ≤10) narrow to pay for
-the rest, and `purpose` (from 1 per 3,000, 2 to 6) shares its file with `tasks`. A typical
-section of ~1,150 tokens is asked 10 questions where it was asked 8.
+`definitions` (from 1 per 600 tokens, ≤14) and `uses` (from 1 per 800, ≤10) narrow, and
+`purpose` (from 1 per 3,000, 2 to 6) shares its file with `tasks`. A typical section of ~1,150
+tokens is asked 11 questions where it was asked 8, and a larger one more, the new genres
+growing with it.
 
 **The cost, modelled on BlackWorld's calibrations (2026-12-14).** Each section's count under the
 old and the new rules, with its tokens estimated from its line span. At 14 tokens a line the old
@@ -342,25 +345,23 @@ guidance prompt and are not counted.
 
 | Profile (old → new) | Sections | Old | New | Change |
 |---|---:|---:|---:|---:|
-| code | 13,893 | 174,890 | 221,705 | +27% |
+| code | 13,893 | 174,890 | 254,619 | +46% |
 | tests | 1,513 | 11,132 | 13,695 | +23% |
-| docs | 978 | 8,233 | 11,277 | +37% |
+| docs | 978 | 8,233 | 11,521 | +40% |
 | docs → conversation | 954 | 4,770 | 4,770 | 0% |
-| kernels | 938 | 7,664 | 9,021 | +18% |
+| kernels | 938 | 7,664 | 10,148 | +32% |
 | docs → reference | 312 | 1,567 | 1,571 | 0% |
 | config → schema | 171 | 1,480 | 1,875 | +27% |
 | default → web | 128 | 1,034 | 979 | −5% |
 | config, manifest, data, scripts | 233 | 1,481 | 1,769 | +19% |
-| **All** | **19,120** | **212,251** | **266,662** | **+26%** |
+| **All** | **19,120** | **212,251** | **300,947** | **+42%** |
 
-About a quarter more questions buy the three genres calibration lacked, the gaps the audit
-found, and profiles that fit 1,500 files asked another kind's questions. A question costs its
+About two fifths more questions buy the three genres calibration lacked, more of the callers it
+asked too thinly, the gaps the audit found, and profiles that fit 1,500 files asked another
+kind's questions. A question costs its
 draft line, its thinking decode, its ranking (~1 ms, `calibration_ranking.md` §4) and its
 signature on disk (~23 KB). Live selection reads none (§4), so nothing on the live path grows.
 
-**Checked like §5.1.** Each genre is counted in live Zen Code questions, by the same
-classification, before its prompt is deployed. A genre real questions do not ask is not added,
-and its budget goes back to the genres they do.
 
 ### 5.3 Genres by file type
 
@@ -416,8 +417,7 @@ code, and each is written fewer or none where the file shows none:
 That makes 46, from today's three prompts and 36. Every new profile's caps stay within 64.
 
 Moving a file to a new profile changes its calibration marker, so these files are recalibrated
-in the same pass as §5.1's code profile (§5, step 4). The genre check against live questions
-(§5.1) covers the new profiles' genres as well.
+in the same pass as §5.1's code profile (§5, step 4).
 
 ## 6. Guards
 

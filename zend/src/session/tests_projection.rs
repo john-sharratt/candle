@@ -361,8 +361,8 @@ pub(super) mod projection_schema_tests {
                 &[
                     ("kernels", rule(800, 2, 12), section),
                     ("launches", rule(1200, 1, 8), section),
-                    ("identify", rule(1500, 1, 6), section),
-                    ("contract", rule(3000, 0, 4), section),
+                    ("identify", rule(1000, 1, 8), section),
+                    ("contract", rule(2000, 0, 5), section),
                     ("tasks", rule(4000, 1, 4), file),
                     ("purpose", rule(4000, 1, 4), file),
                 ]
@@ -381,13 +381,13 @@ pub(super) mod projection_schema_tests {
                 "code",
                 &[
                     ("definitions", rule(800, 2, 12), section),
-                    ("identify", rule(1500, 1, 6), section),
+                    ("identify", rule(1000, 1, 8), section),
                     ("uses", rule(1500, 1, 6), section),
-                    ("calls", rule(800, 0, 10), section),
-                    ("sequence", rule(2500, 0, 3), section),
+                    ("calls", rule(600, 0, 12), section),
+                    ("sequence", rule(1500, 0, 4), section),
                     ("behaviour", rule(2500, 0, 4), section),
                     ("messages", rule(3000, 0, 4), section),
-                    ("contract", rule(3000, 0, 4), section),
+                    ("contract", rule(2000, 0, 5), section),
                     ("tasks", rule(4000, 1, 4), file),
                     ("purpose", rule(4000, 1, 4), file),
                 ]
