@@ -65,7 +65,9 @@ thinks, then either:
   recorded.
 - **Saved every round.** Each round's turns seal as any conversation's do. A run between rounds
   is a conversation awaiting its next user turn: nothing new is needed to hold it, resume it, or
-  carry it across a restart, and a run that dies keeps every round it finished.
+  carry it across a restart, and a run that dies keeps every round it finished. Unlike a
+  question set's calibration, a run's timeline is not marked transient: its KV is written cold so
+  a restart between rounds resumes it.
 - **A tool read of a knowledge-base file is a placement.** A `file_read` of a file the knowledge
   base holds is answered by forcing the read section into the next round's projection, not by
   appending its text. It costs no prefill and adds no KV. The pilot (§5) measures it against a
@@ -94,9 +96,10 @@ reprojection inside its thinking. A record holds:
 `used` is the label. Without it a record says only what was similar; with it, what was needed.
 A tool read is the strongest label, because it is a hop the memory missed.
 
-Records are keyed objects, `calibration/experience/{unit}/{question}/{round}/{projection}`,
-under an experience marker `experience|{scheme}|{calibration marker}`. A recalibration owes new
-runs.
+Records are the run's own metadata: the projection's signature is the run timeline's signature
+for that window, and its kind, hits and `used` marks ride as a projection event beside it. They
+survive the distill (§3.1) with the signatures. A run's timeline carries the experience marker
+`experience|{scheme}|{calibration marker}`; a recalibration owes new runs.
 
 A record is kept only if one of its hits was used. A projection that found nothing it used
 teaches nothing, and the bound matters: the gallery holds the records' signatures (§4).
@@ -125,20 +128,29 @@ All owed runs advance **one round at a time, together**:
   draw ever more. Proposals are damped by how many records point to a section (§4), as the
   ranking sinks a page every file's questions hit (`calibration_ranking.md` §3.3).
 
-### 3.1 Retirement
+### 3.1 Distilling a finished run
 
 The substrate grows by the unfinished runs' own turns: the question, thinking and tool calls,
 since knowledge-base reads are placements. That is roughly 1–2k tokens a round, ~12k at most a
-run. When a run finishes:
-1. its records are written;
-2. its timeline is tombstoned;
-3. maintenance reclaims the segments as they go dead.
+run.
 
-Each run retires **as it finishes**, not when the pass ends: no later round reads another run's
-KV, only its records.
+**Thinking is never stripped from a run's tokens.** Every token the run decoded, its reasoning
+included, stays readable, so a run can be debugged after it ends.
+
+When a run finishes, it is **distilled**, not tombstoned. Its KV is dropped, and its signatures,
+projection events (the records) and tokens are kept:
+- `ProvenanceOnly` keeps signatures and projection events but drops the tokens;
+- `TextOnly` keeps the tokens but drops the signatures.
+
+So runs take a third `DistillMode`, `ProvenanceAndText`, which keeps both and drops only the KV
+chunks. The tokens cost 4 bytes each, ~50 KB a run.
+
+Each run is distilled **as it finishes**, not when the pass ends: no later round reads another
+run's KV, only its records. Its KV chunks are reclaimed by ordinary maintenance, as a question
+set's are today.
 
 **Never `compact`.** A full compaction of a live substrate lost every stream on 2026-11-28, and
-its cause is still open. Retirement is tombstones and ordinary maintenance.
+its cause is still open. The distill and maintenance are the path.
 
 A run's turns replicate as any conversation's do. The pilot measures the bytes; a member-local
 scope for runs is built only if they matter.
@@ -180,7 +192,7 @@ reader's scope. The battery's identity never does.
 | Step | Builds | Ends with |
 |---|---|---|
 | 0 | The guards (§6) | A clean contamination check; `seal_prefix` passing |
-| 1 | The run: forced top-1 inclusion; thinking sealed real; tool reads as placements; the 6-round cap; the record writer; the round driver; retirement | Each tested alone; a 20-section run end to end on a scratch substrate |
+| 1 | The run: forced top-1 inclusion; thinking sealed real; tool reads as placements; the 6-round cap; the records as projection events; the round driver; `DistillMode::ProvenanceAndText` | Each tested alone; a 20-section run end to end on a scratch substrate |
 | 2 | **Pilot:** the ~1,800 sections of the ~700 ingested document files, best question each, on BlackWorld | Cost per round; bytes per unfinished run; records kept per run; `used` share |
 | 3 | Live proposals (§4) | The light battery |
 | 4 | Widen: code sections; then the document prompts (§5.1) | The light battery again |
