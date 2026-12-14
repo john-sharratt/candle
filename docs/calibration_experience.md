@@ -61,8 +61,17 @@ thinks, then either:
 - **Thinking is kept for the whole run.** Every turn of a calibration run seals its thinking as
   real KV, never stripped, so each round reasons with all of its own earlier reasoning in
   context, as a single live turn with tool calls does.
-- **At most 6 rounds.** A run that has not started its response by then stops, keeping what it
-  recorded.
+- **A round cap per prompt.** A run that has not started its response by its cap stops, keeping
+  what it recorded. Each prompt of a `calibrate:` block declares `rounds:`, 6 when it declares
+  none:
+  - **10** for the prompts whose answers lie hops away: the documents' `architecture`,
+    `mechanisms` and `flows`, and the code's `uses`, `calls` and `assumptions`;
+  - **6** for the rest, whose answers are in or beside the section: `definitions`, `concepts`,
+    `settings` and the like.
+
+  So a calibration record carries, per question, the name of the prompt that wrote it, written at
+  the seal. A run's round count is a run rule, not a drafting one: it is in the experience marker,
+  not the calibration marker, so changing a cap owes new runs and no redrafting.
 - **Saved every round.** Each round's turns seal as any conversation's do. A run between rounds
   is a conversation awaiting its next user turn: nothing new is needed to hold it, resume it, or
   carry it across a restart, and a run that dies keeps every round it finished. Unlike a
@@ -99,7 +108,8 @@ A tool read is the strongest label, because it is a hop the memory missed.
 Records are the run's own metadata: the projection's signature is the run timeline's signature
 for that window, and its kind, hits and `used` marks ride as a projection event beside it. They
 survive the distill (§3.1) with the signatures. A run's timeline carries the experience marker
-`experience|{scheme}|{calibration marker}`; a recalibration owes new runs.
+`experience|{scheme}|{round cap}|{calibration marker}`; a recalibration or a changed cap owes new
+runs.
 
 A record is kept only if one of its hits was used. A projection that found nothing it used
 teaches nothing, and the bound matters: the gallery holds the records' signatures (§4).
@@ -191,12 +201,19 @@ reader's scope. The battery's identity never does.
 | Step | Builds | Ends with |
 |---|---|---|
 | 0 | The guards (§6) | A clean contamination check; `seal_prefix` passing |
-| 1 | The run: forced top-1 inclusion; thinking sealed real; tool reads as placements; the 6-round cap; the records as projection events; the round driver; `DistillMode::ProvenanceOnly` keeping tokens | Each tested alone; a 20-section run end to end on a scratch substrate |
-| 2 | **Pilot:** the ~1,800 sections of the ~700 ingested document files, best question each, on BlackWorld | Cost per round; bytes per unfinished run; records kept per run; `used` share |
+| 1 | The run: forced top-1 inclusion; thinking sealed real; tool reads as placements; `rounds:` per prompt, and the prompt name in each calibration record; the records as projection events; the round driver; `DistillMode::ProvenanceOnly` keeping tokens | Each tested alone; a 20-section run end to end on a scratch substrate |
+| 2 | **Pilot:** the ~1,800 sections of the ~700 ingested document files, best question each, on BlackWorld | Cost per round; bytes per unfinished run; records kept per run; `used` share; rounds used per run |
 | 3 | Live proposals (§4) | The light battery |
 | 4 | Widen: code sections; then the document prompts (§5.1) | The light battery again |
 
-The pilot needs no recalibration: it runs the questions already stored.
+The pilot needs no recalibration: it runs the questions already stored. Questions sealed before
+calibration records carried a prompt name have none, so every pilot run takes the cap of 10; the
+caps by prompt apply to every question drafted after.
+
+**The caps are checked by measurement.** The pilot's rounds-used spread tests the cap of 10.
+Once questions carry their prompt name, the same spread is read by prompt:
+- a prompt where more than a fifth of runs stop at the cap is capped too low and is raised;
+- one where almost no run passes round 4 comes down.
 
 **The measure is the light battery** (C1, one run): against 12-14's 36.7% recall and 65.0% placed
 at the first answer token, a target of 75% placed, with recall read beside it. Its telemetry says
