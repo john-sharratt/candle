@@ -65,6 +65,7 @@ use super::sections::{compose, grammar, split};
 use super::spec::CalibrateSpec;
 use super::stage::{self, Stage};
 use super::thinking::{exemplar, thinking_of};
+use super::thinking_opener::{ThinkingOpener, THINK_OPEN};
 use super::tuning::{DRAFT_WIDTH, FILES_IN_FLIGHT, THINKING_WIDTH};
 use crate::files::records;
 use crate::ingest_backlog::{self, Work};
@@ -712,6 +713,7 @@ fn thoughts(
     asked_for: &[String],
 ) -> anyhow::Result<Vec<String>> {
     let n = asked_for.len();
+    let think = engine.tokenizer().token_to_id(THINK_OPEN);
     let mut asked: Vec<Option<Sequence>> = Vec::with_capacity(n);
     let mut timelines: Vec<TimelineId> = Vec::with_capacity(n);
     let mut places: Vec<Option<Permit<'static>>> = Vec::with_capacity(n);
@@ -730,10 +732,20 @@ fn thoughts(
                 asked.push(Some(conv));
                 timelines.push(timeline);
                 places.push(Some(place));
+                // The turn opens inside its reasoning block, the tag written as
+                // its prefill, so the reply keeps the tag its thinking is read
+                // by however the tokenizer flags it (`thinking_opener`).
+                let opener = think
+                    .and_then(|id| ThinkingOpener::of(&frame.thinking, id))
+                    .ok_or_else(|| {
+                        anyhow::anyhow!("the thinking dial starts no tree at `<think>`")
+                    })?;
                 let options = TurnOptions {
                     max_tokens: Some(spec.think),
                     selection: frame_selection(),
-                    triggers: Arc::clone(&frame.thinking),
+                    assistant_prefill: Some(opener.prefill),
+                    turn_grammar: Some(opener.grammar),
+                    triggers: opener.triggers,
                     tags: vec![TAG.to_string()],
                     ..Default::default()
                 };

@@ -46,6 +46,7 @@ pub mod sections;
 pub mod spec;
 pub mod stage;
 pub mod thinking;
+pub mod thinking_opener;
 pub mod tuning;
 pub mod wake;
 
