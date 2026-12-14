@@ -47,6 +47,42 @@ reasoning finds and uses is kept as **experience** that live reprojections draw 
 
 **One change from production.** A section's question is asked as a normal conversation under
 the production projection, with that section **forced in at top-1** of the first reading's order.
+
+**What top-1 means, and only at the opening.** The range is held in relevance order with the
+strongest section at the top, the seat beside the question and nearest the decoded tokens
+(`placed_section_layout.md` §3.2). The run's section is its **lead**:
+- **Placed.** At the question's first reading the lead is added to the three phases' choice
+  (`choose_first_reading_files`), ahead of everything chosen. A full range makes room from its
+  far end, as any entry does.
+- **At the top.** After the first reading's rates seed the hit momentum
+  (`Substrate::files_read_first`), the lead takes the highest momentum there, above every
+  rated section's. The opening, ordered whole by momentum, puts it beside the question. The
+  sections the three phases chose fill the rest of the range in their own order, the gaps
+  around it included.
+- **Ordinary from then on.** It is neither pinned nor mandatory:
+  - `FilesPin::Only` keeps its sections for good;
+  - a mandatory section cannot be pushed out of a full range.
+
+  The lead is held by neither. The opening is not locked, so the first decode steps reorder it
+  by the momentum the decode gives it, a quarter of the way toward its rate each step:
+  - read hard, it locks where it stands;
+  - read less, it unlocks and sinks;
+  - under a quarter of an even share for 64 consecutive steps, it leaves the range
+    (`FilesSet::evict`), as any placed section does.
+
+**Only the question's turn is read first.** A turn is read twice, and its knowledge base chosen,
+only when a new user message opens it (`first_reading::rereads`). A tool result's turn has no
+question pending and is read once, so every round after the first is an ordinary turn under
+ordinary reprojection:
+- the momentum, the locks and the evictions carry on from the round before;
+- reasoning windows widen the knowledge base;
+- step admission brings resident sections in.
+
+The zend tool loop already works this way: only its first iteration clears the set
+(`stream_turn`, `start_iteration == 0`). The lead gets no help after the opening. Once it has
+left, it stays out until a next question, which a run never has, the same as any evicted
+section.
+
 Everything else runs as it does live:
 - the first reading's three phases;
 - the reprojections and the reasoning windows;
@@ -207,7 +243,7 @@ recalibrated once, under the new profiles, with its questions carrying their pro
 | Step | Builds | Ends with |
 |---|---|---|
 | 0 | The guards (§6) | A clean contamination check; `seal_prefix` passing |
-| 1 | **All the code, then one test run.** The run: forced top-1 inclusion; thinking sealed real; tool reads as placements; `rounds:` per prompt; the prompt name in each calibration record; the records as projection events; the round driver; `DistillMode::ProvenanceOnly` keeping tokens. Live proposals (§4). | Each part tested alone; a 20-section run end to end on a scratch substrate |
+| 1 | **All the code, then one test run.** The run: the lead section at the opening (§2: placed ahead of the choice, highest momentum, then ordinary), tested to open beside the question and to leave on the ordinary bar; thinking sealed real; tool reads as placements; `rounds:` per prompt; the prompt name in each calibration record; the records as projection events; the round driver; `DistillMode::ProvenanceOnly` keeping tokens. Live proposals (§4). | Each part tested alone; a 20-section run end to end on a scratch substrate |
 | 2 | **Deploy** the build with the genre prompts. Every unit whose profile or prompts changed is recalibrated, and each recalibrated section's best questions run as its experience. | Cost per round; bytes per unfinished run; records kept per run; `used` share; rounds used, by prompt |
 | 3 | **The test run:** the light battery | Placement and recall against 12-14 |
 
