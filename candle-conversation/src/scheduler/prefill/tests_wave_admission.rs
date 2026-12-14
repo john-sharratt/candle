@@ -42,6 +42,7 @@ pub(super) mod wave_chunk_tests {
                 prefill_assistant_text: String::new(),
                 event_tx,
                 max_decode_tokens: 0,
+                end_at_answer: false,
                 sampling: SamplingConfig::compression(),
                 submitted_at: Instant::now(),
                 reprojection: None,

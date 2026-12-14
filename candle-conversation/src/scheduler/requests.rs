@@ -210,6 +210,9 @@ pub(crate) enum SchedulerRequest {
         /// tail (RULER eval, summarisation).
         post_decode_tokens: TokenBuffer,
         max_decode_tokens: usize,
+        /// End the decode where its answer begins — see
+        /// [`crate::TurnOptions::end_at_answer`].
+        end_at_answer: bool,
         sampling: SamplingConfig,
         event_tx: Sender<TurnEvent>,
         /// Optional continuous-re-projection policy.  When `Some`, the

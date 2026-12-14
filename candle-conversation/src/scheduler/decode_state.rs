@@ -40,6 +40,10 @@ pub(super) struct DecodeState {
     pub(super) generated_tokens: TokenBuffer,
     /// Maximum tokens to generate.
     pub(super) max_tokens: usize,
+    /// End the turn where its answer begins (`decode::answer_end`): a
+    /// calibration run decodes its reasoning and tool calls and never the
+    /// response.
+    pub(super) end_at_answer: bool,
     /// Sampling configuration for this turn.
     pub(super) sampling_config: SamplingConfig,
     /// What the scheduler does in `cleanup_finished` — see [`SealAction`].

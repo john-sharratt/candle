@@ -485,6 +485,7 @@ impl Scheduler {
                     prefill_assistant_text: String::new(),
                     event_tx: case_tx,
                     max_decode_tokens: 0,
+                    end_at_answer: false,
                     sampling,
                     submitted_at: Instant::now(),
                     reprojection: None,

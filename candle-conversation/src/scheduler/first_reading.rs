@@ -88,6 +88,7 @@ fn resubmission(work: PrefillWork, parent: SequenceId) -> Option<SchedulerReques
         prefill_assistant_text: work.prefill_assistant_text,
         post_decode_tokens: work.post_decode_tokens,
         max_decode_tokens: work.max_decode_tokens,
+        end_at_answer: work.end_at_answer,
         sampling: work.sampling,
         event_tx: work.event_tx,
         reprojection: work.reprojection,

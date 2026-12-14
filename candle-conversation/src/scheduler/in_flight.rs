@@ -231,6 +231,9 @@ pub(in super::super) struct PrefillWork {
     pub(in super::super) prefill_assistant_text: String,
     pub(in super::super) event_tx: Sender<TurnEvent>,
     pub(in super::super) max_decode_tokens: usize,
+    /// End the decode where its answer begins — see
+    /// [`DecodeState::end_at_answer`].
+    pub(in super::super) end_at_answer: bool,
     pub(in super::super) sampling: SamplingConfig,
     pub(in super::super) submitted_at: Instant,
     /// Carried through prefill so it can be installed onto `DecodeState`

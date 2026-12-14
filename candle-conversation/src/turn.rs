@@ -54,6 +54,13 @@ pub struct TurnOptions {
     /// Max tokens to generate. `None` = conversation default.
     pub max_tokens: Option<usize>,
 
+    /// End the decode where its answer begins: past the think block's close,
+    /// with no tool call opened (`scheduler::decode::answer_end`). A
+    /// calibration run's turns (`docs/calibration_experience.md` §2) decode
+    /// their reasoning and their tool calls and never the response. `false` =
+    /// decode the answer.
+    pub end_at_answer: bool,
+
     /// Sampling configuration override for this turn.
     /// `None` = use conversation default.
     pub sampling: Option<SamplingConfig>,

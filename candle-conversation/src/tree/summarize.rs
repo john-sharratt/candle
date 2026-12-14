@@ -268,6 +268,7 @@ impl SummarizationTask {
                 prefill_assistant_text: String::new(),
                 post_decode_tokens: TokenBuffer::new(),
                 max_decode_tokens: config.summarization_max_tokens as usize,
+                end_at_answer: false,
                 sampling: summarization_sampling,
                 event_tx,
                 reprojection: None,

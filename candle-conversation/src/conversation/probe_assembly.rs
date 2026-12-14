@@ -313,6 +313,7 @@ impl ProbeCtx {
                 prefill_assistant_text: String::new(),
                 post_decode_tokens: TokenBuffer::new(),
                 max_decode_tokens: decode,
+                end_at_answer: false,
                 sampling: SamplingConfig::argmax(),
                 event_tx,
                 reprojection: None,

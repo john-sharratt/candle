@@ -41,6 +41,7 @@ use candle_transformers::models::expert_lre::{is_expert_stall, PipelineStats, Pr
 use candle_transformers::models::held_tensor::hold_rows;
 use candle_transformers::models::speculative_choice::AcceptWalk;
 
+pub(crate) mod answer_end;
 mod commit;
 mod decode_step;
 #[cfg(test)]
