@@ -42,6 +42,17 @@ impl Momentum {
     pub fn score(&self, key: SectionKey) -> Option<f32> {
         self.score.get(&key).copied()
     }
+
+    /// The highest momentum any section holds; `None` when none is rated.
+    pub fn highest(&self) -> Option<f32> {
+        self.score.values().copied().max_by(f32::total_cmp)
+    }
+
+    /// Set `key`'s momentum to `score`, as if it had been rated so: the next
+    /// step folds into it as into any other.
+    pub fn seat(&mut self, key: SectionKey, score: f32) {
+        self.score.insert(key, score);
+    }
 }
 
 #[cfg(test)]
@@ -63,5 +74,19 @@ mod tests {
         m.observe([(a, 1000.0)]);
         assert_eq!(m.score(a), Some(700.0));
         assert_eq!(m.score(b), Some(100.0), "unrated, it keeps its momentum");
+    }
+
+    /// **A seated momentum folds as a rated one does**; the highest is the
+    /// largest held, none before any is.
+    #[test]
+    fn a_seated_momentum_folds_as_a_rated_one() {
+        let (a, b) = (SectionKey(1), SectionKey(2));
+        let mut m = Momentum::default();
+        assert_eq!(m.highest(), None);
+        m.observe([(a, 300.0)]);
+        m.seat(b, 400.0);
+        assert_eq!(m.highest(), Some(400.0));
+        m.observe([(b, 0.0)]);
+        assert_eq!(m.score(b), Some(300.0));
     }
 }

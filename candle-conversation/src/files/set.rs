@@ -27,6 +27,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use super::key::{FileKey, SectionKey};
+use super::lead::{seat_score, Lead};
 use super::scope::{
     relock, shares, Bars, Candidate, Momentum, RangeScope, StepChange, REORDER_SHARE,
 };
@@ -91,6 +92,12 @@ pub struct FilesSet {
     /// phases ([`Self::choose`]): they stand until the next question, and no
     /// scan feeds the set meanwhile. Cleared by a new question.
     pub chosen: bool,
+    /// A calibration run's lead section while it is held
+    /// (`docs/calibration_experience.md` §2): first in the first reading's
+    /// choice, seated at the top of the hit momentum, locked beside the
+    /// question and never counted toward eviction, until
+    /// [`Self::release_lead`] makes it an ordinary section.
+    pub lead: Option<Lead>,
 }
 
 /// The momentum the first of a chosen set's sections stands at: the top of
@@ -127,6 +134,15 @@ impl FilesSet {
     /// down, the rest of the set gone, and no scan feeds it until the next
     /// question (`docs/provenance_selection_v2.md` §8).
     pub fn choose(&mut self, sections: &[(SectionKey, FileKey, GroupId)]) {
+        // A held lead goes first (`super::lead`).
+        let led;
+        let sections = match self.lead {
+            Some(lead) => {
+                led = lead.ahead_of(sections);
+                led.as_slice()
+            }
+            None => sections,
+        };
         let n = sections.len().max(1) as f32;
         self.members = Arc::new(
             sections
@@ -200,13 +216,14 @@ impl FilesSet {
     }
 
     /// `sections` leave the range, each leaving a hole, and stay out until
-    /// the next question; whether any left.
+    /// the next question; whether any left. A held lead does not leave.
     pub fn evict(&mut self, sections: &[SectionKey]) -> bool {
+        let held = self.held_lead();
         let Some(scope) = self.scope.as_mut() else {
             return false;
         };
         let mut any = false;
-        for &s in sections {
+        for &s in sections.iter().filter(|&&s| Some(s) != held) {
             if scope.leave(s) {
                 self.evicted.insert(s);
                 any = true;
@@ -244,7 +261,44 @@ impl FilesSet {
     /// and holding half the share they locked at, none while the range is not
     /// `engaged`.
     pub fn relock(&mut self, engaged: bool) {
-        self.locked = relock(&self.locked, &self.placed_momenta(), engaged);
+        let momenta = self.placed_momenta();
+        self.locked = relock(&self.locked, &momenta, engaged);
+        // A held lead is locked wherever the momenta leave it, at its share.
+        if let Some(lead) = self.lead.filter(|l| self.places(l.section)) {
+            let share = shares(&momenta).get(&lead.section).copied().unwrap_or(0.0);
+            self.locked.insert(lead.section, share);
+        }
+    }
+
+    /// Lead with `lead` (`super::lead`): the next first reading puts it first
+    /// and seats it at the top, and it is held until [`Self::release_lead`].
+    pub fn set_lead(&mut self, lead: Lead) {
+        self.lead = Some(lead);
+    }
+
+    /// Seat the held lead above the highest hit momentum the first reading
+    /// rated, so the opening orders it beside the question.
+    pub fn seat_lead(&mut self) {
+        if let Some(lead) = self.lead {
+            let score = seat_score(self.hits.highest());
+            self.hits.seat(lead.section, score);
+        }
+    }
+
+    /// The held lead's section, if one is held.
+    pub fn held_lead(&self) -> Option<SectionKey> {
+        self.lead.map(|l| l.section)
+    }
+
+    /// Release the held lead to the range's ordinary order: from now on it is
+    /// reordered, unlocked and evicted as any section is. Whether one was held.
+    pub fn release_lead(&mut self) -> bool {
+        let held = self.lead.take();
+        if let Some(lead) = held {
+            // Its lock was the hold's: the next relock decides it afresh.
+            self.locked.remove(&lead.section);
+        }
+        held.is_some()
     }
 
     /// The share of the range's attention the weakest locked section holds —
@@ -403,6 +457,46 @@ mod tests {
             kind: kind(1),
             file: FileKey(file),
         }
+    }
+
+    /// **A held lead is first, on top, locked and kept; released, it is an
+    /// ordinary section** (`docs/calibration_experience.md` §2).
+    #[test]
+    fn a_held_lead_is_first_on_top_locked_and_kept_until_released() {
+        let (lead_key, a, b) = (SectionKey(7), SectionKey(1), SectionKey(2));
+        let lead = Lead {
+            section: lead_key,
+            file: FileKey(70),
+            kind: kind(1),
+        };
+        let mut set = FilesSet::default();
+        set.set_lead(lead);
+        // First in the choice, though the three phases ranked it nowhere.
+        set.choose(&[(a, FileKey(10), kind(1)), (b, FileKey(20), kind(1))]);
+        assert_eq!(set.ranked(kind(1))[0].0, lead_key);
+        // Seated one above the highest the first reading rated.
+        set.observe_hits(&HashMap::from([(a, 900.0), (b, 300.0)]));
+        set.seat_lead();
+        assert_eq!(set.order_score(lead_key), Some(901.0));
+        // Placed, it is locked whatever the momenta's nucleus says.
+        let mut scope = RangeScope::new(1_000);
+        for k in [lead_key, a, b] {
+            scope.enter(k, 10, false);
+        }
+        set.set_scope(scope);
+        set.relock(false);
+        assert!(set.locked.contains_key(&lead_key));
+        // An eviction cannot take it while it is held…
+        assert!(!set.evict(&[lead_key]));
+        assert!(set.places(lead_key));
+        // …and once released it is an ordinary section.
+        assert!(set.release_lead());
+        assert!(!set.release_lead(), "released once");
+        assert_eq!(set.held_lead(), None);
+        set.relock(false);
+        assert!(!set.locked.contains_key(&lead_key));
+        assert!(set.evict(&[lead_key]));
+        assert!(!set.places(lead_key));
     }
 
     /// **A chosen set ranks in the order chosen and stands until the next

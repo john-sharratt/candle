@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::Substrate;
 use crate::files::scope::{Candidate, RangeScope};
-use crate::files::{FileKey, FilesPin, FilesSet, MandatoryFiles, SectionKey};
+use crate::files::{FileKey, FilesPin, FilesSet, Lead, MandatoryFiles, SectionKey};
 use crate::projection::{GroupId, TimelineId};
 
 impl Substrate {
@@ -53,8 +53,26 @@ impl Substrate {
     /// §3.2). Empty `rates` change nothing.
     pub fn files_read_first(&mut self, target: TimelineId, rates: &HashMap<SectionKey, f32>) {
         if let Some(set) = self.files_sets.get_mut(&target) {
-            Arc::make_mut(set).observe_hits(rates);
+            let set = Arc::make_mut(set);
+            set.observe_hits(rates);
+            // A held lead stands above every section the reading rated.
+            set.seat_lead();
         }
+    }
+
+    /// `target`'s next question leads with `lead` (`files::lead`): placed
+    /// first by its first reading, seated beside the question and held until
+    /// [`Self::files_release_lead`].
+    pub fn files_lead(&mut self, target: TimelineId, lead: Lead) {
+        Arc::make_mut(self.files_sets.entry(target).or_default()).set_lead(lead);
+    }
+
+    /// Release `target`'s held lead to the range's ordinary order; whether one
+    /// was held.
+    pub fn files_release_lead(&mut self, target: TimelineId) -> bool {
+        self.files_sets
+            .get_mut(&target)
+            .is_some_and(|set| set.lead.is_some() && Arc::make_mut(set).release_lead())
     }
 
     /// A step of `target`'s range. When `placed_read` — the step counted the

@@ -163,15 +163,23 @@ gallery's ~0.23 KB a token): ~45 GB, more than the content gallery itself. At th
 points it is about a dozen a run.
 
 A record holds:
-- **kind**: `thinking` for the round's opening and its reasoning windows, `tool_call` for the
-  window that ends in the call;
-- **signature** of the projection's window, as the gallery stores any turn's;
+- **kind**: `thinking` for the round's opening and its reasoning windows; `tool_call` for the
+  last reasoning window of a turn that ends in a tool call. Every turn's reasoning has a window
+  at 64 decoded tokens, so a round that calls a tool records its call without a three-phase
+  launch of its own at the call;
+- **window**: the token span of the turn the window read — the question's last 64 tokens for
+  the first reading, the 64 decoded tokens before a reasoning window. The record's signature is
+  the turn's own for that span (`WideQSig`, every token signed as any turn's is), so no
+  signature is stored twice;
 - **hits**: the top N = 16 sections the three phases ranked there, each with its phase-3 score;
-- **used**, per hit: whether the reasoning went on to use it. A hit is used when, before the
-  next projection, any of these happens:
-  - attention reads the placed section above the step-admission threshold;
-  - a tool opens it;
-  - the next projection holds it through its cut.
+- **used**, per hit: whether the reasoning went on to use it, marked by the scheduler while the
+  record is pending, until the turn's decode ends. A hit is used when any of these happens:
+  - a decode step reads the placed section at or over the step's entry bar (`files::scope`);
+  - a tool's read of a knowledge-base file places it;
+  - a reprojection after the record finds it placed in the range.
+
+  A record is finished at the turn's decode end and rides the turn's last projection event
+  (`ProjectionEvent::experience`), which the turn's events persist with it.
 
 `used` is the label. Without it a record says only what was similar; with it, what was needed.
 A tool read is the strongest label, because it is a hop the memory missed.

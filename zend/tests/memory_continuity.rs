@@ -1583,9 +1583,11 @@ fn restart_invariants() {
 
         // **D6 — a distilled conversation is unresumable.** ProvenanceOnly
         // KEEPS the `StreamDecl` (the turn still counts — it is retrievable by
-        // signature) and sheds tokens + K/V at compaction, so what remains is
-        // a provenance exemplar, not a conversation. The resume must come up
-        // with no CONTENT rather than a half-conversation.
+        // signature) and its tokens (it reads back as text), and sheds its K/V
+        // at compaction, and its recurrent state at the distill itself
+        // (`retire_snapshot_stream`): what remains is a provenance exemplar,
+        // not a conversation. The resume must come up with no state rather
+        // than a half-conversation.
         scenario("D6", "a distilled conversation is unresumable");
         {
             use candle_conversation::projection::TurnIndex;
@@ -1597,14 +1599,13 @@ fn restart_invariants() {
                  {tokens} tokens, {text} chars",
                 r.turn_count(distilled_tl),
             );
-            // TOKENS are the resumability test — no tokens means no replay and
-            // no re-prefill. The decl (and the text riding it) is KEPT by the
-            // ProvenanceOnly spec: the turn stays retrievable by signature.
-            assert_eq!(
-                tokens, 0,
-                "D6: a ProvenanceOnly-distilled turn still carries its token \
-                 stream after compaction — the distillation did not shed, and \
-                 the conversation is still resumable"
+            // The tokens are KEPT by the ProvenanceOnly spec, so the turn reads
+            // back as text (`docs/calibration_experience.md` §3.1); the resume
+            // below is what proves it is no conversation any more.
+            assert!(
+                tokens > 0,
+                "D6: a ProvenanceOnly-distilled turn lost its token stream at \
+                 compaction — it can no longer be read back"
             );
         }
         let distilled = base.fork_resuming(distilled_tl).expect("fork survives");

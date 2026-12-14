@@ -151,10 +151,12 @@ pub(super) fn qwen4_35b_a3b_uncensored() -> ModelSpec {
         tokenizer_rev: TOKENIZER_REV.into(),
         tokenizer_file: TOKENIZER_FILE.into(),
         default_system_prompt: PROMPT.into(),
-        // Ignored by the Qwen4Exp arm (`load_arch` takes `let _ = max_seq`): the
-        // KV window budget is derived from the config per attention layer. Set to
-        // the released context length for the presets that do read it.
-        max_seq_len: 262_144,
+        // The release's native context, `qwen4exp.context_length` in its GGUF
+        // (`docs/qwen4_35b_a3b.md`, Geometry). The Qwen4Exp arm takes its RoPE
+        // schedule from that metadata (`qwen4exp::rope`) and ignores this field
+        // (`load_arch` takes `let _ = max_seq`); it is stated for the readers
+        // that ask a spec its context.
+        max_seq_len: 1_048_576,
         rope: RopePreset::Lineage,
         default_sampling: SamplingConfig::for_gguf_architecture("qwen2moe"),
         supports_thinking: true,
@@ -224,7 +226,10 @@ mod tests {
             "the trunk's own repo publishes its draft head, at the trunk's commit"
         );
 
+        assert_eq!(base.max_seq_len, 1_048_576, "the release's native context");
+
         let style = qwen4_35b_a3b_styletune();
+        assert_eq!(style.max_seq_len, base.max_seq_len);
         // StyleTune is the base trunk: same repo/rev/file, and the same head.
         assert_eq!(style.model_repo, base.model_repo);
         assert_eq!(style.model_rev, base.model_rev);

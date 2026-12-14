@@ -643,6 +643,12 @@ fn calibrate_section(
         Substrate::CALIBRATION_QUESTIONS_KEY.to_string(),
         calibration_questions_value(&found),
     );
+    // The prompt that wrote each, in the same order: a run's round cap is
+    // read by it (`docs/calibration_experience.md` §2).
+    meta.insert(
+        Substrate::CALIBRATION_PROMPTS_KEY.to_string(),
+        calibration_questions_value(&drafted.prompts),
+    );
     stage::at(Stage::Seal, &unit.subject);
     seal_framed(
         engine,
@@ -801,6 +807,9 @@ fn framed_fork(
 /// that wrote no question is reported by.
 pub(super) struct Drafted {
     pub questions: Vec<String>,
+    /// The prompt that wrote each of [`Self::questions`], in the same order;
+    /// empty names for an answer that carried no headings.
+    pub prompts: Vec<String>,
     pub wanted: usize,
     /// The required parts that kept no question ([`empty_parts`]); for an
     /// answer with no headings, `all` when it kept under the parts' minimums
@@ -918,6 +927,7 @@ pub(super) fn draft(
         let names: Vec<&str> = asks.iter().map(|a| a.name.as_str()).collect();
         let mut seen: HashSet<String> = HashSet::new();
         let mut kept: Vec<String> = Vec::new();
+        let mut prompts: Vec<String> = Vec::new();
         let empty: Vec<String> = match split(&answer, &names) {
             Some(bodies) => {
                 let mut parts: Vec<(&str, usize, usize)> = Vec::with_capacity(asks.len());
@@ -929,6 +939,7 @@ pub(super) fn draft(
                             .filter(|q| seen.insert(q.to_lowercase())),
                     );
                     let got = kept.len() - before;
+                    prompts.extend(std::iter::repeat_n(ask.name.clone(), got));
                     // An optional part is told to stop short rather than
                     // pad, so writing few is its answer, not a failure.
                     if ask.questions.min > 0 {
@@ -947,6 +958,7 @@ pub(super) fn draft(
                     .filter(|q| seen.insert(q.to_lowercase()))
                     .collect();
                 short_of(subject, "all", total, kept.len(), &answer);
+                prompts = vec![String::new(); kept.len()];
                 let least: usize = asks.iter().map(|a| a.questions.min).sum();
                 if kept.len() < least {
                     vec!["all".to_string()]
@@ -957,6 +969,7 @@ pub(super) fn draft(
         };
         Ok(Drafted {
             questions: kept,
+            prompts,
             wanted: total,
             empty,
             last_answer: answer,
@@ -1056,6 +1069,7 @@ mod tests {
                         max: 4,
                     },
                     per: AskScope::Section,
+                    rounds: None,
                     prompt: "ask <<n>>".into(),
                 }],
             })
@@ -1173,6 +1187,7 @@ mod tests {
                     max: 4,
                 },
                 per: AskScope::File,
+                rounds: None,
                 prompt: "ask <<n>>".into(),
             }],
         })
@@ -1198,6 +1213,7 @@ mod tests {
                     max,
                 },
                 per,
+                rounds: None,
                 prompt: "x".into(),
             })
             .unwrap()

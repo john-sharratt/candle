@@ -125,6 +125,7 @@ pub(super) mod projection_schema_tests {
     #[test]
     fn embedded_schema_reserves_the_placed_sections_ranges() {
         use candle_conversation::projection::{RangeFill, ReservedRange, SystemPromptItem};
+        use candle_conversation::provenance::three_phase::formulas::BUDGET;
         let builder = build_projection_builder(Path::new("demo-project"));
         let range = |name: &str| {
             builder
@@ -159,12 +160,14 @@ pub(super) mod projection_schema_tests {
         assert_eq!(
             range("files"),
             Some(ReservedRange {
-                tokens: 114_688,
-                small_context: 114_688,
+                tokens: 360_448,
+                small_context: 360_448,
                 fill: RangeFill::Top,
                 most: None,
             })
         );
+        // The three phases place into what the seed's half leaves of the range.
+        assert_eq!(range("files").map(|r| r.tokens / 2), Some(BUDGET));
     }
 
     /// The embedded schema carries the working set (`docs/zend_working_set.md`)
@@ -393,6 +396,30 @@ pub(super) mod projection_schema_tests {
                 ]
             )
         );
+        // A run is given 10 rounds where its answer lies hops away, 6 where
+        // it is in or beside the section (docs/calibration_experience.md §2).
+        let rounds = |subject: &str, prompt: &str| calibrate.rounds_for(subject, prompt);
+        let code_file = "candle/zend/src/calibrate/run.rs";
+        for hops in [
+            "uses",
+            "calls",
+            "sequence",
+            "behaviour",
+            "contract",
+            "tasks",
+        ] {
+            assert_eq!(rounds(code_file, hops), 10, "{hops}");
+        }
+        for near in ["definitions", "identify", "messages", "purpose"] {
+            assert_eq!(rounds(code_file, near), 6, "{near}");
+        }
+        let kernel = "candle/candle-kernels/src/paged-decode/paged_decode.cu";
+        assert_eq!(rounds(kernel, "launches"), 10);
+        assert_eq!(rounds(kernel, "identify"), 6);
+        let doc = "candle/docs/unbounded_agents.md";
+        assert_eq!(rounds(doc, "architecture"), 10);
+        assert_eq!(rounds(doc, "implements"), 10);
+        assert_eq!(rounds(doc, "concepts"), 6);
         for code in [
             "battle-cities/web/src/App.vue",
             "candle/zenj/kb/gen_kb.pl",
@@ -453,12 +480,12 @@ pub(super) mod projection_schema_tests {
             .expect("the dialogue declares a working set");
         assert_eq!(ws.beta, 0.2);
         assert_eq!(ws.min_momentum, 100.0);
-        // The reserve fits Flash-Next's trained window, and the slot's room
+        // The reserve fits the model's trained window, and the slot's room
         // is shared out by kind as the fill's caps, the shares making the
         // whole room (`docs/hit_driven_projection.md` §4, §7.2 step 4).
         assert_eq!(ws.reserve_tokens, 16_384);
-        assert_eq!(ws.slot_window(262_144).window, 262_144);
-        let caps = ws.fill_shares.caps(233_000);
+        assert_eq!(ws.slot_window(1_048_576).window, 1_048_576);
+        let caps = ws.fill_shares.caps(646_000);
         assert_eq!(
             (
                 caps.readings,
@@ -467,7 +494,7 @@ pub(super) mod projection_schema_tests {
                 caps.journals,
                 caps.dialogue
             ),
-            (52_425, 4_660, 11_650, 24_465, 139_800)
+            (77_520, 6_460, 19_380, 38_760, 503_880)
         );
         // The persona and the journal are pinned, within 1,024 positions.
         assert!(!schema.system_prompt.pins.is_empty());

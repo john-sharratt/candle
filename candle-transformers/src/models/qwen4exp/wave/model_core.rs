@@ -65,8 +65,7 @@ impl Qwen4ExpBatched {
     pub fn new(model: Qwen4ExpGpu) -> Result<Self> {
         // Built once over the loaded model: part of its load.
         let _load = dense_span::open_window(&model.device);
-        let schedule = flash_next_schedule(&model.cfg)?;
-        let rope = RopeRungs::new(&schedule, &model.device)?;
+        let rope = RopeRungs::new(&schedule(&model.cfg)?, &model.device)?;
         // The indexer rotates with the attention's own rungs at the same rotary
         // width, as the reference does.
         let index_rope = FactoredRope::over(&rope, &model.device)?;
@@ -540,7 +539,7 @@ impl Qwen4ExpBatched {
         &self.rope
     }
 
-    /// Run `schedule` in place of Flash-Next's own, for the attention and the
+    /// Run `schedule` in place of the model's own, for the attention and the
     /// indexer alike — the control a long-context gate measures the model's
     /// rungs against (`docs/progressive_yarn.md` §10). Nothing stored depends
     /// on a rung (I1), so a session opened after this simply reads the new

@@ -1,9 +1,9 @@
 //! Payloads for distillation markers and turn couplings.
 //!
 //! A distillation marker names a timeline and a mode. `ProvenanceOnly` keeps the
-//! declaration and the signatures, for retrieval by signature. `TextOnly` keeps
-//! the declaration and the tokens, for a read-only archive. Both drop the KV
-//! chunks. A coupling joins a turn to the tool response that follows it, and it is
+//! declaration, the tokens and the signatures, for retrieval by signature and
+//! reading back as text. `TextOnly` keeps the declaration and the tokens, for a
+//! read-only archive. Both drop the KV chunks. A coupling joins a turn to the tool response that follows it, and it is
 //! written before that response exists, so the pair is durable before the
 //! response turn is submitted.
 
@@ -15,10 +15,12 @@ use super::*;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DistillMode {
-    /// Keep `StreamDecl` + `WideQSig` + projection events; drop tokens + KV
-    /// chunks. The provenance corpus (calibration exemplars): retrievable by
-    /// signature, no verbatim text, not resumable. The default so pre-`mode`
-    /// on-disk `Distilled` records decode to the original behaviour.
+    /// Keep `StreamDecl` + tokens + `WideQSig` + projection events; drop the KV
+    /// chunks. The provenance corpus (calibration exemplars and runs,
+    /// `docs/calibration_experience.md` §3.1): retrievable by signature,
+    /// readable as text, not resumable. The tokens cost 4 bytes each beside
+    /// the chunks they outlive. The default so pre-`mode` on-disk `Distilled`
+    /// records decode as provenance.
     #[default]
     ProvenanceOnly,
     /// Keep `StreamDecl` + tokens; drop KV chunks + `WideQSig` + projection

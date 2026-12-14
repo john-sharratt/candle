@@ -79,7 +79,7 @@ impl Need {
 const FILE_BUDGETS: [usize; 4] = [1, 2, 3, 5];
 
 /// Token budgets: a quarter, half and the whole of what the files range
-/// leaves past the seed's half of its 114,688 tokens (`projection.yaml`).
+/// leaves past the seed's half of its 360,448 tokens (`projection.yaml`).
 const TOKEN_BUDGETS: [usize; 3] = [16_384, 32_768, 57_344];
 
 /// Forward readings shown; the best by mean reciprocal rank.

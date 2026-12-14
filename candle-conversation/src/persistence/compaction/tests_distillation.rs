@@ -478,8 +478,10 @@ pub(super) mod tests {
         );
     }
 
+    /// The provenance-only degree (calibrations and their runs): keep the
+    /// StreamDecl, the signature and the tokens; drop the KV chunks.
     #[test]
-    fn distilled_turn_keeps_sig_drops_content() {
+    fn distilled_turn_keeps_sig_and_tokens_drops_kv() {
         use crate::persistence::record::{DistillMode, DistillPayload};
         use crate::persistence::streams::{StreamDecl, TurnDecl};
 
@@ -544,14 +546,14 @@ pub(super) mod tests {
             carries_located(&live, RecordType::WideQSig, wide_payload.len()),
             "provenance-only turn keeps its WideQSig",
         );
-        // The content is reclaimed.
+        // The KV is reclaimed; the tokens stay, so the turn reads back as text.
         assert!(
             !has_type(&live, RecordType::Chunk),
             "provenance-only turn drops its KV chunks",
         );
         assert!(
-            !has_type(&live, RecordType::Tokens),
-            "provenance-only turn drops its tokens",
+            has_type(&live, RecordType::Tokens),
+            "provenance-only turn keeps its tokens",
         );
         // The marker survives the compaction it just shed through, at its mode.
         assert!(

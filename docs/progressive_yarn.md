@@ -83,7 +83,9 @@ so the parameters live with the model:
   frequencies the loader built (`RopePreset::gqa_schedule`) and wraps the model
   with `BatchedInference::new_with_schedule`.
 - **A lineage carries its schedule in its loader** (`RopePreset::Lineage`):
-  `qwen35/rope.rs` for Qwen3.5/3.6, `qwen4exp/rope.rs` for Flash-Next, and
+  `qwen35/rope.rs` for Qwen3.5/3.6, `qwen4exp/rope.rs` for the `qwen4exp` lineage
+  (Flash-Next and Qwen4-35B-A3B: trained to the file's own `context_length`, then
+  ×2 and ×4 to twice and four times it), and
   DeepSeek-V4's per-layer-kind sets. The builder refuses a lineage spec naming
   any other preset.
 - **A GGUF handed over from a local directory** takes its arch's
@@ -93,7 +95,8 @@ so the parameters live with the model:
 |---|---|---|---|---|---|---|
 | Qwen3-8B / 14B (`Qwen3`), Qwen3-30B-A3B (`Qwen3Moe`) | **progressive YaRN** | 64 of 64 (hd 128) | 1e6 | 32,768 | 32,768 → 1 · 65,536 → 2 · 131,072 → 4 | 131,072 |
 | Qwen3.5-0.8B, Qwen3.5-9B (`Qwen35Dense`), Qwen3.6-35B-A3B + AntiLoop (`Qwen35Hybrid`) | **progressive YaRN** | 32 of 128 (hd 256) | 1e7 | 262,144 | 262,144 → 1 · 524,288 → 2 · 1,010,000 → 4 | 1,010,000 |
-| Qwen3.8-Flash-Next (`Qwen4Exp`) | **progressive YaRN** | attention 32 of 128 (hd 256); QSA indexer 32 of 64 (hd 128) | 1e7 | 262,144 | 262,144 → 1 · 524,288 → 2 · 1,000,000 → 4 | 1,000,000 |
+| Qwen3.8-Flash-Next (`Qwen4Exp`) | **progressive YaRN** | attention 32 of 128 (hd 256); QSA indexer 32 of 64 (hd 128) | 1e7 | 262,144 | 262,144 → 1 · 524,288 → 2 · 1,048,576 → 4 | 1,048,576 |
+| Qwen4-35B-A3B Uncensored and StyleTune (`Qwen4Exp`) | **progressive YaRN** | attention 32 of 128 (hd 256); QSA indexer 32 of 64 (hd 128) | 1e7 | 1,048,576 | 1,048,576 → 1 · 2,097,152 → 2 · 4,194,304 → 4 | 4,194,304 |
 | Qwen2-0.5B (`Qwen2`) | plain | 32 of 32 (hd 64) | 1e6 | 32,768 | — | 32,768 |
 | Hermes-3 3B / 70B (`Llama`) | **static Llama3** (factor 32 / 8, L₀ 8,192, low 1, high 4) | 64 of 64 (hd 128) | 5e5 | 131,072 | one rung, at every length | 131,072 |
 | DeepSeek-V4-Flash (`DeepSeekV4`) | **static YaRN** on compressing layers (factor 16, L₀ 65,536, β 32/1, θ 160,000); plain on SWA layers | 32 | per layer | 1,048,576 | one rung per layer kind | 1,048,576 |

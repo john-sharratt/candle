@@ -141,6 +141,7 @@ mod tests {
                     max: 28,
                 },
                 per: AskScope::Section,
+                rounds: None,
                 prompt: "ask <<n>>".into(),
             }],
         }
@@ -187,6 +188,7 @@ mod tests {
                 max: 2,
             },
             per: AskScope::Section,
+            rounds: None,
             prompt: "x".into(),
         });
         assert_eq!(

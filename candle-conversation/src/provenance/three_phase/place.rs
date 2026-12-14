@@ -16,7 +16,7 @@ use super::formulas::{
 
 /// One question's placement, every list of files as indices into
 /// [`Dump::files`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Placement {
     /// Phase 1's best files, best first.
     pub shortlist: Vec<u32>,
@@ -31,6 +31,32 @@ pub struct Placement {
     /// Each placed file's placed sections, indices into [`Dump::sections`]
     /// in pool order: all of them for a file placed whole.
     pub sections: Vec<Vec<u32>>,
+    /// Every section phase 3 scored, with its forward score: the files in
+    /// placing order, each file's sections best first — what a calibration
+    /// run's record keeps as its hits (`docs/calibration_experience.md` §2.1).
+    pub ranked: Vec<(u32, f32)>,
+}
+
+/// `order`'s files' sections with their phase-3 scores, `per_file[i]` the
+/// `(tokens, score)` of `pool[order[i]]`'s sections: files in placing order,
+/// each file's scored sections best first, unscored ones left out.
+fn ranked_sections(
+    order: &[u32],
+    pool: &[Vec<u32>],
+    per_file: &[Vec<(usize, f32)>],
+) -> Vec<(u32, f32)> {
+    let mut out = Vec::new();
+    for (&f, scored) in order.iter().zip(per_file) {
+        let mut file: Vec<(u32, f32)> = pool[f as usize]
+            .iter()
+            .zip(scored)
+            .filter(|(_, &(_, score))| score > f32::MIN)
+            .map(|(&s, &(_, score))| (s, score))
+            .collect();
+        file.sort_by(|a, b| b.1.total_cmp(&a.1));
+        out.extend(file);
+    }
+    out
 }
 
 /// Phase 1's best `n` files, best first: its candidates (`exact`) ranked by
@@ -187,6 +213,7 @@ pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
                 .collect()
         })
         .collect();
+    let ranked = ranked_sections(&order, &pool, &per_file);
     let ranks: Vec<usize> = (0..order.len()).collect();
     let lane: Vec<Option<usize>> = order.iter().map(|&f| dump.type_of(f)).collect();
     let tokens = type_tokens(dump, dials.budget);
@@ -207,6 +234,7 @@ pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
         order,
         placed,
         sections,
+        ranked,
     }
 }
 
@@ -224,6 +252,23 @@ mod tests {
     use super::*;
     use crate::provenance::three_phase::attn::TEMPS;
     use crate::provenance::three_phase::dump::{PoolSection, SectionAttn, UNTYPED};
+
+    /// **The ranked sections follow the placing order, each file's best
+    /// first**: file 1 before file 0, as placed; within each, by score; an
+    /// unscored section is left out.
+    #[test]
+    fn the_ranked_sections_follow_the_placing_order_best_first() {
+        let pool = vec![vec![0, 1], vec![2, 3, 4]];
+        let order = [1, 0];
+        let per_file = vec![
+            vec![(10, 0.2), (10, f32::MIN), (10, 0.9)],
+            vec![(10, 0.1), (10, 0.5)],
+        ];
+        assert_eq!(
+            ranked_sections(&order, &pool, &per_file),
+            vec![(4, 0.9), (2, 0.2), (1, 0.5), (0, 0.1)]
+        );
+    }
 
     /// A summary of `n` tokens at `lh` layer-heads, every lse `lse`.
     fn summary(n: usize, lh: usize, lse: f32, tokens: usize) -> Attn {
@@ -295,11 +340,17 @@ mod tests {
             forward: (0..6).map(|s| fwd(s, s as f32 % 3.0)).collect(),
             placed: Vec::new(),
         };
+        // A budget of its own, which the 20,000- and 40,000-token files do not
+        // both fit: what is placed is the order's, not the production budget's.
+        let base = Dials {
+            budget: 57_344,
+            ..Dials::production()
+        };
         let forward_only = Dials {
             lock_reserve: 0,
             order_prior: 0.0,
             order_size: 0.0,
-            ..Dials::production()
+            ..base.clone()
         };
         let p = place(&dump, &q, &forward_only);
         assert_eq!(p.shortlist, vec![1, 2, 0, 3, 4, 5]);
@@ -313,13 +364,13 @@ mod tests {
         // higher in the cut (+1) and is half the size (+1), so at weights
         // 0.5 and 0.5 they tie at 0 and file 1, first in the shortlist, goes
         // first; at size 1 alone file 1 leads outright.
-        let p = place(&dump, &q, &Dials::production());
+        let p = place(&dump, &q, &base);
         assert_eq!(p.order, vec![1, 2]);
         assert_eq!(p.placed, vec![1]);
         let sized = Dials {
             order_prior: 0.0,
             order_size: 1.0,
-            ..Dials::production()
+            ..base.clone()
         };
         assert_eq!(place(&dump, &q, &sized).order, vec![1, 2]);
 
@@ -328,7 +379,7 @@ mod tests {
         // among them.
         let reserved = Dials {
             lock_reserve: 2,
-            ..Dials::production()
+            ..base.clone()
         };
         let p = place(&dump, &q, &reserved);
         assert_eq!(p.order, vec![1, 2]);
@@ -340,7 +391,7 @@ mod tests {
             &q,
             &Dials {
                 lock_reserve: 3,
-                ..Dials::production()
+                ..base
             },
         );
         assert_eq!(p.order, vec![1, 2, 0]);

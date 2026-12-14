@@ -46,8 +46,8 @@ impl Substrate {
 
     /// Metadata key a **calibration** conversation carries: its questions'
     /// words, a JSON array in turn order — question `i` is turn `i`'s user
-    /// half. A calibration is distilled provenance-only, which drops its
-    /// turns' tokens; this is what keeps what it asked readable.
+    /// half. Kept as words, so a calibration's questions are read without
+    /// decoding its turns' tokens.
     pub const CALIBRATION_QUESTIONS_KEY: &'static str = "calibration_questions";
 
     /// The questions calibration `timeline` asked, in turn order; none for a
@@ -56,6 +56,22 @@ impl Substrate {
         self.timelines
             .get(&timeline)
             .and_then(|t| t.custom.get(Self::CALIBRATION_QUESTIONS_KEY))
+            .map_or(Vec::new(), |v| parse_calibration_questions(v))
+    }
+
+    /// Metadata key a **calibration** conversation carries beside its
+    /// questions: the name of the prompt that wrote each one
+    /// (`docs/calibration_experience.md` §2), a JSON array in the same turn
+    /// order, an empty name where a draft wrote its parts without their
+    /// headings. A run's round cap is read by it.
+    pub const CALIBRATION_PROMPTS_KEY: &'static str = "calibration_prompts";
+
+    /// The prompt that wrote each of calibration `timeline`'s questions, in turn
+    /// order; none for a calibration that recorded none.
+    pub fn calibration_prompts(&self, timeline: TimelineId) -> Vec<String> {
+        self.timelines
+            .get(&timeline)
+            .and_then(|t| t.custom.get(Self::CALIBRATION_PROMPTS_KEY))
             .map_or(Vec::new(), |v| parse_calibration_questions(v))
     }
 
@@ -467,9 +483,9 @@ impl Substrate {
     }
 }
 
-/// A calibration's questions as its metadata keeps them
-/// ([`Substrate::CALIBRATION_QUESTIONS_KEY`]): a JSON array of strings, or
-/// none when the value is not one.
+/// A calibration's questions, or the prompts that wrote them, as its metadata
+/// keeps them ([`Substrate::CALIBRATION_QUESTIONS_KEY`],
+/// [`Substrate::CALIBRATION_PROMPTS_KEY`]): a JSON array of strings.
 pub fn calibration_questions_value(questions: &[String]) -> String {
     serde_json::to_string(questions).expect("a list of strings encodes")
 }
@@ -500,5 +516,15 @@ mod calibration_questions_tests {
         );
         assert_eq!(parse_calibration_questions(&v), qs);
         assert!(parse_calibration_questions("calibration").is_empty());
+    }
+
+    /// **Each question's prompt is kept in the questions' order**, an empty
+    /// name standing for a question whose prompt was not known.
+    #[test]
+    fn the_prompts_are_kept_in_the_questions_order() {
+        let prompts = vec!["identify".to_string(), String::new(), "calls".to_string()];
+        let v = calibration_questions_value(&prompts);
+        assert_eq!(v, r#"["identify","","calls"]"#);
+        assert_eq!(parse_calibration_questions(&v), prompts);
     }
 }
