@@ -79,12 +79,18 @@ pub(super) fn step_sections(
             && chance.is_some_and(|c| placed.iter().sum::<f32>() / placed.len() as f32 >= c);
         // Only a read that counted the selection's queries says how the
         // placed sections were read.
+        // A held lead counts no step toward leaving (`files::lead`): it reads
+        // as over every bar until it is released.
+        let held = set.held_lead();
         let leaving = match placed_read {
-            true => {
-                state
-                    .evict_watch
-                    .observe(scope, |k| rates.get(&k).copied().unwrap_or(0.0), &bars)
-            }
+            true => state.evict_watch.observe(
+                scope,
+                |k| match Some(k) == held {
+                    true => f32::INFINITY,
+                    false => rates.get(&k).copied().unwrap_or(0.0),
+                },
+                &bars,
+            ),
             false => Vec::new(),
         };
         let candidates: Vec<Candidate> = state

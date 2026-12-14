@@ -379,6 +379,9 @@ impl Scheduler {
         // base on a thread of its own; what it joins to the files set is
         // resident from the next boundary on (`reasoning_widen`).
         self.widen_by_reasoning(view_id, slot, &policy, is_turn_boundary);
+        // A run's lead section is held beside the question only through the
+        // start of the reasoning (`lead_release`).
+        self.release_lead(view_id, &policy);
         // The pool behind the slot: the pieces it places and the working
         // set's members (§7.2 step 1).
         let t_pool = Instant::now();

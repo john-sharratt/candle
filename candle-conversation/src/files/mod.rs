@@ -13,6 +13,7 @@
 pub mod chunk;
 pub mod fill;
 pub mod key;
+pub mod lead;
 pub mod mandatory;
 pub mod names;
 pub mod owner;
@@ -26,6 +27,7 @@ pub mod stream_name;
 
 pub use chunk::Chunk;
 pub use key::{content_key, ChunkKey, FileKey, LineSpan, SectionKey};
+pub use lead::{Lead, LEAD_HOLD_TOKENS};
 pub use mandatory::{leaves_room, mandatory_records, MandatoryFiles};
 pub use owner::files_owner;
 pub use placed::PlacedFile;
