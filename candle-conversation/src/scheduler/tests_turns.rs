@@ -64,6 +64,7 @@ pub(super) mod tests {
             prefill_assistant_text: String::new(),
             post_decode_tokens: TokenBuffer::default(),
             max_decode_tokens: 4,
+            end_at_answer: false,
             sampling: SamplingConfig::default(),
             event_tx,
             reprojection: None,

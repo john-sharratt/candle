@@ -235,6 +235,7 @@ pub(super) mod tests {
             prefill_assistant_text: String::new(),
             event_tx,
             max_decode_tokens: 16,
+            end_at_answer: false,
             sampling: SamplingConfig::default(),
             submitted_at: Instant::now(),
             reprojection: None,

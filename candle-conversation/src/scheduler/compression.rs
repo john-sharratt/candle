@@ -232,6 +232,7 @@ impl Scheduler {
             pending_page_cut: false,
             pending_page_cut_after: None,
             max_tokens,
+            end_at_answer: false,
             sampling_config: config,
             seal_action: SealAction::CompressionPass { job_id },
             // A compression pass emits no tool calls.

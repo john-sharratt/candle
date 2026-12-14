@@ -274,6 +274,10 @@ pub use builder::Builder;
 pub use chunk_exclusion::{CompetitionCut, ExclusionLearner, FoldCounts, FoldReport};
 pub use cold_to_warm::Warmed;
 pub use error::ConstructionError;
+pub use event::experience::{
+    finished as finished_experience, mark_tool_call, ExperienceHit, ExperienceKind,
+    ExperienceRecord, SpanPart, WindowSpan,
+};
 pub use event::{
     aggregate, decode_events, decode_points, encode_events, from_projection,
     from_projection_with_origins, staged_ingest_event, summary_node_event, BucketKind,

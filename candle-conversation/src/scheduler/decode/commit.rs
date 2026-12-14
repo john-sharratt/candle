@@ -10,6 +10,7 @@
 //! are held until the rollback has settled, since until then the KV runs past the
 //! healed position.
 
+use super::answer_end::answer_begun;
 use super::*;
 use crate::scheduler::think_gate::{reprojects, Thinking};
 
@@ -835,6 +836,20 @@ impl Scheduler {
                     state.max_tokens,
                 ) {
                     state.finish = finish;
+                    state.finished = true;
+                }
+                // A turn that ends where its answer begins — a calibration
+                // run's (`answer_end`) — stops here, its reasoning and any
+                // tool call decoded and sealed as any turn's are.
+                if state.end_at_answer
+                    && !state.finished
+                    && answer_begun(
+                        state.think_close_at,
+                        state.generated_tokens.len(),
+                        state.stencil.is_some(),
+                    )
+                {
+                    state.finish = FinishReason::Stop;
                     state.finished = true;
                 }
 

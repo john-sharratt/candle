@@ -32,6 +32,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::*;
+use crate::projection::{ExperienceRecord, SpanPart, WindowSpan};
 use crate::provenance::sig_v2::active_params;
 use crate::provenance::three_phase::question_window::QUESTION_WINDOW;
 use crate::provenance::three_phase::run::Captured;
@@ -148,6 +149,12 @@ impl Scheduler {
         let rows = self.gather_probe_rows(view, (from, held));
         let ids = &self.active_decodes[&view].generated_tokens;
         let (rows, ids) = window_tail(&rows, ids, QUESTION_WINDOW);
+        // The decoded tokens the window reads: its experience record's span.
+        let span = WindowSpan {
+            part: SpanPart::Decoded,
+            start: decoded.saturating_sub(ids.len()) as u32,
+            end: decoded as u32,
+        };
         let window = match Captured::reasoning(&question, rows, ids) {
             Ok(w) => w,
             Err(e) => {
@@ -160,6 +167,7 @@ impl Scheduler {
             return;
         };
         let busy = state.widening.start(decoded);
+        let experience = state.experience.clone();
         let target = policy.target.timeline;
         let conversation = policy.substrate.clone();
         let projection = Arc::clone(&policy.projection);
@@ -175,16 +183,21 @@ impl Scheduler {
                     &RemotePhases(&tx),
                 );
                 match widened {
-                    Ok(w) => tracing::info!(
-                        target: "candle_conversation::provenance",
-                        decoded,
-                        files = w.choice.files.len(),
-                        joined = w.joined.len(),
-                        ms = t.elapsed().as_millis() as u64,
-                        lock_ms = w.choice.timings.lock_ms as u64,
-                        placed = %w.choice.files.join(" "),
-                        "a reasoning window widened the knowledge base by the three phases"
-                    ),
+                    Ok(w) => {
+                        // What the window ranked, pending on the slot until the
+                        // turn's seal (`experience_pending`).
+                        experience.push(ExperienceRecord::pending(span, &w.choice.ranked));
+                        tracing::info!(
+                            target: "candle_conversation::provenance",
+                            decoded,
+                            files = w.choice.files.len(),
+                            joined = w.joined.len(),
+                            ms = t.elapsed().as_millis() as u64,
+                            lock_ms = w.choice.timings.lock_ms as u64,
+                            placed = %w.choice.files.join(" "),
+                            "a reasoning window widened the knowledge base by the three phases"
+                        )
+                    }
                     Err(e) => tracing::warn!(
                         target: "candle_conversation::provenance",
                         decoded,

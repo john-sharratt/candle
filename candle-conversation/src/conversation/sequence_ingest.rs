@@ -231,6 +231,7 @@ impl Sequence {
             assistant_text.to_string(),
             post_decode_tokens,
             0,
+            false,
             self.config.sampling.clone(),
             None,
             // A no-decode insert never samples, so no stencil can fire, none

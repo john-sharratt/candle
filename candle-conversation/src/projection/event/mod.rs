@@ -126,6 +126,11 @@ pub struct ProjectionEvent {
     /// (`docs/provenance_system_collection.md` §3). Empty when it placed none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub placed: Vec<PlacedFile>,
+    /// A calibration run's experience records the turn finished with
+    /// (`docs/calibration_experience.md` §2.1), on the turn's decode-end
+    /// event; empty on every other.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub experience: Vec<experience::ExperienceRecord>,
 }
 
 /// One turn group's scan, named for the record.
@@ -188,6 +193,7 @@ pub fn decode_points(payload: &[u8]) -> Vec<ProjectionPoint> {
 
 mod classify;
 mod constructors;
+pub mod experience;
 mod selection;
 #[cfg(test)]
 mod tests_events;

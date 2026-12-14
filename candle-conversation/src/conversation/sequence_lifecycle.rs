@@ -10,6 +10,7 @@
 //! own opener and closer.
 
 use super::*;
+use crate::projection::finished_experience;
 
 /// Keeps a drop-cancelled [`Sequence::send_turn_with_options_async`] from
 /// wedging its sequence.
@@ -469,6 +470,10 @@ impl Sequence {
             self.projection.schema(),
             |toks| self.tokenizer.decode(toks, false).unwrap_or_default(),
         );
+        // The decode-end point carries the experience records the turn
+        // finished with, those with a used hit (`docs/calibration_experience.md`
+        // §2.1): a caller marks its tools' reads on the stats before asking.
+        ev.experience = finished_experience(stats.experience.clone());
         ev
     }
 

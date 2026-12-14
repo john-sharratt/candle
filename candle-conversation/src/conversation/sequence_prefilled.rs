@@ -136,6 +136,7 @@ impl Sequence {
             post_decode_tokens,
             // No decode — prefill then seal.
             0,
+            false,
             self.config.sampling.clone(),
             // No reprojection policy: there is no decode loop to trigger it.
             None,
@@ -304,6 +305,7 @@ impl Sequence {
                 // Every case closed its own bracket inside its own tokens.
                 post_decode_tokens: TokenBuffer::new(),
                 max_decode_tokens: 0,
+                end_at_answer: false,
                 sampling: self.config.sampling.clone(),
                 event_tx,
                 reprojection: None,

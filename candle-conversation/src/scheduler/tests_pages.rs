@@ -184,6 +184,7 @@ pub(super) mod tests {
             pending_page_cut: false,
             pending_page_cut_after: None,
             max_tokens: 64,
+            end_at_answer: false,
             sampling_config: SamplingConfig::default(),
             seal_action: SealAction::None,
             free_tool_calls_from_penalties: false,

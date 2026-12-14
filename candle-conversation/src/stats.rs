@@ -1,5 +1,7 @@
 use candle_transformers::models::batched_inference::SequenceStats;
 
+use crate::projection::event::experience::ExperienceRecord;
+
 /// Why a turn stopped generating.
 ///
 /// What an OpenAI-compatible client reads as `finish_reason`: a reply the
@@ -79,6 +81,13 @@ pub struct TurnStats {
 
     /// Why the turn stopped generating.
     pub finish: FinishReason,
+
+    /// The experience records the turn took: one at each three-phase point of
+    /// its decode, its hits marked used as decode steps read them
+    /// (`docs/calibration_experience.md` §2.1). A caller marks its tools'
+    /// reads on them; the decode-end projection event keeps those with a
+    /// used hit.
+    pub experience: Vec<ExperienceRecord>,
 
     /// Represents all the stats for the sequence
     pub sequence: SequenceStats,

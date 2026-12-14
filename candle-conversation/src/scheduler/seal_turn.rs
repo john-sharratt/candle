@@ -364,9 +364,14 @@ impl Scheduler {
                 );
             }
         }
-        // The slot no longer holds what its last assembly placed.
+        // The slot no longer holds what its last assembly placed. The turn's
+        // pending experience records go with its stats, every one: a tool's
+        // read may yet mark a hit used, and the decode-end event keeps those
+        // with one (`docs/calibration_experience.md` §2.1).
+        let mut experience = Vec::new();
         if let Some(slot_state) = self.slot_projection_state.get_mut(&seal_slot) {
             slot_state.placed_pieces.clear();
+            experience = slot_state.experience.take();
         }
         // An unresumed timeline keeps no snapshot, so no durable
         // signal will ever park its slot — and its state is never read again.
@@ -387,6 +392,7 @@ impl Scheduler {
                 turn_prefill_tokens: state.prefill_tokens.len(),
                 context_tokens,
                 finish: state.finish,
+                experience,
                 sequence: sequence_stats,
             },
             seal: seal_result,
