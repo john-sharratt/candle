@@ -193,6 +193,38 @@ impl FilesSet {
         fresh.iter().map(|(k, _, _)| *k).collect()
     }
 
+    /// A tool's read of the knowledge base asked for `sections`, best first
+    /// (`docs/calibration_experience.md` §2): placed rather than written into
+    /// the dialogue, they join the set above every member and take the top of
+    /// the hit momentum, the first highest, so the next projection seats them
+    /// beside the question; after it the decode orders them as any section.
+    /// A section an eviction sent out comes back: the read asked for it.
+    pub fn promote(&mut self, sections: &[(SectionKey, FileKey, GroupId)]) {
+        let n = sections.len() as f32;
+        let top = self
+            .members
+            .values()
+            .map(|s| s.momentum)
+            .fold(CHOSEN_TOP, f32::max);
+        let members = Arc::make_mut(&mut self.members);
+        for (i, &(section, file, kind)) in sections.iter().enumerate() {
+            members.insert(
+                section,
+                SectionStanding {
+                    momentum: top + (n - i as f32),
+                    kind,
+                    file,
+                },
+            );
+            self.evicted.remove(&section);
+        }
+        // Seated last first, so the first stands highest.
+        for &(section, _, _) in sections.iter().rev() {
+            let score = seat_score(self.hits.highest());
+            self.hits.seat(section, score);
+        }
+    }
+
     /// Keep `files` from being placed until [`Self::clear_withheld`]: a file
     /// the turn read stands verbatim in the dialogue, and placed again it
     /// would be carried twice. A section already placed keeps its place.
@@ -457,6 +489,23 @@ mod tests {
             kind: kind(1),
             file: FileKey(file),
         }
+    }
+
+    /// **A tool's read puts its sections above everything, first highest**,
+    /// and brings back one an eviction sent out.
+    #[test]
+    fn a_tools_read_promotes_its_sections_above_everything() {
+        let (a, b, x, y) = (SectionKey(1), SectionKey(2), SectionKey(8), SectionKey(9));
+        let mut set = FilesSet::default();
+        set.choose(&[(a, FileKey(10), kind(1)), (b, FileKey(20), kind(1))]);
+        set.observe_hits(&HashMap::from([(a, 900.0)]));
+        set.evicted.insert(y);
+        set.promote(&[(x, FileKey(80), kind(1)), (y, FileKey(90), kind(1))]);
+        let ranked: Vec<SectionKey> = set.ranked(kind(1)).iter().map(|&(k, _)| k).collect();
+        assert_eq!(ranked, vec![x, y, a, b]);
+        assert!(set.order_score(x) > set.order_score(y));
+        assert!(set.order_score(y) > set.order_score(a));
+        assert!(!set.evicted.contains(&y));
     }
 
     /// **A held lead is first, on top, locked and kept; released, it is an

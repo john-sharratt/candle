@@ -8,6 +8,7 @@
 //! return the last score-density selection for a timeline, for the test harness.
 
 use super::*;
+use crate::files::{Lead, SectionKey};
 
 impl ConversationEngine {
     /// Test-harness diagnostic — the most recent score-density
@@ -71,6 +72,22 @@ impl ConversationEngine {
     pub fn files_pin(&self, target: TimelineId, pin: FilesPin) {
         self.conversation
             .update(|s| s.files_pin(target, pin.clone()));
+    }
+
+    /// Lead `target`'s next question with `lead` (`files::lead`): placed first
+    /// by its first reading, seated beside the question and held through the
+    /// start of the reasoning. Set after the question's withheld files are
+    /// cleared, before it is submitted.
+    pub fn files_lead(&self, target: TimelineId, lead: Lead) {
+        self.conversation.update(|s| s.files_lead(target, lead));
+    }
+
+    /// A tool's read of the knowledge base asked for `sections`, best first:
+    /// `target`'s next projection seats them beside the question
+    /// (`FilesSet::promote`).
+    pub fn files_promote(&self, target: TimelineId, sections: &[(SectionKey, FileKey, GroupId)]) {
+        self.conversation
+            .update(|s| s.files_promote(target, sections));
     }
 
     /// Let `target`'s withheld conversations and files be placed again: the

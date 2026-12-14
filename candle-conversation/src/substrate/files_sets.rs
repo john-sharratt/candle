@@ -67,6 +67,19 @@ impl Substrate {
         Arc::make_mut(self.files_sets.entry(target).or_default()).set_lead(lead);
     }
 
+    /// A tool's read of the knowledge base asked for `sections`, best first:
+    /// `target`'s next projection seats them beside the question
+    /// ([`FilesSet::promote`]).
+    pub fn files_promote(
+        &mut self,
+        target: TimelineId,
+        sections: &[(SectionKey, FileKey, GroupId)],
+    ) {
+        if !sections.is_empty() {
+            Arc::make_mut(self.files_sets.entry(target).or_default()).promote(sections);
+        }
+    }
+
     /// Release `target`'s held lead to the range's ordinary order; whether one
     /// was held.
     pub fn files_release_lead(&mut self, target: TimelineId) -> bool {
