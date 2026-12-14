@@ -41,6 +41,7 @@ pub mod retire_replies;
 pub mod review;
 pub mod run;
 pub mod seal;
+pub mod seal_grounding;
 pub mod sections;
 pub mod spec;
 pub mod stage;
