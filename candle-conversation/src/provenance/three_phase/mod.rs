@@ -22,6 +22,8 @@
 //!   live first reading and the selection probe share;
 //! - [`chosen`]: what the live first reading hands the knowledge base's
 //!   working set from a placement;
+//! - [`read_placement`]: what a tool's read of a knowledge-base file places,
+//!   for a calibration run;
 //! - [`dump`]: the selection probe's data, every phase's raw summaries, for
 //!   formulas to be evaluated offline.
 
@@ -39,6 +41,7 @@ pub mod kstrip_cache;
 pub mod place;
 pub mod pool_tokens;
 pub mod question_window;
+pub mod read_placement;
 pub mod readings;
 pub mod reverse;
 pub mod run;
