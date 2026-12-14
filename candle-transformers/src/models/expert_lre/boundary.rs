@@ -99,6 +99,12 @@ pub(crate) fn spare_for_growth(stream: &Arc<CudaStream>) -> Result<usize> {
     Ok(spare)
 }
 
+/// Whether `ask` is a purchase of expert ground a cache holding every expert
+/// (`all_resident`) answers with nothing — a KV sale, serving or paused.
+fn sells_nothing(all_resident: bool, ask: BoundaryAsk) -> bool {
+    all_resident && matches!(ask, BoundaryAsk::Sell(_) | BoundaryAsk::SellPaused(_))
+}
+
 impl PipelineState {
     /// Move the boundary if it may move now, deciding before anything is
     /// touched, and answer with the bytes conceded.
@@ -114,11 +120,24 @@ impl PipelineState {
         if ask == BoundaryAsk::ReturnBlock {
             return self.return_block();
         }
+        // **A cache holding every expert sells none** (its floor is its whole
+        // set), so a purchase is answered here, before the pass lock or the
+        // stream lease is taken. A KV side short of ground asks again every few
+        // milliseconds, and each ask used to lock the pass state and then wait
+        // for the stream lease, which a thread recording a segment holds while
+        // it waits for the pass lock: on BlackWorld (2026-12-15) the lease gave
+        // up after 30 s and the process panicked.
+        if sells_nothing(self.all_resident, ask) {
+            return Ok(0);
+        }
+        // The ordinal before the pass lock: the stream lease is never asked
+        // for while the lock is held.
+        let ordinal = cd.cuda_stream().context().ordinal();
         let pass_state = self.pass_state.clone();
         let p = pass_state
             .lock()
             .map_err(|_| candle::Error::Msg("expert pipeline: pass state poisoned".into()))?;
-        let live = wave_is_live(cd.cuda_stream().context().ordinal());
+        let live = wave_is_live(ordinal);
         let unserved = p.reserved != self.routed_served.load(Ordering::Acquire);
         if live || unserved {
             // A KV purchase refused is the one refusal a caller may fail on — a
@@ -622,5 +641,24 @@ impl PipelineState {
         self.inner.key_to_slot.insert(key, to);
         self.inner.last_used[to] = self.inner.last_used[from];
         Ok(Some(key))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A cache holding every expert answers a sale with nothing** before it
+    /// takes any lock, serving or paused; every other ask, and any ask of a
+    /// cache that does not hold every expert, goes on to the boundary.
+    #[test]
+    fn a_cache_holding_every_expert_sells_nothing() {
+        assert!(sells_nothing(true, BoundaryAsk::Sell(4)));
+        assert!(sells_nothing(true, BoundaryAsk::SellPaused(4)));
+        assert!(!sells_nothing(true, BoundaryAsk::Take(4)));
+        assert!(!sells_nothing(true, BoundaryAsk::RestoreFloor));
+        assert!(!sells_nothing(true, BoundaryAsk::LendBlock));
+        assert!(!sells_nothing(false, BoundaryAsk::Sell(4)));
+        assert!(!sells_nothing(false, BoundaryAsk::SellPaused(4)));
     }
 }
