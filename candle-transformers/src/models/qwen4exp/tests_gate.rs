@@ -202,6 +202,9 @@ pub(super) mod tests {
         assert_eq!(gpu.cfg.moe.n_experts_used, 8, "expert_used_count");
         assert_eq!(gpu.cfg.num_attention_heads, 16, "head_count");
         assert_eq!(gpu.cfg.num_kv_heads, 2, "head_count_kv");
+        // The released context (`docs/qwen4_35b_a3b.md`, Geometry), which the preset's
+        // `max_seq_len` and npcd's slot sizing take as the model's native length.
+        assert_eq!(gpu.cfg.max_position_embeddings, 1_048_576, "context_length");
         println!(
             "✓ engine loaded in {:.0}s (vocab {}, attn_head_dim {}, experts {:?})",
             t1.elapsed().as_secs_f32(),
@@ -477,7 +480,11 @@ pub(super) mod tests {
             .with_suppress_thinking(true)
             .with_print_outputs(true)
             .with_int8mode(int8mode)
-            .with_timeout_secs(3600);
+            .with_timeout_secs(3600)
+            // The ladder's first row, BF16 ×1, runs cold: kernels load, the
+            // graph library learns and the expert tier fills under it. Its
+            // warm repeat closes the BF16 rows.
+            .with_warmup(1);
 
         let configs = batched_forward_configs(&device);
         let load = || {

@@ -18,8 +18,12 @@ use candle::quantized::cuda::Q8a128Operand;
 use candle::quantized::SumScale;
 use candle::wave_provenance::WaveTicket;
 use candle::{LiveTensor, Result, Tensor};
+#[cfg(feature = "cuda")]
+use candle_kernels::quantized::HC_PREMIX_MAX_ROWS;
 
 use crate::models::qwen35::quantized_moe::SharedExpertParts;
+#[cfg(feature = "cuda")]
+use premix::PremixWeights;
 
 /// Microbench + `ncu` target for the three fused kernels, with its own
 /// correctness gate (§0.4 rule 4).
@@ -28,10 +32,15 @@ pub mod bench;
 /// The KO low-rank projections at decode and prefill width.
 #[cfg(feature = "cuda")]
 pub mod bench_ko;
+/// The fused pre-mix against the chain it replaces, device-timed.
+#[cfg(feature = "cuda")]
+pub mod bench_premix;
 #[cfg(feature = "cuda")]
 mod cuda_fused;
 #[cfg(feature = "cuda")]
 pub mod ko;
+#[cfg(feature = "cuda")]
+pub mod premix;
 
 /// One hyper-connection module's weights (two per layer: pre-mixer, pre-FFN;
 /// one at the head with no `inject`).
@@ -69,6 +78,9 @@ pub struct HcWeights {
     /// `[hc_dim, low_rank]`. Its second dimension is what says where
     /// [`Self::down`] splits — see [`HcWeights::low_rank`].
     pub up: Tensor,
+    /// The stream count. A module that injects also carries it as its inject
+    /// rows; the head module does not, so it is held here.
+    pub hc: usize,
 }
 
 impl HcWeights {
@@ -95,7 +107,7 @@ impl HcWeights {
         } else {
             gate
         };
-        Ok(Self { norm, down, up })
+        Ok(Self { norm, down, up, hc })
     }
 
     /// The read gate's bottleneck, and the row at which [`Self::down`] splits
@@ -171,6 +183,9 @@ pub trait HcProjectQ8 {
     /// `silu(proj[:, 0..gate_cols]) · upᵀ`, read from `down`'s output through its row
     /// stride — one launch, the SiLU and the q8a128 quantize inside it.
     fn up_silu<'w>(&self, proj: &LiveTensor<'w>, gate_cols: usize) -> Result<LiveTensor<'w>>;
+    /// Both projections as the fused pre-mix reads them, when this module's geometry runs it on
+    /// this device ([`premix::fits`], decided when the module was built).
+    fn premix_weights(&self) -> Option<PremixWeights<'_>>;
 }
 
 impl HcProject for HcWeights {
@@ -303,8 +318,9 @@ pub fn hc_mix(
     Ok((mixed, inject))
 }
 
-/// [`hc_mix`] on the int8 tensor cores, with every operand emitted by the kernel
-/// that produces its values: the norm writes `xn` and its q8a128 operand in one
+/// [`hc_mix`] on the int8 tensor cores. Up to [`HC_PREMIX_MAX_ROWS`] rows of a module the
+/// device runs fused, it is one launch ([`premix`]); otherwise every operand is emitted by the
+/// kernel that produces its values: the norm writes `xn` and its q8a128 operand in one
 /// pass, and at decode width `up` quantizes the bottleneck's SiLU itself, tile by
 /// tile, from `down`'s F32 output (wider waves take the SiLU producer — see
 /// [`HC_FUSED_SILU_MAX_ROWS`]). Three launches — norm, down, up — and the
@@ -326,9 +342,23 @@ fn hc_mix_q8(
     root: Option<WaveTicket>,
     emit_block: bool,
 ) -> Result<(Tensor, Option<Tensor>, Option<Q8a128Operand<'static>>)> {
-    let (_, hc, n_embd) = x.dims3()?;
+    let (rows, hc, n_embd) = x.dims3()?;
     let dev = x.device();
     let ss = q8.sum_scale();
+    // At decode width the whole of it is one cooperative launch with the same bits
+    // (`premix`), for a module whose geometry the device runs that way.
+    if (1..=HC_PREMIX_MAX_ROWS).contains(&rows) {
+        if let Some(pw) = q8.premix_weights() {
+            let g = crate::models::profile::gpu_span("hc_mix:premix", dev);
+            let out = premix::premix(x, w.norm(), pw, eps, root, ss, emit_block)?;
+            g.end();
+            let inject = match w.inject_col() {
+                Some(col) => Some(out.proj.narrow(1, col, hc)?),
+                None => None,
+            };
+            return Ok((out.mixed, inject, out.mixed_q8));
+        }
+    }
     let g = crate::models::profile::gpu_span("hc_mix:norm", dev);
     let (xn, xn_q8) = cuda_fused::norm_q8(x, w.norm(), eps, root, ss)?;
     g.end();

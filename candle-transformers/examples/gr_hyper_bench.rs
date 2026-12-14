@@ -27,6 +27,12 @@
 //!       --features cuda --release -- ko [iters] [w1,w2,…]
 //!   ncu -k q8_ko_int8_f32_dense --launch-skip 40 --launch-count 4 --set full \
 //!       target/release/examples/gr_hyper_bench ko 20 1
+//! The fused decode pre-mix (`hyper::premix`) against the four-launch chain, device-timed,
+//! on Qwen4-35B's geometry:
+//!   cargo run -p candle-transformers --example gr_hyper_bench \
+//!       --features cuda --release -- premix [iters] [w1,w2,…]
+//!   ncu -k hc_premix_hc4 --launch-skip 40 --launch-count 4 --set full \
+//!       target/release/examples/gr_hyper_bench premix 20 1
 //! Note that `-k` takes a plain substring or `regex:<expr>`; on Windows the
 //! `.bat` wrapper hands the argument to `cmd`, so a regex containing `(`, `)`
 //! or `|` must be avoided — profile one kernel per invocation instead.
@@ -36,9 +42,18 @@ fn main() -> candle::Result<()> {
     use candle::Device;
     use candle_transformers::models::qwen4exp::hyper::bench::{run_gr_kernels, GrBenchCfg};
     use candle_transformers::models::qwen4exp::hyper::bench_ko::{run_ko_projections, HcGeometry};
+    use candle_transformers::models::qwen4exp::hyper::bench_premix::run_premix;
 
     let a: Vec<String> = std::env::args().collect();
     let parse = |i: usize, d: usize| a.get(i).and_then(|s| s.parse().ok()).unwrap_or(d);
+    if a.get(1).map(String::as_str) == Some("premix") {
+        let dev = Device::new_cuda(0)?;
+        let widths: Vec<usize> = match a.get(3) {
+            Some(list) => list.split(',').filter_map(|w| w.parse().ok()).collect(),
+            None => vec![1, 2, 4, 8, 12, 16],
+        };
+        return run_premix(&dev, HcGeometry::QWEN4_35B, &widths, parse(2, 200));
+    }
     let geometry = match a.get(1).map(String::as_str) {
         Some("ko") => Some(HcGeometry::FLASH_NEXT),
         Some("ko-qwen4") => Some(HcGeometry::QWEN4_35B),

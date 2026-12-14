@@ -67,6 +67,9 @@
 // where attention and the MoE would get it too, with its own re-derivation of
 // everything calibrated against it.
 #include "../fast_exp.cuh"
+// The element arithmetic, defined once for these kernels and the fused decode
+// pre-mix (`quantized/hc_premix.cuh`), which is held to them bit for bit.
+#include "gr_hyper_math.cuh"
 // The one q8a128 tile emitter: the two q8 producers below write, from the same
 // floats, exactly what `quantize_q8a128_kernel` writes.
 #include "../quantize/q8a128_tile.cuh"
@@ -86,14 +89,6 @@ constexpr int THREADS = 128;
 // 2560-wide stream exactly (5 × 128 × 4); a wider stream re-reads only the part
 // past it.
 constexpr int NORM_CACHE = 5;
-
-__device__ __forceinline__ float gr_sigmoid(float x) {
-    return fast_exp::sigmoid<float>(x);
-}
-
-__device__ __forceinline__ float4 gr_sigmoid4(float4 x) {
-    return fast_exp::sigmoid4<float>(x);
-}
 
 // `float4` vector width for a row of `d`, or 0 when the vector path would be
 // misaligned.
@@ -120,28 +115,11 @@ __host__ __device__ __forceinline__ int gr_vec_width(int d, int vec_ok) {
     return (vec_ok != 0 && (d & 3) == 0) ? (d >> 2) : 0;
 }
 
-// Block-wide sum over `THREADS` lanes, warp-shuffle then one shared round.
+// Block-wide sum over `THREADS` lanes — `gr_math::group_sum`'s tree, which the
+// fused pre-mix runs over four of its warps.
 __device__ __forceinline__ float block_sum(float v, float* shared) {
-    #pragma unroll
-    for (int off = 16; off > 0; off >>= 1) {
-        v += __shfl_down_sync(0xffffffffu, v, off);
-    }
-    const int lane = threadIdx.x & 31;
-    const int warp = threadIdx.x >> 5;
-    if (lane == 0) shared[warp] = v;
-    __syncthreads();
-    constexpr int WARPS = THREADS / 32;
-    float total = 0.f;
-    if (threadIdx.x < WARPS) total = shared[threadIdx.x];
-    if (warp == 0) {
-        #pragma unroll
-        for (int off = WARPS / 2; off > 0; off >>= 1) {
-            total += __shfl_down_sync(0xffffffffu, total, off);
-        }
-        if (lane == 0) shared[0] = total;
-    }
-    __syncthreads();
-    return shared[0];
+    return gr_math::group_sum<THREADS / 32>(v, shared, (int)threadIdx.x,
+                                            [] { __syncthreads(); });
 }
 
 // ── gr_norm ────────────────────────────────────────────────────────────────
@@ -210,12 +188,11 @@ __device__ __forceinline__ void gr_norm_body(
         if (i < vec) {
             const float4 v = x4[i];
             held[k] = v;
-            acc += v.x * v.x + v.y * v.y + v.z * v.z + v.w * v.w;
+            gr_math::accumulate_sumsq(acc, v);
         }
     }
     for (int i = (int)threadIdx.x + NORM_CACHE * THREADS; i < vec; i += THREADS) {
-        const float4 v = x4[i];
-        acc += v.x * v.x + v.y * v.y + v.z * v.z + v.w * v.w;
+        gr_math::accumulate_sumsq(acc, x4[i]);
     }
     for (int i = (vec << 2) + (int)threadIdx.x; i < d; i += THREADS) {
         const float v = xs[i];
@@ -224,12 +201,7 @@ __device__ __forceinline__ void gr_norm_body(
 
     __shared__ float red[THREADS / 32];
     const float total = block_sum(acc, red);
-    // `sum · (1/d)`, not `sum / d`: the reference's `rms_norm` precomputes the
-    // reciprocal and multiplies, and under this archive's `--use_fast_math` a
-    // division is the approximate one. Same `rsqrtf`, same argument, so the
-    // scale matches the path this replaces.
-    const float inv_d = 1.0f / (float)d;
-    const float rs = rsqrtf(total * inv_d + eps);
+    const float rs = gr_math::norm_rsqrt(total, d, eps);
 
     const float4* g4 = reinterpret_cast<const float4*>(gs);
     float4* o4 = reinterpret_cast<float4*>(out);
@@ -240,11 +212,7 @@ __device__ __forceinline__ void gr_norm_body(
     // One store for both paths; the emit rides it with the values still in
     // registers, so the q8 variant adds no load.
     auto store = [&](int i, float4 v, float4 g) {
-        float4 o;
-        o.x = v.x * rs * g.x;
-        o.y = v.y * rs * g.y;
-        o.z = v.z * rs * g.z;
-        o.w = v.w * rs * g.w;
+        const float4 o = gr_math::norm_scale4(v, rs, g);
         o4[i] = o;
         if constexpr (EMIT_Q8) {
             emit_q8a128_tile(q8, stream_tile0 + (i >> 5), lane, o.x, o.y, o.z, o.w, sum_norm);
@@ -262,7 +230,7 @@ __device__ __forceinline__ void gr_norm_body(
     }
     if constexpr (!EMIT_Q8) {
         for (int i = (vec << 2) + (int)threadIdx.x; i < d; i += THREADS) {
-            out[i] = xs[i] * rs * gs[i];
+            out[i] = gr_math::norm_scale(xs[i], rs, gs[i]);
         }
     }
 }
@@ -357,36 +325,27 @@ __global__ void __launch_bounds__(THREADS) gr_mix_kernel(
     const int row = (int)blockIdx.x;
     const int col = (int)blockIdx.y * THREADS + (int)threadIdx.x;
     const long long rbase = (long long)row * HC * d;
-    // Exact: `HC` is a power of two, and the eager path scales by the same.
-    constexpr float inv_hc = 1.0f / (float)HC;
     const int vec = gr_vec_width(d, vec_ok);
 
     if (vec > 0) {
         if (col >= vec) return;
-        float4 v[HC];
-        float4 g[HC];
+        // Every load issues before the first sigmoid; the collapse then runs per
+        // component through `gr_math::mix_column`, the fused pre-mix's own.
+        float v[4][HC];
+        float g[4][HC];
         #pragma unroll
         for (int s = 0; s < HC; ++s) {
             const long long off = rbase + (long long)s * d;
-            v[s] = reinterpret_cast<const float4*>(xn + off)[col];
-            g[s] = reinterpret_cast<const float4*>(gate_raw + off)[col];
+            const float4 v4 = reinterpret_cast<const float4*>(xn + off)[col];
+            const float4 g4 = reinterpret_cast<const float4*>(gate_raw + off)[col];
+            v[0][s] = v4.x; v[1][s] = v4.y; v[2][s] = v4.z; v[3][s] = v4.w;
+            g[0][s] = g4.x; g[1][s] = g4.y; g[2][s] = g4.z; g[3][s] = g4.w;
         }
-        float4 acc = make_float4(0.f, 0.f, 0.f, 0.f);
-        #pragma unroll
-        for (int s = 0; s < HC; ++s) {
-            const float4 gs = gr_sigmoid4(g[s]);
-            // Accumulated in ascending stream order, which is the order the
-            // eager path's `hc − 1` pairwise adds produce: `0 + s0` is exact,
-            // so `(((0+s0)+s1)+s2)+s3` is `((s0+s1)+s2)+s3`.
-            acc.x += v[s].x * gs.x;
-            acc.y += v[s].y * gs.y;
-            acc.z += v[s].z * gs.z;
-            acc.w += v[s].w * gs.w;
-        }
-        acc.x *= inv_hc;
-        acc.y *= inv_hc;
-        acc.z *= inv_hc;
-        acc.w *= inv_hc;
+        float4 acc;
+        acc.x = gr_math::mix_column<HC>(v[0], g[0]);
+        acc.y = gr_math::mix_column<HC>(v[1], g[1]);
+        acc.z = gr_math::mix_column<HC>(v[2], g[2]);
+        acc.w = gr_math::mix_column<HC>(v[3], g[3]);
         reinterpret_cast<float4*>(mixed + (long long)row * d)[col] = acc;
         if constexpr (EMIT_Q8) {
             // Row-major tiles of the flat [n, d] operand: row `row`, tile `col / 32`.
@@ -395,13 +354,15 @@ __global__ void __launch_bounds__(THREADS) gr_mix_kernel(
         }
     } else {
         if (col >= d) return;
-        float acc = 0.f;
+        float v[HC];
+        float g[HC];
         #pragma unroll
         for (int s = 0; s < HC; ++s) {
             const long long off = rbase + (long long)s * d + col;
-            acc += xn[off] * gr_sigmoid(gate_raw[off]);
+            v[s] = xn[off];
+            g[s] = gate_raw[off];
         }
-        mixed[(long long)row * d + col] = acc * inv_hc;
+        mixed[(long long)row * d + col] = gr_math::mix_column<HC>(v, g);
     }
 }
 
@@ -462,12 +423,12 @@ __global__ void __launch_bounds__(THREADS) gr_combine_kernel(
     float w[HC];
     #pragma unroll
     for (int s = 0; s < HC; ++s) {
-        w[s] = 2.0f * gr_sigmoid(inject[(long long)row * inject_stride + s] * inv_hc);
+        w[s] = 2.0f * gr_math::sigmoid(inject[(long long)row * inject_stride + s] * inv_hc);
     }
     // One gate per token, broadcast across its columns.
     float g = 0.f;
     if constexpr (GATED) {
-        g = gr_sigmoid(gate[(long long)row * gate_stride]);
+        g = gr_math::sigmoid(gate[(long long)row * gate_stride]);
     }
 
     const long long rbase = (long long)row * HC * d;
