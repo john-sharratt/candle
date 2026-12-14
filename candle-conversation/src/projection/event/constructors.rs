@@ -56,6 +56,7 @@ pub fn aggregate(
         unpooled: Vec::new(),
         placed: Vec::new(),
         experience: Vec::new(),
+        by_experience: Vec::new(),
     }
 }
 
@@ -122,6 +123,7 @@ pub fn staged_ingest_event(
         unpooled: Vec::new(),
         placed: Vec::new(),
         experience: Vec::new(),
+        by_experience: Vec::new(),
     }
 }
 
@@ -191,5 +193,6 @@ pub fn summary_node_event(
         unpooled: Vec::new(),
         placed: Vec::new(),
         experience: Vec::new(),
+        by_experience: Vec::new(),
     }
 }

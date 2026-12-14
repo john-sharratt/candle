@@ -33,6 +33,11 @@ pub struct PointPlacements {
     /// sit; a file whose record this member no longer holds is named by its
     /// key.
     pub files: Vec<String>,
+    /// Of the knowledge base's placed sections, how many entered by
+    /// experience (`docs/calibration_experience.md` §4); on a turn's
+    /// decode-end point only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by_experience: Option<usize>,
 }
 
 /// One working piece the point placed turns of.
@@ -74,6 +79,8 @@ pub fn placements_of<'a>(
                         .iter()
                         .map(|p| paths.get(&p.file).cloned().unwrap_or_else(|| p.file.hex()))
                         .collect(),
+                    by_experience: (!event.by_experience.is_empty())
+                        .then_some(event.by_experience.len()),
                 })
                 .collect()
         })
@@ -141,6 +148,7 @@ mod tests {
                     chunks: vec![],
                 })
                 .to_vec(),
+            by_experience: vec![0x0b01],
             ..ProjectionEvent::default()
         };
         let paths = HashMap::from([(FileKey(0x0a), "candle/clippy.toml".to_string())]);
@@ -153,7 +161,8 @@ mod tests {
                     {"kind": "Journal", "tokens": 40},
                 ], "files": []},
                 {"start_token": 128, "placed": [],
-                 "files": ["candle/clippy.toml", "000000000000000b"]},
+                 "files": ["candle/clippy.toml", "000000000000000b"],
+                 "by_experience": 1},
             ]])
         );
     }

@@ -33,7 +33,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::ptr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use arc_swap::{ArcSwap, ArcSwapOption};
@@ -67,6 +67,7 @@ use super::working_set_pick::{SlotBoundary, WorkingSetMembers};
 use crate::cancel::CancelToken;
 use crate::conversation::section_end_state;
 use crate::error::ConversationError;
+use crate::files::experience_table::ExperienceTable;
 use crate::index_pages::StoredPages;
 use crate::normalization::{path_kind, pooled_band, robust_band, Pool};
 use crate::persistence::chunk_window_integrity::{first_divergent_chunk, WindowDivergence};
@@ -205,6 +206,12 @@ pub struct Conversation {
     /// Sealed knowledge-base members' signatures, held until the persistence
     /// pass has written their chunks — see [`Self::persist_section_chunks`].
     held_section_sigs: Arc<HeldSectionSigs>,
+    /// The experience table as last folded (`files::experience_table`): a
+    /// snapshot every reprojection reads, replaced whole by each fold.
+    pub(crate) experience: Arc<ArcSwap<ExperienceTable>>,
+    /// Held by a fold, so two folds never fold the same turns into two
+    /// tables and lose one.
+    pub(crate) experience_fold: Arc<Mutex<()>>,
     /// The persistence handle was opened read-only
     /// ([`SharedSubstrate::open_in_read_only`]): every in-RAM change is made as
     /// usual, and every synchronous durable write is skipped and reported as a

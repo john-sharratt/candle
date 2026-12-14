@@ -199,8 +199,8 @@
 //! | [`owned_prefix`] | The prefix a collection's late members seal against          |
 
 pub mod adaptive;
-mod belief_files;
-mod belief_members;
+pub(crate) mod belief_files;
+pub(crate) mod belief_members;
 mod belief_scan_split;
 mod builder;
 mod chunk_exclusion;
@@ -232,7 +232,7 @@ pub mod replication;
 mod resolver;
 pub mod rounds;
 pub mod scan_census;
-mod scan_plans;
+pub(crate) mod scan_plans;
 pub mod scan_stats;
 mod schema;
 mod score;

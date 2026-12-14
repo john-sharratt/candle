@@ -31,7 +31,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
+use super::remote_arena::RemoteArena;
 use super::*;
+use crate::files::experience_table::reading_of;
 use crate::projection::{ExperienceRecord, SpanPart, WindowSpan};
 use crate::provenance::sig_v2::active_params;
 use crate::provenance::three_phase::question_window::QUESTION_WINDOW;
@@ -149,6 +151,9 @@ impl Scheduler {
         let rows = self.gather_probe_rows(view, (from, held));
         let ids = &self.active_decodes[&view].generated_tokens;
         let (rows, ids) = window_tail(&rows, ids, QUESTION_WINDOW);
+        // The window's rows, kept for experience's signature scan after its
+        // phases take them.
+        let probe = rows.clone();
         // The decoded tokens the window reads: its experience record's span.
         let span = WindowSpan {
             part: SpanPart::Decoded,
@@ -170,6 +175,13 @@ impl Scheduler {
         let experience = state.experience.clone();
         let target = policy.target.timeline;
         let conversation = policy.substrate.clone();
+        // Where the reasoning stands as the window is taken: its record's
+        // reading.
+        let reading = conversation
+            .read()
+            .files_set_of(target)
+            .map(reading_of)
+            .unwrap_or_default();
         let projection = Arc::clone(&policy.projection);
         let spawned = std::thread::Builder::new()
             .name("reasoning-widen".into())
@@ -186,7 +198,11 @@ impl Scheduler {
                     Ok(w) => {
                         // What the window ranked, pending on the slot until the
                         // turn's seal (`experience_pending`).
-                        experience.push(ExperienceRecord::pending(span, &w.choice.ranked));
+                        experience.push(ExperienceRecord::pending(
+                            span,
+                            &w.choice.ranked,
+                            &reading,
+                        ));
                         tracing::info!(
                             target: "candle_conversation::provenance",
                             decoded,
@@ -204,6 +220,29 @@ impl Scheduler {
                         error = %e,
                         "a reasoning window could not widen the knowledge base"
                     ),
+                }
+                // Beside the phases: the window against the stored reasoning
+                // it may resemble (`files::experience_table::by_signature`).
+                if let Some(arena) = RemoteArena::connect(&tx) {
+                    let t = Instant::now();
+                    let by = conversation.propose_by_signature(
+                        projection.schema(),
+                        target,
+                        &probe,
+                        &arena,
+                    );
+                    if by.proposed > 0 {
+                        tracing::info!(
+                            target: "candle_conversation::provenance",
+                            way = "signature",
+                            decoded,
+                            cases = by.cases,
+                            proposed = by.proposed,
+                            joined = by.joined,
+                            ms = t.elapsed().as_millis() as u64,
+                            "experience proposed sections",
+                        );
+                    }
                 }
                 busy.store(false, Ordering::Release);
             });

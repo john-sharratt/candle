@@ -131,6 +131,11 @@ pub struct ProjectionEvent {
     /// event; empty on every other.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub experience: Vec<experience::ExperienceRecord>,
+    /// The placed sections experience proposed this question, raw keys
+    /// (`docs/calibration_experience.md` §4), on the turn's decode-end event:
+    /// what the placements' telemetry attributes to experience.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub by_experience: Vec<u64>,
 }
 
 /// One turn group's scan, named for the record.

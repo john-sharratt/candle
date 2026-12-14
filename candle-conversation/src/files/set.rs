@@ -98,6 +98,10 @@ pub struct FilesSet {
     /// question and never counted toward eviction, until
     /// [`Self::release_lead`] makes it an ordinary section.
     pub lead: Option<Lead>,
+    /// The sections experience proposed this question that joined the set
+    /// ([`Self::propose`]): what the placements' telemetry attributes to
+    /// experience. Cleared by a new question.
+    pub by_experience: BTreeSet<SectionKey>,
 }
 
 /// The momentum the first of a chosen set's sections stands at: the top of
@@ -193,6 +197,41 @@ impl FilesSet {
         fresh.iter().map(|(k, _, _)| *k).collect()
     }
 
+    /// Experience proposed `sections`, best first
+    /// (`docs/calibration_experience.md` §4): those the set does not hold join
+    /// it below every member, the first highest, so they stand behind every
+    /// section the three phases chose. Residency and the decode's own reads
+    /// decide whether they enter the range; nothing already held moves. The
+    /// sections that joined.
+    pub fn propose(&mut self, sections: &[(SectionKey, FileKey, GroupId)]) -> Vec<SectionKey> {
+        let fresh: Vec<&(SectionKey, FileKey, GroupId)> = sections
+            .iter()
+            .filter(|(k, _, _)| !self.members.contains_key(k))
+            .collect();
+        if fresh.is_empty() {
+            return Vec::new();
+        }
+        let floor = self
+            .members
+            .values()
+            .map(|s| s.momentum)
+            .fold(CHOSEN_TOP, f32::min);
+        let n = fresh.len() as f32;
+        let members = Arc::make_mut(&mut self.members);
+        for (i, &&(section, file, kind)) in fresh.iter().enumerate() {
+            members.insert(
+                section,
+                SectionStanding {
+                    momentum: floor * (n - i as f32) / (n + 1.0),
+                    kind,
+                    file,
+                },
+            );
+            self.by_experience.insert(section);
+        }
+        fresh.iter().map(|(k, _, _)| *k).collect()
+    }
+
     /// A tool's read of the knowledge base asked for `sections`, best first
     /// (`docs/calibration_experience.md` §2): placed rather than written into
     /// the dialogue, they join the set above every member and take the top of
@@ -242,6 +281,7 @@ impl FilesSet {
         self.hits = Momentum::default();
         self.locked.clear();
         self.chosen = false;
+        self.by_experience.clear();
         if let Some(scope) = self.scope.as_mut() {
             scope.compact();
         }
@@ -506,6 +546,32 @@ mod tests {
         assert!(set.order_score(x) > set.order_score(y));
         assert!(set.order_score(y) > set.order_score(a));
         assert!(!set.evicted.contains(&y));
+    }
+
+    /// **Experience's proposals join below every member, first highest**,
+    /// are remembered as experience's until the next question, and leave
+    /// every member where it stood.
+    #[test]
+    fn proposals_join_below_every_member() {
+        let (a, b, p, q) = (SectionKey(1), SectionKey(2), SectionKey(5), SectionKey(6));
+        let mut set = FilesSet::default();
+        set.choose(&[(a, FileKey(10), kind(1)), (b, FileKey(20), kind(1))]);
+        let before = set.members.clone();
+        let joined = set.propose(&[
+            (p, FileKey(50), kind(1)),
+            (a, FileKey(10), kind(1)),
+            (q, FileKey(60), kind(1)),
+        ]);
+        assert_eq!(joined, vec![p, q]);
+        assert_eq!(set.members[&a], before[&a]);
+        assert_eq!(set.members[&b], before[&b]);
+        let ranked: Vec<SectionKey> = set.ranked(kind(1)).iter().map(|&(k, _)| k).collect();
+        assert_eq!(ranked, vec![a, b, p, q]);
+        assert_eq!(set.members[&p].momentum, 500.0 * 2.0 / 3.0);
+        assert_eq!(set.by_experience, BTreeSet::from([p, q]));
+        assert!(set.propose(&[(p, FileKey(50), kind(1))]).is_empty());
+        set.clear_withheld();
+        assert!(set.by_experience.is_empty());
     }
 
     /// **A held lead is first, on top, locked and kept; released, it is an

@@ -103,6 +103,8 @@ impl Conversation {
             group_assemblies: Arc::new(Assemblies::new()),
             section_loads: Arc::default(),
             held_section_sigs: Arc::default(),
+            experience: Arc::default(),
+            experience_fold: Arc::default(),
         }
     }
 

@@ -1092,7 +1092,7 @@ pub(in super::super) fn run_inference_stream(
                             let seq = PROJ_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             let out = ProjectionEventOut::answer(seq, event);
                             turn_events.push(out.clone());
-                            let _ = tx.send(Ok(StreamItem::Projection(out))).await;
+                            let _ = tx.send(Ok(StreamItem::Projection(Box::new(out)))).await;
                         }
                         TurnEvent::PrefillProgress {
                             tokens_done,
@@ -1363,7 +1363,7 @@ pub(in super::super) fn run_inference_stream(
                 let seq = PROJ_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let out = ProjectionEventOut::answer(seq, event);
                 turn_events.push(out.clone());
-                let _ = tx.send(Ok(StreamItem::Projection(out))).await;
+                let _ = tx.send(Ok(StreamItem::Projection(Box::new(out)))).await;
             }
             // Persist this turn's events to the substrate redo log so the
             // timeline survives a browser reload AND a daemon restart. Keyed to

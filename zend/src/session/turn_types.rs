@@ -54,8 +54,9 @@ pub enum StreamItem {
     Token(String),
     /// A projection event emitted once per decode (at seal): the materialized
     /// context's composition + decode throughput, driving the GUI timeline dots
-    /// and the projection popover (docs/zend_ui_redesign.md §2.3).
-    Projection(ProjectionEventOut),
+    /// and the projection popover (docs/zend_ui_redesign.md §2.3). Boxed: an
+    /// event is far larger than every other item.
+    Projection(Box<ProjectionEventOut>),
     /// A tool-execution lifecycle notice (running / done) for the in-flight
     /// tool cards.  Display-only: never part of the collected completion body.
     Tool(ToolStatusOut),

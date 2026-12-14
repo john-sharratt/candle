@@ -474,6 +474,21 @@ impl Sequence {
         // finished with, those with a used hit (`docs/calibration_experience.md`
         // §2.1): a caller marks its tools' reads on the stats before asking.
         ev.experience = finished_experience(stats.experience.clone());
+        // Which placed sections entered by experience (§4).
+        ev.by_experience = self
+            .substrate
+            .read()
+            .files_set_of(self.target.timeline)
+            .map(|set| {
+                set.scope.as_ref().map_or_else(Vec::new, |scope| {
+                    scope
+                        .sections()
+                        .filter(|e| set.by_experience.contains(&e.key))
+                        .map(|e| e.key.0)
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
         ev
     }
 

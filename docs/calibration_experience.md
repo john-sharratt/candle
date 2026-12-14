@@ -1,7 +1,8 @@
 # Calibration as experience: runs in rounds, proposals at every reprojection
 
 **Status: the run is built (§2–§3.1): the lead, round caps, placements, the records, the wave
-driver, the distill. Live proposals (§4), `experience-reach` and the guards (§6) are next. The
+driver, the distill; and the live proposals (§4), by table and by signature. `experience-reach`
+and the guards (§6) are next, then the scratch run (§5). The
 genre prompts and profiles (§5.1–§5.3) are built, to deploy with the run's build (§5).**
 Builds on:
 - `docs/calibration_ranking.md`: stored probes, the ranking and its pace, cuts by descriptor table;
@@ -193,6 +194,10 @@ A record holds:
   the first reading, the 64 decoded tokens before a reasoning window. The record's signature is
   the turn's own for that span (`WideQSig`, every token signed as any turn's is), so no
   signature is stored twice;
+- **reading**: where the reasoning stood, the sections the slot read hardest when the window was
+  taken: a held lead first, then the placed sections by hit momentum, at most four. At a
+  question's first reading nothing has been read, so a run's reading is its lead alone, and a
+  live question's first reading has none;
 - **hits**: the top N = 16 sections the three phases ranked there, each with its phase-3 score;
 - **used**, per hit: whether the reasoning went on to use it, marked by the scheduler while the
   record is pending, until the turn's decode ends. A hit is used when any of these happens:
@@ -287,24 +292,36 @@ Content ranks as today at every projection. Phase 1 locks content alone, and no 
 record is ever in the content ranking. This is §8 of `calibration_ranking.md`: calibration
 questions scanned beside content outranked the content that answers.
 
-Experience proposes in two ways, by what each costs:
+Experience proposes in two ways, by what each costs (`files::experience_table`):
 
-1. **By signature, where the three phases run.** At the question's first reading, at each
-   reasoning window and at a tool call's window, the window is scanned against the **records of
-   its own kind only**, through a descriptor table listing them (§5.3 of that document; no new
-   kernel). The scan runs beside the window's three phases on the reasoning-widen thread
-   (`RemotePhases`), so it adds to the same off-thread work and nothing to the decode between.
-   - Like is matched with like: reasoning against stored reasoning, the window before a tool call
-     against stored windows before a tool call.
-   - A matched record votes **for its used hits, not for its own section**. A section's weight is
-     the sum over matched records of the match score times its `used` share, damped by how many
-     records point to it.
-2. **By table, at every other reprojection.** The records give a table on the host: from each
-   section a record placed and read, to the sections that same record's reasoning went on to
-   use, weighted by how often and damped by how many point to each. At each reprojection the
-   sections the slot reads hardest look up the table. That is a host lookup of under a
-   millisecond with no launch, so it runs at every reprojection; the table is rebuilt as
-   records land.
+1. **By signature, where the three phases run.** At each reasoning window the window is scanned
+   against the stored reasoning windows, each a case of the production scan: its turn's own
+   signature cut to the record's span, listed in the scan's descriptor table (§5.3 of that
+   document; no new kernel). The scan runs after the window's three phases on the
+   reasoning-widen thread, its launch on the wave thread (`RemoteArena`), so it adds to the same
+   off-thread work and nothing to the decode between.
+   - Like is matched with like: reasoning against stored reasoning. The records of a tool call
+     (`tool_call`) are reasoning too, the last window before the call, and are matched as such.
+     A question's own window (`SpanPart::User`) has no live counterpart on the widen thread —
+     the first reading's scan is on the prefill's critical path — and reaches the table through
+     the run's lead instead.
+   - A matched record votes **for its used hits, not for its own section**. The 32 best-matched
+     records each give their score, split evenly over the hits their reasoning used; a section's
+     sum is damped by the square root of how many records point to it.
+2. **By table, at every reprojection.** The records give a table on the host: from each section
+   of a record's reading to the hits that record's reasoning went on to use, counted. At each
+   reprojection the slot's reading (its hardest-read sections, each by its share of their hit
+   momentum) looks it up: a target scores the sum over the reading of share × count, over the
+   square root of the records pointing to it. A host lookup with no launch, so it runs at every
+   reprojection.
+
+**The snapshot.** The table and its cases are folded from the turns' persisted events, each turn
+once, and published whole. The runs fold at the start of every wave, so a wave reads what the
+waves before it stored (§3); live conversations' records are folded at the same points, and at
+least every ten minutes while no run is owed. Persistent maps make a snapshot a pointer copy.
+
+**Who teaches.** A run's records, and a live conversation's when it works for a person. A
+service's conversation works for nobody — the battery's among them — and never teaches.
 
 Both are then handled alike:
 - **Capped and scoped.** At most 16 sections are proposed. Each is filtered by the reader's scope
@@ -312,9 +329,10 @@ Both are then handled alike:
 - **Attention decides.** The proposals join the files set through `files_widen` at a momentum
   below the chosen sections'. Residency (2× the range) and step admission's shadow scans decide
   what is placed.
-- **Telemetry.** A log line per proposal: way (signature or table), kind, records matched,
-  proposed, joined, time. Per answer, the share of placed sections that entered by experience,
-  so the battery attributes placements.
+- **Telemetry.** A log line per proposal (`experience proposed sections`): way (signature or
+  table), the reading or cases, proposed, joined, time. Per answer, the placed sections that
+  entered by experience ride the decode-end event (`by_experience`), and `/placements` reports
+  their count beside the point's files, so the battery attributes placements.
 
 The reasoning windows keep their 64-then-256 cadence. The signature scan rides them, and the
 table covers the reprojections between.

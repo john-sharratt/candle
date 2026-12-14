@@ -11,6 +11,7 @@
 //! - [`reader`] — which files a conversation may be shown.
 
 pub mod chunk;
+pub mod experience_table;
 pub mod fill;
 pub mod key;
 pub mod lead;

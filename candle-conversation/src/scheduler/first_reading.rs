@@ -28,6 +28,7 @@
 use super::projection_assembler::section_rates;
 use super::reasoning_widen::Widening;
 use super::*;
+use crate::files::experience_table::reading_of;
 use crate::projection::{ExperienceRecord, SpanPart, WindowSpan};
 use crate::provenance::three_phase::question_window::question_window;
 
@@ -203,9 +204,16 @@ impl Scheduler {
             .or_default();
         // What the question ranked, pending until the turn's seal: the run's
         // first experience record (`docs/calibration_experience.md` §2.1). Its
-        // span is the question the first reading read.
+        // span is the question the first reading read; it stands on the
+        // run's lead, the one section read before the reasoning starts.
         if question.is_some() {
             let read = question_window(view_state.question_tokens);
+            let reading = policy
+                .substrate
+                .read()
+                .files_set_of(policy.target.timeline)
+                .map(reading_of)
+                .unwrap_or_default();
             state.experience.push(ExperienceRecord::pending(
                 WindowSpan {
                     part: SpanPart::User,
@@ -213,6 +221,7 @@ impl Scheduler {
                     end: read.end as u32,
                 },
                 &choice.ranked,
+                &reading,
             ));
         }
         state.question = question;

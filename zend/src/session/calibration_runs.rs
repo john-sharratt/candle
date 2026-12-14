@@ -176,11 +176,58 @@ pub(super) fn run_calibrations(session: Arc<ZendSession>, state: Arc<InferenceSt
             if crate::ingest_cancel::cancelled() || state.leaving.is_leaving() {
                 return;
             }
+            // The table this wave's rounds read: the records the waves before
+            // it, and live conversations since, stored (§3, §4).
+            fold_experience(&session, &state).await;
             if !run_wave(&session, &state).await {
                 let _ = tokio::task::spawn_blocking(|| run_wake::wait(RECHECK)).await;
             }
         }
     });
+}
+
+/// Whether a conversation's records teach the experience table: a run's, or a
+/// live conversation's that works for a person. A service's — the battery's
+/// among them — works for nobody and never does (§4).
+pub(super) fn teaches(is_run: bool, has_person: bool) -> bool {
+    is_run || has_person
+}
+
+/// Fold every teaching conversation's new records into the experience table
+/// and publish it as the snapshot reprojections read.
+async fn fold_experience(session: &Arc<ZendSession>, state: &Arc<InferenceState>) {
+    let (session, state) = (Arc::clone(session), Arc::clone(state));
+    let folded = tokio::task::spawn_blocking(move || {
+        let ops = session.mcp().ops();
+        let teaching: Vec<TimelineId> = state
+            .engine
+            .known_conversations()
+            .into_iter()
+            .filter(|(_, conv_id, _, _, _)| {
+                teaches(is_run(conv_id), ops.reader_person(conv_id).is_some())
+            })
+            .map(|(tl, _, _, _, _)| tl)
+            .collect();
+        state
+            .engine
+            .conversation()
+            .fold_experience(state.refresh_builder.schema(), &teaching)
+    })
+    .await;
+    match folded {
+        Ok(f) if f.turns > 0 => tracing::info!(
+            target: "zend::calibrate",
+            turns = f.turns,
+            records = f.records,
+            table = f.table,
+            "experience folded into the table",
+        ),
+        Ok(_) => {}
+        Err(e) => tracing::warn!(
+            target: "zend::calibrate",
+            "folding the experience panicked: {e}",
+        ),
+    }
 }
 
 /// One wave (§3): every run begun here takes its next round and new runs take
@@ -471,6 +518,14 @@ mod tests {
         assert_eq!(turns, vec![(1, true), (3, true), (0, false), (2, false)]);
         let none = wave_of(runs, &begun, 0);
         assert_eq!(none.len(), 2, "room for no new run still takes those begun");
+    }
+
+    /// **Runs and a person's conversations teach; a service's never does.**
+    #[test]
+    fn runs_and_peoples_conversations_teach() {
+        assert!(teaches(true, false));
+        assert!(teaches(false, true));
+        assert!(!teaches(false, false));
     }
 
     /// **A member goes on with its own runs, and another's only once it is

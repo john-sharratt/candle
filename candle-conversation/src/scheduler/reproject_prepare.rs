@@ -382,6 +382,9 @@ impl Scheduler {
         // A run's lead section is held beside the question only through the
         // start of the reasoning (`lead_release`).
         self.release_lead(view_id, &policy);
+        // What reasoning standing where this slot's stands went on to use
+        // joins the files set (`experience_propose`).
+        self.propose_by_experience(view_id, &policy);
         // The pool behind the slot: the pieces it places and the working
         // set's members (§7.2 step 1).
         let t_pool = Instant::now();

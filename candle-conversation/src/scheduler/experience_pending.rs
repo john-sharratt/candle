@@ -57,10 +57,18 @@ mod tests {
             start: 0,
             end: 64,
         };
-        pending.push(ExperienceRecord::pending(window, &[(SectionKey(1), 0.5)]));
+        pending.push(ExperienceRecord::pending(
+            window,
+            &[(SectionKey(1), 0.5)],
+            &[],
+        ));
         let shared = pending.clone();
         std::thread::spawn(move || {
-            shared.push(ExperienceRecord::pending(window, &[(SectionKey(2), 0.4)]))
+            shared.push(ExperienceRecord::pending(
+                window,
+                &[(SectionKey(2), 0.4)],
+                &[],
+            ))
         })
         .join()
         .unwrap();

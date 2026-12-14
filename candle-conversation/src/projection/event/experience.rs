@@ -56,15 +56,25 @@ pub struct ExperienceHit {
 pub struct ExperienceRecord {
     pub kind: ExperienceKind,
     pub window: WindowSpan,
+    /// The sections the slot read hardest when the window was taken, raw keys,
+    /// hardest first: where the reasoning stood. The experience table goes
+    /// from these to the hits the reasoning used (`files::experience_table`).
+    pub reading: Vec<u64>,
     pub hits: Vec<ExperienceHit>,
 }
 
 impl ExperienceRecord {
-    /// A pending record of `window`'s `ranked` sections, none used yet.
-    pub fn pending(window: WindowSpan, ranked: &[(SectionKey, f32)]) -> Self {
+    /// A pending record of `window`'s `ranked` sections, none used yet, taken
+    /// while the slot read `reading` hardest.
+    pub fn pending(
+        window: WindowSpan,
+        ranked: &[(SectionKey, f32)],
+        reading: &[SectionKey],
+    ) -> Self {
         Self {
             kind: ExperienceKind::Thinking,
             window,
+            reading: reading.iter().map(|s| s.0).collect(),
             hits: ranked
                 .iter()
                 .map(|&(s, score)| ExperienceHit {
@@ -121,8 +131,8 @@ mod tests {
     #[test]
     fn a_record_is_kept_once_a_hit_is_used() {
         let mut a =
-            ExperienceRecord::pending(span(0), &[(SectionKey(1), 0.9), (SectionKey(2), 0.4)]);
-        let b = ExperienceRecord::pending(span(64), &[(SectionKey(3), 0.7)]);
+            ExperienceRecord::pending(span(0), &[(SectionKey(1), 0.9), (SectionKey(2), 0.4)], &[]);
+        let b = ExperienceRecord::pending(span(64), &[(SectionKey(3), 0.7)], &[]);
         assert!(!a.any_used());
         a.mark_used(SectionKey(2));
         a.mark_used(SectionKey(9));
@@ -148,12 +158,13 @@ mod tests {
                 end: 67,
             },
             &[(SectionKey(42), 0.5)],
+            &[SectionKey(7)],
         );
         r.mark_used(SectionKey(42));
         let json = serde_json::to_string(&r).unwrap();
         assert_eq!(
             json,
-            r#"{"kind":"thinking","window":{"part":"user","start":3,"end":67},"hits":[{"section":42,"score":0.5,"used":true}]}"#
+            r#"{"kind":"thinking","window":{"part":"user","start":3,"end":67},"reading":[7],"hits":[{"section":42,"score":0.5,"used":true}]}"#
         );
         assert_eq!(serde_json::from_str::<ExperienceRecord>(&json).unwrap(), r);
     }
