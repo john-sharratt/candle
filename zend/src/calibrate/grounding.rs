@@ -10,14 +10,19 @@
 
 use std::collections::BTreeSet;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// The shortest name checked: shorter spans (`a`, `x`, `0`) are found in any
 /// text and tell nothing.
 const MIN_NAME: usize = 3;
 
+/// Metadata key a calibration carries: its set's [`Grounding`] as JSON, taken
+/// at its seal against its section's sealed text. A calibration run starts
+/// only from a set that is not invented (`docs/calibration_experience.md` §2).
+pub const GROUNDING_KEY: &str = "calibration_grounding";
+
 /// How many of a set's names its section and its file hold.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Grounding {
     /// The distinct names the questions put in backticks, as checked.
     pub names: usize,
@@ -35,6 +40,17 @@ impl Grounding {
     /// section: it asks about another section's content.
     pub fn elsewhere(&self) -> bool {
         self.names >= MIN_SET && !self.invented() && self.in_section * 2 < self.names
+    }
+
+    /// The grounding a calibration's [`GROUNDING_KEY`] value holds; `None` for
+    /// one that does not parse.
+    pub fn of_value(value: &str) -> Option<Self> {
+        serde_json::from_str(value).ok()
+    }
+
+    /// The value [`GROUNDING_KEY`] keeps.
+    pub fn value(&self) -> String {
+        serde_json::to_string(self).expect("a grounding encodes")
     }
 }
 
@@ -114,6 +130,20 @@ mod tests {
         assert_eq!(name_of("ab"), None);
         assert_eq!(name_of("1024"), None);
         assert_eq!(name_of("--port"), None);
+    }
+
+    /// **A grounding reads back from its metadata value as it was written**;
+    /// a value that is not one reads as none.
+    #[test]
+    fn a_grounding_reads_back_from_its_value() {
+        let g = Grounding {
+            names: 4,
+            in_section: 1,
+            in_file: 4,
+        };
+        assert_eq!(g.value(), r#"{"names":4,"in_section":1,"in_file":4}"#);
+        assert_eq!(Grounding::of_value(&g.value()), Some(g));
+        assert_eq!(Grounding::of_value("invented"), None);
     }
 
     /// **A set's names are every backticked span, once each.**

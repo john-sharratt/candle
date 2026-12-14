@@ -52,6 +52,7 @@ use super::ask::{Ask, AskScope};
 use super::draft_sight::members_held;
 use super::failures;
 use super::framing::{pinned, Framing, CALIBRATION};
+use super::grounding::GROUNDING_KEY;
 use super::owed;
 use super::permits::{Permit, Permits};
 use super::plan::{plan, Prior, Unit};
@@ -59,6 +60,7 @@ use super::questions::questions;
 use super::rank_wake;
 use super::retire_replies::retire_reply_records;
 use super::seal::seal_framed;
+use super::seal_grounding::seal_grounding;
 use super::sections::{compose, grammar, split};
 use super::spec::CalibrateSpec;
 use super::stage::{self, Stage};
@@ -649,6 +651,11 @@ fn calibrate_section(
         Substrate::CALIBRATION_PROMPTS_KEY.to_string(),
         calibration_questions_value(&drafted.prompts),
     );
+    // Whether the set names what its section holds: a run starts only from
+    // one that is not invented.
+    if let Some(g) = seal_grounding(engine, record, i, &found) {
+        meta.insert(GROUNDING_KEY.to_string(), g.value());
+    }
     stage::at(Stage::Seal, &unit.subject);
     seal_framed(
         engine,
