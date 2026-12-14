@@ -113,12 +113,7 @@ impl Conversation {
         params: &SigParams,
         launches: &dyn PhaseLaunches,
     ) -> crate::Result<(FilesChoice, Vec<ChosenSection>)> {
-        let kinds: Vec<&GroupSchema> = schema
-            .layers
-            .iter()
-            .flat_map(|l| l.groups.iter())
-            .filter(|g| g.is_working_set())
-            .collect();
+        let kinds = working_set_kinds(schema);
         let mut timings = SelectionTimings::default();
         let t = Instant::now();
         let mut pool = self.kb_pool(None);
@@ -194,13 +189,7 @@ impl Conversation {
             _ => Vec::new(),
         };
         let records = self.files_records();
-        let kind_of = |r: &FileRecord| {
-            kinds
-                .iter()
-                .find(|k| !kind_records(k, &kinds, std::slice::from_ref(r)).is_empty())
-                .map(|k| k.id)
-        };
-        let sections = chosen_sections(&files, &records, kind_of);
+        let sections = chosen_sections(&files, &records, |r| holding_kind(&kinds, r));
         Ok((
             FilesChoice {
                 files: files.into_iter().map(|(path, _)| path).collect(),
@@ -234,6 +223,25 @@ pub fn ranked_keys<R: Borrow<FileRecord>>(
                 })
         })
         .collect()
+}
+
+/// The working-set kinds of `schema`: the groups the knowledge base's files
+/// are placed through.
+pub(crate) fn working_set_kinds(schema: &Schema) -> Vec<&GroupSchema> {
+    schema
+        .layers
+        .iter()
+        .flat_map(|l| l.groups.iter())
+        .filter(|g| g.is_working_set())
+        .collect()
+}
+
+/// The kind of `kinds` that holds `record`, if any.
+pub(crate) fn holding_kind(kinds: &[&GroupSchema], record: &FileRecord) -> Option<GroupId> {
+    kinds
+        .iter()
+        .find(|k| !kind_records(k, kinds, std::slice::from_ref(record)).is_empty())
+        .map(|k| k.id)
 }
 
 /// Whether a conversation whose reader is `reader` may be shown the file at

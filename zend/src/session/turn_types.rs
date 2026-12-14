@@ -9,6 +9,7 @@
 //! whether that call's tools ran before a restart.
 
 use super::*;
+use crate::calibrate::experience::RunMode;
 
 // The schema-driven ingest registry lives in [`crate::ingest`]; a raw layer's
 // live state ([`IngestConv`]) is keyed by layer name in
@@ -159,6 +160,11 @@ pub struct TurnStart {
     pub images: Vec<ImageSource>,
     /// What the request fixes about the turn ([`TurnShape`]).
     pub shape: TurnShape,
+    /// A calibration run (`docs/calibration_experience.md` §2): its question
+    /// led by the section it was drafted from, its rounds capped, its decode
+    /// ended where the answer begins, its reads of the knowledge base answered
+    /// by placement. `None` for every live turn.
+    pub run: Option<RunMode>,
 }
 
 /// [`StreamItem::Closing`]'s reason when the repeat guard closed the loop.
