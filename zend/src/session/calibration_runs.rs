@@ -350,6 +350,11 @@ fn lease_and_lead(state: &InferenceState, run: &OwedRun) -> Option<(Guard, RunMo
     {
         return None;
     }
+    // The lease is let go once a run is begun, so a run another member began
+    // a moment ago is found by its conversation, not its lease.
+    if state.begun_runs().contains_key(&run_conv_stem(&run.marker)) {
+        return None;
+    }
     let schema = state.refresh_builder.schema();
     let placed =
         state

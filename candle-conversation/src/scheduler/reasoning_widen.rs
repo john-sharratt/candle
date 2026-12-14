@@ -223,7 +223,8 @@ impl Scheduler {
                 }
                 // Beside the phases: the window against the stored reasoning
                 // it may resemble (`files::experience_table::by_signature`).
-                if let Some(arena) = RemoteArena::connect(&tx) {
+                let stored = !conversation.experience_table().cases().is_empty();
+                if let Some(arena) = stored.then(|| RemoteArena::connect(&tx)).flatten() {
                     let t = Instant::now();
                     let by = conversation.propose_by_signature(
                         projection.schema(),

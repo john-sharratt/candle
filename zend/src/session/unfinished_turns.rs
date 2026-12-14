@@ -10,6 +10,7 @@
 //! does not compete with the first real request.
 
 use super::*;
+use crate::calibrate::experience::is_run;
 
 /// The tool calls a sealed call turn is still waiting on — the round this
 /// daemon did not run, because the process stopped between the call turn's seal
@@ -137,7 +138,12 @@ pub(super) fn resume_unfinished_turns(session: Arc<ZendSession>, state: Arc<Infe
     tokio::spawn(async move {
         let mut resumed = 0usize;
         let now = now_ms();
-        for (timeline, conv_id) in resumable_conversations(&state, |_| true) {
+        // A calibration run is advanced a round a wave by the runs' own task
+        // (`session::calibration_runs`), not here.
+        for (timeline, conv_id) in resumable_conversations(&state, |_| true)
+            .into_iter()
+            .filter(|(_, conv_id)| !is_run(conv_id))
+        {
             // **A request cut off with no entry left is recovered too.** The
             // entry is what a stop leaves, but a request can lose it — the
             // build that ended a request over a lost turn retracted it — and
