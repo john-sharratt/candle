@@ -555,19 +555,19 @@ mod tests {
     }
 
     /// **A mend is read from its call and made edit by edit**, and an edit
-    /// that names a paragraph an earlier one changed is refused rather than
+    /// that names a section an earlier one changed is refused rather than
     /// applied to the changed text.
     #[test]
     fn a_mend_is_read_and_made_edit_by_edit() {
-        let piece = "The bay was warm.\n\nThe order came down.\n\nYou said fourteen.\n";
+        let piece = "# The bay was warm.\n\n# The order came down.\n\n# You said fourteen.\n";
         let doc = Doc::new("x.md", piece);
         let [a, b, c] = [0, 1, 2].map(|i| doc.units()[i].anchor.clone());
         let raw = format!(
             "<tool_call>\n{{\"name\": \"mend\", \"arguments\": {{\"edits\": [\
              {{\"at\": \"{c}\", \"do\": \"replace\", \"old\": \"fourteen\", \"text\": \"fifteen\"}}, \
              {{\"at\": \"{b}\", \"do\": \"delete\"}}, \
-             {{\"at\": \"{c}\", \"do\": \"replace\", \"text\": \"Again.\"}}, \
-             {{\"at\": \"{a}\", \"do\": \"insert_before\", \"text\": \"Dawn.\"}}]}}}}\n</tool_call>"
+             {{\"at\": \"{c}\", \"do\": \"replace\", \"text\": \"# Again.\"}}, \
+             {{\"at\": \"{a}\", \"do\": \"insert_before\", \"text\": \"# Dawn.\"}}]}}}}\n</tool_call>"
         );
         // The sitting's own catalog: `draft`, and `mend` with this piece's
         // anchors — the list its grammar was compiled from.
@@ -575,7 +575,10 @@ mod tests {
         let edits = read_mend(&raw, &tools).expect("a mend call");
         assert_eq!(edits.len(), 4);
         let m = mended(&doc, &edits);
-        assert_eq!(m.text, "Dawn.\n\nThe bay was warm.\n\nYou said fifteen.\n");
+        assert_eq!(
+            m.text,
+            "# Dawn.\n\n# The bay was warm.\n\n# You said fifteen.\n"
+        );
         assert_eq!(m.made, 3);
         assert_eq!(m.refused.len(), 1);
         assert!(m.refused[0].contains("read it again"), "{:?}", m.refused);

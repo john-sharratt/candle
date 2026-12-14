@@ -151,13 +151,37 @@ pub fn lines_read(repo: &str, path: &str, doc: &Doc, from: usize, to: usize) -> 
 }
 
 /// The parts a read of lines `from`..=`to` holds and its closing line —
-/// [`lines_read`] without the note a one-line read opens with. What the
-/// knowledge base seals a section of a file as, one per [`windows`] range.
+/// [`lines_read`] without the note a one-line read opens with.
 pub fn range_read(repo: &str, path: &str, doc: &Doc, from: usize, to: usize) -> String {
     let file = format!("{repo}/{path}");
+    match read_parts(doc, from, to) {
+        None => empty(&file, doc),
+        Some((first, end)) => format!(
+            "{}{}",
+            blocks(doc, first..end, source(&file, path)),
+            closing(&file, doc, first, end)
+        ),
+    }
+}
+
+/// The parts a read of lines `from`..=`to` holds, without its closing line:
+/// what the knowledge base seals a section of a file as, one per [`windows`]
+/// range. Every part's fence names the file and the lines it holds, so the
+/// section needs no line of its own to say where it is.
+pub fn range_parts(repo: &str, path: &str, doc: &Doc, from: usize, to: usize) -> String {
+    let file = format!("{repo}/{path}");
+    match read_parts(doc, from, to) {
+        None => empty(&file, doc),
+        Some((first, end)) => blocks(doc, first..end, source(&file, path)),
+    }
+}
+
+/// The parts `first..end` a read of lines `from`..=`to` holds; `None` for a
+/// file with no parts.
+fn read_parts(doc: &Doc, from: usize, to: usize) -> Option<(usize, usize)> {
     let units = doc.units();
     if units.is_empty() {
-        return empty(&file, doc);
+        return None;
     }
     let first = units
         .iter()
@@ -168,11 +192,7 @@ pub fn range_read(repo: &str, path: &str, doc: &Doc, from: usize, to: usize) -> 
         .position(|u| u.start >= to)
         .map_or(units.len(), |k| first + k)
         .clamp(first + 1, fitting(doc, first));
-    format!(
-        "{}{}",
-        blocks(doc, first..end, source(&file, path)),
-        closing(&file, doc, first, end)
-    )
+    Some((first, end))
 }
 
 /// A read of the one part `i` of `path` in `repo`.
@@ -276,20 +296,38 @@ mod tests {
     }
 
     /// **The ranges a file reads in tile it**, a read of each holds exactly its
-    /// parts, and its closing line names the next.
+    /// parts, and its closing line names the next: 150 two-line Markdown
+    /// sections, a part each.
     #[test]
     fn reads_of_each_window_hold_its_parts_and_name_the_next() {
-        let text: String = (0..150).map(|i| format!("p{i} a\np{i} b\n\n")).collect();
+        let text: String = (0..150).map(|i| format!("# p{i} a\np{i} b\n\n")).collect();
         let doc = Doc::new("a.md", &text);
         let w = windows("a.md", &text);
         assert_eq!(w, vec![(1, 300), (301, 450)]);
         let first = lines_read("r", "a.md", &doc, 1, 300);
         assert_eq!(first.matches("```markdown").count(), 100);
-        assert!(first.contains("lines=298-299\n +1 p99 a"), "{first}");
+        assert!(first.contains("lines=298-299\n +1 # p99 a"), "{first}");
         assert!(first.ends_with("end of r/a.md lines 1-300 of 450 — next: lines=301-450\n"));
         let last = lines_read("r", "a.md", &doc, 301, 450);
         assert_eq!(last.matches("```markdown").count(), 50);
         assert!(last.ends_with("end of r/a.md lines 301-450 of 450 — the end of the file\n"));
+    }
+
+    /// **A range's parts are its read without the closing line.**
+    #[test]
+    fn a_ranges_parts_are_its_read_without_the_closing_line() {
+        let doc = Doc::new("a.rs", "use x;\n\nfn go() {\n    1\n}\n");
+        let read = range_read("r", "a.rs", &doc, 1, 5);
+        let parts = range_parts("r", "a.rs", &doc, 1, 5);
+        assert_eq!(
+            read,
+            format!("{parts}end of r/a.rs lines 1-5 of 5 — the end of the file\n")
+        );
+        let blank = Doc::new("a.rs", "\n");
+        assert_eq!(
+            range_parts("r", "a.rs", &blank, 1, 1),
+            "r/a.rs holds no text — 1 line(s), all blank.\n"
+        );
     }
 
     /// **A range read is the lines read without its note**: the same parts
@@ -357,13 +395,13 @@ mod tests {
             list_read("r", "a.rs", &short, 1),
             lines_read("r", "a.rs", &short, 1, 3)
         );
-        let text: String = (0..150).map(|i| format!("p{i} a\np{i} b\n\n")).collect();
+        let text: String = (0..150).map(|i| format!("# p{i} a\np{i} b\n\n")).collect();
         let doc = Doc::new("a.md", &text);
         let a = anchors(&doc);
         let list = list_read("r", "a.md", &doc, 1);
         assert!(list.starts_with(&format!(
             "r/a.md: 450 lines in 150 parts. Read one with `part`, or a run of them with `lines`.\n\
-             part={} lines=1-2 p0 a\n",
+             part={} lines=1-2 # p0 a\n",
             a[0]
         )));
         assert!(list.ends_with("end of the parts of r/a.md page 1 of 1 — the last page\n"));

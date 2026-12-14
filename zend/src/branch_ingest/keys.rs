@@ -113,10 +113,18 @@ pub const COMMIT_KEY: &str = "commit";
 /// (`docs/placed_section_layout.md` §3.5c). A unit read under 7 is the file's
 /// text in a plain fence, with nothing an edit can name.
 ///
+/// 9: a section is its parts alone — no heading, no closing line, no cut
+/// marker; each part's fence names the file and its lines — and its parts are
+/// carved as an author divides the file: a Markdown document by section (a
+/// heading and everything under it), an oversize TOML table between whole
+/// entries (`doc_units::carve`). A unit read under 8 opens on a heading line,
+/// ends on the read's closing line, and holds a Markdown paragraph per part
+/// and TOML tables cut at line 80 whatever value ran across it.
+///
 /// Every key states its version as a `v<N>:` prefix ([`key_version`]), so a
 /// member can tell a unit read under a NEWER version — a peer's, upgraded before
 /// it — from one it should replace, and leaves it alone.
-pub const KEY_VERSION: u32 = 8;
+pub const KEY_VERSION: u32 = 9;
 
 /// The first key version that writes its `v<N>:` prefix — the oldest a
 /// folder's earlier reading can be recomputed at ([`dir_key_at`]). A key from
@@ -248,11 +256,11 @@ mod tests {
     fn a_file_key_is_its_path_and_blob() {
         assert_eq!(
             file_key("candle/zend/src/main.rs", &oid(A)),
-            "v8:candle/zend/src/main.rs@ce013625030ba8dba906f756967f9e9ca394464a"
+            "v9:candle/zend/src/main.rs@ce013625030ba8dba906f756967f9e9ca394464a"
         );
         assert_eq!(
             file_key("candle/README.md", &oid(A)),
-            "v8:candle/README.md@ce013625030ba8dba906f756967f9e9ca394464a",
+            "v9:candle/README.md@ce013625030ba8dba906f756967f9e9ca394464a",
             "a repository's root anchor is keyed as every file is"
         );
     }

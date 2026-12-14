@@ -575,7 +575,9 @@ fn replace_within(
 mod tests {
     use super::*;
 
-    const STORY: &str = "The bay was warm.\n\nThe order came down.\n\nYou said fourteen.\n";
+    /// Three sections, each a heading line alone: a prose document of three
+    /// parts.
+    const STORY: &str = "# The bay was warm.\n\n# The order came down.\n\n# You said fourteen.\n";
 
     fn doc(text: &str) -> Doc {
         Doc::new("story.md", text)
@@ -714,10 +716,10 @@ mod tests {
     #[test]
     fn replace_writes_the_unit_and_reports_its_new_anchor() {
         let d = doc(STORY);
-        let done = apply(&d, &replace(&a(&d, 2), "You said fifteen.")).unwrap();
+        let done = apply(&d, &replace(&a(&d, 2), "# You said fifteen.")).unwrap();
         assert_eq!(
             done.doc.text(),
-            "The bay was warm.\n\nThe order came down.\n\nYou said fifteen.\n"
+            "# The bay was warm.\n\n# The order came down.\n\n# You said fifteen.\n"
         );
         assert_eq!(done.touched, vec![2]);
         assert_eq!(done.summary, format!("Replaced {}.", a(&d, 2)));
@@ -739,13 +741,13 @@ mod tests {
             },
         };
         let done = apply(&d, &edit).unwrap();
-        assert!(done.doc.text().ends_with("You said fifteen.\n"));
+        assert!(done.doc.text().ends_with("# You said fifteen.\n"));
         assert_eq!(done.summary, format!("Changed {}.", a(&d, 2)));
     }
 
     #[test]
     fn a_scoped_old_must_occur_once_in_the_unit() {
-        let d = doc("a b a\n\nb\n");
+        let d = doc("# a b a\n\n# b\n");
         let edit = |old: &str| Edit {
             at: a(&d, 0),
             op: Op::Replace {
@@ -763,7 +765,10 @@ mod tests {
             Err(EditError::Unmatched(_))
         ));
         // `b` occurs in the document twice, in this unit once.
-        assert_eq!(apply(&d, &edit("b")).unwrap().doc.text(), "a z a\n\nb\n");
+        assert_eq!(
+            apply(&d, &edit("b")).unwrap().doc.text(),
+            "# a z a\n\n# b\n"
+        );
     }
 
     #[test]
@@ -773,22 +778,22 @@ mod tests {
             at: a(&d, 2),
             op: Op::Insert {
                 place: Place::After,
-                text: "The tank sighed.".into(),
+                text: "# The tank sighed.".into(),
             },
         };
         let done = apply(&d, &edit).unwrap();
-        assert_eq!(done.doc.text(), format!("{STORY}\nThe tank sighed.\n"));
+        assert_eq!(done.doc.text(), format!("{STORY}\n# The tank sighed.\n"));
         assert_eq!(done.touched, vec![3]);
         let edit = Edit {
             at: a(&d, 0),
             op: Op::Insert {
                 place: Place::Before,
-                text: "First.".into(),
+                text: "# First.".into(),
             },
         };
         assert_eq!(
             apply(&d, &edit).unwrap().doc.text(),
-            format!("First.\n\n{STORY}")
+            format!("# First.\n\n{STORY}")
         );
     }
 
@@ -801,15 +806,15 @@ mod tests {
         };
         assert_eq!(
             apply(&d, &del(1)).unwrap().doc.text(),
-            "The bay was warm.\n\nYou said fourteen.\n"
+            "# The bay was warm.\n\n# You said fourteen.\n"
         );
         assert_eq!(
             apply(&d, &del(0)).unwrap().doc.text(),
-            "The order came down.\n\nYou said fourteen.\n"
+            "# The order came down.\n\n# You said fourteen.\n"
         );
         assert_eq!(
             apply(&d, &del(2)).unwrap().doc.text(),
-            "The bay was warm.\n\nThe order came down.\n"
+            "# The bay was warm.\n\n# The order came down.\n"
         );
         assert!(apply(&d, &del(1)).unwrap().touched.is_empty());
     }
@@ -820,20 +825,23 @@ mod tests {
         let edit = Edit {
             at: a(&d, 0),
             op: Op::Replace {
-                text: "All of it, shorter.".into(),
+                text: "# All of it, shorter.".into(),
                 old: None,
                 to: Some(a(&d, 1)),
             },
         };
         assert_eq!(
             apply(&d, &edit).unwrap().doc.text(),
-            "All of it, shorter.\n\nYou said fourteen.\n"
+            "# All of it, shorter.\n\n# You said fourteen.\n"
         );
         let edit = Edit {
             at: a(&d, 1),
             op: Op::Delete { to: Some(a(&d, 2)) },
         };
-        assert_eq!(apply(&d, &edit).unwrap().doc.text(), "The bay was warm.\n");
+        assert_eq!(
+            apply(&d, &edit).unwrap().doc.text(),
+            "# The bay was warm.\n"
+        );
         let backwards = Edit {
             at: a(&d, 2),
             op: Op::Delete { to: Some(a(&d, 0)) },
@@ -855,7 +863,7 @@ mod tests {
         let done = apply(&d, &edit).unwrap();
         assert_eq!(
             done.doc.text(),
-            "The order came down.\n\nYou said fourteen.\n\nThe bay was warm.\n"
+            "# The order came down.\n\n# You said fourteen.\n\n# The bay was warm.\n"
         );
         assert_eq!(a(&done.doc, 2), a(&d, 0));
         assert_eq!(done.touched, vec![2]);
@@ -880,20 +888,20 @@ mod tests {
         let read = doc(STORY);
         let stale = a(&read, 2);
         let kept = a(&read, 0);
-        let now = doc("The bay was warm.\n\nThe order came down.\n\nYou said twelve.\n");
+        let now = doc("# The bay was warm.\n\n# The order came down.\n\n# You said twelve.\n");
         assert_eq!(
             apply(&now, &replace(&stale, "x")).unwrap_err(),
             EditError::Stale(stale.clone())
         );
-        assert!(apply(&now, &replace(&kept, "The bay was cold.")).is_ok());
+        assert!(apply(&now, &replace(&kept, "# The bay was cold.")).is_ok());
     }
 
-    /// Deleting the first of two identical paragraphs moves the second onto
+    /// Deleting the first of two identical sections moves the second onto
     /// the first's anchor; the second's old anchor is refused, never applied
     /// to the wrong copy.
     #[test]
     fn duplicates_never_take_an_edit_meant_for_the_other() {
-        let d = doc("No.\n\nYes.\n\nNo.\n");
+        let d = doc("# No.\n\n# Yes.\n\n# No.\n");
         let (first, second) = (a(&d, 0), a(&d, 2));
         let done = apply(
             &d,
@@ -903,10 +911,10 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(done.doc.text(), "Yes.\n\nNo.\n");
+        assert_eq!(done.doc.text(), "# Yes.\n\n# No.\n");
         assert_eq!(a(&done.doc, 1), first);
         assert_eq!(
-            apply(&done.doc, &replace(&second, "Maybe.")).unwrap_err(),
+            apply(&done.doc, &replace(&second, "# Maybe.")).unwrap_err(),
             EditError::Stale(second)
         );
     }
@@ -950,52 +958,53 @@ mod tests {
 
     #[test]
     fn crlf_documents_stay_crlf() {
-        let d = doc("One.\r\n\r\nTwo.\r\n");
+        let d = doc("# One.\r\n\r\n# Two.\r\n");
         let done = apply(
             &d,
             &Edit {
                 at: a(&d, 1),
                 op: Op::Insert {
                     place: Place::After,
-                    text: "Three.\nStill three.".into(),
+                    text: "# Three.\nStill three.".into(),
                 },
             },
         )
         .unwrap();
         assert_eq!(
             done.doc.text(),
-            "One.\r\n\r\nTwo.\r\n\r\nThree.\r\nStill three.\r\n"
+            "# One.\r\n\r\n# Two.\r\n\r\n# Three.\r\nStill three.\r\n"
         );
     }
 
     #[test]
     fn a_file_without_a_final_newline_keeps_it_that_way() {
-        let d = doc("One.\n\nTwo.");
-        let done = apply(&d, &replace(&a(&d, 1), "Deux.")).unwrap();
-        assert_eq!(done.doc.text(), "One.\n\nDeux.");
+        let d = doc("# One.\n\n# Two.");
+        let done = apply(&d, &replace(&a(&d, 1), "# Deux.")).unwrap();
+        assert_eq!(done.doc.text(), "# One.\n\n# Deux.");
         let done = apply(
             &d,
             &Edit {
                 at: a(&d, 1),
                 op: Op::Insert {
                     place: Place::After,
-                    text: "Three.".into(),
+                    text: "# Three.".into(),
                 },
             },
         )
         .unwrap();
-        assert_eq!(done.doc.text(), "One.\n\nTwo.\n\nThree.");
+        assert_eq!(done.doc.text(), "# One.\n\n# Two.\n\n# Three.");
     }
 
-    /// **A paragraph replaced with the whole story is refused**, naming the
-    /// part it would paste in again; replacing a paragraph with new words, or
+    /// **A section replaced with the whole story is refused**, naming the
+    /// part it would paste in again; replacing a section with new words, or
     /// with itself and more, is not.
     #[test]
     fn a_prose_edit_may_not_paste_in_a_part_already_there() {
-        let d = doc("# The Marker\n\nThe bay was warm.\n\nThe order came down.\n");
-        let whole = "# The Marker\n\nThe bay was warm.\n\nThe order came down, again.";
+        let d = doc("# The Marker\n\nThe bay was warm.\n\n# The Order\n\nThe order came down.\n");
+        let whole =
+            "# The Marker\n\nThe bay was warm.\n\n# The Order\n\nThe order came down, again.";
         assert_eq!(
-            apply(&d, &replace(&a(&d, 2), whole)).unwrap_err(),
+            apply(&d, &replace(&a(&d, 1), whole)).unwrap_err(),
             EditError::Invalid(format!(
                 "that text holds {}, which already stands in it as it is; an edit writes only \
                  the part it names — give that part's new words alone, or, to write the whole \
@@ -1004,23 +1013,30 @@ mod tests {
             ))
         );
         let insert = Edit {
-            at: a(&d, 2),
+            at: a(&d, 1),
             op: Op::Insert {
                 place: Place::After,
-                text: "The bay was  warm.".into(),
+                text: "# The Marker\n\nThe bay was  warm.".into(),
             },
         };
         assert!(matches!(apply(&d, &insert), Err(EditError::Invalid(_))));
-        assert!(apply(&d, &replace(&a(&d, 2), "The order never came.")).is_ok());
+        assert!(apply(
+            &d,
+            &replace(&a(&d, 1), "# The Order\n\nThe order never came.")
+        )
+        .is_ok());
         assert_eq!(
             apply(
                 &d,
-                &replace(&a(&d, 2), "The order came down.\n\nNobody moved.")
+                &replace(
+                    &a(&d, 1),
+                    "# The Order\n\nThe order came down.\n\nNobody moved."
+                )
             )
             .unwrap()
             .doc
             .text(),
-            "# The Marker\n\nThe bay was warm.\n\nThe order came down.\n\nNobody moved.\n"
+            "# The Marker\n\nThe bay was warm.\n\n# The Order\n\nThe order came down.\n\nNobody moved.\n"
         );
         // Written whole, first part to last, it is the author's to rewrite.
         let rewrite = Edit {
@@ -1028,7 +1044,7 @@ mod tests {
             op: Op::Replace {
                 text: whole.into(),
                 old: None,
-                to: Some(a(&d, 2)),
+                to: Some(a(&d, 1)),
             },
         };
         assert!(apply(&d, &rewrite).is_ok());

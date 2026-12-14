@@ -700,7 +700,8 @@ fn a_read_of_lines_holds_whole_parts_and_names_the_next() {
 #[test]
 fn a_one_line_read_names_its_part_and_line() {
     let dir = tempfile::tempdir().unwrap();
-    let body: String = (0..300).map(|i| format!("para {i}\n\n")).collect();
+    // Prose: a part a section.
+    let body: String = (0..300).map(|i| format!("# para {i}\n\n")).collect();
     write_disk(&harness::repo_root(dir.path()), "p.md", &body);
     let ctx = harness::workspace_ctx(dir.path());
     let doc = Doc::new("p.md", &body);

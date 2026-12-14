@@ -1061,19 +1061,22 @@ fn an_excerpt_shows_your_own_changes() {
     assert!(theirs.contains("burned in the spring"), "{theirs}");
 }
 
-/// A paragraph's lines stand as they are behind their numbers — indentation
+/// A section's lines stand as they are behind their numbers — indentation
 /// and all — so what a read shows is the text an edit changes.
 #[test]
-fn a_paragraph_shows_its_lines_as_they_are() {
+fn a_section_shows_its_lines_as_they_are() {
     let (b, root, s) = rooted("lines");
     std::fs::write(
         root.join("layers/eras/long.md"),
-        "first\n  indented\n\nsecond\n",
+        "# first\n  indented\n\n# second\n",
     )
     .unwrap();
     let out = b.excerpt("m1", "layers/eras/long.md", 1, &s).unwrap();
-    assert!(out.contains("\n +1 first\n +2   indented\n```\n"), "{out}");
-    assert!(out.contains("\n +1 second\n```\n"), "{out}");
+    assert!(
+        out.contains("\n +1 # first\n +2   indented\n```\n"),
+        "{out}"
+    );
+    assert!(out.contains("\n +1 # second\n```\n"), "{out}");
 }
 
 /// An edit is applied to the document, not its rendering — the anchors a

@@ -228,19 +228,19 @@ mod tests {
         tag: "rust",
     };
 
-    /// **Prose shows each paragraph as its own block, with no scope**: its
-    /// first line is the block's first line, and a long one cut short in the
-    /// fence read as a part cut short.
+    /// **Prose shows each part as its own block, with no scope**: its first
+    /// line is the block's first line, and a long one cut short in the fence
+    /// read as a part cut short. The parts here are Markdown's sections.
     #[test]
-    fn prose_shows_each_paragraph_as_its_own_block() {
+    fn prose_shows_each_part_as_its_own_block() {
         let long = "word ".repeat(40);
-        let doc = Doc::new("a.md", &format!("One.\nStill one.\n\n{long}\n"));
+        let doc = Doc::new("a.md", &format!("# One.\nStill one.\n\n# {long}\n"));
         let [a, b] = [&doc.units()[0].anchor, &doc.units()[1].anchor];
         assert_eq!(
             blocks(&doc, 0..2, MD),
             format!(
-                "```markdown file=r/a.md part={a} lines=1-2\n +1 One.\n +2 Still one.\n```\n\
-                 ```markdown file=r/a.md part={b} lines=4\n +1 {long}\n```\n"
+                "```markdown file=r/a.md part={a} lines=1-2\n +1 # One.\n +2 Still one.\n```\n\
+                 ```markdown file=r/a.md part={b} lines=4\n +1 # {long}\n```\n"
             )
         );
     }
@@ -264,13 +264,13 @@ mod tests {
     /// behind its number.
     #[test]
     fn a_fence_or_a_quote_in_the_content_stays_content() {
-        let doc = Doc::new("a.md", "```text\nr7Lm| x\n```\n\nSay \"hi\".\n");
+        let doc = Doc::new("a.md", "```text\nr7Lm| x\n```\n\n# Say \"hi\".\n");
         let [a, b] = [&doc.units()[0].anchor, &doc.units()[1].anchor];
         assert_eq!(
             blocks(&doc, 0..2, MD),
             format!(
                 "```markdown file=r/a.md part={a} lines=1-3\n +1 ```text\n +2 r7Lm| x\n +3 ```\n```\n\
-                 ```markdown file=r/a.md part={b} lines=5\n +1 Say \"hi\".\n```\n"
+                 ```markdown file=r/a.md part={b} lines=5\n +1 # Say \"hi\".\n```\n"
             )
         );
     }
@@ -326,7 +326,7 @@ mod tests {
 
     #[test]
     fn pages_hold_whole_parts() {
-        let text: String = (0..30).map(|i| format!("p{i} a\np{i} b\n\n")).collect();
+        let text: String = (0..30).map(|i| format!("# p{i} a\np{i} b\n\n")).collect();
         let doc = Doc::new("a.md", &text);
         let got = pages(&doc, 6);
         assert_eq!(got[0], 0..3);
@@ -339,7 +339,7 @@ mod tests {
     /// the page before the next part, and the last page runs to the end.
     #[test]
     fn page_lines_tile_the_file() {
-        let doc = Doc::new("a.md", "\none\n\ntwo\nthree\n\nfour\n\n");
+        let doc = Doc::new("a.md", "\n# one\n\n# two\nthree\n\n# four\n\n");
         let all = pages(&doc, 2);
         assert_eq!(all, vec![0..1, 1..2, 2..3]);
         assert_eq!(page_lines(&doc, &all), vec![(1, 3), (4, 6), (7, 8)]);
@@ -350,11 +350,11 @@ mod tests {
     #[test]
     fn an_entry_is_one_line() {
         let long = "word ".repeat(40);
-        let doc = Doc::new("a.md", &format!("Short.\n\n{long}\n\nTwo\nlines\n"));
+        let doc = Doc::new("a.md", &format!("# Short.\n\n# {long}\n\n# Two\nlines\n"));
         let a = |i: usize| doc.units()[i].anchor.clone();
-        assert_eq!(entry(&doc, 0), format!("part={} lines=1 Short.\n", a(0)));
+        assert_eq!(entry(&doc, 0), format!("part={} lines=1 # Short.\n", a(0)));
         assert!(entry(&doc, 1).ends_with("…\n"));
-        assert_eq!(entry(&doc, 2), format!("part={} lines=5-6 Two\n", a(2)));
+        assert_eq!(entry(&doc, 2), format!("part={} lines=5-6 # Two\n", a(2)));
         let code = Doc::new("a.rs", "fn go() {\n    1\n}\n");
         assert_eq!(
             entry(&code, 0),
@@ -364,14 +364,14 @@ mod tests {
 
     #[test]
     fn around_shows_the_edit_between_its_neighbours() {
-        let doc = Doc::new("a.md", "One.\n\nTwo.\nmore\n\nThree.\n");
+        let doc = Doc::new("a.md", "# One.\n\n# Two.\nmore\n\n# Three.\n");
         let a = |i: usize| doc.units()[i].anchor.clone();
         assert_eq!(
             around(&doc, &[1], 2, MD),
             format!(
-                "part={} lines=1 One.\n\
-                 ```markdown file=r/a.md part={} lines=3-4\n +1 Two.\n +2 more\n```\n\
-                 part={} lines=6 Three.\n",
+                "part={} lines=1 # One.\n\
+                 ```markdown file=r/a.md part={} lines=3-4\n +1 # Two.\n +2 more\n```\n\
+                 part={} lines=6 # Three.\n",
                 a(0),
                 a(1),
                 a(2)
@@ -380,7 +380,11 @@ mod tests {
         // A delete at line 2 shows what is either side of it now.
         assert_eq!(
             around(&doc, &[], 2, MD),
-            format!("part={} lines=1 One.\npart={} lines=3-4 Two.\n", a(0), a(1))
+            format!(
+                "part={} lines=1 # One.\npart={} lines=3-4 # Two.\n",
+                a(0),
+                a(1)
+            )
         );
     }
 }

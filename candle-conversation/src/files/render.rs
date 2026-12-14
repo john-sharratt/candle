@@ -2,19 +2,17 @@
 //! (`docs/placed_section_layout.md` §3.5c).
 //!
 //! The knowledge base is `# Knowledge Base`, then each placed section of a
-//! file: its heading, `## The content from {path}:`, a blank line, and its
-//! text — for a file, the body a `file_read` of the section's range returns,
-//! byte for byte, so a placed section carries the part anchors and relative
-//! line numbers an edit names. Every section but a file's last ends with the
-//! [`CUT_MARKER`] after its closing line, so a section placed without the one
-//! after it reads as continuing. Each section ends on a blank line, which
-//! parts it from whatever follows.
+//! file: the parts a `file_read` of the section's range shows, byte for byte —
+//! each in a fence that names its file, its part anchor and its lines, every
+//! line behind its number in the part — without the read's closing line. A
+//! folder's section is its listing, in a fence that names the folder. Each
+//! section ends on a blank line, which parts it from whatever follows.
 //!
 //! A section is sealed on its own, so its tokens are its text's alone. Where
 //! two sections meet is where their tokens could merge across the join: every
-//! section therefore ends on its blank line's `\n\n` and opens on its
-//! heading's `##`, which Qwen's vocabulary never merges, and the knowledge
-//! base's title ends on a blank line too.
+//! section therefore ends on its blank line's `\n\n` and opens on a fence's
+//! backticks, which Qwen's vocabulary never merges (no token spans `\n\n` and
+//! a backtick), and the knowledge base's title ends on a blank line too.
 
 use super::chunk::Chunk;
 
@@ -26,39 +24,37 @@ pub const KNOWLEDGE_BASE: &str = "# Knowledge Base\n\n";
 /// own line.
 pub const FILES_OPEN: &str = "\n# Knowledge Base\n\n";
 
-/// What ends every section of a file but its last, after its closing line.
-pub const CUT_MARKER: &str = "...\n";
-
 /// The blank line every section ends on.
 pub const SECTION_END: &str = "\n";
 
-/// The heading every section of the file at `path` opens with: its source
-/// line, then a blank line.
-pub fn heading(path: &str) -> String {
-    format!("## The content from {path}:\n\n")
+/// A section of a file: `body` — its parts, whole lines, the last ending its
+/// `\n` — and the blank line it ends on.
+pub fn section_text(body: &str) -> String {
+    debug_assert!(body.ends_with('\n'), "a section's body ends its line");
+    format!("{body}{SECTION_END}")
 }
 
-/// A section of the file at `path`: its [`heading`], `body` — whole lines,
-/// the last ending its `\n` — the [`CUT_MARKER`] unless it is the file's
-/// `last`, and the blank line it ends on.
-pub fn section_text(path: &str, body: &str, last: bool) -> String {
-    debug_assert!(
-        body.ends_with('\n'),
-        "{path}: a section's body ends its line"
-    );
-    let marker = if last { "" } else { CUT_MARKER };
-    format!("{}{body}{marker}{SECTION_END}", heading(path))
+/// `path` as a fence's `file=` value: quoted when it holds a space, so it
+/// stays one attribute.
+fn file_value(path: &str) -> String {
+    match path.contains(' ') {
+        true => format!("\"{path}\""),
+        false => path.to_string(),
+    }
 }
 
 /// The one section of the folder at `path`: its listing, every line ending
-/// its `\n`, in a fence.
+/// its `\n`, in a fence that names the folder.
 pub fn listing_section(path: &str, listing: &str) -> String {
     let listing = if listing.is_empty() || listing.ends_with('\n') {
         listing.to_string()
     } else {
         format!("{listing}\n")
     };
-    section_text(path, &format!("```\n{listing}```\n"), true)
+    section_text(&format!(
+        "```text file={}\n{listing}```\n",
+        file_value(path)
+    ))
 }
 
 /// A file as the knowledge base places it: its workspace path, and the
@@ -103,27 +99,26 @@ mod tests {
         }
     }
 
-    /// **A section is its heading, its body, the marker unless it is the
-    /// file's last, and a blank line.**
+    /// **A section is its parts and a blank line**: no heading, no marker.
     #[test]
-    fn a_section_is_its_heading_body_marker_and_blank_line() {
+    fn a_section_is_its_parts_and_a_blank_line() {
         assert_eq!(
-            section_text("r/a.rs", "body\nend of r/a.rs lines 1-2 of 9\n", false),
-            "## The content from r/a.rs:\n\nbody\nend of r/a.rs lines 1-2 of 9\n...\n\n"
-        );
-        assert_eq!(
-            section_text("r/a.rs", "tail\n", true),
-            "## The content from r/a.rs:\n\ntail\n\n"
+            section_text("```rust file=r/a.rs part=Ab lines=1\n +1 x\n```\n"),
+            "```rust file=r/a.rs part=Ab lines=1\n +1 x\n```\n\n"
         );
     }
 
-    /// **A folder is one section, its listing in a fence**, its last line
-    /// given its `\n`.
+    /// **A folder is one section, its listing in a fence naming it**, its
+    /// last line given its `\n`, a path with a space quoted.
     #[test]
-    fn a_folder_is_one_section_its_listing_fenced() {
+    fn a_folder_is_one_section_its_listing_fenced_and_named() {
         assert_eq!(
             listing_section("r/src/", "a.rs 12\nb/"),
-            "## The content from r/src/:\n\n```\na.rs 12\nb/\n```\n\n"
+            "```text file=r/src/\na.rs 12\nb/\n```\n\n"
+        );
+        assert_eq!(
+            listing_section("r/My Docs/", "a.md 3\n"),
+            "```text file=\"r/My Docs/\"\na.md 3\n```\n\n"
         );
     }
 
@@ -135,8 +130,8 @@ mod tests {
             RenderedFile {
                 path: "r/a.rs".into(),
                 chunks: vec![
-                    chunk(1, 2, &section_text("r/a.rs", "one\n", false)),
-                    chunk(3, 4, &section_text("r/a.rs", "two\n", true)),
+                    chunk(1, 2, &section_text("one\n")),
+                    chunk(3, 4, &section_text("two\n")),
                 ],
             },
             RenderedFile {
@@ -144,10 +139,7 @@ mod tests {
                 chunks: vec![chunk(1, 1, &listing_section("r/b/", "c.rs 3\n"))],
             },
         ];
-        let text = "# Knowledge Base\n\n\
-                    ## The content from r/a.rs:\n\none\n...\n\n\
-                    ## The content from r/a.rs:\n\ntwo\n\n\
-                    ## The content from r/b/:\n\n```\nc.rs 3\n```\n\n";
+        let text = "# Knowledge Base\n\none\n\ntwo\n\n```text file=r/b/\nc.rs 3\n```\n\n";
         assert_eq!(knowledge_text(&files), text);
         assert_eq!(assemble_pieces(&files).concat(), format!("\n{text}"));
         assert_eq!(assemble_pieces(&files).len(), 4);

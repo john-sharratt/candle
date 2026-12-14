@@ -59,8 +59,9 @@ impl Language {
         }
     }
 
-    /// Whether the language is prose: its units are paragraphs, and
-    /// paragraphs are always kept apart by a blank line.
+    /// Whether the language is prose: its units — a Markdown document's
+    /// sections, plain text's paragraphs — are always kept apart by a blank
+    /// line.
     pub fn is_prose(self) -> bool {
         matches!(self, Language::Markdown | Language::PlainText)
     }

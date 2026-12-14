@@ -64,14 +64,23 @@ they are the separators an edit keeps. The carving, the anchors, the rendering
 and the edits are one crate, `doc-units`, which `zend-tools`, `zend` and `npcd`
 all use.
 
-- **`.md` documents: the paragraph** — a run of non-blank lines between blank
-  lines. A heading, a list, a block quote or a scene break is its own unit. A
-  fenced code block is one unit however many blank lines it holds, and YAML
-  front matter is one unit. Blank lines carry no anchor; the edit act restores
-  the separating blank line on insert and delete.
-- **`.yaml` documents: the paragraph**, as plain text. Every line of a part is
-  shown with its number in the part (§5), so a one-line change needs no
-  one-line unit, and a unit per line would put a block around every line.
+- **`.md` and `.txt` documents: the section** — a heading and everything
+  under it up to the next heading, the text before the first heading one unit
+  of its own, so a text with no heading is one unit within the caps. A section
+  past the caps splits between its paragraphs (runs of non-blank lines between
+  blank lines); a fenced code block is never split and never starts a section
+  with a `#` line it holds, and YAML front matter is one unit. A unit a
+  paragraph would carve prose too finely for provenance selection, whose
+  readings are by part. Every line of a part is shown with its number in the
+  part (§5), so a one-line change needs no one-line unit. Blank lines carry no
+  anchor; the edit act restores the separating blank line on insert and
+  delete.
+- **`.toml` documents: the whole file**, one unit whatever its length — the one
+  unit the size caps do not cut. A manifest or a config is read and edited as
+  a whole.
+- **`.yaml` documents: the whole file within the caps**; past them, carved at
+  top-level keys, a key past the caps split between its entries (as tier 2
+  below).
 - **Code: the semantic scope**, carved by the per-language tree-sitter carver
   zend used to chunk `code_reading` before that layer moved to real file reads
   (removed in `46e247083`; restored by §9). Its rules carry over:
@@ -89,11 +98,14 @@ all use.
     method inside a class, a function inside a function — and an outer item
     keeps only the lines none of its members claims: a class is its header and
     fields, each method a unit of its own.
-  - **Tier 2, keys**: TOML and JSON split at top-level keys.
+  - **Tier 2, keys**: JSON, and YAML past the caps, split at top-level keys;
+    a key past the caps splits between its entries — a key and its value
+    however many lines it runs over, led by the comments above it — so a
+    list or a nested mapping is never cut.
   - **Unclaimed lines are paragraphs**: `use` lines, module attributes, stray
     statements, a container's opening and closing lines, and the whole of a
     file no parser fires on are split at blank lines into units of their own,
-    so coverage is total. A text file with no carver is paragraphs throughout.
+    so coverage is total.
   - **File header**: a leading doc or licence comment of two lines or more is
     its own first unit.
   - **Size cap**: an item over `MAX_UNIT_LINES` (80) or `MAX_UNIT_CHARS`

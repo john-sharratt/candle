@@ -5,27 +5,29 @@
 //! together holding every line that has anything on it. Blank lines between
 //! units belong to none of them — they are the separators an edit keeps.
 //!
-//! - **Markdown**: the paragraph — a run of non-blank lines between blank
-//!   lines — with a heading its own unit, a fenced code block one unit whatever
-//!   blank lines it holds, and YAML front matter one unit
-//!   ([`paragraphs::markdown`]).
-//! - **YAML** and plain text: the paragraph ([`paragraphs::runs`]). An edit
-//!   names lines within a unit, so a unit need not be a line to make a
-//!   one-line change.
+//! - **Markdown and plain text**: the section — a heading and everything under
+//!   it, the text before the first heading one unit — a section past the caps
+//!   split between its paragraphs, a fenced code block never split, and YAML
+//!   front matter one unit ([`paragraphs::markdown`]). A text with no heading
+//!   is one unit within the caps. An edit names lines within a unit, so a
+//!   unit need not be a line to make a one-line change.
 //! - **Code**: the semantic scope. Tier 1 is the language's tree-sitter parser
 //!   (Rust, Python, TypeScript/TSX, JavaScript, Go, C, C++, Java, Ruby, PHP,
-//!   Bash, HTML, CSS); tier 2 splits TOML and JSON at top-level keys. What no
+//!   Bash, HTML, CSS); tier 2 splits JSON, and YAML past the caps, at
+//!   top-level keys, a key past the caps between its entries. What no
 //!   item claims — `use` lines, module attributes, the whole of a file no
 //!   parser fires on — is carved into paragraphs. A leading comment block of
 //!   [`MIN_FILE_HEADER_LINES`] lines or more is its own first unit.
+//! - **Config**: a TOML file is one unit whatever its length, the one unit
+//!   the caps do not cut; a YAML file within the caps is one unit.
 //!
 //! **The innermost item owns its lines.** Parsers emit nested items — a method
 //! inside a class, a function inside a function — and an outer item keeps only
 //! the lines none of its members claims, so a class is its header and fields
 //! and each method is a unit of its own.
 //!
-//! **No unit is larger than [`MAX_UNIT_LINES`] lines or [`MAX_UNIT_CHARS`]
-//! characters.** An oversize item is split by its parser on its body's
+//! **No unit but a TOML file is larger than [`MAX_UNIT_LINES`] lines or
+//! [`MAX_UNIT_CHARS`] characters.** An oversize item is split by its parser on its body's
 //! statement boundaries; anything still over a cap is cut at line boundaries
 //! here ([`cap`]).
 
@@ -49,8 +51,10 @@ use types::{ChunkKind, Scope, MAX_UNIT_CHARS, MAX_UNIT_LINES, MIN_FILE_HEADER_LI
 pub fn carve(source: &str, language: Language) -> Vec<Scope> {
     let lines: Vec<&str> = split_lines(source);
     let units = match language {
-        Language::Markdown => paragraphs::markdown(&lines),
-        Language::Yaml | Language::PlainText => paragraphs::runs(&lines, 1, lines.len() as u32),
+        Language::Markdown | Language::PlainText => paragraphs::markdown(&lines),
+        // A TOML file is read and edited as a whole, whatever its length.
+        Language::Toml => return whole(&lines),
+        Language::Yaml if fits(&lines, 1, lines.len() as u32) => whole(&lines),
         _ => partition(
             carve_raw(source, language),
             file_header_end(source, language),
@@ -80,8 +84,8 @@ pub fn carve_raw(source: &str, language: Language) -> Vec<Scope> {
         Language::Bash => bash::carve(bytes),
         Language::Html => html::carve(bytes),
         Language::Css => css::carve(bytes),
-        Language::Toml | Language::Json => Some(structured_config::carve(bytes)),
-        Language::Markdown | Language::Yaml | Language::PlainText => None,
+        Language::Yaml | Language::Json => Some(structured_config::carve(bytes)),
+        Language::Markdown | Language::PlainText | Language::Toml => None,
     };
     tier1.unwrap_or_default()
 }
@@ -158,6 +162,32 @@ fn partition(mut raw: Vec<Scope>, header_end: u32, lines: &[&str]) -> Vec<Scope>
     out
 }
 
+/// The whole file as one unit, less its leading and trailing blank lines;
+/// empty when every line is blank.
+fn whole(lines: &[&str]) -> Vec<Scope> {
+    trimmed(lines, 1, lines.len() as u32)
+        .map(|(s, e)| Scope {
+            path: vec!["document".to_string()],
+            kind: ChunkKind::TopLevel,
+            start_line: s,
+            end_line: e,
+        })
+        .into_iter()
+        .collect()
+}
+
+/// Whether `[start, end]` is within [`MAX_UNIT_LINES`] lines and
+/// [`MAX_UNIT_CHARS`] characters, a line's newline counted.
+fn fits(lines: &[&str], start: u32, end: u32) -> bool {
+    if end < start {
+        return true;
+    }
+    let chars: u32 = (start..=end)
+        .map(|l| lines[l as usize - 1].chars().count() as u32 + 1)
+        .sum();
+    end + 1 - start <= MAX_UNIT_LINES && chars <= MAX_UNIT_CHARS
+}
+
 /// `[start, end]` less its leading and trailing blank lines; `None` when
 /// every line in it is blank.
 pub(crate) fn trimmed(lines: &[&str], start: u32, end: u32) -> Option<(u32, u32)> {
@@ -181,8 +211,7 @@ fn cap(units: Vec<Scope>, lines: &[&str]) -> Vec<Scope> {
     let chars = |l: u32| lines[l as usize - 1].chars().count() as u32 + 1;
     let mut out = Vec::with_capacity(units.len());
     for unit in units {
-        let span_chars: u32 = (unit.start_line..=unit.end_line).map(chars).sum();
-        if unit.line_span() <= MAX_UNIT_LINES && span_chars <= MAX_UNIT_CHARS {
+        if fits(lines, unit.start_line, unit.end_line) {
             out.push(unit);
             continue;
         }
@@ -238,10 +267,14 @@ fn comment_syntax(
         | Language::Cpp
         | Language::Java => (&["//"], Some(("/*", "*/"))),
         Language::Php => (&["//", "#"], Some(("/*", "*/"))),
-        Language::Python | Language::Ruby | Language::Bash | Language::Toml => (&["#"], None),
+        Language::Python | Language::Ruby | Language::Bash => (&["#"], None),
         Language::Css => (&[], Some(("/*", "*/"))),
         Language::Html => (&[], Some(("<!--", "-->"))),
-        Language::Markdown | Language::Yaml | Language::Json | Language::PlainText => (&[], None),
+        Language::Markdown
+        | Language::Yaml
+        | Language::Json
+        | Language::PlainText
+        | Language::Toml => (&[], None),
     }
 }
 
@@ -404,11 +437,50 @@ mod tests {
         assert_eq!(spans(&units), vec![(1, 5), (7, 7), (8, 11), (12, 12)]);
     }
 
-    /// YAML is carved into paragraphs, as plain text is.
+    /// YAML within the caps is one unit.
     #[test]
-    fn yaml_is_carved_into_paragraphs() {
-        let src = "name: Bram\n\nmood:\n  calm: 2\n";
-        assert_eq!(spans(&carve(src, Language::Yaml)), vec![(1, 1), (3, 4)]);
+    fn a_short_yaml_file_is_one_unit() {
+        let src = "\nname: Bram\n\nmood:\n  calm: 2\n\n  wary: 1\n\n";
+        let units = carve(src, Language::Yaml);
+        assert_eq!(spans(&units), vec![(2, 7)]);
+        assert_eq!(names(&units), vec!["document"]);
+    }
+
+    /// YAML past the caps is carved at its top-level keys, a key past them
+    /// between its children.
+    #[test]
+    fn a_long_yaml_file_is_carved_at_its_top_level_keys() {
+        let mut src = String::from("name: Bram\n\nmood:\n");
+        for i in 0..90 {
+            src.push_str(&format!("  m{i}: {i}\n"));
+        }
+        let units = carve(&src, Language::Yaml);
+        assert_partition(&src, &units);
+        assert_eq!(spans(&units), vec![(1, 1), (3, 82), (83, 93)]);
+        assert_eq!(
+            names(&units),
+            vec!["name", "mood [part 1]", "mood [part 2]"]
+        );
+    }
+
+    /// TOML is one unit whatever its length: no cap cuts it.
+    #[test]
+    fn a_toml_file_is_always_one_unit() {
+        let mut src = String::from("[package]\nname = \"x\"\n\n[deps]\n");
+        for i in 0..200 {
+            src.push_str(&format!("d{i} = \"{i}\"\n"));
+        }
+        src.push('\n');
+        let units = carve(&src, Language::Toml);
+        assert_eq!(spans(&units), vec![(1, 204)]);
+        assert_eq!(names(&units), vec!["document"]);
+    }
+
+    /// Plain text is carved as Markdown is: with no heading, one unit.
+    #[test]
+    fn plain_text_without_a_heading_is_one_unit() {
+        let src = "One.\nStill one.\n\nTwo.\n\nThree.\n";
+        assert_eq!(spans(&carve(src, Language::PlainText)), vec![(1, 6)]);
     }
 
     #[test]
@@ -510,14 +582,6 @@ mod tests {
         let crlf = carve("fn a() {}\r\n\r\nfn b() {}\r\n", Language::Rust);
         assert_eq!(spans(&lf), spans(&crlf));
         assert_eq!(names(&lf), names(&crlf));
-    }
-
-    #[test]
-    fn toml_splits_at_tables() {
-        let src = "[package]\nname = \"x\"\n\n[deps]\ny = \"1\"\n";
-        let units = carve(src, Language::Toml);
-        assert_eq!(names(&units), vec!["package", "deps"]);
-        assert_eq!(spans(&units), vec![(1, 2), (4, 5)]);
     }
 
     #[test]

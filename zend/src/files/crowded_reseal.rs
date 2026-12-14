@@ -139,9 +139,9 @@ mod tests {
     /// read inside its fence; a listing of every child is not.
     #[test]
     fn a_listing_is_crowded_when_it_shows_a_run_line() {
-        let crowded = "## The content from journals/imports/claude-ai/:\n\n```\n\
+        let crowded = "```text file=journals/imports/claude-ai/\n\
                        imports/claude-ai/README 40\nimports/claude-ai/*.md 1313 files\n```\n\n";
-        let plain = "## The content from candle/zend/src/:\n\n```\nzend/src/api/\nzend/src/lib.rs 2459\n```\n\n";
+        let plain = "```text file=candle/zend/src/\nzend/src/api/\nzend/src/lib.rs 2459\n```\n\n";
         assert!(listing_is_crowded(
             "journals/imports/claude-ai/",
             &[crowded.to_string()]
@@ -150,7 +150,7 @@ mod tests {
             "candle/zend/src/",
             &[plain.to_string()]
         ));
-        let root = "## The content from r/:\n\n```\nsrc/\n*.md 120 files\n```\n\n";
+        let root = "```text file=r/\nsrc/\n*.md 120 files\n```\n\n";
         assert!(listing_is_crowded("r/", &[root.to_string()]));
     }
 

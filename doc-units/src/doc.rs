@@ -130,19 +130,41 @@ fn join(lines: &[String]) -> String {
 mod tests {
     use super::*;
 
+    /// **Plain text is anchored as Markdown is**: by section, a text with no
+    /// heading one unit.
     #[test]
-    fn a_story_is_anchored_by_paragraph() {
+    fn plain_text_is_anchored_by_section() {
         let text = "The bay was warm.\nThe tank cycled.\n\nYou said fourteen.\n";
+        let doc = Doc::new("layers/life/bram/The Body.txt", text);
+        assert_eq!(doc.units().len(), 1);
+        assert_eq!(doc.unit_text(0), text.trim_end());
+        let headed = Doc::new(
+            "layers/life/bram/The Body.txt",
+            "# The Bay\n\nThe bay was warm.\n\n# The Call\n\nYou said fourteen.\n",
+        );
+        assert_eq!(headed.units().len(), 2);
+        assert_eq!(headed.unit_text(1), "# The Call\n\nYou said fourteen.");
+        assert_eq!(
+            headed.units()[1].anchor,
+            anchor::anchor(0, "# The Call\n\nYou said fourteen.")
+        );
+        assert_eq!(headed.units()[1].label, None);
+        assert_eq!(headed.find(&headed.units()[1].anchor), Some(1));
+        assert_eq!(doc.text(), text);
+    }
+
+    /// **A Markdown document is anchored by section**: a heading and its
+    /// paragraphs are one unit, text before the first heading another.
+    #[test]
+    fn markdown_is_anchored_by_section() {
+        let text = "The bay was warm.\n\n# The Body\n\nThe tank cycled.\n\nYou said fourteen.\n";
         let doc = Doc::new("layers/life/bram/The Body.md", text);
         assert_eq!(doc.units().len(), 2);
-        assert_eq!(doc.unit_text(0), "The bay was warm.\nThe tank cycled.");
-        assert_eq!(doc.unit_text(1), "You said fourteen.");
+        assert_eq!(doc.unit_text(0), "The bay was warm.");
         assert_eq!(
-            doc.units()[1].anchor,
-            anchor::anchor(0, "You said fourteen.")
+            doc.unit_text(1),
+            "# The Body\n\nThe tank cycled.\n\nYou said fourteen."
         );
-        assert_eq!(doc.units()[1].label, None);
-        assert_eq!(doc.find(&doc.units()[1].anchor), Some(1));
         assert_eq!(doc.text(), text);
     }
 
@@ -176,16 +198,16 @@ mod tests {
 
     #[test]
     fn crlf_text_round_trips_and_anchors_as_lf() {
-        let crlf = Doc::new("a.md", "One.\r\n\r\nTwo.\r\n");
-        let lf = Doc::new("a.md", "One.\n\nTwo.\n");
-        assert_eq!(crlf.text(), "One.\r\n\r\nTwo.\r\n");
+        let crlf = Doc::new("a.md", "# One.\r\n\r\n# Two.\r\n");
+        let lf = Doc::new("a.md", "# One.\n\n# Two.\n");
+        assert_eq!(crlf.text(), "# One.\r\n\r\n# Two.\r\n");
         assert_eq!(crlf.anchors(), lf.anchors());
-        assert_eq!(crlf.unit_text(0), "One.");
+        assert_eq!(crlf.unit_text(0), "# One.");
     }
 
     #[test]
     fn unit_at_names_the_unit_a_line_is_in() {
-        let doc = Doc::new("a.md", "One.\n\nTwo.\nStill two.\n");
+        let doc = Doc::new("a.md", "# One.\n\n# Two.\nStill two.\n");
         assert_eq!(doc.unit_at(0), Some(0));
         assert_eq!(doc.unit_at(1), None);
         assert_eq!(doc.unit_at(3), Some(1));

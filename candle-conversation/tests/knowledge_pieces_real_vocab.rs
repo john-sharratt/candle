@@ -39,26 +39,19 @@ fn assert_pieces_hold(name: &str, tok: &Tokenizer, files: &[RenderedFile]) {
 }
 
 /// **The assembled pieces tokenize as the knowledge text**: a file of two
-/// sections in `file_read`'s format, the first ending on the cut marker, a
-/// section placed alone out of its file's order, and a folder, on every cached
-/// Qwen vocabulary.
+/// sections in `file_read`'s format, a section placed alone out of its file's
+/// order, and a folder, on every cached Qwen vocabulary.
 #[test]
 fn assembled_pieces_tokenize_as_the_knowledge_text() {
     for_each_tokenizer(|name, tok| {
         let path = "candle/zend/src/ingest_lease.rs";
         let first = section_text(
-            path,
             "```rust file=candle/zend/src/ingest_lease.rs part=a1B2 lines=1-3\n \
-             +1 //! Leases.\n +2 \n +3 use std::time::Duration;\n```\n\
-             end of candle/zend/src/ingest_lease.rs lines 1-3 of 6 — next: lines=4-6\n",
-            false,
+             +1 //! Leases.\n +2 \n +3 use std::time::Duration;\n```\n",
         );
         let second = section_text(
-            path,
             "```rust file=candle/zend/src/ingest_lease.rs part=c3D4 lines=4-6 scope=\"fn claim_worker\"\n \
-             +1 pub fn claim_worker() -> Share {\n +2     ask().unwrap_or(Share::Theirs)\n +3 }\n```\n\
-             end of candle/zend/src/ingest_lease.rs lines 4-6 of 6 — the end of the file\n",
-            true,
+             +1 pub fn claim_worker() -> Share {\n +2     ask().unwrap_or(Share::Theirs)\n +3 }\n```\n",
         );
         let rust = RenderedFile {
             path: path.into(),

@@ -370,8 +370,9 @@ fn file_edit_inserts_a_method_after_another() {
 
 #[test]
 fn file_edit_deletes_and_moves_parts() {
+    // Prose: a part a section.
     let ctx = ctx();
-    write(&ctx, "s.md", "One.\n\nTwo.\n\nThree.\n");
+    write(&ctx, "s.md", "# One.\n\n# Two.\n\n# Three.\n");
     let (one, two) = (
         anchor_of(&ctx, "s.md", "One"),
         anchor_of(&ctx, "s.md", "Two"),
@@ -381,15 +382,15 @@ fn file_edit_deletes_and_moves_parts() {
         &ctx,
         json!({"path": "s.md", "part":one, "do": "move", "dest": three, "where": "after"}),
     ));
-    assert_eq!(text_of(&ctx, "s.md"), "Two.\n\nThree.\n\nOne.\n");
+    assert_eq!(text_of(&ctx, "s.md"), "# Two.\n\n# Three.\n\n# One.\n");
     let resp = harness::expect_success(edit(
         &ctx,
         json!({"path": "s.md", "part":two, "do": "delete"}),
     ));
-    assert_eq!(text_of(&ctx, "s.md"), "Three.\n\nOne.\n");
+    assert_eq!(text_of(&ctx, "s.md"), "# Three.\n\n# One.\n");
     assert_eq!(
         resp["result"],
-        format!("Deleted {two}.\npart={three} lines=1 Three.\nChanged lines:\n- Two.\n-\n")
+        format!("Deleted {two}.\npart={three} lines=1 # Three.\nChanged lines:\n- # Two.\n-\n")
     );
 }
 
