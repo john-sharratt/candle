@@ -179,7 +179,7 @@ fn compression_tree_over_32_turns() -> candle_conversation::Result<()> {
 
         let ids = guard.assistant_token_ids_of(timeline, idx).to_vec();
         let text = tok
-            .decode(&ids, true)
+            .decode(&ids, false)
             .unwrap_or_else(|e| format!("<decode error: {e}>"));
         // `assistant_text_of` is the generated-only text (no leaked prompt
         // tail) — the actual compressed rewrite.

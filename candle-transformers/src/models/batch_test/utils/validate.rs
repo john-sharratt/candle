@@ -43,10 +43,16 @@ impl TestParams {
             // ── Per-session checks (token count, empty output) ──────────
             for (i, session) in result.sessions.iter().enumerate() {
                 let output_str = {
-                    let raw = self
-                        .tokenizer
-                        .decode(&session.output, true)
-                        .unwrap_or_default();
+                    // Every token but the stops, whatever the tokenizer flags
+                    // special: Qwen4-35B's flags `<think>`, and a decode that
+                    // skipped it left `strip_thinking_blocks` no block to find.
+                    let kept: Vec<u32> = session
+                        .output
+                        .iter()
+                        .copied()
+                        .filter(|t| !self.stop_on_eos.contains(t))
+                        .collect();
+                    let raw = self.tokenizer.decode(&kept, false).unwrap_or_default();
                     if self.suppress_thinking {
                         strip_thinking_blocks(&raw)
                     } else {
@@ -332,7 +338,7 @@ impl TestParams {
                                         // Debug: show output tokens
                                         let decode_out = |tokens: &[u32]| -> String {
                                             self.tokenizer
-                                                .decode(tokens, true)
+                                                .decode(tokens, false)
                                                 .unwrap_or_else(|_| format!("{:?}", tokens))
                                         };
                                         println!(

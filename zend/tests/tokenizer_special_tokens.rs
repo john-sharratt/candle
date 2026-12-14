@@ -1,90 +1,45 @@
-//! Diagnostic: does `tokenizer.decode(ids, skip_special_tokens=true)`
-//! preserve `<tool_call>` / `</tool_call>` / `<think>` / `</think>`?
+//! A reply's reasoning and call tags survive the engine's decode for the model
+//! zend runs, whatever its tokenizer flags special.
 //!
-//! In `tokenizer.json` these are registered as added_tokens with
-//! `special: False`, so HuggingFace's spec says `skip_special_tokens=true`
-//! should NOT strip them.  This test verifies that's actually what the
-//! Rust `tokenizers` crate does.
+//! The `special` flag says which tokens a decode that skips special tokens
+//! drops. Qwen3's `tokenizer.json` leaves `<think>` and `<tool_call>`
+//! unflagged; the `tokenizer-compat/` file Qwen4-35B publishes flags them, and
+//! a decode that skipped special tokens lost every tag a reply's reasoning and
+//! calls are read by. The engine's decode leaves out only the dialect's turn
+//! delimiters (`candle_conversation::decoded_text::Delimiters`), so the tags are
+//! kept and `<|im_end|>` is not. Read from the model cache, where the daemon's
+//! pack build puts the pinned tokenizer; skipped, loudly, when it is not there.
 
-#[cfg(feature = "cuda")]
-mod tokens {
-    use std::path::PathBuf;
+use candle_conversation::decoded_text::{decode_text, Delimiters};
+use candle_conversation::models::cache_root;
+use zend::model::MODEL;
 
-    /// Resolve the Qwen3-30B-A3B tokenizer.json the daemon uses.
-    /// Falls back to the HF cache layout under `$HOME/.cache/huggingface`.
-    fn tokenizer_path() -> Option<PathBuf> {
-        let home = std::env::var("USERPROFILE")
-            .or_else(|_| std::env::var("HOME"))
-            .ok()?;
-        let base = PathBuf::from(home)
-            .join(".cache")
-            .join("huggingface")
-            .join("hub")
-            .join("models--Qwen--Qwen3-30B-A3B")
-            .join("snapshots");
-        let snap = std::fs::read_dir(&base).ok()?.flatten().next()?;
-        let candidate = snap.path().join("tokenizer.json");
-        if candidate.exists() {
-            Some(candidate)
-        } else {
-            None
-        }
-    }
+#[test]
+fn the_tags_survive_the_engines_decode() {
+    let spec = MODEL.spec();
+    let path = cache_root()
+        .join(spec.tokenizer_repo.replace('/', "--"))
+        .join(&spec.tokenizer_file);
+    let Ok(tok) = tokenizers::Tokenizer::from_file(&path) else {
+        eprintln!("skipping: {} is not in the model cache", path.display());
+        return;
+    };
+    let id = |t: &str| {
+        tok.token_to_id(t)
+            .unwrap_or_else(|| panic!("{t} is one token in {}", path.display()))
+    };
+    let end = id("<|im_end|>");
+    let mut ids = vec![id("<think>")];
+    ids.extend(tok.encode("why", false).unwrap().get_ids());
+    ids.push(id("</think>"));
+    ids.push(id("<tool_call>"));
+    ids.extend(tok.encode("{}", false).unwrap().get_ids());
+    ids.push(id("</tool_call>"));
+    ids.push(end);
 
-    #[test]
-    fn tool_call_tokens_survive_skip_special_tokens() {
-        let Some(path) = tokenizer_path() else {
-            eprintln!("skipping: Qwen3-30B-A3B tokenizer not in HF cache");
-            return;
-        };
-        let tok = tokenizers::Tokenizer::from_file(&path).expect("tokenizer load");
-
-        // Known IDs (from tokenizer.json added_tokens, `special: False`):
-        //   <tool_call>  = 151657
-        //   </tool_call> = 151658
-        //   <think>      = 151667
-        //   </think>     = 151668
-        // Plus a few normal text tokens between them.
-        let ids: Vec<u32> = vec![
-            151667, // <think>
-            198,    // \n
-            151668, // </think>
-            198,    // \n
-            151657, // <tool_call>
-            198,    // \n
-            5018,   // "{"
-            151658, // </tool_call>
-        ];
-
-        let skipped = tok.decode(&ids, true).expect("decode skip=true");
-        let kept = tok.decode(&ids, false).expect("decode skip=false");
-
-        eprintln!("decode(ids, skip_special=true) :\n{skipped}\n---");
-        eprintln!("decode(ids, skip_special=false):\n{kept}\n---");
-
-        // The decisive question: with skip_special=true, do
-        // `<tool_call>` / `</tool_call>` / `<think>` / `</think>`
-        // survive in the output?
-        assert!(
-            skipped.contains("<tool_call>"),
-            "<tool_call> was stripped by skip_special_tokens=true — \
-             the streaming decode path in session.rs would lose every \
-             opener.  Output: {skipped:?}",
-        );
-        assert!(
-            skipped.contains("</tool_call>"),
-            "</tool_call> was stripped by skip_special_tokens=true — \
-             Output: {skipped:?}",
-        );
-        assert!(
-            skipped.contains("<think>"),
-            "<think> was stripped by skip_special_tokens=true — \
-             Output: {skipped:?}",
-        );
-        assert!(
-            skipped.contains("</think>"),
-            "</think> was stripped by skip_special_tokens=true — \
-             Output: {skipped:?}",
-        );
-    }
+    let delimiters = Delimiters::of(&tok, &spec.dialect, &[end]);
+    assert_eq!(
+        decode_text(&tok, &ids, delimiters.ids()).unwrap(),
+        "<think>why</think><tool_call>{}</tool_call>"
+    );
 }

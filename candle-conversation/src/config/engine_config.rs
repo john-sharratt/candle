@@ -37,8 +37,10 @@ pub struct EngineConfig {
     /// Scheduler-specific configuration.
     pub scheduler: SchedulerConfig,
 
-    /// When `true`, special tokens (e.g. `<think>`, `</think>`, `<|im_end|>`)
-    /// are included in streamed text output instead of being stripped.
+    /// When `true`, decoded text keeps the dialect's turn delimiters
+    /// (`<|im_start|>`, `<|im_end|>`, `<|endoftext|>`) as well. Every other
+    /// token — `<think>` and `<tool_call>` among them — is kept either way
+    /// (`decoded_text::Delimiters`).
     pub show_special_tokens: bool,
 
     /// Optional path to write penalty state to during decoding.

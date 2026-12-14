@@ -223,13 +223,14 @@ pub fn run_ruler_eval<M: ManagedBatchedModel>(
     }
     session.release_empty_arenas()?;
 
-    // Decode token IDs to strings.
+    // Decode token IDs to strings: every token, the EOS never having been
+    // pushed, whatever the tokenizer flags special.
     prompt_tokens
         .iter()
         .enumerate()
         .map(|(i, _)| {
             tokenizer
-                .decode(&generated[i], true)
+                .decode(&generated[i], false)
                 .map(|s| s.trim().to_string())
                 .map_err(|e| candle::Error::Msg(e.to_string()))
         })

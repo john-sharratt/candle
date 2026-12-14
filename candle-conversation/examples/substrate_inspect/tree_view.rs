@@ -148,8 +148,9 @@ pub(super) fn decode_turn(
     };
     let rec = read_record_at(log, off, size)?;
     let ids = decode_token_ids(&rec.payload)?;
+    // Every token, as it is stored: an inspector shows the tags too.
     let text = tok
-        .decode(&ids, true)
+        .decode(&ids, false)
         .map_err(|e| anyhow::anyhow!("detokenize: {e}"))?;
     Ok(Some(text))
 }

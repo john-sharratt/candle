@@ -670,7 +670,7 @@ fn run_batch(
         .iter()
         .map(|toks| {
             tokenizer
-                .decode(toks, true)
+                .decode(toks, false)
                 .map(|s| s.trim().to_string())
                 .map_err(anyhow::Error::msg)
         })

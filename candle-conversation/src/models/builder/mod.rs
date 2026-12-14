@@ -707,9 +707,10 @@ impl ModelBuilder {
     ///
     /// Show special tokens in streamed output.
     ///
-    /// When `true`, tokens like `<think>`, `</think>`, and `<|im_end|>`
-    /// are included verbatim in the text stream instead of being stripped.
-    /// Useful for debugging prompt/response formatting.
+    /// When `true`, decoded text keeps the dialect's turn delimiters
+    /// (`<|im_start|>`, `<|im_end|>`, `<|endoftext|>`) too; every other token,
+    /// `<think>` and `<tool_call>` among them, is kept either way. Useful for
+    /// debugging prompt/response formatting.
     pub fn show_special_tokens(mut self, enable: bool) -> Self {
         self.show_special_tokens = enable;
         self
