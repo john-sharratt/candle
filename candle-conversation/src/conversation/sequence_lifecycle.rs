@@ -469,6 +469,9 @@ impl Sequence {
             self.projection.schema(),
             |toks| self.tokenizer.decode(toks, false).unwrap_or_default(),
         );
+        // The decode-end point carries the experience records the turn
+        // finished with (`docs/calibration_experience.md` §2.1).
+        ev.experience = stats.experience.clone();
         ev
     }
 

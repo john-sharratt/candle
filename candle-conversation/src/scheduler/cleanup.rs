@@ -167,6 +167,7 @@ impl Scheduler {
                 turn_prefill_tokens,
                 context_tokens: self.session.sequence_offset(seq_id.0).unwrap_or(0),
                 finish,
+                experience: Vec::new(),
                 sequence: self.session.get_sequence_stats(seq_id.0),
             },
             // `finish_immediately` fires before any decode starts and

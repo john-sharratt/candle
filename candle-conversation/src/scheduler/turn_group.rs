@@ -609,6 +609,7 @@ impl Scheduler {
                 turn_prefill_tokens: group.prefill_tokens,
                 context_tokens: context_tokens + group.prefill_tokens,
                 finish: FinishReason::Length,
+                experience: Vec::new(),
                 sequence: sequence_stats,
             },
             seal: group.last_seal,

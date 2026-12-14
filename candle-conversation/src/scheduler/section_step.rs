@@ -59,7 +59,7 @@ pub(super) fn step_sections(
     let placed_read = hits.queries > 0;
     fold_part(&mut state.unread_hits, &state.hit_keys, hits);
     let target = policy.target.timeline;
-    let (leaving, candidates, bars, engaged) = {
+    let (leaving, candidates, bars, engaged, read_hard) = {
         let read = policy.substrate.read();
         let Some(set) = read.files_set_of(target) else {
             return false;
@@ -102,8 +102,19 @@ pub(super) fn step_sections(
                 tokens: r.tokens,
             })
             .collect();
-        (leaving, candidates, bars, engaged)
+        // The placed sections this step read at or over its entry bar: used,
+        // for any pending experience record that ranked them.
+        let read_hard: Vec<SectionKey> = match placed_read {
+            true => scope
+                .sections()
+                .filter(|e| rates.get(&e.key).is_some_and(|&r| r >= bars.entry))
+                .map(|e| e.key)
+                .collect(),
+            false => Vec::new(),
+        };
+        (leaving, candidates, bars, engaged, read_hard)
     };
+    state.experience.mark_used(read_hard);
     let read: HashSet<SectionKey> = candidates
         .iter()
         .filter(|c| rates[&c.key] > 0.0)

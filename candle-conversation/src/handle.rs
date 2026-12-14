@@ -469,6 +469,7 @@ pub(crate) mod tests {
                 turn_prefill_tokens: 0,
                 context_tokens: 0,
                 finish: Default::default(),
+                experience: Vec::new(),
                 sequence: SequenceStats::default(),
             },
             seal: None,

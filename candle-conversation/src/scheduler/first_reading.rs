@@ -28,6 +28,8 @@
 use super::projection_assembler::section_rates;
 use super::reasoning_widen::Widening;
 use super::*;
+use crate::projection::{ExperienceRecord, SpanPart, WindowSpan};
+use crate::provenance::three_phase::question_window::question_window;
 
 /// What a submitted turn is, as far as reading it first depends on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -198,6 +200,20 @@ impl Scheduler {
             .slot_projection_state
             .entry(view_state.parent_id)
             .or_default();
+        // What the question ranked, pending until the turn's seal: the run's
+        // first experience record (`docs/calibration_experience.md` §2.1). Its
+        // span is the question the first reading read.
+        if question.is_some() {
+            let read = question_window(view_state.question_tokens);
+            state.experience.push(ExperienceRecord::pending(
+                WindowSpan {
+                    part: SpanPart::User,
+                    start: read.start as u32,
+                    end: read.end as u32,
+                },
+                &choice.ranked,
+            ));
+        }
         state.question = question;
         state.widening = Widening::default();
         tracing::info!(

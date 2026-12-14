@@ -11,6 +11,7 @@
 //! which is the authority on the turn's length.
 
 use super::*;
+use crate::projection::finished_experience;
 
 /// Whether a seal that came back with no recurrent snapshot is missing one.
 ///
@@ -364,9 +365,13 @@ impl Scheduler {
                 );
             }
         }
-        // The slot no longer holds what its last assembly placed.
+        // The slot no longer holds what its last assembly placed. The turn's
+        // pending experience records finish here, kept where a hit was used
+        // (`docs/calibration_experience.md` §2.1).
+        let mut experience = Vec::new();
         if let Some(slot_state) = self.slot_projection_state.get_mut(&seal_slot) {
             slot_state.placed_pieces.clear();
+            experience = finished_experience(slot_state.experience.take());
         }
         // An unresumed timeline keeps no snapshot, so no durable
         // signal will ever park its slot — and its state is never read again.
@@ -387,6 +392,7 @@ impl Scheduler {
                 turn_prefill_tokens: state.prefill_tokens.len(),
                 context_tokens,
                 finish: state.finish,
+                experience,
                 sequence: sequence_stats,
             },
             seal: seal_result,

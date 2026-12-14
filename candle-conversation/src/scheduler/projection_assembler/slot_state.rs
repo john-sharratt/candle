@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use super::super::experience_pending::PendingExperience;
 use super::super::reasoning_widen::Widening;
 use super::*;
 use crate::provenance::three_phase::run::Captured;
@@ -120,6 +121,9 @@ pub(in super::super) struct SlotState {
     pub(in super::super) question: Option<Arc<Captured>>,
     /// Where the turn's reasoning windows stand (`reasoning_widen`).
     pub(in super::super) widening: Widening,
+    /// The turn's pending experience records (`experience_pending`), finished
+    /// at its seal.
+    pub(in super::super) experience: PendingExperience,
 }
 
 /// `hits` — one read of a declaration whose rounds are `keys` — folded into
@@ -523,6 +527,7 @@ impl SlotState {
             // until a first reading of its own captures one.
             question: None,
             widening: Widening::default(),
+            experience: PendingExperience::default(),
         }
     }
 
