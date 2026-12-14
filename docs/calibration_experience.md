@@ -202,8 +202,10 @@ A record holds:
 - **used**, per hit: whether the reasoning went on to use it, marked by the scheduler while the
   record is pending, until the turn's decode ends. A hit is used when any of these happens:
   - a decode step reads the placed section at or over the step's entry bar (`files::scope`);
-  - a tool's read of a knowledge-base file places it;
-  - a reprojection after the record finds it placed in the range.
+  - a tool's read of a knowledge-base file places it.
+
+  Being placed is not being used: the opening places what the first reading ranked, so a hit
+  counted used for standing in the range would make every first reading's record all used.
 
   A record is finished at the turn's decode end and rides the turn's last projection event
   (`ProjectionEvent::experience`), which the turn's events persist with it.
