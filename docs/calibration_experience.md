@@ -4,13 +4,12 @@
 - `docs/calibration_ranking.md`: stored probes, the ranking and its pace, cuts by descriptor table;
 - `docs/provenance_selection_v2.md`: the three phases, and §3.1's reasoning windows;
 - `docs/placed_section_layout.md` §3.5: the range, residency, step admission;
-- `docs/replicated_substrate.md`: local-only records, tombstones, maintenance;
 - the calibration review of 2026-12-04 (`docs/results/calibration_review_2026-12-04/`).
 
 It replaces the think-steering direction of `docs/reasoning_driven_retrieval.md`, which is parked.
 
 This document is in the knowledge base and is calibrated like any other. It names no battery
-question, no answer file and no answer, and neither may any design document (§8).
+question, no answer file and no answer, and neither may any design document (§7).
 
 ## 1. Why
 
@@ -51,141 +50,111 @@ Everything else runs as it does live:
 - the first reading's three phases;
 - the reprojections and the reasoning windows;
 - thinking;
-- tool calls, with the reasoning after each.
+- tool calls.
 
-**The answer is never decoded.** The run stops at the final `</think>`, the one not followed by
-a tool call.
+A run proceeds as a series of **rounds**, and **each round is a turn**. The assistant's turn
+thinks, then either:
+- **calls a tool**, which ends the turn, and the tool's result is the next round's user turn; or
+- **starts its response**, which ends the run. The response is never decoded past its first
+  token, and is discarded.
 
+- **Thinking is kept for the whole run.** Every turn of a calibration run seals its thinking as
+  real KV, never stripped, so each round reasons with all of its own earlier reasoning in
+  context, as a single live turn with tool calls does.
+- **At most 6 rounds.** A run that has not started its response by then stops, keeping what it
+  recorded.
+- **Saved every round.** Each round's turns seal as any conversation's do. A run between rounds
+  is a conversation awaiting its next user turn: nothing new is needed to hold it, resume it, or
+  carry it across a restart, and a run that dies keeps every round it finished.
+- **A tool read of a knowledge-base file is a placement.** A `file_read` of a file the knowledge
+  base holds is answered by forcing the read section into the next round's projection, not by
+  appending its text. It costs no prefill and adds no KV. The pilot (§5) measures it against a
+  text read, since sealed K/V is read less reliably than fresh text.
 - **Identity.** A calibration service identity. Its conversations are never a live reader's
   history, and the battery's identity is never used.
 - **Which questions.** Only sets the calibration review does not flag `invented`, and only each
   section's best one or two questions by the ranking's forced order (`calibration_ranking.md`
   §3.3).
-- **Tool rounds** are capped at 6. A run that reaches the cap stops there, keeping what it
-  recorded.
-- **A tool read of a knowledge-base file is a placement.** A `file_read` of a file the knowledge
-  base holds is answered by forcing the read section into the next projection, not by appending
-  its text. It costs no prefill and adds no KV. The pilot (§6) measures it against a text read,
-  since sealed K/V is read less reliably than fresh text.
 
-### 2.1 The phases of a turn
+### 2.1 The record
 
-A run is cut at its **phase boundaries**: the points where the projection is chosen again.
-
-| Phase kind | Its window |
-|---|---|
-| `question` | The question, at the first reading. |
-| `opening` | The first reasoning window (64 decoded tokens). |
-| `thinking` | Each later reasoning window. |
-| `tool_call` | The reasoning that ends in a tool call. |
-| `after_tool` | The first reasoning window after a tool result. |
-
-### 2.2 The experience record
-
-Each phase boundary writes one record:
-- **phase kind**;
-- **signature** of the boundary's window, as the gallery stores any turn's;
+Every projection of a run writes one record: each round's opening projection, and each
+reprojection inside its thinking. A record holds:
+- **kind**: `thinking` for the round's opening and its reasoning's reprojections, `tool_call` for
+  the reprojection at the window that ends in the call;
+- **signature** of the projection's window, as the gallery stores any turn's;
 - **hits**: the top N = 16 sections the projection's three phases ranked, each with its phase-3
   score;
 - **used**, per hit: whether the reasoning went on to use it. A hit is used when, before the
-  next boundary, any of these happens:
+  next projection, any of these happens:
   - attention reads the placed section above the step-admission threshold;
   - a tool opens it;
-  - the next boundary's projection holds it through its cut.
+  - the next projection holds it through its cut.
 
 `used` is the label. Without it a record says only what was similar; with it, what was needed.
 A tool read is the strongest label, because it is a hop the memory missed.
 
-Records are keyed objects, `calibration/experience/{unit}/{question}/{boundary}`, under an
-experience marker `experience|{scheme}|{calibration marker}`. A recalibration owes new runs.
-They replicate and survive maintenance as ranks do.
+Records are keyed objects, `calibration/experience/{unit}/{question}/{round}/{projection}`,
+under an experience marker `experience|{scheme}|{calibration marker}`. A recalibration owes new
+runs.
 
-A record is kept only if one of its hits was used. A boundary that found nothing it used teaches
-nothing, and the bound matters: the gallery holds the records' signatures (§4).
+A record is kept only if one of its hits was used. A projection that found nothing it used
+teaches nothing, and the bound matters: the gallery holds the records' signatures (§4).
 
-## 3. Rounds
+## 3. Rounds across runs
 
-Calibration runs advance **one phase per round, every unfinished run together**:
+All owed runs advance **one round at a time, together**:
 
-1. **Round 1.** Every owed question's first reading. The `question` records are stored.
-2. **Round *r*.** Every unfinished run decodes to its next phase boundary, or answers its pending
-   tool call and decodes to the boundary after it. The round's projections draw on the records of
-   rounds 1 to *r*−1 exactly as live reprojections do (§4).
-3. A run that reaches its final `</think>` or the tool-round cap finishes (§3.3).
+1. **Round 1.** Every owed question's first turn: its first reading, its thinking, its tool call
+   or its response.
+2. **Round *r*.** Every unfinished run's *r*-th turn, its user turn the previous round's tool
+   result. Its projections draw on the records of rounds 1 to *r*−1 exactly as live
+   reprojections do (§4).
 
-- **Uniform work.** A round is the same shape across thousands of runs: all first readings, or
-  all decodes of one window. That fills waves as production traffic seldom does.
+- **Uniform work.** A round is the same shape across thousands of runs, which fills waves as
+  production traffic seldom does.
 - **The graph grows as it is built.** Round *r* reaches what other sections' runs found in
   earlier rounds, so a hop discovered from one section is offered to every run whose reasoning
   reaches a similar state.
 - **No dependence on order.** Round *r* reads a **snapshot** of the records rounds before it
   stored, never what its own round writes. A run's records do not depend on which run went
   first, and two passes over the same knowledge base are comparable.
-- **Rounds are not lockstep.** Runs finish at different rounds. A round is every *unfinished*
-  run's next phase, and it never waits for a run that has finished.
+- **Not lockstep.** Runs finish at different rounds. A round is every *unfinished* run's next
+  turn, and it never waits for a run that has finished.
 - **Damping.** Later rounds lean on earlier records, so a section many records point to would
   draw ever more. Proposals are damped by how many records point to a section (§4), as the
   ranking sinks a page every file's questions hit (`calibration_ranking.md` §3.3).
 
-### 3.1 Between rounds: the run is suspended in the substrate
+### 3.1 Retirement
 
-A run is not tombstoned until it finishes. Between rounds its KV stays in the substrate, and the
-next round resumes it with no prefill. The substrate grows while runs are unfinished, and only
-then.
-
-**To build: suspending a turn part way.** A turn is persisted whole when it ends. A tool round
-sits inside the turn, and the slot holds it live from the question to the answer. A calibration
-run must be persisted at a phase boundary inside its turn and resumed from it, possibly after a
-restart. Two routes:
-
-1. **Seal the partial turn** with every segment real, its reasoning included, and resume it as a
-   continuation of the same assistant message: no template tokens between the halves, positions
-   unbroken. The slot's whole decode state is parked with it, as the scheduler parks durable
-   state today. Durable, so a deploy loses no round.
-2. **Move the live slot's KV down the tiers** and back. Cheaper per boundary, but it does not
-   survive a restart.
-
-Route 1 is the plan. Each run's progress (its round, its pending tool call, its records) is a
-keyed object, so a restart resumes every unfinished run where it stood.
-
-### 3.2 The scratch is local
-
-Today a record stays on its member only by its type (`RecordType::is_local_only`): the header
-index, the model binding, the branch-checkpoint cache, housekeeping. A calibration run's turns are
-ordinary turn records and would replicate to every member, though they are scratch.
-
-**To build: a local timeline.** A timeline created local writes its records with a local mark.
-Replication skips them as it skips the local-only types, and its tombstone needs no replicating
-either.
-- One member runs a unit, under the calibration lease (`ingest_lease::share_calibration`).
-- **Only the experience records replicate.**
-- If the member is lost, its unfinished runs are lost with it and run again from their question.
-
-### 3.3 Retirement
-
-When a run finishes:
-1. its records are written, if not already;
+The substrate grows by the unfinished runs' own turns: the question, thinking and tool calls,
+since knowledge-base reads are placements. That is roughly 1–2k tokens a round, ~12k at most a
+run. When a run finishes:
+1. its records are written;
 2. its timeline is tombstoned;
 3. maintenance reclaims the segments as they go dead.
 
 Each run retires **as it finishes**, not when the pass ends: no later round reads another run's
-KV, only its records. The substrate's peak is the unfinished runs' KV alone.
+KV, only its records.
 
 **Never `compact`.** A full compaction of a live substrate lost every stream on 2026-11-28, and
 its cause is still open. Retirement is tombstones and ordinary maintenance.
 
-## 4. Live use: proposals by phase
+A run's turns replicate as any conversation's do. The pilot measures the bytes; a member-local
+scope for runs is built only if they matter.
 
-At each live reprojection boundary, of phase kind *P*:
+## 4. Live use: proposals by kind
+
+At each live projection, of kind *K* (`thinking` or `tool_call`):
 
 1. **Content ranks as today.** Phase 1 locks content alone; no experience record is ever in the
    content ranking. This is §8 of `calibration_ranking.md`: calibration questions scanned beside
    content outranked the content that answers.
-2. **Experience proposes, from its own pool.** The boundary's window is scanned against the
-   **records of kind *P* only**, through a descriptor table listing them (§5.3 of that document;
+2. **Experience proposes, from its own pool.** The projection's window is scanned against the
+   **records of kind *K* only**, through a descriptor table listing them (§5.3 of that document;
    no new kernel).
-   - Like is matched with like: a reasoning window against stored reasoning windows, a post-tool
-     window against stored post-tool windows.
+   - Like is matched with like: reasoning against stored reasoning, the window before a tool call
+     against stored windows before a tool call.
    - The pool is small next to the content gallery, so the scan is short.
    - A matched record votes **for its used hits, not for its own section**. A section's weight is
      the sum over matched records of the match score times its `used` share, damped by how many
@@ -196,47 +165,39 @@ At each live reprojection boundary, of phase kind *P*:
 4. **Attention decides.** The proposals join the files set through `files_widen` at a momentum
    below the chosen sections'. Residency (2× the range) and step admission's shadow scans decide
    what is placed.
-5. **Telemetry.** A log line per boundary: kind, records matched, proposed, joined, time. Per
+5. **Telemetry.** A log line per projection: kind, records matched, proposed, joined, time. Per
    answer, the share of placed sections that entered by experience, so the battery attributes
    placements.
 
 The reasoning windows keep their 64-then-256 cadence. They are made rarer only if the light
 battery shows proposals cover them.
 
-**Learned live.** A live tools-on conversation writes records the same way at its boundaries,
-under its own reader's scope. The battery's identity never does.
+**Learned live.** A live tools-on conversation writes records the same way, under its own
+reader's scope. The battery's identity never does.
 
-## 5. Measuring
-
-- **Offline: `experience-reach`**, a subcommand of `provenance_gates` over the selection probe's
-  dumps. For each question it replays the opening and the first boundaries, takes the
-  proposals, and reports:
-  - **reach**: the share of the opening's missed answer files proposed;
-  - **fan-out**: the proposals, at the 50th and 95th percentile;
-  - **precision**: the share of proposals that are an answer file of any question;
-  - each by category.
-
-  **Baseline:** the same command over today's `best_other` links, as a one-hop spread.
-- **The gate:** reach at least 30% at a 95th-percentile fan-out of 16 or fewer. Below it, the live
-  path is not built, and the records' `used` labels and damping are revisited first.
-- **Live:** the light battery (C1, one run), against 12-14's 36.7% recall and 65.0% placed at the
-  first answer token. The target is 75% placed, with recall read beside it.
-
-## 6. Order of work
+## 5. Order of work and measuring
 
 | Step | Builds | Ends with |
 |---|---|---|
-| 0 | The guards (§7) | A clean contamination check; `seal_prefix` passing |
-| 1 | `experience-reach`, run over `best_other` | The baseline |
-| 2 | Suspend and resume part way through a turn (§3.1); local timelines (§3.2); tool reads as placements; the record writer; the round driver; retirement (§3.3) | Each tested alone; a 20-section run end to end on a scratch substrate |
-| 3 | **Pilot:** the ~1,800 sections of the ~700 ingested document files, best question each, on BlackWorld | Cost per round; KV per unfinished run at the peak; records kept per run; `used` share |
-| 4 | — | The gate, on the pilot's records |
-| 5 | Live proposals (§4) | The light battery |
-| 6 | Widen: code sections; then the document prompts (§6.1) | The light battery again |
+| 0 | The guards (§6) | A clean contamination check; `seal_prefix` passing |
+| 1 | The run: forced top-1 inclusion; thinking sealed real; tool reads as placements; the 6-round cap; the record writer; the round driver; retirement | Each tested alone; a 20-section run end to end on a scratch substrate |
+| 2 | **Pilot:** the ~1,800 sections of the ~700 ingested document files, best question each, on BlackWorld | Cost per round; bytes per unfinished run; records kept per run; `used` share |
+| 3 | Live proposals (§4) | The light battery |
+| 4 | Widen: code sections; then the document prompts (§5.1) | The light battery again |
 
 The pilot needs no recalibration: it runs the questions already stored.
 
-### 6.1 The document prompts, later
+**The measure is the light battery** (C1, one run): against 12-14's 36.7% recall and 65.0% placed
+at the first answer token, a target of 75% placed, with recall read beside it. Its telemetry says
+how many placements entered by experience.
+
+**A diagnostic, not a gate:** `experience-reach`, a `provenance_gates` subcommand. It replays the
+selection probe's dumps against the stored records and reports:
+- the share of the opening's missed answer files proposed;
+- fan-out at the 50th and 95th percentile;
+- precision, by category.
+
+### 5.1 The document prompts, later
 
 Once runs pay, the docs profile gains prompts that give runs better questions to start from. Each
 asks only about what the document itself names:
@@ -252,7 +213,7 @@ asks only about what the document itself names:
 The caps total 64. A changed profile owes a new calibration to its own units alone
 (`calibrate::spec::marker`), and their runs follow by the experience marker.
 
-## 7. Guards
+## 6. Guards
 
 1. **No battery specifics in an ingested document.** The battery's answer key and results are
    ignored (`motherd.yaml` `ignore`). Three live design documents name battery question ids, and
@@ -270,10 +231,10 @@ The caps total 64. A changed profile owes a new calibration to its own units alo
    never write records. Calibration runs use their own identity and are never a live reader's
    history.
 
-## 8. Circularity
+## 7. Circularity
 
 Calibration drafts and runs only from the knowledge base. The battery's questions, answer key and
-results are outside it, and §7's check keeps them out of every document inside it.
+results are outside it, and §6's check keeps them out of every document inside it.
 
 A run's reasoning may well find a battery answer file. That is the codebase learned, not the
 answer leaked, provided no document it reads carries the battery's own words.
