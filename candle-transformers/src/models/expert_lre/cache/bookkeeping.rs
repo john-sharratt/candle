@@ -41,7 +41,6 @@ impl ExpertCacheInner {
                 .map(|(_, s)| Arc::new(HostBacked::new(s.rows, s.experts)))
                 .collect(),
             hit_last: vec![false; total],
-            holds_every_expert: false,
             models,
             #[cfg(feature = "tensor-assert")]
             owners: None,
@@ -284,28 +283,9 @@ impl ExpertCacheInner {
 
     /// The floor a guest drain's concession stops at ([`ZoneFloor::Paused`]):
     /// the pinned rows, which have no copy anywhere else, and the guest block
-    /// above them, which no retraction reaches. A cache holding every expert
-    /// stops at its serving floor instead: it has nothing to reload one from.
+    /// above them, which no retraction reaches.
     pub(crate) fn paused_floor(&self) -> usize {
-        if self.holds_every_expert {
-            return self.zone.min_capacity();
-        }
         (self.pinned_slots() + self.zone.block().len()).min(self.zone.capacity())
-    }
-
-    /// Mark the cache as holding every expert: its zone's floor becomes all
-    /// `slots` (every expert and the guest block), so neither a KV purchase nor
-    /// a guest's concession evicts one. A guest is served from its block.
-    ///
-    /// **Why.** A cache built all-resident starts with no promotion ring, no
-    /// warm tier and a pad sized only for the startup fill. On BlackWorld
-    /// (2026-12-15) a wide prefill bought 2,072 slots of it (10,496 → 8,424),
-    /// the evicted experts went cold, and within a minute one cold read was
-    /// never published: every forward then stalled on expert 250 of row 40
-    /// until the process was restarted.
-    pub(crate) fn hold_every_expert(&mut self, slots: usize) {
-        self.holds_every_expert = true;
-        self.zone.raise_floor(slots);
     }
 
     /// The keep key a retraction and a lend trade by, per slot, and which slots

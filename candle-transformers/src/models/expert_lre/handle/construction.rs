@@ -306,17 +306,6 @@ impl ExpertCache {
                 // match's other arm so the binding stays a plain `let`.
                 candle::bail!("MoE expert cache: expected a CUDA device, got {device:?}")
             };
-        // **A cache built holding every expert keeps every expert.** It has none
-        // of the machinery a miss needs, so its floor is the whole set and the
-        // guest block: the KV side buys nothing from it, and the cedeable gauge
-        // the prefill width cap reads stays at zero.
-        let floor = if all_resident {
-            let every = num_moe_layers * experts_per_layer + block_slots;
-            inner.hold_every_expert(every);
-            every
-        } else {
-            floor
-        };
 
         let stats = PipelineStats::new_shared();
         // Seed the resident-expert VRAM gauge with the startup footprint (occupied

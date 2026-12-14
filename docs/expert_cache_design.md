@@ -1031,15 +1031,7 @@ carries the pid and a nanosecond stamp (`model_pack/build.rs`).
 **An all-resident cache wants no warm tier.** When VRAM holds every expert
 nothing is ever evicted — the pipeline thread's routed-message handling skips
 promotion, the promotion ring and speculation when `all_resident` — so a warm slot
-could only be read by a miss, and none happens. **The zone's floor is what makes
-that true**: such a cache states its whole set (every expert and the guest block)
-as both its serving and its paused floor (`ExpertCacheInner::hold_every_expert`),
-so neither a KV purchase nor a guest's concession can evict an expert, and the
-cedeable gauge the prefill width cap reads is zero. Without it the boundary sold
-an all-resident cache's slots like any other's: on BlackWorld (2026-12-15) a wide
-prefill bought 2,072 of 10,496, the evicted experts went cold with only the
-startup-sized pad to land in, and one cold read was never published — every
-forward stalled on it until the process restarted.
+could only be read by a miss, and none happens.
 The old two-tier code had this guard (`if all_resident { 0 }`) and the rewrite
 dropped it, pinning the model's size in host RAM to serve nothing and paying a
 full-pack read at startup for it.
