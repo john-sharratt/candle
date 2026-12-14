@@ -137,13 +137,12 @@ run.
 **Thinking is never stripped from a run's tokens.** Every token the run decoded, its reasoning
 included, stays readable, so a run can be debugged after it ends.
 
-When a run finishes, it is **distilled**, not tombstoned. Its KV is dropped, and its signatures,
-projection events (the records) and tokens are kept:
-- `ProvenanceOnly` keeps signatures and projection events but drops the tokens;
-- `TextOnly` keeps the tokens but drops the signatures.
+When a run finishes, it is **distilled** `ProvenanceOnly`, not tombstoned. Its KV is dropped,
+and its signatures, projection events (the records) and tokens are kept.
 
-So runs take a third `DistillMode`, `ProvenanceAndText`, which keeps both and drops only the KV
-chunks. The tokens cost 4 bytes each, ~50 KB a run.
+`ProvenanceOnly` keeps the tokens for every timeline it distills, the question sets' calibrations
+included, so any calibration can be read back as text. Only the KV chunks are dropped, and they
+are the bulk of the cost: the tokens cost 4 bytes each, ~50 KB a run.
 
 Each run is distilled **as it finishes**, not when the pass ends: no later round reads another
 run's KV, only its records. Its KV chunks are reclaimed by ordinary maintenance, as a question
@@ -192,7 +191,7 @@ reader's scope. The battery's identity never does.
 | Step | Builds | Ends with |
 |---|---|---|
 | 0 | The guards (§6) | A clean contamination check; `seal_prefix` passing |
-| 1 | The run: forced top-1 inclusion; thinking sealed real; tool reads as placements; the 6-round cap; the records as projection events; the round driver; `DistillMode::ProvenanceAndText` | Each tested alone; a 20-section run end to end on a scratch substrate |
+| 1 | The run: forced top-1 inclusion; thinking sealed real; tool reads as placements; the 6-round cap; the records as projection events; the round driver; `DistillMode::ProvenanceOnly` keeping tokens | Each tested alone; a 20-section run end to end on a scratch substrate |
 | 2 | **Pilot:** the ~1,800 sections of the ~700 ingested document files, best question each, on BlackWorld | Cost per round; bytes per unfinished run; records kept per run; `used` share |
 | 3 | Live proposals (§4) | The light battery |
 | 4 | Widen: code sections; then the document prompts (§5.1) | The light battery again |
