@@ -115,9 +115,10 @@ pub const COMMIT_KEY: &str = "commit";
 ///
 /// 9: a section is its parts alone — no heading, no closing line, no cut
 /// marker; each part's fence names the file and its lines — and its parts are
-/// carved as an author divides the file: a Markdown document by section (a
-/// heading and everything under it), an oversize TOML table between whole
-/// entries (`doc_units::carve`). A unit read under 8 opens on a heading line,
+/// carved as an author divides the file: a Markdown or plain-text document by
+/// section (a heading and everything under it), a TOML file whole, a YAML file
+/// whole within the caps and past them at its keys (`doc_units::carve`). A
+/// unit read under 8 opens on a heading line,
 /// ends on the read's closing line, and holds a Markdown paragraph per part
 /// and TOML tables cut at line 80 whatever value ran across it.
 ///
