@@ -1053,6 +1053,7 @@ layers:
                 Write <<n>> questions someone working in this workspace might ask about `<<path>>` — the part of it that is in the knowledge base above. Each one names, exactly as written there, a kernel, device function, template, constant or macro it defines, and asks what it computes, what its arguments, layout or tiling are, what types or architectures it is built for, or where it is defined. Spread them across as many different names as the file has, and ask about each name only once. Some short, like "where's `paged_decode_bf16` defined?", some longer.
             - name: launches
               questions: { per_tokens: 1200, min: 1, max: 8 }
+              rounds: 10
               prompt: |
                 Now write <<n>> more questions, about how the kernels in `<<path>>` are reached and what they rely on: which host code or wrapper launches each, what it reads and writes, which header or helper it depends on, and what has to change with it when its layout or arguments change. Ask nothing you asked above.
             # By description: what a kernel computes, its name asked for.
@@ -1064,11 +1065,13 @@ layers:
             # them to keep it in step.
             - name: contract
               questions: { per_tokens: 2000, min: 0, max: 5 }
+              rounds: 10
               prompt: |
                 Now write up to <<n>> questions about layouts and conventions the kernels in `<<path>>` share with host code they never call: a struct's field order, a tile or block size, a format tag, an alignment, an index order. Each describes the convention without naming it and asks which host-side code must agree with it, and what each side calls it. Ask only about conventions the file itself shows; write none if it shows none. Ask nothing you asked above.
             - name: tasks
               questions: { per_tokens: 4000, min: 1, max: 4 }
               per: file
+              rounds: 10
               prompt: |
                 Now write <<n>> questions about working with `<<path>>` as a whole, whichever it shows: how its launch shape or tiling is chosen and what bounds it, where a new type, architecture or variant would be added and what has to change with it, and where to look when its results are wrong or it runs slow. Ask nothing you asked above.
             - name: purpose
@@ -1129,6 +1132,7 @@ layers:
             # transitive questions.
             - name: uses
               questions: { per_tokens: 1500, min: 1, max: 6 }
+              rounds: 10
               prompt: |
                 Now write up to <<n>> more questions, about how what `<<path>>` defines is used and connected. Each one names, exactly as written there, a function, type, constant, field or setting it defines or uses, and asks what calls or reads it, what it calls or depends on, what depends on it, what breaks or has to change if it changes, or where a change to it has to be made. Ask only about connections the file shows; write fewer rather than invent one. Ask nothing you asked above.
             # "which files call `system_prompt_token_ids`?" asked by a file
@@ -1140,12 +1144,14 @@ layers:
             # that defines it (docs/provenance_selection_v2.md §11).
             - name: calls
               questions: { per_tokens: 600, min: 0, max: 12 }
+              rounds: 10
               prompt: |
                 Now write up to <<n>> questions about what `<<path>>` uses from elsewhere in the workspace. Each one names, exactly as written there, a function, method, type, macro or constant the file calls or uses that is defined in another file, and asks which files call or use it — "what else calls `x`?", "which modules use `Y`?". Never ask where it is defined. Scope some of them, as above, by the crate or folder it lives in, worded differently each time. Ask only about names the file shows it using, and ask about each only once; if it uses none from elsewhere, write none. Ask nothing you asked above.
             # A path through several files, asked by its steps: the event
             # described, each step's name asked for.
             - name: sequence
               questions: { per_tokens: 1500, min: 0, max: 4 }
+              rounds: 10
               prompt: |
                 Now write up to <<n>> questions about what happens, step by step, when something `<<path>>` handles occurs: a request arriving, a buffer filling, a timer firing, a task finishing. Each describes the event and its steps by what they do, not by name, and asks which function here runs, what it hands on, and what runs or wakes next, as far as the file shows: "when a batch is flushed, which call writes it out, and what is woken afterwards?". Ask only about paths the file itself shows; write none if it shows none. Ask nothing you asked above.
             # How it behaves, in one prompt for four kinds of question: states
@@ -1154,6 +1160,7 @@ layers:
             # how it decides and what bounds it.
             - name: behaviour
               questions: { per_tokens: 2500, min: 0, max: 4 }
+              rounds: 10
               prompt: |
                 Now write up to <<n>> questions about how what `<<path>>` defines behaves, whichever of these the file shows: the states something passes through and what moves it between them; what happens when something fails, fills up, times out or is missing, and what is checked first; which thread or task runs something and what guards what it shares; how it decides or chooses, and what limits or bounds it keeps. Describe the behaviour and ask about it; name a thing only when the question is about that thing. Write fewer rather than invent behaviour the file does not show, and none if it shows none. Ask nothing you asked above.
             # "where is 'admission split' logged?" — asked only as far as the
@@ -1167,6 +1174,7 @@ layers:
             # by what it is where it does not, the other side's name asked for.
             - name: contract
               questions: { per_tokens: 2000, min: 0, max: 5 }
+              rounds: 10
               prompt: |
                 Now write up to <<n>> questions about conventions `<<path>>` must keep in step with code it never calls: a constant, size, format, layout, tag, ordering, unit or naming that another file, crate or language reads or writes as well. Some name the convention exactly as the file writes it and ask what else relies on it; some describe it without naming it and ask what each side calls it: "which other code must read this record's layout the same way, and what does each side name the field that tells records apart?". Ask only about conventions the file itself shows; write fewer rather than invent one, and none if it shows none. Ask nothing you asked above.
             # What a reader is trying to do with the file, once a file: add a
@@ -1174,6 +1182,7 @@ layers:
             - name: tasks
               questions: { per_tokens: 4000, min: 1, max: 4 }
               per: file
+              rounds: 10
               prompt: |
                 Now write <<n>> questions about working with `<<path>>` as a whole, whichever the file shows: where a new case, kind or entry of what it handles would be added and what else has to change with it; which tests exercise it; how it differs from the most similar thing beside it; and where in it to look when what it produces is wrong, missing or slow. Ask nothing you asked above.
             - name: purpose
@@ -1363,6 +1372,7 @@ layers:
                 Write <<n>> questions someone working in this workspace might ask about the document `<<path>>` — the part of it that is in the knowledge base above: write from it now, without reading anything again. Each one names, exactly as written there, a concept, rule, invariant, decision, procedure, measurement or term the document itself states or defines, and asks what it is, why it holds, what it was decided over, or how to carry it out. Ask about what the document says, not about code it mentions: never ask where a function or type it names is defined. Ask about the subject itself, as a developer would — "why is weapon fire owned by the avatar that fires it?" — never "what does the document say about…". Spread them across as many of its sections as it has, and ask about each only once. Some short, some longer.
             - name: implements
               questions: { per_tokens: 1200, min: 1, max: 10 }
+              rounds: 10
               prompt: |
                 Now write up to <<n>> more questions, about where what `<<path>>` describes is carried out: which part of the system follows a rule or decision it states, what has to change if that rule changes, and what goes wrong when it is broken. Ask only about parts of the system the document itself names — a file, module, function or component written there — and only as things stand: never "if this were changed, which file would…", and never a path or mechanism the document does not mention. Write fewer rather than invent one. Ask nothing you asked above.
             # A rule or term described, its name asked for, in the document's
@@ -1378,6 +1388,7 @@ layers:
                 Now write up to <<n>> questions about what tells apart two rules, terms, options or parts `<<path>>` describes that a reader could confuse, and when each applies. Ask only about pairs the document itself sets side by side or names both of. Ask nothing you asked above.
             - name: architecture
               questions: { per_tokens: 1500, min: 2, max: 12 }
+              rounds: 10
               per: file
               prompt: |
                 Last, write <<n>> questions about the design `<<path>>` sets out as a whole: why it is built this way, what it trades away, how its parts fit together, and when someone would need to read it. Ask only about what the document itself sets out, never a mechanism it does not describe. Ask nothing you asked above.

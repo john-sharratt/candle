@@ -37,7 +37,7 @@ use candle_conversation::projection::{Draws, LayerSchema};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use super::ask::{Ask, AskScope, RawAsk};
+use super::ask::{Ask, AskScope, RawAsk, DEFAULT_ROUNDS};
 use super::count::QuestionCount;
 use super::profile::{Profile, RawProfile};
 
@@ -160,6 +160,7 @@ impl CalibrateSpec {
                     name: "guidance".into(),
                     questions: g.questions,
                     per: AskScope::File,
+                    rounds: None,
                     prompt: g.prompt,
                 })
                 .map_err(|why| anyhow::anyhow!("layer '{name}': `calibrate.guidance`: {why}"))?;
@@ -197,6 +198,17 @@ impl CalibrateSpec {
             Some(g) => slice::from_ref(&g.ask),
             None => &self.profile_for(subject).asks,
         }
+    }
+
+    /// The rounds a run of one of `subject`'s questions is given, by the prompt
+    /// that wrote it (`docs/calibration_experience.md` §2): that prompt's
+    /// `rounds:`, or [`DEFAULT_ROUNDS`] for a name `subject` is not asked by —
+    /// an empty one among them, a question whose prompt was not recorded.
+    pub fn rounds_for(&self, subject: &str, prompt: &str) -> usize {
+        self.asks_for(subject)
+            .iter()
+            .find(|a| a.name == prompt)
+            .map_or(DEFAULT_ROUNDS, |a| a.rounds)
     }
 
     /// The calibration marker of the unit committed under `content_key`, whose
@@ -352,6 +364,19 @@ layers:
             s.asks_for("candle/zend/Cargo.toml")[0].prompt_for("candle/zend/Cargo.toml", 5),
             "manifest dependencies 5 on `zend/Cargo.toml`"
         );
+    }
+
+    /// **A run's rounds are its question's prompt's**: 6 where the prompt
+    /// declares none, and for a prompt the subject is not asked by.
+    #[test]
+    fn a_runs_rounds_are_its_prompts() {
+        let mut s = spec();
+        s.profiles[1].asks[1].rounds = 10;
+        let code = "candle/zend/src/lib.rs";
+        assert_eq!(s.rounds_for(code, "uses"), 10);
+        assert_eq!(s.rounds_for(code, "definitions"), DEFAULT_ROUNDS);
+        assert_eq!(s.rounds_for(code, ""), DEFAULT_ROUNDS);
+        assert_eq!(s.rounds_for(code, "dependencies"), DEFAULT_ROUNDS);
     }
 
     /// **A change to one profile calibrates only the units it asks**; the

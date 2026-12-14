@@ -396,6 +396,30 @@ pub(super) mod projection_schema_tests {
                 ]
             )
         );
+        // A run is given 10 rounds where its answer lies hops away, 6 where
+        // it is in or beside the section (docs/calibration_experience.md §2).
+        let rounds = |subject: &str, prompt: &str| calibrate.rounds_for(subject, prompt);
+        let code_file = "candle/zend/src/calibrate/run.rs";
+        for hops in [
+            "uses",
+            "calls",
+            "sequence",
+            "behaviour",
+            "contract",
+            "tasks",
+        ] {
+            assert_eq!(rounds(code_file, hops), 10, "{hops}");
+        }
+        for near in ["definitions", "identify", "messages", "purpose"] {
+            assert_eq!(rounds(code_file, near), 6, "{near}");
+        }
+        let kernel = "candle/candle-kernels/src/paged-decode/paged_decode.cu";
+        assert_eq!(rounds(kernel, "launches"), 10);
+        assert_eq!(rounds(kernel, "identify"), 6);
+        let doc = "candle/docs/unbounded_agents.md";
+        assert_eq!(rounds(doc, "architecture"), 10);
+        assert_eq!(rounds(doc, "implements"), 10);
+        assert_eq!(rounds(doc, "concepts"), 6);
         for code in [
             "battle-cities/web/src/App.vue",
             "candle/zenj/kb/gen_kb.pl",

@@ -1069,6 +1069,7 @@ mod tests {
                         max: 4,
                     },
                     per: AskScope::Section,
+                    rounds: None,
                     prompt: "ask <<n>>".into(),
                 }],
             })
@@ -1186,6 +1187,7 @@ mod tests {
                     max: 4,
                 },
                 per: AskScope::File,
+                rounds: None,
                 prompt: "ask <<n>>".into(),
             }],
         })
@@ -1211,6 +1213,7 @@ mod tests {
                     max,
                 },
                 per,
+                rounds: None,
                 prompt: "x".into(),
             })
             .unwrap()

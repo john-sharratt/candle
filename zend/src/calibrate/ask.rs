@@ -36,6 +36,13 @@ impl AskScope {
     }
 }
 
+/// The rounds a question's run is given when its prompt declares none
+/// (`docs/calibration_experience.md` §2).
+pub const DEFAULT_ROUNDS: usize = 6;
+
+/// The most rounds any prompt may give its runs.
+pub const MAX_ROUNDS: usize = 16;
+
 /// One prompt as the schema declares it.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,6 +51,9 @@ pub(super) struct RawAsk {
     pub questions: QuestionCount,
     #[serde(default)]
     pub per: AskScope,
+    /// The rounds a run of one of its questions is given.
+    #[serde(default)]
+    pub rounds: Option<usize>,
     pub prompt: String,
 }
 
@@ -56,6 +66,10 @@ pub struct Ask {
     pub questions: QuestionCount,
     /// What it is asked of: each section, or the file once.
     pub per: AskScope,
+    /// The rounds a run of one of its questions is given before it stops
+    /// without a response (`docs/calibration_experience.md` §2). A run rule,
+    /// not a drafting one: it is no part of the calibration marker.
+    pub rounds: usize,
     /// What it asks, with `<<n>>`, `<<subject>>`, and for a file subject
     /// `<<file>>`, `<<repo>>` and `<<path>>` filled in.
     pub prompt: String,
@@ -73,10 +87,18 @@ impl Ask {
         if raw.prompt.trim().is_empty() {
             return Err(format!("prompt '{}': `prompt` is empty", raw.name));
         }
+        let rounds = raw.rounds.unwrap_or(DEFAULT_ROUNDS);
+        if !(1..=MAX_ROUNDS).contains(&rounds) {
+            return Err(format!(
+                "prompt '{}': `rounds` must be 1..={MAX_ROUNDS}, not {rounds}",
+                raw.name
+            ));
+        }
         Ok(Self {
             name: raw.name,
             questions: raw.questions,
             per: raw.per,
+            rounds,
             prompt: raw.prompt,
         })
     }
@@ -128,6 +150,7 @@ mod tests {
                 max: 32,
             },
             per: AskScope::Section,
+            rounds: None,
             prompt: prompt.into(),
         }
     }
@@ -190,6 +213,33 @@ mod tests {
         whole.per = AskScope::File;
         assert_ne!(digest(&whole), base);
         assert_eq!(digest(&a), base);
+        // The rounds a run is given are a run's rule: no redraft follows them.
+        let mut longer = a.clone();
+        longer.rounds = 10;
+        assert_eq!(digest(&longer), base);
+    }
+
+    /// **A prompt gives its runs 6 rounds unless it says otherwise**, and a
+    /// count outside 1..=16 is refused.
+    #[test]
+    fn a_prompts_rounds_default_to_six_and_are_bounded() {
+        assert_eq!(Ask::of(raw("uses", "x")).unwrap().rounds, DEFAULT_ROUNDS);
+        let mut ten = raw("uses", "x");
+        ten.rounds = Some(10);
+        assert_eq!(Ask::of(ten).unwrap().rounds, 10);
+        for bad in [0, MAX_ROUNDS + 1] {
+            let mut r = raw("uses", "x");
+            r.rounds = Some(bad);
+            assert_eq!(
+                Ask::of(r).unwrap_err(),
+                format!("prompt 'uses': `rounds` must be 1..=16, not {bad}")
+            );
+        }
+        let declared: RawAsk = serde_yaml::from_str(
+            "{name: d, questions: {per_tokens: 300, min: 1, max: 4}, rounds: 10, prompt: x}",
+        )
+        .unwrap();
+        assert_eq!(declared.rounds, Some(10));
     }
 
     /// **A prompt is asked of each section unless it says `per: file`.**
