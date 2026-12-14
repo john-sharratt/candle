@@ -106,6 +106,11 @@ pub struct ExpertCacheInner {
     /// on the row's last visit? Rewritten per row as each is served
     /// ([`Self::mark_visit`]); what [`RECENCY_PASSES`] splits residents by.
     hit_last: Vec<bool>,
+    /// Whether the cache was built to hold every expert in VRAM
+    /// ([`Self::hold_every_expert`]). Such a cache has no promotion ring, no
+    /// warm tier and only a startup-sized pad, so an expert it gave up could
+    /// never come back: no retraction, serving or paused, may evict one.
+    holds_every_expert: bool,
     /// The slot-tenancy tags bucketize's owner check reads, once a device
     /// cache has attached them ([`Self::attach_owners`]); every tenant a slot
     /// gains after that is written through.

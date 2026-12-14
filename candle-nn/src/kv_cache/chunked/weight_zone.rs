@@ -274,6 +274,13 @@ impl WeightZone {
         self.floor.min(self.capacity)
     }
 
+    /// Raise the stated floor to `floor` slots, never lower it. A cache that
+    /// holds every expert it routes keeps none of the machinery a miss needs,
+    /// so its floor is its whole set: nothing may retract it.
+    pub fn raise_floor(&mut self, floor: usize) {
+        self.floor = self.floor.max(floor);
+    }
+
     /// The floor as stated, whatever the capacity: what a zone taken below it
     /// for a guest ([`Self::retract_within`]) must be grown back to before the
     /// engine serves again. [`Self::min_capacity`] cannot say, because below
@@ -694,6 +701,18 @@ mod tests {
             z.retract_to(0, |_| 0.0, |_| true);
         }
         assert_eq!(z.capacity(), 100, "repeated asks must not walk it down");
+    }
+
+    /// **A raised floor holds the whole zone**, and a lower figure never takes
+    /// it back down.
+    #[test]
+    fn a_raised_floor_holds_and_is_never_lowered() {
+        let mut z = zone(800);
+        z.raise_floor(800);
+        z.raise_floor(10);
+        assert_eq!(z.stated_floor(), 800);
+        z.retract_to(0, |_| 0.0, |_| true);
+        assert_eq!(z.capacity(), 800, "nothing below the raised floor");
     }
 
     /// Above the floor a retraction is unimpeded — the whole point of the

@@ -197,6 +197,28 @@ pub(super) mod tests {
         assert_eq!(plan.evict, vec![5]);
     }
 
+    /// **A cache holding every expert concedes none of them**, serving or
+    /// paused: it has no promotion ring or warm tier to bring one back, so
+    /// both floors are its whole set.
+    #[test]
+    fn a_cache_holding_every_expert_concedes_none() {
+        let mut inner = sized_cache(6, 1);
+        for slot in 0..6 {
+            occupy(&mut inner, slot, 10 + slot, 0, slot as u32, 1.0);
+        }
+        inner.hold_every_expert(6);
+        assert_eq!(inner.zone.min_capacity(), 6);
+        assert_eq!(inner.paused_floor(), 6);
+
+        let serving = inner.retract_zone(2, ZoneFloor::Serving);
+        assert!(serving.evict.is_empty() && serving.relocate.is_empty());
+        assert_eq!(inner.zone.capacity(), 6);
+
+        let paused = inner.retract_zone(0, ZoneFloor::Paused);
+        assert!(paused.evict.is_empty() && paused.relocate.is_empty());
+        assert_eq!(inner.zone.capacity(), 6);
+    }
+
     /// **Paused, the zone goes to the pinned set, and every pinned expert
     /// survives** however cold, displacing hotter unpinned survivors: it has no
     /// copy to come back from. Serving, the same ask stops at the floor.
