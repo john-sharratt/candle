@@ -343,6 +343,18 @@ number more than most engine changes do: on the flagship the draft head accepts
 steps/sec × accepted/step. **Rows from different tasks are not comparable**, and
 naming the task at each call site is what keeps that from being rediscovered.
 
+**Both tests decode the way production does.** Every token is sampled at Qwen's
+instruct row (temperature 0.7, top-p 0.8, top-k 20, seed 42), on the
+scheduler's sampling kernel and per-row dials (`candle::row_sampler`). A draft
+is accepted when the sample lands on it or the Medusa typical-acceptance rule
+takes it (`p(draft) > min(0.09, 0.3·e^(−H))`), which is the scheduler's rule
+(`batch_test/utils/speculative.rs`, `sampled_chooser`). The card's presence and
+repetition penalties are left out, because they price each row against its
+history. Rows recorded before 2026-12-14 decoded greedily and accepted a draft
+only when it equalled the argmax, so their accepted/step and decode rates
+read lower than the same build measured now. Rows from before and after that
+date are not comparable either.
+
 **The engine probe** (`candle-conversation/tests/kv_fragmentation.rs`) — the only
 test here that constructs a `ConversationEngine`, so the only one that exercises
 admission, per-turn projection, the persistence thread and KV compaction. The two

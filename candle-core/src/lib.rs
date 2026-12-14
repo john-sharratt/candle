@@ -156,6 +156,7 @@ pub mod readonly_regions {
     #[inline(always)]
     pub fn forbid_write(_what: &str, _base: u64, _len: usize) {}
 }
+pub mod row_sampler;
 pub mod safetensors;
 pub mod sampling;
 pub mod sampling_demo;

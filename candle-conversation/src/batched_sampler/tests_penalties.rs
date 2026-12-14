@@ -44,8 +44,8 @@ pub(super) mod tests {
         narrator.segment_close_boost = 0.0;
         narrator.segment_close_token_id = -1;
 
-        let d = SeqDials::from_config(&deliberating, 0);
-        let n = SeqDials::from_config(&narrator, 3);
+        let d = dials_from_config(&deliberating, 0);
+        let n = dials_from_config(&narrator, 3);
         assert_eq!(
             (d.logits_row, n.logits_row),
             (0, 3),
@@ -76,7 +76,7 @@ pub(super) mod tests {
         let mut c = SamplingConfig::argmax();
         c.segment_close_boost = 5.0;
         c.segment_close_token_id = -1; // boost set, but no token to boost
-        let d = SeqDials::from_config(&c, 0);
+        let d = dials_from_config(&c, 0);
         assert_eq!(d.segment_close_token_id, -1);
         assert_eq!(
             d.segment_close_boost, 0.0,

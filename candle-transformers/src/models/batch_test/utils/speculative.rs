@@ -1,26 +1,53 @@
-//! Runs the generate phase through the model's speculative driver, with the
-//! output plain greedy decode would produce.
+//! Runs the generate phase through the model's speculative driver, accepting
+//! drafts by the rule production accepts them by.
 //!
-//! Each session drafts the depth its own acceptance makes cheapest per token,
-//! and the acceptance is reported rather than asserted, since it is a property
-//! of the text. Each session's first token is the argmax of its prefill logits,
-//! checked for NaN or infinity before it seeds the drafter, so a corrupted
-//! forward fails there instead of as unreadable output several steps later.
-//! Every token passes the same budget and end-of-sequence policy as plain
-//! decode, so the output stays comparable with each gate's expected text. The
+//! Every token is sampled at [`DECODE_SAMPLING`] on the kernel and per-row
+//! dials the scheduler's sampler runs, and a verify row's draft is committed
+//! when the sample lands on it or the Medusa typical-acceptance rule takes it
+//! (`model.typical_acceptance()`). Each session drafts the depth its own
+//! acceptance makes cheapest per token, and the acceptance is reported rather
+//! than asserted, since it is a property of the text. Each session's first
+//! token is sampled from its prefill logits and checked for NaN or infinity
+//! before it seeds the drafter, so a corrupted forward fails there instead of
+//! as unreadable output several steps later. Every token passes the same
+//! budget and end-of-sequence policy as plain decode, so the output is checked
+//! against each gate's expected text: a drafter or a verify that commits
+//! anything but a draw from the model's own distribution shows there. The
 //! per-token counts come from what was emitted.
 
 use super::*;
 
+/// What every decoded token is sampled at: Qwen's published row for an
+/// instruct (think-suppressed) turn of the Qwen3.5 lineage, `0.7 / 0.8` with
+/// top-k 20, which the scheduler applies to every such turn
+/// (`SamplingConfig::QWEN35_INSTRUCT`). The gates run with thinking
+/// suppressed. The card's presence and repetition penalties are not applied:
+/// they price a row against the history before it, and this chooser prices
+/// each row on its own.
+const DECODE_SAMPLING: Sampling = Sampling {
+    temperature: 0.7,
+    top_k: 20,
+    top_p: 0.8,
+};
+
+/// The key every draw is made under — `SamplingConfig`'s default seed — so a
+/// run reproduces.
+const DECODE_SEED: u64 = 42;
+
+/// The draw of session `session`'s token `token`: each session draws on its
+/// own stretch of the stream, and each of its tokens once.
+fn draw_at(session: usize, token: usize) -> u64 {
+    ((session as u64) << 32) | token as u64
+}
+
 impl TestParams {
-    /// Lossless speculative-decode generate phase (model-agnostic): decode ALL sessions together
-    /// via the generic [`ManagedBatchedModel::speculative_decode_step_batch`] driver — every
-    /// active session drafts a block, every block verifies in ONE call (a single wave when the
-    /// model overrides `verify_blocks`), and each session accepts/rolls back independently. Fills
-    /// each `runs[i].output` with the model's exact greedy continuation, so validation is
-    /// identical to the batched loop — a model with no drafter degrades to plain decode. Sessions
-    /// drop out of the cohort as they hit EOS/budget. Returns a nominal step count for the perf
-    /// table.
+    /// Speculative-decode generate phase (model-agnostic): decode ALL sessions together via
+    /// the generic [`ManagedBatchedModel::speculative_decode_step_batch`] driver — every active
+    /// session drafts a block, every block verifies in ONE call (a single wave when the model
+    /// overrides `verify_blocks`), and each session accepts/rolls back independently under the
+    /// production acceptance rule. Fills each `runs[i].output` with the sampled continuation —
+    /// a model with no drafter degrades to plain sampled decode. Sessions drop out of the
+    /// cohort as they hit EOS/budget. Returns the tokens per session for the perf table.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn speculative_decode_phase<M>(
         &self,
@@ -37,10 +64,10 @@ impl TestParams {
     {
         let nl = model.num_layers();
         let stop_on = &self.stop_on_eos;
-        // First generated token per session = argmax of its prefill logits, held
-        // OUT of the KV as the driver's `committed` seed. One fused greedy launch
-        // over every session's row and one read-back — the sampler the decode
-        // steps use — rather than an argmax and a synchronising read per session.
+        // First generated token per session = a draw from its prefill logits,
+        // held OUT of the KV as the driver's `committed` seed. One launch over
+        // every session's row and one read-back — the chooser the decode steps
+        // use — rather than a draw and a synchronising read per session.
         let mut committed: Vec<u32> = Vec::with_capacity(sequence_indices.len());
         let mut active: Vec<bool> = Vec::with_capacity(sequence_indices.len());
         // The prefill's logits are owned copies — the forward that made them has
@@ -54,26 +81,38 @@ impl TestParams {
             .first()
             .map(|r| r.logits.device().clone())
             .unwrap_or(Device::Cpu);
-        let (picked, seeds, live) = aside(&device, aside_bytes(logits_bytes), || {
+        // One chooser for the run, so the buffer its launches use is held
+        // across steps rather than made per step.
+        let mut chooser: Option<SampledChooser> = None;
+        let (picked, seeds) = aside(&device, aside_bytes(logits_bytes), || {
             let stacked = Tensor::cat(&runs.iter().map(|r| &r.logits).collect::<Vec<_>>(), 0)?;
             // Every pick of this decode — the seed here and each accept-walk
             // row — stops at the tokenizer's last id; the padded tail is not a
             // token.
             let live = live_vocab(self.token_ids, stacked.dim(1)?);
-            let seeds = stacked.batched_sample_argmax(live)?;
-            // The logit each seed was chosen at. Every value of a row being
-            // -inf or NaN is what a corrupted forward looks like from here, and
-            // the greedy pick of such a row is a token the model never scored.
-            // Caught at the seed because a bad seed feeds the drafter and the
-            // whole block, so the failure would otherwise surface as unreadable
-            // output several steps later.
+            let c = chooser.insert(SampledChooser::new(
+                live,
+                DECODE_SAMPLING,
+                model.typical_acceptance(),
+                DECODE_SEED,
+            ));
+            let offsets: Vec<u64> = (0..runs.len()).map(|i| draw_at(i, 0)).collect();
+            let seeds = c.sample_plain(&stacked, &offsets)?;
+            // The logit each seed was drawn at. A row whose every value is -inf
+            // is what a corrupted forward looks like from here, and a token
+            // drawn from it is one the model never scored. Caught at the seed
+            // because a bad seed feeds the drafter and the whole block, so the
+            // failure would otherwise surface as unreadable output several
+            // steps later.
+            let picks = Tensor::from_slice(&seeds, (seeds.len(), 1), stacked.device())?;
             let picked = stacked
-                .gather(&seeds.unsqueeze(1)?, 1)?
+                .gather(&picks, 1)?
                 .to_dtype(DType::F32)?
                 .flatten_all()?
                 .to_vec1::<f32>()?;
-            Ok((picked, seeds.to_vec1::<u32>()?, live))
+            Ok((picked, seeds))
         })?;
+        let mut chooser = chooser.expect("made with the seeds");
         for (i, run) in runs.iter_mut().enumerate() {
             let c = seeds[i];
             if picked[i].is_nan() || picked[i] == f32::NEG_INFINITY {
@@ -103,12 +142,6 @@ impl TestParams {
         // ladder — the same rule the scheduler applies.
         let mut depths = vec![DraftDepth::default(); sequence_indices.len()];
         let token_cost = model.draft_token_cost();
-        // Greedy: this harness seeds from the prefill row's argmax and
-        // validates every run against a fixed expected string, so the
-        // speculative path must reproduce plain greedy decode token for token.
-        // One chooser for the run, so the buffer its picks land in is held
-        // across steps rather than made per step.
-        let mut chooser = GreedyChooser::new(live);
         #[cfg(feature = "cuda")]
         let mut settler = SpanSettler::default();
         let t_spec = std::time::Instant::now();
@@ -132,6 +165,13 @@ impl TestParams {
                 .iter()
                 .map(|&i| depths[i].budget(max_draft, token_cost))
                 .collect();
+            // Each session's rows draw on from its next token index.
+            chooser.place(
+                idxs.iter()
+                    .zip(&lens)
+                    .map(|(&i, &len)| draw_at(i, len))
+                    .collect(),
+            );
             // Per-session emit sinks over DISJOINT `runs` borrows: each pushes
             // into its own output and applies the budget/EOS policy — the exact
             // per-token loop plain decode uses.

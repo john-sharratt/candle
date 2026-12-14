@@ -344,21 +344,10 @@ impl BatchedSampler {
         let cross_storage = cross_turn_counts.map(Tensor::storage_and_layout);
 
         // Every small per-dispatch array in one upload. Per-sequence dials go
-        // in as raw 4-byte words — `SeqDials` is packed `f32`/`i32` fields (its
-        // C twin `batched_sampling::SeqDials` has the identical layout), so the
-        // byte image is what the kernel reads back. The arrays the kernel
-        // writes — RNG offsets, outputs, then each row's non-finite verdict —
-        // go last so one copy reads them all.
-        const SEQ_DIALS_WORDS: usize = std::mem::size_of::<SeqDials>() / 4;
-        // SAFETY: `SeqDials` is `#[repr(C)]` with only 4-byte `f32`/`i32`
-        // fields and no padding, so a contiguous slice of them is a valid
-        // `[i32]` of `len * SEQ_DIALS_WORDS` words.
-        let seq_dials_words: &[i32] = unsafe {
-            std::slice::from_raw_parts(
-                seq_dials.as_ptr() as *const i32,
-                seq_dials.len() * SEQ_DIALS_WORDS,
-            )
-        };
+        // in as the raw 4-byte words the kernel reads back as its C struct.
+        // The arrays the kernel writes — RNG offsets, outputs, then each row's
+        // non-finite verdict — go last so one copy reads them all.
+        let seq_dials_words = SeqDials::words(seq_dials);
         let rows = output_tokens.len();
         let mut pack = ArgPack::new();
         let cur_lens_at = pack.push_i32(current_lens);

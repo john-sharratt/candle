@@ -121,7 +121,7 @@ __device__ __forceinline__ bool logit_not_finite(float v) {
 // keeps the legacy shared-scalar behaviour.
 //
 // **Layout is load-bearing.** The Rust host uploads a `#[repr(C)]` twin of this
-// struct (`batched_sampler::SeqDials`) as raw bytes; the field order and types
+// struct (`candle::row_sampler::SeqDials`) as raw bytes; the field order and types
 // here must match it exactly. Every field is 4 bytes (f32/i32) so the struct is
 // naturally packed with no padding — keep it that way.
 //

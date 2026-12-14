@@ -362,7 +362,8 @@ pub trait ManagedBatchedModel {
     // `TokenChooser` from this model's own logits, so the driver adds no departure of its own:
     // with an exact chooser the output is distributed exactly as plain decoding through it would
     // be, regardless of draft quality — bit-identical under `GreedyChooser`. A chooser that
-    // applies typical acceptance (the scheduler's) departs only where that rule accepts a draft.
+    // applies typical acceptance (the scheduler's, and the gates' `SampledChooser`) departs only
+    // where that rule accepts a draft.
 
     /// Tokens this model wants each sequence to draft on a wave of `width` sequences.
     ///
@@ -1490,7 +1491,8 @@ pub trait ManagedBatchedModel {
     /// decode — see [`speculative_choice`] for why a greedy drafter reduces the textbook
     /// accept/reject rule to "sample the row, accept the proposal iff the sample agrees" — and
     /// one applying [`TypicalAcceptance`] departs where that rule takes a draft. Pass
-    /// [`GreedyChooser`] for bit-identical greedy output.
+    /// [`GreedyChooser`] for bit-identical greedy output, and `SampledChooser` for the
+    /// production rule without penalties.
     ///
     /// `max_drafts` is each sequence's own draft depth (see [`super::draft_depth`]): the drafter
     /// walks the cohort to the deepest of them, once, and each sequence keeps only its own

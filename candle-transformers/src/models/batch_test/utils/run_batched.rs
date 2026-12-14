@@ -565,10 +565,9 @@ impl TestParams {
         let cpu_before = crate::models::batch_test::graph_report::CpuServed::now();
         // ONE generate path for every gate and every model. A model with a
         // drafter speculates; a model without one proposes nothing and the
-        // driver degrades to a token-per-step decode, which is what the
-        // one-token loop this replaced used to do. Because speculation accepts
-        // only the model's own greedy continuation, both produce identical text,
-        // so every gate's expected-output check is now also a losslessness check
+        // driver degrades to a token-per-step decode. Every token is sampled
+        // and every draft accepted by the rule production uses, so every gate's
+        // expected-output check is also a check on the drafter and the verify
         // — across the whole C0–C10 ladder, not just the speculative gates.
         let steps_run = self.speculative_decode_phase(
             &mut session,

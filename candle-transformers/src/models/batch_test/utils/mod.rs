@@ -64,7 +64,7 @@ use crate::models::expert_lre::{cell_label, tag_label, PipelineStats, ReadLatenc
 use crate::models::profile::{
     gpu_drain_blocking, pipeline_record, pipeline_snapshot_and_reset, profile_now, ProfileSnapshot,
 };
-use crate::models::speculative_choice::GreedyChooser;
+use crate::models::sampled_chooser::{SampledChooser, Sampling};
 use candle::vram::process_ram::ProcessRam;
 #[cfg(feature = "cuda")]
 use candle_nn::kv_cache::GapKind;

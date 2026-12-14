@@ -220,7 +220,7 @@ impl<'a> KernelRows<'a> {
         // config's own value for that ([`SamplingConfig::repeat_penalty_for`]).
         let dials = SeqDials {
             repeat_penalty: config.repeat_penalty_for(dry_live),
-            ..SeqDials::from_config(config, row.logits_row)
+            ..dials_from_config(config, row.logits_row)
         };
         if let Some(bits) = &config.allowed_bits {
             self.masked.push(r);

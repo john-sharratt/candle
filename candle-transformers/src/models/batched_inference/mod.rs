@@ -82,10 +82,9 @@ use super::wave_buffers::wave_from_vec_ticketed;
 use super::wave_driver::{drive_step, drive_wave, StepOutcome, StepSpec, WaveGroups, WaveSweep};
 #[cfg(feature = "cuda")]
 use crate::models::profile::{gpu_span, pipeline_record_duration, span};
-use crate::models::speculative_choice::{
-    all_rows, AcceptWalk, SpeculativeStep, TokenChooser, TypicalAcceptance,
-};
+use crate::models::speculative_choice::{all_rows, AcceptWalk, SpeculativeStep, TokenChooser};
 use crate::models::verify_wave::{issue_verify_wave, upload_plan_rows, VerifyPlan};
+use candle::row_sampler::TypicalAcceptance;
 #[cfg(feature = "cuda")]
 use candle::wave_provenance::WaveTicket;
 #[cfg(feature = "cuda")]

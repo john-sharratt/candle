@@ -83,7 +83,7 @@ extern "C" {
     ///   zeroing; −inf passes, since a masked logit is one.
     /// - `seed`: RNG seed
     /// - `rng_offsets`: Per-sequence RNG offsets (nullable for argmax)
-    /// - `seq_dials`: `[batch_size]` array of `SeqDials` (see `batched_sampler`),
+    /// - `seq_dials`: `[batch_size]` array of `SeqDials` (`candle::row_sampler`),
     ///   or null. When non-null, EVERY scalar dial above (temperature, top-k/p,
     ///   penalties, EOS/segment ramps) is overridden per row from
     ///   `seq_dials[row]`, so a batched wave that mixes configs samples each row

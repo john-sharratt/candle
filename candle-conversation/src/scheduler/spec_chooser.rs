@@ -43,8 +43,9 @@
 //! silently mispriced penalties are the kind of bug that reads as a mysterious
 //! quality regression rather than a failure.
 
+use candle::row_sampler::TypicalAcceptance;
 use candle::{IndexOp, Result, Tensor};
-use candle_transformers::models::speculative_choice::{SpecRow, TypicalAcceptance};
+use candle_transformers::models::speculative_choice::SpecRow;
 
 use crate::batched_sampler::{BatchedSampler, RowSpec, Scored, SequenceSamplingState};
 use crate::config::SamplingConfig;

@@ -1,5 +1,6 @@
 //! Tests for scoring a block of draft tokens in one dispatch, and for the
-//! typical-acceptance rule that decides whether a draft is committed.
+//! typical-acceptance rule deciding through the sampler whether a draft is
+//! committed (the rule itself is tested in `candle::row_sampler`).
 //!
 //! One dispatch over a block must commit what scoring the block a position at a
 //! time commits, leaving the same counts, window and RNG. A rejected draft ends
@@ -23,44 +24,6 @@ pub(super) mod tests {
     use crate::config::SamplingConfig;
 
     use super::super::tests_helpers::tests::*;
-
-    /// The typical-acceptance rule on raw probabilities. `[0.5, 0.3, 0.2]` has
-    /// entropy 1.0297, so `δ·e^(−H)` = 0.1071 and the bar is ε = 0.09: the 0.2
-    /// draft clears it. `[0.9, 0.05, 0.05]` has entropy 0.3944, the bar is again
-    /// 0.09, and a 0.05 draft does not.
-    #[test]
-    fn typical_rule_accepts_on_mass_against_the_entropy_bar() {
-        let ln = |ps: &[f32]| ps.iter().map(|p| p.ln()).collect::<Vec<f32>>();
-        let m = TypicalAcceptance::MEDUSA;
-        let accepts =
-            |ps: &[f32], t: f32, draft: u32| typical_accepts_row(&ln(ps), t, 0, 1.0, draft, m);
-        assert!(accepts(&[0.5, 0.3, 0.2], 1.0, 2));
-        assert!(!accepts(&[0.9, 0.05, 0.05], 1.0, 2));
-        // Temperature sharpens the row: at 0.5, [0.5, 0.3, 0.2] becomes
-        // [0.658, 0.237, 0.105] (entropy 0.8533, bar 0.09), and 0.105 still
-        // clears it; [0.9, 0.05, 0.05] becomes [0.994, 0.003, 0.003].
-        assert!(accepts(&[0.5, 0.3, 0.2], 0.5, 2));
-        assert!(!accepts(&[0.9, 0.05, 0.05], 0.5, 1));
-        // A draft past the row is not a token.
-        assert!(!accepts(&[0.5, 0.5], 1.0, 7));
-    }
-
-    /// **The rule is measured over the distribution the kernel samples, not
-    /// the whole row.** `[0.5, 0.3, 0.2]` accepts its 0.2 draft over the whole
-    /// row, but a nucleus at 0.75 keeps `[0.5, 0.3]` (cumulative 0.8) and top-k
-    /// 2 keeps the same two: the draft is outside either, has probability zero,
-    /// and is not accepted — exactly as the kernel decides it.
-    #[test]
-    fn typical_rule_is_measured_over_the_truncated_distribution() {
-        let row: Vec<f32> = [0.5f32, 0.3, 0.2].iter().map(|p| p.ln()).collect();
-        let m = TypicalAcceptance::MEDUSA;
-        assert!(typical_accepts_row(&row, 1.0, 0, 1.0, 2, m));
-        assert!(!typical_accepts_row(&row, 1.0, 0, 0.75, 2, m));
-        assert!(!typical_accepts_row(&row, 1.0, 2, 1.0, 2, m));
-        // Renormalised over the nucleus `[0.625, 0.375]` (entropy 0.6616, bar
-        // 0.09), the 0.375 draft clears it.
-        assert!(typical_accepts_row(&row, 1.0, 0, 0.75, 1, m));
-    }
 
     /// One logits row with `p(5) = 0.8` and `p(7) = 0.2`; every other token
     /// sits at logit 0, ~2e-9 each.

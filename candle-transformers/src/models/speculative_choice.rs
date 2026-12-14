@@ -50,55 +50,23 @@
 //!
 //! A sampling chooser also accepts a draft the sample did not land on, when the
 //! row's distribution gives it enough mass: `p(draft) > min(ε, δ·e^(−H))`, the
-//! Medusa rule ([`TypicalAcceptance`]). Otherwise it commits the sample. That
-//! keeps every step at least as long as the exact rule's — a sample that lands
-//! on the draft still accepts it — and a row whose draft fails the threshold
-//! commits exactly what plain sampling would have, so the departure from the
-//! target distribution is confined to the drafts the threshold let through.
-//! The rule needs no argmax clause: `e^(−H) ≤ max p`, so with `δ < 1` the
-//! argmax always clears the threshold. At temperature zero the row is a point
-//! mass and the sample is the argmax, so greedy verification is unchanged.
+//! Medusa rule (`candle::row_sampler::TypicalAcceptance`). Otherwise it commits
+//! the sample. That keeps every step at least as long as the exact rule's — a
+//! sample that lands on the draft still accepts it — and a row whose draft
+//! fails the threshold commits exactly what plain sampling would have, so the
+//! departure from the target distribution is confined to the drafts the
+//! threshold let through. The rule needs no argmax clause: `e^(−H) ≤ max p`, so
+//! with `δ < 1` the argmax always clears the threshold. At temperature zero the
+//! row is a point mass and the sample is the argmax, so greedy verification is
+//! unchanged.
+//!
+//! The scheduler applies this rule through its own sampler, penalties and
+//! grammar included; [`crate::models::sampled_chooser::SampledChooser`] applies
+//! it on the same kernel and dials without them.
 
 #[cfg(feature = "cuda")]
 use crate::models::held_tensor::held_empty;
 use candle::{DType, Result, Tensor};
-
-/// The Medusa typical-acceptance thresholds: a draft is accepted when its
-/// probability under the row's sampling distribution exceeds
-/// `min(epsilon, delta · exp(−entropy))`.
-///
-/// `epsilon` caps the bar on a peaked distribution; `delta · exp(−entropy)`
-/// lowers it as the distribution flattens, where many tokens are plausible and
-/// demanding a high probability of any one of them would reject good drafts.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TypicalAcceptance {
-    pub epsilon: f32,
-    pub delta: f32,
-}
-
-impl TypicalAcceptance {
-    /// The Medusa reference values.
-    pub const MEDUSA: Self = Self {
-        epsilon: 0.09,
-        delta: 0.3,
-    };
-
-    /// Panics unless `0 < epsilon <= 1` and `0 < delta < 1`.
-    ///
-    /// Outside that range the rule stops meaning what it says: a zero bar
-    /// accepts every draft the row gives any mass at all, and `delta >= 1`
-    /// breaks the property that the argmax always clears the bar. Thresholds
-    /// are a model constant, so a value out of range is a bug in that model,
-    /// caught where the engine loads it rather than as quietly worse text.
-    pub fn assert_valid(&self) {
-        let Self { epsilon, delta } = *self;
-        assert!(
-            epsilon > 0.0 && epsilon <= 1.0 && delta > 0.0 && delta < 1.0,
-            "typical acceptance needs 0 < epsilon <= 1 and 0 < delta < 1, got \
-             epsilon = {epsilon}, delta = {delta}"
-        );
-    }
-}
 
 /// One scored row of a speculative step, as the chooser sees it.
 #[derive(Debug, Clone, Copy)]
@@ -118,7 +86,7 @@ pub struct SpecRow<'a> {
     pub prefix: &'a [u32],
     /// The proposal this row tests — `block[position + 1]` — or `None` on the
     /// block's last row, which scores the bonus token and tests nothing. A
-    /// chooser applying [`TypicalAcceptance`] reads it.
+    /// chooser applying typical acceptance reads it.
     pub draft: Option<u32>,
 }
 
@@ -617,33 +585,6 @@ mod tests {
         assert_eq!(walk.rows()[0].prefix, &[22]);
         walk.commit(&[33], |_, _| true).unwrap();
         assert_eq!(walk.rows()[0].prefix, &[22, 33]);
-    }
-
-    #[test]
-    fn the_medusa_thresholds_are_valid() {
-        TypicalAcceptance::MEDUSA.assert_valid();
-    }
-
-    /// A zero bar would accept every draft the row gives any mass.
-    #[test]
-    #[should_panic(expected = "typical acceptance needs")]
-    fn a_zero_epsilon_is_refused() {
-        TypicalAcceptance {
-            epsilon: 0.0,
-            delta: 0.3,
-        }
-        .assert_valid();
-    }
-
-    /// `delta >= 1` would let the bar rise above the argmax's probability.
-    #[test]
-    #[should_panic(expected = "typical acceptance needs")]
-    fn a_delta_of_one_is_refused() {
-        TypicalAcceptance {
-            epsilon: 0.09,
-            delta: 1.0,
-        }
-        .assert_valid();
     }
 
     /// Each row names the proposal it tests, and the last row — the bonus
