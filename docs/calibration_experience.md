@@ -64,10 +64,11 @@ thinks, then either:
 - **A round cap per prompt.** A run that has not started its response by its cap stops, keeping
   what it recorded. Each prompt of a `calibrate:` block declares `rounds:`, 6 when it declares
   none:
-  - **10** for the prompts whose answers lie hops away: the documents' `architecture`,
-    `mechanisms` and `flows`, and the code's `uses`, `calls` and `assumptions`;
-  - **6** for the rest, whose answers are in or beside the section: `definitions`, `concepts`,
-    `settings` and the like.
+  - **10** for the prompts whose answers lie hops away: the documents' `architecture` and
+    `implements`, and the code's and kernels' `uses`, `calls`, `launches`, `sequence` and
+    `contract` (§5.1);
+  - **6** for the rest, whose answers are in or beside the section: `definitions`, `identify`,
+    `concepts`, `settings` and the like.
 
   So a calibration record carries, per question, the name of the prompt that wrote it, written at
   the seal. A run's round count is a run rule, not a drafting one: it is in the experience marker,
@@ -204,7 +205,7 @@ reader's scope. The battery's identity never does.
 | 1 | The run: forced top-1 inclusion; thinking sealed real; tool reads as placements; `rounds:` per prompt, and the prompt name in each calibration record; the records as projection events; the round driver; `DistillMode::ProvenanceOnly` keeping tokens | Each tested alone; a 20-section run end to end on a scratch substrate |
 | 2 | **Pilot:** the ~1,800 sections of the ~700 ingested document files, best question each, on BlackWorld | Cost per round; bytes per unfinished run; records kept per run; `used` share; rounds used per run |
 | 3 | Live proposals (§4) | The light battery |
-| 4 | Widen: code sections; then the document prompts (§5.1) | The light battery again |
+| 4 | The genre prompts (§5.1), checked against live questions; one pass recalibrating the code, kernel and document sections and running their questions | The light battery again |
 
 The pilot needs no recalibration: it runs the questions already stored. Questions sealed before
 calibration records carried a prompt name have none, so every pilot run takes the cap of 10; the
@@ -225,21 +226,40 @@ selection probe's dumps against the stored records and reports:
 - fan-out at the 50th and 95th percentile;
 - precision, by category.
 
-### 5.1 The document prompts, later
+### 5.1 The question genres
 
-Once runs pay, the docs profile gains prompts that give runs better questions to start from. Each
-asks only about what the document itself names:
+Calibration asks about a name almost only by stating it: every code, kernel and config prompt
+requires a question to name, exactly as written, what it asks about. Three genres of question
+are therefore nearly absent from calibration (`docs/results/calibration_genres_2026-12-14/`):
+- the reverse lookup, a thing described and its name asked for;
+- a path through several files asked by its steps;
+- a convention kept in step by code with no call between it.
 
-| Prompt | Today | Planned |
-|---|---|---|
-| `concepts` | 600/tok, ≤14 | unchanged |
-| `implements` | 1,600/tok, ≤8 | 600/tok, ≤16 |
-| `mechanisms` (new) | — | 800/tok, ≤12: which check, function, kernel, type or setting named in the document enforces each rule, boundary or limit it states |
-| `flows` (new) | — | 1,200/tok, ≤10: how the parts it names hand off, and which share a convention with no call between them |
-| `architecture` | per file, ≤16 | per file, ≤12 |
+A fourth genre is present but thin: a calling file seldom names what it calls.
 
-The caps total 64. A changed profile owes a new calibration to its own units alone
-(`calibrate::spec::marker`), and their runs follow by the experience marker.
+These prompts add the genres. They are **genres only**: a prompt describes a shape of question,
+its examples use invented names, never this repository's, and no prompt is worded from a test
+question (§6).
+
+| Genre | Shape | Profiles and budget | Rounds |
+|---|---|---|---|
+| `identify` (new) | Describe a function, type, constant or setting the section defines by what it does or the role it plays, **never naming it**, and ask what it is called or which one does it. Some ask for two or three names along one path. | code: 1 per 600 tokens, ≤10; kernels ≤8; config ≤6; docs ≤8, for the rules and terms it defines | 6 |
+| `sequence` (new) | When an event the file handles happens: which step here runs, what it hands on, what runs or wakes next. The steps are described by their roles; the names are asked for. | code: 1 per 1,500 tokens, ≤6; kernels ≤4, from the host's launch to the wait on its result | 10 |
+| `contract` (new, replaces `assumptions`) | A format, size, layout, tag or convention the file shares with code it never calls (another language, another crate, an unrelated writer), described without naming it: which side keeps it in step, and what each side calls it. | code ≤6; kernels ≤6 | 10 |
+| `calls` (widened) | Unchanged in shape: what the file uses from elsewhere, and which files call or use it. | code: 1 per 600 tokens, ≤12 (from 1 per 1,000, ≤8) | 10 |
+
+To make room, the code profile's `definitions` goes to ≤12 and `uses` to ≤8. The code profile
+then holds definitions 12, uses 8, calls 12, messages 4, contract 6, identify 10, sequence 6 and
+purpose 6: 64 in all. The documents' `implements` widens to 1 per 600 tokens, ≤16; the other
+document prompts stand.
+
+A changed profile owes a new calibration to its own units alone (`calibrate::spec::marker`).
+Changing the code profile recalibrates every code section, about 170,000 questions, so it is
+done in the same pass as the code sections' runs (§5, step 4).
+
+**Checked against real use first.** Before these prompts are deployed, the genres are counted in
+live Zen Code questions from readers other than the battery's identity, by the same
+classification. A genre that real questions do not ask is not added.
 
 ## 6. Guards
 
@@ -253,9 +273,14 @@ The caps total 64. A changed profile owes a new calibration to its own units alo
    Those passages move to their runs' notes under `docs/results/`. A check in
    `zend/examples/dependency_battery` lists every ingested path holding a battery question id,
    its wording or its expected answers, and fails the run on any hit.
-2. **The prompt edit seals nothing.** `cargo test -p zend --features cuda --test seal_prefix`
+2. **Calibration prompts carry no answer.** The prompts in `zend/src/prompts/projection.yaml`
+   are themselves ingested, and drafting copies their examples. Their examples use invented
+   names, never this repository's identifiers. Their comments cite measurements by aggregate
+   only, never by a battery question. The prompts' current examples and comments are rewritten
+   to this rule, and the check above covers `projection.yaml`.
+3. **The prompt edit seals nothing.** `cargo test -p zend --features cuda --test seal_prefix`
    passes before any `projection.yaml` deploy.
-3. **The battery teaches nothing.** Its conversations are tombstoned after every run (`sweep`) and
+4. **The battery teaches nothing.** Its conversations are tombstoned after every run (`sweep`) and
    never write records. Calibration runs use their own identity and are never a live reader's
    history.
 
