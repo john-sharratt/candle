@@ -295,9 +295,11 @@ pub(super) mod projection_schema_tests {
         // each opening the thinking it starts, asked by what was read: a
         // manifest what it declares, a test what it proves, a kernel what it
         // computes, code what it defines, who uses it, what it calls from
-        // elsewhere and what it assumes in common with others, a document what it
+        // elsewhere and what it keeps in step with others, a document what it
         // states — each prompt on its own budget, per section, and the file's
-        // purpose once per file (docs/placed_section_layout.md §3.5d).
+        // purpose once per file (docs/placed_section_layout.md §3.5d). Each
+        // kind is asked by name and by description (docs/calibration_experience.md
+        // §5.1–§5.3).
         let calibrate = CalibrateSpec::of(layer("code_reading"))
             .unwrap()
             .expect("code_reading declares a calibration");
@@ -332,10 +334,18 @@ pub(super) mod projection_schema_tests {
                 &[
                     ("dependencies", rule(240, 2, 8), section),
                     ("dependents", rule(800, 1, 4), section),
+                    ("tasks", rule(4000, 1, 3), file),
                     ("purpose", rule(4000, 1, 2), file),
                 ]
             )
         );
+        for manifest in [
+            "candle/Dockerfile",
+            "candle/nix/shell.nix",
+            "candle/BUILD.bazel",
+        ] {
+            assert_eq!(asked(manifest).0, "manifest", "{manifest}");
+        }
         for test in [
             "candle/zend/tests/aggregate_js.rs",
             "candle/zend/src/mcp/latency_tests.rs",
@@ -345,28 +355,91 @@ pub(super) mod projection_schema_tests {
             assert_eq!(asked(test).0, "tests", "{test}");
         }
         assert_eq!(
-            asked("candle/candle-kernels/src/paged-decode/paged_decode.cu").0,
+            asked("candle/candle-kernels/src/paged-decode/paged_decode.cu"),
+            named(
+                "kernels",
+                &[
+                    ("kernels", rule(800, 2, 12), section),
+                    ("launches", rule(1200, 1, 8), section),
+                    ("identify", rule(1000, 1, 8), section),
+                    ("contract", rule(2000, 0, 5), section),
+                    ("tasks", rule(4000, 1, 4), file),
+                    ("purpose", rule(4000, 1, 4), file),
+                ]
+            )
+        );
+        assert_eq!(
+            asked("battle-cities/crates/client/src/sky.glsl").0,
             "kernels"
         );
+        // Code is asked by name and by description, along paths through
+        // several files, about how it behaves and what it keeps in step with,
+        // and once a file about the tasks a reader does with it.
         assert_eq!(
             asked("candle/zend/src/calibrate/run.rs"),
             named(
                 "code",
                 &[
-                    ("definitions", rule(600, 2, 14), section),
-                    ("uses", rule(800, 1, 10), section),
-                    ("calls", rule(1000, 0, 8), section),
+                    ("definitions", rule(800, 2, 12), section),
+                    ("identify", rule(1000, 1, 8), section),
+                    ("uses", rule(1500, 1, 6), section),
+                    ("calls", rule(600, 0, 12), section),
+                    ("sequence", rule(1500, 0, 4), section),
+                    ("behaviour", rule(2500, 0, 4), section),
                     ("messages", rule(3000, 0, 4), section),
-                    ("assumptions", rule(3000, 0, 4), section),
-                    ("purpose", rule(3000, 2, 6), file),
+                    ("contract", rule(2000, 0, 5), section),
+                    ("tasks", rule(4000, 1, 4), file),
+                    ("purpose", rule(4000, 1, 4), file),
                 ]
             )
         );
+        for code in [
+            "battle-cities/web/src/App.vue",
+            "candle/zenj/kb/gen_kb.pl",
+            "yenbot/apps/lifecycle/app.js",
+        ] {
+            assert_eq!(asked(code).0, "code", "{code}");
+        }
+        assert_eq!(
+            asked("journals/imports/claude-ai/2025-10-12-2120-claude-ai-kv-truncate.md").0,
+            "conversation"
+        );
+        assert_eq!(
+            asked("candle/zenj/kb/nye/cards/001-a-track.md").0,
+            "reference"
+        );
+        assert_eq!(
+            asked("candle/zend-tools/definitions/aead_decrypt.yaml").0,
+            "schema"
+        );
+        assert_eq!(asked("candle/proto/cluster.proto").0, "schema");
+        assert_eq!(asked("candle/web/src/cluster/gateway.html").0, "web");
+        assert_eq!(asked("battle-cities/web/src/play.css").0, "web");
+        assert_eq!(asked("candle/npc-map/maps/battle-cities.yaml").0, "data");
+        assert_eq!(asked("candle/tools/results.csv").0, "data");
         assert_eq!(asked("candle/zend/src/prompts/projection.yaml").0, "config");
         assert_eq!(asked("candle/docs/unbounded_agents.md").0, "docs");
         assert_eq!(asked("candle/tools/quality_harness.sh").0, "scripts");
         assert_eq!(asked("candle/keep/install.ps1").0, "scripts");
         assert_eq!(asked("candle/LICENSE-MIT").0, "default");
+        // What is left is asked as any file can be, without assuming code.
+        assert_eq!(
+            asked("candle/LICENSE-MIT").1,
+            named(
+                "default",
+                &[
+                    ("definitions", rule(600, 2, 10), section),
+                    ("identify", rule(1500, 1, 8), section),
+                    ("structure", rule(2000, 0, 6), section),
+                    ("relations", rule(1500, 1, 8), section),
+                    ("failure", rule(3000, 0, 4), section),
+                    ("contrast", rule(4000, 0, 3), file),
+                    ("extend", rule(4000, 0, 3), file),
+                    ("purpose", rule(3000, 1, 4), file),
+                ]
+            )
+            .1
+        );
         assert!(calibrate.profiles.iter().all(|p| p
             .asks
             .iter()
