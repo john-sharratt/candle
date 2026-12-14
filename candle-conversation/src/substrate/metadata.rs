@@ -46,8 +46,8 @@ impl Substrate {
 
     /// Metadata key a **calibration** conversation carries: its questions'
     /// words, a JSON array in turn order — question `i` is turn `i`'s user
-    /// half. A calibration is distilled provenance-only, which drops its
-    /// turns' tokens; this is what keeps what it asked readable.
+    /// half. Kept as words, so a calibration's questions are read without
+    /// decoding its turns' tokens.
     pub const CALIBRATION_QUESTIONS_KEY: &'static str = "calibration_questions";
 
     /// The questions calibration `timeline` asked, in turn order; none for a

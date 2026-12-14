@@ -354,7 +354,9 @@ pub fn collect_live_records(
             None
         };
         let keep_chunks = !turn_dead && distill.is_none();
-        let keep_tokens = !turn_dead && distill != Some(DistillMode::ProvenanceOnly);
+        // Every distill keeps the tokens: a provenance-only timeline is read
+        // back as text (`docs/calibration_experience.md` §3.1).
+        let keep_tokens = !turn_dead;
         let keep_sig = !turn_dead && distill != Some(DistillMode::TextOnly);
         if let Some(decl) = &entry.decl {
             let payload = decl.encode();

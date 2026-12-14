@@ -49,7 +49,7 @@ impl Shed {
         !self.turn_dead && self.distill.is_none()
     }
     pub(super) fn keep_tokens(&self) -> bool {
-        !self.turn_dead && self.distill != Some(DistillMode::ProvenanceOnly)
+        !self.turn_dead
     }
     pub(super) fn keep_sig(&self) -> bool {
         !self.turn_dead && self.distill != Some(DistillMode::TextOnly)
