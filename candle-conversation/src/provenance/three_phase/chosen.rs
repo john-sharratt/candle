@@ -37,6 +37,10 @@ use crate::provenance::sig_v2::lock_score::THETA;
 use crate::provenance::sig_v2::lock_weights::LOCK_BETA;
 use crate::provenance::sig_v2::SigParams;
 
+/// The most ranked sections a choice reports: what a calibration run's
+/// record keeps as its hits (`docs/calibration_experience.md` §2.1).
+pub const RANKED_HITS: usize = 16;
+
 /// What a first reading chose: the files placed, in placing order, the
 /// sections handed to the set, and what the phases cost.
 #[derive(Debug, Clone, Default)]
@@ -44,6 +48,9 @@ pub struct FilesChoice {
     pub files: Vec<String>,
     pub sections: usize,
     pub timings: SelectionTimings,
+    /// The [`RANKED_HITS`] best sections phase 3 scored, with their forward
+    /// scores: placed files first, in placing order, each file's best first.
+    pub ranked: Vec<(SectionKey, f32)>,
 }
 
 /// What a reasoning window chose: [`FilesChoice`] and the sections of it
@@ -125,6 +132,9 @@ impl Conversation {
         }
         pool.retain_files(|path| readable(reader.as_deref(), path));
         timings.pool_ms = t.elapsed().as_secs_f64() * 1e3;
+        // The best sections phase 3 scored, by path and member name, with
+        // their scores: a run's record's hits.
+        let mut ranked_named: Vec<(String, String, f32)> = Vec::new();
         let files = match (kinds.is_empty(), pool.turns.is_empty()) {
             (false, false) => {
                 let (dump, placements) = self.three_phases(
@@ -143,6 +153,21 @@ impl Conversation {
                     &mut timings,
                 )?;
                 let pool_sections = file_sections(&dump);
+                if let Some(p) = placements.first() {
+                    ranked_named = p
+                        .ranked
+                        .iter()
+                        .take(RANKED_HITS)
+                        .map(|&(s, score)| {
+                            let file = dump.sections[s as usize].file as usize;
+                            (
+                                dump.files[file].clone(),
+                                pool.names[s as usize].clone(),
+                                score,
+                            )
+                        })
+                        .collect();
+                }
                 placements
                     .first()
                     .map(|p| {
@@ -181,10 +206,34 @@ impl Conversation {
                 files: files.into_iter().map(|(path, _)| path).collect(),
                 sections: sections.len(),
                 timings,
+                ranked: ranked_keys(&ranked_named, &records),
             },
             sections,
         ))
     }
+}
+
+/// `ranked`'s sections — each a path, a member name ([`chunk_name`]) and a
+/// score — as section keys, read off `records` as [`chosen_sections`] reads
+/// them; a section `records` no longer holds is left out.
+pub fn ranked_keys<R: Borrow<FileRecord>>(
+    ranked: &[(String, String, f32)],
+    records: &[R],
+) -> Vec<(SectionKey, f32)> {
+    ranked
+        .iter()
+        .filter_map(|(path, name, score)| {
+            mandatory_records(records, std::slice::from_ref(path))
+                .into_iter()
+                .find_map(|record| {
+                    (0..record.chunks.len())
+                        .find(|&i| {
+                            chunk_name(&record.path, &record.blob, record.chunks[i].lines) == *name
+                        })
+                        .map(|i| (record.section_key(i), *score))
+                })
+        })
+        .collect()
 }
 
 /// Whether a conversation whose reader is `reader` may be shown the file at
@@ -319,6 +368,32 @@ mod tests {
                 (b.section_key(1), b.key(), code),
                 (a.section_key(0), a.key(), code),
             ]
+        );
+    }
+
+    /// **Ranked sections come back as keys in rank order, with their
+    /// scores**: b's second before a's first, as ranked; a section of a path
+    /// the base no longer holds, or a name no section of the file has, is left
+    /// out.
+    #[test]
+    fn ranked_sections_come_back_as_keys_in_rank_order() {
+        let a = record("candle/a.rs", "02", &["main"], 1);
+        let b = record("candle/b.rs", "03", &["main"], 2);
+        let records = vec![a.clone(), b.clone()];
+        let name = |r: &FileRecord, i: usize| chunk_name(&r.path, &r.blob, r.chunks[i].lines);
+        let ranked = vec![
+            ("candle/b.rs".to_string(), name(&b, 1), 0.9),
+            ("candle/gone.rs".to_string(), "x".to_string(), 0.8),
+            ("candle/a.rs".to_string(), name(&a, 0), 0.5),
+            (
+                "candle/a.rs".to_string(),
+                "no-such-section".to_string(),
+                0.4,
+            ),
+        ];
+        assert_eq!(
+            ranked_keys(&ranked, &records),
+            vec![(b.section_key(1), 0.9), (a.section_key(0), 0.5)]
         );
     }
 

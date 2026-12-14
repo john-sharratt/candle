@@ -16,7 +16,7 @@ use super::formulas::{
 
 /// One question's placement, every list of files as indices into
 /// [`Dump::files`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Placement {
     /// Phase 1's best files, best first.
     pub shortlist: Vec<u32>,
@@ -31,6 +31,32 @@ pub struct Placement {
     /// Each placed file's placed sections, indices into [`Dump::sections`]
     /// in pool order: all of them for a file placed whole.
     pub sections: Vec<Vec<u32>>,
+    /// Every section phase 3 scored, with its forward score: the files in
+    /// placing order, each file's sections best first — what a calibration
+    /// run's record keeps as its hits (`docs/calibration_experience.md` §2.1).
+    pub ranked: Vec<(u32, f32)>,
+}
+
+/// `order`'s files' sections with their phase-3 scores, `per_file[i]` the
+/// `(tokens, score)` of `pool[order[i]]`'s sections: files in placing order,
+/// each file's scored sections best first, unscored ones left out.
+fn ranked_sections(
+    order: &[u32],
+    pool: &[Vec<u32>],
+    per_file: &[Vec<(usize, f32)>],
+) -> Vec<(u32, f32)> {
+    let mut out = Vec::new();
+    for (&f, scored) in order.iter().zip(per_file) {
+        let mut file: Vec<(u32, f32)> = pool[f as usize]
+            .iter()
+            .zip(scored)
+            .filter(|(_, &(_, score))| score > f32::MIN)
+            .map(|(&s, &(_, score))| (s, score))
+            .collect();
+        file.sort_by(|a, b| b.1.total_cmp(&a.1));
+        out.extend(file);
+    }
+    out
 }
 
 /// Phase 1's best `n` files, best first: its candidates (`exact`) ranked by
@@ -187,6 +213,7 @@ pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
                 .collect()
         })
         .collect();
+    let ranked = ranked_sections(&order, &pool, &per_file);
     let ranks: Vec<usize> = (0..order.len()).collect();
     let lane: Vec<Option<usize>> = order.iter().map(|&f| dump.type_of(f)).collect();
     let tokens = type_tokens(dump, dials.budget);
@@ -207,6 +234,7 @@ pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
         order,
         placed,
         sections,
+        ranked,
     }
 }
 
@@ -224,6 +252,23 @@ mod tests {
     use super::*;
     use crate::provenance::three_phase::attn::TEMPS;
     use crate::provenance::three_phase::dump::{PoolSection, SectionAttn, UNTYPED};
+
+    /// **The ranked sections follow the placing order, each file's best
+    /// first**: file 1 before file 0, as placed; within each, by score; an
+    /// unscored section is left out.
+    #[test]
+    fn the_ranked_sections_follow_the_placing_order_best_first() {
+        let pool = vec![vec![0, 1], vec![2, 3, 4]];
+        let order = [1, 0];
+        let per_file = vec![
+            vec![(10, 0.2), (10, f32::MIN), (10, 0.9)],
+            vec![(10, 0.1), (10, 0.5)],
+        ];
+        assert_eq!(
+            ranked_sections(&order, &pool, &per_file),
+            vec![(4, 0.9), (2, 0.2), (1, 0.5), (0, 0.1)]
+        );
+    }
 
     /// A summary of `n` tokens at `lh` layer-heads, every lse `lse`.
     fn summary(n: usize, lh: usize, lse: f32, tokens: usize) -> Attn {
