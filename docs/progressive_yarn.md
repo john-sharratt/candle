@@ -96,7 +96,7 @@ so the parameters live with the model:
 | Qwen3-8B / 14B (`Qwen3`), Qwen3-30B-A3B (`Qwen3Moe`) | **progressive YaRN** | 64 of 64 (hd 128) | 1e6 | 32,768 | 32,768 → 1 · 65,536 → 2 · 131,072 → 4 | 131,072 |
 | Qwen3.5-0.8B, Qwen3.5-9B (`Qwen35Dense`), Qwen3.6-35B-A3B + AntiLoop (`Qwen35Hybrid`) | **progressive YaRN** | 32 of 128 (hd 256) | 1e7 | 262,144 | 262,144 → 1 · 524,288 → 2 · 1,010,000 → 4 | 1,010,000 |
 | Qwen3.8-Flash-Next (`Qwen4Exp`) | **progressive YaRN** | attention 32 of 128 (hd 256); QSA indexer 32 of 64 (hd 128) | 1e7 | 262,144 | 262,144 → 1 · 524,288 → 2 · 1,048,576 → 4 | 1,048,576 |
-| Qwen4-35B-A3B Uncensored and StyleTune (`Qwen4Exp`) | **progressive YaRN** | attention 32 of 128 (hd 256); QSA indexer 32 of 64 (hd 128) | 1e7 | 1,048,576 | 1,048,576 → 1 · 2,097,152 → 2 · 4,194,304 → 4 | 4,194,304 |
+| Qwen4-35B-A3B Uncensored and StyleTune (`Qwen4Exp`) | **progressive YaRN** | attention 32 of 128 (hd 256); QSA indexer 32 of 64 (hd 128) | 1e7 | 1,048,576 | 1,048,576 → 1 · 2,097,152 → 2 · 4,194,304 → 4 (built, past the table's reach: never chosen, §5.2) | 2,097,152 |
 | Qwen2-0.5B (`Qwen2`) | plain | 32 of 32 (hd 64) | 1e6 | 32,768 | — | 32,768 |
 | Hermes-3 3B / 70B (`Llama`) | **static Llama3** (factor 32 / 8, L₀ 8,192, low 1, high 4) | 64 of 64 (hd 128) | 5e5 | 131,072 | one rung, at every length | 131,072 |
 | DeepSeek-V4-Flash (`DeepSeekV4`) | **static YaRN** on compressing layers (factor 16, L₀ 65,536, β 32/1, θ 160,000); plain on SWA layers | 32 | per layer | 1,048,576 | one rung per layer kind | 1,048,576 |
@@ -417,8 +417,12 @@ and tested, so it becomes the engine's one RoPE table:
   - frequency innermost;
   - `rope_table_len = (2048 + 1024)·P·2` f32s (`Geometry::rope_table_len` in
     `latent_moe/geometry.rs`, `ROPE_TAB_LEN` in `latent_moe/paged/paged_geometry.rs`).
-- **Reach:** 2²¹ = 2,097,152 positions. Every supported max in §2 is at most
-  1,048,576.
+- **Reach:** 2²¹ = 2,097,152 positions. A rung's ceiling is clamped to it, and
+  the ceilings end at the first that reaches it (`reachable` in
+  `rope_schedule/rungs.rs`): a rung above that covers no position the table
+  rotates and is never chosen, though its table is built, since a rung's index
+  is its place in the schedule. Qwen4-35B's ×4 rung is the one such rung, so
+  that model's supported max is the reach, 2,097,152.
 - **Builder** (`latent_rope_table_kernel` in `latent_common.cuh`, launched by
   `build_rope_table` in `paged_geometry.rs`):
   - the angle is reduced in **f64** with `__dmul_rn/__dsub_rn/__dadd_rn`;
