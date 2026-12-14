@@ -649,6 +649,15 @@ decided with the user from the measurement. Recurrent states do not compose
 (`conversation/prefix_state.rs:10-11`), so no captured state is folded in,
 and the decode diag's `capture`/`merge` stays a diagnostic.
 
+**Measured since: the recurrence is not the gap.** Step 5 stopped on sealed
+members the model did not read. The sealed-fresh `reseal` arm then answered
+this section's question with the recurrence held at production's
+(`docs/results/calibration_review_2026-12-04/README.md` §5). Members resealed
+behind the prompt's own prefix are read. Members sealed behind their tree lead,
+as ingest seals them, are not. The reading gap is the K/V's sealing context, not
+a recurrence that never ran over the members (`docs/placed_section_layout.md`
+§6).
+
 ## 9. Rollout
 
 The change is built whole and tried on BlackWorld against a fresh, small
