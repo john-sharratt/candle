@@ -217,8 +217,8 @@ use crate::tool_availability::{announce_returned, unavailable, Unavailable};
 use crate::tool_def;
 use crate::tool_round::{self, Step};
 use crate::tools::{
-    calibration_frame, extract_tool_calls, format_tool_responses, install_tool_catalog,
-    memory_hidden, run_tool_calls, Dispatch, ToolCall, ToolHost, ToolResult,
+    calibration_frame, dispatch_steps, extract_tool_calls, format_tool_responses,
+    install_tool_catalog, memory_hidden, Dispatch, ToolCall, ToolHost, ToolResult,
 };
 use crate::turn_claims::{self, NotTaken};
 use crate::types::{ChatMessage, Role, ToolMode, Usage};
@@ -499,6 +499,7 @@ pub struct ZendSession {
 }
 
 mod builders;
+mod calibration_runs;
 mod conversations;
 mod core;
 mod crowded_listings;
@@ -541,6 +542,7 @@ mod working_reads;
 mod workspace_tools;
 
 pub(crate) use builders::*;
+use calibration_runs::*;
 pub use conversations::*;
 pub use dials::*;
 use history::*;

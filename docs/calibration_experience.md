@@ -1,7 +1,9 @@
 # Calibration as experience: runs in rounds, proposals at every reprojection
 
-**Status: plan; the genre prompts and profiles (§5.1–§5.3) are built, to deploy with the run's
-build (§5).** Builds on:
+**Status: the run is built (§2–§3.1): the lead, round caps, placements, the records, the wave
+driver, the distill. Live proposals (§4), `experience-reach` and the guards (§6) are next. The
+genre prompts and profiles (§5.1–§5.3) are built, to deploy with the run's build (§5).**
+Builds on:
 - `docs/calibration_ranking.md`: stored probes, the ranking and its pace, cuts by descriptor table;
 - `docs/provenance_selection_v2.md`: the three phases, and §3.1's reasoning windows;
 - `docs/placed_section_layout.md` §3.2 and §3.5: the range's order, locks and evictions, residency,
@@ -126,6 +128,15 @@ thinks, then either:
   carry it across a restart, and a run that dies keeps every round it finished. Unlike a
   question set's calibration, a run's timeline is not marked transient: its KV is written cold so
   a restart between rounds resumes it.
+  - **A round ends at its boundary.** A round that calls a tool stops once its call turn is
+    sealed and committed, before the tool runs, as a worker's turn does when it moves to another
+    member. The call turn's resume entry stays, and the run's next round begins by running that
+    tool (§3). Every round is one submission, so a wave's rounds end together.
+  - **Resumed as a run.** The run's mode — its lead and its round cap — is kept on its
+    conversation (`experience_mode`) with its question's resume entry. The resume every chat
+    request takes (`session::unfinished_turns`) reads it back, so a run cut off by a stop or a
+    leaving member goes on capped, ending where its answer begins, and counting the rounds it
+    already ran.
 - **A tool read of a knowledge-base file is a placement.** A `file_read` of a file the knowledge
   base holds is answered by placing the read sections in the next round's projection, not by
   appending their text. It costs no prefill and adds no KV.
@@ -138,14 +149,25 @@ thinks, then either:
 
   The test run (§5) measures placement against a text read, since sealed K/V is read less
   reliably than fresh text.
-- **Identity.** A calibration service identity. Its conversations are never a live reader's
-  history, and the battery's identity is never used.
-- **Which questions.** Only sets that are not `invented`, and only each section's best one or
-  two questions by the ranking's forced order (`calibration_ranking.md` §3.3). Two things follow:
+- **Identity.** The calibration service's own. A run's conversation id names no person
+  (`experience-{marker hash}-{attempt}`), so it reads as nobody, as calibration does:
+  - it is in no one's conversation list, keeps no journal and is given no title;
+  - its conversations are never a live reader's history;
+  - the battery's identity is never used.
+- **Which questions.** Only sets that are not `invented`, and only each section's best two
+  questions by the ranking's forced order (`calibration_ranking.md` §3.3). Two things follow:
   - A section's runs wait for its rank. Calibration seals, the ranking pass ranks behind it, and
-    the runs start from the rank.
+    each batch it ranks wakes the runs (`experience::run_wake`).
   - The `invented` grounding (`calibrate::grounding`) is computed at the seal and kept with the
-    calibration. Today only the review route computes it.
+    calibration (`calibration_grounding`). A calibration with no grounding kept does not run.
+  - A journal's sections never run: a run reads as nobody, and nobody reads the journals.
+- **One member runs a run.** A run is begun under a lease on its marker
+  (`ingest_lease::share_run`), as a calibration is. Once begun, the member that wrote it goes on
+  with it, each round under its conversation's claim. Between rounds a run holds no claim, and a
+  run moving between members loses its knowledge base's order. Another member takes over a run
+  only once it has stood still an hour: its member is gone without handing it on.
+- **A failed turn deletes the run**, which is then owed again under a new attempt. A run a stop
+  or a leaving member cut off is not a failure; it is resumed.
 
 ### 2.1 The record
 
@@ -186,9 +208,9 @@ A tool read is the strongest label, because it is a hop the memory missed.
 
 Records are the run's own metadata: the projection's signature is the run timeline's signature
 for that window, and its kind, hits and `used` marks ride as a projection event beside it. They
-survive the distill (§3.1) with the signatures. A run's timeline carries the experience marker
-`experience|{scheme}|{round cap}|{calibration marker}`; a recalibration or a changed cap owes new
-runs.
+survive the distill (§3.1) with the signatures. A finished run's timeline carries the experience
+marker `experience|{scheme}|{round cap}|{question's turn}|{calibration marker}` (`experience_run`);
+a recalibration or a changed cap owes new runs.
 
 A record is kept only if one of its hits was used. A projection that found nothing it used
 teaches nothing, and the bound matters: the gallery holds the records' signatures (§4).
@@ -203,7 +225,8 @@ bounds are ready if it is too large:
 
 ## 3. Rounds across runs
 
-All owed runs advance **one round at a time, together**:
+All owed runs advance **one round at a time, together**, in **waves**
+(`session::calibration_runs`):
 
 1. **Round 1.** Every owed question's first turn: its first reading, its thinking, its tool call
    or its response.
@@ -211,14 +234,21 @@ All owed runs advance **one round at a time, together**:
    result. Its projections draw on the records of rounds 1 to *r*−1 exactly as live
    reprojections do (§4).
 
+A wave is one round of every run begun here that is unfinished, and the first round of new runs,
+`calibrate.run_width` at once (the scheduler's decode width), as many new runs as four widths.
+The wave ends when every one of its rounds has, and the next begins. Sections are ranked over
+time, so a later wave holds runs at different rounds: the wave, not the round number, is the
+unit the snapshot below is taken at. With nothing owed, the runs sleep until a rank wakes them.
+
 - **Uniform work.** A round is the same shape across thousands of runs, which fills waves as
   production traffic seldom does.
 - **The graph grows as it is built.** Round *r* reaches what other sections' runs found in
   earlier rounds, so a hop discovered from one section is offered to every run whose reasoning
   reaches a similar state.
-- **No dependence on order.** Round *r* reads a **snapshot** of the records rounds before it
-  stored, never what its own round writes. A run's records do not depend on which run went
-  first, and two passes over the same knowledge base are comparable.
+- **No dependence on order.** A wave reads a **snapshot** of the records the waves before it
+  stored, never what its own rounds write. A run's records do not depend on which run went
+  first, and two passes over the same knowledge base are comparable. The snapshot is the
+  proposals' (§4): their record table is rebuilt between waves, not as records land.
 - **Not lockstep.** Runs finish at different rounds. A round is every *unfinished* run's next
   turn, and it never waits for a run that has finished.
 - **Damping.** Later rounds lean on earlier records, so a section many records point to would

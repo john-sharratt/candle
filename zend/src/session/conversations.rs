@@ -12,6 +12,7 @@
 use candle_conversation::files::FileKey;
 
 use super::*;
+use crate::calibrate::experience::is_run;
 use crate::files::records;
 
 /// Sidebar entry surfaced by `GET /v1/conversations`. Built directly from
@@ -121,6 +122,8 @@ impl ZendSession {
         let mut entries: Vec<(ConvEntry, conv_order::Ranks)> = known
             .into_iter()
             .filter(|(_, _, _, archived, _)| include_archived || !*archived)
+            // A calibration run is the service's own, nobody's conversation.
+            .filter(|(_, conv_id, _, _, _)| !is_run(conv_id))
             .map(|(tl, conv_id, label, archived, order)| {
                 let entry = ConvEntry {
                     id: conv_id,

@@ -47,6 +47,7 @@ pub mod spec;
 pub mod stage;
 pub mod thinking;
 pub mod tuning;
+pub mod wake;
 
 pub use mark::mark_sealed;
 pub(crate) use run::calibration_meta;

@@ -84,6 +84,8 @@ const EXCLUSION_PREFIX: &[u8] = b"exclusion/";
 
 const PREWARM_PREFIX: &[u8] = b"prewarm/";
 
+const RUN_PREFIX: &[u8] = b"experience/";
+
 /// The lease key for a content key.
 pub fn lease_key(content_key: &str) -> Vec<u8> {
     prefixed(PREFIX, content_key)
@@ -115,6 +117,12 @@ pub fn prewarm_key(scope: &str) -> Vec<u8> {
     prefixed(PREWARM_PREFIX, scope)
 }
 
+/// The lease key for a calibration run, by its run marker
+/// (`docs/calibration_experience.md` §2).
+pub fn run_key(marker: &str) -> Vec<u8> {
+    prefixed(RUN_PREFIX, marker)
+}
+
 fn prefixed(prefix: &[u8], name: &str) -> Vec<u8> {
     let mut key = Vec::with_capacity(prefix.len() + name.len());
     key.extend_from_slice(prefix);
@@ -123,7 +131,8 @@ fn prefixed(prefix: &[u8], name: &str) -> Vec<u8> {
 }
 
 /// Whether `key` is one of this module's: a reading's, a calibration's, a
-/// worker's, a face's, an exclusion learner's or a warm scope's.
+/// worker's, a face's, an exclusion learner's, a warm scope's or a
+/// calibration run's.
 fn is_unit_lease(key: &[u8]) -> bool {
     [
         PREFIX,
@@ -132,6 +141,7 @@ fn is_unit_lease(key: &[u8]) -> bool {
         FACE_PREFIX,
         EXCLUSION_PREFIX,
         PREWARM_PREFIX,
+        RUN_PREFIX,
     ]
     .iter()
     .any(|prefix| key.starts_with(prefix))
@@ -327,6 +337,14 @@ pub fn share_exclusion(group: &str) -> Share {
 /// propose seals it itself, as it reads a unit.
 pub fn share_prewarm(scope: &str) -> Share {
     share_key(prewarm_key(scope))
+}
+
+/// Lease the calibration run `marker` names. [`Share::Mine`] when this member
+/// should run it; on a [`Guard::recheck`] the caller looks again for a run
+/// carrying the marker before it starts one. Every member finds the same owed
+/// runs from the same replicated substrate, as with calibration.
+pub fn share_run(marker: &str) -> Share {
+    share_key(run_key(marker))
 }
 
 /// Lease the turns of the worker conversation `conv_id`. [`Share::Mine`] when
@@ -710,6 +728,18 @@ mod tests {
         assert!(is_unit_lease(&calibration_key("x@1")));
         assert!(is_unit_lease(&lease_key("x@1")));
         assert!(!is_unit_lease(b"upgrade/zend"));
+    }
+
+    /// **A calibration run is leased by its run marker**, apart from the
+    /// calibration it was drafted in.
+    #[test]
+    fn run_key_names_the_run_apart_from_its_calibration() {
+        assert_eq!(
+            run_key("experience|1|6|0|code_reading|ab|v8:a.rs@01#1-40"),
+            b"experience/experience|1|6|0|code_reading|ab|v8:a.rs@01#1-40".to_vec()
+        );
+        assert_ne!(run_key("x"), calibration_key("x"));
+        assert!(is_unit_lease(&run_key("x")));
     }
 
     /// **A group's exclusion learner is leased by the group's name**, apart

@@ -16,6 +16,7 @@ use std::sync::atomic::AtomicBool;
 use candle_conversation::projection::{GroupSchema, RankPace};
 
 use super::*;
+use crate::calibrate::experience::run_wake;
 use crate::calibrate::rank_wake;
 
 /// Sections ranked a call: each call assembles the kind's scans once, so a
@@ -96,6 +97,11 @@ impl InferenceState {
                                 batch_secs = batch.elapsed().as_secs(),
                                 "calibration ranking batch",
                             );
+                        }
+                        // A ranked section's runs are owed behind its rank
+                        // (`docs/calibration_experience.md` §2).
+                        if pass.ranked > 0 {
+                            run_wake::owed();
                         }
                         if pass.ranked == 0 || pass.remaining == 0 || pass.failed {
                             break;

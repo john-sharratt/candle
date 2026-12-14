@@ -11,7 +11,7 @@
 //! so the client can render it as a card.
 
 use super::*;
-use crate::calibrate::experience::placed_read;
+use crate::calibrate::experience::RUN_MODE_KEY;
 use candle_conversation::projection::mark_tool_call;
 use serde_json::Value;
 
@@ -212,9 +212,12 @@ pub(in super::super) fn run_inference_stream(
             Some(guard) => guard,
             None => conv_arc.clone().lock_owned().await,
         };
+        // A calibration run is nobody's conversation: it keeps no journal and
+        // is given no title (`session::calibration_runs`).
+        let journaling = state.journaling && start.run.is_none();
         // What a draft of this conversation's journal is put through, so one can
         // start without its lock: the asker its questions fork from.
-        if minted && state.journaling {
+        if minted && journaling {
             let open = Open {
                 asker: cs.conv.unsealed_asker(),
             };
@@ -351,6 +354,7 @@ pub(in super::super) fn run_inference_stream(
         // queue or in-progress shutdown drops the job (labels are best-effort).
         let already_labelled = state.engine.conversation_label_of(timeline).is_some();
         if !already_labelled
+            && start.run.is_none()
             && !user_message.is_empty()
             && !state.shutting_down.load(Ordering::Relaxed)
         {
@@ -468,6 +472,19 @@ pub(in super::super) fn run_inference_stream(
                 resume::clear_call_turn(&state.engine, timeline);
                 return;
             }
+            // A calibration run's reads of knowledge-base files are answered by
+            // placing their sections, seated for the round this turn decodes
+            // (`calibrate::experience::placement`).
+            let placed: Vec<(usize, Value)> = match start.run {
+                Some(_) => run_reads(&state, &cs.files, calls.iter())
+                    .into_iter()
+                    .map(|(i, read)| {
+                        state.engine.files_promote(timeline, &read.sections);
+                        (i, read.response)
+                    })
+                    .collect(),
+                None => Vec::new(),
+            };
             // The round is finished over the conversation's own files, under
             // the grants of the mode it was held at.
             let ctx = state.tool_host.dialogue_context(
@@ -482,7 +499,10 @@ pub(in super::super) fn run_inference_stream(
                     &ctx,
                     tool_round::without_tools(calls.into_iter().map(Step::Run).collect()),
                 ),
-                _ => run_tool_calls(&ctx, calls, dispatch),
+                _ => tool_round::run(
+                    &ctx,
+                    tool_round::with_placed(dispatch_steps(calls, dispatch), placed),
+                ),
             })
             .await;
             conv_overlay::save(&state.engine, timeline, &cs.files, &cs.mirror);
@@ -541,10 +561,24 @@ pub(in super::super) fn run_inference_stream(
         let pending_message = start_iteration == 0 && !recorded.is_empty();
         if pending_message {
             resume::mark_message(&state.engine, timeline, &recorded);
+            // A run's mode goes with its question, so a run cut off is
+            // resumed as a run (`session::calibration_runs`).
+            if let Some(run) = start.run {
+                if let Err(e) =
+                    state
+                        .engine
+                        .set_conversation_metadata(timeline, RUN_MODE_KEY, &run.value())
+                {
+                    tracing::warn!(conv_id = %conv_id, "the run's mode could not be kept: {e}");
+                }
+            }
         }
         // Set when the turn stops at a round boundary to move to a faster
         // member: that member finishes the round, so its entry stays.
         let mut handed = false;
+        // Set when a calibration run's round ends at its boundary: its next
+        // round finishes this one's tools, so its entry stays.
+        let mut paused = false;
         // Set when the member leaves under the turn: the member that takes the
         // conversation resumes it, so its entries stay (`crate::leaving`).
         let mut left = false;
@@ -706,7 +740,7 @@ pub(in super::super) fn run_inference_stream(
                 let held = seen.triggers(engine, &base, &held_files);
                 engine.ending_with_steps(&held, &answer_steps::of(engine, timeline))
             });
-            if state.journaling {
+            if journaling {
                 // A request's first round takes every change the journal made
                 // since the last; its tool rounds take only what joins the end.
                 carry_journal(
@@ -1220,30 +1254,22 @@ pub(in super::super) fn run_inference_stream(
             let is_final =
                 round.is_empty() || force_hires.is_some() || closing || turn_error.is_some();
             // A calibration run answers its reads of knowledge-base files by
-            // placement (`calibrate::experience::placement`), decided here from
-            // the calls alone: the next round's projection seats the sections,
-            // this turn's experience records count them used, and the turn's
-            // last record is its call's.
-            let mut placed: Vec<(usize, Value)> = Vec::new();
+            // placement (`calibrate::experience::placement`), decided from the
+            // calls alone: this turn's experience records count the sections
+            // they place used, and the turn's last record is its call's. The
+            // reads are answered when the round's tools run, at the next
+            // round (`session::calibration_runs`).
             if start.run.is_some() && !is_final {
-                let conversation = state.engine.conversation();
-                let schema = state.refresh_builder.schema();
-                for (i, step) in round.iter().enumerate() {
-                    let tool_round::Step::Run(call) = step else {
-                        continue;
-                    };
-                    let Some(read) =
-                        placed_read(&conversation, schema, &cs.files, &state.workspace, call)
-                    else {
-                        continue;
-                    };
-                    state.engine.files_promote(timeline, &read.sections);
+                let calls = round.iter().filter_map(|step| match step {
+                    tool_round::Step::Run(call) => Some(call),
+                    _ => None,
+                });
+                for (_, read) in run_reads(&state, &cs.files, calls) {
                     for &(section, _, _) in &read.sections {
                         for record in resp.stats.experience.iter_mut() {
                             record.mark_used(section);
                         }
                     }
-                    placed.push((i, read.response));
                 }
                 mark_tool_call(&mut resp.stats.experience);
             }
@@ -1407,12 +1433,20 @@ pub(in super::super) fn run_inference_stream(
                     break;
                 }
             }
+            // A calibration run advances a round at a time, every run's round
+            // together (`session::calibration_runs`): its call turn is sealed
+            // and committed above, and its tools run when its next round
+            // begins, from the entry that stays.
+            if start.run.is_some() && !is_final {
+                paused = true;
+                break;
+            }
 
             // The sealed turn may make a draft due: always when it ends the
             // request, and within a long one by the cadence or the selection
             // pressure. The draft runs on its own, on forks of this
             // conversation at `Normal`; this reply does not wait for it.
-            if state.journaling {
+            if journaling {
                 if let Some(newest) = resp.seal.as_ref().and_then(|s| s.turn_index) {
                     // Each round seals one turn, so the request opened at the
                     // turn `iteration` rounds back — a resumed round's too.
@@ -1460,7 +1494,9 @@ pub(in super::super) fn run_inference_stream(
             if is_final {
                 // The request turn has ended: title the conversation again from
                 // this exchange, in the background (`titles`).
-                request_retitle(&state, timeline, &original_user_message, &resp.text);
+                if start.run.is_none() {
+                    request_retitle(&state, timeline, &original_user_message, &resp.text);
+                }
                 break;
             }
 
@@ -1493,8 +1529,6 @@ pub(in super::super) fn run_inference_stream(
                     tokens: Vec::new(),
                 })));
             });
-            // A run's placed reads are answered by their placement, not run.
-            let round = tool_round::with_placed(round, std::mem::take(&mut placed));
             let ran = tokio::task::spawn_blocking(move || {
                 run_watch::watching(watch, || tool_round::run(&ctx, round))
             })
@@ -1676,7 +1710,7 @@ pub(in super::super) fn run_inference_stream(
             let _ = tx.send(Ok(StreamItem::Left)).await;
             return;
         }
-        if !handed {
+        if !handed && !paused {
             resume::clear_call_turn(&state.engine, timeline);
         }
 

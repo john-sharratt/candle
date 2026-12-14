@@ -423,13 +423,21 @@ pub(super) async fn resume_conversation(
         resume::clear_handed(engine, timeline);
     }
 
-    let (selection, tools_mode) = resume_dials(session.conversation_dials(conv_id));
-    let (user_message, asked, start) = match unfinished {
+    // A calibration run is resumed as a run: under its dials, led and capped
+    // as it began, its cap counting the rounds it ran
+    // (`session::calibration_runs`).
+    let run = run_mode_of(engine, timeline);
+    let (selection, tools_mode) = match run {
+        Some(_) => run_dials(),
+        None => resume_dials(session.conversation_dials(conv_id)),
+    };
+    let (user_message, asked, mut start) = match unfinished {
         // The turn carries no question of its own: its message is the tool
         // output, built inside the loop from the call turn's own request. Its
         // calls may have run before it stopped: a call that cannot run twice
-        // is answered instead of run again. The round it stopped at is not
-        // recorded: the cap counts afresh from the round it finishes.
+        // is answered instead of run again. A chat request's round is not
+        // recorded, so its cap counts afresh from the round it finishes; a
+        // run's is its turns answered through the call turn.
         Unfinished::Round(call_turn) => (
             String::new(),
             None,
@@ -437,7 +445,15 @@ pub(super) async fn resume_conversation(
                 resume: Some(Resume {
                     call_turn,
                     dispatch: Dispatch::Resumed,
-                    iteration: 0,
+                    iteration: match run {
+                        Some(_) => round_of(
+                            call_turn,
+                            dialogue_history(state, conv_id)
+                                .iter()
+                                .map(|m| (m.role, m.turn)),
+                        ),
+                        None => 0,
+                    },
                 }),
                 ..TurnStart::default()
             },
@@ -453,6 +469,7 @@ pub(super) async fn resume_conversation(
             (message.to_string(), Some(message.to_string()), start)
         }
     };
+    start.run = run;
     tracing::info!(conv_id = %conv_id, resumes_round = asked.is_none(), "resume: resuming the request");
 
     // Run as a chat turn runs, with no request behind it: the claim is held

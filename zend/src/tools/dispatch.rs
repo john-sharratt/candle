@@ -90,7 +90,14 @@ pub fn run_tool_calls(
     calls: Vec<ToolCall>,
     dispatch: Dispatch,
 ) -> Vec<ToolResult> {
-    let steps = calls
+    tool_round::run(ctx, dispatch_steps(calls, dispatch))
+}
+
+/// `calls` as the steps of a round dispatched as `dispatch` says, one a call
+/// in order: on [`Dispatch::Resumed`] a call that may not run twice is
+/// withheld with [`not_replayed`], and every other call runs.
+pub fn dispatch_steps(calls: Vec<ToolCall>, dispatch: Dispatch) -> Vec<Step> {
+    calls
         .into_iter()
         .map(|c| {
             if dispatch == Dispatch::Resumed && replay(&c.name, &c.arguments) == Replay::Unsafe {
@@ -102,8 +109,7 @@ pub fn run_tool_calls(
                 Step::Run(c)
             }
         })
-        .collect();
-    tool_round::run(ctx, steps)
+        .collect()
 }
 
 /// Format executed tool results into a single chained-turn string,

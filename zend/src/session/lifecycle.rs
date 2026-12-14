@@ -485,6 +485,12 @@ impl ZendSession {
                                 Arc::clone(&session_for_loader),
                                 Arc::clone(&state),
                             );
+                            // The calibration runs, behind the ranking
+                            // (`session::calibration_runs`).
+                            run_calibrations(
+                                Arc::clone(&session_for_loader),
+                                Arc::clone(&state),
+                            );
                         }
                     }
                     Ok(None) => {

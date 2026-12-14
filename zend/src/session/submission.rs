@@ -8,9 +8,11 @@
 //! to full resolution for capture. A worker's turn resumes a sealed call turn
 //! by running its tools, and may move to a faster member at a round boundary.
 //! The commit helpers report whether a member holds a conversation complete
-//! through an origin commit, which a handover waits on.
+//! through an origin commit, which a handover waits on. A calibration run's
+//! first round is submitted as a turn of its own.
 
 use super::*;
+use crate::calibrate::experience::RunMode;
 
 impl ZendSession {
     /// Submit the latest user message and return a stream of status + token items.
@@ -150,6 +152,35 @@ impl ZendSession {
             TurnStart {
                 resume,
                 may_hand,
+                ..TurnStart::default()
+            },
+        )
+        .await
+    }
+
+    /// A calibration run's first round (`docs/calibration_experience.md` §2):
+    /// `question` asked in `conv_id` as a live turn is, under the run's dials
+    /// ([`run_dials`]), led by its section and capped at its rounds by `run`.
+    pub async fn submit_run(
+        &self,
+        question: String,
+        conv_id: String,
+        run: RunMode,
+    ) -> Pin<Box<dyn Stream<Item = anyhow::Result<StreamItem>> + Send + 'static>> {
+        let (selection, tools_mode) = run_dials();
+        self.submit_turn(
+            vec![ChatMessage::new(Role::User, question)],
+            None,
+            conv_id,
+            None,
+            None,
+            None,
+            false,
+            tools_mode,
+            None,
+            selection,
+            TurnStart {
+                run: Some(run),
                 ..TurnStart::default()
             },
         )

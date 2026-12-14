@@ -56,5 +56,17 @@ pub static FILES_IN_FLIGHT: Tunable = Tunable::new(
     256.0,
 );
 
+/// Calibration runs in flight at once (`docs/calibration_experience.md` §2):
+/// each is a live conversation of up to its round cap of turns, decoding its
+/// reasoning and placing what it reads, so they are paced as the questions'
+/// thinking is — at the scheduler's decode width.
+pub static RUN_WIDTH: Tunable = Tunable::new(
+    "calibrate.run_width",
+    "calibration runs in flight at once",
+    DECODE_WIDTH_DEFAULT,
+    1.0,
+    256.0,
+);
+
 /// Every calibration tunable, in the order the API lists them.
-pub static CALIBRATE: [&Tunable; 3] = [&THINKING_WIDTH, &DRAFT_WIDTH, &FILES_IN_FLIGHT];
+pub static CALIBRATE: [&Tunable; 4] = [&THINKING_WIDTH, &DRAFT_WIDTH, &FILES_IN_FLIGHT, &RUN_WIDTH];
