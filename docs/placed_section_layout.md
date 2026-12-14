@@ -33,7 +33,9 @@ the sealed-fresh harness (`POST /v1/substrate/zend/sealed-fresh`):
    14 other files (52,259 tokens) and the tools in the prompt, the sealed side
    decided the file's content "may be outdated" and called `file_read`, 3 runs
    of 3; with the tools off it read the file. Swapping in a recurrent state
-   that had run over the whole prompt fixed it — see §6.
+   that had run over the whole prompt also tipped it into reading. That swap
+   did not hold the K/V fixed, and it does not make the recurrence the cause:
+   the gap is the K/V's (§6).
 
 Moving a placed section under the tokens already decoded is the other hazard
 any re-layout has to avoid: their hidden states were formed against the old
@@ -57,7 +59,8 @@ relative positions.
 
 - The recurrent (DeltaNet) layers. They have no positions and never run over
   placed sections (`provenance_system_collection.md` §8, D8); nothing here
-  changes that. The gap it leaves is §6.
+  changes that. They are not what leaves placed sections unread: that gap
+  is the K/V's (§6).
 - Re-ranking content whose order carries meaning. The dialogue's turns and
   the conversation's journal are laid out in the order they were born, never
   by relevance (§3.7).
@@ -1039,19 +1042,56 @@ never changed the layout.
 
 ## 6. What this does not fix
 
-The 52K-after-the-needle failure turned on the recurrent state: the sealed
-K/V and the sealed index, under a recurrence that had run over the whole
-prompt, read the file; under production's recurrence, which never runs over
-placed sections, it did not. No RoPE layout reaches the DeltaNet layers.
+**The reading gap: a placed section's K/V is read behind a context it was not
+sealed in.** A member's K/V encodes the context it was sealed behind, and the
+model does not take it as something it holds when it is read behind another.
+It attends the section, can quote it when forced, and judges it absent. The
+layout fixes positions; it does not make the reading context the sealing
+context. A placed section's two contexts still differ in three ways:
 
-With the seed chain gone (§3.5b) the recurrence reads no knowledge-base
-content at all: the conversation starts from the prompt checkpoint, and what
-the recurrent layers know of the placed sections is what the turns and the
-thinking decode over them. That is the design's bet — cross-reasoning is built
-in the thinking, not at ingest — and §7's needle tests measure it. If it is not
-enough, the candidates are running the recurrence over placed sections at a
-projection, or recomputing the few tokens whose state deviates most
-(CacheBlend-style selective recompute).
+- **Its lead is not placed.** It is sealed behind its tree lead, the
+  repository and folder listings (§3.5e), but the lead stands in the range only
+  when the fill places it.
+- **Other sections sit above it.** Members are sealed alone at the top of the
+  range, but read below whatever else the range holds.
+- **A later section comes without its predecessors.** Each section of a file
+  is sealed behind the sections before it, and the fill places sections
+  without them (§3.5c).
+
+**It is the K/V alone, not the recurrence.** The deciding test is the
+sealed-fresh `reseal` arm (`docs/results/calibration_review_2026-12-04/README.md`
+§5). On one 52,724-token prompt, with production's recurrence, which never runs
+over placed sections, only the members' K/V was changed:
+
+| Members' K/V | Read |
+|---|---|
+| Fresh prefill | yes |
+| Stored, or resealed behind the tree lead as ingest seals today | no |
+| Resealed behind the prompt's own prefix | yes |
+
+The rest of the record agrees:
+
+- Every match of sealing and reading context recalled; every mismatch failed,
+  either way round. Position, RoPE, QSA selection, splicing and compression each
+  had an arm and were ruled out (`docs/results/theorem_depth_tests_2026-11-10.md`).
+- Dense attention fails as sparse does. C0 fails as C10 does.
+- A recurrent catch-up and a recurrent reply calibration were built, and
+  neither helped (`docs/results/model_not_seeing_context_2026-11-12.md` §6.2).
+- The 11-26 transplant showed the fault following the sealed K/V
+  (`docs/results/files_collection_rollout_2026-11-26.md`).
+
+The recurrence swap of §1 item 3 tipped one marginal tools-on case. It changed
+the recurrence with the K/V left mismatched, so it isolates nothing. A fix
+aimed at the recurrence (running it over placed sections at a projection, or a
+recurrent catch-up) does not answer this gap.
+
+**Its size, unmoved by every layout change since v2.** Of the expected items
+in an answer file's placed text at the answer's first token, the memory arms
+name 67–80% (`docs/unbounded_agents.md` §9.12, every `docs/results/battery_128*`
+summary). The same files read as text name 96–98% (R1, P1). When a placed
+answer file is missed, the reasoning says it lacks the file
+(`docs/results/battery_128_2026-12-14_light/NOTE.md`: 85.7%, naming what it
+lacks).
 
 ## 7. Build, wipe, test
 
