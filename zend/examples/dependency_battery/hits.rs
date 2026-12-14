@@ -100,6 +100,7 @@ mod tests {
             placement: Placement::default(),
             secs: 0.0,
             answer: String::new(),
+            reasoning: String::new(),
             error: None,
             retrieval_hit: Some(retrieved.iter().any(|f| f.answer_file)),
             retrieved,

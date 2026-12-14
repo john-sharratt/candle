@@ -18,12 +18,24 @@ const CLOSERS: [&str; 2] = ["</think>", "</tool_call>"];
 /// the repository with its tools answers after its last call, and the paths
 /// its calls named are not its answer.
 pub fn answer(text: &str) -> &str {
-    let after = CLOSERS
+    text[answer_start(text)..].trim()
+}
+
+/// The text before the answer ([`answer`]): the turn's reasoning blocks and
+/// tool calls, as decoded. Kept beside the answer so how the reasoning moves
+/// — what it turns on, how it ends — can be read back from a run.
+pub fn reasoning(text: &str) -> &str {
+    text[..answer_start(text)].trim()
+}
+
+/// Where the answer begins: just past the last reasoning block's or tool
+/// call's closer, or at the start when there is none.
+fn answer_start(text: &str) -> usize {
+    CLOSERS
         .iter()
         .filter_map(|c| text.rfind(c).map(|i| i + c.len()))
         .max()
-        .unwrap_or(0);
-    text[after..].trim()
+        .unwrap_or(0)
 }
 
 /// Whether `answer` names one `expect` item.
@@ -89,6 +101,17 @@ mod tests {
             "It is in gpu.rs."
         );
         assert_eq!(answer(" plain "), "plain");
+    }
+
+    /// **The reasoning is everything before the answer**, its blocks and
+    /// calls as decoded; a turn that did not reason has none.
+    #[test]
+    fn the_reasoning_is_what_precedes_the_answer() {
+        assert_eq!(
+            reasoning("<think>look</think><tool_call>{}</tool_call>\n  In gpu.rs."),
+            "<think>look</think><tool_call>{}</tool_call>"
+        );
+        assert_eq!(reasoning("  In gpu.rs."), "");
     }
 
     /// **A turn that called tools answers after its last call**: the path a

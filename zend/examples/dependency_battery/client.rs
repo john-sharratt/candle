@@ -295,6 +295,16 @@ impl Zend {
         Ok(())
     }
 
+    /// Every conversation the battery's identity holds, archived ones
+    /// included, as the conversations route lists them.
+    pub async fn conversations(&self) -> anyhow::Result<Value> {
+        self.get_json(&format!(
+            "{}/v1/conversations?include_archived=true",
+            self.base
+        ))
+        .await
+    }
+
     /// `GET path` on the daemon, for the telemetry sampler.
     pub async fn sample(&self, path: &str) -> anyhow::Result<Value> {
         self.get_json(&format!("{}{path}", self.base)).await

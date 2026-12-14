@@ -16,7 +16,9 @@
 //! The first window is read once the reasoning is [`EARLY_REASONING`] tokens
 //! in — the early-reasoning window — and each later one [`REASONING_EVERY`]
 //! tokens after the last. Each is the decode's last [`QUESTION_WINDOW`]
-//! tokens, the most phase 1 reads of a question.
+//! tokens, the most phase 1 reads of a question. The count is the turn's: a
+//! question answered over tool rounds is a decode a round, each of a few
+//! hundred tokens, and each round's windows count from its own first token.
 //!
 //! The phases run on a thread of their own, a turn's one at a time: only
 //! their launches go to the wave thread ([`RemotePhases`]), so a widening
@@ -57,6 +59,13 @@ impl Widening {
         !self.busy.load(Ordering::Acquire) && window_due(self.last, decoded)
     }
 
+    /// A new turn's decode begins: its windows count from its own first
+    /// token, so its early-reasoning window is due again at
+    /// [`EARLY_REASONING`]. A window still running keeps running.
+    fn new_turn(&mut self) {
+        self.last = None;
+    }
+
     /// A window is read at `decoded` tokens: the flag its phases clear when
     /// they are done.
     fn start(&mut self, decoded: usize) -> Arc<AtomicBool> {
@@ -91,15 +100,26 @@ pub(super) fn window_tail<T: Clone>(rows: &[T], ids: &[u32], most: usize) -> (Ve
 impl Scheduler {
     /// Read a window of `view`'s reasoning, when one is due, and widen its
     /// target's knowledge base by it on a thread of its own. `slot` is the
-    /// slot the view decodes on, whose state holds the turn's question. Does
-    /// nothing for a turn with no question held, no decode, or no way to
-    /// reach this thread's arena.
+    /// slot the view decodes on, whose state holds the turn's question;
+    /// `turn_boundary`, that this is the turn's first reprojection, whose
+    /// windows then count from the turn's own start. Does nothing for a turn
+    /// with no question held, no decode, or no way to reach this thread's
+    /// arena.
     pub(super) fn widen_by_reasoning(
         &mut self,
         view: SequenceId,
         slot: SequenceId,
         policy: &ReprojectionPolicy,
+        turn_boundary: bool,
     ) {
+        // Each tool round is a decode of its own, a few hundred tokens: counted
+        // from an earlier turn's last window, no round would ever reach its
+        // next one.
+        if turn_boundary {
+            if let Some(state) = self.slot_projection_state.get_mut(&slot) {
+                state.widening.new_turn();
+            }
+        }
         let Some(decoded) = self
             .active_decodes
             .get(&view)
@@ -209,6 +229,24 @@ mod tests {
         busy.store(false, Ordering::Release);
         assert!(w.due(400));
         assert!(!w.due(300));
+    }
+
+    /// **Each turn's windows count from its own start**: a tool round after a
+    /// turn whose window was read at 66 decodes 200 tokens — never the 322 the
+    /// last window would put the next at — and its early window is due at 64
+    /// once its turn begins.
+    #[test]
+    fn each_turns_windows_count_from_its_own_start() {
+        let mut w = Widening::default();
+        let _ = w.start(66);
+        w.busy.store(false, Ordering::Release);
+        assert!(
+            !w.due(200),
+            "counted from the last turn, a round never reaches one"
+        );
+        w.new_turn();
+        assert!(!w.due(63));
+        assert!(w.due(64));
     }
 
     /// **A window is the tail both hold, up to the most**: five rows and

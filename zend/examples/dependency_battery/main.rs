@@ -11,6 +11,9 @@
 //!   (`placement.rs`) and deleted, one JSON line each; the card's load
 //!   sampled beside it (`telemetry.rs`), and the member's K/V census
 //!   (`GET /v1/kv/census`) taken as it starts and ends.
+//! - `sweep`: tombstone every conversation of the battery's thread and prove
+//!   none is listed after (`sweep.rs`); `run` sweeps before it asks anything
+//!   and at its end, so no answer can be placed an earlier run's question.
 //! - `analyse`: every figure's data and table of §9.12, §6.5 and §9.6.9 from
 //!   those lines (`analyse.rs`, `report.rs`).
 //! - `figures`: the paper's ten data figures as inline-SVG snippets, drawn
@@ -78,6 +81,7 @@ mod seen;
 mod selected;
 mod selection;
 mod stats;
+mod sweep;
 mod telemetry;
 mod view;
 
@@ -94,6 +98,7 @@ use tracing_subscriber::EnvFilter;
 
 use arms::Arm;
 use battery::{checked, Battery, Question};
+use client::Zend;
 use rag::context::Packed;
 use rag::Retriever;
 use score::words;
@@ -150,6 +155,20 @@ enum Cmd {
         /// Ask only these question ids.
         #[arg(long, value_delimiter = ',')]
         only: Vec<String>,
+    },
+    /// Tombstone every conversation of the battery's thread, archived ones
+    /// included, and fail unless none is listed after (`sweep.rs`). `run`
+    /// does this before it asks anything and again at its end.
+    Sweep {
+        /// The member's HTTP base, reached from the member's own machine.
+        #[arg(long)]
+        zend: String,
+        /// The member whose conversations are swept: its zend node id.
+        #[arg(long)]
+        node: String,
+        /// The thread the battery's conversations are named under.
+        #[arg(long, default_value = "battery-128")]
+        thread: String,
     },
     /// Write every figure's data and table from a run's answers.
     Analyse {
@@ -380,6 +399,11 @@ async fn main() -> anyhow::Result<()> {
                 census_dir: out.parent().unwrap_or_else(|| Path::new(".")),
             })
             .await
+        }
+        Cmd::Sweep { zend, node, thread } => {
+            let swept = sweep::sweep(&Zend::new(&zend, &node)?, &thread).await?;
+            println!("{swept} conversations tombstoned; none is left under {thread}");
+            Ok(())
         }
         Cmd::Analyse {
             answers,

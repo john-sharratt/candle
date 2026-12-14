@@ -180,6 +180,7 @@ mod tests {
             placement: Placement::default(),
             secs: 0.0,
             answer: String::new(),
+            reasoning: String::new(),
             error: None,
             retrieved: Vec::new(),
             retrieval_hit: None,
