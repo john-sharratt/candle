@@ -105,7 +105,7 @@ use crate::models::rope_schedule::{FactoredRope, RopeRungs, RopeSchedule, RungSe
 use crate::models::selection_strata::{Recent, StrataTokens};
 use crate::models::wave_buffers::{wave_empty_ticketed, wave_from_vec_ticketed};
 
-use super::rope::flash_next_schedule;
+use super::rope::schedule;
 use crate::models::tensor_cat::TensorCat;
 use crate::models::verify_wave::{upload_plan_rows, VerifyPlan};
 use crate::models::wave_admit::admit_wave_kv;

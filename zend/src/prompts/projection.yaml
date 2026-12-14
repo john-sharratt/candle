@@ -804,9 +804,12 @@ system_prompt:
     - kind: collection
       name: files
       selection: { kind: always_visible }
-      # 112K: the seed's files in `file_read`'s format (~52K, part anchors and
-      # line numbers included) must take at most half of it (§3.5b).
-      range: { tokens: 114688 }
+      # 352K: with the working set's readings, folders, guides and journals,
+      # provenance holds about half of the model's native 1,048,576-token slot,
+      # beside the dialogue's ~500K. The seed's files in `file_read`'s format
+      # (~52K, part anchors and line numbers included) must take at most half of
+      # it (§3.5b).
+      range: { tokens: 360448 }
       # Sealed at C5, as the knowledge base is everywhere
       # (docs/npc_mind_layout.md §3): a collection that declares none is C4.
       kv_level: 5
@@ -1620,7 +1623,9 @@ layers:
     description: |
       The active developer conversation served to the VS Code extension or
       web chat.
-    window: 180000
+    # 500K: half of the model's native 1,048,576-token slot is the
+    # conversation's, the other half provenance's.
+    window: 500000
     score_threshold: 0.0
     # One chat's turns are read only by that chat's own projections (its scans
     # are masked to it), so they are resident in the provenance gallery only
@@ -1654,8 +1659,11 @@ layers:
       # prompt and what the turn has appended — as the fill's caps. They sum
       # to the room, so no kind crowds another out; a kind with little to place
       # leaves its room to the next round by score. There is no per-piece cap
-      # (docs/hit_driven_projection.md §7.2 step 4).
-      shares: { readings: 0.225, folders: 0.02, guides: 0.05, journals: 0.105, dialogue: 0.6 }
+      # (docs/hit_driven_projection.md §7.2 step 4). On the native 1,048,576
+      # slot the room is ~646K once the reserve and the system prompt — its
+      # 352K knowledge-base range among it — are taken: the dialogue's 0.78 is
+      # ~500K, and the four provenance kinds take ~140K beside the range.
+      shares: { readings: 0.12, folders: 0.01, guides: 0.03, journals: 0.06, dialogue: 0.78 }
       # The working set is the slot's pool: whole conversations holding their
       # index pages only, chosen by strength kind by kind. Its size is the
       # card's — 2M tokens and 6 of each kind on the 72 GB card, 1M and 4 on

@@ -295,11 +295,17 @@ mod tests {
             forward: (0..6).map(|s| fwd(s, s as f32 % 3.0)).collect(),
             placed: Vec::new(),
         };
+        // A budget of its own, which the 20,000- and 40,000-token files do not
+        // both fit: what is placed is the order's, not the production budget's.
+        let base = Dials {
+            budget: 57_344,
+            ..Dials::production()
+        };
         let forward_only = Dials {
             lock_reserve: 0,
             order_prior: 0.0,
             order_size: 0.0,
-            ..Dials::production()
+            ..base.clone()
         };
         let p = place(&dump, &q, &forward_only);
         assert_eq!(p.shortlist, vec![1, 2, 0, 3, 4, 5]);
@@ -313,13 +319,13 @@ mod tests {
         // higher in the cut (+1) and is half the size (+1), so at weights
         // 0.5 and 0.5 they tie at 0 and file 1, first in the shortlist, goes
         // first; at size 1 alone file 1 leads outright.
-        let p = place(&dump, &q, &Dials::production());
+        let p = place(&dump, &q, &base);
         assert_eq!(p.order, vec![1, 2]);
         assert_eq!(p.placed, vec![1]);
         let sized = Dials {
             order_prior: 0.0,
             order_size: 1.0,
-            ..Dials::production()
+            ..base.clone()
         };
         assert_eq!(place(&dump, &q, &sized).order, vec![1, 2]);
 
@@ -328,7 +334,7 @@ mod tests {
         // among them.
         let reserved = Dials {
             lock_reserve: 2,
-            ..Dials::production()
+            ..base.clone()
         };
         let p = place(&dump, &q, &reserved);
         assert_eq!(p.order, vec![1, 2]);
@@ -340,7 +346,7 @@ mod tests {
             &q,
             &Dials {
                 lock_reserve: 3,
-                ..Dials::production()
+                ..base
             },
         );
         assert_eq!(p.order, vec![1, 2, 0]);

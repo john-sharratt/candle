@@ -6,8 +6,10 @@
 
 use candle_conversation::models::Model;
 
-/// The model zend runs: Qwen3.8-Flash-Next, at the card's expert rung.
-pub const MODEL: Model = Model::Qwen38_FlashNext;
+/// The model zend runs: Qwen4-35B-A3B StyleTune, npcd's own
+/// (`npcd::model::MODEL`). In one motherd the two tenants share the one loaded
+/// model.
+pub const MODEL: Model = Model::Qwen4_35B_A3B_StyleTune;
 
 #[cfg(test)]
 mod tests {
@@ -15,13 +17,18 @@ mod tests {
 
     use candle_conversation::models::{DialectType, ModelArch};
 
-    /// zend runs Flash-Next, speaks the Qwen3.5 dialect its prompts are written
-    /// in, and names it by its preset.
+    /// zend runs Qwen4-35B-A3B, speaks the Qwen3.5 dialect its prompts are
+    /// written in, declares the release's native 1,048,576-token context, and
+    /// names it by its preset.
     #[test]
-    fn zend_runs_flash_next() {
+    fn zend_runs_qwen4_35b() {
         let spec = MODEL.spec();
         assert!(matches!(spec.arch, ModelArch::Qwen4Exp));
         assert!(matches!(spec.chat_format, DialectType::Qwen35));
-        assert_eq!(MODEL.override_key().as_deref(), Some("Qwen38_FlashNext"));
+        assert_eq!(spec.max_seq_len, 1_048_576);
+        assert_eq!(
+            MODEL.override_key().as_deref(),
+            Some("Qwen4_35B_A3B_StyleTune")
+        );
     }
 }

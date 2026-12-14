@@ -63,9 +63,9 @@ pub const ORDER_PRIOR: f32 = 0.5;
 /// reserve, it places an answer for 69 of the 102 tuning questions against
 /// 65, and for 80 of the battery's 128 against 74.
 pub const ORDER_SIZE: f32 = 0.5;
-/// Tokens the files range places: what is left of the range's 114,688 past
-/// the seed's half.
-pub const BUDGET: usize = 57_344;
+/// Tokens the files range places: what is left of the range's 360,448 past
+/// the seed's half. zend's schema test holds the two together.
+pub const BUDGET: usize = 180_224;
 /// Phase 1's best this many files are placed first, whether phase 2's cut
 /// kept them or not; phase 3's order fills what they leave of the budget.
 /// None: phase 3's order reads phase 1's evidence through [`ORDER_PRIOR`].

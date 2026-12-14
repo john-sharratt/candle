@@ -25,7 +25,9 @@ use candle_conversation::{provenance_captures, ConversationEngine, SamplingConfi
 
 const PROJECTION_YAML: &str = include_str!("../src/prompts/projection.yaml");
 
-/// The prescribed model every daemon runs.
+/// The model whose signature parameters are listed (`sig_v2::models::qwen4exp`);
+/// a model with none is signed under the approximation, which this test does
+/// not cover.
 const PRESCRIBED: Model = Model::Qwen38_FlashNext;
 
 fn build_engine(
