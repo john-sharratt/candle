@@ -1,6 +1,7 @@
 # Calibration as experience: runs in rounds, proposals at every reprojection
 
-**Status: plan.** Builds on:
+**Status: plan; the genre prompts and profiles (§5.1–§5.3) are built, to deploy with the run's
+build (§5).** Builds on:
 - `docs/calibration_ranking.md`: stored probes, the ranking and its pace, cuts by descriptor table;
 - `docs/provenance_selection_v2.md`: the three phases, and §3.1's reasoning windows;
 - `docs/placed_section_layout.md` §3.5: the range, residency, step admission;
@@ -80,8 +81,8 @@ thinks, then either:
   a restart between rounds resumes it.
 - **A tool read of a knowledge-base file is a placement.** A `file_read` of a file the knowledge
   base holds is answered by forcing the read section into the next round's projection, not by
-  appending its text. It costs no prefill and adds no KV. The pilot (§5) measures it against a
-  text read, since sealed K/V is read less reliably than fresh text.
+  appending its text. It costs no prefill and adds no KV. The test run (§5) measures it against
+  a text read, since sealed K/V is read less reliably than fresh text.
 - **Identity.** A calibration service identity. Its conversations are never a live reader's
   history, and the battery's identity is never used.
 - **Which questions.** Only sets the calibration review does not flag `invented`, and only each
@@ -162,8 +163,8 @@ set's are today.
 **Never `compact`.** A full compaction of a live substrate lost every stream on 2026-11-28, and
 its cause is still open. The distill and maintenance are the path.
 
-A run's turns replicate as any conversation's do. The pilot measures the bytes; a member-local
-scope for runs is built only if they matter.
+A run's turns replicate as any conversation's do. The deploy's runs measure the bytes (§5,
+step 2); a member-local scope for runs is built only if they matter.
 
 ## 4. Live use: proposals by kind
 
@@ -199,20 +200,22 @@ reader's scope. The battery's identity never does.
 
 ## 5. Order of work and measuring
 
+**The genre prompts and profiles are built** (§5.1–§5.3, `zend/src/prompts/projection.yaml`,
+409b07214) and not yet deployed: they go out with the run's build, so every unit is
+recalibrated once, under the new profiles, with its questions carrying their prompt names.
+
 | Step | Builds | Ends with |
 |---|---|---|
 | 0 | The guards (§6) | A clean contamination check; `seal_prefix` passing |
-| 1 | The run: forced top-1 inclusion; thinking sealed real; tool reads as placements; `rounds:` per prompt, and the prompt name in each calibration record; the records as projection events; the round driver; `DistillMode::ProvenanceOnly` keeping tokens | Each tested alone; a 20-section run end to end on a scratch substrate |
-| 2 | **Pilot:** the ~1,800 sections of the ~700 ingested document files, best question each, on BlackWorld | Cost per round; bytes per unfinished run; records kept per run; `used` share; rounds used per run |
-| 3 | Live proposals (§4) | The light battery |
-| 4 | The genre prompts and profiles (§5.1–§5.3); one pass recalibrating every unit whose profile or prompts changed, and running their questions | The light battery again |
+| 1 | **All the code, then one test run.** The run: forced top-1 inclusion; thinking sealed real; tool reads as placements; `rounds:` per prompt; the prompt name in each calibration record; the records as projection events; the round driver; `DistillMode::ProvenanceOnly` keeping tokens. Live proposals (§4). | Each part tested alone; a 20-section run end to end on a scratch substrate |
+| 2 | **Deploy** the build with the genre prompts. Every unit whose profile or prompts changed is recalibrated, and each recalibrated section's best questions run as its experience. | Cost per round; bytes per unfinished run; records kept per run; `used` share; rounds used, by prompt |
+| 3 | **The test run:** the light battery | Placement and recall against 12-14 |
 
-The pilot needs no recalibration: it runs the questions already stored. Questions sealed before
-calibration records carried a prompt name have none, so every pilot run takes the cap of 10; the
-caps by prompt apply to every question drafted after.
+Because the deploy recalibrates under the new profiles, every run's question carries its
+prompt name, and the caps apply by prompt from the first run.
 
-**The caps are checked by measurement.** The pilot's rounds-used spread tests the cap of 10.
-Once questions carry their prompt name, the same spread is read by prompt:
+**The caps are checked by measurement.** Each prompt's rounds-used spread, read from the
+deploy's runs:
 - a prompt where more than a fifth of runs stop at the cap is capped too low and is raised;
 - one where almost no run passes round 4 comes down.
 
@@ -257,8 +260,8 @@ tokens, ≤10, and their `concepts` and `architecture` narrow to ≤12 to pay fo
 `contrast`.
 
 A changed profile owes a new calibration to its own units alone (`calibrate::spec::marker`).
-Changing the code profile recalibrates every code section, about 170,000 questions, so it is
-done in the same pass as the code sections' runs (§5, step 4).
+Changing the code profile recalibrates every code section, so it deploys with the run's build
+and the recalibration and the runs are one pass (§5, step 2).
 
 The genres are deployed on this evidence and the audit's reasoning (§5.2). Their use is read
 afterwards: by the light battery, and by the rounds each prompt's runs need (§2).
@@ -417,7 +420,7 @@ code, and each is written fewer or none where the file shows none:
 That makes 46, from today's three prompts and 36. Every new profile's caps stay within 64.
 
 Moving a file to a new profile changes its calibration marker, so these files are recalibrated
-in the same pass as §5.1's code profile (§5, step 4).
+in the same pass as §5.1's code profile (§5, step 2).
 
 ## 6. Guards
 
