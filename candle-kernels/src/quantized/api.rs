@@ -9,6 +9,12 @@ use core::ffi::c_void;
 /// mirroring `SPLITK_MAX_SEGS` in `quantized/splitk_segs.cuh`.
 pub const SPLITK_MAX_SEGS: usize = 4;
 
+/// The most rows one fused hyper-connection pre-mix ([`run_hc_premix`]) carries, mirroring
+/// `HC_PREMIX_MAX_ROWS` in `quantized/hc_premix.cuh`.
+pub const HC_PREMIX_MAX_ROWS: usize = 16;
+/// The pre-mix's sync words, mirroring `HC_PREMIX_SYNC_WORDS`.
+pub const HC_PREMIX_SYNC_WORDS: usize = 68;
+
 /// Segment descriptor for segmented dispatch.
 /// One per expert (MoE) or one total (non-MoE).
 /// Matches C-side `vx_segment_t` in dispatcher.cu.
@@ -425,6 +431,38 @@ extern "C" {
         // The activation operand's `SumScale::as_code()` — 0 raw Σx, 1 Σx/amax.
         sum_norm: i32,
         // The stream the launch is issued on.
+        stream: *mut c_void,
+    ) -> i32;
+
+    /// Whether a hyper-connection module of stream count `hc`, stream width `d`, `nd` down rows
+    /// and `r` gate columns runs as the fused pre-mix ([`run_hc_premix`]) on the current device.
+    /// `MatmulStatus::Ok` if so, `BadSplit` if its geometry does not fit; asked once per module.
+    pub fn hc_premix_plan(hc: i32, d: i32, nd: i32, r: i32) -> i32;
+
+    /// The fused hyper-connection pre-mix (`quantized/hc_premix.cuh`) of `m ≤ HC_PREMIX_MAX_ROWS`
+    /// rows in one cooperative launch: `x [m, hc, d]` and `gain [hc·d]` in, `proj [m, nd]` and
+    /// `mixed [m, d]` out, and `mixed`'s q8a128 operand when `mixed_q8` is not null. `down_w`
+    /// and `up_w` are Q8_KO weights. `xn_q8` (q8a128 of `[m, hc·d]`), `rs` (`m·hc` floats) and
+    /// `sync` (`HC_PREMIX_SYNC_WORDS`, zero) are the stream's scratch, returned with `sync` zero.
+    /// Every device pointer is 16-byte aligned. Returns a [`MatmulStatus`] code.
+    pub fn run_hc_premix(
+        x: *const f32,
+        gain: *const f32,
+        down_w: *const c_void,
+        up_w: *const c_void,
+        proj: *mut f32,
+        mixed: *mut f32,
+        mixed_q8: *mut c_void,
+        xn_q8: *mut c_void,
+        rs: *mut f32,
+        sync: *mut u32,
+        m: i32,
+        hc: i32,
+        d: i32,
+        nd: i32,
+        r: i32,
+        eps: f32,
+        sum_norm: i32,
         stream: *mut c_void,
     ) -> i32;
 

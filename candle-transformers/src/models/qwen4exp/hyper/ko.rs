@@ -25,8 +25,9 @@
 
 use candle::quantized::cuda::{to_dynamic, DynamicTensor, Q8a128Operand};
 use candle::quantized::{GgmlDType, Int8Mode, QTensor, SumScale};
-use candle::{DType, LiveTensor, Result, Tensor};
+use candle::{DType, Device, LiveTensor, Result, Tensor};
 
+use super::premix::{self, PremixWeights};
 use super::{HcProject, HcProjectQ8, HcWeights};
 use crate::models::quantized_matmul::QMatMul;
 use crate::models::qwen4exp::sum_scale::ACT_SUM_SCALE;
@@ -47,6 +48,9 @@ pub struct HcWeightsKo {
     /// Where the inject columns start, on a module that injects.
     inject_col: Option<usize>,
     mode: Int8Mode,
+    /// Whether this device runs the module's decode-width pre-mix as one launch
+    /// ([`premix::fits`]).
+    premix: bool,
 }
 
 impl HcWeightsKo {
@@ -94,6 +98,13 @@ impl HcWeightsKo {
             QMatMul::from_qtensor_with_mode(QTensor::quantize(t, GgmlDType::Q8_0)?, mode)
                 .map(|m| m.with_sum_scale(ACT_SUM_SCALE))
         };
+        let premix = match dev {
+            Device::Cuda(cuda) if mode.is_int8() => {
+                premix::ensure_scratch(cuda)?;
+                premix::fits(w.hc, hc_dim / w.hc, down_rows, gate_cols)?
+            }
+            _ => false,
+        };
         Ok(Self {
             norm: w.norm.clone(),
             down: quantize(&down)?,
@@ -101,6 +112,7 @@ impl HcWeightsKo {
             gate_cols,
             inject_col,
             mode,
+            premix,
         })
     }
 
@@ -170,17 +182,29 @@ impl HcProjectQ8 for HcWeightsKo {
         // Quantizes under `up`'s Σx convention, which is the module's (`sum_scale`).
         self.up.forward_silu_f32(proj, gate_cols)
     }
+
+    fn premix_weights(&self) -> Option<PremixWeights<'_>> {
+        self.premix.then_some(PremixWeights {
+            down: &self.down,
+            up: &self.up,
+        })
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::models::gpu_test_lock::gpu_serial as gpu_guard;
     use crate::models::qwen4exp::hyper::hc_mix;
     use candle::quantized::cuda::Q8a128Data;
     use candle::{CudaDevice, Device};
 
-    fn lcg(shape: &[usize], seed: u64, scale: f32, dev: &Device) -> Tensor {
+    pub(in crate::models::qwen4exp::hyper) fn lcg(
+        shape: &[usize],
+        seed: u64,
+        scale: f32,
+        dev: &Device,
+    ) -> Tensor {
         let n: usize = shape.iter().product();
         let mut s = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
         let v: Vec<f32> = (0..n)
@@ -247,7 +271,10 @@ mod tests {
     /// the 4-byte `{scale, Σx}` half2 at the head of its 16-byte ds slot (blocks.cuh,
     /// `q8a1024_qs_off`/`q8a1024_ds_off`). The rest of each slot and the last
     /// block's unused tiles are never written, so they are not compared.
-    fn tile_bytes(op: &Q8a128Operand<'_>, dev: &CudaDevice) -> Vec<u8> {
+    pub(in crate::models::qwen4exp::hyper) fn tile_bytes(
+        op: &Q8a128Operand<'_>,
+        dev: &CudaDevice,
+    ) -> Vec<u8> {
         const BLK: usize = 1152;
         const META: usize = 1024;
         let raw = match &op.data {
@@ -268,7 +295,11 @@ mod tests {
 
     /// `got == want` over [`tile_bytes`] output, naming the first tile that differs
     /// and whether it is the int8 values or the `{scale, Σx}` header.
-    fn assert_same_tiles(got: &[u8], want: &[u8], what: &str) {
+    pub(in crate::models::qwen4exp::hyper) fn assert_same_tiles(
+        got: &[u8],
+        want: &[u8],
+        what: &str,
+    ) {
         assert_eq!(got.len(), want.len(), "{what}: tile count");
         if let Some(i) = got.iter().zip(want).position(|(a, b)| a != b) {
             let (tile, at) = (i / 132, i % 132);

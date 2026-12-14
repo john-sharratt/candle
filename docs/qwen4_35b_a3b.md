@@ -195,6 +195,76 @@ looks both up by it.
   its own `TOKEN_COST` (0.19). One card is swept; every card reads its row until
   another's is recorded beside it.
 
+### 8. The hyper-connection pre-mix at decode width, in one launch
+
+Every block runs two pre-mixes (attention and FFN), and the head runs one more:
+81 a step. Each is the grouped norm, the stacked low-rank `down` (Q8_KO
+[288, 8192]), the SiLU'd `up` (Q8_KO [8192, 256]) and the stream collapse.
+The separate chain is four launches. Each launch boundary is a grid-wide
+dependency, and at decode width the chain cost ~40 µs a module against 4.6 MB
+of weights the 3090 streams in ~5.5 µs. With the weights already folded at
+load (the KO twins, the folded gate), the remaining cost was the dependency
+chain itself, so the fix is a kernel, not a repack.
+
+`hc_premix.cuh` (driven from `qwen4exp/hyper/premix.rs`) runs the four as
+phases of one cooperative grid, joined by counters in global memory. There are
+36 DOWN blocks (an 8-row tile of `down` each) and 32 UP blocks (64 mix columns
+each), 68 blocks on 82 SMs, one block an SM. The UP blocks run the norm first.
+At few rows each norm row is replicated over up to four half-blocks, so its
+serial quantize is split. The DOWN blocks then fold their K tiles, and the UP
+blocks quantize `silu(proj)`, run the gate MMAs and collapse the streams. The
+output is the chain's bit for bit: the same reduction tree, the same per-tile
+fold order, the same quantizer. `the_fused_premix_is_the_chain_bit_for_bit`
+pins it. `hc_mix` takes the fused launch for 1–16 rows whenever `fits`
+approves the geometry on the device at module build, and runs the chain
+otherwise.
+
+What the micro-harness (`gr_hyper_bench premix [iters] [widths]`,
+`hyper/bench_premix.rs`) found, on the RTX 3090:
+
+- **Weights straight into MMA registers.** The Q8_KO k1024 chunk is lane-major,
+  so a lane's B fragments and row scales are three plain loads. No weight byte
+  goes through shared memory.
+- **LDG, not cp.async.** An SM keeps about half as many cp.async bytes in flight
+  as LDG.128 bytes: ~7 GB/s an SM against ~12. A DOWN block's 67 KB share
+  landed in ~9–10 µs by cp.async and ~5.5 µs by LDG. `prefetch.global.L2` made
+  it slower.
+- **Order the DRAM queue by the critical path.** The DOWN weights go out at
+  entry. The UP weights go out after the UP blocks' norm work, because issued
+  at entry they delay the norm's loads and the down weights, which the critical
+  path waits on.
+- **Load the latency-bound parts ahead.** The activation fragments of a whole
+  batch run ahead of the down MMAs. The mix's `x` and gain are loaded before
+  the wait on `down`. Every SiLU tile of a warp is requested before the first
+  is quantized.
+
+| rows | chain µs | fused µs | speedup |
+|---:|---:|---:|---:|
+| 1 | 40.6 | 19.2 | 2.12× |
+| 2 | 42.4 | 20.0 | 2.12× |
+| 4 | 43.6 | 21.1 | 2.07× |
+| 8 | 42.2 | 25.4 | 1.66× |
+| 12 | 51.1 | 30.9 | 1.65× |
+| 16 | 54.3 | 34.3 | 1.58× |
+
+Plain decode (`tests_profile::profile_plain_decode_device` without profiling,
+StoryRewrite, warm-up row excluded, 3090), against the chain:
+
+| config | chain: step / t/s | fused: step / t/s |
+|---|---|---|
+| BF16 ×1 | 10.2 ms / 98.3 | 9.4 ms / 106.4 |
+| BF16 ×8 | 16.0 ms / 497.8 | 15.2 ms / 524.7 |
+| C5 ×8 | 15.8 ms / 502.0 | 15.2 ms / 521.9 |
+
+At one row the remaining ~19 µs is the dependency chain, not bandwidth. The
+norm takes ~4 µs. The down loop and its store take ~3–4 µs once the norm
+lands. The up tail (SiLU-quantize, gate MMAs, mix and emit) takes ~5 µs. The
+counter hops between them account for the rest. These figures come from
+`clock64` stamps in the kernel, because Nsight Compute needs GPU
+performance-counter access (`ERR_NVGPUCTRPERM` without it: "allow access to the
+GPU performance counters to all users" in the NVIDIA control panel, or an
+elevated run).
+
 ## Build & test
 
 On **WhiteWorld, off-cluster** (it is `npcd`'s machine): `/stop/motherd`, run a
