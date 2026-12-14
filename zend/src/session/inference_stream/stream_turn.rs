@@ -11,6 +11,9 @@
 //! so the client can render it as a card.
 
 use super::*;
+use crate::calibrate::experience::placed_read;
+use candle_conversation::projection::mark_tool_call;
+use serde_json::Value;
 
 // The submit parameter list, threaded from the HTTP handler through
 // `submit`/`submit_with_sampling` to here. Bundling it into a request struct is
@@ -613,7 +616,18 @@ pub(in super::super) fn run_inference_stream(
                 tracing::warn!(conv_id = %conv_id, "clearing the withheld files panicked: {e}");
             }
         }
+        // A calibration run's question leads with the section it was drafted
+        // from (`docs/calibration_experience.md` §2), set once the question's
+        // withheld files are cleared, before its first reading.
+        if let Some(run) = start.run.filter(|_| start_iteration == 0) {
+            state.engine.files_lead(timeline, run.lead);
+        }
         for iteration in start_iteration.. {
+            // A run stops at its prompt's round cap without a closing answer:
+            // the answer is never decoded.
+            if start.run.is_some_and(|r| iteration >= r.rounds) {
+                break;
+            }
             // The closing turn the cap gives runs below it ([`closes_at_cap`]);
             // a turn resumed at or past the cap ends here.
             if iteration >= MAX_TOOL_ROUNDS {
@@ -722,6 +736,8 @@ pub(in super::super) fn run_inference_stream(
             let triggers_ms = t_triggers.elapsed().as_millis() as u64;
             let options = candle_conversation::TurnOptions {
                 max_tokens,
+                // A run's turns end where the answer begins.
+                end_at_answer: start.run.is_some(),
                 sampling: Some(this_turn),
                 // Apply the caller's assistant prefill only on the first tool
                 // iteration — re-prefilling it on every chained iteration would
@@ -1111,7 +1127,7 @@ pub(in super::super) fn run_inference_stream(
                 );
             }
 
-            let resp = match done_resp {
+            let mut resp = match done_resp {
                 Some(r) => r,
                 None => {
                     if turn_error.is_none() {
@@ -1203,6 +1219,34 @@ pub(in super::super) fn run_inference_stream(
             // wherever the error landed, and a call in it was never finished.
             let is_final =
                 round.is_empty() || force_hires.is_some() || closing || turn_error.is_some();
+            // A calibration run answers its reads of knowledge-base files by
+            // placement (`calibrate::experience::placement`), decided here from
+            // the calls alone: the next round's projection seats the sections,
+            // this turn's experience records count them used, and the turn's
+            // last record is its call's.
+            let mut placed: Vec<(usize, Value)> = Vec::new();
+            if start.run.is_some() && !is_final {
+                let conversation = state.engine.conversation();
+                let schema = state.refresh_builder.schema();
+                for (i, step) in round.iter().enumerate() {
+                    let tool_round::Step::Run(call) = step else {
+                        continue;
+                    };
+                    let Some(read) =
+                        placed_read(&conversation, schema, &cs.files, &state.workspace, call)
+                    else {
+                        continue;
+                    };
+                    state.engine.files_promote(timeline, &read.sections);
+                    for &(section, _, _) in &read.sections {
+                        for record in resp.stats.experience.iter_mut() {
+                            record.mark_used(section);
+                        }
+                    }
+                    placed.push((i, read.response));
+                }
+                mark_tool_call(&mut resp.stats.experience);
+            }
             // A call the turn stopped writing has no `</tool_call>` in the
             // stream, and the GUI reads everything after an unclosed opener —
             // the rounds that follow included — as that call's JSON. Close it
@@ -1449,6 +1493,8 @@ pub(in super::super) fn run_inference_stream(
                     tokens: Vec::new(),
                 })));
             });
+            // A run's placed reads are answered by their placement, not run.
+            let round = tool_round::with_placed(round, std::mem::take(&mut placed));
             let ran = tokio::task::spawn_blocking(move || {
                 run_watch::watching(watch, || tool_round::run(&ctx, round))
             })
@@ -1475,19 +1521,25 @@ pub(in super::super) fn run_inference_stream(
                     crate::ingest_worker::request(wake);
                 }
             }
-            withhold_read_files(&state, timeline, &cs.files, &results).await;
+            // A run's reads of the knowledge base were placed, so none is
+            // withheld; and a run teaches nothing from its reads.
+            if start.run.is_none() {
+                withhold_read_files(&state, timeline, &cs.files, &results).await;
+            }
             let guidance_reads = drawn_reads(&state, &results);
             guidance_tally.place(placed_guidance(&state, timeline));
             for read in &guidance_reads {
                 guidance_tally.read(read.path());
             }
-            calibrate_guidance_reads(
-                &state,
-                &cs.files,
-                guidance_reads,
-                &original_user_message,
-                &resp.answer,
-            );
+            if start.run.is_none() {
+                calibrate_guidance_reads(
+                    &state,
+                    &cs.files,
+                    guidance_reads,
+                    &original_user_message,
+                    &resp.answer,
+                );
+            }
             cs.seen.note(&results);
             let now_out = unavailable(&state.tool_host.availability_facts(), &offered);
             announce_returned(&mut results, &withheld, &now_out);

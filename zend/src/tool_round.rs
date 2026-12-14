@@ -23,6 +23,7 @@
 //! summarise other files. The scanners read [`scan_text`] instead, in which a
 //! quoted tag can no longer be matched.
 
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use candle_conversation::stencil::element_close::{value_end, Follows, PARAM_CLOSE, PARAM_TAG};
@@ -58,6 +59,10 @@ pub enum Step {
     /// A call a resumed turn does not run again, since doing so could repeat
     /// an effect that already happened; this is its result, saying so.
     Withheld(ToolResult),
+    /// A calibration run's read of a knowledge-base file, answered by placing
+    /// its sections (`calibrate::experience::placement`); this is its one-line
+    /// result, saying where they are.
+    Placed(ToolResult),
 }
 
 impl Step {
@@ -65,7 +70,9 @@ impl Step {
     pub fn name(&self) -> &str {
         match self {
             Step::Run(call) => &call.name,
-            Step::Refuse(result) | Step::Withheld(result) => &result.call.name,
+            Step::Refuse(result) | Step::Withheld(result) | Step::Placed(result) => {
+                &result.call.name
+            }
         }
     }
 }
@@ -257,7 +264,7 @@ pub fn without_tools(steps: Vec<Step>) -> Vec<Step> {
         .map(|step| {
             let call = match step {
                 Step::Run(call) => call,
-                Step::Refuse(result) | Step::Withheld(result) => result.call,
+                Step::Refuse(result) | Step::Withheld(result) | Step::Placed(result) => result.call,
             };
             Step::Refuse(ToolResult {
                 response: no_tools(&call.name),
@@ -306,9 +313,26 @@ pub fn run(ctx: &ToolContext, steps: Vec<Step>) -> Vec<ToolResult> {
                 tracing::info!(tool = %result.call.name, "resumed turn: call not re-issued");
                 out.push(result);
             }
+            // A run's read the next projection places instead.
+            Step::Placed(result) => out.push(result),
         }
     }
     out
+}
+
+/// `steps` with the calls at `placed` — each an index into `steps` and the
+/// result a placement answers it with — answered by those results instead of
+/// run.
+pub fn with_placed(steps: Vec<Step>, placed: Vec<(usize, Value)>) -> Vec<Step> {
+    let mut placed: HashMap<usize, Value> = placed.into_iter().collect();
+    steps
+        .into_iter()
+        .enumerate()
+        .map(|(i, step)| match (step, placed.remove(&i)) {
+            (Step::Run(call), Some(response)) => Step::Placed(ToolResult { call, response }),
+            (step, _) => step,
+        })
+        .collect()
 }
 
 /// Every `<tool_call>` block in `answer` that does not parse as a call: its
@@ -469,7 +493,37 @@ mod tests {
             Step::Refuse(r) => r.response["error"].as_str().unwrap(),
             Step::Run(c) => panic!("{} was planned to run", c.name),
             Step::Withheld(r) => panic!("{} was withheld from a resumed turn", r.call.name),
+            Step::Placed(r) => panic!("{} was placed", r.call.name),
         }
+    }
+
+    /// **A placed call is answered by its placement and nothing else is**:
+    /// the read at index 1 carries the placement's line, the calls around it
+    /// still run.
+    #[test]
+    fn a_placed_call_is_answered_by_its_placement() {
+        let call = |name: &str| ToolCall {
+            name: name.into(),
+            arguments: json!({}),
+        };
+        let steps = vec![
+            Step::Run(call("datetime")),
+            Step::Run(call("file_read")),
+            Step::Run(call("file_read")),
+        ];
+        let out = with_placed(
+            steps,
+            vec![(1, json!("`candle/a.rs` is in the knowledge base above."))],
+        );
+        assert_eq!(out[0], Step::Run(call("datetime")));
+        assert_eq!(
+            out[1],
+            Step::Placed(ToolResult {
+                call: call("file_read"),
+                response: json!("`candle/a.rs` is in the knowledge base above."),
+            })
+        );
+        assert_eq!(out[2], Step::Run(call("file_read")));
     }
 
     /// **A turn with no tools runs none of its calls**: a readable call and an
