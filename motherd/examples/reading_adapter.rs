@@ -18,12 +18,15 @@
 //! Writes `adapter.safetensors` — `layers.{l}.heads.{h}.lora_A` (`r × d`) and
 //! `lora_B` (`d × r`), F32, `v' = v + B·(A·v)` — and `report.json` to `--out`.
 //! Nothing is written to the substrate: it is opened read-only and every turn
-//! lives in RAM. The model takes the whole card, so stop the daemon first:
+//! lives in RAM; the repositories are read from the substrate, as the daemon
+//! reads them. The model takes the whole card, so stop the daemon first. On
+//! WhiteWorld, whose zend works in `D:\prog` and whose npcd keeps its data in
+//! `D:\prog\npcd-data`:
 //! ```sh
 //! cargo run -p motherd --example reading_adapter -- --pairs 200 --held-out 40 \
-//!   --out D:\adapter npcd --data D:\prog\npcd-data --mind C:\prog\mind
+//!   --out D:\reading_adapter\run1 zend --workspace D:\prog
 //! cargo run -p motherd --example reading_adapter -- --pairs 200 --held-out 40 \
-//!   --out D:\adapter zend --workspace D:\prog
+//!   --out D:\reading_adapter\run1 npcd --data D:\prog\npcd-data --mind C:\prog\mind
 //! ```
 
 use std::path::{Path, PathBuf};
@@ -43,6 +46,7 @@ use tracing_subscriber::EnvFilter;
 use zend::config::DaemonConfig;
 use zend::session::sealed_fresh::{Layout, Recurrent, Reseal, SealedFreshReq, Source};
 use zend::session::ZendSession;
+use zend::substrate_git::open_workspace;
 use zend::types::ToolMode;
 
 #[derive(Parser)]
@@ -76,8 +80,9 @@ struct Args {
 enum Tenant {
     /// zend's knowledge base, under its calibration questions.
     Zend {
-        /// The workspace holding `workspace.yaml`, its repositories and
-        /// `substrate/`.
+        /// zend's working directory, as its daemon's `working_dir`: the folder
+        /// holding `workspace.yaml` and `substrate/`, its repositories read
+        /// from the substrate.
         #[arg(long)]
         workspace: PathBuf,
         /// The most tokens of other files placed beside a question's own file.
@@ -157,10 +162,12 @@ fn zend(
     }
     let rt = tokio::runtime::Runtime::new()?;
     let _entered = rt.enter();
+    // Every repository read from the substrate, as the daemon reads them
+    // (`docs/substrate_git.md` §7): a member keeps no checkout beside it.
     let config = DaemonConfig {
         disabled_layers: disable_layer.iter().cloned().collect(),
         read_only_substrate: true,
-        ..DaemonConfig::new(zend::workspace::open(workspace)?)
+        ..DaemonConfig::new(open_workspace(workspace)?)
     };
     let session = Arc::new(ZendSession::new(config));
     session.start_loading();
