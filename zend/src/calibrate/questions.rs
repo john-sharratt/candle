@@ -1,28 +1,55 @@
 //! The questions in a unit's answer to its calibration prompt.
 //!
 //! Asked for one question per line, a model still numbers them, bullets them,
-//! labels them, quotes them, or opens with a sentence of its own. Each line
-//! is taken for what it says: its list marker and label dropped, kept only if
-//! it is a question, and kept once.
+//! labels them, quotes them, opens with a sentence of its own, or runs several
+//! questions together on one line. Each line is taken for what it says: its
+//! list marker and label dropped, split after every question mark that ends a
+//! sentence, each piece kept only if it is a question, and kept once.
 
 /// Up to `n` distinct questions in `answer`, in the order written.
 pub fn questions(answer: &str, n: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     for line in answer.lines() {
-        if out.len() == n {
-            break;
+        for q in asked(unmarked(line)) {
+            if out.len() == n {
+                return out;
+            }
+            if !q.ends_with('?') || q.split_whitespace().count() < 3 {
+                continue;
+            }
+            let key = q.to_lowercase();
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            out.push(q.to_string());
         }
-        let q = unmarked(line);
-        if !q.ends_with('?') || q.split_whitespace().count() < 3 {
-            continue;
+    }
+    out
+}
+
+/// `line` cut after every question mark followed by whitespace, outside
+/// backticks: the questions a line runs together, each trimmed. A `?` inside
+/// code (`` `x?` ``) or ending the line is no cut.
+fn asked(line: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut in_code = false;
+    let mut chars = line.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        match c {
+            '`' => in_code = !in_code,
+            '?' if !in_code && chars.peek().is_some_and(|(_, n)| n.is_whitespace()) => {
+                out.push(line[start..=i].trim());
+                start = i + 1;
+            }
+            _ => {}
         }
-        let key = q.to_lowercase();
-        if seen.contains(&key) {
-            continue;
-        }
-        seen.push(key);
-        out.push(q.to_string());
+    }
+    let rest = line[start..].trim();
+    if !rest.is_empty() {
+        out.push(rest);
     }
     out
 }
@@ -80,6 +107,27 @@ mod tests {
                 "What is the probe window?",
                 "How is a file read?",
             ]
+        );
+    }
+
+    /// **Questions run together on one line are each a question**, as Qwen4's
+    /// drafts write them; a `?` inside backticks is not a cut, and a line's
+    /// trailing statement is left out.
+    #[test]
+    fn questions_run_together_on_a_line_are_split() {
+        let answer = "What does `MOVED_BY` measure? Where is `TurnedOff` defined? \
+            What does `parse()?` return here? That is all.";
+        assert_eq!(
+            questions(answer, 16),
+            vec![
+                "What does `MOVED_BY` measure?",
+                "Where is `TurnedOff` defined?",
+                "What does `parse()?` return here?",
+            ]
+        );
+        assert_eq!(
+            questions("1. What is the probe for? Where does it run?", 1),
+            vec!["What is the probe for?"]
         );
     }
 
