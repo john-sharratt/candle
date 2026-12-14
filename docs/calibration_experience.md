@@ -248,9 +248,8 @@ question (§6).
 | `contract` (new, replaces `assumptions`) | A format, size, layout, tag or convention the file shares with code it never calls (another language, another crate, an unrelated writer), described without naming it: which side keeps it in step, and what each side calls it. | code ≤6; kernels ≤6 | 10 |
 | `calls` (widened) | Unchanged in shape: what the file uses from elsewhere, and which files call or use it. | code: 1 per 600 tokens, ≤12 (from 1 per 1,000, ≤8) | 10 |
 
-To make room, the code profile's `definitions` goes to ≤12 and `uses` to ≤8. The code profile
-then holds definitions 12, uses 8, calls 12, messages 4, contract 6, identify 10, sequence 6 and
-purpose 6: 64 in all. The documents' `implements` widens to 1 per 600 tokens, ≤16; the other
+The code profile's budgets for these, and for everything else it asks, are set together in
+§5.2, within the 64 a calibration holds. The documents' `implements` widens to 1 per 600 tokens, ≤16; the other
 document prompts stand.
 
 A changed profile owes a new calibration to its own units alone (`calibrate::spec::marker`).
@@ -260,6 +259,83 @@ done in the same pass as the code sections' runs (§5, step 4).
 **Checked against real use first.** Before these prompts are deployed, the genres are counted in
 live Zen Code questions from readers other than the battery's identity, by the same
 classification. A genre that real questions do not ask is not added.
+
+### 5.2 The genre audit
+
+Every genre of question a developer asks about a codebase, worked out from what a question can
+be about and how it refers to it, not from any test set. Each genre is set against the prompts
+that ask it today, with §5.1's added. A question can be about:
+- a **thing** (a function, type, constant, setting, term);
+- a **relation** between things;
+- a **process** over time;
+- a **property** (a value, a cost, a guarantee);
+- a **reason**;
+- a **task** the reader wants to do.
+
+It refers to its subject either **by name** or **by description**. Calibration has asked almost
+only by name; every genre below is asked both ways where the subject has a name.
+
+| # | Genre | Example shape (invented names) | Asked today by | Status |
+|---|---|---|---|---|
+| 1 | Identity | "what does `pack_rows` return?" | `definitions`, `settings`, `concepts` | covered |
+| 2 | Reverse identity | "which function turns a header into a row count?" | `identify` (§5.1) | added |
+| 3 | Location | "where is `pack_rows` defined?" | `definitions` | covered |
+| 4 | Callers and users | "what calls `pack_rows`?" | `uses`, `calls` (widened) | covered |
+| 5 | Dependencies | "what does `pack_rows` rely on?" | `uses` | covered |
+| 6 | Process across files | "when a batch is flushed, which step writes it and what wakes next?" | `sequence` (§5.1) | added |
+| 7 | Shared conventions | "which other code must agree with this file's record layout?" | `contract` (§5.1) | added |
+| 8 | Lifecycle and state | "what states can a slot be in, and what moves it from held to free?" | none | **gap** |
+| 9 | Failure paths | "what happens when the queue is full or a read times out?" | `messages` asks only from an exact message text | **gap** |
+| 10 | Concurrency and ownership | "which thread runs the flush, and what guards the shared table?" | none | **gap** |
+| 11 | Decision rules | "how does it choose which entry to evict?" | none | **gap** |
+| 12 | Limits and values | "how many rows can a batch hold, and what bounds it?" | `definitions` in passing | **gap** |
+| 13 | Extension | "where would a new record kind be added, and what else must change?" | docs' `concepts` ("how to carry it out") only | **gap** (code) |
+| 14 | Symptom to cause | "if a flush leaves rows missing, where in here could that start?" | none | **gap** |
+| 15 | Contrast | "what is the difference between `pack_rows` and `pack_rows_into`?" | none | **gap** |
+| 16 | Enumeration | "which kinds of record does this handle, all of them?" | none | **gap** |
+| 17 | Entry point | "which route or command ends up here?" | partly `sequence` | covered by `sequence`, from the outside trigger |
+| 18 | Tested by, asked from the code | "which tests cover `pack_rows`?" | `tests` profile, from the test's side only | **gap** (code side) |
+| 19 | Cost | "what dominates the time or memory of a flush?" | kernels' `kernels` in passing | **gap** |
+| 20 | Rationale | "why is it built this way?" | `purpose`, docs' `architecture` | covered |
+| 21 | Data shape and units | "what units and shape does the offset field carry?" | `definitions` (fields) | covered |
+| 22 | Access and scope | "who may call this, and what is checked first?" | none | folded into 9 and 10 |
+
+**Not asked, on purpose:**
+- **History** ("when did this change, and why"): a section's text holds no history.
+- **Opinion** ("is this well written"): no section answers it.
+- **Hypotheticals past the file** ("if this were rewritten, which file would…"): the docs profile
+  already forbids them, because drafts invent the answer.
+- **Counts over the whole repository** ("how many files use X"): no section answers them.
+
+**The added prompts.** Most of the gaps are asked only as far as the file shows them: `min: 0`,
+and "write none if it shows none". Rare genres then cost nothing where they do not apply. The
+per-file genres are asked once, of the file as a whole.
+
+| Prompt | Genres | Per | Profiles and budget | Rounds |
+|---|---|---|---|---|
+| `lifecycle` | 8 | section | code ≤3 | 10 |
+| `failure` | 9, with 22's checks | section | code ≤3, config ≤3 (a value missing or wrong), scripts ≤2 | 10 |
+| `concurrency` | 10, with 22's guards | section | code ≤2 | 10 |
+| `decisions` | 11, 12 | section | code ≤3, kernels ≤2 (tiling and launch shape) | 6 |
+| `extend` | 13, 16 | file | code ≤3, kernels ≤2, config ≤2 | 10 |
+| `diagnose` | 14, 19 | file | code ≤2, kernels ≤3 (wrong numbers, slow launches) | 10 |
+| `contrast` | 15 | file | code ≤2, docs ≤2 (two rules or terms) | 6 |
+| `tested` | 18 | file | code ≤2 | 10 |
+
+**The code profile within the 64.** With §5.1 and these, the code profile's caps become:
+
+| Kind | Prompts | Total |
+|---|---|---:|
+| Per section | definitions 8, identify 7, uses 5, calls 9, contract 4, sequence 4, messages 2, lifecycle 3, failure 3, concurrency 2, decisions 3 | 50 |
+| Per file | purpose 3, extend 3, diagnose 2, contrast 2, tested 2 | 12 |
+| Spare | | 2 |
+
+These are maxima: a section that shows no lifecycle, lock or failure path writes none of those
+questions, so the usual set stays near today's size and spreads across more genres.
+
+**Checked like §5.1.** Each genre is counted in live Zen Code questions, by the same
+classification, before its prompt is deployed. A genre real questions do not ask is not added,
+and its budget goes back to the genres they do.
 
 ## 6. Guards
 
@@ -273,14 +349,9 @@ classification. A genre that real questions do not ask is not added.
    Those passages move to their runs' notes under `docs/results/`. A check in
    `zend/examples/dependency_battery` lists every ingested path holding a battery question id,
    its wording or its expected answers, and fails the run on any hit.
-2. **Calibration prompts carry no answer.** The prompts in `zend/src/prompts/projection.yaml`
-   are themselves ingested, and drafting copies their examples. Their examples use invented
-   names, never this repository's identifiers. Their comments cite measurements by aggregate
-   only, never by a battery question. The prompts' current examples and comments are rewritten
-   to this rule, and the check above covers `projection.yaml`.
-3. **The prompt edit seals nothing.** `cargo test -p zend --features cuda --test seal_prefix`
+2. **The prompt edit seals nothing.** `cargo test -p zend --features cuda --test seal_prefix`
    passes before any `projection.yaml` deploy.
-4. **The battery teaches nothing.** Its conversations are tombstoned after every run (`sweep`) and
+3. **The battery teaches nothing.** Its conversations are tombstoned after every run (`sweep`) and
    never write records. Calibration runs use their own identity and are never a live reader's
    history.
 
