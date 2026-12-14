@@ -1,6 +1,7 @@
 # The reading adapter: a LoRA on o_proj that reads sealed K/V as fresh
 
-**Status:** design, 2026-12-14. Nothing here is built. It answers the reading gap of
+**Status:** design, 2026-12-14. Nothing here is built. §3.3's gate is per chunk of K/V:
+the adapter corrects only what attention read from placed sections. It answers the reading gap of
 `docs/placed_section_layout.md` §6 from the model's side, and leaves ingest and placement
 as they are.
 
@@ -79,10 +80,12 @@ What carries over:
 
 ### 3.1 Where: o_proj of the attention layers, on the reader
 
-The shifted K/V enters the reader only at the attention layers: Flash-Next's 12, model
-layers 3, 7, … 47 (KV layer *k* is model layer 4*k* + 3), plus the draft head's. The 36
+The shifted K/V enters the reader only at the attention layers. zend and npcd run
+Qwen4-35B-A3B (`Model::Qwen4_35B_A3B_StyleTune`, 40 blocks at hidden 2048): one attention
+layer in four, as its config's `layer_kinds` names them, plus the draft head's. The
 DeltaNet layers between them read nothing from storage; they carry what attention wrote
-into the residual stream.
+into the residual stream. Nothing here names a layer by number: the adapter's layers are
+whichever attention layers the fit selects, read from the loaded config.
 
 **The adapter is a LoRA on o_proj of the attention layers the patching run selects (§4),
 applied to reader tokens only.** o_proj is where the attended V enters the residual
@@ -127,15 +130,45 @@ A, B a rank-*r* BF16 pair per adapted layer.
 A retrained o_proj is considered only if the LoRA plateaus short of the fresh read at
 every rank, and it would still need W kept for the seal path.
 
-### 3.3 Which tokens
+### 3.3 Which K/V: a flag per chunk
 
-The delta applies to **reader rows**: a conversation's prefill and decode, calibration
-drafts and runs, everything that reads placed sections. It does not apply to **seal
-rows**: ingest's member seals, a section's reseal, the creation walk's system sections.
-Both kinds can share a wave, so the choice is per row: the wave carries a per-row flag
-table beside its other descriptor tables (`AGENTS.md` invariant 2b), and the adapter's two
-GEMMs run over the whole wave with the delta masked on seal rows, in the o_proj epilogue.
-One launch for all rows, no host branch (invariants 4 and 5).
+**The delta reads only what attention took from placed sections.** A row's attention
+output is a sum over the K/V it attends, `x = g ⊙ Σⱼ aⱼ·vⱼ` per head (`g` the sigmoid
+output gate). Split by where each chunk came from:
+
+`x = x_placed + x_live`, `x_placed = g ⊙ Σ_{j ∈ placed} aⱼ·vⱼ`
+
+with the same softmax weights `aⱼ` in both halves. The adapter is
+
+`y = W·x + B·(A·x_placed)`.
+
+A chunk is **placed** when its K/V was spliced in from a sealed section — a knowledge-base
+member, a tool or system section the projection places. Everything else is live: the
+prompt's glue, the conversation's own turns, the reader's own rows. So:
+
+- a row that attends no placed chunk gets exactly `W·x`, whatever sequence it is in;
+- a prompt with nothing placed is the base model, bit for bit;
+- the adapter can stay installed for every conversation, because what it corrects is
+  selected by the K/V it reads, not by which rows are asked for.
+
+**The flag is the chunk's.** Every paged attention kernel already reads a 16-byte
+`ChunkMeta` per block (`candle-kernels/src/arena_table.cuh`,
+`candle-nn/src/kv_cache/chunked/types/chunk_meta.rs`), two words of it reserved padding.
+Bit 0 of `_pad0` becomes `PLACED`. It is set where a section's chunks are spliced into a
+slot and nowhere else, so it costs no table, no upload and no host branch (`AGENTS.md`
+invariants 2b, 4 and 5). Sections already lie in whole chunks of their own, each ending in
+its own partial chunk, so a chunk is never half placed.
+
+**The kernels emit `x_placed` beside `x`.** The online softmax keeps one running max and
+one denominator; a second accumulator adds `aⱼ·vⱼ` only on `PLACED` chunks and is
+normalised by the same denominator. The second output is written only when an adapter or
+a capture asks for it; with neither, the kernels run as they do today.
+
+**Seal slots run base.** Ingest seals a member behind its lead and the file's earlier
+sections, which are placed chunks, so the delta would fire there and stored K/V would
+depend on the adapter. A seal slot — a member seal, a reseal, the creation walk's system
+sections — has the adapter off for the whole slot. The stored corpus stays what the base
+model writes, and refitting never orphans it.
 
 The draft head's attention layer keeps its base o_proj. It proposes tokens; the main
 model's acceptance decides what is emitted. If acceptance falls on placed content, it gets
@@ -165,25 +198,28 @@ damage.
 ## 5. Fitting: closed form, no backpropagation
 
 A LoRA on o_proj is linear in its input. At an adapted layer, with `x_s` the o_proj input
-(the attention's gated head outputs) in the sealed run and `x_f` the same position's in
-the fresh run, the delta that makes the sealed output the fresh one is
+(the attention's gated head outputs) in the sealed run, `p_s` its placed part (§3.3), and
+`x_f` the same position's input in the fresh run, the delta that makes the sealed output
+the fresh one is
 
-`B·A·x_s ≈ W·(x_f − x_s)`.
+`B·A·p_s ≈ W·(x_f − x_s)`.
 
-That is reduced-rank linear regression: ridge regression of the right side on `x_s`, then
+That is reduced-rank linear regression: ridge regression of the right side on `p_s`, then
 the best rank-*r* approximation of the fitted map. It needs only forward passes, which is
 what this engine runs.
 
 - **Sufficient statistics, not rows.** Per adapted layer and fitting pass, accumulate
-  `XᵀX` and `XᵀΔ` over the reader rows of every pair (d × d each), never the rows
-  themselves.
+  `PᵀP` and `PᵀΔ` over the reader rows of every pair (d × d each), never the rows
+  themselves. Both `W·x` products come from the engine's own o_proj, so the quantized
+  weight is never read on the host.
 - **Matched rows by prefill.** Both runs prefill the same text, so every row is a matched
   position; nothing is decoded (§5.1).
 - **Layer by layer, in order.** Layer *l* is fitted with the layers before it already
   adapted, so its inputs are the ones it sees in production, not the fresh run's. Each fit
   is one more sealed pass over the reader rows; the fresh side is never run again.
-- **A no-op where nothing is sealed.** Rows from prompts read entirely fresh join the fit
-  with a target delta of 0, so the adapter learns to leave fresh K/V alone.
+- **A no-op where nothing is placed, by construction.** A row that attends no placed
+  chunk has `p_s = 0`, so the delta is 0 whatever the fit learns; no zero-target rows are
+  needed to teach it.
 - **The rank** is swept: the share of `W·(x_f − x_s)` explained on held-out pairs, at each
   rank, per layer.
 - **The quantization production uses.** Sealed runs read the K/V at the levels the card
@@ -275,10 +311,10 @@ confirms the result.
    a changed recipe that is not refitted is a silent regression, so the adapter is named
    with the model and the seal version it was fitted against, and refused on a mismatch.
 2. **The reader's Q signatures move.** Provenance compares a question's Q signatures
-   (L15, L43, L47 — reader rows, with the adapter) against sections' signatures taken at
-   the seal (base). The adapters at layers 3, 7 and 11 change the residual stream that L15's
-   Q is computed from. The selection probe measures placement with the adapter on and off;
-   if it moves, the phase-1 window's rows run base.
+   (reader rows, with the adapter) against sections' signatures taken at the seal (base).
+   An adapted layer below a signed layer changes the residual stream that layer's Q is
+   computed from, wherever the question attended a placed section. The selection probe
+   measures placement with the adapter on and off.
 3. **Judgment may form past o_proj.** If the o_proj fit closes the displacement and the
    misjudgment stays, the MLP after the adapted attention layers is next, with the
    distillation fallback of §5, since it is not linear.
@@ -306,17 +342,22 @@ confirms the result.
 
 ## 9. Build order
 
-1. Per-layer and K-or-V patching in the sealed-fresh harness, and the deviation map (§4).
-   Run on BlackWorld's failing cases; the result picks the layers.
-2. The projection generator and its captures: the draw of §5.1, the fresh pass keeping
-   `W·x_f` per adapted layer, the sealed pass accumulating per-layer sufficient
-   statistics; unit-tested against a direct regression on a small synthetic layer with
-   exact values.
-3. The closed-form, layer-ordered fit and the rank sweep.
-4. The adapter in the wave: the per-row reader flag, the fused epilogue, the refusal on a
-   model or seal-version mismatch; unit tests against an unfused reference on exact
-   values, and a seal-row test that stored K/V is bit-identical with the adapter loaded.
-5. The measures of §6, light battery first.
+1. The `PLACED` chunk flag: set where a section's chunks are spliced into a slot, carried
+   through fork, view carve, compaction and tier moves with the rest of `ChunkMeta`;
+   unit tests on the raw `ChunkMeta` bytes.
+2. The kernels' second accumulator: the paged decode and prefill attention kernels (the
+   QSA-selected paths included) emit `x_placed` beside `x` when asked; tests against a
+   host reference on exact values, and a test that a slot with no placed chunk gives
+   `x_placed = 0` and an unchanged `x`.
+3. The adapter in the wave: `y = W·x + B·(A·x_placed)` in qwen4exp's attention layers,
+   seal slots base, the refusal on a model or seal-version mismatch; a seal test that
+   stored K/V is bit-identical with the adapter installed.
+4. The capture and the fitting binary (`zend/examples/reading_adapter`): the draw of
+   §5.1 from a read-only substrate, the fresh pass keeping `W·x_f`, the layer-ordered
+   sealed passes accumulating `PᵀP` and `PᵀΔ`, the closed-form fit, the rank sweep and the
+   held-out test; the solver unit-tested against a direct regression on a small synthetic
+   layer with exact values.
+5. The patching run of §4 and the measures of §6, light battery first.
 
 ## Sources
 
