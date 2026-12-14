@@ -205,7 +205,7 @@ reader's scope. The battery's identity never does.
 | 1 | The run: forced top-1 inclusion; thinking sealed real; tool reads as placements; `rounds:` per prompt, and the prompt name in each calibration record; the records as projection events; the round driver; `DistillMode::ProvenanceOnly` keeping tokens | Each tested alone; a 20-section run end to end on a scratch substrate |
 | 2 | **Pilot:** the ~1,800 sections of the ~700 ingested document files, best question each, on BlackWorld | Cost per round; bytes per unfinished run; records kept per run; `used` share; rounds used per run |
 | 3 | Live proposals (§4) | The light battery |
-| 4 | The genre prompts (§5.1), checked against live questions; one pass recalibrating the code, kernel and document sections and running their questions | The light battery again |
+| 4 | The genre prompts and profiles (§5.1–§5.3), checked against live questions; one pass recalibrating every unit whose profile or prompts changed, and running their questions | The light battery again |
 
 The pilot needs no recalibration: it runs the questions already stored. Questions sealed before
 calibration records carried a prompt name have none, so every pilot run takes the cap of 10; the
@@ -336,6 +336,63 @@ questions, so the usual set stays near today's size and spreads across more genr
 **Checked like §5.1.** Each genre is counted in live Zen Code questions, by the same
 classification, before its prompt is deployed. A genre real questions do not ask is not added,
 and its budget goes back to the genres they do.
+
+### 5.3 Genres by file type
+
+A profile is chosen by path, the first whose rule matches. The knowledge base on BlackWorld
+(2026-12-14) shows several kinds of file asked another kind's questions:
+- **imported AI conversations** (954 files) are asked a design document's architecture questions;
+- **domain knowledge-base entries** (311) are asked what their implications are for modules that
+  rely on them;
+- **tool and API definitions** (170) are asked their fields, but never which definition does a
+  described thing;
+- **web pages and stylesheets** (115) fall to the generic profile, whose three prompts assume
+  code;
+- **world and map data** is asked a setting's value, never how its entries relate.
+
+Each kind gets a profile of its own, and the generic profile is widened for what is left.
+
+**The profiles, in match order.** "From §5.2" means the genres that table gives the profile.
+Patterns are illustrative; the schema holds the exact regexes.
+
+| Profile | Takes | Files today | Genres asked |
+|---|---|---:|---|
+| `manifest` | package and build manifests: today's list, plus `Dockerfile`, `Justfile`, `*.nix`, `BUILD`/`*.bazel`, `meson.build` | 83 | dependencies, dependents, purpose; **identify** (which package provides a described capability), **failure** (what breaks the build), **extend** (adding a dependency or feature) |
+| `tests` | test files, as today | 580 | verifies, covers, purpose; **identify** (a described behaviour → the test that proves it), **diagnose** (what a failing test there means) |
+| `kernels` | `.cu`, `.cuh`, `.metal`, `.wgsl`, plus shaders: `.glsl`, `.hlsl`, `.vert`, `.frag`, `.comp` | 481 | kernels, launches, purpose; from §5.1–§5.2: identify, contract, sequence, decisions, diagnose, extend |
+| `scripts` | shell and batch scripts, as today | 12 | commands, outputs, purpose; **identify** (which script does a described job), **sequence** (its steps in order), **failure** |
+| `conversation` (new) | imported conversations and transcripts: `journals/imports/`, `transcripts/` | 954 | **problem** (what was being solved), **decisions** (what was settled, over what), **attempts** (what was tried and why it failed), **identify** (a described problem → the fix or name it reached), **sequence** (how the work went), **contrast** (options weighed) |
+| `reference` (new) | domain knowledge entries: `kb/`, `knowledge/`, `cards/`, `wiki/`, `glossary` | 311 | **facts** (an entry's attributes), **identify** (a description → the entry), **relations** (between entries), **contrast**, **enumeration** (entries sharing a property), **purpose** (what the collection is for) |
+| `schema` (new) | definitions and schemas: `definitions/`, `*.proto`, `*.graphql`, `*.schema.json`, `openapi*`, `*.avsc` | 170 | **fields** (parameters, types, constraints, defaults), **identify** (which definition does a described thing), **readers** (what implements, serves or calls it), **failure** (what input is refused, and how), **contrast** (two similar definitions), **purpose** |
+| `web` (new) | markup, styles and page templates: `.html`, `.htm`, `.css`, `.scss`, `.sass`, `.less`, `.hbs`, `.j2`, `.ejs`, `.liquid` | 115 | **structure** (its elements, sections, ids), **styling** (selectors, variables, what they style), **identify** (a described element or style → its selector or id), **contract** (classes, ids and data attributes shared with scripts), **readers** (which script or route serves or binds it), **purpose** |
+| `code` | source: today's list, plus `.vue`, `.svelte`, `.scala`, `.dart`, `.ex`, `.exs`, `.erl`, `.hs`, `.ml`, `.fs`, `.r`, `.jl`, `.nim`, `.clj`, `.groovy`, `.pl`, `.pm` | 7,815 | §5.2's allocation |
+| `data` (new) | data files: `.csv`, `.tsv`, `.jsonl`, `.ndjson` anywhere; `.yaml`, `.json` and `.toml` under `maps/`, `data/`, `levels/`, `worlds/`, `assets/`, `content/`, `fixtures/` | ~40 | **entries** (what an entry holds), **identify** (which entry has a described property), **relations** (entries and files it refers to), **readers** (what loads it), **enumeration**, **extend** (adding an entry), **purpose** |
+| `config` | configuration, as today, after `schema` and `data` take theirs | ~200 | settings, readers, purpose; **identify** (which setting controls a described behaviour), **failure** (a value missing or wrong), **extend** (adding a setting) |
+| `docs` | prose, after `conversation` and `reference` take theirs | ~900 | concepts, implements, architecture; **identify** (a described rule or term → its name), **contrast** (two rules or terms) |
+| default | everything else | — | below |
+
+The journals and guides the drawing groups take keep the guidance prompt (`calibrate.guidance`)
+whatever their type; they are not in these counts.
+
+**The generic profile.** Every genre in it is asked of any file, without assuming the file is
+code, and each is written fewer or none where the file shows none:
+
+| Prompt | Asks | Per | Budget |
+|---|---|---|---|
+| `definitions` | what a name, term, key or element the file holds is or does | section | 1 per 600 tokens, ≤10 |
+| `identify` | a thing in the file described by its role, its name asked for | section | ≤8 |
+| `structure` | what parts the file has, how they are arranged, what each holds | section | ≤6 |
+| `relations` | what reads, loads, serves or refers to this file, and what it refers to | section | ≤8 |
+| `failure` | what breaks or changes when part of it is missing or wrong | section | ≤4 |
+| `contrast` | the difference between two similar things it holds | file | ≤3 |
+| `extend` | how another entry, part or case of the kind it holds is added | file | ≤3 |
+| `purpose` | what it is for, and when someone reads or changes it | file | ≤4 |
+
+That makes 46, from today's three prompts and 36. Every new profile's caps stay within 64.
+
+Moving a file to a new profile changes its calibration marker, so these files are recalibrated
+in the same pass as §5.1's code profile (§5, step 4). The genre check against live questions
+(§5.1) covers the new profiles' genres as well.
 
 ## 6. Guards
 
