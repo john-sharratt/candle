@@ -13,20 +13,31 @@
 //! experts, choosing between the modes changes nothing at all — and the way to
 //! know is to read the file rather than its filename.
 //!
+//! `--prefix=<p>` also lists every tensor whose name starts with `p`, one line
+//! each with its dtype and shape — `--prefix=blk.40.` reads one block, such as
+//! a draft head, out of a file whose totals are dominated by the trunk.
+//!
 //! Usage:
 //!   cargo run -p candle-transformers --example gguf_dtypes \
-//!       --features cuda --release -- <path-to.gguf> [more.gguf ...]
+//!       --features cuda --release -- [--prefix=<p>] <path-to.gguf> [more.gguf ...]
 
 fn main() -> candle::Result<()> {
     use candle::quantized::gguf_file::Content;
     use std::collections::BTreeMap;
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.is_empty() {
-        eprintln!("usage: gguf_dtypes <path-to.gguf> [more.gguf ...]");
+    let mut prefix: Option<String> = None;
+    let mut paths: Vec<String> = Vec::new();
+    for a in std::env::args().skip(1) {
+        match a.strip_prefix("--prefix=") {
+            Some(p) => prefix = Some(p.to_string()),
+            None => paths.push(a),
+        }
+    }
+    if paths.is_empty() {
+        eprintln!("usage: gguf_dtypes [--prefix=<p>] <path-to.gguf> [more.gguf ...]");
         return Ok(());
     }
-    for path in &args {
+    for path in &paths {
         let mut f = std::fs::File::open(path)?;
         let content = Content::read(&mut f)?;
         println!("\n=== {path} ===");
@@ -105,6 +116,23 @@ fn main() -> candle::Result<()> {
              ({:.2} GiB) — zero means the mode is a no-op for this file",
             movable_bytes as f64 / (1u64 << 30) as f64
         );
+
+        if let Some(p) = &prefix {
+            let mut named: Vec<_> = content
+                .tensor_infos
+                .iter()
+                .filter(|(name, _)| name.starts_with(p.as_str()))
+                .collect();
+            named.sort_by(|a, b| a.0.cmp(b.0));
+            println!("  tensors under `{p}`: {}", named.len());
+            for (name, info) in named {
+                println!(
+                    "    {name:<48} {:<10} {:?}",
+                    format!("{:?}", info.ggml_dtype),
+                    info.shape.dims()
+                );
+            }
+        }
     }
     Ok(())
 }
