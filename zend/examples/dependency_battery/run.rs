@@ -32,7 +32,7 @@ use crate::prompt::prompt;
 use crate::rag::context::{Packed, RetrievedFile};
 use crate::rag::{mark, Retriever};
 use crate::schedule::{queue, Job, Recorded};
-use crate::score::{answer, grounding, recall};
+use crate::score::{answer, grounding, reasoning, recall};
 use crate::selected::selected;
 use crate::sweep::sweep;
 use crate::telemetry;
@@ -65,6 +65,10 @@ pub struct Line {
     pub placement: Placement,
     pub secs: f64,
     pub answer: String,
+    /// The turn's reasoning and tool calls before its answer, as decoded
+    /// (`score::reasoning`); absent from the lines recorded before it was kept.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reasoning: String,
     /// Why the answer failed, when every try did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -166,6 +170,7 @@ pub fn scored(
         placement,
         secs,
         answer: said.to_string(),
+        reasoning: reasoning(text).to_string(),
         error: None,
         retrieved: Vec::new(),
         retrieval_hit: None,
