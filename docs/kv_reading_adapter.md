@@ -174,13 +174,14 @@ That is reduced-rank linear regression: ridge regression of the right side on `x
 the best rank-*r* approximation of the fitted map. It needs only forward passes, which is
 what this engine runs.
 
-- **Sufficient statistics, not rows.** Per adapted layer, accumulate `XᵀX` and `XᵀΔ` over
-  the reader rows of every captured pair (d × d each), never the rows themselves.
-- **Aligned trajectories.** Sealed and fresh decode diverge, so both runs are forced on
-  one token sequence — the fresh run's answer — and every row is a matched position.
+- **Sufficient statistics, not rows.** Per adapted layer and fitting pass, accumulate
+  `XᵀX` and `XᵀΔ` over the reader rows of every pair (d × d each), never the rows
+  themselves.
+- **Matched rows by prefill.** Both runs prefill the same text, so every row is a matched
+  position; nothing is decoded (§5.1).
 - **Layer by layer, in order.** Layer *l* is fitted with the layers before it already
   adapted, so its inputs are the ones it sees in production, not the fresh run's. Each fit
-  is one more forward pass over the captures.
+  is one more sealed pass over the reader rows; the fresh side is never run again.
 - **A no-op where nothing is sealed.** Rows from prompts read entirely fresh join the fit
   with a target delta of 0, so the adapter learns to leave fresh K/V alone.
 - **The rank** is swept: the share of `W·(x_f − x_s)` explained on held-out pairs, at each
@@ -192,10 +193,62 @@ If the closed-form fit plateaus, the same captures train it end to end by distil
 to the fresh run's next-token distribution, as KV Packet trains), which needs a backward
 path the engine does not have. That is a fallback, not the plan.
 
-**The data.** Every question answered over placed sections gives a pair: the production
-run, and the fresh prefill of its own prompt. The pool is live Zen Code questions and
-calibration questions, never the dependency battery's: the battery is held out, as it is
-from ingest (`zend.ignore`), so it stays the measure.
+### 5.1 The data: prefilled projections
+
+The training set is generated, not collected: projections drawn in their thousands to tens
+of thousands, each prefilled twice, nothing decoded, nothing labelled.
+
+**A pair.** A projection is a system prompt with its placed sections, followed by **reader
+text**. Its two prefills:
+
+- **sealed**: production's path. The placed sections are their stored K/V, and only the
+  reader text is forwarded. Gives `x_s` at every reader row, at every adapted layer.
+- **fresh**: the whole prompt forwarded. Gives `x_f` at the same rows.
+
+A teacher-forced decode is a prefill of the text it is forced on, so the reader text is
+prefilled identically on both sides and every row is matched without decoding.
+
+**The reader text reads the sections.** A question alone gives 50–100 rows, and a row that
+does not attend placed content carries almost nothing (`x_s ≈ x_f`). The misjudgment forms
+while the model reasons over what it holds, so the question is followed by reasoning that
+reads the placed files: calibration runs with their thinking kept, and live answers, each
+over the sections its own question was answered from. A projection then gives a few
+hundred to a thousand rows, at almost no cost on the sealed side.
+
+**The combinations cover how production reads.** The correction depends on the reading
+context, so each projection draws what differs between a section's seal and its read:
+
+- which sections are placed, their order, and their place in the range;
+- the tree lead placed or not;
+- a file's later sections with and without the sections before them;
+- how full the range is, and how deep;
+- the C-level mix the card stores.
+
+A blend: the selection's own choices for each question (the realistic clusters of related
+files), and random draws around them (the coverage that keeps the fit from learning one
+layout). Projections with nothing placed give `x_s = x_f`: the no-op rows, free.
+
+**The fresh side is the cost, and it runs once.** Each pair costs one full prefill of its
+prompt; the sealed side forwards only the reader rows. The fresh prefill sets the budget:
+thousands of pairs at production's range sizes are about a day of BlackWorld, and tens of
+thousands take shorter ranges or more time. Shorter ranges still carry the mismatch, but
+the gap grows with depth, so full-size ranges stay in the mix. Because the targets never
+change, the fresh pass keeps `W·x_f` per adapted layer for a sampled set of reader rows,
+and every fitting pass after it is sealed-only: it computes `Δ = W·x_f − W·x_s` with the
+layers before already adapted. What is kept scales with rows × adapted layers × hidden
+size, so the sample is sized to the disk, not to the fit.
+
+**More rows than the fit needs.** Each layer's solve is a d × d ridge regression with a
+capped rank. Ten thousand projections at a few hundred rows each is millions of rows;
+breadth of combinations matters more than their count.
+
+**Held out.** The dependency battery's questions never enter the pool, as the battery
+never enters ingest (`zend.ignore`), so it stays the measure. A slice of the projections
+is held out for the rank sweep. Training decodes nothing; the evaluation does, since
+whether the model stops judging its sections absent is behaviour (§6).
+
+**The generator.** Draw a projection; prefill it fresh once and keep its targets; prefill
+its sealed reader rows once per fitting pass; accumulate the statistics.
 
 ## 6. Measures
 
@@ -255,8 +308,10 @@ confirms the result.
 
 1. Per-layer and K-or-V patching in the sealed-fresh harness, and the deviation map (§4).
    Run on BlackWorld's failing cases; the result picks the layers.
-2. Captures with forced, aligned trajectories and per-layer sufficient statistics (§5),
-   unit-tested against a direct regression on a small synthetic layer with exact values.
+2. The projection generator and its captures: the draw of §5.1, the fresh pass keeping
+   `W·x_f` per adapted layer, the sealed pass accumulating per-layer sufficient
+   statistics; unit-tested against a direct regression on a small synthetic layer with
+   exact values.
 3. The closed-form, layer-ordered fit and the rank sweep.
 4. The adapter in the wave: the per-row reader flag, the fused epilogue, the refusal on a
    model or seal-version mismatch; unit tests against an unfused reference on exact
