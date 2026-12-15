@@ -86,6 +86,13 @@ The services beside the gateway are loopback upstreams: `mcp` `127.0.0.1:8095`,
   milliseconds, what refused it, its JA4 (on the TLS entrance) and JA4H, and its agent.
   The client is `CF-Connecting-IP` only when the connection comes from a published
   Cloudflare range.
+- **The access and security logs** are kept one file a UTC day for thirty days, beside
+  the gateway's config (`web/src/daily_log.rs`): `web/logs/access-YYYY-MM-DD.log` holds
+  every request line, and `web/logs/security-YYYY-MM-DD.log` every sign-in, consent,
+  token issued or refused, refused identity and ban (`web::auth*`, `web::guard`). A day's
+  file is appended to across restarts; one past thirty days is deleted when the next day
+  opens. Request lines are not in `web/web.log`, which rotates by size and keeps the
+  gateway's diagnostics.
 - **The cluster.** motherd's zend and npcd tenants join the gateway's cluster
   (`docs/replicated_substrate.md`): the gateway routes each name to a joined, ready
   member of its app over the member's socket, and to the route's `upstream` only while

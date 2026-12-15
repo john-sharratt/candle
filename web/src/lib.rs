@@ -46,6 +46,7 @@ pub mod cluster;
 pub mod compress;
 pub mod config;
 pub mod content;
+pub mod daily_log;
 pub mod errors;
 pub mod guard;
 pub mod health;

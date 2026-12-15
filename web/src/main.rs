@@ -15,15 +15,31 @@ use std::path::{Path, PathBuf};
 use clap::Parser;
 use cluster::handshake::GroupKey;
 use cluster::version::info::{answer_if_asked, Opens, WEB};
-use tracing_subscriber::layer::SubscriberExt;
+use tracing::{Level, Subscriber};
+use tracing_subscriber::filter::{filter_fn, FilterExt};
+use tracing_subscriber::layer::{Filter, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 use web::cluster::bearer_key::BearerKey;
+use web::daily_log::{DailyLog, KEEP_DAYS};
 use web::log_file::RotatingFileLog;
 use web::{Builder, Config};
 
 /// The gateway's log file, written beside its config.
 const LOG_NAME: &str = "web.log";
+
+/// The target every request's access line is written at (`guard`).
+const ACCESS_TARGET: &str = "web::access";
+
+/// What the diagnostic outputs — stdout and `web.log` — keep: `level`, or the
+/// environment's filter, less the request lines, which go to the access log
+/// alone; at a line a request they would rotate `web.log`'s history away
+/// within hours.
+fn diagnostic<S: Subscriber>(level: &str) -> impl Filter<S> {
+    EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| level.into())
+        .and(filter_fn(|m| m.target() != ACCESS_TARGET))
+}
 
 #[derive(Parser, Debug)]
 #[command(name = "web", about = "Static host + API gateway, by domain")]
@@ -84,10 +100,9 @@ async fn main() -> anyhow::Result<()> {
         1 => "web=debug,cluster=debug",
         _ => "web=trace,cluster=trace",
     };
-    let filter = || EnvFilter::try_from_default_env().unwrap_or_else(|_| level.into());
     let stdout = tracing_subscriber::fmt::layer()
         .with_target(false)
-        .with_filter(filter());
+        .with_filter(diagnostic(level));
     // `web.log` beside the config, for a process that serves: `keep` runs the
     // gateway with its stdout detached, and a gateway that logs only there
     // keeps no record of a failed request at all. A `--check` or a key write
@@ -110,11 +125,44 @@ async fn main() -> anyhow::Result<()> {
                 .with_ansi(false)
                 .with_target(false)
                 .with_writer(w)
-                .with_filter(filter())
+                .with_filter(diagnostic(level))
         });
+    // The access and security logs, one file a day under `logs/` beside the
+    // config, kept thirty days (`daily_log`): every request's line, and every
+    // sign-in, consent, token, refused identity and ban. Read by date, so kept
+    // by date rather than by size.
+    let logs = log_dir.join("logs");
+    let daily = |prefix| {
+        let log = serving
+            .then(|| DailyLog::new(&logs, prefix, KEEP_DAYS))
+            .flatten();
+        if serving && log.is_none() {
+            eprintln!("web: {} is not writable — no {prefix} log", logs.display());
+        }
+        log
+    };
+    let access = daily("access").map(|w| {
+        tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_target(false)
+            .with_writer(w)
+            .with_filter(filter_fn(|m| m.target() == ACCESS_TARGET))
+    });
+    let security = daily("security").map(|w| {
+        tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_target(true)
+            .with_writer(w)
+            .with_filter(filter_fn(|m| {
+                *m.level() <= Level::INFO
+                    && (m.target().starts_with("web::auth") || m.target() == "web::guard")
+            }))
+    });
     tracing_subscriber::registry()
         .with(stdout)
         .with(to_file)
+        .with(access)
+        .with(security)
         .init();
 
     if let Some(path) = &cli.new_group_key {
