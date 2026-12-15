@@ -47,6 +47,7 @@ pub mod compress;
 pub mod config;
 pub mod content;
 pub mod errors;
+pub mod guard;
 pub mod health;
 pub mod hooks;
 pub mod html;

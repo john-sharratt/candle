@@ -49,6 +49,7 @@ use crate::compress;
 use crate::config::{Config, Site, Upstream};
 use crate::content::{self, Roots};
 use crate::errors::{self, Problem};
+use crate::guard::{self, limits::Limits};
 use crate::health::Health;
 use crate::hooks;
 use crate::https_redirect::{self, Plan};
@@ -323,6 +324,13 @@ impl Builder {
             Some(wrap) => wrap(router),
             None => router,
         };
+        // Outermost of all: every request is logged and held to its client's
+        // rate before anything else answers it — a redirect, a refusal, a
+        // member's forward included (`guard`).
+        let router = router.layer(middleware::from_fn_with_state(
+            Arc::new(Limits::default()),
+            guard::layer,
+        ));
         // Requests members forward up are served by this same router.
         if let Some(gw) = cluster {
             gw.set_router(router.clone());

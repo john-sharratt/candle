@@ -58,6 +58,14 @@ The services beside the gateway are loopback upstreams: `mcp` `127.0.0.1:8095`,
   daemons over the LAN, so zend and npcd must listen on their LAN address — a daemon bound
   to `127.0.0.1` takes its site down. motherd on BlackWorld shares the box with the
   gateway, so it binds the LAN address only, never `0.0.0.0`.
+- **Every request is logged and rate-limited at the gateway** (`web/src/guard/`): one
+  `web::access` line a request — client, how it came (`cloudflare`, `direct`, `member`),
+  method, host, path without its query, status, milliseconds, user agent — and a token
+  bucket per client: sign-in (`/auth/*` but `/auth/me`, `/oauth/*`) 20 at once then one
+  every 6 s, everything else 240 at once then 8 a second, answered `429` with
+  `Retry-After` past it. The client is `CF-Connecting-IP` only when the connection comes
+  from a published Cloudflare range; loopback, the LAN and member traffic are never
+  limited.
 - **The cluster.** motherd's zend and npcd tenants join the gateway's cluster
   (`docs/replicated_substrate.md`): the gateway routes each name to a joined, ready
   member of its app over the member's socket, and to the route's `upstream` only while
