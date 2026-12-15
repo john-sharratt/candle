@@ -247,6 +247,13 @@ The wave ends when every one of its rounds has, and the next begins. Sections ar
 time, so a later wave holds runs at different rounds: the wave, not the round number, is the
 unit the snapshot below is taken at. With nothing owed, the runs sleep until a rank wakes them.
 
+**A run decodes at `normal`**, the band of all calibration work — its drafts, its questions'
+thinking and its seals too (`calibrate::band`). A run is a dialogue-layer conversation, and left
+to its layer it would decode at the dialogue's `urgent`, the band of a person waiting: on
+WhiteWorld (2026-12-15) ~18 runs decoded `urgent` with ~390k-token projections, and every
+calibration draft behind them, then at `low`, crawled a layer a window until its wait gave it up.
+The band is recorded on the run's conversation before the round that makes its slot.
+
 - **Uniform work.** A round is the same shape across thousands of runs, which fills waves as
   production traffic seldom does.
 - **The graph grows as it is built.** Round *r* reaches what other sections' runs found in

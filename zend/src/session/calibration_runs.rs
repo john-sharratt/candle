@@ -27,9 +27,11 @@
 
 use std::sync::atomic::AtomicUsize;
 
+use candle_conversation::projection::DecodePriority;
 use candle_conversation::Role as TurnRole;
 
 use super::*;
+use crate::calibrate::band::{needs_band, CALIBRATION_BAND};
 use crate::calibrate::experience::{
     is_run, lead_from, owed_runs, placed_read, run_conv_id, run_conv_stem, run_wake, OwedRun,
     PlacedRead, RunMode, RUN_KEY, RUN_MODE_KEY,
@@ -62,6 +64,32 @@ pub(super) fn run_dials() -> (SelectionState, ToolMode) {
     let mut selection = dial_selection(None, None, Some(true));
     apply_tools_dial(&mut selection, ToolMode::Restricted);
     (selection, ToolMode::Restricted)
+}
+
+/// Record [`CALIBRATION_BAND`] on run `conv_id`'s conversation, before the
+/// round that makes its slot, which reads it. A run is a dialogue-layer
+/// conversation and would otherwise decode at the dialogue's `urgent`, the
+/// band of a person waiting (`calibrate::band`). Written only when it differs,
+/// so a run told once is not written again each round.
+fn keep_run_band(
+    session: &ZendSession,
+    state: &InferenceState,
+    timeline: TimelineId,
+    conv_id: &str,
+) {
+    let recorded = state
+        .engine
+        .conversation_metadata_value(timeline, DecodePriority::METADATA_KEY);
+    if !needs_band(recorded.as_deref()) {
+        return;
+    }
+    if let Some(Err(e)) = session.set_decode_band(conv_id, CALIBRATION_BAND) {
+        tracing::warn!(
+            target: "zend::calibrate",
+            conv_id,
+            "calibration run: its band could not be kept: {e}",
+        );
+    }
 }
 
 /// The run mode `timeline`'s conversation was begun under, when it is a
@@ -324,6 +352,9 @@ async fn go_on(
         return Advance::Idle;
     }
     if resume::unfinished(&state.engine, timeline).is_some() {
+        // A run begun before its band was recorded, or on another member, is
+        // told it before this round makes its slot.
+        keep_run_band(session, state, timeline, conv_id);
         if !resume_conversation(session, state, timeline, conv_id).await {
             return Advance::Idle;
         }
@@ -390,6 +421,7 @@ async fn begin(session: &Arc<ZendSession>, state: &Arc<InferenceState>, run: &Ow
     };
     let conv_id = run_conv_id(&run.marker, now_ms());
     let timeline = timeline_for(&conv_id);
+    keep_run_band(session, state, timeline, &conv_id);
     let mut stream = session
         .submit_run(run.question.clone(), conv_id.clone(), mode)
         .await;

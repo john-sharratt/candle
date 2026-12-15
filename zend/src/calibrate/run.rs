@@ -41,14 +41,15 @@ use std::time::Instant;
 use candle_conversation::files::names::chunk_name;
 use candle_conversation::files::{files_owner, FileRecord, FileUnit, FilesPin};
 use candle_conversation::projection::{
-    Conversation, DecodePriority, OptionalState, ReprojectionMode, SelectionState, TimelineId,
-    NO_THINK_SELECTOR, TOOLS_ENABLED_SELECTOR,
+    Conversation, OptionalState, ReprojectionMode, SelectionState, TimelineId, NO_THINK_SELECTOR,
+    TOOLS_ENABLED_SELECTOR,
 };
 use candle_conversation::stencil::{TriggerRegistry, TurnGrammar};
 use candle_conversation::substrate::{calibration_questions_value, Substrate};
 use candle_conversation::{ConversationEngine, FinishOrder, Sequence, SequenceConfig, TurnOptions};
 
 use super::ask::{Ask, AskScope};
+use super::band::CALIBRATION_BAND;
 use super::draft_sight::members_held;
 use super::failures;
 use super::framing::{pinned, Framing, CALIBRATION};
@@ -799,8 +800,9 @@ fn thoughts(
 }
 
 /// A transient fork of `base` whose knowledge base is `pin`, named as
-/// `layer`'s draft so a crash's is retired, and decoding at the ingest's
-/// background band. The pin is set before its first turn, which places it.
+/// `layer`'s draft so a crash's is retired, and decoding at the calibration
+/// band ([`CALIBRATION_BAND`]). The pin is set before its first turn, which
+/// places it.
 fn framed_fork(
     engine: &ConversationEngine,
     base: &Sequence,
@@ -808,7 +810,7 @@ fn framed_fork(
     pin: FilesPin,
 ) -> anyhow::Result<Sequence> {
     let conv = base
-        .fork_at(DecodePriority::Low)
+        .fork_at(CALIBRATION_BAND)
         .map_err(|e| anyhow::anyhow!("calibration conversation: {e}"))?;
     let timeline = conv.timeline_id();
     engine.conversation().mark_timeline_transient(timeline);

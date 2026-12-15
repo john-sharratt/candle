@@ -23,6 +23,7 @@
 //! changed prompt — is calibrated again.
 
 pub mod ask;
+pub mod band;
 pub mod count;
 pub mod draft_probe;
 mod draft_sight;

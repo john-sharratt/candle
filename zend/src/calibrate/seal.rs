@@ -12,9 +12,10 @@ use std::collections::BTreeMap;
 
 use candle_conversation::files::FilesPin;
 use candle_conversation::persistence::record::DistillMode;
-use candle_conversation::projection::{DecodePriority, Reserved, SelectionState, TimelineId};
+use candle_conversation::projection::{Reserved, SelectionState, TimelineId};
 use candle_conversation::{ConversationEngine, Sequence, SequenceConfig};
 
+use super::band::CALIBRATION_BAND;
 use super::run::{Frame, TAG};
 
 /// The config a calibration is prefilled under: the frame's, lossless until
@@ -39,12 +40,12 @@ pub(crate) fn seal_calibration(
     cases: &[(String, String)],
 ) -> anyhow::Result<TimelineId> {
     let mut conv = engine
-        // Background, as the ingest is: its prefill creeps beside a live
-        // turn rather than competing with it (`scheduler::band`).
+        // At the calibration band, as the rest of a calibration is
+        // (`calibrate::band`).
         .new_reserved_conversation(
             frame.system_prompt,
             Reserved::Calibration,
-            DecodePriority::Low,
+            CALIBRATION_BAND,
             calibration_config(frame.config),
         )
         .map_err(|e| anyhow::anyhow!("calibration conversation: {e}"))?;
@@ -69,7 +70,7 @@ pub(crate) fn seal_framed(
     selection: SelectionState,
 ) -> anyhow::Result<TimelineId> {
     let mut conv = base
-        .fork_at(DecodePriority::Low)
+        .fork_at(CALIBRATION_BAND)
         .map_err(|e| anyhow::anyhow!("calibration conversation: {e}"))?;
     let timeline = conv.timeline_id();
     engine.conversation().mark_timeline_transient(timeline);
