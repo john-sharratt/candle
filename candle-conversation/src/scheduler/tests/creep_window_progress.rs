@@ -9,7 +9,9 @@
 
 use super::*;
 use crate::guest::Guests;
+use crate::handle::TurnHandle;
 use crate::projection::DecodePriority;
+use crate::scheduler::submit_admit::PendingSubmit;
 use candle::{Device, Result};
 use candle_nn::kv_cache::ModelGeometry;
 use candle_transformers::models::batched_inference::WaveStep;
@@ -298,4 +300,44 @@ fn a_turn_queued_behind_a_crawling_cohort_hears_it_move() {
         })
         .collect();
     assert_eq!(still, vec![false], "nothing ran since the last tell");
+}
+
+/// **A submission still waiting for admission hears the work ahead move**, as
+/// carved work does. Told nothing there, a `Low` calibration draft queued
+/// behind minutes-long `Urgent` admissions read as lost and was given up 60 s
+/// in while prefill windows ran (2026-12-15).
+#[test]
+fn a_submission_waiting_for_admission_hears_the_work_ahead_move() {
+    let mut scheduler = four_layer_scheduler();
+    let _urgent = decoding(&mut scheduler, DecodePriority::Urgent, 10);
+    let _reading = prompting(&mut scheduler, DecodePriority::Low, 64);
+    let parent = SequenceId(scheduler.session.create_sequence().unwrap());
+    scheduler.slot_bands.insert(parent, DecodePriority::Low);
+    let (event_tx, submitted) = flume::unbounded();
+    scheduler.pending_submits.push_back(PendingSubmit {
+        work: PrefillWork {
+            event_tx,
+            ..test_prefill_work(parent)
+        },
+        lift: 0,
+        depth: 0,
+        diag_to_write: None,
+        projected_sections: Vec::new(),
+        projected_segments: Vec::new(),
+        turn_keys_for_elevate: Vec::new(),
+        slot_target: None,
+        skip_projection: true,
+        seal_group: None,
+    });
+
+    scheduler.report_prefill_waits();
+    step(&mut scheduler);
+    std::thread::sleep(Duration::from_millis(1_050));
+    scheduler.report_prefill_waits();
+    let told: Vec<TurnEvent> = submitted.try_iter().collect();
+    assert_eq!(told.len(), 1, "told once that it waits");
+    assert!(
+        told.iter().all(TurnHandle::moves),
+        "a window ran after it was submitted: its wait reads as movement"
+    );
 }

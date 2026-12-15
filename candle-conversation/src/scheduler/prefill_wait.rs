@@ -22,6 +22,12 @@
 //! queued behind it was given up mid-read on BlackWorld (2026-11-19): nine files
 //! at once, 66 s into a 58 s reply, each read thrown away and begun again.
 //!
+//! **A submission waiting for admission is a waiting turn too.** Before its
+//! view is carved a turn stands in `pending_submits`, and told nothing there it
+//! read as lost: on Qwen4-35B-A3B, Urgent turns waited minutes for admission on
+//! WhiteWorld (2026-12-15) and dozens of `Low` calibration drafts queued behind
+//! them were given up 60 s in, while prefill windows ran every few seconds.
+//!
 //! [`TurnEvent::PrefillQueued`]: crate::handle::TurnEvent::PrefillQueued
 
 use std::collections::HashMap;
@@ -210,6 +216,16 @@ impl super::Scheduler {
                 offset: 0,
             });
         }
+        // A submission waiting for admission waits as surely as carved work,
+        // and behind it: it is carved only once admitted.
+        for p in &self.pending_submits {
+            queue.push(Work {
+                turn: Some(p.parent().0),
+                band: band(self, p.parent()),
+                remaining: p.work.tokens.len(),
+                offset: 0,
+            });
+        }
         for s in &self.active_section_ingests {
             if s.error.is_some() || in_cohort.contains(&s.sequence_id.0) {
                 continue;
@@ -256,6 +272,12 @@ impl super::Scheduler {
                         .iter()
                         .find(|w| w.sequence_id.0 == turn)
                         .map(|w| &w.event_tx)
+                })
+                .or_else(|| {
+                    self.pending_submits
+                        .iter()
+                        .find(|p| p.parent().0 == turn)
+                        .map(|p| &p.work.event_tx)
                 });
             if let Some(tx) = tx {
                 let _ = tx.send(event);
