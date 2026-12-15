@@ -169,19 +169,19 @@ pub(crate) struct Dispatch {
     /// `i32[n_experts][4]` remote list and `i32[3]` work counters.
     remote: CudaSlice<i32>,
     counters: CudaSlice<i32>,
-    /// The promotion ring (none when every expert is in VRAM), and
-    /// `u64[n_experts]`, the promotion slot bucketize gave each remote expert.
-    promo: Option<Arc<PromotionRing>>,
+    /// The promotion ring, and `u64[n_experts]`, the promotion slot bucketize
+    /// gave each remote expert.
+    promo: Arc<PromotionRing>,
     remote_dst: CudaSlice<u64>,
     /// `WORKERS_PREFILL` VRAM slots of `slot_bytes`, the workers' copies.
     scratch: CudaSlice<u8>,
     slot_bytes: usize,
     owner: OwnerTags,
-    /// Read-ahead's device buffers, with the promotion ring: each row's slot
-    /// image layout (`u64[rows][4]`: gate, up, down offset, image bytes), the
-    /// items bucketize writes and the gate launch's workers copy, and their
-    /// piece counters (`candle-kernels/src/moe_read_ahead.cuh`).
-    ahead: Option<AheadBuffers>,
+    /// Read-ahead's device buffers: each row's slot image layout
+    /// (`u64[rows][4]`: gate, up, down offset, image bytes), the items
+    /// bucketize writes and the gate launch's workers copy, and their piece
+    /// counters (`candle-kernels/src/moe_read_ahead.cuh`).
+    ahead: AheadBuffers,
     /// Whether the invocation being recorded reads ahead — set by the pipeline
     /// thread from the cache's link time per decode invocation
     /// (`read_ahead_gate`). Off, bucketize is not given `ahead` and the caller

@@ -46,7 +46,7 @@ impl Dispatch {
 
     /// `slot_bytes` is the largest 32-row tile slice of any projection — one
     /// worker's scratch slot. `image_bytes` is each row's slot image size —
-    /// what a read-ahead copies; with the promotion ring, read-ahead is on.
+    /// what a read-ahead copies.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         device: &CudaDevice,
@@ -55,7 +55,7 @@ impl Dispatch {
         slot_bytes: usize,
         image_bytes: &[usize],
         k: usize,
-        promo: Option<Arc<PromotionRing>>,
+        promo: Arc<PromotionRing>,
         owner: OwnerTags,
         cpu: Option<CpuPath>,
     ) -> Result<Self> {
@@ -66,15 +66,12 @@ impl Dispatch {
                 table.n_rows()
             );
         }
-        let ahead = match &promo {
-            Some(_) => Some(AheadBuffers {
-                row_layout: device.memcpy_stod(&row_layout(&table, image_bytes))?,
-                items: device.memcpy_stod(&vec![0u64; 1 + AHEAD_MAX * AHEAD_ITEM_WORDS])?,
-                done: device.memcpy_stod(&vec![0u32; AHEAD_MAX])?,
-            }),
-            None => None,
+        let ahead = AheadBuffers {
+            row_layout: device.memcpy_stod(&row_layout(&table, image_bytes))?,
+            items: device.memcpy_stod(&vec![0u64; 1 + AHEAD_MAX * AHEAD_ITEM_WORDS])?,
+            done: device.memcpy_stod(&vec![0u32; AHEAD_MAX])?,
         };
-        let read_ahead = Arc::new(ReadAheadGate::new(&LinkTime::new(promo.is_none())));
+        let read_ahead = Arc::new(ReadAheadGate::new(&LinkTime::new()));
         let n_experts = table.n_experts();
         let ring = Arc::new(SummaryRing::new(n_experts)?);
         let votes = Arc::new(VoteRing::new(n_experts)?);
@@ -456,17 +453,14 @@ impl Dispatch {
         // the ring's listings.
         let reads_ahead = self.read_ahead.pays();
         let carries = cpu.is_some_and(|(_, split, _)| split.promote != CPU_PROMOTE_NONE);
-        let ahead = self
-            .ahead
-            .as_ref()
-            .filter(|_| reads_ahead || carries)
-            .map(|a| ReadAhead {
-                row_layout: a.row_layout.device_ptr(&compute).0,
-                rows: table.n_rows() as i32,
-                items: a.items.device_ptr(&compute).0,
-                done: a.done.device_ptr(&compute).0,
-                predict: reads_ahead,
-            });
+        let a = &self.ahead;
+        let ahead = (reads_ahead || carries).then(|| ReadAhead {
+            row_layout: a.row_layout.device_ptr(&compute).0,
+            rows: table.n_rows() as i32,
+            items: a.items.device_ptr(&compute).0,
+            done: a.done.device_ptr(&compute).0,
+            predict: reads_ahead,
+        });
         // The next rows' votes, ahead of bucketize: its summary word is the
         // store the pipeline thread waits on, so the votes are in its slot by
         // then (`votes`).
@@ -507,7 +501,7 @@ impl Dispatch {
                 // for this launch alone, so a decode row co-batched with a
                 // prompt costs at most a deferred claim on the next narrow
                 // launch.
-                promo: self.promo.as_ref().map(|p| p.ring()),
+                promo: Some(self.promo.ring()),
                 remote_dst,
                 started_rows: self.clock.started_ptr(),
                 ticket: seq + 1,

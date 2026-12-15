@@ -1028,27 +1028,23 @@ interleave their writes into one file and both rename it into place; the header
 is written first and is identical, so the result validates. The temp name now
 carries the pid and a nanosecond stamp (`model_pack/build.rs`).
 
-**An all-resident cache wants no warm tier.** When VRAM holds every expert
-nothing is ever evicted — the pipeline thread's routed-message handling skips
-promotion, the promotion ring and speculation when `all_resident` — so a warm slot
-could only be read by a miss, and none happens.
-The old two-tier code had this guard (`if all_resident { 0 }`) and the rewrite
-dropped it, pinning the model's size in host RAM to serve nothing and paying a
-full-pack read at startup for it.
+**There is no all-resident cache: every cache is built to stream.** A card
+that opens with every expert in VRAM still gets the full pad, a warm tier sized
+against the evictable experts, the promotion ring, read-ahead, the elastic
+controller and the fault word — and with nothing to miss it simply hits 100 %.
+The boundary concedes expert slots to KV (`docs/archived/elastic_vram_partition.md`),
+so any expert can be evicted on any card, and the streaming machinery is what
+serves the ones it loses.
 
-**All-resident is judged against the zone's floor, not the slots it opens
-with** (`pinned::holds_every_expert`). The boundary concedes expert slots to KV
-down to the floor (`docs/archived/elastic_vram_partition.md`), so a zone that opens
-holding every expert loses some at the first wide prefill that buys ground. A
-cache built all-resident on its opening capacity then has no warm copy of what
-it lost, no promotion ring, a 64-slot pad and a fault word nothing clears.
-Measured on BlackWorld with Qwen4-35B-A3B (2026-12-15): 10,496 slots held all
-10,496 experts, a prefill bought 1,154 of them, a cold read of one was given
-up after 1 s, and every forward after it was refused on the uncleared word
-until the process restarted. Only a floor that covers every expert (less a
-lent guest block) is all-resident; anything else is built like a streaming
-cache, whose warm tier on a large host holds every evictable expert pinned —
-as Flash-Next's does on the same card.
+A separate all-resident build used to skip all of that on the premise that
+nothing is ever evicted. It was false: on BlackWorld with Qwen4-35B-A3B
+(2026-12-15) 10,496 slots held all 10,496 experts, a prefill bought 1,154 of
+them, and with no warm copy, no promotion ring, a 64-slot pad and a fault word
+nothing cleared, a cold read of one was given up after 1 s and every forward
+after it was refused until the process restarted. Built as a streaming cache
+the same card pins all 9,984 evictable experts in 21.9 GB of host RAM (7 s at
+startup), so an evicted expert is always one pinned copy away — as Flash-Next's
+were on the same card.
 
 **`O_DIRECT` does not exist on Apple targets.** `libc` does not define it, so
 naming it under `cfg(unix)` is a build failure rather than a slow path — and

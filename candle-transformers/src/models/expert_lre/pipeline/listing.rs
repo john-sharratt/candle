@@ -40,9 +40,7 @@ impl PipelineState {
     /// least, and listed from the pad as each lands (`list_landed`). Returns
     /// the experts listed.
     pub(super) fn list_row(&mut self, row: usize, stage: bool) -> Result<Vec<usize>> {
-        let Some(ring) = self.promo_ring.clone() else {
-            return Ok(Vec::new());
-        };
+        let ring = self.promo_ring.clone();
         let readable = self.listing_readable(row);
         if !readable && !stage {
             return Ok(Vec::new());

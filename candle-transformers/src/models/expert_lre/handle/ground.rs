@@ -184,7 +184,7 @@ impl ExpertCache {
                 return 0;
             }
             // A zone at its limit takes nothing however much ground is offered —
-            // a cache holding every expert sits there for good — so it is not
+            // one holding every expert sits there until a concession — so it is not
             // worth the pipeline thread's backlog to hear so. Read from the
             // gauges that thread publishes each routed layer.
             let at_limit = self

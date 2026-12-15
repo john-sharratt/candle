@@ -206,12 +206,8 @@ impl PipelineState {
 
         // The predictor learns from decode routing alone: a prompt launch
         // routes most of the row, so its transitions are near-uniform and
-        // would wash out the sharper statistics decode's steps carry. A cache
-        // holding every expert never predicts (`predict_rows` below), so it
-        // keeps no tables — at a wide decode step their update is hundreds of
-        // thousands of scattered writes an invocation, on the thread every
-        // host meeting point waits for.
-        if !msg.prefill_width && !self.all_resident {
+        // would wash out the sharper statistics decode's steps carry.
+        if !msg.prefill_width {
             let mut decode_ids: Vec<usize> = decode.iter().copied().collect();
             decode_ids.sort_unstable();
             self.transition_matrix.observe(row, &decode_ids);
@@ -319,78 +315,76 @@ impl PipelineState {
         }
         self.profile.record("pipe_classify", t);
 
-        if !self.all_resident {
-            // Stock every empty slot, and past them what the next
-            // `RING_HORIZON` rows will miss — their non-resident experts, at the
-            // share of experts this row routed that take ring slots — since this
-            // thread's refill trails the GPU's bucketize; never below the floor.
-            // Without room, prompt traffic gets only stock past decode's
-            // reserve, and a launch claiming more than the predicted demand is a
-            // sweep (`ring_stock`). Stock the demand no longer wants is taken
-            // back (`trim_ring`).
-            if let Some(ring) = &self.promo_ring {
-                let empty_slots = self.inner.free_len() + self.empty_offers(ring);
-                let width = self.experts().max(1);
-                let absent: usize = (row + 1..(row + 1 + RING_HORIZON).min(self.num_moe_layers))
-                    .map(|r| {
-                        (0..width)
-                            .filter(|&e| !self.inner.key_to_slot.contains_key(&self.key(r, e)))
-                            .count()
-                    })
-                    .sum();
-                let ahead = |promoted: usize| (absent * promoted).div_ceil(width);
-                let stock = ring_stock(
-                    ahead(decode.len()),
-                    ahead(expert_ids.len()),
-                    prompt_room,
-                    empty_slots,
-                    self.window as usize,
-                    ring.cap(),
-                );
-                self.ring_target = stock.target;
-                ring.set_reserve(stock.reserve);
-                ring.set_sweep(stock.sweep);
-            }
-
-            // ── Stock the ring for the layers to come ──
-            let t = profile_now();
-            self.trim_ring()?;
-            self.refill_ring(row)?;
-            self.profile.record("pipe_ring", t);
-
-            // ── Predictions for read-ahead, only where the link has room ──
-            // A prefill-width launch's misses are pulled by enough workers to
-            // saturate the link, so reading ahead for it takes bandwidth from
-            // them and saves nothing — its launches' own misses use up their
-            // window anyway (`read_ahead`). Measured with copy-engine prefetch
-            // on Qwen3.8-Flash-Next ×16 prefill (RTX 3090, a working set 3× the
-            // zone): 40,823 promotions, 52.6 GiB, nearly every one late —
-            // prefill 845 t/s with them, 1,075 without. A decode-width launch
-            // leaves the link mostly idle, and there reading ahead pays: ×16
-            // decode 237 t/s with it, 220 without.
-            //
-            // A narrower launch that routes prompt-only experts — any expert
-            // no decode-scored row routed — predicts only without room
-            // (`PROMPT_ROOM`); one whose experts are all decode's predicts as a
-            // decode launch does. With room the ring already promotes the
-            // prompt's misses and reading ahead only competes with them:
-            // Qwen3.6-35B-A3B's one-sequence prompts ran 4–9% slower with it.
-            // Without room, it is the one way a prompt's experts reach VRAM
-            // ahead of the workers: Qwen3.8-Flash-Next's warm one-sequence
-            // prompt ran 4% faster with it.
-            let t = profile_now();
-            if !msg.prefill_width && (decode.len() == expert_ids.len() || !prompt_room) {
-                let wide = expert_ids.len() * 2 >= self.experts().max(1);
-                // Invocations the device has begun past this one, as of now.
-                let begun_past = self.clock.latest_started().saturating_sub(msg.ticket);
-                self.predict_rows(row, &expert_ids, votes.as_ref(), wide, begun_past)?;
-            } else if msg.prefill_width {
-                if let Some(v) = votes.as_ref() {
-                    self.stage_voted(row, v)?;
-                }
-            }
-            self.profile.record("pipe_prefetch", t);
+        // Stock every empty slot, and past them what the next `RING_HORIZON`
+        // rows will miss — their non-resident experts, at the share of experts
+        // this row routed that take ring slots — since this thread's refill
+        // trails the GPU's bucketize; never below the floor. Without room,
+        // prompt traffic gets only stock past decode's reserve, and a launch
+        // claiming more than the predicted demand is a sweep (`ring_stock`).
+        // Stock the demand no longer wants is taken back (`trim_ring`).
+        {
+            let ring = self.promo_ring.clone();
+            let empty_slots = self.inner.free_len() + self.empty_offers(&ring);
+            let width = self.experts().max(1);
+            let absent: usize = (row + 1..(row + 1 + RING_HORIZON).min(self.num_moe_layers))
+                .map(|r| {
+                    (0..width)
+                        .filter(|&e| !self.inner.key_to_slot.contains_key(&self.key(r, e)))
+                        .count()
+                })
+                .sum();
+            let ahead = |promoted: usize| (absent * promoted).div_ceil(width);
+            let stock = ring_stock(
+                ahead(decode.len()),
+                ahead(expert_ids.len()),
+                prompt_room,
+                empty_slots,
+                self.window as usize,
+                ring.cap(),
+            );
+            self.ring_target = stock.target;
+            ring.set_reserve(stock.reserve);
+            ring.set_sweep(stock.sweep);
         }
+
+        // ── Stock the ring for the layers to come ──
+        let t = profile_now();
+        self.trim_ring()?;
+        self.refill_ring(row)?;
+        self.profile.record("pipe_ring", t);
+
+        // ── Predictions for read-ahead, only where the link has room ──
+        // A prefill-width launch's misses are pulled by enough workers to
+        // saturate the link, so reading ahead for it takes bandwidth from
+        // them and saves nothing — its launches' own misses use up their
+        // window anyway (`read_ahead`). Measured with copy-engine prefetch
+        // on Qwen3.8-Flash-Next ×16 prefill (RTX 3090, a working set 3× the
+        // zone): 40,823 promotions, 52.6 GiB, nearly every one late —
+        // prefill 845 t/s with them, 1,075 without. A decode-width launch
+        // leaves the link mostly idle, and there reading ahead pays: ×16
+        // decode 237 t/s with it, 220 without.
+        //
+        // A narrower launch that routes prompt-only experts — any expert
+        // no decode-scored row routed — predicts only without room
+        // (`PROMPT_ROOM`); one whose experts are all decode's predicts as a
+        // decode launch does. With room the ring already promotes the
+        // prompt's misses and reading ahead only competes with them:
+        // Qwen3.6-35B-A3B's one-sequence prompts ran 4–9% slower with it.
+        // Without room, it is the one way a prompt's experts reach VRAM
+        // ahead of the workers: Qwen3.8-Flash-Next's warm one-sequence
+        // prompt ran 4% faster with it.
+        let t = profile_now();
+        if !msg.prefill_width && (decode.len() == expert_ids.len() || !prompt_room) {
+            let wide = expert_ids.len() * 2 >= self.experts().max(1);
+            // Invocations the device has begun past this one, as of now.
+            let begun_past = self.clock.latest_started().saturating_sub(msg.ticket);
+            self.predict_rows(row, &expert_ids, votes.as_ref(), wide, begun_past)?;
+        } else if msg.prefill_width {
+            if let Some(v) = votes.as_ref() {
+                self.stage_voted(row, v)?;
+            }
+        }
+        self.profile.record("pipe_prefetch", t);
         // Scores age once per pass that routed a decode-scored row, at its last
         // MoE layer. That is nearly every pass — a prompt's last row is scored
         // as decode (`residency_rows`) — so the recency term counts passes; a

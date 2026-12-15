@@ -7,9 +7,10 @@
 //! must be affordable before anything loads, because pinned layers have no warm
 //! copy and are never evicted, so a zone too small for them stops every later
 //! load. The warm tier is sized to what the machine can spare and to the evictable
-//! experts, since a miss is the only thing it serves, and a cache that holds every
-//! expert wants no warm tier at all. The live table is built for every cache,
-//! because one expert path serves them all.
+//! experts, since a miss is the only thing it serves. Every cache is built to
+//! stream, a card that opens holding every expert included, because the boundary
+//! can evict any of them. The live table is built for every cache, because one
+//! expert path serves them all.
 
 use super::*;
 #[cfg(feature = "cuda")]
@@ -143,18 +144,14 @@ impl ExpertCache {
             .map_err(candle::Error::wrap)?;
 
         // ── CUDA startup: the pack, then the resident tiers from it ──
-        let (pack, warm, pad, residency, layer_geometries, all_resident, can_fault, order) =
+        // **Every cache is built to stream**, whether or not the card opens with
+        // every expert in VRAM: the boundary trades expert slots for KV ground,
+        // so any expert can be evicted, and the warm tier, the promotion ring,
+        // the full pad and the fault word are what serve the ones it loses.
+        let (pack, warm, pad, residency, layer_geometries, can_fault, order) =
             if let Device::Cuda(cuda_dev) = device {
                 let geoms = geometries_of(pack.header())?;
                 let total_experts = num_moe_layers * experts_per_layer;
-                // **Against the zone's floor, counted without the guest block.**
-                // The boundary concedes expert slots to KV down to the floor, and
-                // a lent block holds no expert, so a cache that opens holding
-                // every expert above either still needs the warm tier, the
-                // promotion path and the fault word to serve the ones it loses
-                // ([`holds_every_expert`]).
-                let all_resident =
-                    holds_every_expert(inner.zone.min_capacity(), block_slots, total_experts);
 
                 // The mapping is the model pack's GGUF part — every tensor but
                 // the experts — so all of it is live weight except what a
@@ -192,17 +189,9 @@ impl ExpertCache {
                 // borrows the pad as its landing ring before the stager takes it
                 // over.
                 let pad = Pad::new(
-                    if all_resident {
-                        STARTUP_RING_SLOTS
-                    } else {
-                        (PAD_LAYERS * experts_per_layer).max(STARTUP_RING_SLOTS)
-                    },
+                    (PAD_LAYERS * experts_per_layer).max(STARTUP_RING_SLOTS),
                     stride,
                 )?;
-                // **A cache that holds every expert in VRAM wants no warm tier
-                // at all.** Nothing is ever evicted in that state, so no routed
-                // expert is ever read from a host tier. Sizing it anyway would pin the model's size in host RAM
-                // to serve nothing, and pay a full-pack read at startup for it.
                 // The warm tier's job is covering **misses**, and the pinned
                 // prefix never generates one, so it is sized against the
                 // evictable set rather than the model. On the 3.6-35B that is
@@ -212,11 +201,7 @@ impl ExpertCache {
                 let evictable = total_experts - pinned * experts_per_layer;
                 let mut residency =
                     vec![vec![ExpertResidency::default(); experts_per_layer]; num_moe_layers];
-                let want_warm = if all_resident {
-                    0
-                } else {
-                    warm_slots_for(stride, evictable)
-                };
+                let want_warm = warm_slots_for(stride, evictable);
                 // What the startup fill takes into VRAM: the pinned layers,
                 // then the rest of the zone spread level across the evictable
                 // layers. The warm draw covers the experts it leaves out first.
@@ -253,12 +238,7 @@ impl ExpertCache {
                 // A refusal shortens the draw rather than leaving slots the tier
                 // does not have: `ram` must never name a slot outside it.
                 let membership = &membership[..membership.len().min(warm.num_slots())];
-                let can_fault = can_go_cold(
-                    all_resident,
-                    membership.len(),
-                    evictable,
-                    warm.paged_slots(),
-                );
+                let can_fault = can_go_cold(membership.len(), evictable, warm.paged_slots());
 
                 // The eviction policy weighs what a reload would cost, so it has
                 // to know which experts the warm tier holds before the first
@@ -294,16 +274,7 @@ impl ExpertCache {
                     progress,
                 )?;
                 drop(ring);
-                (
-                    pack,
-                    warm,
-                    pad,
-                    residency,
-                    geoms,
-                    all_resident,
-                    can_fault,
-                    order,
-                )
+                (pack, warm, pad, residency, geoms, can_fault, order)
             } else {
                 // Refused above, where the copy stream is created; kept as the
                 // match's other arm so the binding stays a plain `let`.
@@ -377,8 +348,7 @@ impl ExpertCache {
 
         // ── The live table, over where the fill just put every expert ──
         //
-        // Built for every cache, all-resident or not: there is one expert path,
-        // and the table is how the device finds a weight. Every condition that
+        // There is one expert path, and the table is how the device finds a weight. Every condition that
         // path depends on is checked here and refused with its reason.
         let table = Arc::new(LiveTable::new(
             &layer_geometries,
@@ -426,17 +396,12 @@ impl ExpertCache {
         // Four layers of ring indices: up to two layers' worth stocked with
         // free slots (a cold layer, with the next one's refill still behind
         // the GPU), the rest room for the slots the GPU has taken and this
-        // thread has not yet collected. A cache holding every expert misses
-        // nothing.
-        let promo = if all_resident {
-            None
-        } else {
-            Some(Arc::new(PromotionRing::new(
-                4 * experts_per_layer,
-                num_moe_layers,
-                experts_per_layer,
-            )?))
-        };
+        // thread has not yet collected.
+        let promo = Arc::new(PromotionRing::new(
+            4 * experts_per_layer,
+            num_moe_layers,
+            experts_per_layer,
+        )?);
         // A lazy victim is named to the device by `row · experts_per_layer +
         // expert` and decoded there against the table's width: the two must be
         // one number, or a claim retargets another expert's entries.
@@ -461,13 +426,8 @@ impl ExpertCache {
         let owner = OwnerTags::none();
         let image_bytes: Vec<usize> = layer_geometries.iter().map(|g| slot_offsets(g).3).collect();
         // The link's rate: what read-ahead's window is sized from, and the CPU
-        // class's copy cost — measured only where either runs.
-        let cpu_enabled = cpu_params().lock().map(|p| p.enabled).unwrap_or(false);
-        let link_rate = if promo.is_some() || cpu_enabled {
-            measure_link_rate(cuda_dev_ref, &copy_stream)?
-        } else {
-            0.0
-        };
+        // class's copy cost.
+        let link_rate = measure_link_rate(cuda_dev_ref, &copy_stream)?;
         // The CPU class (`docs/cpu_expert_compute.md`): the host pool takes the
         // cheap pinned misses bucketize gives it, when the process's split is on.
         let cpu = match start_cpu_service(&layer_geometries, link_rate)? {
@@ -531,11 +491,8 @@ impl ExpertCache {
 
         // The elastic tier (`docs/elastic_warm_tier.md`): pageable chunks grown
         // while this process is quiet and given back when it pages. The pinned
-        // part is never touched. A cache holding every expert in VRAM has no
-        // tier to move.
-        let elastic = if all_resident {
-            None
-        } else {
+        // part is never touched.
+        let elastic = {
             let paged = warm.paged();
             let expert_budget =
                 total_physical_ram().map_or(0, |t| host_ram_budget(t).expert_pinned_budget_bytes);
@@ -552,7 +509,7 @@ impl ExpertCache {
                 s.warm_paged_chunks = paged.chunks();
                 s.warm_paged_bytes = paged.held_bytes();
             }
-            Some(spawn_controller(ControllerCtx {
+            spawn_controller(ControllerCtx {
                 warm: warm.clone(),
                 pack,
                 order,
@@ -561,7 +518,7 @@ impl ExpertCache {
                 device: cuda_dev_ref.clone(),
                 stats: stats.clone(),
                 max_chunks,
-            })?)
+            })?
         };
 
         let trace = Arc::new(Mutex::new(RoutingTrace::new()));
@@ -580,7 +537,6 @@ impl ExpertCache {
             stager.clone(),
             landed_rx,
             Arc::new(layer_geometries),
-            all_resident,
             promo,
             link_rate,
             stats.clone(),

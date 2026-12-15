@@ -240,18 +240,11 @@ impl PipelineState {
     /// concession handed back and the zone grew into leaves. Counted only to
     /// the window: the answer is a threshold, not a census.
     pub(super) fn fillable_ground(&self) -> bool {
-        if self.all_resident {
-            return false;
-        }
         let window = self.window as usize;
         if window == 0 {
             return false;
         }
-        let empty = self.inner.free_len()
-            + self
-                .promo_ring
-                .as_ref()
-                .map_or(0, |ring| self.empty_offers(ring));
+        let empty = self.inner.free_len() + self.empty_offers(&self.promo_ring);
         if empty < window {
             return false;
         }
@@ -283,9 +276,7 @@ impl PipelineState {
         };
         self.layer_intervals.clear();
         self.window = read_ahead_window(self.link_rate, layer_secs, self.image_bytes, AHEAD_MAX);
-        if let Some(ring) = &self.promo_ring {
-            ring.set_window(self.window);
-        }
+        self.promo_ring.set_window(self.window);
         if let Ok(mut s) = self.stats.lock() {
             s.ahead_window = self.window as usize;
         }

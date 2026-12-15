@@ -56,9 +56,7 @@ impl PipelineState {
     /// row's routing will judge the prediction. `near` is the ticket being
     /// served — the logged words are resolved against it.
     pub(super) fn collect_device_promotions(&mut self, near: u64) -> Result<()> {
-        let Some(ring) = self.promo_ring.clone() else {
-            return Ok(());
-        };
+        let ring = self.promo_ring.clone();
         let head = ring.head();
         let (mut taken, mut claimed, mut skipped) = (0usize, 0usize, 0usize);
         let (mut ahead, mut ahead_bytes, mut ahead_pad) = (0usize, 0usize, 0usize);
@@ -168,9 +166,7 @@ impl PipelineState {
                 .get(&self.key(p.row, p.expert))
                 .is_some_and(|&s| self.inner.slots[s].is_some())
             {
-                if let Some(ring) = &self.promo_ring {
-                    ring.clear_mark(p.row, p.expert);
-                }
+                self.promo_ring.clear_mark(p.row, p.expert);
                 self.inner.put_free(p.slot);
                 continue;
             }
@@ -185,9 +181,7 @@ impl PipelineState {
             // finds the expert unmarked and cold may hand it to the CPU pool,
             // which can read only host memory, so no VRAM publish may follow
             // an unmarked cold read (`moe_bucketize_cpu.cuh`).
-            if let Some(ring) = &self.promo_ring {
-                ring.clear_mark(p.row, p.expert);
-            }
+            self.promo_ring.clear_mark(p.row, p.expert);
             landed += 1;
         }
         if landed > 0 {
@@ -221,9 +215,7 @@ impl PipelineState {
         for p in demand {
             self.promoting.remove(&(p.row, p.expert));
             self.regret.withdraw_promotion(p.row, p.expert);
-            if let Some(ring) = &self.promo_ring {
-                ring.clear_mark(p.row, p.expert);
-            }
+            self.promo_ring.clear_mark(p.row, p.expert);
             self.inner.put_free(p.slot);
         }
     }

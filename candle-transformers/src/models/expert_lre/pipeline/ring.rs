@@ -225,9 +225,7 @@ impl PipelineState {
     /// slot first, then lazy victims, which stay resident until a miss claims
     /// them.
     pub(super) fn refill_ring(&mut self, row: usize) -> Result<()> {
-        let Some(ring) = self.promo_ring.clone() else {
-            return Ok(());
-        };
+        let ring = self.promo_ring.clone();
         let tail = ring.tail();
         let stocked = tail.wrapping_sub(ring.head()) as usize;
         let room = ring.cap() - tail.wrapping_sub(self.ring_taken) as usize;
@@ -282,9 +280,7 @@ impl PipelineState {
     /// bucketize has run). Between a decode step and the next that holds; deep
     /// in a run-ahead it does not, and the stock waits.
     pub(super) fn trim_ring(&mut self) -> Result<()> {
-        let Some(ring) = self.promo_ring.clone() else {
-            return Ok(());
-        };
+        let ring = self.promo_ring.clone();
         let pass_state = self.pass_state.clone();
         let p = pass_state
             .lock()
@@ -317,9 +313,7 @@ impl PipelineState {
     /// promotions are dropped here rather than left pending: the move may
     /// retract the zone below their slots.
     pub(crate) fn drain_ring(&mut self, near: u64) -> Result<()> {
-        let Some(ring) = self.promo_ring.clone() else {
-            return Ok(());
-        };
+        let ring = self.promo_ring.clone();
         self.collect_device_promotions(near)?;
         if self.fault.is_set() {
             self.drop_pending_demand();

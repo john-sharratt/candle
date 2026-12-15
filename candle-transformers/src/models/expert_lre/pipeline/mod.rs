@@ -132,8 +132,6 @@ pub(crate) struct PipelineState {
     /// Per-layer geometry.
     pub(crate) layer_geometries: Arc<Vec<LayerGeometry>>,
     pub(crate) num_moe_layers: usize,
-    /// True when every expert fits in VRAM — nothing to promote or prefetch.
-    pub(crate) all_resident: bool,
     /// Online-learned transition matrix for speculative prefetch.
     pub(crate) transition_matrix: TransitionMatrix,
     /// `(layer, expert)` pairs read ahead and not yet judged: their layer's
@@ -141,12 +139,11 @@ pub(crate) struct PipelineState {
     pub(crate) speculative_loads: HashSet<(usize, usize)>,
     /// The experts the GPU is promoting — a miss's claim or a read-ahead.
     promoting: HashSet<(usize, usize)>,
-    /// The promotion ring (none when every expert is in VRAM); the offer
-    /// behind each ring index; the slots standing in it, which nothing else
+    /// The promotion ring; the offer behind each ring index; the slots standing in it, which nothing else
     /// may evict, relocate or offer again until a claim or a withdrawal returns
     /// them; how far this thread has collected the device's takes; the slots
     /// the GPU is filling; and how many offers the ring is kept stocked with.
-    promo_ring: Option<Arc<PromotionRing>>,
+    promo_ring: Arc<PromotionRing>,
     ring_slots: Vec<Option<Offer>>,
     offered: HashSet<usize>,
     /// Standing offers whose victim's pad slot is pinned for them.
@@ -223,8 +220,7 @@ impl PipelineState {
         stager: mpsc::Sender<StagerMsg>,
         landed_ahead: mpsc::Receiver<(usize, usize)>,
         layer_geometries: Arc<Vec<LayerGeometry>>,
-        all_resident: bool,
-        promo_ring: Option<Arc<PromotionRing>>,
+        promo_ring: Arc<PromotionRing>,
         link_rate: f64,
         stats: Arc<Mutex<PipelineStats>>,
         trace: Arc<Mutex<RoutingTrace>>,
@@ -233,15 +229,13 @@ impl PipelineState {
     ) -> Result<Self> {
         let num_moe_layers = layer_geometries.len();
         let experts = inner.experts(model);
-        let ring_cap = promo_ring.as_ref().map_or(0, |r| r.cap());
+        let ring_cap = promo_ring.cap();
         let image_bytes = layer_geometries
             .iter()
             .map(|g| slot_offsets(g).3)
             .max()
             .unwrap_or(0);
-        if let Some(ring) = &promo_ring {
-            ring.set_depth(READ_AHEAD_DEPTH);
-        }
+        promo_ring.set_depth(READ_AHEAD_DEPTH);
         if let Ok(mut s) = stats.lock() {
             s.prefetch_depth = READ_AHEAD_DEPTH as usize;
         }
@@ -261,7 +255,6 @@ impl PipelineState {
             stager,
             layer_geometries,
             num_moe_layers,
-            all_resident,
             transition_matrix: TransitionMatrix::new(num_moe_layers, experts),
             speculative_loads: HashSet::new(),
             promoting: HashSet::new(),
@@ -285,7 +278,7 @@ impl PipelineState {
             marginal: MarginalSlots::new(num_moe_layers * experts),
             votes,
             pending: vec![Default::default(); num_moe_layers],
-            link_time: LinkTime::new(all_resident),
+            link_time: LinkTime::new(),
             read_ahead,
             ahead_uncounted: 0,
             cells: CellTable::default(),

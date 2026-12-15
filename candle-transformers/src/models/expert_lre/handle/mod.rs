@@ -44,9 +44,7 @@ use super::pack::RecordLayout;
 #[cfg(feature = "cuda")]
 use super::pad::Pad;
 #[cfg(feature = "cuda")]
-use super::pinned::{
-    can_go_cold, holds_every_expert, stratified_membership, vram_startup_set, ExpertResidency,
-};
+use super::pinned::{can_go_cold, stratified_membership, vram_startup_set, ExpertResidency};
 #[cfg(feature = "cuda")]
 use super::pipeline::{spawn_pipeline_thread, PipelineState};
 #[cfg(feature = "cuda")]
@@ -92,8 +90,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
-/// Pad slots an all-resident cache takes: nothing is ever cold there, so the
-/// pad serves only as the startup fill's landing ring.
+/// The fewest pad slots a cache takes, whatever its layer width: the startup
+/// fill's landing ring.
 #[cfg(feature = "cuda")]
 const STARTUP_RING_SLOTS: usize = 64;
 
@@ -146,9 +144,9 @@ const CPU_FAULT_LIMIT: u32 = 3;
 /// only through the channel and the pass lock (`dispatch::PassState`).
 pub struct ExpertCache {
     /// The elastic warm tier's controller, stopped first: it holds a sender
-    /// to the stager. `None` for a cache with no tier to move.
+    /// to the stager.
     #[cfg(feature = "cuda")]
-    _elastic: Option<Elastic>,
+    _elastic: Elastic,
     /// Channel to the pipeline thread.
     #[cfg(feature = "cuda")]
     tx: mpsc::SyncSender<PipelineMessage>,
@@ -174,7 +172,7 @@ pub struct ExpertCache {
     #[cfg(feature = "cuda")]
     _pad: Arc<Pad>,
     /// Whether a worker can ever wait on a cold expert or on the CPU pool — and
-    /// so give one up (`fault`). Not when every expert is in VRAM or has a
+    /// so give one up (`fault`). Not when every evictable expert has a
     /// pinned warm copy and no CPU class runs: every evictable expert then
     /// holds a resident pad slot, so none is ever read from the pack, no churn
     /// copy arises for the stager to promote, and the resident set — which

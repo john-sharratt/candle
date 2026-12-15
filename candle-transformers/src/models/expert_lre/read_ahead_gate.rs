@@ -88,18 +88,13 @@ pub(crate) struct LinkTime {
 }
 
 impl LinkTime {
-    /// A cache that can miss starts reading ahead, at the figure that switches
-    /// it on, and holds there until its own copies say otherwise; one that
-    /// holds every expert never misses, so never reads ahead.
-    pub(crate) fn new(all_resident: bool) -> Self {
-        let (us, on) = if all_resident {
-            (0.0, false)
-        } else {
-            (ON_US, true)
-        };
+    /// A cache starts reading ahead, at the figure that switches it on, and
+    /// holds there until its own copies say otherwise — a card holding every
+    /// expert switches it off within a few passes of copying nothing.
+    pub(crate) fn new() -> Self {
         Self {
-            us,
-            on,
+            us: ON_US,
+            on: true,
             pass_us: 0.0,
             pass_invocations: 0,
         }
@@ -208,7 +203,7 @@ mod tests {
     /// passes, the gate is off at the third, and it stays off.
     #[test]
     fn a_resident_working_set_switches_reading_ahead_off() {
-        let mut time = LinkTime::new(false);
+        let mut time = LinkTime::new();
         assert!(time.on());
         let decisions: Vec<bool> = (0..8)
             .map(|_| pass(&mut time, |i| if i % 12 == 0 { 26.6 } else { 0.0 }, false))
@@ -229,7 +224,7 @@ mod tests {
     /// invocation is ~260 µs an invocation, and the gate never switches off.
     #[test]
     fn a_streaming_working_set_keeps_reading_ahead_on() {
-        let mut time = LinkTime::new(false);
+        let mut time = LinkTime::new();
         assert!((0..100).all(|_| pass(
             &mut time,
             |i| if i % 10 == 0 { 2_500.0 } else { 0.0 },
@@ -271,7 +266,7 @@ mod tests {
     /// off again ten idle passes later, at 35 µs.
     #[test]
     fn a_burst_switches_on_and_decays_off() {
-        let mut time = LinkTime::new(true);
+        let mut time = at(0.0, false);
         assert!(!time.on());
         assert!(!pass(&mut time, |_| 0.0, false));
         assert!(pass(&mut time, |_| 2_500.0, false));
@@ -303,11 +298,11 @@ mod tests {
 
     #[test]
     fn the_gate_publishes_the_decision() {
-        let time = LinkTime::new(false);
+        let time = LinkTime::new();
         let gate = ReadAheadGate::new(&time);
         assert!(gate.pays());
         gate.set(false);
         assert!(!gate.pays());
-        assert!(!ReadAheadGate::new(&LinkTime::new(true)).pays());
+        assert!(!ReadAheadGate::new(&at(0.0, false)).pays());
     }
 }
