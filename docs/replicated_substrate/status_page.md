@@ -19,7 +19,10 @@ of the sites it serves, and that admin is the identity the gateway names to the 
 a request goes to, so the role table must list it (`web/src/cluster/ops_key.rs`). A
 request a member forwarded up is never lifted by a key it carries: the member vouches
 for its callers by its own rules. Neither key leaves the gateway: a request presenting
-either, accepted or not, is forwarded without its `Authorization` header. The ops key
+either, accepted or not, is forwarded without its `Authorization` header. **The ops key
+is honoured only from the estate's own machines** — loopback or the LAN, by the
+connection's peer (`guard::LocalPeer`): it never expires, so honoured from the internet
+one leak of it would be a permanent admin. The ops key
 exists for an operator watching the cluster from a shell — Pulse, the logs, every app's
 own routes, as an admin sees them — and for the emergency that cannot wait for a
 sign-in: whoever can read the key file on the gateway's box — the same person who can

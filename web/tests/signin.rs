@@ -138,9 +138,12 @@ async fn spawn_provider(sub: &'static str, email: &'static str) -> SocketAddr {
         let nonce = form_value(&body, "code")
             .and_then(|c| c.split_once('.').map(|(_, n)| n.to_string()))
             .unwrap_or_default();
+        // Issued to the client that asked, and with the email verified, as
+        // Google issues them; the gateway refuses a token that is neither.
+        let aud = form_value(&body, "client_id").unwrap_or_default();
         let claims = json!({
             "sub": sub, "email": email, "name": "Test Person",
-            "picture": "", "nonce": nonce,
+            "picture": "", "nonce": nonce, "aud": aud, "email_verified": true,
         });
         let id_token = format!(
             "header.{}.signature",

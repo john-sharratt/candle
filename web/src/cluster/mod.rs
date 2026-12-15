@@ -355,18 +355,29 @@ impl Gateway {
     }
 
     /// Who a request to one of this gateway's own routes is: its session, the
-    /// ops key's admin when it presents that key ([`OpsKey`]), or — on a
+    /// ops key's admin when it presents that key ([`OpsKey`]) from the
+    /// estate's own machines (`local`, the guard's [`LocalPeer`]), or — on a
     /// request a member sent up its socket, `origin` — the identity the member
     /// states, believed as the site routes believe it, since the member proved
     /// the group key and vouches for its caller by the same rules.
+    ///
+    /// The ops key never expires and is an operator's at a shell on the box:
+    /// honoured from the internet, one leak of it would be a permanent admin.
+    ///
+    /// [`LocalPeer`]: crate::guard::LocalPeer
     pub fn caller(
         &self,
         auth: Option<&Auth>,
         headers: &HeaderMap,
         origin: Option<&MemberOrigin>,
+        local: bool,
     ) -> Option<Identity> {
         auth.and_then(|a| a.identity(headers))
-            .or_else(|| self.ops_key.as_ref().and_then(|k| k.caller(headers)))
+            .or_else(|| {
+                local
+                    .then(|| self.ops_key.as_ref().and_then(|k| k.caller(headers)))
+                    .flatten()
+            })
             .or_else(|| origin.and_then(|_| identify(headers).ok()))
     }
 
@@ -446,10 +457,12 @@ mod tests {
             node: 1,
         };
         assert_eq!(
-            gateway.caller(None, &headers, Some(&origin)).map(|i| i.sub),
+            gateway
+                .caller(None, &headers, Some(&origin), false)
+                .map(|i| i.sub),
             Some("u1".to_string())
         );
-        assert_eq!(gateway.caller(None, &headers, None), None);
+        assert_eq!(gateway.caller(None, &headers, None, false), None);
     }
 
     #[test]

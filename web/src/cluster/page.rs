@@ -23,6 +23,7 @@ use super::route::{forward, Context};
 use super::{upgrades, Gateway, MemberOrigin};
 use crate::auth::{Auth, Identity, Role, Roles};
 use crate::config::Cache;
+use crate::guard::LocalPeer;
 use crate::site::tokera::page::{nav_bar, Nav};
 
 /// Where the page's template takes tokera.com's top bar.
@@ -64,8 +65,9 @@ fn admin(
     s: &PageState,
     headers: &HeaderMap,
     origin: Option<&MemberOrigin>,
+    local: bool,
 ) -> Result<Option<Identity>, Box<Response>> {
-    let identity = s.gateway.caller(s.auth.as_deref(), headers, origin);
+    let identity = s.gateway.caller(s.auth.as_deref(), headers, origin, local);
     let role = s.roles.of(identity.as_ref());
     if role.at_least(Role::Admin) {
         return Ok(identity);
@@ -94,8 +96,16 @@ fn origin_of(origin: &Origin) -> Option<&MemberOrigin> {
     origin.as_ref().map(|Extension(o)| o)
 }
 
-async fn page(State(s): State<PageState>, origin: Origin, headers: HeaderMap) -> Response {
-    if let Err(refused) = admin(&s, &headers, origin_of(&origin)) {
+/// Whether the request came from the estate's own machines ([`LocalPeer`]).
+type Local = Option<Extension<LocalPeer>>;
+
+async fn page(
+    State(s): State<PageState>,
+    origin: Origin,
+    local: Local,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(refused) = admin(&s, &headers, origin_of(&origin), local.is_some()) {
         return *refused;
     }
     ([(header::CACHE_CONTROL, "no-store")], Html(PAGE.as_str())).into_response()
@@ -139,6 +149,7 @@ struct LogQuery {
 async fn status(
     State(s): State<PageState>,
     origin: Origin,
+    local: Local,
     headers: HeaderMap,
     Query(q): Query<LogQuery>,
 ) -> Response {
@@ -148,7 +159,7 @@ async fn status(
         .as_ref()
         .is_some_and(|k| k.presented(&headers));
     if !keyed {
-        if let Err(refused) = admin(&s, &headers, origin_of(&origin)) {
+        if let Err(refused) = admin(&s, &headers, origin_of(&origin), local.is_some()) {
             return *refused;
         }
     }
@@ -168,16 +179,26 @@ async fn status(
 
 /// Stop admitting member sockets, close the ones there with `1001`, and
 /// answer once the requests in flight have finished, or a minute has passed.
-async fn drain(State(s): State<PageState>, origin: Origin, headers: HeaderMap) -> Response {
-    if let Err(refused) = admin(&s, &headers, origin_of(&origin)) {
+async fn drain(
+    State(s): State<PageState>,
+    origin: Origin,
+    local: Local,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(refused) = admin(&s, &headers, origin_of(&origin), local.is_some()) {
         return *refused;
     }
     let still_open = s.gateway.hub.drain_gateway().await;
     Json(json!({ "draining": true, "still_open": still_open })).into_response()
 }
 
-async fn undrain(State(s): State<PageState>, origin: Origin, headers: HeaderMap) -> Response {
-    if let Err(refused) = admin(&s, &headers, origin_of(&origin)) {
+async fn undrain(
+    State(s): State<PageState>,
+    origin: Origin,
+    local: Local,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(refused) = admin(&s, &headers, origin_of(&origin), local.is_some()) {
         return *refused;
     }
     s.gateway.hub.undrain_gateway();
@@ -208,7 +229,13 @@ async fn member(
     peer: Option<ConnectInfo<SocketAddr>>,
     mut req: Request,
 ) -> Response {
-    let identity = match admin(&s, req.headers(), req.extensions().get::<MemberOrigin>()) {
+    let local = req.extensions().get::<LocalPeer>().is_some();
+    let identity = match admin(
+        &s,
+        req.headers(),
+        req.extensions().get::<MemberOrigin>(),
+        local,
+    ) {
         Ok(identity) => identity,
         Err(refused) => return *refused,
     };

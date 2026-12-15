@@ -1,48 +1,126 @@
-//! The gateway's front door: every request logged, and each client held to a
-//! rate.
+//! The gateway's front door: every request fingerprinted, checked and logged,
+//! and a client that misbehaves banned.
 //!
-//! **The access log** is one line a request at `web::access`: who (the visitor
-//! [`client_ip`] names, and how it came), what (method, host, path), and how it
-//! went (status, milliseconds), with the user agent. The query string is left
-//! out — an OAuth code, a sign-in's state and a share link's key all ride in
-//! it. Before this the gateway logged no request at all, so nothing said who
-//! had asked for what, or from where.
+//! In order, for a request from outside the estate:
 //!
-//! **The rate limits** ([`limits`]) answer a client over its rate `429` with
-//! `Retry-After`, before the request reaches sign-in, a site or a member. The
-//! estate's own traffic is never limited: loopback and the LAN, and anything a
-//! member forwarded up or opened on its socket, which the member has already
-//! admitted by its own rules.
+//! 1. **Bans** ([`bans`]): a banned IPv4 address or IPv6 /64, a block banned
+//!    by hand, or a banned JA4/JA4H fingerprint is refused `403`.
+//! 2. **The origin lock** ([`origin`]): a request that went around Cloudflare
+//!    is refused `403`, but on the routes meant to be reached directly.
+//! 3. **Hygiene** ([`hygiene`]): an unknown method, an oversized target or
+//!    header set, or a path that climbs out of itself is refused.
+//! 4. **Honeypots** ([`honeypot`]): a path only a scanner asks for is answered
+//!    `404` and its client banned.
+//! 5. **The rule set** ([`crs`]): a basic OWASP-CRS-style set over the path,
+//!    query and user agent is refused `403`.
+//! 6. **Rate limits** ([`limits`]): a client over its rate is answered `429`.
+//!
+//! Each refusal, and each `403`, `404` and `429` an anonymous client earns,
+//! adds to its points ([`offenses`]); enough of them is a ban, escalating with
+//! each one. **The estate's own traffic passes straight through**: loopback,
+//! the LAN, and anything a member forwarded or opened on its socket.
+//!
+//! **Every request is logged** at `web::access`: who (the visitor
+//! [`client_ip`] names, and how it came), its fingerprints ([`ja4`] on the TLS
+//! entrance, [`ja4h`] on every request), what it asked for (method, host, path —
+//! never the query, which carries OAuth codes and keys), how it went (status,
+//! milliseconds), and what refused it.
 
+pub mod bans;
 pub mod bucket;
 pub mod cidr;
 pub mod client_ip;
+pub mod crs;
+pub mod honeypot;
+pub mod hygiene;
+pub mod ja4;
+pub mod ja4h;
 pub mod limits;
+pub mod offenses;
+pub mod origin;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
+use crate::auth::Auth;
 use crate::cluster::{ClusterPeer, MemberOrigin};
-use client_ip::{client_ip, is_local, Via};
+use bans::{write_kept, Bans, Key};
+use client_ip::{client_ip, is_cloudflare, is_local, Via};
+use crs::Inspected;
+use hygiene::Unfit;
+use ja4::Ja4;
 use limits::{Class, Limits};
+use offenses::{Offense, Offenses};
 
 /// The most of a path or a user agent a log line keeps.
 const PATH_KEPT: usize = 200;
 const AGENT_KEPT: usize = 120;
 
-/// Log `req`, and refuse it when its client is over its rate.
-pub async fn layer(State(limits): State<Arc<Limits>>, req: Request, next: Next) -> Response {
+/// Everything the door remembers.
+pub struct Guard {
+    limits: Limits,
+    bans: Bans,
+    offenses: Offenses,
+    /// Sign-in, to tell a signed-in caller from an anonymous one.
+    auth: Option<Arc<Auth>>,
+}
+
+impl Guard {
+    pub fn new(auth: Option<Arc<Auth>>, bans: Bans) -> Guard {
+        Guard {
+            limits: Limits::default(),
+            bans,
+            offenses: Offenses::default(),
+            auth,
+        }
+    }
+
+    /// Whether the request carries a sign-in this gateway issued: a session,
+    /// or on `/mcp` an access token.
+    fn signed_in(&self, req: &Request, path: &str) -> bool {
+        self.auth.as_ref().is_some_and(|a| {
+            a.identity(req.headers()).is_some() || a.mcp_identity(req.headers(), path).is_some()
+        })
+    }
+}
+
+/// What turned a request away before it was served.
+struct Refusal {
+    status: StatusCode,
+    body: &'static str,
+    offense: Option<Offense>,
+    reason: String,
+    retry_after: Option<u64>,
+}
+
+/// A request whose connection came from the estate's own machines — loopback
+/// or the LAN — by its peer address, never by anything the client sent. Set
+/// by [`layer`] for the routes behind it; what only an operator on the box may
+/// present, the ops key, is honoured only on a request that carries it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalPeer;
+
+/// Fingerprint, check and log `req`; refuse it when the door says so.
+pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next) -> Response {
     let started = Instant::now();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
     let peer = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ConnectInfo(a)| a.ip());
+    // Whatever a client sent cannot set it: extensions are the server's own.
+    req.extensions_mut().remove::<LocalPeer>();
+    if peer.is_some_and(is_local) {
+        req.extensions_mut().insert(LocalPeer);
+    }
     let forwarded = req.extensions().get::<MemberOrigin>().is_some()
         || req.extensions().get::<ClusterPeer>().is_some();
     let (client, came) = match peer {
@@ -53,59 +131,213 @@ pub async fn layer(State(limits): State<Arc<Limits>>, req: Request, next: Next) 
         None => (None, Via::Direct),
     };
     let via = if forwarded { "member" } else { came.name() };
+    let path = req.uri().path().to_owned();
+    let host = header_text(&req, header::HOST, PATH_KEPT);
+    let agent = header_text(&req, header::USER_AGENT, AGENT_KEPT);
     let method = req.method().clone();
-    let path = kept(req.uri().path(), PATH_KEPT);
-    let host = req
-        .headers()
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .map(|h| kept(h, PATH_KEPT))
-        .unwrap_or_default();
-    let agent = req
-        .headers()
-        .get(header::USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .map(|a| kept(a, AGENT_KEPT))
-        .unwrap_or_default();
-    let class = Class::of(req.uri().path());
+    let ja4 = req.extensions().get::<Ja4>().map(|j| j.0.clone());
+    let ja4h = ja4h::ja4h(req.method(), req.version(), req.headers());
+    let class = Class::of(&path);
 
-    let limited = match client {
-        Some(c) if !forwarded && !is_local(c) => limits.take(c, class, started).err(),
+    // The estate's own: no peer at all (a test, an in-process call), loopback,
+    // the LAN, a member.
+    let own = forwarded || client.is_none_or(is_local);
+    // A Cloudflare edge that named no visitor stands for many; it is neither
+    // banned nor scored.
+    let unnamed_edge = came == Via::Direct && peer.is_some_and(is_cloudflare);
+    let signed_in = !own && guard.signed_in(&req, &path);
+
+    let refusal = match (own, client, peer) {
+        (false, Some(client), Some(peer)) => check(
+            &guard,
+            &req,
+            client,
+            peer,
+            &path,
+            class,
+            signed_in,
+            unnamed_edge,
+            now,
+            started,
+            ja4.as_deref(),
+            &ja4h,
+        ),
         _ => None,
     };
-    let res = match limited {
-        Some(wait) => too_many(wait),
+    let res = match &refusal {
+        Some(r) => refused(r),
         None => next.run(req).await,
     };
+    let status = res.status();
+
+    // What the answer says about an anonymous client.
+    let earned = refusal.as_ref().and_then(|r| r.offense).or_else(|| {
+        if signed_in || refusal.is_some() {
+            return None;
+        }
+        match status {
+            StatusCode::FORBIDDEN => Some(Offense::Forbidden),
+            StatusCode::NOT_FOUND => Some(Offense::Missing),
+            _ => None,
+        }
+    });
+    if let (Some(offense), Some(client), false, false) = (earned, client, own, unnamed_edge) {
+        if guard.offenses.add(Key::of(client), offense, started) {
+            let (secs, kept) = guard.bans.ban(client, offense.name(), now);
+            tracing::warn!(
+                target: "web::guard",
+                client = %client,
+                offense = offense.name(),
+                secs,
+                ja4 = ja4.as_deref().unwrap_or("-"),
+                ja4h = %ja4h,
+                "banned"
+            );
+            if let Some((file, text)) = kept {
+                tokio::task::spawn_blocking(move || write_kept(&file, &text));
+            }
+        }
+    }
+
     tracing::info!(
         target: "web::access",
         client = %client.map_or_else(|| "-".to_string(), |c: IpAddr| c.to_string()),
         via,
         method = %method,
         host = %host,
-        path = %path,
-        status = res.status().as_u16(),
+        path = %kept(&path, PATH_KEPT),
+        status = status.as_u16(),
         ms = started.elapsed().as_millis() as u64,
         class = class.name(),
-        limited = limited.is_some(),
+        refused = refusal.as_ref().map_or("-", |r| r.reason.as_str()),
+        ja4 = ja4.as_deref().unwrap_or("-"),
+        ja4h = %ja4h,
         agent = %agent,
         "request"
     );
     res
 }
 
-/// `429` with the whole seconds until the client may ask again.
-fn too_many(wait: f64) -> Response {
-    let secs = wait.ceil().max(1.0) as u64;
-    let mut res = (
-        StatusCode::TOO_MANY_REQUESTS,
-        "too many requests — slow down\n",
-    )
-        .into_response();
-    if let Ok(v) = HeaderValue::from_str(&secs.to_string()) {
-        res.headers_mut().insert(header::RETRY_AFTER, v);
+/// The door's checks, in order, for a request from outside the estate.
+#[allow(clippy::too_many_arguments)]
+fn check(
+    guard: &Guard,
+    req: &Request,
+    client: IpAddr,
+    peer: IpAddr,
+    path: &str,
+    class: Class,
+    signed_in: bool,
+    unnamed_edge: bool,
+    now: u64,
+    started: Instant,
+    ja4: Option<&str>,
+    ja4h: &str,
+) -> Option<Refusal> {
+    let mut prints: Vec<&str> = vec![ja4h];
+    prints.extend(ja4);
+    if let Some(why) = guard.bans.refused(client, &prints, now) {
+        return Some(refusal(StatusCode::FORBIDDEN, "forbidden\n", None, why));
+    }
+    if !origin::admits(peer, path, false) {
+        return Some(refusal(
+            StatusCode::FORBIDDEN,
+            "forbidden\n",
+            Some(Offense::AroundCloudflare),
+            "origin: not through cloudflare".to_string(),
+        ));
+    }
+    if let Err(unfit) = hygiene::check(req.method(), req.uri(), req.headers()) {
+        let status = match unfit {
+            Unfit::Method => StatusCode::METHOD_NOT_ALLOWED,
+            Unfit::TargetTooLong => StatusCode::URI_TOO_LONG,
+            Unfit::HeadersTooLarge | Unfit::TooManyHeaders => {
+                StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE
+            }
+            _ => StatusCode::BAD_REQUEST,
+        };
+        return Some(refusal(
+            status,
+            "bad request\n",
+            Some(Offense::Unfit),
+            format!("hygiene: {}", unfit.says()),
+        ));
+    }
+    if honeypot::is_honeypot(path) {
+        return Some(refusal(
+            StatusCode::NOT_FOUND,
+            "not found\n",
+            Some(Offense::Honeypot),
+            "honeypot".to_string(),
+        ));
+    }
+    let agent = req
+        .headers()
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let inspected = Inspected {
+        path,
+        query: req.uri().query(),
+        agent,
+        signed_in,
+    };
+    if let Some(hit) = crs::inspect(&inspected) {
+        return Some(refusal(
+            StatusCode::FORBIDDEN,
+            "forbidden\n",
+            Some(Offense::Rule),
+            format!("rule {} {}", hit.id, hit.family),
+        ));
+    }
+    if !unnamed_edge {
+        if let Err(wait) = guard.limits.take(client, class, started) {
+            let mut r = refusal(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too many requests — slow down\n",
+                Some(Offense::TooMany),
+                format!("rate: {}", class.name()),
+            );
+            r.retry_after = Some(wait.ceil().max(1.0) as u64);
+            return Some(r);
+        }
+    }
+    None
+}
+
+fn refusal(
+    status: StatusCode,
+    body: &'static str,
+    offense: Option<Offense>,
+    reason: String,
+) -> Refusal {
+    Refusal {
+        status,
+        body,
+        offense,
+        reason,
+        retry_after: None,
+    }
+}
+
+/// The answer a refusal gives.
+fn refused(r: &Refusal) -> Response {
+    let mut res = (r.status, r.body).into_response();
+    if let Some(secs) = r.retry_after {
+        if let Ok(v) = HeaderValue::from_str(&secs.to_string()) {
+            res.headers_mut().insert(header::RETRY_AFTER, v);
+        }
     }
     res
+}
+
+/// A header's text, cut to `max` characters; empty when absent or not text.
+fn header_text(req: &Request, name: header::HeaderName, max: usize) -> String {
+    req.headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| kept(v, max))
+        .unwrap_or_default()
 }
 
 /// The first `max` characters of `s`.
@@ -114,20 +346,4 @@ fn kept(s: &str, max: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_refusal_says_when_to_come_back_in_whole_seconds() {
-        let res = too_many(5.2);
-        assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
-        assert_eq!(res.headers()[header::RETRY_AFTER], "6");
-        assert_eq!(too_many(0.1).headers()[header::RETRY_AFTER], "1");
-    }
-
-    #[test]
-    fn what_is_kept_is_cut_by_character_not_byte() {
-        assert_eq!(kept("/añb/c", 3), "/añ");
-        assert_eq!(kept("/x", 200), "/x");
-    }
-}
+mod tests;

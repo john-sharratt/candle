@@ -32,6 +32,7 @@ use super::route::{forward, Context};
 use super::{Gateway, MemberOrigin};
 use crate::auth::{Auth, Role, Roles};
 use crate::config::Cache;
+use crate::guard::LocalPeer;
 
 #[derive(Clone)]
 struct CmdState {
@@ -79,15 +80,18 @@ async fn command(
     Path(name): Path<String>,
     peer: Option<ConnectInfo<SocketAddr>>,
     origin: Option<Extension<MemberOrigin>>,
+    local: Option<Extension<LocalPeer>>,
     headers: HeaderMap,
     bytes: Bytes,
 ) -> Response {
-    // A session, the ops key — an emergency rollback must not wait on a
-    // browser sign-in — or the identity a member states for its caller.
+    // A session, the ops key from the estate's own machines — an emergency
+    // rollback must not wait on a browser sign-in — or the identity a member
+    // states for its caller.
     let identity = s.gateway.caller(
         s.auth.as_deref(),
         &headers,
         origin.as_ref().map(|Extension(o)| o),
+        local.is_some(),
     );
     let role = s.roles.of(identity.as_ref());
     if !role.at_least(Role::Admin) {

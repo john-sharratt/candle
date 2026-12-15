@@ -17,6 +17,7 @@
 use std::collections::HashMap;
 use std::future::Future;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -49,7 +50,8 @@ use crate::compress;
 use crate::config::{Config, Site, Upstream};
 use crate::content::{self, Roots};
 use crate::errors::{self, Problem};
-use crate::guard::{self, limits::Limits};
+use crate::guard::client_ip::is_local;
+use crate::guard::{self, bans::Bans, Guard};
 use crate::health::Health;
 use crate::hooks;
 use crate::https_redirect::{self, Plan};
@@ -102,6 +104,9 @@ pub struct Builder {
     /// Applied to the finished router, outermost: a daemon's own listener
     /// rules (`host::cluster::listener`).
     wrap: Option<Wrap>,
+    /// Where the guard keeps its ban list ([`Self::ban_file`]); kept in memory
+    /// alone without one — a daemon's own listener, a test.
+    ban_file: Option<PathBuf>,
 }
 
 /// A layer a daemon puts around the whole router.
@@ -125,6 +130,7 @@ impl Builder {
             challenges: Challenges::default(),
             cluster: None,
             wrap: None,
+            ban_file: None,
         };
 
         // Sites this crate is itself the backend for — tokera.com is documents,
@@ -143,6 +149,14 @@ impl Builder {
             b.local.insert(name, router);
         }
         b
+    }
+
+    /// Keep the guard's ban list in `file`, read at start and written as bans
+    /// land (`guard::bans`). The gateway's own process does; a daemon that
+    /// builds this router for its listener does not.
+    pub fn ban_file(mut self, file: PathBuf) -> Self {
+        self.ban_file = Some(file);
+        self
     }
 
     /// Enable sign-in from the config's `auth:` block.
@@ -275,6 +289,11 @@ impl Builder {
         };
         let cluster = self.cluster.clone();
         let wrap = self.wrap;
+        let guard_auth = self.auth.clone();
+        let bans = match self.ban_file {
+            Some(file) => Bans::kept_in(file),
+            None => Bans::in_memory(),
+        };
         let to_https = Plan::of(&self.cfg).map(Arc::new);
         let app = App {
             cfg: Arc::new(self.cfg),
@@ -328,7 +347,7 @@ impl Builder {
         // rate before anything else answers it — a redirect, a refusal, a
         // member's forward included (`guard`).
         let router = router.layer(middleware::from_fn_with_state(
-            Arc::new(Limits::default()),
+            Arc::new(Guard::new(guard_auth, bans)),
             guard::layer,
         ));
         // Requests members forward up are served by this same router.
@@ -677,10 +696,15 @@ async fn handle(
     // whose callers a key they carry lifts to nothing. Either of the gateway's
     // keys, accepted or not, goes no further than this gateway: no member or
     // upstream ever holds one.
+    //
+    // **Only from the estate's own machines** — loopback or the LAN. The key
+    // is an operator's at a shell on the gateway's box, and never expires;
+    // honoured from the internet, one leak of it would be a permanent admin
+    // for whoever found it.
     let gateway = app.cluster.as_ref();
+    let from_estate = peer.as_ref().is_some_and(|ConnectInfo(a)| is_local(a.ip()));
     let identity = identity.or_else(|| {
-        origin
-            .is_none()
+        (origin.is_none() && from_estate)
             .then(|| gateway.and_then(|gw| gw.key_holder(req.headers())))
             .flatten()
     });

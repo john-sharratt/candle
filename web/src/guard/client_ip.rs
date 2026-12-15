@@ -50,6 +50,7 @@ fn cloudflare() -> &'static [Cidr] {
 
 /// Whether `ip` is a Cloudflare edge.
 pub fn is_cloudflare(ip: IpAddr) -> bool {
+    let ip = ip.to_canonical();
     cloudflare().iter().any(|c| c.contains(ip))
 }
 
@@ -73,14 +74,19 @@ impl Via {
 
 /// The visitor behind `peer`: the address Cloudflare names when `peer` is a
 /// Cloudflare edge that named one, and `peer` itself otherwise.
+///
+/// Both are read in their canonical form: a dual-stack socket reports an IPv4
+/// peer as `::ffff:a.b.c.d`, and the gateway on the LAN must not read as a
+/// stranger for it.
 pub fn client_ip(peer: IpAddr, headers: &HeaderMap) -> (IpAddr, Via) {
+    let peer = peer.to_canonical();
     if is_cloudflare(peer) {
         let named = headers
             .get(CF_CONNECTING_IP)
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.trim().parse::<IpAddr>().ok());
         if let Some(ip) = named {
-            return (ip, Via::Cloudflare);
+            return (ip.to_canonical(), Via::Cloudflare);
         }
     }
     (peer, Via::Direct)
@@ -89,7 +95,7 @@ pub fn client_ip(peer: IpAddr, headers: &HeaderMap) -> (IpAddr, Via) {
 /// Whether `ip` is this estate's own: loopback, the LAN, link-local — the
 /// members, the loopback services and the machines themselves.
 pub fn is_local(ip: IpAddr) -> bool {
-    match ip {
+    match ip.to_canonical() {
         IpAddr::V4(a) => a.is_loopback() || a.is_private() || a.is_link_local(),
         IpAddr::V6(a) => {
             a.is_loopback()
@@ -167,5 +173,23 @@ mod tests {
         assert!(is_local(ip("fe80::1")));
         assert!(!is_local(ip("203.0.113.9")));
         assert!(!is_local(ip("2001:db8::1")));
+    }
+
+    /// A dual-stack socket's IPv4-mapped peer is read as the IPv4 it carries:
+    /// the LAN stays the LAN, an edge stays an edge.
+    #[test]
+    fn a_mapped_address_is_its_ipv4() {
+        assert!(is_local(ip("::ffff:192.168.0.5")));
+        assert!(is_local(ip("::ffff:127.0.0.1")));
+        assert!(is_cloudflare(ip("::ffff:172.68.10.4")));
+        assert!(!is_local(ip("::ffff:203.0.113.9")));
+        assert_eq!(
+            client_ip(ip("::ffff:172.68.10.4"), &naming("::ffff:203.0.113.9")),
+            (ip("203.0.113.9"), Via::Cloudflare)
+        );
+        assert_eq!(
+            client_ip(ip("::ffff:198.51.100.7"), &HeaderMap::new()),
+            (ip("198.51.100.7"), Via::Direct)
+        );
     }
 }

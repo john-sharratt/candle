@@ -78,19 +78,32 @@ pub fn public(ip: IpAddr) -> bool {
                 || v4.is_broadcast()
                 || v4.is_documentation()
                 || a == 0
-                || (a == 100 && (64..128).contains(&b)))
+                || (a == 100 && (64..128).contains(&b))
+                // benchmarking, 198.18.0.0/15
+                || (a == 198 && (b == 18 || b == 19))
+                // reserved, 240.0.0.0/4
+                || a >= 240)
         }
         IpAddr::V6(v6) => {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return public(IpAddr::V4(v4));
             }
-            let first = v6.segments()[0];
+            let s = v6.segments();
+            let first = s[0];
+            // An address that carries or translates to an IPv4 one reaches
+            // whatever that names: NAT64 (64:ff9b::/96), 6to4 (2002::/16),
+            // Teredo (2001::/32) and the IPv4-compatible ::a.b.c.d.
+            let carries_v4 = (first == 0x0064 && s[1] == 0xff9b)
+                || first == 0x2002
+                || (first == 0x2001 && s[1] == 0x0000)
+                || s[..6].iter().all(|x| *x == 0);
             !(v6.is_loopback()
                 || v6.is_unspecified()
                 || v6.is_multicast()
+                || carries_v4
                 || (first & 0xfe00) == 0xfc00
                 || (first & 0xffc0) == 0xfe80
-                || first == 0x2001 && v6.segments()[1] == 0x0db8)
+                || first == 0x2001 && s[1] == 0x0db8)
         }
     }
 }
@@ -233,6 +246,13 @@ mod tests {
             "fe80::1",
             "::ffff:10.0.0.1",
             "2001:db8::1",
+            "198.18.0.1",
+            "198.19.255.255",
+            "240.0.0.1",
+            "64:ff9b::7f00:1",
+            "2002:7f00:1::1",
+            "2001:0:4136:e378::1",
+            "::7f00:1",
         ] {
             assert!(!public(bad.parse().unwrap()), "{bad}");
         }

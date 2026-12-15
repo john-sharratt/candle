@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::ws::{Message as WsMessage, WebSocketUpgrade};
-use axum::extract::Path as UrlPath;
+use axum::extract::{ConnectInfo, Path as UrlPath};
 use axum::http::{HeaderMap, Request, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::get;
@@ -857,6 +857,45 @@ async fn the_status_key_reads_the_status_and_nothing_else() {
     let drain = ask(gw, "POST", "/gateway/command/drain-gateway", &with_key, "").await;
     assert_eq!(drain.status, 401);
     assert!(!hub.draining());
+}
+
+/// **The ops key is honoured only from the estate's own machines.** The same
+/// key, through a Cloudflare edge from a visitor on the internet, is nobody:
+/// the status page is refused it, and the gateway's commands do not run.
+#[tokio::test]
+async fn the_ops_key_is_nobody_from_the_internet() {
+    let ops = "6c".repeat(32);
+    let yaml = r#"
+cluster: {group_key_file: "secrets/group.key", machines_file: "../host/machines.yaml"}
+sites:
+  - name: zend
+    hosts: ["code.test"]
+    default: true
+    api:
+      - {prefix: /, upstream: "http://127.0.0.1:9", cluster: zend}
+"#;
+    let mut cfg = Config::from_yaml(yaml, content_dir()).unwrap();
+    cfg.roles = Roles::new(vec![Person {
+        who: Principal::Email(OPS_ADMIN.into()),
+        role: Role::Admin,
+    }])
+    .unwrap();
+    let hub = Hub::new(key(), "gw-test");
+    let ops_key = BearerKey::from_hex(&ops).map(|k| OpsKey::new(k, OPS_ADMIN));
+    let mut router = Builder::new(cfg)
+        .cluster(Gateway::with_hub_and_keys(hub.clone(), None, ops_key))
+        .router();
+    let mut req = Request::post("/gateway/command/drain-gateway")
+        .header("host", "code.test")
+        .header("authorization", format!("Bearer {ops}"))
+        .header("cf-connecting-ip", "203.0.113.9")
+        .body(Body::empty())
+        .unwrap();
+    let edge: SocketAddr = "172.68.10.4:443".parse().unwrap();
+    req.extensions_mut().insert(ConnectInfo(edge));
+    let res = router.call(req).await.unwrap();
+    assert_ne!(res.status(), StatusCode::OK);
+    assert!(!hub.draining(), "the command did not run");
 }
 
 /// **The ops key is an admin with no session**, so an emergency needs no

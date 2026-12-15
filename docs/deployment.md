@@ -58,14 +58,34 @@ The services beside the gateway are loopback upstreams: `mcp` `127.0.0.1:8095`,
   daemons over the LAN, so zend and npcd must listen on their LAN address — a daemon bound
   to `127.0.0.1` takes its site down. motherd on BlackWorld shares the box with the
   gateway, so it binds the LAN address only, never `0.0.0.0`.
-- **Every request is logged and rate-limited at the gateway** (`web/src/guard/`): one
-  `web::access` line a request — client, how it came (`cloudflare`, `direct`, `member`),
-  method, host, path without its query, status, milliseconds, user agent — and a token
-  bucket per client: sign-in (`/auth/*` but `/auth/me`, `/oauth/*`) 20 at once then one
-  every 6 s, everything else 240 at once then 8 a second, answered `429` with
-  `Retry-After` past it. The client is `CF-Connecting-IP` only when the connection comes
-  from a published Cloudflare range; loopback, the LAN and member traffic are never
-  limited.
+- **The gateway's front door** (`web/src/guard/`) checks, fingerprints and logs every
+  request from outside the estate; loopback, the LAN and member traffic pass straight
+  through. In order:
+  - **bans** — an IPv4 address or an IPv6 /64 banned for a while, a CIDR block or a
+    JA4/JA4H fingerprint banned by hand — `403`;
+  - **the origin lock** — a request that did not come through a Cloudflare edge is
+    refused `403`, but on `/v1/cluster/*`, `/gateway/*` and
+    `/.well-known/acme-challenge/*`, which members, scripts and the CA reach directly
+    and which authenticate themselves;
+  - **hygiene** — an unknown method, a target over 8 KiB, over 100 headers or 32 KiB of
+    them, a traversal, a null byte or a backslash in the path;
+  - **honeypots** — `/.env`, `/.git`, `/wp-login`, any `.php` and the like answer `404`
+    and ban;
+  - **a basic rule set** after the OWASP CRS families (scanners, traversal, file
+    inclusion, command injection, PHP, XSS, SQLi, Log4Shell, template injection) over
+    the path, and for a caller not signed in the query and user agent — never bodies;
+  - **rate limits** — a token bucket per client: sign-in (`/auth/*` but `/auth/me`,
+    `/oauth/*`) 20 at once then one every 6 s, everything else 240 then 8 a second,
+    `429` with `Retry-After`.
+
+  Each refusal, and each `403`/`404`/`429` an anonymous client earns, adds points that
+  halve every ten minutes; enough of them bans, for an hour, then six, a day, a week.
+  Bans live in `web/secrets/bans.json`, which also takes hand-written `blocks` (CIDR, either
+  family) and `fingerprints`. Every request is one `web::access` line: client, how it
+  came (`cloudflare`, `direct`, `member`), method, host, path without its query, status,
+  milliseconds, what refused it, its JA4 (on the TLS entrance) and JA4H, and its agent.
+  The client is `CF-Connecting-IP` only when the connection comes from a published
+  Cloudflare range.
 - **The cluster.** motherd's zend and npcd tenants join the gateway's cluster
   (`docs/replicated_substrate.md`): the gateway routes each name to a joined, ready
   member of its app over the member's socket, and to the route's `upstream` only while

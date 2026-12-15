@@ -46,6 +46,30 @@ pub struct Claims {
     pub picture: String,
     #[serde(default)]
     pub nonce: String,
+    /// Whether the provider has verified `email`. Roles are granted by email,
+    /// so an address the provider will not vouch for names nobody.
+    #[serde(default)]
+    pub email_verified: Option<bool>,
+    /// Who the token was issued to: a string or a list of them.
+    #[serde(default)]
+    pub aud: serde_json::Value,
+}
+
+/// Whether `c` is a sign-in this client may accept: issued to `client_id`, and
+/// with an email the provider has not refused to verify.
+pub fn check_claims(c: &Claims, client_id: &str) -> anyhow::Result<()> {
+    let ours = match &c.aud {
+        serde_json::Value::String(a) => a == client_id,
+        serde_json::Value::Array(list) => list.iter().any(|a| a.as_str() == Some(client_id)),
+        _ => false,
+    };
+    if !ours {
+        anyhow::bail!("the id_token was not issued to this client");
+    }
+    if c.email_verified == Some(false) {
+        anyhow::bail!("the provider has not verified this account's email");
+    }
+    Ok(())
 }
 
 pub struct Start {
@@ -129,9 +153,13 @@ pub async fn exchange(
         anyhow::bail!("token endpoint returned {status}: {body}");
     }
 
+    // The body is not repeated in the error: a success that does not parse may
+    // still carry the tokens, and the error is logged.
     let token: TokenResponse =
-        serde_json::from_str(&body).map_err(|e| anyhow::anyhow!("token response: {e}: {body}"))?;
-    claims_of(&token.id_token)
+        serde_json::from_str(&body).map_err(|e| anyhow::anyhow!("token response: {e}"))?;
+    let claims = claims_of(&token.id_token)?;
+    check_claims(&claims, &p.client_id)?;
+    Ok(claims)
 }
 
 /// Decode a JWT's payload. See the module note: the signature is not checked
@@ -424,6 +452,30 @@ mod tests {
         let c = claims_of(&format!("header.{payload}.signature")).unwrap();
         assert_eq!(c.sub, "42");
         assert_eq!(c.email, "a@b.c");
+    }
+
+    fn claims(aud: serde_json::Value, verified: Option<bool>) -> Claims {
+        Claims {
+            sub: "42".into(),
+            email: "a@b.c".into(),
+            name: String::new(),
+            picture: String::new(),
+            nonce: String::new(),
+            email_verified: verified,
+            aud,
+        }
+    }
+
+    /// A token for another client, or an email the provider will not vouch
+    /// for, is no sign-in; ours, verified or silent on it, is.
+    #[test]
+    fn only_our_audience_and_a_vouched_email_sign_in() {
+        use serde_json::json;
+        assert!(check_claims(&claims(json!("cid"), Some(true)), "cid").is_ok());
+        assert!(check_claims(&claims(json!(["x", "cid"]), None), "cid").is_ok());
+        assert!(check_claims(&claims(json!("other"), Some(true)), "cid").is_err());
+        assert!(check_claims(&claims(serde_json::Value::Null, Some(true)), "cid").is_err());
+        assert!(check_claims(&claims(json!("cid"), Some(false)), "cid").is_err());
     }
 
     #[test]

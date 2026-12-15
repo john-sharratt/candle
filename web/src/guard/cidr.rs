@@ -22,6 +22,11 @@ impl Cidr {
         (bits <= width).then_some(Cidr { base, bits })
     }
 
+    /// The block as it is written: `base/bits`.
+    pub fn spelled(&self) -> String {
+        format!("{}/{}", self.base, self.bits)
+    }
+
     /// Whether `ip` is in the block. An IPv4 block holds no IPv6 address and
     /// the other way round.
     pub fn contains(&self, ip: IpAddr) -> bool {

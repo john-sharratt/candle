@@ -1,0 +1,361 @@
+//! Who is refused at the door: IPv4 and IPv6 addresses banned for a while,
+//! blocks banned by hand, and client fingerprints banned by hand.
+//!
+//! **An IPv6 client is banned by its /64.** One subscriber holds a whole /64
+//! and can pick a fresh address from it for every request; banning the
+//! address would ban nothing. An IPv4 client is banned by its address, and an
+//! IPv4-mapped IPv6 address is read as the IPv4 it carries.
+//!
+//! **Bans escalate**: each one a client earns lasts longer than its last —
+//! an hour, six hours, a day, then a week — and the count is remembered for
+//! thirty days past the last ban's end.
+//!
+//! The list is kept in a file the operator may also edit
+//! (`secrets/bans.json` beside the gateway's config): `blocks` are CIDR blocks
+//! banned until removed, `fingerprints` JA4 or JA4H fingerprints banned until
+//! removed, and `bans` what the gateway banned on its own.
+
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard};
+
+use serde::{Deserialize, Serialize};
+
+use super::cidr::Cidr;
+
+/// Each ban a client earns, in turn; past the last, the last again.
+const LADDER_SECS: [u64; 4] = [3_600, 6 * 3_600, 24 * 3_600, 7 * 24 * 3_600];
+/// How long a client's ban count is remembered past its last ban's end.
+const REMEMBER_SECS: u64 = 30 * 24 * 3_600;
+
+/// What a ban is held against: an IPv4 address, or an IPv6 /64.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Key {
+    V4(u32),
+    V6(u64),
+}
+
+impl Key {
+    pub fn of(ip: IpAddr) -> Key {
+        match ip {
+            IpAddr::V4(a) => Key::V4(u32::from(a)),
+            IpAddr::V6(a) => match a.to_ipv4_mapped() {
+                Some(v4) => Key::V4(u32::from(v4)),
+                None => Key::V6((u128::from(a) >> 64) as u64),
+            },
+        }
+    }
+
+    /// The key as the file spells it: an address, or a /64 block.
+    pub fn spelled(self) -> String {
+        match self {
+            Key::V4(a) => Ipv4Addr::from(a).to_string(),
+            Key::V6(p) => format!("{}/64", Ipv6Addr::from((p as u128) << 64)),
+        }
+    }
+
+    fn parse(s: &str) -> Option<Key> {
+        match s.strip_suffix("/64") {
+            Some(block) => block.parse::<IpAddr>().ok().map(Key::of),
+            None => s.parse::<IpAddr>().ok().map(Key::of),
+        }
+    }
+}
+
+/// One automatic ban: until when (Unix seconds), why, and the how-many-th it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ban {
+    pub key: String,
+    pub until: u64,
+    pub reason: String,
+    pub strikes: u32,
+}
+
+/// A block or a fingerprint banned by hand, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Manual {
+    pub value: String,
+    #[serde(default)]
+    pub reason: String,
+}
+
+/// The file's shape.
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+pub struct BanFile {
+    #[serde(default)]
+    pub blocks: Vec<Manual>,
+    #[serde(default)]
+    pub fingerprints: Vec<Manual>,
+    #[serde(default)]
+    pub bans: Vec<Ban>,
+}
+
+#[derive(Default)]
+struct State {
+    bans: HashMap<Key, (u64, String, u32)>,
+    blocks: Vec<(Cidr, String)>,
+    fingerprints: HashMap<String, String>,
+}
+
+/// The ban list, and where it is kept.
+pub struct Bans {
+    state: Mutex<State>,
+    file: Option<PathBuf>,
+}
+
+impl Bans {
+    /// An empty list kept nowhere: a daemon's own listener, a test.
+    pub fn in_memory() -> Bans {
+        Bans {
+            state: Mutex::new(State::default()),
+            file: None,
+        }
+    }
+
+    /// The list `file` holds, kept there; a file not yet written is an empty
+    /// list, and one that does not parse is reported and read as empty, since a
+    /// gateway that would not start over its ban list is a ban on everyone.
+    pub fn kept_in(file: PathBuf) -> Bans {
+        let read = match std::fs::read_to_string(&file) {
+            Ok(text) => match serde_json::from_str::<BanFile>(&text) {
+                Ok(f) => f,
+                Err(e) => {
+                    tracing::warn!(file = %file.display(), "guard: the ban list does not parse, starting empty: {e}");
+                    BanFile::default()
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BanFile::default(),
+            Err(e) => {
+                tracing::warn!(file = %file.display(), "guard: the ban list could not be read, starting empty: {e}");
+                BanFile::default()
+            }
+        };
+        let bans = Bans {
+            state: Mutex::new(State::default()),
+            file: Some(file),
+        };
+        bans.load(read);
+        bans
+    }
+
+    fn load(&self, f: BanFile) {
+        let mut s = self.lock();
+        for m in f.blocks {
+            match Cidr::parse(&m.value).or_else(|| Cidr::parse(&single(&m.value))) {
+                Some(c) => s.blocks.push((c, m.reason)),
+                None => tracing::warn!(block = %m.value, "guard: a banned block does not parse"),
+            }
+        }
+        for m in f.fingerprints {
+            s.fingerprints.insert(m.value, m.reason);
+        }
+        for b in f.bans {
+            if let Some(k) = Key::parse(&b.key) {
+                s.bans.insert(k, (b.until, b.reason, b.strikes));
+            }
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Why `ip` or one of `fingerprints` is refused at `now`, if it is.
+    pub fn refused(&self, ip: IpAddr, fingerprints: &[&str], now: u64) -> Option<String> {
+        let s = self.lock();
+        if let Some((until, reason, _)) = s.bans.get(&Key::of(ip)) {
+            if *until > now {
+                return Some(format!("banned until {until}: {reason}"));
+            }
+        }
+        if let Some((_, reason)) = s.blocks.iter().find(|(c, _)| c.contains(ip)) {
+            return Some(format!("blocked: {reason}"));
+        }
+        fingerprints
+            .iter()
+            .find_map(|f| s.fingerprints.get(*f))
+            .map(|reason| format!("fingerprint banned: {reason}"))
+    }
+
+    /// Ban `ip` at `now` for `reason`, for the next rung of its ladder. Answers
+    /// the ban's length in seconds and the file's new contents, for the caller
+    /// to write off the request path.
+    pub fn ban(&self, ip: IpAddr, reason: &str, now: u64) -> (u64, Option<(PathBuf, String)>) {
+        let key = Key::of(ip);
+        let mut s = self.lock();
+        let strikes = s
+            .bans
+            .get(&key)
+            .filter(|(until, _, _)| until.saturating_add(REMEMBER_SECS) > now)
+            .map_or(0, |(_, _, n)| *n);
+        let secs = LADDER_SECS[(strikes as usize).min(LADDER_SECS.len() - 1)];
+        s.bans
+            .insert(key, (now + secs, reason.to_string(), strikes + 1));
+        s.bans
+            .retain(|_, (until, _, _)| until.saturating_add(REMEMBER_SECS) > now);
+        let kept = self.file.clone().map(|f| (f, render(&s)));
+        (secs, kept)
+    }
+}
+
+/// An address on its own, as the one-address block it is.
+fn single(s: &str) -> String {
+    match s.parse::<IpAddr>() {
+        Ok(IpAddr::V4(_)) => format!("{s}/32"),
+        Ok(IpAddr::V6(_)) => format!("{s}/128"),
+        Err(_) => s.to_string(),
+    }
+}
+
+/// The list as the file holds it.
+fn render(s: &State) -> String {
+    let mut bans: Vec<Ban> = s
+        .bans
+        .iter()
+        .map(|(k, (until, reason, strikes))| Ban {
+            key: k.spelled(),
+            until: *until,
+            reason: reason.clone(),
+            strikes: *strikes,
+        })
+        .collect();
+    bans.sort_by(|a, b| a.key.cmp(&b.key));
+    // The hand-written blocks and fingerprints are written back as they were
+    // read, so a ban the gateway adds never loses one the operator wrote.
+    let blocks = s
+        .blocks
+        .iter()
+        .map(|(c, reason)| Manual {
+            value: c.spelled(),
+            reason: reason.clone(),
+        })
+        .collect();
+    let mut fingerprints: Vec<Manual> = s
+        .fingerprints
+        .iter()
+        .map(|(f, r)| Manual {
+            value: f.clone(),
+            reason: r.clone(),
+        })
+        .collect();
+    fingerprints.sort_by(|a, b| a.value.cmp(&b.value));
+    let file = BanFile {
+        blocks,
+        fingerprints,
+        bans,
+    };
+    serde_json::to_string_pretty(&file).unwrap_or_default()
+}
+
+/// Write `text` to `file` whole: beside it first, then renamed over it, so an
+/// interrupted write leaves the old list rather than half a new one.
+pub fn write_kept(file: &PathBuf, text: &str) {
+    // One writer at a time: two bans landing together would otherwise share
+    // the temporary file.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let tmp = file.with_extension("json.tmp");
+    if let Some(dir) = file.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let written = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, file));
+    if let Err(e) = written {
+        tracing::warn!(file = %file.display(), "guard: the ban list could not be kept: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn an_ipv6_client_is_banned_by_its_64() {
+        let bans = Bans::in_memory();
+        bans.ban(ip("2001:db8:1:2::5"), "scan", 1_000);
+        assert!(bans
+            .refused(ip("2001:db8:1:2:ffff::9"), &[], 1_001)
+            .is_some());
+        assert!(bans.refused(ip("2001:db8:1:3::5"), &[], 1_001).is_none());
+    }
+
+    #[test]
+    fn an_ipv4_client_is_banned_by_its_address_mapped_or_not() {
+        let bans = Bans::in_memory();
+        bans.ban(ip("203.0.113.9"), "scan", 1_000);
+        assert!(bans.refused(ip("203.0.113.9"), &[], 1_001).is_some());
+        assert!(bans.refused(ip("::ffff:203.0.113.9"), &[], 1_001).is_some());
+        assert!(bans.refused(ip("203.0.113.10"), &[], 1_001).is_none());
+    }
+
+    /// An hour, then six, then a day, then a week; a ban ends when it says.
+    #[test]
+    fn bans_escalate_and_end() {
+        let bans = Bans::in_memory();
+        let who = ip("198.51.100.7");
+        assert_eq!(bans.ban(who, "a", 0).0, 3_600);
+        assert!(bans.refused(who, &[], 3_599).is_some());
+        assert!(bans.refused(who, &[], 3_600).is_none());
+        assert_eq!(bans.ban(who, "b", 4_000).0, 6 * 3_600);
+        assert_eq!(bans.ban(who, "c", 30_000).0, 24 * 3_600);
+        assert_eq!(bans.ban(who, "d", 200_000).0, 7 * 24 * 3_600);
+        assert_eq!(bans.ban(who, "e", 900_000).0, 7 * 24 * 3_600);
+    }
+
+    /// Thirty days past its last ban's end, a client starts again at an hour.
+    #[test]
+    fn a_long_quiet_client_starts_again() {
+        let bans = Bans::in_memory();
+        let who = ip("198.51.100.7");
+        bans.ban(who, "a", 0);
+        assert_eq!(bans.ban(who, "b", 3_600 + REMEMBER_SECS).0, 3_600);
+    }
+
+    /// Hand-written blocks of either family and fingerprints are refused; the
+    /// file round-trips, keeping them beside what the gateway banned.
+    #[test]
+    fn the_file_holds_blocks_fingerprints_and_bans() {
+        let dir = std::env::temp_dir().join(format!("guard-bans-{}", std::process::id()));
+        let file = dir.join("bans.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            &file,
+            r#"{"blocks":[{"value":"192.0.2.0/24","reason":"x"},{"value":"2001:db8:ff::/48"},{"value":"203.0.113.77"}],
+                "fingerprints":[{"value":"t13d1516h2_8daaf6152771_e5627efa2ab1","reason":"bot"}]}"#,
+        )
+        .unwrap();
+        let bans = Bans::kept_in(file.clone());
+        assert!(bans.refused(ip("192.0.2.200"), &[], 0).is_some());
+        assert!(bans.refused(ip("2001:db8:ff:1::1"), &[], 0).is_some());
+        assert!(bans.refused(ip("203.0.113.77"), &[], 0).is_some());
+        assert!(bans.refused(ip("203.0.113.78"), &[], 0).is_none());
+        assert!(bans
+            .refused(
+                ip("198.51.100.1"),
+                &["t13d1516h2_8daaf6152771_e5627efa2ab1"],
+                0
+            )
+            .is_some());
+        let (_, kept) = bans.ban(ip("198.51.100.1"), "honeypot", 10);
+        let (path, text) = kept.unwrap();
+        write_kept(&path, &text);
+        let again = Bans::kept_in(file.clone());
+        assert!(again.refused(ip("198.51.100.1"), &[], 11).is_some());
+        assert!(again.refused(ip("192.0.2.1"), &[], 11).is_some());
+        assert!(again
+            .refused(ip("1.1.1.1"), &["t13d1516h2_8daaf6152771_e5627efa2ab1"], 11)
+            .is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_key_spells_and_reads_back() {
+        for s in ["203.0.113.9", "2001:db8:1:2::/64"] {
+            assert_eq!(Key::parse(s).unwrap().spelled(), s);
+        }
+    }
+}

@@ -1,0 +1,164 @@
+//! Each client's standing: points for what it did wrong, halving every ten
+//! minutes, and a ban once they reach [`THRESHOLD`].
+//!
+//! The weights are set so that a visitor never gets there by accident and a
+//! scanner always does:
+//!
+//! | Offense | Points | Reaches a ban at |
+//! |---|---|---|
+//! | a honeypot path | 20 | once |
+//! | a rule-set match | 7 | the third |
+//! | an unfit request | 4 | the fifth |
+//! | the origin refused (went around Cloudflare) | 2 | ten in a few minutes |
+//! | `429` | 0.5 | ~40 refusals at its rate |
+//! | `403` (not signed in) | 0.5 | ~40 |
+//! | `404` (not signed in) | 0.1 | ~15 a minute, sustained |
+//!
+//! A signed-in caller earns nothing for a `403` or a `404` — a person on the
+//! role table reaching for a page that moved is not a scan — and `401` earns
+//! nothing from anyone: a signed-out tab polls an API that answers it.
+
+use std::collections::HashMap;
+use std::sync::Mutex;
+use std::time::Instant;
+
+use super::bans::Key;
+
+/// Points that earn a ban.
+pub const THRESHOLD: f64 = 20.0;
+/// Seconds for a client's points to halve.
+const HALF_LIFE_SECS: f64 = 600.0;
+/// Clients remembered before the ones with next to nothing are let go.
+const PRUNE_AT: usize = 20_000;
+
+/// What a client did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Offense {
+    Honeypot,
+    Rule,
+    Unfit,
+    AroundCloudflare,
+    TooMany,
+    Forbidden,
+    Missing,
+}
+
+impl Offense {
+    pub fn points(self) -> f64 {
+        match self {
+            Offense::Honeypot => 20.0,
+            Offense::Rule => 7.0,
+            Offense::Unfit => 4.0,
+            Offense::AroundCloudflare => 2.0,
+            Offense::TooMany | Offense::Forbidden => 0.5,
+            Offense::Missing => 0.1,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Offense::Honeypot => "honeypot",
+            Offense::Rule => "rule",
+            Offense::Unfit => "unfit request",
+            Offense::AroundCloudflare => "around cloudflare",
+            Offense::TooMany => "rate",
+            Offense::Forbidden => "forbidden",
+            Offense::Missing => "missing",
+        }
+    }
+}
+
+/// Every client's points.
+#[derive(Default)]
+pub struct Offenses {
+    points: Mutex<HashMap<Key, (f64, Instant)>>,
+}
+
+impl Offenses {
+    /// Add `offense` for `key` at `now`; `true` when that takes it to a ban,
+    /// which also clears its points — the ban is the answer to them.
+    pub fn add(&self, key: Key, offense: Offense, now: Instant) -> bool {
+        let mut points = self.points.lock().unwrap_or_else(|e| e.into_inner());
+        if points.len() >= PRUNE_AT {
+            points.retain(|_, (p, at)| decayed(*p, *at, now) >= 0.5);
+        }
+        let (p, at) = points.entry(key).or_insert((0.0, now));
+        let total = decayed(*p, *at, now) + offense.points();
+        if total >= THRESHOLD {
+            points.remove(&key);
+            return true;
+        }
+        *p = total;
+        *at = now;
+        false
+    }
+}
+
+/// `p` points held since `at`, as they stand at `now`.
+fn decayed(p: f64, at: Instant, now: Instant) -> f64 {
+    let secs = now.saturating_duration_since(at).as_secs_f64();
+    p * 0.5f64.powf(secs / HALF_LIFE_SECS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    const WHO: Key = Key::V4(0xcb00_7109);
+
+    #[test]
+    fn one_honeypot_bans() {
+        let o = Offenses::default();
+        assert!(o.add(WHO, Offense::Honeypot, Instant::now()));
+    }
+
+    #[test]
+    fn the_third_rule_match_bans() {
+        let o = Offenses::default();
+        let t = Instant::now();
+        assert!(!o.add(WHO, Offense::Rule, t));
+        assert!(!o.add(WHO, Offense::Rule, t));
+        assert!(o.add(WHO, Offense::Rule, t));
+    }
+
+    /// Points halve every ten minutes: two rule matches an hour apart are
+    /// two strangers' worth.
+    #[test]
+    fn points_fade() {
+        let o = Offenses::default();
+        let t = Instant::now();
+        assert!(!o.add(WHO, Offense::Rule, t));
+        assert!(!o.add(WHO, Offense::Rule, t + Duration::from_secs(3600)));
+        assert!(!o.add(WHO, Offense::Rule, t + Duration::from_secs(7200)));
+    }
+
+    /// A page with a broken image, reloaded every few seconds for an hour,
+    /// never reaches a ban; a scanner's three hundred misses in a minute does.
+    #[test]
+    fn a_visitors_misses_never_ban_and_a_scanners_do() {
+        let o = Offenses::default();
+        let t = Instant::now();
+        for s in 0..720 {
+            assert!(!o.add(WHO, Offense::Missing, t + Duration::from_secs(s * 5)));
+        }
+        let scanner = Key::V4(1);
+        let banned = (0..300).any(|i| {
+            o.add(
+                scanner,
+                Offense::Missing,
+                t + Duration::from_millis(i * 200),
+            )
+        });
+        assert!(banned);
+    }
+
+    /// A ban clears the points it answered.
+    #[test]
+    fn a_ban_starts_the_client_afresh() {
+        let o = Offenses::default();
+        let t = Instant::now();
+        assert!(o.add(WHO, Offense::Honeypot, t));
+        assert!(!o.add(WHO, Offense::Rule, t));
+    }
+}
