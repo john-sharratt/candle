@@ -147,11 +147,14 @@ impl ExpertCache {
             if let Device::Cuda(cuda_dev) = device {
                 let geoms = geometries_of(pack.header())?;
                 let total_experts = num_moe_layers * experts_per_layer;
-                // **Counted without the guest block.** A lent block holds no
-                // expert, so a cache that holds every expert only with the block
-                // still needs the warm tier and the promotion path to serve the
-                // ones a lend drops.
-                let all_resident = num_slots.saturating_sub(block_slots) >= total_experts;
+                // **Against the zone's floor, counted without the guest block.**
+                // The boundary concedes expert slots to KV down to the floor, and
+                // a lent block holds no expert, so a cache that opens holding
+                // every expert above either still needs the warm tier, the
+                // promotion path and the fault word to serve the ones it loses
+                // ([`holds_every_expert`]).
+                let all_resident =
+                    holds_every_expert(inner.zone.min_capacity(), block_slots, total_experts);
 
                 // The mapping is the model pack's GGUF part — every tensor but
                 // the experts — so all of it is live weight except what a

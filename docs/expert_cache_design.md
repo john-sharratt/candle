@@ -1036,6 +1036,20 @@ The old two-tier code had this guard (`if all_resident { 0 }`) and the rewrite
 dropped it, pinning the model's size in host RAM to serve nothing and paying a
 full-pack read at startup for it.
 
+**All-resident is judged against the zone's floor, not the slots it opens
+with** (`pinned::holds_every_expert`). The boundary concedes expert slots to KV
+down to the floor (`docs/archived/elastic_vram_partition.md`), so a zone that opens
+holding every expert loses some at the first wide prefill that buys ground. A
+cache built all-resident on its opening capacity then has no warm copy of what
+it lost, no promotion ring, a 64-slot pad and a fault word nothing clears.
+Measured on BlackWorld with Qwen4-35B-A3B (2026-12-15): 10,496 slots held all
+10,496 experts, a prefill bought 1,154 of them, a cold read of one was given
+up after 1 s, and every forward after it was refused on the uncleared word
+until the process restarted. Only a floor that covers every expert (less a
+lent guest block) is all-resident; anything else is built like a streaming
+cache, whose warm tier on a large host holds every evictable expert pinned —
+as Flash-Next's does on the same card.
+
 **`O_DIRECT` does not exist on Apple targets.** `libc` does not define it, so
 naming it under `cfg(unix)` is a build failure rather than a slow path — and
 `direct_io` is now in `candle-core`, which is every crate's dependency. Linux

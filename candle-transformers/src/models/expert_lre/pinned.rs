@@ -320,9 +320,27 @@ pub(crate) fn stratified_membership(
     out
 }
 
+/// Whether VRAM holds every expert for the life of the cache: the zone's
+/// retraction `floor`, less the guest `block` (which holds no expert while it
+/// is lent), still covers all `total` experts.
+///
+/// **The floor, not the capacity the zone opens at.** The boundary trades
+/// expert slots for KV ground down to the floor, so a zone that opens holding
+/// every expert loses some the first time a wide prefill buys ground — and a
+/// cache built on "nothing is ever evicted" then has no warm copy of the
+/// evicted experts and no fault handling for their cold reads. Measured on
+/// BlackWorld with Qwen4-35B-A3B (2026-12-15): 10,496 slots held all 10,496
+/// experts, a prefill bought 1,154 of them, one cold read was given up and
+/// every later forward was refused until restart.
+#[cfg(feature = "cuda")]
+pub(crate) fn holds_every_expert(floor: usize, block: usize, total: usize) -> bool {
+    floor.saturating_sub(block) >= total
+}
+
 /// Whether an expert can ever be cold — in neither VRAM nor pinned host
 /// memory, so that a worker waits for the stager to read it, and can give it
-/// up (`fault`). Never when every expert fits in VRAM; and never when the warm
+/// up (`fault`). Never when VRAM holds every expert down to the zone's floor
+/// ([`holds_every_expert`]); and never when the warm
 /// tier's `members` — at most one slot per expert of the `evictable` set
 /// ([`stratified_membership`]) — cover that whole set with no slot `paged`:
 /// every evictable expert then holds a resident pad slot, none is ever read
@@ -735,7 +753,7 @@ unsafe impl Sync for WarmPool {}
 
 #[cfg(test)]
 mod tests {
-    use super::{can_go_cold, step_down, step_up, WarmPool};
+    use super::{can_go_cold, holds_every_expert, step_down, step_up, WarmPool};
     use super::{stratified_membership, vram_startup_set};
     use cudarc::driver::DevicePtr;
     use std::collections::HashSet;
@@ -817,6 +835,20 @@ mod tests {
         assert!(can_go_cold(false, 24_063, 47 * 512, 0));
         assert!(can_go_cold(false, 24_064, 47 * 512, 1));
         assert!(!can_go_cold(true, 0, 47 * 512, 0));
+    }
+
+    /// **A zone that opens holding every expert but can retract below them does
+    /// not hold every expert.** BlackWorld's Qwen4-35B-A3B: 41 rows of 256 is
+    /// 10,496 experts in a zone of 10,496 slots whose floor is far lower — not
+    /// all-resident. A floor of the whole set is, and a lent guest block comes
+    /// off the floor first.
+    #[test]
+    fn only_a_floor_covering_every_expert_holds_every_expert() {
+        assert!(!holds_every_expert(385, 0, 41 * 256));
+        assert!(!holds_every_expert(10_495, 0, 10_496));
+        assert!(holds_every_expert(10_496, 0, 10_496));
+        assert!(!holds_every_expert(10_496, 1, 10_496));
+        assert!(holds_every_expert(10_497, 1, 10_496));
     }
 
     /// A refusal costs 512 MiB of slots, rounded up to whole slots: 388 slots

@@ -44,7 +44,9 @@ use super::pack::RecordLayout;
 #[cfg(feature = "cuda")]
 use super::pad::Pad;
 #[cfg(feature = "cuda")]
-use super::pinned::{can_go_cold, stratified_membership, vram_startup_set, ExpertResidency};
+use super::pinned::{
+    can_go_cold, holds_every_expert, stratified_membership, vram_startup_set, ExpertResidency,
+};
 #[cfg(feature = "cuda")]
 use super::pipeline::{spawn_pipeline_thread, PipelineState};
 #[cfg(feature = "cuda")]
