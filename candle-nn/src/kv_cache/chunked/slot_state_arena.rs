@@ -218,12 +218,42 @@ impl ClassPool {
         if !self.vacating[slab] && elsewhere < self.capacity[slab] {
             return None;
         }
+        self.give_back(slab)
+    }
+
+    /// Take `slab` out of the pool — its slots off the free list — and answer
+    /// it for the caller to retire.
+    fn give_back(&mut self, slab: usize) -> Option<Held<u8>> {
         self.free.retain(|&(s, _)| s != slab);
         self.free_in[slab] = 0;
         self.capacity[slab] = 0;
         self.vacating[slab] = false;
         self.slabs[slab].take()
     }
+
+    /// Every slab that is vacating and holds no live slot, taken out of the pool
+    /// (see [`Inner::refresh_vacating`]).
+    fn take_empty_vacating(&mut self) -> Vec<Held<u8>> {
+        let standing: Vec<bool> = self.slabs.iter().map(Option::is_some).collect();
+        empty_vacating(&standing, &self.vacating, &self.free_in, &self.capacity)
+            .into_iter()
+            .filter_map(|s| self.give_back(s))
+            .collect()
+    }
+}
+
+/// The slabs to give back at a vacate: standing, vacating, and with every slot
+/// free. A slab with one live slot stays until that slot comes home
+/// ([`ClassPool::returned`]).
+fn empty_vacating(
+    standing: &[bool],
+    vacating: &[bool],
+    free_in: &[usize],
+    capacity: &[usize],
+) -> Vec<usize> {
+    (0..standing.len())
+        .filter(|&s| standing[s] && vacating[s] && free_in[s] == capacity[s])
+        .collect()
 }
 
 /// Per-device slab pools, one set of class free lists per device ordinal.
@@ -252,19 +282,40 @@ impl Inner {
         }
     }
 
-    /// Re-read which slabs stand on ground being vacated, once per epoch.
-    fn refresh_vacating(&mut self) {
+    /// Re-read which slabs stand on ground being vacated, once per epoch, and
+    /// answer the slabs that are both vacating and already empty, for the caller
+    /// to retire outside the lock.
+    ///
+    /// **An empty slab is given back here, not at its last release.** A slab kept
+    /// as its class's spare ([`ClassPool::returned`]) is empty when its ground is
+    /// marked, so no slot of it ever comes home again to give it back: on
+    /// WhiteWorld (2026-12-15) held slot-state slabs stood as the frontier for
+    /// over an hour with no live sequence using them.
+    fn refresh_vacating(&mut self) -> Vec<Held<u8>> {
         let epoch = vacate_epoch();
         if epoch == self.vacate_epoch {
-            return;
+            return Vec::new();
         }
         self.vacate_epoch = epoch;
-        for pool in &mut self.classes {
-            for (slab, held) in pool.slabs.iter().enumerate() {
-                pool.vacating[slab] = held.as_ref().is_some_and(Held::stands_vacating);
+        let mut empties = Vec::new();
+        for (class, pool) in self.classes.iter_mut().enumerate() {
+            for slab in 0..pool.slabs.len() {
+                pool.vacating[slab] = pool.slabs[slab].as_ref().is_some_and(Held::stands_vacating);
+            }
+            for slab in pool.take_empty_vacating() {
+                self.slabs = self.slabs.saturating_sub(1);
+                self.reserved = self.reserved.saturating_sub(slab_bytes(class));
+                empties.push(slab);
             }
         }
+        empties
     }
+}
+
+/// Bytes one slab of `class` holds.
+fn slab_bytes(class: usize) -> usize {
+    let slot_bytes = SLOT_STATE_LADDER[class];
+    SLOTS_PER_SLAB.min(TARGET_ARENA_BYTES / slot_bytes).max(1) * slot_bytes
 }
 
 static ARENAS: OnceLock<Mutex<HashMap<usize, Inner>>> = OnceLock::new();
@@ -301,12 +352,17 @@ pub(crate) fn claim(device: &CudaDevice, bytes: usize) -> Result<SlotStateSlot> 
     // find this lock held. So an empty class drops the lock, pauses, and looks
     // again — another thread may have refilled or drained it meanwhile.
     let mut paused = None;
+    // Empty vacating slabs the refreshes gave back, retired once the lock is let go.
+    let mut retired: Vec<Held<u8>> = Vec::new();
     let mut map = loop {
         let mut map = arenas().lock().unwrap();
-        let empty = map.get_mut(&device_id).is_none_or(|inner| {
-            inner.refresh_vacating();
-            inner.classes[class].usable().is_none()
-        });
+        let empty = match map.get_mut(&device_id) {
+            None => true,
+            Some(inner) => {
+                retired.extend(inner.refresh_vacating());
+                inner.classes[class].usable().is_none()
+            }
+        };
         if !empty || paused.is_some() {
             break map;
         }
@@ -314,7 +370,7 @@ pub(crate) fn claim(device: &CudaDevice, bytes: usize) -> Result<SlotStateSlot> 
         paused = Some(device.pause_capture()?);
     };
     let inner = map.entry(device_id).or_insert_with(Inner::new);
-    inner.refresh_vacating();
+    retired.extend(inner.refresh_vacating());
 
     if inner.classes[class].usable().is_none() {
         // Carve a fresh slab.
@@ -350,6 +406,9 @@ pub(crate) fn claim(device: &CudaDevice, bytes: usize) -> Result<SlotStateSlot> 
     inner.live += 1;
     drop(map);
     drop(paused);
+    for slab in retired {
+        device.retire(slab);
+    }
     Ok(SlotStateSlot {
         ptr,
         class,
@@ -380,12 +439,7 @@ pub(crate) fn release(device: &CudaDevice, slot: SlotStateSlot) {
         let freed = inner.classes[slot.class].returned(slot.slab, slot.index);
         if freed.is_some() {
             inner.slabs = inner.slabs.saturating_sub(1);
-            inner.reserved = inner.reserved.saturating_sub(
-                SLOT_STATE_LADDER[slot.class]
-                    * SLOTS_PER_SLAB
-                        .min(TARGET_ARENA_BYTES / SLOT_STATE_LADDER[slot.class])
-                        .max(1),
-            );
+            inner.reserved = inner.reserved.saturating_sub(slab_bytes(slot.class));
         }
         freed
     };
@@ -400,12 +454,19 @@ pub(crate) fn release(device: &CudaDevice, slot: SlotStateSlot) {
 /// should claim afresh, which lands elsewhere, and release this one.
 pub(crate) fn vacating(device: &CudaDevice, slot: &SlotStateSlot) -> bool {
     let device_id = device.cuda_stream().context().ordinal();
-    let mut map = arenas().lock().unwrap();
-    let Some(inner) = map.get_mut(&device_id) else {
-        return false;
+    let (vacating, retired) = {
+        let mut map = arenas().lock().unwrap();
+        let Some(inner) = map.get_mut(&device_id) else {
+            return false;
+        };
+        let retired = inner.refresh_vacating();
+        (inner.classes[slot.class].vacating[slot.slab], retired)
     };
-    inner.refresh_vacating();
-    inner.classes[slot.class].vacating[slot.slab]
+    // Outside the lock, as `release` retires.
+    for slab in retired {
+        device.retire(slab);
+    }
+    vacating
 }
 
 /// `(live slots, slabs allocated, bytes reserved)`.
@@ -423,6 +484,32 @@ pub fn stats() -> (usize, usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **An empty slab on vacating ground goes back at the vacate**, a spare
+    /// included; one holding a live slot, one not vacating, and one already
+    /// given back do not.
+    #[test]
+    fn empty_vacating_slabs_are_the_ones_given_back() {
+        let standing = [true, true, true, false, true];
+        let vacating = [true, true, false, true, true];
+        let free_in = [512, 511, 512, 0, 16];
+        let capacity = [512, 512, 512, 0, 16];
+        assert_eq!(
+            empty_vacating(&standing, &vacating, &free_in, &capacity),
+            vec![0, 4],
+            "slab 1 has a live slot, slab 2 is not vacating, slab 3 was given back"
+        );
+        assert!(empty_vacating(&[], &[], &[], &[]).is_empty());
+    }
+
+    /// One slab's bytes, from its rung: the small rungs hold 512 slots, the
+    /// rungs from 1 MiB up fill a 16 MiB slab.
+    #[test]
+    fn a_slab_is_512_slots_or_a_whole_target_arena() {
+        assert_eq!(slab_bytes(0), 512 * 4 * 1024);
+        assert_eq!(slab_bytes(8), TARGET_ARENA_BYTES);
+        assert_eq!(slab_bytes(12), 16 * 1024 * 1024);
+    }
 
     /// Slabs standing in `class` on device `ordinal`.
     fn slabs_in(ordinal: usize, class: usize) -> usize {

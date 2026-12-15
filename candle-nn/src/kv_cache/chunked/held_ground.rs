@@ -31,6 +31,8 @@
 //! bytes. An arena goes back to the span only with no range live or pending.
 
 #[cfg(feature = "cuda")]
+use std::cmp::Reverse;
+#[cfg(feature = "cuda")]
 use std::collections::HashMap;
 #[cfg(feature = "cuda")]
 use std::panic::Location;
@@ -140,6 +142,36 @@ struct Inner {
     /// Why the last provisioning was left short of its headroom, when it was:
     /// what [`SpanHeldGround::report_shortfall`] last said.
     last_shortfall: Option<&'static str>,
+    /// The highest live arena [`SpanHeldGround::vacate`] last could not mark,
+    /// and why: said once each time either changes.
+    unmarked: Option<(u64, Unmarked)>,
+}
+
+/// Why [`SpanHeldGround::vacate`] left the highest live held arena unmarked —
+/// the arena that stands as the frontier while it is not moved.
+#[cfg(feature = "cuda")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unmarked {
+    /// No free run below it is as wide as its widest live range.
+    NoRunBelow,
+    /// Span regions cannot be claimed yet: a model is loading.
+    RegionsClosed,
+    /// The claims window would not open.
+    ClaimsRefused,
+    /// A run below it was free when probed and could not be claimed.
+    LandingRefused,
+}
+
+#[cfg(feature = "cuda")]
+impl Unmarked {
+    fn says(self) -> &'static str {
+        match self {
+            Unmarked::NoRunBelow => "no free run below it is as wide as its widest live range",
+            Unmarked::RegionsClosed => "span regions cannot be claimed while a model loads",
+            Unmarked::ClaimsRefused => "the claims window would not open",
+            Unmarked::LandingRefused => "a run below it was free and could not be claimed",
+        }
+    }
 }
 
 #[cfg(feature = "cuda")]
@@ -346,6 +378,7 @@ impl SpanHeldGround {
                 growth_at: 0,
                 peak: 0,
                 last_shortfall: None,
+                unmarked: None,
             }),
         })
     }
@@ -576,18 +609,34 @@ impl SpanHeldGround {
                 })
                 .collect()
         };
+        // The highest live arena is the one that stands as the frontier; why it
+        // is left where it is gets said ([`Self::note_unmarked`]).
+        let top = live.first().map(|(base, ..)| *base);
+        let mut top_unmarked = None;
         // Probed outside the held lock: the probe takes the pool's. The widest
         // run is the one least likely to be free.
         let fresh: Vec<_> = live
             .into_iter()
-            .filter(|(_, start, _, runs)| {
+            .filter(|(base, start, _, runs)| {
                 let widest = runs.iter().copied().max().unwrap_or(1);
-                run_free_below(&stream, widest, *start)
+                let free = run_free_below(&stream, widest, *start);
+                if !free && Some(*base) == top {
+                    top_unmarked = Some(Unmarked::NoRunBelow);
+                }
+                free
             })
             .collect();
+        let top_fresh = top.is_some() && fresh.first().map(|(b, ..)| *b) == top;
         let mut marked = false;
+        if !fresh.is_empty() && !regions_open(&stream) && top_fresh {
+            top_unmarked = Some(Unmarked::RegionsClosed);
+        }
         if !fresh.is_empty() && regions_open(&stream) {
-            if let Ok(claims) = SpanClaims::open(&Device::Cuda(device.clone()), "held ground") {
+            let opened = SpanClaims::open(&Device::Cuda(device.clone()), "held ground");
+            if opened.is_err() && top_fresh {
+                top_unmarked = Some(Unmarked::ClaimsRefused);
+            }
+            if let Ok(claims) = opened {
                 for (base, start, width, runs) in fresh {
                     // Every run or none: a partial landing would leave a holder
                     // with nowhere in the span to go.
@@ -600,6 +649,9 @@ impl SpanHeldGround {
                     }
                     if landed.len() < runs.len() {
                         drop(landed);
+                        if Some(base) == top {
+                            top_unmarked = Some(Unmarked::LandingRefused);
+                        }
                         continue;
                     }
                     tracing::info!(
@@ -619,9 +671,54 @@ impl SpanHeldGround {
                 }
             }
         }
+        self.note_unmarked(top.zip(top_unmarked));
         if marked {
             ask_holders_to_move();
         }
+    }
+
+    /// Say which arena [`Self::vacate`] left standing as the frontier, why, and
+    /// who holds it — once each time the arena or the reason changes, since a
+    /// vacate runs between every two forwards. Without it, an arena that is
+    /// never marked shows only as a frontier that does not move: WhiteWorld held
+    /// its frontier at region 657 for over an hour with ~390 free regions below
+    /// it and no vacate ever said (2026-12-15).
+    fn note_unmarked(&self, now: Option<(u64, Unmarked)>) {
+        let mut inner = self.lock();
+        if inner.unmarked == now {
+            return;
+        }
+        inner.unmarked = now;
+        let Some((base, why)) = now else {
+            return;
+        };
+        let Some(arena) = inner.arenas.iter().find(|a| a.base == base) else {
+            return;
+        };
+        let mut sites: Vec<(String, usize)> = Vec::new();
+        for (g, t, site) in inner.live.values() {
+            if *g != Ground::Arena(base) {
+                continue;
+            }
+            let name = format!("{}:{}", site.file(), site.line());
+            match sites.iter_mut().find(|(n, _)| *n == name) {
+                Some((_, bytes)) => *bytes += t.len,
+                None => sites.push((name, t.len)),
+            }
+        }
+        sites.sort_by_key(|s| Reverse(s.1));
+        tracing::info!(
+            region = arena.regions[0].index(),
+            regions = arena.regions.len(),
+            held_bytes = arena.extents.used(),
+            sites = %sites
+                .iter()
+                .map(|(n, b)| format!("{n}={}KiB", b >> 10))
+                .collect::<Vec<_>>()
+                .join(" "),
+            "held ground: the highest live arena was not marked to vacate: {}",
+            why.says()
+        );
     }
 
     /// Move every arena nothing holds onto a free run below it.
