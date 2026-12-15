@@ -290,6 +290,10 @@ pub(in super::super) fn apply_segments_finish(
     // with `reasoning=(296, 3)` and sealed `widths=[7, 28]` — the 289-token user
     // message swallowed into the prefix's page, leaving a 7-token assistant
     // header as the whole of the turn's "prefill".
+    // The finish's own steps — the deferred user message and the restored tail
+    // — each move the K/V and the index alike, or the first that does not is
+    // named ([`IndexDrift`]).
+    let mut index_drift = IndexDrift::here(ctx, parent_id);
     if deferred_user.is_some() {
         let held = ctx.session.sequence_offset(parent_id.0).unwrap_or(0);
         super::super::close_unit_boundary(&**ctx.model, parent_id, "turn user half", held);
@@ -303,6 +307,9 @@ pub(in super::super) fn apply_segments_finish(
         let mut walker = SegmentWalker::new(ctx.conversation, Vec::new());
         walker.last_was_sealed = true;
         handle_new_user_message(state, ctx, &mut walker, &tokens)?;
+        index_drift.check(ctx, parent_id, &|| {
+            format!("the deferred user message ({} tokens)", tokens.len())
+        });
     }
 
     // Everything so far is this projection's placement; the tail restored next
@@ -312,6 +319,7 @@ pub(in super::super) fn apply_segments_finish(
         let _g = profile::span("apply:restore_tail");
         restore_tail(ctx.session, parent_id, tail_per_layer)?;
     }
+    index_drift.check(ctx, parent_id, &|| "the restored writer tail".to_string());
 
     // **The rebuild put back everything it took apart.**
     //

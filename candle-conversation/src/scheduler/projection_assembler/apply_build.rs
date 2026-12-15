@@ -181,10 +181,19 @@ pub(in super::super) fn apply_segments_build(
     cut_slot(ctx, &held_records, plan.cut_after)?;
     cut_span.end();
     let cut_us = t_cut.elapsed().as_micros() as u64;
+    let mut index_drift = IndexDrift::after_cut(ctx, parent_id);
     let t_splice = Instant::now();
     let splice_span = profile::span("apply:splice_edits");
     let records = splice_edits(ctx, &mut walker, &plan, &held_records, &pieces, &aligned)?;
     splice_span.end();
+    index_drift.check(ctx, parent_id, &|| {
+        format!(
+            "the splices: {} edit(s), {} piece(s) put in, {} evicted",
+            plan.edits.len(),
+            plan.inserted(),
+            plan.evicted()
+        )
+    });
     let splice_us = t_splice.elapsed().as_micros() as u64;
     let mut prefix_h = records
         .last()
@@ -405,6 +414,14 @@ pub(in super::super) fn apply_segments_build(
         }
         check_drift(ctx, &walker, &|| {
             format!("piece {i} {}", piece_label(&pieces[i]))
+        });
+        index_drift.check(ctx, parent_id, &|| {
+            format!(
+                "piece {i} {} (skipped sections {}, skipped turns {})",
+                piece_label(&pieces[i]),
+                walker.skipped_sections,
+                walker.skipped_turns
+            )
         });
         // What the slot holds after this piece, for the next rebuild to keep.
         // The deferred user message is prefilled after the walk and never
