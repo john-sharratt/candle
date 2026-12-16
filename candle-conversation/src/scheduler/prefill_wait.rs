@@ -28,6 +28,10 @@
 //! WhiteWorld (2026-12-15) and dozens of `Low` calibration drafts queued behind
 //! them were given up 60 s in, while prefill windows ran every few seconds.
 //!
+//! **So is a turn checkpointed at its handoff** (`prefill::handoff`): its
+//! prefill is done and it waits for a decode phase, its caller hearing nothing
+//! from the checkpoint to the resume.
+//!
 //! [`TurnEvent::PrefillQueued`]: crate::handle::TurnEvent::PrefillQueued
 
 use std::collections::HashMap;
@@ -226,6 +230,19 @@ impl super::Scheduler {
                 offset: 0,
             });
         }
+        // A turn checkpointed at its handoff waits for a decode phase to carry
+        // it: its prefill is done, so nothing of it is ahead of anyone, but its
+        // caller waits as surely as a queued one's, and told nothing there it
+        // read as lost 60 s in.
+        for p in &self.parked_turns {
+            let (seq, _) = p.waiter();
+            queue.push(Work {
+                turn: Some(seq.0),
+                band: band(self, p.parent()),
+                remaining: 0,
+                offset: p.prompt_tokens(),
+            });
+        }
         for s in &self.active_section_ingests {
             if s.error.is_some() || in_cohort.contains(&s.sequence_id.0) {
                 continue;
@@ -278,6 +295,13 @@ impl super::Scheduler {
                         .iter()
                         .find(|p| p.parent().0 == turn)
                         .map(|p| &p.work.event_tx)
+                })
+                .or_else(|| {
+                    self.parked_turns
+                        .iter()
+                        .map(|p| p.waiter())
+                        .find(|(seq, _)| seq.0 == turn)
+                        .map(|(_, tx)| tx)
                 });
             if let Some(tx) = tx {
                 let _ = tx.send(event);

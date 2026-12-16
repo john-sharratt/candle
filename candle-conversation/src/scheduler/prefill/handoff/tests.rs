@@ -1,7 +1,7 @@
 //! The handoff's judgment: which finished prefills are checkpointed, and when
 //! a checkpointed turn resumes.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::super::tests_wave_admission::wave_chunk_tests::dialogue_prefill;
 use super::*;
@@ -167,6 +167,36 @@ fn a_checkpointed_turn_resumes_with_its_kv_and_state() {
     assert!(
         matches!(events.try_recv(), Ok(TurnEvent::Token(7))),
         "its first token reaches the caller"
+    );
+}
+
+/// **A checkpointed turn's caller is told it still waits**, and that the work
+/// ahead moved when a prefill window ran — so a background wait does not give
+/// it up as stalled while it waits for a decode phase.
+#[test]
+fn a_checkpointed_turns_caller_is_told_it_waits() {
+    let (mut s, _tx, _probe) = make_test_scheduler_recurrent();
+    let parent = SequenceId(s.session.create_sequence().unwrap());
+    prefill(&mut s, parent.0, &(1..=40).collect::<Vec<u32>>());
+    let (view, state) = turn_view(&mut s, parent);
+    prefill(&mut s, view.0, &[5; 70]);
+    let (finished, sampled, events) = finished_turn(&mut s, view, vec![5; 70]);
+    assert!(s.checkpoint_turn(finished, sampled, state).is_ok());
+
+    s.report_prefill_waits();
+    assert!(events.try_recv().is_err(), "just seen: not yet told");
+    s.prefill_waits.window_ran();
+    std::thread::sleep(Duration::from_millis(1_100));
+    s.report_prefill_waits();
+    assert!(
+        matches!(
+            events.try_recv(),
+            Ok(TurnEvent::PrefillQueued {
+                ahead_moved: true,
+                ..
+            })
+        ),
+        "told it waits, behind work that moved"
     );
 }
 

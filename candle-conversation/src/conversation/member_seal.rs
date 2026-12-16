@@ -23,21 +23,21 @@
 //! first thing read.
 //!
 //! The seal runs on the caller's thread, one member after another: each waits
-//! for the one before it, whose end state it starts from.
+//! for the one before it, whose end state it starts from. It runs at the
+//! knowledge base's band ([`KNOWLEDGE_BAND`]), its calibration's.
 
 use std::collections::HashSet;
 
 use super::prefix_state::{chain_of, continue_state, state_after};
 use super::{alloc_scratch_slot_on, Sequence};
 use crate::error::ConversationError;
-use crate::files::{files_owner, member_stream_name};
+use crate::files::{files_owner, member_stream_name, KNOWLEDGE_BAND};
 use crate::persistence::content_hash::{
     boundary_member_prefix, hash_tokens, section_stream_id, shared_section_prefix,
 };
 use crate::persistence::streams::{ContentAddress, StreamId};
 use crate::projection::{
-    prefix_before_collection, DecodePriority, PrefixItem, SectionId, SystemPromptItem,
-    MEMBER_KV_LEVEL,
+    prefix_before_collection, PrefixItem, SectionId, SystemPromptItem, MEMBER_KV_LEVEL,
 };
 use crate::scheduler::exported_state::SharedState;
 use crate::scheduler::SchedulerRequest;
@@ -415,7 +415,9 @@ impl Sequence {
                     SealAs::Boundary => SectionSeal::Boundary,
                 },
                 start,
-                band: DecodePriority::Low,
+                // The knowledge base's band, its calibration's too: a seal
+                // below it waits behind work that waits on the seal.
+                band: KNOWLEDGE_BAND,
                 response_tx: tx,
             })
             .map_err(|_| ConversationError::SchedulerGone);

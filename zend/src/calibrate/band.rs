@@ -13,12 +13,15 @@
 //! it holds the rest of the file, and the drafts at `Low` held their stores
 //! and the arena frontier while they crawled.
 //!
-//! One band for all of it, so no part of a calibration outranks another.
+//! One band for all of it, so no part of a calibration outranks another —
+//! and the knowledge base's own (`KNOWLEDGE_BAND`), so calibration never
+//! outranks the ingest that seals what it calibrates.
 
+use candle_conversation::files::KNOWLEDGE_BAND;
 use candle_conversation::projection::DecodePriority;
 
-/// The band of all calibration work.
-pub const CALIBRATION_BAND: DecodePriority = DecodePriority::Normal;
+/// The band of all calibration work: the knowledge base's.
+pub const CALIBRATION_BAND: DecodePriority = KNOWLEDGE_BAND;
 
 /// Whether a run's conversation must be told its band: its recorded band,
 /// `recorded`, is not [`CALIBRATION_BAND`]'s name. A run begun before its band

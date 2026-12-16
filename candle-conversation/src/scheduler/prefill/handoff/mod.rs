@@ -17,6 +17,8 @@
 //! - `resume`: bringing a checkpointed turn back and handing it to decode.
 //! - `tests`: the judgment's arithmetic.
 
+use flume::Sender;
+
 use super::first_samples::FinishedPrefill;
 use super::*;
 
@@ -56,6 +58,19 @@ impl ParkedTurn {
     /// The parent slot the turn belongs to.
     pub(in crate::scheduler) fn parent(&self) -> SequenceId {
         self.view.parent_id
+    }
+
+    /// The turn as a waiting caller knows it — the view its prefill ran on,
+    /// which stays its key while it is checkpointed — and the channel that
+    /// caller waits on, so the wait reporter (`prefill_wait`) can tell it it
+    /// still waits.
+    pub(in crate::scheduler) fn waiter(&self) -> (SequenceId, &Sender<TurnEvent>) {
+        (self.finished.work.sequence_id, &self.finished.work.event_tx)
+    }
+
+    /// Its prompt's tokens.
+    pub(in crate::scheduler) fn prompt_tokens(&self) -> usize {
+        self.finished.work.tokens.len()
     }
 }
 

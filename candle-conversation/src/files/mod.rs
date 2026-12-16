@@ -1,6 +1,7 @@
 //! The knowledge base: the files provenance places at the end of the system
 //! prompt (`docs/provenance_system_collection.md` §3).
 //!
+//! - [`band`] — the band the knowledge base is built at ([`KNOWLEDGE_BAND`]);
 //! - [`key`] — what names a file ([`FileKey`]) and a run of its lines
 //!   ([`LineSpan`], [`ChunkKey`]);
 //! - [`chunk`] — a section of a file: the lines it holds and its text;
@@ -10,6 +11,7 @@
 //! - [`render`] — the notation, and the pieces the prompt seals it as;
 //! - [`reader`] — which files a conversation may be shown.
 
+pub mod band;
 pub mod chunk;
 pub mod experience_table;
 pub mod fill;
@@ -26,6 +28,7 @@ pub mod scope;
 pub mod set;
 pub mod stream_name;
 
+pub use band::KNOWLEDGE_BAND;
 pub use chunk::Chunk;
 pub use key::{content_key, ChunkKey, FileKey, LineSpan, SectionKey};
 pub use lead::{Lead, LEAD_HOLD_TOKENS};

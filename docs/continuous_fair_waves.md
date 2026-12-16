@@ -136,7 +136,9 @@ every layer in one wave. `R` is re-read every wave, so the creep returns to full
 speed the wave the last such decode finishes. A creep runs at the band of its
 highest-ranked prompt (a decode or prompt whose layer does not resolve counts as
 `High`, the band it is gated in), and section chunks, which are background
-ingest, ride at the band of the prompt they joined — alone they are `Low`
+ingest, ride at the band of the prompt they joined — alone, at their own: the
+knowledge base's seals at `Normal` (`files::KNOWLEDGE_BAND`), the band its
+calibration runs at too, so calibration never outranks the ingest it waits on
 (`scheduler::prefill::throttle_ratio`).
 
 **Below `High`, a band never holds back its own work.** Latency matters less
