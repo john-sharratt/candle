@@ -37,8 +37,19 @@ pub(crate) const LOCAL_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
 /// Timeout for moving a repository's objects — a clone, a fetch, a push —
 /// which takes as long as the repository is large. A transfer that stalls
-/// over HTTP ends well before this, on git's own low-speed limit.
+/// ends well before this: over HTTP on git's own low-speed limit, over ssh on
+/// [`SSH_COMMAND`]'s keepalive.
 pub(crate) const TRANSFER_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+/// The ssh every remote operation runs, for a remote reached over ssh
+/// (`git@github.com:…`). Plain ssh has no connect timeout and no keepalive,
+/// so a connection that dies silently mid-fetch waits out
+/// [`TRANSFER_TIMEOUT`] — holding the checkout's transfer lock, which every
+/// later fetch and push on it queues behind. Here a peer that stops
+/// answering is dropped after four unanswered 15 s probes, a connect gives
+/// up after 30 s, and `BatchMode` makes a host-key or passphrase question a
+/// failure rather than a prompt nobody can see.
+const SSH_COMMAND: &str = "ssh -o BatchMode=yes -o ConnectTimeout=30 \
+                           -o ServerAliveInterval=15 -o ServerAliveCountMax=4";
 /// Bytes per second, sustained for [`STALL_SECONDS`], below which git
 /// abandons an HTTP transfer as stalled.
 const STALL_BYTES_PER_SECOND: &str = "1000";
@@ -150,10 +161,12 @@ impl Invocation {
         self.env("GIT_OPTIONAL_LOCKS", "0")
     }
 
-    /// An operation that talks to a remote.
+    /// An operation that talks to a remote, over ssh by [`SSH_COMMAND`].
     pub(crate) fn network(mut self, remote: &RemoteName) -> Self {
         self.timeout = NETWORK_TIMEOUT;
         self.context.remote = Some(remote.clone());
+        self.config
+            .push(("core.sshCommand".into(), SSH_COMMAND.into()));
         self
     }
 
@@ -487,7 +500,8 @@ mod tests {
     }
 
     /// **A transfer is timed for a large repository**, with git told to
-    /// abandon a stalled HTTP transfer rather than wait out the hour.
+    /// abandon a stalled transfer rather than wait out the hour — over HTTP
+    /// by the low-speed limit, over ssh by keepalives.
     #[test]
     fn a_transfer_gets_the_long_timeout_and_a_stall_limit() {
         let t = TestRepo::init();
@@ -501,7 +515,12 @@ mod tests {
             .get_args()
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
-        for setting in ["http.lowSpeedLimit=1000", "http.lowSpeedTime=60"] {
+        for setting in [
+            "http.lowSpeedLimit=1000",
+            "http.lowSpeedTime=60",
+            "core.sshCommand=ssh -o BatchMode=yes -o ConnectTimeout=30 \
+             -o ServerAliveInterval=15 -o ServerAliveCountMax=4",
+        ] {
             assert!(args.iter().any(|a| a == setting), "{setting} in {args:?}");
         }
         assert_eq!(
@@ -509,6 +528,36 @@ mod tests {
                 .network(&origin)
                 .timeout,
             NETWORK_TIMEOUT
+        );
+    }
+
+    /// **The ssh setting reaches the remote.** A fetch from a remote over
+    /// ssh runs ssh with the keepalive and batch options, ahead of the host —
+    /// read from git's own trace of the command it ran. The host does not
+    /// resolve, so the fetch fails at once.
+    #[test]
+    fn an_ssh_remote_runs_ssh_with_keepalive_and_batch_mode() {
+        let t = TestRepo::init();
+        t.git(&["remote", "add", "origin", "git@host.invalid:o/r.git"]);
+        let origin = RemoteName::parse("origin").unwrap();
+        let out = Invocation::new(&t.path, "fetch")
+            .arg("origin")
+            .transfer(&origin)
+            .env("GIT_TRACE", "1")
+            .run()
+            .unwrap();
+        assert_ne!(out.status, Some(0), "{}", out.stderr);
+        let ran = out
+            .stderr
+            .lines()
+            .find(|l| l.contains("run_command:") && l.contains("host.invalid"))
+            .unwrap_or_else(|| panic!("no ssh run in {}", out.stderr));
+        assert!(
+            ran.contains(
+                "ssh -o BatchMode=yes -o ConnectTimeout=30 \
+                 -o ServerAliveInterval=15 -o ServerAliveCountMax=4"
+            ),
+            "{ran}"
         );
     }
 
