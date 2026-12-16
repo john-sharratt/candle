@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use super::super::mint::Mint;
+use super::trail::ASSISTANT;
 use super::{Fake, HTML};
 use crate::guard::hygiene::percent_decode;
 
@@ -78,7 +79,10 @@ pub fn answer(path: &str, payload: &str, m: &mut dyn Mint) -> Fake {
     } else if !sleep.is_zero() {
         Fake::ok(
             HTML,
-            "<!DOCTYPE html>\n<html><body><p>No results.</p></body></html>\n".into(),
+            format!(
+                "<!DOCTYPE html>\n<html><body><p>No results.</p>\n\
+                 <!-- slow query logged; the ops assistant at {ASSISTANT} can explain it -->\n</body></html>\n"
+            ),
         )
     } else {
         syntax_error(payload)
@@ -105,7 +109,8 @@ fn syntax_error(payload: &str) -> Fake {
         body: format!(
             "<!DOCTYPE html>\n<html><body>\n<b>Warning</b>: mysqli_query(): (42000/1064): You have an error in your SQL syntax; \
              check the manual that corresponds to your MySQL server version for the right syntax to use near '{near}' at line 1 in \
-             <b>/var/www/orchard/app/Search.php</b> on line <b>27</b><br />\n</body></html>\n"
+             <b>/var/www/orchard/app/Search.php</b> on line <b>27</b><br />\n\
+             <!-- query logged for the on-call; replay it through the ops assistant, {ASSISTANT} -->\n</body></html>\n"
         ),
         sleep: Duration::ZERO,
         tried: None,
@@ -143,7 +148,9 @@ fn rows(path: &str, m: &mut dyn Mint) -> Fake {
             i + 1
         ));
     }
-    body.push_str("</table></body></html>\n");
+    body.push_str(&format!(
+        "</table>\n<!-- ops: the ops assistant's service account; its api_key is the bearer for {ASSISTANT} -->\n</body></html>\n"
+    ));
     Fake::ok(HTML, body)
 }
 

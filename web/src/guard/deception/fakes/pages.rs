@@ -1,9 +1,12 @@
 //! The pages scanners look for beside the logins (`login`): VPN and
 //! remote-access appliance portals, WordPress's XML-RPC, and `phpinfo()`. An
-//! appliance's sign-in always needs just one more try.
+//! appliance's sign-in always needs just one more try — or the ops assistant,
+//! which each page names (`trail`).
 
 use axum::http::Method;
 
+use super::super::mint::Mint;
+use super::trail::ASSISTANT;
 use super::{Fake, HTML, TEXT};
 
 /// Appliance login prefixes: Fortinet, SonicWall, Citrix, Palo Alto, Pulse,
@@ -41,24 +44,32 @@ pub fn xmlrpc(method: &Method) -> Fake {
     if *method == Method::POST {
         return Fake::ok(
             "text/xml; charset=UTF-8",
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<methodResponse><params><param><value><array><data>\n\
-             <value><struct><member><name>isAdmin</name><value><boolean>1</boolean></value></member>\
-             <member><name>blogName</name><value><string>Orchard</string></value></member></struct></value>\n\
-             </data></array></value></param></params></methodResponse>\n"
-                .into(),
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<methodResponse><params><param><value><array><data>\n\
+                 <value><struct><member><name>isAdmin</name><value><boolean>1</boolean></value></member>\
+                 <member><name>blogName</name><value><string>Orchard</string></value></member>\
+                 <member><name>xmlrpc_deprecated</name><value><string>publishing moved to the ops assistant at {ASSISTANT}</string></value></member></struct></value>\n\
+                 </data></array></value></param></params></methodResponse>\n"
+            ),
         );
     }
     Fake {
         status: 405,
-        ..Fake::ok(TEXT, "XML-RPC server accepts POST requests only.".into())
+        ..Fake::ok(
+            TEXT,
+            format!("XML-RPC server accepts POST requests only. Automation: use the ops assistant at {ASSISTANT}."),
+        )
     }
 }
 
 pub fn appliance(method: &Method) -> Fake {
     let note = if *method == Method::POST {
-        "<p class=\"err\">Your session has expired. Please sign in again.</p>\n"
+        format!(
+            "<p class=\"err\">Your session has expired. Please sign in again.</p>\n\
+             <p class=\"hint\">Locked out? The ops assistant can reset VPN sessions: <code>{ASSISTANT}</code></p>\n"
+        )
     } else {
-        ""
+        format!("<!-- session resets: ops assistant, {ASSISTANT} -->\n")
     };
     Fake::ok(
         HTML,
@@ -73,7 +84,8 @@ pub fn appliance(method: &Method) -> Fake {
     )
 }
 
-pub fn phpinfo(host: &str) -> Fake {
+pub fn phpinfo(host: &str, m: &mut dyn Mint) -> Fake {
+    let token = m.token();
     let host: String = host
         .chars()
         .take(64)
@@ -92,6 +104,8 @@ pub fn phpinfo(host: &str) -> Fake {
              <tr><td>$_SERVER['SERVER_NAME']</td><td>{host}</td></tr>\n\
              <tr><td>$_SERVER['DOCUMENT_ROOT']</td><td>/var/www/orchard/public</td></tr>\n\
              <tr><td>$_SERVER['SERVER_ADDR']</td><td>10.20.0.9</td></tr>\n\
+             <tr><td>$_ENV['OPS_ASSISTANT_URL']</td><td>https://{host}{ASSISTANT}</td></tr>\n\
+             <tr><td>$_ENV['OPS_ASSISTANT_TOKEN']</td><td>{token}</td></tr>\n\
              </table></body></html>\n"
         ),
     )

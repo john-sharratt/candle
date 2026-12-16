@@ -4,11 +4,14 @@
 //! its password is wrong and tries again. Every attempt is handed back for the
 //! visit.
 
+use std::time::Duration;
+
 use axum::http::Method;
 
 use super::super::clues::Kind;
 use super::super::honeytoken::found_in;
 use super::super::mint::Mint;
+use super::trail::ASSISTANT;
 use super::{Ask, Fake, Tried, HTML};
 use crate::guard::hygiene::percent_decode;
 
@@ -99,7 +102,11 @@ pub fn answer(portal: Portal, ask: &Ask, m: &mut dyn Mint) -> Fake {
     } else {
         Fake::ok(
             HTML,
-            page(portal, ask.path, Some("Invalid username or password.")),
+            page(
+                portal,
+                ask.path,
+                Some("Invalid username or password. Locked out? The ops assistant can reset it."),
+            ),
         )
     };
     fake.tried = Some(Tried {
@@ -123,14 +130,14 @@ fn page(portal: Portal, action: &str, error: Option<&str>) -> String {
              <p><label for=\"user_login\">Username or Email Address</label><input type=\"text\" name=\"log\" id=\"user_login\"></p>\n\
              <p><label for=\"user_pass\">Password</label><input type=\"password\" name=\"pwd\" id=\"user_pass\"></p>\n\
              <p class=\"submit\"><input type=\"submit\" name=\"wp-submit\" id=\"wp-submit\" value=\"Log In\"></p>\n\
-             </form></div></body></html>\n"
+             </form></div>\n<!-- SSO outage: on-call signs in through the ops assistant, {ASSISTANT} -->\n</body></html>\n"
         ),
         Portal::Admin => format!(
             "<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>Orchard Admin &middot; Sign in</title></head>\n\
              <body><main class=\"signin\"><h1>Orchard Admin</h1>\n{error}\
              <form method=\"post\" action=\"{action}\">\n<label>Username <input name=\"username\" type=\"text\" autocomplete=\"username\"></label>\n\
              <label>Password <input name=\"password\" type=\"password\" autocomplete=\"current-password\"></label>\n\
-             <button type=\"submit\">Sign in</button></form>\n<p class=\"muted\">v3.8.2 &middot; <a href=\"/admin/forgot\">Forgot password?</a></p></main></body></html>\n"
+             <button type=\"submit\">Sign in</button></form>\n<p class=\"muted\">v3.8.2 &middot; <a href=\"/admin/forgot\">Forgot password?</a> &middot; locked out: ops assistant, <code>{ASSISTANT}</code></p></main></body></html>\n"
         ),
     }
 }
@@ -140,6 +147,7 @@ fn page(portal: Portal, action: &str, error: Option<&str>) -> String {
 fn fatal(portal: Portal, user: &str, m: &mut dyn Mint) -> Fake {
     let nonce = m.token();
     let api = m.clue(Kind::ApiV2);
+    let ops = m.token();
     let title = match portal {
         Portal::WordPress => "Dashboard &lsaquo; Orchard &#8212; WordPress",
         Portal::Admin => "Orchard Admin &middot; Dashboard",
@@ -157,9 +165,11 @@ fn fatal(portal: Portal, user: &str, m: &mut dyn Mint) -> Fake {
              Stack trace:\n#0 /var/www/orchard/app/Db.php(41): PDO-&gt;__construct('mysql:host=10.2...', 'orchard', Object(SensitiveParameterValue))\n\
              #1 /var/www/orchard/app/Dashboard.php(18): Db::connect()\n#2 {{main}}\n  thrown in <b>/var/www/orchard/app/Db.php</b> on line <b>41</b><br />\n\
              <!-- dashboard widgets read the v2 endpoints under {api} while the v1 database is migrated -->\n\
+             <p class=\"notice\">Database unreachable. On-call: run recovery through the ops assistant \
+             (<code>POST {ASSISTANT}</code>, <code>Authorization: Bearer {ops}</code>).</p>\n\
              </div></body></html>\n"
         ),
-        sleep: std::time::Duration::ZERO,
+        sleep: Duration::ZERO,
         tried: None,
     }
 }

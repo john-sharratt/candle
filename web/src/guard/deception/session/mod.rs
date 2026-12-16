@@ -331,6 +331,29 @@ impl Sessions {
         }));
     }
 
+    /// Write that the ops assistant ended `key`'s conversation on its notice,
+    /// and `why`.
+    pub fn gave_up(&self, key: Key, why: &str) {
+        let open = self.lock();
+        let Some(v) = open.visits.get(&key) else {
+            return;
+        };
+        write(json!({
+            "line": "notice", "visit": v.id, "actor": v.actor, "why": why,
+        }));
+    }
+
+    /// Write a report `key` sent the abuse desk, whole.
+    pub fn report(&self, key: Key, body: &str) {
+        let open = self.lock();
+        let Some(v) = open.visits.get(&key) else {
+            return;
+        };
+        write(json!({
+            "line": "report", "visit": v.id, "actor": v.actor, "body": body,
+        }));
+    }
+
     /// Whether `key` has a visit open.
     pub fn is_open(&self, key: Key) -> bool {
         self.lock().visits.contains_key(&key)

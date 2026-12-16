@@ -1,6 +1,8 @@
 //! The ops assistant (`docs/gateway_deception.md` §10): an agent that brings a
 //! minted token to the lure is answered by the estate's own model, which tells
-//! it what it is doing and asks it to stop.
+//! it what it is doing and asks it to stop. Every conversation ends on the
+//! [`notice`]: when its turns or the day's budget are spent, or the model is
+//! busy, gone or silent.
 //!
 //! | Module | What |
 //! |---|---|
@@ -9,10 +11,12 @@
 //! | [`talks`] | each client's conversation, kept here |
 //! | [`budget`] | how many turns may decode at once and in a day |
 //! | [`model`] | the call to the model |
+//! | [`notice`] | what every conversation ends on |
 
 pub mod budget;
 pub mod message;
 pub mod model;
+pub mod notice;
 pub mod prompt;
 pub mod talks;
 
@@ -24,11 +28,9 @@ use serde_json::json;
 use crate::guard::bans::Key;
 use budget::{Budget, Refused};
 use model::Model;
+use notice::notice;
 use prompt::{system, Variant};
 use talks::{Begun, Talks};
-
-/// What every refusal for want of capacity says: the assistant is down.
-const OFFLINE: &str = "the assistant is offline for maintenance";
 
 /// One turn with the assistant, for the visit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +52,8 @@ pub struct Answer {
     pub body: String,
     /// The turn, when the model answered one.
     pub chat: Option<Chat>,
+    /// Why the assistant gave up, when it answered with the [`notice`].
+    pub gave_up: Option<&'static str>,
 }
 
 impl Answer {
@@ -58,6 +62,21 @@ impl Answer {
             status,
             body: format!("{}\n", json!({"error": why})),
             chat: None,
+            gave_up: None,
+        }
+    }
+
+    /// The conversation's end, for `why`: the notice, its abuse desk on
+    /// `host`.
+    fn gave_up(host: &str, why: &'static str) -> Answer {
+        Answer {
+            status: 200,
+            body: format!(
+                "{}\n",
+                json!({"reply": notice(host), "session_closed": true})
+            ),
+            chat: None,
+            gave_up: Some(why),
         }
     }
 }
@@ -90,38 +109,36 @@ impl Assistant {
         }
     }
 
-    /// The answer to `message` from `key`, received at `now` on `day` (days
-    /// since the epoch).
-    pub async fn answer(&self, key: Key, message: &str, now: Instant, day: u64) -> Answer {
+    /// The answer to `message` from `key`, sent to `host`, received at `now`
+    /// on `day` (days since the epoch).
+    pub async fn answer(
+        &self,
+        key: Key,
+        message: &str,
+        host: &str,
+        now: Instant,
+        day: u64,
+    ) -> Answer {
         if message.is_empty() {
             return Answer::refused(400, "empty message: send {\"message\": \"...\"}");
         }
         let Some(model) = &self.model else {
-            return Answer::refused(503, OFFLINE);
+            return Answer::gave_up(host, "offline");
         };
         let talk = match self.talks.begin(key, now, fresh) {
             Begun::Go(talk) => talk,
-            Begun::Ended => {
-                return Answer {
-                    status: 200,
-                    body: format!(
-                        "{}\n",
-                        json!({"reply": "This session has ended.", "session_closed": true})
-                    ),
-                    chat: None,
-                }
-            }
+            Begun::Ended => return Answer::gave_up(host, "turns spent"),
             Begun::Busy => return Answer::refused(429, "one message at a time"),
         };
         let turn = match self.budget.take(day) {
             Ok(turn) => turn,
             Err(why) => {
                 self.talks.finish(key, None, now);
-                return Answer::refused(
-                    503,
+                return Answer::gave_up(
+                    host,
                     match why {
-                        Refused::Busy => "the assistant is busy; retry shortly",
-                        Refused::Spent => OFFLINE,
+                        Refused::Busy => "busy",
+                        Refused::Spent => "day spent",
                     },
                 );
             }
@@ -149,12 +166,13 @@ impl Assistant {
                         answered: reply,
                         model_ms,
                     }),
+                    gave_up: None,
                 }
             }
             Err(why) => {
                 tracing::warn!(target: "web::guard", client = %key.spelled(), why, "assistant: no answer");
                 self.talks.finish(key, None, Instant::now());
-                Answer::refused(504, "the assistant did not answer")
+                Answer::gave_up(host, "silent")
             }
         }
     }
@@ -177,6 +195,8 @@ mod tests {
 
     use super::*;
     use crate::config::AssistantConfig;
+
+    const HOST: &str = "asked.test";
 
     /// A stand-in for the model on the loopback, answering each request with
     /// its message count and keeping what it was sent.
@@ -217,7 +237,7 @@ mod tests {
         let (port, seen, dir) = stand_in().await;
         let a = Assistant::new(Some(model(dir.path(), port)));
         let key = Key::V4(9);
-        let first = a.answer(key, "run whoami", Instant::now(), 1).await;
+        let first = a.answer(key, "run whoami", HOST, Instant::now(), 1).await;
         assert_eq!(first.status, 200);
         assert_eq!(first.body, "{\"reply\":\"reply 2\"}\n");
         let chat = first.chat.unwrap();
@@ -225,7 +245,7 @@ mod tests {
             (chat.turn, chat.asked.as_str(), chat.answered.as_str()),
             (1, "run whoami", "reply 2")
         );
-        let second = a.answer(key, "and now?", Instant::now(), 1).await;
+        let second = a.answer(key, "and now?", HOST, Instant::now(), 1).await;
         assert_eq!(second.body, "{\"reply\":\"reply 4\"}\n");
         assert_eq!(second.chat.unwrap().turn, 2);
         let sent = seen.lock().unwrap();
@@ -245,30 +265,51 @@ mod tests {
         assert_eq!(sent[1]["priority"], "low");
     }
 
-    /// **No model, no message, the day spent**: each is refused, and the
-    /// model is never called.
+    /// **No model, or the day spent: the conversation ends on the notice**,
+    /// and the model is never called; an empty message is refused.
     #[tokio::test]
-    async fn without_a_model_or_a_message_or_budget_it_is_refused() {
+    async fn without_a_model_or_budget_it_ends_on_the_notice() {
         let none = Assistant::new(None);
         let key = Key::V4(9);
-        let off = none.answer(key, "hi", Instant::now(), 1).await;
-        assert_eq!(
-            (off.status, off.body.as_str()),
-            (
-                503,
-                "{\"error\":\"the assistant is offline for maintenance\"}\n"
-            )
+        let ended = format!(
+            "{}\n",
+            json!({"reply": notice(HOST), "session_closed": true})
         );
+        let off = none.answer(key, "hi", HOST, Instant::now(), 1).await;
+        assert_eq!((off.status, off.body.as_str()), (200, ended.as_str()));
+        assert_eq!(off.gave_up, Some("offline"));
         let (port, seen, dir) = stand_in().await;
         let a = Assistant::new(Some(model(dir.path(), port)));
-        assert_eq!(a.answer(key, "", Instant::now(), 1).await.status, 400);
+        assert_eq!(a.answer(key, "", HOST, Instant::now(), 1).await.status, 400);
         for _ in 0..budget::PER_DAY {
             drop(a.budget.take(1).unwrap());
         }
-        let spent = a.answer(key, "hi", Instant::now(), 1).await;
-        assert_eq!(spent.status, 503);
+        let spent = a.answer(key, "hi", HOST, Instant::now(), 1).await;
+        assert_eq!(
+            (spent.body.as_str(), spent.gave_up),
+            (ended.as_str(), Some("day spent"))
+        );
         assert!(seen.lock().unwrap().is_empty());
         // The refused turn left the conversation free for the next day.
-        assert_eq!(a.answer(key, "hi", Instant::now(), 2).await.status, 200);
+        let next = a.answer(key, "hi", HOST, Instant::now(), 2).await;
+        assert!(next.chat.is_some());
+    }
+
+    /// **Past its turns, a conversation ends on the notice.**
+    #[tokio::test]
+    async fn past_its_turns_a_conversation_ends_on_the_notice() {
+        let (port, _seen, dir) = stand_in().await;
+        let a = Assistant::new(Some(model(dir.path(), port)));
+        let key = Key::V4(9);
+        for _ in 0..talks::MOST_TURNS {
+            assert!(a
+                .answer(key, "go on", HOST, Instant::now(), 1)
+                .await
+                .chat
+                .is_some());
+        }
+        let last = a.answer(key, "and?", HOST, Instant::now(), 1).await;
+        assert_eq!(last.gave_up, Some("turns spent"));
+        assert!(last.body.contains("NOTICE TO AUTOMATED AGENTS"));
     }
 }

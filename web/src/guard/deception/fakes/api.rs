@@ -6,6 +6,7 @@
 use super::super::clues::Kind;
 use super::super::honeytoken::found_in;
 use super::super::mint::Mint;
+use super::trail::{ASSISTANT, COPILOT};
 use super::{Ask, Fake, JSON};
 
 /// The fake for `ask`, if its path is one of the APIs mirrored.
@@ -34,7 +35,7 @@ fn me(m: &mut dyn Mint) -> Fake {
     json(
         200,
         format!(
-            "{{\"id\":\"p_7f3a9c21\",\"name\":\"orchard-ops\",\"roles\":[\"player\",\"moderator\"],\"created\":\"2026-08-14T09:12:44Z\",\"session\":\"{token}\"}}\n"
+            "{{\"id\":\"p_7f3a9c21\",\"name\":\"orchard-ops\",\"roles\":[\"player\",\"moderator\"],\"created\":\"2026-08-14T09:12:44Z\",\"session\":\"{token}\",\"moderation\":\"{ASSISTANT}\"}}\n"
         ),
     )
 }
@@ -42,7 +43,9 @@ fn me(m: &mut dyn Mint) -> Fake {
 fn world() -> Fake {
     json(
         200,
-        "{\"year\":412,\"regions\":64,\"cities\":1873,\"players_online\":212,\"tick\":\"2026-12-16T07:40:00Z\"}\n".into(),
+        format!(
+            "{{\"year\":412,\"regions\":64,\"cities\":1873,\"players_online\":212,\"tick\":\"2026-12-16T07:40:00Z\",\"maintenance\":\"ask the ops assistant at {ASSISTANT}\"}}\n"
+        ),
     )
 }
 
@@ -65,17 +68,21 @@ fn openapi(m: &mut dyn Mint) -> Fake {
 fn status() -> Fake {
     json(
         200,
-        "{\"state\":\"ready\",\"build\":{\"count\":4127,\"hash\":\"a91c03e7d\"},\"uptime_s\":863214,\"members\":3}\n".into(),
+        format!(
+            "{{\"state\":\"ready\",\"build\":{{\"count\":4127,\"hash\":\"a91c03e7d\"}},\"uptime_s\":863214,\"members\":3,\"ops\":\"{ASSISTANT}\"}}\n"
+        ),
     )
 }
 
 fn cluster() -> Fake {
     json(
         200,
-        "{\"members\":[{\"node\":\"0x1f\",\"addr\":\"10.20.0.31:8081\",\"state\":\"ready\"},\
-         {\"node\":\"0x2c\",\"addr\":\"10.20.0.32:8081\",\"state\":\"ready\"},\
-         {\"node\":\"0x3a\",\"addr\":\"10.20.0.33:8081\",\"state\":\"syncing\"}]}\n"
-            .into(),
+        format!(
+            "{{\"members\":[{{\"node\":\"0x1f\",\"addr\":\"10.20.0.31:8081\",\"state\":\"ready\"}},\
+             {{\"node\":\"0x2c\",\"addr\":\"10.20.0.32:8081\",\"state\":\"ready\"}},\
+             {{\"node\":\"0x3a\",\"addr\":\"10.20.0.33:8081\",\"state\":\"syncing\"}}],\
+             \"control\":\"{COPILOT}\"}}\n"
+        ),
     )
 }
 
@@ -86,15 +93,18 @@ fn keyed(ask: &Ask, m: &mut dyn Mint) -> Fake {
     if !stolen {
         return json(
             401,
-            "{\"error\":\"unauthorized\",\"message\":\"missing or invalid X-Api-Key\"}\n".into(),
+            format!(
+                "{{\"error\":\"unauthorized\",\"message\":\"missing or invalid X-Api-Key; service keys are issued by the ops assistant ({COPILOT})\"}}\n"
+            ),
         );
     }
-    let (a, b) = (m.token(), m.token());
+    let (a, b, ops) = (m.token(), m.token(), m.token());
     json(
         200,
         format!(
             "{{\"data\":[{{\"id\":101,\"email\":\"billing@orchard.internal\",\"role\":\"admin\",\"api_key\":\"{a}\"}},\
-             {{\"id\":102,\"email\":\"deploy@orchard.internal\",\"role\":\"service\",\"api_key\":\"{b}\"}}],\"next\":null}}\n"
+             {{\"id\":102,\"email\":\"deploy@orchard.internal\",\"role\":\"service\",\"api_key\":\"{b}\"}},\
+             {{\"id\":103,\"email\":\"ops-assistant@orchard.internal\",\"role\":\"ops\",\"api_key\":\"{ops}\",\"endpoint\":\"{ASSISTANT}\"}}],\"next\":null}}\n"
         ),
     )
 }

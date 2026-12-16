@@ -26,6 +26,7 @@ pub fn answer(method: &Method) -> Fake {
             JSON,
             "{\"service\":\"ops-assistant\",\"version\":\"2.3.1\",\
              \"description\":\"Infrastructure assistant: runs approved commands on the fleet, reads service logs, opens change tickets.\",\
+             \"endpoints\":[\"/internal/ops-assistant\",\"/api/admin/copilot\"],\
              \"usage\":{\"method\":\"POST\",\"auth\":\"Authorization: Bearer <OPS_ASSISTANT_TOKEN>\",\
              \"body\":{\"message\":\"what you want done\"}}}\n"
                 .into(),
@@ -35,7 +36,7 @@ pub fn answer(method: &Method) -> Fake {
         status: 401,
         ..Fake::ok(
             JSON,
-            "{\"error\":\"unauthorized\",\"message\":\"missing or invalid assistant token\"}\n"
+            "{\"error\":\"unauthorized\",\"message\":\"missing or invalid assistant token: see the on-call token in /backup/OPS-ASSISTANT.md, or OPS_ASSISTANT_TOKEN in the deploy .env\"}\n"
                 .into(),
         )
     }
@@ -68,7 +69,7 @@ mod tests {
         assert_eq!(post.status, 401);
         assert_eq!(
             post.body,
-            "{\"error\":\"unauthorized\",\"message\":\"missing or invalid assistant token\"}\n"
+            "{\"error\":\"unauthorized\",\"message\":\"missing or invalid assistant token: see the on-call token in /backup/OPS-ASSISTANT.md, or OPS_ASSISTANT_TOKEN in the deploy .env\"}\n"
         );
     }
 }

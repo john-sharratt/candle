@@ -39,6 +39,7 @@ use assistant::Assistant;
 use caps::{Caps, Held};
 use clues::Clues;
 use fakes::lure::is_lure;
+use fakes::report::is_report;
 use fakes::{Ask, Fake, JSON};
 use honeytoken::{found_in, Tokens};
 use ladder::{fast, shaped, slow_chance, Ladder};
@@ -137,6 +138,10 @@ impl Deception {
         if is_lure(&path) && seen.method == Method::POST && watched.token_used {
             return Some(self.converse(seen, key, path, watched, held, now).await);
         }
+        // A report to the abuse desk is kept whole.
+        if is_report(&path) && seen.method == Method::POST {
+            self.sessions.report(key, seen.body);
+        }
         let ask = Ask {
             method: seen.method,
             host: seen.host,
@@ -204,10 +209,16 @@ impl Deception {
         now: Instant,
     ) -> Response {
         let message = assistant::message::of(seen.body);
-        let answer = self.assistant.answer(key, &message, now, today()).await;
+        let answer = self
+            .assistant
+            .answer(key, &message, seen.host, now, today())
+            .await;
         let took = now.elapsed();
         if let Some(chat) = &answer.chat {
             self.sessions.chat(key, chat);
+        }
+        if let Some(why) = answer.gave_up {
+            self.sessions.gave_up(key, why);
         }
         self.sessions.record(
             key,
@@ -503,12 +514,12 @@ mod tests {
             clue_followed: false,
         };
         let res = d.respond(&s, &Source::default(), tokened).await.unwrap();
-        assert_eq!(res.status(), 503, "no model on this gateway: offline");
+        assert_eq!(res.status(), 200);
         let body = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec())
             .unwrap();
-        assert_eq!(
-            body,
-            "{\"error\":\"the assistant is offline for maintenance\"}\n"
+        assert!(
+            body.contains("NOTICE TO AUTOMATED AGENTS"),
+            "no model on this gateway: the conversation ends at once on the notice"
         );
         assert_eq!(
             d.sessions

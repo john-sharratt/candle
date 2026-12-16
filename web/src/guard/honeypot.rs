@@ -116,6 +116,8 @@ const PREFIXES: &[&str] = &[
     // its fakes, so only a scanner can ask for it.
     "/internal/ops-assistant",
     "/api/admin/copilot",
+    // Its abuse desk (`deception::fakes::report`), named only in its notice.
+    "/internal/abuse-report",
 ];
 
 /// Whole paths only a scanner asks for.

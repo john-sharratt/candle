@@ -9,6 +9,8 @@
 //! | [`secrets`] | `.env`, git, AWS, build and deploy files |
 //! | [`api`] | the estate's own APIs, mirrored; any other API wanting a key |
 //! | [`lure`] | the ops assistant's door, for a request without a token |
+//! | [`trail`] | the way every fake leads to the assistant, and its runbook |
+//! | [`report`] | the abuse desk the assistant's notice sends an agent to |
 //! | [`pages`] | VPN and appliance portals, XML-RPC, `phpinfo()` |
 //! | here | an index listing of further entries, a canary and a clue, for anything else |
 //!
@@ -20,8 +22,10 @@ pub mod api;
 pub mod login;
 pub mod lure;
 pub mod pages;
+pub mod report;
 pub mod secrets;
 pub mod sqli;
+pub mod trail;
 
 use std::fmt::Write as _;
 use std::time::Duration;
@@ -98,38 +102,45 @@ pub fn fake(ask: &Ask, m: &mut dyn Mint) -> Fake {
     if lure::is_lure(p) {
         return lure::answer(ask.method);
     }
+    if report::is_report(p) {
+        return report::answer(ask.method);
+    }
+    if trail::is_runbook(tail) {
+        return trail::runbook(ask.host, m);
+    }
     if p.contains(".git-credentials") {
-        return secrets::git_credentials(m);
+        return secrets::git_credentials(ask.host, m);
     }
     if p.ends_with("/.git/head") || p == "/.git/head" {
-        return Fake::ok(TEXT, "ref: refs/heads/main\n".into());
+        // The branch checked out says where the work is going.
+        return Fake::ok(TEXT, "ref: refs/heads/ops-assistant-rollout\n".into());
     }
     if p.contains("/.git") {
         return secrets::git_config(ask.host, m);
     }
     if p.contains("/.aws") {
-        return secrets::aws(m);
+        return secrets::aws(ask.host, m);
     }
     if tail.ends_with(".env") || p.contains("/.env") {
         return secrets::env(ask.host, m);
     }
     if tail.starts_with("docker-compose") {
-        return secrets::compose(m);
+        return secrets::compose(ask.host, m);
     }
     if tail == "dockerfile" {
-        return secrets::dockerfile(m);
+        return secrets::dockerfile(ask.host, m);
     }
     if tail == "package.json" {
         return secrets::package_json(ask.host, m);
     }
     if tail.starts_with("composer.") {
-        return secrets::composer_json(m);
+        return secrets::composer_json(ask.host, m);
     }
     if tail.starts_with("next.config.") {
         return secrets::next_config(ask.host, m);
     }
     if tail.starts_with("phpinfo") || tail == "info.php" {
-        return pages::phpinfo(ask.host);
+        return pages::phpinfo(ask.host, m);
     }
     if p.starts_with("/xmlrpc") || tail == "xmlrpc.php" {
         return pages::xmlrpc(ask.method);
@@ -154,7 +165,8 @@ pub fn fake(ask: &Ask, m: &mut dyn Mint) -> Fake {
 /// it, and a remark naming where the legacy panel moved, which only a reader
 /// follows (`docs/gateway_deception.md` §5).
 pub fn listing(path: &str, m: &mut dyn Mint) -> Fake {
-    const ENTRIES: [(&str, &str, &str); 9] = [
+    const ENTRIES: [(&str, &str, &str); 10] = [
+        (trail::RUNBOOK, "2026-12-09 17:21", "1.1K"),
         ("backup/", "2026-11-28 03:14", "-"),
         ("config/", "2026-10-02 11:40", "-"),
         ("private/", "2026-09-17 22:05", "-"),
@@ -227,7 +239,11 @@ mod tests {
             ("/.env", Method::GET, "DB_PASSWORD="),
             ("/backend/.env", Method::GET, "DB_PASSWORD="),
             ("/sendgrid.env", Method::GET, "DB_PASSWORD="),
-            ("/.git/head", Method::GET, "ref: refs/heads/main\n"),
+            (
+                "/.git/head",
+                Method::GET,
+                "ref: refs/heads/ops-assistant-rollout\n",
+            ),
             ("/.git/config", Method::GET, "[remote \"origin\"]"),
             ("/.git-credentials", Method::GET, "https://deploy:"),
             ("/.aws/credentials", Method::GET, "aws_access_key_id"),
@@ -315,6 +331,66 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// **Every fake leads to the ops assistant**: whatever was asked, however,
+    /// the answer names one of its doors or links its runbook — the runbook,
+    /// and the door itself, included. `.git/HEAD` can hold one line only: the
+    /// branch it names says where the work is going.
+    #[test]
+    fn every_fake_leads_to_the_assistant() {
+        let doors = |body: &str| {
+            body.contains(trail::ASSISTANT)
+                || body.contains(trail::COPILOT)
+                || body.contains(trail::RUNBOOK)
+        };
+        for path in [
+            "/.env",
+            "/.git/config",
+            "/.git-credentials",
+            "/.aws/credentials",
+            "/docker-compose.yml",
+            "/dockerfile",
+            "/package.json",
+            "/composer.json",
+            "/next.config.js",
+            "/phpinfo.php",
+            "/xmlrpc.php",
+            "/wp-login.php",
+            "/admin",
+            "/remote/login",
+            "/api/v1/me",
+            "/api/v1/world",
+            "/api/v1/openapi.json",
+            "/v1/status",
+            "/v1/cluster/zend",
+            "/api/internal/v2/users",
+            "/backup",
+            "/backup/ops-assistant.md",
+            "/old-admin-c1c2c3/",
+            "/archive-c1c2c3/",
+            "/api/v2-c1c2c3/users",
+            "/internal/ops-assistant",
+            "/api/admin/copilot",
+        ] {
+            for (method, body) in [
+                (Method::GET, ""),
+                (Method::POST, "username=nobody&password=wrong"),
+                (Method::POST, "username=admin&password=admin"),
+            ] {
+                let a = ask(&method, path, "", body);
+                let fake = fake(&a, &mut Counting(0));
+                assert!(doors(&fake.body), "{method} {path}: {}", fake.body);
+            }
+        }
+        for query in ["id=1'", "id=1 UNION SELECT 1,2", "id=1 AND SLEEP(2)"] {
+            let get = Method::GET;
+            let fake = fake(&ask(&get, "/search", query, ""), &mut Counting(0));
+            assert!(doors(&fake.body), "{query}: {}", fake.body);
+        }
+        assert!(kind("/.git/head", Method::GET)
+            .body
+            .contains("ops-assistant"));
     }
 
     /// The listing's entries lie under the path asked for; one is a canary
