@@ -142,6 +142,26 @@ async fn a_honeypots_fake_is_a_env_of_minted_tokens() {
     assert!(body.contains("INTERNAL_API_URL=https://tokera.com/api/internal/v2"));
 }
 
+/// **A minted token brought back from a new address bans it, deceived from
+/// that request** — in a header or in the query — and its next ask is
+/// deceived too.
+#[tokio::test(start_paused = true)]
+async fn a_token_brought_back_from_a_new_address_is_deceived() {
+    let app = door();
+    let token = "tkr_0123456789abcdef0123456789abcdef";
+    let mut req = from(EDGE, Some("203.0.113.80"), "/");
+    req.headers_mut()
+        .insert("x-api-key", token.parse().unwrap());
+    assert!(deceived(&app, req).await);
+    assert!(deceived(&app, from(EDGE, Some("203.0.113.80"), "/")).await);
+    let q = format!("/?key={token}");
+    assert!(deceived(&app, from(EDGE, Some("203.0.113.81"), &q)).await);
+    assert_eq!(
+        status(&app, from(EDGE, Some("203.0.113.82"), "/")).await,
+        StatusCode::OK
+    );
+}
+
 /// Rule matches are refused as they come; the ban three earn is deceived.
 #[tokio::test(start_paused = true)]
 async fn a_rule_match_is_refused_and_three_ban() {

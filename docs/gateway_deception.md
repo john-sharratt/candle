@@ -251,6 +251,38 @@ no visit closes on the way down. At start, the gateway reads back the two
 newest day files and closes every visit opened before that start that has no
 `close` line, from its own `hit` and `chat` lines (`ended: restart`).
 
+## 8a. Actors: one operator, many addresses
+
+A scanner that rotates addresses — one request from each of a range, as
+TechTies' 85.11.167.33 and .246 did on 2026-12-16 — never stays long enough at
+any one to be slowed. So every attacking client belongs to an **actor**, the
+operator behind it, and **every line of the visit log names it**: `open`,
+`hit`, `chat` and `close` carry `actor`, so all of one operator's visits are
+one query.
+
+A client joins an actor (`session::actors`):
+
+| How | Certain | When |
+|---|---|---|
+| it brings back a canary minted for another client | yes | on that request |
+| it follows a clue given to another client | yes | on that request |
+| it is in the same /24 (IPv6 /48) of the same network as another attacker | — | when its visit opens |
+| it is on the same network with the same request fingerprint (`ja4h`) and user agent | — | when its visit opens |
+| it walked the same list as another attacker on its network: five paths or more each, 60 % shared | — | when its visit closes |
+
+Every client compared is already caught attacking, so a block shared by two
+of them within a day is one operator, not two neighbours. The TLS print is not
+used: through Cloudflare it is Cloudflare's. Two actors found to be one merge
+into the older, and a `link` line records it: the actor kept, the one merged,
+the two clients and why. A client's actor is remembered a day after it was
+last seen, at most 5,000 clients, each with at most 200 paths; a restart takes
+the actors back up from the log's `open` and `link` lines.
+
+**A certain link bans.** A minted token brought back is a honeypot from any
+address (`honeytoken`): the new address is banned and deceived on that
+request, and is its operator's actor from then on. A resemblance links but
+never bans: a client is deceived only for what it did itself.
+
 ## 9. Script, person or agent
 
 A closed visit is read for the marks of what made it (`session::features`):

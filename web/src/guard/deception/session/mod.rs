@@ -4,6 +4,8 @@
 //! `web/logs/sessions-YYYY-MM-DD.log`): an `open` line, a `hit` line per
 //! request, a `chat` line per turn with the ops assistant, and a `close` line
 //! with the visit's [`features`], its reading and the assistant's variant.
+//! Every one of them names the visit's actor ([`actors`]) — the operator its
+//! client is — and a `link` line says when two clients were found one.
 //!
 //! A visit closes — its `close` line saying why ([`Ended`]) — after [`IDLE`]
 //! without a request, [`LONGEST`] after it opened, or at [`MOST_HITS`]. Memory
@@ -13,6 +15,7 @@
 //! make room. A gateway that stops leaves its open visits for the next start
 //! to close from the log ([`recover`]).
 
+pub mod actors;
 pub mod features;
 pub mod recover;
 
@@ -27,7 +30,10 @@ use serde_json::json;
 use super::assistant::Chat;
 use super::fakes::Tried;
 use crate::guard::bans::Key;
+use actors::rules::{block_of, Signature};
+use actors::{Actors, Linked};
 use features::{features, reading};
+use recover::Seed;
 
 /// A visit with no request for this long is closed.
 pub const IDLE: Duration = Duration::from_secs(30 * 60);
@@ -118,6 +124,8 @@ struct Visit {
     links: HashSet<String>,
     /// The ops assistant's variant, once the visit has talked to it.
     variant: Option<&'static str>,
+    /// The actor its client belongs to ([`actors`]).
+    actor: String,
 }
 
 impl Visit {
@@ -135,19 +143,40 @@ impl Visit {
     }
 }
 
-/// The visits held, and the requests held across them.
+/// The visits held, the requests held across them, and the actors their
+/// clients belong to.
 #[derive(Default)]
 struct Open {
     visits: HashMap<Key, Visit>,
     kept: usize,
+    actors: Actors,
 }
 
 impl Open {
     fn close(&mut self, key: Key, ended: Ended) {
+        if let Some(l) = self.actors.compare_lists(key) {
+            self.linked(&l);
+        }
         if let Some(v) = self.visits.remove(&key) {
             self.kept = self.kept.saturating_sub(v.hits.len());
             close(v, ended);
         }
+    }
+
+    /// Write `l`'s `link` line, and move every open visit of the actor it
+    /// merged into the one it kept.
+    fn linked(&mut self, l: &Linked) {
+        if let Some(gone) = &l.merged {
+            for v in self.visits.values_mut() {
+                if v.actor == *gone {
+                    v.actor = l.actor.clone();
+                }
+            }
+        }
+        write(json!({
+            "line": "link", "actor": l.actor, "merged": l.merged,
+            "clients": l.clients, "why": l.why,
+        }));
     }
 
     /// Close the quietest visit but `spare`'s.
@@ -217,13 +246,23 @@ impl Sessions {
         if open.visits.len() >= MOST_OPEN {
             open.close_quietest(key);
         }
+        let sig = Signature {
+            block: block_of(client),
+            asn: source.asn,
+            ja4h: source.ja4h.clone(),
+            agent: source.agent.clone(),
+        };
+        let (actor, linked) = open.actors.join(key, sig, now);
         let id = format!("{}@{}", key.spelled(), unix_ms());
         write(json!({
-            "line": "open", "visit": id, "client": client.to_string(),
+            "line": "open", "visit": id, "actor": actor, "client": client.to_string(),
             "country": source.country, "asn": source.asn, "as_name": source.as_name,
             "network": source.network, "ja4": source.ja4, "ja4h": source.ja4h,
             "agent": source.agent,
         }));
+        if let Some(l) = linked {
+            open.linked(&l);
+        }
         open.visits.insert(
             key,
             Visit {
@@ -234,9 +273,47 @@ impl Sessions {
                 hits: Vec::new(),
                 links: HashSet::new(),
                 variant: None,
+                actor,
             },
         );
         0
+    }
+
+    /// `a` and `b` are certainly one operator, by `why` — a canary minted for
+    /// one brought back by the other, a clue given to one followed by the
+    /// other — at `now`: their actors become one, and the link is written.
+    pub fn link(&self, a: IpAddr, b: IpAddr, why: &str, now: Instant) {
+        let mut open = self.lock();
+        if let Some(l) = open.actors.link(Key::of(a), Key::of(b), why, now) {
+            open.linked(&l);
+        }
+    }
+
+    /// Take up the actors the log says the last run knew ([`recover`]).
+    pub fn seed(&self, seeds: Vec<Seed>, now: Instant) {
+        let mut open = self.lock();
+        for seed in seeds {
+            match seed {
+                Seed::Member {
+                    client,
+                    actor,
+                    sig,
+                    age,
+                } => {
+                    let seen = now.checked_sub(age).unwrap_or(now);
+                    open.actors.seed(Key::of(client), &actor, sig, seen);
+                }
+                Seed::Merged { gone, kept } => open.actors.rename(&gone, &kept),
+            }
+        }
+    }
+
+    /// The actor `client` belongs to, if one is remembered.
+    pub fn actor_of(&self, client: IpAddr) -> Option<String> {
+        self.lock()
+            .actors
+            .actor_of(Key::of(client))
+            .map(str::to_string)
     }
 
     /// Write a turn with the ops assistant in `key`'s open visit: its variant
@@ -248,7 +325,7 @@ impl Sessions {
         };
         v.variant = Some(chat.variant.name());
         write(json!({
-            "line": "chat", "visit": v.id, "variant": chat.variant.name(),
+            "line": "chat", "visit": v.id, "actor": v.actor, "variant": chat.variant.name(),
             "turn": chat.turn, "asked": chat.asked, "answered": chat.answered,
             "model_ms": chat.model_ms,
         }));
@@ -266,11 +343,13 @@ impl Sessions {
         while open.kept >= MOST_KEPT && open.visits.len() > 1 {
             open.close_quietest(key);
         }
+        let path = cut(&hit.path, FIELD_KEPT);
+        open.actors.note_path(key, &path);
         let Some(v) = open.visits.get_mut(&key) else {
             return;
         };
         hit.at_ms = now.duration_since(v.opened).as_millis() as u64;
-        hit.path = cut(&hit.path, FIELD_KEPT);
+        hit.path = path;
         hit.followed_link = v.links.contains(&hit.path);
         hit.payload = cut(&hit.payload, PAYLOAD_KEPT);
         if let Some(t) = hit.tried.as_mut() {
@@ -279,7 +358,7 @@ impl Sessions {
         }
         v.last = now;
         write(json!({
-            "line": "hit", "visit": v.id, "n": v.hits.len(), "t_ms": hit.at_ms,
+            "line": "hit", "visit": v.id, "actor": v.actor, "n": v.hits.len(), "t_ms": hit.at_ms,
             "method": hit.method, "path": hit.path, "payload": hit.payload,
             "status": hit.status, "how": hit.how, "wait_ms": hit.wait_ms,
             "login": hit.tried.as_ref().map(|t| json!({"user": t.user, "pass": t.pass, "accepted": t.accepted})),
@@ -312,30 +391,37 @@ impl Sessions {
 fn close(v: Visit, ended: Ended) {
     let seconds = v.last.duration_since(v.opened).as_secs();
     close_line(
-        &v.id,
-        &v.client.to_string(),
+        &Closing {
+            id: &v.id,
+            actor: Some(&v.actor),
+            client: &v.client.to_string(),
+            seconds,
+            variant: v.variant,
+            ended,
+        },
         &v.hits,
-        seconds,
-        v.variant,
-        ended,
     );
 }
 
-/// Write the `close` line of visit `id` from `client`: why it ended, its
-/// features over `seconds`, its reading, and the assistant's variant.
-fn close_line(
-    id: &str,
-    client: &str,
-    hits: &[Hit],
+/// What a `close` line says of its visit besides its requests.
+struct Closing<'a> {
+    id: &'a str,
+    actor: Option<&'a str>,
+    client: &'a str,
     seconds: u64,
-    variant: Option<&str>,
+    variant: Option<&'a str>,
     ended: Ended,
-) {
-    let f = features(hits, seconds);
+}
+
+/// Write the `close` line of `c`'s visit: its actor, why it ended, its
+/// features over its seconds, its reading, and the assistant's variant.
+fn close_line(c: &Closing, hits: &[Hit]) {
+    let f = features(hits, c.seconds);
     let (maker, why) = reading(&f);
     write(json!({
-        "line": "close", "visit": id, "client": client, "ended": ended.name(),
-        "maker": maker, "why": why, "variant": variant, "features": f,
+        "line": "close", "visit": c.id, "actor": c.actor, "client": c.client,
+        "ended": c.ended.name(), "maker": maker, "why": why, "variant": c.variant,
+        "features": f,
     }));
 }
 
@@ -448,6 +534,58 @@ mod tests {
         s.sweep(t + LONGEST);
         assert!(!s.is_open(key));
         assert_eq!(s.lock().kept, 0);
+    }
+
+    /// **A visit belongs to its client's actor**: one in the same block of the
+    /// same network joins the first's; a certain link merges another, and
+    /// moves its open visit with it.
+    #[test]
+    fn visits_carry_their_actor_and_move_on_a_link() {
+        let s = Sessions::default();
+        let t = Instant::now();
+        let source = Source {
+            asn: 197170,
+            ..Source::default()
+        };
+        let (a, b, c) = (ip("85.11.167.33"), ip("85.11.167.246"), ip("35.195.10.40"));
+        s.touch(Key::of(a), a, &source, t);
+        s.touch(Key::of(b), b, &source, t);
+        let actor = s.actor_of(a).unwrap();
+        assert_eq!(s.actor_of(b).as_deref(), Some(actor.as_str()));
+        let elsewhere = Source {
+            asn: 396982,
+            ..Source::default()
+        };
+        s.touch(Key::of(c), c, &elsewhere, t + Duration::from_secs(1));
+        assert_ne!(s.actor_of(c).as_deref(), Some(actor.as_str()));
+        s.link(a, c, "canary", t + Duration::from_secs(2));
+        assert_eq!(s.actor_of(c).as_deref(), Some(actor.as_str()));
+        assert_eq!(s.lock().visits[&Key::of(c)].actor, actor);
+    }
+
+    /// **The actors the last run knew are taken up**, merges and all.
+    #[test]
+    fn the_last_runs_actors_are_taken_up() {
+        let s = Sessions::default();
+        let a = ip("85.11.167.33");
+        s.seed(
+            vec![
+                Seed::Member {
+                    client: a,
+                    actor: "actor-2".into(),
+                    sig: Signature::default(),
+                    age: Duration::from_secs(60),
+                },
+                Seed::Merged {
+                    gone: "actor-2".into(),
+                    kept: "actor-1".into(),
+                },
+            ],
+            Instant::now(),
+        );
+        assert_eq!(s.actor_of(a).as_deref(), Some("actor-1"));
+        s.touch(Key::of(a), a, &Source::default(), Instant::now());
+        assert_eq!(s.lock().visits[&Key::of(a)].actor, "actor-1");
     }
 
     /// **A turn with the assistant marks the visit with its variant**; with no

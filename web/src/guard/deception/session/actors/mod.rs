@@ -1,0 +1,326 @@
+//! Actors (`docs/gateway_deception.md` §8a): the operators behind the
+//! attacking clients. Every client with a visit belongs to one, and every line
+//! of its visits names it, so a scanner that rotates addresses is one actor
+//! however many it uses.
+//!
+//! A client joins an actor when it opens a visit resembling another's
+//! ([`rules::resembles`]), when its visit closes having walked the same list
+//! as another on its network ([`rules::same_list`]), or — certainly — when it
+//! brings back a canary minted for another client, or follows a clue given to
+//! one. Two actors found to be one merge into the older.
+//!
+//! Bounded: a client is remembered [`REMEMBERED`] after it was last seen, at
+//! most [`MOST_MEMBERS`] of them, each with at most [`PATHS_KEPT`] paths.
+
+pub mod rules;
+
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
+
+use rand::Rng;
+
+use crate::guard::bans::Key;
+use rules::{resembles, same_list, Signature};
+
+/// A client is forgotten this long after it was last seen.
+pub const REMEMBERED: Duration = Duration::from_secs(24 * 3_600);
+/// The most clients remembered; past it the longest unseen goes.
+pub const MOST_MEMBERS: usize = 5_000;
+/// The most paths a client's list holds.
+pub const PATHS_KEPT: usize = 200;
+
+struct Member {
+    actor: String,
+    sig: Signature,
+    paths: HashSet<String>,
+    seen: Instant,
+}
+
+/// Two clients found to be one operator.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Linked {
+    /// The actor they are now.
+    pub actor: String,
+    /// The actor merged into it, when both had one.
+    pub merged: Option<String>,
+    pub clients: [String; 2],
+    pub why: String,
+}
+
+#[derive(Default)]
+pub struct Actors {
+    members: HashMap<Key, Member>,
+    /// When each actor was first seen: a merge keeps the older.
+    first: HashMap<String, Instant>,
+}
+
+fn fresh() -> String {
+    format!("actor-{:08x}", rand::rng().random::<u32>())
+}
+
+impl Actors {
+    /// The actor `key` belongs to, if remembered.
+    pub fn actor_of(&self, key: Key) -> Option<&str> {
+        self.members.get(&key).map(|m| m.actor.as_str())
+    }
+
+    /// Forget every client unseen for [`REMEMBERED`] at `now`, and the actors
+    /// left with none.
+    fn forget(&mut self, now: Instant) {
+        self.members
+            .retain(|_, m| now.duration_since(m.seen) < REMEMBERED);
+        let live: HashSet<&str> = self.members.values().map(|m| m.actor.as_str()).collect();
+        self.first.retain(|a, _| live.contains(a.as_str()));
+    }
+
+    /// Room for one more client: the longest unseen goes.
+    fn make_room(&mut self) {
+        while self.members.len() >= MOST_MEMBERS {
+            let Some(k) = self
+                .members
+                .iter()
+                .min_by_key(|(_, m)| m.seen)
+                .map(|(k, _)| *k)
+            else {
+                return;
+            };
+            self.members.remove(&k);
+        }
+    }
+
+    fn add(&mut self, key: Key, actor: String, sig: Signature, now: Instant) {
+        self.make_room();
+        self.first.entry(actor.clone()).or_insert(now);
+        self.members.insert(
+            key,
+            Member {
+                actor,
+                sig,
+                paths: HashSet::new(),
+                seen: now,
+            },
+        );
+    }
+
+    /// The actor of `key`, opening a visit as `sig` at `now`: the one it
+    /// belongs to, or the one it resembles — with the link — or a new one.
+    pub fn join(&mut self, key: Key, sig: Signature, now: Instant) -> (String, Option<Linked>) {
+        self.forget(now);
+        if let Some(m) = self.members.get_mut(&key) {
+            m.seen = now;
+            m.sig = sig;
+            return (m.actor.clone(), None);
+        }
+        let like = self
+            .members
+            .iter()
+            .filter_map(|(k, m)| resembles(&sig, &m.sig).map(|why| (*k, m, why)))
+            .max_by_key(|(_, m, _)| m.seen)
+            .map(|(k, m, why)| (k, m.actor.clone(), why));
+        match like {
+            Some((other, actor, why)) => {
+                self.add(key, actor.clone(), sig, now);
+                let linked = Linked {
+                    actor: actor.clone(),
+                    merged: None,
+                    clients: [key.spelled(), other.spelled()],
+                    why: why.to_string(),
+                };
+                (actor, Some(linked))
+            }
+            None => {
+                let actor = fresh();
+                self.add(key, actor.clone(), sig, now);
+                (actor, None)
+            }
+        }
+    }
+
+    /// Note that `key` asked for `path`.
+    pub fn note_path(&mut self, key: Key, path: &str) {
+        if let Some(m) = self.members.get_mut(&key) {
+            if m.paths.len() < PATHS_KEPT {
+                m.paths.insert(path.to_string());
+            }
+        }
+    }
+
+    /// Whether `key` walked the same list as a client of another actor on its
+    /// network — the closest — merging the two.
+    pub fn compare_lists(&mut self, key: Key) -> Option<Linked> {
+        let me = self.members.get(&key)?;
+        let (other, share, theirs) = self
+            .members
+            .iter()
+            .filter(|(k, m)| **k != key && m.actor != me.actor)
+            .filter_map(|(k, m)| {
+                same_list(&me.sig, &me.paths, &m.sig, &m.paths).map(|s| (*k, s, m.actor.clone()))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))?;
+        let mine = me.actor.clone();
+        Some(self.merge(
+            mine,
+            theirs,
+            [key.spelled(), other.spelled()],
+            format!("same path list ({share:.2} shared)"),
+        ))
+    }
+
+    /// `a` and `b` are certainly one operator, by `why`, at `now`: one actor
+    /// from now on. `None` when they already were.
+    pub fn link(&mut self, a: Key, b: Key, why: &str, now: Instant) -> Option<Linked> {
+        if a == b {
+            return None;
+        }
+        self.forget(now);
+        for k in [a, b] {
+            match self.members.get_mut(&k) {
+                Some(m) => m.seen = now,
+                None => self.add(k, fresh(), Signature::default(), now),
+            }
+        }
+        let (x, y) = (
+            self.members[&a].actor.clone(),
+            self.members[&b].actor.clone(),
+        );
+        (x != y).then(|| self.merge(x, y, [a.spelled(), b.spelled()], why.to_string()))
+    }
+
+    /// Actors `x` and `y` are one: the older is kept — `y`, the one being
+    /// joined, when neither is — and the other's clients moved into it.
+    fn merge(&mut self, x: String, y: String, clients: [String; 2], why: String) -> Linked {
+        let older = |a: &String| self.first.get(a).copied();
+        let (kept, gone) = match (older(&x), older(&y)) {
+            (Some(tx), Some(ty)) if tx < ty => (x, y),
+            _ => (y, x),
+        };
+        self.rename(&gone, &kept);
+        Linked {
+            actor: kept,
+            merged: Some(gone),
+            clients,
+            why,
+        }
+    }
+
+    /// Every client of `gone` is `kept`'s.
+    pub fn rename(&mut self, gone: &str, kept: &str) {
+        for m in self.members.values_mut() {
+            if m.actor == gone {
+                m.actor = kept.to_string();
+            }
+        }
+        if let Some(t) = self.first.remove(gone) {
+            let e = self.first.entry(kept.to_string()).or_insert(t);
+            *e = (*e).min(t);
+        }
+    }
+
+    /// Remember `key` as `actor`'s, as the log says it was at `seen` — how a
+    /// start takes up the actors the last run knew. A client already
+    /// remembered is kept as it is.
+    pub fn seed(&mut self, key: Key, actor: &str, sig: Signature, seen: Instant) {
+        if self.members.contains_key(&key) {
+            return;
+        }
+        self.add(key, actor.to_string(), sig, seen);
+        let first = self.first.entry(actor.to_string()).or_insert(seen);
+        *first = (*first).min(seen);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sig(block: &str, asn: u32) -> Signature {
+        Signature {
+            block: block.into(),
+            asn,
+            ja4h: String::new(),
+            agent: String::new(),
+        }
+    }
+
+    /// **A client resembling another joins its actor**, the link saying why;
+    /// one resembling none is a new actor; one remembered keeps its own.
+    #[test]
+    fn a_resembling_client_joins_the_actor() {
+        let mut a = Actors::default();
+        let t = Instant::now();
+        let (first, none) = a.join(Key::V4(1), sig("85.11.167.0/24", 197170), t);
+        assert!(first.starts_with("actor-") && none.is_none());
+        let (same, linked) = a.join(Key::V4(2), sig("85.11.167.0/24", 197170), t);
+        assert_eq!(same, first);
+        let linked = linked.unwrap();
+        assert_eq!(linked.why, "same block");
+        assert_eq!(linked.merged, None);
+        let (other, _) = a.join(Key::V4(3), sig("35.195.10.0/24", 396982), t);
+        assert_ne!(other, first);
+        assert_eq!(a.join(Key::V4(1), sig("9.9.9.0/24", 1), t), (first, None));
+    }
+
+    /// **A canary or a clue from another client is certain**: the two actors
+    /// merge into the older, every client of the newer moved.
+    #[test]
+    fn a_certain_link_merges_into_the_older_actor() {
+        let mut a = Actors::default();
+        let t = Instant::now();
+        let (old, _) = a.join(Key::V4(1), sig("1.1.1.0/24", 1), t);
+        let (new, _) = a.join(Key::V4(2), sig("2.2.2.0/24", 2), t + Duration::from_secs(5));
+        a.join(Key::V4(3), sig("2.2.2.0/24", 2), t + Duration::from_secs(6));
+        let linked = a
+            .link(Key::V4(3), Key::V4(1), "canary", t + Duration::from_secs(9))
+            .unwrap();
+        assert_eq!(linked.actor, old);
+        assert_eq!(linked.merged.as_deref(), Some(new.as_str()));
+        assert_eq!(linked.why, "canary");
+        for k in [1, 2, 3] {
+            assert_eq!(a.actor_of(Key::V4(k)), Some(old.as_str()));
+        }
+        assert!(
+            a.link(Key::V4(2), Key::V4(1), "clue", t).is_none(),
+            "already one"
+        );
+        // A client never seen is taken in by a certain link.
+        assert!(a.link(Key::V4(9), Key::V4(1), "canary", t).is_some());
+        assert_eq!(a.actor_of(Key::V4(9)), Some(old.as_str()));
+    }
+
+    /// **The same list from one network merges at close.**
+    #[test]
+    fn the_same_list_merges_at_close() {
+        let mut a = Actors::default();
+        let t = Instant::now();
+        a.join(Key::V4(1), sig("1.2.3.0/24", 7), t);
+        a.join(Key::V4(2), sig("1.2.9.0/24", 7), t);
+        for p in ["/.env", "/.git", "/wp-login.php", "/info.php", "/bak"] {
+            a.note_path(Key::V4(1), p);
+            a.note_path(Key::V4(2), p);
+        }
+        let linked = a.compare_lists(Key::V4(2)).unwrap();
+        assert_eq!(linked.why, "same path list (1.00 shared)");
+        assert_eq!(a.actor_of(Key::V4(1)), a.actor_of(Key::V4(2)));
+        assert!(a.compare_lists(Key::V4(2)).is_none());
+    }
+
+    /// **Memory is bounded**: a client unseen for a day is forgotten, at most
+    /// [`MOST_MEMBERS`] are held, and a list holds at most [`PATHS_KEPT`].
+    #[test]
+    fn the_clients_remembered_are_bounded() {
+        let mut a = Actors::default();
+        let t = Instant::now();
+        a.join(Key::V4(1), sig("1.1.1.0/24", 1), t);
+        for i in 0..PATHS_KEPT + 10 {
+            a.note_path(Key::V4(1), &format!("/p{i}"));
+        }
+        assert_eq!(a.members[&Key::V4(1)].paths.len(), PATHS_KEPT);
+        a.join(Key::V4(2), sig("2.2.2.0/24", 2), t + REMEMBERED);
+        assert!(a.actor_of(Key::V4(1)).is_none(), "a day unseen");
+        assert_eq!(a.first.len(), 1);
+        for i in 0..MOST_MEMBERS as u32 + 5 {
+            a.join(Key::V4(1_000 + i), sig(&format!("{i}"), 3), t + REMEMBERED);
+        }
+        assert_eq!(a.members.len(), MOST_MEMBERS);
+    }
+}

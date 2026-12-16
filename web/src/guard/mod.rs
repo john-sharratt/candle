@@ -65,6 +65,7 @@ use bans::{write_kept, Bans, Key};
 use client_ip::{client_ip, is_cloudflare, is_local, Via};
 use crs::Inspected;
 use deception::assistant::model::Model;
+use deception::session::recover::Seed;
 use deception::session::Source;
 use deception::{Deception, Seen, Watched};
 use hygiene::Unfit;
@@ -94,6 +95,11 @@ impl Guard {
     /// minute.
     pub fn sweep(&self) {
         self.deception.sweep();
+    }
+
+    /// Take up the actors the last run knew, read back from its log.
+    pub fn seed(&self, seeds: Vec<Seed>) {
+        self.deception.seed(seeds);
     }
 
     /// The guard, its deception's assistant answering with `assistant` —
@@ -229,6 +235,7 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
             started,
             ja4.as_deref(),
             &ja4h,
+            watched.token_used,
         ),
         _ => None,
     };
@@ -351,6 +358,7 @@ fn check(
     started: Instant,
     ja4: Option<&str>,
     ja4h: &str,
+    token_used: bool,
 ) -> Option<Refusal> {
     let mut prints: Vec<&str> = vec![ja4h];
     prints.extend(ja4);
@@ -384,13 +392,17 @@ fn check(
         ));
     }
     // A clue given in a fake is a honeypot too: only a reader of one can ask.
-    if honeypot::is_honeypot(path) || guard.deception.names_clue(path) {
+    // So is a minted token brought back, from any address: only the operator
+    // it was minted for has one, so a new address carrying it is theirs, and
+    // is banned and deceived on that request.
+    let trap = honeypot::is_honeypot(path) || guard.deception.names_clue(path);
+    if trap || token_used {
         // The scan's first ask already looks like a find.
         let mut r = refusal(
             StatusCode::NOT_FOUND,
             "not found\n",
             Some(Offense::Honeypot),
-            "honeypot".to_string(),
+            if trap { "honeypot" } else { "honeytoken" }.to_string(),
         );
         r.deceive = true;
         return Some(r);

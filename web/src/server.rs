@@ -332,24 +332,7 @@ impl Builder {
                 ),
             }
         }
-        // The visits a stopped run left open are closed from their log, off
-        // the request path: keep stops the gateway by killing it.
-        if let Some(dir) = self.session_logs {
-            let before_ms = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis() as u64);
-            match tokio::runtime::Handle::try_current() {
-                Ok(rt) => {
-                    rt.spawn_blocking(move || {
-                        let closed = recover(&dir, before_ms);
-                        tracing::info!(closed, "guard: closed the visits the last run left open");
-                    });
-                }
-                Err(_) => tracing::warn!(
-                    "guard: built outside a runtime, so the visits left open are not closed"
-                ),
-            }
-        }
+        let session_logs = self.session_logs;
         let to_https = Plan::of(&self.cfg).map(Arc::new);
         // The deception's ops assistant reaches its model through this
         // gateway's own listener; with no `deception:` block, or its key
@@ -411,6 +394,32 @@ impl Builder {
         // rate before anything else answers it — a redirect, a refusal, a
         // member's forward included (`guard`).
         let guard = Arc::new(Guard::new(guard_auth, bans, asns, assistant));
+        // The visits a stopped run left open are closed from their log, and
+        // its actors taken up, off the request path: keep stops the gateway by
+        // killing it.
+        if let Some(dir) = session_logs {
+            let before_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64);
+            match tokio::runtime::Handle::try_current() {
+                Ok(rt) => {
+                    let seeding = guard.clone();
+                    rt.spawn_blocking(move || {
+                        let (closed, seeds) = recover(&dir, before_ms);
+                        let seeded = seeds.len();
+                        seeding.seed(seeds);
+                        tracing::info!(
+                            closed,
+                            seeded,
+                            "guard: closed the visits the last run left open, and took up its actors"
+                        );
+                    });
+                }
+                Err(_) => tracing::warn!(
+                    "guard: built outside a runtime, so the visits left open are not closed"
+                ),
+            }
+        }
         // The deception's visits gone quiet are closed, and read, each minute.
         if let Ok(rt) = tokio::runtime::Handle::try_current() {
             let sweeping = Arc::downgrade(&guard);

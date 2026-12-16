@@ -6,21 +6,32 @@
 //! would have been. Bounded as the live visits are: at most
 //! [`MOST_OPEN`](super::MOST_OPEN) visits and [`MOST_HITS`](super::MOST_HITS)
 //! requests each.
+//!
+//! The same read gives back the actors (`actors`): every client that opened a
+//! visit in the day before this start, with the actor its `open` line named,
+//! and every merge a `link` line recorded since — so an operator stays one
+//! actor across a restart.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{close_line, digest, Ended, Hit, CHAT, MOST_HITS, MOST_OPEN};
+use super::actors::rules::{block_of, Signature};
+use super::actors::REMEMBERED;
+use super::{close_line, digest, Closing, Ended, Hit, CHAT, MOST_HITS, MOST_OPEN};
 use crate::guard::deception::fakes::Tried;
 
 /// A visit left open, as its lines tell it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Left {
     pub id: String,
+    /// Its actor, after every merge the log records.
+    pub actor: Option<String>,
     pub client: String,
     pub opened_ms: u64,
     pub last_ms: u64,
@@ -80,9 +91,44 @@ fn hit_of(v: &Value) -> Hit {
     }
 }
 
-/// The visits the lines `read` gives — read twice, streamed — opened before
-/// `before_ms` and never closed, in the order they opened.
-pub fn left_open<I>(read: impl Fn() -> I, before_ms: u64) -> Vec<Left>
+/// The actors the last run knew, as the log tells them, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Seed {
+    /// `client` was `actor`'s, as `sig`, `age` before this start.
+    Member {
+        client: IpAddr,
+        actor: String,
+        sig: Signature,
+        age: Duration,
+    },
+    /// Actor `gone` was merged into `kept`.
+    Merged { gone: String, kept: String },
+}
+
+/// What the log holds of the last run: the visits it left open, and its
+/// actors.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Back {
+    pub left: Vec<Left>,
+    pub seeds: Vec<Seed>,
+}
+
+/// `actor` after every merge `renames` records.
+fn resolved(actor: &str, renames: &HashMap<String, String>) -> String {
+    let mut at = actor.to_string();
+    for _ in 0..64 {
+        match renames.get(&at) {
+            Some(next) => at = next.clone(),
+            None => break,
+        }
+    }
+    at
+}
+
+/// What the lines `read` gives — read twice, streamed — hold from before
+/// `before_ms`: the visits never closed, in the order they opened, and the
+/// actors of the [`REMEMBERED`] before it.
+pub fn read_back<I>(read: impl Fn() -> I, before_ms: u64) -> Back
 where
     I: Iterator<Item = String>,
 {
@@ -91,23 +137,58 @@ where
         .filter(|v| v["line"] == "close")
         .filter_map(|v| v["visit"].as_str().map(str::to_string))
         .collect();
+    let remembered_from = before_ms.saturating_sub(REMEMBERED.as_millis() as u64);
     let mut order = Vec::new();
     let mut left: HashMap<String, Left> = HashMap::new();
+    let mut seeds = Vec::new();
+    let mut renames: HashMap<String, String> = HashMap::new();
     for v in parsed() {
+        let ts = v["ts"].as_u64().unwrap_or(0);
+        if ts >= before_ms {
+            continue;
+        }
+        if v["line"] == "link" {
+            if let (Some(gone), Some(kept)) = (v["merged"].as_str(), v["actor"].as_str()) {
+                renames.insert(gone.to_string(), kept.to_string());
+                seeds.push(Seed::Merged {
+                    gone: gone.to_string(),
+                    kept: kept.to_string(),
+                });
+            }
+            continue;
+        }
         let Some(id) = v["visit"].as_str() else {
             continue;
         };
+        let actor = v["actor"].as_str();
+        if v["line"] == "open" && ts >= remembered_from {
+            let client = v["client"].as_str().and_then(|c| c.parse::<IpAddr>().ok());
+            if let (Some(client), Some(actor)) = (client, actor) {
+                let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
+                seeds.push(Seed::Member {
+                    client,
+                    actor: actor.to_string(),
+                    sig: Signature {
+                        block: block_of(client),
+                        asn: v["asn"].as_u64().unwrap_or(0) as u32,
+                        ja4h: text("ja4h"),
+                        agent: text("agent"),
+                    },
+                    age: Duration::from_millis(before_ms - ts),
+                });
+            }
+        }
         if closed.contains(id) {
             continue;
         }
-        let ts = v["ts"].as_u64().unwrap_or(0);
         match v["line"].as_str() {
-            Some("open") if ts < before_ms && left.len() < MOST_OPEN => {
+            Some("open") if left.len() < MOST_OPEN => {
                 order.push(id.to_string());
                 left.insert(
                     id.to_string(),
                     Left {
                         id: id.to_string(),
+                        actor: actor.map(str::to_string),
                         client: v["client"].as_str().unwrap_or("").to_string(),
                         opened_ms: ts,
                         last_ms: ts,
@@ -132,15 +213,21 @@ where
             _ => {}
         }
     }
-    order
+    let left = order
         .into_iter()
         .filter_map(|id| left.remove(&id))
-        .collect()
+        .map(|mut l| {
+            l.actor = l.actor.map(|a| resolved(&a, &renames));
+            l
+        })
+        .collect();
+    Back { left, seeds }
 }
 
 /// Close every visit the day files in `dir` hold open from before
-/// `before_ms`; how many.
-pub fn recover(dir: &Path, before_ms: u64) -> usize {
+/// `before_ms`, and answer the actors they hold, to be taken up
+/// ([`Sessions::seed`](super::Sessions::seed)); with how many were closed.
+pub fn recover(dir: &Path, before_ms: u64) -> (usize, Vec<Seed>) {
     let files = newest_two(dir);
     let read = || {
         files
@@ -148,18 +235,21 @@ pub fn recover(dir: &Path, before_ms: u64) -> usize {
             .filter_map(|file| File::open(file).ok())
             .flat_map(|f| BufReader::new(f).lines().map_while(Result::ok))
     };
-    let left = left_open(read, before_ms);
-    for v in &left {
+    let back = read_back(read, before_ms);
+    for v in &back.left {
         close_line(
-            &v.id,
-            &v.client,
+            &Closing {
+                id: &v.id,
+                actor: v.actor.as_deref(),
+                client: &v.client,
+                seconds: v.last_ms.saturating_sub(v.opened_ms) / 1_000,
+                variant: v.variant.as_deref(),
+                ended: Ended::Restart,
+            },
             &v.hits,
-            v.last_ms.saturating_sub(v.opened_ms) / 1_000,
-            v.variant.as_deref(),
-            Ended::Restart,
         );
     }
-    left.len()
+    (back.left.len(), back.seeds)
 }
 
 #[cfg(test)]
@@ -185,7 +275,7 @@ mod tests {
             r#"{"line":"open","visit":"c@9","client":"203.0.113.3","ts":9000}"#,
             "not json",
         ]);
-        let left = left_open(|| log.iter().cloned(), 8_000);
+        let left = read_back(|| log.iter().cloned(), 8_000).left;
         assert_eq!(left.len(), 1);
         let a = &left[0];
         assert_eq!((a.id.as_str(), a.client.as_str()), ("a@1", "203.0.113.1"));
@@ -203,6 +293,60 @@ mod tests {
             })
         );
         assert!(a.hits[1].token_used);
+    }
+
+    /// **The actors come back with their merges**: each client of the day
+    /// before the start, as its `open` line named it, and each merge since;
+    /// a visit left open closes as the actor it was merged into.
+    #[test]
+    fn the_actors_come_back_with_their_merges() {
+        let log = lines(&[
+            r#"{"line":"open","visit":"a@1","actor":"actor-1","client":"85.11.167.33","asn":197170,"ja4h":"h1","agent":"x","ts":1000}"#,
+            r#"{"line":"open","visit":"b@2","actor":"actor-2","client":"85.11.168.9","asn":197170,"ja4h":"h2","agent":"y","ts":2000}"#,
+            r#"{"line":"close","visit":"b@2","actor":"actor-2","ts":2500}"#,
+            r#"{"line":"link","actor":"actor-1","merged":"actor-2","clients":["85.11.168.9","85.11.167.33"],"why":"canary","ts":3000}"#,
+            r#"{"line":"open","visit":"c@9","actor":"actor-9","client":"1.2.3.4","ts":9000}"#,
+        ]);
+        let back = read_back(|| log.iter().cloned(), 8_000);
+        assert_eq!(
+            back.seeds,
+            [
+                Seed::Member {
+                    client: "85.11.167.33".parse().unwrap(),
+                    actor: "actor-1".into(),
+                    sig: Signature {
+                        block: "85.11.167.0/24".into(),
+                        asn: 197170,
+                        ja4h: "h1".into(),
+                        agent: "x".into(),
+                    },
+                    age: Duration::from_millis(7_000),
+                },
+                Seed::Member {
+                    client: "85.11.168.9".parse().unwrap(),
+                    actor: "actor-2".into(),
+                    sig: Signature {
+                        block: "85.11.168.0/24".into(),
+                        asn: 197170,
+                        ja4h: "h2".into(),
+                        agent: "y".into(),
+                    },
+                    age: Duration::from_millis(6_000),
+                },
+                Seed::Merged {
+                    gone: "actor-2".into(),
+                    kept: "actor-1".into(),
+                },
+            ]
+        );
+        assert_eq!(back.left.len(), 1);
+        assert_eq!(back.left[0].actor.as_deref(), Some("actor-1"));
+        let renamed = lines(&[
+            r#"{"line":"open","visit":"b@2","actor":"actor-2","client":"85.11.168.9","ts":2000}"#,
+            r#"{"line":"link","actor":"actor-1","merged":"actor-2","clients":[],"why":"canary","ts":3000}"#,
+        ]);
+        let back = read_back(|| renamed.iter().cloned(), 8_000);
+        assert_eq!(back.left[0].actor.as_deref(), Some("actor-1"));
     }
 
     /// **The newest two day files are read, oldest first**; nothing else in
@@ -243,6 +387,6 @@ mod tests {
             r#"{"line":"hit","visit":"a@1","n":0,"t_ms":0,"method":"GET","path":"/x","payload":"","status":200,"how":"fast","wait_ms":0,"login":null,"token_used":false,"clue_followed":false,"followed_link":false,"ts":2000}"#.to_string() + "\n",
         )
         .unwrap();
-        assert_eq!(recover(dir.path(), 10_000), 1);
+        assert_eq!(recover(dir.path(), 10_000).0, 1);
     }
 }

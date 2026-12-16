@@ -43,6 +43,7 @@ use fakes::{Ask, Fake, JSON};
 use honeytoken::{found_in, Tokens};
 use ladder::{fast, shaped, slow_chance, Ladder};
 use mint::Books;
+use session::recover::Seed;
 use session::{Hit, Sessions, Source};
 use trickle::{plan, send};
 
@@ -281,6 +282,9 @@ impl Deception {
         };
         if let Some((clue, given)) = self.clues.followed(&normal(path)) {
             watched.clue_followed = true;
+            // Only the client it was given to could have passed it on.
+            self.sessions
+                .link(given.client, client, "clue", Instant::now());
             tracing::warn!(
                 target: "web::guard",
                 clue,
@@ -314,6 +318,12 @@ impl Deception {
             for token in found_in(text) {
                 used = true;
                 let issued = self.tokens.issued(token);
+                // A canary minted for one client and brought back by another:
+                // the two are one operator.
+                if let Some(i) = &issued {
+                    self.sessions
+                        .link(i.client, client, "canary", Instant::now());
+                }
                 tracing::warn!(
                     target: "web::guard",
                     token,
@@ -330,6 +340,11 @@ impl Deception {
             }
         }
         used
+    }
+
+    /// Take up the actors the last run knew (`session::recover`).
+    pub fn seed(&self, seeds: Vec<Seed>) {
+        self.sessions.seed(seeds, Instant::now());
     }
 
     /// Close every visit gone quiet, and forget the assistant's quiet
