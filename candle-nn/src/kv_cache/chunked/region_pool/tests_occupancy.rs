@@ -16,7 +16,8 @@ pub(super) mod partition_tests {
     /// **Every byte of the span is in exactly one band.** A span of the fixed
     /// block, a dense block of two and a half regions, forty regions and a
     /// half-region tail, then eight regions of weight zone: ten regions held by
-    /// KV, three by span tenants, a tier of four and a half regions at its peak.
+    /// KV, three by span tenants, the frontier at 15 — two holes under it — and
+    /// a tier of four and a half regions at its peak, above it.
     #[test]
     fn the_bands_sum_to_the_span() {
         let dense = 2 * R + R / 2;
@@ -30,6 +31,7 @@ pub(super) mod partition_tests {
             floor,
             13,
             3,
+            15,
             4 * R + R / 2,
         );
         assert_eq!(
@@ -42,7 +44,8 @@ pub(super) mod partition_tests {
                 kv: 10 * R,
                 tenants: 3 * R,
                 transient: 4 * R + R / 2,
-                regions_free: 27 * R - (4 * R + R / 2),
+                regions_holes: 2 * R,
+                regions_free: 25 * R - (4 * R + R / 2),
                 slack: R / 2,
                 weight_zone: 8 * R,
             }
@@ -50,8 +53,8 @@ pub(super) mod partition_tests {
         assert_eq!(p.sum(), span);
     }
 
-    /// A tier can only stand on unheld ground, so a peak larger than that is
-    /// read as all of it, and the bands still close.
+    /// A tier can only stand on unheld ground above the frontier, so a peak
+    /// larger than that is read as all of it, and the bands still close.
     #[test]
     fn a_tier_never_reads_wider_than_the_free_ground() {
         let span = PERSIST_SPAN_BYTES + 6 * R;
@@ -63,10 +66,56 @@ pub(super) mod partition_tests {
             span,
             4,
             0,
+            4,
             10 * R,
         );
         assert_eq!((p.kv, p.transient, p.regions_free), (4 * R, 2 * R, 0));
         assert_eq!(p.sum(), span);
+    }
+
+    /// **Holes below the frontier are not free ground.** BlackWorld's reading
+    /// of 2026-12-16: 2,826 regions, 1,402 live, the frontier at 1,467 — 65
+    /// regions free only to a KV claim, 1,359 free to anyone. Counted as one
+    /// band they read as 1,424 free, and a page could not tell the 1 GiB
+    /// stranded between live regions from the 21 GiB the card can actually
+    /// give away. No tier stands on the holes, even one wider than the ground
+    /// above.
+    #[test]
+    fn holes_below_the_frontier_are_their_own_band() {
+        let span = PERSIST_SPAN_BYTES + 2_826 * R;
+        let p = partition(
+            PERSIST_SPAN_BYTES,
+            BOOTSTRAP_HELD_BYTES,
+            span,
+            0,
+            span,
+            1_402,
+            1_233,
+            1_467,
+            0,
+        );
+        assert_eq!(
+            (p.kv, p.tenants, p.regions_holes, p.regions_free),
+            (169 * R, 1_233 * R, 65 * R, 1_359 * R)
+        );
+        assert_eq!(p.sum(), span);
+
+        let wide = partition(
+            PERSIST_SPAN_BYTES,
+            BOOTSTRAP_HELD_BYTES,
+            span,
+            0,
+            span,
+            1_402,
+            1_233,
+            1_467,
+            2_000 * R,
+        );
+        assert_eq!(
+            (wide.regions_holes, wide.transient, wide.regions_free),
+            (65 * R, 1_359 * R, 0)
+        );
+        assert_eq!(wide.sum(), span);
     }
 }
 

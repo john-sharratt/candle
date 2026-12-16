@@ -25,13 +25,13 @@ use crate::models::expert_lre::PipelineStats;
 const POLL: Duration = Duration::from_millis(2);
 
 const HEADER: &str = "wave,t_s,forwards,config,total,free,context,pool,dense,experts,\
-                      expert_free,kv,state,transient,reserved,kv_free,unaccounted";
+                      expert_free,kv,state,transient,reserved,kv_holes,kv_free,unaccounted";
 
 /// One row, the bands in MiB to one decimal.
 fn row(wave: u64, t: f64, forwards: u64, config: &str, b: &VramBands) -> String {
     format!(
         "{wave},{t:.3},{forwards},{config},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},\
-         {:.1},{:.1},{:.1},{:.1}",
+         {:.1},{:.1},{:.1},{:.1},{:.1}",
         b.total,
         b.free,
         b.context,
@@ -43,6 +43,7 @@ fn row(wave: u64, t: f64, forwards: u64, config: &str, b: &VramBands) -> String 
         b.state,
         b.transient,
         b.reserved,
+        b.kv_holes,
         b.kv_free,
         b.unaccounted,
     )
@@ -187,15 +188,16 @@ mod tests {
             state: 2_048.0,
             transient: 144.0,
             reserved: 520.25,
+            kv_holes: 32.0,
             kv_free: 128.0,
             unaccounted: -11.45,
         };
         assert_eq!(
             row(7, 1.23456, 2, "C10 x8", &b),
             "7,1.235,2,C10 x8,16375.5,1360.0,1361.5,614.0,6016.0,3955.2,0.0,240.0,2048.0,\
-             144.0,520.2,128.0,-11.4"
+             144.0,520.2,32.0,128.0,-11.4"
         );
-        assert_eq!(HEADER.split(',').count(), 17);
-        assert_eq!(row(1, 0.0, 1, "x", &b).split(',').count(), 17);
+        assert_eq!(HEADER.split(',').count(), 18);
+        assert_eq!(row(1, 0.0, 1, "x", &b).split(',').count(), 18);
     }
 }

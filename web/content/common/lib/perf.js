@@ -52,9 +52,10 @@ const PH = {
 
 /* The card's bands, bottom of the stack first: what was there before us, the
  * weights, what the conversations hold, the forward's own ground, the fixed
- * blocks, the pool outside the span, then the headroom — KV regions nobody
- * holds and the driver's free — and last whatever no band names. Each is a
- * field of the wave's `vram` (MiB). */
+ * blocks, the pool outside the span, the holes below the KV frontier — free
+ * to a KV claim and to nothing else — then the headroom — KV regions nobody
+ * holds above the frontier and the driver's free — and last whatever no band
+ * names. Each is a field of the wave's `vram` (MiB). */
 const BANDS = [
   ['context', 'context', '#64748b'],
   ['dense', 'dense weights', '#6366f1'],
@@ -65,7 +66,8 @@ const BANDS = [
   ['transient', 'transient', 'var(--warn)'],
   ['reserved', 'pre-allocated', '#94a3b8'],
   ['pool', 'CUDA pool', '#f472b6'],
-  ['kv_free', 'KV, free', '#86efac'],
+  ['kv_holes', 'KV holes', '#fde68a'],
+  ['kv_free', 'KV free', '#86efac'],
   ['free', 'free', 'var(--line-2)'],
   ['unaccounted', 'unaccounted', 'var(--crit)'],
 ];
@@ -647,12 +649,18 @@ export function mountPerf(page, { title }) {
     return null;
   };
 
-  /* KV against the ground it can stand on — its regions and the unheld ones —
-   * which is what fills before admission has to wait. */
+  /* KV against the ground it can stand on — its regions and the unheld ones on
+   * both sides of the frontier — which is what fills before admission has to
+   * wait. Headroom is what the card can give to anyone: the driver's free and
+   * the KV ground above the frontier. The holes below it are KV's alone, so
+   * they are reported beside it, not in it. */
   const kvGround = (w) => {
     const v = w.vram || {};
-    const kv = gib(v.kv), ground = kv + gib(v.kv_free);
-    return { kv, ground, frac: ground > 0 ? kv / ground : 0, headroom: gib(v.free) + gib(v.kv_free) };
+    const kv = gib(v.kv), holes = gib(v.kv_holes), ground = kv + holes + gib(v.kv_free);
+    return {
+      kv, holes, ground, frac: ground > 0 ? kv / ground : 0,
+      headroom: gib(v.free) + gib(v.kv_free),
+    };
   };
 
   function paintKPIs() {
@@ -668,7 +676,8 @@ export function mountPerf(page, { title }) {
     const cards = [
       kpi('KV', g.kv.toFixed(1), 'GiB', `of ${g.ground.toFixed(1)} GiB of KV ground`,
         stateBy(g.frac, LIMITS.vramWarn, LIMITS.vramCrit), g.frac),
-      kpi('Headroom', g.headroom.toFixed(1), 'GiB', 'free on the card, and KV ground nobody holds',
+      kpi('Headroom', g.headroom.toFixed(1), 'GiB',
+        `card + KV free; ${g.holes.toFixed(1)} GiB in KV holes`,
         stateBy(g.frac, LIMITS.vramWarn, LIMITS.vramCrit)),
       kpi('Throughput', tps >= 1000 ? (tps / 1000).toFixed(1) + 'k' : tps.toFixed(0), 'tok/s',
         idle ? `idle since ${clock(lastRun())}` : `${((100 * tps) / peakTps).toFixed(0)}% of peak`,
@@ -708,7 +717,8 @@ export function mountPerf(page, { title }) {
         : null,
       h('b', { class: 'st-' + st }, head), ' — ',
       'KV holds ', h('b', {}, g.kv.toFixed(1) + ' GiB'), ' of ', h('b', {}, g.ground.toFixed(1) + ' GiB'),
-      ` of KV ground, with ${g.headroom.toFixed(1)} GiB of headroom. `,
+      ` of KV ground, with ${g.headroom.toFixed(1)} GiB of headroom`,
+      g.holes > 0 ? ` and ${g.holes.toFixed(1)} GiB in KV holes. ` : '. ',
     ];
     const m = lastMoved();
     if (m) {

@@ -190,6 +190,7 @@ struct Vram {
     state: f64,
     transient: f64,
     reserved: f64,
+    kv_holes: f64,
     kv_free: f64,
     unaccounted: f64,
 }
@@ -208,6 +209,7 @@ impl From<VramBands> for Vram {
             state: b.state,
             transient: b.transient,
             reserved: b.reserved,
+            kv_holes: b.kv_holes,
             kv_free: b.kv_free,
             unaccounted: b.unaccounted,
         }
@@ -514,7 +516,8 @@ mod tests {
             state: 3.0,
             transient: 2.0,
             reserved: 6.0,
-            kv_free: 3.5,
+            kv_holes: 1.0,
+            kv_free: 2.5,
             unaccounted: 0.5,
         }))
         .unwrap();
@@ -523,8 +526,8 @@ mod tests {
             serde_json::json!({
                 "total": 100.0, "free": 10.0, "context": 5.0, "pool": 1.0,
                 "dense": 20.0, "experts": 30.0, "expert_free": 4.0, "kv": 15.0,
-                "state": 3.0, "transient": 2.0, "reserved": 6.0, "kv_free": 3.5,
-                "unaccounted": 0.5,
+                "state": 3.0, "transient": 2.0, "reserved": 6.0, "kv_holes": 1.0,
+                "kv_free": 2.5, "unaccounted": 0.5,
             })
         );
     }

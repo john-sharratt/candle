@@ -27,10 +27,20 @@ fn series(s: &Samples, bf16_per_token: f64) -> anyhow::Result<[Vec<f64>; 4]> {
         .iter()
         .map(|m| m / GIB_MIB)
         .collect();
+    // KV ground is the free regions on both sides of the frontier. A recording
+    // made before the bands split them has no `kv_holes` column: its `kv_free`
+    // already counts the holes.
+    let holes_name = format!("{VRAM}kv_holes");
+    let holes = if s.names.contains(&holes_name) {
+        s.series(&holes_name)?
+    } else {
+        vec![0.0; s.rows.len()]
+    };
     let ground: Vec<f64> = kv
         .iter()
         .zip(s.series(&format!("{VRAM}kv_free"))?)
-        .map(|(k, f)| k + f / GIB_MIB)
+        .zip(holes)
+        .map(|((k, f), h)| k + (f + h) / GIB_MIB)
         .collect();
     Ok([tokens, bf16, kv, ground])
 }
@@ -149,5 +159,24 @@ mod tests {
             d.csv,
             "hours,tokens,bf16_gib,kv_gib,kv_ground_gib\n0,1048576,2,1,3\n1,2097152,4,2,4\n"
         );
+    }
+
+    /// The ground counts the holes below the frontier as well as the free
+    /// ground above it: 1 GiB held, 0.5 below, 1.5 above is 3 GiB of ground.
+    #[test]
+    fn the_ground_counts_the_holes_below_the_frontier() {
+        let s = Samples {
+            names: vec![
+                "t_s".into(),
+                "in_flight".into(),
+                format!("{MIX}Q4_0"),
+                format!("{VRAM}kv"),
+                format!("{VRAM}kv_holes"),
+                format!("{VRAM}kv_free"),
+            ],
+            rows: vec![vec![0.0, 1.0, 1_048_576.0, 1024.0, 512.0, 1536.0]],
+        };
+        let [_, _, kv, ground] = series(&s, 2048.0).unwrap();
+        assert_eq!((kv, ground), (vec![1.0], vec![3.0]));
     }
 }

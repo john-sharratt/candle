@@ -37,7 +37,11 @@ pub struct VramBands {
     /// Fixed at reservation: the held ground, the persistence staging, and the
     /// span's alignment tails.
     pub reserved: f64,
-    /// KV regions nobody holds.
+    /// KV regions nobody holds below the arena frontier: free to a KV claim,
+    /// and to nothing else until a compaction closes them.
+    pub kv_holes: f64,
+    /// KV regions nobody holds above the arena frontier: ground any tenant can
+    /// take — the KV side, the tier, or the weight side growing down.
     pub kv_free: f64,
     /// What the card holds that no band names: `total − free − every band`.
     /// Signed, and meant to sit near zero.
@@ -76,6 +80,7 @@ pub fn vram_bands(
         state: mib(span.tenants),
         transient: mib(span.transient),
         reserved: mib(reserved),
+        kv_holes: mib(span.regions_holes),
         kv_free: mib(span.regions_free),
         unaccounted: unaccounted as f64 / MIB,
     }
@@ -94,6 +99,7 @@ impl VramBands {
             + self.state
             + self.transient
             + self.reserved
+            + self.kv_holes
             + self.kv_free
             + self.unaccounted
     }
@@ -114,7 +120,8 @@ mod tests {
             kv: 12_000 * M as usize,
             tenants: 2_000 * M as usize,
             transient: 900 * M as usize,
-            regions_free: 4_000 * M as usize,
+            regions_holes: 256 * M as usize,
+            regions_free: 3_744 * M as usize,
             slack: 4 * M as usize,
             weight_zone: 40_000 * M as usize,
         }
@@ -150,7 +157,8 @@ mod tests {
                 state: 2_000.0,
                 transient: 900.0,
                 reserved: 524.0,
-                kv_free: 4_000.0,
+                kv_holes: 256.0,
+                kv_free: 3_744.0,
                 unaccounted: 2_752.0,
             }
         );

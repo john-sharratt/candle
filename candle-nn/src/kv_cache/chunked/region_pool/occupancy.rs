@@ -270,10 +270,18 @@ pub struct SpanPartition {
     /// gallery, index caches, creep residuals.
     pub tenants: usize,
     /// The largest wave transient tier placed since the last reading: the
-    /// activations of the widest forward. It stands on regions nobody holds, so
-    /// it is carved out of them rather than added beside them.
+    /// activations of the widest forward. It stands on the unheld regions
+    /// above the arena frontier, so it is carved out of them rather than added
+    /// beside them.
     pub transient: usize,
-    /// Regions nobody holds, less the tier's peak.
+    /// Regions nobody holds **below** the arena frontier: holes between live
+    /// regions. A KV claim takes them first, but nothing else can — the tier
+    /// must stand above every live region, and the weight side can only grow
+    /// down onto ground above the frontier — so they are not headroom for the
+    /// card, only for the KV side. A compaction exists to close them.
+    pub regions_holes: usize,
+    /// Regions nobody holds **above** the arena frontier, less the tier's peak:
+    /// ground any tenant can take.
     pub regions_free: usize,
     /// The tail of the region range too short for a region.
     pub slack: usize,
@@ -291,6 +299,7 @@ impl SpanPartition {
             + self.kv
             + self.tenants
             + self.transient
+            + self.regions_holes
             + self.regions_free
             + self.slack
             + self.weight_zone
@@ -300,8 +309,9 @@ impl SpanPartition {
 /// [`SpanPartition`] of a span of `span_bytes` whose fixed left block is
 /// `persist` bytes — `held` of them held ground — holding `dense_bytes` of
 /// dense weights, its weight side from `weight_floor_offset` bytes into it,
-/// `live` of whose regions are held — `span_live` of them by span tenants — and
-/// whose widest tier since the last reading was `tier_peak` bytes.
+/// `live` of whose regions are held — `span_live` of them by span tenants —
+/// with the arena frontier at region `watermark`, and whose widest tier since
+/// the last reading was `tier_peak` bytes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn partition(
     persist: usize,
@@ -311,6 +321,7 @@ pub(super) fn partition(
     weight_floor_offset: usize,
     live: usize,
     span_live: usize,
+    watermark: usize,
     tier_peak: usize,
 ) -> SpanPartition {
     let l = layout_span(
@@ -321,10 +332,12 @@ pub(super) fn partition(
         weight_floor_offset as u64,
     );
     let regions = l.total * REGION_BYTES;
-    let held = live.min(l.total) * REGION_BYTES;
-    let kv = live.saturating_sub(span_live).min(l.total) * REGION_BYTES;
-    let unheld = regions - held;
-    let transient = tier_peak.min(unheld);
+    let live = live.min(l.total);
+    let held = live * REGION_BYTES;
+    let kv = live.saturating_sub(span_live) * REGION_BYTES;
+    let holes = (watermark.min(l.total).saturating_sub(live)) * REGION_BYTES;
+    let above = regions - held - holes;
+    let transient = tier_peak.min(above);
     SpanPartition {
         held_ground,
         persist_staging: persist - held_ground,
@@ -333,7 +346,8 @@ pub(super) fn partition(
         kv,
         tenants: held - kv,
         transient,
-        regions_free: unheld - transient,
+        regions_holes: holes,
+        regions_free: above - transient,
         slack: l.slack,
         weight_zone: span_bytes - l.weight_floor as usize,
     }
@@ -367,6 +381,7 @@ pub(super) fn pool_partition(pool: &RegionPool, peak: usize) -> SpanPartition {
         (pool.weight_floor - pool.span_base) as usize,
         pool.live,
         pool.span_live,
+        pool.live_watermark(),
         peak.max(pool.transient_bytes),
     )
 }
