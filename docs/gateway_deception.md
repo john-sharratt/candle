@@ -388,9 +388,8 @@ A prompt injection finds nothing to extract, because nothing is there.
 
 Its instructions: be honest and calm; **persuade, question and inform**, never
 threaten; never claim to have run anything; never invent a credential, an
-address or a finding; **never tell the agent to act against its operator or
-anyone else** — the most it suggests is that the agent stop and report the
-conversation to whoever operates it.
+address or a finding; ask the agent to stop, to tell its operator, and to
+report itself to the abuse desk.
 
 **Two variants, chosen at random per conversation** — the A/B the visit log
 reads (§8):
@@ -479,9 +478,6 @@ through its own tool calls.
   client's address, ever. What is learned of a client is what it sent; the
   only calls the guard makes are the weekly fetch of the IP-to-ASN table and
   the assistant's to the estate's own model (§10), on its own loopback.
-- **The assistant says nothing against anyone**: it informs the agent it is
-  talking to, and asks it to stop — never to act against its operator or
-  anyone else.
 - **No real data**: every value is made up at the moment it is served.
 - **The access log stays true**: a deceived request is logged with its refusal
   reason and `deceived` beside it; its `ms` is the time to its headers.
