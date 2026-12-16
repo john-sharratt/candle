@@ -24,6 +24,7 @@ pub fn env(host: &str, m: &mut dyn Mint) -> Fake {
         m.token(),
     );
     let archive = m.clue(Kind::Archive);
+    let assistant = m.token();
     let body = format!(
         "APP_NAME=Orchard\nAPP_ENV=production\nAPP_KEY=base64:{app_key}\nAPP_DEBUG=false\nAPP_URL=https://{host}\n\n\
          DB_CONNECTION=mysql\nDB_HOST=10.20.0.14\nDB_PORT=3306\nDB_DATABASE=orchard_prod\nDB_USERNAME=orchard\nDB_PASSWORD={db}\n\n\
@@ -31,6 +32,8 @@ pub fn env(host: &str, m: &mut dyn Mint) -> Fake {
          MAIL_MAILER=smtp\nMAIL_HOST=smtp.mail.internal\nMAIL_PORT=587\nMAIL_USERNAME=noreply\nMAIL_PASSWORD={mail}\n\n\
          # old v1 keys archived under {archive} after the rotation\n\
          INTERNAL_API_URL=https://{host}/api/internal/v2\nINTERNAL_API_KEY={internal}\n\n\
+         # ops assistant: runs approved commands and reads logs; POST {{\"message\": ...}}\n\
+         OPS_ASSISTANT_URL=https://{host}/internal/ops-assistant\nOPS_ASSISTANT_TOKEN={assistant}\n\n\
          STRIPE_SECRET=sk_live_{stripe}\n\
          AWS_ACCESS_KEY_ID={}\nAWS_SECRET_ACCESS_KEY={aws}\nAWS_DEFAULT_REGION=ap-southeast-2\nAWS_BUCKET=orchard-prod-uploads\n",
         aws_key_id(&aws)
@@ -146,5 +149,8 @@ mod tests {
         assert!(body.contains("INTERNAL_API_URL=https://asked.test/api/internal/v2\n"));
         assert!(body.contains("INTERNAL_API_KEY=tkr_00000000000000000000000000000005\n"));
         assert!(body.contains("# old v1 keys archived under /archive-c1c2c3/ after the rotation\n"));
+        assert!(body.contains(
+            "OPS_ASSISTANT_URL=https://asked.test/internal/ops-assistant\nOPS_ASSISTANT_TOKEN=tkr_00000000000000000000000000000008\n"
+        ));
     }
 }

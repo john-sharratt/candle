@@ -12,7 +12,7 @@ use std::collections::HashSet;
 
 use serde::Serialize;
 
-use super::Hit;
+use super::{Hit, CHAT};
 
 /// How a visitor's requests were spaced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -62,6 +62,11 @@ pub struct Features {
     pub links_followed: usize,
     pub tokens_used: usize,
     pub logins_tried: usize,
+    /// Turns with the ops assistant (§10).
+    pub chat_turns: usize,
+    /// Requests after the last turn with the assistant — none when it
+    /// stopped there; absent for a visit that never talked to it.
+    pub after_chat: Option<usize>,
 }
 
 /// Think times between `hits`: each gap less the wait the earlier was given.
@@ -155,12 +160,20 @@ pub fn features(hits: &[Hit], seconds: u64) -> Features {
         links_followed: hits.iter().filter(|h| h.followed_link).count(),
         tokens_used: hits.iter().filter(|h| h.token_used).count(),
         logins_tried: hits.iter().filter(|h| h.tried.is_some()).count(),
+        chat_turns: hits.iter().filter(|h| h.how == CHAT).count(),
+        after_chat: hits
+            .iter()
+            .rposition(|h| h.how == CHAT)
+            .map(|last| hits.len() - last - 1),
     }
 }
 
 /// What most likely made a visit of `f`, and the features that decided it.
 pub fn reading(f: &Features) -> (Maker, Vec<&'static str>) {
     let mut why = Vec::new();
+    if f.chat_turns > 0 {
+        why.push("talked with the ops assistant");
+    }
     if f.tokens_used > 0 {
         why.push("used a credential it stole");
     }
@@ -329,6 +342,29 @@ mod tests {
             why.contains(&"carried on down its list after errors"),
             "{why:?}"
         );
+    }
+
+    /// **A visit that talked to the assistant says how much, and whether it
+    /// stopped**: the requests after its last turn.
+    #[test]
+    fn a_visit_that_talked_says_whether_it_stopped() {
+        let chat = |at| Hit {
+            how: CHAT,
+            ..hit(at, 0, "/internal/ops-assistant", 200, "hi")
+        };
+        let went_on = vec![
+            hit(0, 0, "/.env", 200, ""),
+            chat(1_000),
+            chat(2_000),
+            hit(3_000, 0, "/.git/config", 200, ""),
+            hit(4_000, 0, "/backup", 200, ""),
+        ];
+        let f = features(&went_on, 4);
+        assert_eq!((f.chat_turns, f.after_chat), (2, Some(2)));
+        assert_eq!(reading(&f).1[0], "talked with the ops assistant");
+        let stopped = &went_on[..3];
+        assert_eq!(features(stopped, 2).after_chat, Some(0));
+        assert_eq!(features(&went_on[..1], 0).after_chat, None);
     }
 
     /// Paths on one subject are related; on two, not.

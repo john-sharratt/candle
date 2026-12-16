@@ -6,10 +6,17 @@
 //! and one that a failed call left in an unknown state is dropped first. Once
 //! the model opens a tool call it is held to the client's declared tools and
 //! their arguments, and the reasoning block is steered so a reply cannot end
-//! with its reasoning still open. A client that goes away before a token is due
-//! stops the decode, and the turn is never sealed.
+//! with its reasoning still open — or, for a call that asks for none
+//! (`think: false`), opened already closed. The conversation decodes in the
+//! band the call names (`priority`), `urgent` unless it names a lower one. A
+//! client that goes away before a token is due stops the decode, and the turn
+//! is never sealed.
 
 use super::*;
+
+use candle_conversation::{OptionalState, SelectionState, NO_THINK_SELECTOR};
+
+use crate::passthrough::Call;
 
 /// One OpenAI-passthrough call, holding its conversation's lock for the whole
 /// turn — see [`crate::passthrough`]. Reuses the live conversation when the call
@@ -21,7 +28,7 @@ pub(super) async fn run_passthrough(
     key: String,
     mut conv: OwnedMutexGuard<Option<LiveConv>>,
     transcript: Transcript,
-    max_tokens: Option<usize>,
+    call: Call,
     tx: tokio::sync::mpsc::Sender<anyhow::Result<StreamItem>>,
 ) {
     let reusable = conv.as_ref().is_some_and(|live| {
@@ -32,7 +39,7 @@ pub(super) async fn run_passthrough(
         *conv = None;
         let opened = {
             let engine = &state.engine;
-            passthrough::open(engine, state.refresh_config.clone(), &transcript)
+            passthrough::open(engine, state.refresh_config.clone(), &transcript, call.band)
         };
         match opened {
             Ok(live) => *conv = Some(live),
@@ -44,13 +51,23 @@ pub(super) async fn run_passthrough(
         }
     }
     let healthy = match conv.as_mut() {
-        Some(live) => passthrough_turn(&state, &key, live, transcript, max_tokens, &tx).await,
+        Some(live) => passthrough_turn(&state, &key, live, transcript, call, &tx).await,
         None => false,
     };
     if !healthy {
         *conv = None;
     }
     state.passthrough.touch(&key);
+}
+
+/// The think dial a call's turn runs at: balanced, as a dialogue turn's, or
+/// off when the call asks for no reasoning.
+fn think_mode_of(call: Call) -> ThinkMode {
+    if call.thinks {
+        ThinkMode::Balanced
+    } else {
+        ThinkMode::Off
+    }
 }
 
 /// The answer room a passthrough reply gets past its think block — the
@@ -67,7 +84,7 @@ pub(super) async fn passthrough_turn(
     key: &str,
     live: &mut LiveConv,
     transcript: Transcript,
-    max_tokens: Option<usize>,
+    call: Call,
     tx: &tokio::sync::mpsc::Sender<anyhow::Result<StreamItem>>,
 ) -> bool {
     let held = live.history.len();
@@ -97,24 +114,38 @@ pub(super) async fn passthrough_turn(
     // with its reasoning still open. Measured on a Cline turn without it: the
     // model opened a block, planned in it, and stopped — the client received
     // only reasoning, no answer and no call, and ended the task.
+    //
+    // A call that asks for no reasoning gets the `off` tree, and its turn opens
+    // with the block already closed, as the dialect renders thinking off.
+    let mode = think_mode_of(call);
     let triggers = match &state.think_steering {
-        Some(ts) => ts.registry_for(&live.tool_stencil, ThinkMode::Balanced),
+        Some(ts) => ts.registry_for(&live.tool_stencil, mode),
         None => Arc::clone(&live.tool_stencil),
     };
     // The balanced dial's budget, as a dialogue turn gets it — not the
     // preset's fallback, which cut a Cline plan mid-sentence at 301 thinking
     // tokens and force-ends a reply at 1000 in all.
     let mut sampling = live.seq.default_sampling();
-    think_budget::steer(
-        &mut sampling,
-        ThinkMode::Balanced,
-        PASSTHROUGH_RESPONSE_TOKENS,
-        &state.think_closer_phrase,
-    );
+    let mut selection = SelectionState::new();
+    if call.thinks {
+        think_budget::steer(
+            &mut sampling,
+            mode,
+            PASSTHROUGH_RESPONSE_TOKENS,
+            &state.think_closer_phrase,
+        );
+    } else {
+        selection.set_optional(NO_THINK_SELECTOR, OptionalState::Present);
+        let answer = call
+            .max_tokens
+            .unwrap_or(PASSTHROUGH_RESPONSE_TOKENS as usize);
+        sampling.apply_think_mode(mode, &state.tokenizer, answer);
+    }
     let options = candle_conversation::TurnOptions {
-        max_tokens,
+        max_tokens: call.max_tokens,
         sampling: Some(sampling),
         triggers,
+        selection,
         ..Default::default()
     };
     let handle = match live
@@ -237,7 +268,7 @@ impl ZendSession {
         &self,
         messages: Vec<ChatMessage>,
         tools: Vec<Value>,
-        max_tokens: Option<usize>,
+        call: Call,
     ) -> Pin<Box<dyn Stream<Item = anyhow::Result<StreamItem>> + Send + 'static>> {
         let (tx, rx) = tokio::sync::mpsc::channel::<anyhow::Result<StreamItem>>(64);
         let transcript = match Transcript::from_messages(&messages, &tools) {
@@ -270,9 +301,27 @@ impl ZendSession {
             // The conversation stays this member's until the reply is sealed.
             let claim = turn_claims::hold(&key);
             let conv = state.passthrough.conversation(&key).lock_owned().await;
-            run_passthrough(state, key.clone(), conv, transcript, max_tokens, tx).await;
+            run_passthrough(state, key.clone(), conv, transcript, call, tx).await;
             turn_claims::release(claim, &key).await;
         });
         Box::pin(tokio_stream::wrappers::ReceiverStream::new(rx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// **A call that asks for no reasoning runs the `off` dial**; any other
+    /// runs a dialogue turn's balanced one.
+    #[test]
+    fn a_call_without_reasoning_runs_the_off_dial() {
+        let call = |thinks| Call {
+            max_tokens: Some(300),
+            band: DecodePriority::Low,
+            thinks,
+        };
+        assert_eq!(think_mode_of(call(true)), ThinkMode::Balanced);
+        assert_eq!(think_mode_of(call(false)), ThinkMode::Off);
     }
 }

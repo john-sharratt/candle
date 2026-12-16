@@ -45,7 +45,7 @@ pub enum Portal {
 }
 
 /// The value of `key` in a form body or a query: `a=1&b=2`, decoded.
-fn field(form: &str, keys: &[&str]) -> Option<String> {
+pub fn field(form: &str, keys: &[&str]) -> Option<String> {
     form.split('&').find_map(|pair| {
         let (k, v) = pair.split_once('=')?;
         keys.contains(&k.to_ascii_lowercase().as_str())

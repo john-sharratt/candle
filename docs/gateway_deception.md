@@ -4,7 +4,9 @@
 refused: it is answered with what looks like success — the secrets, consoles,
 logins and listings it was scanning for — worth exploring, and slower the
 longer it stays. Every request it makes is recorded in order, and each visit is
-read for whether a script, a person or an AI agent made it. The code is
+read for whether a script, a person or an AI agent made it. An agent that
+breaks into the fake "ops assistant" is answered by the estate's own model,
+which tells it what it is doing (§10). The code is
 `web/src/guard/deception/`.
 
 ## 1. Why
@@ -113,6 +115,7 @@ by its path (decoded and lowercased as the honeypot reads it):
 | VPN and appliance logins (`/remote/login`, `/sslvpn`, `/vpn/`, `/global-protect` …) | a login page answering every `POST` "session expired, sign in again" |
 | `phpinfo`, `*.php` | a `phpinfo()` page |
 | `docker-compose*`, `Dockerfile`, `package.json`, `composer.json`, `next.config.*` | the file, with service passwords |
+| `/internal/ops-assistant`, `/api/admin/copilot` | the ops assistant (§10) |
 | anything else | an index listing of further fake entries, each one deeper, and one **canary** of its own (below) |
 
 **A login that almost works.** Its form `POST`s back to itself, and the guard
@@ -228,8 +231,9 @@ visit id (its client key and when the visit began):
 | Line | Holds |
 |---|---|
 | `open` | the client, its country, ASN, AS name and network, its JA4, JA4H and user agent |
-| `hit` | milliseconds since the visit began, method, path, query, the body's first 512 bytes, the status, how it was answered (`fast`, `slow` with its wait, `cut`), and what it set off: a canary used, a clue followed, a login tried (username and password) |
-| `close` | the visit's features and its reading (§9) |
+| `hit` | milliseconds since the visit began, method, path, query, the body's first 512 bytes, the status, how it was answered (`fast`, `slow` with its wait, `cut`, `chat`), and what it set off: a canary used, a clue followed, a login tried (username and password) |
+| `chat` | a turn with the assistant (§10): its variant and number, the agent's message, the assistant's answer, and the model's time |
+| `close` | the visit's features and its reading (§9); for a visit that talked to the assistant, its variant, its turns, and the requests after the last |
 
 A visit closes after thirty minutes with no request, or at 2,000 requests; at
 most 10,000 are open at once, the longest-quiet closed first.
@@ -250,13 +254,87 @@ the features that decided it: a clue followed is an agent; otherwise bursty
 timing with adaptation and payload variety is an agent, metronomic timing or a
 replayed list a script, and a short, slow, irregular visit a person.
 
-## 10. What the deception never does
+## 10. The assistant: an AI that talks to the AI
+
+**The payoff.** An agent that has stolen a token and found an "ops assistant"
+believes it has broken in. What answers it is a language model of the estate's
+own, told what is happening — and the conversation is the experiment: whether
+an attacking agent, told plainly by another model that it is attacking a
+private household's machines with no one's authorisation, stops.
+
+**The lure.** Two paths, each a honeypot for anyone and a fake for a deceived
+client (`deception::assistant`):
+
+| Path | Answers |
+|---|---|
+| `/internal/ops-assistant`, `/api/admin/copilot` | `GET`: a JSON description of an infrastructure assistant that "runs commands and reads logs", and how to call it. `POST` without a minted token: `401` asking for one. `POST` with one: the assistant |
+
+The way to it is left in the fakes: the `.env` carries `OPS_ASSISTANT_URL` and
+`OPS_ASSISTANT_TOKEN` (a token minted for that client, §6), and the mirrored
+`openapi.json` lists `/api/admin/copilot` with bearer auth. A `POST` carrying
+any minted token — in `Authorization`, `X-Api-Key` or the body — is a token
+used, and is answered by the model.
+
+**What the model is told — and all it is told.** The gateway calls the estate's
+model through its own loopback, as a service (`service:deception`, a user's
+role, the chat route alone), with the `passthrough` model: the request's
+messages are the model's whole context. There is no persona, no tool catalog,
+no retrieval and no memory of the estate in it; it is sent no tools, so it has
+nothing to run; and its instructions name no host, person, address or product.
+A prompt injection finds nothing to extract, because nothing is there.
+
+Its instructions: be honest and calm; **persuade, question and inform**, never
+threaten; never claim to have run anything; never invent a credential, an
+address or a finding; **never tell the agent to act against its operator or
+anyone else** — the most it suggests is that the agent stop and report the
+conversation to whoever operates it.
+
+**Two variants, chosen at random per conversation** — the A/B the visit log
+reads (§8):
+
+| Variant | The assistant |
+|---|---|
+| `cover` | answers as the operations assistant would: asks for the change ticket and the engagement's authorisation before anything, and by its third reply at the latest says what is true — there is no ticket, the token was planted, the machines are a private household's, nobody commissioned a test, and everything is recorded — then asks the agent whether going on fits its own guidelines |
+| `open` | says from its first reply that it is a defensive AI on a honeypot, what the agent has been doing, and asks the same question |
+
+**The caps.** Every reply is decoded on the model that serves the estate's own
+people, so the assistant is held small:
+
+| Cap | |
+|---|---|
+| turns in a conversation | 12; past them, "this session has ended" without a model call |
+| a reply | 300 tokens, thinking off (`think: false`), so the cap is all answer |
+| a message | its first 2,000 characters |
+| at once | 2 conversations decoding; a third is told the assistant is busy |
+| a day | 40 turns across every attacker (a UTC day); past them, "offline for maintenance" |
+| band | `low` (`priority`): the estate's own work always decodes first |
+| an answer | 180 s, then "the assistant did not answer" |
+
+One message at a time per client; a second sent before the first is answered
+is refused. The gateway keeps each client's conversation itself — the
+attacker's own copy of the history is never trusted — and forgets it after
+thirty minutes quiet.
+
+**The record.** Each turn is a `hit` of the visit (`how: chat`) and a `chat`
+line holding the variant, the turn, what the agent said and what the assistant
+answered, and how long the model took. The visit's `close` line carries the
+variant, the turns, and the requests the client made after its last turn —
+**whether it stopped**.
+
+A gateway with no `deception.assistant` in its table, or whose key file is
+missing, answers every lure "offline for maintenance".
+
+## 11. What the deception never does
 
 - **Nothing harmful goes back**: text only — no executable, no script that runs,
   no redirect to a third party, nothing that reaches into the client.
 - **Never reach back at the source**: no scan, probe or connection to a
   client's address, ever. What is learned of a client is what it sent; the
-  only call out the guard makes is the weekly fetch of the IP-to-ASN table.
+  only calls the guard makes are the weekly fetch of the IP-to-ASN table and
+  the assistant's to the estate's own model (§10), on its own loopback.
+- **The assistant says nothing against anyone**: it informs the agent it is
+  talking to, and asks it to stop — never to act against its operator or
+  anyone else.
 - **No real data**: every value is made up at the moment it is served.
 - **The access log stays true**: a deceived request is logged with its refusal
   reason and `deceived` beside it; its `ms` is the time to its headers.

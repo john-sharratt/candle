@@ -9,6 +9,12 @@
 //! Selected by the request's `model` ([`PASSTHROUGH_MODEL`]), so a client that
 //! sends a system message to the daemon's own conversations is unaffected.
 //!
+//! A call shapes its turn with [`Call`]: `max_tokens`; `think: false`, which
+//! opens the reply with its reasoning block already closed, so the cap is all
+//! answer; and `priority`, the band the conversation decodes in — `urgent`, a
+//! person waiting, unless the caller names a lower one for work nobody waits
+//! on (the gateway's ops assistant, `docs/gateway_deception.md` §10).
+//!
 //! A conversation is identified by its opening — its system messages, its tools
 //! and every message before the first reply ([`Transcript::key`]), the key a
 //! cluster's gateway routes it by. Each call's history is matched against the exchanges
@@ -66,6 +72,19 @@ const SWEEP_EVERY: Duration = Duration::from_secs(30);
 /// `for_reserved_corpus` places at frame + 1.
 const SECTION_BAND_BASE: u32 = 1 << 31;
 const SECTION_BAND_PAIRS: u32 = 1 << 29;
+
+/// What a call asks of its turn besides its messages.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Call {
+    /// The reply's cap; `None` for the conversation's default.
+    pub max_tokens: Option<usize>,
+    /// The band the conversation decodes in: `urgent` for a person waiting,
+    /// lower for work nobody waits on.
+    pub band: DecodePriority,
+    /// Whether the reply reasons first; `false` opens it with its reasoning
+    /// block already closed, so the whole cap goes to the answer.
+    pub thinks: bool,
+}
 
 /// One prior user half and the assistant reply to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -356,12 +375,14 @@ fn tool_stencil(
 }
 
 /// Resume the newest stored conversation `transcript` extends, or open a new
-/// one. The newest first: a conversation reopened after a divergence supersedes
-/// the one it left.
+/// one, decoding in `band` — `urgent` for a person waiting, lower when the
+/// caller says nobody is. The newest first: a conversation reopened after a
+/// divergence supersedes the one it left.
 pub fn open(
     engine: &ConversationEngine,
     mut config: SequenceConfig,
     transcript: &Transcript,
+    band: DecodePriority,
 ) -> anyhow::Result<LiveConv> {
     // The prompt is the client's transcript and nothing else — one frame
     // section, no collections — so a mid-decode reprojection has no selection
@@ -380,14 +401,9 @@ pub fn open(
     // the unused space-prefixed token outranking the one presence penalty had
     // already demoted.
     let builder = || {
-        // A client's conversation, with a person waiting on it.
-        Builder::for_reserved_corpus(
-            &transcript.system,
-            Reserved::Passthrough,
-            base,
-            DecodePriority::Urgent,
-        )
-        .free_tool_calls_from_penalties()
+        // A client's conversation, in the band its caller named.
+        Builder::for_reserved_corpus(&transcript.system, Reserved::Passthrough, base, band)
+            .free_tool_calls_from_penalties()
     };
 
     let mut stored = engine.find_conversations_by_metadata(METADATA_KEY, &key);

@@ -259,6 +259,18 @@ cluster:
       topics:
         subscribe: ["dj/rekordbox", "dj/song"]
         publish: ["dj/rekordbox/result/*", "dj/song/result/*"]
+    # The deception's ops assistant (docs/gateway_deception.md §10): the
+    # gateway itself, asking the model to talk to an agent that broke into
+    # the fake assistant — the chat route alone, the passthrough model, no
+    # tools. The same file as `deception.assistant.key_file` below. Made once
+    # on each gateway's machine with
+    #
+    #   target\release\web.exe --new-ops-key web/secrets/deception.key
+    #
+    # A gateway whose machine has no such file answers every lure "offline".
+    - name: deception
+      key_file: "secrets/deception.key"
+      routes: [/v1/chat/completions]
   # Battle Cities (docs/battlecities_app.md §4): a push to the game's `main`
   # is deployed at once. GitHub's webhook says so — `POST
   # /gateway/hooks/github`, signed with the secret in this file, which holds
@@ -277,6 +289,15 @@ cluster:
       ports:
         - {listen: 4300, member: 14300}
         - {listen: 4123, member: 14123}
+
+# ── the deception's ops assistant (docs/gateway_deception.md §10) ──────────
+# An agent that brings a minted token to the fake ops assistant is answered by
+# the model, asked through this gateway's own listener as the `deception`
+# service key above, on the site whose chat route is the model's.
+deception:
+  assistant:
+    key_file: "secrets/deception.key"
+    host: code.tokera.com
 
 sites:
   # ── tokera.com ──────────────────────────────────────────────────────────

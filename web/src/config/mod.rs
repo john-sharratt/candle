@@ -10,6 +10,7 @@
 //!
 //! - `auth_block`: OpenID Connect sign-in across the estate's domains.
 //! - `cluster_block`: the group, status, ops and service keys, pushes and ports.
+//! - `deception_block`: how the deception's ops assistant reaches its model.
 //! - `server_block`: listeners, TLS, cache lifetimes and upstream backoff.
 //! - `site_routes`: sites, hostnames, redirects and routes.
 //! - `tests_files`: tests of the sign-in, TLS and table files.
@@ -75,6 +76,10 @@ pub struct Config {
     /// route goes to its configured upstream, as it always has.
     #[serde(default)]
     pub cluster: Option<Cluster>,
+    /// How the deception's ops assistant reaches its model
+    /// (`docs/gateway_deception.md` §10). Absent, the assistant is offline.
+    #[serde(default)]
+    pub deception: Option<DeceptionConfig>,
     /// Directory the config was loaded from; relative roots resolve against it.
     #[serde(skip)]
     pub base: PathBuf,
@@ -455,6 +460,7 @@ impl Config {
 
 mod auth_block;
 mod cluster_block;
+mod deception_block;
 mod server_block;
 mod site_routes;
 #[cfg(test)]
@@ -464,5 +470,6 @@ mod tests_parse;
 
 pub use auth_block::*;
 pub use cluster_block::*;
+pub use deception_block::*;
 pub use server_block::*;
 pub use site_routes::*;

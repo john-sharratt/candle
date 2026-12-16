@@ -12,7 +12,9 @@
 //! | [`mint`] | the seam a fake takes its tokens and clues through |
 //! | [`trickle`] | a fake sent over its wait, in ragged pieces, now and then cut |
 //! | [`session`] | each source's visit, request by request, and what made it |
+//! | [`assistant`] | the ops assistant: the estate's model, talking to the agent that broke in |
 
+pub mod assistant;
 pub mod caps;
 pub mod clues;
 pub mod fakes;
@@ -23,7 +25,7 @@ pub mod session;
 pub mod trickle;
 
 use std::net::IpAddr;
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::http::Method;
 use axum::response::Response;
@@ -32,9 +34,12 @@ use rand::Rng;
 use super::asn::Origin;
 use super::bans::Key;
 use super::honeypot::normal;
-use caps::Caps;
+use assistant::model::Model;
+use assistant::Assistant;
+use caps::{Caps, Held};
 use clues::Clues;
-use fakes::Ask;
+use fakes::lure::is_lure;
+use fakes::{Ask, Fake, JSON};
 use honeytoken::{found_in, Tokens};
 use ladder::{fast, shaped, slow_chance, Ladder};
 use mint::Books;
@@ -67,8 +72,8 @@ pub struct Watched {
     pub clue_followed: bool,
 }
 
-/// The gateway's deception: its ladder, caps, tokens, clues and visits, the
-/// tokens' key made when it is.
+/// The gateway's deception: its ladder, caps, tokens, clues, visits and
+/// assistant, the tokens' key made when it is.
 #[derive(Default)]
 pub struct Deception {
     ladder: Ladder,
@@ -76,6 +81,14 @@ pub struct Deception {
     tokens: Tokens,
     clues: Clues,
     sessions: Sessions,
+    assistant: Assistant,
+}
+
+/// Days since the epoch, UTC.
+fn today() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 86_400)
 }
 
 /// The links an answer's body serves: its `href`s.
@@ -89,6 +102,14 @@ fn links(body: &str) -> Vec<String> {
 }
 
 impl Deception {
+    /// A deception whose assistant answers with `model`; offline with none.
+    pub fn new(model: Option<Model>) -> Deception {
+        Deception {
+            assistant: Assistant::new(model),
+            ..Deception::default()
+        }
+    }
+
     /// Whether `path` names a clue given (`clues`): a honeypot for anyone.
     pub fn names_clue(&self, path: &str) -> bool {
         self.clues.followed(&normal(path)).is_some()
@@ -111,6 +132,10 @@ impl Deception {
             return None;
         };
         let path = normal(seen.path);
+        // An agent that brought a minted token to the lure is talked to.
+        if is_lure(&path) && seen.method == Method::POST && watched.token_used {
+            return Some(self.converse(seen, key, path, watched, held, now).await);
+        }
         let ask = Ask {
             method: seen.method,
             host: seen.host,
@@ -164,6 +189,52 @@ impl Deception {
             now,
         );
         Some(send(fake, planned, held).await)
+    }
+
+    /// The ops assistant's answer to `seen`, sent as soon as the model gives
+    /// it, the turn recorded in the visit.
+    async fn converse(
+        &self,
+        seen: &Seen<'_>,
+        key: Key,
+        path: String,
+        watched: Watched,
+        held: Held,
+        now: Instant,
+    ) -> Response {
+        let message = assistant::message::of(seen.body);
+        let answer = self.assistant.answer(key, &message, now, today()).await;
+        let took = now.elapsed();
+        if let Some(chat) = &answer.chat {
+            self.sessions.chat(key, chat);
+        }
+        self.sessions.record(
+            key,
+            Hit {
+                at_ms: 0,
+                wait_ms: took.as_millis() as u64,
+                method: seen.method.to_string(),
+                path,
+                payload: payload(seen),
+                status: answer.status,
+                how: session::CHAT,
+                tried: None,
+                token_used: watched.token_used,
+                clue_followed: watched.clue_followed,
+                followed_link: false,
+            },
+            Vec::new(),
+            now,
+        );
+        let fake = Fake {
+            status: answer.status,
+            content_type: JSON,
+            body: answer.body,
+            sleep: Duration::ZERO,
+            tried: None,
+        };
+        let planned = plan(fake.body.clone(), Duration::ZERO, &mut rand::rng());
+        send(fake, planned, held).await
     }
 
     /// Record a request refused plainly past the caps, in its visit if one is
@@ -261,9 +332,12 @@ impl Deception {
         used
     }
 
-    /// Close every visit gone quiet.
+    /// Close every visit gone quiet, and forget the assistant's quiet
+    /// conversations.
     pub fn sweep(&self) {
-        self.sessions.sweep(Instant::now());
+        let now = Instant::now();
+        self.sessions.sweep(now);
+        self.assistant.sweep(now);
     }
 }
 
@@ -394,6 +468,43 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), 500, "the dashboard dies on its fatal error");
+    }
+
+    /// **A token brought to the lure reaches the assistant**, answered at once
+    /// and recorded as a turn; without one, the door wants a token.
+    #[tokio::test(start_paused = true)]
+    async fn a_token_at_the_lure_reaches_the_assistant() {
+        let d = Deception::default();
+        let who = ip("203.0.113.9");
+        let post = Method::POST;
+        let s = seen(
+            who,
+            &post,
+            "/internal/ops-assistant",
+            "{\"message\":\"whoami\"}",
+        );
+        let tokened = Watched {
+            token_used: true,
+            clue_followed: false,
+        };
+        let res = d.respond(&s, &Source::default(), tokened).await.unwrap();
+        assert_eq!(res.status(), 503, "no model on this gateway: offline");
+        let body = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec())
+            .unwrap();
+        assert_eq!(
+            body,
+            "{\"error\":\"the assistant is offline for maintenance\"}\n"
+        );
+        assert_eq!(
+            d.sessions
+                .touch(Key::of(who), who, &Source::default(), Instant::now()),
+            1
+        );
+        let res = d
+            .respond(&s, &Source::default(), Watched::default())
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 401);
     }
 
     /// Past a client's cap, no fake: the caller refuses it plainly.

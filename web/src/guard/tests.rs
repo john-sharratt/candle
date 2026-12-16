@@ -22,7 +22,7 @@ fn door() -> Router {
         .route("/v1/cluster/:app", get(|| async { "dial" }))
         .fallback(|| async { (StatusCode::NOT_FOUND, "missing") })
         .layer(middleware::from_fn_with_state(
-            Arc::new(Guard::new(None, Bans::in_memory(), Arc::default())),
+            Arc::new(Guard::new(None, Bans::in_memory(), Arc::default(), None)),
             layer,
         ))
 }
@@ -218,7 +218,7 @@ async fn a_banned_fingerprint_is_deceived() {
         Router::new()
             .route("/", get(|| async { "home" }))
             .layer(middleware::from_fn_with_state(
-                Arc::new(Guard::new(None, Bans::kept_in(file), Arc::default())),
+                Arc::new(Guard::new(None, Bans::kept_in(file), Arc::default(), None)),
                 layer,
             ));
     let mut req = from(EDGE, Some("203.0.113.61"), "/");

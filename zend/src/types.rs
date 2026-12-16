@@ -211,6 +211,14 @@ pub struct ChatCompletionRequest {
     /// turn's end, thinking off — and `text`, like absence, leaves it free.
     #[serde(default)]
     pub response_format: Option<ResponseFormat>,
+    /// The band a `passthrough` turn decodes in — `low`, `normal`, `high` or
+    /// `urgent` (`DecodePriority`). Absent is `urgent`, a person waiting; a
+    /// caller may name a lower band for work nobody waits on, as the gateway's
+    /// deception does for an attacker's agent (`docs/gateway_deception.md`
+    /// §10). No band is above `urgent`, so naming
+    /// one never raises a turn.
+    #[serde(default)]
+    pub priority: Option<String>,
     /// The knowledge base this turn places: these files, by workspace path,
     /// whole, and nothing else — pinned, so no scan of the corpus chooses it
     /// (`docs/placed_section_layout.md` §3.2). Listed from the range's front

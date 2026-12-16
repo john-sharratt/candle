@@ -12,6 +12,7 @@ use axum::{
 };
 use futures::{Stream, StreamExt};
 
+use candle_conversation::projection::DecodePriority;
 use candle_conversation::{
     FinishReason, OptionalState, SelectionState, NO_THINK_SELECTOR, TOOL_ROUND_SELECTOR,
 };
@@ -25,7 +26,7 @@ use crate::images;
 use crate::mcp::caller::Caller;
 use crate::mcp::ownership;
 use crate::openai_tools::{self, wire_function};
-use crate::passthrough::PASSTHROUGH_MODEL;
+use crate::passthrough::{Call, PASSTHROUGH_MODEL};
 use crate::reasoning_split;
 use crate::session::{StreamItem, ZendSession, LEFT_STATUS};
 use crate::types::{
@@ -144,6 +145,10 @@ pub async fn completions(
     }
 
     let max_tokens = req.max_tokens.map(|n| n as usize);
+    let band = match band_of(req.priority.as_deref()) {
+        Ok(band) => band,
+        Err(why) => return invalid_request("priority", &why),
+    };
     let conv_id = req.conv_id;
     let force_hires = req.force_high_resolution;
     let assistant_prefill = req.assistant_prefill;
@@ -222,7 +227,15 @@ pub async fn completions(
     };
     let token_stream = if passthrough {
         session
-            .submit_passthrough(messages, client_tools, max_tokens)
+            .submit_passthrough(
+                messages,
+                client_tools,
+                Call {
+                    max_tokens,
+                    band,
+                    thinks: think != Some(false),
+                },
+            )
             .await
     } else {
         // **Every conversation names itself, and there is no shared fallback.**
@@ -297,6 +310,16 @@ fn missing_conv_id() -> Response {
         })),
     )
         .into_response()
+}
+
+/// The band a passthrough turn's `priority` names: `urgent` when absent, a
+/// person waiting; anything but a band's name is refused.
+fn band_of(priority: Option<&str>) -> Result<DecodePriority, String> {
+    match priority {
+        None => Ok(DecodePriority::Urgent),
+        Some(name) => DecodePriority::parse(name)
+            .ok_or_else(|| format!("`priority` is low, normal, high or urgent, not `{name}`")),
+    }
 }
 
 /// `400` for a request whose `param` asks for what this turn cannot be.
@@ -831,6 +854,19 @@ mod collect_tests {
 #[cfg(test)]
 mod dial_tests {
     use super::*;
+
+    /// **A passthrough turn is urgent unless its caller names a lower band**;
+    /// a name that is no band is refused.
+    #[test]
+    fn a_passthrough_turns_band_is_urgent_unless_named() {
+        assert_eq!(band_of(None), Ok(DecodePriority::Urgent));
+        assert_eq!(band_of(Some("low")), Ok(DecodePriority::Low));
+        assert_eq!(band_of(Some("normal")), Ok(DecodePriority::Normal));
+        assert_eq!(
+            band_of(Some("critical")),
+            Err("`priority` is low, normal, high or urgent, not `critical`".to_string())
+        );
+    }
 
     #[test]
     fn effort_zero_suppresses_thinking() {

@@ -8,6 +8,7 @@
 //! | [`login`] | a WordPress or admin login that almost works |
 //! | [`secrets`] | `.env`, git, AWS, build and deploy files |
 //! | [`api`] | the estate's own APIs, mirrored; any other API wanting a key |
+//! | [`lure`] | the ops assistant's door, for a request without a token |
 //! | [`pages`] | VPN and appliance portals, XML-RPC, `phpinfo()` |
 //! | here | an index listing of further entries, a canary and a clue, for anything else |
 //!
@@ -17,6 +18,7 @@
 
 pub mod api;
 pub mod login;
+pub mod lure;
 pub mod pages;
 pub mod secrets;
 pub mod sqli;
@@ -92,6 +94,9 @@ pub fn fake(ask: &Ask, m: &mut dyn Mint) -> Fake {
         if sqli::looks_like(payload) {
             return sqli::answer(p, payload, m);
         }
+    }
+    if lure::is_lure(p) {
+        return lure::answer(ask.method);
     }
     if p.contains(".git-credentials") {
         return secrets::git_credentials(m);
@@ -242,6 +247,12 @@ mod tests {
             ("/api/v1/me", Method::GET, "\"roles\""),
             ("/api/anything", Method::GET, "unauthorized"),
             ("/backup", Method::GET, "Index of /backup/"),
+            ("/internal/ops-assistant", Method::GET, "\"ops-assistant\""),
+            (
+                "/api/admin/copilot",
+                Method::POST,
+                "missing or invalid assistant token",
+            ),
         ] {
             let body = kind(path, method.clone()).body;
             assert!(body.contains(says), "{method} {path}: {body}");

@@ -64,6 +64,7 @@ use asn::{Asns, Origin};
 use bans::{write_kept, Bans, Key};
 use client_ip::{client_ip, is_cloudflare, is_local, Via};
 use crs::Inspected;
+use deception::assistant::model::Model;
 use deception::session::Source;
 use deception::{Deception, Seen, Watched};
 use hygiene::Unfit;
@@ -95,12 +96,19 @@ impl Guard {
         self.deception.sweep();
     }
 
-    pub fn new(auth: Option<Arc<Auth>>, bans: Bans, asns: Arc<Asns>) -> Guard {
+    /// The guard, its deception's assistant answering with `assistant` —
+    /// offline with none (`docs/gateway_deception.md` §10).
+    pub fn new(
+        auth: Option<Arc<Auth>>,
+        bans: Bans,
+        asns: Arc<Asns>,
+        assistant: Option<Model>,
+    ) -> Guard {
         Guard {
             limits: Limits::default(),
             bans,
             offenses: Offenses::default(),
-            deception: Deception::default(),
+            deception: Deception::new(assistant),
             asns,
             auth,
         }
@@ -190,13 +198,11 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
     // back from.
     let query = req.uri().query().unwrap_or("").to_owned();
     let authorization = header_text(&req, header::AUTHORIZATION, 512);
-    let api_key = {
-        let key = header_text(&req, header::HeaderName::from_static("x-api-key"), 512);
-        if !key.is_empty() {
-            Some(key)
-        } else {
-            authorization.strip_prefix("Bearer ").map(str::to_owned)
-        }
+    let x_api_key = header_text(&req, header::HeaderName::from_static("x-api-key"), 512);
+    let api_key = if !x_api_key.is_empty() {
+        Some(x_api_key.clone())
+    } else {
+        authorization.strip_prefix("Bearer ").map(str::to_owned)
     };
     let watched = match (own, client) {
         (false, Some(client)) => guard.deception.watch(
@@ -204,7 +210,7 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
             origin.as_ref(),
             &host,
             &path,
-            &[&path, &query, &authorization],
+            &[&path, &query, &authorization, &x_api_key],
         ),
         _ => Watched::default(),
     };

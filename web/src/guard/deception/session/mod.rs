@@ -2,7 +2,8 @@
 //! request, every request it makes, in order — the decision path, not the hits.
 //! Each is written as it happens, one JSON line at `web::session` (the daily
 //! `web/logs/sessions-YYYY-MM-DD.log`): an `open` line, a `hit` line per
-//! request, and a `close` line with the visit's [`features`] and reading.
+//! request, a `chat` line per turn with the ops assistant, and a `close` line
+//! with the visit's [`features`], its reading and the assistant's variant.
 //!
 //! A visit closes after [`IDLE`] without a request, or at [`MOST_HITS`]; at most
 //! [`MOST_OPEN`] are open at once, the longest-quiet closed first.
@@ -16,6 +17,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::json;
 
+use super::assistant::Chat;
 use super::fakes::Tried;
 use crate::guard::bans::Key;
 use features::{features, reading};
@@ -28,6 +30,8 @@ pub const MOST_HITS: usize = 2_000;
 pub const MOST_OPEN: usize = 10_000;
 /// The most of a request's payload kept.
 pub const PAYLOAD_KEPT: usize = 512;
+/// How a turn with the ops assistant was answered (§10).
+pub const CHAT: &str = "chat";
 
 /// What a visit's source was, when it opened.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -53,7 +57,7 @@ pub struct Hit {
     /// Its query and its body's start.
     pub payload: String,
     pub status: u16,
-    /// `fast`, `slow`, `cut`, or `refused` past the caps.
+    /// `fast`, `slow`, `cut`, [`CHAT`], or `refused` past the caps.
     pub how: &'static str,
     pub tried: Option<Tried>,
     pub token_used: bool,
@@ -69,6 +73,8 @@ struct Visit {
     last: Instant,
     hits: Vec<Hit>,
     links: HashSet<String>,
+    /// The ops assistant's variant, once the visit has talked to it.
+    variant: Option<&'static str>,
 }
 
 /// The open visits.
@@ -131,9 +137,25 @@ impl Sessions {
                 last: now,
                 hits: Vec::new(),
                 links: HashSet::new(),
+                variant: None,
             },
         );
         0
+    }
+
+    /// Write a turn with the ops assistant in `key`'s open visit: its variant
+    /// and number, what was said and answered, and the model's time.
+    pub fn chat(&self, key: Key, chat: &Chat) {
+        let mut open = self.lock();
+        let Some(v) = open.get_mut(&key) else {
+            return;
+        };
+        v.variant = Some(chat.variant.name());
+        write(json!({
+            "line": "chat", "visit": v.id, "variant": chat.variant.name(),
+            "turn": chat.turn, "asked": chat.asked, "answered": chat.answered,
+            "model_ms": chat.model_ms,
+        }));
     }
 
     /// Whether `key` has a visit open.
@@ -187,13 +209,14 @@ fn close(v: Visit) {
     let (maker, why) = reading(&f);
     write(json!({
         "line": "close", "visit": v.id, "client": v.client.to_string(),
-        "maker": maker, "why": why, "features": f,
+        "maker": maker, "why": why, "variant": v.variant, "features": f,
     }));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::guard::deception::assistant::prompt::Variant;
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
@@ -242,6 +265,26 @@ mod tests {
         assert_eq!(v.hits[0].payload.len(), PAYLOAD_KEPT);
         assert!(!v.hits[0].followed_link);
         assert!(v.hits[1].followed_link);
+    }
+
+    /// **A turn with the assistant marks the visit with its variant**; with no
+    /// visit open, nothing is written.
+    #[test]
+    fn a_chat_marks_the_visit_with_its_variant() {
+        let s = Sessions::default();
+        let key = Key::V4(9);
+        let chat = Chat {
+            variant: Variant::Cover,
+            turn: 1,
+            asked: "whoami".into(),
+            answered: "Which change ticket is this for?".into(),
+            model_ms: 900,
+        };
+        s.chat(key, &chat);
+        assert!(!s.is_open(key));
+        s.touch(key, ip("203.0.113.9"), &Source::default(), Instant::now());
+        s.chat(key, &chat);
+        assert_eq!(s.lock()[&key].variant, Some("cover"));
     }
 
     /// **A quiet visit closes; the next request opens another.** A request with

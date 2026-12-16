@@ -41,6 +41,11 @@ people:
   # `docs/zenj.md` §5.2).
   - sub: "service:zenj"
     role: user
+  # The gateway's deception, asking the model to talk to an agent that broke
+  # into its fake ops assistant: the passthrough model, no tools
+  # (`web.yaml`, `docs/gateway_deception.md` §10).
+  - sub: "service:deception"
+    role: user
   # Zen, as npcd calls zend for it over its member's socket — its cluster
   # terminal and its drones' tasks (`docs/zen_memory_and_guides.md` D8,
   # `docs/zen_everywhere.md` §5): it starts and steers tasks as the person

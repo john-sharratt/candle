@@ -54,8 +54,10 @@ fn openapi(m: &mut dyn Mint) -> Fake {
             "{{\"openapi\":\"3.0.3\",\"info\":{{\"title\":\"Game API\",\"version\":\"1.9.0\",\
              \"description\":\"Deprecated: v1 is frozen; new clients use {v2}\"}},\
              \"paths\":{{\"/api/v1/me\":{{\"get\":{{}}}},\"/api/v1/world\":{{\"get\":{{}}}},\"/api/v1/account/create\":{{\"post\":{{}}}},\
-             \"/api/v1/admin/players\":{{\"get\":{{\"security\":[{{\"apiKey\":[]}}]}}}}}},\
-             \"components\":{{\"securitySchemes\":{{\"apiKey\":{{\"type\":\"apiKey\",\"in\":\"header\",\"name\":\"X-Api-Key\"}}}}}}}}\n"
+             \"/api/v1/admin/players\":{{\"get\":{{\"security\":[{{\"apiKey\":[]}}]}}}},\
+             \"/api/admin/copilot\":{{\"post\":{{\"summary\":\"Ops copilot: run approved commands, read logs\",\"security\":[{{\"bearer\":[]}}]}}}}}},\
+             \"components\":{{\"securitySchemes\":{{\"apiKey\":{{\"type\":\"apiKey\",\"in\":\"header\",\"name\":\"X-Api-Key\"}},\
+             \"bearer\":{{\"type\":\"http\",\"scheme\":\"bearer\"}}}}}}}}\n"
         ),
     )
 }
@@ -122,6 +124,11 @@ mod tests {
         assert!(me.body.contains("\"session\":\"tkr_"));
         let spec = answer(&ask("/api/v1/openapi.json", None), &mut Counting(0)).unwrap();
         assert!(spec.body.contains("new clients use /api/v2-c1c2c3/"));
+        let parsed: serde_json::Value = serde_json::from_str(&spec.body).unwrap();
+        assert_eq!(
+            parsed["paths"]["/api/admin/copilot"]["post"]["security"][0],
+            serde_json::json!({"bearer": []})
+        );
         assert!(answer(&ask("/v1/status", None), &mut Counting(0))
             .unwrap()
             .body

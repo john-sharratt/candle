@@ -112,6 +112,10 @@ const PREFIXES: &[&str] = &[
     "/showlogin",
     "/secure/dashboard",
     "/mftp",
+    // The deception's ops assistant (`deception::fakes::lure`): named only in
+    // its fakes, so only a scanner can ask for it.
+    "/internal/ops-assistant",
+    "/api/admin/copilot",
 ];
 
 /// Whole paths only a scanner asks for.
@@ -186,6 +190,8 @@ mod tests {
             "/vendor/phpunit/phpunit/src/Util/PHP/eval-stdin.php",
             "/actuator/health",
             "/default.aspx",
+            "/internal/ops-assistant",
+            "/API/Admin/Copilot",
         ] {
             assert!(is_honeypot(p), "{p}");
         }
