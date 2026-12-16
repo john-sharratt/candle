@@ -665,6 +665,10 @@ fn ask(
     unreachable!("the closing round always answers")
 }
 
+/// How a unit that spent its budget, or stopped inside its thinking, says so
+/// ([`answer_of`]).
+pub(crate) const CUT_SHORT: &str = "the unit stopped before it answered";
+
 /// The unit's answer: what it said, its thinking set aside. A turn that spent
 /// its budget, or stopped inside its thinking, has not answered — what it
 /// wrote is reasoning, or an answer cut short, and it is read again.
@@ -677,7 +681,7 @@ pub(crate) fn answer_of(
     let (unclosed, answer) = split_thinking(written);
     if *finish == FinishReason::Length || unclosed {
         anyhow::bail!(
-            "the unit stopped before it answered (round {round}, finish {finish:?}, {chars} chars written, thinking {})",
+            "{CUT_SHORT} (round {round}, finish {finish:?}, {chars} chars written, thinking {})",
             if unclosed { "never closed" } else { "closed" },
         );
     }
@@ -884,7 +888,13 @@ mod tests {
         assert!(answer_of(&still, 0, &stop).is_err());
         let again = turn("a", "x").then_markup("<think>").then_literal("again");
         assert!(answer_of(&again, 0, &stop).is_err());
-        assert!(answer_of(&turn("a", "It rea"), 0, &FinishReason::Length).is_err());
+        assert_eq!(
+            format!(
+                "{:#}",
+                answer_of(&turn("a", "It rea"), 0, &FinishReason::Length).unwrap_err()
+            ),
+            "the unit stopped before it answered (round 0, finish Length, 22 chars written, thinking closed)"
+        );
         assert!(answer_of(&turn("a", "  "), 0, &stop).is_err());
         assert_eq!(
             answer_of(&TurnText::literal("No thinking."), 0, &stop).unwrap(),

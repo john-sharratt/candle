@@ -73,7 +73,7 @@ use crate::ingest_backlog::{self, Work};
 use crate::ingest_holdoff;
 use crate::ingest_lease::{self, Share};
 use crate::layers::keys::SUBJECT_KEY;
-use crate::layers::run::answer_of;
+use crate::layers::run::{answer_of, CUT_SHORT};
 
 /// The calibration marker a calibration carries ([`CalibrateSpec::marker`]).
 pub const MARKER_KEY: &str = "calibration";
@@ -126,11 +126,19 @@ fn empty_parts<'a>(parts: &[(&'a str, usize, usize)]) -> Vec<&'a str> {
         .collect()
 }
 
-/// Whether `error` is the file's own failure — its draft wrote nothing, or
-/// stopped short — which counts against it, rather than a decode lost to a
-/// full card, which says nothing about the file.
+/// Whether `error` is the file's own failure — its draft wrote nothing,
+/// stopped short, or spent its whole budget without finishing — which counts
+/// against it, rather than a decode lost to a full card, which says nothing
+/// about the file.
+///
+/// **A draft cut off at its budget is the file's.** Every member decodes it
+/// the same way, so read as the card's it held the member off for the
+/// cooldown and was never counted: `reply_wait.rs` (54 lines) spent all
+/// 4,096 tokens of its draft on BlackWorld (2026-12-16), paused that member's
+/// ingest for ten minutes, and stayed owed to every pass on every member.
+/// Counted, it is given up after [`MAX_FAILURES`] like any draft that fails.
 fn units_own_failure(error: &str) -> bool {
-    error.starts_with(NO_QUESTION) || error.starts_with(SHORT_DRAFT)
+    error.starts_with(NO_QUESTION) || error.starts_with(SHORT_DRAFT) || error.starts_with(CUT_SHORT)
 }
 
 /// How many times `marker` has failed, as its failure record holds it in
@@ -943,7 +951,7 @@ pub(super) fn draft(
         let answer = answer_of(&resp.answer, 0, &resp.stats.finish);
         conv.finish_turn(handle, &resp)
             .map_err(|e| anyhow::anyhow!("finish: {e}"))?;
-        let answer = answer?;
+        let answer = answer.inspect_err(|_| spent(subject, &headings, &resp.answer.text()))?;
         let total: usize = wanted.iter().sum();
         let names: Vec<&str> = asks.iter().map(|a| a.name.as_str()).collect();
         let mut seen: HashSet<String> = HashSet::new();
@@ -1019,6 +1027,48 @@ fn short_of(subject: &str, part: &str, wanted: usize, got: usize, wrote: &str) {
     );
 }
 
+/// How much of each end of a draft that did not answer is said
+/// ([`spent`]): each end on its own line, so a reader that cuts a line at
+/// 400 characters keeps both.
+const SPENT_EDGE: usize = 240;
+
+/// **A draft that did not answer is said so, with what it was asked for and
+/// what it wrote.** The draft is gone once read, and its failure alone says
+/// only how much it wrote — which cannot tell a count asked too high from an
+/// answer that ran past its parts' budgets, or one that repeated itself.
+fn spent(subject: &str, parts: &[(&str, usize)], wrote: &str) {
+    let asked = asked_for(parts);
+    let opening: String = wrote.chars().take(SPENT_EDGE).collect();
+    tracing::warn!(
+        target: "zend::calibrate",
+        subject,
+        asked = %asked,
+        chars = wrote.len(),
+        "a calibration draft did not answer; it opened: {opening:?}",
+    );
+    tracing::warn!(
+        target: "zend::calibrate",
+        subject,
+        "a calibration draft did not answer; it ended: {:?}",
+        closing(wrote, SPENT_EDGE),
+    );
+}
+
+/// The parts a draft asked for, each `name=questions`, in order.
+fn asked_for(parts: &[(&str, usize)]) -> String {
+    parts
+        .iter()
+        .map(|(name, n)| format!("{name}={n}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The last `chars` characters of `text`, whole characters only.
+fn closing(text: &str, chars: usize) -> String {
+    let skip = text.chars().count().saturating_sub(chars);
+    text.chars().skip(skip).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::ask::RawAsk;
@@ -1060,8 +1110,23 @@ mod tests {
         assert!(empty_parts(&[]).is_empty());
     }
 
+    /// A draft that did not answer says what it asked for, part by part, and
+    /// how it ended, by whole characters.
+    #[test]
+    fn a_draft_that_did_not_answer_says_its_parts_and_its_end() {
+        assert_eq!(
+            asked_for(&[("definitions", 6), ("uses", 2), ("purpose", 1)]),
+            "definitions=6 uses=2 purpose=1"
+        );
+        assert_eq!(asked_for(&[]), "");
+        assert_eq!(closing("abcdef", 3), "def");
+        assert_eq!(closing("ab", 3), "ab");
+        assert_eq!(closing("a→b—c", 3), "b—c");
+    }
+
     /// **Only the file's own failures count against it**: a draft that wrote
-    /// nothing or stopped short, not a decode lost to a full card.
+    /// nothing, stopped short or spent its budget, not a decode lost to a full
+    /// card.
     #[test]
     fn only_the_units_own_failures_count_against_it() {
         assert!(units_own_failure(
@@ -1069,6 +1134,9 @@ mod tests {
         ));
         assert!(units_own_failure(
             "the draft left a part with no question (uses, purpose)"
+        ));
+        assert!(units_own_failure(
+            "the unit stopped before it answered (round 0, finish Length, 21360 chars written, thinking closed)"
         ));
         assert!(!units_own_failure(
             "decode: the turn made no progress for 60 s: it was not admitted, or was lost"
