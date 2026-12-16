@@ -12,14 +12,28 @@
 //! standard deviation at each layer over the whole pool, measured on the host,
 //! beside the kernel's. A spread the kernel overstates shrinks every level and
 //! drops locks below θ while every score still agrees with the reference.
+//!
+//! The kernel reads each section as the tokens the lock's keep keeps, so the
+//! host reads the same ones ([`kept_records`]).
 
 use rayon::prelude::*;
 
+use crate::provenance::gallery_arena::KeepMask;
 use crate::provenance::sig_v2::dot::scaled;
 use crate::provenance::sig_v2::lock_score::{
     best_run_at, levels, section_locks, RowStats, RunAt, LEVEL_MAX, THETA,
 };
 use crate::provenance::sig_v2::{ProbeRows, SigParams, SigRecord, SIG_LAYERS};
+
+/// The records of `recs` that `mask` keeps, in order: a section as the lock
+/// read it.
+pub fn kept_records(recs: &[SigRecord], mask: &KeepMask) -> Vec<SigRecord> {
+    recs.iter()
+        .enumerate()
+        .filter(|&(t, _)| mask.keeps(t))
+        .map(|(_, r)| r.clone())
+        .collect()
+}
 
 /// `row`'s spread at each signed layer over every record of `pool`, as
 /// [`RowStats::mean_sd`] measures it.
@@ -282,6 +296,19 @@ mod tests {
         }
         assert_eq!(whole, want.map(|s| s.mean_sd().1));
         assert_eq!(split, whole);
+    }
+
+    /// **A section as the lock read it is its kept records, in order**: of
+    /// five, the first, third and fourth; every one under a mask of all.
+    #[test]
+    fn a_section_as_the_lock_read_it_is_its_kept_records() {
+        let recs: Vec<SigRecord> = (0..5).map(record).collect();
+        let mask = KeepMask::from_bools(&[true, false, true, true, false]);
+        assert_eq!(
+            kept_records(&recs, &mask),
+            vec![recs[0].clone(), recs[2].clone(), recs[3].clone()]
+        );
+        assert_eq!(kept_records(&recs, &KeepMask::all(5)), recs);
     }
 
     /// **A section shorter than the filter scores nothing.**

@@ -1,7 +1,10 @@
 //! The settings the three phases are computed under
 //! (`docs/provenance_selection_v2.md` §9.10): every number the host chooses
-//! after the launches, so one set of launches serves any of them and a
-//! request, a sweep or the production path differ in this value alone.
+//! after phase 1's and phase 2's launches, so a request, a sweep or the
+//! production path differ in this value alone. Phase 3 reads only the files
+//! the cut under these dials keeps (`place::phase3_files`), so one probe's
+//! data serves any setting of the dials past the cut, and a sweep of the
+//! shortlist, the cut or the reserve probes again under each.
 
 use super::exact::EXACT_WEIGHT;
 use super::formulas::{

@@ -677,6 +677,7 @@ impl Scheduler {
                 q_rows,
                 theta,
                 beta,
+                keep,
                 response_tx,
             } => {
                 let reply = match self.gallery_arena.as_deref() {
@@ -684,7 +685,7 @@ impl Scheduler {
                         let turns: Vec<LockTurn<'_>> =
                             pool.iter().map(HeldLockTurn::view).collect();
                         arena
-                            .lock_scores(&turns, &rows, &q_rows, theta, beta)
+                            .lock_scores(&turns, &rows, &q_rows, theta, beta, keep)
                             .map_err(|e| format!("{e:#}"))
                     }
                     None => Err("lock scores: this card has no gallery arena".to_string()),

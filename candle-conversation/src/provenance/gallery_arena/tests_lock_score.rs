@@ -5,7 +5,7 @@
 #[cfg(test)]
 mod tests {
     use super::super::tests_arena::tests::gallery_pool;
-    use super::super::{GalleryArena, LockTurn, TurnSigs, LOCK_QUESTION_ROWS};
+    use super::super::{GalleryArena, Keep, LockScores, LockTurn, TurnSigs, LOCK_QUESTION_ROWS};
     use crate::card_alone::cuda_alone;
     use crate::persistence::content_hash::turn_stream_id;
     use crate::provenance::sig_v2::capture::sign_token;
@@ -88,13 +88,13 @@ mod tests {
         let q_rows: Vec<usize> = questions.iter().map(Vec::len).collect();
 
         let first = arena
-            .lock_scores(&pool, &rows, &q_rows, THETA, 1.0)
+            .lock_scores(&pool, &rows, &q_rows, THETA, 1.0, Keep::All)
             .unwrap();
         assert_eq!(first.uploaded_turns, 4, "every turn goes up");
         assert_eq!(first.tokens, 300 + 700 + 41 + 6);
         assert_eq!(first.pages, 10 + 22 + 2 + 1);
         let again = arena
-            .lock_scores(&pool, &rows, &q_rows, THETA, 1.0)
+            .lock_scores(&pool, &rows, &q_rows, THETA, 1.0, Keep::All)
             .unwrap();
         assert_eq!(again.uploaded_turns, 0, "every turn is found resident");
         assert_eq!(
@@ -204,7 +204,7 @@ mod tests {
             .collect();
         let rows: Vec<ProbeRows> = q.iter().map(|r| stored_rows(&params, r)).collect();
         let got = arena
-            .lock_scores(&pool, &rows, &[LOCK_QUESTION_ROWS], THETA, 0.0)
+            .lock_scores(&pool, &rows, &[LOCK_QUESTION_ROWS], THETA, 0.0, Keep::All)
             .unwrap();
         assert_eq!(
             got.weights,
@@ -236,6 +236,83 @@ mod tests {
         assert!(got.scores[0] > got.scores[1], "the echo over the other");
     }
 
+    /// **A deduped lock is the lock of the kept tokens, wherever they stand.**
+    /// Two turns that repeat their tokens — a run of 30 three times over, and
+    /// 50 others twice over — and one of 60 others once, against a question
+    /// echoed in the first. Locked at one per code, each repeating turn keeps
+    /// fewer tokens than it has, and the spreads, hits and scores are exactly
+    /// those of a pool whose turns are just their kept tokens, locked whole.
+    /// Read whole once (so each turn stands wider than one per code) and then
+    /// at one per code again, the turns are staged under the lock's keep and
+    /// score the same.
+    #[test]
+    fn a_deduped_lock_is_the_lock_of_the_kept_tokens() {
+        let Some(device) = cuda_alone(0) else {
+            return;
+        };
+        let _pool = gallery_pool();
+        let arena = GalleryArena::new(&device).unwrap();
+        let params = qwen4exp::params();
+        let q = records(&params, 90_000, 20);
+        let run = {
+            let mut r = records(&params, 91_000, 5);
+            r.extend(q.iter().cloned());
+            r.extend(records(&params, 92_000, 5));
+            r
+        };
+        let other = records(&params, 93_000, 50);
+        let turns = [
+            [run.clone(), run.clone(), run].concat(),
+            [other.clone(), other].concat(),
+            records(&params, 94_000, 60),
+        ];
+        let pool_of = |turns: &[Vec<SigRecord>], ns: u32| -> Vec<(u32, Vec<SigRecord>)> {
+            turns
+                .iter()
+                .enumerate()
+                .map(|(i, t)| (ns * 100 + i as u32, t.clone()))
+                .collect()
+        };
+        let lock = |held: &[(u32, Vec<SigRecord>)], keep: Keep| {
+            let pool: Vec<LockTurn<'_>> = held
+                .iter()
+                .map(|(id, t)| LockTurn {
+                    sid: turn_stream_id(21, *id),
+                    fingerprint: 700 + *id as u64,
+                    sigs: TurnSigs::from(t),
+                })
+                .collect();
+            let rows: Vec<ProbeRows> = q.iter().map(|r| stored_rows(&params, r)).collect();
+            arena
+                .lock_scores(&pool, &rows, &[q.len()], THETA, 1.0, keep)
+                .unwrap()
+        };
+        let held = pool_of(&turns, 1);
+        let deduped = lock(&held, Keep::FirstPerCode(1));
+        let kept: Vec<usize> = deduped.kept.iter().map(|m| m.kept()).collect();
+        assert!(kept[0] < 90 && kept[1] < 100, "the repeats go: {kept:?}");
+        assert_eq!(deduped.tokens, kept.iter().sum::<usize>());
+
+        let just_kept: Vec<Vec<SigRecord>> = turns
+            .iter()
+            .zip(&deduped.kept)
+            .map(|(t, m)| {
+                t.iter()
+                    .enumerate()
+                    .filter(|&(i, _)| m.keeps(i))
+                    .map(|(_, r)| r.clone())
+                    .collect()
+            })
+            .collect();
+        let whole = lock(&pool_of(&just_kept, 2), Keep::All);
+        let read = |s: &LockScores| (s.sd.clone(), s.counts.clone(), s.scores.clone());
+        assert_eq!(read(&deduped), read(&whole));
+
+        lock(&held, Keep::All);
+        let staged = lock(&held, Keep::FirstPerCode(1));
+        assert_eq!(read(&staged), read(&deduped));
+    }
+
     /// **A question past the kernel's rows is refused before anything goes
     /// up**, and so is a row count that disagrees with the questions'.
     #[test]
@@ -250,11 +327,11 @@ mod tests {
         let long = records(&params, 70_000, past);
         let rows: Vec<ProbeRows> = long.iter().map(|r| stored_rows(&params, r)).collect();
         let err = arena
-            .lock_scores(&[], &rows, &[past], THETA, 0.0)
+            .lock_scores(&[], &rows, &[past], THETA, 0.0, Keep::All)
             .unwrap_err();
         assert!(err.to_string().contains("73 rows"), "{err}");
         let err = arena
-            .lock_scores(&[], &rows, &[12], THETA, 0.0)
+            .lock_scores(&[], &rows, &[12], THETA, 0.0, Keep::All)
             .unwrap_err();
         assert!(
             err.to_string().contains("73 rows for questions of 12"),

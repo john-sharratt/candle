@@ -6,8 +6,10 @@
 //! first reading reads it — are its rows; or it brings its signatures itself,
 //! so a launch can be scored on exactly the records another scorer read. Each
 //! row is reported with its token and how common its lock is. The pool is every file section with a signature window, scored
-//! where the gallery holds it: the scheduler makes the pool resident whole and
-//! launches the lock kernel over its pages. A question's files take their best
+//! where the gallery holds it: the scheduler makes the pool resident under the
+//! lock's keep (`three_phase::formulas::LOCK_KEEP`), as live selection reads it,
+//! and launches the lock kernel over its pages; every host reading below reads
+//! each section's kept tokens. A question's files take their best
 //! section, and each answer file named is ranked among them. With
 //! [`LockOptions::check`], every section of each question's answer files and
 //! best files is scored again on the host ([`super::lock_check`]) from the
@@ -20,7 +22,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::time::Instant;
 
-use super::lock_check::{host_spread, reference_score, Reference};
+use super::lock_check::{host_spread, kept_records, reference_score, Reference};
 use super::lock_dump::{self, pool_text, DumpQuestion, LockCandidates};
 use super::lock_ranking::{answer_rank, file_scores, kb_depth, kb_file_path, top_files};
 use super::probe_assembly::probe_turn_tokens;
@@ -32,6 +34,7 @@ use crate::provenance::gallery_arena::{
 use crate::provenance::sig_v2::lock_score::THETA;
 use crate::provenance::sig_v2::lock_weights::LOCK_BETA;
 use crate::provenance::sig_v2::{active_params, stored_probe, SigRecord, SIG_LAYERS};
+use crate::provenance::three_phase::formulas::LOCK_KEEP;
 use crate::provenance::three_phase::question_window::question_window;
 
 /// One question to score, and the files that answer it, as the knowledge base
@@ -215,13 +218,9 @@ impl ProbeCtx {
         };
         let pool_ms = t_pool.elapsed().as_secs_f64() * 1e3;
         let path_refs: Vec<&str> = paths.iter().map(String::as_str).collect();
-        // The pool's records on the host, read once for every launch's spread
-        // check.
-        let decoded: Vec<Vec<SigRecord>> = if opts.check {
-            pool.iter().map(|t| t.window.decode()).collect()
-        } else {
-            Vec::new()
-        };
+        // The pool's kept records on the host, read once, at the first launch,
+        // for every launch's checks.
+        let mut decoded: Vec<Vec<SigRecord>> = Vec::new();
 
         // The pool's tokens, read once, for the dump's rare matches.
         let text = (opts.dump > 0).then(|| {
@@ -254,12 +253,20 @@ impl ProbeCtx {
                     q_rows,
                     theta: THETA,
                     beta: LOCK_BETA,
+                    keep: LOCK_KEEP,
                     response_tx: tx,
                 })
                 .map_err(|_| ConversationError::SchedulerGone)?;
             let mut scores = replied(&rx)
                 .map_err(|_| ConversationError::SchedulerGone)?
                 .map_err(fail)?;
+            if opts.check && decoded.is_empty() {
+                decoded = pool
+                    .iter()
+                    .zip(&scores.kept)
+                    .map(|(t, mask)| kept_records(&t.window.decode(), mask))
+                    .collect();
+            }
             if opts.check {
                 let params = active_params().expect(
                     "a lock check needs this process's signature parameters, published first",
@@ -292,7 +299,7 @@ impl ProbeCtx {
                         .chain(top.iter().map(|(p, _)| *p))
                         .collect();
                     self.check_sections(
-                        &pool,
+                        &decoded,
                         &path_refs,
                         own,
                         Asking {
@@ -314,6 +321,7 @@ impl ProbeCtx {
                     lock_dump::candidates(
                         params,
                         &pool,
+                        &scores.kept,
                         &path_refs,
                         own,
                         &DumpQuestion {
@@ -353,6 +361,7 @@ impl ProbeCtx {
                 });
             }
             scores.scores = Vec::new();
+            scores.kept = Vec::new();
             launches.push(scores);
             at = end;
         }
@@ -401,14 +410,14 @@ impl ProbeCtx {
         self.tokenizer.decode(tokens, false).unwrap_or_default()
     }
 
-    /// Every section of the files `named`, scored again on the host for the
-    /// question `q`, against the launch's `own` scores: how many were checked,
-    /// their levels at the clamp, the best float score among the `answers`'
-    /// sections, each score that differs, and each file's best run, best
-    /// first.
+    /// Every section of the files `named`, its kept records `pool[t]`, scored
+    /// again on the host for the question `q`, against the launch's `own`
+    /// scores: how many were checked, their levels at the clamp, the best
+    /// float score among the `answers`' sections, each score that differs, and
+    /// each file's best run, best first.
     fn check_sections(
         &self,
-        pool: &[HeldLockTurn],
+        pool: &[Vec<SigRecord>],
         paths: &[&str],
         own: &[u32],
         q: Asking<'_>,
@@ -419,13 +428,12 @@ impl ProbeCtx {
             .expect("a lock check needs this process's signature parameters, published first");
         let mut out = Checked::default();
         let mut best: BTreeMap<&str, (Reference, Vec<u32>)> = BTreeMap::new();
-        for (t, turn) in pool.iter().enumerate() {
+        for (t, recs) in pool.iter().enumerate() {
             if !named.contains(paths[t]) {
                 continue;
             }
             out.checked += 1;
-            let recs = turn.window.decode();
-            let host = reference_score(params, q.rows, &recs, q.sd, q.weights);
+            let host = reference_score(params, q.rows, recs, q.sd, q.weights);
             out.clamped += host.clamped;
             if answers.contains(paths[t]) {
                 out.answer_float = out.answer_float.max(host.float_score);

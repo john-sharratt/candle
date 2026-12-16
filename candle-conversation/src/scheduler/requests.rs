@@ -308,21 +308,23 @@ pub(crate) enum SchedulerRequest {
 
     /// Score `rows` — questions of `q_rows` rows each — against every turn of
     /// `pool` by the phase lock ([`GalleryArena::lock_scores`]) with runs at
-    /// `theta` levels and common rows weighed down at `beta`, the pool made
-    /// resident whole. The error crosses the thread as its text.
+    /// `theta` levels and common rows weighed down at `beta`, each turn read
+    /// as the tokens `keep` keeps, the pool made resident. The error crosses
+    /// the thread as its text.
     ArenaLockScore {
         pool: Vec<HeldLockTurn>,
         rows: Vec<ProbeRows>,
         q_rows: Vec<usize>,
         theta: i32,
         beta: f64,
+        keep: Keep,
         response_tx: Sender<Result<LockScores, String>>,
     },
 
     /// Reverse attention ([`GalleryArena::reverse_scan`]): every key of `keys`
     /// against every turn of `pool`, the largest logit and the exp-sum at each
-    /// of `temps`, the pool made resident whole. The error crosses the thread
-    /// as its text.
+    /// of `temps`, the pool staged whole for the passes. The error crosses the
+    /// thread as its text.
     ArenaReverse {
         pool: Vec<HeldLockTurn>,
         keys: Vec<ProbeRows>,
@@ -333,8 +335,8 @@ pub(crate) enum SchedulerRequest {
     /// Phase 3 on the card ([`GalleryArena::forward_scan`]): every pair
     /// `(question, turn)` of `pairs`, the question's rows of `queries`
     /// (`[row][head][256]`, `q_rows` a question) against the turn's L43 K
-    /// pages, written from `strips` where the card holds none, the pool made
-    /// resident whole. The error crosses the thread as its text.
+    /// pages, staged from `strips` for the launch. The error crosses the
+    /// thread as its text.
     ArenaForward {
         pool: Vec<HeldLockTurn>,
         strips: Vec<Arc<Vec<u8>>>,

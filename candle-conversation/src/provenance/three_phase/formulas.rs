@@ -30,7 +30,13 @@
 
 use super::attn::{Attn, TEMPS};
 use super::readings::{aggregate, token_values, Agg, Kind};
+use crate::provenance::gallery_arena::Keep;
 
+/// The tokens of each section phase 1's lock reads: the first two of each
+/// dedup code within the section (`docs/gallery_dedup.md`), the keep the
+/// knowledge base's scans read under, so the gallery holds one copy of each
+/// section at the keep every reader asks for.
+pub const LOCK_KEEP: Keep = Keep::FirstPerCode(2);
 /// Files phase 1 keeps a question.
 pub const SHORTLIST: usize = 50;
 /// Phase 2's temperature, ×8 (an index into [`TEMPS`]).

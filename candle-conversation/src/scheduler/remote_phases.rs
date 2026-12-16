@@ -13,7 +13,7 @@ use std::sync::Arc;
 use flume::Sender;
 
 use super::SchedulerRequest;
-use crate::provenance::gallery_arena::{ForwardScan, HeldLockTurn, LockScores, ReverseScan};
+use crate::provenance::gallery_arena::{ForwardScan, HeldLockTurn, Keep, LockScores, ReverseScan};
 use crate::provenance::three_phase::run::PhaseLaunches;
 use crate::provenance::ProbeRows;
 use crate::reply_wait::replied;
@@ -42,6 +42,7 @@ impl PhaseLaunches for RemotePhases<'_> {
         q_rows: Vec<usize>,
         theta: i32,
         beta: f64,
+        keep: Keep,
     ) -> Result<LockScores, String> {
         self.ask(|response_tx| SchedulerRequest::ArenaLockScore {
             pool,
@@ -49,6 +50,7 @@ impl PhaseLaunches for RemotePhases<'_> {
             q_rows,
             theta,
             beta,
+            keep,
             response_tx,
         })
     }

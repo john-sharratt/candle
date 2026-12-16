@@ -15,9 +15,11 @@
 //! - `eviction`, `keep_price`: the keep trade's rule, and its weight side's price.
 //! - `held`: who holds a turn, and which tokens and groups it holds.
 //! - `index_cache`: reusing a scan's index while its turns are unchanged.
-//! - `lock_score`: the phase-lock score over a pool made resident whole.
+//! - `lock_score`: the phase-lock score over a pool made resident whole, the
+//!   tokens its keep keeps.
 //! - `reverse`, `forward`: reverse attention over the pool's signatures, and
-//!   phase 3 over its turns' Q2_K K pages.
+//!   phase 3 over its turns' Q2_K K pages, both on pages staged for the launch.
+//! - `staged`: pages a launch reads without the gallery holding them.
 //! - `reports`: the footprint, miss and address views.
 //! - `residency`: making turns resident, uploading them when needed.
 //! - `resident_turn`: a turn's pages and its bookkeeping.
@@ -45,6 +47,7 @@ mod reverse;
 mod scan;
 mod scan_plan;
 pub mod scan_split;
+mod staged;
 mod token_stats;
 mod token_votes;
 mod transient;
@@ -87,10 +90,8 @@ use candle_nn::kv_cache::{
 use crate::persistence::streams::StreamId;
 
 use super::sig_v2::SIG_LAYERS;
-use super::three_phase::kstrip::k_page_bytes;
 use dedup::Dedup;
 use eviction::{index_cache_budget, index_cache_evictions, past_keep, preloads_on, Resident};
-use forward::K_HEADS;
 use lease::IndexLease;
 
 /// How long a cached scan index stays once no scan stores or reuses it — a

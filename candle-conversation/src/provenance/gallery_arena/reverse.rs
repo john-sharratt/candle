@@ -1,16 +1,18 @@
-//! Reverse attention (`docs/provenance_selection_v2.md` §6, §9.10) over resident
+//! Reverse attention (`docs/provenance_selection_v2.md` §6, §9.10) over staged
 //! turns: each turn's stored signatures, read as queries, against every
 //! question key, through the reverse modes of `bdp_v2_heads.cu`.
 //!
-//! The pool is made resident whole and pinned for the launches, as the lock
-//! score makes it (`super::lock_score`); each turn is one case, its pages its
-//! own. For key `q`, layer `l`, turn `c` and KV head `h`, the kernel's logit
-//! for a turn token is `y = (g · s · acc) / √256`. One pass takes each
-//! `(q, l, c, h)`'s largest `m`, and one pass a temperature `T` its
-//! `Σ exp(T · (y − m))`, so the turn's log-sum-exp at `T` is
-//! `T · m + ln Σ`.
+//! The pool is phase 1's shortlist, read whole — every token and every signed
+//! layer — from pages staged for the passes (`super::staged`), so reading it
+//! widens nothing the gallery holds; past [`STAGE_BYTES`] of pages it runs a
+//! chunk of whole turns at a time. Each turn is one case. For key `q`, layer
+//! `l`, turn `c` and KV head `h`, the kernel's logit for a turn token is
+//! `y = (g · s · acc) / √256`. One pass takes each `(q, l, c, h)`'s largest
+//! `m`, and one pass a temperature `T` its `Σ exp(T · (y − m))`, so the
+//! turn's log-sum-exp at `T` is `T · m + ln Σ`.
 
 use std::ffi::c_void;
+use std::sync::Arc;
 use std::time::Instant;
 
 use candle::cuda_backend::cudarc::driver::DevicePtr;
@@ -20,12 +22,12 @@ use candle_kernels::provenance::run_bdp_v2_heads;
 
 use super::super::sig_v2::scale::decode_scale;
 use super::super::sig_v2::{ProbeRows, SIG_LAYERS};
-use super::batch_ensure::Wanted;
+use super::dedup::KeepMask;
 use super::lock_score::{lock_tables, LockTurn};
-use super::pages::PAGE_TOKENS;
+use super::pages::{pages_for, PAGE_TOKENS};
+use super::staged::{chunks, lay_pages, page_addrs, page_bytes, upload, STAGE_BYTES};
 use super::transient::{read_back, zero, Transient};
-use super::{Ensured, GalleryArena, Holder, Keep};
-use crate::persistence::streams::StreamId;
+use super::GalleryArena;
 
 /// The kernel's modes (`bdp_v2_heads.cu`).
 const REVMAX: i32 = 1;
@@ -43,7 +45,9 @@ pub struct ReverseScan {
     pub sums: Vec<f32>,
     pub tokens: usize,
     pub pages: usize,
+    /// Turns staged for the passes: every one of the pool's.
     pub uploaded_turns: usize,
+    /// Laying and copying the staged pages.
     pub ensure_ms: f64,
     pub kernel_ms: f64,
 }
@@ -69,10 +73,20 @@ fn entry_cases(lens: &[usize]) -> Vec<u32> {
         .collect()
 }
 
+/// A chunk's `[outer][turn][head]` answers, `nt` turns from turn `start`, laid
+/// into the whole pool's `[outer][turn][head]` of `n` turns.
+fn scatter(full: &mut [f32], part: &[f32], outer: usize, n: usize, start: usize, nt: usize) {
+    for o in 0..outer {
+        let from = o * nt * HEADS;
+        let to = (o * n + start) * HEADS;
+        full[to..to + nt * HEADS].copy_from_slice(&part[from..from + nt * HEADS]);
+    }
+}
+
 impl GalleryArena {
     /// Every key of `keys` against every turn of `pool` at every layer and
-    /// head: the largest logit, and the exp-sum at each of `temps`, the pool
-    /// made resident whole and pinned for the passes.
+    /// head: the largest logit, and the exp-sum at each of `temps`, over every
+    /// token of each turn, staged for the passes.
     pub fn reverse_scan(
         &self,
         pool: &[LockTurn<'_>],
@@ -89,58 +103,79 @@ impl GalleryArena {
                 pool.len()
             );
         }
-        let all = self.all_groups();
-        let wanted: Vec<Wanted<'_>> = pool
+        let n = pool.len();
+        let outer = keys.len() * SIG_LAYERS;
+        let width = outer * n * HEADS;
+        let page = page_bytes(SIG_LAYERS);
+        let sizes: Vec<usize> = pool
             .iter()
-            .map(|t| Wanted {
-                sid: t.sid,
-                sigs: t.sigs,
-                fingerprint: t.fingerprint,
-                holder: Holder::Shared,
-                groups: all,
-                keep: Keep::All,
-            })
+            .map(|t| pages_for(t.sigs.len()) * page)
             .collect();
-        let sids: Vec<StreamId> = pool.iter().map(|t| t.sid).collect();
-        let t_ensure = Instant::now();
-        let ensured = self.scan_ensure_all(&wanted)?;
-        let ensure_ms = t_ensure.elapsed().as_secs_f64() * 1e3;
-        let scanned = self.launch_reverse(dev, pool, &ensured, keys, temps);
-        self.unpin_all(&sids);
-        let mut scan = scanned?;
-        scan.ensure_ms = ensure_ms;
-        scan.uploaded_turns = ensured.iter().filter(|e| e.uploaded).count();
+        let mut scan = ReverseScan {
+            max: vec![f32::NEG_INFINITY; width],
+            sums: vec![0.0; temps.len() * width],
+            uploaded_turns: n,
+            ..ReverseScan::default()
+        };
+        for chunk in chunks(&sizes, STAGE_BYTES) {
+            let nt = chunk.len();
+            let part = self.reverse_chunk(dev, &pool[chunk.clone()], keys, temps)?;
+            scatter(&mut scan.max, &part.max, outer, n, chunk.start, nt);
+            let part_width = outer * nt * HEADS;
+            for k in 0..temps.len() {
+                scatter(
+                    &mut scan.sums[k * width..(k + 1) * width],
+                    &part.sums[k * part_width..(k + 1) * part_width],
+                    outer,
+                    n,
+                    chunk.start,
+                    nt,
+                );
+            }
+            scan.tokens += part.tokens;
+            scan.pages += part.pages;
+            scan.ensure_ms += part.ensure_ms;
+            scan.kernel_ms += part.kernel_ms;
+        }
         Ok(scan)
     }
 
-    /// The passes over turns already resident and pinned (`ensured`, in pool
-    /// order).
-    fn launch_reverse(
+    /// The passes over one chunk of turns, staged whole for them.
+    fn reverse_chunk(
         &self,
         dev: &CudaDevice,
         pool: &[LockTurn<'_>],
-        ensured: &[Ensured],
         keys: &[ProbeRows],
         temps: &[f32],
     ) -> Result<ReverseScan> {
-        let all = self.all_groups();
-        if let Some((t, e)) = pool
-            .iter()
-            .zip(ensured)
-            .find(|(t, e)| !e.groups.covers(all) || e.mask.kept() != t.sigs.len())
-        {
-            candle::bail!(
-                "reverse attention: turn {:?} stands with {:?} and {} of its {} tokens, not \
-                 every layer and token",
-                t.sid,
-                e.groups,
-                e.mask.kept(),
-                t.sigs.len()
-            );
-        }
-        let addrs: Vec<&[u64]> = ensured.iter().map(|e| e.addrs.as_slice()).collect();
+        let t_stage = Instant::now();
         let lens: Vec<usize> = pool.iter().map(|t| t.sigs.len()).collect();
+        let counts: Vec<usize> = lens.iter().map(|&l| pages_for(l)).collect();
+        let page = page_bytes(SIG_LAYERS);
+        let pages_bytes = counts.iter().sum::<usize>() * page;
+        let whole: Vec<_> = pool
+            .iter()
+            .map(|t| (t.sigs, Arc::new(KeepMask::all(t.sigs.len()))))
+            .collect();
+        let host = lay_pages(&whole, SIG_LAYERS);
+        let width = keys.len() * SIG_LAYERS * pool.len() * HEADS;
+        let stream = dev.cuda_stream();
+        let max_bytes = width * std::mem::size_of::<u32>();
+        let sum_bytes = width * std::mem::size_of::<f32>();
+        // The staged pages and the accumulators stand in the wave thread's
+        // transient tier for the passes and go with them.
+        let tier = Transient::open(&stream, &[pages_bytes.max(1), max_bytes, sum_bytes])?;
+        let p_pages = tier.carve(pages_bytes.max(1))?;
+        let p_max = tier.carve(max_bytes)?;
+        let p_sum = tier.carve(sum_bytes)?;
+        let _eager = dev.pause_capture()?;
+        // SAFETY: the pages' range is this launch's, carved above, and the
+        // passes read it on the same stream.
+        unsafe { upload(dev, &stream, p_pages, &host)? };
+        let staged = page_addrs(p_pages, &counts, page);
+        let addrs: Vec<&[u64]> = staged.iter().map(Vec::as_slice).collect();
         let t = lock_tables(&addrs, &lens);
+        let ensure_ms = t_stage.elapsed().as_secs_f64() * 1e3;
         let n_pages = t.page_head.len();
         let entry_page: Vec<u32> = (0..n_pages as u32).collect();
         let cases = entry_cases(&lens);
@@ -163,17 +198,7 @@ impl GalleryArena {
         let d_entry_page = Held::from_host(dev, &entry_page)?;
         let d_entry_slots = Held::from_host(dev, &t.entry_slots)?;
         let d_lut = Held::from_host(dev, &lut)?;
-        let width = keys.len() * SIG_LAYERS * pool.len() * HEADS;
         let row_stride = (values.len() / keys.len()) as i32;
-        let stream = dev.cuda_stream();
-        let max_bytes = width * std::mem::size_of::<u32>();
-        let sum_bytes = width * std::mem::size_of::<f32>();
-        // The accumulators stand in the wave thread's transient tier for the
-        // passes and go with them.
-        let tier = Transient::open(&stream, &[max_bytes, sum_bytes])?;
-        let p_max = tier.carve(max_bytes)?;
-        let p_sum = tier.carve(sum_bytes)?;
-        let _eager = dev.pause_capture()?;
         let t_kernel = Instant::now();
         // The accumulators' zero is what every atomic starts from.
         // SAFETY: both ranges are this launch's, carved above.
@@ -190,7 +215,7 @@ impl GalleryArena {
             let (p_entry_slots, _h) = d_entry_slots.device_ptr(&stream);
             let (p_lut, _i) = d_lut.device_ptr(&stream);
             // SAFETY: every array is sized as the launcher's contract states,
-            // and every page it names is pinned until the caller unpins. The
+            // and every page it names stands in this launch's carve. The
             // exp-sum pass reads the max pass's words as `max_in`.
             unsafe {
                 run_bdp_v2_heads(
@@ -219,7 +244,7 @@ impl GalleryArena {
             }
         };
         let fail = |rc: i32, what: &str| -> Result<ReverseScan> {
-            // Work may be in flight: drain before the caller unpins the pages.
+            // Work may be in flight: drain before the carve is given back.
             let _ = stream.synchronize();
             candle::bail!(
                 "reverse attention: the {what} pass returned {rc} over {n_pages} pages, {} keys, \
@@ -254,8 +279,9 @@ impl GalleryArena {
             sums,
             tokens: lens.iter().sum(),
             pages: n_pages,
+            uploaded_turns: pool.len(),
+            ensure_ms,
             kernel_ms: t_kernel.elapsed().as_secs_f64() * 1e3,
-            ..ReverseScan::default()
         })
     }
 }
@@ -279,5 +305,19 @@ mod tests {
     #[test]
     fn each_page_is_its_turns_case() {
         assert_eq!(entry_cases(&[40, 32, 1]), vec![0, 0, 1, 2]);
+    }
+
+    /// **A chunk's answers land at its turns**: two outer rows over a pool of
+    /// 3 turns, the chunk turns 1 and 2, two heads each — the chunk's
+    /// `[o][t][h]` 1..=8 land at turn 1 and 2 of each row, turn 0 untouched.
+    #[test]
+    fn a_chunks_answers_land_at_its_turns() {
+        let mut full = vec![0.0; 2 * 3 * HEADS];
+        let part: Vec<f32> = (1..=8).map(|v| v as f32).collect();
+        scatter(&mut full, &part, 2, 3, 1, 2);
+        assert_eq!(
+            full,
+            vec![0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 0.0, 0.0, 5.0, 6.0, 7.0, 8.0]
+        );
     }
 }

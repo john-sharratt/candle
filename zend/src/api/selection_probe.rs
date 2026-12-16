@@ -101,8 +101,11 @@ pub struct SelectionTimingsView {
     pub forward_card_ms: f64,
     pub strips_built: usize,
     pub k_written: usize,
+    /// Sections phase 2 read, and their tokens: every shortlisted file's.
     pub sections: usize,
     pub tokens: usize,
+    /// Sections phase 3 read: those of the files each question's cut keeps.
+    pub forward_sections: usize,
     pub calibrations: usize,
     pub gallery_bytes: u64,
 }

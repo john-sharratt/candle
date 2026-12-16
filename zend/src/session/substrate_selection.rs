@@ -97,6 +97,7 @@ impl ZendSession {
                         k_written: t.k_written,
                         sections: t.sections,
                         tokens: t.tokens,
+                        forward_sections: t.forward_sections,
                         calibrations: t.calibrations,
                         gallery_bytes: t.gallery_bytes,
                     },

@@ -2,19 +2,20 @@
 //! (`docs/provenance_selection_v2.md` §9.10): what the live first reading
 //! selects by and what the selection probe answers with are one computation.
 //!
-//! 1. **Phase 1**, the lock kernel over the pool: every section's lock for
-//!    every question; then on the host each question's candidates valued by
-//!    its tokens found written in them ([`super::exact`]), and its best files
-//!    by both ([`Dials::shortlist`]).
+//! 1. **Phase 1**, the lock kernel over the pool, each section read as the
+//!    tokens [`LOCK_KEEP`] keeps: every section's lock for every question;
+//!    then on the host each question's candidates valued by its tokens found
+//!    written in them ([`super::exact`]), and its best files by both
+//!    ([`Dials::shortlist`]).
 //! 2. **Phase 2**, the reverse passes over the sections of every shortlisted
 //!    file, a group of questions' keys against every section the group reads
-//!    in one scan. A group is as many questions as keep the scan's
-//!    accumulators within [`REVERSE_WIDTH`].
-//! 3. **Phase 3**, on the card (§9.11), over the same sections: each section's
-//!    L43 K pages — the host's copy ([`kstrips`]), or its stored keys read off
-//!    the log's owner and quantized to Q2_K — written beside its signatures
-//!    where the card holds none, and every (question, section) pair of the
-//!    group attended in one launch.
+//!    in one scan, the sections staged whole for it. A group is as many
+//!    questions as keep the scan's accumulators within [`REVERSE_WIDTH`].
+//! 3. **Phase 3**, on the card (§9.11), over the sections of each question's
+//!    files the cut keeps ([`phase3_files`]): each section's L43 K pages — the
+//!    host's copy ([`kstrips`]), or its stored keys read off the log's owner
+//!    and quantized to Q2_K — staged for the launch, and every (question,
+//!    section) pair of the group attended in one launch.
 //!
 //! What production places is then computed from that data ([`place`]).
 //! The launches go through [`PhaseLaunches`]: on the scheduler thread the
@@ -33,11 +34,11 @@ use super::card::pair_attn;
 use super::dials::Dials;
 use super::dump::{Dump, PoolSection, QuestionDump, SectionAttn, UNTYPED};
 use super::exact::{question_exact, seed_sections, FileExact};
-use super::formulas::{file_locks, FORWARD_LAYERS};
+use super::formulas::{file_locks, FORWARD_LAYERS, LOCK_KEEP};
 use super::forward::{chunks_per_layer, layer_chunks, layer_queries};
 use super::kstrip::{kstrip_from_records, K_DIM};
 use super::kstrip_cache::kstrips;
-use super::place::{place, shortlist, Placement};
+use super::place::{phase3_files, place, shortlist, Placement};
 use super::pool_tokens::pool_tokens;
 use super::reverse::ReverseShape;
 use crate::conversation::lock_ranking::{kb_depth, kb_file_path};
@@ -46,8 +47,8 @@ use crate::files::member_name;
 use crate::persistence::streams::StreamDecl;
 use crate::projection::Conversation;
 use crate::provenance::gallery_arena::{
-    ForwardScan, GalleryArena, HeldLockTurn, LockScores, LockTurn, ReverseScan, LOCK_LAUNCH_ROWS,
-    LOCK_QUESTION_ROWS,
+    ForwardScan, GalleryArena, HeldLockTurn, Keep, LockScores, LockTurn, ReverseScan,
+    LOCK_LAUNCH_ROWS, LOCK_QUESTION_ROWS,
 };
 use crate::provenance::probe_q::ProbeBand;
 use crate::provenance::sig_v2::{live_rows, SigParams, SIG_LAYERS};
@@ -56,7 +57,8 @@ use crate::working_set::TypeShares;
 
 /// The launches the three phases make on the gallery, each error as its text.
 pub trait PhaseLaunches {
-    /// [`GalleryArena::lock_scores`] over `pool`.
+    /// [`GalleryArena::lock_scores`] over `pool`, each turn read as the
+    /// tokens `keep` keeps.
     fn lock(
         &self,
         pool: Vec<HeldLockTurn>,
@@ -64,6 +66,7 @@ pub trait PhaseLaunches {
         q_rows: Vec<usize>,
         theta: i32,
         beta: f64,
+        keep: Keep,
     ) -> Result<LockScores, String>;
 
     /// [`GalleryArena::reverse_scan`] over `pool`.
@@ -93,9 +96,10 @@ impl PhaseLaunches for GalleryArena {
         q_rows: Vec<usize>,
         theta: i32,
         beta: f64,
+        keep: Keep,
     ) -> Result<LockScores, String> {
         let turns: Vec<LockTurn<'_>> = pool.iter().map(HeldLockTurn::view).collect();
-        self.lock_scores(&turns, &rows, &q_rows, theta, beta)
+        self.lock_scores(&turns, &rows, &q_rows, theta, beta, keep)
             .map_err(|e| format!("{e:#}"))
     }
 
@@ -140,13 +144,15 @@ pub struct SelectionTimings {
     /// launch, its K pages written included.
     pub forward_keys_ms: f64,
     pub forward_card_ms: f64,
-    /// Sections whose K pages phase 3 built on the host, and whose it wrote to
-    /// the card.
+    /// Sections whose K pages phase 3 built on the host, and whose it staged
+    /// on the card.
     pub strips_built: usize,
     pub k_written: usize,
-    /// Sections phases 2 and 3 read: every section of every shortlisted file.
+    /// Sections phase 2 read: every section of every shortlisted file.
     pub sections: usize,
     pub tokens: usize,
+    /// Sections phase 3 read: those of the files each question's cut keeps.
+    pub forward_sections: usize,
     /// Calibration questions phase 1 locked beside the content.
     pub calibrations: usize,
     /// The gallery's resident bytes after phase 1.
@@ -485,6 +491,7 @@ impl Conversation {
                     lock_counts[batch.clone()].to_vec(),
                     theta,
                     beta,
+                    LOCK_KEEP,
                 )
                 .map_err(fail)?;
             timings.gallery_bytes = scores.gallery_bytes;
@@ -598,7 +605,7 @@ impl Conversation {
                 keys.extend(c.keys.iter().cloned());
             }
             let scan: ReverseScan = launches_to
-                .reverse(group_pool.clone(), keys, TEMPS.to_vec())
+                .reverse(group_pool, keys, TEMPS.to_vec())
                 .map_err(fail)?;
             let shape = ReverseShape {
                 max: &scan.max,
@@ -608,24 +615,58 @@ impl Conversation {
                 turns: union.len(),
                 heads: nh,
             };
-            reverse.extend(read.iter().zip(&key_at).map(|(sections, keys)| {
-                sections
-                    .iter()
-                    .map(|&s| SectionAttn {
-                        section: s as u32,
-                        attn: shape.summary(
-                            keys.clone(),
-                            turn_of[&s],
-                            dump.sections[s].tokens as usize,
-                        ),
-                    })
-                    .collect::<Vec<_>>()
-            }));
+            let group_reverse: Vec<Vec<SectionAttn>> = read
+                .iter()
+                .zip(&key_at)
+                .map(|(sections, keys)| {
+                    sections
+                        .iter()
+                        .map(|&s| SectionAttn {
+                            section: s as u32,
+                            attn: shape.summary(
+                                keys.clone(),
+                                turn_of[&s],
+                                dump.sections[s].tokens as usize,
+                            ),
+                        })
+                        .collect()
+                })
+                .collect();
             timings.reverse_ms += t.elapsed().as_secs_f64() * 1e3;
 
-            // Phase 3 on the card: every section's L43 K pages — the host's
-            // copy, or read off the log and quantized — then every (question,
-            // section) pair of the group in one launch.
+            // Each question's phase-3 sections: those of the files its cut
+            // keeps, the only files placement reads a forward score of.
+            let forward_read: Vec<Vec<usize>> = group
+                .clone()
+                .zip(&group_reverse)
+                .map(|(qi, rev)| {
+                    phase3_files(&dump, &locks[qi], &exact[qi], rev, dials)
+                        .iter()
+                        .flat_map(|&f| file_sections[f as usize].iter().copied())
+                        .collect()
+                })
+                .collect();
+            reverse.extend(group_reverse);
+            let union: Vec<usize> = forward_read
+                .iter()
+                .flatten()
+                .copied()
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            timings.forward_sections += union.len();
+            if union.is_empty() {
+                forward.extend(forward_read.iter().map(|_| Vec::new()));
+                continue;
+            }
+            let turn_of: BTreeMap<usize, usize> =
+                union.iter().enumerate().map(|(i, &s)| (s, i)).collect();
+            let group_pool: Vec<HeldLockTurn> =
+                union.iter().map(|&s| pool.turns[s].clone()).collect();
+
+            // Phase 3 on the card: each of those sections' L43 K pages — the
+            // host's copy, or read off the log and quantized — then every
+            // (question, section) pair of the group in one launch.
             let t = Instant::now();
             let strips: Vec<Arc<Vec<u8>>> = union
                 .par_iter()
@@ -670,7 +711,7 @@ impl Conversation {
                     }
                 }
             }
-            let pairs: Vec<(usize, usize)> = read
+            let pairs: Vec<(usize, usize)> = forward_read
                 .iter()
                 .enumerate()
                 .flat_map(|(qi, sections)| {
@@ -691,7 +732,7 @@ impl Conversation {
             timings.forward_card_ms += t_card.elapsed().as_secs_f64() * 1e3;
             timings.k_written += scan.k_written;
             let mut answers = scan.pairs.iter();
-            forward.extend(read.iter().zip(group_caps).map(|(sections, c)| {
+            forward.extend(forward_read.iter().zip(group_caps).map(|(sections, c)| {
                 sections
                     .iter()
                     .zip(answers.by_ref())

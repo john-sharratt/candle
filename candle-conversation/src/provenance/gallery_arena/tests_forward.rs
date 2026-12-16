@@ -1,5 +1,5 @@
-//! Phase 3 over the arena's own K pages against the CPU reference: each pair's
-//! largest logit and exp-sums from the Q2_K blocks decoded on the host
+//! Phase 3 over K pages staged for the launch against the CPU reference: each
+//! pair's largest logit and exp-sums from the Q2_K blocks decoded on the host
 //! (`three_phase::kstrip::dequant_block`) and dotted with the queries.
 
 #[cfg(test)]
@@ -8,10 +8,9 @@ mod tests {
     use super::super::{GalleryArena, LockTurn, TurnSigs, FORWARD_TEMP_VALUES};
     use crate::card_alone::cuda_alone;
     use crate::persistence::content_hash::turn_stream_id;
-    use crate::persistence::streams::StreamId;
     use crate::provenance::sig_v2::capture::sign_token;
     use crate::provenance::sig_v2::models::qwen4exp;
-    use crate::provenance::sig_v2::{SigParams, SigRecord, SIG_BYTES};
+    use crate::provenance::sig_v2::{SigParams, SigRecord};
     use crate::provenance::three_phase::kstrip::{dequant_block, kstrip, K_BLOCK, K_DIM};
 
     /// A value in about ±4 from a hash.
@@ -36,13 +35,14 @@ mod tests {
             .collect()
     }
 
-    /// **Phase 3 over the resident turns' K pages is the reference's.** Three
-    /// turns of 40, 1,100 (two segments of 32 pages and one more) and 7
-    /// tokens; two questions of 20 and 3 rows; four pairs. Every pair's
-    /// largest logit, and its log-sum-exp `m + ln(Σ) / T` at ×1 to ×16, match
-    /// the host's within what rounding the query to half precision can move a
-    /// logit, `2⁻¹¹ Σ |q| |k|` scaled (logits here reach ±40, the bound a few
-    /// 10⁻³). A second call finds the K pages written and reads the same.
+    /// **Phase 3 over staged K pages is the reference's.** Three turns of 40,
+    /// 1,100 (two segments of 32 pages and one more) and 7 tokens; two
+    /// questions of 20 and 3 rows; four pairs. Every pair's largest logit, and
+    /// its log-sum-exp `m + ln(Σ) / T` at ×1 to ×16, match the host's within
+    /// what rounding the query to half precision can move a logit,
+    /// `2⁻¹¹ Σ |q| |k|` scaled (logits here reach ±40, the bound a few 10⁻³).
+    /// The gallery holds nothing after it; a second call stages the K pages
+    /// again and reads the same.
     #[test]
     fn phase_three_over_k_pages_is_the_references() {
         let Some(device) = cuda_alone(0) else {
@@ -86,12 +86,17 @@ mod tests {
         let first = arena
             .forward_scan(&pool, &strip_refs, &queries, &q_rows, &pairs)
             .unwrap();
-        assert_eq!(first.k_written, 3, "every turn's K pages go up");
+        assert_eq!(first.k_written, 3, "every turn's K pages are staged");
         assert_eq!(first.segments, 1 + 2 + 2 + 1);
+        assert_eq!(
+            arena.resident_turns(),
+            0,
+            "the gallery holds nothing for it"
+        );
         let again = arena
             .forward_scan(&pool, &strip_refs, &queries, &q_rows, &pairs)
             .unwrap();
-        assert_eq!(again.k_written, 0, "the K pages are found written");
+        assert_eq!(again.k_written, 3, "staged again, for this launch");
 
         let scale = 1.0 / 16.0;
         let row0 = [0usize, 20];
@@ -193,81 +198,57 @@ mod tests {
         assert_eq!(alone.pairs[0], both.pairs[1]);
     }
 
-    /// **Compaction moves K pages without changing what phase 3 reads.** 51
-    /// turns of 64 pages, each its own keys: their K pages fill one arena
-    /// (3,120 pages of 5,376 B in 16 MiB) and spill into a second. Four turns
-    /// dropped leave holes the spilled pages fit, so the pass moves K pages; a
-    /// survivor's K page addresses change, and every survivor's answer is the
-    /// one it gave before, bit for bit, with no K page written again.
+    /// **Only the turns a pair reads are staged, and each pair reads as it
+    /// would among all of them.** Three turns of 40, 300 and 70 tokens; pairs
+    /// read the first and the last. Two turns' K pages are staged, and each
+    /// pair's answer is the one the same pair gets when every turn is read.
     #[test]
-    fn compaction_moves_k_pages_without_changing_them() {
+    fn only_the_turns_a_pair_reads_are_staged() {
         let Some(device) = cuda_alone(0) else {
             return;
         };
         let _pool = gallery_pool();
         let arena = GalleryArena::new(&device).unwrap();
-        let (n_turns, tokens) = (51usize, 64 * 32);
-        let sigs: Vec<Vec<SigRecord>> = (0..n_turns)
-            .map(|t| {
-                (0..tokens)
-                    .map(|k| {
-                        let mut r = [0u8; SIG_BYTES];
-                        r[..8].copy_from_slice(&((t << 32) as u64 + k as u64).to_le_bytes());
-                        SigRecord(r)
-                    })
-                    .collect()
+        let params = qwen4exp::params();
+        let lens = [40usize, 300, 70];
+        let sigs: Vec<Vec<SigRecord>> = lens
+            .iter()
+            .enumerate()
+            .map(|(i, &n)| records(&params, 20_000 * (i + 1), n))
+            .collect();
+        let strips: Vec<Vec<u8>> = lens
+            .iter()
+            .enumerate()
+            .map(|(i, &n)| {
+                let keys: Vec<f32> = (0..2 * n * K_DIM).map(|j| value(i + 300, j)).collect();
+                kstrip(&keys, n, 2).unwrap()
             })
             .collect();
-        let strips: Vec<Vec<u8>> = (0..n_turns)
-            .map(|t| {
-                let keys: Vec<f32> = (0..2 * tokens * K_DIM).map(|j| value(t + 200, j)).collect();
-                kstrip(&keys, tokens, 2).unwrap()
+        let pool: Vec<LockTurn<'_>> = sigs
+            .iter()
+            .enumerate()
+            .map(|(i, s)| LockTurn {
+                sid: turn_stream_id(17, i as u32),
+                fingerprint: 900 + i as u64,
+                sigs: TurnSigs::from(s),
             })
             .collect();
-        fn pool_of<'a>(sigs: &'a [Vec<SigRecord>], turns: &[usize]) -> Vec<LockTurn<'a>> {
-            turns
-                .iter()
-                .map(|&t| LockTurn {
-                    sid: turn_stream_id(17, t as u32),
-                    fingerprint: 900 + t as u64,
-                    sigs: TurnSigs::from(&sigs[t]),
-                })
-                .collect()
-        }
-        let queries: Vec<f32> = (0..3 * 2 * K_DIM).map(|j| value(7, j)).collect();
-        let all: Vec<usize> = (0..n_turns).collect();
         let strip_refs: Vec<&[u8]> = strips.iter().map(Vec::as_slice).collect();
-        let pairs: Vec<(usize, usize)> = all.iter().map(|&t| (0, t)).collect();
-        let before = arena
-            .forward_scan(&pool_of(&sigs, &all), &strip_refs, &queries, &[3], &pairs)
+        let queries: Vec<f32> = (0..3 * 2 * K_DIM).map(|j| value(7, j)).collect();
+        let some = arena
+            .forward_scan(&pool, &strip_refs, &queries, &[3], &[(0, 0), (0, 2)])
             .unwrap();
-        assert_eq!(before.k_written, n_turns);
-        let k_addrs = |t: usize| -> Vec<u64> {
-            let res = arena.residency.lock().unwrap();
-            res[&turn_stream_id(17, t as u32)]
-                .k_run
-                .as_ref()
-                .unwrap()
-                .addrs()
-        };
-        let survivors: Vec<usize> = (4..n_turns).collect();
-        let addrs_before: Vec<Vec<u64>> = survivors.iter().map(|&t| k_addrs(t)).collect();
-        let dropped: Vec<StreamId> = (0..4).map(|t| turn_stream_id(17, t as u32)).collect();
-        arena.drop_turns(&dropped);
-
-        let report = arena.compact(0).unwrap();
-        assert!(report.moved > 0, "{report:?}");
-        let addrs_after: Vec<Vec<u64>> = survivors.iter().map(|&t| k_addrs(t)).collect();
-        assert_ne!(addrs_after, addrs_before, "some K page moved");
-
-        let refs: Vec<&[u8]> = survivors.iter().map(|&t| strip_refs[t]).collect();
-        let pairs: Vec<(usize, usize)> = (0..survivors.len()).map(|i| (0, i)).collect();
-        let after = arena
-            .forward_scan(&pool_of(&sigs, &survivors), &refs, &queries, &[3], &pairs)
+        assert_eq!(some.k_written, 2, "the middle turn is not staged");
+        let every = arena
+            .forward_scan(
+                &pool,
+                &strip_refs,
+                &queries,
+                &[3],
+                &[(0, 0), (0, 1), (0, 2)],
+            )
             .unwrap();
-        assert_eq!(after.k_written, 0, "the K pages moved, not rewritten");
-        for (i, &t) in survivors.iter().enumerate() {
-            assert_eq!(after.pairs[i], before.pairs[t], "turn {t}");
-        }
+        assert_eq!(some.pairs[0], every.pairs[0]);
+        assert_eq!(some.pairs[1], every.pairs[2]);
     }
 }

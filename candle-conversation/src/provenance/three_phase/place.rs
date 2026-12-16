@@ -1,13 +1,15 @@
 //! What selection places for one question under a set of [`Dials`], from its
 //! data ([`super::formulas`] over a [`QuestionDump`]): the shortlist, the files
 //! the cut keeps, their forward order, and the sections placed in the budget,
-//! each file in turn giving its best section not yet placed.
+//! each file in turn giving its best section not yet placed. The files phase 3
+//! reads ([`phase3_files`]) are the ones that placement reads forward scores
+//! of, computed by the same cut.
 
 use std::collections::BTreeMap;
 
 use super::attn::Attn;
 use super::dials::Dials;
-use super::dump::{Dump, QuestionDump};
+use super::dump::{Dump, QuestionDump, SectionAttn};
 use super::exact::{joined_scores, FileExact};
 use super::formulas::{
     best_first, cut, cut_scores, file_locks, fill_sections, forward_scores, layer_heads,
@@ -109,10 +111,7 @@ pub fn file_tokens(dump: &Dump) -> Vec<usize> {
 
 /// `summaries`' sections grouped by file: file index → its sections'
 /// summaries.
-pub fn by_file<'a>(
-    dump: &Dump,
-    summaries: &'a [super::dump::SectionAttn],
-) -> BTreeMap<u32, Vec<&'a Attn>> {
+pub fn by_file<'a>(dump: &Dump, summaries: &'a [SectionAttn]) -> BTreeMap<u32, Vec<&'a Attn>> {
     let mut out: BTreeMap<u32, Vec<&Attn>> = BTreeMap::new();
     for s in summaries {
         out.entry(dump.sections[s.section as usize].file)
@@ -122,22 +121,30 @@ pub fn by_file<'a>(
     out
 }
 
-/// What selection places for `q` under `dials`. A shortlist longer than the
-/// one the dump was read for reads no phase-2 or phase-3 data for the files
-/// past it.
-pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
+/// One question's phase-2 cut: phase 1's shortlist, every shortlisted file's
+/// cut score, and the shortlist positions the cut keeps.
+struct Cut {
+    shortlist: Vec<u32>,
+    z: Vec<f32>,
+    kept_at: Vec<usize>,
+}
+
+/// The cut under `dials` of a question locked `locks`, its exact matches
+/// `exact` and its reverse summaries `reverse`.
+fn phase2_cut(
+    dump: &Dump,
+    locks: &[u32],
+    exact: &[FileExact],
+    reverse: &[SectionAttn],
+    dials: &Dials,
+) -> Cut {
     let nh = dump.n_kv_head as usize;
-    let (shortlist, prior): (Vec<u32>, Vec<f32>) = shortlist_scores(
-        dump,
-        &q.locks,
-        &q.exact,
-        dials.exact_weight,
-        dials.shortlist,
-    )
-    .into_iter()
-    .map(|(f, s)| (f, s as f32))
-    .unzip();
-    let reverse = by_file(dump, &q.reverse);
+    let (shortlist, prior): (Vec<u32>, Vec<f32>) =
+        shortlist_scores(dump, locks, exact, dials.exact_weight, dials.shortlist)
+            .into_iter()
+            .map(|(f, s)| (f, s as f32))
+            .unzip();
+    let reverse = by_file(dump, reverse);
     let files: Vec<Vec<&Attn>> = shortlist
         .iter()
         .map(|f| reverse.get(f).cloned().unwrap_or_default())
@@ -149,6 +156,46 @@ pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
         dials.cut_prior,
     );
     let kept_at = cut(&z, dials.cut_tau);
+    Cut {
+        shortlist,
+        z,
+        kept_at,
+    }
+}
+
+/// The files phase 3 reads for a question under `dials`, ascending: those
+/// phase 2's cut keeps and phase 1's best [`Dials::lock_reserve`] — every file
+/// [`place`] reads a forward score of, and no other.
+pub fn phase3_files(
+    dump: &Dump,
+    locks: &[u32],
+    exact: &[FileExact],
+    reverse: &[SectionAttn],
+    dials: &Dials,
+) -> Vec<u32> {
+    let c = phase2_cut(dump, locks, exact, reverse, dials);
+    let mut files: Vec<u32> = c
+        .kept_at
+        .iter()
+        .map(|&i| c.shortlist[i])
+        .chain(c.shortlist.iter().take(dials.lock_reserve).copied())
+        .collect();
+    files.sort_unstable();
+    files.dedup();
+    files
+}
+
+/// What selection places for `q` under `dials`. A shortlist longer than the
+/// one the dump was read for reads no phase-2 or phase-3 data for the files
+/// past it, and a file phase 3 did not read ([`phase3_files`] under the
+/// dials it was read for) reads no forward score.
+pub fn place(dump: &Dump, q: &QuestionDump, dials: &Dials) -> Placement {
+    let nh = dump.n_kv_head as usize;
+    let Cut {
+        shortlist,
+        z,
+        kept_at,
+    } = phase2_cut(dump, &q.locks, &q.exact, &q.reverse, dials);
     let kept: Vec<u32> = kept_at.iter().map(|&i| shortlist[i]).collect();
 
     let forward = by_file(dump, &q.forward);
@@ -289,7 +336,8 @@ mod tests {
     /// prior's 0.5 they stand at 1.44 and 1.33 and file 0 at −0.26, and the
     /// cut keeps the two. Phase 3 puts file 2 before
     /// file 1, and a budget of 57,344 takes file 2 (40,000 tokens) and passes
-    /// over file 1 (20,000).
+    /// over file 1 (20,000). Phase 3 reading only the kept and reserved files
+    /// places exactly as reading every file does.
     #[test]
     fn the_three_phases_composed() {
         let tokens = [10u32, 20_000, 40_000, 10, 10, 10];
@@ -386,16 +434,36 @@ mod tests {
         assert_eq!(p.placed, vec![1]);
 
         // A reserve of three places file 0 though the cut dropped it.
-        let p = place(
-            &dump,
-            &q,
-            &Dials {
-                lock_reserve: 3,
-                ..base
-            },
-        );
+        let three = Dials {
+            lock_reserve: 3,
+            ..base.clone()
+        };
+        let p = place(&dump, &q, &three);
         assert_eq!(p.order, vec![1, 2, 0]);
         assert_eq!(p.placed, vec![1, 0]);
+
+        // Phase 3 reads the files the cut keeps and the reserve, and no
+        // other: placement from their forward data alone is placement from
+        // every file's, under each setting above.
+        for (dials, files) in [
+            (&forward_only, vec![1, 2]),
+            (&base, vec![1, 2]),
+            (&reserved, vec![1, 2]),
+            (&three, vec![0, 1, 2]),
+        ] {
+            let read = phase3_files(&dump, &q.locks, &q.exact, &q.reverse, dials);
+            assert_eq!(read, files);
+            let only = QuestionDump {
+                forward: q
+                    .forward
+                    .iter()
+                    .filter(|s| read.contains(&dump.sections[s.section as usize].file))
+                    .cloned()
+                    .collect(),
+                ..q.clone()
+            };
+            assert_eq!(place(&dump, &only, dials), place(&dump, &q, dials));
+        }
     }
 
     /// **The shortlist is the candidates by lock and exact value**: three

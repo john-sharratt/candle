@@ -842,8 +842,10 @@ page's address past its regions (`gallery_arena/lock_score.rs`).
 
 **Scoring the whole knowledge base on the card.** `POST /v1/substrate/zend/lock-score` captures
 each question as `/probe-q` does and scores it by §5 against every file section, the pool made
-resident in the gallery whole (`GalleryArena::lock_scores`, one kernel section a turn); the
-battery's `lock` command reads each answer file's rank from it. Measured on BlackWorld: 16
+resident in the gallery under the lock's keep (`GalleryArena::lock_scores`, one kernel section a
+turn, §9.10); the battery's `lock` command reads each answer file's rank from it, and its checks
+read each section's kept records on the host as the kernel read them
+(`lock_check::kept_records`). Measured on BlackWorld before the lock read under a keep: 16
 questions (617 rows) against 45.4 M tokens, 22,276 sections — 11.7 GB uploaded in 3.9 s, the
 launch 685 ms.
 
@@ -959,7 +961,9 @@ tuning dump and a battery dump probed on the same build:
 | `w` 2, τ 0.25 | 65 / 62 | 79 / 69 |
 
 Every weight from 0.5 to 1 at τ 0 to 0.25 places more on both sets, so **`w` 0.5, τ 0** is taken.
-Phases 2 and 3 read every shortlisted file's sections whatever the cut, so it costs no launch.
+The sweep read phase 3 over every shortlisted file's sections, so any cut was a computation over
+one dump; phase 3 now reads only what the cut keeps (below), so a sweep of the cut probes again
+under each setting.
 Live on the battery it shortlisted an answer for 93, kept one for 87 and placed one for 73.
 
 **Phase 3 orders on the same evidence, and on size.** With the cut keeping 72 and 88, phase 3
@@ -1044,20 +1048,41 @@ calibration question is locked beside the content (`docs/calibration_ranking.md`
 is made resident in the gallery for it.
 
 **Where each phase runs.**
-- Phase 1: the lock kernel on the resident gallery (§5.6), every pool section scored.
-- Phase 2: the reverse modes of `bdp_v2_heads.cu` on the resident gallery, every question's keys
-  as probe rows (int8 with a scale a head, from the captured K as `prov_probe_rows` makes them),
-  the sections of the union of the shortlists as cases. One max pass, then one exp-sum pass at
-  each of the 5 temperatures. A scan scores every key against every case, so its accumulators
-  grow with the square of the questions — 128 battery questions at once wanted 1.7 GB a buffer —
-  and the questions run in groups whose accumulators stay within 16 M elements (about 16
-  questions), phases 2 and 3 a group at a time.
-- Phase 3: on the card (§9.11), over **every section of each question's 100 shortlisted files**,
-  not only the survivors, so the dump can serve any cut. Each section's L43 K pages come from the
-  host's cache, or from its stored K chunk records of L43, read as `vfs_events` and `blob` read
-  (the owner makes one short call to say where they are, the reads run on the caller's thread
-  through the sealed reader, and the owner reads only what maintenance moved in between),
-  decoded and quantized to Q2_K. One launch takes every (question, section) pair of a group.
+- Phase 1: the lock kernel on the resident gallery (§5.6), every pool section scored, **each
+  section read as the first two of each dedup code within it** (`formulas::LOCK_KEEP`,
+  `docs/gallery_dedup.md`): the keep the knowledge base's scans read under, so the gallery holds
+  one copy of each section, at about 44% of its tokens. A section's run is over its kept tokens,
+  packed in order; the spreads are over the pool's kept tokens. A section the gallery holds under
+  a wider keep is staged for the launch under the lock's own (`gallery_arena::staged`), so a
+  score never depends on what another reader widened.
+- Phase 2: the reverse modes of `bdp_v2_heads.cu`, every question's keys as probe rows (int8 with
+  a scale a head, from the captured K as `prov_probe_rows` makes them), the sections of the union
+  of the shortlists as cases, **each read whole from pages staged for the passes** in the wave
+  thread's transient tier, never made resident — so reading a shortlist never widens what the
+  gallery holds. Past 256 MB of pages the passes run a chunk of whole sections at a time; each
+  section's answers are its own. One max pass, then one exp-sum pass at each of the 5
+  temperatures. A scan scores every key against every case, so its accumulators grow with the
+  square of the questions — 128 battery questions at once wanted 1.7 GB a buffer — and the
+  questions run in groups whose accumulators stay within 16 M elements (about 16 questions),
+  phases 2 and 3 a group at a time.
+- Phase 3: on the card (§9.11), over **the sections of each question's files the cut keeps**, and
+  of phase 1's best `lock_reserve` (`place::phase3_files`) — every file placement reads a forward
+  score of, and no other, so placement is what it would be were every shortlisted section read.
+  Each section's L43 K pages come from the host's cache, or from its stored K chunk records of
+  L43, read as `vfs_events` and `blob` read (the owner makes one short call to say where they
+  are, the reads run on the caller's thread through the sealed reader, and the owner reads only
+  what maintenance moved in between), decoded and quantized to Q2_K, and staged for the launch.
+  One launch takes every (question, section) pair of a group.
+
+**Why selection holds so little on the card.** The three phases first read the gallery as the
+scan route had not: phase 1 made the whole knowledge base resident at every token, phases 2 and 3
+widened every shortlisted section to every token, and phase 3's K pages lived with their turns.
+Keeps only widen, and a calibration run's first reading scans the whole knowledge base, so no
+turn was ever idle long enough to be given up: on WhiteWorld (2026-12-16) 19,645 knowledge-base
+turns held 11.65 GB, 593 KB a turn, against 208 KB a turn when the same turns were read at two
+per code (`docs/gallery_dedup.md` §3), and the 24 GB card had ~300 MB left for everything else.
+Now the gallery holds the knowledge base once, at the lock's keep, and phases 2 and 3 cost the
+card only their launch's pages, only while they run.
 
 **The dump** (`provenance::three_phase::dump`, little-endian, versioned) holds, per question:
 - its id, its answer files, its token count;
@@ -1065,10 +1090,12 @@ is made resident in the gallery for it.
   types' caps and each file's type;
 - phase 2: for every section of its shortlist, at each of its keys and each layer-head, the
   largest logit and the log-sum-exp at the 5 temperatures, and the section's token count;
-- phase 3: for every section of its shortlist, at each of its query tokens and each layer-head,
-  the largest logit and the log-sum-exp at the 5 temperatures, and the section's token count —
-  L43's two heads filled from the card, the other layer-heads empty (the host reference over
-  every signed layer is `provenance_gates lock-reverse`);
+- phase 3: for every section of the files its cut keeps and its reserve (`place::phase3_files`
+  under the probe's dials), at each of its query tokens and each layer-head, the largest logit
+  and the log-sum-exp at the 5 temperatures, and the section's token count — L43's two heads
+  filled from the card, the other layer-heads empty (the host reference over every signed layer
+  is `provenance_gates lock-reverse`). A dial that changes the cut or the reserve reads no forward
+  score for a file the probe's dials did not keep, so it is swept by probing under it;
 - what production placed, file by file, with its tokens.
 
 A file's figures are its sections' merged (a log-sum-exp of log-sum-exps, a max of maxes), so a
@@ -1095,22 +1122,22 @@ Phase 3 reads one layer, **L43**, its K requantized to **Q2_K** (hit maps §7.9:
 places every answer phase 3 can reach, and Q2_K places them as the stored keys do, at a
 temperature of ×8 rather than ×16).
 
-**The K pages.** A resident turn holds, beside its signature pages, a run of K pages of the same
-count: K page `i` holds the L43 K of signature page `i`'s 32 tokens, `[head][token]` of one Q2_K
-block (256 values, 84 B: 16 scale bytes, 64 code bytes, `d`, `dmin`) — **5,376 B a page, fixed**,
-a partial last page zero past its tokens. They are slots of the gallery's own slot arenas and
-live and die with the turn: a turn replaced or evicted drops its K pages. They count in the
-turn's resident bytes, which the keep trade weighs at its next pass; like the signature pages a
-scan uploads (`scan_ensure_all`), a launch's K pages are claimed without making room first. A compaction packs them as it packs signature pages, in their own size class: a K page's
-bytes are codes and scales, and phase 3 takes its address afresh under each launch's pin
-(`gallery_arena::tests_forward`: K pages moved by a pass, every answer unchanged to the bit).
+**The K pages.** A section phase 3 reads has, for the launch, a run of K pages, one a 32 tokens:
+K page `i` holds the L43 K of tokens `32 i ..`, `[head][token]` of one Q2_K block (256 values,
+84 B: 16 scale bytes, 64 code bytes, `d`, `dmin`) — **5,376 B a page, fixed**, a partial last
+page zero past its tokens. They are **staged for the launch** (`gallery_arena::staged`): copied
+into the launch's own carve of the wave thread's transient tier with its partials, read, and
+given back when it returns. The gallery holds none, so phase 3 costs the card the pages of the
+sections it reads only while it reads them; past 256 MB of pages a launch runs a chunk of whole
+sections at a time, each pair's answer its own (`gallery_arena::tests_forward`: a pair reads the
+same staged among few turns as among all).
 
 **Where the K comes from.** The stored chunks hold K in their own formats, so a section's L43 K is
 read from the log (`Conversation::read_stored_chunks`, off the log's owner), decoded, quantized
 to Q2_K per (token, head) row and laid as K pages on the host (`three_phase::kstrip`). The bytes
 are kept in a host cache (`three_phase::kstrip_cache`, 2 GiB, least recently used out) keyed by
-the section's stream and its signature window's fingerprint, and written into the turn's K pages
-the first time phase 3 reads it resident.
+the section's stream and its signature window's fingerprint, and staged from there for each
+launch that reads the section.
 
 **The kernel** (`prov_forward_q2k.cu`): one launch for every (question, section) pair, the pairs
 cut into segments of at most 32 pages. A CTA takes one segment and one head; each of its warps
@@ -1157,9 +1184,10 @@ At four CTAs an SM (128 registers) the spills cost more than the occupancy gains
 rows a question take 1.4 ms, 128 rows 10.5 ms.
 
 **On the battery** (hit maps §7.9): the 16 depth-2 questions, 710 sections and 3.07 M tokens read
-by phase 3. With every K page already built and resident, phase 3 takes 0.29 s against the host
-path's 0.5 s. A cold first call takes 6.4 s, almost all of it reading the keys off the log and
-quantizing them. Production places 14 of 16, as on the host, and the figures equal the host
+by phase 3. With every K page already built and on the card, phase 3 took 0.29 s against the
+host path's 0.5 s; staging a launch's pages adds their copy over the bus (5.4 MB for 16 sections
+of 2,000 tokens, under a millisecond at the 3090's 12 GB/s). A cold first call takes 6.4 s,
+almost all of it reading the keys off the log and quantizing them. Production places 14 of 16, as on the host, and the figures equal the host
 requant harness's for Q2_K at ×8.
 
 ## 10. Measuring and sweeping

@@ -7,14 +7,17 @@
 //! so a formula is a computation over these, with no reading of the gallery.
 //!
 //! The runs are the host reference's ([`reference_locks`]) under the
-//! launch's own spreads, the lock kernel's exactly.
+//! launch's own spreads, the lock kernel's exactly: over each section's tokens
+//! the lock's keep kept, a run's tokens counted among them. A section's exact
+//! match reads every token, as phase 1's exact matches do.
 
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 
 use rayon::prelude::*;
 
-use super::lock_check::reference_locks;
-use crate::provenance::gallery_arena::HeldLockTurn;
+use super::lock_check::{kept_records, reference_locks};
+use crate::provenance::gallery_arena::{HeldLockTurn, KeepMask};
 use crate::provenance::sig_v2::lock_runs::{runs, top_distinct, Run};
 use crate::provenance::sig_v2::lock_score::THETA;
 use crate::provenance::sig_v2::token_match::{longest_match, ExactMatch};
@@ -100,12 +103,14 @@ pub struct DumpQuestion<'a> {
 }
 
 /// The candidates of one question: the `top` best files by `own` (each pool
-/// section's lock, `paths` its file), the `answers`, and the files of
-/// `exact` (its best rare matches), each with every section of it.
+/// section's lock, `paths` its file, `kept` the tokens the launch read of
+/// it), the `answers`, and the files of `exact` (its best rare matches), each
+/// with every section of it.
 #[allow(clippy::too_many_arguments)]
 pub fn candidates(
     params: &SigParams,
     pool: &[HeldLockTurn],
+    kept: &[Arc<KeepMask>],
     paths: &[&str],
     own: &[u32],
     q: &DumpQuestion<'_>,
@@ -147,7 +152,8 @@ pub fn candidates(
                 .map(|&s| {
                     let recs = pool[s].window.decode();
                     let toks: Vec<u32> = recs.iter().map(SigRecord::token).collect();
-                    let locks = reference_locks(params, q.rows, &recs, q.sd);
+                    let read = kept_records(&recs, &kept[s]);
+                    let locks = reference_locks(params, q.rows, &read, q.sd);
                     DumpSection {
                         score: own[s],
                         tokens: recs.len(),

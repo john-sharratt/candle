@@ -69,7 +69,13 @@ Each scan segment carries its `keep` from the reading policy:
 
 - a belief group's content competitions: `scan.gallery_keep`;
 - its calibration competition: `scan.calibration_gallery_keep`;
-- a collection (tools): its policy's `scan.gallery_keep`.
+- a collection (tools): its policy's `scan.gallery_keep`;
+- the three-phase selection's lock (`docs/provenance_selection_v2.md` §9.10):
+  `three_phase::formulas::LOCK_KEEP`, two per code — the content's keep, so
+  the knowledge base is held once. Its run over a section is over the
+  section's kept tokens, packed in order. Phases 2 and 3 read every token of
+  the sections they read from pages staged for their launch, never from the
+  gallery, so they widen nothing it holds.
 
 YAML: `gallery_keep: all` or `gallery_keep: 1` (tokens per code), likewise
 `calibration_gallery_keep`. Default `all`.

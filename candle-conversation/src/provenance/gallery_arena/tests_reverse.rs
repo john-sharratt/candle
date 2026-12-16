@@ -1,6 +1,6 @@
-//! Reverse attention over the arena's own pages against the CPU reference
-//! (`sig_v2::dot::reverse_logit`): the turns made resident by the call, each
-//! key's largest logit and exp-sums read from where the pages stand.
+//! Reverse attention against the CPU reference (`sig_v2::dot::reverse_logit`):
+//! the turns staged by the call, each key's largest logit and exp-sums read
+//! from the staged pages.
 
 #[cfg(test)]
 mod tests {
@@ -36,15 +36,15 @@ mod tests {
             .collect()
     }
 
-    /// **The reverse passes over the resident gallery are the reference's.**
-    /// Nine keys (live rows, as a question's K is read) against three turns of
-    /// 40, 70 and 5 tokens: every (key, layer, turn, head)'s largest logit is
-    /// the reference's to the bit, and its exp-sum at ×1 and ×4 the
-    /// reference's to 10⁻⁴. A second call finds every turn resident and reads
-    /// the same maxima, and the same exp-sums to rounding: they are float
-    /// atomics, added in whatever order the threads reach them.
+    /// **The reverse passes over staged turns are the reference's.** Nine
+    /// keys (live rows, as a question's K is read) against three turns of 40,
+    /// 70 and 5 tokens: every (key, layer, turn, head)'s largest logit is the
+    /// reference's to the bit, and its exp-sum at ×1 and ×4 the reference's to
+    /// 10⁻⁴. The gallery holds none of them after; a second call stages them
+    /// again and reads the same maxima, and the same exp-sums to rounding:
+    /// they are float atomics, added in whatever order the threads reach them.
     #[test]
-    fn reverse_passes_over_resident_turns_are_the_references() {
+    fn reverse_passes_over_staged_turns_are_the_references() {
         let Some(device) = cuda_alone(0) else {
             return;
         };
@@ -73,10 +73,11 @@ mod tests {
             .collect();
         let temps = [1.0f32, 4.0];
         let first = arena.reverse_scan(&pool, &keys, &temps).unwrap();
-        assert_eq!(first.uploaded_turns, 3, "every turn goes up");
+        assert_eq!(first.uploaded_turns, 3, "every turn is staged");
         assert_eq!(first.tokens, 115);
+        assert_eq!(arena.resident_turns(), 0, "the gallery holds none of them");
         let again = arena.reverse_scan(&pool, &keys, &temps).unwrap();
-        assert_eq!(again.uploaded_turns, 0, "every turn is found resident");
+        assert_eq!(again.uploaded_turns, 3, "staged again, for these passes");
         assert_eq!(again.max, first.max, "the maxima are exact");
         // The exp-sums follow the atomics' order, so agree to rounding.
         for (a, b) in again.sums.iter().zip(&first.sums) {

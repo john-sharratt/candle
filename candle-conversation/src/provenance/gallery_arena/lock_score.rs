@@ -2,14 +2,20 @@
 //! turns: every question's best ordered run in every turn of a pool, read from
 //! the turns' pages where they stand.
 //!
-//! The pool is made resident whole — every token and every signed layer — and
-//! pinned for the launch. One kernel section is one turn: its pages are its own
-//! from its first slot, so its tokens are a contiguous run of slots, and a
-//! partial last page scans only the slots it fills. The spreads the levels are
+//! The pool is made resident at every signed layer under the lock's keep
+//! (`docs/gallery_dedup.md`) — with [`Keep::FirstPerCode`], the first of each
+//! code within the turn, packed in order — and pinned for the launch; the lock
+//! reads exactly those tokens, a turn being its kept tokens as one run. A turn
+//! the gallery holds under a wider keep is staged for the launch under the
+//! lock's own (`super::staged`), so a score never depends on what another
+//! reader widened. One kernel section is one turn: its pages are its own from
+//! its first slot, so its tokens are a contiguous run of slots, and a partial
+//! last page scans only the slots it fills. The spreads the levels are
 //! measured in are over the whole pool, so a launch's scores depend on what
 //! else is in it, and only scores from one launch compare.
 
 use std::ffi::c_void;
+use std::sync::Arc;
 use std::time::Instant;
 
 use candle::cuda_backend::cudarc::driver::{DevicePtr, DevicePtrMut};
@@ -22,7 +28,10 @@ use super::super::sig_v2::scale::decode_scale;
 use super::super::sig_v2::{ProbeRows, SIG_LAYERS};
 use super::super::SigWindow;
 use super::batch_ensure::Wanted;
-use super::pages::{header_at, GROUP_WORDS, PAGE_TOKENS};
+use super::dedup::KeepMask;
+use super::pages::{header_at, pages_for, GROUP_WORDS, PAGE_TOKENS};
+use super::staged::{lay_pages, page_addrs, page_bytes, upload};
+use super::transient::Transient;
 use super::{Ensured, GalleryArena, GroupSet, Holder, Keep, TurnSigs};
 use crate::persistence::streams::StreamId;
 
@@ -74,6 +83,9 @@ pub struct LockScores {
     /// Each question's score in each turn, `[question × turns + turn]`: the
     /// largest run sum in levels, 0 where no pair reaches θ.
     pub scores: Vec<u32>,
+    /// Each pool turn's tokens the launch read, in pool order: a turn's run
+    /// is these tokens, packed in order.
+    pub kept: Vec<Arc<KeepMask>>,
     pub tokens: usize,
     pub pages: usize,
     /// Turns the launch had to upload, and their bytes.
@@ -84,6 +96,11 @@ pub struct LockScores {
     pub ensure_ms: f64,
     pub tables_ms: f64,
     pub kernel_ms: f64,
+}
+
+/// Whether two masks of one turn keep the same tokens.
+fn same_tokens(a: &KeepMask, b: &KeepMask) -> bool {
+    a.len() == b.len() && a.kept() == b.kept() && (a.kept() == a.len() || a == b)
 }
 
 /// The kernel's slot tables for turns standing at `addrs`, each page holding
@@ -148,8 +165,9 @@ impl GalleryArena {
     /// `q_rows[i]` of them — against every turn of `pool` with runs at
     /// `theta` levels (`sig_v2::lock_score::THETA` in production), each row
     /// weighted by how common its lock is at `beta`
-    /// (`sig_v2::lock_weights::LOCK_BETA` in production), the pool made
-    /// resident whole and pinned for the launches.
+    /// (`sig_v2::lock_weights::LOCK_BETA` in production), each turn read as
+    /// the tokens `keep` keeps (`three_phase::formulas::LOCK_KEEP` in
+    /// production), the pool made resident and pinned for the launches.
     pub fn lock_scores(
         &self,
         pool: &[LockTurn<'_>],
@@ -157,6 +175,7 @@ impl GalleryArena {
         q_rows: &[usize],
         theta: i32,
         beta: f64,
+        keep: Keep,
     ) -> Result<LockScores> {
         let Device::Cuda(dev) = &self.device else {
             candle::bail!("lock scores require CUDA");
@@ -186,16 +205,24 @@ impl GalleryArena {
                 fingerprint: t.fingerprint,
                 holder: Holder::Shared,
                 groups: all,
-                keep: Keep::All,
+                keep,
             })
             .collect();
         let sids: Vec<StreamId> = pool.iter().map(|t| t.sid).collect();
         let t_ensure = Instant::now();
+        // The codebook trained and every turn's mask under `keep` computed, in
+        // parallel, before the uploads read them.
+        self.prepare_keeps(pool.iter().map(|t| (t.sid, t.sigs, t.fingerprint, keep)));
         let ensured = self.scan_ensure_all(&wanted)?;
+        let masks: Vec<Arc<KeepMask>> = pool
+            .iter()
+            .map(|t| self.reader_mask(t.sid, t.fingerprint, t.sigs, keep))
+            .collect();
         let ensure_ms = t_ensure.elapsed().as_secs_f64() * 1e3;
-        let scored = self.launch_lock_score(dev, pool, &ensured, rows, q_rows, theta, beta);
+        let scored = self.launch_lock_score(dev, pool, &ensured, &masks, rows, q_rows, theta, beta);
         self.unpin_all(&sids);
         let mut scores = scored?;
+        scores.kept = masks;
         scores.ensure_ms = ensure_ms;
         scores.uploaded_turns = ensured.iter().filter(|e| e.uploaded).count();
         scores.uploaded_bytes = ensured
@@ -208,36 +235,63 @@ impl GalleryArena {
     }
 
     /// The launches over turns already resident and pinned (`ensured`, in
-    /// pool order).
+    /// pool order), each read as the tokens `masks` keep: where it stands
+    /// holding exactly those, or staged for the launch where it stands wider.
     #[allow(clippy::too_many_arguments)]
     fn launch_lock_score(
         &self,
         dev: &CudaDevice,
         pool: &[LockTurn<'_>],
         ensured: &[Ensured],
+        masks: &[Arc<KeepMask>],
         rows: &[ProbeRows],
         q_rows: &[usize],
         theta: i32,
         beta: f64,
     ) -> Result<LockScores> {
         let all = self.all_groups();
-        if let Some((t, e)) = pool
-            .iter()
-            .zip(ensured)
-            .find(|(t, e)| !e.groups.covers(all) || e.mask.kept() != t.sigs.len())
-        {
-            candle::bail!(
-                "lock scores: turn {:?} stands with {:?} and {} of its {} tokens, not every \
-                 layer and token",
-                t.sid,
-                e.groups,
-                e.mask.kept(),
-                t.sigs.len()
-            );
-        }
         let t_tables = Instant::now();
-        let addrs: Vec<&[u64]> = ensured.iter().map(|e| e.addrs.as_slice()).collect();
-        let lens: Vec<usize> = pool.iter().map(|t| t.sigs.len()).collect();
+        // A turn standing with other tokens than the lock reads, or without
+        // every layer, is staged under the lock's own mask.
+        let wider: Vec<usize> = ensured
+            .iter()
+            .zip(masks)
+            .enumerate()
+            .filter(|(_, (e, m))| !e.groups.covers(all) || !same_tokens(&e.mask, m))
+            .map(|(t, _)| t)
+            .collect();
+        let page = page_bytes(SIG_LAYERS);
+        let counts: Vec<usize> = wider.iter().map(|&t| pages_for(masks[t].kept())).collect();
+        let stage_bytes = counts.iter().sum::<usize>() * page;
+        let stream = dev.cuda_stream();
+        // The staged pages stand in the wave thread's transient tier for the
+        // launches and go with them.
+        let tier = if wider.is_empty() {
+            None
+        } else {
+            Some(Transient::open(&stream, &[stage_bytes.max(1)])?)
+        };
+        let _eager = dev.pause_capture()?;
+        let mut addrs: Vec<&[u64]> = ensured.iter().map(|e| e.addrs.as_slice()).collect();
+        let staged_addrs = match &tier {
+            None => Vec::new(),
+            Some(tier) => {
+                let p_pages = tier.carve(stage_bytes.max(1))?;
+                let turns: Vec<_> = wider
+                    .iter()
+                    .map(|&t| (pool[t].sigs, Arc::clone(&masks[t])))
+                    .collect();
+                let host = lay_pages(&turns, SIG_LAYERS);
+                // SAFETY: the range is this launch's, carved above, and the
+                // launches read it on the same stream.
+                unsafe { upload(dev, &stream, p_pages, &host)? };
+                page_addrs(p_pages, &counts, page)
+            }
+        };
+        for (&t, a) in wider.iter().zip(&staged_addrs) {
+            addrs[t] = a.as_slice();
+        }
+        let lens: Vec<usize> = masks.iter().map(|m| m.kept()).collect();
         let t = lock_tables(&addrs, &lens);
         let n_pages = t.page_head.len();
         let entry_page: Vec<u32> = (0..n_pages as u32).collect();
@@ -260,8 +314,6 @@ impl GalleryArena {
         let mut d_score = unsafe { Held::<u32>::alloc(dev, q_rows.len() * n_sec)? };
         let tables_ms = t_tables.elapsed().as_secs_f64() * 1e3;
 
-        let stream = dev.cuda_stream();
-        let _eager = dev.pause_capture()?;
         let t_kernel = Instant::now();
         // The spreads, and each row's hits over the sample.
         let rc = {
@@ -395,6 +447,23 @@ mod tests {
         assert_eq!(t.page_head, vec![0x2E00, 0x4E00, 0xAE00]);
         assert_eq!(t.entry_slots, vec![u32::MAX, 0xFF, u32::MAX]);
         assert_eq!((t.sec_slot, t.sec_len), (vec![0, 64], vec![40, 32]));
+    }
+
+    /// **Two masks keep the same tokens when their bits agree**: every one of
+    /// four as a count and as four set bits is the same; the first and third
+    /// of four is not every one, nor the first and fourth; a mask of three
+    /// is not one of four.
+    #[test]
+    fn masks_keep_the_same_tokens_when_their_bits_agree() {
+        let every = KeepMask::all(4);
+        let bits = KeepMask::from_bools(&[true; 4]);
+        let some = KeepMask::from_bools(&[true, false, true, false]);
+        let other = KeepMask::from_bools(&[true, false, false, true]);
+        assert!(same_tokens(&every, &bits));
+        assert!(same_tokens(&some, &some.clone()));
+        assert!(!same_tokens(&every, &some));
+        assert!(!same_tokens(&some, &other));
+        assert!(!same_tokens(&KeepMask::all(3), &every));
     }
 
     /// **A question's rows go up as the harness's**: three layers of values a

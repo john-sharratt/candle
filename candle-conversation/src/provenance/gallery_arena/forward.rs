@@ -1,32 +1,30 @@
 //! Phase 3 on the card (`docs/provenance_selection_v2.md` §9.11): questions'
-//! raw Q against resident turns' L43 K, held as Q2_K K pages beside their
-//! signature pages, through `prov_forward_q2k.cu`.
+//! raw Q against the L43 K of the turns phase 2's cut keeps, Q2_K K pages
+//! staged for the launch, through `prov_forward_q2k.cu`.
 //!
-//! A turn's K pages are written the first time phase 3 reads it resident, from
-//! the K pages the caller laid on the host (`three_phase::kstrip`), and go with
-//! the turn. Each (question, turn) pair is cut into segments of at most
-//! [`SEG_PAGES`] pages; one launch takes every segment and head, and the
-//! segments of a pair are merged here by log-sum-exp.
+//! A turn's K pages come from the host (`three_phase::kstrip`, its cache) and
+//! stand in the launch's own carve of the transient tier (`super::staged`):
+//! the gallery holds none, so phase 3 costs the card only the pages of the
+//! turns it reads, and only while it reads them. Each (question, turn) pair is
+//! cut into segments of at most [`SEG_PAGES`] pages; one launch takes every
+//! segment and head of a chunk of turns, and the segments of a pair are merged
+//! here by log-sum-exp.
 
-use std::collections::HashMap;
 use std::ffi::c_void;
+use std::ops::Range;
 use std::time::Instant;
 
 use candle::cuda_backend::cudarc::driver::DevicePtr;
 use candle::cuda_backend::Held;
 use candle::{CudaDevice, Device, Result};
 use candle_kernels::provenance::run_prov_forward_q2k;
-use candle_nn::kv_cache::{claim_arena_slots, SlotTenant};
 
 use super::super::three_phase::kstrip::{k_page_bytes, K_DIM};
-use super::batch_ensure::Wanted;
 use super::lock_score::LockTurn;
-use super::page_io;
 use super::pages::pages_for;
-use super::resident_turn::{PageRun, ResidentTurn};
+use super::staged::{chunks, page_addrs, upload, STAGE_BYTES};
 use super::transient::{read_back, Transient};
-use super::{GalleryArena, Holder, Keep};
-use crate::persistence::streams::StreamId;
+use super::GalleryArena;
 
 /// KV heads the K pages hold.
 pub(crate) const K_HEADS: usize = 2;
@@ -115,73 +113,36 @@ pub fn merge_partials(parts: &[&[f32]], heads: usize, rows: usize, temps: &[f32]
     PairForward { max, sums }
 }
 
+/// The pairs of `pairs` whose turn lies in `turns`: each one's place among
+/// `pairs`, and the pair with its turn counted from `turns.start`.
+fn pairs_in(pairs: &[(usize, usize)], turns: &Range<usize>) -> Vec<(usize, (usize, usize))> {
+    pairs
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, t))| turns.contains(t))
+        .map(|(i, &(q, t))| (i, (q, t - turns.start)))
+        .collect()
+}
+
 /// What a phase-3 launch found and cost.
 #[derive(Clone, Debug, Default)]
 pub struct ForwardScan {
     /// One a pair, in the pairs' order.
     pub pairs: Vec<PairForward>,
     pub segments: usize,
-    /// Turns whose K pages this call wrote.
+    /// Turns whose K pages this call staged on the card.
     pub k_written: usize,
+    /// Copying the K pages to the card.
     pub ensure_ms: f64,
     pub kernel_ms: f64,
 }
 
 impl GalleryArena {
-    /// The K page addresses of resident, pinned `sid`, writing its K pages
-    /// from `strip` first when it holds none. The pages are claimed and
-    /// written without the residency lock, which is taken only to look and to
-    /// install, so no other caller waits on the copy; a run another thread
-    /// installed meanwhile serves, and this one's slots go back unread. A turn
-    /// of no tokens has no K pages.
-    fn ensure_k_pages(&self, sid: StreamId, strip: &[u8]) -> Result<(Vec<u64>, bool)> {
-        let page = k_page_bytes(K_HEADS);
-        let held = |res: &HashMap<StreamId, ResidentTurn>| -> Result<Option<Vec<u64>>> {
-            match res.get(&sid) {
-                None => candle::bail!("phase 3: turn {sid:?} is not resident"),
-                Some(rt) => Ok(rt.k_run.as_ref().map(PageRun::addrs)),
-            }
-        };
-        if let Some(addrs) = held(&self.residency.lock().unwrap_or_else(|e| e.into_inner()))? {
-            return Ok((addrs, false));
-        }
-        if strip.is_empty() {
-            return Ok((Vec::new(), false));
-        }
-        if !strip.len().is_multiple_of(page) {
-            candle::bail!(
-                "phase 3: turn {sid:?}'s K pages are {} bytes, not whole pages of {page}",
-                strip.len()
-            );
-        }
-        let n = strip.len() / page;
-        let slots = claim_arena_slots(&self.device, SlotTenant::Gallery, page, n)?;
-        let stride_words = slots[0].stride() / std::mem::size_of::<u64>();
-        let mut words = vec![0u64; n * stride_words];
-        for (p, bytes) in strip.chunks_exact(page).enumerate() {
-            for (w, b) in bytes.chunks_exact(8).enumerate() {
-                words[p * stride_words + w] =
-                    u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]);
-            }
-        }
-        page_io::write_pages(&self.device, &slots, &words)?;
-        let run = PageRun { slots };
-        let mut res = self.residency.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(addrs) = held(&res)? {
-            return Ok((addrs, false));
-        }
-        let addrs = run.addrs();
-        if let Some(rt) = res.get_mut(&sid) {
-            rt.k_run = Some(run);
-        }
-        Ok((addrs, true))
-    }
-
     /// Every pair `(question, turn)` of `pairs`: the question's rows of
     /// `queries` (`[row][head][256]`, `q_rows[q]` a question, in order)
-    /// against the turn's L43 K, `strips[turn]` its K pages on the host, summed
-    /// at [`FORWARD_TEMP_VALUES`]. The pool is made resident whole and pinned
-    /// for the launch.
+    /// against the turn's L43 K, `strips[turn]` its K pages on the host,
+    /// staged for the launch, summed at [`FORWARD_TEMP_VALUES`]. A turn no
+    /// pair reads is not staged.
     pub fn forward_scan(
         &self,
         pool: &[LockTurn<'_>],
@@ -210,59 +171,67 @@ impl GalleryArena {
         if queries.len() != q_rows.iter().sum::<usize>() * K_HEADS * K_DIM {
             candle::bail!("phase 3: {} query values", queries.len());
         }
-        let all = self.all_groups();
-        let wanted: Vec<Wanted<'_>> = pool
-            .iter()
-            .map(|t| Wanted {
-                sid: t.sid,
-                sigs: t.sigs,
-                fingerprint: t.fingerprint,
-                holder: Holder::Shared,
-                groups: all,
-                keep: Keep::All,
-            })
-            .collect();
-        let sids: Vec<StreamId> = pool.iter().map(|t| t.sid).collect();
-        let t_ensure = Instant::now();
-        self.scan_ensure_all(&wanted)?;
-        let launched = (|| {
-            let mut table: Vec<u64> = Vec::new();
-            let mut first: Vec<usize> = Vec::with_capacity(pool.len());
-            let mut written = 0usize;
-            for (t, strip) in pool.iter().zip(strips) {
-                let (addrs, new) = self.ensure_k_pages(t.sid, strip)?;
-                if addrs.len() != pages_for(t.sigs.len()) {
-                    candle::bail!(
-                        "phase 3: turn {:?} has {} K pages for {} tokens",
-                        t.sid,
-                        addrs.len(),
-                        t.sigs.len()
-                    );
-                }
-                first.push(table.len());
-                table.extend(addrs);
-                written += usize::from(new);
+        let page = k_page_bytes(K_HEADS);
+        for (t, strip) in pool.iter().zip(strips) {
+            if !strip.len().is_multiple_of(page) || strip.len() / page != pages_for(t.sigs.len()) {
+                candle::bail!(
+                    "phase 3: turn {:?}'s K pages are {} bytes for {} tokens, not whole pages of \
+                     {page}",
+                    t.sid,
+                    strip.len(),
+                    t.sigs.len()
+                );
             }
-            let ensure_ms = t_ensure.elapsed().as_secs_f64() * 1e3;
-            let mut scan =
-                self.launch_forward(dev, pool, &table, &first, queries, q_rows, pairs)?;
-            scan.k_written = written;
-            scan.ensure_ms = ensure_ms;
-            Ok(scan)
-        })();
-        self.unpin_all(&sids);
-        launched
+        }
+        let read: Vec<bool> = (0..pool.len())
+            .map(|t| pairs.iter().any(|&(_, p)| p == t))
+            .collect();
+        let sizes: Vec<usize> = strips
+            .iter()
+            .zip(&read)
+            .map(|(s, &r)| if r { s.len() } else { 0 })
+            .collect();
+        let mut out: Vec<Option<PairForward>> = vec![None; pairs.len()];
+        let mut scan = ForwardScan::default();
+        for chunk in chunks(&sizes, STAGE_BYTES) {
+            let local = pairs_in(pairs, &chunk);
+            if local.is_empty() {
+                continue;
+            }
+            let local_pairs: Vec<(usize, usize)> = local.iter().map(|&(_, p)| p).collect();
+            let part = self.forward_chunk(
+                dev,
+                &pool[chunk.clone()],
+                &strips[chunk.clone()],
+                &read[chunk.clone()],
+                queries,
+                q_rows,
+                &local_pairs,
+            )?;
+            for (&(i, _), p) in local.iter().zip(part.pairs) {
+                out[i] = Some(p);
+            }
+            scan.segments += part.segments;
+            scan.k_written += part.k_written;
+            scan.ensure_ms += part.ensure_ms;
+            scan.kernel_ms += part.kernel_ms;
+        }
+        scan.pairs = out
+            .into_iter()
+            .map(|p| p.expect("every pair's turn lies in one chunk"))
+            .collect();
+        Ok(scan)
     }
 
-    /// The launch over turns resident and pinned with their K pages at
-    /// `table[first[turn]..]`.
+    /// One launch over a chunk of turns, the K pages of those `read` staged
+    /// in its carve.
     #[allow(clippy::too_many_arguments)]
-    fn launch_forward(
+    fn forward_chunk(
         &self,
         dev: &CudaDevice,
         pool: &[LockTurn<'_>],
-        table: &[u64],
-        first: &[usize],
+        strips: &[&[u8]],
+        read: &[bool],
         queries: &[f32],
         q_rows: &[usize],
         pairs: &[(usize, usize)],
@@ -279,6 +248,27 @@ impl GalleryArena {
                 ..ForwardScan::default()
             });
         }
+        let t_stage = Instant::now();
+        let page = k_page_bytes(K_HEADS);
+        let counts: Vec<usize> = strips
+            .iter()
+            .zip(read)
+            .map(|(s, &r)| if r { s.len() / page } else { 0 })
+            .collect();
+        let host: Vec<u8> = strips
+            .iter()
+            .zip(read)
+            .filter(|(_, &r)| r)
+            .flat_map(|(s, _)| s.iter().copied())
+            .collect();
+        let k_written = counts.iter().filter(|&&n| n > 0).count();
+        let mut first: Vec<usize> = Vec::with_capacity(counts.len());
+        let mut at = 0usize;
+        for &n in &counts {
+            first.push(at);
+            at += n;
+        }
+
         let q_row0: Vec<i32> = q_rows
             .iter()
             .scan(0usize, |at, &n| {
@@ -296,7 +286,22 @@ impl GalleryArena {
         let seg_pages: Vec<i32> = segs.iter().map(|s| s.pages as i32).collect();
         let seg_tokens: Vec<i32> = segs.iter().map(|s| s.tokens as i32).collect();
         let max_rows = q_rows.iter().copied().max().unwrap_or(1);
-        let d_table = Held::from_host(dev, table)?;
+        let width = segs.len() * K_HEADS * FORWARD_QUESTION_ROWS * PARTIAL;
+        let out_bytes = width * std::mem::size_of::<f32>();
+        let stream = dev.cuda_stream();
+        // The K pages and the partials stand in the wave thread's transient
+        // tier for the launch and go with it; the kernel writes every
+        // (segment, head, row) the merge reads.
+        let tier = Transient::open(&stream, &[host.len().max(1), out_bytes])?;
+        let p_k = tier.carve(host.len().max(1))?;
+        let p_out = tier.carve(out_bytes)?;
+        let _eager = dev.pause_capture()?;
+        // SAFETY: the K pages' range is this launch's, carved above, and the
+        // kernel reads it on the same stream.
+        unsafe { upload(dev, &stream, p_k, &host)? };
+        let table: Vec<u64> = page_addrs(p_k, &[at], page).concat();
+        let ensure_ms = t_stage.elapsed().as_secs_f64() * 1e3;
+        let d_table = Held::from_host(dev, &table)?;
         let d_queries = Held::from_host(dev, queries)?;
         let d_row0 = Held::from_host(dev, &q_row0)?;
         let d_rows = Held::from_host(dev, &q_n)?;
@@ -304,15 +309,6 @@ impl GalleryArena {
         let d_seg_page0 = Held::from_host(dev, &seg_page0)?;
         let d_seg_pages = Held::from_host(dev, &seg_pages)?;
         let d_seg_tokens = Held::from_host(dev, &seg_tokens)?;
-        let width = segs.len() * K_HEADS * FORWARD_QUESTION_ROWS * PARTIAL;
-        let out_bytes = width * std::mem::size_of::<f32>();
-        let stream = dev.cuda_stream();
-        // The partials stand in the wave thread's transient tier for the launch
-        // and go with it; the kernel writes every (segment, head, row) the
-        // merge reads.
-        let tier = Transient::open(&stream, &[out_bytes])?;
-        let p_out = tier.carve(out_bytes)?;
-        let _eager = dev.pause_capture()?;
         let t_kernel = Instant::now();
         let rc = {
             let (p_table, _a) = d_table.device_ptr(&stream);
@@ -324,7 +320,7 @@ impl GalleryArena {
             let (p_seg_pages, _g) = d_seg_pages.device_ptr(&stream);
             let (p_seg_tokens, _h) = d_seg_tokens.device_ptr(&stream);
             // SAFETY: every array is sized as the launcher's contract states,
-            // and every page it names is pinned until the caller unpins.
+            // and every page it names stands in this launch's carve.
             unsafe {
                 run_prov_forward_q2k(
                     p_table as *const u64,
@@ -346,7 +342,7 @@ impl GalleryArena {
             }
         };
         if rc != 0 {
-            // Work may be in flight: drain before the caller unpins the pages.
+            // Work may be in flight: drain before the carve is given back.
             let _ = stream.synchronize();
             candle::bail!(
                 "phase 3: run_prov_forward_q2k returned {rc} over {} segments, {} pages",
@@ -390,8 +386,9 @@ impl GalleryArena {
         Ok(ForwardScan {
             pairs: pairs_out,
             segments: segs.len(),
+            k_written,
+            ensure_ms,
             kernel_ms,
-            ..ForwardScan::default()
         })
     }
 }
@@ -435,5 +432,14 @@ mod tests {
         assert_eq!(m.max, vec![3.0]);
         assert!((m.sums[0] - (2.0 * (-2f32).exp() + 1.0)).abs() < 1e-6);
         assert!((m.sums[1] - (3.0 * (-4f32).exp() + 1.0)).abs() < 1e-6);
+    }
+
+    /// **A chunk takes the pairs of its turns, counted from its first**: of
+    /// (0, 1), (1, 3), (0, 2) and (2, 5), turns 2..4 take the second and
+    /// third, as (1, 1) and (0, 0).
+    #[test]
+    fn a_chunk_takes_the_pairs_of_its_turns() {
+        let pairs = [(0, 1), (1, 3), (0, 2), (2, 5)];
+        assert_eq!(pairs_in(&pairs, &(2..4)), vec![(1, (1, 1)), (2, (0, 0))]);
     }
 }
