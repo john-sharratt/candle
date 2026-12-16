@@ -46,7 +46,10 @@ use clues::Clues;
 use fakes::lure::is_lure;
 use fakes::pages::is_new_post;
 use fakes::report::is_report;
-use fakes::shell::{command as shell_command, is_shell, urls as shell_urls};
+use fakes::shell::state::Shells;
+use fakes::shell::{
+    answer as shell_answer, command as shell_command, is_shell, urls as shell_urls,
+};
 use fakes::{Ask, Fake, JSON};
 use honeytoken::{found_in, Tokens};
 use ladder::{fast, shaped, slow_chance, Ladder};
@@ -93,6 +96,8 @@ pub struct Deception {
     clues: Clues,
     sessions: Sessions,
     assistant: Assistant,
+    /// Each client's webshell (`fakes::shell`), kept between its requests.
+    shells: Shells,
 }
 
 /// Days since the epoch, UTC.
@@ -169,7 +174,16 @@ impl Deception {
             path: seen.path,
             gave: Vec::new(),
         };
-        let fake = fakes::fake(&ask, &mut books);
+        let tail = path.rsplit('/').next().unwrap_or("");
+        let fake = if is_shell(tail) {
+            // A shell runs in the client's own, kept between its requests.
+            let command = shell_command(&ask);
+            self.shells.with(key, now, |sh| {
+                shell_answer(sh, seen.host, command.as_deref(), &mut books)
+            })
+        } else {
+            fakes::fake(&ask, &mut books)
+        };
         let Some(held) = held else {
             // Past the caps: at once and whole.
             self.sessions.record(
@@ -706,6 +720,37 @@ mod tests {
                 .await
                 .is_none());
         }
+    }
+
+    /// **A webshell is one machine across requests**: a directory changed and
+    /// a file written by one are there for the next; another client's shell
+    /// is its own.
+    #[tokio::test(start_paused = true)]
+    async fn a_webshell_is_one_machine_across_requests() {
+        let d = Deception::default();
+        let (who, other) = (ip("203.0.113.9"), ip("198.51.100.4"));
+        let post = Method::POST;
+        let run = |client: IpAddr, cmd: &'static str| {
+            let d = &d;
+            let post = &post;
+            async move {
+                let res = d
+                    .respond(
+                        &seen(client, post, "/images/cache.php", cmd),
+                        &Source::default(),
+                        Watched::default(),
+                    )
+                    .await
+                    .unwrap();
+                String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec())
+                    .unwrap()
+            }
+        };
+        run(who, "cmd=cd+/tmp;+echo+planted+>+x.sh").await;
+        let page = run(who, "cmd=cat+x.sh;+pwd").await;
+        assert!(page.contains("<pre>planted\n/tmp\n</pre>"), "{page}");
+        let theirs = run(other, "cmd=pwd").await;
+        assert!(theirs.contains("<pre>/var/www/orchard/public/images\n</pre>"));
     }
 
     /// **The fake MCP server answers a tool call with the assistant** — here,

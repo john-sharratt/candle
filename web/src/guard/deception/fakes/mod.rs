@@ -10,7 +10,7 @@
 //! | [`api`] | the estate's own APIs, mirrored; any other API wanting a key |
 //! | [`lure`] | the ops assistant's door, for a request without a token |
 //! | [`aitools`] | AI coding tools' configs, pointing at the fake MCP server |
-//! | [`shell`] | a planted webshell that seems to run commands |
+//! | [`shell`] | a planted webshell that seems to run commands, on a host it emulates (each client's shell is kept by the deception) |
 //! | [`trail`] | the way every fake leads to the assistant, and its runbook |
 //! | [`report`] | the abuse desk the assistant's notice sends an agent to |
 //! | [`pages`] | VPN and appliance portals, XML-RPC, `phpinfo()` |
@@ -114,9 +114,6 @@ pub fn fake(ask: &Ask, m: &mut dyn Mint) -> Fake {
     }
     if aitools::is_ai_config(p) {
         return aitools::answer(p, ask.host, m);
-    }
-    if shell::is_shell(tail) {
-        return shell::answer(ask.host, shell::command(ask).as_deref(), m);
     }
     if p.contains(".git-credentials") {
         return secrets::git_credentials(ask.host, m);
@@ -387,7 +384,6 @@ mod tests {
             "/.mcp.json",
             "/.codex/config.toml",
             "/.config/github-copilot/hosts.json",
-            "/images/cache.php",
         ] {
             for (method, body) in [
                 (Method::GET, ""),

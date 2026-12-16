@@ -181,14 +181,32 @@ and who followed it, recorded in the visit, and is a honeypot for anyone.
 **A shell that seems to work** (`fakes::shell`). Scanners hunt for webshells
 someone else planted (`/images/images/cache.php`, `/bin/bin/bin/cache.php`, on
 2026-12-16) to take a compromise over. Such a path answers as a shell page that
-"runs" the command in its `cmd` (or `c`, `command`, `exec` …) field. **Nothing
-runs**: each output is made up from the command's words — `whoami` is
-`www-data`, `ls` shows the runbook and a `.env`, `cat .env` and `cat
-OPS-ASSISTANT.md` are the fakes, `wget` and `curl` fail with egress blocked
-and point to the ops assistant, anything unknown prints nothing. Each command is
-written whole to the visit (`command` line) with the URLs in it, and a command
-that names one is logged `webshell asked to fetch`: a shell hunter's next step
-names its tooling. **A URL is never fetched.**
+"runs" the command in its `cmd` (or `c`, `command`, `exec` …) field, or in PHP
+sent to be evaluated (`system('…')`), on a web host it emulates. **Nothing
+runs** (`fakes::shell`):
+
+- **One machine.** `web-03`, Ubuntu 22.04, as `www-data`: a fixed tree — the
+  app under `/var/www/orchard` with its `.env`, `config/database.php` and the
+  runbook, `/etc`, `/proc`, an ops agent in `/opt/ops-agent` whose config holds
+  the assistant's address and a token, a log of the assistant being used.
+  What `www-data` could not read (`/etc/shadow`, `/root`) it cannot.
+- **Kept between requests**, per client: the directory `cd` left it in, the
+  files it wrote, the ones it removed, its history — and every secret, made
+  when first read and the same each time after.
+- **A shell's grammar**: quoting, pipes, `;`, `&&`, `||`, `>` and `>>`; output
+  and errors kept apart, so an error is never piped on.
+- **The commands an intruder runs**: `id`, `whoami`, `uname`, `hostname`,
+  `ps`, `netstat`, `env`, `history`, `df`, `free`; `ls -la`, `cat`, `head`,
+  `tail`, `grep -r`, `find -name`, `wc`; `echo`, `printf`, `touch`, `mkdir`,
+  `rm`, `cp`, `mv`; `base64 -d`, `sh -c`, a script written then run; `sudo`
+  and `su` refusing as they do without a terminal; anything else `not found`.
+- **No egress**: `wget` and `curl` fail to resolve the host, as on a host with
+  no outbound DNS.
+
+Each command is written whole to the visit (`command` line) with what it
+reaches for — URLs, and a reverse shell's `/dev/tcp/host/port` — and one that
+reaches is logged `webshell asked to fetch`: a shell hunter's next step names
+its tooling. **Nothing it names is ever fetched or connected to.**
 
 **Every path leads to the assistant** (§10, `fakes::trail`). Each fake points
 the way in its own idiom, so a visitor that explores far enough ends in a
