@@ -272,11 +272,15 @@ async fn main() -> anyhow::Result<()> {
     // Its IP-to-ASN table, beside the config's data, gitignored and fetched by
     // the gateway itself (`guard::asn`).
     let asn_file = cfg.base.join("data").join("ip2asn-combined.tsv.gz");
+    // Its day files of the deception's visits, where the `sessions` layer
+    // above writes them.
+    let session_logs = cfg.base.join("logs");
     let mut b = Builder::new(cfg)
         .with_auth()?
         .with_cluster()?
         .ban_file(ban_file)
-        .asn_file(asn_file);
+        .asn_file(asn_file)
+        .session_logs(session_logs);
     if cli.authoritative {
         tracing::info!("authoritative: APIs answered from the built-in mocks, nothing forwarded");
         let sites: Vec<String> = b.sites().map(str::to_owned).collect();

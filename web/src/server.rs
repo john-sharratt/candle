@@ -19,7 +19,7 @@ use std::future::Future;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context;
 use axum::body::Body;
@@ -53,6 +53,7 @@ use crate::errors::{self, Problem};
 use crate::guard::asn::{self, Asns};
 use crate::guard::client_ip::is_local;
 use crate::guard::deception::assistant::model::Model;
+use crate::guard::deception::session::recover::recover;
 use crate::guard::{self, bans::Bans, Guard};
 use crate::health::Health;
 use crate::hooks;
@@ -112,6 +113,9 @@ pub struct Builder {
     /// Where the guard keeps its IP-to-ASN table ([`Self::asn_file`]); without
     /// one, a client's origin is never looked up.
     asn_file: Option<PathBuf>,
+    /// Where the deception's day files of visits are ([`Self::session_logs`]);
+    /// without it, visits a stopped run left open stay so.
+    session_logs: Option<PathBuf>,
 }
 
 /// A layer a daemon puts around the whole router.
@@ -137,6 +141,7 @@ impl Builder {
             wrap: None,
             ban_file: None,
             asn_file: None,
+            session_logs: None,
         };
 
         // Sites this crate is itself the backend for — tokera.com is documents,
@@ -170,6 +175,14 @@ impl Builder {
     /// does; a daemon's listener and a test do not, and log every origin `-`.
     pub fn asn_file(mut self, file: PathBuf) -> Self {
         self.asn_file = Some(file);
+        self
+    }
+
+    /// Read the deception's day files of visits in `dir` at start, and close
+    /// every visit the last run left open (`session::recover`). The gateway's
+    /// own process does; a daemon's listener and a test do not.
+    pub fn session_logs(mut self, dir: PathBuf) -> Self {
+        self.session_logs = Some(dir);
         self
     }
 
@@ -316,6 +329,24 @@ impl Builder {
                 }
                 Err(_) => tracing::warn!(
                     "guard: built outside a runtime, so the IP-to-ASN table is not kept"
+                ),
+            }
+        }
+        // The visits a stopped run left open are closed from their log, off
+        // the request path: keep stops the gateway by killing it.
+        if let Some(dir) = self.session_logs {
+            let before_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis() as u64);
+            match tokio::runtime::Handle::try_current() {
+                Ok(rt) => {
+                    rt.spawn_blocking(move || {
+                        let closed = recover(&dir, before_ms);
+                        tracing::info!(closed, "guard: closed the visits the last run left open");
+                    });
+                }
+                Err(_) => tracing::warn!(
+                    "guard: built outside a runtime, so the visits left open are not closed"
                 ),
             }
         }

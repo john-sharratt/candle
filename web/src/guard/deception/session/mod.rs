@@ -5,12 +5,19 @@
 //! request, a `chat` line per turn with the ops assistant, and a `close` line
 //! with the visit's [`features`], its reading and the assistant's variant.
 //!
-//! A visit closes after [`IDLE`] without a request, or at [`MOST_HITS`]; at most
-//! [`MOST_OPEN`] are open at once, the longest-quiet closed first.
+//! A visit closes — its `close` line saying why ([`Ended`]) — after [`IDLE`]
+//! without a request, [`LONGEST`] after it opened, or at [`MOST_HITS`]. Memory
+//! is bounded: a request is held as little as its features need (its payload a
+//! digest once its line is written), at most [`MOST_OPEN`] visits and
+//! [`MOST_KEPT`] requests across them are held, the quietest visit closed to
+//! make room. A gateway that stops leaves its open visits for the next start
+//! to close from the log ([`recover`]).
 
 pub mod features;
+pub mod recover;
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -24,12 +31,48 @@ use features::{features, reading};
 
 /// A visit with no request for this long is closed.
 pub const IDLE: Duration = Duration::from_secs(30 * 60);
+/// A visit is closed this long after it opened, however busy, and the next
+/// request opens another.
+pub const LONGEST: Duration = Duration::from_secs(2 * 3_600);
 /// A visit is closed at this many requests, and a new one opened.
 pub const MOST_HITS: usize = 2_000;
 /// The most visits open at once.
-pub const MOST_OPEN: usize = 10_000;
-/// The most of a request's payload kept.
+pub const MOST_OPEN: usize = 2_000;
+/// The most requests held across every open visit.
+pub const MOST_KEPT: usize = 100_000;
+/// The most links a visit remembers being served.
+pub const MOST_LINKS: usize = 500;
+/// The most of a request's payload written.
 pub const PAYLOAD_KEPT: usize = 512;
+/// The most of a path, or of a login's username or password, written and held.
+pub const FIELD_KEPT: usize = 256;
+
+/// Why a visit closed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    /// [`IDLE`] without a request.
+    Idle,
+    /// [`LONGEST`] since it opened.
+    Longest,
+    /// [`MOST_HITS`] requests.
+    Full,
+    /// Room was needed for other visits.
+    Crowded,
+    /// The gateway stopped with it open; closed from the log at the next start.
+    Restart,
+}
+
+impl Ended {
+    pub fn name(self) -> &'static str {
+        match self {
+            Ended::Idle => "idle",
+            Ended::Longest => "longest",
+            Ended::Full => "full",
+            Ended::Crowded => "crowded",
+            Ended::Restart => "restart",
+        }
+    }
+}
 /// How a turn with the ops assistant was answered (§10).
 pub const CHAT: &str = "chat";
 
@@ -77,10 +120,65 @@ struct Visit {
     variant: Option<&'static str>,
 }
 
+impl Visit {
+    /// Why it must close at `now`, if it must.
+    fn over(&self, now: Instant) -> Option<Ended> {
+        if now.duration_since(self.last) >= IDLE {
+            Some(Ended::Idle)
+        } else if now.duration_since(self.opened) >= LONGEST {
+            Some(Ended::Longest)
+        } else if self.hits.len() >= MOST_HITS {
+            Some(Ended::Full)
+        } else {
+            None
+        }
+    }
+}
+
+/// The visits held, and the requests held across them.
+#[derive(Default)]
+struct Open {
+    visits: HashMap<Key, Visit>,
+    kept: usize,
+}
+
+impl Open {
+    fn close(&mut self, key: Key, ended: Ended) {
+        if let Some(v) = self.visits.remove(&key) {
+            self.kept = self.kept.saturating_sub(v.hits.len());
+            close(v, ended);
+        }
+    }
+
+    /// Close the quietest visit but `spare`'s.
+    fn close_quietest(&mut self, spare: Key) {
+        let quietest = self
+            .visits
+            .iter()
+            .filter(|(k, _)| **k != spare)
+            .min_by_key(|(_, v)| v.last)
+            .map(|(k, _)| *k);
+        if let Some(k) = quietest {
+            self.close(k, Ended::Crowded);
+        }
+    }
+}
+
 /// The open visits.
 #[derive(Default)]
 pub struct Sessions {
-    open: Mutex<HashMap<Key, Visit>>,
+    open: Mutex<Open>,
+}
+
+/// A payload as a visit holds it once its line is written: a digest, for the
+/// features only ask whether two are the same. Empty stays empty.
+fn digest(payload: &str) -> String {
+    if payload.is_empty() {
+        return String::new();
+    }
+    let mut h = DefaultHasher::new();
+    payload.hash(&mut h);
+    format!("{:016x}", h.finish())
 }
 
 fn unix_ms() -> u128 {
@@ -101,25 +199,23 @@ fn cut(s: &str, n: usize) -> String {
 }
 
 impl Sessions {
-    fn lock(&self) -> MutexGuard<'_, HashMap<Key, Visit>> {
+    fn lock(&self) -> MutexGuard<'_, Open> {
         self.open.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Requests in `key`'s open visit so far, opening one from `client` at
-    /// `now` — written with its `source` — when none is.
+    /// `now` — written with its `source` — when none is, or when the one open
+    /// is over.
     pub fn touch(&self, key: Key, client: IpAddr, source: &Source, now: Instant) -> usize {
         let mut open = self.lock();
-        if let Some(v) = open.get(&key) {
-            if now.duration_since(v.last) < IDLE && v.hits.len() < MOST_HITS {
-                return v.hits.len();
+        if let Some(v) = open.visits.get(&key) {
+            match v.over(now) {
+                None => return v.hits.len(),
+                Some(ended) => open.close(key, ended),
             }
-            let v = open.remove(&key).expect("just found");
-            close(v);
         }
-        if open.len() >= MOST_OPEN {
-            if let Some(quiet) = open.iter().min_by_key(|(_, v)| v.last).map(|(k, _)| *k) {
-                close(open.remove(&quiet).expect("just found"));
-            }
+        if open.visits.len() >= MOST_OPEN {
+            open.close_quietest(key);
         }
         let id = format!("{}@{}", key.spelled(), unix_ms());
         write(json!({
@@ -128,7 +224,7 @@ impl Sessions {
             "network": source.network, "ja4": source.ja4, "ja4h": source.ja4h,
             "agent": source.agent,
         }));
-        open.insert(
+        open.visits.insert(
             key,
             Visit {
                 id,
@@ -147,7 +243,7 @@ impl Sessions {
     /// and number, what was said and answered, and the model's time.
     pub fn chat(&self, key: Key, chat: &Chat) {
         let mut open = self.lock();
-        let Some(v) = open.get_mut(&key) else {
+        let Some(v) = open.visits.get_mut(&key) else {
             return;
         };
         v.variant = Some(chat.variant.name());
@@ -160,19 +256,27 @@ impl Sessions {
 
     /// Whether `key` has a visit open.
     pub fn is_open(&self, key: Key) -> bool {
-        self.lock().contains_key(&key)
+        self.lock().visits.contains_key(&key)
     }
 
     /// Record `hit` — its `at_ms` and `followed_link` filled in here — in
     /// `key`'s open visit at `now`, and the links its answer served.
     pub fn record(&self, key: Key, mut hit: Hit, links: Vec<String>, now: Instant) {
         let mut open = self.lock();
-        let Some(v) = open.get_mut(&key) else {
+        while open.kept >= MOST_KEPT && open.visits.len() > 1 {
+            open.close_quietest(key);
+        }
+        let Some(v) = open.visits.get_mut(&key) else {
             return;
         };
         hit.at_ms = now.duration_since(v.opened).as_millis() as u64;
+        hit.path = cut(&hit.path, FIELD_KEPT);
         hit.followed_link = v.links.contains(&hit.path);
         hit.payload = cut(&hit.payload, PAYLOAD_KEPT);
+        if let Some(t) = hit.tried.as_mut() {
+            t.user = cut(&t.user, FIELD_KEPT);
+            t.pass = cut(&t.pass, FIELD_KEPT);
+        }
         v.last = now;
         write(json!({
             "line": "hit", "visit": v.id, "n": v.hits.len(), "t_ms": hit.at_ms,
@@ -182,34 +286,56 @@ impl Sessions {
             "token_used": hit.token_used, "clue_followed": hit.clue_followed,
             "followed_link": hit.followed_link,
         }));
-        v.links.extend(links);
+        let room = MOST_LINKS.saturating_sub(v.links.len());
+        v.links.extend(links.into_iter().take(room));
+        hit.payload = digest(&hit.payload);
         v.hits.push(hit);
+        open.kept += 1;
     }
 
-    /// Close every visit quiet for [`IDLE`] at `now`.
+    /// Close every visit over at `now`: quiet for [`IDLE`], or open for
+    /// [`LONGEST`].
     pub fn sweep(&self, now: Instant) {
         let mut open = self.lock();
-        let quiet: Vec<Key> = open
+        let over: Vec<(Key, Ended)> = open
+            .visits
             .iter()
-            .filter(|(_, v)| now.duration_since(v.last) >= IDLE)
-            .map(|(k, _)| *k)
+            .filter_map(|(k, v)| v.over(now).map(|e| (*k, e)))
             .collect();
-        for k in quiet {
-            if let Some(v) = open.remove(&k) {
-                close(v);
-            }
+        for (k, ended) in over {
+            open.close(k, ended);
         }
     }
 }
 
-/// Write a visit's `close` line: its features and its reading.
-fn close(v: Visit) {
+/// Write a visit's `close` line.
+fn close(v: Visit, ended: Ended) {
     let seconds = v.last.duration_since(v.opened).as_secs();
-    let f = features(&v.hits, seconds);
+    close_line(
+        &v.id,
+        &v.client.to_string(),
+        &v.hits,
+        seconds,
+        v.variant,
+        ended,
+    );
+}
+
+/// Write the `close` line of visit `id` from `client`: why it ended, its
+/// features over `seconds`, its reading, and the assistant's variant.
+fn close_line(
+    id: &str,
+    client: &str,
+    hits: &[Hit],
+    seconds: u64,
+    variant: Option<&str>,
+    ended: Ended,
+) {
+    let f = features(hits, seconds);
     let (maker, why) = reading(&f);
     write(json!({
-        "line": "close", "visit": v.id, "client": v.client.to_string(),
-        "maker": maker, "why": why, "variant": v.variant, "features": f,
+        "line": "close", "visit": id, "client": client, "ended": ended.name(),
+        "maker": maker, "why": why, "variant": variant, "features": f,
     }));
 }
 
@@ -238,8 +364,9 @@ mod tests {
         }
     }
 
-    /// **A visit keeps its requests in order**, stamped from its opening, its
-    /// payloads cut, a request for a link it was served marked followed.
+    /// **A visit keeps its requests in order**, stamped from its opening, each
+    /// payload held as a digest once written, a request for a link it was
+    /// served marked followed.
     #[test]
     fn a_visit_keeps_its_requests_in_order() {
         let s = Sessions::default();
@@ -260,11 +387,67 @@ mod tests {
             t + Duration::from_millis(900),
         );
         let open = s.lock();
-        let v = &open[&key];
+        let v = &open.visits[&key];
         assert_eq!(v.hits.iter().map(|h| h.at_ms).collect::<Vec<_>>(), [5, 900]);
-        assert_eq!(v.hits[0].payload.len(), PAYLOAD_KEPT);
+        assert_eq!(v.hits[0].payload, digest(&"x".repeat(PAYLOAD_KEPT)));
+        assert_eq!(v.hits[0].payload.len(), 16);
         assert!(!v.hits[0].followed_link);
         assert!(v.hits[1].followed_link);
+        assert_eq!(open.kept, 2);
+    }
+
+    /// **Memory is bounded**: past [`MOST_KEPT`] requests across visits the
+    /// quietest is closed, its requests given back; a long path is cut; a
+    /// visit remembers at most [`MOST_LINKS`] links.
+    #[test]
+    fn the_requests_held_are_bounded() {
+        let s = Sessions::default();
+        let (quiet, busy) = (Key::V4(1), Key::V4(2));
+        let t = Instant::now();
+        s.touch(quiet, ip("203.0.113.1"), &Source::default(), t);
+        s.touch(busy, ip("203.0.113.2"), &Source::default(), t);
+        s.record(quiet, hit("/a", 0), vec![], t);
+        {
+            let mut open = s.lock();
+            open.kept = MOST_KEPT;
+        }
+        let links: Vec<String> = (0..MOST_LINKS + 50).map(|i| format!("/l{i}")).collect();
+        s.record(
+            busy,
+            hit(&"/p".repeat(FIELD_KEPT), 0),
+            links,
+            t + Duration::from_secs(1),
+        );
+        let open = s.lock();
+        assert!(!open.visits.contains_key(&quiet), "the quietest made room");
+        assert_eq!(open.kept, MOST_KEPT, "one given back, one taken");
+        let v = &open.visits[&busy];
+        assert_eq!(v.hits[0].path.chars().count(), FIELD_KEPT);
+        assert_eq!(v.links.len(), MOST_LINKS);
+    }
+
+    /// **However busy, a visit closes two hours after it opened**; the next
+    /// request opens another.
+    #[test]
+    fn a_visit_closes_two_hours_after_it_opened() {
+        let s = Sessions::default();
+        let key = Key::V4(9);
+        let t = Instant::now();
+        s.touch(key, ip("203.0.113.9"), &Source::default(), t);
+        let mut at = t;
+        while at + Duration::from_secs(600) < t + LONGEST {
+            at += Duration::from_secs(600);
+            s.record(key, hit("/a", 0), vec![], at);
+        }
+        s.sweep(at);
+        assert!(s.is_open(key));
+        assert_eq!(
+            s.lock().visits[&key].over(t + LONGEST),
+            Some(Ended::Longest)
+        );
+        s.sweep(t + LONGEST);
+        assert!(!s.is_open(key));
+        assert_eq!(s.lock().kept, 0);
     }
 
     /// **A turn with the assistant marks the visit with its variant**; with no
@@ -284,7 +467,7 @@ mod tests {
         assert!(!s.is_open(key));
         s.touch(key, ip("203.0.113.9"), &Source::default(), Instant::now());
         s.chat(key, &chat);
-        assert_eq!(s.lock()[&key].variant, Some("cover"));
+        assert_eq!(s.lock().visits[&key].variant, Some("cover"));
     }
 
     /// **A quiet visit closes; the next request opens another.** A request with

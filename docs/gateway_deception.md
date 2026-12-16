@@ -235,8 +235,21 @@ visit id (its client key and when the visit began):
 | `chat` | a turn with the assistant (§10): its variant and number, the agent's message, the assistant's answer, and the model's time |
 | `close` | the visit's features and its reading (§9); for a visit that talked to the assistant, its variant, its turns, and the requests after the last |
 
-A visit closes after thirty minutes with no request, or at 2,000 requests; at
-most 10,000 are open at once, the longest-quiet closed first.
+A visit closes after thirty minutes with no request, two hours after it opened
+however busy, or at 2,000 requests; the next request opens another. Its `close`
+line says which (`ended`: `idle`, `longest`, `full`), or `crowded` when it made
+room, or `restart`.
+
+**Memory is bounded.** A request's line is written whole; the visit holds only
+what its features need — its payload as a digest, its path and a login's
+username and password cut to 256 characters — and at most 500 links served. At
+most 2,000 visits are open, and 100,000 requests held across them; past either,
+the quietest visit is closed to make room.
+
+**A restart closes what it cut off.** keep stops the gateway by killing it, so
+no visit closes on the way down. At start, the gateway reads back the two
+newest day files and closes every visit opened before that start that has no
+`close` line, from its own `hit` and `chat` lines (`ended: restart`).
 
 ## 9. Script, person or agent
 
