@@ -168,6 +168,19 @@ pub async fn origin_tip(agents: &Agents, repo: &str) -> Option<String> {
     }
 }
 
+/// What a caller is told of deploy `job` of `service` to `host`, started and at
+/// `phase`: the command its build runs, as [`build_job`] makes it.
+pub fn started(job: &JobHandle, service: &'static str, host: &str, phase: &str) -> String {
+    let build = build_job(service);
+    format!(
+        "Started {job}: {service} to {host}, building origin/main with `{} {}` — {phase}. When \
+         it has built, keep on {host} tries it: proven once it serves, or rolled back.\n{}",
+        build.program,
+        build.args.join(" "),
+        next_steps(job)
+    )
+}
+
 /// What a caller asking for a deploy already under way is told.
 pub fn already(job: &JobHandle, service: &str, host: &str, tip: &str) -> String {
     let short = tip.get(..9).unwrap_or(tip);
@@ -304,14 +317,7 @@ pub async fn run(call: &OpsCall, args: &Value) -> Answer {
     let h = Handle::new(node, &view.id);
     tracing::info!(deploy = %h, host, service, "deploy: building");
     let job = JobHandle::Deploy(h.clone());
-    Answer::ok(format!(
-        "Started {job}: {service} to {host}, building origin/main with `cargo build --release -p \
-         {}` — {}. When it has built, keep on {host} tries it: proven once it serves, or \
-         rolled back.\n{}",
-        package_of(service),
-        phase(&view.phase, node),
-        next_steps(&job)
-    ))
+    Answer::ok(started(&job, service, &host, &phase(&view.phase, node)))
 }
 
 pub async fn call(ctx: &Ctx, args: &Value) -> Answer {
@@ -395,6 +401,21 @@ mod tests {
         );
         assert_eq!(job.stage.as_deref(), Some("zenj/target/release/zenj.exe"));
         assert_eq!(job.deploy.as_deref(), Some("zenj"));
+        // The answer names the command the build runs, its workspace included.
+        let said = started(
+            &JobHandle::Deploy(Handle::new(0xab, "Xe")),
+            "zenj",
+            "BlackWorld",
+            "fetching origin",
+        );
+        assert!(
+            said.starts_with(
+                "Started deploy:00000000000000ab:Xe: zenj to BlackWorld, building origin/main \
+                 with `cargo build --release --manifest-path zenj/Cargo.toml -p zenj` — fetching \
+                 origin."
+            ),
+            "{said}"
+        );
         let mut command = vec![job.program.clone()];
         command.extend(job.args);
         assert_eq!(built_service(&command), Some("zenj"));
