@@ -1,12 +1,26 @@
 //! Paths no site of the estate serves and every scanner asks for: a request for
 //! one is a scan, answered as missing and its client banned.
 //!
-//! The estate serves no PHP, ASP, JSP or CGI, keeps no dotfiles on the web,
-//! and runs none of the admin consoles scanners look for, so none of these is
-//! ever a visitor's mistake.
+//! The estate serves no PHP, ASP, JSP or CGI, keeps no dotfiles, secrets or
+//! build files on the web, and runs none of the CMSes, admin consoles or VPN
+//! appliances scanners look for, so none of these is ever a visitor's mistake.
+//! The lists are what the gateway's own access log showed scanners asking for
+//! (`web/logs/access-*.log`, 2026-12-15 and 16), the paths a banned scanner went
+//! on to ask for included.
+//!
+//! **The path is read as a router would read it**: decoded once and twice,
+//! lowercased, its repeated slashes collapsed — scanners spell `/.env` as
+//! `/%2eenv` and `/%2f%2eenv` to step past a match on the raw path.
+//!
+//! Generic words a site may one day serve — `/admin`, `/api`, `/assets`,
+//! `/blog`, `/docs`, `/login` — are never here: Battle Cities serves `/api/v1/…`
+//! and Yen Bots `/_admin`, and a trap that bans a visitor is worse than none.
 
-/// Prefixes only a scanner asks for, compared lowercased.
-const PREFIXES: [&str; 26] = [
+use super::hygiene::percent_decode;
+
+/// Prefixes only a scanner asks for, at the root.
+const PREFIXES: &[&str] = &[
+    // Dotfiles and secrets.
     "/.env",
     "/.git",
     "/.svn",
@@ -16,32 +30,140 @@ const PREFIXES: [&str; 26] = [
     "/.ds_store",
     "/.htaccess",
     "/.htpasswd",
-    "/wp-admin",
-    "/wp-login",
-    "/wp-content",
-    "/wp-includes",
+    "/.vscode/",
+    "/.idea/",
+    "/.npmrc",
+    "/.dockerenv",
+    "/.tmb",
+    "/.trash",
+    "/.bod/",
+    "/id_rsa",
+    "/sendgrid.env",
+    "/sftp-config.json",
+    // Build and deploy files.
+    "/dockerfile",
+    "/docker-compose",
+    "/package.json",
+    "/package-lock.json",
+    "/composer.json",
+    "/composer.lock",
+    "/next.config.",
+    "/app.py",
+    "/application.log",
+    "/web-inf",
+    "/meta-inf",
+    "/backup",
+    // WordPress and its fingerprints.
+    "/wp-",
+    "/wp/",
+    "/wordpress",
     "/xmlrpc",
+    "/license.txt",
+    "/readme.html",
+    // PHP tooling, frameworks, other CMSes, web shells and file managers.
     "/phpmyadmin",
     "/pma/",
+    "/phpinfo",
+    "/vendor/",
+    "/laravel",
+    "/storage/framework",
+    "/_ignition",
+    "/administrator",
+    "/components/com_",
+    "/templates/beez",
+    "/admin/controller",
+    "/apps/admin/",
+    "/alfa_data",
+    "/tinyfilemanager",
+    "/elfinder",
     "/cgi-bin/",
-    "/vendor/phpunit",
+    // Admin consoles and application servers.
     "/server-status",
     "/actuator",
+    "/manager/",
+    "/jmx-console",
+    "/solr/",
+    "/geoserver",
     "/boaform",
     "/hnap1",
+    "/api/v1/auto_login",
+    // Mail, VPN and remote-access appliances.
     "/owa/",
     "/autodiscover/",
-    "/manager/html",
-    "/_ignition",
+    "/_layouts/",
+    "/remote/fgt_lang",
+    "/remote/login",
+    "/remote/logincheck",
+    "/sslvpn",
+    "/ssl-vpn",
+    "/sonicui",
+    "/vpn/",
+    "/logon/logonpoint",
+    "/global-protect",
+    "/dana-na",
+    "/php/",
+    "/mifs/",
+    "/rdweb",
+    "/wsman",
+    "/webui/",
+    "/webconsole",
+    "/webclient/",
+    "/portal/webclient",
+    "/showlogin",
+    "/secure/dashboard",
+    "/mftp",
 ];
 
+/// Whole paths only a scanner asks for.
+const EXACT: &[&str] = &["/wp", "/bk"];
+
+/// Segments that mark a scan wherever they stand — `/backend/.env`,
+/// `/app/.git/config` — outside the API prefixes, whose paths may name a
+/// repository's own files.
+const ANYWHERE: &[&str] = &[
+    "/.env",
+    "/.git/",
+    "/.git-credentials",
+    "/.aws/",
+    "/.ssh/",
+    "/.svn/",
+    "/wp-admin",
+    "/wp-content",
+    "/wp-includes",
+    "/wp-json",
+    "/phpunit",
+    "/alfa_data",
+];
+
+/// API prefixes whose paths can carry a repository's file names.
+const API: &[&str] = &["/v1/", "/ws/"];
+
 /// File types the estate never serves.
-const EXTENSIONS: [&str; 6] = [".php", ".asp", ".aspx", ".jsp", ".cgi", ".pl"];
+const EXTENSIONS: &[&str] = &[
+    ".php", ".asp", ".aspx", ".jsp", ".jspa", ".action", ".cgi", ".pl", ".sql", ".bak", ".swp",
+];
+
+/// `path` as a router reads it: decoded twice, lowercased, its runs of slashes
+/// collapsed to one.
+fn normal(path: &str) -> String {
+    let decoded = percent_decode(&percent_decode(path)).to_ascii_lowercase();
+    let mut out = String::with_capacity(decoded.len());
+    for c in decoded.chars() {
+        if c == '/' && out.ends_with('/') {
+            continue;
+        }
+        out.push(c);
+    }
+    out
+}
 
 /// Whether `path` is one only a scanner asks for.
 pub fn is_honeypot(path: &str) -> bool {
-    let p = path.to_ascii_lowercase();
-    PREFIXES.iter().any(|pre| p.starts_with(pre)) || EXTENSIONS.iter().any(|ext| p.ends_with(ext))
+    let p = normal(path);
+    PREFIXES.iter().any(|pre| p.starts_with(pre))
+        || EXACT.iter().any(|e| p == *e)
+        || EXTENSIONS.iter().any(|ext| p.ends_with(ext))
+        || (!API.iter().any(|a| p.starts_with(a)) && ANYWHERE.iter().any(|s| p.contains(s)))
 }
 
 #[cfg(test)]
@@ -66,11 +188,95 @@ mod tests {
         }
     }
 
+    /// **What scanners asked the gateway for, 2026-12-15 and 16**: the paths
+    /// that answered 404 without a ban, and those banned scanners went on to.
+    #[test]
+    fn the_paths_scanners_asked_this_gateway_for_are_honeypots() {
+        for p in [
+            // Got a free 404 before these lists.
+            "/wp-json/gravitysmtp/v1/tests/mock-data",
+            "/api/v1/auto_login",
+            "/apps/admin/view/default/images/logo.png",
+            "/license.txt",
+            "/wordpress",
+            "/wp",
+            "/backup",
+            "/bk",
+            // Banned scanners' further asks.
+            "/sendgrid.env",
+            "/.git-credentials",
+            "/Dockerfile",
+            "/docker-compose.yml",
+            "/WEB-INF",
+            "/next.config.mjs",
+            "/package.json",
+            "/app.py",
+            "/application.log",
+            "/phpinfo.php",
+            "/ALFA_DATA/alfacgiapi/",
+            "/tinyfilemanager/",
+            "/.tmb/",
+            "/.trash7309/",
+            "/.bod/.ll/",
+            "/components/com_newsfeeds/models/",
+            "/templates/beez5/",
+            "/admin/controller/extension/extension/",
+            "/wordpress/wp-content/uploads/",
+            "/remote/login",
+            "/remote/fgt_lang",
+            "/sonicui/7/login/",
+            "/sslvpn/Login/Login",
+            "/vpn/index.html",
+            "/logon/LogonPoint/tmindex.html",
+            "/php/ztp_gate.php/.js.map",
+            "/mifs/login.jsp",
+            "/rdweb",
+            "/wsman",
+            "/webui/",
+            "/webconsole",
+            "/webclient/Login.xhtml",
+            "/portal/webclient/index.html",
+            "/showLogin.cc",
+            "/secure/Dashboard.jspa",
+            "/_layouts/15/error.aspx",
+            "/mftp",
+            "/manager/html",
+            "/storage/framework/views/core.php",
+            // Wherever they stand.
+            "/backend/.env",
+            "/app/.git/config",
+            "/a/x/.env.local",
+            "/themes/x/wp-content/plugins/y/",
+        ] {
+            assert!(is_honeypot(p), "{p}");
+        }
+    }
+
+    /// **An encoded path is read as a router reads it**: `/%2eenv` is `/.env`,
+    /// decoded once or twice, and a doubled slash is one.
+    #[test]
+    fn an_encoded_or_doubled_path_is_read_as_routed() {
+        for p in [
+            "/%2eenv",
+            "/%2Eenv",
+            "/%252eenv",
+            "/%2egit",
+            "/%2f%2eenv",
+            "/%2f%2eaws%2fcredentials",
+            "/%2fbackend%2f%2eenv",
+            "//.git/config",
+            "/%77p-login.php",
+        ] {
+            assert!(is_honeypot(p), "{p}");
+        }
+    }
+
     #[test]
     fn the_estates_own_paths_are_not() {
         for p in [
             "/",
             "/papers/one-card-v2",
+            "/blog",
             "/mcp",
             "/auth/login",
             "/oauth/token",
@@ -78,9 +284,34 @@ mod tests {
             "/v1/cluster/zend",
             "/.well-known/acme-challenge/abc",
             "/.well-known/oauth-authorization-server",
+            "/.well-known/security.txt",
+            "/robots.txt",
+            "/sitemap.xml",
+            "/favicon.ico",
             "/assets/app.js",
             "/environment",
             "/github/repos",
+            // Battle Cities' API and download.
+            "/api/v1/me",
+            "/api/v1/openapi.json",
+            "/battle-cities.exe",
+            // Yen Bots' platform and apps.
+            "/_admin",
+            "/_design/x.css",
+            "/a/notes/index.html",
+            "/hooks/notes/daily",
+            // The consoles' API, whose paths may name a repository's files.
+            "/v1/files/candle/.github/workflows/ci.yml",
+            "/v1/repo/candle/.git/HEAD",
+            "/ws/logs",
+            // Words a scanner tries that a site may serve.
+            "/admin",
+            "/api",
+            "/contact",
+            "/about",
+            "/home",
+            "/main",
+            "/docs",
         ] {
             assert!(!is_honeypot(p), "{p}");
         }
