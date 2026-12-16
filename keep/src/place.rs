@@ -108,6 +108,64 @@ pub fn discard_previous(stable: &Path) -> io::Result<()> {
     })
 }
 
+/// Where a rolled-back trial's file waits, out of the stable path, until its
+/// image lets it go ([`swap_back`]).
+pub fn failed_of(stable: &Path) -> PathBuf {
+    beside(stable, ".failed")
+}
+
+/// [`restore`] for a service whose trial another process may still be running
+/// or about to start (`launched`): renames only, which Windows allows of a
+/// running image. The trial's file is moved to [`failed_of`] and the
+/// set-aside file back onto the stable path — none, for a first trial, leaves
+/// no stable file. The failed file is removed once it can be
+/// ([`discard_failed`]).
+pub fn swap_back(stable: &Path) -> io::Result<()> {
+    let failed = failed_of(stable);
+    retrying(|| match fs::remove_file(&failed) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    })?;
+    if stable.exists() {
+        retrying(|| fs::rename(stable, &failed))?;
+    }
+    let previous = previous_of(stable);
+    if previous.exists() {
+        retrying(|| fs::rename(&previous, stable))?;
+    }
+    Ok(())
+}
+
+/// Remove the file a [`swap_back`] moved aside; its image has exited, though it
+/// may stay locked a moment.
+pub fn discard_failed(stable: &Path) -> io::Result<()> {
+    let failed = failed_of(stable);
+    retrying(|| match fs::remove_file(&failed) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    })
+}
+
+/// An accept of a service whose old image was running when the new bytes were
+/// installed (`launched`): the set-aside file becomes [`last_of`], for a
+/// rollback by hand, and no [`previous_of`] is left to read as a trial cut
+/// short.
+pub fn keep_previous_as_last(stable: &Path) -> io::Result<()> {
+    let previous = previous_of(stable);
+    if !previous.exists() {
+        return Ok(());
+    }
+    let last = last_of(stable);
+    retrying(|| match fs::remove_file(&last) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    })?;
+    retrying(|| fs::rename(&previous, &last))
+}
+
 /// `op`, again until it succeeds or [`UNLOCK`] passes.
 fn retrying(mut op: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     let deadline = Instant::now() + UNLOCK;
@@ -208,6 +266,60 @@ mod tests {
         accept(&staged, &fresh).unwrap();
         assert_eq!(fs::read(&fresh).unwrap(), b"new");
         assert!(!last_of(&fresh).exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// **A trial swapped back puts the previous file on the stable path** and
+    /// the trial's beside it until it is discarded; nothing is left set aside.
+    #[test]
+    fn a_swapped_back_trial_leaves_the_previous_file_and_its_own_aside() {
+        let dir = scratch();
+        let staged = dir.join("staged.exe");
+        let stable = dir.join("svc.exe");
+        fs::write(&staged, b"new").unwrap();
+        fs::write(&stable, b"old").unwrap();
+        fs::write(failed_of(&stable), b"an older failure").unwrap();
+
+        set_aside(&stable).unwrap();
+        install(&staged, &stable).unwrap();
+        swap_back(&stable).unwrap();
+
+        assert_eq!(fs::read(&stable).unwrap(), b"old");
+        assert_eq!(fs::read(failed_of(&stable)).unwrap(), b"new");
+        assert!(!previous_of(&stable).exists());
+        discard_failed(&stable).unwrap();
+        assert!(!failed_of(&stable).exists());
+
+        // A first trial swapped back leaves no stable file.
+        let fresh = dir.join("fresh.exe");
+        set_aside(&fresh).unwrap();
+        install(&staged, &fresh).unwrap();
+        swap_back(&fresh).unwrap();
+        assert!(!fresh.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// **An accept over a running image keeps what it replaced as the last**,
+    /// replacing an older last, and leaves nothing set aside.
+    #[test]
+    fn an_accept_over_a_running_image_keeps_the_previous_as_last() {
+        let dir = scratch();
+        let staged = dir.join("staged.exe");
+        let stable = dir.join("svc.exe");
+        fs::write(&staged, b"new").unwrap();
+        fs::write(&stable, b"old").unwrap();
+        fs::write(last_of(&stable), b"older").unwrap();
+
+        set_aside(&stable).unwrap();
+        install(&staged, &stable).unwrap();
+        keep_previous_as_last(&stable).unwrap();
+
+        assert_eq!(fs::read(&stable).unwrap(), b"new");
+        assert_eq!(fs::read(last_of(&stable)).unwrap(), b"old");
+        assert!(!previous_of(&stable).exists());
+        // Nothing set aside: nothing to keep.
+        keep_previous_as_last(&stable).unwrap();
+        assert_eq!(fs::read(last_of(&stable)).unwrap(), b"old");
         let _ = fs::remove_dir_all(&dir);
     }
 

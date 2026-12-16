@@ -41,7 +41,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::board::BOARD;
-use crate::{begin, find, service_request, switch, target, Action, Answer, Hand, Slot};
+use crate::procs::find;
+use crate::{begin, service_request, switch, target, Action, Answer, Hand, Slot};
 
 pub const STATE: &str = "/v1/keep/state";
 pub const TRIAL: &str = "/v1/keep/trial";

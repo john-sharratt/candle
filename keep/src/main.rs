@@ -20,6 +20,13 @@
 //! build that cannot prove itself inside the trial's ten minutes, such as a
 //! first start on a fresh substrate.
 //!
+//! A service whose config names `launched_by` is started by that process,
+//! never by keep — `zenj`, which must run in the console session keep cannot
+//! launch into (`docs/zenj.md` §3.2). keep owns its stable file and its trials
+//! all the same: it swaps the file, stops the process for its launcher to start
+//! the trial, and reads the proof from the stderr file the launcher writes
+//! (`launched`). It refuses to hold one down; that is the launcher's.
+//!
 //! A switch, an accept, a restart or a stop by hand is refused while it would
 //! take down the only member serving an app (`guard`), for a service whose
 //! config names its `status` address.
@@ -60,20 +67,23 @@ use cluster::reserve::{machine as reservation, Reservation};
 use cluster::upgrade::artifacts::RunProbe;
 use cluster::upgrade::switch::SWITCH_ADDR;
 use hyper::StatusCode;
-use place::{accept, previous_of, restore, same_file};
+use launched::{accept_launched, switch_launched, LAUNCH_WAIT};
+use place::{accept, discard_failed, previous_of, restore, same_file, swap_back};
+use procs::{alive, find, kill_pid, ByName};
 use serde::Deserialize;
-use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use trial::{spawn_detached, switch_to, Ended, Running};
 
 mod board;
 mod graceful;
 mod guard;
 mod hold;
+mod launched;
 #[cfg(windows)]
 mod owner_access;
 mod park;
 mod place;
 mod presence;
+mod procs;
 mod remote;
 mod trial;
 
@@ -101,6 +111,11 @@ struct ServiceCfg {
     /// `docs/build_agent.md` §5). Absent for a service that runs none.
     #[serde(default)]
     agent: Option<String>,
+    /// The process that starts this service, when keep does not (`launched`):
+    /// keep owns its stable file and its trials, finds it by name, and never
+    /// starts it. Absent for a service keep starts itself.
+    #[serde(default)]
+    launched_by: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -131,6 +146,8 @@ struct Service {
     /// (`graceful`): the host's own port, which [`ServiceCfg::status`] names,
     /// or [`ServiceCfg::agent`] — a build agent runs in a host, on its port.
     stop_at: Option<String>,
+    /// See [`ServiceCfg::launched_by`].
+    launched_by: Option<String>,
 }
 
 struct Slot {
@@ -293,6 +310,7 @@ fn prepare(state: &Path, cfg: ServiceCfg) -> anyhow::Result<Service> {
         cwd,
         stop_at: cfg.status.or_else(|| cfg.agent.clone()),
         agent: cfg.agent,
+        launched_by: cfg.launched_by,
     })
 }
 
@@ -354,8 +372,20 @@ fn supervise(svc: Service, rx: Receiver<Req>) {
     }
 }
 
-/// Stop the service and leave it stopped.
+/// Stop the service and leave it stopped. A launched service is its
+/// launcher's to hold down, and is refused.
 fn hold(svc: &Service, live: Option<Live>, forced: bool, reply: Sender<Answer>) -> Option<Live> {
+    if let Some(launcher) = &svc.launched_by {
+        let _ = reply.send(Answer {
+            status: 409,
+            reason: "Conflict",
+            body: format!(
+                "refused: {} is started by {launcher}, which would start it again; stop it there\n",
+                svc.name
+            ),
+        });
+        return live;
+    }
     hold::before_stop(&svc.name, svc.agent.as_deref(), forced);
     if let Some(mut live) = live {
         stop(svc, &mut live);
@@ -405,6 +435,22 @@ fn roll_back_interrupted_trial(svc: &Service) {
         "keep: {}: a trial was interrupted before it proved itself; rolling it back",
         svc.name
     );
+    if svc.launched_by.is_some() {
+        // Renames first, so what its launcher starts next is the previous file.
+        if let Err(e) = swap_back(&svc.stable) {
+            eprintln!(
+                "keep: {}: the previous stable file was not put back: {e}",
+                svc.name
+            );
+        }
+        if let Some(found) = find(&svc.file) {
+            launched::stop(&ByName(&svc.file), found.pid);
+        }
+        if let Err(e) = discard_failed(&svc.stable) {
+            eprintln!("keep: {}: the trial's file was not removed: {e}", svc.name);
+        }
+        return;
+    }
     if let Some(found) = find(&svc.file) {
         stop(svc, &mut Live::Adopted(found.pid));
     }
@@ -419,6 +465,22 @@ fn roll_back_interrupted_trial(svc: &Service) {
 /// Stop the service and start its stable file again. Answers once the new
 /// process has started; it is not a trial, so nothing waits on its proof line.
 fn restart(svc: &Service, live: Option<Live>, forced: bool, reply: Sender<Answer>) -> Option<Live> {
+    if let Some(launcher) = &svc.launched_by {
+        let body = match find(&svc.file) {
+            Some(found) => {
+                launched::stop(&ByName(&svc.file), found.pid);
+                format!("restarted: stopped, for {launcher} to start again\n")
+            }
+            None => format!("not running: {launcher} starts it\n"),
+        };
+        eprintln!("keep: {} {}", svc.name, body.trim());
+        let _ = reply.send(Answer {
+            status: 200,
+            reason: "OK",
+            body,
+        });
+        return ensure(svc);
+    }
     hold::before_stop(&svc.name, svc.agent.as_deref(), forced);
     if let Some(mut live) = live {
         stop(svc, &mut live);
@@ -450,6 +512,23 @@ fn accept_build(
     forced: bool,
     reply: Sender<Answer>,
 ) -> Option<Live> {
+    if let Some(launcher) = &svc.launched_by {
+        let answer = match accept_launched(path, &svc.stable, &ByName(&svc.file)) {
+            Ok(()) => Answer {
+                status: 200,
+                reason: "OK",
+                body: format!("accepted; {launcher} starts it\n"),
+            },
+            Err(e) => Answer {
+                status: 409,
+                reason: "Conflict",
+                body: format!("not accepted: {e}\n"),
+            },
+        };
+        eprintln!("keep: {} {}", svc.name, answer.body.trim());
+        let _ = reply.send(answer);
+        return ensure(svc);
+    }
     hold::before_stop(&svc.name, svc.agent.as_deref(), forced);
     if let Some(mut live) = live {
         stop(svc, &mut live);
@@ -490,6 +569,33 @@ fn apply(
     forced: bool,
     reply: Sender<Answer>,
 ) -> Option<Live> {
+    if let Some(launcher) = &svc.launched_by {
+        let ended = switch_launched(
+            path,
+            &svc.stable,
+            &svc.trial_log,
+            launcher,
+            &ByName(&svc.file),
+            TRIAL,
+            LAUNCH_WAIT,
+            &|| BOARD.cancelled(&svc.name),
+        );
+        let answer = match ended {
+            Ended::Proven => Answer {
+                status: 200,
+                reason: "OK",
+                body: "proven\n".to_string(),
+            },
+            Ended::RolledBack(why) => Answer {
+                status: 409,
+                reason: "Conflict",
+                body: format!("rolled back\n{why}\n"),
+            },
+        };
+        eprintln!("keep: {} {}", svc.name, answer.body.trim());
+        let _ = reply.send(answer);
+        return ensure(svc);
+    }
     // A cluster install's handoff is forced: the installing process held its
     // builds before it took its leases, and lets go by exiting.
     hold::before_stop(&svc.name, svc.agent.as_deref(), forced);
@@ -546,6 +652,13 @@ fn apply(
 }
 
 fn restart_if_gone(svc: &Service, live: Option<Live>) -> Option<Live> {
+    // Its launcher starts it again: keep only looks for it.
+    if svc.launched_by.is_some() {
+        return match live {
+            Some(Live::Adopted(pid)) if alive(pid) => Some(Live::Adopted(pid)),
+            _ => ensure(svc),
+        };
+    }
     match live {
         Some(Live::Adopted(pid)) if alive(pid) => Some(Live::Adopted(pid)),
         Some(Live::Child(mut child)) => match child.try_wait() {
@@ -574,6 +687,11 @@ fn restart_if_gone(svc: &Service, live: Option<Live>) -> Option<Live> {
 }
 
 fn ensure(svc: &Service) -> Option<Live> {
+    // Found, never started: its launcher starts it, and is looked for again
+    // each second while it does not.
+    if svc.launched_by.is_some() {
+        return find(&svc.file).map(|found| Live::Adopted(found.pid));
+    }
     if let Some(found) = find(&svc.file) {
         eprintln!("keep: {} is already running as pid {}", svc.name, found.pid);
         return Some(Live::Adopted(found.pid));
@@ -618,49 +736,6 @@ fn stop(svc: &Service, live: &mut Live) {
     }
     // The listener is released with the process. A moment, so the trial can bind.
     thread::sleep(Duration::from_secs(1));
-}
-
-/// A running instance of the service, found by its file name.
-struct Found {
-    pid: u32,
-}
-
-fn find(exe_name: &str) -> Option<Found> {
-    let mut sys = System::new();
-    sys.refresh_processes_specifics(
-        ProcessesToUpdate::All,
-        ProcessRefreshKind::new().with_exe(UpdateKind::Always),
-    );
-    for proc in sys.processes().values() {
-        let Some(exe) = proc.exe().map(PathBuf::from) else {
-            continue;
-        };
-        let Some(name) = exe.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        if name.eq_ignore_ascii_case(exe_name) {
-            return Some(Found {
-                pid: proc.pid().as_u32(),
-            });
-        }
-    }
-    None
-}
-
-fn alive(pid: u32) -> bool {
-    let mut sys = System::new();
-    let pid = Pid::from_u32(pid);
-    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), ProcessRefreshKind::new());
-    sys.process(pid).is_some()
-}
-
-fn kill_pid(pid: u32) {
-    let mut sys = System::new();
-    let pid = Pid::from_u32(pid);
-    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), ProcessRefreshKind::new());
-    if let Some(proc) = sys.process(pid) {
-        proc.kill();
-    }
 }
 
 fn handle(mut stream: TcpStream, slots: &[Slot]) {
@@ -1083,12 +1158,13 @@ mod tests {
         Target::parse(&cluster.url, Some(&cluster.name)).expect("the URLs dial");
         assert_eq!(cluster.name, "tokera.com");
         assert_eq!(cluster.host, "blackworld");
-        assert_eq!(cfg.services.len(), 4);
+        assert_eq!(cfg.services.len(), 5);
         for (at, exe) in [
             "web.exe",
             "motherd.exe",
             "mcp.exe",
             "battle-cities-server.exe",
+            "zenj.exe",
         ]
         .into_iter()
         .enumerate()
@@ -1096,6 +1172,10 @@ mod tests {
             assert_eq!(cfg.services[at].stable, PathBuf::from(STABLE_DIR).join(exe));
         }
         assert_eq!(cfg.services[3].name, "battlecities");
+        // zenj is started by its launcher in the console session, never by keep.
+        assert_eq!(cfg.services[4].name, "zenj");
+        assert_eq!(cfg.services[4].launched_by.as_deref(), Some("zenj-watch"));
+        assert!(cfg.services[..4].iter().all(|s| s.launched_by.is_none()));
         assert!(cfg.services[3].args.windows(2).any(|w| w
             == [
                 "--cluster-url",

@@ -133,7 +133,7 @@ maintenance jobs at `GET /v1/cluster/command/jobs`.
 `service_deploy {service, host?}`:
 
 1. Refuse what keep would refuse: the service is one keep runs (`motherd`,
-   `web`, `mcp`, `yenbot`, `battlecities`; `SERVICES` in
+   `web`, `mcp`, `yenbot`, `battlecities`, `zenj`; `SERVICES` in
    `zend/src/mcp/tools/service/mod.rs`), and the machine has an agent. With no `host`, the machine is
    the one of those with an agent that the machine table most prefers to build
    on (`host/machines.yaml`'s `builds`: BlackWorld). That is where a `motherd`
@@ -145,6 +145,9 @@ maintenance jobs at `GET /v1/cluster/command/jobs`.
    (`zend/src/mcp/tools/service/guard.rs`).
 3. Start `cargo build --release -p <service>` on that machine's agent, on
    `main`, staging `target/release/<service>.exe`; answer the deploy's handle.
+   `zenj` is its own workspace (`docs/zenj.md` §3.2): `cargo build --release
+   --manifest-path zenj/Cargo.toml -p zenj`, staging `zenj/target/release/zenj.exe`,
+   and keep tries it through the launcher that starts it in the console session.
    A `motherd` is built with the connector it releases (`-p motherd -p mcp`),
    and a build queued ahead of it on the same agent stages that connector, so
    the trial's daemon follows it and offers it to the members that install

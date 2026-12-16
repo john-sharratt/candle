@@ -15,7 +15,9 @@ use host::machines::machines;
 use serde_json::{json, Value};
 
 use super::pending::{self, Ask};
-use super::{guard, keep, keep_build, package_of, repo_of, service_of, KEEP_STATE, SERVICES};
+use super::{
+    guard, keep, keep_build, manifest_of, package_of, repo_of, service_of, KEEP_STATE, SERVICES,
+};
 use crate::mcp::ops;
 use crate::mcp::ops_tools::OpsCall;
 use crate::mcp::tools::job::JobHandle;
@@ -57,7 +59,9 @@ pub fn definition() -> Value {
             origin/main is built: merge and push first. `motherd` is the daemon — models, Zen, npcd; \
             trying it stops every app on that machine for the trial. `web` is the gateway; `mcp` is the \
             connector; `yenbot` is Yen Bots and `battlecities` the Battle Cities game server, each \
-            built from its own repository. One machine per call; \
+            built from its own repository; `zenj` is ZenJ, built from its own workspace in candle's \
+            (`zenj/Cargo.toml`) and started in the console session by its launcher, which keep's \
+            trial stops it for — refused while rekordbox is open. One machine per call; \
             leave out `host` and it goes to the machine the cluster builds on first (BlackWorld), \
             which is where a motherd deploy belongs: the new motherd joins the cluster as a \
             candidate and the other members take it once it is certified, so they never build it \
@@ -70,7 +74,7 @@ pub fn definition() -> Value {
             "type": "object",
             "properties": {
                 "host": {"type": "string", "minLength": 1, "maxLength": 32, "description": "The machine to deploy to, by name, as `cluster_status` and `service_status` name it: `BlackWorld`, `WhiteWorld`. Left out: the machine the cluster builds on first (`host/machines.yaml`'s `builds`)."},
-                "service": {"type": "string", "enum": SERVICES, "description": "`motherd` (the daemon), `web` (the gateway), `mcp` (the connector), `yenbot` (Yen Bots) or `battlecities` (the Battle Cities game server)."}
+                "service": {"type": "string", "enum": SERVICES, "description": "`motherd` (the daemon), `web` (the gateway), `mcp` (the connector), `yenbot` (Yen Bots), `battlecities` (the Battle Cities game server) or `zenj` (ZenJ, on the machine its decks are cabled to)."}
             },
             "required": ["service"],
             "additionalProperties": false
@@ -83,9 +87,18 @@ pub fn definition() -> Value {
 /// connector [`connector_job`] stages is the daemon's build.
 pub fn build_job(service: &'static str) -> RunJob {
     let package = package_of(service);
-    let mut args: Vec<String> = ["build", "--release", "-p", package]
-        .map(str::to_string)
-        .to_vec();
+    let mut args: Vec<String> = vec!["build".into(), "--release".into()];
+    // A service in a workspace of its own is built and staged from it.
+    let target = match manifest_of(service) {
+        Some(manifest) => {
+            args.extend(["--manifest-path".to_string(), manifest.to_string()]);
+            manifest
+                .rsplit_once('/')
+                .map_or_else(|| "target".to_string(), |(dir, _)| format!("{dir}/target"))
+        }
+        None => "target".to_string(),
+    };
+    args.extend(["-p".to_string(), package.to_string()]);
     if service == DAEMON {
         args.extend(["-p", CONNECTOR].map(str::to_string));
     }
@@ -96,7 +109,7 @@ pub fn build_job(service: &'static str) -> RunJob {
         program: "cargo".to_string(),
         args,
         timeout_secs: BUILD_TIMEOUT_S,
-        stage: Some(format!("target/release/{package}.exe")),
+        stage: Some(format!("{target}/release/{package}.exe")),
         deploy: Some(service.to_string()),
     }
 }
@@ -362,6 +375,31 @@ mod tests {
         assert_eq!(built_service(&command), Some("battlecities"));
     }
 
+    /// **ZenJ is built from its own workspace in candle's repository**, and
+    /// staged from that workspace's target: the file keep's `zenj` service is
+    /// installed from.
+    #[test]
+    fn zenj_is_built_from_its_own_workspace() {
+        let job = build_job("zenj");
+        assert_eq!((job.repo.as_str(), job.branch.as_str()), ("candle", "main"));
+        assert_eq!(
+            job.args,
+            [
+                "build",
+                "--release",
+                "--manifest-path",
+                "zenj/Cargo.toml",
+                "-p",
+                "zenj"
+            ]
+        );
+        assert_eq!(job.stage.as_deref(), Some("zenj/target/release/zenj.exe"));
+        assert_eq!(job.deploy.as_deref(), Some("zenj"));
+        let mut command = vec![job.program.clone()];
+        command.extend(job.args);
+        assert_eq!(built_service(&command), Some("zenj"));
+    }
+
     /// **The daemon is built with its connector**, and the job ahead of it
     /// stages the connector from that same build without reading as a deploy.
     #[test]
@@ -443,7 +481,7 @@ mod tests {
         let d = definition();
         assert_eq!(
             d["inputSchema"]["properties"]["service"]["enum"],
-            json!(["motherd", "web", "mcp", "yenbot", "battlecities"])
+            json!(["motherd", "web", "mcp", "yenbot", "battlecities", "zenj"])
         );
         assert_eq!(d["inputSchema"]["required"], json!(["service"]));
         assert!(d["inputSchema"]["properties"]["host"].is_object());

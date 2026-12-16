@@ -74,3 +74,11 @@ services:
       - "--host"
       - "blackworld"
     cwd: D:/agent/battle-cities
+  # ZenJ (docs/zenj.md §3.2): keep owns its stable file and its trials, and
+  # never starts it — `zenj-watch`, the logon task in the console session,
+  # does, from this stable path, its stderr in keep/state/zenj.trial.log.
+  - name: zenj
+    stable: keep/stable/zenj.exe
+    args: ["--config", "zenj/zenj.yaml"]
+    cwd: D:/prog/candle
+    launched_by: zenj-watch

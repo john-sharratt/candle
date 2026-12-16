@@ -30,6 +30,7 @@
 //! | [`presence`] | The cluster socket, as the app `zenj` |
 //! | [`screens`] | The scenes and ZenJ's layer on every output |
 //! | [`config`] | The machine's file |
+//! | [`launcher`] | `zenj-watch`: keep's stable `zenj` run in the console session, and run again |
 //! | [`zen`] | Asking Zen, through the gateway, as the service `zenj` |
 
 pub mod ascent;
@@ -43,6 +44,7 @@ pub mod deck;
 pub mod events;
 pub mod hands;
 pub mod http;
+pub mod launcher;
 pub mod library;
 pub mod lights;
 pub mod link;

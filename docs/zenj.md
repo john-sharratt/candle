@@ -131,11 +131,35 @@ logged-in Windows desktop — the console session**. BlackWorld today is run as 
 
 So for the party BlackWorld runs a console session: John's account signed in at the machine, with
 automatic sign-in at boot, and no RDP connection during the set (an RDP connection would take the
-session from the console). The logon task — "at log on", interactive, from the repository's
-root — runs `zenj watch`, which runs `zenj` and starts it again whenever it stops. keep keeps
-supervising motherd and web in session 0 as today. Teaching keep to launch a service into the
-console session (`WTSQueryUserToken` + `CreateProcessAsUser`) is the cleaner end state and is not
-needed for New Year's Eve.
+session from the console). The logon task `zenj` — "at log on", interactive, from the repository's
+root — runs **`zenj-watch`**, the launcher, which runs keep's stable `zenj` and starts it again
+whenever it stops.
+
+**keep owns zenj's binary; the launcher starts it.** zenj is a keep service like the others —
+`keep/stable/zenj.exe`, its trials on keep's board, deployed with `service_deploy {service: zenj}`
+(`docs/jobs.md` §6) — except that keep never starts it: its config names it `launched_by` the
+launcher, so keep only finds it by name (`keep/src/launched.rs`).
+
+| Step | Who |
+|---|---|
+| Build `zenj` from origin/main (`cargo build --release --manifest-path zenj/Cargo.toml -p zenj`) and stage `zenj.exe` | the deploy's build agent |
+| Set the stable file aside, install the trial's bytes on the stable path, stop the running `zenj` | keep |
+| Start `zenj` again from the stable path — now the trial — its stderr written to `keep/state/zenj.trial.log` | `zenj-watch` |
+| Read that file for the proof line (`INFO serving`), the limit restarting at each syncing line as for every trial | keep |
+| Proven: let the set-aside file go. Otherwise: stop the trial and put the set-aside file back, for `zenj-watch` to start | keep |
+
+- **A swap while zenj runs.** The stable file is renamed aside, which Windows allows of a running
+  image, before the old process is stopped, so whatever `zenj-watch` starts next is the trial.
+- **The launcher is its own binary**, `zenj-watch.exe` from `zenj/target/release`, never the
+  stable file: a proven trial deletes the set-aside file, which Windows refuses while it is the
+  running launcher's image. It is built by hand with the rest of the workspace and changes rarely.
+- **No launcher, no trial.** A trial whose `zenj` no one starts again within a minute is rolled
+  back: the log-on task is not running.
+- **A stop is the launcher's.** keep restarts zenj (stopping it, for `zenj-watch` to start again)
+  but refuses to hold it down; `schtasks /end /tn zenj` and the zenj process are how it is stopped.
+- **Never during a set.** While rekordbox is open zenj's status says `refuse`, keep's guard, and
+  keep refuses every switch, accept, restart and stop until ten minutes after — a deploy of zenj
+  included.
 
 `zenj` is its own Cargo workspace (`zenj/Cargo.toml`, excluded from the repository's): its screens
 need wgpu 30, whose `web-sys` the wasm examples' pinned `=0.3.70` cannot meet. Its cluster crates
@@ -927,7 +951,7 @@ music.
 | A load cannot be confirmed (§6.2) | After the loader's tries its track is given up, never offered again, and another chosen |
 | The next is late (§7.3) | Given up for another, chosen from the shortlist at once, without asking Zen |
 | Zen does not answer in time | The shortlist's top entry is taken (§5.2) |
-| `zenj` crashes | `zenj watch` starts it again; rekordbox keeps playing the loaded track, and ZenJ picks the night up from what the reader sees |
+| `zenj` crashes | `zenj-watch` starts it again; rekordbox keeps playing the loaded track, and ZenJ picks the night up from what the reader sees |
 | rekordbox crashes | Opened again by Zen (`zenj_rekordbox`) or by hand; the crates live in TIDAL and the offline store, so nothing is lost |
 | motherd is busy or restarting | No effect: `zenj` needs Zen only for choices, and falls back to the shortlist. The lights' owner moves to another agent and the show goes on (§9) |
 

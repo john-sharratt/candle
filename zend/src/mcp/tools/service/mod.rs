@@ -37,7 +37,7 @@ pub mod pending;
 pub mod status;
 
 /// The services keep runs.
-pub const SERVICES: [&str; 5] = ["motherd", "web", "mcp", "yenbot", BATTLECITIES];
+pub const SERVICES: [&str; 6] = ["motherd", "web", "mcp", "yenbot", BATTLECITIES, ZENJ];
 
 /// What a deploy is said to build while neither its agent, which is
 /// restarting, nor keep's board, which has no trial of it yet, can name it.
@@ -45,6 +45,20 @@ pub const UNNAMED_SERVICE: &str = "its service";
 
 /// The Battle Cities game server (`docs/battlecities_app.md`).
 pub const BATTLECITIES: &str = "battlecities";
+
+/// ZenJ (`docs/zenj.md` §3.2): its own workspace inside candle's repository,
+/// tried by keep through the launcher that starts it in the console session.
+pub const ZENJ: &str = "zenj";
+
+/// The workspace manifest a service is built from, relative to its
+/// repository's root, when it is not the repository's own: zenj's screens need
+/// a `web-sys` the main workspace's pins cannot meet.
+pub fn manifest_of(service: &str) -> Option<&'static str> {
+    match service {
+        ZENJ => Some("zenj/Cargo.toml"),
+        _ => None,
+    }
+}
 
 /// The workspace repository each service is built from: the cluster's from
 /// candle, Yen Bots from its own (`docs/yenbot_app_host.md` §5.5), the game
@@ -97,8 +111,8 @@ pub fn service_of(text: &str) -> Result<&'static str, String> {
         .ok_or_else(|| {
             format!(
                 "`{text}` is not a service keep runs: `motherd` (the daemon), `web` (the gateway), \
-                 `mcp` (the connector), `yenbot` (Yen Bots) or `battlecities` (the Battle Cities \
-                 game server)"
+                 `mcp` (the connector), `yenbot` (Yen Bots), `battlecities` (the Battle Cities \
+                 game server) or `zenj` (ZenJ)"
             )
         })
 }
@@ -425,6 +439,17 @@ mod tests {
         assert!(service_of("zend")
             .unwrap_err()
             .contains("not a service keep runs"));
+        // ZenJ is built in candle's repository, from its own workspace.
+        assert_eq!(repo_of("zenj"), "candle");
+        assert_eq!(package_of("zenj"), "zenj");
+        assert_eq!(manifest_of("zenj"), Some("zenj/Cargo.toml"));
+        assert_eq!(manifest_of("web"), None);
+        assert_eq!(
+            built_service(&words(
+                "cargo build --release --manifest-path zenj/Cargo.toml -p zenj"
+            )),
+            Some("zenj")
+        );
     }
 
     /// **A deploy whose build job is gone is found on keep's board by its

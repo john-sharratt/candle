@@ -1,8 +1,10 @@
 # ZenJ on BlackWorld (docs/zenj.md): the machine the FLX4, the monitors and
 # the TV are cabled to. Started from the repository's root at John's logon,
-# in the console session:
+# in the console session, by the logon task's launcher running keep's stable
+# file (§3.2):
 #
-#   target\release\zenj.exe --config zenj/zenj.yaml
+#   zenj\target\release\zenj-watch.exe --exe keep/stable/zenj.exe
+#       --log keep/state/zenj.trial.log --config zenj/zenj.yaml
 
 # Where it listens: the gateway's `/v1/zenj` route names it as its upstream,
 # and keep's guard reads its status here.

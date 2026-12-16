@@ -1,9 +1,9 @@
-//! `zenj` — Zen as DJ (`docs/zenj.md`). Started at John's logon on
-//! BlackWorld, in the console session, from the repository's root:
+//! `zenj` — Zen as DJ (`docs/zenj.md`). Started on BlackWorld, in the console
+//! session, from the repository's root, by `zenj-watch` — the logon task's
+//! launcher, running keep's stable file (`docs/zenj.md` §3.2):
 //!
 //! | Command | |
 //! |---|---|
-//! | `zenj watch` | run `zenj` and start it again whenever it stops: what the logon task runs |
 //! | `zenj` | the night: reader, hands, conductor, brain, room, screens, tools |
 //! | `zenj login <account>` | sign in once: `spotify-john`, `spotify-yen`, `tidal` |
 //! | `zenj library sync` | taste → TIDAL → crates, ahead of the night |
@@ -30,7 +30,6 @@ use std::fs;
 use std::io::{self, BufRead, Write as _};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::process::Command as Process;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
@@ -142,8 +141,6 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Run `zenj` with the same config, and start it again whenever it stops.
-    Watch,
     /// Sign in once as an account: spotify-<person> or tidal.
     Login { account: String },
     #[command(subcommand)]
@@ -367,14 +364,13 @@ fn main() -> anyhow::Result<()> {
     // alone; a build or a rename says what Spotify answers on standard error
     // only, so a long build shows its waits.
     match args.command {
-        Some(Cmd::Watch) | Some(Cmd::Library(LibraryCmd::Playlists { .. })) => {}
+        Some(Cmd::Library(LibraryCmd::Playlists { .. })) => {}
         Some(Cmd::Library(LibraryCmd::Build { .. }))
         | Some(Cmd::Library(LibraryCmd::Refill { .. }))
         | Some(Cmd::Library(LibraryCmd::Rename { .. })) => to_stderr(),
         _ => logging(&config.state),
     }
     match args.command {
-        Some(Cmd::Watch) => watch(&args.config),
         None => night(config),
         Some(Cmd::Login { account }) => runtime()?.block_on(sign_in(&config, &account)),
         Some(Cmd::Library(LibraryCmd::Sync)) => runtime()?.block_on(sync(&config)),
@@ -1044,26 +1040,6 @@ fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
     Ok(tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?)
-}
-
-/// Start `zenj` again whenever it stops, a few seconds after.
-fn watch(config: &Path) -> anyhow::Result<()> {
-    let exe = std::env::current_exe()?;
-    loop {
-        let started = Instant::now();
-        let status = Process::new(&exe).arg("--config").arg(config).status();
-        eprintln!(
-            "zenj watch: zenj stopped ({status:?}) after {:?}",
-            started.elapsed()
-        );
-        // A crash at start is not retried in a tight loop.
-        let wait = if started.elapsed() < Duration::from_secs(30) {
-            10
-        } else {
-            2
-        };
-        thread::sleep(Duration::from_secs(wait));
-    }
 }
 
 fn account(config: &Config, name: &str) -> anyhow::Result<Account> {

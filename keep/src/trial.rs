@@ -113,6 +113,22 @@ pub fn watch_proof(
     limit: Duration,
     cancelled: &dyn Fn() -> bool,
 ) -> Verdict {
+    watch_log(
+        &mut || child.try_wait().ok().flatten().map(|s| s.code()),
+        log,
+        limit,
+        cancelled,
+    )
+}
+
+/// [`watch_proof`] of a process this one may not have started: `exited` says
+/// whether it has, and with what code when it is known.
+pub fn watch_log(
+    exited: &mut dyn FnMut() -> Option<Option<i32>>,
+    log: &Path,
+    limit: Duration,
+    cancelled: &dyn Fn() -> bool,
+) -> Verdict {
     let started = Instant::now();
     let mut deadline = started + limit;
     let mut at = 0u64;
@@ -120,7 +136,7 @@ pub fn watch_proof(
     loop {
         // Read what is there before asking whether the process has exited, so
         // a line written just before the exit is still seen.
-        let exited = child.try_wait().ok().flatten();
+        let gone = exited();
         if let Some(seen) = read_new_lines(log, &mut at, &mut partial) {
             if seen.proven {
                 return Verdict::Proven;
@@ -129,9 +145,9 @@ pub fn watch_proof(
                 deadline = Instant::now() + limit;
             }
         }
-        if let Some(status) = exited {
+        if let Some(code) = gone {
             return Verdict::Died {
-                code: status.code(),
+                code,
                 ran: started.elapsed(),
             };
         }
@@ -255,7 +271,7 @@ pub fn switch_to(
 }
 
 /// What a trial's death says.
-fn died(code: Option<i32>, ran: Duration) -> String {
+pub fn died(code: Option<i32>, ran: Duration) -> String {
     let code = code.map_or_else(|| "no exit code".to_string(), |c| format!("exit code {c}"));
     format!(
         "the trial exited without the proof line ({code}, after {:.1} s)",
