@@ -62,15 +62,18 @@ The services beside the gateway are loopback upstreams: `mcp` `127.0.0.1:8095`,
   request from outside the estate; loopback, the LAN and member traffic pass straight
   through. In order:
   - **bans** — an IPv4 address or an IPv6 /64 banned for a while, a CIDR block or a
-    JA4/JA4H fingerprint banned by hand — `403`;
+    JA4/JA4H fingerprint banned by hand — `403`, or for a scanner's ban (a honeypot,
+    going around Cloudflare, a rule, an unfit request, anything banned by hand) the
+    **deception**: a fake of what it asked for, slower each time, its secrets honeytokens
+    (`docs/gateway_deception.md`);
   - **the origin lock** — a request that did not come through a Cloudflare edge is
     refused `403`, but on `/v1/cluster/*`, `/gateway/*` and
     `/.well-known/acme-challenge/*`, which members, scripts and the CA reach directly
     and which authenticate themselves;
   - **hygiene** — an unknown method, a target over 8 KiB, over 100 headers or 32 KiB of
     them, a traversal, a null byte or a backslash in the path;
-  - **honeypots** — `/.env`, `/.git`, `/wp-login`, any `.php` and the like answer `404`
-    and ban;
+  - **honeypots** — `/.env`, `/.git`, `/wp-login`, any `.php` and the like, read decoded
+    (`web/src/guard/honeypot.rs`), ban, and are answered by the deception;
   - **a basic rule set** after the OWASP CRS families (scanners, traversal, file
     inclusion, command injection, PHP, XSS, SQLi, Log4Shell, template injection) over
     the path, and for a caller not signed in the query and user agent — never bodies;

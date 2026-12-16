@@ -144,8 +144,8 @@ const EXTENSIONS: &[&str] = &[
 ];
 
 /// `path` as a router reads it: decoded twice, lowercased, its runs of slashes
-/// collapsed to one.
-fn normal(path: &str) -> String {
+/// collapsed to one. The deception reads a path the same way (`deception`).
+pub fn normal(path: &str) -> String {
     let decoded = percent_decode(&percent_decode(path)).to_ascii_lowercase();
     let mut out = String::with_capacity(decoded.len());
     for c in decoded.chars() {

@@ -45,6 +45,15 @@ async fn status(app: &Router, req: HttpRequest<Body>) -> StatusCode {
     app.clone().oneshot(req).await.unwrap().status()
 }
 
+/// Whether `req` is answered by the deception: a fake, which says a server
+/// that is not the gateway served it.
+async fn deceived(app: &Router, req: HttpRequest<Body>) -> bool {
+    let res = app.clone().oneshot(req).await.unwrap();
+    res.headers()
+        .get(header::SERVER)
+        .is_some_and(|s| s == "Apache/2.4.58 (Ubuntu)")
+}
+
 #[tokio::test]
 async fn a_visitor_through_cloudflare_is_served() {
     let app = door();
@@ -93,9 +102,9 @@ async fn going_around_cloudflare_is_refused() {
     );
 }
 
-/// One honeypot bans its visitor's /64; another address in it is refused,
-/// another /64 is not.
-#[tokio::test]
+/// **One honeypot bans its visitor's /64, deceived from its first ask**:
+/// another address in it is deceived too, another /64 is served.
+#[tokio::test(start_paused = true)]
 async fn a_honeypot_bans_the_whole_64() {
     let app = door();
     let edge6 = "2a06:98c1::5";
@@ -105,21 +114,36 @@ async fn a_honeypot_bans_the_whole_64() {
             .insert(ConnectInfo(SocketAddr::new(edge6.parse().unwrap(), 443)));
         r
     };
-    assert_eq!(
-        status(&app, req("2001:db8:1:2::5", "/.env")).await,
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        status(&app, req("2001:db8:1:2::77", "/")).await,
-        StatusCode::FORBIDDEN
-    );
+    assert!(deceived(&app, req("2001:db8:1:2::5", "/.env")).await);
+    assert!(deceived(&app, req("2001:db8:1:2::77", "/")).await);
     assert_eq!(
         status(&app, req("2001:db8:1:3::5", "/")).await,
         StatusCode::OK
     );
 }
 
-#[tokio::test]
+/// **A honeypot's fake is the thing asked for**, its secrets tokens: a
+/// `.env`, however the path was spelled.
+#[tokio::test(start_paused = true)]
+async fn a_honeypots_fake_is_a_env_of_minted_tokens() {
+    let app = door();
+    let res = app
+        .clone()
+        .oneshot(from(EDGE, Some("203.0.113.70"), "/%2eenv"))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let body = http_body_util::BodyExt::collect(res.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
+    let body = String::from_utf8(body.to_vec()).unwrap();
+    assert!(body.contains("DB_PASSWORD=tkr_"), "{body}");
+    assert!(body.contains("INTERNAL_API_URL=https://tokera.com/api/internal/v2"));
+}
+
+/// Rule matches are refused as they come; the ban three earn is deceived.
+#[tokio::test(start_paused = true)]
 async fn a_rule_match_is_refused_and_three_ban() {
     let app = door();
     let v = Some("203.0.113.20");
@@ -129,10 +153,7 @@ async fn a_rule_match_is_refused_and_three_ban() {
             StatusCode::FORBIDDEN
         );
     }
-    assert_eq!(
-        status(&app, from(EDGE, v, "/")).await,
-        StatusCode::FORBIDDEN
-    );
+    assert!(deceived(&app, from(EDGE, v, "/")).await);
 }
 
 #[tokio::test]
@@ -179,9 +200,9 @@ async fn a_few_misses_do_not_ban() {
     assert_eq!(status(&app, from(EDGE, v, "/")).await, StatusCode::OK);
 }
 
-/// A banned fingerprint is refused whatever its address.
-#[tokio::test]
-async fn a_banned_fingerprint_is_refused() {
+/// A fingerprint banned by hand is deceived whatever its address.
+#[tokio::test(start_paused = true)]
+async fn a_banned_fingerprint_is_deceived() {
     let dir = std::env::temp_dir().join(format!("guard-fp-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("bans.json");
@@ -202,6 +223,6 @@ async fn a_banned_fingerprint_is_refused() {
             ));
     let mut req = from(EDGE, Some("203.0.113.61"), "/");
     req.headers_mut().remove("host");
-    assert_eq!(status(&app, req).await, StatusCode::FORBIDDEN);
+    assert!(deceived(&app, req).await);
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -20,6 +20,12 @@
 //! each one. **The estate's own traffic passes straight through**: loopback,
 //! the LAN, and anything a member forwarded or opened on its socket.
 //!
+//! **A scanner is deceived, not refused** ([`deception`],
+//! `docs/gateway_deception.md`): a client banned for an offense only a scanner
+//! commits, and the request that trips a honeypot, is answered with a fake of
+//! what it asked for — slower each time, its secrets tokens minted for it — and
+//! any request carrying such a token is logged as caught.
+//!
 //! **Every request is logged** at `web::access`: who (the visitor
 //! [`client_ip`] names, and how it came), its fingerprints ([`ja4`] on the TLS
 //! entrance, [`ja4h`] on every request), what it asked for (method, host, path —
@@ -31,6 +37,7 @@ pub mod bucket;
 pub mod cidr;
 pub mod client_ip;
 pub mod crs;
+pub mod deception;
 pub mod honeypot;
 pub mod hygiene;
 pub mod ja4;
@@ -53,6 +60,7 @@ use crate::cluster::{ClusterPeer, MemberOrigin};
 use bans::{write_kept, Bans, Key};
 use client_ip::{client_ip, is_cloudflare, is_local, Via};
 use crs::Inspected;
+use deception::Deception;
 use hygiene::Unfit;
 use ja4::Ja4;
 use limits::{Class, Limits};
@@ -67,6 +75,7 @@ pub struct Guard {
     limits: Limits,
     bans: Bans,
     offenses: Offenses,
+    deception: Deception,
     /// Sign-in, to tell a signed-in caller from an anonymous one.
     auth: Option<Arc<Auth>>,
 }
@@ -77,6 +86,7 @@ impl Guard {
             limits: Limits::default(),
             bans,
             offenses: Offenses::default(),
+            deception: Deception::default(),
             auth,
         }
     }
@@ -97,6 +107,8 @@ struct Refusal {
     offense: Option<Offense>,
     reason: String,
     retry_after: Option<u64>,
+    /// Answered by the deception rather than refused, while its caps allow.
+    deceive: bool,
 }
 
 /// A request whose connection came from the estate's own machines — loopback
@@ -147,6 +159,19 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
     let unnamed_edge = came == Via::Direct && peer.is_some_and(is_cloudflare);
     let signed_in = !own && guard.signed_in(&req, &path);
 
+    // A token minted into a fake, wherever it comes back from.
+    if let (false, Some(client)) = (own, client) {
+        let query = req.uri().query().unwrap_or("");
+        let authorization = req
+            .headers()
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        guard
+            .deception
+            .caught(client, &host, &path, &[&path, query, authorization]);
+    }
+
     let refusal = match (own, client, peer) {
         (false, Some(client), Some(peer)) => check(
             &guard,
@@ -164,9 +189,19 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
         ),
         _ => None,
     };
-    let res = match &refusal {
-        Some(r) => refused(r),
-        None => next.run(req).await,
+    let mut deceived = false;
+    let res = match (&refusal, client) {
+        (Some(r), Some(client)) if r.deceive => {
+            match guard.deception.respond(client, &method, &host, &path).await {
+                Some(fake) => {
+                    deceived = true;
+                    fake
+                }
+                None => refused(r),
+            }
+        }
+        (Some(r), _) => refused(r),
+        (None, _) => next.run(req).await,
     };
     let status = res.status();
 
@@ -209,7 +244,10 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
         status = status.as_u16(),
         ms = started.elapsed().as_millis() as u64,
         class = class.name(),
-        refused = refusal.as_ref().map_or("-", |r| r.reason.as_str()),
+        refused = %refusal.as_ref().map_or_else(
+            || "-".to_string(),
+            |r| if deceived { format!("{}; deceived", r.reason) } else { r.reason.clone() }
+        ),
         ja4 = ja4.as_deref().unwrap_or("-"),
         ja4h = %ja4h,
         agent = %agent,
@@ -236,8 +274,10 @@ fn check(
 ) -> Option<Refusal> {
     let mut prints: Vec<&str> = vec![ja4h];
     prints.extend(ja4);
-    if let Some(why) = guard.bans.refused(client, &prints, now) {
-        return Some(refusal(StatusCode::FORBIDDEN, "forbidden\n", None, why));
+    if let Some(barred) = guard.bans.refused(client, &prints, now) {
+        let mut r = refusal(StatusCode::FORBIDDEN, "forbidden\n", None, barred.why);
+        r.deceive = barred.deceive;
+        return Some(r);
     }
     if !origin::admits(peer, path, false) {
         return Some(refusal(
@@ -264,12 +304,15 @@ fn check(
         ));
     }
     if honeypot::is_honeypot(path) {
-        return Some(refusal(
+        // The scan's first ask already looks like a find.
+        let mut r = refusal(
             StatusCode::NOT_FOUND,
             "not found\n",
             Some(Offense::Honeypot),
             "honeypot".to_string(),
-        ));
+        );
+        r.deceive = true;
+        return Some(r);
     }
     let agent = req
         .headers()
@@ -317,6 +360,7 @@ fn refusal(
         offense,
         reason,
         retry_after: None,
+        deceive: false,
     }
 }
 

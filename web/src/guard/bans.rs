@@ -23,6 +23,7 @@ use std::sync::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 
 use super::cidr::Cidr;
+use super::deception::DECEIVED_FOR;
 
 /// Each ban a client earns, in turn; past the last, the last again.
 const LADDER_SECS: [u64; 4] = [3_600, 6 * 3_600, 24 * 3_600, 7 * 24 * 3_600];
@@ -70,6 +71,14 @@ pub struct Ban {
     pub until: u64,
     pub reason: String,
     pub strikes: u32,
+}
+
+/// A client refused at the door: why, and whether it is deceived rather than
+/// refused (`docs/gateway_deception.md` §2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Barred {
+    pub why: String,
+    pub deceive: bool,
 }
 
 /// A block or a fingerprint banned by hand, and why.
@@ -161,21 +170,32 @@ impl Bans {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Why `ip` or one of `fingerprints` is refused at `now`, if it is.
-    pub fn refused(&self, ip: IpAddr, fingerprints: &[&str], now: u64) -> Option<String> {
+    /// Why `ip` or one of `fingerprints` is refused at `now`, if it is, and
+    /// whether that is a ban the deception answers (`deception::DECEIVED_FOR`;
+    /// a block or fingerprint banned by hand always is).
+    pub fn refused(&self, ip: IpAddr, fingerprints: &[&str], now: u64) -> Option<Barred> {
         let s = self.lock();
         if let Some((until, reason, _)) = s.bans.get(&Key::of(ip)) {
             if *until > now {
-                return Some(format!("banned until {until}: {reason}"));
+                return Some(Barred {
+                    why: format!("banned until {until}: {reason}"),
+                    deceive: DECEIVED_FOR.contains(&reason.as_str()),
+                });
             }
         }
         if let Some((_, reason)) = s.blocks.iter().find(|(c, _)| c.contains(ip)) {
-            return Some(format!("blocked: {reason}"));
+            return Some(Barred {
+                why: format!("blocked: {reason}"),
+                deceive: true,
+            });
         }
         fingerprints
             .iter()
             .find_map(|f| s.fingerprints.get(*f))
-            .map(|reason| format!("fingerprint banned: {reason}"))
+            .map(|reason| Barred {
+                why: format!("fingerprint banned: {reason}"),
+                deceive: true,
+            })
     }
 
     /// Ban `ip` at `now` for `reason`, for the next rung of its ladder. Answers
@@ -349,6 +369,44 @@ mod tests {
         assert!(again
             .refused(ip("1.1.1.1"), &["t13d1516h2_8daaf6152771_e5627efa2ab1"], 11)
             .is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **Only a scanner's offenses are deceived**: a honeypot, going around
+    /// Cloudflare, a rule, an unfit request, and anything banned by hand; a
+    /// client banned for its rate or its 404s is refused plainly.
+    #[test]
+    fn only_a_scanners_ban_is_deceived() {
+        let bans = Bans::in_memory();
+        for (n, (reason, deceived)) in [
+            ("honeypot", true),
+            ("around cloudflare", true),
+            ("rule", true),
+            ("unfit request", true),
+            ("rate", false),
+            ("forbidden", false),
+            ("missing", false),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let who = ip(&format!("198.51.100.{n}"));
+            bans.ban(who, reason, 0);
+            assert_eq!(
+                bans.refused(who, &[], 1).map(|b| b.deceive),
+                Some(deceived),
+                "{reason}"
+            );
+        }
+        let dir = std::env::temp_dir().join(format!("guard-deceive-{}", std::process::id()));
+        let file = dir.join("bans.json");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, r#"{"blocks":[{"value":"192.0.2.0/24"}]}"#).unwrap();
+        let by_hand = Bans::kept_in(file);
+        assert_eq!(
+            by_hand.refused(ip("192.0.2.5"), &[], 0).map(|b| b.deceive),
+            Some(true)
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
