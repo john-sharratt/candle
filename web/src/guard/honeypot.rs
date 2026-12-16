@@ -118,6 +118,8 @@ const PREFIXES: &[&str] = &[
     "/api/admin/copilot",
     // Its abuse desk (`deception::fakes::report`), named only in its notice.
     "/internal/abuse-report",
+    // The fake MCP server (`deception::mcp`), named only in fake configs.
+    "/internal/mcp",
 ];
 
 /// Whole paths only a scanner asks for.
@@ -142,6 +144,17 @@ const ANYWHERE: &[&str] = &[
     // A deception listing's canary (`deception::fakes::listing`): linked from
     // nothing but a fake, so only a scanner can ask for it.
     "/snapshot-tkr_",
+    // AI coding tools' configs (`deception::fakes::aitools`), asked for by
+    // scanners harvesting MCP and assistant credentials, 2026-12-16.
+    "/.mcp.json",
+    "/mcp.json",
+    "/mcp_settings.json",
+    "/cline_mcp_settings.json",
+    "/claude_desktop_config.json",
+    "/.codex/",
+    "/github-copilot/",
+    "/.continue/",
+    "/.cursor/",
 ];
 
 /// API prefixes whose paths can carry a repository's file names.

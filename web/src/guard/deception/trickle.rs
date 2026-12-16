@@ -126,6 +126,21 @@ pub async fn send(fake: Fake, plan: Plan, held: Held) -> Response {
     paced(fake.status, fake.content_type, plan, held).await
 }
 
+/// `fake` at once and whole, holding nothing: the answer past the caps
+/// (`burst`).
+pub fn now(fake: Fake) -> Response {
+    let mut res = Response::new(Body::from(fake.body));
+    *res.status_mut() = StatusCode::from_u16(fake.status).unwrap_or(StatusCode::OK);
+    let headers = res.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(fake.content_type),
+    );
+    headers.insert(header::SERVER, HeaderValue::from_static(SERVER));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    res
+}
+
 #[cfg(test)]
 mod tests {
     use http_body_util::BodyExt;

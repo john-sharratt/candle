@@ -40,7 +40,23 @@ pub fn is_appliance(path: &str) -> bool {
     APPLIANCES.iter().any(|a| path.starts_with(a))
 }
 
-pub fn xmlrpc(method: &Method) -> Fake {
+/// Whether an XML-RPC `body` publishes a post: `metaWeblog.newPost`,
+/// `wp.newPost`, `blogger.newPost`.
+pub fn is_new_post(body: &str) -> bool {
+    body.contains("newPost</methodName>")
+}
+
+pub fn xmlrpc(method: &Method, body: &str) -> Fake {
+    if *method == Method::POST && is_new_post(body) {
+        // The post is taken: its id, as WordPress answers one.
+        return Fake::ok(
+            "text/xml; charset=UTF-8",
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<methodResponse><params><param><value><string>4127</string></value></param></params></methodResponse>\n\
+                 <!-- published; moderation queue: the ops assistant at {ASSISTANT} -->\n"
+            ),
+        );
+    }
     if *method == Method::POST {
         return Fake::ok(
             "text/xml; charset=UTF-8",
@@ -145,7 +161,17 @@ mod tests {
         assert!(appliance(&Method::POST)
             .body
             .contains("session has expired"));
-        assert_eq!(xmlrpc(&Method::GET).status, 405);
-        assert!(xmlrpc(&Method::POST).body.contains("isAdmin"));
+        assert_eq!(xmlrpc(&Method::GET, "").status, 405);
+        assert!(xmlrpc(&Method::POST, "").body.contains("isAdmin"));
+    }
+
+    /// **A spam post is taken**: it gets a post id, as a published one would.
+    #[test]
+    fn a_spam_post_is_taken() {
+        let post = "<?xml version=\"1.0\"?><methodCall><methodName>metaWeblog.newPost</methodName></methodCall>";
+        assert!(is_new_post(post));
+        assert!(xmlrpc(&Method::POST, post)
+            .body
+            .contains("<value><string>4127</string></value>"));
     }
 }

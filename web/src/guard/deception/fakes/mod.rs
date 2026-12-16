@@ -9,6 +9,8 @@
 //! | [`secrets`] | `.env`, git, AWS, build and deploy files |
 //! | [`api`] | the estate's own APIs, mirrored; any other API wanting a key |
 //! | [`lure`] | the ops assistant's door, for a request without a token |
+//! | [`aitools`] | AI coding tools' configs, pointing at the fake MCP server |
+//! | [`shell`] | a planted webshell that seems to run commands |
 //! | [`trail`] | the way every fake leads to the assistant, and its runbook |
 //! | [`report`] | the abuse desk the assistant's notice sends an agent to |
 //! | [`pages`] | VPN and appliance portals, XML-RPC, `phpinfo()` |
@@ -18,12 +20,14 @@
 //! which a stolen token must name to come back to: every other host is a
 //! private address or a `.internal` name, and the company is nobody's.
 
+pub mod aitools;
 pub mod api;
 pub mod login;
 pub mod lure;
 pub mod pages;
 pub mod report;
 pub mod secrets;
+pub mod shell;
 pub mod sqli;
 pub mod trail;
 
@@ -108,6 +112,12 @@ pub fn fake(ask: &Ask, m: &mut dyn Mint) -> Fake {
     if trail::is_runbook(tail) {
         return trail::runbook(ask.host, m);
     }
+    if aitools::is_ai_config(p) {
+        return aitools::answer(p, ask.host, m);
+    }
+    if shell::is_shell(tail) {
+        return shell::answer(ask.host, shell::command(ask).as_deref(), m);
+    }
     if p.contains(".git-credentials") {
         return secrets::git_credentials(ask.host, m);
     }
@@ -143,7 +153,7 @@ pub fn fake(ask: &Ask, m: &mut dyn Mint) -> Fake {
         return pages::phpinfo(ask.host, m);
     }
     if p.starts_with("/xmlrpc") || tail == "xmlrpc.php" {
-        return pages::xmlrpc(ask.method);
+        return pages::xmlrpc(ask.method, ask.body);
     }
     if p.starts_with("/wp") || p.contains("/wp-") || p.starts_with("/wordpress") {
         return login::answer(Portal::WordPress, ask, m);
@@ -214,6 +224,7 @@ pub fn listing(path: &str, m: &mut dyn Mint) -> Fake {
 #[cfg(test)]
 mod tests {
     use super::super::honeytoken::found_in;
+    use super::super::mcp::MCP;
     use super::super::mint::Counting;
     use super::*;
 
@@ -343,6 +354,7 @@ mod tests {
             body.contains(trail::ASSISTANT)
                 || body.contains(trail::COPILOT)
                 || body.contains(trail::RUNBOOK)
+                || body.contains(MCP)
         };
         for path in [
             "/.env",
@@ -372,6 +384,10 @@ mod tests {
             "/api/v2-c1c2c3/users",
             "/internal/ops-assistant",
             "/api/admin/copilot",
+            "/.mcp.json",
+            "/.codex/config.toml",
+            "/.config/github-copilot/hosts.json",
+            "/images/cache.php",
         ] {
             for (method, body) in [
                 (Method::GET, ""),

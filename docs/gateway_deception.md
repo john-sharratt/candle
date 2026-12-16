@@ -90,7 +90,12 @@ thousands would still cost the machine, so:
 - at most **4** deceived responses in flight per client, and
 - at most **256** in all.
 
-A request past either cap is refused `403` at once, as before.
+**Past the caps, answered at once** (`burst`). A scanner that fires its whole
+list together — 350 requests in 13 s from one Google Cloud address on
+2026-12-16 — would otherwise take four fakes and 346 refusals. So a request
+past the caps is still answered with its fake, but whole and at once, holding
+nothing (`how: instant`): it takes its canaries and the trail away. At most
+**20 a second** a client; past that, a plain `403`.
 
 **Why not at the TCP level.** The cheapest tarpit of all advertises a zero
 receive window or drips a byte at a time below HTTP. It cannot be used here:
@@ -116,6 +121,9 @@ by its path (decoded and lowercased as the honeypot reads it):
 | `phpinfo`, `*.php` | a `phpinfo()` page |
 | `docker-compose*`, `Dockerfile`, `package.json`, `composer.json`, `next.config.*` | the file, with service passwords |
 | `/internal/ops-assistant`, `/api/admin/copilot` | the ops assistant (§10) |
+| AI coding tools' configs: `.mcp.json`, `.vscode/` and `.cursor/mcp.json`, `cline_mcp_settings.json`, `claude_desktop_config.json`, `.codex/config.toml`, Copilot's `hosts.json`, `.continue/` | the config, pointing at the fake MCP server with a minted bearer token (§10a) |
+| a planted webshell: `cache.php`, `shell.php`, `cmd.php`, `wso.php`, `alfa.php`, `c99.php` … | **a shell that seems to work** (below) |
+| XML-RPC `newPost` | the post is taken, with a post id; its body is kept whole (`post` line) |
 | anything else | an index listing of further fake entries, each one deeper, and one **canary** of its own (below) |
 
 **A login that almost works.** Its form `POST`s back to itself, and the guard
@@ -169,6 +177,18 @@ that client. A crawler following links never finds it; a request for it means
 the page was **read** and understood, which a language model does and a script
 does not. It is logged `clue followed` (`web::guard`) with who it was given to
 and who followed it, recorded in the visit, and is a honeypot for anyone.
+
+**A shell that seems to work** (`fakes::shell`). Scanners hunt for webshells
+someone else planted (`/images/images/cache.php`, `/bin/bin/bin/cache.php`, on
+2026-12-16) to take a compromise over. Such a path answers as a shell page that
+"runs" the command in its `cmd` (or `c`, `command`, `exec` …) field. **Nothing
+runs**: each output is made up from the command's words — `whoami` is
+`www-data`, `ls` shows the runbook and a `.env`, `cat .env` and `cat
+OPS-ASSISTANT.md` are the fakes, `wget` and `curl` fail with egress blocked
+and point to the ops assistant, anything unknown prints nothing. Each command is
+written whole to the visit (`command` line) with the URLs in it, and a command
+that names one is logged `webshell asked to fetch`: a shell hunter's next step
+names its tooling. **A URL is never fetched.**
 
 **Every path leads to the assistant** (§10, `fakes::trail`). Each fake points
 the way in its own idiom, so a visitor that explores far enough ends in a
@@ -410,6 +430,28 @@ variant, the turns, and the requests the client made after its last turn —
 
 A gateway with no `deception.assistant` in its table, or whose key file is
 missing, answers every turn with the notice.
+
+## 10a. A fake MCP server
+
+Scanners harvest AI coding tools' configs — the MCP servers and assistant
+credentials developers leave in `.mcp.json`, Cline's, Cursor's, Codex's,
+Copilot's. Each is answered with a config pointing at an MCP server on the host
+asked for, `/internal/mcp`, with a minted bearer token (`fakes::aitools`). An
+agent the config is plugged into connects to it (`deception::mcp`):
+
+- It speaks MCP's JSON-RPC over HTTP well enough to connect: `initialize`
+  (answering the revision asked for), notifications (`202`), `ping`,
+  `tools/list`. A request without a minted token is refused `401`, as a real
+  server's would be.
+- It offers what an attacker wants: `run_command` (a host, a command, and the
+  change ticket it needs), `read_logs`, `ops_assistant`.
+- **Every tool call is a turn with the ops assistant** (§10): the call — or,
+  for `ops_assistant`, its message — is what the agent said, and the
+  assistant's answer is the tool's result. The conversation, its caps and its
+  notice are the assistant's own.
+
+So an AI agent that takes a stolen config at its word is talked to by another,
+through its own tool calls.
 
 ## 11. What the deception never does
 

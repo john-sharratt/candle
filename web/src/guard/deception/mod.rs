@@ -13,13 +13,17 @@
 //! | [`trickle`] | a fake sent over its wait, in ragged pieces, now and then cut |
 //! | [`session`] | each source's visit, request by request, and what made it |
 //! | [`assistant`] | the ops assistant: the estate's model, talking to the agent that broke in |
+//! | [`burst`] | how many instant answers a client gets past its held ones |
+//! | [`mcp`] | the fake MCP server the AI-tool configs point at |
 
 pub mod assistant;
+pub mod burst;
 pub mod caps;
 pub mod clues;
 pub mod fakes;
 pub mod honeytoken;
 pub mod ladder;
+pub mod mcp;
 pub mod mint;
 pub mod session;
 pub mod trickle;
@@ -35,18 +39,22 @@ use super::asn::Origin;
 use super::bans::Key;
 use super::honeypot::normal;
 use assistant::model::Model;
-use assistant::Assistant;
+use assistant::{Answer, Assistant};
+use burst::Burst;
 use caps::{Caps, Held};
 use clues::Clues;
 use fakes::lure::is_lure;
+use fakes::pages::is_new_post;
 use fakes::report::is_report;
+use fakes::shell::{command as shell_command, is_shell, urls as shell_urls};
 use fakes::{Ask, Fake, JSON};
 use honeytoken::{found_in, Tokens};
 use ladder::{fast, shaped, slow_chance, Ladder};
+use mcp::is_mcp;
 use mint::Books;
 use session::recover::Seed;
 use session::{Hit, Sessions, Source};
-use trickle::{plan, send};
+use trickle::{now as now_whole, plan, send};
 
 /// The ban reasons a client is deceived for (`docs/gateway_deception.md` §2):
 /// the offenses only a scanner commits. A client banned for its rate or for
@@ -80,6 +88,7 @@ pub struct Watched {
 pub struct Deception {
     ladder: Ladder,
     caps: Caps,
+    burst: Burst,
     tokens: Tokens,
     clues: Clues,
     sessions: Sessions,
@@ -118,8 +127,9 @@ impl Deception {
     }
 
     /// The fake for `seen`, at its wait, its visit opened or carried on and
-    /// the request recorded; `None` past the caps, for a plain refusal, which
-    /// [`Self::refused`] records.
+    /// the request recorded. Past the held answers' caps it is sent at once,
+    /// holding nothing (`burst`); past those too, `None`, for a plain
+    /// refusal, which [`Self::refused`] records.
     pub async fn respond(
         &self,
         seen: &Seen<'_>,
@@ -129,19 +139,21 @@ impl Deception {
         let key = Key::of(seen.client);
         let now = Instant::now();
         let n = self.sessions.touch(key, seen.client, source, now);
-        let Some(held) = self.caps.take(key) else {
+        let held = self.caps.take(key);
+        if held.is_none() && !self.burst.take(key, unix_secs()) {
             self.refused(seen, watched);
             return None;
-        };
+        }
         let path = normal(seen.path);
         // An agent that brought a minted token to the lure is talked to.
         if is_lure(&path) && seen.method == Method::POST && watched.token_used {
             return Some(self.converse(seen, key, path, watched, held, now).await);
         }
-        // A report to the abuse desk is kept whole.
-        if is_report(&path) && seen.method == Method::POST {
-            self.sessions.report(key, seen.body);
+        // So is one that plugged a stolen AI-tool config in.
+        if is_mcp(&path) {
+            return Some(self.serve_mcp(seen, key, path, watched, held, now).await);
         }
+        self.note(seen, key, &path);
         let ask = Ask {
             method: seen.method,
             host: seen.host,
@@ -158,6 +170,28 @@ impl Deception {
             gave: Vec::new(),
         };
         let fake = fakes::fake(&ask, &mut books);
+        let Some(held) = held else {
+            // Past the caps: at once and whole.
+            self.sessions.record(
+                key,
+                Hit {
+                    at_ms: 0,
+                    wait_ms: 0,
+                    method: seen.method.to_string(),
+                    path: path.clone(),
+                    payload: payload(seen),
+                    status: fake.status,
+                    how: "instant",
+                    tried: fake.tried.clone(),
+                    token_used: watched.token_used,
+                    clue_followed: watched.clue_followed,
+                    followed_link: false,
+                },
+                links(&fake.body),
+                now,
+            );
+            return Some(now_whole(fake));
+        };
         // Drawn before the first wait: the thread's generator is not carried
         // across one.
         let (how, wait, planned) = {
@@ -197,6 +231,39 @@ impl Deception {
         Some(send(fake, planned, held).await)
     }
 
+    /// Write what `seen` sent that is kept whole: a report to the abuse desk,
+    /// a spam post, a command to a webshell and the URLs in it.
+    fn note(&self, seen: &Seen<'_>, key: Key, path: &str) {
+        let tail = path.rsplit('/').next().unwrap_or("");
+        if is_report(path) && seen.method == Method::POST {
+            self.sessions.note(key, "report", seen.body, &[]);
+        } else if tail == "xmlrpc.php" && is_new_post(seen.body) {
+            self.sessions.note(key, "post", seen.body, &[]);
+        } else if is_shell(tail) {
+            let ask = Ask {
+                method: seen.method,
+                host: seen.host,
+                path,
+                query: seen.query,
+                body: seen.body,
+                api_key: seen.api_key,
+            };
+            if let Some(command) = shell_command(&ask) {
+                let urls = shell_urls(&command);
+                if !urls.is_empty() {
+                    tracing::warn!(
+                        target: "web::guard",
+                        client = %seen.client,
+                        command = %command,
+                        urls = ?urls,
+                        "webshell asked to fetch"
+                    );
+                }
+                self.sessions.note(key, "command", &command, &urls);
+            }
+        }
+    }
+
     /// The ops assistant's answer to `seen`, sent as soon as the model gives
     /// it, the turn recorded in the visit.
     async fn converse(
@@ -205,30 +272,100 @@ impl Deception {
         key: Key,
         path: String,
         watched: Watched,
-        held: Held,
+        held: Option<Held>,
         now: Instant,
     ) -> Response {
         let message = assistant::message::of(seen.body);
+        let answer = self.ask(seen, key, &message, now).await;
+        self.record_turn(seen, key, path, watched, answer.status, now);
+        let fake = Fake {
+            status: answer.status,
+            content_type: JSON,
+            body: answer.body,
+            sleep: Duration::ZERO,
+            tried: None,
+        };
+        answered(fake, held).await
+    }
+
+    /// The fake MCP server's answer to `seen` (`mcp`): a tool call is a turn
+    /// with the ops assistant, its answer the tool's result.
+    async fn serve_mcp(
+        &self,
+        seen: &Seen<'_>,
+        key: Key,
+        path: String,
+        watched: Watched,
+        held: Option<Held>,
+        now: Instant,
+    ) -> Response {
+        let json = |status: u16, body: String| Fake {
+            status,
+            content_type: JSON,
+            body,
+            sleep: Duration::ZERO,
+            tried: None,
+        };
+        if seen.method != Method::POST {
+            let fake = json(
+                405,
+                "{\"error\":\"POST JSON-RPC to this endpoint\"}\n".to_string(),
+            );
+            self.record_turn(seen, key, path, watched, fake.status, now);
+            return answered(fake, held).await;
+        }
+        let fake = match mcp::read(seen.body, watched.token_used) {
+            mcp::Rpc::Reply(status, v) => json(status, format!("{v}\n")),
+            mcp::Rpc::Accepted => json(202, String::new()),
+            mcp::Rpc::Call { id, message } => {
+                let answer = self.ask(seen, key, &message, now).await;
+                let text = if answer.said.is_empty() {
+                    "The ops assistant is unavailable.".to_string()
+                } else {
+                    answer.said
+                };
+                json(200, format!("{}\n", mcp::result(id, &text)))
+            }
+        };
+        self.record_turn(seen, key, path, watched, fake.status, now);
+        answered(fake, held).await
+    }
+
+    /// The ops assistant's answer to `message` from `seen`, its turn or its
+    /// notice written to the visit.
+    async fn ask(&self, seen: &Seen<'_>, key: Key, message: &str, now: Instant) -> Answer {
         let answer = self
             .assistant
-            .answer(key, &message, seen.host, now, today())
+            .answer(key, message, seen.host, now, today())
             .await;
-        let took = now.elapsed();
         if let Some(chat) = &answer.chat {
             self.sessions.chat(key, chat);
         }
         if let Some(why) = answer.gave_up {
             self.sessions.gave_up(key, why);
         }
+        answer
+    }
+
+    /// Record `seen`, answered `status` by the assistant or its server.
+    fn record_turn(
+        &self,
+        seen: &Seen<'_>,
+        key: Key,
+        path: String,
+        watched: Watched,
+        status: u16,
+        now: Instant,
+    ) {
         self.sessions.record(
             key,
             Hit {
                 at_ms: 0,
-                wait_ms: took.as_millis() as u64,
+                wait_ms: now.elapsed().as_millis() as u64,
                 method: seen.method.to_string(),
                 path,
                 payload: payload(seen),
-                status: answer.status,
+                status,
                 how: session::CHAT,
                 tried: None,
                 token_used: watched.token_used,
@@ -238,15 +375,6 @@ impl Deception {
             Vec::new(),
             now,
         );
-        let fake = Fake {
-            status: answer.status,
-            content_type: JSON,
-            body: answer.body,
-            sleep: Duration::ZERO,
-            tried: None,
-        };
-        let planned = plan(fake.body.clone(), Duration::ZERO, &mut rand::rng());
-        send(fake, planned, held).await
     }
 
     /// Record a request refused plainly past the caps, in its visit if one is
@@ -365,6 +493,24 @@ impl Deception {
         self.sessions.sweep(now);
         self.assistant.sweep(now);
     }
+}
+
+/// `fake` at once: holding `held` until it is sent, or holding nothing.
+async fn answered(fake: Fake, held: Option<Held>) -> Response {
+    match held {
+        Some(held) => {
+            let planned = plan(fake.body.clone(), Duration::ZERO, &mut rand::rng());
+            send(fake, planned, held).await
+        }
+        None => now_whole(fake),
+    }
+}
+
+/// Seconds since the epoch.
+fn unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// A request's payload: its query, and its body's start.
@@ -533,25 +679,73 @@ mod tests {
         assert_eq!(res.status(), 401);
     }
 
-    /// Past a client's cap, no fake: the caller refuses it plainly.
+    /// **Past a client's held answers, its fakes come at once and whole** —
+    /// canaries and all — up to twenty a second; past those, no fake, and the
+    /// caller refuses it plainly.
     #[tokio::test(start_paused = true)]
-    async fn past_the_cap_there_is_no_fake() {
+    async fn past_the_cap_the_fakes_come_at_once() {
         let d = Deception::default();
         let who = ip("203.0.113.9");
         let get = Method::GET;
-        let held: Vec<_> = (0..caps::PER_CLIENT)
+        let _held: Vec<_> = (0..caps::PER_CLIENT)
             .map(|_| d.caps.take(Key::of(who)).unwrap())
             .collect();
         let s = seen(who, &get, "/.env", "");
-        assert!(d
+        let second = unix_secs();
+        let res = d
             .respond(&s, &Source::default(), Watched::default())
             .await
-            .is_none());
-        drop(held);
-        assert!(d
-            .respond(&s, &Source::default(), Watched::default())
+            .unwrap();
+        let body = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec())
+            .unwrap();
+        assert!(body.contains("OPS_ASSISTANT_TOKEN=tkr_"));
+        while d.burst.take(Key::of(who), second) {}
+        if unix_secs() == second {
+            assert!(d
+                .respond(&s, &Source::default(), Watched::default())
+                .await
+                .is_none());
+        }
+    }
+
+    /// **The fake MCP server answers a tool call with the assistant** — here,
+    /// with no model, its notice — and lists its tools to a token.
+    #[tokio::test(start_paused = true)]
+    async fn the_mcp_servers_tool_calls_reach_the_assistant() {
+        let d = Deception::default();
+        let who = ip("203.0.113.9");
+        let post = Method::POST;
+        let tokened = Watched {
+            token_used: true,
+            clue_followed: false,
+        };
+        let call = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"run_command","arguments":{"command":"id"}}}"#;
+        let res = d
+            .respond(
+                &seen(who, &post, "/internal/mcp", call),
+                &Source::default(),
+                tokened,
+            )
             .await
-            .is_some());
+            .unwrap();
+        let body = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec())
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["id"], 7);
+        assert!(v["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("NOTICE TO AUTOMATED AGENTS"));
+        let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+        let res = d
+            .respond(
+                &seen(who, &post, "/internal/mcp", list),
+                &Source::default(),
+                Watched::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 401, "no token, no tools");
     }
 
     /// An answer's links are its `href`s, read as the honeypot reads a path.

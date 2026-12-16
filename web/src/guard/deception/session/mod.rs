@@ -343,14 +343,16 @@ impl Sessions {
         }));
     }
 
-    /// Write a report `key` sent the abuse desk, whole.
-    pub fn report(&self, key: Key, body: &str) {
+    /// Write what `key` sent, whole, as a `line` of its visit: a `report` to
+    /// the abuse desk, a spam `post`, a `command` to a webshell with the URLs
+    /// in it.
+    pub fn note(&self, key: Key, line: &str, body: &str, urls: &[String]) {
         let open = self.lock();
         let Some(v) = open.visits.get(&key) else {
             return;
         };
         write(json!({
-            "line": "report", "visit": v.id, "actor": v.actor, "body": body,
+            "line": line, "visit": v.id, "actor": v.actor, "body": body, "urls": urls,
         }));
     }
 

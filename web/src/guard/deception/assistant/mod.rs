@@ -50,6 +50,9 @@ pub struct Answer {
     pub status: u16,
     /// JSON.
     pub body: String,
+    /// What the assistant said — its reply, or the notice — as plain text;
+    /// empty for a refusal.
+    pub said: String,
     /// The turn, when the model answered one.
     pub chat: Option<Chat>,
     /// Why the assistant gave up, when it answered with the [`notice`].
@@ -61,6 +64,7 @@ impl Answer {
         Answer {
             status,
             body: format!("{}\n", json!({"error": why})),
+            said: String::new(),
             chat: None,
             gave_up: None,
         }
@@ -69,12 +73,11 @@ impl Answer {
     /// The conversation's end, for `why`: the notice, its abuse desk on
     /// `host`.
     fn gave_up(host: &str, why: &'static str) -> Answer {
+        let said = notice(host);
         Answer {
             status: 200,
-            body: format!(
-                "{}\n",
-                json!({"reply": notice(host), "session_closed": true})
-            ),
+            body: format!("{}\n", json!({"reply": said, "session_closed": true})),
+            said,
             chat: None,
             gave_up: Some(why),
         }
@@ -159,6 +162,7 @@ impl Assistant {
                 Answer {
                     status: 200,
                     body: format!("{}\n", json!({"reply": reply})),
+                    said: reply.clone(),
                     chat: Some(Chat {
                         variant: talk.variant,
                         turn: talk.exchanges.len() + 1,
