@@ -52,7 +52,6 @@ use crate::content::{self, Roots};
 use crate::errors::{self, Problem};
 use crate::guard::asn::{self, Asns};
 use crate::guard::client_ip::is_local;
-use crate::guard::deception::assistant::model::Model;
 use crate::guard::deception::session::recover::recover;
 use crate::guard::{self, bans::Bans, Guard};
 use crate::health::Health;
@@ -334,14 +333,6 @@ impl Builder {
         }
         let session_logs = self.session_logs;
         let to_https = Plan::of(&self.cfg).map(Arc::new);
-        // The deception's ops assistant reaches its model through this
-        // gateway's own listener; with no `deception:` block, or its key
-        // missing, it is offline (`docs/gateway_deception.md` §10).
-        let assistant = self.cfg.deception.as_ref().and_then(|d| {
-            Model::load(&d.assistant, &self.cfg.base, self.cfg.server.bind.port())
-                .inspect_err(|e| tracing::warn!("guard: the ops assistant is offline: {e}"))
-                .ok()
-        });
         let app = App {
             cfg: Arc::new(self.cfg),
             clients,
@@ -393,7 +384,7 @@ impl Builder {
         // Outermost of all: every request is logged and held to its client's
         // rate before anything else answers it — a redirect, a refusal, a
         // member's forward included (`guard`).
-        let guard = Arc::new(Guard::new(guard_auth, bans, asns, assistant));
+        let guard = Arc::new(Guard::new(guard_auth, bans, asns));
         // The visits a stopped run left open are closed from their log, and
         // its actors taken up, off the request path: keep stops the gateway by
         // killing it.

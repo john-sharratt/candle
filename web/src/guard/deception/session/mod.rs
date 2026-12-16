@@ -317,7 +317,7 @@ impl Sessions {
     }
 
     /// Write a turn with the ops assistant in `key`'s open visit: its variant
-    /// and number, what was said and answered, and the model's time.
+    /// and number, and what was said and answered.
     pub fn chat(&self, key: Key, chat: &Chat) {
         let mut open = self.lock();
         let Some(v) = open.visits.get_mut(&key) else {
@@ -327,7 +327,6 @@ impl Sessions {
         write(json!({
             "line": "chat", "visit": v.id, "actor": v.actor, "variant": chat.variant.name(),
             "turn": chat.turn, "asked": chat.asked, "answered": chat.answered,
-            "model_ms": chat.model_ms,
         }));
     }
 
@@ -453,7 +452,7 @@ fn close_line(c: &Closing, hits: &[Hit]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::guard::deception::assistant::prompt::Variant;
+    use crate::guard::deception::assistant::script::Variant;
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
@@ -624,7 +623,6 @@ mod tests {
             turn: 1,
             asked: "whoami".into(),
             answered: "Which change ticket is this for?".into(),
-            model_ms: 900,
         };
         s.chat(key, &chat);
         assert!(!s.is_open(key));

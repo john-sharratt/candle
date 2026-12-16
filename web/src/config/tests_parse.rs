@@ -40,24 +40,15 @@ sites:
         assert_eq!(c.site_for(Some("nothing.example")).name, "npcd"); // default
     }
 
-    /// **The deception's assistant names its key and its model's site**;
-    /// absent, it has none.
+    /// **The deception can be given no model to call**: a configuration
+    /// naming one for its assistant is refused, so the gateway does not
+    /// start (`docs/gateway_deception.md` §10).
     #[test]
-    fn the_deception_block_parses() {
-        assert_eq!(cfg().deception, None);
+    fn the_deception_can_be_given_no_model() {
         let yaml = format!(
             "{YAML}deception:\n  assistant:\n    key_file: secrets/deception.key\n    host: model.test\n"
         );
-        let c = Config::from_yaml(&yaml, Path::new(".")).expect("valid");
-        assert_eq!(
-            c.deception,
-            Some(DeceptionConfig {
-                assistant: AssistantConfig {
-                    key_file: "secrets/deception.key".into(),
-                    host: "model.test".into(),
-                },
-            })
-        );
+        assert!(Config::from_yaml(&yaml, Path::new(".")).is_err());
     }
 
     #[test]

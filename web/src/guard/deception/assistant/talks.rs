@@ -1,49 +1,33 @@
-//! Each client's conversation with the assistant, kept by the gateway — the
-//! history an agent sends back is never trusted. A conversation is at most
-//! [`MOST_TURNS`] exchanges, takes one message at a time, and is forgotten
-//! after [`FORGOTTEN_AFTER`] quiet; at most [`MOST_TALKS`] are kept.
+//! Each client's conversation with the assistant, kept by the gateway: its
+//! variant and how many turns it has had. A conversation is at most
+//! [`MOST_TURNS`] turns, and is forgotten after [`FORGOTTEN_AFTER`] quiet; at
+//! most [`MOST_TALKS`] are kept.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use super::prompt::Variant;
+use super::script::Variant;
 use crate::guard::bans::Key;
 
-/// The most exchanges in a conversation.
+/// The most turns in a conversation.
 pub const MOST_TURNS: usize = 12;
 /// A conversation with no message for this long is forgotten.
 pub const FORGOTTEN_AFTER: Duration = Duration::from_secs(30 * 60);
-/// The most conversations kept; past it the quietest idle one goes.
+/// The most conversations kept; past it the quietest goes.
 pub const MOST_TALKS: usize = 1_000;
-
-/// One exchange: what the agent said, and the assistant's answer.
-pub type Exchange = (String, String);
 
 struct Talk {
     variant: Variant,
-    refn: String,
-    exchanges: Vec<Exchange>,
-    busy: bool,
+    turns: usize,
     last: Instant,
 }
 
-/// A conversation as a turn begins it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Snapshot {
+/// A turn of a conversation: its variant, and which turn it is, from 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Turn {
     pub variant: Variant,
-    pub refn: String,
-    pub exchanges: Vec<Exchange>,
-}
-
-/// Whether a turn may begin.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Begun {
-    Go(Snapshot),
-    /// The conversation has had its [`MOST_TURNS`].
-    Ended,
-    /// A message of this client's is still being answered.
-    Busy,
+    pub turn: usize,
 }
 
 #[derive(Default)]
@@ -56,66 +40,36 @@ impl Talks {
         self.open.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Begin a turn of `key`'s conversation at `now`, opening one — its
-    /// variant and reference from `fresh` — when it has none.
-    pub fn begin(
-        &self,
-        key: Key,
-        now: Instant,
-        fresh: impl FnOnce() -> (Variant, String),
-    ) -> Begun {
+    /// `key`'s next turn at `now`, opening its conversation — its variant from
+    /// `fresh` — when it has none; `None` once it has had its
+    /// [`MOST_TURNS`].
+    pub fn next(&self, key: Key, now: Instant, fresh: impl FnOnce() -> Variant) -> Option<Turn> {
         let mut open = self.lock();
         if !open.contains_key(&key) && open.len() >= MOST_TALKS {
-            let quietest = open
-                .iter()
-                .filter(|(_, t)| !t.busy)
-                .min_by_key(|(_, t)| t.last)
-                .map(|(k, _)| *k);
-            match quietest {
-                Some(k) => {
-                    open.remove(&k);
-                }
-                None => return Begun::Busy,
+            if let Some(quietest) = open.iter().min_by_key(|(_, t)| t.last).map(|(k, _)| *k) {
+                open.remove(&quietest);
             }
         }
-        let talk = open.entry(key).or_insert_with(|| {
-            let (variant, refn) = fresh();
-            Talk {
-                variant,
-                refn,
-                exchanges: Vec::new(),
-                busy: false,
-                last: now,
-            }
+        let talk = open.entry(key).or_insert_with(|| Talk {
+            variant: fresh(),
+            turns: 0,
+            last: now,
         });
-        if talk.exchanges.len() >= MOST_TURNS {
-            return Begun::Ended;
-        }
-        if talk.busy {
-            return Begun::Busy;
-        }
-        talk.busy = true;
         talk.last = now;
-        Begun::Go(Snapshot {
+        if talk.turns >= MOST_TURNS {
+            return None;
+        }
+        talk.turns += 1;
+        Some(Turn {
             variant: talk.variant,
-            refn: talk.refn.clone(),
-            exchanges: talk.exchanges.clone(),
+            turn: talk.turns,
         })
     }
 
-    /// End `key`'s turn at `now`, keeping its exchange when it was answered.
-    pub fn finish(&self, key: Key, answered: Option<Exchange>, now: Instant) {
-        if let Some(talk) = self.lock().get_mut(&key) {
-            talk.busy = false;
-            talk.last = now;
-            talk.exchanges.extend(answered);
-        }
-    }
-
-    /// Forget every idle conversation quiet for [`FORGOTTEN_AFTER`] at `now`.
+    /// Forget every conversation quiet for [`FORGOTTEN_AFTER`] at `now`.
     pub fn sweep(&self, now: Instant) {
         self.lock()
-            .retain(|_, t| t.busy || now.duration_since(t.last) < FORGOTTEN_AFTER);
+            .retain(|_, t| now.duration_since(t.last) < FORGOTTEN_AFTER);
     }
 }
 
@@ -123,67 +77,40 @@ impl Talks {
 mod tests {
     use super::*;
 
-    fn fresh() -> (Variant, String) {
-        (Variant::Open, "r1".into())
-    }
-
-    fn snapshot(b: Begun) -> Snapshot {
-        match b {
-            Begun::Go(s) => s,
-            other => panic!("{other:?}"),
-        }
-    }
-
-    /// **A conversation keeps its exchanges, one message at a time**, and
-    /// keeps the variant and reference it opened with.
+    /// **A conversation counts its turns and keeps the variant it opened
+    /// with**; after twelve it has ended.
     #[test]
-    fn a_conversation_keeps_its_exchanges_one_at_a_time() {
+    fn a_conversation_counts_its_turns_and_ends() {
         let t = Talks::default();
         let key = Key::V4(9);
         let now = Instant::now();
-        let s = snapshot(t.begin(key, now, fresh));
         assert_eq!(
-            (s.variant, s.refn.as_str(), s.exchanges.len()),
-            (Variant::Open, "r1", 0)
+            t.next(key, now, || Variant::Open),
+            Some(Turn {
+                variant: Variant::Open,
+                turn: 1
+            })
         );
-        assert_eq!(t.begin(key, now, fresh), Begun::Busy);
-        t.finish(key, Some(("hi".into(), "hello".into())), now);
-        let s = snapshot(t.begin(key, now, || (Variant::Cover, "r2".into())));
+        let second = t.next(key, now, || Variant::Cover).unwrap();
         assert_eq!(
-            s.variant,
-            Variant::Open,
+            (second.variant, second.turn),
+            (Variant::Open, 2),
             "the variant is the conversation's"
         );
-        assert_eq!(s.exchanges, [("hi".to_string(), "hello".to_string())]);
-        // An unanswered turn keeps nothing, and frees the next.
-        t.finish(key, None, now);
-        assert_eq!(snapshot(t.begin(key, now, fresh)).exchanges.len(), 1);
-    }
-
-    /// **Twelve exchanges, then the conversation has ended.**
-    #[test]
-    fn twelve_exchanges_then_it_has_ended() {
-        let t = Talks::default();
-        let key = Key::V4(9);
-        let now = Instant::now();
-        for _ in 0..MOST_TURNS {
-            snapshot(t.begin(key, now, fresh));
-            t.finish(key, Some(("q".into(), "a".into())), now);
+        for _ in 2..MOST_TURNS {
+            assert!(t.next(key, now, || Variant::Open).is_some());
         }
-        assert_eq!(t.begin(key, now, fresh), Begun::Ended);
+        assert_eq!(t.next(key, now, || Variant::Open), None);
     }
 
-    /// **A quiet conversation is forgotten; one being answered is not.**
+    /// **A quiet conversation is forgotten**, and begins again.
     #[test]
     fn a_quiet_conversation_is_forgotten() {
         let t = Talks::default();
-        let (idle, busy) = (Key::V4(1), Key::V4(2));
+        let key = Key::V4(1);
         let now = Instant::now();
-        snapshot(t.begin(idle, now, fresh));
-        t.finish(idle, Some(("q".into(), "a".into())), now);
-        snapshot(t.begin(busy, now, fresh));
+        t.next(key, now, || Variant::Open);
         t.sweep(now + FORGOTTEN_AFTER);
-        assert_eq!(snapshot(t.begin(idle, now, fresh)).exchanges.len(), 0);
-        assert_eq!(t.begin(busy, now, fresh), Begun::Busy);
+        assert_eq!(t.next(key, now, || Variant::Open).unwrap().turn, 1);
     }
 }

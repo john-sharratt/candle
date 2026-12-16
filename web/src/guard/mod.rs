@@ -64,7 +64,6 @@ use asn::{Asns, Origin};
 use bans::{write_kept, Bans, Key};
 use client_ip::{client_ip, is_cloudflare, is_local, Via};
 use crs::Inspected;
-use deception::assistant::model::Model;
 use deception::session::recover::Seed;
 use deception::session::Source;
 use deception::{Deception, Seen, Watched};
@@ -102,19 +101,13 @@ impl Guard {
         self.deception.seed(seeds);
     }
 
-    /// The guard, its deception's assistant answering with `assistant` —
-    /// offline with none (`docs/gateway_deception.md` §10).
-    pub fn new(
-        auth: Option<Arc<Auth>>,
-        bans: Bans,
-        asns: Arc<Asns>,
-        assistant: Option<Model>,
-    ) -> Guard {
+    /// The guard.
+    pub fn new(auth: Option<Arc<Auth>>, bans: Bans, asns: Arc<Asns>) -> Guard {
         Guard {
             limits: Limits::default(),
             bans,
             offenses: Offenses::default(),
-            deception: Deception::new(assistant),
+            deception: Deception::default(),
             asns,
             auth,
         }

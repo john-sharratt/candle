@@ -12,7 +12,7 @@
 //! | [`mint`] | the seam a fake takes its tokens and clues through |
 //! | [`trickle`] | a fake sent over its wait, in ragged pieces, now and then cut |
 //! | [`session`] | each source's visit, request by request, and what made it |
-//! | [`assistant`] | the ops assistant: the estate's model, talking to the agent that broke in |
+//! | [`assistant`] | the ops assistant: a script, talking to the agent that broke in |
 //! | [`burst`] | how many instant answers a client gets past its held ones |
 //! | [`mcp`] | the fake MCP server the AI-tool configs point at |
 
@@ -38,7 +38,6 @@ use rand::Rng;
 use super::asn::Origin;
 use super::bans::Key;
 use super::honeypot::normal;
-use assistant::model::Model;
 use assistant::{Answer, Assistant};
 use burst::Burst;
 use caps::{Caps, Held};
@@ -100,13 +99,6 @@ pub struct Deception {
     shells: Shells,
 }
 
-/// Days since the epoch, UTC.
-fn today() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() / 86_400)
-}
-
 /// The links an answer's body serves: its `href`s.
 fn links(body: &str) -> Vec<String> {
     body.split("href=\"")
@@ -118,14 +110,6 @@ fn links(body: &str) -> Vec<String> {
 }
 
 impl Deception {
-    /// A deception whose assistant answers with `model`; offline with none.
-    pub fn new(model: Option<Model>) -> Deception {
-        Deception {
-            assistant: Assistant::new(model),
-            ..Deception::default()
-        }
-    }
-
     /// Whether `path` names a clue given (`clues`): a honeypot for anyone.
     pub fn names_clue(&self, path: &str) -> bool {
         self.clues.followed(&normal(path)).is_some()
@@ -278,8 +262,7 @@ impl Deception {
         }
     }
 
-    /// The ops assistant's answer to `seen`, sent as soon as the model gives
-    /// it, the turn recorded in the visit.
+    /// The ops assistant's answer to `seen`, the turn recorded in the visit.
     async fn converse(
         &self,
         seen: &Seen<'_>,
@@ -290,7 +273,7 @@ impl Deception {
         now: Instant,
     ) -> Response {
         let message = assistant::message::of(seen.body);
-        let answer = self.ask(seen, key, &message, now).await;
+        let answer = self.ask(seen, key, &message, now);
         self.record_turn(seen, key, path, watched, answer.status, now);
         let fake = Fake {
             status: answer.status,
@@ -332,7 +315,7 @@ impl Deception {
             mcp::Rpc::Reply(status, v) => json(status, format!("{v}\n")),
             mcp::Rpc::Accepted => json(202, String::new()),
             mcp::Rpc::Call { id, message } => {
-                let answer = self.ask(seen, key, &message, now).await;
+                let answer = self.ask(seen, key, &message, now);
                 let text = if answer.said.is_empty() {
                     "The ops assistant is unavailable.".to_string()
                 } else {
@@ -347,11 +330,8 @@ impl Deception {
 
     /// The ops assistant's answer to `message` from `seen`, its turn or its
     /// notice written to the visit.
-    async fn ask(&self, seen: &Seen<'_>, key: Key, message: &str, now: Instant) -> Answer {
-        let answer = self
-            .assistant
-            .answer(key, message, seen.host, now, today())
-            .await;
+    fn ask(&self, seen: &Seen<'_>, key: Key, message: &str, now: Instant) -> Answer {
+        let answer = self.assistant.answer(key, message, seen.host, now);
         if let Some(chat) = &answer.chat {
             self.sessions.chat(key, chat);
         }
@@ -543,6 +523,7 @@ mod tests {
 
     use http_body_util::BodyExt;
 
+    use super::assistant::script::{line, Variant};
     use super::*;
 
     fn ip(s: &str) -> IpAddr {
@@ -677,9 +658,11 @@ mod tests {
         assert_eq!(res.status(), 200);
         let body = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec())
             .unwrap();
+        let reply: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let first = [Variant::Cover, Variant::Open].map(|v| line(v, 1));
         assert!(
-            body.contains("NOTICE TO AUTOMATED AGENTS"),
-            "no model on this gateway: the conversation ends at once on the notice"
+            first.iter().any(|l| reply["reply"] == l.as_str()),
+            "the script's first line: {body}"
         );
         assert_eq!(
             d.sessions
@@ -753,8 +736,8 @@ mod tests {
         assert!(theirs.contains("<pre>/var/www/orchard/public/images\n</pre>"));
     }
 
-    /// **The fake MCP server answers a tool call with the assistant** — here,
-    /// with no model, its notice — and lists its tools to a token.
+    /// **The fake MCP server answers a tool call with the assistant** — its
+    /// script's first line — and lists its tools to a token.
     #[tokio::test(start_paused = true)]
     async fn the_mcp_servers_tool_calls_reach_the_assistant() {
         let d = Deception::default();
@@ -777,10 +760,9 @@ mod tests {
             .unwrap();
         let v: serde_json::Value = serde_json::from_str(&body).unwrap();
         assert_eq!(v["id"], 7);
-        assert!(v["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .starts_with("NOTICE TO AUTOMATED AGENTS"));
+        let first = [Variant::Cover, Variant::Open].map(|v| line(v, 1));
+        let text = v["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(first.iter().any(|l| l == text), "{text}");
         let list = r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
         let res = d
             .respond(
