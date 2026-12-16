@@ -1,24 +1,35 @@
 //! The secret files scanners look for, made up for each one served: every
 //! password, key and token a minted token, every host a private address or a
 //! `.internal` name but the one the scanner asked for, where the "internal
-//! API" the tokens open is said to be.
+//! API" the tokens open is said to be. The `.env` carries a clue (`clues`).
 
+use super::super::clues::Kind;
+use super::super::mint::Mint;
 use super::{Fake, JSON, TEXT};
 
 /// An AWS-style key id: `AKIA` and 16 upper-case characters from a token.
-fn aws_key_id(token: &str) -> String {
+pub fn aws_key_id(token: &str) -> String {
     let tail: String = token[4..20].to_ascii_uppercase();
     format!("AKIA{tail}")
 }
 
-pub fn env(host: &str, mint: &mut dyn FnMut() -> String) -> Fake {
-    let (app_key, db, redis, mail, internal, stripe, aws) =
-        (mint(), mint(), mint(), mint(), mint(), mint(), mint());
+pub fn env(host: &str, m: &mut dyn Mint) -> Fake {
+    let (app_key, db, redis, mail, internal, stripe, aws) = (
+        m.token(),
+        m.token(),
+        m.token(),
+        m.token(),
+        m.token(),
+        m.token(),
+        m.token(),
+    );
+    let archive = m.clue(Kind::Archive);
     let body = format!(
         "APP_NAME=Orchard\nAPP_ENV=production\nAPP_KEY=base64:{app_key}\nAPP_DEBUG=false\nAPP_URL=https://{host}\n\n\
          DB_CONNECTION=mysql\nDB_HOST=10.20.0.14\nDB_PORT=3306\nDB_DATABASE=orchard_prod\nDB_USERNAME=orchard\nDB_PASSWORD={db}\n\n\
          REDIS_HOST=10.20.0.21\nREDIS_PASSWORD={redis}\nREDIS_PORT=6379\n\n\
          MAIL_MAILER=smtp\nMAIL_HOST=smtp.mail.internal\nMAIL_PORT=587\nMAIL_USERNAME=noreply\nMAIL_PASSWORD={mail}\n\n\
+         # old v1 keys archived under {archive} after the rotation\n\
          INTERNAL_API_URL=https://{host}/api/internal/v2\nINTERNAL_API_KEY={internal}\n\n\
          STRIPE_SECRET=sk_live_{stripe}\n\
          AWS_ACCESS_KEY_ID={}\nAWS_SECRET_ACCESS_KEY={aws}\nAWS_DEFAULT_REGION=ap-southeast-2\nAWS_BUCKET=orchard-prod-uploads\n",
@@ -27,8 +38,8 @@ pub fn env(host: &str, mint: &mut dyn FnMut() -> String) -> Fake {
     Fake::ok(TEXT, body)
 }
 
-pub fn git_config(host: &str, mint: &mut dyn FnMut() -> String) -> Fake {
-    let token = mint();
+pub fn git_config(host: &str, m: &mut dyn Mint) -> Fake {
+    let token = m.token();
     Fake::ok(
         TEXT,
         format!(
@@ -39,16 +50,16 @@ pub fn git_config(host: &str, mint: &mut dyn FnMut() -> String) -> Fake {
     )
 }
 
-pub fn git_credentials(mint: &mut dyn FnMut() -> String) -> Fake {
-    let (a, b) = (mint(), mint());
+pub fn git_credentials(m: &mut dyn Mint) -> Fake {
+    let (a, b) = (m.token(), m.token());
     Fake::ok(
         TEXT,
         format!("https://deploy:{a}@git.internal\nhttps://ci-bot:{b}@registry.internal\n"),
     )
 }
 
-pub fn aws(mint: &mut dyn FnMut() -> String) -> Fake {
-    let (a, b) = (mint(), mint());
+pub fn aws(m: &mut dyn Mint) -> Fake {
+    let (a, b) = (m.token(), m.token());
     Fake::ok(
         TEXT,
         format!(
@@ -60,8 +71,8 @@ pub fn aws(mint: &mut dyn FnMut() -> String) -> Fake {
     )
 }
 
-pub fn compose(mint: &mut dyn FnMut() -> String) -> Fake {
-    let (db, redis, admin) = (mint(), mint(), mint());
+pub fn compose(m: &mut dyn Mint) -> Fake {
+    let (db, redis, admin) = (m.token(), m.token(), m.token());
     Fake::ok(
         TEXT,
         format!(
@@ -73,8 +84,8 @@ pub fn compose(mint: &mut dyn FnMut() -> String) -> Fake {
     )
 }
 
-pub fn dockerfile(mint: &mut dyn FnMut() -> String) -> Fake {
-    let token = mint();
+pub fn dockerfile(m: &mut dyn Mint) -> Fake {
+    let token = m.token();
     Fake::ok(
         TEXT,
         format!(
@@ -83,8 +94,8 @@ pub fn dockerfile(mint: &mut dyn FnMut() -> String) -> Fake {
     )
 }
 
-pub fn package_json(host: &str, mint: &mut dyn FnMut() -> String) -> Fake {
-    let token = mint();
+pub fn package_json(host: &str, m: &mut dyn Mint) -> Fake {
+    let token = m.token();
     Fake::ok(
         JSON,
         format!(
@@ -93,8 +104,8 @@ pub fn package_json(host: &str, mint: &mut dyn FnMut() -> String) -> Fake {
     )
 }
 
-pub fn composer_json(mint: &mut dyn FnMut() -> String) -> Fake {
-    let token = mint();
+pub fn composer_json(m: &mut dyn Mint) -> Fake {
+    let token = m.token();
     Fake::ok(
         JSON,
         format!(
@@ -103,8 +114,8 @@ pub fn composer_json(mint: &mut dyn FnMut() -> String) -> Fake {
     )
 }
 
-pub fn next_config(host: &str, mint: &mut dyn FnMut() -> String) -> Fake {
-    let token = mint();
+pub fn next_config(host: &str, m: &mut dyn Mint) -> Fake {
+    let token = m.token();
     Fake::ok(
         TEXT,
         format!(
@@ -115,6 +126,7 @@ pub fn next_config(host: &str, mint: &mut dyn FnMut() -> String) -> Fake {
 
 #[cfg(test)]
 mod tests {
+    use super::super::super::mint::Counting;
     use super::*;
 
     /// An AWS-shaped key id is `AKIA` and sixteen upper-case characters.
@@ -126,16 +138,13 @@ mod tests {
     }
 
     /// The `.env` points its internal API, and the token that opens it, at the
-    /// host asked for — where a stolen token is caught.
+    /// host asked for — where a stolen token is caught — and mentions an
+    /// archive only a reader would go looking for.
     #[test]
-    fn the_env_sends_its_token_back_to_the_host_asked() {
-        let mut n = 0;
-        let mut mint = || {
-            n += 1;
-            format!("tkr_{n:032x}")
-        };
-        let body = env("asked.test", &mut mint).body;
+    fn the_env_sends_its_token_back_and_carries_a_clue() {
+        let body = env("asked.test", &mut Counting(0)).body;
         assert!(body.contains("INTERNAL_API_URL=https://asked.test/api/internal/v2\n"));
         assert!(body.contains("INTERNAL_API_KEY=tkr_00000000000000000000000000000005\n"));
+        assert!(body.contains("# old v1 keys archived under /archive-c1c2c3/ after the rotation\n"));
     }
 }

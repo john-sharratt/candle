@@ -30,6 +30,9 @@ const LOG_NAME: &str = "web.log";
 
 /// The target every request's access line is written at (`guard`).
 const ACCESS_TARGET: &str = "web::access";
+/// The target the deception's visits are written at, a JSON line each
+/// (`guard::deception::session`).
+const SESSION_TARGET: &str = "web::session";
 
 /// What the diagnostic outputs — stdout and `web.log` — keep: `level`, or the
 /// environment's filter, less the request lines, which go to the access log
@@ -38,7 +41,9 @@ const ACCESS_TARGET: &str = "web::access";
 fn diagnostic<S: Subscriber>(level: &str) -> impl Filter<S> {
     EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| level.into())
-        .and(filter_fn(|m| m.target() != ACCESS_TARGET))
+        .and(filter_fn(|m| {
+            m.target() != ACCESS_TARGET && m.target() != SESSION_TARGET
+        }))
 }
 
 #[derive(Parser, Debug)]
@@ -158,11 +163,23 @@ async fn main() -> anyhow::Result<()> {
                     && (m.target().starts_with("web::auth") || m.target() == "web::guard")
             }))
     });
+    // The deception's visits: each line the JSON alone, timestamp inside it,
+    // so a day's file is read as JSON lines.
+    let sessions = daily("sessions").map(|w| {
+        tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_target(false)
+            .with_level(false)
+            .without_time()
+            .with_writer(w)
+            .with_filter(filter_fn(|m| m.target() == SESSION_TARGET))
+    });
     tracing_subscriber::registry()
         .with(stdout)
         .with(to_file)
         .with(access)
         .with(security)
+        .with(sessions)
         .init();
 
     if let Some(path) = &cli.new_group_key {

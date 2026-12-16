@@ -1,0 +1,54 @@
+//! What a fake is made with: a token minted for its client (`honeytoken`) and
+//! a clue given to it (`clues`), behind one seam, so a fake is built and
+//! tested without the gateway's books.
+
+use std::net::IpAddr;
+
+use super::clues::{Clues, Kind};
+use super::honeytoken::Tokens;
+
+/// The secrets and clues a fake is made with.
+pub trait Mint {
+    /// A token, minted for the client.
+    fn token(&mut self) -> String;
+    /// The path a clue of `kind` names, given to the client.
+    fn clue(&mut self, kind: Kind) -> String;
+}
+
+/// The gateway's books, for one client's fake at one path.
+pub struct Books<'a> {
+    pub tokens: &'a Tokens,
+    pub clues: &'a Clues,
+    pub client: IpAddr,
+    pub path: &'a str,
+    /// What the fake set off, for its visit: the clues it gave.
+    pub gave: Vec<String>,
+}
+
+impl Mint for Books<'_> {
+    fn token(&mut self) -> String {
+        self.tokens.mint(self.client, self.path)
+    }
+
+    fn clue(&mut self, kind: Kind) -> String {
+        let path = self.clues.give(self.client, kind, self.path);
+        self.gave.push(path.clone());
+        path
+    }
+}
+
+/// A [`Mint`] of numbered tokens and fixed clue ids, for tests.
+#[cfg(test)]
+pub struct Counting(pub u32);
+
+#[cfg(test)]
+impl Mint for Counting {
+    fn token(&mut self) -> String {
+        self.0 += 1;
+        format!("tkr_{:032x}", self.0)
+    }
+
+    fn clue(&mut self, kind: Kind) -> String {
+        kind.path("c1c2c3")
+    }
+}

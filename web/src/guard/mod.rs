@@ -51,7 +51,7 @@ pub mod origin;
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{header, HeaderValue, StatusCode};
@@ -64,7 +64,8 @@ use asn::{Asns, Origin};
 use bans::{write_kept, Bans, Key};
 use client_ip::{client_ip, is_cloudflare, is_local, Via};
 use crs::Inspected;
-use deception::Deception;
+use deception::session::Source;
+use deception::{Deception, Seen, Watched};
 use hygiene::Unfit;
 use ja4::Ja4;
 use limits::{Class, Limits};
@@ -88,6 +89,12 @@ pub struct Guard {
 }
 
 impl Guard {
+    /// Close the deception's visits gone quiet; the gateway calls it each
+    /// minute.
+    pub fn sweep(&self) {
+        self.deception.sweep();
+    }
+
     pub fn new(auth: Option<Arc<Auth>>, bans: Bans, asns: Arc<Asns>) -> Guard {
         Guard {
             limits: Limits::default(),
@@ -179,22 +186,28 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
         String::new()
     };
 
-    // A token minted into a fake, wherever it comes back from.
-    if let (false, Some(client)) = (own, client) {
-        let query = req.uri().query().unwrap_or("");
-        let authorization = req
-            .headers()
-            .get(header::AUTHORIZATION)
-            .and_then(|v| v.to_str().ok())
-            .unwrap_or("");
-        guard.deception.caught(
+    // A token minted into a fake, or a clue given in one, wherever it comes
+    // back from.
+    let query = req.uri().query().unwrap_or("").to_owned();
+    let authorization = header_text(&req, header::AUTHORIZATION, 512);
+    let api_key = {
+        let key = header_text(&req, header::HeaderName::from_static("x-api-key"), 512);
+        if !key.is_empty() {
+            Some(key)
+        } else {
+            authorization.strip_prefix("Bearer ").map(str::to_owned)
+        }
+    };
+    let watched = match (own, client) {
+        (false, Some(client)) => guard.deception.watch(
             client,
             origin.as_ref(),
             &host,
             &path,
-            &[&path, query, authorization],
-        );
-    }
+            &[&path, &query, &authorization],
+        ),
+        _ => Watched::default(),
+    };
 
     let refusal = match (own, client, peer) {
         (false, Some(client), Some(peer)) => check(
@@ -216,7 +229,35 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
     let mut deceived = false;
     let res = match (&refusal, client) {
         (Some(r), Some(client)) if r.deceive => {
-            match guard.deception.respond(client, &method, &host, &path).await {
+            // The body is read for the fake to answer — a login's form, an
+            // injection — and for a stolen token typed into it.
+            let body = read_body(req).await;
+            let mut watched = watched;
+            watched.token_used |=
+                guard
+                    .deception
+                    .tokens_in(client, origin.as_ref(), &host, &path, &[&body]);
+            let seen = Seen {
+                client,
+                method: &method,
+                host: &host,
+                path: &path,
+                query: &query,
+                body: &body,
+                api_key: api_key.as_deref(),
+            };
+            let source = Source {
+                country: country.clone(),
+                asn: origin.as_ref().map_or(0, |o| o.asn),
+                as_name: origin.as_ref().map_or_else(String::new, |o| o.name.clone()),
+                network: origin
+                    .as_ref()
+                    .map_or_else(String::new, |o| o.network.name().to_string()),
+                ja4: ja4.clone().unwrap_or_default(),
+                ja4h: ja4h.clone(),
+                agent: agent.clone(),
+            };
+            match guard.deception.respond(&seen, &source, watched).await {
                 Some(fake) => {
                     deceived = true;
                     fake
@@ -336,7 +377,8 @@ fn check(
             format!("hygiene: {}", unfit.says()),
         ));
     }
-    if honeypot::is_honeypot(path) {
+    // A clue given in a fake is a honeypot too: only a reader of one can ask.
+    if honeypot::is_honeypot(path) || guard.deception.names_clue(path) {
         // The scan's first ask already looks like a find.
         let mut r = refusal(
             StatusCode::NOT_FOUND,
@@ -415,6 +457,21 @@ fn header_text(req: &Request, name: header::HeaderName, max: usize) -> String {
         .and_then(|v| v.to_str().ok())
         .map(|v| kept(v, max))
         .unwrap_or_default()
+}
+
+/// The most of a deceived request's body read.
+const BODY_READ: usize = 16 * 1024;
+/// How long a deceived request's body is waited for.
+const BODY_WAIT: Duration = Duration::from_secs(10);
+
+/// `req`'s body as text, at most [`BODY_READ`] within [`BODY_WAIT`]: empty
+/// when it is longer, slower or not there.
+async fn read_body(req: Request) -> String {
+    let body = req.into_body();
+    match tokio::time::timeout(BODY_WAIT, axum::body::to_bytes(body, BODY_READ)).await {
+        Ok(Ok(bytes)) => String::from_utf8_lossy(&bytes).into_owned(),
+        _ => String::new(),
+    }
 }
 
 /// `s`, or `-` when it is empty.

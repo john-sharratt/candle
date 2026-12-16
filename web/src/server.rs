@@ -370,10 +370,22 @@ impl Builder {
         // Outermost of all: every request is logged and held to its client's
         // rate before anything else answers it — a redirect, a refusal, a
         // member's forward included (`guard`).
-        let router = router.layer(middleware::from_fn_with_state(
-            Arc::new(Guard::new(guard_auth, bans, asns)),
-            guard::layer,
-        ));
+        let guard = Arc::new(Guard::new(guard_auth, bans, asns));
+        // The deception's visits gone quiet are closed, and read, each minute.
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            let sweeping = Arc::downgrade(&guard);
+            rt.spawn(async move {
+                let mut every = tokio::time::interval(Duration::from_secs(60));
+                loop {
+                    every.tick().await;
+                    match sweeping.upgrade() {
+                        Some(g) => g.sweep(),
+                        None => return,
+                    }
+                }
+            });
+        }
+        let router = router.layer(middleware::from_fn_with_state(guard, guard::layer));
         // Requests members forward up are served by this same router.
         if let Some(gw) = cluster {
             gw.set_router(router.clone());

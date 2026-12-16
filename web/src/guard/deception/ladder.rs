@@ -1,7 +1,8 @@
-//! How long a deceived client waits (`docs/gateway_deception.md` §3): around
-//! `2ⁿ` seconds for its `n`-th deceived request, at most fifteen minutes —
-//! jittered, and now and then answered quickly, so the slowdown is never a
-//! curve a scanner can learn. How a wait is spent is the trickle's.
+//! How long a deceived client waits (`docs/gateway_deception.md` §3): fast
+//! while it explores, slow more often the longer it stays. A fast answer takes
+//! 50 to 600 ms; a slow one around `2ⁿ` seconds for the client's `n`-th slow
+//! answer, at most fifteen minutes, jittered so the slowdown is never a curve a
+//! scanner can learn. How a wait is spent is the trickle's.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
@@ -13,12 +14,18 @@ use crate::guard::bans::Key;
 
 /// The longest a deceived response takes.
 pub const LONGEST: Duration = Duration::from_secs(15 * 60);
-/// One deceived request in this many is answered quickly.
-pub const QUICK_ONE_IN: u32 = 8;
-/// A quick answer's longest wait.
-pub const QUICK_WITHIN: Duration = Duration::from_secs(2);
+/// A fast answer's wait: a busy but working server.
+pub const FAST: (Duration, Duration) = (Duration::from_millis(50), Duration::from_millis(600));
 /// The jitter on the ladder's wait: a factor from `JITTER.0` to `JITTER.1`.
 pub const JITTER: (f64, f64) = (0.6, 1.4);
+/// A visit's first requests are slow with this chance…
+const EARLY_SLOW: f64 = 0.10;
+/// …for this many requests…
+const EARLY: usize = 8;
+/// …then this much likelier with each request after…
+const SLOW_STEP: f64 = 0.05;
+/// …to at most this.
+const MOST_SLOW: f64 = 0.85;
 /// How long a client's count is kept without a deceived request.
 const FORGET_AFTER: Duration = Duration::from_secs(24 * 3_600);
 /// The most clients counted at once; past it the longest-quiet are dropped.
@@ -30,13 +37,22 @@ pub fn delay(n: u32) -> Duration {
     Duration::from_secs(secs).min(LONGEST)
 }
 
-/// The wait a request whose ladder says `base` is given: one in
-/// [`QUICK_ONE_IN`] within [`QUICK_WITHIN`], the rest `base` times a factor in
+/// The chance a visit's request answered after `n` before it is slow.
+pub fn slow_chance(n: usize) -> f64 {
+    if n < EARLY {
+        return EARLY_SLOW;
+    }
+    (EARLY_SLOW + SLOW_STEP * (n + 1 - EARLY) as f64).min(MOST_SLOW)
+}
+
+/// A fast answer's wait.
+pub fn fast(rng: &mut impl Rng) -> Duration {
+    Duration::from_millis(rng.random_range(FAST.0.as_millis() as u64..=FAST.1.as_millis() as u64))
+}
+
+/// A slow answer's wait, its ladder saying `base`: `base` times a factor in
 /// [`JITTER`], at most [`LONGEST`].
 pub fn shaped(base: Duration, rng: &mut impl Rng) -> Duration {
-    if rng.random_ratio(1, QUICK_ONE_IN) {
-        return Duration::from_millis(rng.random_range(200..=QUICK_WITHIN.as_millis() as u64));
-    }
     base.mul_f64(rng.random_range(JITTER.0..=JITTER.1))
         .min(LONGEST)
 }
@@ -87,23 +103,39 @@ mod tests {
         assert_eq!(delay(200), LONGEST);
     }
 
-    /// **Never a smooth curve**: over many draws, about one in eight is quick,
-    /// the rest lie within the jitter of the ladder, none past fifteen
-    /// minutes — and the draws differ.
+    /// **Fast while it explores, slower the longer it stays**: one in ten for
+    /// the first eight, five points more each after, never past 85 in a hundred.
     #[test]
-    fn a_wait_is_jittered_and_now_and_then_quick() {
+    fn slow_answers_grow_likelier_with_the_visit() {
+        let chances: Vec<f64> = [0, 7, 8, 9, 20, 100]
+            .iter()
+            .map(|n| slow_chance(*n))
+            .collect();
+        let want = [0.10, 0.10, 0.15, 0.20, 0.75, 0.85];
+        for (got, want) in chances.iter().zip(want) {
+            assert!((got - want).abs() < 1e-9, "{chances:?}");
+        }
+    }
+
+    /// **Never a smooth curve**: a slow wait lies within the jitter of the
+    /// ladder, none past fifteen minutes, the draws all differing; a fast one
+    /// within 50 to 600 ms.
+    #[test]
+    fn a_wait_is_jittered() {
         use rand::rngs::StdRng;
         use rand::SeedableRng;
         let mut rng = StdRng::seed_from_u64(7);
         let base = Duration::from_secs(64);
         let draws: Vec<Duration> = (0..4_000).map(|_| shaped(base, &mut rng)).collect();
-        let quick = draws.iter().filter(|d| **d <= QUICK_WITHIN).count();
-        assert!((350..650).contains(&quick), "{quick} quick of 4000");
-        for d in draws.iter().filter(|d| **d > QUICK_WITHIN) {
+        for d in &draws {
             assert!(
                 *d >= base.mul_f64(JITTER.0) && *d <= base.mul_f64(JITTER.1),
                 "{d:?}"
             );
+        }
+        for _ in 0..1_000 {
+            let f = fast(&mut rng);
+            assert!(f >= FAST.0 && f <= FAST.1, "{f:?}");
         }
         let mut distinct = draws.clone();
         distinct.sort();

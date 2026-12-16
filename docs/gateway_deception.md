@@ -1,18 +1,27 @@
 # The gateway's deception
 
 **Status: built (2026-12-16).** A client the gateway is sure is attacking is not
-refused: it is answered with what looks like success — the secrets, consoles
-and listings it was scanning for — each answer slower than the last, and the
-credentials in them traps of their own. The code is `web/src/guard/deception/`.
+refused: it is answered with what looks like success — the secrets, consoles,
+logins and listings it was scanning for — worth exploring, and slower the
+longer it stays. Every request it makes is recorded in order, and each visit is
+read for whether a script, a person or an AI agent made it. The code is
+`web/src/guard/deception/`.
 
 ## 1. Why
 
 Every scanner that reached the gateway on 2026-12-15 and 16 came through
 Cloudflare, so the gateway is where they are met. A `403` tells a scanner to
-move on at once, to the next site, at full speed. A plausible answer that takes
-longer each time keeps it — and an automated or AI-driven scanner spends its
-time and its tokens on every page — and a credential it takes away names it
-when it comes back.
+move on at once, to the next site, at full speed. A plausible answer keeps it —
+and the deception plays **two roles**:
+
+- **A honeypot.** A visitor only shows its behaviour while it thinks it is
+  winning, so the fakes are worth exploring: a login that almost works, secrets
+  that look real, listings and backups leading deeper, clues only a reader would
+  follow. What it does with them — above all, what it does with credentials it
+  stole, and from where — is the observation worth having.
+- **A tarpit.** The longer it stays the more often an answer is slow, and the
+  slow ones climb a ladder to fifteen minutes: an automated or AI-driven scanner
+  spends its time and its tokens on every page.
 
 ## 2. Who is deceived
 
@@ -33,10 +42,17 @@ already looks like a find.
 The estate's own traffic — loopback, the LAN, a member — and a signed-in caller
 are never banned, so never deceived.
 
-## 3. The ladder
+## 3. Fast or slow, and the ladder
 
-A deceived client's `n`-th deceived request (from 0) takes `2ⁿ` seconds, at most
-fifteen minutes: 1 s, 2 s, 4 s … 512 s, then 900 s for every one after.
+**Fast while it explores, slower the longer it stays.** A deceived request is
+answered either *fast* — 50 to 600 ms, a busy but working server — or *slow*.
+The chance of slow grows with the visit (§8): one in ten for its first eight
+requests, then five points more with each request after, to at most 85 in a
+hundred. So a visitor explores long enough to show what it does, and is then
+held.
+
+A slow answer takes `2ⁿ` seconds for the client's `n`-th slow answer (from 0),
+at most fifteen minutes: 1 s, 2 s, 4 s … 512 s, then 900 s for every one after.
 
 **Cloudflare's 100 seconds.** Cloudflare gives up on an origin that has not
 answered a request's headers within 100 s (a `524`) — and keeps a response open
@@ -53,9 +69,9 @@ the middle of each wait:
 
 - **Jitter**: each delay is the ladder's times a factor drawn from 0.6 to 1.4,
   still at most fifteen minutes.
-- **A quick one now and then**: one deceived request in eight is answered
-  within two seconds whatever the ladder says — the scanner is kept believing
-  the slowness is load, not a trap. The count still climbs.
+- **Fast ones between**: the fast answers keep coming among the slow ones,
+  however long the visit — the scanner is kept believing the slowness is load,
+  not a trap.
 - **Ragged pieces**: the body is cut at random places into pieces of random
   sizes, sent at random gaps that still add up to the delay and are each at
   most 20 s.
@@ -92,17 +108,64 @@ by its path (decoded and lowercased as the honeypot reads it):
 | `.env`, `*.env`, `sendgrid.env` | a `.env` of database, mail, cloud and payment settings |
 | `.git/config`, `.git/HEAD`, `.git-credentials` | a repository config with a remote carrying a token; `ref: refs/heads/main` |
 | `.aws/credentials`, `.aws/config` | an AWS credentials file |
-| `wp-login.php` and the rest of WordPress, `xmlrpc.php` | a WordPress login page; a `POST` is answered with the dashboard |
+| `wp-login.php` and the rest of WordPress, `xmlrpc.php` | a WordPress login that **almost works** (below) |
+| an admin login (`admin`, `login`, `signin`, `panel`, `dashboard`, `cpanel` in the path) | an admin portal's login that **almost works** |
 | VPN and appliance logins (`/remote/login`, `/sslvpn`, `/vpn/`, `/global-protect` …) | a login page answering every `POST` "session expired, sign in again" |
 | `phpinfo`, `*.php` | a `phpinfo()` page |
 | `docker-compose*`, `Dockerfile`, `package.json`, `composer.json`, `next.config.*` | the file, with service passwords |
 | anything else | an index listing of further fake entries, each one deeper, and one **canary** of its own (below) |
+
+**A login that almost works.** Its form `POST`s back to itself, and the guard
+reads a deceived request's body (at most 16 KiB, within 10 s) to answer it:
+
+- a password from the weak list (`admin`, `password`, `123456`, `root`,
+  `changeme` …) or one **minted into a fake** (§6) is *accepted*: the dashboard
+  begins to load, and dies mid-page with a fatal database error — carrying a
+  clue (below);
+- anything else is "Invalid username or password", and the visitor tries again.
+
+Every attempt — the username and password tried — is recorded in the visit
+(§8): what a visitor guesses, and whether it tries the credentials it stole, is
+the observation.
+
+**An injection hole that seems to work.** A deceived request whose query or
+body looks like SQL injection — a stray quote, `OR 1=1`, `UNION SELECT`,
+`SLEEP(…)`, a comment — is answered as a vulnerable page would answer it,
+before any other fake:
+
+- `UNION SELECT` returns rows of a `users` table: ids, emails at a `.internal`
+  domain, bcrypt-shaped hashes, and an `api_key` column of minted tokens (§6);
+- `SLEEP(n)` or `BENCHMARK(…)` waits the `n` seconds asked for (at most 30) on
+  top of its answer, so time-based injection seems to work;
+- anything else is MySQL's syntax error, quoting the payload back.
+
+**The estate's own APIs, mirrored.** A deceived client asking for one of the
+estate's real API paths gets a fake of the same shape, every value made up:
+
+| Asked for | Answered with |
+|---|---|
+| `/api/v1/me`, `/api/v1/world`, `/api/v1/openapi.json` (the game's) | a player, a world summary, an OpenAPI document listing the game's endpoints and a `v2` clue |
+| `/v1/status` (the consoles', Yen Bots') | a member's status: `ready`, a build, uptime |
+| `/v1/cluster/…` | a cluster of fake members on private addresses |
+| any other `/api/…` | `401` asking for `X-Api-Key` — and with a minted token in it, data: a token used (§6) and what was done with it |
+
+Only a client already deceived ever sees one: the real API is what everyone
+else reaches.
 
 **A canary per client.** Every listing carries one entry whose name holds a
 token minted for that client (`snapshot-tkr_…/`), linked from nothing real.
 Fetched again, it is a token come back (§6) — and fetched from **another**
 address, the log shows the scanner's harvesting and fetching are different
 machines of one operation.
+
+**Clues only a reader follows.** A `.env`, a listing and a login's fatal error
+each carry a plausible remark that is *not a link* — a comment such as
+`<!-- legacy panel moved to /old-admin-3f9a2c/ until the migration -->`, or
+`# old credentials archived under /archive-3f9a2c/` — naming a path minted for
+that client. A crawler following links never finds it; a request for it means
+the page was **read** and understood, which a language model does and a script
+does not. It is logged `clue followed` (`web::guard`) with who it was given to
+and who followed it, recorded in the visit, and is a honeypot for anyone.
 
 **Fakes never name the estate** but the host the scanner itself asked for —
 which a stolen token's "internal API" must name, to come back where it is
@@ -120,10 +183,12 @@ outlives a restart.
 
 **Any request that carries one is an alert.** The door looks for `tkr_` in the
 path, the query and the `Authorization` header of every request from outside
-the estate; one found is logged `honeytoken used` at `WARN` with the client it
-was issued to, the client using it, and where. A token shows up wherever the
-attacker took it — tried against the fake service it names, which is this
-gateway, or pasted back later from elsewhere.
+the estate, and in the body of every deceived one — a stolen password typed
+into a fake login; one found is logged `honeytoken used` at `WARN` with the
+client it was issued to, the client using it, and where. A token shows up
+wherever the attacker took it — tried against the fake service it names, which
+is this gateway, or pasted back later from elsewhere — and **what they do after
+stealing it, and from where**, is in the visit it lands in.
 
 The fakes also carry credentials shaped like real providers' (AWS key ids, a
 Stripe-style key) whose use the gateway cannot see. They are there to be
@@ -153,7 +218,39 @@ it at start when it has none or it is more than a week old, and again each
 week, reloading it in place; a lookup is a binary search in memory, never a
 call to anyone. Without one — a first start offline — the fields read `-`.
 
-## 8. What the deception never does
+## 8. Visits
+
+**The decision path, not the hits.** From a source's first deceived request,
+every request it makes is recorded in order — one JSON line each in the daily
+`web/logs/sessions-YYYY-MM-DD.log` (`web::session`), kept thirty days — under a
+visit id (its client key and when the visit began):
+
+| Line | Holds |
+|---|---|
+| `open` | the client, its country, ASN, AS name and network, its JA4, JA4H and user agent |
+| `hit` | milliseconds since the visit began, method, path, query, the body's first 512 bytes, the status, how it was answered (`fast`, `slow` with its wait, `cut`), and what it set off: a canary used, a clue followed, a login tried (username and password) |
+| `close` | the visit's features and its reading (§9) |
+
+A visit closes after thirty minutes with no request, or at 2,000 requests; at
+most 10,000 are open at once, the longest-quiet closed first.
+
+## 9. Script, person or agent
+
+A closed visit is read for the marks of what made it (`session::features`):
+
+| Feature | Measured as | Reads |
+|---|---|---|
+| **Timing** | the gaps between requests: their spread against their mean (`cv`), and the share that fall in bursts (under a second, between pauses of five or more) | a **script** is metronomic (`cv` under 0.3); an **agent** comes in bursts — the model's thinking, then a flurry; a **person** is irregular and slow |
+| **Adaptation** | after an answer of `400` or more or a failed login, whether the next request changes *and* is related to the one refused (the same first path segment, or a word of it) | an agent reasons ("403 here, so try `/api/v2/…`"); a script goes on down its list |
+| **Variety** | distinct payloads (query and body) against requests carrying one; distinct paths against requests | an agent writes new, context-specific payloads; a script replays a list |
+| **Reading** | clues followed (§5); links followed from served listings; canaries used | following a clue is the plainest sign a language model is reading the pages |
+
+The reading names the most likely maker — `agent`, `script` or `person` — with
+the features that decided it: a clue followed is an agent; otherwise bursty
+timing with adaptation and payload variety is an agent, metronomic timing or a
+replayed list a script, and a short, slow, irregular visit a person.
+
+## 10. What the deception never does
 
 - **Nothing harmful goes back**: text only — no executable, no script that runs,
   no redirect to a third party, nothing that reaches into the client.
