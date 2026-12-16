@@ -50,6 +50,7 @@ use crate::compress;
 use crate::config::{Config, Site, Upstream};
 use crate::content::{self, Roots};
 use crate::errors::{self, Problem};
+use crate::guard::asn::{self, Asns};
 use crate::guard::client_ip::is_local;
 use crate::guard::{self, bans::Bans, Guard};
 use crate::health::Health;
@@ -107,6 +108,9 @@ pub struct Builder {
     /// Where the guard keeps its ban list ([`Self::ban_file`]); kept in memory
     /// alone without one — a daemon's own listener, a test.
     ban_file: Option<PathBuf>,
+    /// Where the guard keeps its IP-to-ASN table ([`Self::asn_file`]); without
+    /// one, a client's origin is never looked up.
+    asn_file: Option<PathBuf>,
 }
 
 /// A layer a daemon puts around the whole router.
@@ -131,6 +135,7 @@ impl Builder {
             cluster: None,
             wrap: None,
             ban_file: None,
+            asn_file: None,
         };
 
         // Sites this crate is itself the backend for — tokera.com is documents,
@@ -156,6 +161,14 @@ impl Builder {
     /// builds this router for its listener does not.
     pub fn ban_file(mut self, file: PathBuf) -> Self {
         self.ban_file = Some(file);
+        self
+    }
+
+    /// Keep the guard's IP-to-ASN table in `file`, fetched when missing or a
+    /// week old and reloaded in place (`guard::asn`). The gateway's own process
+    /// does; a daemon's listener and a test do not, and log every origin `-`.
+    pub fn asn_file(mut self, file: PathBuf) -> Self {
+        self.asn_file = Some(file);
         self
     }
 
@@ -294,6 +307,17 @@ impl Builder {
             Some(file) => Bans::kept_in(file),
             None => Bans::in_memory(),
         };
+        let asns = Arc::new(Asns::default());
+        if let Some(file) = self.asn_file {
+            match tokio::runtime::Handle::try_current() {
+                Ok(rt) => {
+                    rt.spawn(asn::keep_fresh(file, asns.clone()));
+                }
+                Err(_) => tracing::warn!(
+                    "guard: built outside a runtime, so the IP-to-ASN table is not kept"
+                ),
+            }
+        }
         let to_https = Plan::of(&self.cfg).map(Arc::new);
         let app = App {
             cfg: Arc::new(self.cfg),
@@ -347,7 +371,7 @@ impl Builder {
         // rate before anything else answers it — a redirect, a refusal, a
         // member's forward included (`guard`).
         let router = router.layer(middleware::from_fn_with_state(
-            Arc::new(Guard::new(guard_auth, bans)),
+            Arc::new(Guard::new(guard_auth, bans, asns)),
             guard::layer,
         ));
         // Requests members forward up are served by this same router.

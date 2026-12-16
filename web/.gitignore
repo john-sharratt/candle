@@ -5,6 +5,9 @@ secrets/
 # The access and security logs, one file a day (`src/daily_log.rs`).
 logs/
 
+# The guard's IP-to-ASN table, fetched by the gateway itself (`src/guard/asn.rs`).
+data/
+
 # stdout/stderr of a gateway started in the background.
 gateway.out.log
 gateway.err.log

@@ -133,6 +133,9 @@ const ANYWHERE: &[&str] = &[
     "/wp-json",
     "/phpunit",
     "/alfa_data",
+    // A deception listing's canary (`deception::fakes::listing`): linked from
+    // nothing but a fake, so only a scanner can ask for it.
+    "/snapshot-tkr_",
 ];
 
 /// API prefixes whose paths can carry a repository's file names.
@@ -247,6 +250,8 @@ mod tests {
             "/app/.git/config",
             "/a/x/.env.local",
             "/themes/x/wp-content/plugins/y/",
+            // A deception listing's canary, fetched by anyone.
+            "/private/snapshot-tkr_0123456789abcdef0123456789abcdef/",
         ] {
             assert!(is_honeypot(p), "{p}");
         }

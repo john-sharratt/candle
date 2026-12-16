@@ -28,10 +28,13 @@
 //!
 //! **Every request is logged** at `web::access`: who (the visitor
 //! [`client_ip`] names, and how it came), its fingerprints ([`ja4`] on the TLS
-//! entrance, [`ja4h`] on every request), what it asked for (method, host, path —
-//! never the query, which carries OAuth codes and keys), how it went (status,
+//! entrance, [`ja4h`] on every request), where it comes from (Cloudflare's
+//! country, and from [`asn`] its autonomous system and whether that is a
+//! hosting network or an ISP's), what it asked for (method, host, path — never
+//! the query, which carries OAuth codes and keys), how it went (status,
 //! milliseconds), and what refused it.
 
+pub mod asn;
 pub mod bans;
 pub mod bucket;
 pub mod cidr;
@@ -57,6 +60,7 @@ use axum::response::{IntoResponse, Response};
 
 use crate::auth::Auth;
 use crate::cluster::{ClusterPeer, MemberOrigin};
+use asn::{Asns, Origin};
 use bans::{write_kept, Bans, Key};
 use client_ip::{client_ip, is_cloudflare, is_local, Via};
 use crs::Inspected;
@@ -76,17 +80,21 @@ pub struct Guard {
     bans: Bans,
     offenses: Offenses,
     deception: Deception,
+    /// Where a client comes from; empty — every field `-` — until a table is
+    /// loaded into it (`asn::keep_fresh`).
+    asns: Arc<Asns>,
     /// Sign-in, to tell a signed-in caller from an anonymous one.
     auth: Option<Arc<Auth>>,
 }
 
 impl Guard {
-    pub fn new(auth: Option<Arc<Auth>>, bans: Bans) -> Guard {
+    pub fn new(auth: Option<Arc<Auth>>, bans: Bans, asns: Arc<Asns>) -> Guard {
         Guard {
             limits: Limits::default(),
             bans,
             offenses: Offenses::default(),
             deception: Deception::default(),
+            asns,
             auth,
         }
     }
@@ -159,6 +167,18 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
     let unnamed_edge = came == Via::Direct && peer.is_some_and(is_cloudflare);
     let signed_in = !own && guard.signed_in(&req, &path);
 
+    // Where an outside client comes from: Cloudflare's country for a request it
+    // carried, the table's system for any.
+    let origin: Option<Origin> = match (own, client) {
+        (false, Some(c)) => guard.asns.lookup(c),
+        _ => None,
+    };
+    let country = if !own && came == Via::Cloudflare {
+        header_text(&req, header::HeaderName::from_static("cf-ipcountry"), 8)
+    } else {
+        String::new()
+    };
+
     // A token minted into a fake, wherever it comes back from.
     if let (false, Some(client)) = (own, client) {
         let query = req.uri().query().unwrap_or("");
@@ -167,9 +187,13 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
             .unwrap_or("");
-        guard
-            .deception
-            .caught(client, &host, &path, &[&path, query, authorization]);
+        guard.deception.caught(
+            client,
+            origin.as_ref(),
+            &host,
+            &path,
+            &[&path, query, authorization],
+        );
     }
 
     let refusal = match (own, client, peer) {
@@ -224,8 +248,13 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
                 client = %client,
                 offense = offense.name(),
                 secs,
+                country = %dash(&country),
+                asn = origin.as_ref().map_or(0, |o| o.asn),
+                as_name = origin.as_ref().map_or("-", |o| o.name.as_str()),
+                network = origin.as_ref().map_or("-", |o| o.network.name()),
                 ja4 = ja4.as_deref().unwrap_or("-"),
                 ja4h = %ja4h,
+                agent = %agent,
                 "banned"
             );
             if let Some((file, text)) = kept {
@@ -248,6 +277,10 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
             || "-".to_string(),
             |r| if deceived { format!("{}; deceived", r.reason) } else { r.reason.clone() }
         ),
+        country = %dash(&country),
+        asn = origin.as_ref().map_or(0, |o| o.asn),
+        as_name = origin.as_ref().map_or("-", |o| o.name.as_str()),
+        network = origin.as_ref().map_or("-", |o| o.network.name()),
         ja4 = ja4.as_deref().unwrap_or("-"),
         ja4h = %ja4h,
         agent = %agent,
@@ -382,6 +415,15 @@ fn header_text(req: &Request, name: header::HeaderName, max: usize) -> String {
         .and_then(|v| v.to_str().ok())
         .map(|v| kept(v, max))
         .unwrap_or_default()
+}
+
+/// `s`, or `-` when it is empty.
+fn dash(s: &str) -> &str {
+    if s.is_empty() {
+        "-"
+    } else {
+        s
+    }
 }
 
 /// The first `max` characters of `s`.

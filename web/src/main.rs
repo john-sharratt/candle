@@ -252,10 +252,14 @@ async fn main() -> anyhow::Result<()> {
     // The guard's ban list, beside the gateway's other secrets: gitignored,
     // and present on every gateway machine (`guard::bans`).
     let ban_file = cfg.base.join("secrets").join("bans.json");
+    // Its IP-to-ASN table, beside the config's data, gitignored and fetched by
+    // the gateway itself (`guard::asn`).
+    let asn_file = cfg.base.join("data").join("ip2asn-combined.tsv.gz");
     let mut b = Builder::new(cfg)
         .with_auth()?
         .with_cluster()?
-        .ban_file(ban_file);
+        .ban_file(ban_file)
+        .asn_file(asn_file);
     if cli.authoritative {
         tracing::info!("authoritative: APIs answered from the built-in mocks, nothing forwarded");
         let sites: Vec<String> = b.sites().map(str::to_owned).collect();

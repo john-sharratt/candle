@@ -4,11 +4,11 @@
 //!
 //! | Module | What |
 //! |---|---|
-//! | [`ladder`] | how long each deceived request takes, and how it is paced |
+//! | [`ladder`] | how long each deceived request waits: climbing, jittered, now and then quick |
 //! | [`caps`] | how many deceived responses may be in flight |
 //! | [`fakes`] | what a scanner is shown, by what it asked for |
 //! | [`honeytoken`] | the credentials minted into fakes, and the alert when one comes back |
-//! | [`trickle`] | a fake sent at its pace |
+//! | [`trickle`] | a fake sent over its wait, in ragged pieces, now and then cut |
 
 pub mod caps;
 pub mod fakes;
@@ -22,11 +22,13 @@ use std::time::Instant;
 use axum::http::Method;
 use axum::response::Response;
 
+use super::asn::Origin;
 use super::bans::Key;
 use super::honeypot::normal;
 use caps::Caps;
 use honeytoken::{found_in, Tokens};
-use ladder::{pace, Ladder};
+use ladder::{shaped, Ladder};
+use trickle::{plan, send};
 
 /// The ban reasons a client is deceived for (`docs/gateway_deception.md` §2):
 /// the offenses only a scanner commits. A client banned for its rate or for
@@ -54,16 +56,31 @@ impl Deception {
     ) -> Option<Response> {
         let key = Key::of(client);
         let held = self.caps.take(key)?;
-        let delay = self.ladder.next(key, Instant::now());
+        let base = self.ladder.next(key, Instant::now());
         let fake = fakes::fake(&normal(path), method, host, &mut || {
             self.tokens.mint(client, path)
         });
-        Some(trickle::paced(fake, pace(delay), held).await)
+        // Drawn before the first wait: the thread's generator is not carried
+        // across one.
+        let planned = {
+            let mut rng = rand::rng();
+            let wait = shaped(base, &mut rng);
+            plan(fake.body.clone(), wait, &mut rng)
+        };
+        Some(send(fake, planned, held).await)
     }
 
     /// Log every token a request from `client` carries in `texts` — its path,
-    /// its query, its `Authorization` — naming who each was issued to.
-    pub fn caught(&self, client: IpAddr, host: &str, path: &str, texts: &[&str]) {
+    /// its query, its `Authorization` — naming who each was issued to, and
+    /// where the request came from.
+    pub fn caught(
+        &self,
+        client: IpAddr,
+        origin: Option<&Origin>,
+        host: &str,
+        path: &str,
+        texts: &[&str],
+    ) {
         for text in texts {
             for token in found_in(text) {
                 let issued = self.tokens.issued(token);
@@ -71,6 +88,9 @@ impl Deception {
                     target: "web::guard",
                     token,
                     used_by = %client,
+                    asn = origin.map_or(0, |o| o.asn),
+                    as_name = origin.map_or("-", |o| o.name.as_str()),
+                    network = origin.map_or("-", |o| o.network.name()),
                     issued_to = %issued.as_ref().map_or_else(|| "-".to_string(), |i| i.client.to_string()),
                     issued_at = issued.as_ref().map_or("-", |i| i.path.as_str()),
                     host,
@@ -94,15 +114,15 @@ mod tests {
         s.parse().unwrap()
     }
 
-    /// **A deceived scan gets its fake, slower each time**: 1 s, then 2 s,
-    /// then 4 s — and the `.env` it gets carries tokens minted for it.
+    /// **A deceived scan gets its fake, around twice as slow each time** — its
+    /// `n`-th wait within the jitter of `2ⁿ` s, or a quick one — and the
+    /// `.env` it gets carries tokens minted for it.
     #[tokio::test(start_paused = true)]
     async fn each_deceived_request_is_slower_and_its_secrets_are_minted() {
         let d = Deception::default();
         let who = ip("203.0.113.9");
-        let mut took = Vec::new();
         let mut body = String::new();
-        for _ in 0..3 {
+        for n in 0..4u32 {
             let start = tokio::time::Instant::now();
             let res = d
                 .respond(who, &Method::GET, "asked.test", "/%2eenv")
@@ -110,16 +130,15 @@ mod tests {
                 .unwrap();
             body = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec())
                 .unwrap();
-            took.push(start.elapsed());
+            let took = start.elapsed();
+            let ladder = ladder::delay(n);
+            // The gaps are cut from the wait in floating point: a few
+            // milliseconds either side is rounding, not a wrong wait.
+            let slack = Duration::from_millis(10);
+            let jittered = took + slack >= ladder.mul_f64(ladder::JITTER.0)
+                && took <= ladder.mul_f64(ladder::JITTER.1) + slack;
+            assert!(jittered || took <= ladder::QUICK_WITHIN, "{n}: {took:?}");
         }
-        assert_eq!(
-            took,
-            [
-                Duration::from_secs(1),
-                Duration::from_secs(2),
-                Duration::from_secs(4)
-            ]
-        );
         let tokens = found_in(&body);
         assert!(!tokens.is_empty());
         assert_eq!(d.tokens.issued(tokens[0]).unwrap().client, who);

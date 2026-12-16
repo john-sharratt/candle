@@ -88,12 +88,14 @@ pub fn fake(path: &str, method: &Method, host: &str, mint: &mut dyn FnMut() -> S
     if pages::is_appliance(p) {
         return pages::appliance(method);
     }
-    listing(p)
+    listing(p, mint)
 }
 
 /// An index of `path` listing entries a scanner wants to open next — each a
-/// path that is deceived in its turn.
-pub fn listing(path: &str) -> Fake {
+/// path that is deceived in its turn — and one canary of its own: a snapshot
+/// whose name is a token minted for it, linked from nothing real, so fetching
+/// it is a token come back (`docs/gateway_deception.md` §5).
+pub fn listing(path: &str, mint: &mut dyn FnMut() -> String) -> Fake {
     const ENTRIES: [(&str, &str, &str); 9] = [
         ("backup/", "2026-11-28 03:14", "-"),
         ("config/", "2026-10-02 11:40", "-"),
@@ -119,6 +121,11 @@ pub fn listing(path: &str) -> Fake {
             "<a href=\"{dir}{name}\">{name:<30}</a> {when}  {size:>5}"
         );
     }
+    let canary = format!("snapshot-{}/", mint());
+    let _ = writeln!(
+        body,
+        "<a href=\"{dir}{canary}\">{canary}</a> 2026-12-15 23:58      -"
+    );
     body.push_str(
         "<hr></pre>\n<address>Apache/2.4.58 (Ubuntu) Server Port 443</address>\n</body></html>\n",
     );
@@ -205,11 +212,17 @@ mod tests {
         }
     }
 
-    /// The listing's entries lie under the path asked for.
+    /// The listing's entries lie under the path asked for, one of them a
+    /// canary named by a token minted for the client.
     #[test]
-    fn a_listing_leads_deeper() {
-        let body = listing("/private").body;
+    fn a_listing_leads_deeper_and_carries_a_canary() {
+        let body = listing("/private", &mut counter()).body;
         assert!(body.contains("<a href=\"/private/db_dump_2026-12-01.sql\">"));
         assert!(body.contains("<a href=\"/private/backup/\">"));
+        assert!(
+            body.contains("<a href=\"/private/snapshot-tkr_00000000000000000000000000000001/\">")
+        );
+        let tokens = crate::guard::deception::honeytoken::found_in(&body);
+        assert_eq!(tokens, ["tkr_00000000000000000000000000000001"; 2]);
     }
 }

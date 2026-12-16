@@ -1,21 +1,24 @@
-//! How long a deceived client waits (`docs/gateway_deception.md` §3): its
-//! `n`-th deceived request takes `2ⁿ` seconds, at most fifteen minutes, its
-//! headers going out within a minute and its body trickling the rest, so
-//! Cloudflare's 100 s wait for an origin's headers never ends it.
+//! How long a deceived client waits (`docs/gateway_deception.md` §3): around
+//! `2ⁿ` seconds for its `n`-th deceived request, at most fifteen minutes —
+//! jittered, and now and then answered quickly, so the slowdown is never a
+//! curve a scanner can learn. How a wait is spent is the trickle's.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use rand::Rng;
+
 use crate::guard::bans::Key;
 
 /// The longest a deceived response takes.
 pub const LONGEST: Duration = Duration::from_secs(15 * 60);
-/// The longest before a deceived response's headers go out: well inside
-/// Cloudflare's 100 s.
-pub const HEAD_WITHIN: Duration = Duration::from_secs(60);
-/// The longest between two pieces of a trickled body.
-pub const PIECE_EVERY: Duration = Duration::from_secs(20);
+/// One deceived request in this many is answered quickly.
+pub const QUICK_ONE_IN: u32 = 8;
+/// A quick answer's longest wait.
+pub const QUICK_WITHIN: Duration = Duration::from_secs(2);
+/// The jitter on the ladder's wait: a factor from `JITTER.0` to `JITTER.1`.
+pub const JITTER: (f64, f64) = (0.6, 1.4);
 /// How long a client's count is kept without a deceived request.
 const FORGET_AFTER: Duration = Duration::from_secs(24 * 3_600);
 /// The most clients counted at once; past it the longest-quiet are dropped.
@@ -27,32 +30,15 @@ pub fn delay(n: u32) -> Duration {
     Duration::from_secs(secs).min(LONGEST)
 }
 
-/// How a response of `total` is paced: its headers after `head`, then its
-/// body in `pieces` pieces `gap` apart — the last landing at `total`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Pace {
-    pub head: Duration,
-    pub pieces: u32,
-    pub gap: Duration,
-}
-
-/// The pace of a response that takes `total` in all.
-pub fn pace(total: Duration) -> Pace {
-    let head = total.min(HEAD_WITHIN);
-    let rest = total - head;
-    if rest.is_zero() {
-        return Pace {
-            head,
-            pieces: 1,
-            gap: Duration::ZERO,
-        };
+/// The wait a request whose ladder says `base` is given: one in
+/// [`QUICK_ONE_IN`] within [`QUICK_WITHIN`], the rest `base` times a factor in
+/// [`JITTER`], at most [`LONGEST`].
+pub fn shaped(base: Duration, rng: &mut impl Rng) -> Duration {
+    if rng.random_ratio(1, QUICK_ONE_IN) {
+        return Duration::from_millis(rng.random_range(200..=QUICK_WITHIN.as_millis() as u64));
     }
-    let pieces = rest.as_millis().div_ceil(PIECE_EVERY.as_millis()) as u32;
-    Pace {
-        head,
-        pieces,
-        gap: rest / pieces,
-    }
+    base.mul_f64(rng.random_range(JITTER.0..=JITTER.1))
+        .min(LONGEST)
 }
 
 /// Each deceived client's count of deceived requests.
@@ -101,30 +87,31 @@ mod tests {
         assert_eq!(delay(200), LONGEST);
     }
 
-    /// **Headers inside a minute, then a piece at most every 20 s**, ending at
-    /// the delay: never a gap Cloudflare would give up on.
+    /// **Never a smooth curve**: over many draws, about one in eight is quick,
+    /// the rest lie within the jitter of the ladder, none past fifteen
+    /// minutes — and the draws differ.
     #[test]
-    fn a_long_response_sends_its_headers_early_and_trickles_the_rest() {
-        assert_eq!(
-            pace(Duration::from_secs(4)),
-            Pace {
-                head: Duration::from_secs(4),
-                pieces: 1,
-                gap: Duration::ZERO
-            }
-        );
-        assert_eq!(
-            pace(Duration::from_secs(900)),
-            Pace {
-                head: Duration::from_secs(60),
-                pieces: 42,
-                gap: Duration::from_secs(20)
-            }
-        );
-        let p = pace(Duration::from_secs(128));
-        assert_eq!((p.head, p.pieces), (Duration::from_secs(60), 4));
-        assert!(p.gap <= PIECE_EVERY);
-        assert_eq!(p.head + p.gap * p.pieces, Duration::from_secs(128));
+    fn a_wait_is_jittered_and_now_and_then_quick() {
+        use rand::rngs::StdRng;
+        use rand::SeedableRng;
+        let mut rng = StdRng::seed_from_u64(7);
+        let base = Duration::from_secs(64);
+        let draws: Vec<Duration> = (0..4_000).map(|_| shaped(base, &mut rng)).collect();
+        let quick = draws.iter().filter(|d| **d <= QUICK_WITHIN).count();
+        assert!((350..650).contains(&quick), "{quick} quick of 4000");
+        for d in draws.iter().filter(|d| **d > QUICK_WITHIN) {
+            assert!(
+                *d >= base.mul_f64(JITTER.0) && *d <= base.mul_f64(JITTER.1),
+                "{d:?}"
+            );
+        }
+        let mut distinct = draws.clone();
+        distinct.sort();
+        distinct.dedup();
+        assert!(distinct.len() > 3_000, "the waits are not a curve");
+        for _ in 0..1_000 {
+            assert!(shaped(Duration::from_secs(900), &mut rng) <= LONGEST);
+        }
     }
 
     /// A client's count climbs with each request, and starts again after a
