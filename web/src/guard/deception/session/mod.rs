@@ -408,6 +408,7 @@ impl Sessions {
         for (k, ended) in over {
             open.close(k, ended);
         }
+        open.actors.forget(now);
     }
 }
 

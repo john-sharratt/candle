@@ -69,13 +69,12 @@ pub fn same_list(
     b: &Signature,
     b_paths: &HashSet<String>,
 ) -> Option<f64> {
+    // The cheap checks first: the overlap hashes every path of both lists.
+    if a.asn == 0 || a.asn != b.asn || a_paths.len() < MIN_PATHS || b_paths.len() < MIN_PATHS {
+        return None;
+    }
     let share = overlap(a_paths, b_paths);
-    (a.asn != 0
-        && a.asn == b.asn
-        && a_paths.len() >= MIN_PATHS
-        && b_paths.len() >= MIN_PATHS
-        && share >= SAME_LIST)
-        .then_some(share)
+    (share >= SAME_LIST).then_some(share)
 }
 
 #[cfg(test)]

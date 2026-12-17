@@ -66,7 +66,7 @@ use axum::response::{IntoResponse, Response};
 use crate::auth::Auth;
 use crate::cluster::{ClusterPeer, MemberOrigin};
 use asn::{Asns, Origin};
-use bans::{write_kept, Bans, Key};
+use bans::{Bans, Key};
 use client_ip::{client_ip, is_cloudflare, is_local, Via};
 use crs::Inspected;
 use deception::session::recover::Seed;
@@ -107,6 +107,14 @@ impl Guard {
     /// minute.
     pub fn sweep(&self) {
         self.deception.sweep();
+    }
+
+    /// Write the ban list if it changed (`bans::Bans::keep`). Blocking.
+    pub fn keep_bans(&self) {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        self.bans.keep(now);
     }
 
     /// Take up the actors the last run knew, read back from its log.
@@ -316,7 +324,7 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
     });
     if let (Some(offense), Some(client), false, false) = (earned, client, own, unnamed_edge) {
         if guard.offenses.add(Key::of(client), offense, started) {
-            let (secs, kept) = guard.bans.ban(client, offense.name(), now);
+            let secs = guard.bans.ban(client, offense.name(), now);
             tracing::warn!(
                 target: "web::guard",
                 client = %client,
@@ -331,9 +339,6 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
                 agent = %agent,
                 "banned"
             );
-            if let Some((file, text)) = kept {
-                tokio::task::spawn_blocking(move || write_kept(&file, &text));
-            }
         }
     }
 

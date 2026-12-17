@@ -17,8 +17,9 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -105,6 +106,8 @@ struct State {
     bans: HashMap<Key, (u64, String, u32)>,
     blocks: Vec<(Cidr, String)>,
     fingerprints: HashMap<String, String>,
+    /// Whether a ban was added since the file was last written.
+    dirty: bool,
 }
 
 /// The ban list, and where it is kept.
@@ -198,10 +201,11 @@ impl Bans {
             })
     }
 
-    /// Ban `ip` at `now` for `reason`, for the next rung of its ladder. Answers
-    /// the ban's length in seconds and the file's new contents, for the caller
-    /// to write off the request path.
-    pub fn ban(&self, ip: IpAddr, reason: &str, now: u64) -> (u64, Option<(PathBuf, String)>) {
+    /// Ban `ip` at `now` for `reason`, for the next rung of its ladder; the
+    /// ban's length in seconds. The file is written by [`Bans::keep`], off the
+    /// request path: a flood of bans renders the list once a tick, not once
+    /// each under the lock every request takes.
+    pub fn ban(&self, ip: IpAddr, reason: &str, now: u64) -> u64 {
         let key = Key::of(ip);
         let mut s = self.lock();
         let strikes = s
@@ -212,12 +216,33 @@ impl Bans {
         let secs = LADDER_SECS[(strikes as usize).min(LADDER_SECS.len() - 1)];
         s.bans
             .insert(key, (now + secs, reason.to_string(), strikes + 1));
-        s.bans
-            .retain(|_, (until, _, _)| until.saturating_add(REMEMBER_SECS) > now);
-        let kept = self.file.clone().map(|f| (f, render(&s)));
-        (secs, kept)
+        s.dirty = true;
+        secs
+    }
+
+    /// Write the list to its file at `now` if a ban was added since it was
+    /// last written, forgetting first the bans past remembering. Blocking: the
+    /// gateway calls it every [`KEEP_EVERY`] on the blocking pool.
+    pub fn keep(&self, now: u64) {
+        let Some(file) = &self.file else {
+            return;
+        };
+        let text = {
+            let mut s = self.lock();
+            if !s.dirty {
+                return;
+            }
+            s.dirty = false;
+            s.bans
+                .retain(|_, (until, _, _)| until.saturating_add(REMEMBER_SECS) > now);
+            render(&s)
+        };
+        write_kept(file, &text);
     }
 }
+
+/// How often the ban list is written when it has changed.
+pub const KEEP_EVERY: Duration = Duration::from_secs(5);
 
 /// An address on its own, as the one-address block it is.
 fn single(s: &str) -> String {
@@ -270,7 +295,7 @@ fn render(s: &State) -> String {
 
 /// Write `text` to `file` whole: beside it first, then renamed over it, so an
 /// interrupted write leaves the old list rather than half a new one.
-pub fn write_kept(file: &PathBuf, text: &str) {
+fn write_kept(file: &Path, text: &str) {
     // One writer at a time: two bans landing together would otherwise share
     // the temporary file.
     static WRITING: Mutex<()> = Mutex::new(());
@@ -317,13 +342,13 @@ mod tests {
     fn bans_escalate_and_end() {
         let bans = Bans::in_memory();
         let who = ip("198.51.100.7");
-        assert_eq!(bans.ban(who, "a", 0).0, 3_600);
+        assert_eq!(bans.ban(who, "a", 0), 3_600);
         assert!(bans.refused(who, &[], 3_599).is_some());
         assert!(bans.refused(who, &[], 3_600).is_none());
-        assert_eq!(bans.ban(who, "b", 4_000).0, 6 * 3_600);
-        assert_eq!(bans.ban(who, "c", 30_000).0, 24 * 3_600);
-        assert_eq!(bans.ban(who, "d", 200_000).0, 7 * 24 * 3_600);
-        assert_eq!(bans.ban(who, "e", 900_000).0, 7 * 24 * 3_600);
+        assert_eq!(bans.ban(who, "b", 4_000), 6 * 3_600);
+        assert_eq!(bans.ban(who, "c", 30_000), 24 * 3_600);
+        assert_eq!(bans.ban(who, "d", 200_000), 7 * 24 * 3_600);
+        assert_eq!(bans.ban(who, "e", 900_000), 7 * 24 * 3_600);
     }
 
     /// Thirty days past its last ban's end, a client starts again at an hour.
@@ -332,7 +357,7 @@ mod tests {
         let bans = Bans::in_memory();
         let who = ip("198.51.100.7");
         bans.ban(who, "a", 0);
-        assert_eq!(bans.ban(who, "b", 3_600 + REMEMBER_SECS).0, 3_600);
+        assert_eq!(bans.ban(who, "b", 3_600 + REMEMBER_SECS), 3_600);
     }
 
     /// Hand-written blocks of either family and fingerprints are refused; the
@@ -360,9 +385,8 @@ mod tests {
                 0
             )
             .is_some());
-        let (_, kept) = bans.ban(ip("198.51.100.1"), "honeypot", 10);
-        let (path, text) = kept.unwrap();
-        write_kept(&path, &text);
+        bans.ban(ip("198.51.100.1"), "honeypot", 10);
+        bans.keep(10);
         let again = Bans::kept_in(file.clone());
         assert!(again.refused(ip("198.51.100.1"), &[], 11).is_some());
         assert!(again.refused(ip("192.0.2.1"), &[], 11).is_some());
@@ -407,6 +431,28 @@ mod tests {
             by_hand.refused(ip("192.0.2.5"), &[], 0).map(|b| b.deceive),
             Some(true)
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **The file is written only when a ban was added since**, and bans past
+    /// remembering are left out of it.
+    #[test]
+    fn the_file_is_written_only_when_changed() {
+        let dir = std::env::temp_dir().join(format!("guard-keep-{}", std::process::id()));
+        let file = dir.join("bans.json");
+        let _ = std::fs::remove_dir_all(&dir);
+        let bans = Bans::kept_in(file.clone());
+        bans.keep(0);
+        assert!(!file.exists(), "nothing changed, nothing written");
+        bans.ban(ip("198.51.100.2"), "honeypot", 0);
+        bans.ban(ip("198.51.100.3"), "honeypot", 3_600 + REMEMBER_SECS);
+        bans.keep(3_600 + REMEMBER_SECS);
+        let kept: BanFile = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let keys: Vec<&str> = kept.bans.iter().map(|b| b.key.as_str()).collect();
+        assert_eq!(keys, ["198.51.100.3"]);
+        std::fs::remove_file(&file).unwrap();
+        bans.keep(3_600 + REMEMBER_SECS);
+        assert!(!file.exists(), "written once per change");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

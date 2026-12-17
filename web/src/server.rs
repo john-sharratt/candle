@@ -51,10 +51,11 @@ use crate::config::{Config, Site, Upstream};
 use crate::content::{self, Roots};
 use crate::errors::{self, Problem};
 use crate::guard::asn::{self, Asns};
+use crate::guard::bans::{self, Bans};
 use crate::guard::client_ip::is_local;
 use crate::guard::deception::session::recover::recover;
 use crate::guard::home;
-use crate::guard::{self, bans::Bans, Guard};
+use crate::guard::{self, Guard};
 use crate::health::Health;
 use crate::hooks;
 use crate::https_redirect::{self, Plan};
@@ -428,6 +429,25 @@ impl Builder {
                     "guard: built outside a runtime, so the household's address is not learned"
                 ),
             }
+        }
+        // The ban list is written when it changed, off the request path.
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            let keeping = Arc::downgrade(&guard);
+            rt.spawn(async move {
+                let mut every = tokio::time::interval(bans::KEEP_EVERY);
+                loop {
+                    every.tick().await;
+                    let Some(g) = keeping.upgrade() else {
+                        return;
+                    };
+                    if tokio::task::spawn_blocking(move || g.keep_bans())
+                        .await
+                        .is_err()
+                    {
+                        tracing::warn!("guard: writing the ban list failed");
+                    }
+                }
+            });
         }
         // The deception's visits gone quiet are closed, and read, each minute.
         if let Ok(rt) = tokio::runtime::Handle::try_current() {

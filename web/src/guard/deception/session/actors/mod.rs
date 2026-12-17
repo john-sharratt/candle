@@ -11,6 +11,15 @@
 //!
 //! Bounded: a client is remembered [`REMEMBERED`] after it was last seen, at
 //! most [`MOST_MEMBERS`] of them, each with at most [`PATHS_KEPT`] paths.
+//!
+//! **Cheap under the visits' lock.** Every comparison is between clients of
+//! one autonomous system ([`rules`]), so clients are indexed by it and a new
+//! client is compared with its network's alone, not with all of them; the
+//! clients unseen for a day are forgotten by the minute's sweep ([`forget`]),
+//! not on every visit; and at the cap the longest unseen eighth goes at once,
+//! so a flood of new clients does not scan the whole table for each one.
+//!
+//! [`forget`]: Actors::forget
 
 pub mod rules;
 
@@ -50,6 +59,9 @@ pub struct Linked {
 #[derive(Default)]
 pub struct Actors {
     members: HashMap<Key, Member>,
+    /// The clients of each autonomous system: the only ones a client of it is
+    /// compared with. Unknown (0) is never indexed, as it is never compared.
+    by_asn: HashMap<u32, HashSet<Key>>,
     /// When each actor was first seen: a merge keeps the older.
     first: HashMap<String, Instant>,
 }
@@ -64,33 +76,72 @@ impl Actors {
         self.members.get(&key).map(|m| m.actor.as_str())
     }
 
+    /// The clients on autonomous system `asn` but `key`, with what is
+    /// remembered of each.
+    fn neighbours(&self, asn: u32, key: Key) -> impl Iterator<Item = (Key, &Member)> {
+        self.by_asn
+            .get(&asn)
+            .into_iter()
+            .flatten()
+            .filter(move |k| **k != key)
+            .filter_map(|k| self.members.get(k).map(|m| (*k, m)))
+    }
+
+    fn index(&mut self, asn: u32, key: Key) {
+        if asn != 0 {
+            self.by_asn.entry(asn).or_default().insert(key);
+        }
+    }
+
+    fn unindex(&mut self, asn: u32, key: Key) {
+        if let Some(keys) = self.by_asn.get_mut(&asn) {
+            keys.remove(&key);
+            if keys.is_empty() {
+                self.by_asn.remove(&asn);
+            }
+        }
+    }
+
+    fn remove(&mut self, key: Key) {
+        if let Some(m) = self.members.remove(&key) {
+            self.unindex(m.sig.asn, key);
+        }
+    }
+
     /// Forget every client unseen for [`REMEMBERED`] at `now`, and the actors
-    /// left with none.
-    fn forget(&mut self, now: Instant) {
-        self.members
-            .retain(|_, m| now.duration_since(m.seen) < REMEMBERED);
+    /// left with none. The minute's sweep calls it.
+    pub fn forget(&mut self, now: Instant) {
+        let stale: Vec<Key> = self
+            .members
+            .iter()
+            .filter(|(_, m)| now.duration_since(m.seen) >= REMEMBERED)
+            .map(|(k, _)| *k)
+            .collect();
+        for k in stale {
+            self.remove(k);
+        }
         let live: HashSet<&str> = self.members.values().map(|m| m.actor.as_str()).collect();
         self.first.retain(|a, _| live.contains(a.as_str()));
     }
 
-    /// Room for one more client: the longest unseen goes.
+    /// Room for one more client: at the cap, the longest unseen eighth goes.
     fn make_room(&mut self) {
-        while self.members.len() >= MOST_MEMBERS {
-            let Some(k) = self
-                .members
-                .iter()
-                .min_by_key(|(_, m)| m.seen)
-                .map(|(k, _)| *k)
-            else {
-                return;
-            };
-            self.members.remove(&k);
+        if self.members.len() < MOST_MEMBERS {
+            return;
+        }
+        let mut seen: Vec<(Instant, Key)> =
+            self.members.iter().map(|(k, m)| (m.seen, *k)).collect();
+        let going = MOST_MEMBERS / 8;
+        seen.select_nth_unstable_by_key(going - 1, |(at, _)| *at);
+        for (_, k) in seen.into_iter().take(going) {
+            self.remove(k);
         }
     }
 
     fn add(&mut self, key: Key, actor: String, sig: Signature, now: Instant) {
         self.make_room();
         self.first.entry(actor.clone()).or_insert(now);
+        self.index(sig.asn, key);
         self.members.insert(
             key,
             Member {
@@ -105,16 +156,20 @@ impl Actors {
     /// The actor of `key`, opening a visit as `sig` at `now`: the one it
     /// belongs to, or the one it resembles — with the link — or a new one.
     pub fn join(&mut self, key: Key, sig: Signature, now: Instant) -> (String, Option<Linked>) {
-        self.forget(now);
         if let Some(m) = self.members.get_mut(&key) {
+            let (was, is) = (m.sig.asn, sig.asn);
             m.seen = now;
             m.sig = sig;
-            return (m.actor.clone(), None);
+            let actor = m.actor.clone();
+            if was != is {
+                self.unindex(was, key);
+                self.index(is, key);
+            }
+            return (actor, None);
         }
         let like = self
-            .members
-            .iter()
-            .filter_map(|(k, m)| resembles(&sig, &m.sig).map(|why| (*k, m, why)))
+            .neighbours(sig.asn, key)
+            .filter_map(|(k, m)| resembles(&sig, &m.sig).map(|why| (k, m, why)))
             .max_by_key(|(_, m, _)| m.seen)
             .map(|(k, m, why)| (k, m.actor.clone(), why));
         match like {
@@ -150,11 +205,10 @@ impl Actors {
     pub fn compare_lists(&mut self, key: Key) -> Option<Linked> {
         let me = self.members.get(&key)?;
         let (other, share, theirs) = self
-            .members
-            .iter()
-            .filter(|(k, m)| **k != key && m.actor != me.actor)
+            .neighbours(me.sig.asn, key)
+            .filter(|(_, m)| m.actor != me.actor)
             .filter_map(|(k, m)| {
-                same_list(&me.sig, &me.paths, &m.sig, &m.paths).map(|s| (*k, s, m.actor.clone()))
+                same_list(&me.sig, &me.paths, &m.sig, &m.paths).map(|s| (k, s, m.actor.clone()))
             })
             .max_by(|a, b| a.1.total_cmp(&b.1))?;
         let mine = me.actor.clone();
@@ -172,7 +226,6 @@ impl Actors {
         if a == b {
             return None;
         }
-        self.forget(now);
         for k in [a, b] {
             match self.members.get_mut(&k) {
                 Some(m) => m.seen = now,
@@ -316,11 +369,44 @@ mod tests {
         }
         assert_eq!(a.members[&Key::V4(1)].paths.len(), PATHS_KEPT);
         a.join(Key::V4(2), sig("2.2.2.0/24", 2), t + REMEMBERED);
+        a.forget(t + REMEMBERED);
         assert!(a.actor_of(Key::V4(1)).is_none(), "a day unseen");
         assert_eq!(a.first.len(), 1);
+        assert!(
+            !a.by_asn.contains_key(&1),
+            "its network's index went with it"
+        );
         for i in 0..MOST_MEMBERS as u32 + 5 {
-            a.join(Key::V4(1_000 + i), sig(&format!("{i}"), 3), t + REMEMBERED);
+            let at = t + REMEMBERED + Duration::from_millis(u64::from(i));
+            a.join(Key::V4(1_000 + i), sig(&format!("{i}"), 3), at);
         }
-        assert_eq!(a.members.len(), MOST_MEMBERS);
+        // Client 2 and 4,999 of these filled it; at the cap the longest unseen
+        // eighth went at once, and six came after.
+        assert_eq!(a.members.len(), MOST_MEMBERS - MOST_MEMBERS / 8 + 6);
+        assert!(a.actor_of(Key::V4(2)).is_none(), "the longest unseen went");
+        assert!(a
+            .actor_of(Key::V4(1_000 + MOST_MEMBERS as u32 + 4))
+            .is_some());
+        let indexed: usize = a.by_asn.values().map(HashSet::len).sum();
+        assert_eq!(indexed, a.members.len(), "the index holds every client");
+    }
+
+    /// **A client is compared with its own network's alone**: one of another
+    /// network, in the same block, is never its actor.
+    #[test]
+    fn a_client_is_compared_with_its_network_alone() {
+        let mut a = Actors::default();
+        let t = Instant::now();
+        let (one, _) = a.join(Key::V4(1), sig("5.6.7.0/24", 10), t);
+        let (other, linked) = a.join(Key::V4(2), sig("5.6.7.0/24", 11), t);
+        assert_ne!(one, other);
+        assert!(linked.is_none());
+        // A client that moves network is compared with its new one.
+        a.join(Key::V4(2), sig("5.6.7.0/24", 10), t);
+        let (third, linked) = a.join(Key::V4(3), sig("5.6.7.0/24", 10), t);
+        assert!(linked.is_some());
+        assert!(third == one || third == other);
+        assert_eq!(a.by_asn[&10].len(), 3);
+        assert!(!a.by_asn.contains_key(&11));
     }
 }
