@@ -14,6 +14,9 @@
 //! section's runs wait for its rank, so the ranking wakes the runs as it
 //! ranks, and waves run while runs advance.
 //!
+//! **A phase behind the ingest** (`calibrate::experience::phase`): no wave
+//! runs while the member's ingest still drains; a run begun waits with them.
+//!
 //! **One member runs a run.** A fresh run is leased by its marker
 //! (`ingest_lease::share_run`); a run already begun goes on with the member
 //! that wrote it, under its conversation's claim, through the same resume a
@@ -32,6 +35,7 @@ use candle_conversation::Role as TurnRole;
 
 use super::*;
 use crate::calibrate::band::{needs_band, CALIBRATION_BAND};
+use crate::calibrate::experience::phase::runs_may_go_now;
 use crate::calibrate::experience::{
     is_run, lead_from, owed_runs, placed_read, run_conv_id, run_conv_stem, run_wake, OwedRun,
     PlacedRead, RunMode, RUN_KEY, RUN_MODE_KEY,
@@ -203,6 +207,11 @@ pub(super) fn run_calibrations(session: Arc<ZendSession>, state: Arc<InferenceSt
         loop {
             if crate::ingest_cancel::cancelled() || state.leaving.is_leaving() {
                 return;
+            }
+            // The runs' phase opens behind the ingest (`experience::phase`).
+            if !runs_may_go_now() {
+                let _ = tokio::task::spawn_blocking(|| run_wake::wait(RECHECK)).await;
+                continue;
             }
             // The table this wave's rounds read: the records the waves before
             // it, and live conversations since, stored (§3, §4).

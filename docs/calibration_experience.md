@@ -247,6 +247,17 @@ The wave ends when every one of its rounds has, and the next begins. Sections ar
 time, so a later wave holds runs at different rounds: the wave, not the round number, is the
 unit the snapshot below is taken at. With nothing owed, the runs sleep until a rank wakes them.
 
+**The runs are a phase behind the ingest** (`calibrate::experience::phase`). No wave runs while
+the member's memory is unsettled (`zend::settled`): its first ingest pass not finished, files
+left to read or calibrate, calibrations owed. A run begun waits with them and takes its next
+round when the phase opens; a wave already going ends as usual. A run carries the whole
+knowledge base in its view, so runs decoding beside the calibration sweep take the member's
+forwards from it. On BlackWorld (2026-12-17) ~41 runs held ~134k-token views, a decode forward
+attended ~5.5M tokens at 400–700 ms, and a file's calibration draft took 13–20 minutes against
+1–3 without them. Their sections
+must be calibrated and ranked before they run in any case, so nothing a run reads is lost by
+waiting.
+
 **A run decodes at `normal`**, the band of all calibration work — its drafts, its questions'
 thinking and its seals too (`calibrate::band`). A run is a dialogue-layer conversation, and left
 to its layer it would decode at the dialogue's `urgent`, the band of a person waiting: on
