@@ -33,7 +33,16 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// How long a member takes no new unit after one of its readings failed.
-pub const FAILURE_COOLDOWN: Duration = Duration::from_secs(10 * 60);
+///
+/// **A minute: long enough for the lease to go to another member, short
+/// enough that a card full for a moment does not stand idle.** A stall comes
+/// mostly from a busy card, not a broken one: on WhiteWorld (2026-12-17) a
+/// draft went unadmitted for 60 s beside 58 decoding turns at a 25% expert
+/// hit rate, and the card was moving again within half a minute — yet ten
+/// minutes' cooldown, five times in two hours, held its ingest off for up to
+/// fifty of them. A unit a stalled reading held goes back as the reading ends
+/// (`ingest_lease`), so another member takes it whatever the cooldown.
+pub const FAILURE_COOLDOWN: Duration = Duration::from_secs(60);
 
 /// Whether ingest is on here, and until when a failure holds it off.
 pub struct Holdoff {
@@ -226,7 +235,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cooldown_is_ten_minutes() {
-        assert_eq!(FAILURE_COOLDOWN, Duration::from_secs(600));
+    fn the_cooldown_is_one_minute() {
+        assert_eq!(FAILURE_COOLDOWN, Duration::from_secs(60));
     }
 }

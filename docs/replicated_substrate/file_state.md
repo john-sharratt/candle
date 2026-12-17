@@ -354,11 +354,15 @@ face lease is left as one another member holds is:
   turns `characters` off (§9.5). With no cluster there is nobody to leave it to, and
   the start is refused.
 - **One of its readings failed or stalled a moment ago.** The lease goes back as the
-  reading ends; the member then takes no new unit for ten minutes
+  reading ends; the member then takes no new unit for a minute
   (`FAILURE_COOLDOWN`), because a card too full to move one turn fails the next unit
   the same way. On 2026-11-21 WhiteWorld held seven folders' leases through a
   25-minute pass that committed none, took all seven again on the next pass, and
   BlackWorld, idle, was refused every one. Readings already holding a lease go on.
+  The cooldown was ten minutes until 2026-12-17, when a busy card's stalls — moving
+  again within half a minute each time — held WhiteWorld's ingest off for up to fifty
+  minutes in two: a stalled unit's lease goes back as its reading ends whatever the
+  cooldown, so the minute need only outlast that.
 
 ---
 
