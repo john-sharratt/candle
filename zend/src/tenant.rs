@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use candle_conversation::admission_view::admission_view;
 use candle_conversation::models::{DialectType, Model};
 use candle_conversation::persistence::SUBSTRATE_DIR;
 use candle_conversation::projection::Conversation;
@@ -215,6 +216,16 @@ impl Reports for ZendReports {
                 json!(snap.calibration_workers),
             );
             s.extra.insert("settled".into(), json!(verdict));
+            // What admission and the background phases are doing, and how old
+            // the reading is: whether a waiting prompt's prefill period comes
+            // and which rule turns it away (`admission_view`).
+            s.extra.insert(
+                "scheduler".into(),
+                admission_view().map_or(
+                    Value::Null,
+                    |(view, age_s)| json!({"view": view, "age_s": (age_s * 10.0).round() / 10.0}),
+                ),
+            );
             s
         }))
     }

@@ -1,6 +1,7 @@
 //! The wave window's close: the telemetry the run loop publishes once every
 //! [`WAVE_WINDOW`](super::WAVE_WINDOW) — the wave sample the performance page
-//! draws, the memory report, the per-wave sweep of emptied arenas and the
+//! draws, the memory report, the admission view `/v1/status` shows
+//! (`admission_view`), the per-wave sweep of emptied arenas and the
 //! fragmentation and planner lines.
 //!
 //! Called from the busy loop after each iteration's phase attribution, and
@@ -12,7 +13,43 @@ use super::*;
 use candle::DeviceLocation;
 use candle_nn::kv_cache::{region_stats, span_partition, vram_bands, REGION_BYTES};
 
+use crate::tuning::{mode, Mode};
+
 impl Scheduler {
+    /// Publish what admission and the background phases are doing
+    /// (`admission_view`): read from what the scheduler holds, once a window.
+    fn publish_admission_view(&self) {
+        let now = Instant::now();
+        let waiting = self
+            .prefill_queue
+            .iter()
+            .map(|w| (w.submitted_at, w.tokens.len()))
+            .chain(
+                self.pending_submits
+                    .iter()
+                    .map(|p| (p.work.submitted_at, p.depth)),
+            );
+        let prefilling = self
+            .active_prefills
+            .iter()
+            .filter(|p| p.finished.is_none() && p.error.is_none())
+            .map(|p| (p.work.submitted_at, p.work.tokens.len()));
+        admission_view::publish(admission_view::AdmissionView {
+            phase: self.phase_state(),
+            decodes: self.decode_width(),
+            waiting: admission_view::Oldest::of(waiting, now),
+            prefilling: admission_view::Oldest::of(prefilling, now),
+            sweep_ms: self
+                .sweep_forecast
+                .sweep_secs()
+                .map(|s| (s * 1e3).round() as u64),
+            // As the scheduler last judged it: read, not judged again — the
+            // judgement sets the mode every tunable reads by.
+            streams_experts: mode() == Mode::Streaming,
+            verdicts: self.admission_verdicts,
+        });
+    }
+
     /// Close the wave window: publish its sample and the reports that share its
     /// cadence. Call only when `wave_stats.due()`.
     pub(super) fn flush_wave_telemetry(&mut self) {
@@ -79,6 +116,10 @@ impl Scheduler {
             self.prefill_width() as u32,
             self.section_ingest_width() as u32,
         );
+        let trades = self.wave_rate.as_mut().map(|r| r.take_trades());
+        if let Some(t) = &trades {
+            self.admission_verdicts.add(t);
+        }
         self.wave_stats.flush(
             kv_vram,
             backlog,
@@ -89,9 +130,10 @@ impl Scheduler {
                 Device::Cuda(d) => Some(d.capture_stats()),
                 _ => None,
             },
-            self.wave_rate.as_mut().map(|r| r.take_trades()),
+            trades,
             self.model.recurrent_census(),
         );
+        self.publish_admission_view();
         self.report_waiting_submits();
         // Same cadence: publish the full memory report (global slot for
         // `GET /v1/memory` + one JSON debug line). See `memory_report`.

@@ -44,6 +44,7 @@ mod admission_split;
 
 use crate::tuning::PREFILL_WIDTH;
 
+pub mod admission_view;
 /// Rate-based wave budgeting — **compiled and tested, not yet wired.**
 ///
 /// Admission: [`admit::fill`] is the path, and [`admit_ground::AdmitPass`] is
@@ -937,6 +938,9 @@ pub(crate) struct Scheduler {
     /// The KV the decodes will add over a creep cohort's sweep, which its
     /// width is priced against at formation (`sweep_forecast`).
     sweep_forecast: sweep_forecast::SweepForecast,
+    /// Admission's verdicts since the scheduler started, by rule — what
+    /// `/v1/status` shows of them (`admission_view`).
+    admission_verdicts: admission_view::Verdicts,
     /// When each waiting turn last moved and was last told so
     /// (`prefill_wait`).
     prefill_waits: prefill_wait::PrefillWaits,

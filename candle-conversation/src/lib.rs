@@ -172,6 +172,7 @@ pub use projection::{
     ReprojectionMode, SelectionState, NO_THINK_SELECTOR, TOOL_ROUND_SELECTOR,
 };
 pub use recovered_message::RecoveredMessage;
+pub use scheduler::admission_view;
 pub use scheduler::branch_checkpoint_counts;
 pub use scheduler::memory_report;
 pub use scheduler::phase_ring;

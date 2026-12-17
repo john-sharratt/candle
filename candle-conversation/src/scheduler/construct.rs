@@ -280,6 +280,7 @@ impl Scheduler {
             request_laps: RequestLaps::default(),
             wave_sweep_failures: 0,
             sweep_forecast: sweep_forecast::SweepForecast::default(),
+            admission_verdicts: admission_view::Verdicts::default(),
             prefill_waits: prefill_wait::PrefillWaits::default(),
             wave_step_open: None,
             wave_cohort_advanced: false,

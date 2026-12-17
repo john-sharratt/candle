@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 
 use super::auto::{contends, decode_period, disengages};
 use super::*;
+use crate::scheduler::admission_view::PhaseState;
 use crate::tuning::handoff::{
     auto_periods, timed_periods, AUTO_PREFILL_MS, BACKLOG_TURNS, DRAIN_DECODES, ENGAGE_MS,
     MAX_PHASE_MS, PREFILL_SHARE,
@@ -238,6 +239,23 @@ impl Scheduler {
                 Phase::Blend
             }
             _ => next,
+        }
+    }
+
+    /// The background phase as it stands, for `/v1/status`
+    /// (`admission_view`).
+    pub(in crate::scheduler) fn phase_state(&self) -> PhaseState {
+        PhaseState {
+            phase: match self.background_phase.phase {
+                Phase::Blend => "blend",
+                Phase::Prefill => "prefill",
+                Phase::Decode => "decode",
+            },
+            held_ms: self.background_phase.since.elapsed().as_millis() as u64,
+            cycling: self.auto_periods.engaged,
+            periods_ms: self.periods().map(|(p, d)| [p, d]),
+            parked: self.parked_turns.len(),
+            background_decodes: self.background_decodes(),
         }
     }
 
