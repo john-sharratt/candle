@@ -10,8 +10,12 @@
 //! scanner — whatever address it comes from.
 //!
 //! Read on the gateway's own TLS entrance, where a client's handshake ends.
-//! Traffic through Cloudflare ends its TLS at the edge, so it carries no JA4
-//! here; [`super::ja4h`] fingerprints every request instead.
+//! Traffic through Cloudflare ends the visitor's TLS at the edge, and the
+//! handshake the entrance sees is the edge's own: one JA4 for nearly every
+//! visitor (16,594 of 16,809 requests on 2026-12-16). So the door keeps a JA4
+//! only for a request from a peer that is not a Cloudflare edge — a ban on the
+//! edge's would refuse everyone — and [`super::ja4h`] fingerprints every
+//! request instead.
 
 use sha2::{Digest, Sha256};
 

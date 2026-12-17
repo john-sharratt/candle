@@ -6,12 +6,17 @@
 //! attempts a minute: enough for a person signing in twice, too few for anyone
 //! guessing. **Everything else** allows a page's worth of assets at once and a
 //! busy client's steady traffic, an MCP client's tool calls included.
+//!
+//! **A client is counted as bans count it** ([`Key`]): an IPv4 address, or an
+//! IPv6 /64. One subscriber holds a whole /64 and can take a fresh address for
+//! every request, so a bucket per IPv6 address would limit nothing.
 
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::Instant;
 
+use super::bans::Key;
 use super::bucket::{Bucket, Rate};
 
 /// Sign-in and token exchange: 20 at once, then one every six seconds.
@@ -28,6 +33,9 @@ pub const GENERAL: Rate = Rate {
 
 /// Buckets kept before the full ones are let go.
 const PRUNE_AT: usize = 20_000;
+/// Buckets kept at most: past it, after the full ones are let go, every one
+/// is, so the table cannot grow with the number of addresses a flood uses.
+const MOST: usize = 4 * PRUNE_AT;
 
 /// Which bucket a request is counted in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -66,7 +74,7 @@ impl Class {
 /// Every client's buckets.
 #[derive(Default)]
 pub struct Limits {
-    buckets: Mutex<HashMap<(IpAddr, Class), Bucket>>,
+    buckets: Mutex<HashMap<(Key, Class), Bucket>>,
 }
 
 impl Limits {
@@ -79,9 +87,12 @@ impl Limits {
             // A full bucket is what a client who has not asked lately would
             // be given anyway.
             buckets.retain(|(_, c), b| !b.is_full(c.rate(), now));
+            if buckets.len() >= MOST {
+                buckets.clear();
+            }
         }
         buckets
-            .entry((client, class))
+            .entry((Key::of(client), class))
             .or_insert_with(|| Bucket::full(rate, now))
             .take(rate, now)
     }
@@ -124,6 +135,24 @@ mod tests {
         assert!(limits.take(guesser, Class::General, t0).is_ok());
         assert!(limits
             .take(guesser, Class::SignIn, t0 + Duration::from_secs(6))
+            .is_ok());
+    }
+
+    /// **An IPv6 client is its /64**: a fresh address in it for every guess
+    /// shares one bucket; the next /64 has its own.
+    #[test]
+    fn an_ipv6_client_is_its_64() {
+        let limits = Limits::default();
+        let t0 = Instant::now();
+        for i in 0..20 {
+            let a = ip(&format!("2001:db8:7:8::{:x}", i + 1));
+            assert!(limits.take(a, Class::SignIn, t0).is_ok());
+        }
+        assert!(limits
+            .take(ip("2001:db8:7:8::ffff"), Class::SignIn, t0)
+            .is_err());
+        assert!(limits
+            .take(ip("2001:db8:7:9::1"), Class::SignIn, t0)
             .is_ok());
     }
 }

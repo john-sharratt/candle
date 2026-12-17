@@ -31,7 +31,8 @@
 //!
 //! **Every request is logged** at `web::access`: who (the visitor
 //! [`client_ip`] names, and how it came), its fingerprints ([`ja4`] on the TLS
-//! entrance, [`ja4h`] on every request), where it comes from (Cloudflare's
+//! entrance from a peer that is not a Cloudflare edge, [`ja4h`] on every
+//! request), where it comes from (Cloudflare's
 //! country, and from [`asn`] its autonomous system and whether that is a
 //! hosting network or an ISP's), what it asked for (method, host, path — never
 //! the query, which carries OAuth codes and keys), how it went (status,
@@ -182,7 +183,12 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
     let host = header_text(&req, header::HOST, PATH_KEPT);
     let agent = header_text(&req, header::USER_AGENT, AGENT_KEPT);
     let method = req.method().clone();
-    let ja4 = req.extensions().get::<Ja4>().map(|j| j.0.clone());
+    // A Cloudflare edge's handshake is the edge's, not its visitor's (`ja4`).
+    let ja4 = req
+        .extensions()
+        .get::<Ja4>()
+        .filter(|_| !peer.is_some_and(is_cloudflare))
+        .map(|j| j.0.clone());
     let ja4h = ja4h::ja4h(req.method(), req.version(), req.headers());
     let class = Class::of(&path);
 

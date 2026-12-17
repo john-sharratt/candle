@@ -349,3 +349,42 @@ async fn a_banned_fingerprint_is_deceived() {
     assert!(deceived(&app, req).await);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// **A JA4 banned by hand bans a direct client's handshake, never a Cloudflare
+/// edge's**: through the edge the handshake is the edge's own, shared by every
+/// visitor, so a request carrying it is served.
+#[tokio::test(start_paused = true)]
+async fn a_banned_ja4_counts_only_off_cloudflare() {
+    let dir = std::env::temp_dir().join(format!("guard-ja4-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("bans.json");
+    let print = "t13d1516h2_8daaf6152771_e5627efa2ab1";
+    std::fs::write(
+        &file,
+        format!(r#"{{"fingerprints":[{{"value":"{print}","reason":"bot"}}]}}"#),
+    )
+    .unwrap();
+    let app = Router::new()
+        .route("/", get(|| async { "home" }))
+        .route("/v1/cluster/:app", get(|| async { "dial" }))
+        .layer(middleware::from_fn_with_state(
+            Arc::new(Guard::new(None, Bans::kept_in(file), Arc::default())),
+            layer,
+        ));
+    let carrying = |mut req: HttpRequest<Body>| {
+        req.extensions_mut().insert(Ja4(print.to_string()));
+        req
+    };
+    assert_eq!(
+        status(&app, carrying(from(EDGE, Some("203.0.113.62"), "/"))).await,
+        StatusCode::OK
+    );
+    assert!(
+        deceived(
+            &app,
+            carrying(from("198.51.100.40", None, "/v1/cluster/zend"))
+        )
+        .await
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
