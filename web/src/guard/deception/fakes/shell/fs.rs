@@ -7,7 +7,7 @@
 
 use super::super::super::mint::Mint;
 use super::super::{secrets, trail};
-use super::state::Shell;
+use super::state::{Shell, MOST_DIRS, MOST_PATH};
 
 /// What a file of the tree holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -304,6 +304,12 @@ impl Shell {
         if !self.writable(dir) {
             return Err("Permission denied");
         }
+        if path.len() > MOST_PATH {
+            return Err("File name too long");
+        }
+        if self.dirs.len() >= MOST_DIRS {
+            return Err("No space left on device");
+        }
         self.gone.remove(path);
         self.dirs.insert(path.to_string());
         Ok(())
@@ -319,7 +325,11 @@ impl Shell {
         }
         self.files.remove(path);
         self.dirs.remove(path);
-        self.gone.insert(path.to_string());
+        // Only what the machine came with needs hiding once removed; a path
+        // the shell made is simply gone, so `gone` never outgrows the base.
+        if DIRS.contains(&path) || base_file(path).is_some() {
+            self.gone.insert(path.to_string());
+        }
         Ok(())
     }
 
@@ -476,6 +486,36 @@ mod tests {
             Err("No such file or directory")
         );
         assert_eq!(sh.list("/root"), Err("Permission denied"));
+    }
+
+    /// **A shell's own tree is bounded**: past [`MOST_DIRS`] directories the
+    /// disk is full, a path past [`MOST_PATH`] is too long, and making and
+    /// removing its own paths over and over keeps nothing — only what the
+    /// machine came with is remembered as removed.
+    #[test]
+    fn a_shells_own_tree_is_bounded() {
+        let mut sh = Shell::new(Instant::now());
+        let mut m = Counting(0);
+        for i in 0..MOST_DIRS {
+            sh.mkdir(&format!("/tmp/d{i}")).unwrap();
+        }
+        assert_eq!(sh.mkdir("/tmp/more"), Err("No space left on device"));
+        sh.remove("/tmp/d0").unwrap();
+        sh.mkdir("/tmp/more").unwrap();
+        let long = format!("/tmp/{}", "a".repeat(MOST_PATH));
+        assert_eq!(sh.mkdir(&long), Err("File name too long"));
+        for i in 0..1_000 {
+            let p = format!("/tmp/f{i}");
+            sh.write(&p, "x", false, "h", &mut m).unwrap();
+            sh.remove(&p).unwrap();
+        }
+        assert!(sh.gone.is_empty(), "{} removals kept", sh.gone.len());
+        sh.remove("/var/www/orchard/.env").unwrap();
+        assert_eq!(sh.gone.len(), 1);
+        assert_eq!(
+            sh.read("/var/www/orchard/.env", "h", &mut m),
+            Err("No such file or directory")
+        );
     }
 
     /// **The planted webshell reads as a webshell**, byte for byte, though no

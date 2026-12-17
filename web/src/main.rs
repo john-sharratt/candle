@@ -21,7 +21,7 @@ use tracing_subscriber::layer::{Filter, SubscriberExt};
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, Layer};
 use web::cluster::bearer_key::BearerKey;
-use web::daily_log::{DailyLog, KEEP_DAYS};
+use web::daily_log::{DailyLog, DAY_BYTES, KEEP_DAYS};
 use web::log_file::RotatingFileLog;
 use web::{Builder, Config};
 
@@ -135,11 +135,12 @@ async fn main() -> anyhow::Result<()> {
     // The access and security logs, one file a day under `logs/` beside the
     // config, kept thirty days (`daily_log`): every request's line, and every
     // sign-in, consent, token, refused identity and ban. Read by date, so kept
-    // by date rather than by size.
+    // by date rather than by size — each day's file at most `DAY_BYTES`, so a
+    // flood cannot fill the disk.
     let logs = log_dir.join("logs");
     let daily = |prefix| {
         let log = serving
-            .then(|| DailyLog::new(&logs, prefix, KEEP_DAYS))
+            .then(|| DailyLog::new(&logs, prefix, KEEP_DAYS, DAY_BYTES))
             .flatten();
         if serving && log.is_none() {
             eprintln!("web: {} is not writable — no {prefix} log", logs.display());

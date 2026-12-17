@@ -8,6 +8,14 @@
 //! promise: one scan of a few thousand requests rotated a day of history away.
 //! So each UTC day is its own file, appended to, and a file older than the
 //! keeping period is deleted when a new day opens.
+//!
+//! **A day's file stops at [`DAY_BYTES`].** Every request a stranger sends is
+//! a line, so a crawler at its rate limit could otherwise write a gigabyte a
+//! day on its own, every day it kept at it, onto the disk the substrate lives
+//! on. Past the budget the day's further lines are dropped and one line says
+//! so; the next day starts afresh. The busiest day so far (2026-12-16, a day
+//! of scanning) wrote 34 MB of access log, so the budget is spent only by a
+//! flood.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
@@ -19,6 +27,8 @@ use tracing_subscriber::fmt::MakeWriter;
 
 /// How long the access and security logs are kept.
 pub const KEEP_DAYS: i64 = 30;
+/// The most bytes one day's file of a log takes.
+pub const DAY_BYTES: u64 = 256 * 1024 * 1024;
 
 /// A log of one file a day under `dir`, named `<prefix>-YYYY-MM-DD.log`.
 #[derive(Clone)]
@@ -30,23 +40,33 @@ struct State {
     dir: PathBuf,
     prefix: &'static str,
     keep_days: i64,
+    /// The most bytes a day's file takes.
+    budget: u64,
     /// The day the open file is for, in days since the Unix epoch.
     day: i64,
     file: Option<File>,
+    /// Bytes the day's file holds.
+    written: u64,
+    /// Whether the day's budget is spent and said so.
+    spent: bool,
 }
 
 impl DailyLog {
-    /// A daily log under `dir`, kept `keep_days`; `None` when the directory
-    /// cannot be made, which the caller reports and runs without.
-    pub fn new(dir: &Path, prefix: &'static str, keep_days: i64) -> Option<DailyLog> {
+    /// A daily log under `dir`, kept `keep_days`, each day's file at most
+    /// `budget` bytes; `None` when the directory cannot be made, which the
+    /// caller reports and runs without.
+    pub fn new(dir: &Path, prefix: &'static str, keep_days: i64, budget: u64) -> Option<DailyLog> {
         fs::create_dir_all(dir).ok()?;
         let log = DailyLog {
             inner: Arc::new(Mutex::new(State {
                 dir: dir.to_path_buf(),
                 prefix,
                 keep_days,
+                budget,
                 day: i64::MIN,
                 file: None,
+                written: 0,
+                spent: false,
             })),
         };
         log.lock().roll(today());
@@ -64,7 +84,39 @@ impl State {
         self.day = day;
         let path = self.dir.join(file_name(self.prefix, day));
         self.file = OpenOptions::new().create(true).append(true).open(path).ok();
+        // A restart mid-day carries on from what the file already holds.
+        self.written = self
+            .file
+            .as_ref()
+            .and_then(|f| f.metadata().ok())
+            .map_or(0, |m| m.len());
+        self.spent = false;
         self.prune(day);
+    }
+
+    /// Append `buf` to the day's file within its budget. Past the budget the
+    /// line is dropped, and the first one dropped is replaced by a line saying
+    /// so.
+    fn append(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let Some(f) = self.file.as_mut() else {
+            // A file that would not open loses the line, not the request.
+            return Ok(buf.len());
+        };
+        if self.written + buf.len() as u64 > self.budget {
+            if !self.spent {
+                self.spent = true;
+                let note = format!(
+                    "-- this day's {} bytes of the {} log are written; its further lines are dropped\n",
+                    self.budget, self.prefix
+                );
+                f.write_all(note.as_bytes())?;
+                self.written += note.len() as u64;
+            }
+            return Ok(buf.len());
+        }
+        let n = f.write(buf)?;
+        self.written += n as u64;
+        Ok(n)
     }
 
     /// Delete this log's files for days before `today - keep_days`.
@@ -97,11 +149,7 @@ impl Write for DayWriter {
         if now != s.day {
             s.roll(now);
         }
-        match s.file.as_mut() {
-            Some(f) => f.write(buf),
-            // A file that would not open loses the line, not the request.
-            None => Ok(buf.len()),
-        }
+        s.append(buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -213,13 +261,36 @@ mod tests {
         for f in [&old, &kept, &other] {
             fs::write(f, "x\n").unwrap();
         }
-        let log = DailyLog::new(&dir, "access", KEEP_DAYS).unwrap();
+        let log = DailyLog::new(&dir, "access", KEEP_DAYS, DAY_BYTES).unwrap();
         log.make_writer().write_all(b"one line\n").unwrap();
         assert!(!old.exists(), "past keeping");
         assert!(kept.exists(), "on the last kept day");
         assert!(other.exists(), "another log's file");
         let written = fs::read_to_string(dir.join(file_name("access", t))).unwrap();
         assert_eq!(written, "one line\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// **A day's file stops at its budget**, counting what an earlier run
+    /// wrote that day: the line that would cross it is replaced by one note,
+    /// and every line after is dropped.
+    #[test]
+    fn a_days_file_stops_at_its_budget() {
+        let dir = std::env::temp_dir().join(format!("daily-log-budget-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(file_name("access", today()));
+        fs::write(&file, "earlier\n").unwrap();
+        let log = DailyLog::new(&dir, "access", KEEP_DAYS, 24).unwrap();
+        let mut w = log.make_writer();
+        w.write_all(b"one line\n").unwrap();
+        w.write_all(b"two lines\n").unwrap();
+        w.write_all(b"three\n").unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "earlier\none line\n\
+             -- this day's 24 bytes of the access log are written; its further lines are dropped\n"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
