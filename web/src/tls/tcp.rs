@@ -2,6 +2,7 @@
 //! reach, and the one that tells a client HTTP/3 is there (`Alt-Svc`).
 
 use std::convert::Infallible;
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -11,8 +12,7 @@ use axum::Router;
 use hyper::body::Incoming;
 use hyper::service::service_fn;
 use hyper::Request;
-use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
-use hyper_util::server::conn::auto::Builder as ConnBuilder;
+use hyper_util::rt::TokioIo;
 use hyper_util::server::graceful::GracefulShutdown;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
@@ -22,6 +22,8 @@ use tower::Service;
 
 use super::origin::origin_form;
 use super::SecureEntrance;
+use crate::conn;
+use crate::conns::Conns;
 use crate::guard::ja4::parse_client_hello;
 
 /// How long a client has to finish the TLS handshake. On a public port a
@@ -34,14 +36,12 @@ const HANDSHAKE: Duration = Duration::from_secs(10);
 /// [`HANDSHAKE`].
 const PEEK: Duration = Duration::from_secs(2);
 
-/// How long an HTTP/1.1 client has to send a request's headers — including the
-/// next request on a kept-alive connection.
-const HEADERS: Duration = Duration::from_secs(30);
-
-/// Accept TLS connections until `stop` flips, each served on its own task in
-/// whichever protocol ALPN settled on; then stop accepting and wait for every
-/// open connection to finish what it is answering — HTTP/2 is sent `GOAWAY`,
-/// an idle HTTP/1.1 connection is closed.
+/// Accept TLS connections until `stop` flips, each admitted against the
+/// entrance's caps ([`Conns`]) and served on its own task in whichever
+/// protocol ALPN settled on, with the limits every entrance keeps
+/// ([`conn::builder`]); then stop accepting and wait for every open connection
+/// to finish what it is answering — HTTP/2 is sent `GOAWAY`, an idle HTTP/1.1
+/// connection is closed.
 pub async fn serve(
     listener: TcpListener,
     acceptor: TlsAcceptor,
@@ -49,6 +49,7 @@ pub async fn serve(
     alt_svc: HeaderValue,
     mut stop: watch::Receiver<bool>,
 ) {
+    let conns = Arc::new(Conns::default());
     let graceful = GracefulShutdown::new();
     loop {
         let (sock, peer) = tokio::select! {
@@ -65,6 +66,10 @@ pub async fn serve(
             },
             _ = stop.changed() => break,
         };
+        let Some(admitted) = conns.admit(peer.ip()) else {
+            tracing::debug!(%peer, open = conns.open(), "tls: connection refused at its cap");
+            continue;
+        };
         // Small response writes must not wait on the client's delayed ACK — the
         // same reason the plain entrance sets it.
         let _ = sock.set_nodelay(true);
@@ -73,6 +78,7 @@ pub async fn serve(
         let alt_svc = alt_svc.clone();
         let watcher = graceful.watcher();
         tokio::spawn(async move {
+            let _admitted = admitted;
             // The client's fingerprint, read from its ClientHello before the
             // handshake consumes it, and carried on every request of the
             // connection (`guard::ja4`).
@@ -114,17 +120,12 @@ pub async fn serve(
                     Ok::<_, Infallible>(res)
                 }
             });
-            let mut builder = ConnBuilder::new(TokioExecutor::new());
-            builder
-                .http1()
-                .timer(TokioTimer::new())
-                .header_read_timeout(HEADERS);
             // With upgrades, so a websocket over HTTP/1.1 reaches the proxy's
             // tunnel exactly as it does on the plain entrance.
-            let conn = builder
+            let served = conn::builder()
                 .serve_connection_with_upgrades(TokioIo::new(tls), svc)
                 .into_owned();
-            if let Err(e) = watcher.watch(conn).await {
+            if let Err(e) = watcher.watch(served).await {
                 tracing::debug!(%peer, error = %e, "tls: connection ended");
             }
         });

@@ -58,6 +58,7 @@ use crate::guard::{self, bans::Bans, Guard};
 use crate::health::Health;
 use crate::hooks;
 use crate::https_redirect::{self, Plan};
+use crate::plain;
 use crate::proxy::{self, To};
 use crate::site;
 use crate::tls::{Entrance, Resolver, SecureEntrance};
@@ -561,32 +562,22 @@ impl Bound {
             router,
             cluster,
         } = self;
-        // One signal for both entrances: the plain one drains on it, and the
-        // TLS one is told through this channel.
-        let (stopping_tx, mut stopping) = watch::channel(false);
+        // One signal for both entrances, each draining on it.
+        let (stopping_tx, stopping) = watch::channel(false);
         let tls_task = match entrance {
             Some(entrance) => {
                 tracing::info!(
                     "web listening on https://{} — HTTP/3 over udp, HTTP/2 and HTTP/1.1 over tcp",
                     entrance.local_addr()?
                 );
+                let mut stopping = stopping.clone();
                 Some(tokio::spawn(entrance.serve(router.clone(), async move {
                     let _ = stopping.changed().await;
                 })))
             }
             None => None,
         };
-        axum::serve(
-            listener,
-            router.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        // **No Nagle on the client side.** A response body leaves in many small
-        // writes; with Nagle on, each one waits for the ACK of the last, and the
-        // client's delayed ACK holds that for up to ~200 ms. Over Cloudflare's
-        // round trip that capped a 150 KB response at ~20 KB/s — the GUI's page
-        // and tool catalog took 7–8 s to load while the LAN path took 2 ms.
-        .tcp_nodelay(true)
-        .with_graceful_shutdown(async move {
+        tokio::spawn(async move {
             shutdown.await;
             tracing::info!("shutting down");
             // A member's socket is an upgraded connection the drain does not
@@ -599,8 +590,8 @@ impl Bound {
                 }
             }
             let _ = stopping_tx.send(true);
-        })
-        .await?;
+        });
+        plain::serve(listener, router, stopping).await;
         // The TLS entrance drains on the same signal; its requests in flight
         // are answered before this returns.
         if let Some(task) = tls_task {
