@@ -18,7 +18,10 @@
 //! Each refusal, and each `403`, `404` and `429` an anonymous client earns,
 //! adds to its points ([`offenses`]); enough of them is a ban, escalating with
 //! each one. **The estate's own traffic passes straight through**: loopback,
-//! the LAN, and anything a member forwarded or opened on its socket.
+//! the LAN, and anything a member forwarded or opened on its socket. A
+//! signed-in caller and the household's public address ([`home`]) are never
+//! banned, and they and a browser's cross-site request are refused without
+//! points or a fake.
 //!
 //! **A scanner is deceived, not refused** ([`deception`],
 //! `docs/gateway_deception.md`): a client banned for an offense only a scanner
@@ -41,6 +44,7 @@ pub mod cidr;
 pub mod client_ip;
 pub mod crs;
 pub mod deception;
+pub mod home;
 pub mod honeypot;
 pub mod hygiene;
 pub mod ja4;
@@ -67,6 +71,7 @@ use crs::Inspected;
 use deception::session::recover::Seed;
 use deception::session::Source;
 use deception::{Deception, Seen, Watched};
+use home::Home;
 use hygiene::Unfit;
 use ja4::Ja4;
 use limits::{Class, Limits};
@@ -87,9 +92,16 @@ pub struct Guard {
     asns: Arc<Asns>,
     /// Sign-in, to tell a signed-in caller from an anonymous one.
     auth: Option<Arc<Auth>>,
+    /// The household's public addresses, never banned (`home::keep_learned`).
+    home: Arc<Home>,
 }
 
 impl Guard {
+    /// The household's addresses, for `home::keep_learned` to keep.
+    pub fn home(&self) -> Arc<Home> {
+        self.home.clone()
+    }
+
     /// Close the deception's visits gone quiet; the gateway calls it each
     /// minute.
     pub fn sweep(&self) {
@@ -110,6 +122,7 @@ impl Guard {
             deception: Deception::default(),
             asns,
             auth,
+            home: Arc::default(),
         }
     }
 
@@ -180,6 +193,12 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
     // banned nor scored.
     let unnamed_edge = came == Via::Direct && peer.is_some_and(is_cloudflare);
     let signed_in = !own && guard.signed_in(&req, &path);
+    // Never banned: a signed-in caller, and the household's own address.
+    let exempt = signed_in || client.is_some_and(|c| guard.home.is(c));
+    // Never scored nor deceived, though still refused: those, and a request a
+    // browser made for another site's page — an `<img>` or a link pointing
+    // here, which a visitor never chose to send.
+    let spared = exempt || cross_site(&req);
 
     // Where an outside client comes from: Cloudflare's country for a request it
     // carried, the table's system for any.
@@ -223,13 +242,15 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
             &path,
             class,
             signed_in,
+            exempt,
             unnamed_edge,
             now,
             started,
             ja4.as_deref(),
             &ja4h,
             watched.token_used,
-        ),
+        )
+        .map(|r| if spared { r.spared() } else { r }),
         _ => None,
     };
     let mut deceived = false;
@@ -278,7 +299,7 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
 
     // What the answer says about an anonymous client.
     let earned = refusal.as_ref().and_then(|r| r.offense).or_else(|| {
-        if signed_in || refusal.is_some() {
+        if spared || refusal.is_some() {
             return None;
         }
         match status {
@@ -346,6 +367,7 @@ fn check(
     path: &str,
     class: Class,
     signed_in: bool,
+    exempt: bool,
     unnamed_edge: bool,
     now: u64,
     started: Instant,
@@ -355,10 +377,12 @@ fn check(
 ) -> Option<Refusal> {
     let mut prints: Vec<&str> = vec![ja4h];
     prints.extend(ja4);
-    if let Some(barred) = guard.bans.refused(client, &prints, now) {
-        let mut r = refusal(StatusCode::FORBIDDEN, "forbidden\n", None, barred.why);
-        r.deceive = barred.deceive;
-        return Some(r);
+    if !exempt {
+        if let Some(barred) = guard.bans.refused(client, &prints, now) {
+            let mut r = refusal(StatusCode::FORBIDDEN, "forbidden\n", None, barred.why);
+            r.deceive = barred.deceive;
+            return Some(r);
+        }
     }
     if !origin::admits(peer, path, false) {
         return Some(refusal(
@@ -448,6 +472,27 @@ fn refusal(
         retry_after: None,
         deceive: false,
     }
+}
+
+impl Refusal {
+    /// The refusal for a client the door spares: the same answer, but no
+    /// points toward a ban and no fake.
+    fn spared(self) -> Refusal {
+        Refusal {
+            offense: None,
+            deceive: false,
+            ..self
+        }
+    }
+}
+
+/// Whether a browser sent `req` for another site's page (`Sec-Fetch-Site:
+/// cross-site`): an embedded image or a followed link the visitor did not
+/// write.
+fn cross_site(req: &Request) -> bool {
+    req.headers()
+        .get(header::HeaderName::from_static("sec-fetch-site"))
+        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"cross-site"))
 }
 
 /// The answer a refusal gives.

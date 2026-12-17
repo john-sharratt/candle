@@ -437,7 +437,12 @@ impl Deception {
     }
 
     /// Log every token in `texts` of a request from `client` for `path`;
-    /// whether there was one.
+    /// whether one of them is a token this gateway issued.
+    ///
+    /// Only an issued token counts: the shape alone is public, so a string
+    /// that merely looks like one — typed into a page elsewhere, embedded in a
+    /// link for someone else to follow — proves nothing about who sent it and
+    /// must not ban them. It is still logged, as a token not issued.
     pub fn tokens_in(
         &self,
         client: IpAddr,
@@ -449,14 +454,22 @@ impl Deception {
         let mut used = false;
         for text in texts {
             for token in found_in(text) {
+                let Some(issued) = self.tokens.issued(token) else {
+                    tracing::info!(
+                        target: "web::guard",
+                        token,
+                        used_by = %client,
+                        host,
+                        path,
+                        "token not issued"
+                    );
+                    continue;
+                };
                 used = true;
-                let issued = self.tokens.issued(token);
                 // A canary minted for one client and brought back by another:
                 // the two are one operator.
-                if let Some(i) = &issued {
-                    self.sessions
-                        .link(i.client, client, "canary", Instant::now());
-                }
+                self.sessions
+                    .link(issued.client, client, "canary", Instant::now());
                 tracing::warn!(
                     target: "web::guard",
                     token,
@@ -464,8 +477,8 @@ impl Deception {
                     asn = origin.map_or(0, |o| o.asn),
                     as_name = origin.map_or("-", |o| o.name.as_str()),
                     network = origin.map_or("-", |o| o.network.name()),
-                    issued_to = %issued.as_ref().map_or_else(|| "-".to_string(), |i| i.client.to_string()),
-                    issued_at = issued.as_ref().map_or("-", |i| i.path.as_str()),
+                    issued_to = %issued.client,
+                    issued_at = issued.path.as_str(),
                     host,
                     path,
                     "honeytoken used"

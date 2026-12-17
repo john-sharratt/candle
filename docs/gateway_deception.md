@@ -41,8 +41,19 @@ Only a client the gateway is sure of:
 The request that trips a honeypot is itself deceived: the scanner's first ask
 already looks like a find.
 
-The estate's own traffic — loopback, the LAN, a member — and a signed-in caller
-are never banned, so never deceived.
+The estate's own traffic — loopback, the LAN, a member — a signed-in caller,
+and the household's own public address (its IPv4 address and IPv6 /64, learned
+from Cloudflare's resolver every five minutes, `guard::home`) are never banned,
+so never deceived; a ban the household already holds does not keep it out.
+
+A request a browser made for another site's page (`Sec-Fetch-Site:
+cross-site` — an `<img>` or a link elsewhere pointing here) is refused as any
+other would be, but earns no points and is never deceived: a page that embeds
+`https://tokera.com/.env` must not get its readers banned.
+
+A token counts as brought back only if this gateway issued it (§6). The shape
+is public, so a token-shaped string it never issued is logged and otherwise
+ignored.
 
 ## 3. Fast or slow, and the ladder
 
@@ -245,8 +256,11 @@ outlives a restart.
 **Any request that carries one is an alert.** The door looks for `tkr_` in the
 path, the query and the `Authorization` header of every request from outside
 the estate, and in the body of every deceived one — a stolen password typed
-into a fake login; one found is logged `honeytoken used` at `WARN` with the
-client it was issued to, the client using it, and where. A token shows up
+into a fake login; one found that this gateway issued is logged `honeytoken
+used` at `WARN` with the client it was issued to, the client using it, and
+where. One it never issued — a token forgotten past a restart, or one made up
+to look like it — is logged `token not issued` at `INFO` and counts for
+nothing (§2). A token shows up
 wherever the attacker took it — tried against the fake service it names, which
 is this gateway, or pasted back later from elsewhere — and **what they do after
 stealing it, and from where**, is in the visit it lands in.

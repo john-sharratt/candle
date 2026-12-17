@@ -13,6 +13,7 @@ use axum::routing::get;
 use axum::Router;
 use tower::ServiceExt;
 
+use super::deception::honeytoken::found_in;
 use super::*;
 
 fn door() -> Router {
@@ -142,13 +143,24 @@ async fn a_honeypots_fake_is_a_env_of_minted_tokens() {
     assert!(body.contains("INTERNAL_API_URL=https://tokera.com/api/internal/v2"));
 }
 
+/// The body of `req`'s answer, as text.
+async fn body_of(app: &Router, req: HttpRequest<Body>) -> String {
+    let res = app.clone().oneshot(req).await.unwrap();
+    let body = http_body_util::BodyExt::collect(res.into_body())
+        .await
+        .unwrap()
+        .to_bytes();
+    String::from_utf8(body.to_vec()).unwrap()
+}
+
 /// **A minted token brought back from a new address bans it, deceived from
 /// that request** — in a header or in the query — and its next ask is
 /// deceived too.
 #[tokio::test(start_paused = true)]
 async fn a_token_brought_back_from_a_new_address_is_deceived() {
     let app = door();
-    let token = "tkr_0123456789abcdef0123456789abcdef";
+    let env = body_of(&app, from(EDGE, Some("203.0.113.79"), "/.env")).await;
+    let token = found_in(&env)[0].to_string();
     let mut req = from(EDGE, Some("203.0.113.80"), "/");
     req.headers_mut()
         .insert("x-api-key", token.parse().unwrap());
@@ -160,6 +172,97 @@ async fn a_token_brought_back_from_a_new_address_is_deceived() {
         status(&app, from(EDGE, Some("203.0.113.82"), "/")).await,
         StatusCode::OK
     );
+}
+
+/// **A token-shaped string the gateway never issued is no token**: anyone can
+/// write one into a page or a link, so it bans nobody and the page is served.
+#[tokio::test(start_paused = true)]
+async fn a_token_never_issued_is_served_as_usual() {
+    let app = door();
+    let made_up = "/?key=tkr_0123456789abcdef0123456789abcdef";
+    for _ in 0..3 {
+        assert_eq!(
+            status(&app, from(EDGE, Some("203.0.113.83"), made_up)).await,
+            StatusCode::OK
+        );
+    }
+    assert_eq!(
+        status(&app, from(EDGE, Some("203.0.113.83"), "/")).await,
+        StatusCode::OK
+    );
+}
+
+/// A request from `visitor` through Cloudflare that a browser made for
+/// another site's page.
+fn cross_site_from(visitor: &str, uri: &str) -> HttpRequest<Body> {
+    let mut req = from(EDGE, Some(visitor), uri);
+    req.headers_mut()
+        .insert("sec-fetch-site", "cross-site".parse().unwrap());
+    req.headers_mut()
+        .insert("sec-fetch-dest", "image".parse().unwrap());
+    req
+}
+
+/// **A page elsewhere cannot get its readers banned**: an image it embeds
+/// that points at a honeypot, or at a rule's pattern, is refused plainly —
+/// never deceived — and the reader's next visit is served.
+#[tokio::test(start_paused = true)]
+async fn a_cross_site_request_is_refused_but_never_banned() {
+    let app = door();
+    let reader = "203.0.113.90";
+    for _ in 0..5 {
+        assert_eq!(
+            status(&app, cross_site_from(reader, "/.env")).await,
+            StatusCode::NOT_FOUND
+        );
+        assert!(!deceived(&app, cross_site_from(reader, "/.git/config")).await);
+        assert_eq!(
+            status(
+                &app,
+                cross_site_from(reader, "/?id=1+UNION+SELECT+password")
+            )
+            .await,
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(
+        status(&app, from(EDGE, Some(reader), "/")).await,
+        StatusCode::OK
+    );
+    // Without the header the same ask is a scanner's, and bans.
+    assert!(deceived(&app, from(EDGE, Some("203.0.113.91"), "/.env")).await);
+    assert!(deceived(&app, from(EDGE, Some("203.0.113.91"), "/")).await);
+}
+
+/// **The household is never banned**, whatever it is tricked into asking for,
+/// and a ban it already holds does not keep it out; its neighbour is not
+/// spared.
+#[tokio::test(start_paused = true)]
+async fn the_household_is_never_banned() {
+    let guard = Arc::new(Guard::new(None, Bans::in_memory(), Arc::default()));
+    let app = Router::new()
+        .route("/", get(|| async { "home" }))
+        .fallback(|| async { (StatusCode::NOT_FOUND, "missing") })
+        .layer(middleware::from_fn_with_state(guard.clone(), layer));
+    let house = "203.0.113.100";
+    // Banned before the address was learned.
+    assert!(deceived(&app, from(EDGE, Some(house), "/.env")).await);
+    guard.home().learn(&[house.parse().unwrap()]);
+    assert_eq!(
+        status(&app, from(EDGE, Some(house), "/")).await,
+        StatusCode::OK
+    );
+    for _ in 0..3 {
+        assert_eq!(
+            status(&app, from(EDGE, Some(house), "/wp-login.php")).await,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        status(&app, from(EDGE, Some(house), "/")).await,
+        StatusCode::OK
+    );
+    assert!(deceived(&app, from(EDGE, Some("203.0.113.101"), "/wp-login.php")).await);
 }
 
 /// Rule matches are refused as they come; the ban three earn is deceived.

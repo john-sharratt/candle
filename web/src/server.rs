@@ -53,6 +53,7 @@ use crate::errors::{self, Problem};
 use crate::guard::asn::{self, Asns};
 use crate::guard::client_ip::is_local;
 use crate::guard::deception::session::recover::recover;
+use crate::guard::home;
 use crate::guard::{self, bans::Bans, Guard};
 use crate::health::Health;
 use crate::hooks;
@@ -321,6 +322,10 @@ impl Builder {
             None => Bans::in_memory(),
         };
         let asns = Arc::new(Asns::default());
+        // A gateway that looks its visitors up on the internet also learns
+        // its household's own address there; one built for a test does
+        // neither.
+        let learns_home = self.asn_file.is_some();
         if let Some(file) = self.asn_file {
             match tokio::runtime::Handle::try_current() {
                 Ok(rt) => {
@@ -408,6 +413,18 @@ impl Builder {
                 }
                 Err(_) => tracing::warn!(
                     "guard: built outside a runtime, so the visits left open are not closed"
+                ),
+            }
+        }
+        // The household's public addresses, learned and kept, so the door
+        // never bans the people it serves (`guard::home`).
+        if learns_home {
+            match tokio::runtime::Handle::try_current() {
+                Ok(rt) => {
+                    rt.spawn(home::keep_learned(guard.home()));
+                }
+                Err(_) => tracing::warn!(
+                    "guard: built outside a runtime, so the household's address is not learned"
                 ),
             }
         }
