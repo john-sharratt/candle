@@ -65,6 +65,7 @@ use axum::response::{IntoResponse, Response};
 
 use crate::auth::Auth;
 use crate::cluster::{ClusterPeer, MemberOrigin};
+use crate::tls::origin_pull::OriginPull;
 use asn::{Asns, Origin};
 use bans::{Bans, Key};
 use client_ip::{client_ip, is_cloudflare, is_local, Via};
@@ -77,6 +78,7 @@ use hygiene::Unfit;
 use ja4::Ja4;
 use limits::{Class, Limits};
 use offenses::{Offense, Offenses};
+use origin::Came;
 
 /// The most of a path or a user agent a log line keeps.
 const PATH_KEPT: usize = 200;
@@ -95,9 +97,20 @@ pub struct Guard {
     auth: Option<Arc<Auth>>,
     /// The household's public addresses, never banned (`home::keep_learned`).
     home: Arc<Home>,
+    /// Whether a Cloudflare edge must present the estate's origin-pull
+    /// certificate (`tls::origin_pull`).
+    origin_pull: bool,
 }
 
 impl Guard {
+    /// The guard of a gateway that holds an origin-pull CA: a Cloudflare edge
+    /// is admitted only over a connection that presented the estate's
+    /// certificate.
+    pub fn requiring_origin_pull(mut self) -> Guard {
+        self.origin_pull = true;
+        self
+    }
+
     /// The household's addresses, for `home::keep_learned` to keep.
     pub fn home(&self) -> Arc<Home> {
         self.home.clone()
@@ -132,6 +145,7 @@ impl Guard {
             asns,
             auth,
             home: Arc::default(),
+            origin_pull: false,
         }
     }
 
@@ -395,13 +409,30 @@ fn check(
             return Some(r);
         }
     }
-    if !origin::admits(peer, path, false) {
-        return Some(refusal(
-            StatusCode::FORBIDDEN,
-            "forbidden\n",
-            Some(Offense::AroundCloudflare),
-            "origin: not through cloudflare".to_string(),
-        ));
+    let came = if req.extensions().get::<OriginPull>().is_some() {
+        Came::Pulled
+    } else {
+        Came::Plain
+    };
+    if !origin::admits(peer, path, came, guard.origin_pull) {
+        // An edge pulling for someone else's zone names whoever it likes, so
+        // the visitor it names is not banned for it.
+        return Some(if is_cloudflare(peer) {
+            refusal(
+                StatusCode::FORBIDDEN,
+                "forbidden\n",
+                None,
+                "origin: a cloudflare edge without the estate's origin-pull certificate"
+                    .to_string(),
+            )
+        } else {
+            refusal(
+                StatusCode::FORBIDDEN,
+                "forbidden\n",
+                Some(Offense::AroundCloudflare),
+                "origin: not through cloudflare".to_string(),
+            )
+        });
     }
     if let Err(unfit) = hygiene::check(req.method(), req.uri(), req.headers()) {
         let status = match unfit {

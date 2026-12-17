@@ -21,9 +21,13 @@ use web::{Builder, Config};
 /// its port.
 async fn daemon() -> u16 {
     let names = vec!["localhost".to_string(), "127.0.0.1".to_string()];
-    let entrance = Entrance::bind("127.0.0.1:0".parse().unwrap(), self_signed(&names).unwrap())
-        .await
-        .unwrap();
+    let entrance = Entrance::bind(
+        "127.0.0.1:0".parse().unwrap(),
+        self_signed(&names).unwrap(),
+        None,
+    )
+    .await
+    .unwrap();
     let port = entrance.local_addr().unwrap().port();
     let api = Router::new().route("/hello", get(|| async { "from the daemon" }));
     tokio::spawn(entrance.serve(api, pending()));

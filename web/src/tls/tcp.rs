@@ -21,6 +21,7 @@ use tokio_rustls::TlsAcceptor;
 use tower::Service;
 
 use super::origin::origin_form;
+use super::origin_pull::{presented, OriginPull};
 use super::SecureEntrance;
 use crate::conn;
 use crate::conns::Conns;
@@ -100,6 +101,8 @@ pub async fn serve(
                     return;
                 }
             };
+            // Cloudflare, pulling for one of the estate's zones (`origin_pull`).
+            let pulled = presented(tls.get_ref().1);
             let svc = service_fn(move |req: Request<Incoming>| {
                 let mut router = router.clone();
                 let alt_svc = alt_svc.clone();
@@ -109,6 +112,9 @@ pub async fn serve(
                     origin_form(&mut req);
                     req.extensions_mut().insert(ConnectInfo(peer));
                     req.extensions_mut().insert(SecureEntrance);
+                    if pulled {
+                        req.extensions_mut().insert(OriginPull);
+                    }
                     if let Some(ja4) = ja4 {
                         req.extensions_mut().insert(ja4);
                     }

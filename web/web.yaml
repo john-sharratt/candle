@@ -27,9 +27,10 @@
 # ============================================================================
 
 server:
-  # Cloudflare connects to :80 and terminates TLS itself, so this is the port
-  # the tunnel expects to find open. `--bind` overrides it for a local run that
-  # must not take the real one.
+  # The plain entrance. Cloudflare pulls over HTTPS on the TLS entrance below
+  # (SSL Full (strict)); :80 answers the CA's challenges and sends any other
+  # visitor to HTTPS. `--bind` overrides it for a local run that must not take
+  # the real one.
   bind: "0.0.0.0:80"
 
   # The backends that call back through this gateway for the person they serve
@@ -38,8 +39,8 @@ server:
   # calling back over loopback, and WhiteWorld's across the LAN. From these a
   # person's /mcp access token is honoured on any path; the token names the
   # person, never the address. Loopback is safe to list because no public
-  # request arrives from it: Cloudflare reaches :80 from its own addresses,
-  # and the TLS entrance sees the client's.
+  # request arrives from it: Cloudflare reaches the gateway from its own
+  # addresses, and the TLS entrance sees the client's.
   trusted_backends: ["127.0.0.1", "192.168.1.3"]
 
   # A visitor who arrives on the plain entrance is sent to the same address
@@ -71,7 +72,14 @@ server:
   #   bind: "0.0.0.0:443"
   #   acme:
   #     store: "secrets/acme"     # account, certificates, ledger
+  #   origin_pull: "secrets/origin-pull-ca.pem"
   #   YAML
+  #
+  # `origin_pull` names the CA of the certificate every zone presents when
+  # Cloudflare pulls from here (authenticated origin pulls,
+  # web/src/tls/origin_pull.rs); with it, a Cloudflare edge is admitted only
+  # over a connection that presented that certificate. Made with
+  # `web --new-origin-pull web/secrets`.
   #
   # Open tcp/443 and udp/443 to this box for clients that reach it directly.
   # With only tcp open everything still works over HTTP/2.

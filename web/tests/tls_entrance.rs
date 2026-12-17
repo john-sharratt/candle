@@ -56,7 +56,7 @@ async fn bind_localhost(dir: &TempDir) -> (Entrance, CertificateDer<'static>) {
         .unwrap();
     let resolver = Resolver::new();
     resolver.install(&store.load_certs().unwrap());
-    let entrance = Entrance::bind("127.0.0.1:0".parse().unwrap(), resolver)
+    let entrance = Entrance::bind("127.0.0.1:0".parse().unwrap(), resolver, None)
         .await
         .unwrap();
     (entrance, ck.cert.der().clone())

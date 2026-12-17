@@ -191,6 +191,11 @@ impl Config {
             if tls.acme.store.is_relative() {
                 tls.acme.store = base.join(&tls.acme.store);
             }
+            if let Some(ca) = &mut tls.origin_pull {
+                if ca.is_relative() {
+                    *ca = base.join(&*ca);
+                }
+            }
         }
         Ok(())
     }

@@ -23,6 +23,7 @@ use tracing_subscriber::{EnvFilter, Layer};
 use web::cluster::bearer_key::BearerKey;
 use web::daily_log::{DailyLog, DAY_BYTES, KEEP_DAYS};
 use web::log_file::RotatingFileLog;
+use web::tls::origin_pull;
 use web::{Builder, Config};
 
 /// The gateway's log file, written beside its config.
@@ -88,6 +89,13 @@ struct Cli {
     #[arg(long, value_name = "PATH")]
     new_ops_key: Option<PathBuf>,
 
+    /// Write a fresh origin-pull CA and the client certificate it signed into
+    /// this directory, then exit (`tls::origin_pull`). Upload the client
+    /// certificate and its key to each zone as its origin-pull certificate,
+    /// and name the CA as the TLS file's `origin_pull`.
+    #[arg(long, value_name = "DIR")]
+    new_origin_pull: Option<PathBuf>,
+
     #[arg(short, long, action = clap::ArgAction::Count)]
     verbose: u8,
 }
@@ -116,7 +124,8 @@ async fn main() -> anyhow::Result<()> {
     let serving = !cli.check
         && cli.new_group_key.is_none()
         && cli.new_status_key.is_none()
-        && cli.new_ops_key.is_none();
+        && cli.new_ops_key.is_none()
+        && cli.new_origin_pull.is_none();
     let log_dir = cli
         .config
         .parent()
@@ -206,6 +215,18 @@ async fn main() -> anyhow::Result<()> {
             "wrote a new ops key to {}: name it as the `cluster:` block's \
              `ops_key: {{file, admin}}`, and send its contents as `Authorization: Bearer <key>`",
             path.display()
+        );
+        return Ok(());
+    }
+    if let Some(dir) = &cli.new_origin_pull {
+        origin_pull::create(dir)?;
+        println!(
+            "wrote an origin-pull CA and client certificate to {}: upload {} and {} to each \
+             zone as its origin-pull certificate, then name {} as the TLS file's `origin_pull`",
+            dir.display(),
+            origin_pull::CLIENT_FILE,
+            origin_pull::CLIENT_KEY_FILE,
+            origin_pull::CA_FILE
         );
         return Ok(());
     }

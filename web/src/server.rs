@@ -319,6 +319,12 @@ impl Builder {
         let cluster = self.cluster.clone();
         let wrap = self.wrap;
         let guard_auth = self.auth.clone();
+        let pull_required = self
+            .cfg
+            .server
+            .tls
+            .as_ref()
+            .is_some_and(|t| t.origin_pull.is_some());
         let bans = match self.ban_file {
             Some(file) => Bans::kept_in(file),
             None => Bans::in_memory(),
@@ -391,7 +397,12 @@ impl Builder {
         // Outermost of all: every request is logged and held to its client's
         // rate before anything else answers it — a redirect, a refusal, a
         // member's forward included (`guard`).
-        let guard = Arc::new(Guard::new(guard_auth, bans, asns));
+        let guard = Guard::new(guard_auth, bans, asns);
+        let guard = Arc::new(if pull_required {
+            guard.requiring_origin_pull()
+        } else {
+            guard
+        });
         // The visits a stopped run left open are closed from their log, and
         // its actors taken up, off the request path: keep stops the gateway by
         // killing it.
@@ -520,7 +531,8 @@ impl Builder {
                     manager = manager.with_peers(acme);
                     dial_all(&peering, &peers)?;
                 }
-                let entrance = Entrance::bind(tls.bind, resolver).await?;
+                let entrance =
+                    Entrance::bind(tls.bind, resolver, tls.origin_pull.as_deref()).await?;
                 tokio::spawn(manager.run());
                 Some(entrance)
             }

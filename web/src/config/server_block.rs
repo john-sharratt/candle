@@ -64,6 +64,13 @@ pub struct Tls {
     /// port the TCP answer came from, so the two cannot differ.
     pub bind: SocketAddr,
     pub acme: Acme,
+    /// The CA of the estate's origin-pull certificate, the one each zone
+    /// presents to the origin (`tls::origin_pull`), resolved against the
+    /// config. Set, the TCP half asks every client for it, and the door admits
+    /// a Cloudflare edge only over a connection that presented it. Made with
+    /// `web --new-origin-pull <dir>`.
+    #[serde(default)]
+    pub origin_pull: Option<PathBuf>,
 }
 
 /// Certificates from Let's Encrypt, for every public name the site table

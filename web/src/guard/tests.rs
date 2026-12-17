@@ -350,6 +350,39 @@ async fn a_banned_fingerprint_is_deceived() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// **With an origin-pull CA, a Cloudflare edge is served only over a
+/// connection that presented the estate's certificate**: another account's
+/// zone pulls from the same edges without it and is refused — its named
+/// visitor never banned, since that edge names whoever it likes.
+#[tokio::test(start_paused = true)]
+async fn an_edge_without_the_estates_certificate_is_refused() {
+    let app =
+        Router::new()
+            .route("/", get(|| async { "home" }))
+            .layer(middleware::from_fn_with_state(
+                Arc::new(
+                    Guard::new(None, Bans::in_memory(), Arc::default()).requiring_origin_pull(),
+                ),
+                layer,
+            ));
+    let pulled = |mut req: HttpRequest<Body>| {
+        req.extensions_mut().insert(OriginPull);
+        req
+    };
+    let named = "203.0.113.110";
+    for _ in 0..5 {
+        assert_eq!(
+            status(&app, from(EDGE, Some(named), "/")).await,
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(
+        status(&app, pulled(from(EDGE, Some(named), "/"))).await,
+        StatusCode::OK,
+        "never banned by the foreign edge's refusals"
+    );
+}
+
 /// **A JA4 banned by hand bans a direct client's handshake, never a Cloudflare
 /// edge's**: through the edge the handshake is the edge's own, shared by every
 /// visitor, so a request carrying it is served.

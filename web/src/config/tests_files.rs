@@ -224,7 +224,20 @@ google:
         let tls = c.server.tls.expect("the TLS entrance is configured");
         assert_eq!(tls.bind.port(), 443);
         assert_eq!(tls.acme.store, dir.join("secrets").join("acme"));
+        assert_eq!(tls.origin_pull, None, "no origin-pull CA unless named");
         assert_eq!(c.server.bind.port(), 80, "the plain entrance is untouched");
+    }
+
+    /// An origin-pull CA is resolved against the config like the store.
+    #[test]
+    fn an_origin_pull_ca_is_resolved_against_the_config() {
+        let dir = tmpdir();
+        let body = format!("{TLS}origin_pull: \"secrets/origin-pull-ca.pem\"\n");
+        let c = with_tls_file(&dir, Some(&body)).expect("valid");
+        assert_eq!(
+            c.server.tls.unwrap().origin_pull,
+            Some(dir.join("secrets").join("origin-pull-ca.pem"))
+        );
     }
 
     /// No file: no TLS entrance, and the plain one still serves — the meaning

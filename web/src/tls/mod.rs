@@ -20,6 +20,7 @@
 
 mod certs;
 mod origin;
+pub mod origin_pull;
 mod quic;
 pub mod resolver;
 mod self_signed;
@@ -27,6 +28,7 @@ mod tcp;
 
 use std::future::Future;
 use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -64,10 +66,18 @@ impl Entrance {
     /// Bind TCP at `bind`, then UDP on the port TCP was given — so `bind` may
     /// name port 0 and both halves still share one. Both present whatever
     /// `resolver` chooses for the name asked: the ACME [`Resolver`] at the
-    /// gateway, a [`self_signed`] certificate at a daemon behind it.
+    /// gateway, a [`self_signed`] certificate at a daemon behind it. With
+    /// `origin_pull`, the CA of the estate's origin-pull certificate, TCP asks
+    /// each client for one ([`origin_pull`]).
     ///
-    /// A port that is taken fails here, before anything is served.
-    pub async fn bind(bind: SocketAddr, resolver: Arc<dyn ResolvesServerCert>) -> Result<Self> {
+    /// A port that is taken, or a CA that does not load, fails here, before
+    /// anything is served.
+    pub async fn bind(
+        bind: SocketAddr,
+        resolver: Arc<dyn ResolvesServerCert>,
+        origin_pull: Option<&Path>,
+    ) -> Result<Self> {
+        let pull = origin_pull.map(origin_pull::verifier).transpose()?;
         // Port 0 means "a port both halves can share", and the one the OS
         // gives TCP is not always free for UDP — Windows reserves ranges of
         // UDP ports the TCP allocator still hands out. So an OS-chosen port is
@@ -85,7 +95,7 @@ impl Entrance {
                 Ok(quic) => {
                     return Ok(Self {
                         tcp,
-                        acceptor: TlsAcceptor::from(certs::tcp_config(resolver)?),
+                        acceptor: TlsAcceptor::from(certs::tcp_config(resolver, pull)?),
                         quic,
                     })
                 }

@@ -257,7 +257,7 @@ pub async fn serve(
                 "127.0.0.1".to_string(),
                 listen.bind.to_string(),
             ];
-            Some(Entrance::bind(tls_addr, self_signed(&names)?).await?)
+            Some(Entrance::bind(tls_addr, self_signed(&names)?, None).await?)
         }
         None => None,
     };

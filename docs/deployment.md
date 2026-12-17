@@ -31,11 +31,12 @@ repository is readable by the model.
 ## Topology
 
 ```
- Internet ──TLS──► Cloudflare (proxied names; terminates TLS)
-                      │  HTTP :80 to the public IP
+ Internet ──TLS──► Cloudflare (proxied names; terminates the visitor's TLS)
+                      │  HTTPS :443 to the public IP, Full (strict),
+                      │  presenting the estate's origin-pull certificate
                       ▼
-                router ──► BlackWorld 192.168.1.2:80   web  (the gateway, by Host header;
-                              │                              cluster `tokera.com` on :443)
+                router ──► BlackWorld 192.168.1.2:443  web  (the gateway, by Host header;
+                              │                              plain entrance on :80)
                  ┌────────────┴─────────────┐
                  ▼                          ▼
    BlackWorld 192.168.1.2:8081      WhiteWorld 192.168.1.3:8081
@@ -50,10 +51,20 @@ The services beside the gateway are loopback upstreams: `mcp` `127.0.0.1:8095`,
 `yenbot` `127.0.0.1:8096`, `zenj` `127.0.0.1:8097`, and the game server
 `127.0.0.1:4080`.
 
-- **Cloudflare** proxies every public name and connects to the origin on port 80. The
-  router forwards port 80 on the public IP to the gateway on BlackWorld; the router's
-  own setting is not in the repository, so it is not checked here. (It was a DMZ entry
-  for `192.168.0.5`, BlackWorld's address before 2026-11-12.)
+- **Cloudflare** proxies every public name and connects to the origin over HTTPS on
+  port 443. Every zone (tokera.com and its other TLDs, battlecities.net,
+  yenbot.com.au) is set to SSL Full (strict), Always Use HTTPS, minimum TLS 1.2 and
+  HSTS for 30 days without subdomains or preload (2026-12-17), and presents the
+  estate's own origin-pull certificate (**authenticated origin pulls**,
+  `web/src/tls/origin_pull.rs`): the gateway's TLS file names the CA that signed it
+  (`origin_pull: "secrets/origin-pull-ca.pem"`), and the door admits a Cloudflare edge
+  only over a connection that presented it — another account's zone or Worker pulls
+  from the same edges without it. The CA and certificate are made with
+  `web --new-origin-pull web/secrets` and the certificate and key uploaded as each
+  zone's origin-pull certificate. The router forwards ports 80 and 443 on the public
+  IP to the gateway on BlackWorld; the router's own setting is not in the repository,
+  so it is not checked here. (It was a DMZ entry for `192.168.0.5`, BlackWorld's
+  address before 2026-11-12.)
 - **web** is the only process reachable from outside. It owns sign-in and forwards to the
   daemons over the LAN, so zend and npcd must listen on their LAN address — a daemon bound
   to `127.0.0.1` takes its site down. motherd on BlackWorld shares the box with the
@@ -66,10 +77,10 @@ The services beside the gateway are loopback upstreams: `mcp` `127.0.0.1:8095`,
     going around Cloudflare, a rule, an unfit request, anything banned by hand) the
     **deception**: a fake of what it asked for, slower each time, its secrets honeytokens
     (`docs/gateway_deception.md`);
-  - **the origin lock** — a request that did not come through a Cloudflare edge is
-    refused `403`, but on `/v1/cluster/*`, `/gateway/*` and
-    `/.well-known/acme-challenge/*`, which members, scripts and the CA reach directly
-    and which authenticate themselves;
+  - **the origin lock** — a request that did not come through a Cloudflare edge, or
+    came from one without the estate's origin-pull certificate, is refused `403`, but
+    on `/v1/cluster/*`, `/gateway/*` and `/.well-known/acme-challenge/*`, which
+    members, scripts and the CA reach directly and which authenticate themselves;
   - **hygiene** — an unknown method, a target over 8 KiB, over 100 headers or 32 KiB of
     them, a traversal, a null byte or a backslash in the path;
   - **honeypots** — `/.env`, `/.git`, `/wp-login`, any `.php` and the like, read decoded
@@ -77,25 +88,33 @@ The services beside the gateway are loopback upstreams: `mcp` `127.0.0.1:8095`,
   - **a basic rule set** after the OWASP CRS families (scanners, traversal, file
     inclusion, command injection, PHP, XSS, SQLi, Log4Shell, template injection) over
     the path, and for a caller not signed in the query and user agent — never bodies;
-  - **rate limits** — a token bucket per client: sign-in (`/auth/*` but `/auth/me`,
-    `/oauth/*`) 20 at once then one every 6 s, everything else 240 then 8 a second,
-    `429` with `Retry-After`.
+  - **rate limits** — a token bucket per client (an IPv4 address or an IPv6 /64):
+    sign-in (`/auth/*` but `/auth/me`, `/oauth/*`) 20 at once then one every 6 s,
+    everything else 240 then 8 a second, `429` with `Retry-After`.
 
   Each refusal, and each `403`/`404`/`429` an anonymous client earns, adds points that
-  halve every ten minutes; enough of them bans, for an hour, then six, a day, a week.
+  halve every ten minutes; enough of them bans, for an hour, then six, a day, a week. A
+  signed-in caller and the household's own public address (learned from Cloudflare's
+  resolver, `web/src/guard/home.rs`) are never banned, and they and a browser's
+  cross-site request (`Sec-Fetch-Site: cross-site`) earn no points.
+- **Both entrances limit their connections** (`web/src/conn.rs`, `web/src/conns.rs`):
+  HTTP/1.1 headers within 30 s, HTTP/2 pinged every 30 s, 128 streams a connection, and
+  at most 8,192 connections from outside the estate and 32 from one peer outside
+  Cloudflare. Loopback and the LAN are never refused.
   Bans live in `web/secrets/bans.json`, which also takes hand-written `blocks` (CIDR, either
   family) and `fingerprints`. Every request is one `web::access` line: client, how it
   came (`cloudflare`, `direct`, `member`), method, host, path without its query, status,
-  milliseconds, what refused it, its JA4 (on the TLS entrance) and JA4H, and its agent.
+  milliseconds, what refused it, its JA4 (on the TLS entrance, from a peer that is not a
+  Cloudflare edge — an edge's handshake is its own) and JA4H, and its agent.
   The client is `CF-Connecting-IP` only when the connection comes from a published
   Cloudflare range.
 - **The access and security logs** are kept one file a UTC day for thirty days, beside
   the gateway's config (`web/src/daily_log.rs`): `web/logs/access-YYYY-MM-DD.log` holds
   every request line, and `web/logs/security-YYYY-MM-DD.log` every sign-in, consent,
   token issued or refused, refused identity and ban (`web::auth*`, `web::guard`). A day's
-  file is appended to across restarts; one past thirty days is deleted when the next day
-  opens. Request lines are not in `web/web.log`, which rotates by size and keeps the
-  gateway's diagnostics.
+  file is appended to across restarts and stops at 256 MiB, the rest of that day's lines
+  dropped; one past thirty days is deleted when the next day opens. Request lines are
+  not in `web/web.log`, which rotates by size and keeps the gateway's diagnostics.
 - **The cluster.** motherd's zend and npcd tenants join the gateway's cluster
   (`docs/replicated_substrate.md`): the gateway routes each name to a joined, ready
   member of its app over the member's socket, and to the route's `upstream` only while
