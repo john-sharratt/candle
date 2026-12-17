@@ -43,6 +43,7 @@ pub mod review;
 pub mod run;
 pub mod seal;
 pub mod seal_grounding;
+pub mod section_drafts;
 pub mod sections;
 pub mod spec;
 pub mod stage;

@@ -62,6 +62,7 @@ use super::rank_wake;
 use super::retire_replies::retire_reply_records;
 use super::seal::seal_framed;
 use super::seal_grounding::seal_grounding;
+use super::section_drafts::SectionDrafts;
 use super::sections::{compose, grammar, split};
 use super::spec::CalibrateSpec;
 use super::stage::{self, Stage};
@@ -345,7 +346,7 @@ pub fn calibrate_layer(
                     spec,
                     layer.base,
                     frame,
-                    Some((permit, permit_wait_ms)),
+                    SectionDrafts::new(&drafts, (permit, permit_wait_ms)),
                     &owed_here,
                 );
                 done(subject);
@@ -583,29 +584,28 @@ pub(super) fn counts_for(asks: &[Ask], record: &FileRecord, i: usize) -> Vec<usi
         .collect()
 }
 
-/// Calibrate each of `units` — sections of one file — in turn, holding
-/// `draft_permit`, when given with how long it was waited for, while they
-/// draft. A section's failure stops the file there; the sections already
-/// sealed stand, and the rest are asked again by a later pass.
+/// Calibrate each of `units` — sections of one file — in turn, each section's
+/// draft in a place from `drafts`. A section's failure stops the file there;
+/// the sections already sealed stand, and the rest are asked again by a later
+/// pass.
 fn calibrate_file(
     engine: &ConversationEngine,
     spec: &CalibrateSpec,
     base: &Sequence,
     frame: &Frame<'_>,
-    draft_permit: Option<(Permit<'_>, u64)>,
+    mut drafts: SectionDrafts<'_>,
     units: &[Unit],
 ) -> anyhow::Result<()> {
-    let permit_wait_ms = draft_permit.as_ref().map_or(0, |(_, waited)| *waited);
     let record = record_of(engine, units)?;
-    let _draft = draft_permit;
     for unit in units {
-        calibrate_section(engine, spec, base, frame, &record, unit, permit_wait_ms)?;
+        calibrate_section(engine, spec, base, frame, &record, unit, &mut drafts)?;
     }
     Ok(())
 }
 
-/// Ask section `unit.section` of `record` for its questions, think about each
-/// behind the empty knowledge base, and seal them as its calibration.
+/// Ask section `unit.section` of `record` for its questions in a draft place
+/// from `drafts`, handed back as the draft returns; think about each behind
+/// the empty knowledge base, and seal them as its calibration.
 fn calibrate_section(
     engine: &ConversationEngine,
     spec: &CalibrateSpec,
@@ -613,15 +613,19 @@ fn calibrate_section(
     frame: &Frame<'_>,
     record: &FileRecord,
     unit: &Unit,
-    permit_wait_ms: u64,
+    drafts: &mut SectionDrafts<'_>,
 ) -> anyhow::Result<()> {
     let i = unit.section;
     let tokens = record.chunks[i].member.tokens as usize;
     let asks = spec.asks_for(&unit.subject);
     let counts = counts_for(asks, record, i);
+    let (place, permit_wait_ms) = drafts.next(&unit.subject);
     stage::at(Stage::Draft, &unit.subject);
     let t_draft = Instant::now();
-    let drafted = draft(engine, spec, base, record, i, &CALIBRATION, &counts)?;
+    let drafted = draft(engine, spec, base, record, i, &CALIBRATION, &counts);
+    // The draft's place goes back before its thinking (`section_drafts`).
+    drop(place);
+    let drafted = drafted?;
     let draft_ms = t_draft.elapsed().as_millis() as u64;
     let wanted = drafted.wanted;
     let found = drafted.questions;
