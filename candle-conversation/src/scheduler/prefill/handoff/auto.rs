@@ -7,9 +7,11 @@
 //!   calibration on BlackWorld (2026-11-29) that held with the decode floor
 //!   holding throughout — the contention, not the ground, is what the cycle
 //!   removes.
-//! - **Prefill** at most `handoff.auto_prefill_ms` — the longest a background
-//!   decode is held for prompts. The period ends sooner once nothing is left
-//!   to prefill, so the queue's drain time sizes it.
+//! - **Prefill** at most `handoff.auto_prefill_ms`, or one prefill cohort's
+//!   sweep as this card measures it where that is longer
+//!   ([`prefill_period`]) — the longest a background decode is held for
+//!   prompts. The period ends sooner once nothing is left to prefill, so the
+//!   queue's drain time sizes it.
 //! - **Decode** long enough that the prefill period is `handoff.prefill_share`
 //!   of the cycle: every background decode waits out the prefill period, and
 //!   that wait — not the flips, whose count grows with the cycle — is the
@@ -66,6 +68,21 @@ impl AutoPeriods {
     }
 }
 
+/// The longest an automatic prefill period holds: `base_ms`
+/// (`handoff.auto_prefill_ms`), or one prefill cohort's sweep as this card has
+/// measured it (`sweep_ms`) where that is longer, and never past `max_ms`.
+///
+/// **A period shorter than a sweep cannot finish what it starts.** A cohort
+/// admitted in one prefill period then crept through the decode period after
+/// it a row at a time beside every background decode, and through the next,
+/// until its turns were declared stalled: on WhiteWorld (2026-12-17) a sweep
+/// took 6.6 s, the period held 2 s of every 11, and 32 admitted prompts stood
+/// 47 s beside 59 decodes. On BlackWorld a sweep takes 0.69 s and the period is
+/// `base_ms` as before.
+pub(super) fn prefill_period(base_ms: u64, sweep_ms: Option<u64>, max_ms: u64) -> u64 {
+    base_ms.max(sweep_ms.unwrap_or(0)).min(max_ms)
+}
+
 /// The decode period after a prefill period that held `prefill_ms`: long
 /// enough that the prefill period is `share` of the cycle, and never shorter
 /// than the prefill period nor longer than `max_ms`.
@@ -112,6 +129,18 @@ mod tests {
             "the prefill floor"
         );
         assert_eq!(decode_period(20_000, 0.1333, 60_000), 60_000, "the cap");
+    }
+
+    /// **The prefill period is the longer of its base and the sweep**, within
+    /// the cap: BlackWorld's 0.69 s sweep keeps the 2 s base, WhiteWorld's
+    /// 6.6 s sweep gets its whole sweep, an unmeasured sweep keeps the base,
+    /// and no sweep holds past the cap.
+    #[test]
+    fn the_prefill_period_covers_the_sweep() {
+        assert_eq!(prefill_period(2_000, Some(690), 60_000), 2_000);
+        assert_eq!(prefill_period(2_000, Some(6_626), 60_000), 6_626);
+        assert_eq!(prefill_period(2_000, None, 60_000), 2_000);
+        assert_eq!(prefill_period(2_000, Some(90_000), 60_000), 60_000);
     }
 
     /// **The halves must contend for the whole engage time**, and a moment

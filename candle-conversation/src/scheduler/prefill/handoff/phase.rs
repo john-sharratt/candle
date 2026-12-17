@@ -27,7 +27,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::auto::{contends, decode_period, disengages};
+use super::auto::{contends, decode_period, disengages, prefill_period};
 use super::*;
 use crate::scheduler::admission_view::PhaseState;
 use crate::tuning::handoff::{
@@ -207,7 +207,13 @@ impl Scheduler {
         }
         self.auto_periods.engaged.then(|| {
             (
-                AUTO_PREFILL_MS.get().max(0.0) as u64,
+                prefill_period(
+                    AUTO_PREFILL_MS.get().max(0.0) as u64,
+                    self.sweep_forecast
+                        .sweep_secs()
+                        .map(|s| (s * 1e3).round() as u64),
+                    MAX_PHASE_MS.get().max(0.0) as u64,
+                ),
                 self.auto_periods.decode_ms,
             )
         })

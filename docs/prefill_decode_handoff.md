@@ -222,9 +222,16 @@ periods itself (`prefill/handoff/auto.rs`):
   on BlackWorld (2026-11-29) the decode floor held throughout, so a start on
   the floor failing never came — the contention, not the ground, is what the
   cycle removes.
-- **Prefill** at most `handoff.auto_prefill_ms`, the longest a background
-  decode is held for prompts. The period ends sooner once nothing is left to
-  prefill, so the queue's drain time sizes it.
+- **Prefill** at most `handoff.auto_prefill_ms`, or one prefill cohort's sweep
+  as the card measures it (`sweep_forecast`) where that is longer, and never
+  past `handoff.max_phase_ms` — the longest a background decode is held for
+  prompts. The period ends sooner once nothing is left to prefill, so the
+  queue's drain time sizes it. **A period shorter than a sweep cannot finish
+  what it starts:** the cohort it admitted crept on through the decode period
+  beside every background decode until its turns were declared stalled. On
+  WhiteWorld (2026-12-17) a sweep took 6.6 s against a 2 s period in an 11 s
+  cycle, and 32 admitted prompts stood 47 s beside 59 decodes; BlackWorld's
+  sweep of 0.69 s keeps the 2 s period.
 - **Decode** long enough that the prefill period is `handoff.prefill_share`
   of the cycle: `prefill × (1 − share) ÷ share`, between the prefill period
   and `handoff.max_phase_ms`. Every background decode waits out the prefill
@@ -271,7 +278,7 @@ default, blends, and the tuner moves it like any other.
 | `handoff.prefill_period_ms` | 0 | 0 – 600000 | A timed prefill-only period (§6.2); with `decode_period_ms` above 0 the phases flip on the clock. |
 | `handoff.decode_period_ms` | 0 | 0 – 600000 | A timed decode-only period (§6.2). |
 | `handoff.auto` | 1 | 0 – 1 | 1: the engine starts, sizes and stops the periods (§6.3); 0: the fixed periods or the backlog do. |
-| `handoff.auto_prefill_ms` | 2000 | 100 – 600000 | The longest an automatic prefill period holds background decodes for prompts. |
+| `handoff.auto_prefill_ms` | 2000 | 100 – 600000 | The longest an automatic prefill period holds background decodes for prompts, unless the card's measured prefill sweep is longer (§6.3). |
 | `handoff.prefill_share` | 0.2 | 0.01 – 0.9 | The share of an automatic cycle its prefill period takes; the decode period is the rest. |
 | `handoff.engage_ms` | 2000 | 0 – 600000 | How long background prompts and decodes must contend while blending before automatic periods start. |
 
