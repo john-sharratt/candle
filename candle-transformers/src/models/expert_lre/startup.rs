@@ -33,7 +33,13 @@ pub(crate) struct StartupTargets<'a> {
     pub vram: &'a [(usize, usize)],
     pub geoms: &'a [LayerGeometry],
     pub layouts: &'a [RecordLayout],
-    pub stride: usize,
+    /// The card's slot stride: what the warm tier's and the pad's slots are cut
+    /// to, at least every registered model's record (`docs/parasite_model.md`
+    /// §11.2).
+    pub slot_stride: usize,
+    /// This model's pack record stride: what a read fills, at offset 0 of a
+    /// slot.
+    pub record_stride: usize,
 }
 
 /// Units the startup reports **after** the last expert, so the bar keeps moving
@@ -126,8 +132,8 @@ fn memory_state(cuda_dev: &candle::CudaDevice) -> String {
     )
 }
 
-/// Upload the record in ring buffer `idx` into `slot_base`, and publish the
-/// buffer behind the upload.
+/// Upload the `record`-byte record at the head of ring buffer `idx` into
+/// `slot_base`, and publish the buffer behind the upload.
 ///
 /// # Safety
 ///
@@ -135,6 +141,7 @@ fn memory_state(cuda_dev: &candle::CudaDevice) -> String {
 unsafe fn upload_from_ring(
     ring: &mut StartupRing<'_>,
     idx: usize,
+    record: usize,
     layout: RecordLayout,
     geom: &LayerGeometry,
     cuda_dev: &candle::CudaDevice,
@@ -142,7 +149,7 @@ unsafe fn upload_from_ring(
 ) -> Result<ExpertSlot> {
     let stream = cuda_dev.cuda_stream();
     let slot = build_slot_from_record_on_stream(
-        ring.buffer(idx),
+        &ring.buffer(idx)[..record],
         layout,
         geom,
         cuda_dev,
@@ -182,19 +189,20 @@ pub(crate) fn startup_from_pack(
 
     // ── Warm tier: the membership records, a batch at a time ──
     //
-    // The tier's slots — pinned and pageable alike — are cut to the pack's
-    // stride and sector-aligned, so each read lands in its final home with
-    // nothing in between. Each batch is read at full queue depth.
+    // The tier's slots — pinned and pageable alike — are cut to the card's slot
+    // stride and sector-aligned, and a record lands at the head of its slot, so
+    // each read lands in its final home with nothing in between. Each batch is
+    // read at full queue depth.
     if !t.membership.is_empty() {
-        let stride = t.stride;
+        let record = t.record_stride;
         let mut reads: Vec<PackRead<'_>> = t
             .membership
             .iter()
-            .zip(t.warm.slots_mut(t.membership.len(), stride))
+            .zip(t.warm.slots_mut(t.membership.len(), t.slot_stride))
             .map(|(&(layer, expert), dest)| PackRead {
                 layer,
                 expert,
-                dest,
+                dest: &mut dest[..record],
             })
             .collect();
         let total = reads.len();
@@ -252,7 +260,7 @@ pub(crate) fn startup_from_pack(
             // source no later write can race — no event, no wait.
             Some(warm_slot) if t.warm.is_pinned(warm_slot) => unsafe {
                 build_slot_from_record_on_stream(
-                    t.warm.slot_ref(warm_slot, t.stride),
+                    t.warm.slot_ref(warm_slot, t.record_stride),
                     layout,
                     geom,
                     cuda_dev,
@@ -264,16 +272,17 @@ pub(crate) fn startup_from_pack(
             // A pageable one is never an upload source: through the ring.
             Some(warm_slot) => {
                 let idx = ring.acquire()?;
-                ring.buffer(idx)
-                    .copy_from_slice(t.warm.slot_ref(warm_slot, t.stride));
-                unsafe { upload_from_ring(ring, idx, layout, geom, cuda_dev, slot_base) }
+                let record = t.record_stride;
+                ring.buffer(idx)[..record].copy_from_slice(t.warm.slot_ref(warm_slot, record));
+                unsafe { upload_from_ring(ring, idx, record, layout, geom, cuda_dev, slot_base) }
                     .map_err(at("a pageable warm slot"))?
             }
             None => {
                 let idx = ring.acquire()?;
-                pack.read_into(moe_idx, expert_idx, ring.buffer(idx))?;
+                let record = t.record_stride;
+                pack.read_into(moe_idx, expert_idx, &mut ring.buffer(idx)[..record])?;
                 cold_reads += 1;
-                unsafe { upload_from_ring(ring, idx, layout, geom, cuda_dev, slot_base) }
+                unsafe { upload_from_ring(ring, idx, record, layout, geom, cuda_dev, slot_base) }
                     .map_err(at("the pack"))?
             }
         };

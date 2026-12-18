@@ -358,7 +358,11 @@ impl Controller {
                     // them; this thread is their only writer, and the chunk is
                     // freed only once it has said it is done.
                     let dest = unsafe { warm.paged().slot_mut(slot0 + i) };
-                    pack.read_into(row, expert, dest).map_err(|e| e.to_string())
+                    // A record lands at the head of its slot, which is cut to
+                    // the card's slot stride.
+                    let record = pack.stride();
+                    pack.read_into(row, expert, &mut dest[..record])
+                        .map_err(|e| e.to_string())
                 });
                 let _ = tx.send(filled);
             }

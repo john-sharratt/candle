@@ -177,10 +177,25 @@ impl ExpertCache {
                 let layouts: Vec<RecordLayout> =
                     (0..num_moe_layers).map(|l| pack.layout(l)).collect();
 
+                // The pack's record stride is what its geometry says it is: one
+                // sector-rounded slot image per record.
+                let record_stride = candle::direct_io::round_up_sector(slot_bytes);
+                if pack.stride() != record_stride {
+                    candle::bail!(
+                        "expert cache: the pack's stride is {} B, its geometry makes \
+                         {record_stride} B",
+                        pack.stride()
+                    );
+                }
+                // The card's slot stride: the warm tier's and the pad's slots are
+                // cut to it, and a record lands at the head of a slot. It is the
+                // widest record of the models the card registers
+                // (`docs/parasite_model.md` §11.2) — with one model, its own.
+                //
                 // The warm tier is sized by what the machine can spare, not by
                 // what residency demands — the cold tier serves every expert at
                 // any warm size, including zero.
-                let stride = candle::direct_io::round_up_sector(slot_bytes);
+                let stride = slot_stride(&[record_stride]);
                 // **The pad before the warm tier, not after.** It is mandatory —
                 // it is what makes a cold expert computable — and
                 // [`PAD_LAYERS`] layers of slots; the warm tier is elastic and
@@ -254,16 +269,9 @@ impl ExpertCache {
                     vram: &vram,
                     geoms: &geoms,
                     layouts: &layouts,
-                    stride,
+                    slot_stride: stride,
+                    record_stride,
                 };
-                // The pack's stride is what the geometry says it is — the
-                // buffers above were cut to it.
-                if pack.stride() != stride {
-                    candle::bail!(
-                        "expert cache: the pack's stride is {} B, its geometry makes {stride} B",
-                        pack.stride()
-                    );
-                }
                 startup_from_pack(
                     targets,
                     &pack,

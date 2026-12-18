@@ -457,7 +457,9 @@ fn reader(
     warm: &WarmTier,
     pad: &Pad,
 ) {
-    let stride = pad.stride();
+    // A pad slot is cut to the card's slot stride and a record lands at its
+    // head: reads fill the pack's record stride, copies move a record.
+    let record = pack.stride();
     let mut bounce = AlignedScratch::new();
     while let Some(run) = jobs.pop_run(RUN_RECORDS, |a, b| a.source.continued_by(&b.source)) {
         let t = Instant::now();
@@ -466,14 +468,14 @@ fn reader(
                 let job = &run[0];
                 // SAFETY: the stager hands slot `job.slot` to exactly one reader
                 // and neither publishes nor reuses it until this job reports back.
-                let dest = unsafe { pad.slot_mut(job.slot) };
+                let dest = &mut unsafe { pad.slot_mut(job.slot) }[..record];
                 let (result, from) = match *source {
                     Source::Pack { row, expert } => (
                         pack.read_run_with_handle(handle, row, expert, dest),
                         ReadSource::Pack,
                     ),
                     Source::Warm(slot) => {
-                        dest.copy_from_slice(warm.slot_ref(slot, stride));
+                        dest.copy_from_slice(warm.slot_ref(slot, record));
                         (Ok(()), ReadSource::Paged)
                     }
                 };
@@ -481,14 +483,14 @@ fn reader(
             }
             (n, &Source::Pack { row, expert }) => {
                 let read = bounce
-                    .ensure(n * stride)
+                    .ensure(n * record)
                     .map_err(|e| candle::Error::Msg(format!("expert reader: bounce buffer: {e}")))
                     .and_then(|()| {
                         pack.read_run_with_handle(
                             handle,
                             row,
                             expert,
-                            bounce.as_mut_slice(n * stride),
+                            bounce.as_mut_slice(n * record),
                         )
                     });
                 let read = read.map_err(|e| e.to_string());
@@ -499,9 +501,9 @@ fn reader(
                             Ok(()) => {
                                 // SAFETY: as above — the stager handed this
                                 // reader each slot of the run.
-                                let dest = unsafe { pad.slot_mut(job.slot) };
+                                let dest = &mut unsafe { pad.slot_mut(job.slot) }[..record];
                                 dest.copy_from_slice(
-                                    &bounce.as_slice(n * stride)[i * stride..(i + 1) * stride],
+                                    &bounce.as_slice(n * record)[i * record..(i + 1) * record],
                                 );
                                 Ok(())
                             }
@@ -677,7 +679,7 @@ impl Stager {
                     let _ = self.ctx.landed_ahead.send((row, expert));
                 }
                 let slow = self.ctx.stats.lock().is_ok_and(|mut s| {
-                    s.staged_bytes += self.ctx.pad.stride();
+                    s.staged_bytes += self.ctx.pack.stride();
                     s.stage_read_ns += read_ns;
                     if opens_request && source == ReadSource::Pack {
                         s.pack_requests += 1;

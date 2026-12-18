@@ -655,10 +655,14 @@ and the tensor-assert owner tags.
   Precision. Once npcd names it on WhiteWorld, the slot is 2,195,456 B under
   Precision, and Flash-Next's experts pad by 9%.
 
-**Pack stride and slot stride separate.** Today the pad and warm stride must
-equal the pack stride (`handle/construction.rs:248-253`, `stager.rs:460-505`).
-Each model's section keeps its own record stride. The card's zone, pad and warm
-tier use the slot stride, and a read lands a record at offset 0 of a slot.
+**Pack stride and slot stride separate.** Each model's section keeps its own
+record stride. The card's zone, pad and warm tier use the slot stride
+(`card_key::slot_stride`, the largest record of the models the card registers),
+and a read lands a record at offset 0 of a slot: the cache's construction, the
+startup's warm and ring uploads, the stager's reads and the elastic
+controller's fills each fill or move the pack's record stride and cut slots to
+the slot stride. The cache passes its own record alone, so with one model the
+two strides are equal.
 
 ### 11.3 Clocks and reclaim
 

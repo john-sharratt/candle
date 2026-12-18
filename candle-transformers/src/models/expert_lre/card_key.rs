@@ -133,9 +133,28 @@ impl CardModels {
     }
 }
 
+/// The card's slot stride: one slot class sized to the largest record of the
+/// models `record_strides` lists, each a pack's record stride
+/// (`docs/parasite_model.md` §11.2). A record lands at offset 0 of a slot, so a
+/// smaller model's record leaves the slot's tail unused. Zero for no model.
+pub fn slot_stride(record_strides: &[usize]) -> usize {
+    record_strides.iter().copied().max().unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// **One slot class, sized to the largest record**: Flash-Next's
+    /// 1,996,800 B at `Q3_KO` beside Qwen3.6's 2,195,456 B at Precision takes
+    /// Qwen3.6's; one model takes its own (`docs/parasite_model.md` §11.2).
+    #[test]
+    fn the_slot_stride_is_the_largest_record() {
+        assert_eq!(slot_stride(&[1_996_800]), 1_996_800);
+        assert_eq!(slot_stride(&[1_996_800, 2_195_456]), 2_195_456);
+        assert_eq!(slot_stride(&[2_195_456, 1_996_800]), 2_195_456);
+        assert_eq!(slot_stride(&[]), 0);
+    }
 
     /// **One model lays out exactly as the single-model tables did**: entry
     /// `row * experts + expert`, so a card of one model indexes as before.
