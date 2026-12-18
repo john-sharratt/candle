@@ -9,6 +9,7 @@
 //! in whole seconds, so the text changes at most once a second.
 
 use super::*;
+use crate::calibrate::experience::progress::{self, RunProgress};
 use crate::calibrate::owed;
 use crate::calibrate::stage::{self, WorkerView};
 use crate::ingest_worker::first_pass_done;
@@ -44,6 +45,9 @@ pub struct StatusSnapshot {
     /// Where each calibration worker stands, the longest at its step first
     /// ([`crate::calibrate::stage`]).
     pub calibration_workers: Vec<WorkerView>,
+    /// The calibration runs' progress, `None` while none is owed — the GUI
+    /// shows their bar on this once the ingest's is gone.
+    pub experience: Option<RunProgress>,
 }
 
 impl StatusSnapshot {
@@ -74,6 +78,7 @@ impl ZendSession {
             calibration_owed: owed::global().total(),
             calibration_waiting: owed::global().waiting(),
             calibration_workers: stage::workers(),
+            experience: progress::global().snapshot(),
         }
     }
 

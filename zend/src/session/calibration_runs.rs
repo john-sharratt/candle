@@ -36,6 +36,7 @@ use candle_conversation::Role as TurnRole;
 use super::*;
 use crate::calibrate::band::{needs_band, CALIBRATION_BAND};
 use crate::calibrate::experience::phase::runs_may_go_now;
+use crate::calibrate::experience::progress;
 use crate::calibrate::experience::{
     is_run, lead_from, owed_runs, placed_read, run_conv_id, run_conv_stem, run_wake, OwedRun,
     PlacedRead, RunMode, RUN_KEY, RUN_MODE_KEY,
@@ -275,6 +276,7 @@ async fn run_wave(session: &Arc<ZendSession>, state: &Arc<InferenceState>) -> bo
     let listing = Arc::clone(state);
     let Ok(wave) = tokio::task::spawn_blocking(move || {
         let owed = listing.owed_calibration_runs(usize::MAX);
+        progress::global().listed(owed.len() as u64);
         wave_of(owed, &listing.begun_runs(), width * PASS_WIDTHS)
     })
     .await
@@ -501,6 +503,7 @@ async fn finish(
             .and_then(|()| engine.distill_timeline(timeline, DistillMode::ProvenanceOnly));
         match marked {
             Ok(()) => {
+                progress::global().finished();
                 tracing::info!(
                     target: "zend::calibrate",
                     conv_id = %conv,

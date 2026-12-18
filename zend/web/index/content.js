@@ -206,6 +206,9 @@
     // `ingest_backlog`) — `{ processed, total, last_item }`, or null when
     // there is none to show.
     ingestBacklog: null,
+    // The calibration runs' progress (GET /v1/status `experience`) —
+    // `{ done, owed }`, or null while none is owed.
+    experience: null,
     // `connecting` until the daemon first answers (a quiet splash); the startup
     // card only when it reports that it is actually loading.
     boot: { state: 'connecting' },

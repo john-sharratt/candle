@@ -258,6 +258,19 @@ attended ~5.5M tokens at 400–700 ms, and a file's calibration draft took 13–
 must be calibrated and ranked before they run in any case, so nothing a run reads is lost by
 waiting.
 
+**The phase is closed** (`experience::phase::PHASE_OPEN`): no run goes, and every other phase
+goes without them. Settled behind a full calibration on BlackWorld (2026-12-19) the runs owed
+~37,000 — two a grounded section — at ~140 an hour with twenty in flight: about eleven days
+with the card full, while a person's turn beside them waited 13 s for its first token and
+decoded at 5–10 tokens a second, every decode forward attending ~2.4M tokens of the runs'
+views. It opens again once a run costs a fraction of that.
+
+**Their progress has a bar of its own** (`experience::progress`), reported in the status as
+`experience: {done, owed}` — the runs finished since the process began, and those the last wave
+listed as owed less those finished since — and shown in the ingest's place once its bar is
+gone. It is not counted in the ingest's backlog: a drained ingest is one whose backlog is empty,
+so runs counted there would hold their own phase shut.
+
 **A run decodes at `normal`**, the band of all calibration work — its drafts, its questions'
 thinking and its seals too (`calibrate::band`). A run is a dialogue-layer conversation, and left
 to its layer it would decode at the dialogue's `urgent`, the band of a person waiting: on

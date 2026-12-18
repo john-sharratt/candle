@@ -641,9 +641,28 @@
       itemTxt: item.length > INGEST_ITEM_MAX ? '…' + item.slice(-(INGEST_ITEM_MAX - 1)) : item,
     };
   }
+  // The calibration runs (`experience`: `{ done, owed }`) go once the ingest
+  // has drained, so their strip takes the ingest's place when it is gone: the
+  // runs finished since the daemon started against those still owed. Each is
+  // a whole conversation over the knowledge base, so it is named as runs, not
+  // as indexing.
+  function experienceView(e) {
+    const done = e.done || 0;
+    const owed = e.owed || 0;
+    const total = done + owed;
+    return {
+      total, processed: done,
+      pct: total > 0 ? Math.round((done / total) * 100) : 0,
+      label: 'Experience runs',
+      left: owed.toLocaleString() + ' left',
+      item: '',
+      itemTxt: '',
+    };
+  }
   // Which strip the bottom of the page shows, if any: `{ kind, v }`.
   function bottomBar() {
     if (S.ingestBacklog) return { kind: 'ingest', v: ingestView(S.ingestBacklog) };
+    if (S.experience) return { kind: 'experience', v: experienceView(S.experience) };
     return null;
   }
   function barAria(kind, v) {

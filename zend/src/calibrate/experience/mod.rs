@@ -12,12 +12,15 @@
 //!   question, under a run marker naming its cap and its calibration.
 //! - [`conv`]: a run's conversation id, found from its marker.
 //! - [`run_wake`]: what wakes the runs — a section ranked.
-//! - [`phase`]: when the runs go — once the ingest has drained.
+//! - [`phase`]: when the runs go — once the ingest has drained, and the phase
+//!   is closed.
+//! - [`progress`]: how far they have got, for the status and its bar.
 
 pub mod conv;
 pub mod owed;
 pub mod phase;
 pub mod placement;
+pub mod progress;
 pub mod run_mode;
 pub mod run_wake;
 
