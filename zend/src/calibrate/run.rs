@@ -44,7 +44,7 @@ use candle_conversation::projection::{
     Conversation, OptionalState, ReprojectionMode, SelectionState, TimelineId, NO_THINK_SELECTOR,
     TOOLS_ENABLED_SELECTOR,
 };
-use candle_conversation::stencil::{TriggerRegistry, TurnGrammar};
+use candle_conversation::stencil::{ToolCallEnvelope, TriggerRegistry, TurnGrammar};
 use candle_conversation::substrate::{calibration_questions_value, Substrate};
 use candle_conversation::{ConversationEngine, FinishOrder, Sequence, SequenceConfig, TurnOptions};
 
@@ -907,15 +907,17 @@ pub(super) fn draft(
                 )
             })
             .collect();
-        // Every part's heading is the grammar's, so no part is skipped and
-        // the answer cannot end before the last ([`grammar`]).
+        // Every part's heading is the grammar's, so no part is skipped, the
+        // answer cannot end before the last, and the last ends the turn
+        // ([`grammar`]).
         let headings: Vec<(&str, usize)> = asks
             .iter()
             .zip(&wanted)
             .map(|(a, &n)| (a.name.as_str(), n))
             .collect();
+        let close = ToolCallEnvelope::turn_close(engine.dialect());
         let grammar_spec =
-            grammar(&headings).map_err(|e| anyhow::anyhow!("the draft's grammar: {e}"))?;
+            grammar(&headings, &close).map_err(|e| anyhow::anyhow!("the draft's grammar: {e}"))?;
         let tree = engine
             .compile_stencil(&grammar_spec)
             .map_err(|e| anyhow::anyhow!("compiling the draft's grammar: {e}"))?;

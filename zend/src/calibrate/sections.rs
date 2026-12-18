@@ -51,7 +51,16 @@ const TOKENS_PER_QUESTION: u32 = 80;
 /// misspelled or out of order. The questions are the model's own; only the
 /// headings are fixed. The grammar is not what the unit is asked, so the
 /// calibration marker does not digest it ([`super::spec::CalibrateSpec::marker`]).
-pub fn grammar(parts: &[(&str, usize)]) -> Result<TreeSpec, BuildError> {
+///
+/// **The grammar ends the turn: `close`, the dialect's turn end, is its last
+/// node.** A walk that reaches its end hands the decode back to free text, so a
+/// grammar that ended on its last part bounded nothing: a last part spent to
+/// its budget went on writing ungoverned until the turn's own limit. A journal
+/// note's draft asked for eight questions wrote one, then a heading and a word
+/// over and over — `## candle\nWhat?` — and 422 drafts in two hours ran to all
+/// 4,096 tokens and were thrown away (BlackWorld, 2026-12-19). The model's own
+/// end inside the last part is the grammar's to write, so it is written once.
+pub fn grammar(parts: &[(&str, usize)], close: &str) -> Result<TreeSpec, BuildError> {
     let mut b = StencilTreeBuilder::new("calibration_draft").root("h0");
     for (i, &(name, questions)) in parts.iter().enumerate() {
         let heading = if i == 0 {
@@ -67,9 +76,9 @@ pub fn grammar(parts: &[(&str, usize)]) -> Result<TreeSpec, BuildError> {
             b.free_text(
                 format!("b{i}"),
                 Terminator::Never,
-                true,
+                false,
                 FreeTextLimits::think_flow(budget),
-                "end",
+                "close",
             )
         } else {
             b.free_text(
@@ -84,7 +93,7 @@ pub fn grammar(parts: &[(&str, usize)]) -> Result<TreeSpec, BuildError> {
             )
         };
     }
-    b.end("end").build()
+    b.static_node("close", close, "end").end("end").build()
 }
 
 /// `answer` split into the text under each of `names`' headings, in `names`'
@@ -92,14 +101,22 @@ pub fn grammar(parts: &[(&str, usize)]) -> Result<TreeSpec, BuildError> {
 /// of the headings, so the caller can read it as one list.
 ///
 /// A heading is a line naming a part, however it is marked: `## uses`,
-/// `# Uses:`, `**uses**`. Text before the first heading, and under a heading
-/// that names no part, belongs to no part.
+/// `# Uses:`, `**uses**`. Text before the first heading belongs to no part.
+///
+/// **A part's heading opens it once.** A heading naming no part, or a part
+/// already opened, is a line of the part it stands in. A journal note's
+/// guidance draft wrote `## guidance` again before each of its questions, and
+/// with every repeat read as the part opening afresh only the text under the
+/// first was kept: 354 notes in two hours were sealed with one question of the
+/// eight asked (BlackWorld, 2026-12-19).
 pub fn split<'a>(answer: &'a str, names: &[&str]) -> Option<Vec<&'a str>> {
     let mut marks: Vec<(usize, usize, usize)> = Vec::new(); // (part, body start, line start)
     let mut at = 0usize;
     for line in answer.split_inclusive('\n') {
         if let Some(part) = heading(line, names) {
-            marks.push((part, at + line.len(), at));
+            if !marks.iter().any(|&(opened, _, _)| opened == part) {
+                marks.push((part, at + line.len(), at));
+            }
         }
         at += line.len();
     }
@@ -109,9 +126,7 @@ pub fn split<'a>(answer: &'a str, names: &[&str]) -> Option<Vec<&'a str>> {
     let mut out = vec![""; names.len()];
     for (i, &(part, start, _)) in marks.iter().enumerate() {
         let end = marks.get(i + 1).map_or(answer.len(), |&(_, _, next)| next);
-        if out[part].is_empty() {
-            out[part] = &answer[start..end];
-        }
+        out[part] = &answer[start..end];
     }
     Some(out)
 }
@@ -139,11 +154,14 @@ mod tests {
     use candle_conversation::stencil::{compile, simulate, Oracle, TestVocab, Vocab};
     use std::sync::Arc;
 
+    /// The turn's end the grammar is given in these tests.
+    const CLOSE: &str = "<end>";
+
     /// Decode `script` under the grammar for `parts` on a byte vocabulary:
     /// the text that entered the answer.
     fn decode(parts: &[(&str, usize)], script: &str) -> String {
         let vocab = TestVocab::new();
-        let tree = Arc::new(compile(&grammar(parts).unwrap(), &vocab).unwrap());
+        let tree = Arc::new(compile(&grammar(parts, CLOSE).unwrap(), &vocab).unwrap());
         let mut tokens: Vec<u32> = script.bytes().map(u32::from).collect();
         tokens.push(256);
         let run = simulate(tree, &vocab, Oracle::Scripted(tokens), 10_000).unwrap();
@@ -162,14 +180,14 @@ mod tests {
         assert_eq!(
             answer,
             "## definitions\nWhat is `a`?\nWhere is `b` defined?\n## uses\nWhat calls `a`?\n## \
-             purpose\nWhat is the file for?\n"
+             purpose\nWhat is the file for?\n<end>"
         );
         assert_eq!(
             split(&answer, &["definitions", "uses", "purpose"]),
             Some(vec![
                 "What is `a`?\nWhere is `b` defined?\n",
                 "What calls `a`?\n",
-                "What is the file for?\n"
+                "What is the file for?\n<end>"
             ])
         );
     }
@@ -182,7 +200,21 @@ mod tests {
             &[("messages", 1), ("purpose", 1)],
             "\n##What is the file for?\n",
         );
-        assert_eq!(answer, "## messages\n\n## purpose\nWhat is the file for?\n");
+        assert_eq!(
+            answer,
+            "## messages\n\n## purpose\nWhat is the file for?\n<end>"
+        );
+    }
+
+    /// **A last part spent to its budget ends the turn**: the grammar writes
+    /// the turn's end there, so a draft that never stops — a heading and a word
+    /// over and over — is cut at its part's 80 tokens a question, not run on
+    /// free to the turn's limit.
+    #[test]
+    fn a_last_part_spent_to_its_budget_ends_the_turn() {
+        let runaway = "\n## candle\nWhat?".repeat(100);
+        let answer = decode(&[("guidance", 1)], &runaway);
+        assert_eq!(answer, format!("## guidance\n{}<end>", &runaway[..80]));
     }
 
     const NAMES: [&str; 3] = ["definitions", "uses", "purpose"];
@@ -219,6 +251,31 @@ mod tests {
         assert_eq!(
             split(answer, &NAMES),
             Some(vec!["What is `A`?\n", "", "Why?\n"])
+        );
+    }
+
+    /// **A part is opened once**: its heading written again, and a heading
+    /// naming no part, are lines of the part they stand in, so every question
+    /// under them is the part's.
+    #[test]
+    fn a_heading_written_again_stays_in_its_part() {
+        let answer = "## guidance\nWhat is `A`?\n\n## guidance\nWhere is `B`?\n\n\
+                      ## candle\nWhat calls `A`?\n";
+        assert_eq!(
+            split(answer, &["guidance"]),
+            Some(vec![
+                "What is `A`?\n\n## guidance\nWhere is `B`?\n\n## candle\nWhat calls `A`?\n"
+            ])
+        );
+        let answer = "## definitions\nWhat is `A`?\n## uses\nWhat calls `A`?\n\
+                      ## definitions\nWhere is `B`?\n";
+        assert_eq!(
+            split(answer, &NAMES),
+            Some(vec![
+                "What is `A`?\n",
+                "What calls `A`?\n## definitions\nWhere is `B`?\n",
+                ""
+            ])
         );
     }
 

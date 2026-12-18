@@ -29,9 +29,15 @@ pub fn questions(answer: &str, n: usize) -> Vec<String> {
     out
 }
 
-/// `line` cut after every question mark followed by whitespace, outside
-/// backticks: the questions a line runs together, each trimmed. A `?` inside
-/// code (`` `x?` ``) or ending the line is no cut.
+/// `line` cut after every question mark followed by whitespace or a heading's
+/// `#`, outside backticks: the questions a line runs together, each trimmed. A
+/// `?` inside code (`` `x?` ``) or ending the line is no cut.
+///
+/// **A heading run onto a question does not unmake it.** A draft that went
+/// round its parts again wrote the next heading straight after its last
+/// question — `…what came of it?## decisions` — and with no cut there the
+/// question read as a fragment: a `problem` part kept none, and the draft
+/// failed for leaving a part empty (BlackWorld, 2026-12-19).
 fn asked(line: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0;
@@ -40,7 +46,11 @@ fn asked(line: &str) -> Vec<&str> {
     while let Some((i, c)) = chars.next() {
         match c {
             '`' => in_code = !in_code,
-            '?' if !in_code && chars.peek().is_some_and(|(_, n)| n.is_whitespace()) => {
+            '?' if !in_code
+                && chars
+                    .peek()
+                    .is_some_and(|&(_, n)| n.is_whitespace() || n == '#') =>
+            {
                 out.push(line[start..=i].trim());
                 start = i + 1;
             }
@@ -128,6 +138,17 @@ mod tests {
         assert_eq!(
             questions("1. What is the probe for? Where does it run?", 1),
             vec!["What is the probe for?"]
+        );
+        assert_eq!(
+            questions(
+                "What was being solved, and what came of it?## decisions\n\
+                 How was the cache kept warm?",
+                16
+            ),
+            vec![
+                "What was being solved, and what came of it?",
+                "How was the cache kept warm?"
+            ]
         );
     }
 
