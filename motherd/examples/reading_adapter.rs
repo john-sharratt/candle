@@ -196,8 +196,6 @@ fn zend(
     let session = Arc::new(ZendSession::new(config));
     session.start_loading();
     rt.block_on(session.wait_ready());
-    // The fit reads the V stored, never an installed adapter's.
-    session.read_placed_base()?;
 
     // This process runs no ingest pass, so it places only what it restores
     // from the records, as the pass does first: the seed's files once, and
@@ -321,8 +319,6 @@ fn npcd(args: &Args, data: &Path, mind: &Path, fitting: &mut Fitting) -> anyhow:
         .corrupt_turn_policies(corrupt_turn_policies(&projected.builder));
     let conversation = builder.conversation_config();
     let engine = Arc::new(builder.engine(&device)?);
-    // The fit reads the V stored, never an installed adapter's.
-    engine.uninstall_reading_adapter()?;
     let minds = Minds::new(Arc::clone(&engine), conversation);
     minds.set_projection(projected);
 

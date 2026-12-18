@@ -5,10 +5,10 @@
 //! (`rank × head_dim`) and `lora_B` (`head_dim × rank`), f32, and in the
 //! file's metadata what it was fitted against ([`Fitted`]). Kept as
 //! `candle-conversation/reading_adapters/<trunk>.safetensors`, it is embedded
-//! in the build ([`BOLT_ONS`]), and an engine whose model has that trunk
-//! installs it at start ([`ReadingAdapter::bolted_on`]); a trunk the
-//! repository carries no adapter for reads base. Named by the trunk, an
-//! adapter is never applied to another model's K/V.
+//! in the build ([`BOLT_ONS`]) and found by the trunk of the model that reads
+//! it ([`ReadingAdapter::bolted_on`]); a trunk the repository carries no
+//! adapter for has none. Named by the trunk, an adapter is never read with
+//! another model's K/V.
 //!
 //! The seal recipe is the other half of what it was fitted against: a
 //! substrate whose knowledge base is addressed behind another frame was
@@ -20,8 +20,6 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use anyhow::Context;
-use candle::Device;
-use candle_nn::kv_cache::LayerAdapter;
 use safetensors::tensor::{Dtype, TensorView};
 use safetensors::SafeTensors;
 
@@ -153,8 +151,7 @@ pub fn write_adapter(
         .with_context(|| format!("writing {}", path.display()))
 }
 
-/// One KV layer's weights as the kernel takes them: per head, A then B,
-/// row-major.
+/// One KV layer's weights: per head, A then B, row-major.
 fn layer_weights(st: &SafeTensors<'_>, fitted: &Fitted, l: usize) -> anyhow::Result<Vec<f32>> {
     let (r, d) = (fitted.rank, fitted.head_dim);
     let mut out = Vec::with_capacity(fitted.n_kv_head * 2 * r * d);
@@ -180,52 +177,49 @@ fn layer_weights(st: &SafeTensors<'_>, fitted: &Fitted, l: usize) -> anyhow::Res
     Ok(out)
 }
 
-/// An installed reading adapter: one [`LayerAdapter`] per KV layer it adapts,
-/// from the first.
+/// A fitted reading adapter: per KV layer it adapts, from the first, each
+/// head's A then B ([`layer_weights`]).
 #[derive(Debug, Clone)]
 pub struct ReadingAdapter {
     pub fitted: Fitted,
-    layers: Vec<LayerAdapter>,
+    layers: Vec<Vec<f32>>,
 }
 
 impl ReadingAdapter {
-    /// The adapter of the file `bytes`, on `device`.
-    pub fn from_bytes(bytes: &[u8], device: &Device) -> anyhow::Result<Self> {
+    /// The adapter of the file `bytes`.
+    pub fn from_bytes(bytes: &[u8]) -> anyhow::Result<Self> {
         let (_, meta) = SafeTensors::read_metadata(bytes).context("reading the adapter")?;
         let fitted = Fitted::from_metadata(
             meta.metadata()
                 .as_ref()
                 .context("the adapter carries no metadata")?,
         )?;
+        anyhow::ensure!(
+            (1..=fitted.head_dim).contains(&fitted.rank),
+            "an adapter of rank {} for heads of {}",
+            fitted.rank,
+            fitted.head_dim
+        );
         let st = SafeTensors::deserialize(bytes).context("reading the adapter")?;
         let layers = (0..fitted.kv_layers)
-            .map(|l| {
-                Ok(LayerAdapter::new(
-                    fitted.rank,
-                    fitted.n_kv_head,
-                    fitted.head_dim,
-                    layer_weights(&st, &fitted, l)?,
-                    device,
-                )?)
-            })
+            .map(|l| layer_weights(&st, &fitted, l))
             .collect::<anyhow::Result<Vec<_>>>()?;
         Ok(Self { fitted, layers })
     }
 
-    /// The adapter the repository carries for `trunk`, on `device`: `None`
-    /// when it carries none. A file that names another trunk than its own
-    /// name, or holds other heads than the model's, is an error.
+    /// The adapter the repository carries for `trunk`: `None` when it carries
+    /// none. A file that names another trunk than its own name, or holds
+    /// other heads than the model's, is an error.
     pub fn bolted_on(
         trunk: &[u8; 32],
         n_kv_head: usize,
         head_dim: usize,
-        device: &Device,
     ) -> anyhow::Result<Option<Self>> {
         let name = file_name(trunk);
         let Some((_, bytes)) = BOLT_ONS.iter().find(|(n, _)| *n == name) else {
             return Ok(None);
         };
-        let adapter = Self::from_bytes(bytes, device).with_context(|| name.clone())?;
+        let adapter = Self::from_bytes(bytes).with_context(|| name.clone())?;
         anyhow::ensure!(
             adapter.fitted.trunk == *trunk,
             "{name} says it was fitted to trunk {}",
@@ -240,9 +234,10 @@ impl ReadingAdapter {
         Ok(Some(adapter))
     }
 
-    /// KV layer `l`'s adapter, when it adapts that layer.
-    pub fn layer(&self, l: usize) -> Option<&LayerAdapter> {
-        self.layers.get(l)
+    /// KV layer `l`'s weights — per head, A then B — when it adapts that
+    /// layer.
+    pub fn layer(&self, l: usize) -> Option<&[f32]> {
+        self.layers.get(l).map(Vec::as_slice)
     }
 
     /// Whether it reads a substrate whose knowledge base is addressed behind
@@ -279,22 +274,31 @@ mod tests {
     }
 
     /// **An adapter file reads back as it was written**: its metadata whole,
-    /// and each layer's weights per head A then B, as the kernel takes them.
+    /// and each layer's weights per head A then B.
     #[test]
     fn an_adapter_file_round_trips() {
         let bytes = adapter_bytes(&lora(), &fitted()).unwrap();
         let (_, meta) = SafeTensors::read_metadata(&bytes).unwrap();
         let back = Fitted::from_metadata(meta.metadata().as_ref().unwrap()).unwrap();
         assert_eq!(back, fitted());
-        let st = SafeTensors::deserialize(&bytes).unwrap();
-        assert_eq!(
-            layer_weights(&st, &fitted(), 0).unwrap(),
-            vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
-        );
-        let adapter = ReadingAdapter::from_bytes(&bytes, &Device::Cpu).unwrap();
+        let adapter = ReadingAdapter::from_bytes(&bytes).unwrap();
         assert_eq!(adapter.fitted, fitted());
-        assert!(adapter.layer(0).is_some());
+        assert_eq!(
+            adapter.layer(0).unwrap(),
+            &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]
+        );
         assert!(adapter.layer(1).is_none());
+    }
+
+    /// **A rank of zero, or wider than a head, is refused.**
+    #[test]
+    fn a_rank_outside_the_head_is_refused() {
+        for rank in [0, 3] {
+            let mut f = fitted();
+            f.rank = rank;
+            let bytes = adapter_bytes(&lora(), &f).unwrap();
+            assert!(ReadingAdapter::from_bytes(&bytes).is_err(), "rank {rank}");
+        }
     }
 
     /// **No frame is recorded as an empty string, and read back as none.**
@@ -311,7 +315,7 @@ mod tests {
         let mut bad = lora();
         bad[1].2 = (1, 2);
         let bytes = adapter_bytes(&bad, &fitted()).unwrap();
-        assert!(ReadingAdapter::from_bytes(&bytes, &Device::Cpu).is_err());
+        assert!(ReadingAdapter::from_bytes(&bytes).is_err());
     }
 
     /// **It reads the frame it was fitted behind, and no other** — nor a
@@ -319,7 +323,7 @@ mod tests {
     #[test]
     fn it_reads_its_own_frame_alone() {
         let bytes = adapter_bytes(&lora(), &fitted()).unwrap();
-        let adapter = ReadingAdapter::from_bytes(&bytes, &Device::Cpu).unwrap();
+        let adapter = ReadingAdapter::from_bytes(&bytes).unwrap();
         assert!(adapter.reads(Some(ContentHash { lo: 7, hi: 9 })));
         assert!(!adapter.reads(Some(ContentHash { lo: 7, hi: 8 })));
         assert!(!adapter.reads(None));
@@ -343,7 +347,7 @@ mod tests {
     /// **A trunk the repository carries no adapter for reads base.**
     #[test]
     fn an_unknown_trunk_has_no_adapter() {
-        assert!(ReadingAdapter::bolted_on(&[0x5a; 32], 2, 256, &Device::Cpu)
+        assert!(ReadingAdapter::bolted_on(&[0x5a; 32], 2, 256)
             .unwrap()
             .is_none());
     }

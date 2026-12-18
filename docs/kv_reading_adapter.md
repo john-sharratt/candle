@@ -1,14 +1,17 @@
-# The reading adapter: a low-rank V transform that reads sealed K/V as fresh
+# The reading adapter: a low-rank correction of what attention reads from placed sections
 
-**Status:** built, 2026-12-19; fitted and measured: not yet (§9, step 6). The binary
+**Status:** design, revised 2026-12-19. The fit is built (§9, steps 1–3, 5): the binary
 `motherd/examples/reading_adapter` draws projections from either tenant's substrate,
-read-only, fits the adapter in closed form and tests it on held-out draws; the adapter is
-applied at splice and installed per trunk from the repository (steps 4–5). The adapter is
-a LoRA on o_proj restricted to what attention read from placed sections, which by
-linearity is a low-rank transform of each KV head's V, applied to a placed section's
-chunks when they are spliced into a slot (§3.3). The attention kernels are unchanged; the
-transform runs inside the palette-4 convert. It answers the reading gap of `docs/placed_section_layout.md` §6 from the model's
-side, and leaves ingest and placement as they are.
+read-only, fits the adapter in closed form, tests it on held-out draws and breaks the
+held-out share down by where a placed token sits (§5.2). The adapter file is kept per
+trunk in the repository. Applying it inside the attention kernels (step 4) is not built:
+it waits on the fit's numbers and their review. The adapter is a LoRA on o_proj
+restricted to what attention read from placed sections; by linearity it is applied once
+per row and KV head, to the placed part of the attention sum, in the attention kernel's
+epilogue (§3.3). Stored K/V, the seal and ingest paths and the K/V convert kernels are
+untouched; placed sections are read as they are stored, with no requantization. It
+answers the reading gap of `docs/placed_section_layout.md` §6 from the model's side, and
+leaves ingest and placement as they are.
 
 ## 1. The problem
 
@@ -100,7 +103,8 @@ stream, the first point at which the sealed K/V has been read through the model'
 weights. Our failure is the reader's judgment of what it read, and that judgment is formed
 downstream of this point. §3.3 shows that a LoRA there, restricted to the placed part of
 the attention output, is the same thing as a low-rank transform of each placed chunk's V,
-and that form is the one built.
+and that it can be applied to the placed part of each row's attention sum, once per row,
+inside the attention kernel.
 
 **What it can and cannot learn.** The transform sees the stored V and nothing else; the
 reading context reaches it only through the attention weights that sum it. It can learn
@@ -123,15 +127,15 @@ Rejected placements:
 
 ### 3.2 What: a low-rank delta, not retrained weights
 
-Per KV head of each adapted attention layer, `v' = v + B·(A·v)`, with A (`r × d`) and B
-(`d × r`) a rank-*r* pair and `d` the head's width (256). It is the LoRA of §3.3 written
-where it is applied.
+Per KV head of each adapted attention layer, `M = B·A`, with A (`r × d`) and B (`d × r`)
+a rank-*r* pair and `d` the head's width (256): what a placed token's V contributes is
+read as `v + B·(A·v)`. It is the LoRA of §3.3, written per KV head.
 
 - **The seal path runs base.** A sealed section's tokens pass through every attention
   layer, and their output feeds the K/V of every layer after it. Retrained weights would
   change everything sealed from then on and orphan everything sealed before. With the
-  delta applied only to placed chunks in a reader's slot, stored K/V stays exactly what
-  the base model writes, and the corpus stands as it is.
+  delta applied only to what a reader's slot reads from placed chunks, stored K/V stays
+  exactly what the base model writes, and the corpus stands as it is.
 - **The rank bounds the change.** The frozen-base methods of §2 kept general ability; the
   full fine-tunes did not.
 - **The quantized weights are untouched.** o_proj and the V projection are read as the
@@ -140,7 +144,7 @@ where it is applied.
   the small, mostly shared shift §2 describes. If it needs a high rank, the problem is
   larger than a correction, and that is learned before anything is deployed.
 
-### 3.3 Which K/V: the placed chunks, at splice
+### 3.3 Which K/V: the placed chunks, in the attention kernel
 
 **The delta reads only what attention took from placed sections.** A row's attention
 output per query head is a sum over the K/V it attends, `x = g ⊙ Σⱼ aⱼ·vⱼ` (`g` the sigmoid
@@ -154,9 +158,10 @@ on each head's attended sum before its gate, one block per KV head, it is
 
 `M·Σⱼ aⱼ·vⱼ = Σⱼ aⱼ·(M·vⱼ)`, `M = B·A`,
 
-so the same delta is `vⱼ' = vⱼ + B·(A·vⱼ)`, applied to every placed chunk and nowhere else,
-and attention sums the corrected V with the weights it computes anyway. The restriction is
-what the form costs, and it is stated in three constraints:
+so the same delta reads every placed chunk as `vⱼ' = vⱼ + B·(A·vⱼ)` and nothing else, with
+the weights attention computes anyway — and, because it is linear, it is applied once to
+the placed part of the sum rather than to each `vⱼ`. The restriction is what the form
+costs, and it is stated in three constraints:
 
 - **Before the gate.** The transform acts on `v`, so the gate multiplies the corrected sum,
   as it multiplies the base one.
@@ -175,23 +180,69 @@ prompt's glue, the conversation's own turns, the reader's own rows. So:
 - the adapter can stay installed for every conversation, because what it corrects is
   selected by the K/V it reads, not by which rows are asked for.
 
-**Applied at splice, to the slot's copy.** Where a section's chunks are spliced into a
-slot, the adapted layers' V bands of those chunks are dequantized, multiplied through
-`I + B·A` per head, and quantized again into chunks the slot owns, in the formats the
-stored chunk holds. K is shared with the stored chunk as it is. The transform is two small
-products per chunk and head inside the palette-4 convert that re-encodes the band, one
-launch per section and layer; no flag, no table, and the attention kernels read the slot
-as they read it today. The stored chunk, every other slot and the corpus are untouched.
+**Applied in the attention kernel, once per row.** The attention kernel keeps, beside
+its running sum over everything a row attends, a second over the placed chunks alone,
+under the same softmax weights and the same running rescale:
+
+`acc = Σ_all aⱼ·vⱼ`, `acc_placed = Σ_placed aⱼ·vⱼ`
+
+and its epilogue writes, per KV head and before the gate,
+
+`out = acc + B·(A·acc_placed)`.
+
+That is `2·r·d` multiply-adds per row and query head, whatever the context's length; the
+same delta applied to each placed `vⱼ` as it is loaded would cost that per placed token,
+thousands of times more at decode. Placed sections are read exactly as they are stored:
+no dequantize, no requantize, no copy, so the adapter adds no quantization error of its
+own and nothing to the cost of placing a section. The K/V convert kernels, the seal and
+ingest paths and the stored chunks are not touched.
+
+**Placed is a property of the slot, not of the stored chunk.** The same stored chunk is
+read corrected in a reader's slot and base in a seal slot, so the mark cannot live in the
+chunk's own record. It lives in the per-slot table the attention kernels already read
+(invariant 2b: a descriptor table, read in place): each chunk entry carries a class, 0 for
+live and nonzero for placed, set by the projection that places it. A slot with nothing
+placed carries only zeros; its placed sum stays empty and its rows read the base model's
+attention output.
 
 **Seal slots run base.** Ingest seals a member behind its lead and the file's earlier
 sections, which are placed chunks, so an adapter applied there would make stored K/V
 depend on it. A seal slot (a member seal, a reseal, the creation walk's system sections)
-splices without the adapter. The stored corpus stays what the base model writes, and
-refitting never orphans it.
+marks no chunk placed. The stored corpus stays what the base model writes, and refitting
+never orphans it.
+
+**What it costs.** The second sum doubles each thread's output accumulators, which may
+lower occupancy in some attention variants; decode and prefill throughput are measured
+before and after (§6). Every attention path that reads placed chunks carries the epilogue:
+paged decode, the multi-slot prefill and the chunked prefill. The adapter's weights, `2·r·d`
+floats per KV head and layer, are device-resident for the engine's life.
 
 The draft head's attention layer reads base V. It proposes tokens; the main model's
 acceptance decides what is emitted. If acceptance falls on placed content, it gets its own
 adapter, fitted the same way.
+
+### 3.4 Beyond a flag: classes read from the data
+
+A chunk's class can say more than placed or live, and what it says is chosen from the
+fit (§5.2), not guessed. The displacement may depend on
+
+- **the offset within the section**: a section's first rows were sealed with the least of
+  their own context before them, and the literature finds most of the error there (§2);
+- **the section's kind**: a knowledge-base member, a tool section, a system section;
+- **the section's ordinal** among those placed.
+
+The cheap use of a class is a gain: the placed sum is accumulated as
+`acc_placed = Σ_placed g_class(j)·aⱼ·vⱼ`, one more sum still, with the gains a small table
+the kernel reads by the chunk's class, and `M` and the gains fitted together. A map per
+class costs a sum per class, multiplying the accumulator registers, and is built only if
+the fit shows classes need different directions, not just different strengths. The kernel
+also has `Σ_placed aⱼ`, the share of the row's attention on placed content, for free, if
+the fit shows the correction should scale with it.
+
+**K is partly reachable from the kernel.** A correction of placed K moves onto the query:
+placed chunks scored with `q' = q + Aᵀ·(Bᵀ·q)`, computed once per row. RoPE is applied at
+read, so only a correction that commutes with the rotation (a complex scale per frequency
+pair) moves this way. It is kept for after §4's patching run says whether K matters.
 
 ## 4. Placement: the patching run
 
@@ -241,8 +292,8 @@ head, which is what this engine runs.
   (§5.1).
 - **Every placed token at once.** The transform reads a stored V and nothing that depends
   on the layers before it, so every layer's fit is independent and one pass fits them all.
-- **A no-op where nothing is placed, by construction.** Only placed chunks are transformed
-  (§3.3); no zero-target rows are needed to teach it.
+- **A no-op where nothing is placed, by construction.** Only the placed part of the sum is
+  corrected (§3.3); no zero-target rows are needed to teach it.
 - **The rank** is swept: the share of the held-out displacement energy explained,
   `1 − Σ|y − M_rᵀ·x|² / Σ|y|²`, at each power-of-two rank, per KV head and layer, computed
   from the held-out pairs' own `G`, `C` and `Σ|y|²`.
@@ -327,8 +378,33 @@ since whether the model stops judging its sections absent is behaviour (§6).
 **The generator** (`motherd/examples/reading_adapter`, `zend` or `npcd`): draw `--pairs`
 projections to fit and `--held-out` more to test; prefill each pair; read its placed
 tokens' V at every KV layer from both slots and add them to the fitting or held-out
-statistics (`Fitting`); solve; print each head's displacement and held-out share by rank;
-write `adapter.safetensors` (`layers.{l}.heads.{h}.lora_A`, `lora_B`) and `report.json`.
+statistics (`Fitting`); solve; print each head's displacement and held-out share by rank,
+and the breakdown of §5.2; write `adapter.safetensors` (`layers.{l}.heads.{h}.lora_A`,
+`lora_B`) and `report.json`.
+
+The fit's reading of V needs every placed chunk dequantized, including the production
+mix where a chunk's K bands are float and its V bands quantized, as C0 stores them
+(`dequantize_sealed_in_place` converts any full chunk with a quantized band).
+
+### 5.2 The breakdown: what a chunk's class should carry
+
+Every placed row is also bucketed, along three axes one at a time
+(`candle-conversation/src/reading_adapter/breakdown.rs`): its offset in its section
+(0–7, 8–31, 32–127, 128–511, 512+), its section's ordinal among those placed (0, 1, 2–3,
+4–7, 8+), and its section's kind (its collection, or a bare section's name; the
+knowledge base's members, named `section#<id>` in the dump, are the one kind `section`). Each bucket keeps its own `G`, `C` and `Σ|y|²` beside the whole
+fit's, on both sides of the split. For each bucket of the held-out rows, at the adapter's
+rank (`breakdown_report.rs`):
+
+- **shared**: the share the one map fitted over every placed row explains;
+- **with gain**: the same map scaled by the bucket's gain `g = tr(Mᵀ·C_b) / tr(Mᵀ·G_b·M)`,
+  fitted on the bucket's fitting rows: the class-gain form of §3.4;
+- **own**: a map fitted on the bucket's fitting rows alone: a map per class.
+
+With gain close to shared, a flag serves; with gain well above it, the class carries a
+gain; with own well above gain, the class needs a map of its own. The summary weighs every
+head by its held-out displacement energy, and gives each bucket's share of that energy,
+which says where the displacement is.
 
 ## 6. Measures
 
@@ -363,11 +439,10 @@ confirms the result.
    misjudgment stays, the K displacement (§4) or the MLP after the adapted attention
    layers is next, with the distillation fallback of §5, since neither is reached by a
    delta on V.
-4. **The splice cost.** Every placement of an adapted section dequantizes, transforms and
-   requantizes its V at every adapted layer, and the slot holds its own copy of those
-   bands. The projection's timing and the slot's footprint are measured with the adapter
-   on (§6, the decode row); if a section placed in many slots makes the copies dear, the
-   adapted bands are cached per section beside the stored ones.
+4. **The kernel cost.** The placed sum doubles the attention kernels' output accumulators,
+   and the epilogue adds `2·r·d` per row and head. Decode and prefill are measured before
+   and after on every card (§6, the decode row); a variant whose occupancy falls is
+   retiled, or carries the placed sum in shared memory.
 5. **A uniform correction for a non-uniform context.** A section placed with its lead and
    predecessors needs less correction than one placed alone. The fit sees both in the
    live mix; the risk is a mix that leans one way.
@@ -388,10 +463,18 @@ confirms the result.
   which the selection probe then has to measure.
 - **Learned tokens around each section** (KV Packet). An ingest change, and it needs
   resealing.
-- **An o_proj LoRA on every row** (no restriction to the placed part). It sees the reading
-  context, but corrects every row whether it read a placed section or not, so it is no
-  longer a no-op without placed content and cannot stay installed for every
-  conversation (§3.3).
+- **An o_proj LoRA on every row** (no restriction to the placed part). It runs at o_proj
+  with no kernel change and sees the reading context, but after attention the placed and
+  live contributions are one vector: it cannot tell how much of a row came from placed
+  K/V, applies one correction whatever the row's share, and corrects live content with
+  the same map. It is no longer a no-op without placed content and cannot stay installed
+  for every conversation (§3.3).
+- **The transform at splice** (each placed chunk's V dequantized, multiplied through
+  `I + B·A` and requantized into a copy the slot owns). Equivalent by linearity, and no
+  attention kernel changes; but every placement pays a dequantize and a requantize, the
+  requantize adds a quantization step of error to every placed token, and the slot holds a
+  copy of every adapted band. Built inside the palette-4 convert on 2026-12-19 and
+  reverted the same day: that kernel is the seal and ingest path's, and is not touched.
 - **Recompute a share of each section at placement** (CacheBlend, EPIC, CacheWeave). Costs
   a prefill per placement on the hot path and does not touch the judgment; it combines
   with the adapter if the adapter alone falls short.
@@ -401,7 +484,8 @@ confirms the result.
 
 1. **Built.** Reading a sealed sequence's V back in logical order
    (`ChunkedKvBacking::read_sealed_values`, `candle-nn/src/kv_cache/chunked/backing/values.rs`):
-   full quantized chunks dequantized into temporary F16 bands, the palettes gathered back
+   full chunks holding a quantized band — float K beside quantized V included —
+   dequantized into temporary F16 bands, the palettes gathered back
    into dim order by each head's palette map; the gather unit-tested on exact values.
 2. **Built.** A described slot's capture read a KV layer at a time
    (`SchedulerRequest::ReadCaptureValues`, `ConversationEngine::read_capture_values`), the
@@ -412,31 +496,25 @@ confirms the result.
    held-out share, each unit-tested on exact values. Each tenant's projection beside its
    own code (`zend/src/session/reading_pairs.rs`, `npcd/src/engine/mind/reading.rs`), and
    one binary for both, `motherd/examples/reading_adapter`.
-4. **Built.** The adapter at splice. The palette-4 convert kernel's `ADAPT` instantiation
-   (`candle-kernels/src/quantize/palette4_convert.cuh`, `run_palette4_adapt_v`) stages each
-   chunk's V as it converts, multiplies it through `I + B·A` of its KV head over logical
-   dims, and encodes it in the stored band's own format, map and scale: one launch per
-   section and layer, nothing back to the host. `adapt_sealed_values`
-   (`candle-nn/src/kv_cache/chunked/compress/adapt.rs`) gives a sequence whose V bands the
-   copy owns and whose K is the stored chunk's; the stored chunks are read and never
-   written. The scheduler holds the engine's adapter (`SchedulerRequest::InstallReadingAdapter`)
-   and a reader's projection applies it in `inject_sealed_section`, the one path sections
-   are placed by; turns, glue and seals never pass through it, so seal slots splice base.
-   Tests: the adapted V reads as `(I + B·A)·v` of the stored within a Q8_0 step under the
-   selection's palette maps, the stored V reads bit-identically after, K is shared and V
-   owned, a mismatched shape is refused.
+4. The adapter in the attention kernels (§3.3, §3.4), built once the fit's numbers and
+   the breakdown have been reviewed: the class per chunk entry in the slot's table, set by
+   the projection for placed sections and never by a seal slot; the placed sum and the
+   epilogue in paged decode, the multi-slot prefill and the chunked prefill; the adapter's
+   weights device-resident, and the gain table if §5.2 calls for one; an engine of the
+   adapter's trunk reading it, behind the frame it was fitted behind. Decode and prefill
+   measured before and after on every card.
 5. **Built.** The bolt-on (`candle-conversation/src/reading_adapter/bolt_on.rs`). The fit
    writes `adapter.safetensors` with what it was fitted against in its metadata: the trunk
    digest, the files collection's frame (`members_frame_of`) on the fitting substrate, the
    rank, the KV layers (the trunk's; a draft head's KV layer is not fitted) and the head
    shape. Kept as `candle-conversation/reading_adapters/<trunk>.safetensors`, it is embedded
-   by `build.rs`; an engine of that trunk installs it at start, and one of any other trunk
-   finds none and reads base. A substrate whose knowledge base is addressed behind another
-   frame was sealed behind another prompt, and is read base (§7, risk 1). The fit, and the
-   off arm of the measures, read base through `ConversationEngine::uninstall_reading_adapter`.
-6. The patching run of §4, the fit on the full draw, and the measures of §6, light battery
-   first. The patching run decides whether K needs an adapter of its own; it runs before
-   the adapter is installed in the repository.
+   by `build.rs` and found by trunk (`ReadingAdapter::bolted_on`); a file whose trunk or
+   heads do not match is refused. A substrate whose knowledge base is addressed behind
+   another frame was sealed behind another prompt, and is read base (§7, risk 1;
+   `ReadingAdapter::reads`).
+6. The fit on the full draw with its breakdown (§5.2), the patching run of §4, and, after
+   step 4, the measures of §6, light battery first. The patching run decides whether K
+   needs a correction of its own.
 
 ## Sources
 

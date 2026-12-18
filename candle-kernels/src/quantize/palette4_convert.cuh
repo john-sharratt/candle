@@ -145,10 +145,6 @@
 // spans TWO warps: palette identity is `d / PAL_DIM`, never the warp id.
 #define P4C_CHUNK_SIZE 32
 #define P4C_NUM_PAL    4
-// The widest reading adapter the ADAPT instantiation applies
-// (`docs/kv_reading_adapter.md` §3.2): its per-token rows `u = A·v` are
-// staged in shared memory, 32 tokens × this many floats (8 KB).
-#define P4C_MAX_RANK   64
 
 // =============================================================================
 // FORMAT CLAMP
@@ -408,18 +404,10 @@ __device__ __noinline__ void p4c_encode_quant_block(
 // 65536 / (HD * blocks) = 64  →  8 blocks at HD 128, 4 at HD 256.
 __host__ __device__ constexpr int p4c_min_blocks(int hd) { return 1024 / hd; }
 
-// ADAPT: the reading adapter's instantiation (`docs/kv_reading_adapter.md`
-// §3.3). Each staged chunk's values are multiplied through `I + B·A` of the
-// block's KV head before they are encoded: `v' = v + B·(A·v)`, A `rank × HD`
-// and B `HD × rank`, both over the head's LOGICAL dims, so the transform is
-// independent of either palette map. The plain instantiations compile none of
-// it — every ADAPT site is `if constexpr`, and its shared arrays shrink to one
-// element — so the conversion path is the code it was.
-template <int HD, bool IS_K, bool ADAPT>
+template <int HD, bool IS_K>
 // __launch_bounds__(HD, p4c_min_blocks(HD)): 1024 resident threads/SM either
 // way, 64 regs/thread. smem is not the binding limit at either width
-// (~9 KB at 128, ~17.5 KB at 256 under the ~100 KB carveout; 8 KB more for
-// ADAPT).
+// (~9 KB at 128, ~17.5 KB at 256 under the ~100 KB carveout).
 //   Measured with `cuobjdump -res-usage`: REG=64 at both widths; STACK 96 B
 //   on sm_86 and sm_89, 136 B (HD 128) / 144 B (HD 256) on sm_120.
 __global__ void __launch_bounds__(HD, p4c_min_blocks(HD))
@@ -435,12 +423,7 @@ palette4_convert_kernel(
     const int32_t* __restrict__ valid_ranges,
     int32_t num_heads,
     int32_t num_kv_heads,
-    int32_t num_chunks,
-    // ADAPT only: per KV head (`blockIdx.x`), A (`rank × HD`, row-major) then
-    // B (`HD × rank`, row-major), f32 — `2 · rank · HD` floats a head. Null
-    // and 0 for the plain instantiations.
-    const float* __restrict__ adapter,
-    int32_t rank
+    int32_t num_chunks
 ) {
     // Dims per palette: 32 at HD 128 (palette == warp, the historical shape),
     // 64 at HD 256 (palette == two warps). PAL_DIM % 32 == 0 always, so a
@@ -488,10 +471,6 @@ palette4_convert_kernel(
         int      valid_lo;                 //   4 B  — first live token of the window
         int      valid_hi;                 //   4 B  — one past the last live token
     } smem_meta;                            // 136 B
-    // ADAPT only: `u[t][r] = (A·v_t)[r]` for the staged chunk, and the logical
-    // head dim each staged column holds (its source palette's map, inverted).
-    __shared__ float smem_u[ADAPT ? P4C_CHUNK_SIZE : 1][ADAPT ? P4C_MAX_RANK : 1];
-    __shared__ uint8_t smem_logical[ADAPT ? HD : 1];
 
     // Thread identity. `pal` (not the warp id) indexes every per-palette
     // structure; `pld` is the dim within the palette; `lane` keeps its two
@@ -577,10 +556,6 @@ palette4_convert_kernel(
             int sp       = pal_map_get(src_pal_map, global_d);
             int s_ld     = rank_in_pal(src_pal_map, sp, global_d);
             smem_xlat[d] = (uint8_t)(sp * PAL_DIM + s_ld);
-            // Staged column d holds src palette `pal`'s pld-th dim.
-            if constexpr (ADAPT) {
-                smem_logical[d] = (uint8_t)find_nth_dim_in_pal(src_pal_map, pal, pld, HD);
-            }
         }
         __syncthreads();  // xlat visible to all warps before first copy_to_regs
     }
@@ -734,46 +709,6 @@ palette4_convert_kernel(
     };
 
     // =========================================================================
-    // ADAPT STAGE (the ADAPT instantiation only)
-    //
-    // Runs on the settled staging buffer, between the barrier that settles it
-    // and copy_to_regs, so the encode reads the adapted values and the next
-    // chunk's DMA has not started. Two passes, each a barrier apart:
-    //
-    //   u[t][r]  = Σ_s A[r][logical(s)] · smem[t][s]       (32·rank dots)
-    //   smem[t][d] += Σ_r B[logical(d)][r] · u[t][r]        (thread d, its column)
-    //
-    // Each token's row is transformed from its own values alone, so a dead
-    // slot's stale bytes reach no live token, and copy_to_regs zeroes them as
-    // it does without the adapter.
-    // =========================================================================
-    auto adapt = [&]() {
-        if constexpr (ADAPT) {
-            const float* a_head = adapter + (size_t)blockIdx.x * 2 * rank * HD;
-            const float* b_head = a_head + (size_t)rank * HD;
-            for (int i = d; i < P4C_CHUNK_SIZE * rank; i += HD) {
-                const int t = i / rank;
-                const float* a_row = a_head + (size_t)(i % rank) * HD;
-                float acc = 0.0f;
-                for (int s = 0; s < HD; s++) {
-                    acc += __ldg(&a_row[smem_logical[s]]) * __half2float(smem_f16_buf[t][s]);
-                }
-                smem_u[t][i % rank] = acc;
-            }
-            __syncthreads();
-            const float* b_row = b_head + (size_t)smem_logical[d] * rank;
-            for (int t = 0; t < P4C_CHUNK_SIZE; t++) {
-                float acc = 0.0f;
-                for (int r = 0; r < rank; r++) {
-                    acc += __ldg(&b_row[r]) * smem_u[t][r];
-                }
-                smem_f16_buf[t][d] = __float2half(__half2float(smem_f16_buf[t][d]) + acc);
-            }
-            __syncthreads();
-        }
-    };
-
-    // =========================================================================
     // PIPELINE PROLOGUE
     //
     //   1. Load chunk 0 into smem synchronously (issue + commit + wait + sync).
@@ -792,7 +727,6 @@ palette4_convert_kernel(
     asm volatile("cp.async.wait_group 0;" ::);
 #endif
     __syncthreads();
-    adapt();         // ADAPT: smem ← (I + B·A)·smem
     copy_to_regs();  // smem settled → r_buf
 
     if (1 < num_chunks) {
@@ -957,7 +891,6 @@ palette4_convert_kernel(
             asm volatile("cp.async.wait_group 0;" ::);
 #endif
             __syncthreads();  // smem has chunk c+1 fully settled; DMA for c+1 done
-            adapt();          // ADAPT: smem ← (I + B·A)·smem
             copy_to_regs();   // r_buf ← chunk c+1 (gathered + translated)
 
             // Kick off DMA for chunk c+2 now, so it overlaps with encode of c+1.
@@ -1006,55 +939,15 @@ extern "C" int run_quantize_palette4_convert(
 
     const void* kernel;
     switch (head_dim * 2 + (is_k ? 1 : 0)) {
-        case 128 * 2 + 1: kernel = (const void*)palette4_convert_kernel<128, true, false>; break;
-        case 128 * 2: kernel = (const void*)palette4_convert_kernel<128, false, false>; break;
-        case 256 * 2 + 1: kernel = (const void*)palette4_convert_kernel<256, true, false>; break;
-        case 256 * 2: kernel = (const void*)palette4_convert_kernel<256, false, false>; break;
+        case 128 * 2 + 1: kernel = (const void*)palette4_convert_kernel<128, true>; break;
+        case 128 * 2: kernel = (const void*)palette4_convert_kernel<128, false>; break;
+        case 256 * 2 + 1: kernel = (const void*)palette4_convert_kernel<256, true>; break;
+        case 256 * 2: kernel = (const void*)palette4_convert_kernel<256, false>; break;
         default: return -1;  // the Rust dispatch refuses unsupported widths first
     }
     cudaFuncSetAttribute(
         kernel, cudaFuncAttributePreferredSharedMemoryCarveout, cudaSharedmemCarveoutMaxShared);
-    const float* adapter = nullptr;
-    int32_t rank = 0;
     void* args[] = {(void*)&heads_base, (void*)&valid_ranges, (void*)&num_heads,
-                    (void*)&num_kv_heads, (void*)&num_chunks, (void*)&adapter,
-                    (void*)&rank};
-    return (int)cudaLaunchKernel(kernel, grid, block, args, 0, stream);
-}
-
-// The reading adapter's V convert (`docs/kv_reading_adapter.md` §3.3): the
-// value side of `run_quantize_palette4_convert`, each staged chunk multiplied
-// through `I + B·A` of its KV head before it is encoded. `adapter` holds, per
-// KV head, A (`rank × head_dim`) then B (`head_dim × rank`), f32. K is not
-// read or written. Returns the launch's own status: 0 when nothing was asked
-// or the kernel was queued, -1 for a head_dim with no kernel, -2 for a rank
-// outside 1..=P4C_MAX_RANK.
-extern "C" int run_palette4_adapt_v(
-    const uint8_t* heads_base,
-    const int32_t* valid_ranges,
-    int32_t num_heads,
-    int32_t num_kv_heads,
-    int32_t num_layers,
-    int32_t num_chunks,
-    int32_t head_dim,
-    const float* adapter,
-    int32_t rank,
-    cudaStream_t stream
-) {
-    if (num_kv_heads == 0 || num_layers == 0 || num_chunks == 0) return 0;
-    if (rank < 1 || rank > P4C_MAX_RANK) return -2;
-    dim3 grid(num_kv_heads, num_layers);
-    dim3 block(head_dim);
-    const void* kernel;
-    switch (head_dim) {
-        case 128: kernel = (const void*)palette4_convert_kernel<128, false, true>; break;
-        case 256: kernel = (const void*)palette4_convert_kernel<256, false, true>; break;
-        default: return -1;
-    }
-    cudaFuncSetAttribute(
-        kernel, cudaFuncAttributePreferredSharedMemoryCarveout, cudaSharedmemCarveoutMaxShared);
-    void* args[] = {(void*)&heads_base, (void*)&valid_ranges, (void*)&num_heads,
-                    (void*)&num_kv_heads, (void*)&num_chunks, (void*)&adapter,
-                    (void*)&rank};
+                    (void*)&num_kv_heads, (void*)&num_chunks};
     return (int)cudaLaunchKernel(kernel, grid, block, args, 0, stream);
 }

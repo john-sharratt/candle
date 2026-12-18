@@ -836,11 +836,6 @@ pub(crate) enum SchedulerRequest {
     /// on its own or is woken to it — there is no ordering in which both miss.
     Wake,
 
-    /// Read the sections a reader's slot places through `adapter`
-    /// (`docs/kv_reading_adapter.md` §3.3), or base with `None`. The engine
-    /// installs the one the repository carries for its trunk at start.
-    InstallReadingAdapter(Option<Arc<ReadingAdapter>>),
-
     /// Settle the device: sweep the empty arenas, pack the pools and let the
     /// weight side grow back into what freed — see `Scheduler::settle_device`.
     /// Replies with the partition as it then stands, once the scheduler has
@@ -908,7 +903,6 @@ impl SchedulerRequest {
             Self::ElevateTurns { .. } => "req:elevate_turns",
             Self::SnapshotRecurrent { .. } => "req:snapshot_recurrent",
             Self::Wake => "req:wake",
-            Self::InstallReadingAdapter(_) => "req:install_reading_adapter",
             Self::Settle { .. } => "req:settle",
             Self::Shutdown => "req:shutdown",
         }

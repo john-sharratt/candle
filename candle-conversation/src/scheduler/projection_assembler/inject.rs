@@ -9,7 +9,6 @@
 //! own request, since an inherited thought read as the slot's own made a
 //! conversation skip its own work.
 
-use super::adapt::adapted;
 use super::*;
 
 // ── Sealed-segment injection ─────────────────────────────────────────────────
@@ -41,15 +40,6 @@ pub(super) fn inject_sealed_section(
             );
             return Ok(());
         }
-    };
-    // Read through the reading adapter where the slot has one: the slot
-    // splices copies whose V it owns, and the stored section stays base.
-    let sealed = match ctx.reading_adapter {
-        Some(adapter) => {
-            let _g = profile::span("inject:reading_adapter");
-            adapted(ctx.session, adapter, &sealed)?
-        }
-        None => sealed,
     };
     let what = InjectedPiece::Section(sid);
     let Some(injected) = place_sealed(ctx, walker, &sealed, &what)? else {

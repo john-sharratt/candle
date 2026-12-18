@@ -102,10 +102,10 @@ pub(super) fn logical_values(
 impl ChunkedKvBacking {
     /// Every chunk of `seq`'s V, as [`ChunkValues`] in the sequence's order.
     ///
-    /// Full quantized chunks are dequantized into temporary F16 bands, which
-    /// free when the read returns; float chunks are read as they stand. A
-    /// chunk off the GPU in a quantized format is refused — the reader decodes
-    /// floats only, and the sequences it is given live in a slot.
+    /// Chunks holding a quantized band are dequantized over their windows into
+    /// temporary F16 bands, which free when the read returns; float chunks are
+    /// read as they stand. A chunk off the GPU in a quantized format is refused — the reader
+    /// decodes floats only, and the sequences it is given live in a slot.
     pub fn read_sealed_values(&self, seq: &SealedSequence) -> Result<Vec<ChunkValues>> {
         use super::super::dequantize_sealed_in_place;
         use dump::read_float_band;
@@ -138,7 +138,14 @@ impl ChunkedKvBacking {
             })?;
             let Some(bands) = bands else {
                 candle::bail!(
-                    "read_sealed_values: chunk {c} has a V band that is not a float on the GPU"
+                    "read_sealed_values: chunk {c} (window {}+{tokens}, V formats {:?}) has a V \
+                     band that is not a float on the GPU",
+                    chunk.offset,
+                    chunk
+                        .v_fmt
+                        .iter()
+                        .map(|t| ArenaFormatTag::from_u8(*t))
+                        .collect::<Vec<_>>()
                 );
             };
             let values = logical_values(

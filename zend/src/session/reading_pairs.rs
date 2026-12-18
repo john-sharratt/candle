@@ -101,18 +101,6 @@ impl ZendSession {
         Ok(restored)
     }
 
-    /// Read placed sections base from the next projection on, the engine's
-    /// reading adapter let go: a fit compares the V stored with the V read
-    /// fresh, never with an adapter's.
-    pub fn read_placed_base(&self) -> anyhow::Result<()> {
-        let state = self
-            .inference
-            .load_full()
-            .context("the model is not loaded")?;
-        state.engine.uninstall_reading_adapter()?;
-        Ok(())
-    }
-
     /// What an adapter fitted here is fitted against: the model's trunk, and
     /// the frame its knowledge base is addressed behind, when one is
     /// recorded. `None` while the model is not loaded.

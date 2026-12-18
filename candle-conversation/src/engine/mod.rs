@@ -45,7 +45,6 @@ use crate::projection::{
     Builder, Conversation, DecodePriority, GalleryPreload, GroupId, LayerId, PlainPromptFrames,
     ProjectionTarget, Reserved, Schema, SectionId, TimelineId, TurnIndex, WorkingSetShare,
 };
-use crate::reading_adapter::ReadingAdapter;
 use crate::scheduler::{Scheduler, SchedulerRequest, SettleReport};
 use crate::sequence_handle::SequenceId;
 use crate::stencil::{
@@ -438,28 +437,6 @@ impl ConversationEngine {
                  provenance selection finds nothing"
             );
         }
-        // The reading adapter the repository carries for this trunk
-        // (`docs/kv_reading_adapter.md` §9), queued ahead of every request so
-        // the first projection already reads through it. A trunk with none
-        // reads its placed sections base.
-        let reading_adapter = ReadingAdapter::bolted_on(
-            &config.substrate.model_key().trunk,
-            backings.first().map_or(0, |b| b.n_kv_head()),
-            backings.first().map_or(0, |b| b.head_dim()),
-            &device,
-        )
-        .map_err(|e| ConversationError::Other(format!("the reading adapter: {e:#}")))?;
-        if let Some(adapter) = reading_adapter {
-            tracing::info!(
-                rank = adapter.fitted.rank,
-                kv_layers = adapter.fitted.kv_layers,
-                "reading adapter installed: placed sections are read through it"
-            );
-            tx.send(SchedulerRequest::InstallReadingAdapter(Some(Arc::new(
-                adapter,
-            ))))
-            .map_err(|_| ConversationError::SchedulerGone)?;
-        }
         let handle = std::thread::Builder::new()
             .name("conversation-scheduler".into())
             .spawn(move || {
@@ -619,16 +596,6 @@ impl ConversationEngine {
     /// front: every KV layer but a draft head's.
     pub fn stream_kv_layers(&self) -> usize {
         self.core.stream_kv_layers
-    }
-
-    /// Read placed sections base from the next projection on, the reading
-    /// adapter installed at start let go: what the adapter's fit reads, and
-    /// the off arm of its measures (`docs/kv_reading_adapter.md` §5, §6).
-    pub fn uninstall_reading_adapter(&self) -> crate::Result<()> {
-        self.core
-            .scheduler_tx
-            .send(SchedulerRequest::InstallReadingAdapter(None))
-            .map_err(|_| ConversationError::SchedulerGone)
     }
 
     /// The model's chat dialect.

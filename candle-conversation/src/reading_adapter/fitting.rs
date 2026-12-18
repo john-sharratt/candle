@@ -1,6 +1,7 @@
 //! A run's fit: every KV head's statistics over the fitting pairs and, apart,
-//! over the held-out ones; each head solved; the held-out share of the
-//! displacement explained at each rank; and the adapter written.
+//! over the held-out ones, whole and bucket by bucket; each head solved; the
+//! held-out share of the displacement explained at each rank and in each
+//! bucket; and the adapter written.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -9,6 +10,10 @@ use anyhow::Context;
 use serde::Serialize;
 
 use super::bolt_on::{file_name, hex, write_adapter, Fitted};
+use super::breakdown::{add_by_bucket, rows_by_bucket, BucketStats};
+use super::breakdown_report::{
+    head_buckets, summarise, summary_table, BucketReport, BucketSummary,
+};
 use super::fit::{explained, fit};
 use super::pair::ReadingPair;
 use super::stats::HeadStats;
@@ -17,11 +22,34 @@ use crate::persistence::content_hash::ContentHash;
 /// Per KV layer, per KV head.
 type Grid = Vec<Vec<HeadStats>>;
 
+/// Per KV layer, per KV head, per bucket.
+type BucketGrid = Vec<Vec<BucketStats>>;
+
+/// One side's statistics: whole, and by bucket.
+#[derive(Debug)]
+struct Side {
+    whole: Grid,
+    buckets: BucketGrid,
+}
+
+impl Side {
+    fn new(layers: usize, n_kv_head: usize, d: usize) -> Self {
+        Self {
+            whole: (0..layers)
+                .map(|_| (0..n_kv_head).map(|_| HeadStats::new(d)).collect())
+                .collect(),
+            buckets: (0..layers)
+                .map(|_| (0..n_kv_head).map(|_| BucketStats::new()).collect())
+                .collect(),
+        }
+    }
+}
+
 /// The statistics of a run's pairs, the fitting ones and the held-out ones
 /// apart. Sized by the first pair added.
 #[derive(Debug, Default)]
 pub struct Fitting {
-    grids: Option<(Grid, Grid)>,
+    sides: Option<(Side, Side)>,
 }
 
 /// One rank's held-out share.
@@ -52,6 +80,10 @@ pub struct Report {
     pub rank: usize,
     pub ridge: f64,
     pub heads: Vec<HeadReport>,
+    /// Every head's held-out buckets at the adapter's rank.
+    pub buckets: Vec<BucketReport>,
+    /// The buckets over every head and layer.
+    pub breakdown: Vec<BucketSummary>,
     /// `(name, A or B, shape)` per head, `layers.{l}.heads.{h}.lora_A` (`r × d`)
     /// and `lora_B` (`d × r`).
     #[serde(skip)]
@@ -77,27 +109,31 @@ impl Fitting {
     /// Add `pair`'s placed rows at every KV layer, to the held-out statistics
     /// when `held_out`.
     pub fn add(&mut self, pair: &ReadingPair<'_>, held_out: bool) -> anyhow::Result<()> {
+        let by_bucket = rows_by_bucket(&pair.matched.places);
         for layer in 0..pair.matched.layers {
             let rows = pair.layer(layer)?;
-            let (fitting, held) = self.grids.get_or_insert_with(|| {
-                let grid = || -> Grid {
-                    (0..pair.matched.layers)
-                        .map(|_| {
-                            (0..rows.n_kv_head)
-                                .map(|_| HeadStats::new(rows.head_dim))
-                                .collect()
-                        })
-                        .collect()
-                };
-                (grid(), grid())
+            let layers = pair.matched.layers;
+            let (fitting, held) = self.sides.get_or_insert_with(|| {
+                (
+                    Side::new(layers, rows.n_kv_head, rows.head_dim),
+                    Side::new(layers, rows.n_kv_head, rows.head_dim),
+                )
             });
-            let grid = if held_out { held } else { fitting };
-            let heads = grid
-                .get_mut(layer)
-                .context("a pair with more KV layers than the first")?;
+            let side = if held_out { held } else { fitting };
+            let (heads, buckets) = match (side.whole.get_mut(layer), side.buckets.get_mut(layer)) {
+                (Some(h), Some(b)) => (h, b),
+                _ => anyhow::bail!("a pair with more KV layers than the first"),
+            };
             anyhow::ensure!(heads.len() == rows.n_kv_head, "a pair with other heads");
-            for (h, stats) in heads.iter_mut().enumerate() {
+            for (h, (stats, by)) in heads.iter_mut().zip(buckets.iter_mut()).enumerate() {
                 stats.add(&rows.sealed[h], &rows.fresh[h])?;
+                add_by_bucket(
+                    by,
+                    &by_bucket,
+                    &rows.sealed[h],
+                    &rows.fresh[h],
+                    rows.head_dim,
+                )?;
             }
         }
         Ok(())
@@ -105,14 +141,27 @@ impl Fitting {
 
     /// Fit every head at `rank` with ridge `ridge`, and test it held out.
     pub fn report(&self, rank: usize, ridge: f64) -> anyhow::Result<Report> {
-        let (fitting, held) = self.grids.as_ref().context("no pair was added")?;
+        let (fitting, held) = self.sides.as_ref().context("no pair was added")?;
         let mut heads = Vec::new();
+        let mut buckets = Vec::new();
         let mut lora = Vec::new();
-        for (l, (fit_heads, held_heads)) in fitting.iter().zip(held).enumerate() {
+        for (l, (fit_heads, held_heads)) in fitting.whole.iter().zip(&held.whole).enumerate() {
             for (h, (f, ho)) in fit_heads.iter().zip(held_heads).enumerate() {
                 let d = f.d;
                 let head = fit(f, ridge).with_context(|| format!("fitting layer {l} head {h}"))?;
                 let r = rank.min(d);
+                buckets.extend(
+                    head_buckets(
+                        l,
+                        h,
+                        &head,
+                        &fitting.buckets[l][h],
+                        &held.buckets[l][h],
+                        r,
+                        ridge,
+                    )
+                    .with_context(|| format!("layer {l} head {h}'s buckets"))?,
+                );
                 let (a, b) = head.lora(r);
                 lora.push((format!("layers.{l}.heads.{h}.lora_A"), a, (r, d)));
                 lora.push((format!("layers.{l}.heads.{h}.lora_B"), b, (d, r)));
@@ -134,10 +183,13 @@ impl Fitting {
                 });
             }
         }
+        let breakdown = summarise(&buckets);
         Ok(Report {
             rank,
             ridge,
             heads,
+            buckets,
+            breakdown,
             lora,
         })
     }
@@ -169,6 +221,12 @@ impl Report {
                 h.fitted_explained
             );
         }
+        let _ = write!(
+            out,
+            "\nheld out by bucket, at rank {} (shared map; with a gain per bucket; a map per bucket)\n{}",
+            self.rank,
+            summary_table(&self.breakdown)
+        );
         out
     }
 

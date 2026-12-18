@@ -11,7 +11,6 @@
 //! - `chunk_ops_tests` - Tests for migrate, copy, convert, prepare, reconcile
 //! - `selection_table_tests` - Tests for the selection table's (chunk, head) rows
 
-mod adapt_tests;
 mod alloc_tests;
 mod arena_release_tests;
 mod arena_tests;
@@ -35,5 +34,6 @@ mod selection_table_tests;
 mod sequence_ops_tests;
 mod stream_gate;
 mod types_tests;
+mod values_tests;
 mod warm_lift_bench;
 mod warm_lift_tests;

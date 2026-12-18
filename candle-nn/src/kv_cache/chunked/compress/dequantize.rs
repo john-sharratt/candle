@@ -5,10 +5,11 @@
 //! source is each chunk's quantized sub-bands with the stored palette map and
 //! outer scales, and its destination is a fresh F16 arena with an identity
 //! palette map and unit scale, so the kernel un-permutes to logical dimension
-//! order and no host re-derivation is needed. Only full chunks whose every band
-//! is GPU-quantized are converted. Partial tails already in float pass through
-//! unchanged, and a band with no recorded format is rejected, since the kernel
-//! could not interpret its bytes. Converts across layers are batched into one
+//! order and no host re-derivation is needed. GPU chunks holding any quantized
+//! band are converted, their float bands with them (K and V formats are chosen
+//! apart), a partial chunk over its own token window. Chunks all in float pass
+//! through unchanged, and a band with no recorded format is never converted,
+//! since the kernel could not interpret its bytes. Converts across layers are batched into one
 //! launch and give the same bytes as converting each chunk on its own.
 
 use super::*;
@@ -26,9 +27,10 @@ use super::*;
 /// stage-1 dequant applies `src_outer` and its `xlat` gather un-permutes to
 /// logical order, so the result is faithful with no host-side re-derivation.
 ///
-/// Eligible chunks are full chunks whose every `(h, p)` GID lives in a GPU
-/// `Quantized` (incl. `R16`) arena. Chunks already in GPU `Float` (partial
-/// tails) pass through the preserve bucket unchanged. `head_dim` must be one of
+/// Eligible chunks are GPU chunks holding tokens, with at least one `(h, p)`
+/// band `Quantized` (incl. `R16`) and every other band F16/F32/BF16; each
+/// converts over its own token window. Chunks all in GPU `Float` pass through
+/// the preserve bucket unchanged. `head_dim` must be one of
 /// the compiled shapes and divide by `N_PALETTE`.
 /// Launch the batched palette4 convert over `descs` (`[jobs × n_kv_head]`, one
 /// "job" per chunk mapped onto the kernel's `num_layers` grid dim). Tiled at the
@@ -136,10 +138,13 @@ pub fn dequantize_sealed_in_place(
     let pal_bytes_per_head = head_dim / 4;
 
     // ── Bucket each source chunk: decompress vs preserve ────────────
-    // A chunk is eligible for the reverse kernel when it is full, GPU-resident,
-    // and every (h, p) band is recorded as `Quantized` (R16 included — the
-    // kernel's issue_load handles R16 raw). Partial tails (already GPU Float)
-    // and any non-GPU chunk go to the preserve bucket unchanged. As elsewhere,
+    // A chunk is eligible for the reverse kernel when it holds tokens, every
+    // (h, p) band is GPU-resident in a layout the kernel reads — `Quantized`
+    // (R16 included, which issue_load reads raw) or F16/F32/BF16 — and at least
+    // one band is quantized. K and V formats are chosen apart, so a chunk can
+    // hold float K beside quantized V; its float bands convert as they stand. A
+    // partial chunk converts over its own token window. Chunks all in float and
+    // any non-GPU chunk go to the preserve bucket unchanged. As elsewhere,
     // location comes from the arena and format from the chunk's band tags.
     let mut chunk_jobs: Vec<&SealedChunk> = Vec::new();
     let mut seq_chunk_map: Vec<(usize, usize)> = Vec::new();
@@ -148,26 +153,28 @@ pub fn dequantize_sealed_in_place(
     backing.inner.storage.read(|storage| {
         for (seq_idx, seq) in sequences.iter().enumerate() {
             for (chunk_idx, chunk) in seq.chunks.iter().enumerate() {
-                let is_full = usize::from(chunk.token_count) >= CHUNK_SIZE;
-                let mut all_gids_quant = is_full;
-                if all_gids_quant {
+                let mut readable = chunk.token_count > 0;
+                let mut any_quant = false;
+                if readable {
                     for (gid, tag) in chunk.bands() {
                         // `Invalid` reports as quantized, so an unrecorded band
                         // must be rejected explicitly — the reverse kernel would
                         // otherwise be handed bytes it cannot interpret.
-                        let ok = tag != ArenaFormatTag::Invalid
-                            && tag.is_quantized()
-                            && matches!(
-                                storage.arena_key(gid.arena_idx()),
-                                Some(k) if k.location == ArenaLocation::Gpu
-                            );
-                        if !ok {
-                            all_gids_quant = false;
+                        let quant = tag != ArenaFormatTag::Invalid && tag.is_quantized();
+                        let float =
+                            matches!(tag.to_dtype(), Some(DType::F16 | DType::F32 | DType::BF16));
+                        let on_gpu = matches!(
+                            storage.arena_key(gid.arena_idx()),
+                            Some(k) if k.location == ArenaLocation::Gpu
+                        );
+                        if !on_gpu || !(quant || float) {
+                            readable = false;
                             break;
                         }
+                        any_quant |= quant;
                     }
                 }
-                if all_gids_quant {
+                if readable && any_quant {
                     seq_chunk_map.push((seq_idx, chunk_idx));
                     chunk_jobs.push(chunk);
                 } else {
@@ -291,8 +298,9 @@ pub fn dequantize_sealed_in_place(
                     v_dst_pal_map: ident,
                     k_dst_scales: [1.0f32; N_PALETTE],
                     v_dst_scales: [1.0f32; N_PALETTE],
-                    // The bucket above admits full chunks only.
-                    valid_range: FULL_CHUNK_WINDOW,
+                    // The chunk's own window: the live tokens of a partial one.
+                    valid_range: (i32::from(src_chunk.offset) << 8)
+                        | i32::from(src_chunk.token_count),
                 });
             }
         }

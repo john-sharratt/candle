@@ -230,7 +230,6 @@ use crate::provenance::{
     extract_q_vector_r16, set_active_params, GalleryArena, ProbeBand, ProbeCapture, ProbeRows,
     SigParams, SigRecord, SIG_LAYERS,
 };
-use crate::reading_adapter::ReadingAdapter;
 use crate::recorded_reply::{RecordedReply, Replay};
 use crate::recurrent_span::TokenSpan;
 use crate::sequence_handle::{BlockCount, BlockRange, SequenceId};
@@ -490,11 +489,6 @@ pub(crate) struct Scheduler {
     /// Each sealed section's per-position model state, by the section's
     /// content address — see [`section_pages`].
     pub(super) section_positional: SectionPages,
-    /// The reading adapter a reader's projection reads its placed sections
-    /// through (`docs/kv_reading_adapter.md` §3.3): the one the repository
-    /// carries for the model's trunk, installed at start. `None` reads them
-    /// base.
-    pub(super) reading_adapter: Option<Arc<ReadingAdapter>>,
     /// Batched sampler for token generation.
     sampler: BatchedSampler,
     /// The ids a decoded turn leaves out ([`Delimiters`]): none when the engine

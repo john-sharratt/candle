@@ -105,23 +105,47 @@ impl HeadFit {
     }
 }
 
-/// The share of `held`'s displacement energy the map `m` (`d × d`) removes:
-/// `1 − Σ|y − xᵀ·m|² / Σ|y|²`. Zero for rows that carry no displacement.
-pub fn explained(held: &HeadStats, m: &[f64]) -> f64 {
-    let d = held.d;
-    if held.y_sq <= 0.0 {
-        return 0.0;
-    }
-    let cross: f64 = m.iter().zip(&held.c).map(|(a, b)| a * b).sum();
+/// The two terms of the residual a map `m` (`d × d`) leaves on `stats`'
+/// rows: `Σ yᵀ·(xᵀ·m)ᵀ = tr(mᵀ·C)` and `Σ |xᵀ·m|² = tr(mᵀ·G·m)`, so that
+/// `Σ|y − g·xᵀ·m|² = Σ|y|² − 2g·cross + g²·quad` for a gain `g`.
+pub fn cross_quad(stats: &HeadStats, m: &[f64]) -> (f64, f64) {
+    let d = stats.d;
+    let cross: f64 = m.iter().zip(&stats.c).map(|(a, b)| a * b).sum();
     let mut quad = 0.0;
     for j in 0..d {
         for i in 0..d {
-            let gm: f64 = (0..d).map(|k| held.g[i * d + k] * m[k * d + j]).sum();
+            let gm: f64 = (0..d).map(|k| stats.g[i * d + k] * m[k * d + j]).sum();
             quad += m[i * d + j] * gm;
         }
     }
-    let residual = held.y_sq - 2.0 * cross + quad;
+    (cross, quad)
+}
+
+/// The share of `held`'s displacement energy the map `m` (`d × d`) removes:
+/// `1 − Σ|y − xᵀ·m|² / Σ|y|²`. Zero for rows that carry no displacement.
+pub fn explained(held: &HeadStats, m: &[f64]) -> f64 {
+    explained_with_gain(held, m, 1.0)
+}
+
+/// [`explained`] with the map scaled by `gain`.
+pub fn explained_with_gain(held: &HeadStats, m: &[f64], gain: f64) -> f64 {
+    if held.y_sq <= 0.0 {
+        return 0.0;
+    }
+    let (cross, quad) = cross_quad(held, m);
+    let residual = held.y_sq - 2.0 * gain * cross + gain * gain * quad;
     1.0 - residual / held.y_sq
+}
+
+/// The gain on `m` that leaves the least residual on `stats`' rows,
+/// `cross / quad`; 1 where `m` moves none of them.
+pub fn best_gain(stats: &HeadStats, m: &[f64]) -> f64 {
+    let (cross, quad) = cross_quad(stats, m);
+    if quad > 0.0 {
+        cross / quad
+    } else {
+        1.0
+    }
 }
 
 #[cfg(test)]
@@ -189,6 +213,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// **The best gain rescales a map to the rows it is measured on**: rows
+    /// x = e1 displaced by 2·e1 against `M = [[1,0],[0,0]]` take gain 2, and
+    /// explain all of it at that gain, ¾ at gain 1.
+    #[test]
+    fn the_best_gain_rescales_the_map() {
+        let s = stats([1.0, 0.0, 0.0, 0.0], [2.0, 0.0, 0.0, 0.0], 4.0);
+        let m = [1.0, 0.0, 0.0, 0.0];
+        assert_eq!(cross_quad(&s, &m), (2.0, 1.0));
+        assert_eq!(best_gain(&s, &m), 2.0);
+        assert_eq!(explained_with_gain(&s, &m, 2.0), 1.0);
+        assert_eq!(explained(&s, &m), 0.75);
+        assert_eq!(best_gain(&s, &[0.0; 4]), 1.0);
     }
 
     /// **The ridge shrinks the map**: λ = 1 × mean diag(G) = 2.5 against G =

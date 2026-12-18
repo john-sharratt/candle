@@ -9,6 +9,7 @@
 
 use anyhow::Context;
 
+use super::breakdown::RowPlace;
 use super::rows::{gather_rows, LayerRows};
 use crate::{
     piece_chunks, CaptureValues, ConversationEngine, PieceKind, PromptDump, SlotLayout, SpanQuant,
@@ -34,6 +35,8 @@ pub struct Matched {
     pub layers: usize,
     /// Placed tokens.
     pub rows: usize,
+    /// Where each placed token sits, in row order.
+    pub places: Vec<RowPlace>,
 }
 
 /// The placed sections of `dump`, cut out of the `sealed` and `fresh` slots,
@@ -63,11 +66,24 @@ pub fn matched(
     let at: Vec<usize> = (0..pieces.len())
         .filter(|&i| placed(pieces[i].kind))
         .collect();
+    let places = at
+        .iter()
+        .enumerate()
+        .flat_map(|(ordinal, &i)| {
+            let kind = RowPlace::kind_of(&pieces[i].name);
+            (0..tokens[i]).map(move |offset| RowPlace {
+                offset,
+                ordinal,
+                kind: kind.clone(),
+            })
+        })
+        .collect();
     Ok(Matched {
         sealed: at.iter().map(|&i| sealed_all[i]).collect(),
         fresh: at.iter().map(|&i| fresh_all[i]).collect(),
         layers,
         rows: at.iter().map(|&i| tokens[i]).sum(),
+        places,
     })
 }
 
@@ -159,9 +175,13 @@ mod tests {
     use crate::{ChunkLayout, PromptPiece};
 
     fn piece(kind: PieceKind, tokens: usize) -> PromptPiece {
+        named(kind, tokens, "")
+    }
+
+    fn named(kind: PieceKind, tokens: usize, name: &str) -> PromptPiece {
         PromptPiece {
             kind,
-            name: String::new(),
+            name: name.to_string(),
             section_id: None,
             timeline: None,
             index: None,
@@ -217,6 +237,38 @@ mod tests {
         assert_eq!(m.fresh, vec![(1, 4), (5, 6)]);
         assert_eq!(m.layers, 3);
         assert_eq!(m.rows, 47);
+    }
+
+    /// **Each placed token is placed by its offset in its section, the
+    /// section's ordinal among those placed, and its collection.**
+    #[test]
+    fn each_placed_token_has_its_place() {
+        let dump = PromptDump {
+            pieces: vec![
+                named(PieceKind::Section, 2, "tools/read"),
+                named(PieceKind::Glue, 1, "glue"),
+                named(PieceKind::Section, 3, "files/src/main.rs#0"),
+            ],
+            token_count: 6,
+            token_ids: vec![1; 6],
+            text: String::new(),
+        };
+        let m = matched(&dump, &slot(&[2, 1, 3]), &slot(&[2, 1, 3]), 3).unwrap();
+        let place = |offset, ordinal, kind: &str| RowPlace {
+            offset,
+            ordinal,
+            kind: kind.to_string(),
+        };
+        assert_eq!(
+            m.places,
+            vec![
+                place(0, 0, "tools"),
+                place(1, 0, "tools"),
+                place(0, 1, "files"),
+                place(1, 1, "files"),
+                place(2, 1, "files"),
+            ]
+        );
     }
 
     /// **A draft head's KV layer is not fitted**: the layers matched stop at

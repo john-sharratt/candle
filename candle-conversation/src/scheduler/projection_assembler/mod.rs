@@ -9,7 +9,6 @@
 //! computed against all of them. Glue islands are cached separately, under their
 //! prefix identity.
 //!
-//! - `adapt`: the reading adapter applied to a placed section's V at splice.
 //! - `apply`: applies a projection's segments, inline or deferred.
 //! - `apply_build`: builds a slot's prefix, keeping the pieces it holds.
 //! - `assembly`: lays the pieces out in logical order.
@@ -74,7 +73,6 @@ use crate::substrate::Substrate;
 use crate::summary_tree::SelectionOrigin;
 use crate::summary_tree::TurnKind;
 
-mod adapt;
 mod apply;
 mod apply_build;
 mod assembly;

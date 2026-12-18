@@ -1,8 +1,8 @@
-//! The reading adapter (`docs/kv_reading_adapter.md`): a low-rank transform
-//! per KV head of each attention layer, `v' = v + B·(A·v)`, applied to the V
-//! of placed sections, fitted in closed form so that the V a sealed section
+//! The reading adapter (`docs/kv_reading_adapter.md`): a low-rank map per KV
+//! head of each attention layer, `M = B·A`, that corrects what attention reads
+//! from placed sections, fitted in closed form so that the V a sealed section
 //! carries reads as the V the same tokens carry prefilled fresh; and the
-//! fitted adapters the repository carries, installed per trunk.
+//! fitted adapters the repository carries, one per trunk.
 //!
 //! Nothing here knows a tenant. A tenant opens a projected [`Sequence`] the
 //! way its own turns are projected; the rest is the model's and the
@@ -16,17 +16,22 @@
 //! - `stats`: one KV head's sufficient statistics, summed pair by pair.
 //! - `linalg`: the Cholesky and Jacobi solves the fit needs, in `f64`.
 //! - `fit`: ridge regression, its reduced rank, the LoRA pair, the held-out
-//!   share it explains.
+//!   share it explains, and the gain that rescales it to a bucket.
+//! - `breakdown`: where each placed token sits — offset, section ordinal,
+//!   section kind — and the statistics split by it.
+//! - `breakdown_report`: the held-out share by bucket under one shared map, a
+//!   gain per bucket, and a map per bucket.
 //! - `fitting`: the statistics of every head over a run's pairs, the fit of
 //!   each, its report and the adapter file.
 //! - `draw`: the seeded generator a run draws with.
 //! - `bolt_on`: the adapter file, and the adapters the repository carries
-//!   (`reading_adapters/<trunk>.safetensors`), installed by an engine of that
-//!   trunk.
+//!   (`reading_adapters/<trunk>.safetensors`), found by trunk.
 //!
 //! [`Sequence`]: crate::Sequence
 
 pub mod bolt_on;
+pub mod breakdown;
+pub mod breakdown_report;
 pub mod draw;
 pub mod fit;
 pub mod fitting;
