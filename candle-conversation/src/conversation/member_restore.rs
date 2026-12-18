@@ -2,9 +2,9 @@
 //! (`docs/provenance_system_collection.md` §12 D15).
 //!
 //! A record names each member by its content address and token count. A
-//! member's address is its tokens and what it is sealed behind — the prompt
-//! before the collection, the hole of its range, and the members before it in
-//! its file — so the address the current prompt gives each member is worked
+//! member's address is its tokens and what it is sealed behind — the
+//! collection's frame for the prompt before it, the hole of its range, and the
+//! members before it in its file — so the address each member has is worked
 //! out from the record without the file's text: the record is restored only
 //! when it matches, member by member. Each member's tokens are read from its
 //! own stream and checked against the address before the member is installed.
@@ -79,8 +79,9 @@ impl Sequence {
                 alive: true,
             })
             .collect();
-        // Every member's address chains the same prompt first: chained once.
-        let prompt = chain_on(&self.substrate, ContentChain::new(), &prefix.prefix);
+        // Every member's address chains the same start first — the
+        // collection's frame — chained once.
+        let prompt = self.address_start(&prefix);
         let depth = chains.iter().map(|c| c.members.len()).max().unwrap_or(0);
         // Where the restore's time goes: checking each member against its
         // record here, and installing them on the scheduler.
@@ -177,9 +178,9 @@ impl Sequence {
     }
 
     /// The stream and tokens of `member`, the next of `walk`'s chain, when it
-    /// is persisted at the address the current prompt gives it and its stream
-    /// holds the tokens that address names. `prompt` is the chain of
-    /// `prefix`'s prompt, which every member's address starts with.
+    /// is persisted at the address the collection's frame gives it and its
+    /// stream holds the tokens that address names. `prompt` is the chain every
+    /// member's address starts with ([`Sequence::address_start`]).
     fn restorable(
         &self,
         prefix: &MembersPrefix,
@@ -188,9 +189,8 @@ impl Sequence {
         member: &RecordedMember,
     ) -> Option<(StreamId, TokenBuffer)> {
         let through = walk.through + member.tokens;
-        let addressed = prefix.addressed(through, &walk.installed);
-        let past_prompt = &addressed[prefix.prefix.len()..];
-        let chain = chain_on(&self.substrate, prompt.clone(), past_prompt).prefix();
+        let past_prompt = prefix.addressed_past_prompt(through, &walk.installed);
+        let chain = chain_on(&self.substrate, prompt.clone(), &past_prompt).prefix();
         if shared_section_prefix(chain) != member.address.prefix_hash {
             return None;
         }

@@ -89,6 +89,7 @@ mod member_restore;
 mod member_seal;
 pub use ephemeral_turn::{AskScope, UnsealedAsker};
 pub(crate) use frame::Frame;
+mod members_frame;
 mod prefix_state;
 mod prompt_dump;
 pub(crate) mod section_end_state;

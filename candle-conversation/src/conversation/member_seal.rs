@@ -7,9 +7,12 @@
 //! journal entry, and never the close that follows the collection (§12 D4) —
 //! and each member behind the members before it: section *k* of a file is
 //! sealed after sections 1…*k*−1, its recurrence run on from where section
-//! *k*−1's ended, so its K/V is computed as the continuation of its file. A member's address is its content and everything it is sealed
-//! after, so the same text after other text is another member, and a member
-//! whose stream is already on disk is restored rather than prefilled again.
+//! *k*−1's ended, so its K/V is computed as the continuation of its file. A
+//! member's address is its content and everything it is sealed after, the
+//! prompt's part of it its collection's recorded frame (`members_frame`), so
+//! the same text after other text is another member, a member whose stream is
+//! already on disk is restored rather than prefilled again, and an edit to the
+//! prompt ahead of the collection readdresses none of them.
 //!
 //! A chain is sealed behind a **lead**: sealed sections placed just ahead of
 //! its first member, inside the range, never placed themselves, their K/V and
@@ -28,12 +31,13 @@
 
 use std::collections::HashSet;
 
-use super::prefix_state::{chain_of, continue_state, state_after};
+use super::prefix_state::{chain_on, continue_state, state_after};
 use super::{alloc_scratch_slot_on, Sequence};
 use crate::error::ConversationError;
 use crate::files::{files_owner, member_stream_name, KNOWLEDGE_BAND};
 use crate::persistence::content_hash::{
-    boundary_member_prefix, hash_tokens, section_stream_id, shared_section_prefix,
+    boundary_member_prefix, hash_tokens, section_stream_id, shared_section_prefix, ContentChain,
+    ContentHash,
 };
 use crate::persistence::streams::{ContentAddress, StreamId};
 use crate::projection::{
@@ -117,6 +121,11 @@ pub struct MembersPrefix {
     /// positions they take.
     pub lead: Vec<SectionId>,
     pub lead_tokens: usize,
+    /// The chain a member's address carries on from in place of `prefix`'s
+    /// own: the collection's recorded frame (`members_frame`), so the prompt
+    /// ahead of the collection changes without readdressing any member.
+    /// `None` addresses a member behind `prefix` itself.
+    pub frame: Option<ContentHash>,
 }
 
 impl MembersPrefix {
@@ -170,6 +179,17 @@ impl MembersPrefix {
         }
         .behind(through, earlier)
     }
+
+    /// [`Self::addressed`] past the prompt: what a member's address chains on
+    /// over from its start ([`Sequence::address_start`]).
+    pub(super) fn addressed_past_prompt(
+        &self,
+        through: usize,
+        earlier: &[SectionId],
+    ) -> Vec<PrefixItem> {
+        self.addressed(through, earlier)
+            .split_off(self.prefix.len())
+    }
 }
 
 impl Sequence {
@@ -195,10 +215,21 @@ impl Sequence {
             .to_vec())
     }
 
+    /// The chain a member of `prefix` is addressed from: its frame, or the
+    /// chain of its prompt when it has none.
+    pub(super) fn address_start(&self, prefix: &MembersPrefix) -> ContentChain {
+        match prefix.frame {
+            Some(frame) => ContentChain::resumed(frame),
+            None => chain_on(&self.substrate, ContentChain::new(), &prefix.prefix),
+        }
+    }
+
     /// What a member of `collection` is sealed behind: the birth prefix
     /// before the collection, in order — up to its range's hole when it has a
     /// range, holes of the ranges before it included — the range, and the
-    /// collection's lead (`docs/placed_section_layout.md` §3.5f).
+    /// collection's lead (`docs/placed_section_layout.md` §3.5f); and the
+    /// frame its members are addressed behind, recorded the first time it is
+    /// asked after (§3.5g).
     pub fn members_prefix(&self, collection: &str) -> crate::Result<MembersPrefix> {
         let base = &self.base_projection;
         let id = base.id_for_system_collection(collection).ok_or_else(|| {
@@ -213,12 +244,15 @@ impl Sequence {
             .unwrap_or_default();
         let lead_tokens = lead.iter().map(|&s| self.section_tokens(s)).sum();
         if let Some(range) = self.birth_ranges.iter().find(|r| r.collection == id) {
+            let prefix = range.member_prefix(&self.birth_prefix, range.positions);
+            let frame = Some(self.members_frame(collection, &prefix));
             return Ok(MembersPrefix {
-                prefix: range.member_prefix(&self.birth_prefix, range.positions),
+                prefix,
                 range: range.sealed_at_top(),
                 level,
                 lead,
                 lead_tokens,
+                frame,
             });
         }
         let native = self.substrate.read().trained_window();
@@ -232,12 +266,15 @@ impl Sequence {
                      sealed behind the prompt before it, which a tree branches"
                 ))
             })?;
+        let prefix = in_birth_prefix(before, &self.birth_prefix, |s| self.section_tokens(s));
+        let frame = Some(self.members_frame(collection, &prefix));
         Ok(MembersPrefix {
-            prefix: in_birth_prefix(before, &self.birth_prefix, |s| self.section_tokens(s)),
+            prefix,
             range: None,
             level,
             lead,
             lead_tokens,
+            frame,
         })
     }
 
@@ -325,7 +362,12 @@ impl Sequence {
         let earlier: Vec<SectionId> = before.iter().map(|m| m.section).collect();
         let through = before.iter().map(|m| m.tokens).sum::<usize>() + tokens.len();
         let sealed_after = prefix.behind(through, &earlier);
-        let chain = chain_of(&self.substrate, &prefix.addressed(through, &earlier)).0;
+        let chain = chain_on(
+            &self.substrate,
+            self.address_start(prefix),
+            &prefix.addressed_past_prompt(through, &earlier),
+        )
+        .prefix();
         let address = ContentAddress {
             prefix_hash: match kind {
                 SealAs::Member => shared_section_prefix(chain),
@@ -476,6 +518,7 @@ mod tests {
             level: MEMBER_KV_LEVEL,
             lead: Vec::new(),
             lead_tokens: 0,
+            frame: None,
         };
         let mut want = prompt.clone();
         want.push(PrefixItem::Hole(600));
@@ -492,6 +535,7 @@ mod tests {
             level: MEMBER_KV_LEVEL,
             lead: Vec::new(),
             lead_tokens: 0,
+            frame: None,
         };
         let mut bare = prompt;
         bare.extend(sections_prefix(&ids(&[10])));
@@ -512,6 +556,7 @@ mod tests {
             level: MEMBER_KV_LEVEL,
             lead: Vec::new(),
             lead_tokens: 0,
+            frame: None,
         }
         .led_by(ids(&[20]), 50);
         let mut want = prompt.clone();
@@ -531,6 +576,7 @@ mod tests {
             level: MEMBER_KV_LEVEL,
             lead: ids(&[30]),
             lead_tokens: 25,
+            frame: None,
         }
         .led_by(ids(&[20]), 50);
         let mut want = prompt.clone();
@@ -548,6 +594,10 @@ mod tests {
         addressed.push(PrefixItem::Hole(600));
         addressed.extend(sections_prefix(&ids(&[10])));
         assert_eq!(both.addressed(400, &ids(&[10])), addressed);
+        // Past the prompt, what the address chains on over from its frame.
+        let mut past = vec![PrefixItem::Hole(600)];
+        past.extend(sections_prefix(&ids(&[10])));
+        assert_eq!(both.addressed_past_prompt(400, &ids(&[10])), past);
         assert_eq!(
             both.addressed(400, &ids(&[10])),
             MembersPrefix {

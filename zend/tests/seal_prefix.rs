@@ -9,9 +9,12 @@
 //! section split in two — gives every file of the knowledge base a new
 //! address, and every member re-ingests it.
 //!
-//! The fingerprint below is what that prefix is built from. When it changes,
-//! the change re-ingests the knowledge base on every member: make it only
-//! deliberately, and update the pinned digest in the same change.
+//! The fingerprint below is what that prefix is built from. A member with a
+//! recorded members frame addresses every file behind the frame, whatever the
+//! prompt becomes; one without records the frame from this prefix. When it
+//! changes before every member has recorded its frame, the change re-ingests
+//! the knowledge base there: make it only deliberately, and update the pinned
+//! digest in the same change.
 
 use candle_conversation::models::Dialect;
 use candle_conversation::projection::{Builder, SystemPromptItem};
@@ -73,9 +76,11 @@ fn birth_fingerprint(builder: &Builder) -> String {
     out
 }
 
-/// **The prompt the knowledge base is sealed behind does not move.** A change
-/// to this digest re-ingests every file of the knowledge base on every
-/// member.
+/// **The prompt the knowledge base is sealed behind does not move while a
+/// member may still record its frame from it.** A substrate records its
+/// members frame (`candle_conversation::conversation::members_frame`) from
+/// the prompt as it stands the first time a file is addressed; until every
+/// member has, a change to this digest re-ingests every file there.
 #[test]
 fn the_knowledge_bases_seal_prefix_is_pinned() {
     let fingerprint = birth_fingerprint(&production());

@@ -713,6 +713,38 @@ every member each member is sealed behind (`SectionCollection::lead`).
   (2026-11-28) every restart prefilled the knowledge base afresh instead of
   restoring it. A changed lead therefore leaves its members' K/V as sealed.
 
+### 3.5g A collection's members are addressed behind a recorded frame
+
+A member's address chained the prompt ahead of its collection as it stood:
+every ungated section's tokens, every gated section's slot as a hole, every
+tree's default branch, every range before it. So any edit there — a persona's
+wording, a new section, a slot resized, a `|+` scalar's trailing newline —
+gave every file of the knowledge base a new address, and every member sealed
+all of it again (13,473 files on BlackWorld, 2026-12-10).
+
+**So the prompt's part of the address is recorded once** — the one hash its
+chain ends on, a chain being its running hash (`ContentChain::resumed`) — as a
+keyed object of the substrate, `members_frame/<collection>`, that replicates
+as the files' records do (`conversation/members_frame.rs`).
+`Sequence::members_prefix` gives it as `MembersPrefix::frame`, and every
+member is addressed by chaining on from it over its range's hole and the
+members before it (`Sequence::address_start`), in the seal and in the boot
+restore alike.
+
+- **The first frame is the address as it was.** A substrate with none records
+  the chain of the prompt as it stands the first time a member is addressed —
+  the very chain every member was addressed by before — so recording it
+  readdresses nothing. A change ahead of the collection must therefore reach
+  a member only after it has recorded its frame.
+- **The address alone is fixed.** A member is still sealed behind the prompt
+  as it stands: its K/V attends the live prompt and its recurrence starts from
+  the live prompt's state. A file sealed behind an older prompt is read behind
+  a newer one, as a placed section is read at positions it was not sealed at
+  (§3.1b).
+- **Sealing the knowledge base again is deliberate.** Retiring the record
+  makes the next address record the prompt of its day, and every file
+  readdresses behind it.
+
 ### 3.6 Two orders: by relevance and by birth
 
 Every piece of provenance the projection places falls under one of two

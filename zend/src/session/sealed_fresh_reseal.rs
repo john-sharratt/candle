@@ -136,6 +136,7 @@ pub fn reseal_behind(
         level: base.collection_kv_level(FILES_COLLECTION),
         lead: Vec::new(),
         lead_tokens: 0,
+        frame: None,
     };
     let sealed = base
         .seal_members_behind(&behind, &specs, kind)
@@ -192,6 +193,7 @@ pub fn reseal_led(
             level: ingest.level,
             lead: Vec::new(),
             lead_tokens: 0,
+            frame: None,
         };
         sealed.extend(
             base.seal_members_behind(&behind, slice::from_ref(spec), kind)

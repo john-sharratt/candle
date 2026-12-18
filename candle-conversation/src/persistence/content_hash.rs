@@ -175,6 +175,14 @@ impl ContentChain {
         }
     }
 
+    /// The chain as it stood when its prefix hash was `prefix`: whatever is
+    /// pushed onto it chains on exactly as it would onto the chain that ended
+    /// there. A chain is its one running hash, so a recorded hash stands in for
+    /// every item it covers.
+    pub fn resumed(prefix: ContentHash) -> ContentChain {
+        ContentChain { prev: prefix }
+    }
+
     /// The current prefix hash — `chain[i-1]`, covering every section
     /// pushed so far.
     pub fn prefix(&self) -> ContentHash {
@@ -361,6 +369,22 @@ mod tests {
         other.push_section(&[1, 2, 3]);
         other.push_hole(99);
         assert_ne!(other.prefix(), chain.prefix(), "the size is in the address");
+    }
+
+    /// **A chain resumed from a recorded hash carries on as the chain that
+    /// ended there**: sections and holes pushed after it give the same hash.
+    #[test]
+    fn a_resumed_chain_carries_on_as_the_whole_chain() {
+        let mut whole = ContentChain::new();
+        whole.push_section(&[1, 2, 3]);
+        whole.push_hole(40);
+        let recorded = whole.prefix();
+        whole.push_hole(7);
+        whole.push_section(&[9, 9]);
+        let mut resumed = ContentChain::resumed(recorded);
+        resumed.push_hole(7);
+        resumed.push_section(&[9, 9]);
+        assert_eq!(resumed.prefix(), whole.prefix());
     }
 
     /// **A boundary-sealed member is addressed apart from a member** over the

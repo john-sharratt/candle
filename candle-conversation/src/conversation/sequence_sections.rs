@@ -291,6 +291,7 @@ impl Sequence {
             level: seal.policy().compression_level,
             lead: lead.to_vec(),
             lead_tokens: lead_positions,
+            frame: None,
         };
         let member_prefix = |tokens: usize| behind.behind(tokens, &[]);
         // Addressed with the lead left out, its positions part of the hole
