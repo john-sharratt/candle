@@ -73,6 +73,7 @@ pub struct Builder {
 }
 
 mod construct;
+mod generated;
 mod plain_prompt;
 mod projecting;
 mod schema_access;

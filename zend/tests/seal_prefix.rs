@@ -87,7 +87,8 @@ fn the_knowledge_bases_seal_prefix_is_pinned() {
     let digest = Sha256::digest(fingerprint.as_bytes());
     let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     assert_eq!(
-        hex, "b2ce7ae3a5c82098e6604bef4d58980735b1e059f0a2c1086ddb55849ea61de3",
-        "the knowledge base's seal prefix changed — every file re-ingests:\n{fingerprint}"
+        hex, "6424cc49334056b9c5cf07297545a506ca7450210c4eba32564c74f8377c1b1a",
+        "the knowledge base's seal prefix changed — a member that has not recorded its \
+         members frame re-ingests every file:\n{fingerprint}"
     );
 }

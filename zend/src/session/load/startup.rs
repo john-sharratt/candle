@@ -10,6 +10,7 @@
 //! than a failure. Each step reports its progress against the loading bar.
 
 use super::*;
+use crate::files::workspace_map::{self, WORKSPACE_MAP_SECTION};
 use crate::ingest_tuning::READ_WORKERS;
 use crate::reprojection_settings::ReprojectionSettings;
 use candle_conversation::index_page_cache;
@@ -598,6 +599,19 @@ impl InferenceState {
         // repository at all (docs/placed_section_layout.md §3.5b).
         let (seed_repos, _) = crate::branch_ingest::record_branches(&workspace);
         let seed = crate::files::seed::install(&engine, &proj_builder, &seed_repos)?;
+        // The workspace map, written from the same repositories and seed into
+        // its section ahead of the knowledge base before any conversation
+        // seals the prompt (docs/placed_section_layout.md §3.5h). A schema
+        // without the section — a mind's own — has no map.
+        let map = workspace_map::text(&seed_repos, &seed);
+        match proj_builder.set_section_text(WORKSPACE_MAP_SECTION, &map) {
+            Ok(()) => tracing::info!(
+                repositories = seed_repos.len(),
+                chars = map.len(),
+                "workspace map written ahead of the knowledge base"
+            ),
+            Err(e) => tracing::info!("the schema holds no workspace map: {e}"),
+        }
 
         let formatted_prompt = builder.format_system_prompt();
         let decoder = engine.token_decoder();

@@ -745,6 +745,32 @@ restore alike.
   makes the next address record the prompt of its day, and every file
   readdresses behind it.
 
+### 3.5h The workspace map stands ahead of the knowledge base
+
+The seed (§3.5b) places every repository's README, AGENTS and ARCHITECTURE
+side by side, each fenced by its path, and nothing said which repository was
+which: a tour of `candle` (2026-12-18) took battle-cities' documents for
+candle's, asked candle for `docs/architecture.md` and `crates/sim/`, and
+described one project made of both.
+
+**So a section just ahead of `# Knowledge Base` maps the workspace**
+(`workspace_map` in `projection.yaml`, written by
+`zend::files::workspace_map`): how a file tool names a file — the repository
+as `repo`, the path inside it as `path` — then each repository by name, what
+its README's title and opening paragraph say it is, and its main files, the
+seed's anchor documents.
+
+- **Written by its host.** The schema declares the section empty with a slot
+  of its own (`min_tokens`); the daemon writes its text at startup, after the
+  seed is installed and before any conversation seals the prompt
+  (`Builder::set_section_text`).
+- **Sealed by its text.** Like every section it is addressed by its content,
+  so it is prefilled again only when a repository, its README's opening or a
+  main file changes, and restored otherwise.
+- **Readdresses nothing.** The slot keeps everything after the map where it
+  stands while the text fits, and the knowledge base's files are addressed
+  behind their recorded frame (§3.5g), never behind the map.
+
 ### 3.6 Two orders: by relevance and by birth
 
 Every piece of provenance the projection places falls under one of two

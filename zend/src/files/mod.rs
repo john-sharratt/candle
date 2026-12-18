@@ -34,6 +34,7 @@ pub mod sections;
 pub mod seed;
 pub mod tool_free;
 pub mod unit_sections;
+pub mod workspace_map;
 
 /// The collection the knowledge base's files are placed through: filled per
 /// projection from the corpus by the fill, never from a content folder.
