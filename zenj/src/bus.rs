@@ -4,7 +4,11 @@
 //! following the music (`docs/house_lights.md` §6.9), and the decks'
 //! terminal ask [`SONG_TOPIC`] what plays, and `zenj` answers at once with
 //! the music's feed — the track on air as the decks know it, the room's music
-//! as it is heard, or silence — and the decks' view beside it. The decks'
+//! as it is heard, or silence — and the decks' view beside it. They also ask
+//! [`REACT_TOPIC`] for what the DJ's hands do, and `zenj` holds that ask open
+//! until a reaction comes (§6.6), answering it with the reactions and the
+//! feed as it stands then — so a hand on the mixer reaches the lights in one
+//! hop of the bus, not at the next two-second ask. The decks'
 //! terminal asks [`STEREO_TOPIC`] to `take` the stereo when someone connects
 //! and to `release` it when they let go (§11.1), answered as rekordbox's
 //! asks are. It subscribes over the gateway's `/gateway/events` WebSocket as the service
@@ -13,7 +17,7 @@
 //! never held waiting on a DJ that is not there.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -24,8 +28,10 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
 use effector_bridge::show::arrange::Feed;
+use effector_bridge::show::react::Reaction;
 
 use crate::lights::decks::DecksView;
+use crate::lights::reactions::Reactions;
 use crate::rekordbox::control::{Act, Rekordbox};
 use crate::stereo::run::{Ask, Stereo};
 
@@ -37,6 +43,13 @@ pub const STEREO_TOPIC: &str = "dj/stereo";
 
 /// What the lights ask the music on.
 pub const SONG_TOPIC: &str = "dj/song";
+
+/// What the lights ask the DJ's hands on: an ask held open until a reaction
+/// comes (`docs/house_lights.md` §6.6).
+pub const REACT_TOPIC: &str = "dj/react";
+
+/// The longest a reaction ask is held open, whatever it asks for.
+pub const REACT_WAIT_MOST: Duration = Duration::from_secs(20);
 
 /// What answers the lights: the music's feed now, with the decks' view
 /// ([`music_answer`]).
@@ -56,6 +69,13 @@ pub fn music_answer(feed: &Feed, decks: &DecksView) -> Value {
 /// How long a dropped socket waits before connecting again.
 const AGAIN: Duration = Duration::from_secs(5);
 
+/// Now on the house's clock, the one a reaction's instant is on.
+fn unix_ms() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64() * 1_000.0)
+}
+
 /// Where the answer to ask `id` on `topic` is published.
 pub fn reply_topic(topic: &str, id: &str) -> String {
     format!("{topic}/result/{id}")
@@ -63,7 +83,31 @@ pub fn reply_topic(topic: &str, id: &str) -> String {
 
 /// The frame that subscribes to the asks.
 pub fn subscribe_frame() -> String {
-    json!({"op": "subscribe", "topics": [TOPIC, SONG_TOPIC, STEREO_TOPIC]}).to_string()
+    json!({"op": "subscribe", "topics": [TOPIC, SONG_TOPIC, STEREO_TOPIC, REACT_TOPIC]}).to_string()
+}
+
+/// An ask on [`REACT_TOPIC`] as a frame carried it: its id, and how long it
+/// may be held open — `wait_ms`, at most [`REACT_WAIT_MOST`]. `None` for any
+/// other frame.
+pub fn react_asked(frame: &str) -> Option<(String, Duration)> {
+    let f: Value = serde_json::from_str(frame).ok()?;
+    if f["op"] != "message" || f["topic"] != REACT_TOPIC {
+        return None;
+    }
+    let p = &f["payload"];
+    let id = p["id"].as_str().filter(|id| !id.is_empty())?.to_string();
+    let wait = Duration::from_millis(p["wait_ms"].as_u64().unwrap_or(0)).min(REACT_WAIT_MOST);
+    Some((id, wait))
+}
+
+/// The answer to a reaction ask: the music as [`music_answer`] gives it, with
+/// the `reactions` taken beside it.
+pub fn react_answer(music: Value, reactions: &[Reaction]) -> Value {
+    let mut v = music;
+    if let (Some(o), Ok(r)) = (v.as_object_mut(), serde_json::to_value(reactions)) {
+        o.insert("reactions".into(), r);
+    }
+    v
 }
 
 /// One ask of the stereo as a frame carried it: its id, and whether it asks
@@ -156,9 +200,15 @@ impl Bus {
 
     /// Answer the house's asks for as long as `zenj` runs, connecting again
     /// whenever the socket drops.
-    pub async fn serve(self, rekordbox: Arc<Rekordbox>, stereo: Option<Arc<Stereo>>, music: Music) {
+    pub async fn serve(
+        self,
+        rekordbox: Arc<Rekordbox>,
+        stereo: Option<Arc<Stereo>>,
+        music: Music,
+        reactions: Arc<Reactions>,
+    ) {
         loop {
-            if let Err(e) = self.once(&rekordbox, &stereo, &music).await {
+            if let Err(e) = self.once(&rekordbox, &stereo, &music, &reactions).await {
                 tracing::warn!("bus: {e}; connecting again in {} s", AGAIN.as_secs());
             }
             tokio::time::sleep(AGAIN).await;
@@ -170,6 +220,7 @@ impl Bus {
         rekordbox: &Arc<Rekordbox>,
         stereo: &Option<Arc<Stereo>>,
         music: &Music,
+        reactions: &Arc<Reactions>,
     ) -> Result<(), String> {
         let mut req = self
             .url
@@ -204,6 +255,22 @@ impl Bus {
                         if let Some(id) = song_asked(&text) {
                             let frame = song_frame(&id, &music());
                             up.send(Message::Text(frame)).await.map_err(|e| e.to_string())?;
+                            continue;
+                        }
+                        if let Some((id, wait)) = react_asked(&text) {
+                            let (reactions, music, answers) =
+                                (reactions.clone(), music.clone(), answers.clone());
+                            tokio::spawn(async move {
+                                let took = reactions.wait(wait, unix_ms).await;
+                                let payload = react_answer(music(), &took);
+                                let frame = json!({
+                                    "op": "publish",
+                                    "topic": reply_topic(REACT_TOPIC, &id),
+                                    "payload": payload,
+                                })
+                                .to_string();
+                                let _ = answers.send(frame).await;
+                            });
                             continue;
                         }
                         if let Some((id, ask)) = stereo_asked(&text) {
@@ -244,6 +311,8 @@ impl Bus {
 
 #[cfg(test)]
 mod tests {
+    use effector_bridge::show::react::Act as Hand;
+
     use super::*;
 
     /// **An ask on the topic is read with its id; anything else is no ask**,
@@ -297,7 +366,37 @@ mod tests {
         );
         assert_eq!(
             subscribe_frame(),
-            r#"{"op":"subscribe","topics":["dj/rekordbox","dj/song","dj/stereo"]}"#
+            r#"{"op":"subscribe","topics":["dj/rekordbox","dj/song","dj/stereo","dj/react"]}"#
+        );
+    }
+
+    /// **A reaction ask is read with its id and how long it may be held**,
+    /// at most twenty seconds; its answer is the music with the reactions
+    /// beside it.
+    #[test]
+    fn a_reaction_ask_is_held_and_answered() {
+        let frame = |topic: &str, payload: Value| {
+            json!({"op": "message", "topic": topic, "payload": payload}).to_string()
+        };
+        assert_eq!(
+            react_asked(&frame(REACT_TOPIC, json!({"id": "r1", "wait_ms": 8000}))),
+            Some(("r1".into(), Duration::from_secs(8)))
+        );
+        assert_eq!(
+            react_asked(&frame(REACT_TOPIC, json!({"id": "r2", "wait_ms": 999_999}))),
+            Some(("r2".into(), REACT_WAIT_MOST))
+        );
+        assert_eq!(react_asked(&frame(REACT_TOPIC, json!({}))), None);
+        assert_eq!(react_asked(&frame(SONG_TOPIC, json!({"id": "r3"}))), None);
+        let took = [Reaction {
+            at_ms: 5.0,
+            act: Hand::HotCue { deck: 2 },
+        }];
+        let v = react_answer(music_answer(&Feed::Silent, &DecksView::default()), &took);
+        assert_eq!(v["feed"], "silent");
+        assert_eq!(
+            v["reactions"],
+            json!([{"at_ms": 5.0, "act": "hot_cue", "deck": 2}])
         );
     }
 

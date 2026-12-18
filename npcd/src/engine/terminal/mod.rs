@@ -819,7 +819,8 @@ mod tests {
                 "lights_song",
                 "lights_mood",
                 "lights_follow",
-                "lights_library"
+                "lights_library",
+                "lights_day"
             ]
         );
         assert!(!lit.terminals.iter().any(|t| t == LIGHTS));

@@ -13,12 +13,13 @@
 //! ```
 //!
 //! Each step is one act of the device's bridge, as a part linked to it offers
-//! it — `on`, `input`, `volume` for an AV receiver; `stop` for a Cast device;
-//! `dim`, `colour`, `white`, `off` for a WiZ bulb — with the act's own
-//! arguments beside it. A step names one `device`, or `every` part of the
-//! room linked to one kind — `every: wiz`, all the room's lights at once. A
-//! mode the file does not list has no device steps: it still opens or closes
-//! the decks. The file is refused whole when one thing in it is wrong.
+//! it — `on`, `input`, `volume` for an AV receiver; `stop` for a Cast device
+//! — with the act's own arguments beside it. A step names one `device`, or
+//! `every` part of the room linked to one kind. The lights are not the
+//! table's: each mode names a look (`house/looks.yaml`, `super::looks`), so a
+//! step for every WiZ bulb is refused. A mode the file does not list has no
+//! device steps: it still opens or closes the decks. The file is refused
+//! whole when one thing in it is wrong.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -28,6 +29,9 @@ use serde_json::{Map, Value};
 
 use super::mode::Mode;
 use crate::mind::files::MindFiles;
+
+/// The kind of device the house's lights are: never the table's to work.
+pub const LIGHTS: &str = "wiz";
 
 /// Where world `world`'s table stands in the mind.
 pub fn path(world: &str) -> String {
@@ -114,6 +118,12 @@ pub fn parse(file: &str, yaml: &str) -> Result<Table, String> {
             };
             let target = match (named(&s.device), named(&s.every)) {
                 (Some(d), None) => Target::Device(d),
+                (None, Some(p)) if p.eq_ignore_ascii_case(LIGHTS) => {
+                    return Err(format!(
+                        "{file}: a step of `{name}` works every {p} light: the lights are the \
+                         mode's look, in house/looks.yaml"
+                    ))
+                }
                 (None, Some(p)) => Target::Every(p),
                 (Some(_), Some(_)) => {
                     return Err(format!(
@@ -191,7 +201,7 @@ modes:
   away:
     - {device: stereo, act: off}
     - {device: Chromecast, act: stop}
-    - {every: wiz, act: off}
+    - {every: cast, act: stop}
 ";
 
     /// **A table reads as its room and each mode's steps in order**, an
@@ -206,8 +216,8 @@ modes:
             (&watching[1].target, watching[1].act.as_str()),
             (&Target::Device("stereo".into()), "input")
         );
-        assert_eq!(t.steps(Mode::Away)[2].target, Target::Every("wiz".into()));
-        assert_eq!(t.steps(Mode::Away)[2].what(), "every wiz");
+        assert_eq!(t.steps(Mode::Away)[2].target, Target::Every("cast".into()));
+        assert_eq!(t.steps(Mode::Away)[2].what(), "every cast");
         assert_eq!(
             Value::Object(watching[1].args.clone()),
             json!({"source": "tv"})
@@ -246,6 +256,15 @@ modes:
             )
             .unwrap_err(),
             "f: a step of `home` names a device and every one of a kind: one or the other"
+        );
+        assert_eq!(
+            parse(
+                "f",
+                "room: a/b\nmodes:\n  home:\n    - {every: wiz, act: white, kelvin: 2700}\n"
+            )
+            .unwrap_err(),
+            "f: a step of `home` works every wiz light: the lights are the mode's look, in \
+             house/looks.yaml"
         );
         assert!(
             parse("f", "room: a/b\nrooms: []\n").is_err(),

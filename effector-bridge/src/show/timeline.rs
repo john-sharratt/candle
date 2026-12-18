@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use super::arrange::Planned;
 use super::conductor::When;
 use super::light::Light;
+use super::overlay::{place, prune_overlays, prune_trims, set_trim, showing, stale, Overlay, Trim};
 use super::render::{steps, STEP};
 use super::score::parse;
 use super::transition::Transition;
@@ -77,15 +78,72 @@ impl Cue {
     }
 }
 
-/// The timeline: every cue the room can still see, in the order they begin.
+/// The timeline: every cue the room can still see, in the order they begin,
+/// and what rides on them — the overlays and the trim ([`super::overlay`]).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Timeline {
     cues: Vec<Cue>,
+    #[serde(default)]
+    overlays: Vec<Overlay>,
+    #[serde(default)]
+    trims: Vec<Trim>,
 }
 
 impl Timeline {
     pub fn cues(&self) -> &[Cue] {
         &self.cues
+    }
+
+    pub fn overlays(&self) -> &[Overlay] {
+        &self.overlays
+    }
+
+    pub fn trims(&self) -> &[Trim] {
+        &self.trims
+    }
+
+    /// Put `piece` — or, with none, nothing — in `slot` from `at`, made at
+    /// `now`: the slot's overlay from then on, over whatever cue plays. An
+    /// instant gone is now.
+    pub fn overlay(
+        &mut self,
+        now: f64,
+        at: f64,
+        slot: &str,
+        piece: Option<Piece>,
+        repeat: bool,
+    ) -> f64 {
+        let start = at.max(now);
+        place(
+            &mut self.overlays,
+            Overlay {
+                slot: slot.to_string(),
+                piece,
+                start,
+                repeat,
+            },
+        );
+        start
+    }
+
+    /// Put the filter's `level` and `white` on the room from `at`, made at
+    /// `now`; an instant gone is now.
+    pub fn trim(&mut self, now: f64, at: f64, level: f64, white: f64) -> f64 {
+        let start = at.max(now);
+        set_trim(
+            &mut self.trims,
+            Trim {
+                start,
+                level: level.clamp(0.0, 1.0),
+                white: white.clamp(0.0, 1.0),
+            },
+        );
+        start
+    }
+
+    /// Whether [`Self::prune`] at `t` would forget anything.
+    pub fn stale(&self, t: f64) -> bool {
+        self.current(t).is_some_and(|i| i >= 2) || stale(&self.overlays, &self.trims, t)
     }
 
     /// Take `ask`, made at `now`, drawn on `lights`: when it begins, or why it
@@ -111,9 +169,18 @@ impl Timeline {
     }
 
     /// Hand the room back at `now`, by `transition`; everything after is let
-    /// go.
+    /// go, and the overlays and the trim with it.
     pub fn stop(&mut self, now: f64, transition: Transition) {
         self.clear_from(now);
+        let slots: Vec<String> = showing(&self.overlays, now)
+            .into_iter()
+            .map(|o| o.slot.clone())
+            .collect();
+        self.overlays.retain(|o| o.start < now);
+        for slot in slots {
+            self.overlay(now, now, &slot, None, false);
+        }
+        self.trim(now, now, 1.0, 0.0);
         self.insert(Cue {
             piece: None,
             start: now,
@@ -182,6 +249,8 @@ impl Timeline {
         if let Some(i) = self.current(t) {
             self.cues.drain(..i.saturating_sub(1));
         }
+        prune_overlays(&mut self.overlays, t);
+        prune_trims(&mut self.trims, t);
     }
 
     /// The script playing at `t`, by name; `None` before the first and once
@@ -239,7 +308,7 @@ mod tests {
         assert_eq!((p.tempo, p.len_ms), (120.0, 2_000.0));
         assert_eq!(
             Piece::of("x", "1 bar: sparkle", &square()).unwrap_err(),
-            "x: line 1: `sparkle` is no layer: wash, beam, counter, tide, call, spectrum, strobe, black, hit or handback"
+            "x: line 1: `sparkle` is no layer: wash, beam, counter, tide, call, spectrum, strobe, black, hit, handback or white"
         );
         assert!(Piece::of("x", "1 bar: wash red on the attic", &square())
             .unwrap_err()

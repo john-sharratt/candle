@@ -34,6 +34,10 @@ tracing    = { workspace = true }
 # dropped — the schema is still moving and an author's work must outlive it.
 serde_json = { workspace = true }
 serde_yaml = "0.9"
+# The house's looks turn at hours of the house's own clock (night at
+# midnight), which keeps summer time: the zone's rules, not a fixed offset.
+chrono     = "0.4"
+chrono-tz  = "0.9"
 # A save must not cost an author their comments. `serde_yaml` can only
 # re-serialise a whole document, which flattens every comment and block scalar
 # in it; these two edit in place over a lossless syntax tree, so a save changes

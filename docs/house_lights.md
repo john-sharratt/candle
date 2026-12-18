@@ -88,13 +88,53 @@ is in the room but not driven; the moment it is fitted with a WiZ bulb and the p
 
 ## 4. Looks
 
+**Status: built (2026-12-18)** — `npcd/src/house/looks/`, kept by `npcd/src/authority/looks.rs`.
+
 ### 4.1 A look is a target per light, and a fade
 
-A look is data, in the mind (`house/looks.yaml`, read like the house's table): for each light, or
-each role, the colour or white it should show and how bright, as a function of the time of day.
-The service evaluates the look every few seconds, and steps each light toward its target over the
-look's fade (a minute by day, a few seconds on a mode change) — the bulbs have no fade of their
-own over the local protocol, so the service makes it, in steps small enough not to be seen.
+A look is data, in the mind (`house/looks.yaml`, read like the house's table and refused whole for
+one fault): for each role, the bulb's own white it should show and how bright. A role is what the
+room's plan calls a light — its bulb, its spot's id, the item it is aimed at (`aim_target`), or its
+track — and where two roles name one light the narrower wins (spot, then item, then track). A light
+a written look does not name is off. Three looks are written by hand — `evening`, `night`,
+`watching` — and the day is drawn from the sun (§4.2):
+
+```yaml
+place: {lat: <latitude>, lon: <longitude>, tz: <Area/City>}
+night_at: "00:00"
+faces: [desk]          # lights that fall on a face: never warmer than 4000 K
+screen: tv             # the plan's item the watchers watch (§4.4)
+looks:
+  evening:
+    desk: {white: 4000, level: 0.35}
+    dining-table: {white: 2700, level: 0.5}
+    pillar: {white: 2700, level: 0.4}
+    entrance: {white: 2700, level: 0.35}
+    kitchen: {white: 2700, level: 0.3}
+  night:
+    kitchen: {white: 2700, level: 0.12}
+  watching:
+    desk: {white: 4000, level: 0.15}   # the backlight behind sofa 1
+    dining-table: {white: 2700, level: 0.15}
+```
+
+A role in `faces` written warmer than 4000 K is refused, as is a look that is not one of the three,
+a white outside 2200–6500 K, a brightness outside 0–1, a zone that is not `Area/City`, or a
+`night_at` that is not `HH:MM`.
+
+**A look is drawn as a score** of the show's dialect — one `white <kelvin> @<level> on <light>`
+layer a light, held, at a beat a second — and asked on the world's timeline like any show, so the
+one agent that owns the lights plays it (§2). A `white` layer is the bulb's own white
+(`setPilot` with `temp`), not a colour made of red, green and blue; a white at nothing switches the
+bulb off, where a show's black leaves it on for its next flash. Two whites fade in white,
+temperature and brightness both running; a white meeting a colour fades as the colour of its
+temperature. The bulbs have no fade of their own over the local protocol, so the conductor makes
+it, frame by frame.
+
+The world's leaseholder draws the look every two seconds (with the show's keeping) and asks it
+only when it has moved enough to see — a light on or off, 3 points of brightness, 200 K — so a
+steady look is no write to the world. It fades in over a minute as the day moves it, over four
+seconds when the mode changed or it first takes the room, and over ten when the day is said dull.
 
 ### 4.2 Day: the glass first
 
@@ -107,13 +147,18 @@ gradient the daylight leaves**:
 - the white follows the daylight's: cooler at midday, warmer toward evening, so the filled side
   never looks a different colour from the side the window lights.
 
+As built (`looks/day.rs`): a light nearer the glass than a quarter of the room's depth is off
+while the sun is up; beyond it, the fill is `reach × (0.25 + 0.45 × (1 − h))`, where `reach` runs
+0 → 1 from there to the far side and `h` is the sun's height as a share of 50°; its white runs from
+2700 K with the sun on the horizon to 5000 K at 50° and above.
+
 How bright the day is comes from the **sun's elevation**, computed from the house's latitude,
 longitude and the clock — no sensor and no network call. Where the house is is the mind's
 (`house/looks.yaml` `place: {lat, lon, tz}`), never this repository's. The house is south of the
 equator and its glass faces north, so the sun stands in the glass all day: the fill is lowest at
 noon, and the summer's long evenings start the evening look late. A dull day is the one thing elevation
 cannot see; Zen (or anyone, through the terminal) can say "it's dark today" (`lights_day
-{brighter|normal}`), which lifts the fill until the evening.
+{brighter|normal}`), which lifts the fill by a quarter until the next sunset, kept with the world.
 
 ### 4.3 Evening and night
 
@@ -164,8 +209,28 @@ time of day:
 | watching | watching |
 | party | the show (§5–§6); its look when the decks are idle is the evening |
 
-A look's name in a mode replaces today's `every: wiz` steps in `house/moon.yaml`. A mode's other
-devices — the stereo, the Sonos, the TV — stay steps of the table, through the bridge agents.
+A mode's look replaces the table's light steps: the house's table refuses an `every: wiz` step
+(`house/table.rs`), so the lights have one owner. A mode's other devices — the stereo, the Sonos,
+the TV — stay steps of the table, through the bridge agents. A mode never set is `home`. Evening
+runs from sunset; the night from `night_at` until noon with the sun down, so it ends at sunrise.
+"A step warmer and lower" is 300 K warmer and three quarters as bright. In every look a light that
+falls on a face (`faces`) is held at 4000 K or cooler.
+
+### 4.6 The look and the show
+
+Decided 2026-12-18: **the look never fights the show, and a show hands the room back to the look.**
+
+- They share one timeline and one owner. A look's script is named `look: <name>`; anything else
+  on the timeline is a show.
+- While a show plays — the music followed, a script asked — the look is drawn but not asked,
+  however the hour or the mode moves. A mode change during a party is taken up when the music
+  stops.
+- A show that ends, is stopped, or whose music falls silent hands the room to the look in force
+  (`authority::light_show::hand_back`), faded by the stop's own transition and held — never to
+  the bulbs' reading from before the show, which would be a stale look. The before-reading is
+  only the room's when the mind writes no looks.
+- A show asked over a look fades out of it by its own transition, as it would out of any script.
+- A mind that stops writing looks lets the look go: the room is handed back to the bulbs' own.
 
 ## 5. The decks, linked
 
@@ -288,15 +353,45 @@ what is loaded but not yet up.
 
 | The DJ does | The room does |
 |---|---|
-| Brings a deck up across a blend | The room splits by air: the incoming deck's colour (its key) and pattern rise on one track as the outgoing's fall on the other, until the room is the new track's |
-| Loads the next track | Its colour appears faintly where its deck will play — a hint of the key to come — and its phrase map is ready before its fader moves |
-| Engages a loop | The pattern locks to the loop's length; each halving of the loop doubles the pattern's speed and lifts the brightness — the loop is played as a build |
-| Lets the loop go | The hit, on the beat it is released on |
-| Kills the bass on the deck on air | The room falls to the breakdown: dark, one slow beam |
-| Brings the bass back | The drop: the hit and the full show |
-| Sweeps the filter | Brightness and saturation follow it: a high-pass climbing is the room whitening |
-| Fires a hot cue | An accent on that deck's side |
-| Stops a deck on air | Its side of the room goes dark |
+| Brings a deck up across a blend | The incoming deck's colour (its key) rises on its side with its air, a tenth at a time, over the outgoing track's show; when the incoming deck is the one on air, the room is the new track's |
+| Loads the next track | Its colour appears faintly (15%) on its deck's side — a hint of the key to come — until the deck plays |
+| Engages a loop | A beam turns once a loop, so each halving of the loop doubles its speed, and each halving lifts the brightness a step (0.45 at 16 beats to full at under a beat) — the loop is played as a build |
+| Lets the loop go | The hit, on the sixteenth it is released on, and the track's own show from where it is |
+| Kills the bass on the deck on air | The room falls to the breakdown: a library breakdown script, faded in over a beat, and what the track had scheduled let go |
+| Brings the bass back | The drop: the hit, and the track's own show from where it is |
+| Sweeps the filter | The room is trimmed: a low-pass takes up to 80% of the brightness away, a high-pass draws every light up to 85% of the way to white at its own brightness |
+| Fires a hot cue | A white accent on that deck's side, half a beat falling to dark |
+| Stops a deck on air | The room follows the deck on air now at once, or, none left playing, is handed back |
+
+A deck's **side** is one of the room's tracks: decks 1 and 3 the first by name, decks 2 and 4 the
+second, as the crossfader puts them left and right. A room of one track has no sides, and each
+deck's side is the whole room.
+
+**What rides on the track's show.** The track's arrangement stays the timeline's cues; what the
+hands add rides on them (`effector_bridge::show::overlay`), so a fader never ends a section:
+
+- an **overlay** is a script added over whatever cue plays, in a named **slot** — `blend`,
+  `cue<deck>`, `hint<deck>` — the newest in a slot the one shown, so a fader moved again replaces
+  its overlay rather than piling on it; one with no script clears its slot;
+- the **trim** is the filter's hand on the whole room, its brightness and how far towards white,
+  from an instant until the next.
+
+Both are kept in the world with the timeline and drawn by the owning agent like everything else.
+Neither keeps a show alive nor shows over a room handed back, and a stop clears both.
+
+**How the hands reach the lights.** `zenj` looks at the deck reader's snapshot and the mixer
+every 10 ms (`zenj::lights::watch`) and says each change as a **reaction** at the next sixteenth
+on the deck's grid (`zenj::lights::react`): `bass_out`, `bass_in`, `loop {beats}`, `loop_out`,
+`filter {amount}`, `hot_cue`, `blend {air, key}`, `hint {loaded, key}`. While a world's lights
+follow the music, its leaseholder keeps an ask open on the bus's `dj/react`
+(`npcd::authority::light_react`); `zenj` holds it — up to ten seconds — until a reaction comes,
+and answers with every reaction waiting and the music's feed as it stands then. npcd lights the
+feed's track first when it is new, so a reaction always lands on the track on air now, then
+changes the world's show by each reaction (`effector_bridge::show::react`) and sends it to the
+owning agent. One hop of the bus each way: the reaction is in the lights within the sixteenth it is
+placed on. A reaction the lights did not take within two seconds of its instant is let go, so
+lights that stop following are never sent a stale hit when they follow again. With no show
+playing — the music not lit — the hands light nothing.
 
 The tempo, the loops and the loaded tracks change the beat clock and the phrase map the planner
 works from (§6.1), so the phrase layer re-plans from the new state at once; a mixer move is a
@@ -357,7 +452,8 @@ with the plan.
 
 A show is written in the show's dialect (`effector_bridge::show::score`): a phrase a line — its
 length, a colon, and layers joined by `+` (`beam`, `counter`, `tide`, `call`, `spectrum`,
-`strobe`, `wash`, `black`, `hit`, `handback`), each with its brightness, kick and track. It is
+`strobe`, `wash`, `black`, `hit`, `handback`, and `white <kelvin>`, the bulb's own white the looks
+are drawn with), each with its brightness, kick and track. It is
 compact enough to write in one go and carries no geometry: the house knows where every light
 stands (the mind's `house/<room>/room.json`, read by `npcd::house::rooms`), so a score says only
 what happens. A show changes without a deploy: the score travels in the request.
@@ -448,15 +544,24 @@ and every library script is rendered on the real room's plan and held to the bul
 ## 7. Modules
 
 ```
-zenj/src/lights/          the music's feed only: zenj drives no bulb (§2)
+zenj/src/lights/          the music's feed and the hands: zenj drives no bulb (§2)
   feed.rs                 the deck on air or the room's mood, answered on `dj/song` (built)
-  mixer.rs                the mixer state: each deck's air, its loop, what is loaded (§6.6)
-  react.rs                a control's reaction, sent as an ask on the next sixteenth
+  react.rs                the decks and the mixer read for the lights, each change a
+                          reaction on the next sixteenth (§6.6, built)
+  reactions.rs            the reactions waiting, taken by the ask held open on `dj/react` (built)
+  watch.rs                the decks and the mixer looked at every 10 ms (built)
+zenj/src/mixer.rs         the mixer state: each knob where the hands left it, each deck's air (built)
 zenj/src/room/listen.rs   live music's mood as heard (built)
 
-npcd/src/house/looks/     looks: the table, time of day, the sun — each drawn as a timeline
+npcd/src/house/looks/     looks: the table, time of day, the sun — each drawn as a timeline (built)
   table.rs                house/looks.yaml, refused whole for one fault
-  sun.rs                  the sun's elevation from latitude, longitude, clock
+  sun.rs                  the sun's elevation from latitude, longitude, clock; the next sunset
+  target.rs               one light's white and brightness, and when a change is worth sending
+  roles.rs                what a look's role names in the room's plan
+  glare.rs                a beam across the screen
+  day.rs                  the day's fill
+  draw.rs                 the mode's look at the hour, drawn on the room, as a score
+npcd/src/authority/looks.rs the look kept on the timeline, never over a show; lights_day (built)
 
 npcd/src/house/           the mode publishes its look; its light steps go
 npcd/src/engine/terminal/ Kind::Decks; lights_follow, lights_day, lights_offset
@@ -464,13 +569,15 @@ npcd/src/sim/terminals.rs the link, kept with the world
 effector-bridge           the wire's signing (built), pulse
   show/                   the show (built): score (the dialect), library (+ catalog), palette,
                           pattern/, render, transition, timeline (the show as data),
+                          overlay (what rides on it), react (the hands as changes of it),
                           conductor (a timeline rendered), arrange (DJ map, mood, feed),
                           stage (the live show on the owning agent), player, plan, light, colour
 agent/src/lights.rs       `POST /v1/lights`, sticky on `lights/<world>`: the owner's claim,
                           held while the show lives, handed back on a stop (built)
 npcd/src/sim/terminals.rs the show: timeline, version, before-reading, mood, following (built)
 npcd/src/authority/       light_show.rs: the show's verbs, the world's timeline kept and sent
-                          to the owner, following the music (built)
+                          to the owner, following the music (built); light_react.rs: the ask
+                          held open on `dj/react` and each reaction lit (§6.6, built)
 npcd/src/house/rooms.rs   the mind's room plans read for their lights (built)
 battle-mind house/        front-room/room.json (built), looks.yaml
 ```
@@ -485,7 +592,9 @@ tested without a socket.
 - **Spot 4's bulb** drops answers more than the rest; its Wi-Fi is the weakest in the room.
 - **The kitchen and entrance spots** are plain bulbs until they are swapped for WiZ bulbs; each is
   driven from the moment the plan names its bulb (§4.3).
-- **The house's place** (`house/looks.yaml` `place`) is written into the mind.
+- **The house's looks** (`house/looks.yaml`: `place`, `night_at`, `faces`, `screen` and the three
+  written looks, §4.1) are written into the mind, and the light steps taken out of
+  `house/moon.yaml` — its table is refused while it still has them.
 - **A microphone** on the machine at the decks, for the room's sound (§6.7): which device it is
   goes in `zenj.yaml` `audio.room`.
 - **Measured, not trusted:** the bulb's own lag (§6.8, by eye) and `pulse` on these bulbs.

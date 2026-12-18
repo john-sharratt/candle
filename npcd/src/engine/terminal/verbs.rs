@@ -184,7 +184,8 @@ mod tests {
                 "lights_song",
                 "lights_mood",
                 "lights_follow",
-                "lights_library"
+                "lights_library",
+                "lights_day"
             ]
         );
         let on = lit.iter().find(|v| v.name == "wiz_on").unwrap();

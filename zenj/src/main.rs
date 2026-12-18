@@ -84,6 +84,8 @@ use zenj::library::sync::{analyse, build, file_crates, Person};
 use zenj::library::{spotify_crates, tags, Library};
 use zenj::lights::decks::view;
 use zenj::lights::feed::feed;
+use zenj::lights::reactions::Reactions;
+use zenj::lights::watch::watch_hands;
 use zenj::link::{self, LinkView};
 use zenj::live::Live;
 use zenj::midi::{ports, service, Map, Message, Out, Reading, Sink};
@@ -1779,6 +1781,16 @@ async fn serve(
     browser_vt: Option<BrowserVtables>,
     chains: Vec<DeckChains>,
 ) -> anyhow::Result<()> {
+    // What the DJ's hands do, for the house's lights: the decks and the
+    // mixer watched every 10 ms, each change waiting for the lights to take
+    // it over the bus (`docs/house_lights.md` §6.6).
+    let reactions = Arc::new(Reactions::default());
+    tokio::spawn(watch_hands(
+        snapshot.clone(),
+        mixer.clone(),
+        known.clone(),
+        reactions.clone(),
+    ));
     // What plays, as the house's lights and the decks' terminal ask for it
     // over the bus: the music's feed — the track on air as the decks know
     // it, or the room's music as it is heard — and the decks' view beside it.
@@ -1952,7 +1964,7 @@ async fn serve(
     match fs::read_to_string(&config.zen.key_file) {
         Ok(key) => {
             let bus = Bus::at(&config.zen.gateway, &config.zen.host, key.trim());
-            tokio::spawn(bus.serve(rekordbox.clone(), stereo, music));
+            tokio::spawn(bus.serve(rekordbox.clone(), stereo, music, reactions));
         }
         Err(e) => {
             events.push(

@@ -185,7 +185,7 @@ pub fn library() -> String {
     format!("The library's {} scripts:\n{}", ALL.len(), lines.join("\n"))
 }
 
-fn unix_ms() -> f64 {
+pub(super) fn unix_ms() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64() * 1_000.0)
@@ -241,21 +241,35 @@ pub fn light_mood(
     Ok(true)
 }
 
-/// Hand the room back from `now` by `t`.
-pub fn hand_back(show: &mut LightShow, now: f64, t: Transition) -> Result<(), String> {
+/// Hand the room back from `now` by `t`: to the house's look when one is in
+/// force (`docs/house_lights.md` §4.6), drawn on `lights`, else to what every
+/// bulb showed before the show.
+pub fn hand_back(
+    show: &mut LightShow,
+    now: f64,
+    t: Transition,
+    lights: &[Light],
+) -> Result<(), String> {
+    let look = show.look.clone();
     let Some(p) = show.playing.as_mut() else {
         return Err("No show is playing.".into());
     };
-    p.timeline.stop(now, t);
+    match look {
+        Some(look) => {
+            p.timeline.clear_from(now);
+            p.timeline.ask(now, &look.ask(t), lights)?;
+        }
+        None => p.timeline.stop(now, t),
+    }
     p.mood = None;
     p.song = None;
     Ok(())
 }
 
 /// The house's lights as a show plays them.
-struct Lit {
+pub(super) struct Lit {
     /// Each light the house can reach, placed in its room at its address.
-    lights: Vec<Placed>,
+    pub(super) lights: Vec<Placed>,
     /// What the house holds for its bulbs: the key changes are signed with.
     creds: Map<String, Value>,
     /// The lights the rooms place that the house cannot reach.
@@ -263,7 +277,7 @@ struct Lit {
 }
 
 impl Lit {
-    fn lights(&self) -> Vec<Light> {
+    pub(super) fn lights(&self) -> Vec<Light> {
         self.lights.iter().map(|p| p.light.clone()).collect()
     }
 
@@ -283,7 +297,7 @@ impl Runtime {
     /// The house's lights, each placed in its room and at its bulb's address,
     /// with what the house holds for them — and the lights the rooms place
     /// that the house cannot reach.
-    fn placed(&self, hosted: &Hosted) -> Result<Lit, String> {
+    pub(super) fn placed(&self, hosted: &Hosted) -> Result<Lit, String> {
         let mind = self
             .mind_files()
             .ok_or("The house's rooms cannot be read: there is no mind.")?;
@@ -340,7 +354,7 @@ impl Runtime {
     /// The change is tried on a copy first, so one that changes nothing never
     /// touches the world, then made under the world's lock on the show as it
     /// stands then, so a change made meanwhile is never written over.
-    async fn change_show(
+    pub(super) async fn change_show(
         &self,
         hosted: &Hosted,
         unchanged: &str,
@@ -494,8 +508,10 @@ impl Runtime {
         if hosted.sim(|s| s.lights.playing.is_none()) {
             return (true, "No show is playing.".into());
         }
-        self.change_show(hosted, "", |s, now, _| hand_back(s, now, t).map(|_| true))
-            .await
+        self.change_show(hosted, "", |s, now, lights| {
+            hand_back(s, now, t, lights).map(|_| true)
+        })
+        .await
     }
 
     /// Keep world `hosted`'s show: forget what the room can no longer see,
@@ -507,10 +523,7 @@ impl Runtime {
         // steady is no change to the world.
         let Some((passed, ran_out)) = hosted.sim(|s| {
             let p = s.lights.playing.as_ref()?;
-            Some((
-                p.timeline.current(now).is_some_and(|i| i >= 2),
-                p.timeline.done(now),
-            ))
+            Some((p.timeline.stale(now), p.timeline.done(now)))
         }) else {
             return;
         };
@@ -607,6 +620,7 @@ pub async fn keep(rt: Arc<Runtime>, member: Arc<AppMember>) {
             if hosted.sim(|s| s.lights.following) {
                 rt.follow_music(&hosted, &member).await;
             }
+            rt.keep_look(&hosted).await;
             rt.keep_show(&hosted).await;
         }
     }
@@ -615,6 +629,7 @@ pub async fn keep(rt: Arc<Runtime>, member: Arc<AppMember>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sim::light_show::LookOn;
     use effector_bridge::show::arrange::SectionMap;
     use std::collections::BTreeMap;
 
@@ -651,7 +666,7 @@ mod tests {
         assert!(!once.repeat);
         assert_eq!(
             play_ask(&args(json!({"score": "4 bars: sparkle"}))).unwrap_err(),
-            "The score is wrong: line 1: `sparkle` is no layer: wash, beam, counter, tide, call, spectrum, strobe, black, hit or handback"
+            "The score is wrong: line 1: `sparkle` is no layer: wash, beam, counter, tide, call, spectrum, strobe, black, hit, handback or white"
         );
         assert!(play_ask(&args(json!({"script": "nope"})))
             .unwrap_err()
@@ -795,7 +810,7 @@ mod tests {
     fn a_stop_hands_the_room_back() {
         let mut s = LightShow::default();
         assert_eq!(
-            hand_back(&mut s, 0.0, Transition::Cut),
+            hand_back(&mut s, 0.0, Transition::Cut, &room()),
             Err("No show is playing.".into())
         );
         light_mood(
@@ -810,9 +825,41 @@ mod tests {
             &room(),
         )
         .unwrap();
-        hand_back(&mut s, 1_000.0, Transition::Cut).unwrap();
+        hand_back(&mut s, 1_000.0, Transition::Cut, &room()).unwrap();
         let p = s.playing.as_ref().unwrap();
         assert_eq!(p.mood, None);
         assert!(p.timeline.done(1_000.0));
+    }
+
+    /// **With a look in force, a stop hands the room back to the look**,
+    /// faded by the stop's transition and held, never to the before-reading.
+    #[test]
+    fn a_stop_hands_the_room_back_to_the_look() {
+        let mut s = LightShow {
+            look: Some(LookOn {
+                name: "evening".into(),
+                mode: None,
+                score: "tempo 60\n4 beats: white 2700 @0.4 on wiz_0".into(),
+                targets: BTreeMap::new(),
+            }),
+            ..LightShow::default()
+        };
+        light_mood(
+            &mut s,
+            Mood {
+                bpm: None,
+                energy: 0.5,
+                genre: None,
+                key: None,
+            },
+            0.0,
+            &room(),
+        )
+        .unwrap();
+        hand_back(&mut s, 1_000.0, Transition::Fade(4.0), &room()).unwrap();
+        let t = &s.playing.as_ref().unwrap().timeline;
+        assert_eq!(t.playing(60_000.0), Some("look: evening"));
+        assert!(!t.done(60_000.0), "held");
+        assert_eq!(t.cues().last().unwrap().transition, Transition::Fade(4.0));
     }
 }

@@ -11,6 +11,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::light::Light;
+use super::overlay::{add, showing_by, trim_at, Overlay, Trim};
 use super::render::{steps, Cell, Step, STEP};
 use super::score::{parse, Score};
 use super::timeline::{Cue, Timeline};
@@ -82,11 +83,38 @@ impl Drawings {
     /// Forget every drawing `timeline` does not use.
     fn keep_only(&mut self, timeline: &Timeline) {
         self.by_score.retain(|score, _| {
-            timeline
+            let in_cues = timeline
                 .cues()
                 .iter()
-                .any(|c| c.piece.as_ref().is_some_and(|p| &p.score == score))
+                .any(|c| c.piece.as_ref().is_some_and(|p| &p.score == score));
+            let in_overlays = timeline
+                .overlays()
+                .iter()
+                .any(|o| o.piece.as_ref().is_some_and(|p| &p.score == score));
+            in_cues || in_overlays
         });
+    }
+}
+
+/// An overlay drawn on the room.
+#[derive(Debug, Clone)]
+struct DrawnOverlay {
+    overlay: Overlay,
+    /// `None` for one that clears its slot.
+    script: Option<Arc<Script>>,
+}
+
+impl DrawnOverlay {
+    /// Its cells at `t`, and the step a keyed moment there belongs to;
+    /// `None` when it shows nothing then.
+    fn cells(&self, t: f64) -> Option<(Vec<Cell>, Option<usize>)> {
+        let s = self.script.as_ref()?;
+        if !self.overlay.shows(t) {
+            return None;
+        }
+        let k = (((t - self.overlay.start).max(0.0) / s.ms_a_beat()) / STEP).floor() as usize;
+        let step = &s.steps[k % s.steps.len()];
+        Some((step.cells.clone(), step.key.then_some(k)))
     }
 }
 
@@ -129,6 +157,8 @@ pub struct Shown {
 pub struct Conductor {
     lights: usize,
     cues: Vec<Drawn>,
+    overlays: Vec<DrawnOverlay>,
+    trims: Vec<Trim>,
 }
 
 impl Conductor {
@@ -153,10 +183,26 @@ impl Conductor {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
+        let overlays = timeline
+            .overlays()
+            .iter()
+            .map(|o| {
+                let script = match &o.piece {
+                    Some(p) => Some(drawings.get(&p.name, &p.score, lights)?),
+                    None => None,
+                };
+                Ok(DrawnOverlay {
+                    overlay: o.clone(),
+                    script,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         drawings.keep_only(timeline);
         Ok(Conductor {
             lights: lights.len(),
             cues,
+            overlays,
+            trims: timeline.trims().to_vec(),
         })
     }
 
@@ -174,17 +220,38 @@ impl Conductor {
             None => vec![Cell::Back; self.lights],
         };
         let into = (t - drawn.cue.start) / drawn.cue.ms_a_beat(before.map(|b| &b.cue));
-        let cells = old
+        let mut cells: Vec<Cell> = old
             .into_iter()
             .zip(new)
             .map(|(o, n)| drawn.cue.transition.blend(o, n, into))
             .collect();
         let mark = drawn.cue.start.to_bits();
-        let key = if drawn.cue.transition.key(into) {
+        let mut key = if drawn.cue.transition.key(into) {
             Some((mark, usize::MAX))
         } else {
             step.map(|k| (mark, k))
         };
+        // What rides on the cue: shown only while a script plays, never over
+        // a room handed back.
+        if drawn.script.is_some() && drawn.cue.end().is_none_or(|e| t < e) {
+            for d in showing_by(&self.overlays, t, |d| &d.overlay) {
+                let Some((over, k)) = d.cells(t) else {
+                    continue;
+                };
+                for (c, x) in cells.iter_mut().zip(over) {
+                    *c = add(*c, x);
+                }
+                if key.is_none() {
+                    key = k.map(|k| (d.overlay.start.to_bits(), k));
+                }
+            }
+            let trim = trim_at(&self.trims, t);
+            if !trim.is_none() {
+                for c in &mut cells {
+                    *c = trim.apply_cell(*c);
+                }
+            }
+        }
         Some(Shown { cells, key })
     }
 }
@@ -195,6 +262,7 @@ mod tests {
     use crate::show::arrange::Planned;
     use crate::show::colour::Glow;
     use crate::show::light::tests::square;
+    use crate::show::timeline::Piece;
     use crate::show::transition::Transition;
 
     const RED: Cell = Cell::Glow(Glow([1.0, 0.0, 0.0]));
@@ -278,6 +346,31 @@ mod tests {
         assert!(flash.key.is_some());
         assert_eq!(at(&c, 3_200.0), RED);
         assert!(c.frame(3_200.0).unwrap().key.is_none());
+    }
+
+    /// **An overlay rides on the playing script and the trim on both; with
+    /// the script run out the room is handed back, overlay and all.**
+    #[test]
+    fn overlays_ride_only_on_a_script() {
+        let sq = square();
+        let mut t = Timeline::default();
+        let once = Planned {
+            repeat: false,
+            ..ask("red", "1 bar: wash #800000", When::Now, Transition::Cut)
+        };
+        t.ask(0.0, &once, &sq).unwrap();
+        let blue = Piece::of("blue", "tempo 120\n1 bar: wash #000080", &sq).unwrap();
+        t.overlay(0.0, 500.0, "blend", Some(blue), true);
+        t.trim(0.0, 1_000.0, 0.5, 0.0);
+        let c = drawn(&t);
+        let half = 128.0 / 255.0;
+        assert_eq!(at(&c, 100.0), Cell::Glow(Glow([half, 0.0, 0.0])));
+        assert_eq!(at(&c, 600.0), Cell::Glow(Glow([half, 0.0, half])));
+        assert_eq!(
+            at(&c, 1_100.0),
+            Cell::Glow(Glow([half / 2.0, 0.0, half / 2.0]))
+        );
+        assert_eq!(at(&c, 2_000.0), Cell::Back, "the script ran out");
     }
 
     /// **A stop fades the room back over its beats.**

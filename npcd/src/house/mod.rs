@@ -10,8 +10,10 @@
 //! | [`acts`] | the act |
 //! | [`switch`] | a switch carried out: the decks over the bus, each device through its bridge |
 //! | [`rooms`] | `house/<room>/room.json`: each room's lights, placed, for a light show |
+//! | [`looks`] | `house/looks.yaml`: the lights' look for each mode and time of day |
 
 pub mod acts;
+pub mod looks;
 pub mod mode;
 pub mod rooms;
 pub mod switch;

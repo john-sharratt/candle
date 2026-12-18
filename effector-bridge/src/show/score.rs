@@ -34,6 +34,7 @@
 //! | `black` | nothing |
 //! | `hit` | every light full white, sent at once and again |
 //! | `handback` | every light back to what it showed before the show, in turn round the room |
+//! | `white <kelvin>` | every light white at that temperature, 2200 to 6500, from the bulb's own white; at `@0` the bulb is switched off — what the house's looks are drawn with |
 //!
 //! **Every layer also takes** `@L` — its brightness, 0 to 1, or `@A>B` rising
 //! or falling across the phrase — `kick K`, full on each beat's first
@@ -114,7 +115,16 @@ pub enum Kind {
     Black,
     Hit,
     Handback,
+    /// The bulb's own white at a temperature.
+    White {
+        kelvin: f64,
+    },
 }
+
+/// The warmest white a bulb's own white makes.
+pub const WARMEST: f64 = 2200.0;
+/// The coolest white a bulb's own white makes.
+pub const COOLEST: f64 = 6500.0;
 
 /// One layer of a phrase.
 #[derive(Debug, Clone, PartialEq)]
@@ -197,6 +207,18 @@ fn layer(text: &str) -> Result<Layer, String> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let Some((&name, rest)) = words.split_first() else {
         return Err("a `+` with no layer after it".into());
+    };
+    let (kelvin, rest) = match (name, rest.split_first()) {
+        ("white", Some((&k, after))) => {
+            let kelvin = number(k)
+                .filter(|k| (WARMEST..=COOLEST).contains(k))
+                .ok_or_else(|| {
+                    format!("`white {k}` is no white: kelvin from {WARMEST} to {COOLEST}")
+                })?;
+            (Some(kelvin), after)
+        }
+        ("white", None) => return Err("`white` names no temperature: `white 2700`".into()),
+        _ => (None, rest),
     };
     let mut l = Layer {
         kind: Kind::Black,
@@ -307,9 +329,12 @@ fn layer(text: &str) -> Result<Layer, String> {
                 every: positive("every", 1.0)?,
             }
         }
-        "spectrum" | "black" | "hit" | "handback" if !colours.is_empty() => {
+        "spectrum" | "black" | "hit" | "handback" | "white" if !colours.is_empty() => {
             return Err(format!("`{name}` takes no colour"))
         }
+        "white" => Kind::White {
+            kelvin: kelvin.unwrap_or(WARMEST),
+        },
         "spectrum" => Kind::Spectrum {
             turn: positive("turn", 4.0)?,
         },
@@ -327,7 +352,7 @@ fn layer(text: &str) -> Result<Layer, String> {
         other => {
             return Err(format!(
                 "`{other}` is no layer: wash, beam, counter, tide, call, spectrum, strobe, \
-                 black, hit or handback"
+                 black, hit, handback or white"
             ))
         }
     };
@@ -481,6 +506,10 @@ mod tests {
             Kind::Strobe { every: 0.25 }
         );
         assert_eq!(parse("1 bar: handback").unwrap().tempo, TEMPO);
+        let white = &parse("4 beats: white 2700 @.35 on wiz_1").unwrap().phrases[0].layers[0];
+        assert_eq!(white.kind, Kind::White { kelvin: 2700.0 });
+        assert_eq!(white.level, Across::steady(0.35));
+        assert_eq!(white.on.as_deref(), Some("wiz_1"));
     }
 
     /// **A fault refuses the score, naming its line and what was wrong.**
@@ -490,7 +519,19 @@ mod tests {
         assert_eq!(
             fault("4 bars: wash red\n2 bars: sparkle red"),
             "line 2: `sparkle` is no layer: wash, beam, counter, tide, call, spectrum, strobe, \
-             black, hit or handback"
+             black, hit, handback or white"
+        );
+        assert_eq!(
+            fault("1 bar: white"),
+            "line 1: `white` names no temperature: `white 2700`"
+        );
+        assert_eq!(
+            fault("1 bar: white 1800"),
+            "line 1: `white 1800` is no white: kelvin from 2200 to 6500"
+        );
+        assert_eq!(
+            fault("1 bar: white 2700 red"),
+            "line 1: `white` takes no colour"
         );
         assert_eq!(fault("4 bars: beam"), "line 1: `beam` names no colour");
         assert_eq!(

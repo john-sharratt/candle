@@ -3,7 +3,7 @@
 //! room — what a light show is drawn on.
 
 use effector_bridge::show::light::Light;
-use effector_bridge::show::plan::lights;
+use effector_bridge::show::plan::{lights, room, Room};
 
 use crate::mind::files::MindFiles;
 
@@ -23,6 +23,27 @@ pub fn room_lights(mind: &MindFiles) -> Result<Vec<Light>, String> {
         let path = format!("{HOUSE}/{room}/{PLAN}");
         if let Some(text) = mind.read(&path) {
             all.extend(lights(&path, &text)?);
+        }
+    }
+    Ok(all)
+}
+
+/// Every room the mind draws, as one: every lit spot with its aim, every
+/// spot with no bulb (named `room/spot`) and every item's footprint; refused
+/// at the first plan that is wrong, naming it.
+pub fn house_room(mind: &MindFiles) -> Result<Room, String> {
+    let mut all = Room::default();
+    for entry in mind.list(HOUSE) {
+        let Some(name) = entry.strip_suffix('/') else {
+            continue;
+        };
+        let path = format!("{HOUSE}/{name}/{PLAN}");
+        if let Some(text) = mind.read(&path) {
+            let r = room(&path, &text)?;
+            all.fixtures.extend(r.fixtures);
+            all.unlit
+                .extend(r.unlit.into_iter().map(|s| format!("{name}/{s}")));
+            all.items.extend(r.items);
         }
     }
     Ok(all)
@@ -55,7 +76,13 @@ mod tests {
         let l = room_lights(&mind).unwrap();
         let names: Vec<&str> = l.iter().map(|x| x.name.as_str()).collect();
         assert_eq!(names, ["wiz_000001", "wiz_000002"]);
+        let whole = house_room(&mind).unwrap();
+        assert_eq!(whole.fixtures.len(), 2);
+        assert_eq!(whole.unlit, ["front-room/3"]);
         std::fs::write(house.join("garage").join(PLAN), "{").unwrap();
+        assert!(house_room(&mind)
+            .unwrap_err()
+            .starts_with("house/garage/room.json: "));
         assert!(room_lights(&mind)
             .unwrap_err()
             .starts_with("house/garage/room.json: "));

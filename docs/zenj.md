@@ -1022,7 +1022,11 @@ to say **what plays**, on the gateway's bus (`dj/song`, `zenj/src/lights/feed.rs
 
 While the world's lights follow the music (`lights_follow`), npcd asks every two seconds and lights
 a track that is new or moved on its grid — a loop, a jump, the tempo pushed — and a mood that
-moved. Everything below about the bulbs themselves — their rate, their signing, the room's plan —
+moved. ZenJ also says **what the hands do** (`dj/react`, `zenj/src/lights/react.rs`): the decks
+and the mixer looked at every 10 ms, and each bass kill and return, loop, release, filter move,
+hot cue, blend and track loaded said as a reaction on the next sixteenth, answered to an ask npcd
+holds open so it reaches the lights within that sixteenth (`docs/house_lights.md` §6.6).
+Everything below about the bulbs themselves — their rate, their signing, the room's plan —
 is `docs/house_lights.md`'s; ZenJ holds no key and opens no socket to a bulb.
 
 The party room has about twenty adjustable spotlights on a ceiling track: E27 sockets, A60 globes

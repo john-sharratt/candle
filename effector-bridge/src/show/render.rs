@@ -3,9 +3,9 @@
 //! patterns ([`super::pattern`]) and added where they cross. Pure: the score
 //! and the lights in, the frames out.
 
-use crate::proto::wiz::Pilot;
+use crate::proto::wiz::{Pilot, DIM_FLOOR};
 
-use super::colour::Glow;
+use super::colour::{Glow, FAINTEST};
 use super::light::Light;
 use super::pattern::call::call;
 use super::pattern::counter::counter;
@@ -29,20 +29,87 @@ pub struct Frame {
     pub lights: Vec<Option<Pilot>>,
 }
 
-/// What a light shows on one sixteenth: a glow, or the light handed back to
-/// what it showed before the show.
+/// What a light shows on one sixteenth: a glow, the bulb's own white at a
+/// temperature and a brightness, or the light handed back to what it showed
+/// before the show.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Cell {
     Glow(Glow),
+    White { kelvin: f64, level: f64 },
     Back,
 }
 
 impl Cell {
-    /// What a bulb is told for it; `None` for a light handed back.
+    /// What a bulb is told for it; `None` for a light handed back. A white
+    /// too faint to show is the bulb switched off: a look leaves a light
+    /// off, where a show leaves it black and on for its next flash.
     pub fn pilot(self) -> Option<Pilot> {
         match self {
             Cell::Glow(g) => Some(g.pilot()),
+            Cell::White { level, .. } if level < FAINTEST => Some(Pilot::Off),
+            Cell::White { kelvin, level } => Some(Pilot::White {
+                kelvin: kelvin.round() as u16,
+                dimming: ((level.min(1.0) * 100.0).round() as u8).max(DIM_FLOOR),
+            }),
             Cell::Back => None,
+        }
+    }
+
+    /// It as a glow, for blending with a colour: a white as the colour of
+    /// its temperature, a light handed back as dark.
+    pub fn glow(self) -> Glow {
+        match self {
+            Cell::Glow(g) => g,
+            Cell::White { kelvin, level } => Glow::kelvin(kelvin).times(level),
+            Cell::Back => Glow::DARK,
+        }
+    }
+
+    /// It at `k` of its brightness; a light handed back stays handed back.
+    pub fn times(self, k: f64) -> Cell {
+        match self {
+            Cell::Glow(g) => Cell::Glow(g.times(k)),
+            Cell::White { kelvin, level } => Cell::White {
+                kelvin,
+                level: level * k,
+            },
+            Cell::Back => Cell::Back,
+        }
+    }
+
+    /// It and `other` together, as two layers that cross: whites add to a
+    /// white whose temperature leans to the brighter, a white over nothing is
+    /// itself, and a white meeting a colour is blended as the colour of its
+    /// temperature.
+    pub fn plus(self, other: Cell) -> Cell {
+        match (self, other) {
+            (Cell::Back, _) | (_, Cell::Back) => Cell::Back,
+            (Cell::Glow(a), Cell::Glow(b)) => Cell::Glow(a.plus(b)),
+            (w @ Cell::White { .. }, Cell::Glow(g)) | (Cell::Glow(g), w @ Cell::White { .. })
+                if g.level() <= 0.0 =>
+            {
+                w
+            }
+            (
+                Cell::White {
+                    kelvin: ka,
+                    level: la,
+                },
+                Cell::White {
+                    kelvin: kb,
+                    level: lb,
+                },
+            ) => {
+                let kelvin = match la + lb {
+                    sum if sum > 0.0 => (ka * la + kb * lb) / sum,
+                    _ => kb,
+                };
+                Cell::White {
+                    kelvin,
+                    level: (la + lb).min(1.0),
+                }
+            }
+            (a, b) => Cell::Glow(a.glow().plus(b.glow())),
         }
     }
 }
@@ -93,6 +160,15 @@ fn draw(layer: &Layer, lights: &[Light], b: f64, len: f64) -> Vec<Cell> {
     };
     let colour = layer.colour.from.toward(layer.colour.to, t);
     let n = lights.len();
+    if let Kind::White { kelvin } = layer.kind {
+        return vec![
+            Cell::White {
+                kelvin,
+                level: level * kick,
+            };
+            n
+        ];
+    }
     let glows: Vec<Glow> = match &layer.kind {
         Kind::Wash => vec![colour; n],
         Kind::Beam {
@@ -130,7 +206,7 @@ fn draw(layer: &Layer, lights: &[Light], b: f64, len: f64) -> Vec<Cell> {
             let on = ((b / every).floor() as u64).is_multiple_of(2);
             vec![if on { colour } else { Glow::DARK }; n]
         }
-        Kind::Black => vec![Glow::DARK; n],
+        Kind::Black | Kind::White { .. } => vec![Glow::DARK; n],
         Kind::Hit => vec![Glow::WHITE; n],
         Kind::Handback => {
             let back = (t * n as f64).floor() as usize;
@@ -237,10 +313,7 @@ pub fn steps(score: &Score, lights: &[Light]) -> Result<Vec<Step>, String> {
                 if !reaches(layer, &lights[i]) {
                     continue;
                 }
-                cells[i] = match (cells[i], c) {
-                    (Cell::Back, _) | (_, Cell::Back) => Cell::Back,
-                    (Cell::Glow(a), Cell::Glow(g)) => Cell::Glow(a.plus(g)),
-                };
+                cells[i] = cells[i].plus(c);
             }
         }
         out.push(Step { key, cells });
@@ -354,6 +427,74 @@ mod tests {
         assert_eq!(f[0].lights, [None, Some(BLACK), Some(BLACK), Some(BLACK)]);
         assert_eq!(f[8].lights, [None, None, None, Some(BLACK)]);
         assert_eq!(f[15].lights, [None; 4]);
+    }
+
+    /// **A look is the bulbs' own white, light by light**: each at its
+    /// temperature and brightness, a light at nothing switched off rather
+    /// than left black.
+    #[test]
+    fn a_look_is_each_bulbs_own_white() {
+        let f = frames(
+            "1 beat: white 2700 @.35 on wiz_000001 + white 4000 @.6 on desk + white 3000 @0 on wiz_000002",
+        );
+        assert_eq!(
+            f[0].lights,
+            [
+                Some(Pilot::White {
+                    kelvin: 2700,
+                    dimming: 35
+                }),
+                Some(Pilot::Off),
+                Some(Pilot::White {
+                    kelvin: 4000,
+                    dimming: 60
+                }),
+                Some(Pilot::White {
+                    kelvin: 4000,
+                    dimming: 60
+                }),
+            ]
+        );
+        assert_eq!(f.len(), 4, "a frame every sixteenth, still");
+    }
+
+    /// **Whites crossing add, the temperature leaning to the brighter; a
+    /// white crossing a colour blends as the colour of its temperature.**
+    #[test]
+    fn whites_add_and_blend_with_colours() {
+        let warm = Cell::White {
+            kelvin: 2700.0,
+            level: 0.25,
+        };
+        let cool = Cell::White {
+            kelvin: 6000.0,
+            level: 0.5,
+        };
+        assert_eq!(
+            warm.plus(cool),
+            Cell::White {
+                kelvin: 4900.0,
+                level: 0.75
+            }
+        );
+        assert_eq!(Cell::Glow(Glow::DARK).plus(warm), warm, "over nothing");
+        let red = Cell::Glow(Glow::hue(0.0).times(0.5));
+        assert_eq!(
+            warm.plus(red),
+            Cell::Glow(
+                Glow::kelvin(2700.0)
+                    .times(0.25)
+                    .plus(Glow::hue(0.0).times(0.5))
+            )
+        );
+        assert_eq!(warm.plus(Cell::Back), Cell::Back);
+        assert_eq!(
+            warm.times(0.5),
+            Cell::White {
+                kelvin: 2700.0,
+                level: 0.125
+            }
+        );
     }
 
     /// **A counter-rotation turns the colour's hue and its complement**, at

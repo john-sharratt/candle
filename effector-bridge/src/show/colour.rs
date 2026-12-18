@@ -53,6 +53,31 @@ impl Glow {
         })
     }
 
+    /// The colour of white light at `kelvin`, made from red, green and blue
+    /// at full: what a white is blended through when it meets a colour.
+    /// Tanner Helland's fit to the black body's colours.
+    pub fn kelvin(kelvin: f64) -> Glow {
+        let t = kelvin.clamp(1_000.0, 40_000.0) / 100.0;
+        let r = if t <= 66.0 {
+            255.0
+        } else {
+            329.698_727_446 * (t - 60.0).powf(-0.133_204_759_2)
+        };
+        let g = if t <= 66.0 {
+            99.470_802_586_1 * t.ln() - 161.119_568_166_1
+        } else {
+            288.122_169_528_3 * (t - 60.0).powf(-0.075_514_849_2)
+        };
+        let b = if t >= 66.0 {
+            255.0
+        } else if t <= 19.0 {
+            0.0
+        } else {
+            138.517_731_223_1 * (t - 10.0).ln() - 305.044_792_730_7
+        };
+        Glow([r, g, b].map(|c| c.clamp(0.0, 255.0) / 255.0))
+    }
+
     /// A colour as a score names it: `#rrggbb`, `hue:<degrees>`, `white` or
     /// `black`.
     pub fn parse(s: &str) -> Result<Glow, String> {
@@ -170,6 +195,16 @@ mod tests {
             colour(255, 0, 0, 10),
             "faint, at the bulb's floor"
         );
+    }
+
+    /// **A white's colour runs from amber to blue-white**, as the black body
+    /// does: warm white is full red with less green and less blue still.
+    #[test]
+    fn a_whites_colour_follows_the_black_body() {
+        assert_eq!(Glow::kelvin(2700.0).pilot(), colour(255, 167, 87, 100));
+        assert_eq!(Glow::kelvin(4000.0).pilot(), colour(255, 206, 166, 100));
+        assert_eq!(Glow::kelvin(6600.0).pilot(), colour(255, 255, 255, 100));
+        assert_eq!(Glow::kelvin(1500.0).pilot(), colour(255, 108, 0, 100));
     }
 
     /// **Too faint to show is black, the bulb left on.**

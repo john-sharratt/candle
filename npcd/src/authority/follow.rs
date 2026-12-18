@@ -9,13 +9,13 @@ use cluster::member::AppMember;
 use tokio::sync::broadcast::error::RecvError;
 
 use super::driver;
-use super::light_show;
 use super::pulse::{self, EVENTS};
 use super::report;
 use super::role::Role;
 use super::terminals;
 use super::told::{self, TOLD};
 use super::zen_task;
+use super::{light_react, light_show};
 use crate::engine::runtime::Runtime;
 
 impl Runtime {
@@ -60,6 +60,9 @@ impl Runtime {
         // music followed while the world says so (`docs/house_lights.md` §2,
         // §6.9).
         handle.spawn(light_show::keep(Arc::clone(self), Arc::clone(&member)));
+        // The DJ's hands at the controller, answered by the lights within a
+        // sixteenth while the world follows the music (§6.6).
+        handle.spawn(light_react::hands(Arc::clone(self), Arc::clone(&member)));
         handle.spawn(driver::run(Arc::clone(self), member));
     }
 

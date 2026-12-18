@@ -25,6 +25,38 @@ pub enum Transition {
 /// A sixteenth, in beats: how long a hit's flash lasts.
 pub const FLASH: f64 = 0.25;
 
+/// `p` of the way from `old` to `new`. Two whites fade in the bulbs' own
+/// white, temperature and brightness both running; a white fades up from or
+/// down to nothing in its own white; anything else fades as colours, a white
+/// as the colour of its temperature.
+fn fade(old: Cell, new: Cell, p: f64) -> Cell {
+    let dark = |c: Cell| matches!(c, Cell::Back) || matches!(c, Cell::Glow(g) if g.level() <= 0.0);
+    match (old, new) {
+        (
+            Cell::White {
+                kelvin: ka,
+                level: la,
+            },
+            Cell::White {
+                kelvin: kb,
+                level: lb,
+            },
+        ) => Cell::White {
+            kelvin: ka + (kb - ka) * p,
+            level: la + (lb - la) * p,
+        },
+        (o, Cell::White { kelvin, level }) if dark(o) => Cell::White {
+            kelvin,
+            level: level * p,
+        },
+        (Cell::White { kelvin, level }, n) if dark(n) => Cell::White {
+            kelvin,
+            level: level * (1.0 - p),
+        },
+        (o, n) => Cell::Glow(o.glow().toward(n.glow(), p)),
+    }
+}
+
 impl Transition {
     /// A transition as an ask writes it: `cut`, `fade 2`, `black 1`, `hit`.
     pub fn parse(s: &str) -> Result<Transition, String> {
@@ -76,18 +108,17 @@ impl Transition {
             return new;
         }
         let p = (into / len).clamp(0.0, 1.0);
-        let glow = |c: Cell| match c {
-            Cell::Glow(g) => g,
-            Cell::Back => Glow::DARK,
-        };
         match self {
             Transition::Cut => new,
             Transition::Hit => Cell::Glow(Glow::WHITE),
-            Transition::Fade(_) => Cell::Glow(glow(old).toward(glow(new), p)),
-            Transition::Black(_) if p < 0.5 => Cell::Glow(glow(old).times(1.0 - 2.0 * p)),
+            Transition::Fade(_) => fade(old, new, p),
+            Transition::Black(_) if p < 0.5 => match old {
+                Cell::Back => Cell::Glow(Glow::DARK),
+                o => o.times(1.0 - 2.0 * p),
+            },
             Transition::Black(_) => match new {
                 Cell::Back => Cell::Glow(Glow::DARK),
-                Cell::Glow(g) => Cell::Glow(g.times(2.0 * p - 1.0)),
+                n => n.times(2.0 * p - 1.0),
             },
         }
     }
@@ -172,6 +203,54 @@ mod tests {
             Cell::Glow(Glow([0.0, 0.0, 0.5]))
         );
         assert_eq!(t.blend(red(), Cell::Back, 1.5), Cell::Glow(Glow::DARK));
+    }
+
+    /// **Two whites fade in the bulbs' own white**, temperature and
+    /// brightness both running; a white rises from nothing and falls to it
+    /// in its own white; a white meeting a colour fades as colours.
+    #[test]
+    fn whites_fade_in_their_own_white() {
+        let warm = Cell::White {
+            kelvin: 2700.0,
+            level: 0.2,
+        };
+        let cool = Cell::White {
+            kelvin: 4700.0,
+            level: 0.6,
+        };
+        let t = Transition::Fade(4.0);
+        assert_eq!(
+            t.blend(warm, cool, 1.0),
+            Cell::White {
+                kelvin: 3200.0,
+                level: 0.3
+            }
+        );
+        assert_eq!(
+            t.blend(Cell::Back, cool, 2.0),
+            Cell::White {
+                kelvin: 4700.0,
+                level: 0.3
+            }
+        );
+        assert_eq!(
+            t.blend(warm, Cell::Glow(Glow::DARK), 2.0),
+            Cell::White {
+                kelvin: 2700.0,
+                level: 0.1
+            }
+        );
+        assert_eq!(
+            t.blend(warm, red(), 2.0),
+            Cell::Glow(Glow::kelvin(2700.0).times(0.2).toward(Glow::hue(0.0), 0.5))
+        );
+        assert_eq!(
+            Transition::Black(2.0).blend(warm, cool, 0.5),
+            Cell::White {
+                kelvin: 2700.0,
+                level: 0.1
+            }
+        );
     }
 
     /// **A hit is a white sixteenth, keyed, then the new look; a cut is the

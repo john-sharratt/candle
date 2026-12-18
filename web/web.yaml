@@ -254,8 +254,11 @@ cluster:
         publish: ["gate/yenbot/result/*", "service/yenbot/*"]
     # ZenJ (docs/zenj.md §5.2): asking Zen for each choice, as itself, on the
     # night's own conversation; answering the house's asks to open or close
-    # rekordbox (docs/house_modes.md §3); and answering the house's lights,
-    # which ask what plays (docs/house_lights.md §6.9). Made once on
+    # rekordbox (docs/house_modes.md §3); taking and releasing the stereo for
+    # the decks (docs/zenj.md §11.1); and answering the house's lights, which
+    # ask what plays (docs/house_lights.md §6.9) and what the DJ's hands do
+    # (§6.6). zenj subscribes to every topic below in one frame and takes a
+    # refusal of any as a fault, so each must be here. Made once on
     # BlackWorld with
     #
     #   target\release\web.exe --new-ops-key web/secrets/zenj.key
@@ -265,8 +268,12 @@ cluster:
       key_file: "secrets/zenj.key"
       routes: [/v1/chat/completions]
       topics:
-        subscribe: ["dj/rekordbox", "dj/song"]
-        publish: ["dj/rekordbox/result/*", "dj/song/result/*"]
+        subscribe: ["dj/rekordbox", "dj/song", "dj/stereo", "dj/react"]
+        publish:
+          - "dj/rekordbox/result/*"
+          - "dj/song/result/*"
+          - "dj/stereo/result/*"
+          - "dj/react/result/*"
   # Battle Cities (docs/battlecities_app.md §4): a push to the game's `main`
   # is deployed at once. GitHub's webhook says so — `POST
   # /gateway/hooks/github`, signed with the secret in this file, which holds

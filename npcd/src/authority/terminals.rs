@@ -469,6 +469,7 @@ impl Runtime {
                         .into(),
                 )
             }
+            (Kind::Lights, "lights_day") => self.lights_day(hosted, act).await,
             (Kind::Lights, tool) if is_show(tool) => self.light_show(hosted, act).await,
             // ── the decks ─────────────────────────────────────────────────
             (Kind::Decks, tool) if terminal::acts::DECKS_ACTS.contains(&tool) => {

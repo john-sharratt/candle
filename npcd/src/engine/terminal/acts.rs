@@ -503,6 +503,30 @@ pub const LIGHTS_LIBRARY: Tool = bare!(
     "The library is written to how the room is lit; reading it is how to choose from it."
 );
 
+pub const LIGHTS_DAY: Tool = Tool {
+    name: "lights_day",
+    at: &[],
+    category: "Lights",
+    plane: Plane::World,
+    availability: Availability::Granted,
+    description: "Say how bright the day is. By day the lights fill the side of the room the \
+                  window does not reach, by how high the sun is; a dull day it cannot see. \
+                  `brighter` lifts the fill until sunset; `normal` lets it follow the sun \
+                  again. Triggered by: \"it's dark today\", \"it's overcast\", \"the sun's \
+                  back out\".",
+    params: &[Param {
+        name: "day",
+        ty: "string",
+        required: true,
+        description: "`brighter` for a dull day, `normal` to follow the sun again.",
+    }],
+    examples: &[Example {
+        situation: "John says it is a grey, rainy afternoon and the room feels dark.",
+        call: r#"{"day":"brighter"}"#,
+        because: "The fill is lifted until the evening look takes over at sunset.",
+    }],
+};
+
 // ── the decks ──────────────────────────────────────────────────────────────
 
 pub const DJ_START: Tool = bare!(
@@ -826,6 +850,7 @@ pub const LIGHTS_ACTS: &[&str] = &[
     "lights_mood",
     "lights_follow",
     "lights_library",
+    "lights_day",
 ];
 
 /// What the decks' terminal offers.
@@ -879,6 +904,7 @@ pub const TERMINAL_ACTS: &[Tool] = &[
     LIGHTS_MOOD,
     LIGHTS_FOLLOW,
     LIGHTS_LIBRARY,
+    LIGHTS_DAY,
     DJ_START,
     DJ_STOP,
     DJ_STATUS,

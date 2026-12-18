@@ -8,10 +8,17 @@
 //! loses no show: the next holder reads it and sends it on to the agent owning
 //! the lights. Nothing here reads a clock: every instant is the caller's.
 
-use effector_bridge::show::arrange::{Mood, SongMap};
+use std::collections::BTreeMap;
+
+use effector_bridge::show::arrange::{Mood, Planned, SongMap};
+use effector_bridge::show::conductor::When;
 use effector_bridge::show::stage::Reading;
 use effector_bridge::show::timeline::Timeline;
+use effector_bridge::show::transition::Transition;
 use serde::{Deserialize, Serialize};
+
+use crate::house::looks::Target;
+use crate::house::Mode;
 
 /// The show playing: what the room does and what it goes back to.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -29,6 +36,41 @@ pub struct Playing {
     pub song: Option<SongMap>,
 }
 
+/// The house's look in force (`docs/house_lights.md` §4): what it is called,
+/// the mode it was drawn for, its score and each light's white in it. A show
+/// that ends hands the room back to it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LookOn {
+    pub name: String,
+    #[serde(default)]
+    pub mode: Option<Mode>,
+    pub score: String,
+    pub targets: BTreeMap<String, Target>,
+}
+
+impl LookOn {
+    /// The look asked from now, handed to by `transition`, held until
+    /// something follows it.
+    pub fn ask(&self, transition: Transition) -> Planned {
+        Planned {
+            name: format!("{LOOK}{}", self.name),
+            score: self.score.clone(),
+            when: When::Now,
+            repeat: true,
+            transition,
+        }
+    }
+}
+
+/// What a look's script is called before its name: what tells a look on the
+/// timeline from a show.
+pub const LOOK: &str = "look: ";
+
+/// Whether the script called `name` is a look.
+pub fn is_look(name: &str) -> bool {
+    name.starts_with(LOOK)
+}
+
 /// The house's lights, as the show has them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LightShow {
@@ -41,6 +83,13 @@ pub struct LightShow {
     /// Whether the lights follow the music.
     #[serde(default)]
     pub following: bool,
+    /// The house's look in force, once one has been drawn.
+    #[serde(default)]
+    pub look: Option<LookOn>,
+    /// Until when the day's fill is lifted for a dull day (Unix ms): the
+    /// next sunset after `lights_day brighter` was said.
+    #[serde(default)]
+    pub brighter_until: Option<u64>,
 }
 
 // Every instant on a timeline is a finite Unix millisecond, and every energy

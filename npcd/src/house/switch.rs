@@ -206,6 +206,11 @@ pub async fn switch(
         lines.push(work(hosted, body, step, agents.clone()).await);
     }
     hosted.with_sim(|s| s.house.set(mode, body, now_ms()));
+    if hosted.sim(|s| s.lights.look.is_some()) {
+        lines.push(
+            "the lights: they take the mode's look in a few seconds, unless a show has them".into(),
+        );
+    }
     tracing::info!(
         world = hosted.id(),
         mode = mode.name(),
