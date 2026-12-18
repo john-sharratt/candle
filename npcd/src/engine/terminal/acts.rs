@@ -527,6 +527,160 @@ pub const LIGHTS_DAY: Tool = Tool {
     }],
 };
 
+pub const LIGHTS_SCHEDULE: Tool = bare!(
+    "lights_schedule",
+    "Lights",
+    "List the lights' schedule: each entry — when it fires, on which days, the look it sets \
+     or the script it plays — with its time today, the look in force now, what comes next, \
+     and whether the house's mode follows the schedule (home and listening do; away, asleep, \
+     watching and a party override it). Triggered by: \"what are the lights doing today\", \
+     \"when do the lights change\".",
+    "John asks when the lights go to the night look.",
+    "Every entry is listed with today's time, so the answer is read off it."
+);
+
+pub const LIGHTS_SCHEDULE_SET: Tool = Tool {
+    name: "lights_schedule_set",
+    at: &[],
+    category: "Lights",
+    plane: Plane::World,
+    availability: Availability::Granted,
+    description: "Add an entry to the lights' schedule, or replace the one with its id. An \
+                  entry fires at a time on its days and sets a look from then on, or plays a \
+                  library script for some minutes before the look comes back. Refused whole, \
+                  saying why, when anything in it is wrong. Triggered by: \"dim the lights \
+                  at nine every night\", \"reading light at eight on weekdays\", \"a light show \
+                  on Friday at sunset\".",
+    params: &[
+        Param {
+            name: "id",
+            ty: "string",
+            required: true,
+            description: "The entry's name, lower case: `evening`, `weekday-reading`. An id \
+                          already in the schedule is replaced.",
+        },
+        Param {
+            name: "at",
+            ty: "string",
+            required: true,
+            description: "When it fires, on the house's clock: `HH:MM`; `sunrise` or `sunset`, \
+                          with `+N` or `-N` minutes (`sunset-30`); or `night`, the house's \
+                          bedtime.",
+        },
+        Param {
+            name: "days",
+            ty: "string",
+            required: false,
+            description: "`every` (the default), `weekdays`, `weekends`, or days by name: \
+                          `mon,wed,fri`.",
+        },
+        Param {
+            name: "look",
+            ty: "string",
+            required: false,
+            description: "The look from then on: `day`, `off`, or one the house's looks write \
+                          (`evening`, `night`, `watching`, …). Give a look or a script.",
+        },
+        Param {
+            name: "script",
+            ty: "string",
+            required: false,
+            description: "A library script to play instead, as `lights_library` lists them.",
+        },
+        Param {
+            name: "minutes",
+            ty: "integer",
+            required: false,
+            description: "How long the script plays, 1 to 480; the look in force comes back \
+                          after.",
+        },
+    ],
+    examples: &[
+        Example {
+            situation: "John wants the room in its evening look half an hour before sunset.",
+            call: r#"{"id":"evening","at":"sunset-30","look":"evening"}"#,
+            because: "The `evening` entry is replaced: the same look, fired earlier.",
+        },
+        Example {
+            situation: "A slow glow for an hour from eight on Fridays.",
+            call: r#"{"id":"friday-glow","at":"20:00","days":"fri","script":"glow","minutes":60}"#,
+            because: "The script plays for its hour, then the look in force comes back.",
+        },
+    ],
+};
+
+pub const LIGHTS_SCHEDULE_REMOVE: Tool = Tool {
+    name: "lights_schedule_remove",
+    at: &[],
+    category: "Lights",
+    plane: Plane::World,
+    availability: Availability::Granted,
+    description: "Take an entry out of the lights' schedule by its id. Triggered by: \"stop \
+                  the Friday light show\", \"no more reading light\".",
+    params: &[Param {
+        name: "id",
+        ty: "string",
+        required: true,
+        description: "The entry's id, as `lights_schedule` lists it.",
+    }],
+    examples: &[Example {
+        situation: "John no longer wants the Friday glow.",
+        call: r#"{"id":"friday-glow"}"#,
+        because: "Its entry is gone; the rest of the schedule stands.",
+    }],
+};
+
+pub const LIGHTS_SETTINGS: Tool = Tool {
+    name: "lights_settings",
+    at: &[],
+    category: "Lights",
+    plane: Plane::World,
+    availability: Availability::Granted,
+    description: "List the lights' settings, or set any of them: every look's brightness \
+                  scaled, every white made warmer or cooler, how long looks fade, and the \
+                  house's bedtime (when the schedule's `night` fires). Give `default` to put \
+                  one back to the house's own. Given nothing, it lists them. Triggered by: \
+                  \"the lights are too bright\", \"warmer lights\", \"we go to bed at eleven \
+                  now\".",
+    params: &[
+        Param {
+            name: "brightness",
+            ty: "string",
+            required: false,
+            description: "Every look's brightness, scaled: 0.2 to 2 (1 is as written).",
+        },
+        Param {
+            name: "warmth",
+            ty: "string",
+            required: false,
+            description: "Kelvin taken off every white, -2000 to 2000: more is warmer.",
+        },
+        Param {
+            name: "fade_day",
+            ty: "string",
+            required: false,
+            description: "Seconds a look fades as the day moves it, 1 to 600.",
+        },
+        Param {
+            name: "fade_change",
+            ty: "string",
+            required: false,
+            description: "Seconds a look fades when the mode changes, 0 to 60.",
+        },
+        Param {
+            name: "night_at",
+            ty: "string",
+            required: false,
+            description: "The house's bedtime, `HH:MM`.",
+        },
+    ],
+    examples: &[Example {
+        situation: "John says the lights are too bright and a bit cold in the evenings.",
+        call: r#"{"brightness":"0.8","warmth":"200"}"#,
+        because: "Every look is a fifth dimmer and 200 K warmer; a face stays neutral.",
+    }],
+};
+
 // ── the decks ──────────────────────────────────────────────────────────────
 
 pub const DJ_START: Tool = bare!(
@@ -851,6 +1005,10 @@ pub const LIGHTS_ACTS: &[&str] = &[
     "lights_follow",
     "lights_library",
     "lights_day",
+    "lights_schedule",
+    "lights_schedule_set",
+    "lights_schedule_remove",
+    "lights_settings",
 ];
 
 /// What the decks' terminal offers.
@@ -905,6 +1063,10 @@ pub const TERMINAL_ACTS: &[Tool] = &[
     LIGHTS_FOLLOW,
     LIGHTS_LIBRARY,
     LIGHTS_DAY,
+    LIGHTS_SCHEDULE,
+    LIGHTS_SCHEDULE_SET,
+    LIGHTS_SCHEDULE_REMOVE,
+    LIGHTS_SETTINGS,
     DJ_START,
     DJ_STOP,
     DJ_STATUS,

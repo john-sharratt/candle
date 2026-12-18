@@ -820,7 +820,11 @@ mod tests {
                 "lights_mood",
                 "lights_follow",
                 "lights_library",
-                "lights_day"
+                "lights_day",
+                "lights_schedule",
+                "lights_schedule_set",
+                "lights_schedule_remove",
+                "lights_settings"
             ]
         );
         assert!(!lit.terminals.iter().any(|t| t == LIGHTS));

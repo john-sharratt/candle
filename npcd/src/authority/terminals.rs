@@ -25,6 +25,7 @@ use futures::future::join_all;
 use serde_json::{Map, Value};
 use tokio::time::{interval, MissedTickBehavior};
 
+use super::light_schedule::is_schedule;
 use super::light_show::is_show;
 use super::ops::ActSource;
 use super::zen_task::call_zend;
@@ -470,6 +471,7 @@ impl Runtime {
                 )
             }
             (Kind::Lights, "lights_day") => self.lights_day(hosted, act).await,
+            (Kind::Lights, tool) if is_schedule(tool) => self.light_schedule(hosted, act).await,
             (Kind::Lights, tool) if is_show(tool) => self.light_show(hosted, act).await,
             // ── the decks ─────────────────────────────────────────────────
             (Kind::Decks, tool) if terminal::acts::DECKS_ACTS.contains(&tool) => {

@@ -1,19 +1,20 @@
-//! A look chosen and drawn (`docs/house_lights.md` §4.1, §4.5): which look
-//! the mode and the hour call for, each light's white in it, and the score
-//! the show's machinery plays it as.
+//! A look chosen and drawn (`docs/house_lights.md` §4.1, §4.5, §4.7): which
+//! look the mode calls for over the schedule's, each light's white in it, and
+//! the score the show's machinery plays it as.
 //!
 //! | Mode | Look |
 //! |---|---|
 //! | away | off |
 //! | asleep | night |
-//! | home, or none set yet | day → evening at sunset → night at the night's hour, until sunrise |
-//! | listening | as home, a step warmer and lower |
+//! | home, or none set yet | the schedule's |
+//! | listening | the schedule's, a step warmer and lower |
 //! | watching | watching |
 //! | party | evening — the show takes the room while the music plays |
 //!
-//! Two rules hold in every look: a light that falls on a face is never warmer
-//! than neutral, and in the watching look a light aimed across the screen is
-//! off. A light the house cannot reach is left out and said.
+//! Three rules hold in every look: the world's settings tune it (brightness
+//! scaled, white shifted), a light that falls on a face is never warmer than
+//! neutral, and in the watching look a light aimed across the screen is off.
+//! A light the house cannot reach is left out and said.
 
 use std::collections::BTreeMap;
 
@@ -22,8 +23,9 @@ use effector_bridge::show::plan::{Fixture, Rect};
 use super::day::fill;
 use super::glare::crosses;
 use super::roles::{any, pick};
-use super::sun::{elevation, SET};
-use super::table::{Looks, Written};
+use super::settings::Tuned;
+use super::sun::elevation;
+use super::table::Looks;
 use super::target::{Target, NEUTRAL};
 use crate::house::Mode;
 
@@ -31,71 +33,75 @@ use crate::house::Mode;
 pub const TEMPO: f64 = 60.0;
 
 /// The look the room is in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Look {
+    /// The day's fill, drawn from the sun.
     Day,
-    Evening,
-    Night,
-    Watching,
+    /// A look the file writes, by its name.
+    Written(String),
+    /// Every light off.
     Off,
 }
 
-/// A look chosen: its kind, and whether it is a step warmer and lower — the
+impl Look {
+    /// The look called `name`: `day`, `off`, or one the file writes.
+    pub fn named(name: &str) -> Look {
+        match name {
+            "day" => Look::Day,
+            "off" => Look::Off,
+            n => Look::Written(n.to_string()),
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Look::Day => "day",
+            Look::Written(n) => n,
+            Look::Off => "off",
+        }
+    }
+}
+
+/// A look chosen: which, and whether it is a step warmer and lower — the
 /// listening mode's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chosen {
-    pub kind: Kind,
+    pub look: Look,
     pub softer: bool,
 }
 
 impl Chosen {
     /// Its name, as the house says it: `evening`, `listening evening`.
-    pub fn name(self) -> String {
-        let kind = match self.kind {
-            Kind::Day => "day",
-            Kind::Evening => "evening",
-            Kind::Night => "night",
-            Kind::Watching => "watching",
-            Kind::Off => "off",
-        };
+    pub fn name(&self) -> String {
         match self.softer {
-            true => format!("listening {kind}"),
-            false => kind.to_string(),
+            true => format!("listening {}", self.look.name()),
+            false => self.look.name().to_string(),
         }
     }
 }
 
-/// The part of the day at `now_ms`: day while the sun is up; night from the
-/// night's hour until noon with the sun down; evening between.
-pub fn part_of_day(looks: &Looks, now_ms: f64) -> Kind {
-    let p = &looks.place;
-    if elevation(p.lat, p.lon, now_ms) > SET {
-        return Kind::Day;
-    }
-    let since = (p.minute(now_ms) + 1440 - looks.night_at) % 1440;
-    let until_noon = (12 * 60 + 1440 - looks.night_at) % 1440;
-    match since < until_noon {
-        true => Kind::Night,
-        false => Kind::Evening,
-    }
+/// Whether `mode` follows the schedule: home and listening do, and a house
+/// whose mode was never set; away, asleep, watching and a party do not.
+pub fn follows_schedule(mode: Option<Mode>) -> bool {
+    matches!(mode, None | Some(Mode::Home) | Some(Mode::Listening))
 }
 
-/// The look `mode` calls for at `now_ms`.
-pub fn choose(mode: Option<Mode>, looks: &Looks, now_ms: f64) -> Chosen {
-    let plain = |kind| Chosen {
-        kind,
+/// The look `mode` calls for, the schedule's look being `scheduled`.
+pub fn choose(mode: Option<Mode>, scheduled: Look) -> Chosen {
+    let plain = |look| Chosen {
+        look,
         softer: false,
     };
     match mode {
-        Some(Mode::Away) => plain(Kind::Off),
-        Some(Mode::Asleep) => plain(Kind::Night),
-        Some(Mode::Watching) => plain(Kind::Watching),
-        Some(Mode::Party) => plain(Kind::Evening),
+        Some(Mode::Away) => plain(Look::Off),
+        Some(Mode::Asleep) => plain(Look::named("night")),
+        Some(Mode::Watching) => plain(Look::named("watching")),
+        Some(Mode::Party) => plain(Look::named("evening")),
         Some(Mode::Listening) => Chosen {
-            kind: part_of_day(looks, now_ms),
+            look: scheduled,
             softer: true,
         },
-        Some(Mode::Home) | None => plain(part_of_day(looks, now_ms)),
+        Some(Mode::Home) | None => plain(scheduled),
     }
 }
 
@@ -117,11 +123,20 @@ pub struct Drawn {
     pub unreached: Vec<String>,
 }
 
-/// `chosen` drawn on `room` at `now_ms`; the day lifted when `brighter`.
-pub fn draw(chosen: Chosen, looks: &Looks, room: &Room, now_ms: f64, brighter: bool) -> Drawn {
+/// `chosen` drawn on `room` at `now_ms`, tuned by `tuned`; the day lifted
+/// when `brighter`.
+pub fn draw(
+    chosen: &Chosen,
+    looks: &Looks,
+    tuned: &Tuned,
+    room: &Room,
+    now_ms: f64,
+    brighter: bool,
+) -> Drawn {
     let p = &looks.place;
     let sun = elevation(p.lat, p.lon, now_ms);
     let screen = looks.screen.as_ref().and_then(|s| room.items.get(s));
+    let watching = chosen.look == Look::named("watching");
     let mut targets = BTreeMap::new();
     let mut unreached = Vec::new();
     for f in room.fixtures {
@@ -129,25 +144,21 @@ pub fn draw(chosen: Chosen, looks: &Looks, room: &Room, now_ms: f64, brighter: b
             unreached.push(f.light.name.clone());
             continue;
         }
-        let written = |w: Written| {
-            looks
+        let mut t = match &chosen.look {
+            Look::Day => fill(f.light.depth, sun, brighter),
+            Look::Off => Target::OFF,
+            Look::Written(_) if watching && screen.is_some_and(|s| crosses(f, *s)) => Target::OFF,
+            Look::Written(name) => looks
                 .looks
-                .get(&w)
+                .get(name)
                 .and_then(|roles| pick(f, roles))
                 .copied()
-                .unwrap_or(Target::OFF)
-        };
-        let mut t = match chosen.kind {
-            Kind::Day => fill(f.light.depth, sun, brighter),
-            Kind::Evening => written(Written::Evening),
-            Kind::Night => written(Written::Night),
-            Kind::Watching if screen.is_some_and(|s| crosses(f, *s)) => Target::OFF,
-            Kind::Watching => written(Written::Watching),
-            Kind::Off => Target::OFF,
+                .unwrap_or(Target::OFF),
         };
         if chosen.softer && !t.is_off() {
             t = Target::new(f64::from(t.kelvin) - 300.0, f64::from(t.level) * 0.0075);
         }
+        t = tuned.tune(t);
         if any(f, &looks.faces) && !t.is_off() && t.kelvin < NEUTRAL {
             t.kelvin = NEUTRAL;
         }
@@ -172,29 +183,18 @@ pub fn score(drawn: &Drawn) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use effector_bridge::show::score::parse;
 
     use super::super::roles::tests::spot;
-    use super::super::table::parse as parse_looks;
-    use super::super::table::tests::LOOKS;
+    use super::super::schedule::tests::{darwin, looks};
+    use super::super::settings::Settings;
     use super::*;
-
-    fn looks() -> Looks {
-        parse_looks("looks.yaml", LOOKS).unwrap()
-    }
-
-    /// Unix milliseconds of a time in Darwin (UTC+9:30), the made-up
-    /// house's zone, on 2024-01-15.
-    fn darwin(h: u32, m: u32) -> f64 {
-        let midnight_utc = 1_705_276_800_000.0;
-        midnight_utc + (f64::from(h * 60 + m) - 570.0) * 60_000.0
-    }
 
     /// A made-up room: a desk light by the glass, a lounge light aimed at
     /// the television, the dining table's light at the far end, a kitchen
     /// light, and a light the house cannot reach.
-    fn fixtures() -> Vec<Fixture> {
+    pub fn fixtures() -> Vec<Fixture> {
         let mut desk = spot("5", "desk", (285.0, 152.0), Some(120.0));
         desk.light.depth = 0.1;
         let mut tv = spot("2", "lounge", (785.0, 595.0), Some(70.0));
@@ -208,7 +208,7 @@ mod tests {
         vec![desk, tv, table, kitchen, gone]
     }
 
-    fn items() -> BTreeMap<String, Rect> {
+    pub fn items() -> BTreeMap<String, Rect> {
         BTreeMap::from([(
             "tv".to_string(),
             Rect {
@@ -220,7 +220,7 @@ mod tests {
         )])
     }
 
-    fn reached() -> Vec<String> {
+    pub fn reached() -> Vec<String> {
         ["wiz_5", "wiz_2", "wiz_4", "wiz_12"]
             .map(String::from)
             .to_vec()
@@ -230,55 +230,51 @@ mod tests {
         Target { kelvin, level }
     }
 
-    fn drawn(kind: Kind, softer: bool, at: f64) -> Drawn {
+    fn drawn_with(name: &str, softer: bool, at: f64, settings: &Settings) -> Drawn {
+        let l = looks();
         let (f, i, r) = (fixtures(), items(), reached());
         let room = Room {
             fixtures: &f,
             items: &i,
             reached: &r,
         };
-        draw(Chosen { kind, softer }, &looks(), &room, at, false)
+        let chosen = Chosen {
+            look: Look::named(name),
+            softer,
+        };
+        draw(&chosen, &l, &settings.tuned(&l), &room, at, false)
     }
 
-    /// **The hour chooses the part of the day**: day while the sun is up,
-    /// evening after it sets, night from the night's hour until morning.
-    #[test]
-    fn the_hour_chooses_the_part_of_the_day() {
-        let l = looks();
-        assert_eq!(part_of_day(&l, darwin(13, 0)), Kind::Day);
-        assert_eq!(part_of_day(&l, darwin(21, 0)), Kind::Evening);
-        assert_eq!(part_of_day(&l, darwin(23, 29)), Kind::Evening);
-        assert_eq!(
-            part_of_day(&l, darwin(23, 30)),
-            Kind::Night,
-            "the night's hour"
-        );
-        assert_eq!(part_of_day(&l, darwin(3, 0)), Kind::Night);
-        assert_eq!(part_of_day(&l, darwin(9, 0)), Kind::Day, "the sun is up");
+    fn drawn(name: &str, softer: bool, at: f64) -> Drawn {
+        drawn_with(name, softer, at, &Settings::default())
     }
 
-    /// **Each mode names its look**: away off, asleep the night, watching
-    /// its own, a party the evening, home and listening the hour's — the
-    /// listening one softer.
+    /// **Each mode names its look over the schedule's**: away off, asleep the
+    /// night, watching its own, a party the evening; home the schedule's and
+    /// listening the schedule's softer.
     #[test]
     fn each_mode_names_its_look() {
-        let l = looks();
-        let at = darwin(21, 0);
-        let kind = |m| choose(Some(m), &l, at);
-        assert_eq!(kind(Mode::Away).name(), "off");
-        assert_eq!(kind(Mode::Asleep).name(), "night");
-        assert_eq!(kind(Mode::Watching).name(), "watching");
-        assert_eq!(kind(Mode::Party).name(), "evening");
-        assert_eq!(kind(Mode::Home).name(), "evening");
-        assert_eq!(kind(Mode::Listening).name(), "listening evening");
-        assert_eq!(choose(None, &l, darwin(13, 0)).name(), "day");
+        let kind = |m| choose(m, Look::named("reading")).name();
+        assert_eq!(kind(Some(Mode::Away)), "off");
+        assert_eq!(kind(Some(Mode::Asleep)), "night");
+        assert_eq!(kind(Some(Mode::Watching)), "watching");
+        assert_eq!(kind(Some(Mode::Party)), "evening");
+        assert_eq!(kind(Some(Mode::Home)), "reading");
+        assert_eq!(kind(Some(Mode::Listening)), "listening reading");
+        assert_eq!(kind(None), "reading");
+        let following: Vec<Option<Mode>> = [None]
+            .into_iter()
+            .chain(Mode::ALL.map(Some))
+            .filter(|m| follows_schedule(*m))
+            .collect();
+        assert_eq!(following, [None, Some(Mode::Home), Some(Mode::Listening)]);
     }
 
     /// **The evening pools where it is written, the face lit neutral, the
     /// rest off**; the light the house cannot reach is said, not drawn.
     #[test]
     fn the_evening_pools() {
-        let d = drawn(Kind::Evening, false, darwin(21, 0));
+        let d = drawn("evening", false, darwin(0, 21, 0));
         assert_eq!(
             d.targets,
             BTreeMap::from([
@@ -291,30 +287,53 @@ mod tests {
         assert_eq!(d.unreached, ["wiz_10"]);
     }
 
+    /// **A look the file writes beyond the three is drawn the same way.**
+    #[test]
+    fn any_written_look_is_drawn() {
+        let d = drawn("reading", false, darwin(0, 21, 0));
+        assert_eq!(d.targets["wiz_4"], t(4000, 60), "the lounge's track");
+        assert_eq!(d.targets["wiz_5"], Target::OFF);
+    }
+
     /// **Listening is a step warmer and lower — but a face is still lit
     /// neutral.**
     #[test]
     fn listening_is_softer_but_faces_stay_neutral() {
-        let d = drawn(Kind::Evening, true, darwin(21, 0));
+        let d = drawn("evening", true, darwin(0, 21, 0));
         assert_eq!(d.name, "listening evening");
         assert_eq!(d.targets["wiz_4"], t(2400, 38));
         assert_eq!(d.targets["wiz_5"], t(4000, 26));
+    }
+
+    /// **The settings tune every look** — brightness scaled, white shifted —
+    /// and a face is still never warmer than neutral.
+    #[test]
+    fn the_settings_tune_every_look() {
+        let s = Settings {
+            brightness: Some(0.5),
+            warmth: Some(200),
+            ..Settings::default()
+        };
+        let d = drawn_with("evening", false, darwin(0, 21, 0), &s);
+        assert_eq!(d.targets["wiz_4"], t(2500, 25));
+        assert_eq!(d.targets["wiz_5"], t(4000, 18));
+        assert_eq!(d.targets["wiz_12"], Target::OFF);
     }
 
     /// **Watching leaves the light aimed across the screen off**, whatever
     /// the look writes for its track.
     #[test]
     fn watching_leaves_the_screen_dark() {
-        let d = drawn(Kind::Watching, false, darwin(21, 0));
+        let d = drawn("watching", false, darwin(0, 21, 0));
         assert_eq!(d.targets["wiz_2"], Target::OFF, "aimed at the TV");
         assert_eq!(d.targets["wiz_4"], t(2700, 40), "the lounge's backlight");
         assert_eq!(d.targets["wiz_5"], t(4000, 15));
     }
 
-    /// **The night is the kitchen alone; away is everything off.**
+    /// **The night is the kitchen alone; off is everything off.**
     #[test]
     fn the_night_is_the_kitchen_alone() {
-        let d = drawn(Kind::Night, false, darwin(2, 0));
+        let d = drawn("night", false, darwin(1, 2, 0));
         let lit: Vec<&str> = d
             .targets
             .iter()
@@ -322,17 +341,17 @@ mod tests {
             .map(|(n, _)| n.as_str())
             .collect();
         assert_eq!(lit, ["wiz_12"]);
-        assert!(drawn(Kind::Off, false, 0.0)
+        assert!(drawn("off", false, 0.0)
             .targets
             .values()
             .all(|t| t.is_off()));
     }
 
     /// **The day fills away from the glass**: the desk by the glass off, the
-    /// far table brightest, the face's light never warmer than neutral.
+    /// far table brightest.
     #[test]
     fn the_day_fills_away_from_the_glass() {
-        let d = drawn(Kind::Day, false, darwin(17, 30));
+        let d = drawn("day", false, darwin(0, 17, 30));
         assert_eq!(d.targets["wiz_5"].level, 0, "by the glass");
         assert!(d.targets["wiz_4"].level > d.targets["wiz_12"].level);
         assert!(d.targets["wiz_12"].level > 0);
@@ -342,7 +361,7 @@ mod tests {
     /// dialect reads it back.
     #[test]
     fn a_look_is_a_score() {
-        let d = drawn(Kind::Evening, false, darwin(21, 0));
+        let d = drawn("evening", false, darwin(0, 21, 0));
         let s = score(&d);
         assert_eq!(
             s,

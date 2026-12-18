@@ -44,6 +44,26 @@ pub fn next_set(lat: f64, lon: f64, from_ms: f64) -> Option<f64> {
     })
 }
 
+/// When the sun rises and sets in the day of `from_ms` to 24 hours later, to
+/// the minute: the first rising and the first setting in it, either `None`
+/// where the sun does not cross the horizon that way in the day.
+pub fn rise_and_set(lat: f64, lon: f64, from_ms: f64) -> (Option<f64>, Option<f64>) {
+    const MINUTE: f64 = 60_000.0;
+    let (mut rise, mut set) = (None, None);
+    let mut was = up(lat, lon, from_ms);
+    for m in 1..=24 * 60 {
+        let t = from_ms + f64::from(m) * MINUTE;
+        let now = up(lat, lon, t);
+        match (was, now) {
+            (false, true) if rise.is_none() => rise = Some(t),
+            (true, false) if set.is_none() => set = Some(t),
+            _ => {}
+        }
+        was = now;
+    }
+    (rise, set)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,5 +111,24 @@ mod tests {
         assert!(up(-34.0, 150.0, set - 60_000.0));
         assert!(!up(-34.0, 150.0, set));
         assert_eq!(next_set(89.0, 0.0, utc(2024, 6, 21, 0, 0)), None);
+    }
+
+    /// **A day's sunrise and sunset are found to the minute**, each the
+    /// moment the sun crosses the horizon that way; at the pole in midsummer
+    /// there are neither.
+    #[test]
+    fn a_days_sunrise_and_sunset() {
+        // 34° south, 150° east, from 14:00 UTC (midnight local): sunrise
+        // about 19:40 UTC, sunset about 09:00 UTC the next day.
+        let from = utc(2024, 12, 21, 14, 0);
+        let (rise, set) = rise_and_set(-34.0, 150.0, from);
+        let (rise, set) = (rise.unwrap(), set.unwrap());
+        assert!(rise > utc(2024, 12, 21, 18, 30) && rise < utc(2024, 12, 21, 20, 30));
+        assert!(set > utc(2024, 12, 22, 8, 30) && set < utc(2024, 12, 22, 9, 30));
+        assert!(!up(-34.0, 150.0, rise - 60_000.0) && up(-34.0, 150.0, rise));
+        assert_eq!(
+            rise_and_set(89.0, 0.0, utc(2024, 6, 21, 0, 0)),
+            (None, None)
+        );
     }
 }

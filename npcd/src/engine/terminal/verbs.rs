@@ -185,7 +185,11 @@ mod tests {
                 "lights_mood",
                 "lights_follow",
                 "lights_library",
-                "lights_day"
+                "lights_day",
+                "lights_schedule",
+                "lights_schedule_set",
+                "lights_schedule_remove",
+                "lights_settings"
             ]
         );
         let on = lit.iter().find(|v| v.name == "wiz_on").unwrap();

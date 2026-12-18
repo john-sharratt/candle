@@ -1,7 +1,9 @@
 //! The house's light show as the world keeps it (`docs/house_lights.md` §2,
 //! §6.9): the timeline of scripts the room plays, the version it was written
 //! at, what every bulb showed before the show began, what the room was lit to
-//! — a track, a mood — and whether the lights follow the music.
+//! — a track, a mood — and whether the lights follow the music; and the
+//! house's own side of the lights: the look in force, the schedule, the
+//! settings over the mind's defaults, and the scheduled script last begun.
 //!
 //! World state, replicated with the rest of it and written only by the
 //! world's leaseholder, so a restart, or the world moving to another member,
@@ -17,6 +19,8 @@ use effector_bridge::show::timeline::Timeline;
 use effector_bridge::show::transition::Transition;
 use serde::{Deserialize, Serialize};
 
+use crate::house::looks::schedule::Entry;
+use crate::house::looks::settings::Settings;
 use crate::house::looks::Target;
 use crate::house::Mode;
 
@@ -71,6 +75,26 @@ pub fn is_look(name: &str) -> bool {
     name.starts_with(LOOK)
 }
 
+/// What a scheduled script is called before its entry's id
+/// (`docs/house_lights.md` §4.7): what tells it on the timeline from a show
+/// somebody asked for.
+pub const SCHEDULED: &str = "scheduled: ";
+
+/// Whether the script called `name` is one the schedule began.
+pub fn is_scheduled(name: &str) -> bool {
+    name.starts_with(SCHEDULED)
+}
+
+/// A scheduled script begun: its entry, when that firing began and when its
+/// minutes run out (Unix ms). Kept so a firing is begun once, however a show
+/// or a mode interrupts it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fired {
+    pub id: String,
+    pub start: u64,
+    pub until: u64,
+}
+
 /// The house's lights, as the show has them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LightShow {
@@ -90,6 +114,15 @@ pub struct LightShow {
     /// next sunset after `lights_day brighter` was said.
     #[serde(default)]
     pub brighter_until: Option<u64>,
+    /// The lights' schedule; `None` until it is first begun from the file.
+    #[serde(default)]
+    pub schedule: Option<Vec<Entry>>,
+    /// The lights' settings over the file's defaults.
+    #[serde(default)]
+    pub settings: Settings,
+    /// The scheduled script last begun.
+    #[serde(default)]
+    pub fired: Option<Fired>,
 }
 
 // Every instant on a timeline is a finite Unix millisecond, and every energy
@@ -133,10 +166,8 @@ impl LightShow {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use effector_bridge::show::arrange::Planned;
-    use effector_bridge::show::conductor::When;
+    use crate::house::looks::schedule::seed;
     use effector_bridge::show::light::Light;
-    use effector_bridge::show::transition::Transition;
 
     fn room() -> Vec<Light> {
         vec![Light {
@@ -192,6 +223,16 @@ mod tests {
     fn the_show_is_kept() {
         let mut s = LightShow {
             following: true,
+            schedule: Some(seed()),
+            settings: Settings {
+                brightness: Some(0.8),
+                ..Settings::default()
+            },
+            fired: Some(Fired {
+                id: "glow".into(),
+                start: 1,
+                until: 2,
+            }),
             ..LightShow::default()
         };
         s.next_version(42);

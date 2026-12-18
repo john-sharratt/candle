@@ -46,6 +46,7 @@ pub mod forward;
 pub mod home_terminals;
 pub mod house;
 pub mod light_react;
+pub mod light_schedule;
 pub mod light_show;
 pub mod looks;
 pub mod npc_lease;

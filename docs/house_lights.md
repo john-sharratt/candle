@@ -96,14 +96,19 @@ A look is data, in the mind (`house/looks.yaml`, read like the house's table and
 one fault): for each role, the bulb's own white it should show and how bright. A role is what the
 room's plan calls a light — its bulb, its spot's id, the item it is aimed at (`aim_target`), or its
 track — and where two roles name one light the narrower wins (spot, then item, then track). A light
-a written look does not name is off. Three looks are written by hand — `evening`, `night`,
-`watching` — and the day is drawn from the sun (§4.2):
+a written look does not name is off. `evening`, `night` and `watching` must be written — the modes
+and the schedule's first entries name them — and any other look may be, by a name of lower case
+letters, digits and dashes, for the schedule to name (§4.7). `day` is drawn from the sun (§4.2) and
+`off` is every light off; neither is written:
 
 ```yaml
 place: {lat: <latitude>, lon: <longitude>, tz: <Area/City>}
-night_at: "00:00"
+night_at: "00:00"      # the house's bedtime: the schedule's `night`
 faces: [desk]          # lights that fall on a face: never warmer than 4000 K
 screen: tv             # the plan's item the watchers watch (§4.4)
+brightness: 1.0        # optional, 0.2–2: every look's brightness, scaled
+warmth: 0              # optional, −2000–2000: kelvin taken off every white
+fades: {day: 60, change: 4}   # optional, seconds (1–600, 0–60)
 looks:
   evening:
     desk: {white: 4000, level: 0.35}
@@ -118,9 +123,11 @@ looks:
     dining-table: {white: 2700, level: 0.15}
 ```
 
-A role in `faces` written warmer than 4000 K is refused, as is a look that is not one of the three,
-a white outside 2200–6500 K, a brightness outside 0–1, a zone that is not `Area/City`, or a
-`night_at` that is not `HH:MM`.
+A role in `faces` written warmer than 4000 K is refused, as is a look named `day` or `off` or not
+written as a name, a missing `evening`, `night` or `watching`, a white outside 2200–6500 K, a
+brightness outside 0–1, a zone that is not `Area/City`, a `night_at` that is not `HH:MM`, or a
+default outside its range. `brightness`, `warmth` and `fades` are the defaults the world's
+settings override (§4.7).
 
 **A look is drawn as a score** of the show's dialect — one `white <kelvin> @<level> on <light>`
 layer a light, held, at a beat a second — and asked on the world's timeline like any show, so the
@@ -133,8 +140,9 @@ it, frame by frame.
 
 The world's leaseholder draws the look every two seconds (with the show's keeping) and asks it
 only when it has moved enough to see — a light on or off, 3 points of brightness, 200 K — so a
-steady look is no write to the world. It fades in over a minute as the day moves it, over four
-seconds when the mode changed or it first takes the room, and over ten when the day is said dull.
+steady look is no write to the world. It fades in over the day fade (a minute unless set) as the
+day or the schedule moves it while the mode holds, over the change fade (four seconds unless set)
+when the mode changed or it first takes the room, and over ten seconds when the day is said dull.
 
 ### 4.2 Day: the glass first
 
@@ -204,17 +212,17 @@ time of day:
 |---|---|
 | away | off |
 | asleep | night |
-| home | day → evening (at sunset) → night (at midnight), by the clock and the sun |
-| listening | as home, a step warmer and lower |
+| home | the schedule's (§4.7): first day → evening (at sunset) → night (at bedtime) |
+| listening | the schedule's, a step warmer and lower |
 | watching | watching |
 | party | the show (§5–§6); its look when the decks are idle is the evening |
 
 A mode's look replaces the table's light steps: the house's table refuses an `every: wiz` step
 (`house/table.rs`), so the lights have one owner. A mode's other devices — the stereo, the Sonos,
-the TV — stay steps of the table, through the bridge agents. A mode never set is `home`. Evening
-runs from sunset; the night from `night_at` until noon with the sun down, so it ends at sunrise.
-"A step warmer and lower" is 300 K warmer and three quarters as bright. In every look a light that
-falls on a face (`faces`) is held at 4000 K or cooler.
+the TV — stay steps of the table, through the bridge agents. A mode never set follows the schedule
+as home does. "A step warmer and lower" is 300 K warmer and three quarters as bright. In every look
+the world's settings tune the brightness and the white, and a light that falls on a face (`faces`)
+is held at 4000 K or cooler.
 
 ### 4.6 The look and the show
 
@@ -231,6 +239,73 @@ Decided 2026-12-18: **the look never fights the show, and a show hands the room 
   only the room's when the mind writes no looks.
 - A show asked over a look fades out of it by its own transition, as it would out of any script.
 - A mind that stops writing looks lets the look go: the room is handed back to the bulbs' own.
+
+### 4.7 The schedule and the settings
+
+**Status: built (2026-12-18)** — `npcd/src/house/looks/{schedule,settings}.rs`, kept by
+`npcd/src/authority/looks.rs`, changed through `npcd/src/authority/light_schedule.rs`.
+
+The lights do their thing every day from a **schedule**, and a mind or a person changes it through
+the lights terminal — no file to edit, no deploy. It is world state with the rest of the lights
+(`sim::light_show`), written only by the world's leaseholder and replicated with the world.
+
+**An entry** fires at a time on its days and does one thing:
+
+| Field | Takes |
+|---|---|
+| `id` | its name: up to 32 lower case letters, digits, `-` and `_`; an entry set with an id already there replaces it |
+| `at` | `HH:MM`; `sunrise` or `sunset`, `+N` or `-N` minutes from it (up to 12 hours); or `night`, the house's bedtime |
+| `days` | `every` (the default), `weekdays`, `weekends`, or days by name: `mon,wed,fri` |
+| `look` | the look from then on: `day`, `off`, or one `looks.yaml` writes |
+| `script` + `minutes` | a library script played for 1–480 minutes, the look in force after |
+
+Times are the house's own clock (`place.tz`), summer time and all; a minute a clock change skips is
+the hour after. A sunrise or sunset is that day's, from `sun.rs`.
+
+**What is in force** is the latest look entry fired before now over the past week, so a weekday's
+morning entry reaches back to Friday's on a Monday before dawn. An entry naming a look the file no
+longer writes is passed over; an empty schedule, or one with nothing fired, is every light off.
+
+**A scheduled script** is played over the look when it fires, for its minutes, and the room is
+handed back to the look in force when they run out (§4.6). It is named `scheduled: <id>: <script>`
+on the timeline, so it is told from a show somebody asked for. It begins only over a look or
+nothing — never over a show — and only while the mode follows the schedule; a firing is begun once
+(the world keeps `fired`: its entry, start and end), so a show that takes the room from it is not
+followed by it again when the show ends. A mode that stops following ends it.
+
+**The modes**, decided 2026-12-18: home, listening and a mode never set follow the schedule —
+listening a step warmer and lower; away, asleep, watching and a party override it with their own
+look (§4.5) until the mode changes, and a scheduled script neither begins nor plays on in them.
+
+**The first schedule is today's lights.** A world with no schedule is given one from the file when
+its look is first kept — `day` at `sunrise`, `evening` at `sunset`, `night` at `night` — and it
+is the world's from then on. The look the hour calls for is the schedule's alone: there is no
+second, hard-coded day for home.
+
+**The settings** override `looks.yaml`'s defaults; a setting not set is the file's:
+
+| Setting | Range | |
+|---|---|---|
+| `brightness` | 0.2–2 | every look's brightness scaled — a light on never scaled off |
+| `warmth` | −2000–2000 K | taken off every white: more is warmer |
+| `fade_day` | 1–600 s | a look's fade as the day or the schedule moves it |
+| `fade_change` | 0–60 s | a look's fade when the mode changes or it first takes the room, and a scheduled script's in and out |
+| `night_at` | `HH:MM` | the house's bedtime: when `night` fires |
+
+A face is still never warmer than 4000 K, whatever the warmth.
+
+**On the lights terminal**, registered like `lights_day`, so a mind's terminal act and a person's
+`home_terminal_act` both reach them:
+
+| Verb | |
+|---|---|
+| `lights_schedule` | the entries, each with its time today; the look in force and the entry that set it; the script playing and until when; what fires next; whether the mode follows the schedule |
+| `lights_schedule_set {id, at, days?, look \| script + minutes}` | add an entry, or replace the one with its id; refused whole, naming the fault |
+| `lights_schedule_remove {id}` | take one out; an id not there is refused, naming the ids there are |
+| `lights_settings {brightness?, warmth?, fade_day?, fade_change?, night_at?}` | given nothing, list them, the world's and the file's; given any, set them (`default` puts one back to the file's), refused whole when one is wrong |
+
+Each change is written to the world and says what it changed; the look's keeping takes it up at
+its next tick, within two seconds.
 
 ## 5. The decks, linked
 
@@ -555,16 +630,26 @@ zenj/src/room/listen.rs   live music's mood as heard (built)
 
 npcd/src/house/looks/     looks: the table, time of day, the sun — each drawn as a timeline (built)
   table.rs                house/looks.yaml, refused whole for one fault
-  sun.rs                  the sun's elevation from latitude, longitude, clock; the next sunset
+  sun.rs                  the sun's elevation from latitude, longitude, clock; a day's sunrise
+                          and sunset; the next sunset
   target.rs               one light's white and brightness, and when a change is worth sending
   roles.rs                what a look's role names in the room's plan
   glare.rs                a beam across the screen
   day.rs                  the day's fill
-  draw.rs                 the mode's look at the hour, drawn on the room, as a score
-npcd/src/authority/looks.rs the look kept on the timeline, never over a show; lights_day (built)
+  schedule.rs             the world's schedule: entries, their instants on the house's clock,
+                          the look in force, the script playing, what fires next (§4.7)
+  settings.rs             the world's settings over the file's defaults (§4.7)
+  draw.rs                 the mode's look over the schedule's, tuned, drawn on the room, as a score
+npcd/src/authority/looks.rs the look and the scheduled scripts kept on the timeline, never over a
+                          show; the schedule begun from the file; lights_day (built)
+npcd/src/authority/light_schedule.rs lights_schedule, lights_schedule_set,
+                          lights_schedule_remove, lights_settings (built)
+npcd/src/sim/light_show.rs the look in force, the schedule, the settings, the script last begun
+                          (built)
 
 npcd/src/house/           the mode publishes its look; its light steps go
-npcd/src/engine/terminal/ Kind::Decks; lights_follow, lights_day, lights_offset
+npcd/src/engine/terminal/ Kind::Decks; lights_follow, lights_day, lights_schedule*,
+                          lights_settings, lights_offset
 npcd/src/sim/terminals.rs the link, kept with the world
 effector-bridge           the wire's signing (built), pulse
   show/                   the show (built): score (the dialect), library (+ catalog), palette,
@@ -592,8 +677,9 @@ tested without a socket.
 - **Spot 4's bulb** drops answers more than the rest; its Wi-Fi is the weakest in the room.
 - **The kitchen and entrance spots** are plain bulbs until they are swapped for WiZ bulbs; each is
   driven from the moment the plan names its bulb (§4.3).
-- **The house's looks** (`house/looks.yaml`: `place`, `night_at`, `faces`, `screen` and the three
-  written looks, §4.1) are written into the mind, and the light steps taken out of
+- **The house's looks** (`house/looks.yaml`: `place`, `night_at`, `faces`, `screen`, the optional
+  defaults, and at least the three needed looks, §4.1) are written into the mind, and the light
+  steps taken out of
   `house/moon.yaml` — its table is refused while it still has them.
 - **A microphone** on the machine at the decks, for the room's sound (§6.7): which device it is
   goes in `zenj.yaml` `audio.room`.
