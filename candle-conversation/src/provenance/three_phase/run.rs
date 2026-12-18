@@ -135,6 +135,17 @@ pub struct SelectionTimings {
     pub capture_ms: f64,
     pub pool_ms: f64,
     pub lock_ms: f64,
+    /// Of phase 1, as its launches report them: the turns locked (the pool's
+    /// and the calibrations'), those made resident for it and their bytes,
+    /// and the time making them resident, building its tables and in its
+    /// kernels. What `lock_ms` holds beyond these three is waiting for the
+    /// thread the launches run on.
+    pub lock_turns: usize,
+    pub lock_uploaded_turns: usize,
+    pub lock_uploaded_bytes: u64,
+    pub lock_ensure_ms: f64,
+    pub lock_tables_ms: f64,
+    pub lock_kernel_ms: f64,
     /// Phase 1's exact matches: the pool's tokens, read or held, and every
     /// question's candidates valued.
     pub exact_ms: f64,
@@ -479,6 +490,7 @@ impl Conversation {
         let counts: Vec<usize> = caps.iter().map(|c| c.n).collect();
         let lock_pool: Vec<HeldLockTurn> = pool.turns.iter().chain(&cal.turns).cloned().collect();
         let n_lock = lock_pool.len();
+        timings.lock_turns = n_lock;
         for batch in launches(&lock_counts, LOCK_LAUNCH_ROWS) {
             let rows: Vec<ProbeRows> = caps[batch.clone()]
                 .iter()
@@ -495,6 +507,11 @@ impl Conversation {
                 )
                 .map_err(fail)?;
             timings.gallery_bytes = scores.gallery_bytes;
+            timings.lock_uploaded_turns += scores.uploaded_turns;
+            timings.lock_uploaded_bytes += scores.uploaded_bytes;
+            timings.lock_ensure_ms += scores.ensure_ms;
+            timings.lock_tables_ms += scores.tables_ms;
+            timings.lock_kernel_ms += scores.kernel_ms;
             for k in 0..batch.len() {
                 let row = &scores.scores[k * n_lock..(k + 1) * n_lock];
                 locks.push(fold_calibrations(row, pool.turns.len(), &cal.owner));
