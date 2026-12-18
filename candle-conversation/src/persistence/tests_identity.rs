@@ -8,7 +8,7 @@ use super::*;
 pub(super) mod tests {
     use super::*;
 
-    use crate::models::identity::RecordedModel;
+    use crate::models::identity::{ModelKey, RecordedModel};
 
     use super::super::tests_support::tests::{model, recorded, tmp_dir};
 
@@ -192,6 +192,71 @@ pub(super) mod tests {
             let mut sp = SubstratePersistence::open_in(&dir).unwrap();
             assert_eq!(sp.tokenizer_sha256(), Some(sha256(&bytes)));
             assert_eq!(sp.read_tokenizer_bytes().unwrap(), Some(bytes.clone()));
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// **A store written before keys named the trunk keeps everything.** Its
+    /// record — the exact text every live substrate holds — opens under
+    /// the model it names, which writes its key with the trunk over it; every
+    /// other record stands as it was. Another head on that trunk then opens it
+    /// and back again, each rewriting the record to name itself; a different
+    /// trunk is refused, and refused leaves the record alone.
+    #[test]
+    fn a_store_recorded_before_trunks_keeps_everything_across_heads() {
+        let v1 = b"candle-conversation model-key v1\n\
+            arch=Qwen3\n\
+            repo=test/repo\n\
+            file=the-model\n\
+            weights=0101010101010101010101010101010101010101010101010101010101010101\n\
+            tokenizer=0000000000000000000000000000000000000000000000000000000000000000\n\
+            rope=file-stated\n";
+        let own = model("the-model", 1);
+        let other_head = ModelKey {
+            file: "the-model-styled".into(),
+            weights: [9; 32],
+            ..own.clone()
+        };
+        let dir = tmp_dir("modelkey_trunk");
+        {
+            let mut sp = SubstratePersistence::open_in(&dir).unwrap();
+            sp.set_template(b"the-template").unwrap();
+            sp.append_record(RecordType::ModelKey, 0, 0, 0, 0, 0, v1)
+                .unwrap();
+            sp.commit().unwrap();
+        }
+        {
+            let mut sp = SubstratePersistence::open_in(&dir).unwrap();
+            assert!(matches!(
+                sp.bind_model(&other_head),
+                Err(PersistenceError::WrongModel { .. })
+            ));
+            assert_eq!(sp.bind_model(&own).unwrap(), ModelBinding::Trunked);
+            sp.commit().unwrap();
+        }
+        {
+            let mut sp = SubstratePersistence::open_in(&dir).unwrap();
+            assert_eq!(recorded(&sp), Some(RecordedModel::Key(own.clone())));
+            assert_eq!(sp.template(), Some(b"the-template".as_slice()));
+            assert_eq!(sp.bind_model(&own).unwrap(), ModelBinding::Same);
+            assert_eq!(sp.bind_model(&other_head).unwrap(), ModelBinding::Reheaded);
+            assert!(matches!(
+                sp.bind_model(&model("another-trunk", 2)),
+                Err(PersistenceError::WrongModel { .. })
+            ));
+            sp.commit().unwrap();
+        }
+        {
+            let mut sp = SubstratePersistence::open_in(&dir).unwrap();
+            assert_eq!(recorded(&sp), Some(RecordedModel::Key(other_head.clone())));
+            assert_eq!(sp.template(), Some(b"the-template".as_slice()));
+            assert_eq!(sp.bind_model(&own).unwrap(), ModelBinding::Reheaded);
+            sp.commit().unwrap();
+        }
+        {
+            let sp = SubstratePersistence::open_in(&dir).unwrap();
+            assert_eq!(recorded(&sp), Some(RecordedModel::Key(own)));
+            assert_eq!(sp.template(), Some(b"the-template".as_slice()));
         }
         std::fs::remove_dir_all(&dir).ok();
     }

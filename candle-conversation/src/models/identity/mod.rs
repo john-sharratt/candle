@@ -5,7 +5,11 @@
 //! model only. A [`ModelKey`] names the model by what makes it compute what it
 //! computes — its architecture, its weights, its vocabulary and its RoPE
 //! schedule — and a substrate records the key of the model that wrote it and
-//! refuses to open under any other (`docs/shared_model_host.md` §4).
+//! refuses to open under any model that would not have computed the same state
+//! (`docs/shared_model_host.md` §4). That is any model of the same trunk: the
+//! key also names the weights without the sources that feed the logits alone
+//! ([`WeightFiles::trunk_digest`]), and two models that differ only in their
+//! head share every byte a substrate holds ([`ModelKey::shares_kv`]).
 //!
 //! The key is computed before a single weight is loaded: the weights are named
 //! by the whole-file SHA-256 of every source their model pack records
@@ -18,7 +22,7 @@ mod rope_key;
 mod weight_files;
 
 pub use fingerprint::file_digest;
-pub use key::{LegacySpec, ModelIdentity, ModelKey, RecordedModel};
+pub use key::{KeyBeforeTrunk, LegacySpec, ModelIdentity, ModelKey, RecordedModel};
 pub use rope_key::rope_key;
 #[cfg(test)]
 pub(crate) use weight_files::write_pack_header;

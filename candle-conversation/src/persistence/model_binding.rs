@@ -2,10 +2,15 @@
 //!
 //! Everything model-derived in a substrate — K/V, recurrent snapshots,
 //! provenance signatures, index pages, content-addressed sections, token ids —
-//! is valid only under the model that computed it. So a substrate records its
-//! model's [`ModelKey`] and opens under that model alone: a different model is
+//! is valid only under a model that computes it the same way. So a substrate
+//! records its model's [`ModelKey`] and opens under that model, or another
+//! head on the same trunk ([`ModelKey::shares_kv`]), alone: any other model is
 //! refused before it writes or reads anything, and nothing is regenerated,
 //! injected or tombstoned (`docs/shared_model_host.md` §4).
+//!
+//! A substrate written before keys named the trunk carries a key without one.
+//! It opens under the exact model it names — the trunk cannot be known otherwise
+//! — and that model's key, trunk and all, is written over it.
 //!
 //! A substrate written before keys carries the spec text that preceded them. It
 //! is checked once against the running model — architecture, repository,
@@ -36,6 +41,13 @@ pub enum ModelBinding {
     /// The same model under a different description — moved repository or
     /// renamed file. The key is rewritten so the record names it as it is now.
     Redescribed,
+    /// The same model, recorded before keys named the trunk: the key is
+    /// rewritten with it.
+    Trunked,
+    /// Another model of the same trunk — another head on the same K/V
+    /// ([`ModelKey::shares_kv`]). The key is rewritten to name the model that
+    /// runs on it now.
+    Reheaded,
 }
 
 /// The decision, made from what the record holds and nothing else.
@@ -59,7 +71,16 @@ pub(super) fn decide(
         Some(RecordedModel::Key(k)) if k.same_model(running) => {
             Decision::Write(ModelBinding::Redescribed)
         }
+        Some(RecordedModel::Key(k)) if k.shares_kv(running) => {
+            Decision::Write(ModelBinding::Reheaded)
+        }
         Some(RecordedModel::Key(_)) => Decision::Refuse,
+        // Recorded before keys named the trunk, so only the exact model it
+        // names can say what that trunk was.
+        Some(RecordedModel::BeforeTrunk(k)) if k.same_model(running) => {
+            Decision::Write(ModelBinding::Trunked)
+        }
+        Some(RecordedModel::BeforeTrunk(_)) => Decision::Refuse,
         Some(RecordedModel::Legacy(spec)) => {
             let vocabulary_matches = recorded_tokenizer.is_none_or(|t| t == running.tokenizer);
             if spec.matches(running) && vocabulary_matches {
@@ -115,6 +136,7 @@ pub(super) fn admits(
             held.arch == spec.arch && held.model_repo == spec.model_repo
         }
         (Admit::Spec(spec), Some(RecordedModel::Key(held))) => held.arch == spec.arch,
+        (Admit::Spec(spec), Some(RecordedModel::BeforeTrunk(held))) => held.arch == spec.arch,
     }
 }
 
@@ -227,7 +249,7 @@ impl BoundSubstrate {
 mod tests {
     use super::*;
 
-    use crate::models::identity::LegacySpec;
+    use crate::models::identity::{KeyBeforeTrunk, LegacySpec};
 
     fn key() -> ModelKey {
         ModelKey {
@@ -235,9 +257,66 @@ mod tests {
             repo: "mradermacher/Qwen3.6-35B-A3B-AntiLoop-GGUF".into(),
             file: "Qwen3.6-35B-A3B-AntiLoop.gguf".into(),
             weights: [7; 32],
+            trunk: [3; 32],
             tokenizer: [1; 32],
             rope: "lineage".into(),
         }
+    }
+
+    /// `key()` as a substrate recorded it before keys named the trunk.
+    fn before_trunk() -> KeyBeforeTrunk {
+        let k = key();
+        KeyBeforeTrunk {
+            arch: k.arch,
+            repo: k.repo,
+            file: k.file,
+            weights: k.weights,
+            tokenizer: k.tokenizer,
+            rope: k.rope,
+        }
+    }
+
+    /// **The store every member holds today opens.** Its record is a key with
+    /// no trunk; the model it names exactly is admitted and the key —
+    /// trunk and all — is written over it. Anything else it is refused under,
+    /// a head that would share its trunk included: the trunk is unknown until
+    /// that rewrite.
+    #[test]
+    fn a_key_recorded_before_trunks_opens_under_its_own_model() {
+        let v1 = RecordedModel::BeforeTrunk(before_trunk());
+        assert_eq!(
+            decide(Some(&v1), Some([1; 32]), &key()),
+            Decision::Write(ModelBinding::Trunked)
+        );
+        assert!(admits(Some(&v1), Some([1; 32]), Admit::Key(&key())));
+        let other_head = ModelKey {
+            weights: [8; 32],
+            ..key()
+        };
+        assert_eq!(decide(Some(&v1), None, &other_head), Decision::Refuse);
+        assert!(admits(Some(&v1), None, Admit::Spec(&legacy())));
+    }
+
+    /// **Another head on the recorded trunk opens it**, and the record is
+    /// rewritten to name it; a different trunk is refused.
+    #[test]
+    fn another_head_on_the_trunk_is_reheaded() {
+        let k = RecordedModel::Key(key());
+        let other_head = ModelKey {
+            weights: [8; 32],
+            repo: "elsewhere/StyleTune".into(),
+            ..key()
+        };
+        assert_eq!(
+            decide(Some(&k), None, &other_head),
+            Decision::Write(ModelBinding::Reheaded)
+        );
+        let other_trunk = ModelKey {
+            weights: [8; 32],
+            trunk: [4; 32],
+            ..key()
+        };
+        assert_eq!(decide(Some(&k), None, &other_trunk), Decision::Refuse);
     }
 
     fn legacy() -> LegacySpec {
@@ -262,10 +341,12 @@ mod tests {
         assert_eq!(decide(Some(&k), Some([1; 32]), &key()), Decision::Keep);
     }
 
+    /// Another trunk is another model, whatever its head.
     #[test]
-    fn other_weights_are_refused() {
+    fn another_trunk_is_refused() {
         let mut other = key();
         other.weights = [8; 32];
+        other.trunk = [8; 32];
         let k = RecordedModel::Key(other);
         assert_eq!(decide(Some(&k), None, &key()), Decision::Refuse);
     }
@@ -335,10 +416,17 @@ mod tests {
         let l = RecordedModel::Legacy(legacy());
         assert!(admits(Some(&l), Some([1; 32]), Admit::Key(&key())));
         assert!(!admits(Some(&l), Some([2; 32]), Admit::Key(&key())));
-        let mut other = key();
-        other.weights = [0xcd; 32];
+        let mut other_head = key();
+        other_head.weights = [0xcd; 32];
+        assert!(admits(
+            Some(&RecordedModel::Key(other_head.clone())),
+            None,
+            Admit::Key(&key())
+        ));
+        let mut other_trunk = other_head;
+        other_trunk.trunk = [0xcd; 32];
         assert!(!admits(
-            Some(&RecordedModel::Key(other)),
+            Some(&RecordedModel::Key(other_trunk)),
             None,
             Admit::Key(&key())
         ));

@@ -10,6 +10,8 @@
 //! pinned by every coordinate, revisions included, so its weights cannot move under
 //! it.
 
+use std::io;
+
 use super::*;
 
 /// A model pack [`ModelBuilder::prepare`] resolved and read: its path, its
@@ -65,9 +67,11 @@ impl ModelBuilder {
         // Only Flash-Next's lineage is prepared, so its recipe is the only
         // digest a prepared spec can name; any other arch claiming to be
         // prepared would be bound under Flash-Next's identity, and is refused.
-        let digest = if self.spec.prepared_from_source {
+        // A prepared artifact's recipe names its trunk and head together: no
+        // other head is prepared on a trunk, so its trunk is its whole digest.
+        let digests = if self.spec.prepared_from_source {
             match self.spec.arch {
-                ModelArch::Qwen4Exp => engine_model_digest(),
+                ModelArch::Qwen4Exp => (engine_model_digest(), engine_model_digest()),
                 other => {
                     return Err(ConversationError::Other(format!(
                         "{other:?} names a prepared artifact, and only Qwen4Exp has a prepare \
@@ -76,18 +80,22 @@ impl ModelBuilder {
                 }
             }
         } else {
-            weights.digest().map_err(|e| {
+            let identify = |e: io::Error| {
                 ConversationError::Other(format!(
                     "identify the weights at {}: {e}",
                     weights.pack.display()
                 ))
-            })?
+            };
+            (
+                weights.digest().map_err(identify)?,
+                weights.trunk_digest().map_err(identify)?,
+            )
         };
         ModelIdentity::new(
             format!("{:?}", self.spec.arch),
             self.spec.model_repo.clone(),
             self.spec.model_filename.clone(),
-            digest,
+            digests,
             tokenizer_json,
             rope_key(&self.spec.rope),
         )

@@ -712,6 +712,7 @@ pub struct ModelKey {
     pub repo: String,        // where it was resolved from — a description, not identity
     pub file: String,        // the checkpoint's general.name + ".gguf" — a description too
     pub weights: [u8; 32],   // WeightFiles::digest over every file the model loads from
+    pub trunk: [u8; 32],     // WeightFiles::trunk_digest: the weights without the head
     pub tokenizer: [u8; 32], // SHA-256 of tokenizer.json
     pub rope: String,        // rope_key: the schedule
 }
@@ -720,6 +721,20 @@ pub struct ModelKey {
 Two keys are the same model when `arch`, `weights`, `tokenizer` and `rope` agree
 (`ModelKey::same_model`); `repo` and `file` say where it came from, so the same file
 from a mirror is the same model.
+
+**Two keys share the K/V when `arch`, `trunk`, `tokenizer` and `rope` agree**
+(`ModelKey::shares_kv`) — a model family: one trunk under different heads. The LM head
+reads the last hidden state into logits and writes no K/V, no recurrent state, no
+signature and no index page, so every byte a substrate holds is the same under any head
+on its trunk. Qwen4-35B-A3B StyleTune is the uncensored base with only `output.weight`
+retrained, so the two are one family, and a substrate opens under either. The trunk
+digest (`WeightFiles::trunk_digest`) is the weights digest's definition under the tag
+`trunk v1\0`, over every pack source but an override of `output.weight` — the only
+source that feeds the logits alone. The checkpoint, a gate donor, any other override
+and the draft head all count: a model whose head is tied to its embedding overrides its
+trunk to change it, and the draft head is a block of its own. Exactness is still
+`same_model`: an engine and the tenants attaching to it must run the same head, and the
+cluster's members the same model (`cluster::frame::ModelId`).
 
 **Weights identity.** A model loads from its model pack
 (`docs/self_contained_model_packs.md`), whose header records every source checkpoint
@@ -752,8 +767,11 @@ what makes per-record identity unnecessary.
 
 A `ModelKey` record (`RecordType::ModelKey`) replaces the `ModelSpec` record: a text
 payload under the first line `candle-conversation model-key v1`, one `name=value` line
-each for `arch`, `repo`, `file`, `weights`, `tokenizer` and `rope`, which the refusal
-message and `substrate_inspect` read as they are.
+each for `arch`, `repo`, `file`, `weights`, `trunk`, `tokenizer` and `rope`, which the
+refusal message and `substrate_inspect` read as they are. A key recorded before keys
+named the trunk is the same record less its `trunk` line, under the same first line;
+and a build from before reads a record with one, ignoring the line it does not know —
+so a member rolled back to such a build still opens the store a newer build rewrote.
 
 **On open, before any weights load:**
 
@@ -762,8 +780,10 @@ message and `substrate_inspect` read as they are.
 | no model record (a new substrate) | any | write the key; open (`New`) |
 | the same key | — | open (`Same`) |
 | the same model under another description — a moved repo, a renamed file | — | rewrite the record; open (`Redescribed`) |
+| another head on the same trunk (`shares_kv`) | — | rewrite the record to name the running model; open (`Reheaded`) |
+| a key recorded before keys named the trunk, of the running model exactly (below) | — | write the key, trunk and all, over it; open (`Trunked`) |
 | a spec record of the older format that matches the running model (below) | — | write the key over it; open (`Adopted`) |
-| a different model | — | **refuse** |
+| a different model — another trunk, or any other model against a key recorded before trunks | — | **refuse** |
 
 The refusal is an error, not a panic. The persistence layer names the substrate and
 both models — each by file, architecture, weights, tokenizer and RoPE schedule, so two
@@ -797,6 +817,15 @@ adoption. The filename on both sides is the checkpoint's own name — its GGUF
 `general.name` with `.gguf`, which the builder puts in the spec once it reads the pack,
 and which builds before keys recorded too — not the name of the file on disk.
 
+**Substrates written before keys named the trunk** carry a key with every field but
+`trunk` (`KeyBeforeTrunk`). The trunk it was written under cannot be read from it, so
+it opens under the model it names exactly (`same_model`) and nothing else — that model's
+key, trunk and all, is written over it (`Trunked`), and from then on any head on the
+trunk opens it. A model of the same family started first on such a store is refused, as
+any other model is, and the store is left as it was found; started once on the model
+that wrote it, it takes either. Every other record stands as it was: the binding appends
+one record and rewrites nothing.
+
 **The check comes before the store is rewritten.** A substrate written before record
 identities is adopted by its first writable open (`docs/replicated_substrate.md` §6.2),
 and that open first checks the model it is opening the store for
@@ -808,6 +837,7 @@ the rest when the store is bound.
 
 ### 4.3 What it costs to change model
 
+A daemon moved to another head on its model's trunk keeps its substrate (§4.1, 4.2).
 A daemon moved to a different model needs a substrate written by that model: a new
 `--working-dir` for zend (whose ingest layers rebuild from source on first start, as
 on any new workspace), a new `--data` for npcd. The conversations, memories and NPC
@@ -820,7 +850,7 @@ its stored text. The key of §4.1 is the identity it would need.
 
 | Piece | Location |
 |---|---|
-| `ModelKey`, `ModelIdentity`, `RecordedModel`, `file_digest`, `WeightFiles`, `rope_key` | `candle-conversation/src/models/identity/` (`key.rs`, `fingerprint.rs`, `weight_files.rs`, `rope_key.rs`) |
+| `ModelKey`, `KeyBeforeTrunk`, `ModelIdentity`, `RecordedModel`, `file_digest`, `WeightFiles`, `rope_key` | `candle-conversation/src/models/identity/` (`key.rs`, `fingerprint.rs`, `weight_files.rs`, `rope_key.rs`) |
 | The binding decision and `BoundSubstrate` | `candle-conversation/src/persistence/model_binding.rs` |
 | The check before weights | each tenant's own load: `ModelBuilder::bind_substrate`, before `engine_from_prepared` loads a weight; for an attaching tenant, `ModelBuilder::attach_to` checks the model against the engine's before it binds. A refused start costs the identity read — seconds — and no model load. (npcd replays its character store from the substrate at its start, before its load binds it: a cheap read, and a refused bind still stops the start.) |
 

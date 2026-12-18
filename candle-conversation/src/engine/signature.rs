@@ -31,6 +31,7 @@ mod tests {
             repo: String::new(),
             file: file.into(),
             weights: [0; 32],
+            trunk: [0; 32],
             tokenizer: [0; 32],
             rope: String::new(),
         }

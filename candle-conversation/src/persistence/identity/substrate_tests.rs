@@ -53,6 +53,7 @@ fn model(file: &str) -> ModelKey {
         repo: "test/repo".into(),
         file: file.into(),
         weights: [1; 32],
+        trunk: [1; 32],
         tokenizer: [0; 32],
         rope: "file-stated".into(),
     }

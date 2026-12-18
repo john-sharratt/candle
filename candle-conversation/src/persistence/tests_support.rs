@@ -84,14 +84,16 @@ pub(super) mod tests {
         p
     }
 
-    /// A model key described as `file`, whose weights are `weights` repeated —
-    /// so two keys with the same `weights` are one model, whatever `file` says.
+    /// A model key described as `file`, whose weights and trunk are `weights`
+    /// repeated — so two keys with the same `weights` are one model, whatever
+    /// `file` says, and two with different `weights` share nothing.
     pub(in super::super) fn model(file: &str, weights: u8) -> ModelKey {
         ModelKey {
             arch: "Qwen3".into(),
             repo: "test/repo".into(),
             file: file.into(),
             weights: [weights; 32],
+            trunk: [weights; 32],
             tokenizer: [0; 32],
             rope: "file-stated".into(),
         }

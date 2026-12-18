@@ -20,9 +20,9 @@ use candle_transformers::models::model_pack::keys::{VERSION, VERSION_KEY};
 use candle_transformers::models::model_pack::provenance::from_metadata;
 #[cfg(test)]
 use candle_transformers::models::model_pack::provenance::to_metadata;
-use candle_transformers::models::model_pack::ModelPack;
 #[cfg(test)]
 use candle_transformers::models::model_pack::SourceRecord;
+use candle_transformers::models::model_pack::{ModelPack, OVERRIDE_ROLE};
 use sha2::{Digest, Sha256};
 
 use super::fingerprint::file_digest;
@@ -55,6 +55,25 @@ impl WeightFiles {
     /// model it holds does not, and a substrate written on one machine must open
     /// on the others. Only the header is read, so this costs milliseconds.
     pub fn digest(&self) -> io::Result<[u8; 32]> {
+        self.digest_of(b"weights v2\0", |_| true)
+    }
+
+    /// The digest of the trunk: [`Self::digest`]'s definition under the tag
+    /// `trunk v1\0`, over every source but those that feed the logits alone
+    /// ([`feeds_logits_only`]).
+    ///
+    /// **What computes the K/V, and nothing else.** A head reads the last
+    /// hidden state and writes no K/V, no recurrent state and no signature, so
+    /// two models that differ only in their head share every byte a substrate
+    /// holds of them: Qwen4-35B-A3B StyleTune is the uncensored base with only
+    /// `output.weight` retrained. A substrate opens under any model of its
+    /// trunk ([`super::ModelKey::shares_kv`]).
+    pub fn trunk_digest(&self) -> io::Result<[u8; 32]> {
+        self.digest_of(b"trunk v1\0", |role| !feeds_logits_only(role))
+    }
+
+    /// SHA-256 over `tag`, then the sources `counts` keeps, then the adapters.
+    fn digest_of(&self, tag: &[u8], counts: impl Fn(&str) -> bool) -> io::Result<[u8; 32]> {
         let invalid = |e: candle::Error| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -64,8 +83,8 @@ impl WeightFiles {
         let header = ModelPack::read_header(&self.pack).map_err(invalid)?;
         let sources = from_metadata(&header.metadata).map_err(invalid)?;
         let mut hasher = Sha256::new();
-        hasher.update(b"weights v2\0");
-        for s in &sources {
+        hasher.update(tag);
+        for s in sources.iter().filter(|s| counts(&s.role)) {
             hasher.update(b"source\0");
             hasher.update(s.role.as_bytes());
             hasher.update(b"\0");
@@ -85,6 +104,19 @@ impl WeightFiles {
         }
         Ok(hasher.finalize().into())
     }
+}
+
+/// The GGUF name of the LM head: the tensor that turns the last hidden state
+/// into logits.
+const HEAD_TENSOR: &str = "output.weight";
+
+/// Whether a pack source in `role` feeds the logits alone: an override of the
+/// LM head. Every other source — the checkpoint, a gate donor, any other
+/// override, the draft head — is part of the trunk. A model whose head is tied
+/// to its embedding has no `output.weight` to override, so an override of its
+/// embedding is an override of its trunk.
+fn feeds_logits_only(role: &str) -> bool {
+    role.strip_prefix(OVERRIDE_ROLE) == Some(HEAD_TENSOR)
 }
 
 /// The regular files directly in `dir`, sorted by name.
@@ -191,6 +223,70 @@ mod tests {
 
         // And a function of the files: computed again, the same.
         assert_eq!(WeightFiles::single(&pack).digest().unwrap(), base);
+    }
+
+    /// The trunk digest of a fixed pack is a fixed value.
+    #[test]
+    fn a_fixed_packs_trunk_digest_is_a_fixed_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let pack = dir.path().join("m.pack.gguf");
+        write_pack_header(&pack, &[source("checkpoint", 'a')], &[]);
+        assert_eq!(
+            hex(&WeightFiles::single(&pack).trunk_digest().unwrap()),
+            "d99e36293185797e1a54816faa1b080f7333c4821e5c8dd9b96871d186d403b5",
+        );
+    }
+
+    /// **A head is not the trunk.** StyleTune's shape — the base's checkpoint
+    /// and draft head, with `output.weight` from another file — has the base's
+    /// trunk and not its weights; every source that is not the head moves the
+    /// trunk: another checkpoint, a gate donor, another tensor overridden, the
+    /// draft head.
+    #[test]
+    fn only_the_head_leaves_the_trunk_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str, sources: &[SourceRecord]| {
+            let p = dir.path().join(name);
+            write_pack_header(&p, sources, &[]);
+            let w = WeightFiles::single(p);
+            (w.digest().unwrap(), w.trunk_digest().unwrap())
+        };
+        let base = at("base", &[source("checkpoint", 'a'), source("mtp", 'd')]);
+        let styled = at(
+            "styled",
+            &[
+                source("checkpoint", 'a'),
+                source("override:output.weight", 'c'),
+                source("mtp", 'd'),
+            ],
+        );
+        assert_eq!(styled.1, base.1, "the head leaves the trunk alone");
+        assert_ne!(styled.0, base.0, "and is still another model");
+        for (name, sources) in [
+            ("trunk", vec![source("checkpoint", 'b'), source("mtp", 'd')]),
+            (
+                "donor",
+                vec![
+                    source("checkpoint", 'a'),
+                    source("gate-donor", 'c'),
+                    source("mtp", 'd'),
+                ],
+            ),
+            (
+                "embed",
+                vec![
+                    source("checkpoint", 'a'),
+                    source("override:token_embd.weight", 'c'),
+                    source("mtp", 'd'),
+                ],
+            ),
+            (
+                "drafter",
+                vec![source("checkpoint", 'a'), source("mtp", 'e')],
+            ),
+        ] {
+            assert_ne!(at(name, &sources).1, base.1, "{name} moves the trunk");
+        }
     }
 
     /// **A pack built for another card is the same model.** Its int8 mode and
