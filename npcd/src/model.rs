@@ -1,16 +1,17 @@
 //! The model npcd runs, and how its console describes it.
 //!
 //! npcd names its own model ([`MODEL`], `docs/parasite_model.md` §4):
-//! **Qwen4-35B-A3B Uncensored with the StyleTune head**, 35 B total with about
-//! 3 B active per token — 30 gated-DeltaNet layers carrying a recurrent state,
-//! 10 attention layers carrying paged K/V, a per-layer n-gram embedding table
-//! read through its row cache, and routed experts behind the three-tier expert
-//! cache, with its MTP head drafting. See `Model::Qwen4_35B_A3B_StyleTune` and
+//! **Qwen4-35B-A3B Uncensored**, 35 B total with about 3 B active per token —
+//! 30 gated-DeltaNet layers carrying a recurrent state, 10 attention layers
+//! carrying paged K/V, a per-layer n-gram embedding table read through its row
+//! cache, and routed experts behind the three-tier expert cache, with its MTP
+//! head drafting. See `Model::Qwen4_35B_A3B_Uncensored` and
 //! `docs/qwen4_35b_a3b.md`. It is
 //! WhiteWorld's primary (`docs/parasite_model.md` §3), and npcd runs on
-//! WhiteWorld alone (§16, step 7). Its substrate is bound to it
-//! (`docs/shared_model_host.md` §4), so changing it starts npcd on a new
-//! substrate.
+//! WhiteWorld alone (§16, step 7). Its substrate is bound to its trunk
+//! (`docs/shared_model_host.md` §4): another head on it — StyleTune's, which it
+//! ran before — keeps the substrate, and any other model starts npcd on a new
+//! one.
 //!
 //! # What a routed model costs this daemon
 //!
@@ -26,14 +27,13 @@
 //!
 //! The published GGUFs, packed: nothing is prepared ahead of the machine
 //! (`ModelSpec::prepared_from_source` is false). The first start builds the
-//! model pack from the base GGUF, its MTP sidecar and StyleTune's head, with the
-//! experts repacked to the card's KO twin; every load after that copies from the
-//! pack alone.
+//! model pack from the base GGUF and its MTP sidecar, with the experts repacked
+//! to the card's KO twin; every load after that copies from the pack alone.
 
 use candle_conversation::models::Model;
 
 /// The model npcd runs.
-pub const MODEL: Model = Model::Qwen4_35B_A3B_StyleTune;
+pub const MODEL: Model = Model::Qwen4_35B_A3B_Uncensored;
 
 /// The parameters of [`MODEL`], all of them and those a token passes through, as
 /// the console shows them.
@@ -131,15 +131,15 @@ mod tests {
         );
     }
 
-    /// **The published base checkpoint**, with the StyleTune head as its one
-    /// tensor override: nothing is prepared ahead of the machine.
+    /// **The published base checkpoint, whole**: its own head, no tensor taken
+    /// from another file, nothing prepared ahead of the machine.
     #[test]
-    fn the_preset_reads_its_checkpoint_with_the_styletune_head() {
+    fn the_preset_reads_the_base_checkpoint_whole() {
         let s = MODEL.preset_spec();
         assert!(!s.prepared_from_source);
         assert_eq!(s.model_filename, "Qwen4-35B-A3B-Uncensored-Q4_K_M.gguf");
         assert_eq!(quant_of(&s.model_filename), "Q4_K_M");
-        assert_eq!(s.tensor_overrides.len(), 1);
+        assert!(s.tensor_overrides.is_empty());
     }
 
     /// **The console's figures come from the resolved spec, override and all.**
