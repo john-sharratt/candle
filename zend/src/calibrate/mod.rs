@@ -25,6 +25,7 @@
 pub mod ask;
 pub mod band;
 pub mod count;
+pub mod definitions;
 pub mod draft_probe;
 mod draft_sight;
 pub mod experience;

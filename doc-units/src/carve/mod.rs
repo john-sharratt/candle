@@ -44,7 +44,9 @@ use parsers::{
     bash, c, cpp, css, go, html, java, javascript, php, python, ruby, rust, structured_config,
     typescript,
 };
-use types::{ChunkKind, Scope, MAX_UNIT_CHARS, MAX_UNIT_LINES, MIN_FILE_HEADER_LINES};
+use types::{
+    ChunkKind, Scope, FILE_HEADER_SCOPE, MAX_UNIT_CHARS, MAX_UNIT_LINES, MIN_FILE_HEADER_LINES,
+};
 
 /// Carve `source`, written in `language`, into its units. Empty for a file
 /// with nothing on it but whitespace.
@@ -112,7 +114,7 @@ fn partition(mut raw: Vec<Scope>, header_end: u32, lines: &[&str]) -> Vec<Scope>
     let n = lines.len() as u32;
     if header_end > 0 {
         raw.push(Scope {
-            path: vec!["file header".to_string()],
+            path: vec![FILE_HEADER_SCOPE.to_string()],
             kind: ChunkKind::FileHeader,
             start_line: 1,
             end_line: header_end,

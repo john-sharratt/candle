@@ -277,6 +277,23 @@ questions joined them as exemplars Top-1 rose 74.5% → 87.9%
   its competition; the per-child background
   (`docs/provenance_score_normalization.md`) is what takes a case's base
   rate out of its vote.
+- **A part about what the section defines is counted by its definitions.**
+  A rule with `per_definitions` asks a section whose language the carver
+  parses one question per that many of its definitions — the distinct scopes
+  its parts' fences name, an item cut into `[part N]`s once
+  (`calibrate/definitions.rs`) — at most its `max`, and none of a section that
+  defines nothing; a language the carver does not parse is counted by
+  `per_tokens`. Code's `definitions` asks one a definition and `identify` and
+  `uses` one per two; kernels' `kernels` one, `launches` and `identify` one per
+  two; tests' `verifies` one, `covers` and `identify` one per two. By tokens a
+  long function was asked many questions of its one name, a run of short
+  constants few of its many, and `motion.cu` — a header comment and one
+  `#include` — two naming kernels it does not define, which its draft answered
+  by asking to read the file (BlackWorld, 2026-12-19). A later section asked
+  nothing is no unit, and what it was calibrated with before retires.
+  `per_definitions` is the one part of a rule the marker does not digest: a
+  sealed calibration stands under it, and a section is counted by it as it is
+  next calibrated.
 - **Decoded under a grammar of its headings.** A draft's answer is decoded
   under a stencil (`calibrate/sections.rs`, `grammar`): each part's `## name`
   heading is written by the grammar, in order, and the model's text under it

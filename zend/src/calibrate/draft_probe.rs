@@ -13,9 +13,10 @@ use candle_conversation::files::{FileRecord, FileUnit};
 use candle_conversation::{ConversationEngine, Sequence};
 use serde::Serialize;
 
+use super::definitions;
 use super::framing::Framing;
 use super::grounding::{grounding, Grounding};
-use super::run::{counts_for, draft};
+use super::run::{counts_for, definitions_for, draft};
 use super::spec::CalibrateSpec;
 use crate::files::{records, unit_sections};
 
@@ -63,7 +64,11 @@ pub fn probe(
         .get(i)
         .ok_or_else(|| anyhow::anyhow!("{path} has {} sections", record.chunks.len()))?
         .lines;
-    let counts = counts_for(spec.asks_for(path), &record, i);
+    let asks = spec.asks_for(path);
+    let held = definitions_for(asks, &record, i, &|record, i| {
+        definitions::of_section(engine, record, i)
+    });
+    let counts = counts_for(asks, &record, i, held);
     let started = Instant::now();
     let drafted = draft(engine, spec, base, &record, i, framing, &counts)?;
     let draft_ms = started.elapsed().as_millis() as u64;

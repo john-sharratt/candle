@@ -50,6 +50,7 @@ use candle_conversation::{ConversationEngine, FinishOrder, Sequence, SequenceCon
 
 use super::ask::{Ask, AskScope};
 use super::band::CALIBRATION_BAND;
+use super::definitions;
 use super::draft_sight::members_held;
 use super::failures;
 use super::framing::{pinned, Framing, CALIBRATION};
@@ -218,7 +219,9 @@ pub fn calibrate_layer(
                 report.retired += 1;
             }
         }
-        let units = units_of(&e.conversation(), spec);
+        let units = units_of(&e.conversation(), spec, &|record, i| {
+            definitions::of_section(e, record, i)
+        });
         let priors: Vec<(TimelineId, String, bool)> = e
             .conversations_with_metadata_key(MARKER_KEY)
             .into_iter()
@@ -459,8 +462,14 @@ fn calibrated(engine: &ConversationEngine, marker: &str) -> bool {
 /// guide, under the guidance prompt — asks its later sections no question; a
 /// draft of none has no part to write, and as a unit such a section failed
 /// every pass and stayed owed, so the memory never settled (`mcp/src/guides/
-/// image.md`, BlackWorld, 2026-12-01).
-fn units_of(conversation: &Conversation, spec: &CalibrateSpec) -> Vec<Unit> {
+/// image.md`, BlackWorld, 2026-12-01). A later section of a code file that
+/// defines nothing is asked nothing, so is no unit either, and a calibration
+/// it was sealed with before retires ([`super::definitions`]).
+fn units_of(
+    conversation: &Conversation,
+    spec: &CalibrateSpec,
+    definitions: &dyn Fn(&FileRecord, usize) -> Option<usize>,
+) -> Vec<Unit> {
     let mut units = Vec::new();
     for record in records::all(conversation) {
         if record.unit != FileUnit::File {
@@ -469,7 +478,8 @@ fn units_of(conversation: &Conversation, spec: &CalibrateSpec) -> Vec<Unit> {
         let placeable = records::placeable(conversation, &record);
         let asks = spec.asks_for(&record.path);
         for (i, c) in record.chunks.iter().enumerate() {
-            if counts_for(asks, &record, i).iter().all(|&n| n == 0) {
+            let held = definitions_for(asks, &record, i, definitions);
+            if counts_for(asks, &record, i, held).iter().all(|&n| n == 0) {
                 continue;
             }
             let key = format!("{}#{}-{}", record.content_key, c.lines.first, c.lines.last);
@@ -569,19 +579,39 @@ fn member_ids(conversation: &Conversation, record: &FileRecord, i: usize) -> Has
         .collect()
 }
 
-/// How many questions each of `asks` asks section `i` of `record`: a prompt
-/// asked of each section by the section's tokens, one asked of the file as a
-/// whole only of its first section, by the file's.
-pub(super) fn counts_for(asks: &[Ask], record: &FileRecord, i: usize) -> Vec<usize> {
+/// How many questions each of `asks` asks section `i` of `record`, which holds
+/// `definitions` where they are counted ([`super::definitions`]): a prompt
+/// asked of each section by the section's definitions or its tokens, one asked
+/// of the file as a whole only of its first section, by the file's tokens.
+pub(super) fn counts_for(
+    asks: &[Ask],
+    record: &FileRecord,
+    i: usize,
+    definitions: Option<usize>,
+) -> Vec<usize> {
     let section = record.chunks[i].member.tokens as usize;
     let file = record.tokens() as usize;
     asks.iter()
         .map(|a| match (a.per, i) {
-            (AskScope::Section, _) => a.questions.for_tokens(section),
+            (AskScope::Section, _) => a.questions.for_section(section, definitions),
             (AskScope::File, 0) => a.questions.for_tokens(file),
             (AskScope::File, _) => 0,
         })
         .collect()
+}
+
+/// The definitions section `i` of `record` holds, read only where one of
+/// `asks` is counted by them: `definitions` asks the substrate.
+pub(super) fn definitions_for(
+    asks: &[Ask],
+    record: &FileRecord,
+    i: usize,
+    definitions: &dyn Fn(&FileRecord, usize) -> Option<usize>,
+) -> Option<usize> {
+    asks.iter()
+        .any(|a| a.questions.per_definitions.is_some())
+        .then(|| definitions(record, i))
+        .flatten()
 }
 
 /// Calibrate each of `units` — sections of one file — in turn, each section's
@@ -618,7 +648,15 @@ fn calibrate_section(
     let i = unit.section;
     let tokens = record.chunks[i].member.tokens as usize;
     let asks = spec.asks_for(&unit.subject);
-    let counts = counts_for(asks, record, i);
+    let held = definitions_for(asks, record, i, &|record, i| {
+        definitions::of_section(engine, record, i)
+    });
+    let counts = counts_for(asks, record, i, held);
+    // A section planned before its definitions were read, that defines
+    // nothing and is asked nothing else: no unit, as the next pass finds.
+    if counts.iter().all(|&n| n == 0) {
+        return Ok(());
+    }
     let (place, permit_wait_ms) = drafts.next(&unit.subject);
     stage::at(Stage::Draft, &unit.subject);
     let t_draft = Instant::now();
@@ -1160,6 +1198,7 @@ mod tests {
                     name: "definitions".into(),
                     questions: QuestionCount {
                         per_tokens: 250,
+                        per_definitions: None,
                         min: 4,
                         max: 4,
                     },
@@ -1240,7 +1279,7 @@ mod tests {
         )
         .unwrap();
 
-        let units = units_of(&conv, &spec);
+        let units = units_of(&conv, &spec, &|_, _| None);
         let got: Vec<(&str, usize, bool)> = units
             .iter()
             .map(|u| (u.subject.as_str(), u.section, u.ready))
@@ -1278,6 +1317,7 @@ mod tests {
                 name: "purpose".into(),
                 questions: QuestionCount {
                     per_tokens: 2_000,
+                    per_definitions: None,
                     min: 1,
                     max: 4,
                 },
@@ -1289,8 +1329,55 @@ mod tests {
         .unwrap()];
         let r = record_of_sections("candle/guide.md", FileUnit::File, &[300, 300, 300]);
         records::put(&conv, &r).unwrap();
-        let units = units_of(&conv, &spec);
+        let units = units_of(&conv, &spec, &|_, _| None);
         assert_eq!(units.iter().map(|u| u.section).collect::<Vec<_>>(), vec![0]);
+    }
+
+    /// **A section that defines nothing is asked nothing about definitions**:
+    /// a file's first section still asks its whole-file part, and a later one
+    /// asked only about definitions is no unit; a section whose definitions
+    /// are not counted is asked by its tokens.
+    #[test]
+    fn a_section_that_defines_nothing_is_asked_no_definitions() {
+        let conv = Conversation::new();
+        let mut spec = spec();
+        let raw = |name: &str, per_definitions, per| RawAsk {
+            name: name.into(),
+            questions: QuestionCount {
+                per_tokens: 250,
+                per_definitions,
+                min: 2,
+                max: 12,
+            },
+            per,
+            rounds: None,
+            prompt: "ask <<n>>".into(),
+        };
+        spec.profiles = vec![Profile::of(RawProfile {
+            name: "default".into(),
+            files: Vec::new(),
+            prompts: vec![
+                raw("definitions", Some(1), AskScope::Section),
+                raw("purpose", None, AskScope::File),
+            ],
+        })
+        .unwrap()];
+        let r = record_of_sections("candle/k/motion.cu", FileUnit::File, &[300, 300, 300]);
+        records::put(&conv, &r).unwrap();
+        let held = |defs: [Option<usize>; 3]| move |_: &FileRecord, i: usize| defs[i];
+        let sections = |units: Vec<Unit>| units.iter().map(|u| u.section).collect::<Vec<_>>();
+        assert_eq!(
+            sections(units_of(&conv, &spec, &held([Some(0), Some(0), Some(3)]))),
+            vec![0, 2]
+        );
+        assert_eq!(
+            sections(units_of(&conv, &spec, &held([None, None, None]))),
+            vec![0, 1, 2]
+        );
+        let asks = spec.asks_for(&r.path);
+        assert_eq!(counts_for(asks, &r, 0, Some(0)), vec![0, 4]);
+        assert_eq!(counts_for(asks, &r, 2, Some(3)), vec![3, 0]);
+        assert_eq!(counts_for(asks, &r, 1, None), vec![2, 0]);
     }
 
     /// **A section is asked by its own tokens; a prompt of the file as a
@@ -1304,6 +1391,7 @@ mod tests {
                 name: name.into(),
                 questions: QuestionCount {
                     per_tokens,
+                    per_definitions: None,
                     min,
                     max,
                 },
@@ -1318,8 +1406,8 @@ mod tests {
             ask("purpose", 2_000, 1, 4, AskScope::File),
         ];
         let r = record_of_sections("candle/a.rs", FileUnit::File, &[3_000, 1_000]);
-        assert_eq!(counts_for(&asks, &r, 0), vec![10, 2]);
-        assert_eq!(counts_for(&asks, &r, 1), vec![4, 0]);
+        assert_eq!(counts_for(&asks, &r, 0, None), vec![10, 2]);
+        assert_eq!(counts_for(&asks, &r, 1, None), vec![4, 0]);
     }
 
     /// **A calibration names its section's scan id.**

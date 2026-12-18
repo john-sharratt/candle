@@ -146,6 +146,7 @@ mod tests {
             name: name.into(),
             questions: QuestionCount {
                 per_tokens: 300,
+                per_definitions: None,
                 min: 4,
                 max: 32,
             },

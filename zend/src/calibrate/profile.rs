@@ -137,6 +137,7 @@ mod tests {
                 name: "definitions".into(),
                 questions: QuestionCount {
                     per_tokens: 300,
+                    per_definitions: None,
                     min: 4,
                     max: 28,
                 },
@@ -184,6 +185,7 @@ mod tests {
             name: "definitions".into(),
             questions: QuestionCount {
                 per_tokens: 300,
+                per_definitions: None,
                 min: 1,
                 max: 2,
             },

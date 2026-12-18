@@ -22,6 +22,10 @@ pub enum ChunkKind {
     Paragraph,
 }
 
+/// The scope a file's leading comment block is shown under: the one scope no
+/// code item names, so a reader of a part's fence tells it from an item's.
+pub const FILE_HEADER_SCOPE: &str = "file header";
+
 /// One carved scope. Line numbers are 1-indexed and inclusive on both ends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scope {

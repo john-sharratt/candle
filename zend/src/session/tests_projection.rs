@@ -309,6 +309,15 @@ pub(super) mod projection_schema_tests {
         assert_eq!(calibrate.think, 64);
         let rule = |per_tokens, min, max| QuestionCount {
             per_tokens,
+            per_definitions: None,
+            min,
+            max,
+        };
+        // A part about what the section defines, counted by its definitions
+        // where the language is parsed and by its tokens where it is not.
+        let by_definitions = |per_tokens, per_definitions, min, max| QuestionCount {
+            per_tokens,
+            per_definitions: Some(per_definitions),
             min,
             max,
         };
@@ -358,13 +367,25 @@ pub(super) mod projection_schema_tests {
             assert_eq!(asked(test).0, "tests", "{test}");
         }
         assert_eq!(
+            asked("candle/zend/tests/aggregate_js.rs"),
+            named(
+                "tests",
+                &[
+                    ("verifies", by_definitions(600, 1, 2, 16), section),
+                    ("covers", by_definitions(1000, 2, 1, 8), section),
+                    ("identify", by_definitions(2000, 2, 0, 4), section),
+                    ("purpose", rule(4000, 1, 4), file),
+                ]
+            )
+        );
+        assert_eq!(
             asked("candle/candle-kernels/src/paged-decode/paged_decode.cu"),
             named(
                 "kernels",
                 &[
-                    ("kernels", rule(800, 2, 12), section),
-                    ("launches", rule(1200, 1, 8), section),
-                    ("identify", rule(1000, 1, 8), section),
+                    ("kernels", by_definitions(800, 1, 2, 12), section),
+                    ("launches", by_definitions(1200, 2, 1, 8), section),
+                    ("identify", by_definitions(1000, 2, 1, 8), section),
                     ("contract", rule(2000, 0, 5), section),
                     ("tasks", rule(4000, 1, 4), file),
                     ("purpose", rule(4000, 1, 4), file),
@@ -383,9 +404,9 @@ pub(super) mod projection_schema_tests {
             named(
                 "code",
                 &[
-                    ("definitions", rule(800, 2, 12), section),
-                    ("identify", rule(1000, 1, 8), section),
-                    ("uses", rule(1500, 1, 6), section),
+                    ("definitions", by_definitions(800, 1, 2, 12), section),
+                    ("identify", by_definitions(1000, 2, 1, 8), section),
+                    ("uses", by_definitions(1500, 2, 1, 6), section),
                     ("calls", rule(600, 0, 12), section),
                     ("sequence", rule(1500, 0, 4), section),
                     ("behaviour", rule(2500, 0, 4), section),
