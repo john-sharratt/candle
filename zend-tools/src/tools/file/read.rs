@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use validator::Validate;
 
-use super::locate::{locate, Kind, Located, Reach};
+use super::locate::{locate, Kind, Located};
 use super::render::{lines_read, list_read, part_read};
 use super::FileError;
 use crate::{RegisteredTool, Replay, Tool, ToolContext};
@@ -149,15 +149,14 @@ impl Tool for FileRead {
         if lower.starts_with("http://") || lower.starts_with("https://") {
             return Err(FileError::IsUrl(req.path));
         }
-        let Located { repo, store, path } = locate(
+        let Located { store, path } = locate(
             &ctx.files,
             &req.repo,
             &req.path,
             Kind::File,
-            Reach::Workspace,
             FileError::NotFound,
         )?;
-        let req = ReadRequest { repo, path, ..req };
+        let req = ReadRequest { path, ..req };
         let what = What::of(&req)?;
         let content = store
             .read(&req.path)?

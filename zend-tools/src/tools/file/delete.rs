@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
-use super::locate::{locate, Kind, Located, Reach};
+use super::locate::{locate, Kind, Located};
 use super::FileError;
 use crate::{RegisteredTool, Replay, Tool, ToolContext};
 
@@ -50,12 +50,11 @@ impl Tool for FileDelete {
     }
 
     fn run(ctx: &ToolContext, req: DeleteRequest) -> Result<DeleteResponse, FileError> {
-        let Located { store, path, .. } = locate(
+        let Located { store, path } = locate(
             &ctx.files,
             &req.repo,
             &req.path,
             Kind::File,
-            Reach::Named,
             FileError::NotFound,
         )?;
         if !store.delete(&path) {

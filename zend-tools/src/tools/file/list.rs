@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
-use super::locate::{locate, Kind, Located, Reach};
+use super::locate::{locate, Kind, Located};
 use super::{FileError, Paging};
 use crate::{RegisteredTool, Replay, Tool, ToolContext};
 
@@ -102,12 +102,11 @@ impl Tool for FileList {
 
     fn run(ctx: &ToolContext, req: ListRequest) -> Result<ListResponse, FileError> {
         let total_bytes = ctx.files.total_bytes();
-        let Located { repo, store, path } = locate(
+        let Located { store, path } = locate(
             &ctx.files,
             &req.repo,
             &req.path,
             Kind::Folder,
-            Reach::Workspace,
             FileError::NotFound,
         )?;
         let all = store
@@ -126,7 +125,7 @@ impl Tool for FileList {
             })
             .collect();
         Ok(ListResponse {
-            repo,
+            repo: req.repo,
             entries,
             paging,
             total_bytes,

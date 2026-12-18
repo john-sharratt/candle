@@ -1,27 +1,23 @@
-//! The file or folder a call names, resolved as a reader would: the path as
-//! written in the repository named, the path less that repository's name in
-//! front of it, the path in the repository whose name it does begin with, or
-//! the path in the one other repository that holds it. When none holds it, a
-//! refusal that names the closest paths the repository holds.
+//! The file or folder a call names, in the repository it names and no other:
+//! the path as written, or less that repository's name in front of it. When
+//! neither is there, a refusal that names the closest paths the repository
+//! holds.
 //!
 //! **A wrong path is refused, never turned into another file.** Every read
-//! fence names its file `<repo>/<path>`, so a path written with a repository's
-//! name in front is the tools' own teaching, and it is read as the path it
-//! means: `candle/ARCHITECTURE.md` in `candle`, and `candle` alone, for a
-//! listing, its root. A model that believes a folder lives in the wrong
-//! repository — `crates/sim/src` in `candle`, which `battle-cities` holds — is
-//! answered from the repository that has it, and the answer names that
-//! repository. Anything else that names nothing is the model's guess, and the
-//! way out is to say so with what it was closest to: a model that wrote
-//! `docs/architecture.md` for the root's `ARCHITECTURE.md` was once held, a
-//! token at a time, to the paths that exist, and read
+//! fence names its file `<repo>/<path>`, so a path written with its
+//! repository's name in front is the tools' own teaching, and it is read as
+//! the path it means: `candle/ARCHITECTURE.md` in `candle`, and `candle`
+//! alone, for a listing, its root. Anything else that names nothing is the
+//! model's guess, and the way out is to say so with what it was closest to: a
+//! model that wrote `docs/architecture.md` for the root's `ARCHITECTURE.md`
+//! was once held, a token at a time, to the paths that exist, and read
 //! `docs/archived/kv_tier_migration.md` for it round after round — each call
 //! answered as though it had found what it asked for.
 //!
-//! **A change is made only where it was named.** A call that writes —
-//! `file_edit`, `file_delete`, `file_move` — follows the repository's own name
-//! off its path, but a file another repository holds is named in the refusal,
-//! never edited there ([`Reach::Named`]).
+//! **Another repository is never read in its place.** A tour of `candle` once
+//! asked for `docs/architecture.md`, was answered from `battle-cities`, which
+//! holds one, and took that repository's documents for candle's. A call is
+//! answered from the repository it names, or refused.
 
 use std::cmp::Reverse;
 use std::sync::Arc;
@@ -40,106 +36,41 @@ pub(crate) enum Kind {
     Folder,
 }
 
-/// How far a call's path is followed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Reach {
-    /// Into whichever repository holds it — a call that only reads.
-    Workspace,
-    /// In the repository named alone — a call that changes what it names.
-    Named,
-}
-
-/// Where a call's path resolved: the repository, its store, and the path in
-/// it.
+/// Where a call's path resolved: the repository's store, and the path in it.
 pub(crate) struct Located {
-    pub repo: String,
     pub store: Arc<VfsStore>,
     pub path: String,
 }
 
-/// The file or folder `path` names in `files`, `repo` named, as
-/// [`resolutions`] orders the readings. When none holds it, `refuse` is given
-/// what was not found and the closest paths the repository named holds
-/// ([`missing`]), and the other repositories that hold `path` as written when
-/// `reach` keeps the call where it was named.
+/// The file or folder `path` names in `repo` of `files`, as [`resolutions`]
+/// orders the readings. When neither holds it, `refuse` is given what was not
+/// found and the closest paths the repository holds ([`missing`]).
 pub(crate) fn locate(
     files: &RepoFiles,
     repo: &str,
     path: &str,
     kind: Kind,
-    reach: Reach,
     refuse: impl FnOnce(String) -> FileError,
 ) -> Result<Located, FileError> {
-    let named = files.repo(repo)?;
-    let others: Vec<(String, Arc<VfsStore>)> =
-        files.all().into_iter().filter(|(n, _)| n != repo).collect();
-    let names: Vec<&str> = others.iter().map(|(n, _)| n.as_str()).collect();
-    let mut elsewhere = Vec::new();
-    for (in_repo, at) in resolutions(repo, path, &names) {
-        let store = match in_repo == repo {
-            true => Arc::clone(&named),
-            false => match others.iter().find(|(n, _)| *n == in_repo) {
-                Some((_, store)) => Arc::clone(store),
-                None => continue,
-            },
-        };
-        if !holds(&store, &at, kind)? {
-            continue;
-        }
-        if in_repo != repo && reach == Reach::Named {
-            elsewhere.push(format!("{in_repo}/{at}"));
-            continue;
-        }
-        return Ok(Located {
-            repo: in_repo,
-            store,
-            path: at,
-        });
-    }
-    // The path as written, in every other repository: one holding it is the
-    // answer a reader wants, several are named for the caller to choose.
-    let mut holders = Vec::new();
-    for (name, store) in &others {
-        if holds(store, path, kind)? {
-            holders.push((name.clone(), Arc::clone(store)));
+    let store = files.repo(repo)?;
+    for at in resolutions(repo, path) {
+        if holds(&store, &at, kind)? {
+            return Ok(Located { store, path: at });
         }
     }
-    if reach == Reach::Workspace && holders.len() == 1 {
-        let (repo, store) = holders.remove(0);
-        return Ok(Located {
-            repo,
-            store,
-            path: path.to_string(),
-        });
-    }
-    elsewhere.extend(holders.iter().map(|(name, _)| format!("{name}/{path}")));
     let held = match kind {
-        Kind::File => named.paths(""),
-        Kind::Folder => folders_of(&named.paths("")),
+        Kind::File => store.paths(""),
+        Kind::Folder => folders_of(&store.paths("")),
     };
-    let mut what = missing(repo, path, &held);
-    if !elsewhere.is_empty() {
-        what.push_str(&format!(
-            "; held elsewhere: {} — name that repository as `repo`",
-            quoted(&elsewhere)
-        ));
-    }
-    Err(refuse(what))
+    Err(refuse(missing(repo, path, &held)))
 }
 
-/// Every reading of `path` named in `repo`, in the order they are tried, as
-/// `(repository, path in it)`: as written; less `<repo>/` in front, or `repo`
-/// alone as its root; and less another repository's name in front, of those
-/// `others` names, in that repository.
-fn resolutions(repo: &str, path: &str, others: &[&str]) -> Vec<(String, String)> {
-    let mut readings = vec![(repo.to_string(), path.to_string())];
+/// Every reading of `path` in `repo`, in the order they are tried: as
+/// written, then less `<repo>/` in front, or `repo` alone as its root.
+fn resolutions(repo: &str, path: &str) -> Vec<String> {
+    let mut readings = vec![path.to_string()];
     if let Some(rest) = after_name(repo, path) {
-        readings.push((repo.to_string(), rest.to_string()));
-    }
-    for other in others {
-        if let Some(rest) = after_name(other, path) {
-            readings.push((other.to_string(), rest.to_string()));
-        }
+        readings.push(rest.to_string());
     }
     readings
 }
@@ -370,25 +301,18 @@ mod tests {
         assert_eq!(after_name("candle", "zend/src/main.rs"), None);
     }
 
-    /// **The readings, in order**: as written, less the named repository's
-    /// name, then in the repository whose name it begins with.
+    /// **The readings, in order**: as written, then less the named
+    /// repository's name — never another repository's.
     #[test]
     fn the_readings_of_a_path_in_order() {
-        let r = |a: &str, b: &str| (a.to_string(), b.to_string());
         assert_eq!(
-            resolutions("candle", "candle/docs", &["battle-cities"]),
-            [r("candle", "candle/docs"), r("candle", "docs")]
+            resolutions("candle", "candle/docs"),
+            ["candle/docs", "docs"]
         );
         assert_eq!(
-            resolutions("candle", "battle-cities/crates", &["battle-cities"]),
-            [
-                r("candle", "battle-cities/crates"),
-                r("battle-cities", "crates")
-            ]
+            resolutions("candle", "battle-cities/crates"),
+            ["battle-cities/crates"]
         );
-        assert_eq!(
-            resolutions("candle", "crates", &["battle-cities"]),
-            [r("candle", "crates")]
-        );
+        assert_eq!(resolutions("candle", "crates"), ["crates"]);
     }
 }
