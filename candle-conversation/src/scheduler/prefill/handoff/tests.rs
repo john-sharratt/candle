@@ -287,10 +287,75 @@ fn inputs() -> phase::PhaseInputs {
         parked: 0,
         decodes: 0,
         prefill_work: true,
+        prefilling: false,
+        finishes: false,
         held_ms: 0,
         timed: None,
         urgent: false,
     }
+}
+
+/// **A timed prefill period past its time finishes what it admitted while
+/// the cache misses**: at 7 s of a 7 s period with a prompt still
+/// prefilling it holds on; with none left, or on a card that misses nothing,
+/// or at the phase cap, it ends on the clock.
+#[test]
+fn a_prefill_period_finishes_what_it_admitted_while_the_cache_misses() {
+    use phase::next_phase;
+    let i = phase::PhaseInputs {
+        timed: Some((7_000, 17_000)),
+        backlog_target: 0,
+        held_ms: 7_000,
+        prefilling: true,
+        finishes: true,
+        ..inputs()
+    };
+    assert_eq!(next_phase(Phase::Prefill, i), Phase::Prefill);
+    assert_eq!(
+        next_phase(
+            Phase::Prefill,
+            phase::PhaseInputs {
+                prefilling: false,
+                ..i
+            }
+        ),
+        Phase::Decode,
+        "nothing left prefilling"
+    );
+    assert_eq!(
+        next_phase(
+            Phase::Prefill,
+            phase::PhaseInputs {
+                finishes: false,
+                ..i
+            }
+        ),
+        Phase::Decode,
+        "a card that misses nothing"
+    );
+    assert_eq!(
+        next_phase(
+            Phase::Prefill,
+            phase::PhaseInputs {
+                held_ms: 60_000,
+                ..i
+            }
+        ),
+        Phase::Decode,
+        "the phase cap"
+    );
+    assert_eq!(
+        next_phase(
+            Phase::Prefill,
+            phase::PhaseInputs {
+                held_ms: 6_999,
+                finishes: false,
+                ..i
+            }
+        ),
+        Phase::Prefill,
+        "before its time, as ever"
+    );
 }
 
 /// **An `Urgent` turn ignores the forward mode**: whatever the periods or

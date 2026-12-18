@@ -61,6 +61,11 @@ pub(super) struct PhaseInputs {
     pub(super) decodes: usize,
     /// Whether any background prompt is queued, waiting or prefilling.
     pub(super) prefill_work: bool,
+    /// Whether a background prompt is prefilling now: admitted, not finished.
+    pub(super) prefilling: bool,
+    /// Whether a timed prefill period finishes what it admitted before it
+    /// ends ([`finishes_admitted`]): while the card's expert cache misses.
+    pub(super) finishes: bool,
     /// How long the phase has held, ms.
     pub(super) held_ms: u64,
     /// The timed periods, prefill then decode, ms — fixed (`timed_periods`) or
@@ -83,7 +88,11 @@ pub(super) fn next_phase(phase: Phase, i: PhaseInputs) -> Phase {
     if let Some((prefill_ms, decode_ms)) = i.timed {
         return match phase {
             Phase::Blend => Phase::Prefill,
-            Phase::Prefill if i.held_ms >= prefill_ms || !i.prefill_work => Phase::Decode,
+            Phase::Prefill
+                if (i.held_ms >= prefill_ms && !finishes_admitted(i)) || !i.prefill_work =>
+            {
+                Phase::Decode
+            }
             Phase::Decode if i.held_ms >= decode_ms || (i.parked == 0 && i.decodes == 0) => {
                 Phase::Prefill
             }
@@ -104,6 +113,23 @@ pub(super) fn next_phase(phase: Phase, i: PhaseInputs) -> Phase {
         }
         held => held,
     }
+}
+
+/// Whether a timed prefill period past its time holds on to finish the
+/// prompts it admitted: it [`PhaseInputs::finishes`], one is still
+/// prefilling, and the phase has not held `max_ms`. It admits nothing more
+/// meanwhile (`Scheduler::holds_background_admission`).
+///
+/// **A cohort that straddles into the decode period crawls there.** Its rows
+/// ride decode steps a share at a time, and on a card whose cache misses a
+/// decode step is slow: on WhiteWorld (2026-12-17) a cohort admitted late in a
+/// 7 s prefill period stood 72 s through the 17 s decode period after it and
+/// its turns were declared stalled — and the sweep it was measured at, wall
+/// time, sized the next prefill period longer still. A card whose cache holds
+/// every expert decodes fast enough that the straddle costs nothing, and its
+/// periods end on the clock as before.
+pub(super) fn finishes_admitted(i: PhaseInputs) -> bool {
+    i.finishes && i.prefilling && i.held_ms < i.max_ms
 }
 
 /// Whether a step holds background decode rows out, in `phase`: only in a
@@ -170,6 +196,8 @@ impl Scheduler {
             parked: self.parked_turns.len(),
             decodes,
             prefill_work,
+            prefilling: self.background_prefills_running(),
+            finishes: self.experts_missed,
             held_ms: self.background_phase.since.elapsed().as_millis() as u64,
             timed: self.periods(),
             urgent,
@@ -278,11 +306,15 @@ impl Scheduler {
     }
 
     /// Whether admission holds background prompts back now: in a decode phase,
-    /// and while blending, whenever a checkpointed turn waits — a prompt
-    /// already paid for is finished before another background one is begun.
+    /// in a timed prefill period past its time — finishing what it admitted
+    /// ([`finishes_admitted`]) — and while blending, whenever a checkpointed
+    /// turn waits: a prompt already paid for is finished before another
+    /// background one is begun.
     pub(in crate::scheduler) fn holds_background_admission(&self) -> bool {
         match self.background_phase.phase {
-            Phase::Prefill => false,
+            Phase::Prefill => self.periods().is_some_and(|(prefill_ms, _)| {
+                self.background_phase.since.elapsed().as_millis() as u64 >= prefill_ms
+            }),
             Phase::Decode => true,
             Phase::Blend => !self.parked_turns.is_empty(),
         }

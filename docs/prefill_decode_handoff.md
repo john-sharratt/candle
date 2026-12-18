@@ -232,6 +232,16 @@ periods itself (`prefill/handoff/auto.rs`):
   WhiteWorld (2026-12-17) a sweep took 6.6 s against a 2 s period in an 11 s
   cycle, and 32 admitted prompts stood 47 s beside 59 decodes; BlackWorld's
   sweep of 0.69 s keeps the 2 s period.
+- **A prefill period finishes what it admitted, while the card's cache
+  misses** (`handoff::phase::finishes_admitted`): past its time it admits no
+  more background prompts, and holds the decodes out until the prompts it
+  admitted have finished prefilling, at most `handoff.max_phase_ms`. A cohort
+  that straddled into the decode period crawled there a share of a slow
+  decode step at a time: on WhiteWorld (2026-12-17) one admitted late in a
+  7 s period stood 72 s through the 17 s decode period after it, its turns
+  were declared stalled, and its wall time — the sweep — sized the next
+  period longer still. A card whose cache misses nothing ends its periods on
+  the clock as before.
 - **Resumed at most to the width the card steps best at, while its cache
   misses** (`handoff::decode_ceiling`): checkpointed turns resume while the
   decode set is under the width the card has measured stepping the most
