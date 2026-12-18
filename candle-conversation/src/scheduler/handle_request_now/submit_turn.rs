@@ -1239,6 +1239,13 @@ impl Scheduler {
             // that is where the guest queue is polled.
             SchedulerRequest::Wake => true,
 
+            // The next projection reads its placed sections through it; a
+            // piece a slot already holds stays as it was placed.
+            SchedulerRequest::InstallReadingAdapter(adapter) => {
+                self.reading_adapter = adapter;
+                true
+            }
+
             // Answered by the idle branch's settle, never from here: this drain
             // runs between forwards of live decodes, and a settle is unbudgeted.
             SchedulerRequest::Settle { response_tx } => {

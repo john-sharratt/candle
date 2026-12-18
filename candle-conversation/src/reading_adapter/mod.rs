@@ -1,7 +1,8 @@
-//! The reading adapter's fit (`docs/kv_reading_adapter.md` §5): a low-rank
-//! transform per KV head of each attention layer, `v' = v + B·(A·v)`, applied
-//! to the V of placed sections, fitted in closed form so that the V a sealed
-//! section carries reads as the V the same tokens carry prefilled fresh.
+//! The reading adapter (`docs/kv_reading_adapter.md`): a low-rank transform
+//! per KV head of each attention layer, `v' = v + B·(A·v)`, applied to the V
+//! of placed sections, fitted in closed form so that the V a sealed section
+//! carries reads as the V the same tokens carry prefilled fresh; and the
+//! fitted adapters the repository carries, installed per trunk.
 //!
 //! Nothing here knows a tenant. A tenant opens a projected [`Sequence`] the
 //! way its own turns are projected; the rest is the model's and the
@@ -19,9 +20,13 @@
 //! - `fitting`: the statistics of every head over a run's pairs, the fit of
 //!   each, its report and the adapter file.
 //! - `draw`: the seeded generator a run draws with.
+//! - `bolt_on`: the adapter file, and the adapters the repository carries
+//!   (`reading_adapters/<trunk>.safetensors`), installed by an engine of that
+//!   trunk.
 //!
 //! [`Sequence`]: crate::Sequence
 
+pub mod bolt_on;
 pub mod draw;
 pub mod fit;
 pub mod fitting;
@@ -31,6 +36,7 @@ pub mod rows;
 pub mod sealed;
 pub mod stats;
 
+pub use bolt_on::{Fitted, ReadingAdapter};
 pub use draw::Draw;
 pub use fitting::{Fitting, Report};
 pub use pair::ReadingPair;

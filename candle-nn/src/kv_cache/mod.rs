@@ -147,6 +147,11 @@ pub use chunked::sampled_selection::SampleFormat;
 pub use chunked::vram_budget_available;
 pub(crate) use chunked::Arena; // Internal use only
 pub use chunked::MIGRATION_STAGING_CAP_BYTES;
+#[cfg(feature = "cuda")]
+pub use chunked::{
+    adapt_sealed_values, convert_deferred_descs, dequantize_sealed_in_place,
+    quantize_sealed_in_place, quantize_sealed_in_place_deferred, LayerAdapter,
+};
 pub use chunked::{
     all_kv_formats, class_for_format, class_for_payload, elems_per_chunk, payload_bytes,
     payload_bytes_for_tag, SizeClass, GID_STRIDE, LADDER,
@@ -168,11 +173,6 @@ pub use chunked::{
 pub use chunked::{
     compact_backings, compaction_epoch, compaction_tally, CompactionRefused, CompactionReport,
     CompactionTally, TopArena,
-};
-#[cfg(feature = "cuda")]
-pub use chunked::{
-    convert_deferred_descs, dequantize_sealed_in_place, quantize_sealed_in_place,
-    quantize_sealed_in_place_deferred,
 };
 pub use chunked::{
     fragmentation, gap_take, plan_pool, ArenaSlots, ChunkMove, CompactPlan, Fragmentation,

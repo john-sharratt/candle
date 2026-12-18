@@ -28,17 +28,21 @@ pub struct Matched {
     pub sealed: Vec<(usize, usize)>,
     /// The same on the fresh slot.
     pub fresh: Vec<(usize, usize)>,
-    /// KV layers the slots hold.
+    /// KV layers fitted: the leading ones the slots hold, up to the trunk's.
+    /// A draft head's KV layer reads base V (`docs/kv_reading_adapter.md`
+    /// §3.3) and is left out.
     pub layers: usize,
     /// Placed tokens.
     pub rows: usize,
 }
 
-/// The placed sections of `dump`, cut out of the `sealed` and `fresh` slots.
+/// The placed sections of `dump`, cut out of the `sealed` and `fresh` slots,
+/// at the first `trunk` KV layers.
 pub fn matched(
     dump: &PromptDump,
     sealed: &SlotLayout,
     fresh: &SlotLayout,
+    trunk: usize,
 ) -> anyhow::Result<Matched> {
     let pieces: Vec<_> = dump
         .pieces
@@ -55,6 +59,7 @@ pub fn matched(
         fresh.chunks.first().map_or(0, |c| c.v.len()) == layers,
         "the two slots hold different KV layer counts"
     );
+    let layers = layers.min(trunk);
     let at: Vec<usize> = (0..pieces.len())
         .filter(|&i| placed(pieces[i].kind))
         .collect();
@@ -93,7 +98,7 @@ impl<'a> ReadingPair<'a> {
             .infer_raw_token_ids_swapped(&pieces, None, None, user_half, 1)
             .map_err(|e| anyhow::anyhow!("the fresh prefill: {e}"))?;
         let layout = fresh.layout.context("the fresh slot was not described")?;
-        match matched(dump, sealed, &layout) {
+        match matched(dump, sealed, &layout, engine.stream_kv_layers()) {
             Ok(matched) => Ok(Self {
                 engine,
                 sealed_capture: sealed.capture,
@@ -207,11 +212,25 @@ mod tests {
         };
         let sealed = slot(&[3, 32, 8, 5, 7, 4]);
         let fresh = slot(&[3, 32, 8, 0, 5, 7]);
-        let m = matched(&dump, &sealed, &fresh).unwrap();
+        let m = matched(&dump, &sealed, &fresh, 3).unwrap();
         assert_eq!(m.sealed, vec![(1, 3), (4, 5)]);
         assert_eq!(m.fresh, vec![(1, 4), (5, 6)]);
         assert_eq!(m.layers, 3);
         assert_eq!(m.rows, 47);
+    }
+
+    /// **A draft head's KV layer is not fitted**: the layers matched stop at
+    /// the trunk's.
+    #[test]
+    fn the_draft_heads_layer_is_left_out() {
+        let dump = PromptDump {
+            pieces: vec![piece(PieceKind::Section, 4)],
+            token_count: 4,
+            token_ids: vec![1; 4],
+            text: String::new(),
+        };
+        let m = matched(&dump, &slot(&[4]), &slot(&[4]), 2).unwrap();
+        assert_eq!(m.layers, 2);
     }
 
     /// **Slots that hold different layer counts are refused.**
@@ -225,6 +244,6 @@ mod tests {
         };
         let mut fresh = slot(&[4]);
         fresh.chunks[0].v.pop();
-        assert!(matched(&dump, &slot(&[4]), &fresh).is_err());
+        assert!(matched(&dump, &slot(&[4]), &fresh, 3).is_err());
     }
 }

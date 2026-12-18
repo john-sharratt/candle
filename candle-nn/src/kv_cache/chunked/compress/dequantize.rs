@@ -330,8 +330,10 @@ pub fn dequantize_sealed_in_place(
     // Float chunks carry an identity palette map and unit (empty) scales.
     let mut identity_head_bytes = vec![0u8; n_kv_head * pal_bytes_per_head];
     for h in 0..n_kv_head {
+        // `ident` is sized for the widest head; a head's map is its first
+        // `head_dim / 4` bytes.
         identity_head_bytes[h * pal_bytes_per_head..(h + 1) * pal_bytes_per_head]
-            .copy_from_slice(&ident);
+            .copy_from_slice(&ident[..pal_bytes_per_head]);
     }
     let identity_head_bytes = Arc::new(identity_head_bytes);
     let empty_scale: Arc<Vec<f32>> = Arc::new(Vec::new());

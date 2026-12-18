@@ -188,8 +188,8 @@ pub use compact_plan::{
 };
 #[cfg(feature = "cuda")]
 pub use compress::{
-    convert_deferred_descs, dequantize_sealed_in_place, quantize_sealed_in_place,
-    quantize_sealed_in_place_deferred,
+    adapt_sealed_values, convert_deferred_descs, dequantize_sealed_in_place,
+    quantize_sealed_in_place, quantize_sealed_in_place_deferred, LayerAdapter,
 };
 pub use compression_policy::{
     production_adaptive_candidates, CompressionPolicy, KvErrorThresholdFactors, LLAMA2_KV_FACTOR,

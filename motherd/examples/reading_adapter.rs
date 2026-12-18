@@ -9,14 +9,20 @@
 //! are summed apart; each KV head's fit is solved in closed form, and each
 //! rank's share of the held-out displacement it explains is printed.
 //!
-//! - `zend`: a calibration question, its own file placed as the needle, the
-//!   seed's files ahead of it, other files after it up to a random token count,
-//!   the needle first or last, under a random tools mode.
+//! - `zend`: any file the knowledge base places as the needle, read under a
+//!   question a user asks of a file, the seed's files ahead of it, other files
+//!   in a drawn order beside it up to a random token count, the needle first
+//!   or last, under a random tools mode. A file is drawn once it is read;
+//!   nothing here waits on its calibration.
 //! - `npcd`: a character's conversation, resumed under the mind's projection as
 //!   its talk turn resumes it, and one of the lines its turns read.
 //!
 //! Writes `adapter.safetensors` — `layers.{l}.heads.{h}.lora_A` (`r × d`) and
-//! `lora_B` (`d × r`), F32, `v' = v + B·(A·v)` — and `report.json` to `--out`.
+//! `lora_B` (`d × r`), F32, `v' = v + B·(A·v)`, with the trunk and the frame it
+//! was fitted against in its metadata — and `report.json` to `--out`. The
+//! adapter is installed by copying it into
+//! `candle-conversation/reading_adapters/` under the name `report.json` gives
+//! it (`file`).
 //! Nothing is written to the substrate: it is opened read-only and every turn
 //! lives in RAM; the repositories are read from the substrate, as the daemon
 //! reads them. The model takes the whole card, so stop the daemon first. On
@@ -24,7 +30,7 @@
 //! `D:\prog\npcd-data`:
 //! ```sh
 //! cargo run -p motherd --example reading_adapter -- --pairs 200 --held-out 40 \
-//!   --out D:\reading_adapter\run1 zend --workspace D:\prog
+//!   --out D:\reading_adapter\run1 zend --workspace D:\prog --agent D:\reading_adapter\agent-readonly.yaml
 //! cargo run -p motherd --example reading_adapter -- --pairs 200 --held-out 40 \
 //!   --out D:\reading_adapter\run1 npcd --data D:\prog\npcd-data --mind C:\prog\mind
 //! ```
@@ -35,15 +41,20 @@ use std::time::Instant;
 
 use anyhow::{bail, Context};
 use candle::Device;
+use candle_conversation::members_frame_of;
+use candle_conversation::persistence::content_hash::ContentHash;
 use candle_conversation::persistence::SUBSTRATE_DIR;
+use candle_conversation::reading_adapter::bolt_on::FITTED_COLLECTION;
 use candle_conversation::reading_adapter::{Draw, Fitting, ReadingPair, SealedSide};
 use clap::{Parser, Subcommand};
+use host::cluster::standalone_agent_at;
 use npcd::engine::mind::{reading_projection, talks, Minds};
 use npcd::engine::schema::corrupt_turn_policies;
 use npcd::mind::files::MindFiles;
 use serde_json::json;
 use tracing_subscriber::EnvFilter;
 use zend::config::DaemonConfig;
+use zend::session::reading_pairs::{reader_text, READER_TEXTS};
 use zend::session::sealed_fresh::{Layout, Recurrent, Reseal, SealedFreshReq, Source};
 use zend::session::ZendSession;
 use zend::substrate_git::open_workspace;
@@ -85,6 +96,10 @@ enum Tenant {
         /// from the substrate.
         #[arg(long)]
         workspace: PathBuf,
+        /// The agent file naming a checkout of each repository, as the
+        /// daemon's `agent:`: zend reaches its repositories through it.
+        #[arg(long)]
+        agent: PathBuf,
         /// The most tokens of other files placed beside a question's own file.
         #[arg(long, default_value_t = 6000)]
         max_after_tokens: usize,
@@ -149,14 +164,22 @@ fn fit_pair(
     Ok((pair.matched.sealed.len(), pair.matched.rows))
 }
 
+/// What a tenant drew, and what the adapter fitted from it is fitted against.
+struct Drawn {
+    run: serde_json::Value,
+    trunk: [u8; 32],
+    frame: Option<ContentHash>,
+}
+
 /// zend's draws, into `fitting`.
 fn zend(
     args: &Args,
     workspace: &Path,
+    agent: &Path,
     max_after_tokens: usize,
     disable_layer: &[String],
     fitting: &mut Fitting,
-) -> anyhow::Result<serde_json::Value> {
+) -> anyhow::Result<Drawn> {
     if !workspace.join(SUBSTRATE_DIR).is_dir() {
         bail!("{} holds no substrate directory", workspace.display());
     }
@@ -167,26 +190,34 @@ fn zend(
     let config = DaemonConfig {
         disabled_layers: disable_layer.iter().cloned().collect(),
         read_only_substrate: true,
+        agent: Some(standalone_agent_at(agent)?),
         ..DaemonConfig::new(open_workspace(workspace)?)
     };
     let session = Arc::new(ZendSession::new(config));
     session.start_loading();
     rt.block_on(session.wait_ready());
+    // The fit reads the V stored, never an installed adapter's.
+    session.read_placed_base()?;
 
-    // Every calibration question, with the file it calibrates.
-    let review = session
-        .calibration_review()
+    // This process runs no ingest pass, so it places only what it restores
+    // from the records, as the pass does first: the seed's files once, and
+    // each draw's own files before it is read. The whole knowledge base at
+    // once holds more than the host has.
+    let seed = session.seed_files().context("the model is not loaded")?;
+    let mut restored = session.restore_recorded_files(&seed)?;
+    println!("{restored} of the seed's {} files restored", seed.len());
+    // Every recorded file: a needle is any of them that is a file's text, and
+    // its neighbours any of them at all.
+    let files = session
+        .recorded_files()
         .context("the model is not loaded")?;
-    let pool: Vec<(String, String)> = review
-        .calibrations
-        .iter()
-        .filter(|c| !c.subject.is_empty())
-        .flat_map(|c| c.questions.iter().map(|q| (c.subject.clone(), q.clone())))
+    let pool: Vec<usize> = (0..files.len())
+        .filter(|&i| !files[i].folder && files[i].tokens > 0)
         .collect();
     let wanted = args.pairs + args.held_out;
     if pool.len() < wanted {
         bail!(
-            "the substrate holds {} calibration questions; {wanted} were asked for",
+            "the substrate places {} files; {wanted} were asked for",
             pool.len()
         );
     }
@@ -194,12 +225,27 @@ fn zend(
     let draws = split(&mut draw, pool.len(), args.pairs, wanted);
     let mut failed = 0;
     for (i, (at, held_out)) in draws.into_iter().enumerate() {
-        let (file, question) = &pool[at];
+        let needle = &files[pool[at]];
+        let file = &needle.path;
+        let question = reader_text(draw.below(READER_TEXTS.len()), file);
         let tools = ToolMode::ALL[draw.below(ToolMode::ALL.len())];
-        let after_tokens = draw.below(max_after_tokens + 1);
+        let budget = draw.below(max_after_tokens + 1);
         let needle_last = draw.coin();
+        // The needle's neighbours: files in a drawn order until their tokens
+        // reach the budget.
+        let mut after: Vec<String> = Vec::new();
+        let mut after_tokens = 0;
+        for other in draw.sample(files.len(), files.len()) {
+            if after_tokens >= budget {
+                break;
+            }
+            if files[other].path != *file {
+                after_tokens += files[other].tokens;
+                after.push(files[other].path.clone());
+            }
+        }
         let req = SealedFreshReq {
-            question: question.clone(),
+            question,
             file: Some(file.clone()),
             n: 1,
             recurrent: Recurrent::Sealed,
@@ -214,37 +260,46 @@ fn zend(
             live_tail: 0,
             anchor_head: 0,
             anchor_tail: 0,
-            after_tokens,
+            after_tokens: 0,
+            after,
             needle_last,
         };
         let what = format!(
-            "{file} · tools {} · after {after_tokens} · needle {}",
+            "{file} · tools {} · {} files after ({after_tokens} tokens) · needle {}",
             tools.id(),
+            req.after.len(),
             if needle_last { "last" } else { "first" }
         );
         let ok = added(fitting, i, held_out, &what, |fitting| {
+            let mut placed = req.after.clone();
+            placed.push(file.clone());
+            restored += session.restore_recorded_files(&placed)?;
             let half = session.sealed_half(&req)?;
             let pair = half.reading_pair()?;
             fit_pair(fitting, &pair, held_out)
         });
         failed += usize::from(!ok);
     }
-    Ok(json!({
-        "tenant": "zend",
-        "workspace": workspace.display().to_string(),
-        "questions": pool.len(),
-        "max_after_tokens": max_after_tokens,
-        "failed": failed,
-    }))
+    let (trunk, frame) = session
+        .fitted_against()
+        .context("the model is not loaded")?;
+    Ok(Drawn {
+        run: json!({
+            "tenant": "zend",
+            "workspace": workspace.display().to_string(),
+            "files": files.len(),
+            "needles": pool.len(),
+            "restored": restored,
+            "max_after_tokens": max_after_tokens,
+            "failed": failed,
+        }),
+        trunk,
+        frame,
+    })
 }
 
 /// npcd's draws, into `fitting`.
-fn npcd(
-    args: &Args,
-    data: &Path,
-    mind: &Path,
-    fitting: &mut Fitting,
-) -> anyhow::Result<serde_json::Value> {
+fn npcd(args: &Args, data: &Path, mind: &Path, fitting: &mut Fitting) -> anyhow::Result<Drawn> {
     if !data.join(SUBSTRATE_DIR).is_dir() {
         bail!("{} holds no substrate directory", data.display());
     }
@@ -266,6 +321,8 @@ fn npcd(
         .corrupt_turn_policies(corrupt_turn_policies(&projected.builder));
     let conversation = builder.conversation_config();
     let engine = Arc::new(builder.engine(&device)?);
+    // The fit reads the V stored, never an installed adapter's.
+    engine.uninstall_reading_adapter()?;
     let minds = Minds::new(Arc::clone(&engine), conversation);
     minds.set_projection(projected);
 
@@ -304,14 +361,18 @@ fn npcd(
         });
         failed += usize::from(!ok);
     }
-    Ok(json!({
-        "tenant": "npcd",
-        "data": data.display().to_string(),
-        "mind": mind.display().to_string(),
-        "conversations": held.len(),
-        "lines": pool.len(),
-        "failed": failed,
-    }))
+    Ok(Drawn {
+        run: json!({
+            "tenant": "npcd",
+            "data": data.display().to_string(),
+            "mind": mind.display().to_string(),
+            "conversations": held.len(),
+            "lines": pool.len(),
+            "failed": failed,
+        }),
+        trunk: engine.model_key().trunk,
+        frame: members_frame_of(&engine.conversation().shared(), FITTED_COLLECTION),
+    })
 }
 
 fn main() -> anyhow::Result<()> {
@@ -330,11 +391,13 @@ fn main() -> anyhow::Result<()> {
     let drawn = match &args.tenant {
         Tenant::Zend {
             workspace,
+            agent,
             max_after_tokens,
             disable_layer,
         } => zend(
             &args,
             workspace,
+            agent,
             *max_after_tokens,
             disable_layer,
             &mut fitting,
@@ -349,9 +412,9 @@ fn main() -> anyhow::Result<()> {
         "rank": args.rank,
         "ridge": args.ridge,
         "seed": args.seed,
-        "drawn": drawn,
+        "drawn": drawn.run,
     });
-    report.save(&args.out, &run)?;
+    report.save(&args.out, &run, drawn.trunk, drawn.frame)?;
     println!("wrote {}", args.out.display());
     Ok(())
 }

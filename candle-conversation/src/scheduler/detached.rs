@@ -151,6 +151,7 @@ impl SchedulerRequest {
             | Self::ReleaseCapture { .. }
             | Self::ReadCaptureValues { .. }
             | Self::Wake
+            | Self::InstallReadingAdapter(_)
             | Self::Settle { .. }
             | Self::Shutdown => Vec::new(),
             #[cfg(any(test, feature = "test-helpers"))]
@@ -204,6 +205,7 @@ impl SchedulerRequest {
             | Self::AttachSubstrate { .. }
             | Self::DetachSubstrate { .. }
             | Self::Wake
+            | Self::InstallReadingAdapter(_)
             | Self::Settle { .. }
             | Self::ReadRecurrentMemory { .. }
             | Self::Shutdown => None,

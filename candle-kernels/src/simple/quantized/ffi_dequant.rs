@@ -1954,6 +1954,31 @@ extern "C" {
         stream: *mut c_void,
     ) -> c_int;
 
+    /// The reading adapter's V convert (`docs/kv_reading_adapter.md` §3.3):
+    /// `run_quantize_palette4_convert`'s value side, each staged chunk
+    /// multiplied through `I + B·A` of its KV head before it is encoded. K is
+    /// neither read nor written.
+    ///
+    /// - `adapter`: per KV head, A (`rank × head_dim`) then B
+    ///   (`head_dim × rank`), row-major f32 — `2 · rank · head_dim` floats a head.
+    /// - `rank`: 1..=64.
+    ///
+    /// Returns the launch's own status: 0 when queued or when there is
+    /// nothing to convert, -1 for a head_dim with no kernel, -2 for a rank out
+    /// of range, else the `cudaError_t` the launch itself returned.
+    pub fn run_palette4_adapt_v(
+        heads_base: *const u8,
+        valid_ranges: *const c_int,
+        num_heads: c_int,
+        num_kv_heads: c_int,
+        num_layers: c_int,
+        num_chunks: c_int,
+        head_dim: c_int,
+        adapter: *const f32,
+        rank: c_int,
+        stream: *mut c_void,
+    ) -> c_int;
+
     /// GPU winner summarization kernel — reduces a full `[n_thresholds × n_cells]` u8 winner
     /// array (output of `run_select_winners_kv_paged`) to `[n_thresholds × 3]` f32 accumulators
     /// (ideal_bits, head_bits, pal4_bits) without a round-trip to host.

@@ -9,6 +9,9 @@
 //! reports that the slot does not yet hold its segments.
 
 use super::*;
+use crate::conversation::members_frame_of;
+use crate::reading_adapter::bolt_on::FITTED_COLLECTION;
+use crate::reading_adapter::ReadingAdapter;
 
 /// Borrowed scheduler state the assembler needs in order to run.
 ///
@@ -39,6 +42,20 @@ pub(in super::super) struct ApplyContext<'a> {
     /// brings its index rows along with its chunks. Empty for a model that
     /// carries none — see `Scheduler::section_positional`.
     pub(in super::super) section_positional: &'a SectionPages,
+    /// The reading adapter this slot's placed sections are read through
+    /// (`docs/kv_reading_adapter.md` §3.3): the engine's, when it reads the
+    /// slot's substrate ([`reading_adapter_for`]). `None` reads them base.
+    pub(in super::super) reading_adapter: Option<&'a ReadingAdapter>,
+}
+
+/// The adapter a projection over `conversation` reads its placed sections
+/// through: `installed`, when the substrate's knowledge base is addressed
+/// behind the frame it was fitted behind.
+pub(in super::super) fn reading_adapter_for<'a>(
+    installed: Option<&'a ReadingAdapter>,
+    conversation: &Conversation,
+) -> Option<&'a ReadingAdapter> {
+    installed.filter(|a| a.reads(members_frame_of(&conversation.shared(), FITTED_COLLECTION)))
 }
 
 /// A built-but-not-yet-fired gap-fill descriptor for one slot. Owned (no

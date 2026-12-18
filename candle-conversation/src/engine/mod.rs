@@ -45,6 +45,7 @@ use crate::projection::{
     Builder, Conversation, DecodePriority, GalleryPreload, GroupId, LayerId, PlainPromptFrames,
     ProjectionTarget, Reserved, Schema, SectionId, TimelineId, TurnIndex, WorkingSetShare,
 };
+use crate::reading_adapter::ReadingAdapter;
 use crate::scheduler::{Scheduler, SchedulerRequest, SettleReport};
 use crate::sequence_handle::SequenceId;
 use crate::stencil::{
@@ -200,6 +201,10 @@ struct EngineCore {
     /// How many layers hold K/V — what says when a turn another member wrote
     /// has all its chunks (`docs/replicated_substrate.md` §6.5).
     kv_layers: usize,
+
+    /// The leading KV layers a wave steps together: every one but a draft
+    /// head's.
+    stream_kv_layers: usize,
 
     /// What [`ConversationEngine::attach`] hands a new persistence thread
     /// beside the backings ([`Attachments::persist_with`]): the device, the
@@ -367,6 +372,7 @@ impl ConversationEngine {
         // **before** the scheduler thread so the trigger handle can be
         // handed in.
         let backings: Arc<Vec<ChunkedKvBacking>> = Arc::new(session.backings().to_vec());
+        let stream_kv_layers = session.stream_layers();
         let device = session.device().clone();
         let compression_policy = config.batched_config.compression_policy();
         let warm_ledger = WarmLedger::new();
@@ -431,6 +437,28 @@ impl ConversationEngine {
                 "no signature fits this model: its turns are sealed unsigned and \
                  provenance selection finds nothing"
             );
+        }
+        // The reading adapter the repository carries for this trunk
+        // (`docs/kv_reading_adapter.md` §9), queued ahead of every request so
+        // the first projection already reads through it. A trunk with none
+        // reads its placed sections base.
+        let reading_adapter = ReadingAdapter::bolted_on(
+            &config.substrate.model_key().trunk,
+            backings.first().map_or(0, |b| b.n_kv_head()),
+            backings.first().map_or(0, |b| b.head_dim()),
+            &device,
+        )
+        .map_err(|e| ConversationError::Other(format!("the reading adapter: {e:#}")))?;
+        if let Some(adapter) = reading_adapter {
+            tracing::info!(
+                rank = adapter.fitted.rank,
+                kv_layers = adapter.fitted.kv_layers,
+                "reading adapter installed: placed sections are read through it"
+            );
+            tx.send(SchedulerRequest::InstallReadingAdapter(Some(Arc::new(
+                adapter,
+            ))))
+            .map_err(|_| ConversationError::SchedulerGone)?;
         }
         let handle = std::thread::Builder::new()
             .name("conversation-scheduler".into())
@@ -514,6 +542,7 @@ impl ConversationEngine {
             model_core,
             model_key: config.substrate.model_key().clone(),
             kv_layers,
+            stream_kv_layers,
             device,
             compression_policy,
             warm_ledger,
@@ -584,6 +613,22 @@ impl ConversationEngine {
     /// How many layers hold K/V.
     pub fn kv_layers(&self) -> usize {
         self.core.kv_layers
+    }
+
+    /// How many of [`Self::kv_layers`] the trunk's attention layers hold, in
+    /// front: every KV layer but a draft head's.
+    pub fn stream_kv_layers(&self) -> usize {
+        self.core.stream_kv_layers
+    }
+
+    /// Read placed sections base from the next projection on, the reading
+    /// adapter installed at start let go: what the adapter's fit reads, and
+    /// the off arm of its measures (`docs/kv_reading_adapter.md` §5, §6).
+    pub fn uninstall_reading_adapter(&self) -> crate::Result<()> {
+        self.core
+            .scheduler_tx
+            .send(SchedulerRequest::InstallReadingAdapter(None))
+            .map_err(|_| ConversationError::SchedulerGone)
     }
 
     /// The model's chat dialect.

@@ -48,7 +48,7 @@ use crate::repo_path::split;
 use crate::repo_scan::{is_binary_sample, Language};
 use crate::workspace::UPLOADS_REPO;
 
-mod boot_restore;
+pub(crate) mod boot_restore;
 mod chains;
 mod config;
 mod ingest;

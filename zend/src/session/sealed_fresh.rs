@@ -137,6 +137,12 @@ pub struct SealedFreshReq {
     /// question reads.
     #[serde(default)]
     pub after_tokens: usize,
+    /// The files placed after the file, by workspace path and in this order,
+    /// in place of the path-ordered fill `after_tokens` asks for: a caller's
+    /// own draw of the knowledge base. The file's own path, the seed's and a
+    /// path this process cannot place are left out.
+    #[serde(default)]
+    pub after: Vec<String>,
     /// Place the file after the other files (`after_tokens`), nearest the
     /// question, rather than before them (`docs/placed_section_layout.md` §7
     /// stage 0: whether position alone moves the answer).
@@ -213,6 +219,18 @@ fn files_after(
         }
     }
     take_to(by_path.into_values(), tokens)
+}
+
+/// The paths of `named` placed after `needle`, in `named`'s order: each once,
+/// without the needle's own path and `exclude`'s.
+fn named_after(named: &[String], needle: &FileRecord, exclude: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for path in named {
+        if *path != needle.path && !exclude.contains(path) && !out.contains(path) {
+            out.push(path.clone());
+        }
+    }
+    out
 }
 
 /// The leading `records` whose members' tokens reach `tokens`.
@@ -529,7 +547,13 @@ impl ZendSession {
         let seed_paths = seed_paths(&state.branch_ingest.seed_read(tools));
         let seed_files = placeable_records(&engine.conversation(), &seed_paths);
         let after = match &record {
-            Some(r) => files_after(&engine.conversation(), r, &seed_paths, req.after_tokens),
+            Some(r) if req.after.is_empty() => {
+                files_after(&engine.conversation(), r, &seed_paths, req.after_tokens)
+            }
+            Some(r) => placeable_records(
+                &engine.conversation(),
+                &named_after(&req.after, r, &seed_paths),
+            ),
             None => Vec::new(),
         };
         let seed_keys: Vec<SectionKey> = seed_files.iter().flat_map(|r| r.section_keys()).collect();
@@ -1145,6 +1169,18 @@ mod tests {
         assert_eq!(paths(0), Vec::<String>::new());
         assert_eq!(paths(150), vec!["a", "b"]);
         assert_eq!(paths(10_000), vec!["a", "b", "c"]);
+    }
+
+    /// **Named files follow the needle in the caller's order**, each once,
+    /// without the needle and the seed's files.
+    #[test]
+    fn named_files_follow_the_needle_in_the_callers_order() {
+        let named: Vec<String> = ["z", "n", "a", "z", "s", "m"]
+            .iter()
+            .map(|p| p.to_string())
+            .collect();
+        let after = named_after(&named, &record_of("n", &[1]), &["s".to_string()]);
+        assert_eq!(after, vec!["z", "a", "m"]);
     }
 
     /// **Tools are the dialogue base's unless the request names a mode.**

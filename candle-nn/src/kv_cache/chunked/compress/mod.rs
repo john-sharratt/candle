@@ -10,6 +10,7 @@
 //! through in order. `head_dim` must divide evenly into the palettes, since
 //! each palette band is a fixed count of 32-element blocks.
 //!
+//! - `adapt`: the reading adapter's transform of a placed section's V.
 //! - `band_layout`: band addresses, layouts and palette maps.
 //! - `dequantize`: the reverse convert back to F16 arenas.
 //! - `layer_quantize`: the cross-layer selection and the deferred convert.
@@ -97,11 +98,15 @@ pub fn quantize_sealed_in_place(
     )
 }
 
+#[cfg(feature = "cuda")]
+mod adapt;
 mod band_layout;
 mod dequantize;
 mod layer_quantize;
 mod quantize_impl;
 
+#[cfg(feature = "cuda")]
+pub use adapt::*;
 pub(super) use band_layout::*;
 pub use dequantize::*;
 pub use layer_quantize::*;

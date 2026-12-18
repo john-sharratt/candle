@@ -10,6 +10,7 @@
 //! zero. Without that, a stale value in a dead slot would be folded into a block
 //! scale and decode the live tokens as NaN.
 
+use super::super::pinned_staging::{Generation, GpuBuf};
 use super::*;
 
 // Palette4 buffered conversion API
@@ -348,12 +349,49 @@ pub fn quantize_palette4_convert_buffered(
     num_kv_heads: usize,
     num_layers: usize,
     num_chunks: usize,
-    generation: &super::super::pinned_staging::Generation,
-    stream: &std::sync::Arc<cudarc::driver::CudaStream>,
+    generation: &Generation,
+    stream: &Arc<CudaStream>,
 ) -> Result<()> {
     if num_kv_heads == 0 || num_layers == 0 || num_chunks == 0 {
         return Ok(());
     }
+    let gpu_buf = stage_palette4_descs(
+        head_dim,
+        descs,
+        num_kv_heads,
+        num_layers,
+        num_chunks,
+        generation,
+    )?;
+
+    // SAFETY: the buffer was just laid out for `n` descriptors and uploaded on
+    // `stream`; it drops stream-ordered after the launches.
+    unsafe {
+        palette4_convert_launch(
+            gpu_buf.dev_ptr(),
+            head_dim,
+            num_kv_heads,
+            num_layers,
+            num_chunks,
+            stream,
+        )?;
+    }
+    // gpu_buf drops here — stream-ordered after the kernel launches.
+    Ok(())
+}
+
+/// Check `descs` — `num_layers × num_kv_heads` of them, each naming a non-null
+/// band for every palette its maps use and a token window inside one chunk —
+/// and upload them as KvHead records laid out by [`Palette4ConvertLayout`],
+/// for a launch on the generation's stream.
+pub(super) fn stage_palette4_descs(
+    head_dim: usize,
+    descs: &[PalHeadDesc],
+    num_kv_heads: usize,
+    num_layers: usize,
+    num_chunks: usize,
+    generation: &Generation,
+) -> Result<GpuBuf> {
     if !kvhead_supported_head_dim(head_dim) {
         crate::bail!("quantize_palette4_convert_buffered: unsupported head_dim {head_dim}");
     }
@@ -465,22 +503,7 @@ pub fn quantize_palette4_convert_buffered(
     }
 
     // Async H2D upload via stager (deferred cleanup).
-    let gpu_buf = generation.submit(buf)?;
-
-    // SAFETY: the buffer was just laid out for `n` descriptors and uploaded on
-    // `stream`; it drops stream-ordered after the launches.
-    unsafe {
-        palette4_convert_launch(
-            gpu_buf.dev_ptr(),
-            head_dim,
-            num_kv_heads,
-            num_layers,
-            num_chunks,
-            stream,
-        )?;
-    }
-    // gpu_buf drops here — stream-ordered after the kernel launches.
-    Ok(())
+    generation.submit(buf)
 }
 
 /// Where each part of a palette-4 convert buffer of `n` descriptors sits:

@@ -510,6 +510,12 @@ pub fn standalone_agent(cfg: &AgentConfig) -> anyhow::Result<Arc<Jobs>> {
     Ok(jobs)
 }
 
+/// [`standalone_agent`] of the agent file at `path`: what a tool that opens a
+/// tenant's substrate outside the daemon reads its repositories through.
+pub fn standalone_agent_at(path: &Path) -> anyhow::Result<Arc<Jobs>> {
+    standalone_agent(&AgentConfig::load(path)?)
+}
+
 /// `--agent`: open the agent file's checkouts and join every cluster's agents
 /// on a socket of its own, beside the tenants' (§11.5). Its node is kept in
 /// its jobs folder, apart from any tenant's substrate.

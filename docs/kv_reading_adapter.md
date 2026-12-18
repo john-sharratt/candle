@@ -1,12 +1,13 @@
 # The reading adapter: a low-rank V transform that reads sealed K/V as fresh
 
-**Status:** design, 2026-12-14. The fit is built (§9, steps 1–3): the binary
+**Status:** built, 2026-12-19; fitted and measured: not yet (§9, step 6). The binary
 `motherd/examples/reading_adapter` draws projections from either tenant's substrate,
-read-only, fits the adapter in closed form and tests it on held-out draws. Applying it at splice (step 4)
-is not built. The adapter is a LoRA on o_proj restricted to what attention read from placed
-sections, which by linearity is a low-rank transform of each KV head's V, applied to a
-placed section's chunks when they are spliced into a slot (§3.3). It needs no kernel
-change. It answers the reading gap of `docs/placed_section_layout.md` §6 from the model's
+read-only, fits the adapter in closed form and tests it on held-out draws; the adapter is
+applied at splice and installed per trunk from the repository (steps 4–5). The adapter is
+a LoRA on o_proj restricted to what attention read from placed sections, which by
+linearity is a low-rank transform of each KV head's V, applied to a placed section's
+chunks when they are spliced into a slot (§3.3). The attention kernels are unchanged; the
+transform runs inside the palette-4 convert. It answers the reading gap of `docs/placed_section_layout.md` §6 from the model's
 side, and leaves ingest and placement as they are.
 
 ## 1. The problem
@@ -85,8 +86,10 @@ What carries over:
 ### 3.1 Where: o_proj of the attention layers, on the reader
 
 The shifted K/V enters the reader only at the attention layers. zend and npcd run
-Qwen4-35B-A3B (`Model::Qwen4_35B_A3B_StyleTune`, 40 blocks at hidden 2048): one attention
-layer in four, as its config's `layer_kinds` names them, plus the draft head's. The
+Qwen4-35B-A3B (`zend::model::MODEL`, `npcd::model::MODEL`: 40 blocks at hidden 2048): one
+attention layer in four, as its config's `layer_kinds` names them, ten in all, plus the
+draft head's. An adapter is fitted to a trunk — the weights less those that feed the
+logits alone (`ModelKey::trunk`) — and serves only that trunk (§7, risk 1). The
 DeltaNet layers between them read nothing from storage; they carry what attention wrote
 into the residual stream. Nothing here names a layer by number: the adapter's layers are
 whichever attention layers the fit selects, read from the loaded config.
@@ -110,7 +113,7 @@ Rejected placements:
 
 - **The first attention layer only.** A placed section is never forwarded: its K/V is read
   from storage separately at every attention layer. A correction at layer 3 reaches none
-  of the member's stored K/V at layers 7–47, and layer 3 is likely the least displaced: an
+  of the member's stored K/V at layers 7–39, and layer 3 is likely the least displaced: an
   early key depends mostly on its own token and its neighbours, and far context comes to
   dominate the residual stream with depth
   (`docs/results/theorem_depth_tests_2026-11-10.md`).
@@ -175,9 +178,10 @@ prompt's glue, the conversation's own turns, the reader's own rows. So:
 **Applied at splice, to the slot's copy.** Where a section's chunks are spliced into a
 slot, the adapted layers' V bands of those chunks are dequantized, multiplied through
 `I + B·A` per head, and quantized again into chunks the slot owns, in the formats the
-stored chunk holds. K is shared with the stored chunk as it is. Two small GEMMs per chunk
-and head: no kernel change, no flag, no table, and the attention kernels read the slot as
-they read it today. The stored chunk, every other slot and the corpus are untouched.
+stored chunk holds. K is shared with the stored chunk as it is. The transform is two small
+products per chunk and head inside the palette-4 convert that re-encodes the band, one
+launch per section and layer; no flag, no table, and the attention kernels read the slot
+as they read it today. The stored chunk, every other slot and the corpus are untouched.
 
 **Seal slots run base.** Ingest seals a member behind its lead and the file's earlier
 sections, which are placed chunks, so an adapter applied there would make stored K/V
@@ -287,10 +291,16 @@ Each tenant draws its projections from what its substrate holds; the draw is see
 a run is reproduced from its seed.
 
 - **zend** (`zend/src/session/reading_pairs.rs`, over the sealed-fresh harness's
-  `SealedHalf`): a calibration question, its own file placed as the needle, the seed's
-  mandatory files ahead of it, other files after it up to a random token count, the
-  needle first or last among those, and a random tools mode, so the tool sections placed
-  vary with it.
+  `SealedHalf`): any file the knowledge base places as the needle, read under one of the
+  questions a user asks of a file (`READER_TEXTS`), the seed's mandatory files ahead of
+  it, other files beside it in a drawn order up to a random token count, the needle first
+  or last among those, and a random tools mode, so the tool sections placed vary with it.
+  A file is drawn once it is read: the draw waits on no calibration. The binary runs no
+  ingest pass, so it restores from their records the files it places, as the pass does
+  (`ZendSession::restore_recorded_files`): the seed's once, then each draw's needle and
+  neighbours before the draw is read — the whole knowledge base restored at once holds
+  more than WhiteWorld's 64 GB. It reaches the repositories through an agent file of its
+  own whose checkouts push nothing (`--agent`).
 - **npcd** (`npcd/src/engine/mind/reading.rs`): a character's conversation, resumed under
   the mind's projection as its talk turn resumes it, its acts and response templates
   installed as the loader installs them, and one of the user texts its turns read. The
@@ -353,15 +363,15 @@ confirms the result.
    misjudgment stays, the K displacement (§4) or the MLP after the adapted attention
    layers is next, with the distillation fallback of §5, since neither is reached by a
    delta on V.
-6. **The splice cost.** Every placement of an adapted section dequantizes, transforms and
+4. **The splice cost.** Every placement of an adapted section dequantizes, transforms and
    requantizes its V at every adapted layer, and the slot holds its own copy of those
    bands. The projection's timing and the slot's footprint are measured with the adapter
    on (§6, the decode row); if a section placed in many slots makes the copies dear, the
    adapted bands are cached per section beside the stored ones.
-4. **A uniform correction for a non-uniform context.** A section placed with its lead and
+5. **A uniform correction for a non-uniform context.** A section placed with its lead and
    predecessors needs less correction than one placed alone. The fit sees both in the
    live mix; the risk is a mix that leans one way.
-5. **The 4-bit K/V levels.** KVShareArena found 4-bit K/V costs every repair. The fit
+6. **The 4-bit K/V levels.** KVShareArena found 4-bit K/V costs every repair. The fit
    covers the levels used; if the high C-levels resist, the measure says so per level.
 
 ## 8. Alternatives considered
@@ -402,13 +412,31 @@ confirms the result.
    held-out share, each unit-tested on exact values. Each tenant's projection beside its
    own code (`zend/src/session/reading_pairs.rs`, `npcd/src/engine/mind/reading.rs`), and
    one binary for both, `motherd/examples/reading_adapter`.
-4. The adapter at splice: where a section's chunks are spliced into a reader's slot, the
-   adapted layers' V dequantized, transformed per head and requantized into chunks the
-   slot owns, K shared; seal slots splice base; the refusal on a model or seal-version
-   mismatch. Tests that a slot with nothing placed is bit-identical with the adapter
-   installed, that stored chunks are untouched, and that a transformed band dequantizes
-   to `(I + B·A)·v` within its format's step.
-5. The patching run of §4 and the measures of §6, light battery first.
+4. **Built.** The adapter at splice. The palette-4 convert kernel's `ADAPT` instantiation
+   (`candle-kernels/src/quantize/palette4_convert.cuh`, `run_palette4_adapt_v`) stages each
+   chunk's V as it converts, multiplies it through `I + B·A` of its KV head over logical
+   dims, and encodes it in the stored band's own format, map and scale: one launch per
+   section and layer, nothing back to the host. `adapt_sealed_values`
+   (`candle-nn/src/kv_cache/chunked/compress/adapt.rs`) gives a sequence whose V bands the
+   copy owns and whose K is the stored chunk's; the stored chunks are read and never
+   written. The scheduler holds the engine's adapter (`SchedulerRequest::InstallReadingAdapter`)
+   and a reader's projection applies it in `inject_sealed_section`, the one path sections
+   are placed by; turns, glue and seals never pass through it, so seal slots splice base.
+   Tests: the adapted V reads as `(I + B·A)·v` of the stored within a Q8_0 step under the
+   selection's palette maps, the stored V reads bit-identically after, K is shared and V
+   owned, a mismatched shape is refused.
+5. **Built.** The bolt-on (`candle-conversation/src/reading_adapter/bolt_on.rs`). The fit
+   writes `adapter.safetensors` with what it was fitted against in its metadata: the trunk
+   digest, the files collection's frame (`members_frame_of`) on the fitting substrate, the
+   rank, the KV layers (the trunk's; a draft head's KV layer is not fitted) and the head
+   shape. Kept as `candle-conversation/reading_adapters/<trunk>.safetensors`, it is embedded
+   by `build.rs`; an engine of that trunk installs it at start, and one of any other trunk
+   finds none and reads base. A substrate whose knowledge base is addressed behind another
+   frame was sealed behind another prompt, and is read base (§7, risk 1). The fit, and the
+   off arm of the measures, read base through `ConversationEngine::uninstall_reading_adapter`.
+6. The patching run of §4, the fit on the full draw, and the measures of §6, light battery
+   first. The patching run decides whether K needs an adapter of its own; it runs before
+   the adapter is installed in the repository.
 
 ## Sources
 

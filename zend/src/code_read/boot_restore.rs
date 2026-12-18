@@ -35,7 +35,7 @@ fn chain_of_record(record: &FileRecord) -> RecordedChain {
 
 /// Restore every file of `keys` that is recorded and not yet placeable here,
 /// from its record, on `base`. Returns how many were restored whole.
-pub(super) fn restore_recorded(
+pub(crate) fn restore_recorded(
     engine: &ConversationEngine,
     base: &Sequence,
     keys: &[String],

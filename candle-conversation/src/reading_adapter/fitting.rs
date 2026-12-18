@@ -2,17 +2,17 @@
 //! over the held-out ones; each head solved; the held-out share of the
 //! displacement explained at each rank; and the adapter written.
 
-use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
 use anyhow::Context;
-use candle::{Device, Tensor};
 use serde::Serialize;
 
+use super::bolt_on::{file_name, hex, write_adapter, Fitted};
 use super::fit::{explained, fit};
 use super::pair::ReadingPair;
 use super::stats::HeadStats;
+use crate::persistence::content_hash::ContentHash;
 
 /// Per KV layer, per KV head.
 type Grid = Vec<Vec<HeadStats>>;
@@ -172,25 +172,40 @@ impl Report {
         out
     }
 
-    /// Write `adapter.safetensors` and `report.json` — this report beside
-    /// `run`, what the caller drew — into `dir`.
-    pub fn save(&self, dir: &Path, run: &serde_json::Value) -> anyhow::Result<()> {
+    /// What the adapter this report makes is fitted against, the model's
+    /// `trunk` and the fitting substrate's knowledge-base `frame` given.
+    pub fn fitted(&self, trunk: [u8; 32], frame: Option<ContentHash>) -> anyhow::Result<Fitted> {
+        let (_, _, (rank, head_dim)) = self.lora.first().context("the report fits no head")?;
+        Ok(Fitted {
+            trunk,
+            frame,
+            rank: *rank,
+            kv_layers: self.heads.iter().map(|h| h.kv_layer + 1).max().unwrap_or(0),
+            n_kv_head: self.heads.iter().map(|h| h.head + 1).max().unwrap_or(0),
+            head_dim: *head_dim,
+        })
+    }
+
+    /// Write `adapter.safetensors` — the file the repository carries, as
+    /// [`Self::fitted`] records it — and `report.json`, this report beside
+    /// `run`, what the caller drew, into `dir`.
+    pub fn save(
+        &self,
+        dir: &Path,
+        run: &serde_json::Value,
+        trunk: [u8; 32],
+        frame: Option<ContentHash>,
+    ) -> anyhow::Result<()> {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-        let tensors = self
-            .lora
-            .iter()
-            .map(|(name, values, shape)| {
-                Ok((
-                    name.clone(),
-                    Tensor::from_vec(values.clone(), *shape, &Device::Cpu)?,
-                ))
-            })
-            .collect::<anyhow::Result<HashMap<String, Tensor>>>()?;
-        let adapter = dir.join("adapter.safetensors");
-        candle::safetensors::save(&tensors, &adapter)
-            .with_context(|| format!("writing {}", adapter.display()))?;
+        let fitted = self.fitted(trunk, frame)?;
+        write_adapter(&dir.join("adapter.safetensors"), &self.lora, &fitted)?;
         let report = dir.join("report.json");
-        let body = serde_json::json!({ "run": run, "fit": self });
+        let body = serde_json::json!({
+            "run": run,
+            "trunk": hex(&trunk),
+            "file": file_name(&trunk),
+            "fit": self,
+        });
         std::fs::write(&report, serde_json::to_string_pretty(&body)?)
             .with_context(|| format!("writing {}", report.display()))?;
         Ok(())

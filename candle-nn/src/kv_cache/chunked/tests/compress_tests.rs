@@ -28,8 +28,8 @@ use crate::kv_cache::{
     quantize_sealed_in_place_deferred, ColdChunk, KvFormat, SealedSequence,
 };
 
-const N_KV_HEAD: usize = 2;
-const HEAD_DIM: usize = 128;
+pub(super) const N_KV_HEAD: usize = 2;
+pub(super) const HEAD_DIM: usize = 128;
 const ARENA_CAPACITY: usize = 256;
 
 /// A CUDA device **and** the crate-wide GPU serialisation guard.
@@ -43,14 +43,15 @@ const ARENA_CAPACITY: usize = 256;
 ///
 /// Bind it as `let Some((device, _gpu)) = cuda_device_or_skip() else { return };`
 /// — never to a bare `_`, which drops the guard immediately.
-fn cuda_device_or_skip() -> Option<(Device, crate::kv_cache::chunked::gpu_test_lock::GpuGuard)> {
+pub(super) fn cuda_device_or_skip(
+) -> Option<(Device, crate::kv_cache::chunked::gpu_test_lock::GpuGuard)> {
     match Device::cuda_if_available(0) {
         Ok(d @ Device::Cuda(_)) => Some((d, super::super::gpu_test_lock::gpu_serial())),
         _ => None,
     }
 }
 
-fn cuda_stream(device: &Device) -> candle::cuda_backend::StreamLease {
+pub(super) fn cuda_stream(device: &Device) -> candle::cuda_backend::StreamLease {
     match device {
         Device::Cuda(d) => d.cuda_stream(),
         _ => unreachable!("test gated on a CUDA device"),
@@ -60,7 +61,10 @@ fn cuda_stream(device: &Device) -> candle::cuda_backend::StreamLease {
 /// Build an F16-backed GPU arena with the warm-protected candidate
 /// arenas pre-allocated for the given compression policy. Mirrors
 /// the substrate engine's startup wiring.
-fn cuda_backing_with_policy(device: &Device, policy: &CompressionPolicy) -> ChunkedKvBacking {
+pub(super) fn cuda_backing_with_policy(
+    device: &Device,
+    policy: &CompressionPolicy,
+) -> ChunkedKvBacking {
     let backing = ChunkedKvBacking::new_with_format(
         4,
         N_KV_HEAD,
@@ -80,7 +84,7 @@ fn cuda_backing_with_policy(device: &Device, policy: &CompressionPolicy) -> Chun
 /// Seed `n_tokens` of a deterministic F16 pattern as one sealed turn
 /// in `backing`. Returns the sealed sequence (GIDs pointing at GPU
 /// F16 arena slots).
-fn seed_f16_sealed(
+pub(super) fn seed_f16_sealed(
     backing: &ChunkedKvBacking,
     device: &Device,
     n_tokens: usize,

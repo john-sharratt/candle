@@ -99,6 +99,7 @@ mod turn_bans;
 
 pub use member_restore::{RecordedChain, RecordedMember};
 pub use member_seal::{MemberSpec, MembersPrefix, SealAs, SealedMember};
+pub use members_frame::members_frame_of;
 pub(crate) use prefix_state::run_state;
 use prefix_state::{chain_of, checkpoint, shared_held, state_after};
 pub use prompt_dump::{PieceKind, PromptDump, PromptPiece};

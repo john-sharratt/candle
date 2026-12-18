@@ -41,7 +41,7 @@ fn frame_key(collection: &str) -> String {
 }
 
 /// The frame recorded for `collection`, when one is.
-fn recorded(shared: &SharedSubstrate, collection: &str) -> Option<ContentHash> {
+pub fn members_frame_of(shared: &SharedSubstrate, collection: &str) -> Option<ContentHash> {
     let object = shared.custom_object(&frame_key(collection))?;
     serde_json::from_value(object.blob.get("chain")?.clone()).ok()
 }
@@ -57,7 +57,7 @@ impl Sequence {
     /// prompt ahead of the collection as it stands, recorded now.
     pub(super) fn members_frame(&self, collection: &str, prompt: &[PrefixItem]) -> ContentHash {
         let shared = self.substrate.shared();
-        if let Some(frame) = recorded(&shared, collection) {
+        if let Some(frame) = members_frame_of(&shared, collection) {
             return frame;
         }
         let chain = chain_of(&self.substrate, prompt).0;
@@ -94,7 +94,7 @@ mod tests {
     fn a_frame_is_read_back_as_recorded() {
         let dir = tempfile::tempdir().unwrap();
         let shared = SharedSubstrate::open_in(dir.path(), Admit::Unbound).unwrap();
-        assert_eq!(recorded(&shared, "files"), None);
+        assert_eq!(members_frame_of(&shared, "files"), None);
         let chain = ContentHash {
             lo: 0x0123_4567_89ab_cdef,
             hi: 0xfedc_ba98_7654_3210,
@@ -102,8 +102,8 @@ mod tests {
         shared
             .put_custom_object(frame_object("files", chain))
             .unwrap();
-        assert_eq!(recorded(&shared, "files"), Some(chain));
-        assert_eq!(recorded(&shared, "journal"), None);
+        assert_eq!(members_frame_of(&shared, "files"), Some(chain));
+        assert_eq!(members_frame_of(&shared, "journal"), None);
         assert_eq!(frame_key("files"), "members_frame/files");
     }
 
