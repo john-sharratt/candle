@@ -6,6 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
+use super::locate::locate;
 use super::render::fence_tag_for_path;
 use super::{edit_changes, FileError};
 use crate::{RegisteredTool, Replay, Tool, ToolContext};
@@ -124,6 +125,8 @@ impl Tool for FileEdit {
         // Read through the overlay, so a file that lives only in the workspace is
         // editable. Nothing is recorded unless the edit is made.
         let store = ctx.files.repo(&req.repo)?;
+        let path = locate(&store, &req.repo, &req.path, FileError::NothingToEdit)?;
+        let req = EditRequest { path, ..req };
         let content = store
             .read(&req.path)?
             .ok_or_else(|| FileError::NothingToEdit(req.path.clone()))?;

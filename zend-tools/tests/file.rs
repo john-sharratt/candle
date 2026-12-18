@@ -273,6 +273,105 @@ fn file_read_not_found() {
     harness::expect_error(&resp, "not_found");
 }
 
+/// **A path that names no file is refused with the closest files, never read
+/// as another one**: `docs/architecture.md` names the `ARCHITECTURE.md` beside
+/// it, whatever shares its start.
+#[test]
+fn file_read_of_a_wrong_path_names_the_closest_files() {
+    let ctx = ctx();
+    write(&ctx, "ARCHITECTURE.md", "# Architecture\n");
+    write(&ctx, "docs/archived/kv_tier_migration.md", "# Old\n");
+    let detail = harness::expect_error(
+        &harness::invoke_with_ctx(
+            "file_read",
+            json!({"repo": REPO, "path": "docs/architecture.md", "list": 1}),
+            &ctx,
+        ),
+        "not_found",
+    );
+    assert_eq!(
+        detail,
+        format!(
+            "file not found: docs/architecture.md in repository `{REPO}`; the closest it holds: \
+             `ARCHITECTURE.md`"
+        )
+    );
+}
+
+/// **The repository's name in front of a path is the path without it**: the
+/// read fences name files `<repo>/<path>`, and a call that copies one reads
+/// the file it names; every other file tool resolves it alike.
+#[test]
+fn a_path_with_its_repository_in_front_reads_the_file() {
+    let ctx = ctx();
+    write(&ctx, "src/a.rs", "fn a() {}\n");
+    let read = harness::expect_success(harness::invoke_with_ctx(
+        "file_read",
+        json!({"repo": REPO, "path": format!("{REPO}/src/a.rs"), "list": 1}),
+        &ctx,
+    ));
+    assert!(
+        read.as_str()
+            .unwrap()
+            .contains(&format!("file={REPO}/src/a.rs ")),
+        "{read}"
+    );
+    let moved = harness::expect_success(harness::invoke_with_ctx(
+        "file_move",
+        json!({"repo": REPO, "path": format!("{REPO}/src/a.rs"), "to": "src/b.rs"}),
+        &ctx,
+    ));
+    assert_eq!(moved["path"], "src/a.rs");
+    let deleted = harness::expect_success(harness::invoke_with_ctx(
+        "file_delete",
+        json!({"repo": REPO, "path": format!("{REPO}/src/b.rs")}),
+        &ctx,
+    ));
+    assert_eq!(deleted["path"], "src/b.rs");
+}
+
+/// **A listing of a folder that is not there names the nearest folders.**
+#[test]
+fn file_list_of_a_wrong_folder_names_the_nearest_folders() {
+    let ctx = ctx();
+    write(&ctx, "zend/src/session/mod.rs", "\n");
+    let detail = harness::expect_error(
+        &harness::invoke_with_ctx(
+            "file_list",
+            json!({"repo": REPO, "path": "zend/src/sesion", "page": 1}),
+            &ctx,
+        ),
+        "not_found",
+    );
+    assert!(
+        detail.ends_with("the closest it holds: `zend/src/session`"),
+        "{detail}"
+    );
+}
+
+/// **An edit of a wrong path names the closest files and the way to create
+/// one.**
+#[test]
+fn file_edit_of_a_wrong_path_names_the_closest_files() {
+    let ctx = ctx();
+    write(&ctx, "src/lib.rs", "fn a() {}\n");
+    let detail = harness::expect_error(
+        &edit(
+            &ctx,
+            json!({"path": "src/Lib.rs", "part": "abcd", "do": "replace", "text": "y"}),
+        ),
+        "not_found",
+    );
+    assert_eq!(
+        detail,
+        format!(
+            "file not found: src/Lib.rs in repository `{REPO}`; the closest it holds: \
+             `src/lib.rs` — file_edit only changes a file that exists; to create it, call \
+             `write` with `path` and the whole file as `content`"
+        )
+    );
+}
+
 /// **A journal entry reads without the app it was written through**: the
 /// read leaves out `by:` and `channel:`, and the file itself keeps them.
 #[test]

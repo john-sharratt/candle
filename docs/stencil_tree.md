@@ -922,31 +922,29 @@ call that was just refused for one.
   - **which repository:** every file tool's `repo` is one of the workspace's
     repositories (`RepoFiles::names`), and `file_grep.repo` and
     `file_search.repo` may also be `*`;
-  - **which file:** the `path` of every tool that takes an existing file —
-    `file_read`, `file_edit`, `file_delete`, `file_move`, `file_upload`,
-    `file_image` — is one of the files of the repository named
-    (`VfsStore::paths`, which leaves out protected paths);
-  - **which directory:** `file_list.path` is one of the repository's
-    directories or `""`, its root; `file_grep.prefix` and `file_search.prefix`
-    one of its directories, with or without the closing `/`, or for `*` one
-    of any repository's;
+  - **which directory to search:** `file_grep.prefix` and `file_search.prefix`
+    are one of the repository's directories, with or without the closing `/`,
+    or for `*` one of any repository's;
   - **which part and line:** for each file the conversation has read or edited,
     the anchors it carves into now and each part's line count.
     `file_read.part`, `file_edit.part`, `file_edit.through` and `file_edit.dest`
     are held to the anchors of the file named; `file_edit.from` and
     `file_edit.to` to `+1` through the length of the part named.
 
-  A path the tool will create — `write.path`, `file_download.path`,
-  `file_move.to`, `file_image`'s destination — names a file that does not
-  exist yet, so it is not held. Neither is a git tool's path, which names a
-  file at a revision, possibly one the working tree has since lost.
-
-  This is what ended the repository-prefix collision: a file whose first
-  directory is, or starts with, a repository's name (`candle-conversation/…`,
-  `journals/…` in `candle`) was written without it, as though it were the
-  repository prefix every read fence shows (`file=candle/…`), and the read came
-  back `not_found`. Held, `src/turn_layout.rs` cannot be written in `candle`,
-  whose root has no `src`.
+  **A path is not held** — not a file's, not a listing's. Held to the files
+  that exist, a path the model guessed wrong was not refused but finished, a
+  token at a time, as whichever path shared its start: on 2026-12-18 a tour
+  wrote `docs/architecture.md`, meaning the root's `ARCHITECTURE.md`, and from
+  `docs/arch` the hold left only `docs/archived/…`, so every call read
+  `docs/archived/kv_tier_migration.md` and was answered as though it had found
+  what it asked for — round after round, five different files planned in its
+  reasoning and the same one written five times. The file tools resolve a path
+  themselves (`zend-tools/src/tools/file/locate.rs`): the path as written, or
+  less the repository's name in front of it — every read fence names a file
+  `<repo>/<path>`, which is what a model copies — and anything else is refused
+  `not_found` with the closest paths the repository holds, the same file name
+  in any folder, case aside, first. A listing that names no folder is refused
+  with the nearest folders.
 - **An ingest's calls are held like a dialogue's.** A `repo_map` folder
   conversation answers its listing in a tool loop, and each decode runs under
   the restricted catalog's call grammar held to the chain's tools (`file_list`,

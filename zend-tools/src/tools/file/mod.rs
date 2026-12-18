@@ -175,6 +175,7 @@ pub(crate) mod edit_changes;
 pub mod grep;
 pub mod image;
 pub mod list;
+pub(crate) mod locate;
 pub mod mv;
 pub mod present;
 pub mod read;

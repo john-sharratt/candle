@@ -4,6 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
+use super::locate::{folders_of, missing};
 use super::{FileError, Paging};
 use crate::{RegisteredTool, Replay, Tool, ToolContext};
 
@@ -103,11 +104,14 @@ impl Tool for FileList {
         let path = req.path.as_str();
         let total_bytes = ctx.files.total_bytes();
         let repo = req.repo;
-        let all = ctx
-            .files
-            .repo(&repo)?
-            .list_dir(path)?
-            .ok_or_else(|| FileError::NotFound(path.to_string()))?;
+        let store = ctx.files.repo(&repo)?;
+        let all = match store.list_dir(path)? {
+            Some(all) => all,
+            None => {
+                let folders = folders_of(&store.paths(""));
+                return Err(FileError::NotFound(missing(&repo, path, &folders)));
+            }
+        };
         let paging = Paging::of(all.len(), req.page, LIST_PAGE_ENTRIES);
         let entries = all
             .into_iter()

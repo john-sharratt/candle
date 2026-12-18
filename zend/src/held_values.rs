@@ -1,5 +1,6 @@
 //! What a round holds its file calls' values to (`docs/stencil_tree.md`
-//! §9.2): the repositories and paths that exist ([`held_paths`]), and for each
+//! §9.2): the repositories and search prefixes that exist ([`held_paths`]) —
+//! never a path, which the file tools resolve and refuse themselves — and for each
 //! file the conversation has read or edited, the anchors it carves into now and
 //! each part's line count — so `part` names a part the file has, and `from` and
 //! `to` a line the part has.

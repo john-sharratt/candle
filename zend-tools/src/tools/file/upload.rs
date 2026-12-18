@@ -11,6 +11,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
+use super::locate::locate;
 use super::transfer_error::TransferError;
 use super::FileError;
 use crate::public_fetch::{public_client, read_head, FetchError};
@@ -87,10 +88,11 @@ impl Tool for FileUpload {
         };
         let pinned = public_client(ctx.grants(), &req.url, WITHIN)?;
         let store = ctx.files.repo(&req.repo).map_err(FileError::from)?;
+        let path = locate(&store, &req.repo, &req.path, FileError::NotFound)?;
         let bytes = store
-            .read_bytes(&req.path)
+            .read_bytes(&path)
             .map_err(FileError::from)?
-            .ok_or_else(|| FileError::NotFound(req.path.clone()))?;
+            .ok_or(FileError::NotFound(path))?;
         let sent = bytes.len();
         let mut request = pinned.client.request(method, &pinned.url).body(bytes);
         if let Some(t) = &req.content_type {

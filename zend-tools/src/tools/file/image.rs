@@ -20,6 +20,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
+use super::locate::locate;
 use super::FileError;
 use crate::{RegisteredTool, Replay, Tool, ToolContext};
 
@@ -132,11 +133,15 @@ impl Tool for FileImage {
 
     fn run(ctx: &ToolContext, req: ImageRequest) -> Result<ImageResponse, FileError> {
         let files = ctx.files.repo(&req.repo)?;
-        let source = ctx
-            .files
-            .repo(req.source_repo.as_deref().unwrap_or(&req.repo))?
+        let source_repo = req.source_repo.as_deref().unwrap_or(&req.repo);
+        let sources = ctx.files.repo(source_repo)?;
+        let path = locate(&sources, source_repo, &req.path, |what| {
+            not_found(&req, what)
+        })?;
+        let req = ImageRequest { path, ..req };
+        let source = sources
             .read_bytes(&req.path)?
-            .ok_or_else(|| not_found(&req))?;
+            .ok_or_else(|| not_found(&req, req.path.clone()))?;
         refuse_overwriting_source(&req)?;
         let picture = decode(&source, &req.path)?;
         let (width, height) = picture.dimensions();
@@ -188,16 +193,16 @@ fn ico_frames(bytes: &[u8]) -> Vec<u32> {
         .collect()
 }
 
-/// The picture `req` names is not there, said with the way out when it may be
-/// in another repository: told only "not found", a worker sent the same call
-/// five times and lost its tools.
-fn not_found(req: &ImageRequest) -> FileError {
+/// The picture `req` names is not there — `what`, the path and the repository
+/// it was looked for in, and the paths it was closest to — said with
+/// the way out when it may be in another repository: told only "not found", a
+/// worker sent the same call five times and lost its tools.
+fn not_found(req: &ImageRequest, what: String) -> FileError {
     match &req.source_repo {
-        Some(repo) => FileError::NotFound(format!("{} in repository `{repo}`", req.path)),
+        Some(_) => FileError::NotFound(what),
         None => FileError::NotFound(format!(
-            "{} in repository `{}`. If the picture is in another repository, name it in \
-             `source_repo`; the copies still go in `repo`",
-            req.path, req.repo
+            "{what}. If the picture is in another repository, name it in `source_repo`; the \
+             copies still go in `repo`"
         )),
     }
 }

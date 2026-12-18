@@ -6,6 +6,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use validator::Validate;
 
+use super::locate::locate;
 use super::render::{lines_read, list_read, part_read};
 use super::FileError;
 use crate::{RegisteredTool, Replay, Tool, ToolContext};
@@ -148,10 +149,11 @@ impl Tool for FileRead {
         if lower.starts_with("http://") || lower.starts_with("https://") {
             return Err(FileError::IsUrl(req.path));
         }
+        let store = ctx.files.repo(&req.repo)?;
+        let path = locate(&store, &req.repo, &req.path, FileError::NotFound)?;
+        let req = ReadRequest { path, ..req };
         let what = What::of(&req)?;
-        let content = ctx
-            .files
-            .repo(&req.repo)?
+        let content = store
             .read(&req.path)?
             .ok_or_else(|| FileError::NotFound(req.path.clone()))?;
         // A journal entry is read as its views show it: by the person, not the app.

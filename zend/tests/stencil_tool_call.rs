@@ -1752,14 +1752,16 @@ fn held_workspace(vocab: &HfVocab) -> Arc<HeldValues> {
     Arc::new(HeldValues::build(&holds, vocab, &mut HeldRules::default()))
 }
 
-/// **A listing names a directory the repository has, in every call of a
-/// turn.** The first round of a live tour wrote six listings in one turn, and
-/// the second, `crates` in `candle`, came back `not_found`: candle's crates sit
-/// at its root. Held, the walk refuses it — and still writes `crates` in
-/// `battle-cities`, which has one, and the rest of the turn.
+/// **A path is the model's to write, whether or not it names something.** Held
+/// to what exists, a path guessed wrong was finished as whichever path shared
+/// its start: `docs/architecture.md` came out `docs/archived/kv_tier_migration.md`
+/// round after round. Unheld, a turn naming a folder or a file the repository
+/// does not have — `crates` in candle, whose crates sit at its root — writes
+/// through whole, the folders and files it has beside them, and the tool
+/// refuses the missing ones with the nearest it holds.
 #[test]
 #[ignore = "requires the cached Qwen3.8 tokenizer.json"]
-fn a_turn_of_listings_names_only_directories_that_exist() {
+fn a_turn_may_name_paths_that_do_not_exist() {
     let path = cached_live_tokenizer().expect("Qwen3.8 tokenizer cached");
     let tok = tokenizers::Tokenizer::from_file(&path).unwrap();
     let im_end = tok.token_to_id(TURN_CLOSE).unwrap();
@@ -1773,47 +1775,39 @@ fn a_turn_of_listings_names_only_directories_that_exist() {
     .unwrap();
     let tree = Arc::new(compile(&spec, &vocab).unwrap());
     let held = held_workspace(&vocab);
-    let turn = |calls: &[(&str, &str)]| {
-        let body = calls
-            .iter()
-            .map(|(repo, path)| {
-                format!(
-                    "{MARKER}\n{{\"name\": \"file_list\", \"arguments\": {{\"repo\": \"{repo}\", \
-                     \"path\": \"{path}\", \"page\": 1}}}}\n</tool_call>"
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        format!("{body}{TURN_CLOSE}")
+    let listing = |repo: &str, path: &str| {
+        format!(
+            "{MARKER}\n{{\"name\": \"file_list\", \"arguments\": {{\"repo\": \"{repo}\", \
+             \"path\": \"{path}\", \"page\": 1}}}}\n</tool_call>"
+        )
     };
-    let exists = turn(&[
-        ("candle", ""),
-        ("candle", "docs"),
-        ("battle-cities", "crates"),
-    ]);
-    walk_natural_held(
-        Arc::clone(&tree),
-        &tok,
-        &exists,
-        false,
-        Some(Arc::clone(&held)),
-    )
-    .expect("a turn of listings that exist writes through");
-    for missing in [
-        turn(&[("candle", "crates")]),
-        turn(&[("candle", ""), ("candle", "crates"), ("candle", "docs")]),
+    let reading = |repo: &str, path: &str| {
+        format!(
+            "{MARKER}\n{{\"name\": \"file_read\", \"arguments\": {{\"repo\": \"{repo}\", \
+             \"path\": \"{path}\", \"list\": 1}}}}\n</tool_call>"
+        )
+    };
+    for turn in [
+        vec![listing("candle", "crates")],
+        vec![
+            listing("candle", ""),
+            listing("candle", "crates"),
+            listing("battle-cities", "crates"),
+        ],
+        vec![
+            reading("candle", "docs/architecture.md"),
+            reading("candle", "docs/README.md"),
+        ],
     ] {
-        let walked = walk_natural_held(
+        let turn = format!("{}{TURN_CLOSE}", turn.join("\n"));
+        walk_natural_held(
             Arc::clone(&tree),
             &tok,
-            &missing,
+            &turn,
             false,
             Some(Arc::clone(&held)),
-        );
-        assert!(
-            walked.is_err(),
-            "a listing of `crates` in candle was written:\n{missing}"
-        );
+        )
+        .unwrap_or_else(|e| panic!("the turn was refused: {e}\n{turn}"));
     }
 }
 

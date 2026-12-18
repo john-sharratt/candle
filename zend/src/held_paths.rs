@@ -1,16 +1,16 @@
-//! What a round holds its file calls' repositories and paths to
-//! (`docs/stencil_tree.md` §9.2): the workspace's repositories, each one's
-//! files and directories as the conversation's store holds them now, its own
-//! writes included.
+//! What a round holds its file calls' repositories and search prefixes to
+//! (`docs/stencil_tree.md` §9.2): the workspace's repositories, and each one's
+//! directories as the conversation's store holds them now, its own writes
+//! included.
 //!
-//! A path the store does not hold is a refused call, and one class of them was
-//! not a model's slip but the tools' own teaching: every read fence names a
-//! file `<repo>/<path>`, so a first directory that is, or starts with, a
-//! repository's name (`candle-conversation/…`, `journals/…` in `candle`) was
-//! written without it, as though it were the prefix. Held, a call can name only
-//! what exists. A path the tool will create — `write`, `file_download`, the
-//! destination of `file_move` and `file_image` — names nothing yet, and is not
-//! held; neither is a git tool's, which names a file at a revision.
+//! **A path is not held.** Held to the files that exist, a path the model
+//! guessed wrong was not refused but finished, a token at a time, as whichever
+//! file shared its start: `docs/architecture.md`, for the root's
+//! `ARCHITECTURE.md`, was written `docs/archived/kv_tier_migration.md`, round
+//! after round, each read answered as though it had found what it asked for.
+//! The file tools resolve a path themselves (`zend_tools`' `file::locate`): the
+//! repository's name in front of it is taken off, and a path that names nothing
+//! is refused with the closest files the repository holds.
 
 use std::collections::{BTreeSet, HashMap};
 use std::iter;
@@ -38,16 +38,6 @@ const ANY_REPO: [&str; 2] = ["file_grep", "file_search"];
 
 /// What `repo` takes in [`ANY_REPO`] to cover every repository.
 const EVERY: &str = "*";
-
-/// The tools whose `path` names a file that exists.
-const EXISTING_FILE: [&str; 6] = [
-    "file_read",
-    "file_edit",
-    "file_delete",
-    "file_move",
-    "file_upload",
-    "file_image",
-];
 
 /// `tools` and every alias each answers to.
 fn names_of(tools: &[&str]) -> Vec<String> {
@@ -77,28 +67,16 @@ fn dirs_of(files: &[String]) -> BTreeSet<String> {
 /// `(repository, its files)`.
 pub fn holds_of(repos: &[(String, Vec<String>)]) -> Vec<FieldHold> {
     let names: Vec<String> = repos.iter().map(|(name, _)| name.clone()).collect();
-    let mut files = HashMap::new();
-    let mut listed = HashMap::new();
     let mut prefixes = HashMap::new();
     let mut every_prefix = BTreeSet::new();
     for (repo, paths) in repos {
-        let key = vec![repo.clone()];
-        let dirs = dirs_of(paths);
-        // A listing names a directory, or `""` for the repository's root.
-        listed.insert(
-            key.clone(),
-            iter::once(String::new())
-                .chain(dirs.iter().cloned())
-                .collect(),
-        );
         // A search prefix is a directory, with or without its closing `/`.
-        let prefix: BTreeSet<String> = dirs
+        let prefix: BTreeSet<String> = dirs_of(paths)
             .iter()
             .flat_map(|d| [d.clone(), format!("{d}/")])
             .collect();
         every_prefix.extend(prefix.iter().cloned());
-        prefixes.insert(key.clone(), prefix.into_iter().collect());
-        files.insert(key, paths.clone());
+        prefixes.insert(vec![repo.clone()], prefix.into_iter().collect());
     }
     prefixes.insert(vec![EVERY.to_string()], every_prefix.into_iter().collect());
     let unkeyed = |values: Vec<String>| HashMap::from([(Vec::new(), values)]);
@@ -112,8 +90,6 @@ pub fn holds_of(repos: &[(String, Vec<String>)]) -> Vec<FieldHold> {
     vec![
         hold(&ONE_REPO, "repo", &[], unkeyed(names)),
         hold(&ANY_REPO, "repo", &[], unkeyed(any_repo)),
-        hold(&EXISTING_FILE, "path", &["repo"], files),
-        hold(&["file_list"], "path", &["repo"], listed),
         hold(&ANY_REPO, "prefix", &["repo"], prefixes),
     ]
 }
@@ -184,37 +160,20 @@ mod tests {
         );
     }
 
-    /// **A file a tool works on is one the repository named holds**: a path
-    /// whose first directory begins with the repository's name keeps it, and
-    /// a tool that creates its file is not held.
+    /// **No tool's path is held**: a path the model guessed wrong is the
+    /// tool's to refuse with the files it was closest to, never the grammar's
+    /// to finish as another file.
     #[test]
-    fn an_existing_files_path_is_one_of_its_repositorys() {
+    fn no_path_is_held() {
         let holds = holds_of(&repos());
-        for tool in EXISTING_FILE {
-            assert_eq!(
-                table(&holds, tool, "path")[&key("candle")],
-                [
-                    "README.md",
-                    "candle-conversation/src/turn_layout.rs",
-                    "candle-conversation/build.rs"
-                ],
-                "{tool}"
-            );
-        }
-        assert!(!holds
-            .iter()
-            .any(|h| h.field == "path" && h.tools.iter().any(|t| t == "write")));
+        assert!(!holds.iter().any(|h| h.field == "path"));
     }
 
-    /// **A listing names a directory or the root; a search prefix a directory,
-    /// with or without its `/`, and across every repository for `*`.**
+    /// **A search prefix is a directory, with or without its `/`, and across
+    /// every repository for `*`.**
     #[test]
-    fn directories_are_held_for_listings_and_searches() {
+    fn directories_are_held_for_searches() {
         let holds = holds_of(&repos());
-        assert_eq!(
-            table(&holds, "file_list", "path")[&key("candle")],
-            ["", "candle-conversation", "candle-conversation/src"]
-        );
         assert_eq!(
             table(&holds, "file_search", "prefix")[&key("journals")],
             ["groups", "groups/", "groups/zen", "groups/zen/"]
