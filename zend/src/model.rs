@@ -1,16 +1,15 @@
 //! The model zend runs.
 //!
 //! zend names its own model (`docs/parasite_model.md` §4). Its substrate is
-//! bound to its trunk (`docs/shared_model_host.md` §4): another head on it —
-//! StyleTune's, which it ran before — keeps the substrate, and any other model
-//! starts zend on a new one.
+//! bound to it (`docs/shared_model_host.md` §4), so changing it starts zend on a
+//! new substrate.
 
 use candle_conversation::models::Model;
 
-/// The model zend runs: Qwen4-35B-A3B Uncensored, npcd's own
+/// The model zend runs: Qwen4-35B-A3B StyleTune, npcd's own
 /// (`npcd::model::MODEL`). In one motherd the two tenants share the one loaded
 /// model.
-pub const MODEL: Model = Model::Qwen4_35B_A3B_Uncensored;
+pub const MODEL: Model = Model::Qwen4_35B_A3B_StyleTune;
 
 #[cfg(test)]
 mod tests {
@@ -29,7 +28,7 @@ mod tests {
         assert_eq!(spec.max_seq_len, 1_048_576);
         assert_eq!(
             MODEL.override_key().as_deref(),
-            Some("Qwen4_35B_A3B_Uncensored")
+            Some("Qwen4_35B_A3B_StyleTune")
         );
     }
 }

@@ -13,7 +13,7 @@ use hf_hub::{Repo, RepoType};
 use tokenizers::Tokenizer;
 
 /// The model whose tokenizer the stream is checked against.
-const MODEL: Model = Model::Qwen4_35B_A3B_Uncensored;
+const MODEL: Model = Model::Qwen4_35B_A3B_StyleTune;
 
 /// Characters rare enough that a vocabulary spells them in byte tokens; the
 /// first one the model's vocabulary splits goes into the fixture.

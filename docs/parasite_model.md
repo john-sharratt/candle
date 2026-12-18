@@ -10,9 +10,7 @@ member writes the mind. Step 2's Flash-Next trunk pack is built and tested on
 branch `parasite-trunk-pack` (`7ebe5e309`), held off main until BlackWorld's
 re-prepare is scheduled (§5). On 2026-12-12 npcd moved again, to Qwen4-35B-A3B
 with the StyleTune head (`docs/qwen4_35b_a3b.md`), on a fresh substrate, and that
-model replaced Qwen3.6-35B as the small-card primary throughout this document. On
-2026-12-18 npcd and zend moved to the same trunk's own head, Qwen4-35B-A3B
-Uncensored, keeping their substrates (`shared_model_host.md` §4.1).
+model replaced Qwen3.6-35B as the small-card primary throughout this document.
 Steps 2's Qwen3.6 pack, 3, 4, 5 and 6 are not
 built, nor step 7's measurement of §8.2's constants, which needs step 6's switch
 mode. It replaces `docs/shared_model_host.md`'s single prescribed model
@@ -118,7 +116,7 @@ that wrote it (`shared_model_host.md` §4) and calibration lives in the substrat
 ## 2. Decisions
 
 1. **The card picks its primary by size.** Below 32 GB (decimal) the primary is
-   `Qwen4_35B_A3B_Uncensored`; from 32 GB it is `Qwen38_FlashNext`
+   `Qwen4_35B_A3B_StyleTune`; from 32 GB it is `Qwen38_FlashNext`
    (§3).
 2. **A tenant names the model it runs.** `host::MODEL` goes. The host builds one
    engine core per distinct model named, plus the card's primary (§4).
@@ -152,7 +150,7 @@ that wrote it (`shared_model_host.md` §4) and calibration lives in the substrat
 /// The card's primary: the model resident from load to exit.
 pub fn primary_for(card_total_bytes: u64) -> Model {
     if card_total_bytes < PRIMARY_FLASH_NEXT_BYTES {
-        Model::Qwen4_35B_A3B_Uncensored
+        Model::Qwen4_35B_A3B_StyleTune
     } else {
         Model::Qwen38_FlashNext
     }
@@ -775,7 +773,7 @@ are recorded before and after step 6, so the price is measured, not assumed.
 | Machine | Primary | Tenants | What runs |
 |---|---|---|---|
 | BlackWorld | Flash-Next | zend on Flash-Next | the primary only; guests as mounts |
-| WhiteWorld | Qwen4-35B Uncensored | npcd on Qwen4-35B (the whole cast), zend on Flash-Next | the cast on the primary; Flash-Next mounted as a parasite when a zend conversation is placed there (one once BlackWorld holds four, `host/machines.yaml`) |
+| WhiteWorld | Qwen4-35B StyleTune | npcd on Qwen4-35B (the whole cast), zend on Flash-Next | the cast on the primary; Flash-Next mounted as a parasite when a zend conversation is placed there (one once BlackWorld holds four, `host/machines.yaml`) |
 
 From then on WhiteWorld is where two LLMs alternate. It is also where §8.2's
 constants are measured.
