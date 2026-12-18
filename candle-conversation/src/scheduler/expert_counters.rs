@@ -56,6 +56,15 @@ impl ExpertCounters {
     }
 }
 
+/// Whether the cache missed between the readings `then` and `now`: `false`
+/// with either missing — a dense stack, or the first window.
+pub(super) fn missed_since(now: Option<ExpertCounters>, then: Option<ExpertCounters>) -> bool {
+    match (now, then) {
+        (Some(now), Some(then)) => now.since(&then).misses > 0,
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,6 +108,23 @@ mod tests {
                 ahead_switches: 1,
             }
         );
+    }
+
+    /// **A window missed when its misses rose**; a window of hits alone, the
+    /// first window and a dense stack did not.
+    #[test]
+    fn a_window_missed_when_its_misses_rose() {
+        let at = |hits, misses| {
+            Some(ExpertCounters {
+                hits,
+                misses,
+                ..ExpertCounters::default()
+            })
+        };
+        assert!(missed_since(at(200, 11), at(100, 10)));
+        assert!(!missed_since(at(200, 10), at(100, 10)), "hits alone");
+        assert!(!missed_since(at(200, 10), None), "the first window");
+        assert!(!missed_since(None, None), "a dense stack");
     }
 
     /// Read off the pipeline's stats field for field.

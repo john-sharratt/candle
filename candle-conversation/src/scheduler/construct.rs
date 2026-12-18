@@ -281,6 +281,8 @@ impl Scheduler {
             wave_sweep_failures: 0,
             sweep_forecast: sweep_forecast::SweepForecast::default(),
             admission_verdicts: admission_view::Verdicts::default(),
+            experts_seen: None,
+            experts_missed: false,
             prefill_waits: prefill_wait::PrefillWaits::default(),
             wave_step_open: None,
             wave_cohort_advanced: false,

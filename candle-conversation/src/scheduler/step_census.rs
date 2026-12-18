@@ -402,6 +402,21 @@ impl WidthSteps {
             .map(|(_, &(avg, _))| avg)
             .min()
     }
+
+    /// The width that stepped the most decodes a second — its decodes over its
+    /// step — of those measured within `fresh` of `now`; the narrower on a tie.
+    /// `None` with none.
+    pub(super) fn best_width(&self, now: Instant, fresh: Duration) -> Option<usize> {
+        self.by
+            .iter()
+            .filter(|(_, &(avg, at))| now.saturating_duration_since(at) <= fresh && !avg.is_zero())
+            .map(|(&w, &(avg, _))| (w, w as f64 / avg.as_secs_f64()))
+            .fold(None, |best: Option<(usize, f64)>, (w, rate)| match best {
+                Some((_, b)) if b >= rate => best,
+                _ => Some((w, rate)),
+            })
+            .map(|(w, _)| w)
+    }
 }
 
 #[cfg(test)]
@@ -441,6 +456,30 @@ mod tests {
         w.record(8, Duration::from_millis(30), later);
         assert_eq!(w.bound(9, later, fresh), None);
         assert_eq!(w.bound(8, later, fresh), Some(Duration::from_millis(30)));
+    }
+
+    /// **The best width is the one that stepped the most decodes a second**:
+    /// WhiteWorld's 19 decodes in 300 ms (63/s) over 40 in 850 ms (47/s);
+    /// BlackWorld's 46 in 130 ms (354/s) over 10 in 50 ms (200/s); a stale
+    /// width does not count.
+    #[test]
+    fn the_best_width_steps_the_most_decodes_a_second() {
+        let t0 = Instant::now();
+        let fresh = Duration::from_secs(60);
+        let mut ww = WidthSteps::default();
+        ww.record(19, Duration::from_millis(300), t0);
+        ww.record(40, Duration::from_millis(850), t0);
+        assert_eq!(ww.best_width(t0, fresh), Some(19));
+        let mut bw = WidthSteps::default();
+        bw.record(10, Duration::from_millis(50), t0);
+        bw.record(46, Duration::from_millis(130), t0);
+        assert_eq!(bw.best_width(t0, fresh), Some(46));
+        assert_eq!(
+            bw.best_width(t0 + Duration::from_secs(120), fresh),
+            None,
+            "stale"
+        );
+        assert_eq!(WidthSteps::default().best_width(t0, fresh), None);
     }
 
     #[test]

@@ -523,6 +523,29 @@ fn resumes_when_the_floor_holds_and_decode_has_room() {
     assert!(!resumes(true, 64, 64), "the decode set is full");
 }
 
+/// **The decode ceiling is the cap unless the cache missed**: BlackWorld, no
+/// miss, keeps 64 whatever it measured; WhiteWorld, missing, gets its best
+/// width of 19 and half again (28); a narrow best still gets eight to explore;
+/// nothing measured, or the ceiling past the cap, keeps the cap.
+#[test]
+fn the_decode_ceiling_is_the_cap_unless_the_cache_missed() {
+    assert_eq!(decode_ceiling(Some(46), false, 64), 64);
+    assert_eq!(decode_ceiling(Some(10), false, 64), 64);
+    assert_eq!(decode_ceiling(Some(19), true, 64), 28);
+    assert_eq!(decode_ceiling(Some(4), true, 64), 12);
+    assert_eq!(decode_ceiling(None, true, 64), 64);
+    assert_eq!(decode_ceiling(Some(50), true, 64), 64);
+}
+
+/// **Under the ceiling a turn resumes; at it, the turn waits** — unless
+/// nothing decodes at all.
+#[test]
+fn a_turn_resumes_under_the_ceiling_and_waits_at_it() {
+    assert!(resumes(true, 27, 28));
+    assert!(!resumes(true, 28, 28));
+    assert!(resumes(true, 0, 0), "nothing decodes");
+}
+
 /// **With nothing decoding, the oldest resumes whatever the floor says** —
 /// nothing else is left to free the ground it waits for.
 #[test]

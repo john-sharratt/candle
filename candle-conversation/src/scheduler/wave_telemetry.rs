@@ -37,6 +37,8 @@ impl Scheduler {
         admission_view::publish(admission_view::AdmissionView {
             phase: self.phase_state(),
             decodes: self.decode_width(),
+            decode_ceiling: self.background_decode_ceiling(),
+            experts_missed: self.experts_missed,
             waiting: admission_view::Oldest::of(waiting, now),
             prefilling: admission_view::Oldest::of(prefilling, now),
             sweep_ms: self
@@ -120,12 +122,15 @@ impl Scheduler {
         if let Some(t) = &trades {
             self.admission_verdicts.add(t);
         }
+        let experts = self.model.expert_stats().map(|s| ExpertCounters::of(&s));
+        self.experts_missed = missed_since(experts, self.experts_seen);
+        self.experts_seen = experts;
         self.wave_stats.flush(
             kv_vram,
             backlog,
             vram,
             slots,
-            self.model.expert_stats().map(|s| ExpertCounters::of(&s)),
+            experts,
             match &self.device {
                 Device::Cuda(d) => Some(d.capture_stats()),
                 _ => None,

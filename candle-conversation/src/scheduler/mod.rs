@@ -163,7 +163,7 @@ mod whole_conversations;
 use band::recorded_band;
 use census_stage::Stage;
 use detached::Detached;
-use expert_counters::ExpertCounters;
+use expert_counters::{missed_since, ExpertCounters};
 use frame::{framed_segments, frames};
 use graph_window::graph_window;
 use held_turn::HeldTurn;
@@ -941,6 +941,11 @@ pub(crate) struct Scheduler {
     /// Admission's verdicts since the scheduler started, by rule — what
     /// `/v1/status` shows of them (`admission_view`).
     admission_verdicts: admission_view::Verdicts,
+    /// The expert counters at the last wave window's close, and whether the
+    /// cache missed in that window — what holds checkpointed turns to the
+    /// width this card steps best at (`handoff::decode_ceiling`).
+    experts_seen: Option<ExpertCounters>,
+    experts_missed: bool,
     /// When each waiting turn last moved and was last told so
     /// (`prefill_wait`).
     prefill_waits: prefill_wait::PrefillWaits,

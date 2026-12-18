@@ -4,8 +4,11 @@
 //! prefilled against, so its K/V goes back on at the tail, a view is carved
 //! over the whole parent, and the parent's state moves onto it.
 
+use std::time::Instant;
+
 use super::*;
 use crate::scheduler::counters::warm_lift_ring;
+use crate::scheduler::prefill::rate_model::RATES_LOG_EVERY;
 use crate::tuning::DECODE_WIDTH;
 use candle::Device;
 use candle_nn::kv_cache::{is_device_oom, is_span_full, lift_warm_to_gpu};
@@ -41,13 +44,26 @@ impl Scheduler {
         }
     }
 
-    /// [`Self::resume_parked_turns`]'s loop over the backlog's front.
+    /// The most background decodes checkpointed turns resume into now
+    /// ([`decode_ceiling`]): the decode width, or the width this card steps
+    /// best at while its cache misses.
+    pub(in crate::scheduler) fn background_decode_ceiling(&self) -> usize {
+        decode_ceiling(
+            self.width_steps.best_width(Instant::now(), RATES_LOG_EVERY),
+            self.experts_missed,
+            DECODE_WIDTH.count(),
+        )
+    }
+
+    /// [`Self::resume_parked_turns`]'s loop over the backlog's front, the
+    /// decode set held to [`Self::background_decode_ceiling`].
     fn resume_front(&mut self) {
+        let ceiling = self.background_decode_ceiling();
         while let Some(front) = self.parked_turns.front() {
             let go = resumes(
                 self.decode_floor_holds_after(front.bytes),
                 self.active_decodes.len(),
-                DECODE_WIDTH.count(),
+                ceiling,
             );
             if !go {
                 return;

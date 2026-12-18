@@ -97,6 +97,11 @@ pub struct AdmissionView {
     pub phase: PhaseState,
     /// Turns decoding, every band.
     pub decodes: usize,
+    /// The most background decodes checkpointed turns resume into
+    /// (`handoff::decode_ceiling`), and whether the expert cache missed in
+    /// the last window — what lowers it under the decode width.
+    pub decode_ceiling: usize,
+    pub experts_missed: bool,
     /// Turns waiting to be admitted: queued, or submitted and not yet carved.
     pub waiting: Oldest,
     /// Turns admitted and still prefilling.
@@ -193,6 +198,8 @@ mod tests {
                 background_decodes: 58,
             },
             decodes: 58,
+            decode_ceiling: 28,
+            experts_missed: true,
             waiting: Oldest {
                 count: 2,
                 oldest_ms: 52_000,
@@ -215,6 +222,8 @@ mod tests {
                 "phase": {"phase": "prefill", "held_ms": 1200, "cycling": true,
                           "periods_ms": [2000, 8000], "parked": 4, "background_decodes": 58},
                 "decodes": 58,
+                "decode_ceiling": 28,
+                "experts_missed": true,
                 "waiting": {"count": 2, "oldest_ms": 52000, "oldest_tokens": 14500},
                 "prefilling": {"count": 0, "oldest_ms": 0, "oldest_tokens": 0},
                 "sweep_ms": 61000,

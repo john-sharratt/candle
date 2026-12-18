@@ -88,11 +88,36 @@ pub(super) fn parks(
 }
 
 /// Whether the oldest checkpointed turn resumes now: the floor holds with its
-/// bytes back, the decode set has room for it — or nothing decodes at all, so
-/// nothing else will ever free the ground it waits for.
-pub(super) fn resumes(floor_holds_after: bool, decodes: usize, decode_width: usize) -> bool {
-    decodes == 0 || (floor_holds_after && decodes < decode_width)
+/// bytes back, the decode set has room for it under `ceiling`
+/// ([`decode_ceiling`]) — or nothing decodes at all, so nothing else will ever
+/// free the ground it waits for.
+pub(super) fn resumes(floor_holds_after: bool, decodes: usize, ceiling: usize) -> bool {
+    decodes == 0 || (floor_holds_after && decodes < ceiling)
 }
+
+/// The most background decodes resumed into the decode set: `cap`
+/// (`scheduler.decode_width`), or — while the expert cache has `missed` in the
+/// last window — the width this card has measured stepping the most decodes a
+/// second (`best`, `step_census::WidthSteps::best_width`) and half again, at
+/// least [`EXPLORE`] more, so a card on which wider pays keeps finding it.
+///
+/// **Past the width a missing cache can serve, a decode more is slower for
+/// every decode.** The decode model prices a miss by residency alone, and
+/// residency stays put as turns are added; but each turn routes its own
+/// experts, and on a card that cannot hold them all the cache churns them out
+/// from under one another. On WhiteWorld (2026-12-17) 19 decodes stepped in
+/// 300 ms at 68% hits — 63 a second — and 40 in 850 ms at 40%, 47 a second;
+/// each decode period resumed every checkpointed turn, 76 at once. A card
+/// whose cache holds every expert misses nothing, and keeps `cap`.
+pub(super) fn decode_ceiling(best: Option<usize>, missed: bool, cap: usize) -> usize {
+    match (missed, best) {
+        (true, Some(b)) => b.saturating_add((b / 2).max(EXPLORE)).min(cap),
+        _ => cap,
+    }
+}
+
+/// The fewest decodes [`decode_ceiling`] lets in past the best width measured.
+const EXPLORE: usize = 8;
 
 impl Scheduler {
     /// Whether a turn on `parent` is checkpointed at its handoff.

@@ -232,6 +232,18 @@ periods itself (`prefill/handoff/auto.rs`):
   WhiteWorld (2026-12-17) a sweep took 6.6 s against a 2 s period in an 11 s
   cycle, and 32 admitted prompts stood 47 s beside 59 decodes; BlackWorld's
   sweep of 0.69 s keeps the 2 s period.
+- **Resumed at most to the width the card steps best at, while its cache
+  misses** (`handoff::decode_ceiling`): checkpointed turns resume while the
+  decode set is under the width the card has measured stepping the most
+  decodes a second in the last minute, and half again (at least eight more,
+  so a card on which wider pays keeps finding it), never past
+  `scheduler.decode_width`. A card whose cache missed nothing in the last
+  wave window keeps `scheduler.decode_width`. The decode model prices a miss
+  by residency alone, and each turn added routes its own experts; on a card
+  that cannot hold them all the cache churns them out from under one another:
+  on WhiteWorld (2026-12-17) 19 decodes stepped in 300 ms at 68% hits and 40
+  in 850 ms at 40%, and each decode period resumed every checkpointed turn,
+  76 at once.
 - **Decode** long enough that the prefill period is `handoff.prefill_share`
   of the cycle: `prefill × (1 − share) ÷ share`, between the prefill period
   and `handoff.max_phase_ms`. Every background decode waits out the prefill
