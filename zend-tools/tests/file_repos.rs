@@ -375,9 +375,10 @@ fn file_grep_with_a_repo_finds_only_that_repos_hits() {
 
 // ── Isolation ────────────────────────────────────────────────────────────────
 
-/// A write into one repository is invisible through the other, and never
-/// reaches disk — the overlay's whole premise, now over two repositories'
-/// worth of disk.
+/// A write into one repository lands in that repository's store alone, and
+/// never reaches disk — the overlay's whole premise, now over two
+/// repositories' worth of disk. A read that names the other repository finds
+/// the file where it is, and says so: it is `a`'s file, read as `a`'s.
 #[test]
 fn a_write_into_one_repo_is_not_visible_through_the_other_and_never_reaches_disk() {
     let dir = two_repo_workspace();
@@ -397,13 +398,20 @@ fn a_write_into_one_repo_is_not_visible_through_the_other_and_never_reaches_disk
     ));
     assert_eq!(excerpt_source(&read_a), "from a");
 
-    // ...absent in `b`.
-    let read_b = harness::invoke_with_ctx(
+    // ...absent from `b`'s store, and read through `b` as `a`'s file.
+    assert_eq!(
+        c.files.repo("b").unwrap().read("planted.txt").unwrap(),
+        None
+    );
+    let read_b = harness::expect_success(harness::invoke_with_ctx(
         "file_read",
         json!({"repo": "b", "path": "planted.txt", "list": 1}),
         &c,
+    ));
+    assert!(
+        read_b.as_str().unwrap().contains("file=a/planted.txt "),
+        "{read_b}"
     );
-    harness::expect_error(&read_b, "not_found");
 
     // ...and never written to disk in either repository.
     assert!(!dir.path().join("a/planted.txt").exists());

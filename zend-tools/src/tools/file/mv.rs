@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use validator::Validate;
 use zend_vfs::VfsStore;
 
-use super::locate::locate;
+use super::locate::{locate, Kind, Located, Reach};
 use super::FileError;
 use crate::{RegisteredTool, Replay, Tool, ToolContext};
 
@@ -53,8 +53,14 @@ impl Tool for FileMove {
     }
 
     fn run(ctx: &ToolContext, req: MoveRequest) -> Result<MoveResponse, FileError> {
-        let store = ctx.files.repo(&req.repo)?;
-        let path = locate(&store, &req.repo, &req.path, FileError::NotFound)?;
+        let Located { store, path, .. } = locate(
+            &ctx.files,
+            &req.repo,
+            &req.path,
+            Kind::File,
+            Reach::Named,
+            FileError::NotFound,
+        )?;
         let bytes = move_file(&store, &path, &req.to)?;
         Ok(MoveResponse {
             repo: req.repo,

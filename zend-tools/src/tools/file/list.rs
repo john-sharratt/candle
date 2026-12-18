@@ -4,7 +4,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
-use super::locate::{folders_of, missing};
+use super::locate::{locate, Kind, Located, Reach};
 use super::{FileError, Paging};
 use crate::{RegisteredTool, Replay, Tool, ToolContext};
 
@@ -101,17 +101,18 @@ impl Tool for FileList {
     }
 
     fn run(ctx: &ToolContext, req: ListRequest) -> Result<ListResponse, FileError> {
-        let path = req.path.as_str();
         let total_bytes = ctx.files.total_bytes();
-        let repo = req.repo;
-        let store = ctx.files.repo(&repo)?;
-        let all = match store.list_dir(path)? {
-            Some(all) => all,
-            None => {
-                let folders = folders_of(&store.paths(""));
-                return Err(FileError::NotFound(missing(&repo, path, &folders)));
-            }
-        };
+        let Located { repo, store, path } = locate(
+            &ctx.files,
+            &req.repo,
+            &req.path,
+            Kind::Folder,
+            Reach::Workspace,
+            FileError::NotFound,
+        )?;
+        let all = store
+            .list_dir(&path)?
+            .ok_or_else(|| FileError::NotFound(path.clone()))?;
         let paging = Paging::of(all.len(), req.page, LIST_PAGE_ENTRIES);
         let entries = all
             .into_iter()

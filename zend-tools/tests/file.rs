@@ -330,6 +330,132 @@ fn a_path_with_its_repository_in_front_reads_the_file() {
     assert_eq!(deleted["path"], "src/b.rs");
 }
 
+/// Write `content` to `path` in repository `repo`.
+fn write_in(ctx: &ToolContext, repo: &str, path: &str, content: &str) {
+    harness::expect_success(harness::invoke_with_ctx(
+        "write",
+        json!({"repo": repo, "path": path, "content": content}),
+        ctx,
+    ));
+}
+
+/// **A repository's name alone lists its root**, and in front of a folder
+/// lists the folder.
+#[test]
+fn file_list_of_the_repositorys_name_lists_its_root() {
+    let ctx = ctx();
+    write(&ctx, "docs/a.md", "a\n");
+    for path in [REPO.to_string(), format!("{REPO}/")] {
+        let listed = harness::expect_success(harness::invoke_with_ctx(
+            "file_list",
+            json!({"repo": REPO, "path": path, "page": 1}),
+            &ctx,
+        ));
+        assert_eq!(listed["entries"][0]["path"], "docs", "{path}");
+    }
+    let listed = harness::expect_success(harness::invoke_with_ctx(
+        "file_list",
+        json!({"repo": REPO, "path": format!("{REPO}/docs"), "page": 1}),
+        &ctx,
+    ));
+    assert_eq!(listed["entries"][0]["path"], "docs/a.md");
+}
+
+/// **A path in the wrong repository is read from the one that holds it**, by
+/// its name in front or by being the only one that does, and the read names
+/// that repository; a listing likewise.
+#[test]
+fn a_read_finds_its_file_in_the_repository_that_holds_it() {
+    let ctx = ctx();
+    write(&ctx, "README.md", "here\n");
+    write_in(
+        &ctx,
+        "battle-cities",
+        "crates/sim/src/lib.rs",
+        "fn sim() {}\n",
+    );
+    for path in [
+        "crates/sim/src/lib.rs",
+        "battle-cities/crates/sim/src/lib.rs",
+    ] {
+        let read = harness::expect_success(harness::invoke_with_ctx(
+            "file_read",
+            json!({"repo": REPO, "path": path, "list": 1}),
+            &ctx,
+        ));
+        assert!(
+            read.as_str()
+                .unwrap()
+                .contains("file=battle-cities/crates/sim/src/lib.rs "),
+            "{path}: {read}"
+        );
+    }
+    let listed = harness::expect_success(harness::invoke_with_ctx(
+        "file_list",
+        json!({"repo": REPO, "path": "crates/sim/src", "page": 1}),
+        &ctx,
+    ));
+    assert_eq!(listed["repo"], "battle-cities");
+    assert_eq!(listed["entries"][0]["path"], "crates/sim/src/lib.rs");
+}
+
+/// **A path two other repositories hold is not guessed between**: the read is
+/// refused naming both.
+#[test]
+fn a_path_two_other_repositories_hold_names_both() {
+    let ctx = ctx();
+    write(&ctx, "README.md", "here\n");
+    write_in(&ctx, "alpha", "lib/x.rs", "\n");
+    write_in(&ctx, "beta", "lib/x.rs", "\n");
+    let detail = harness::expect_error(
+        &harness::invoke_with_ctx(
+            "file_read",
+            json!({"repo": REPO, "path": "lib/x.rs", "list": 1}),
+            &ctx,
+        ),
+        "not_found",
+    );
+    assert_eq!(
+        detail,
+        format!(
+            "file not found: lib/x.rs in repository `{REPO}`; held elsewhere: `alpha/lib/x.rs`, \
+             `beta/lib/x.rs` — name that repository as `repo`"
+        )
+    );
+}
+
+/// **A change is made only where it was named**: an edit of a file another
+/// repository holds is refused, naming where it is.
+#[test]
+fn an_edit_is_never_made_in_another_repository() {
+    let ctx = ctx();
+    write(&ctx, "README.md", "here\n");
+    write_in(
+        &ctx,
+        "battle-cities",
+        "crates/sim/src/lib.rs",
+        "fn sim() {}\n",
+    );
+    for path in [
+        "crates/sim/src/lib.rs",
+        "battle-cities/crates/sim/src/lib.rs",
+    ] {
+        let detail = harness::expect_error(
+            &edit(
+                &ctx,
+                json!({"path": path, "part": "abcd", "do": "replace", "text": "y"}),
+            ),
+            "not_found",
+        );
+        assert!(
+            detail.contains(
+                "held elsewhere: `battle-cities/crates/sim/src/lib.rs` — name that repository as `repo`"
+            ),
+            "{path}: {detail}"
+        );
+    }
+}
+
 /// **A listing of a folder that is not there names the nearest folders.**
 #[test]
 fn file_list_of_a_wrong_folder_names_the_nearest_folders() {

@@ -939,12 +939,17 @@ call that was just refused for one.
   `docs/archived/kv_tier_migration.md` and was answered as though it had found
   what it asked for — round after round, five different files planned in its
   reasoning and the same one written five times. The file tools resolve a path
-  themselves (`zend-tools/src/tools/file/locate.rs`): the path as written, or
-  less the repository's name in front of it — every read fence names a file
-  `<repo>/<path>`, which is what a model copies — and anything else is refused
-  `not_found` with the closest paths the repository holds, the same file name
-  in any folder, case aside, first. A listing that names no folder is refused
-  with the nearest folders.
+  themselves (`zend-tools/src/tools/file/locate.rs`), in order: the path as
+  written; less the named repository's name in front of it, or that name alone
+  as its root — every read fence names a file `<repo>/<path>`, which is what a
+  model copies; in the repository whose name it does begin with; and as written
+  in the one other repository that holds it — a model that believed `crates/`
+  was candle's is answered from `battle-cities`, and the answer names it. A
+  call that changes what it names — `file_edit`, `file_delete`, `file_move` —
+  takes the first two alone, and names any other repository holding the file
+  in its refusal. Anything else is refused `not_found` with the closest paths
+  the repository holds, the same file name in any folder, case aside, first; a
+  listing that names no folder with the nearest folders.
 - **An ingest's calls are held like a dialogue's.** A `repo_map` folder
   conversation answers its listing in a tool loop, and each decode runs under
   the restricted catalog's call grammar held to the chain's tools (`file_list`,

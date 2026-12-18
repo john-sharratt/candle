@@ -20,7 +20,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
-use super::locate::locate;
+use super::locate::{locate, Kind, Located, Reach};
 use super::FileError;
 use crate::{RegisteredTool, Replay, Tool, ToolContext};
 
@@ -134,11 +134,26 @@ impl Tool for FileImage {
     fn run(ctx: &ToolContext, req: ImageRequest) -> Result<ImageResponse, FileError> {
         let files = ctx.files.repo(&req.repo)?;
         let source_repo = req.source_repo.as_deref().unwrap_or(&req.repo);
-        let sources = ctx.files.repo(source_repo)?;
-        let path = locate(&sources, source_repo, &req.path, |what| {
-            not_found(&req, what)
-        })?;
-        let req = ImageRequest { path, ..req };
+        let Located {
+            repo: found_in,
+            store: sources,
+            path,
+        } = locate(
+            &ctx.files,
+            source_repo,
+            &req.path,
+            Kind::File,
+            Reach::Workspace,
+            |what| not_found(&req, what),
+        )?;
+        // Found in another repository than the copies go to, the picture is
+        // read from there, and named as its source.
+        let source_repo = (found_in != req.repo).then_some(found_in);
+        let req = ImageRequest {
+            path,
+            source_repo,
+            ..req
+        };
         let source = sources
             .read_bytes(&req.path)?
             .ok_or_else(|| not_found(&req, req.path.clone()))?;
