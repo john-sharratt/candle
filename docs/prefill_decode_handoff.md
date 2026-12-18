@@ -254,6 +254,16 @@ periods itself (`prefill/handoff/auto.rs`):
   on WhiteWorld (2026-12-17) 19 decodes stepped in 300 ms at 68% hits and 40
   in 850 ms at 40%, and each decode period resumed every checkpointed turn,
   76 at once.
+- **A drained decode period refills, while the card's cache misses**
+  (`handoff::phase::refills`): once it has held at least a prefill period's
+  length, a decode period whose background decodes have drained below half
+  the best width (`handoff::phase::refill_below`), with nothing left
+  checkpointed and prompts waiting, ends then rather than at its time. Its
+  turns finish as it goes, and the width left steps a fraction of what the
+  card can: on WhiteWorld (2026-12-18) a 14.6 s period drained 22 decodes to 4
+  while 69 prompts waited — 118 decodes a second at 22, 62 at 4. Decode keeps
+  half the cycle at the least. A card whose cache misses nothing keeps its
+  periods on the clock.
 - **Decode** long enough that the prefill period is `handoff.prefill_share`
   of the cycle: `prefill × (1 − share) ÷ share`, between the prefill period
   and `handoff.max_phase_ms`. Every background decode waits out the prefill

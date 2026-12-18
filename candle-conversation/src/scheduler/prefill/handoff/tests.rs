@@ -289,10 +289,71 @@ fn inputs() -> phase::PhaseInputs {
         prefill_work: true,
         prefilling: false,
         finishes: false,
+        refill_below: None,
         held_ms: 0,
         timed: None,
         urgent: false,
     }
+}
+
+/// **A timed decode period drained below half the best width refills while
+/// the cache misses**: on WhiteWorld (2026-12-18) a 14.6 s decode period
+/// drained 22 decodes to 4 while 69 prompts waited. At 12 of a best width
+/// of 24 — past the 2 s prefill period — it flips at 3 s; not before the
+/// prefill period's length, not with a turn still checkpointed, not with
+/// nothing to prefill, not at 12 decodes, and never on a card that misses
+/// nothing.
+#[test]
+fn a_drained_decode_period_refills_while_the_cache_misses() {
+    use phase::{next_phase, refill_below};
+    assert_eq!(refill_below(Some(24), true), Some(12));
+    assert_eq!(
+        refill_below(Some(24), false),
+        None,
+        "a card that misses nothing"
+    );
+    assert_eq!(refill_below(None, true), None, "no width measured");
+    let i = phase::PhaseInputs {
+        timed: Some((2_000, 14_632)),
+        backlog_target: 0,
+        held_ms: 3_000,
+        decodes: 11,
+        refill_below: Some(12),
+        ..inputs()
+    };
+    assert_eq!(next_phase(Phase::Decode, i), Phase::Prefill);
+    let held = |j: phase::PhaseInputs, why: &str| {
+        assert_eq!(next_phase(Phase::Decode, j), Phase::Decode, "{why}");
+    };
+    held(
+        phase::PhaseInputs {
+            held_ms: 1_999,
+            ..i
+        },
+        "before the prefill period's length",
+    );
+    held(
+        phase::PhaseInputs { parked: 1, ..i },
+        "a turn still checkpointed",
+    );
+    held(
+        phase::PhaseInputs {
+            prefill_work: false,
+            ..i
+        },
+        "nothing to prefill",
+    );
+    held(
+        phase::PhaseInputs { decodes: 12, ..i },
+        "at half the best width",
+    );
+    held(
+        phase::PhaseInputs {
+            refill_below: None,
+            ..i
+        },
+        "a card that misses nothing",
+    );
 }
 
 /// **A timed prefill period past its time finishes what it admitted while

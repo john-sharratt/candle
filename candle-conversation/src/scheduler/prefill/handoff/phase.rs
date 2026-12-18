@@ -30,6 +30,7 @@ use std::time::{Duration, Instant};
 use super::auto::{contends, decode_period, disengages, prefill_period};
 use super::*;
 use crate::scheduler::admission_view::PhaseState;
+use crate::scheduler::prefill::rate_model::RATES_LOG_EVERY;
 use crate::tuning::handoff::{
     auto_periods, timed_periods, AUTO_PREFILL_MS, BACKLOG_TURNS, DRAIN_DECODES, ENGAGE_MS,
     MAX_PHASE_MS, PREFILL_SHARE,
@@ -66,6 +67,10 @@ pub(super) struct PhaseInputs {
     /// Whether a timed prefill period finishes what it admitted before it
     /// ends ([`finishes_admitted`]): while the card's expert cache misses.
     pub(super) finishes: bool,
+    /// The background decodes below which a timed decode period refills
+    /// ([`refills`]) — [`refill_below`] — or `None` on a card whose cache
+    /// misses nothing.
+    pub(super) refill_below: Option<usize>,
     /// How long the phase has held, ms.
     pub(super) held_ms: u64,
     /// The timed periods, prefill then decode, ms — fixed (`timed_periods`) or
@@ -93,7 +98,11 @@ pub(super) fn next_phase(phase: Phase, i: PhaseInputs) -> Phase {
             {
                 Phase::Decode
             }
-            Phase::Decode if i.held_ms >= decode_ms || (i.parked == 0 && i.decodes == 0) => {
+            Phase::Decode
+                if i.held_ms >= decode_ms
+                    || (i.parked == 0 && i.decodes == 0)
+                    || refills(i, prefill_ms) =>
+            {
                 Phase::Prefill
             }
             held => held,
@@ -130,6 +139,33 @@ pub(super) fn next_phase(phase: Phase, i: PhaseInputs) -> Phase {
 /// periods end on the clock as before.
 pub(super) fn finishes_admitted(i: PhaseInputs) -> bool {
     i.finishes && i.prefilling && i.held_ms < i.max_ms
+}
+
+/// The background decodes below which a timed decode period refills, while
+/// the card's expert cache has `missed`: half the width it has measured
+/// stepping the most decodes a second (`best`,
+/// `step_census::WidthSteps::best_width`). `None` on a card that misses
+/// nothing, or before a width is measured.
+pub(super) fn refill_below(best: Option<usize>, missed: bool) -> Option<usize> {
+    best.filter(|_| missed).map(|b| b / 2)
+}
+
+/// Whether a timed decode period ends before its time to refill: its
+/// background decodes have drained below [`PhaseInputs::refill_below`],
+/// nothing is left checkpointed to resume, prompts wait, and it has held at
+/// least as long as a prefill period (`prefill_ms`), so decode keeps half
+/// the cycle at the least.
+///
+/// **A drained decode period steps a fraction of what the card can.** Decode
+/// periods are sized to keep prefill a share of the cycle, and the turns in
+/// them finish as they go; on WhiteWorld (2026-12-18) a 14.6 s period drained
+/// 22 decodes to 4 while 69 prompts waited behind it — 22 stepped in 186 ms,
+/// 118 a second, and 4 in 64 ms, 62 a second. A card whose cache misses
+/// nothing keeps its periods on the clock.
+pub(super) fn refills(i: PhaseInputs, prefill_ms: u64) -> bool {
+    i.refill_below.is_some_and(|below| {
+        i.decodes < below && i.parked == 0 && i.prefill_work && i.held_ms >= prefill_ms
+    })
 }
 
 /// Whether a step holds background decode rows out, in `phase`: only in a
@@ -198,6 +234,10 @@ impl Scheduler {
             prefill_work,
             prefilling: self.background_prefills_running(),
             finishes: self.experts_missed,
+            refill_below: refill_below(
+                self.width_steps.best_width(Instant::now(), RATES_LOG_EVERY),
+                self.experts_missed,
+            ),
             held_ms: self.background_phase.since.elapsed().as_millis() as u64,
             timed: self.periods(),
             urgent,
