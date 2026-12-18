@@ -364,12 +364,17 @@ A closed visit is read for the marks of what made it (`session::features`):
 | **Timing** | the gaps between requests: their spread against their mean (`cv`), and the share that fall in bursts (under a second, between pauses of five or more) | a **script** is metronomic (`cv` under 0.3); an **agent** comes in bursts — the model's thinking, then a flurry; a **person** is irregular and slow |
 | **Adaptation** | after an answer of `400` or more or a failed login, whether the next request changes *and* is related to the one refused (the same first path segment, or a word of it) | an agent reasons ("403 here, so try `/api/v2/…`"); a script goes on down its list |
 | **Variety** | distinct payloads (query and body) against requests carrying one; distinct paths against requests | an agent writes new, context-specific payloads; a script replays a list |
-| **Reading** | clues followed (§5); links followed from served listings; canaries used | following a clue is the plainest sign a language model is reading the pages |
+| **Reading** | clues followed (§5); links followed from served listings; canaries used — a request carrying a minted token that is not a link the visit was served, since a token inside a listing's link is crawled, not used | following a clue is the plainest sign a language model is reading the pages |
+| **Turns** | requests against pauses | a model thinks, then makes a handful of calls: more than 20 requests per pause is a crawler, however it bursts and adapts |
 
 The reading names the most likely maker — `agent`, `script` or `person` — with
 the features that decided it: a clue followed is an agent; otherwise bursty
-timing with adaptation and payload variety is an agent, metronomic timing or a
-replayed list a script, and a short, slow, irregular visit a person.
+timing with adaptation, or adaptation with payload variety, is an agent when
+its requests fit a model's turns; metronomic timing, a replayed list or a
+crawl a script; and a short, slow, irregular visit a person. A recursive
+crawler through the served listings (2026-12-18: 662 requests in 211 s around
+12 pauses, every token in a link it followed) bursts and turns from each
+refused folder to its sibling, and reads as the script it is.
 
 ## 10. The assistant: a script that talks to the AI
 

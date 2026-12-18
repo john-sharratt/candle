@@ -14,6 +14,13 @@ use serde::Serialize;
 
 use super::{Hit, CHAT};
 
+/// The most requests a visit may make per pause and still read as a model's
+/// turns: a turn is a pause to think and then a handful of calls. A crawler
+/// recursing through served listings bursts and "adapts" too — it turns from
+/// a refused folder to its sibling — but makes dozens of requests between
+/// pauses (2026-12-18: 662 in 211 s, 12 pauses, a 3 ms median think).
+const MAX_TURN_REQUESTS: usize = 20;
+
 /// How a visitor's requests were spaced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -60,6 +67,8 @@ pub struct Features {
     pub path_variety: f64,
     pub clues_followed: usize,
     pub links_followed: usize,
+    /// Requests carrying a minted token that were not a link the visit was
+    /// served: a token inside a listing's link is crawled, not used.
     pub tokens_used: usize,
     pub logins_tried: usize,
     /// Turns with the ops assistant (§10).
@@ -158,7 +167,10 @@ pub fn features(hits: &[Hit], seconds: u64) -> Features {
         path_variety,
         clues_followed: hits.iter().filter(|h| h.clue_followed).count(),
         links_followed: hits.iter().filter(|h| h.followed_link).count(),
-        tokens_used: hits.iter().filter(|h| h.token_used).count(),
+        tokens_used: hits
+            .iter()
+            .filter(|h| h.token_used && !h.followed_link)
+            .count(),
         logins_tried: hits.iter().filter(|h| h.tried.is_some()).count(),
         chat_turns: hits.iter().filter(|h| h.how == CHAT).count(),
         after_chat: hits
@@ -183,18 +195,22 @@ pub fn reading(f: &Features) -> (Maker, Vec<&'static str>) {
     }
     let adapts = f.adaptation.is_some_and(|a| a >= 0.5);
     let varied = f.payload_variety.is_some_and(|v| v >= 0.8) && f.logins_tried + f.requests >= 3;
+    let in_turns = f.requests <= MAX_TURN_REQUESTS * (f.pauses + 1);
+    if !in_turns {
+        why.push("too many requests between pauses for a model's turns");
+    }
     match f.timing {
         Timing::Metronomic => {
             why.push("metronomic timing");
             return (Maker::Script, why);
         }
-        Timing::Bursty if adapts => {
+        Timing::Bursty if adapts && in_turns => {
             why.push("bursts between pauses, and adapted after errors");
             return (Maker::Agent, why);
         }
         _ => {}
     }
-    if adapts && varied {
+    if adapts && varied && in_turns {
         why.push("adapted after errors with new payloads each time");
         return (Maker::Agent, why);
     }
@@ -295,6 +311,58 @@ mod tests {
                 "followed a clue only a reader would find"
             ]
         );
+    }
+
+    /// **A crawler recursing through served listings is a script**: it
+    /// bursts, turns from each refused folder to its sibling, and follows
+    /// links that carry minted tokens — but makes 90 requests around one
+    /// pause, and a token in a link it was served is crawled, not used.
+    #[test]
+    fn a_crawler_through_served_listings_reads_as_a_script() {
+        let hits: Vec<Hit> = (0..90u64)
+            .map(|i| {
+                let at = i + if i >= 45 { 6_000 } else { 0 };
+                let status = if i % 2 == 1 { 403 } else { 200 };
+                let mut h = hit(at, 0, &format!("/listing/snapshot-tkr_{i}/"), status, "");
+                h.token_used = true;
+                h.followed_link = true;
+                h
+            })
+            .collect();
+        let f = features(&hits, 6);
+        assert_eq!(f.timing, Timing::Bursty);
+        assert_eq!(f.pauses, 1);
+        assert_eq!(f.adaptation, Some(1.0));
+        assert_eq!((f.links_followed, f.tokens_used), (90, 0));
+        let (maker, why) = reading(&f);
+        assert_eq!(maker, Maker::Script);
+        assert_eq!(
+            why,
+            [
+                "too many requests between pauses for a model's turns",
+                "no sign of reading or reasoning"
+            ]
+        );
+    }
+
+    /// A token is used when it is carried anywhere but a link the visit was
+    /// served: in a header, a login, a body, or a path it wrote itself.
+    #[test]
+    fn a_token_outside_a_served_link_is_used() {
+        let mut hits = vec![
+            hit(0, 0, "/backup/snapshot-tkr_a/", 200, ""),
+            hit(
+                4_000,
+                0,
+                "/api/internal",
+                200,
+                "Authorization: Bearer tkr_a",
+            ),
+        ];
+        hits[0].token_used = true;
+        hits[0].followed_link = true;
+        hits[1].token_used = true;
+        assert_eq!(features(&hits, 4).tokens_used, 1);
     }
 
     /// A handful of slow, irregular requests is a person.
