@@ -8,9 +8,13 @@
 //! requests each.
 //!
 //! The same read gives back the actors (`actors`): every client that opened a
-//! visit in the day before this start, with the actor its `open` line named,
-//! and every merge a `link` line recorded since — so an operator stays one
-//! actor across a restart.
+//! visit in the day before this start, with the actor its `open` line named
+//! and the paths its visits asked for, and every merge a `link` line recorded
+//! since — so an operator stays one actor across a restart. A visit closed
+//! here has its list compared as a live close compares it ([`Seed::Closed`]):
+//! the gateway is redeployed often, a visit is open thirty minutes after its
+//! last request, and a close that compared nothing would leave two clients
+//! that walked one list as two actors.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
@@ -22,7 +26,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::actors::rules::{block_of, Signature};
-use super::actors::REMEMBERED;
+use super::actors::{PATHS_KEPT, REMEMBERED};
 use super::{close_line, digest, Closing, Ended, Hit, CHAT, MOST_HITS, MOST_OPEN};
 use crate::guard::deception::fakes::Tried;
 
@@ -94,15 +98,22 @@ fn hit_of(v: &Value) -> Hit {
 /// The actors the last run knew, as the log tells them, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Seed {
-    /// `client` was `actor`'s, as `sig`, `age` before this start.
+    /// `client` was `actor`'s, as `sig`, `age` before this start. The first
+    /// of a client's seeds holds `paths`: every path its visits of the day
+    /// asked for, in order, each once, at most [`PATHS_KEPT`].
     Member {
         client: IpAddr,
         actor: String,
         sig: Signature,
         age: Duration,
+        paths: Vec<String>,
     },
     /// Actor `gone` was merged into `kept`.
     Merged { gone: String, kept: String },
+    /// `client`'s visit was closed at this start (`ended: restart`): its list
+    /// is compared with its network's, as at a live close. After every
+    /// member and merge.
+    Closed { client: IpAddr },
 }
 
 /// What the log holds of the last run: the visits it left open, and its
@@ -142,6 +153,11 @@ where
     let mut left: HashMap<String, Left> = HashMap::new();
     let mut seeds = Vec::new();
     let mut renames: HashMap<String, String> = HashMap::new();
+    // Each remembered visit's client, each client's first seed, and the paths
+    // its visits asked for.
+    let mut client_of: HashMap<String, IpAddr> = HashMap::new();
+    let mut first_seed: HashMap<IpAddr, usize> = HashMap::new();
+    let mut walked: HashMap<IpAddr, (HashSet<String>, Vec<String>)> = HashMap::new();
     for v in parsed() {
         let ts = v["ts"].as_u64().unwrap_or(0);
         if ts >= before_ms {
@@ -165,6 +181,8 @@ where
             let client = v["client"].as_str().and_then(|c| c.parse::<IpAddr>().ok());
             if let (Some(client), Some(actor)) = (client, actor) {
                 let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
+                first_seed.entry(client).or_insert(seeds.len());
+                client_of.insert(id.to_string(), client);
                 seeds.push(Seed::Member {
                     client,
                     actor: actor.to_string(),
@@ -175,7 +193,16 @@ where
                         agent: text("agent"),
                     },
                     age: Duration::from_millis(before_ms - ts),
+                    paths: Vec::new(),
                 });
+            }
+        }
+        if v["line"] == "hit" {
+            if let (Some(client), Some(path)) = (client_of.get(id), v["path"].as_str()) {
+                let (seen, paths) = walked.entry(*client).or_default();
+                if paths.len() < PATHS_KEPT && seen.insert(path.to_string()) {
+                    paths.push(path.to_string());
+                }
             }
         }
         if closed.contains(id) {
@@ -213,7 +240,12 @@ where
             _ => {}
         }
     }
-    let left = order
+    for (client, (_, walk)) in walked {
+        if let Some(Seed::Member { paths, .. }) = first_seed.get(&client).map(|&i| &mut seeds[i]) {
+            *paths = walk;
+        }
+    }
+    let left: Vec<Left> = order
         .into_iter()
         .filter_map(|id| left.remove(&id))
         .map(|mut l| {
@@ -221,6 +253,11 @@ where
             l
         })
         .collect();
+    seeds.extend(
+        left.iter()
+            .filter_map(|l| l.client.parse::<IpAddr>().ok())
+            .map(|client| Seed::Closed { client }),
+    );
     Back { left, seeds }
 }
 
@@ -321,6 +358,7 @@ mod tests {
                         agent: "x".into(),
                     },
                     age: Duration::from_millis(7_000),
+                    paths: vec![],
                 },
                 Seed::Member {
                     client: "85.11.168.9".parse().unwrap(),
@@ -332,10 +370,14 @@ mod tests {
                         agent: "y".into(),
                     },
                     age: Duration::from_millis(6_000),
+                    paths: vec![],
                 },
                 Seed::Merged {
                     gone: "actor-2".into(),
                     kept: "actor-1".into(),
+                },
+                Seed::Closed {
+                    client: "85.11.167.33".parse().unwrap(),
                 },
             ]
         );
@@ -347,6 +389,69 @@ mod tests {
         ]);
         let back = read_back(|| renamed.iter().cloned(), 8_000);
         assert_eq!(back.left[0].actor.as_deref(), Some("actor-1"));
+    }
+
+    /// **A client's paths come back with it, and a visit closed at the start
+    /// is compared**: on 2026-12-19 two Google Cloud clients of two actors
+    /// walked 97 % of one list within 26 s, and the 03:52Z deploy closed both
+    /// visits before either was compared. Each client's paths of every visit
+    /// of the day are held by its first seed, in order and once each; every
+    /// visit left open is named, after the members and merges.
+    #[test]
+    fn a_clients_paths_come_back_and_a_visit_closed_at_start_is_compared() {
+        let log = lines(&[
+            r#"{"line":"open","visit":"34.96.52.10@1000","actor":"actor-f1","client":"34.96.52.10","asn":396982,"ja4h":"h1","agent":"k","ts":1000}"#,
+            r#"{"line":"hit","visit":"34.96.52.10@1000","path":"/.env","how":"refused","ts":1000}"#,
+            r#"{"line":"hit","visit":"34.96.52.10@1000","path":"/config.js","how":"refused","ts":1100}"#,
+            r#"{"line":"hit","visit":"34.96.52.10@1000","path":"/.env","how":"refused","ts":1200}"#,
+            r#"{"line":"close","visit":"34.96.52.10@1000","actor":"actor-f1","ts":1500}"#,
+            r#"{"line":"open","visit":"34.34.246.230@2000","actor":"actor-a1","client":"34.34.246.230","asn":396982,"ja4h":"h2","agent":"k","ts":2000}"#,
+            r#"{"line":"hit","visit":"34.34.246.230@2000","path":"/.env","how":"refused","ts":2100}"#,
+            r#"{"line":"open","visit":"34.96.52.10@3000","actor":"actor-f1","client":"34.96.52.10","asn":396982,"ja4h":"h1","agent":"k","ts":3000}"#,
+            r#"{"line":"hit","visit":"34.96.52.10@3000","path":"/lib/auth.js","how":"refused","ts":3100}"#,
+            r#"{"line":"hit","visit":"34.34.246.230@2000","path":"/env.js","how":"refused","ts":3200}"#,
+            r#"{"line":"hit","visit":"34.34.246.230@2000","path":"/after","how":"refused","ts":9000}"#,
+        ]);
+        let back = read_back(|| log.iter().cloned(), 8_000);
+        let sig = |client: &str, ja4h: &str| Signature {
+            block: block_of(client.parse().unwrap()),
+            asn: 396982,
+            ja4h: ja4h.into(),
+            agent: "k".into(),
+        };
+        let paths = |ps: &[&str]| ps.iter().map(|p| p.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            back.seeds,
+            [
+                Seed::Member {
+                    client: "34.96.52.10".parse().unwrap(),
+                    actor: "actor-f1".into(),
+                    sig: sig("34.96.52.10", "h1"),
+                    age: Duration::from_millis(7_000),
+                    paths: paths(&["/.env", "/config.js", "/lib/auth.js"]),
+                },
+                Seed::Member {
+                    client: "34.34.246.230".parse().unwrap(),
+                    actor: "actor-a1".into(),
+                    sig: sig("34.34.246.230", "h2"),
+                    age: Duration::from_millis(6_000),
+                    paths: paths(&["/.env", "/env.js"]),
+                },
+                Seed::Member {
+                    client: "34.96.52.10".parse().unwrap(),
+                    actor: "actor-f1".into(),
+                    sig: sig("34.96.52.10", "h1"),
+                    age: Duration::from_millis(5_000),
+                    paths: vec![],
+                },
+                Seed::Closed {
+                    client: "34.34.246.230".parse().unwrap(),
+                },
+                Seed::Closed {
+                    client: "34.96.52.10".parse().unwrap(),
+                },
+            ]
+        );
     }
 
     /// **The newest two day files are read, oldest first**; nothing else in

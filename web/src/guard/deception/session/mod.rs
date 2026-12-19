@@ -304,7 +304,9 @@ impl Sessions {
         }
     }
 
-    /// Take up the actors the log says the last run knew ([`recover`]).
+    /// Take up the actors the log says the last run knew ([`recover`]), with
+    /// the paths their clients asked for, and compare the list of each visit
+    /// the start closed, as a live close does.
     pub fn seed(&self, seeds: Vec<Seed>, now: Instant) {
         let mut open = self.lock();
         for seed in seeds {
@@ -314,11 +316,21 @@ impl Sessions {
                     actor,
                     sig,
                     age,
+                    paths,
                 } => {
                     let seen = now.checked_sub(age).unwrap_or(now);
-                    open.actors.seed(Key::of(client), &actor, sig, seen);
+                    let key = Key::of(client);
+                    open.actors.seed(key, &actor, sig, seen);
+                    for path in &paths {
+                        open.actors.note_path(key, path);
+                    }
                 }
                 Seed::Merged { gone, kept } => open.actors.rename(&gone, &kept),
+                Seed::Closed { client } => {
+                    if let Some(l) = open.actors.compare_lists(Key::of(client)) {
+                        open.linked(&l);
+                    }
+                }
             }
         }
     }
@@ -631,6 +643,7 @@ mod tests {
                     actor: "actor-2".into(),
                     sig: Signature::default(),
                     age: Duration::from_secs(60),
+                    paths: vec![],
                 },
                 Seed::Merged {
                     gone: "actor-2".into(),
@@ -642,6 +655,72 @@ mod tests {
         assert_eq!(s.actor_of(a).as_deref(), Some("actor-1"));
         s.touch(Key::of(a), a, &Source::default(), Instant::now());
         assert_eq!(s.lock().visits[&Key::of(a)].actor, "actor-1");
+    }
+
+    /// **One list walked before a restart still links**: on 2026-12-19
+    /// 34.96.52.10 (`actor-f162be05`) and 34.34.246.230 (`actor-a16c86af`),
+    /// Google Cloud on two request fingerprints, walked one list 26 s apart
+    /// and were both closed by the 03:52Z deploy. Taken up with their paths,
+    /// they stay two actors until a visit the start closed is compared; then
+    /// they are one, the older kept, and a later client that resembles
+    /// either belongs to it.
+    #[test]
+    fn one_list_walked_before_a_restart_still_links() {
+        let s = Sessions::default();
+        let t = Instant::now();
+        let (f, a) = (ip("34.96.52.10"), ip("34.34.246.230"));
+        let list: Vec<String> = [
+            "/.env",
+            "/lib/auth.js",
+            "/config.js",
+            "/env-config.js",
+            "/runtime-config.js",
+            "/env.js",
+        ]
+        .iter()
+        .map(|p| p.to_string())
+        .collect();
+        let member = |client, actor: &str, ja4h: &str, age| Seed::Member {
+            client,
+            actor: actor.into(),
+            sig: Signature {
+                block: block_of(client),
+                asn: 396982,
+                ja4h: ja4h.into(),
+                agent: "Kestrel/1.0".into(),
+            },
+            age: Duration::from_secs(age),
+            paths: list.clone(),
+        };
+        s.seed(
+            vec![
+                member(f, "actor-f162be05", "ge20nn110000_206a56dcac2f", 600),
+                member(a, "actor-a16c86af", "ge20nn110000_67e28192f314", 574),
+            ],
+            t,
+        );
+        assert_eq!(s.actor_of(f).as_deref(), Some("actor-f162be05"));
+        assert_eq!(s.actor_of(a).as_deref(), Some("actor-a16c86af"));
+        s.seed(
+            vec![Seed::Closed { client: a }, Seed::Closed { client: f }],
+            t,
+        );
+        assert_eq!(s.actor_of(a).as_deref(), Some("actor-f162be05"));
+        assert_eq!(s.actor_of(f).as_deref(), Some("actor-f162be05"));
+        let next = ip("34.34.246.57");
+        s.touch(
+            Key::of(next),
+            next,
+            &Source {
+                asn: 396982,
+                ..Source::default()
+            },
+            t,
+        );
+        assert_eq!(s.actor_of(next).as_deref(), Some("actor-f162be05"));
+        let mut fellows = s.fellows(Key::of(f));
+        fellows.sort_by_key(|k| k.spelled());
+        assert_eq!(fellows, [Key::of(a), Key::of(next), Key::of(f)]);
     }
 
     /// **A turn with the assistant marks the visit with its variant**; with no

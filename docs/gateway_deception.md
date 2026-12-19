@@ -430,7 +430,15 @@ used: through Cloudflare it is Cloudflare's. Two actors found to be one merge
 into the older, and a `link` line records it: the actor kept, the one merged,
 the two clients and why. A client's actor is remembered a day after it was
 last seen, at most 5,000 clients, each with at most 200 paths; a restart takes
-the actors back up from the log's `open` and `link` lines.
+the actors back up from the log's `open`, `hit` and `link` lines — each client
+with its actor and the paths its visits of the day asked for — and **compares
+the list of every visit it closed** (`ended: restart`) as a live close would.
+The gateway is redeployed often and a visit stays open thirty minutes after its
+last request, so a close that compared nothing kept apart what one list joins:
+on 2026-12-19 34.96.52.10 and 34.34.246.230, Google Cloud clients of two actors
+on two request fingerprints, walked 97 % of one list 26 s apart, and the 03:52Z
+deploy closed both visits uncompared — the two actors then took a budget each
+(§4) when they came back at 05:30Z.
 
 **A certain link bans.** A minted token brought back is a honeypot from any
 address (`honeytoken`, or `decoy credential` on a real endpoint, §6a): the new
