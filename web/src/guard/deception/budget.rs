@@ -81,37 +81,31 @@ impl Budget {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Count one token issued to `key` at unix `now`.
+    /// Count one token issued to `key` at unix `now`, whatever its actor has
+    /// left.
+    #[cfg(test)]
     pub fn count(&self, key: Key, now: u64) {
-        let mut s = self.lock();
-        let issued = s
-            .per
-            .get(&key)
-            .filter(|c| c.kept_at(now))
-            .map_or(0, |c| c.issued);
-        s.per.insert(
-            key,
-            Count {
-                issued: issued.saturating_add(1),
-                last: now,
-            },
-        );
-        if s.per.len() > COUNTED {
-            s.per.retain(|_, c| c.kept_at(now));
-        }
-        s.dirty = true;
+        counted(&mut self.lock(), key, now);
     }
 
     /// Whether the clients `keys` — one actor's — have been issued
     /// [`PER_ACTOR`] tokens between them, each count kept at unix `now`.
     pub fn spent(&self, keys: &[Key], now: u64) -> bool {
-        let s = self.lock();
-        let issued: u32 = keys
-            .iter()
-            .filter_map(|k| s.per.get(k))
-            .filter(|c| c.kept_at(now))
-            .fold(0, |sum, c| sum.saturating_add(c.issued));
-        issued >= PER_ACTOR
+        issued(&self.lock(), keys, now) >= PER_ACTOR
+    }
+
+    /// Count one token issued to `key` at unix `now` if `actor` — the clients
+    /// of `key`'s actor, `key` among them — has a token of its budget left,
+    /// and say whether it had. The check and the count are one step under the
+    /// lock, so the requests of one burst, each let in while the budget was
+    /// not yet spent, cannot each mint a page's worth past it.
+    pub fn take(&self, actor: &[Key], key: Key, now: u64) -> bool {
+        let mut s = self.lock();
+        if issued(&s, actor, now) >= PER_ACTOR {
+            return false;
+        }
+        counted(&mut s, key, now);
+        true
     }
 
     /// Forget the counts of clients issued nothing for a day by unix `now`.
@@ -156,6 +150,35 @@ impl Budget {
     pub fn counted(&self) -> usize {
         self.lock().per.len()
     }
+}
+
+/// The tokens the clients `keys` have been issued between them, each count
+/// kept at unix `now`.
+fn issued(s: &State, keys: &[Key], now: u64) -> u32 {
+    keys.iter()
+        .filter_map(|k| s.per.get(k))
+        .filter(|c| c.kept_at(now))
+        .fold(0, |sum, c| sum.saturating_add(c.issued))
+}
+
+/// One token more counted to `key` at unix `now`.
+fn counted(s: &mut State, key: Key, now: u64) {
+    let issued = s
+        .per
+        .get(&key)
+        .filter(|c| c.kept_at(now))
+        .map_or(0, |c| c.issued);
+    s.per.insert(
+        key,
+        Count {
+            issued: issued.saturating_add(1),
+            last: now,
+        },
+    );
+    if s.per.len() > COUNTED {
+        s.per.retain(|_, c| c.kept_at(now));
+    }
+    s.dirty = true;
 }
 
 /// The counts `file` holds, by spelled client.
@@ -298,6 +321,38 @@ mod tests {
             std::fs::read_to_string(&file).unwrap(),
             "{\n  \"counts\": {}\n}",
             "a day quiet, forgotten"
+        );
+    }
+
+    /// **A burst takes no more than the budget left**: on 2026-12-19 at
+    /// 12:41:23Z a Google Cloud address sent twenty requests within a
+    /// millisecond, each let in while its actor had tokens left, and the pages
+    /// they were answered with minted 69. Taken one token at a time, the
+    /// actor's sixty-fourth is its last, whichever of its clients asks.
+    #[test]
+    fn a_burst_takes_no_more_than_the_budget_left() {
+        let b = Budget::default();
+        let (x, y) = (key("192.0.2.111"), key("198.51.100.29"));
+        let actor = [x, y];
+        for _ in 0..PER_ACTOR - 8 {
+            b.count(y, DEPLOY);
+        }
+        let taken = (0..20 * 8)
+            .filter(|_| b.take(&actor, x, DEPLOY + 1))
+            .count();
+        assert_eq!(taken, 8, "the eight left of sixty-four");
+        assert_eq!(
+            b.of(x),
+            Some(Count {
+                issued: 8,
+                last: DEPLOY + 1
+            })
+        );
+        assert!(!b.take(&actor, y, DEPLOY + 2), "the other client too");
+        assert!(b.take(&[key("203.0.113.5")], key("203.0.113.5"), DEPLOY + 2));
+        assert!(
+            b.take(&actor, x, DEPLOY + 1 + FORGET_AFTER_SECS),
+            "a day on, both counts forgotten"
         );
     }
 

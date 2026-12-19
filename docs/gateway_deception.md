@@ -118,7 +118,12 @@ nothing (`how: instant`): it takes its canaries and the trail away. At most
 **64** tokens (§6) across its clients; once they have taken them, every request
 any of them makes is refused with a plain `403` (`how: refused` in its visit) —
 the maze is no longer served to it, and an address the actor rotates to is
-refused from its first request, once it is linked to the actor. Each client's
+refused from its first request, once it is linked to the actor. Each token is
+taken from the budget as it is minted, the check and the count one step
+(`Budget::take`), so a page mints only what is left and a value past the
+sixty-fourth is served empty: on 2026-12-19 at 12:41:23Z twenty requests of one
+Google Cloud address arrived within a millisecond, each let in while its actor
+had tokens left, and their pages minted 69. Each client's
 count is forgotten a day after the last token it was issued. On 2026-12-19,
 with the budget counted per address, one Google Cloud pool linked as one actor
 took 42, 64 and 64 from three addresses within ninety minutes. **The counts

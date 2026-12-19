@@ -193,19 +193,22 @@ impl Tokens {
         self.issued_at(token, unix_secs())
     }
 
-    /// A token for `client`, served at `path`, counted against its budget and
-    /// logged.
-    pub fn mint(&self, client: IpAddr, path: &str) -> String {
-        self.mint_at(client, path, unix_secs())
+    /// A token for `client`, served at `path`, counted against the budget of
+    /// `actor` — the clients of its actor, its own among them — and logged;
+    /// none once that budget is spent, even partway through a page.
+    pub fn mint(&self, client: IpAddr, actor: &[Key], path: &str) -> Option<String> {
+        self.mint_at(client, actor, path, unix_secs())
     }
 
-    fn mint_at(&self, client: IpAddr, path: &str, unix: u64) -> String {
-        let n = self.counter.fetch_add(1, Ordering::Relaxed) as u16;
+    fn mint_at(&self, client: IpAddr, actor: &[Key], path: &str, unix: u64) -> Option<String> {
         let key = Key::of(client);
+        if !self.budget.take(actor, key, unix) {
+            return None;
+        }
+        let n = self.counter.fetch_add(1, Ordering::Relaxed) as u16;
         let token = self.seal(key, (unix / 60) as u32, n);
-        self.budget.count(key, unix);
         tracing::info!(target: "web::guard", client = %client, token, path, "honeytoken issued");
-        token
+        Some(token)
     }
 
     /// Whether the clients `keys` — one actor's — have been issued
@@ -263,8 +266,13 @@ mod tests {
     #[test]
     fn a_minted_token_is_unique_and_names_its_issuer() {
         let t = Tokens::under([7; 32]);
-        let a = t.mint_at(ip("203.0.113.9"), "/.env", NOON + 59);
-        let b = t.mint_at(ip("203.0.113.9"), "/.env", NOON + 59);
+        let own = [Key::of(ip("203.0.113.9"))];
+        let a = t
+            .mint_at(ip("203.0.113.9"), &own, "/.env", NOON + 59)
+            .unwrap();
+        let b = t
+            .mint_at(ip("203.0.113.9"), &own, "/.env", NOON + 59)
+            .unwrap();
         assert_ne!(a, b);
         assert!(a.starts_with(PREFIX) && a.len() == PREFIX.len() + HEX);
         assert_eq!(
@@ -306,7 +314,10 @@ mod tests {
     /// minted; one edited, under another key, or from the future is not.
     #[test]
     fn a_token_is_recognised_for_a_year_wherever_the_key_is() {
-        let minted = Tokens::under([5; 32]).mint_at(ip("2001:db8:1:2::9"), "/backup/", NOON);
+        let issuer = ip("2001:db8:1:2::9");
+        let minted = Tokens::under([5; 32])
+            .mint_at(issuer, &[Key::of(issuer)], "/backup/", NOON)
+            .unwrap();
         let restarted = Tokens::under([5; 32]);
         let issued = Some(Issued {
             key: Key::of(ip("2001:db8:1:2::77")),
@@ -344,12 +355,19 @@ mod tests {
         let file = dir.path().join("token_counts.json");
         let t = Tokens::under([3; 32]).counted_in(file.clone());
         let a = ip("2001:db8:1:2::9");
+        let own = [Key::of(a)];
         for _ in 0..PER_ACTOR - 1 {
-            t.mint_at(a, "/.env", NOON);
+            t.mint_at(a, &own, "/.env", NOON).unwrap();
         }
-        assert!(!t.spent(&[Key::of(a)], NOON), "63 issued: one left");
-        t.mint_at(ip("2001:db8:1:2::77"), "/.env", NOON);
-        assert!(t.spent(&[Key::of(a)], NOON), "the 64th, from the same /64");
+        assert!(!t.spent(&own, NOON), "63 issued: one left");
+        t.mint_at(ip("2001:db8:1:2::77"), &own, "/.env", NOON)
+            .unwrap();
+        assert!(t.spent(&own, NOON), "the 64th, from the same /64");
+        assert_eq!(
+            t.mint_at(a, &own, "/.env", NOON),
+            None,
+            "none past the 64th"
+        );
         t.keep(NOON);
         let restarted = Tokens::under([3; 32]).counted_in(file);
         assert!(restarted.spent(&[Key::of(a)], NOON + 3_600));

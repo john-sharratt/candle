@@ -9,10 +9,12 @@ use super::super::mint::Mint;
 use super::trail::{ASSISTANT, COPILOT};
 use super::{Fake, JSON, TEXT};
 
-/// An AWS-style key id: `AKIA` and 16 upper-case characters from a token.
+/// An AWS-style key id: `AKIA` and 16 upper-case characters from a token;
+/// empty for the empty value a spent budget leaves (`Mint::token`).
 pub fn aws_key_id(token: &str) -> String {
-    let tail: String = token[4..20].to_ascii_uppercase();
-    format!("AKIA{tail}")
+    token.get(4..20).map_or_else(String::new, |tail| {
+        format!("AKIA{}", tail.to_ascii_uppercase())
+    })
 }
 
 pub fn env(host: &str, m: &mut dyn Mint) -> Fake {
@@ -148,6 +150,7 @@ mod tests {
         let id = aws_key_id("tkr_0123456789abcdef0123456789abcdef0123456789abcdef");
         assert_eq!(id, "AKIA0123456789ABCDEF");
         assert_eq!(id.len(), 20);
+        assert_eq!(aws_key_id(""), "", "a spent budget's empty value");
     }
 
     /// The `.env` points its internal API, and the token that opens it, at the

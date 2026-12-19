@@ -197,7 +197,8 @@ impl Deception {
         let n = self.sessions.touch(key, seen.client, source, now);
         let path = normal(seen.path);
         let talks = is_mcp(&path) || (is_lure(&path) && seen.method == Method::POST);
-        if !talks && self.tokens.spent(&self.sessions.fellows(key), unix_secs()) {
+        let actor = self.sessions.fellows(key);
+        if !talks && self.tokens.spent(&actor, unix_secs()) {
             self.refused(seen, watched);
             return None;
         }
@@ -227,6 +228,7 @@ impl Deception {
             tokens: &self.tokens,
             clues: &self.clues,
             client: seen.client,
+            actor: &actor,
             path: seen.path,
             gave: Vec::new(),
         };
@@ -720,6 +722,7 @@ mod tests {
     use http_body_util::BodyExt;
 
     use super::assistant::script::{line, Variant};
+    use super::honeytoken::PER_ACTOR;
     use super::*;
 
     fn ip(s: &str) -> IpAddr {
@@ -749,7 +752,10 @@ mod tests {
         let issuer = ip("198.51.100.7");
         d.sessions
             .touch(Key::of(issuer), issuer, &Source::default(), Instant::now());
-        let token = d.tokens.mint(issuer, "/backup/");
+        let token = d
+            .tokens
+            .mint(issuer, &[Key::of(issuer)], "/backup/")
+            .unwrap();
         let path = format!("/backup/snapshot-{token}/");
         d.watch(
             &who_is(issuer),
@@ -794,7 +800,7 @@ mod tests {
     fn an_exempt_or_cloudflare_client_teaches_no_campaign() {
         let d = Deception::default();
         let issuer = ip("198.51.100.7");
-        let token = d.tokens.mint(issuer, "/.env");
+        let token = d.tokens.mint(issuer, &[Key::of(issuer)], "/.env").unwrap();
         let auth = format!("Bearer {token}");
         let exempt = Who {
             exempt: true,
@@ -904,7 +910,7 @@ mod tests {
     async fn a_stolen_password_at_a_fake_login_is_caught_and_almost_works() {
         let d = Deception::default();
         let who = ip("203.0.113.9");
-        let token = d.tokens.mint(who, "/.env");
+        let token = d.tokens.mint(who, &[Key::of(who)], "/.env").unwrap();
         let form = format!("username=orchard&password={token}");
         let w = d.watch(
             &who_is(who),
@@ -1012,9 +1018,7 @@ mod tests {
             )
             .await;
         assert!(first.is_some());
-        while !d.tokens.spent(&[Key::of(who)], unix_secs()) {
-            d.tokens.mint(who, "/backup/");
-        }
+        while d.tokens.mint(who, &[Key::of(who)], "/backup/").is_some() {}
         assert!(d
             .respond(
                 &seen(who, &get, "/backup/", ""),
@@ -1052,6 +1056,34 @@ mod tests {
             .is_some());
     }
 
+    /// **A page mints no more than its actor has left**: an `.env` of eight
+    /// secrets served with four tokens of the budget left carries four, its
+    /// other values empty, and the budget ends at sixty-four — on 2026-12-19
+    /// a twenty-request burst let in with tokens left took 69.
+    #[tokio::test(start_paused = true)]
+    async fn a_page_mints_no_more_than_the_budget_left() {
+        let d = Deception::default();
+        let who = ip("203.0.113.9");
+        let own = [Key::of(who)];
+        for _ in 0..PER_ACTOR - 4 {
+            d.tokens.mint(who, &own, "/backup/").unwrap();
+        }
+        let get = Method::GET;
+        let res = d
+            .respond(
+                &seen(who, &get, "/.env", ""),
+                &Source::default(),
+                Watched::default(),
+            )
+            .await
+            .unwrap();
+        let body = String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec())
+            .unwrap();
+        assert_eq!(found_in(&body).len(), 4, "{body}");
+        assert!(body.contains("OPS_ASSISTANT_TOKEN=\n"), "{body}");
+        assert_eq!(d.tokens.mint(who, &own, "/.env"), None, "spent at 64");
+    }
+
     /// **An actor's budget is one, however many addresses it rotates
     /// through**: a client joining the actor of one that has spent it is
     /// refused from its first request; a client of another network is not.
@@ -1068,9 +1100,11 @@ mod tests {
             .respond(&seen(first, &get, "/.env", ""), &pool, Watched::default())
             .await
             .is_some());
-        while !d.tokens.spent(&[Key::of(first)], unix_secs()) {
-            d.tokens.mint(first, "/backup/");
-        }
+        while d
+            .tokens
+            .mint(first, &[Key::of(first)], "/backup/")
+            .is_some()
+        {}
         assert!(d
             .respond(&seen(second, &get, "/.env", ""), &pool, Watched::default())
             .await

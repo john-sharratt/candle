@@ -6,10 +6,12 @@ use std::net::IpAddr;
 
 use super::clues::{Clues, Kind};
 use super::honeytoken::Tokens;
+use crate::guard::bans::Key;
 
 /// The secrets and clues a fake is made with.
 pub trait Mint {
-    /// A token, minted for the client.
+    /// A token, minted for the client — or, once its actor's budget is spent
+    /// partway through the page, an empty value: nothing worth taking.
     fn token(&mut self) -> String;
     /// The path a clue of `kind` names, given to the client.
     fn clue(&mut self, kind: Kind) -> String;
@@ -20,6 +22,9 @@ pub struct Books<'a> {
     pub tokens: &'a Tokens,
     pub clues: &'a Clues,
     pub client: IpAddr,
+    /// The clients of the client's actor, its own among them: whose budget
+    /// each token is taken from.
+    pub actor: &'a [Key],
     pub path: &'a str,
     /// What the fake set off, for its visit: the clues it gave.
     pub gave: Vec<String>,
@@ -27,7 +32,9 @@ pub struct Books<'a> {
 
 impl Mint for Books<'_> {
     fn token(&mut self) -> String {
-        self.tokens.mint(self.client, self.path)
+        self.tokens
+            .mint(self.client, self.actor, self.path)
+            .unwrap_or_default()
     }
 
     fn clue(&mut self, kind: Kind) -> String {
