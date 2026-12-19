@@ -3,7 +3,9 @@
 **Status:** design, revised 2026-12-19. The fit is built (§9, steps 1–3, 5): the binary
 `motherd/examples/reading_adapter` draws projections from either tenant's substrate,
 read-only, fits the adapter in closed form, tests it on held-out draws and breaks the
-held-out share down by where a placed token sits (§5.2). The adapter file is kept per
+held-out share down by where a placed token sits (§5.2); its captures feed a lab that
+compares forms of the adapter on the same draws, and the class core — one matrix whose
+argument is the chunk's class — is the form it chose (§5.3). The adapter file is kept per
 trunk in the repository. Applying it inside the attention kernels (step 4) is not built:
 it waits on the fit's numbers and their review. The adapter is a LoRA on o_proj
 restricted to what attention read from placed sections; by linearity it is applied once
@@ -173,7 +175,13 @@ costs, and it is stated in three constraints:
 
 A chunk is **placed** when its K/V was spliced in from a sealed section: a knowledge-base
 member, a tool or system section the projection places. Everything else is live: the
-prompt's glue, the conversation's own turns, the reader's own rows. So:
+prompt's glue, the conversation's own turns, the reader's own rows.
+
+**The first section is not corrected.** It opens the prompt and was sealed behind exactly
+what it is read behind, so its stored K/V is the K/V a fresh prefill writes: the test fit
+of 2026-12-19 found its displacement nil, and any map applied to it only adds error. The
+correction starts at the second placed section, the first that can be read behind
+anything other than what it was sealed behind; the first carries class 0. So:
 
 - a row that attends no placed chunk reads exactly what the base model reads;
 - a prompt with nothing placed is the base model, bit for bit;
@@ -231,11 +239,12 @@ fit (§5.2), not guessed. The displacement may depend on
 - **the section's kind**: a knowledge-base member, a tool section, a system section;
 - **the section's ordinal** among those placed.
 
-The cheap use of a class is a gain: the placed sum is accumulated as
-`acc_placed = Σ_placed g_class(j)·aⱼ·vⱼ`, one more sum still, with the gains a small table
-the kernel reads by the chunk's class, and `M` and the gains fitted together. A map per
-class costs a sum per class, multiplying the accumulator registers, and is built only if
-the fit shows classes need different directions, not just different strengths. The kernel
+The cheap use of a class would be a gain, one scalar per class on one shared map; the
+lab (§5.3) finds it buys under a point. What works is the class choosing the map: one
+matrix `B·D_c·A`, a shared rank-`r` pair `A`, `B` and an `r × r` core per class, its
+argument the class of the chunk read. In the kernel that is one `r`-wide placed sum per
+class over `u = A·v` precomputed per placed token, not one `d`-wide sum per class
+(§5.3). The kernel
 also has `Σ_placed aⱼ`, the share of the row's attention on placed content, for free, if
 the fit shows the correction should scale with it.
 
@@ -323,10 +332,10 @@ tenant):
   tokens.
 
 Both slots are described at their turn's end and their chunks held as captures, so the V
-is read from exactly what each slot's last forward attended. The rows are the placed
-tokens themselves: every section of the projection gives one row per token, so a
-projection gives thousands of rows at every layer, and the question's length does not
-matter.
+is read from exactly what each slot's last forward attended. The rows are the corrected
+tokens themselves: every placed section of the projection but the first (§3.3) gives one
+row per token, so a projection gives thousands of rows at every layer, and the question's
+length does not matter.
 
 **The combinations cover how production reads.** The displacement depends on the
 reading context, so each projection draws what differs between a section's seal and its
@@ -406,6 +415,82 @@ gain; with own well above gain, the class needs a map of its own. The summary we
 head by its held-out displacement energy, and gives each bucket's share of that energy,
 which says where the displacement is.
 
+### 5.3 The lab: which form the data supports
+
+The fit of §5 solves one form. Which form to build into the kernel is chosen in the lab
+instead: the binary keeps each draw's rows (`--capture <dir>`,
+`candle-conversation/src/reading_adapter/capture.rs`) — a section's first 32 rows whole and
+one in eight after, every layer's sealed and fresh V, each row's place, and per corrected
+section the mean V ahead of it in the reading slot, all of it and the chunk just before
+(`context.rs`) — and `motherd/examples/reading_adapter_lab` fits every form on the same
+pairs in closed form, chooses each one's ridge on validation pairs and scores it on test
+pairs (`reading_adapter/lab/`). Each form is a set of blocks of one feature row per token
+(`blocks.rs`): the token's V; a constant; a one-hot of its class; the **class core**,
+`onehot(class) ⊗ A·v` with `A` the linear fit's rank-`r` input projection, which is one
+matrix `B·D_c·A` whose argument is the class; the two context means; random ReLU features
+of `v`, a nonlinear map's capacity. A class is a scheme over the section's ordinal band
+among the corrected sections (2nd, 3rd, 4th–5th, 6th–9th, later), the token's offset band
+(0–7, 8–31, 32+) and whether the section is a knowledge-base member.
+
+Results of 2026-12-19, WhiteWorld's substrate, zend draws, the share of the held-out
+displacement energy explained (weighted by each head's energy):
+
+| Form (10–16 pairs) | all | offset 0–7 | 8–31 | 32+ |
+|---|---:|---:|---:|---:|
+| linear | 28.5% | 57.2% | 30.4% | 25.0% |
+| affine | 28.6% | 57.4% | 30.6% | 25.1% |
+| a shift per class | 29.3% | 60.4% | 32.0% | 25.4% |
+| class core, rank 16 | 32.1% | 73.1% | 40.4% | 26.2% |
+| context means | 29.2% | 60.9% | 32.1% | 25.3% |
+| class core + context | 32.0% | 73.4% | 40.2% | 26.1% |
+| nonlinear (no epilogue applies it) | 29.2% | 60.2% | 33.3% | 25.1% |
+| everything | 32.3% | 74.1% | 41.4% | 26.2% |
+
+(the trunk's eleven KV layers, 10 pairs.) On layers 0, 5 and 9 over 16 pairs the class core at rank 16,
+32 and 64 explains 31.5%, 32.6% and 33.5% (offset 0–7: 56.8%, 60.1%, 65.2%), reaching the
+everything form at 64; and at rank 32 over 20 pairs the class schemes give offset alone
+29.5%, ordinal alone 30.3%, offset × member 30.0%, offset × ordinal 31.8%, all three 32.6%.
+
+Over all 160 pairs (96 fitted, 32 validating, 32 tested), the eleven KV layers, the class
+core at rank 32 with all three axes:
+
+| Form (160 pairs, rank 32) | all | offset 0–7 | 8–31 | 32+ |
+|---|---:|---:|---:|---:|
+| linear | 30.0% | 60.4% | 32.8% | 26.0% |
+| affine | 30.1% | 60.6% | 32.9% | 26.1% |
+| a shift per class | 30.6% | 62.8% | 34.1% | 26.4% |
+| class core | 34.5% | 78.0% | 46.7% | 27.6% |
+| context means | 31.1% | 63.8% | 35.0% | 26.7% |
+| class core + context | 34.8% | 78.3% | 47.2% | 27.9% |
+| nonlinear | 32.0% | 64.0% | 36.7% | 27.5% |
+| everything | 36.1% | 79.0% | 49.5% | 29.1% |
+
+The 70-pair run gave the same within 0.2 points on every form (class core 34.7%), so the
+ranking is settled at this size. A nonlinear map shows two points over the linear one,
+most of it in the body, and every input together 1.6 over the class core: not worth a
+per-token nonlinear kernel.
+
+What it says:
+
+- **The class core is the form**: one matrix with the class as its argument closes the
+  most of every applicable form, within a point of every input together.
+- **The class chooses the map, not its strength**: a shift or gain per class buys under a
+  point.
+- **The axes interact**: offset and ordinal alone buy little, together most of it; the
+  correction a token needs depends on which section it is in and where in it, jointly.
+- **Neither the bias nor context as mean V adds anything**, and nonlinearity adds a point or
+  two that no per-row epilogue can apply.
+- **The body is the limit**: past a section's 32nd row about 72% of the displacement is
+  not a function of the token's V, its class or those context means. What drives it there
+  is not yet found; attention-weighted context and the token's own K are the next inputs.
+
+**What it asks of the kernel.** Thirty classes at rank 32 are too many accumulators for
+registers, so the class core is applied in three parts: when the slot is projected, each
+placed token's `u = A·v` (`r` values per head) is written once to a side buffer the slot
+owns, the stored K/V untouched; the attention loop adds `aⱼ·uⱼ` into its class's `r`-wide
+sum in shared memory (30 × 32 floats, 4 KB per row and head); and the epilogue adds
+`Σ_c B·D_c·sum_c` before the gate. Step 4 is built to that shape.
+
 ## 6. Measures
 
 | Measure | Target | Read from |
@@ -479,6 +564,36 @@ confirms the result.
   a prefill per placement on the hot path and does not touch the judgment; it combines
   with the adapter if the adapter alone falls short.
 - **Run the recurrence over placed sections.** The recurrence is not the cause (§1).
+
+## 8.1 Fitting in production: a calibration pass
+
+The offline binary fits an adapter once and the repository carries it. A model change (a
+new trunk) or a prompt change ahead of the knowledge base (a new frame) then waits on
+someone running it again. In production the adapter is instead fitted by the engine
+itself, as a calibration pass beside the question calibration (`zend/src/calibrate/`),
+with the same resume filter: a pass finds what is owed and does it.
+
+- **What it accumulates.** The fit needs only sums: per KV layer, head and class, `G_c =
+  Σ x·xᵀ` and `C_c = Σ x·yᵀ` and the displacement energy, over the corrected rows of every
+  pair drawn (§5.2's per-bucket statistics, by the class of §3.4). They are independent
+  of the solve — the class core `B·D_c·A` is solved from them by alternating least squares
+  — so they grow a pair at a time, across days and across members, and are solved in
+  seconds whenever asked.
+- **Where it is kept.** A keyed object per `(trunk, frame)` in the substrate, beside the
+  files' records, with the fitting and held-out sums apart and the pairs counted; it
+  replicates as the records do, so every member's pairs add to one fit. A new trunk or
+  frame starts empty: nothing is carried across a model or prompt change.
+- **What a pair costs.** A placement (cheap) and one fresh prefill of the same prompt and
+  reader text (§5.1): the pass is an idle-priority job, owed while the held-out share is
+  still rising and once a substrate holds enough sections to draw from. The question
+  calibration already budgets prefill per section, and the draw can share its batches.
+- **When it is installed.** After each batch of pairs the pass solves, scores the held-out
+  sums, and installs the adapter into the running engine when the held-out share clears a
+  floor and has stopped improving; until then placed sections are read base. The adapter
+  file in the repository (§9 step 5) becomes a seed or a pinned version, not the only way
+  to have one.
+- **What it needs first.** Step 4 (the adapter in the attention kernels), and the lab's
+  choice of form (§5.3): the pass fits that form and no other.
 
 ## 9. Build order
 

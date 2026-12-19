@@ -23,6 +23,9 @@
 //!   gain per bucket, and a map per bucket.
 //! - `fitting`: the statistics of every head over a run's pairs, the fit of
 //!   each, its report and the adapter file.
+//! - `context`: what precedes each corrected section in the reading slot.
+//! - `capture`: a pair's rows and context kept on disk, for the lab.
+//! - `lab`: forms of the adapter compared on captured pairs.
 //! - `draw`: the seeded generator a run draws with.
 //! - `bolt_on`: the adapter file, and the adapters the repository carries
 //!   (`reading_adapters/<trunk>.safetensors`), found by trunk.
@@ -32,9 +35,12 @@
 pub mod bolt_on;
 pub mod breakdown;
 pub mod breakdown_report;
+pub mod capture;
+pub mod context;
 pub mod draw;
 pub mod fit;
 pub mod fitting;
+pub mod lab;
 pub mod linalg;
 pub mod pair;
 pub mod rows;

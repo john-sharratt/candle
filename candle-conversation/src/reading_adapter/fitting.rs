@@ -15,7 +15,8 @@ use super::breakdown_report::{
     head_buckets, summarise, summary_table, BucketReport, BucketSummary,
 };
 use super::fit::{explained, fit};
-use super::pair::ReadingPair;
+use super::pair::{Matched, ReadingPair};
+use super::rows::LayerRows;
 use super::stats::HeadStats;
 use crate::persistence::content_hash::ContentHash;
 
@@ -109,32 +110,45 @@ impl Fitting {
     /// Add `pair`'s placed rows at every KV layer, to the held-out statistics
     /// when `held_out`.
     pub fn add(&mut self, pair: &ReadingPair<'_>, held_out: bool) -> anyhow::Result<()> {
-        let by_bucket = rows_by_bucket(&pair.matched.places);
         for layer in 0..pair.matched.layers {
             let rows = pair.layer(layer)?;
-            let layers = pair.matched.layers;
-            let (fitting, held) = self.sides.get_or_insert_with(|| {
-                (
-                    Side::new(layers, rows.n_kv_head, rows.head_dim),
-                    Side::new(layers, rows.n_kv_head, rows.head_dim),
-                )
-            });
-            let side = if held_out { held } else { fitting };
-            let (heads, buckets) = match (side.whole.get_mut(layer), side.buckets.get_mut(layer)) {
-                (Some(h), Some(b)) => (h, b),
-                _ => anyhow::bail!("a pair with more KV layers than the first"),
-            };
-            anyhow::ensure!(heads.len() == rows.n_kv_head, "a pair with other heads");
-            for (h, (stats, by)) in heads.iter_mut().zip(buckets.iter_mut()).enumerate() {
-                stats.add(&rows.sealed[h], &rows.fresh[h])?;
-                add_by_bucket(
-                    by,
-                    &by_bucket,
-                    &rows.sealed[h],
-                    &rows.fresh[h],
-                    rows.head_dim,
-                )?;
-            }
+            self.add_layer(&pair.matched, layer, &rows, held_out)?;
+        }
+        Ok(())
+    }
+
+    /// Add KV layer `layer`'s rows of a pair matched as `matched`, already
+    /// read, to the held-out statistics when `held_out`.
+    pub fn add_layer(
+        &mut self,
+        matched: &Matched,
+        layer: usize,
+        rows: &LayerRows,
+        held_out: bool,
+    ) -> anyhow::Result<()> {
+        let by_bucket = rows_by_bucket(&matched.places);
+        let layers = matched.layers;
+        let (fitting, held) = self.sides.get_or_insert_with(|| {
+            (
+                Side::new(layers, rows.n_kv_head, rows.head_dim),
+                Side::new(layers, rows.n_kv_head, rows.head_dim),
+            )
+        });
+        let side = if held_out { held } else { fitting };
+        let (heads, buckets) = match (side.whole.get_mut(layer), side.buckets.get_mut(layer)) {
+            (Some(h), Some(b)) => (h, b),
+            _ => anyhow::bail!("a pair with more KV layers than the first"),
+        };
+        anyhow::ensure!(heads.len() == rows.n_kv_head, "a pair with other heads");
+        for (h, (stats, by)) in heads.iter_mut().zip(buckets.iter_mut()).enumerate() {
+            stats.add(&rows.sealed[h], &rows.fresh[h])?;
+            add_by_bucket(
+                by,
+                &by_bucket,
+                &rows.sealed[h],
+                &rows.fresh[h],
+                rows.head_dim,
+            )?;
         }
         Ok(())
     }

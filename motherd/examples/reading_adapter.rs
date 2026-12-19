@@ -45,6 +45,9 @@ use candle_conversation::members_frame_of;
 use candle_conversation::persistence::content_hash::ContentHash;
 use candle_conversation::persistence::SUBSTRATE_DIR;
 use candle_conversation::reading_adapter::bolt_on::FITTED_COLLECTION;
+use candle_conversation::reading_adapter::capture::{
+    kept, write_layer, write_places, CapturePlaces,
+};
 use candle_conversation::reading_adapter::{Draw, Fitting, ReadingPair, SealedSide};
 use clap::{Parser, Subcommand};
 use host::cluster::standalone_agent_at;
@@ -83,6 +86,11 @@ struct Args {
     /// Where `adapter.safetensors` and `report.json` are written.
     #[arg(long)]
     out: PathBuf,
+    /// Also keep each draw's rows here, a folder per draw
+    /// (`candle_conversation::reading_adapter::capture`), for the lab
+    /// (`reading_adapter_lab`).
+    #[arg(long)]
+    capture: Option<PathBuf>,
     #[command(subcommand)]
     tenant: Tenant,
 }
@@ -154,14 +162,45 @@ fn added(
     }
 }
 
-/// `pair` into `fitting`: its placed sections and rows.
+/// `pair` into `fitting`, and its kept rows into a capture folder under
+/// `capture` when one is given: its corrected sections and rows.
 fn fit_pair(
     fitting: &mut Fitting,
     pair: &ReadingPair<'_>,
     held_out: bool,
+    capture: Option<&Path>,
 ) -> anyhow::Result<(usize, usize)> {
-    fitting.add(pair, held_out)?;
-    Ok((pair.matched.sealed.len(), pair.matched.rows))
+    let matched = &pair.matched;
+    match capture {
+        None => fitting.add(pair, held_out)?,
+        Some(dir) => {
+            let keep = kept(&matched.places);
+            let mut shape = None;
+            for layer in 0..matched.layers {
+                let (rows, context) = pair.layer_with_context(layer)?;
+                fitting.add_layer(matched, layer, &rows, held_out)?;
+                write_layer(dir, layer, &rows, &keep, &context)?;
+                shape = Some((rows.n_kv_head, rows.head_dim));
+            }
+            let (n_kv_head, head_dim) = shape.context("a pair with no KV layer")?;
+            write_places(
+                dir,
+                &CapturePlaces {
+                    n_kv_head,
+                    head_dim,
+                    layers: matched.layers,
+                    sections: matched.sealed.len(),
+                    places: keep.iter().map(|&r| matched.places[r].clone()).collect(),
+                },
+            )?;
+        }
+    }
+    Ok((matched.sealed.len(), matched.rows))
+}
+
+/// The capture folder of draw `i`, when the run captures.
+fn capture_dir(args: &Args, i: usize) -> Option<PathBuf> {
+    args.capture.as_ref().map(|c| c.join(format!("pair{i:04}")))
 }
 
 /// What a tenant drew, and what the adapter fitted from it is fitted against.
@@ -274,7 +313,7 @@ fn zend(
             restored += session.restore_recorded_files(&placed)?;
             let half = session.sealed_half(&req)?;
             let pair = half.reading_pair()?;
-            fit_pair(fitting, &pair, held_out)
+            fit_pair(fitting, &pair, held_out, capture_dir(args, i).as_deref())
         });
         failed += usize::from(!ok);
     }
@@ -353,7 +392,7 @@ fn npcd(args: &Args, data: &Path, mind: &Path, fitting: &mut Fitting) -> anyhow:
             let (mut sequence, selection) = minds.reading_talk(talk.timeline, talk.npc_id)?;
             let side = SealedSide::run(&engine, &mut sequence, selection, &talk.lines[l])?;
             let pair = side.pair()?;
-            fit_pair(fitting, &pair, held_out)
+            fit_pair(fitting, &pair, held_out, capture_dir(args, i).as_deref())
         });
         failed += usize::from(!ok);
     }

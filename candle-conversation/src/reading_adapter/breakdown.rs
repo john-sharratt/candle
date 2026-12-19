@@ -8,7 +8,8 @@
 //! bucket keeps its own sufficient statistics beside the whole fit's.
 //!
 //! - **Offset**: the token's position within its section, in widening bands.
-//! - **Ordinal**: the section's place among the sections the prompt places.
+//! - **Ordinal**: the section's place among the sections the adapter corrects
+//!   (every placed one but the first).
 //! - **Kind**: the section's collection, or a bare section's own name; the
 //!   knowledge base's members, which the dump names `section#<id>`, are one
 //!   kind, `section`.
@@ -24,7 +25,8 @@ use super::stats::HeadStats;
 pub struct RowPlace {
     /// Its position within its section.
     pub offset: usize,
-    /// Its section's place among the placed sections, from 0.
+    /// Its section's place among the corrected sections — every placed one
+    /// but the first — from 0.
     pub ordinal: usize,
     /// Its section's collection, or a bare section's name.
     pub kind: String,

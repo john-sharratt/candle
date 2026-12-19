@@ -10,6 +10,7 @@
 use anyhow::Context;
 
 use super::breakdown::RowPlace;
+use super::context::{section_context, SectionContext};
 use super::rows::{gather_rows, LayerRows};
 use crate::{
     piece_chunks, CaptureValues, ConversationEngine, PieceKind, PromptDump, SlotLayout, SpanQuant,
@@ -22,10 +23,22 @@ pub fn placed(kind: PieceKind) -> bool {
     kind == PieceKind::Section
 }
 
+/// The prompt's pieces the adapter corrects: every placed piece but the
+/// first. The first section opens the prompt and was sealed behind exactly
+/// what it is read behind, so its stored K/V is the K/V a fresh prefill
+/// writes, and it is read base (`docs/kv_reading_adapter.md` §3.3).
+pub fn corrected(kinds: &[PieceKind]) -> Vec<usize> {
+    (0..kinds.len())
+        .filter(|&i| placed(kinds[i]))
+        .skip(1)
+        .collect()
+}
+
 /// Where the placed sections lie on each slot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Matched {
-    /// Each placed section's `(first, end)` chunks on the sealed slot.
+    /// Each corrected section's `(first, end)` chunks on the sealed slot:
+    /// every placed section but the first ([`corrected`]).
     pub sealed: Vec<(usize, usize)>,
     /// The same on the fresh slot.
     pub fresh: Vec<(usize, usize)>,
@@ -63,9 +76,8 @@ pub fn matched(
         "the two slots hold different KV layer counts"
     );
     let layers = layers.min(trunk);
-    let at: Vec<usize> = (0..pieces.len())
-        .filter(|&i| placed(pieces[i].kind))
-        .collect();
+    let kinds: Vec<PieceKind> = pieces.iter().map(|p| p.kind).collect();
+    let at = corrected(&kinds);
     let places = at
         .iter()
         .enumerate()
@@ -130,13 +142,42 @@ impl<'a> ReadingPair<'a> {
 
     /// KV layer `layer`'s placed rows on both sides.
     pub fn layer(&self, layer: usize) -> anyhow::Result<LayerRows> {
+        let (sealed, fresh) = self.read(layer)?;
+        self.rows(layer, &sealed, &fresh)
+    }
+
+    /// KV layer `layer`'s placed rows, and what precedes each corrected
+    /// section in the slot that read it sealed.
+    pub fn layer_with_context(&self, layer: usize) -> anyhow::Result<(LayerRows, SectionContext)> {
+        let (sealed, fresh) = self.read(layer)?;
+        let rows = self.rows(layer, &sealed, &fresh)?;
+        let firsts: Vec<usize> = self
+            .matched
+            .sealed
+            .iter()
+            .map(|&(first, _)| first)
+            .collect();
+        let context = section_context(&sealed.chunks, &firsts, rows.n_kv_head, rows.head_dim)?;
+        Ok((rows, context))
+    }
+
+    /// Both slots' V of KV layer `layer`.
+    fn read(&self, layer: usize) -> anyhow::Result<(CaptureValues, CaptureValues)> {
         let read = |capture: u64| -> anyhow::Result<CaptureValues> {
             self.engine
                 .read_capture_values(capture, layer)
                 .map_err(|e| anyhow::anyhow!("reading layer {layer}'s V: {e}"))
         };
-        let sealed = read(self.sealed_capture)?;
-        let fresh = read(self.fresh_capture)?;
+        Ok((read(self.sealed_capture)?, read(self.fresh_capture)?))
+    }
+
+    /// The corrected rows of `sealed` and `fresh`, one KV layer's V.
+    fn rows(
+        &self,
+        layer: usize,
+        sealed: &CaptureValues,
+        fresh: &CaptureValues,
+    ) -> anyhow::Result<LayerRows> {
         anyhow::ensure!(
             (sealed.n_kv_head, sealed.head_dim) == (fresh.n_kv_head, fresh.head_dim),
             "the two slots' heads differ"
@@ -214,46 +255,61 @@ mod tests {
         }
     }
 
-    /// **Only sections are matched**, each in the chunks its tokens fill on
-    /// its own slot; glue, turns and an empty hole are not.
+    /// **Only sections after the first are matched**, each in the chunks its
+    /// tokens fill on its own slot; glue, turns, an empty hole and the first
+    /// section, sealed as it is read, are not.
     #[test]
-    fn only_sections_are_matched() {
+    fn only_sections_after_the_first_are_matched() {
         let dump = PromptDump {
             pieces: vec![
+                piece(PieceKind::Section, 2),
                 piece(PieceKind::Glue, 3),
                 piece(PieceKind::Section, 40),
                 piece(PieceKind::Hole, 0),
                 piece(PieceKind::Turn, 5),
                 piece(PieceKind::Section, 7),
             ],
-            token_count: 55,
-            token_ids: vec![1; 55],
+            token_count: 57,
+            token_ids: vec![1; 57],
             text: String::new(),
         };
-        let sealed = slot(&[3, 32, 8, 5, 7, 4]);
-        let fresh = slot(&[3, 32, 8, 0, 5, 7]);
+        let sealed = slot(&[2, 3, 32, 8, 5, 7, 4]);
+        let fresh = slot(&[2, 3, 32, 8, 0, 5, 7]);
         let m = matched(&dump, &sealed, &fresh, 3).unwrap();
-        assert_eq!(m.sealed, vec![(1, 3), (4, 5)]);
-        assert_eq!(m.fresh, vec![(1, 4), (5, 6)]);
+        assert_eq!(m.sealed, vec![(2, 4), (5, 6)]);
+        assert_eq!(m.fresh, vec![(2, 5), (6, 7)]);
         assert_eq!(m.layers, 3);
         assert_eq!(m.rows, 47);
     }
 
-    /// **Each placed token is placed by its offset in its section, the
-    /// section's ordinal among those placed, and its collection.**
+    /// **The first placed piece is read base, wherever it stands.**
     #[test]
-    fn each_placed_token_has_its_place() {
+    fn the_first_section_is_not_corrected() {
+        use PieceKind::{Glue, Section, Turn};
+        assert_eq!(
+            corrected(&[Glue, Section, Section, Turn, Section]),
+            vec![2, 4]
+        );
+        assert_eq!(corrected(&[Section]), Vec::<usize>::new());
+        assert_eq!(corrected(&[Turn, Glue]), Vec::<usize>::new());
+    }
+
+    /// **Each corrected token is placed by its offset in its section, the
+    /// section's ordinal among those corrected, and its collection.**
+    #[test]
+    fn each_corrected_token_has_its_place() {
         let dump = PromptDump {
             pieces: vec![
+                named(PieceKind::Section, 1, "system_open"),
                 named(PieceKind::Section, 2, "tools/read"),
                 named(PieceKind::Glue, 1, "glue"),
                 named(PieceKind::Section, 3, "files/src/main.rs#0"),
             ],
-            token_count: 6,
-            token_ids: vec![1; 6],
+            token_count: 7,
+            token_ids: vec![1; 7],
             text: String::new(),
         };
-        let m = matched(&dump, &slot(&[2, 1, 3]), &slot(&[2, 1, 3]), 3).unwrap();
+        let m = matched(&dump, &slot(&[1, 2, 1, 3]), &slot(&[1, 2, 1, 3]), 3).unwrap();
         let place = |offset, ordinal, kind: &str| RowPlace {
             offset,
             ordinal,
