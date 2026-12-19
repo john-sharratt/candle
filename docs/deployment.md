@@ -83,7 +83,8 @@ The services beside the gateway are loopback upstreams: `mcp` `127.0.0.1:8095`,
     members, scripts and the CA reach directly and which authenticate themselves;
   - **hygiene** — an unknown method, a target over 8 KiB, over 100 headers or 32 KiB of
     them, a traversal, a null byte or a backslash in the path;
-  - **honeypots** — `/.env`, `/.git`, `/wp-login`, any `.php` and the like, read decoded
+  - **honeypots** — `/.env`, `/.git`, `/wp-login`, any `.php`, a Vite dev server's
+    `/@vite/`, `/@id/` and `/@fs/`, and the like, read decoded
     (`web/src/guard/honeypot.rs`), ban, and are answered by the deception;
   - **a basic rule set** after the OWASP CRS families (scanners, traversal, file
     inclusion, command injection, PHP, XSS, SQLi, Log4Shell, template injection) over

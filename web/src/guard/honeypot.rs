@@ -6,7 +6,8 @@
 //! appliances scanners look for, so none of these is ever a visitor's mistake.
 //! The lists are what the gateway's own access log showed scanners asking for
 //! (`web/logs/access-*.log`, 2026-12-15 and 16), the paths a banned scanner went
-//! on to ask for included.
+//! on to ask for included, and what later scans were answered as visitors for
+//! (a Vite dev server's `/@vite/`, `/@id/` and `/@fs/`, 2026-12-19).
 //!
 //! **The path is read as a router would read it**: decoded once and twice,
 //! lowercased, its repeated slashes collapsed — scanners spell `/.env` as
@@ -50,6 +51,11 @@ const PREFIXES: &[&str] = &[
     "/next.config.",
     "/app.py",
     "/application.log",
+    // A Vite dev server's routes: its client, its module ids and its file
+    // reads (`/@fs/…`). The estate serves built sites, never a dev server.
+    "/@vite/",
+    "/@id/",
+    "/@fs/",
     "/web-inf",
     "/meta-inf",
     "/backup",
@@ -275,6 +281,28 @@ mod tests {
             "/private/snapshot-tkr_0123456789abcdef0123456789abcdef0123456789abcdef/",
         ] {
             assert!(is_honeypot(p), "{p}");
+        }
+    }
+
+    /// **A Vite dev server's routes, 2026-12-18 and 19**: 91.92.47.126 and
+    /// 2a05:4140:3::2bcf asked for `/@fs/.env*` and `/@vite/env`; 45.138.12.47
+    /// fingerprinted `/@vite/client` and `/@id/__vite-browser-external:NxTest` on
+    /// two hosts and was answered as a visitor.
+    #[test]
+    fn a_vite_dev_servers_routes_are_honeypots() {
+        for p in [
+            "/@vite/client",
+            "/@vite/env",
+            "/@id/__vite-browser-external:NxTest",
+            "/@fs/.env",
+            "/@fs/etc/passwd",
+            "/%40vite/client",
+            "/@FS/x",
+        ] {
+            assert!(is_honeypot(p), "{p}");
+        }
+        for p in ["/@", "/@vitest", "/a/@vite/client"] {
+            assert!(!is_honeypot(p), "{p}");
         }
     }
 
