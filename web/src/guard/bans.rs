@@ -211,22 +211,34 @@ impl Bans {
     }
 
     /// Ban `ip` at `now` for `reason`, for the next rung of its ladder; the
-    /// ban's length in seconds. The file is written by [`Bans::keep`], off the
-    /// request path: a flood of bans renders the list once a tick, not once
-    /// each under the lock every request takes.
-    pub fn ban(&self, ip: IpAddr, reason: &str, now: u64) -> u64 {
+    /// ban's length in seconds, or `None` when `ip` is banned already.
+    ///
+    /// **A ban in force is one offense, not a strike more.** A banned client
+    /// is stopped at the door, so an offense earned while its ban is in force
+    /// comes from a request that was let in before the ban: one of the same
+    /// burst, or a held answer finishing. The ban stands as it is. Climbing a
+    /// rung for each would send a first offense straight to a week: on 12-18
+    /// and 12-19, 112 of 568 bans landed on a ban in force, 109 of them within
+    /// a second of it.
+    ///
+    /// The file is written by [`Bans::keep`], off the request path: a flood
+    /// of bans renders the list once a tick, not once each under the lock
+    /// every request takes.
+    pub fn ban(&self, ip: IpAddr, reason: &str, now: u64) -> Option<u64> {
         let key = Key::of(ip);
         let mut s = self.lock();
-        let strikes = s
-            .bans
-            .get(&key)
+        let held = s.bans.get(&key);
+        if held.is_some_and(|(until, _, _)| *until > now) {
+            return None;
+        }
+        let strikes = held
             .filter(|(until, _, _)| until.saturating_add(REMEMBER_SECS) > now)
             .map_or(0, |(_, _, n)| *n);
         let secs = LADDER_SECS[(strikes as usize).min(LADDER_SECS.len() - 1)];
         s.bans
             .insert(key, (now + secs, reason.to_string(), strikes + 1));
         s.dirty = true;
-        secs
+        Some(secs)
     }
 
     /// Write the list to its file at `now` if a ban was added since it was
@@ -351,13 +363,46 @@ mod tests {
     fn bans_escalate_and_end() {
         let bans = Bans::in_memory();
         let who = ip("198.51.100.7");
-        assert_eq!(bans.ban(who, "a", 0), 3_600);
+        assert_eq!(bans.ban(who, "a", 0), Some(3_600));
         assert!(bans.refused(who, &[], 3_599).is_some());
         assert!(bans.refused(who, &[], 3_600).is_none());
-        assert_eq!(bans.ban(who, "b", 4_000), 6 * 3_600);
-        assert_eq!(bans.ban(who, "c", 30_000), 24 * 3_600);
-        assert_eq!(bans.ban(who, "d", 200_000), 7 * 24 * 3_600);
-        assert_eq!(bans.ban(who, "e", 900_000), 7 * 24 * 3_600);
+        assert_eq!(bans.ban(who, "b", 4_000), Some(6 * 3_600));
+        assert_eq!(bans.ban(who, "c", 30_000), Some(24 * 3_600));
+        assert_eq!(bans.ban(who, "d", 200_000), Some(7 * 24 * 3_600));
+        assert_eq!(bans.ban(who, "e", 900_000), Some(7 * 24 * 3_600));
+    }
+
+    /// **One burst is one ban.** On 2026-12-19 at 10:59:31Z a WordPress
+    /// spammer on a Serbian ISP posted to `/xmlrpc.php` on three hosts at
+    /// once and was banned an hour, then six, then a day, within 212 ms: each
+    /// request had been let in before the first ban. An offense while the ban
+    /// is in force leaves it as it is — its length, its reason and its count
+    /// — and the file unchanged; the next ban, once it has ended, is the
+    /// ladder's second rung.
+    #[test]
+    fn an_offense_while_banned_is_not_another_strike() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("bans.json");
+        let bans = Bans::kept_in(file.clone());
+        let who = ip("198.51.100.114");
+        let first = 1_797_677_971;
+        assert_eq!(bans.ban(who, "honeypot", first), Some(3_600));
+        bans.keep(first);
+        let kept = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(
+            kept,
+            "{\n  \"blocks\": [],\n  \"fingerprints\": [],\n  \"bans\": [\n    {\n      \"key\": \"198.51.100.114\",\n      \"until\": 1797681571,\n      \"reason\": \"honeypot\",\n      \"strikes\": 1\n    }\n  ]\n}"
+        );
+        assert_eq!(bans.ban(who, "honeypot", first), None, "same instant");
+        assert_eq!(bans.ban(who, "rule", first + 3_599), None, "last second");
+        std::fs::remove_file(&file).unwrap();
+        bans.keep(first + 3_599);
+        assert!(!file.exists(), "nothing changed, nothing written");
+        assert_eq!(
+            bans.refused(who, &[], first + 3_599).map(|b| b.why),
+            Some("banned until 1797681571: honeypot".to_string())
+        );
+        assert_eq!(bans.ban(who, "honeypot", first + 3_600), Some(6 * 3_600));
     }
 
     /// Thirty days past its last ban's end, a client starts again at an hour.
@@ -366,7 +411,7 @@ mod tests {
         let bans = Bans::in_memory();
         let who = ip("198.51.100.7");
         bans.ban(who, "a", 0);
-        assert_eq!(bans.ban(who, "b", 3_600 + REMEMBER_SECS), 3_600);
+        assert_eq!(bans.ban(who, "b", 3_600 + REMEMBER_SECS), Some(3_600));
     }
 
     /// Hand-written blocks of either family and fingerprints are refused; the

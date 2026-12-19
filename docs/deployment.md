@@ -94,8 +94,10 @@ The services beside the gateway are loopback upstreams: `mcp` `127.0.0.1:8095`,
     everything else 240 then 8 a second, `429` with `Retry-After`.
 
   Each refusal, and each `403`/`404`/`429` an anonymous client earns, adds points that
-  halve every ten minutes; enough of them bans, for an hour, then six, a day, a week. A
-  signed-in caller and the household's own public address (learned from Cloudflare's
+  halve every ten minutes; enough of them bans, for an hour, then six, a day, a week. An
+  offense earned while the client's ban is in force — another request of the same burst,
+  let in before the ban, or a held answer finishing — leaves the ban as it is, never a
+  rung more (`web/src/guard/bans.rs`). A signed-in caller and the household's own public address (learned from Cloudflare's
   resolver, `web/src/guard/home.rs`) are never banned, and they and a browser's
   cross-site request (`Sec-Fetch-Site: cross-site`) earn no points.
 - **Both entrances limit their connections** (`web/src/conn.rs`, `web/src/conns.rs`):

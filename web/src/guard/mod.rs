@@ -436,8 +436,12 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
     if let (Some(offense), Some(client), false, false, true) =
         (earned, client, own, unnamed_edge, bannable)
     {
-        if guard.offenses.add(Key::of(client), offense, started) {
-            let secs = guard.bans.ban(client, offense.name(), now);
+        let banned = guard
+            .offenses
+            .add(Key::of(client), offense, started)
+            .then(|| guard.bans.ban(client, offense.name(), now))
+            .flatten();
+        if let Some(secs) = banned {
             tracing::warn!(
                 target: "web::guard",
                 client = %client,
