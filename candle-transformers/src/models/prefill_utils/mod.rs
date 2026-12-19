@@ -33,8 +33,9 @@ use {
     candle_kernels::paged_glue::{run_paged_glue_bf16, run_paged_glue_fp16},
     candle_kernels::paged_prefill::*,
     candle_nn::kv_cache::{
-        prefill_kv_stage_bytes, prefill_kv_stage_positions, ArenaFormatTag, ChunkedKvBacking,
-        PrefillKvStageLayout, PrefillLaunchBounds, BUMP_ALIGNMENT, PREFILL_KV_STAGE_MIN_Q_LEN,
+        prefill_kv_stage_bytes, prefill_kv_stage_positions, reading_adapter_scratch_bytes,
+        ArenaFormatTag, ChunkedKvBacking, PrefillKvStageLayout, PrefillLaunchBounds,
+        BUMP_ALIGNMENT, PREFILL_KV_STAGE_MIN_Q_LEN,
     },
     core::ffi::c_void,
     half::{bf16, f16},
@@ -88,7 +89,8 @@ mod tests_pm_divergence;
 mod tests_support;
 
 pub use adapter_launch::{
-    band, class_at, class_of_byte, slice_byte, AdapterLaunch, CLASSES, OFFSET_EDGES, ORDINAL_EDGES,
+    band, class_at, class_of_byte, prefill_split_rows, slice_byte, AdapterLaunch, CLASSES,
+    OFFSET_EDGES, ORDINAL_EDGES,
 };
 pub use decode_attn::*;
 pub use glue_attn::*;

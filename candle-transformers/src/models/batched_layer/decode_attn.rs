@@ -25,6 +25,7 @@ pub(super) fn forward_attn_batched_single<'w, L: BatchedAttentionLayer>(
     #[allow(unused_variables)] generation: &Generation,
     #[allow(unused_variables)] decode_headers_ptr: u64,
     #[allow(unused_variables)] qsa: Option<&QsaSelection>,
+    adapter: Option<&AdapterLaunch>,
     wave: WaveRef<'w>,
 ) -> Result<LiveTensor<'w>> {
     validate_batch_sizes(caches.len(), offsets.len(), x.len())?;
@@ -139,15 +140,23 @@ pub(super) fn forward_attn_batched_single<'w, L: BatchedAttentionLayer>(
             want_q8,
             if want_q8 { gate.as_ref() } else { None },
             qsa,
+            adapter,
         )?
     } else {
         // Non-chunked fallback: standard per-sequence attention. It carries no
         // selection, so a layer that has one must not be silently answered
-        // densely — that is a wrong number, not a slower one.
+        // densely — that is a wrong number, not a slower one. Nor does it
+        // apply a reading adapter, whose correction only the kernels make.
         if qsa.is_some() {
             candle::bail!(
                 "QSA selection on the non-paged decode fallback: the contiguous-KV path \
                  reads the whole prefix, so it cannot honour a block-sparse selection"
+            );
+        }
+        if adapter.is_some() {
+            candle::bail!(
+                "a reading adapter on the non-paged decode fallback: only the paged kernels \
+                 apply its correction"
             );
         }
         standard_batched_attention(caches, &q, &k, &v, head_dim, n_head, n_kv_head)?
@@ -205,6 +214,8 @@ pub(super) fn paged_decode_attention<'w>(
     gate: Option<&LiveTensor<'_>>,
     // QSA: this group's block-sparse selection, one row per slot.
     qsa: Option<&QsaSelection>,
+    // The reading adapter this layer applies, one class table per slot.
+    adapter: Option<&AdapterLaunch>,
 ) -> Result<LiveTensor<'w>> {
     // Host spans, not GPU ones: both regions are pure host work in the common
     // path — validation, then metadata assembly whose only possible launches are
@@ -337,7 +348,7 @@ pub(super) fn paged_decode_attention<'w>(
                 rope_interleaved,
                 gate_kernel.as_ref(),
                 qsa,
-                None,
+                adapter,
             )?
         } else {
             paged_decode_attn(
@@ -354,7 +365,7 @@ pub(super) fn paged_decode_attention<'w>(
                 rope,
                 rope_interleaved,
                 qsa,
-                None,
+                adapter,
             )?
         };
         g_kernel.end();

@@ -42,9 +42,9 @@ pub struct Matched {
     pub sealed: Vec<(usize, usize)>,
     /// The same on the fresh slot.
     pub fresh: Vec<(usize, usize)>,
-    /// KV layers fitted: the leading ones the slots hold, up to the trunk's.
-    /// A draft head's KV layer reads base V (`docs/kv_reading_adapter.md`
-    /// §3.3) and is left out.
+    /// KV layers fitted: the leading ones the slots hold, up to the ones the
+    /// model's adapter corrects (`ConversationEngine::reading_adapter_layers`),
+    /// a draft head's included (`docs/kv_reading_adapter.md` §3.3).
     pub layers: usize,
     /// Placed tokens.
     pub rows: usize,
@@ -53,7 +53,7 @@ pub struct Matched {
 }
 
 /// The placed sections of `dump`, cut out of the `sealed` and `fresh` slots,
-/// at the first `trunk` KV layers.
+/// at the first `trunk` KV layers: the ones the adapter corrects.
 pub fn matched(
     dump: &PromptDump,
     sealed: &SlotLayout,
@@ -126,7 +126,12 @@ impl<'a> ReadingPair<'a> {
             .infer_raw_token_ids_swapped(&pieces, None, None, user_half, 1)
             .map_err(|e| anyhow::anyhow!("the fresh prefill: {e}"))?;
         let layout = fresh.layout.context("the fresh slot was not described")?;
-        match matched(dump, sealed, &layout, engine.stream_kv_layers()) {
+        let adapted = engine.reading_adapter_layers();
+        if adapted == 0 {
+            engine.release_capture(layout.capture);
+            anyhow::bail!("this model's attention applies no reading adapter");
+        }
+        match matched(dump, sealed, &layout, adapted) {
             Ok(matched) => Ok(Self {
                 engine,
                 sealed_capture: sealed.capture,

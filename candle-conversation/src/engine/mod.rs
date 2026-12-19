@@ -598,6 +598,13 @@ impl ConversationEngine {
         self.core.stream_kv_layers
     }
 
+    /// The leading KV layers the model's reading adapter corrects
+    /// (`docs/kv_reading_adapter.md` §3.3): what a fit spans and an installed
+    /// adapter may hold. 0 when its attention applies none.
+    pub fn reading_adapter_layers(&self) -> usize {
+        self.core.model_core.reading_adapter_layers
+    }
+
     /// The model's chat dialect.
     pub fn dialect(&self) -> &Dialect {
         &self.core.dialect

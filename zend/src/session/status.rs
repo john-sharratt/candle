@@ -11,6 +11,7 @@
 use super::*;
 use crate::calibrate::experience::progress::{self, RunProgress};
 use crate::calibrate::owed;
+use crate::calibrate::reading::progress::{self as reading_progress, PassProgress};
 use crate::calibrate::stage::{self, WorkerView};
 use crate::ingest_worker::first_pass_done;
 use crate::settled::{settled, Drains, Settled};
@@ -48,6 +49,9 @@ pub struct StatusSnapshot {
     /// The calibration runs' progress, `None` while none is owed — the GUI
     /// shows their bar on this once the ingest's is gone.
     pub experience: Option<RunProgress>,
+    /// The reading adapter's pass, `None` while none runs — the GUI shows its
+    /// bar after the questions' (`docs/kv_reading_adapter.md` §8.1).
+    pub reading_adapter: Option<PassProgress>,
 }
 
 impl StatusSnapshot {
@@ -79,6 +83,7 @@ impl ZendSession {
             calibration_waiting: owed::global().waiting(),
             calibration_workers: stage::workers(),
             experience: progress::global().snapshot(),
+            reading_adapter: reading_progress::global().snapshot(),
         }
     }
 

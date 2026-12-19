@@ -224,6 +224,10 @@ pub mod qwen4exp;
 /// The Qwen3-VL vision tower and its image geometry, model-agnostic: the
 /// tower runs on any device, so its CPU forward is its own test reference.
 pub mod qwen_vision;
+/// The reading adapter as a model holds it: its weights on the device, each
+/// sequence's class table, a wave group's launch arguments
+/// (`docs/kv_reading_adapter.md` §3.3).
+pub mod reading_adapter;
 /// The per-pair repack fingerprint both model-pack sections record. Producing
 /// one needs the device; the hashing and the check are compiled everywhere so
 /// the section formats' tests run without a GPU.

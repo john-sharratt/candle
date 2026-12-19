@@ -93,6 +93,7 @@ pub(super) mod tests {
     fn a_single_stream_draft_head_prices_its_pass() {
         let g = ModelGeometry {
             mtp_head: true,
+            reading_adapter: None,
             ..gated_partial_rotary()
         };
         let wide = WaveWidth::prefill(100, 1);

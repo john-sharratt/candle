@@ -117,9 +117,13 @@ inline void launch_paged_prefill_int8(
     float* carry,
     uint2* resume,
     // The reading adapter (docs/kv_reading_adapter.md §3.3): the sequences'
-    // class tables and this layer's weights; none runs the base kernels.
+    // class tables and this layer's weights, and the scratch carved for it
+    // from the wave's span (`ra_scratch_bytes` long); none runs the base
+    // kernels.
     AdapterSel ad,
-    AdapterWeights aw
+    AdapterWeights aw,
+    uint8_t* ra_scratch,
+    int64_t ra_scratch_bytes
 ) {
     // The tile packs 32 / ratio selection blocks, so the ratio must divide
     // the tile. A selection built at any other ratio is a host bug, not a
@@ -188,6 +192,29 @@ inline void launch_paged_prefill_int8(
     // combine can merge.
     if (chunked) num_splits = 1;
 
+    // The adapter's instantiation runs only with a class table and a layer's
+    // weights both bound, a core no wider than a warp, and a carve its class
+    // sums fit; a launch it cannot be had for is refused, since its rows would
+    // read uncorrected where the model reads corrected. Its split count is the
+    // most the carve holds (the plan prices a split launch at the device's
+    // bound, so this cuts nothing it priced).
+    const bool adapt = HEAD_DIM == 256 && ra_active(ad) && aw.w_x != nullptr && aw.rank >= 1
+                       && aw.rank <= RA_RANK_MAX;
+    const int64_t total_rows = (int64_t)total_q * n_head;
+    if (adapt) {
+        while (num_splits > 1 && ra_prefill_bytes(total_rows, num_splits, HEAD_DIM) > ra_scratch_bytes)
+            --num_splits;
+        if (!ra_prefill_carve(ra_scratch, ra_scratch_bytes, total_rows, num_splits, HEAD_DIM, ad)) {
+            fprintf(stderr,
+                    "PAGED PREFILL INT8: the reading adapter's %lld rows need %lld bytes of "
+                    "scratch, the carve holds %lld\n",
+                    (long long)total_rows,
+                    (long long)ra_prefill_bytes(total_rows, 1, HEAD_DIM),
+                    (long long)ra_scratch_bytes);
+            abort();
+        }
+    }
+
     // The partial pool, held for one scratch epoch (same idiom as the decode
     // split-KV pool: single-stream, taken with `grow_scratch`, which is safe
     // while the thread records a graph). A pool the scratch cannot give runs
@@ -206,21 +233,6 @@ inline void launch_paged_prefill_int8(
     }
 
     dim3 block(I8_THREADS, 1, 1);
-
-    // The adapter's instantiation runs only with a class table and a layer's
-    // weights both bound, a core no wider than a warp, and the scratch its
-    // class sums need (a launch it cannot be had for is refused: its rows
-    // would read uncorrected where the model reads corrected).
-    const bool adapt = HEAD_DIM == 256 && ra_active(ad) && aw.w_x != nullptr && aw.rank >= 1
-                       && aw.rank <= RA_RANK_MAX;
-    const int64_t total_rows = (int64_t)total_q * n_head;
-    if (adapt && !ra_partial_pool<HEAD_DIM, 1>(total_rows, num_splits, ad)) {
-        fprintf(stderr,
-                "PAGED PREFILL INT8: the reading adapter's scratch for %lld rows × %d splits "
-                "could not be had\n",
-                (long long)total_rows, num_splits);
-        abort();
-    }
 
     // Clear any error left sticky on this thread by a PRIOR launch so the
     // post-launch check below reflects only this kernel — otherwise a stale
@@ -294,7 +306,7 @@ inline void launch_paged_prefill_int8(
             ra_merge_rows_kernel<HEAD_DIM><<<dim3(tiles, RA_CLASSES), HEAD_DIM, 0, stream>>>(
                 ad, aw, ad.ml, num_splits, n_head, n_kv_head, (int64_t)total_q);
             ra_correct_rows_kernel<HEAD_DIM, QT><<<tiles, HEAD_DIM, 0, stream>>>(
-                ad, aw, n_head, n_kv_head, (int64_t)total_q, (QT*)o_ptr);
+                ad, aw, num_splits, n_head, n_kv_head, (int64_t)total_q, (QT*)o_ptr);
         }
     }
 

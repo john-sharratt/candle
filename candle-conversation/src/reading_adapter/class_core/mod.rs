@@ -8,13 +8,17 @@
 //!   under a projection `A`.
 //! - `solve`: one head's class core, its ridge chosen and scored on held-out
 //!   pairs.
+//! - `pass`: a calibration pass's statistics over every KV head, pair by
+//!   pair, and the adapter solved from them.
 
 pub mod assemble;
 pub mod class;
+pub mod pass;
 pub mod solve;
 pub mod stats;
 
 pub use assemble::Layout;
 pub use class::{class_of, slice_byte, CLASSES};
+pub use pass::{pair_classes, CorePass, SolvedPass};
 pub use solve::{columns, solve_head, weighed_share, HeadCore};
 pub use stats::ClassStats;

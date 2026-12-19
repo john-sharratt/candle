@@ -21,12 +21,29 @@ pub struct ResolvedSection {
     /// Whether every selecting query attends it whole — its item's `pin:
     /// true`, marked as the section is emitted.
     pub pin: Pin,
+    /// Whether it is a **knowledge-base member** — a chunk of a file the files
+    /// collection's range places, which the schema itself does not name (the
+    /// prompt dump names it `section#<id>`). Its corrected rows take a
+    /// member's class (`docs/kv_reading_adapter.md` §3.4).
+    pub member: bool,
 }
 
 impl ResolvedSection {
-    /// Section `id`, not pinned.
+    /// Section `id`, not pinned, one the schema names.
     pub fn new(id: SectionId) -> Self {
-        Self { id, pin: Pin::No }
+        Self {
+            id,
+            pin: Pin::No,
+            member: false,
+        }
+    }
+
+    /// Knowledge-base member `id`, not pinned.
+    pub fn member(id: SectionId) -> Self {
+        Self {
+            member: true,
+            ..Self::new(id)
+        }
     }
 }
 

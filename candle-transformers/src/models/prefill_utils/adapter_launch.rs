@@ -62,6 +62,19 @@ pub fn class_of_byte(b: u8, row: usize) -> usize {
     (ord * OFFSET_EDGES.len() + off) * 2 + member + 1
 }
 
+/// The most row-splits a split prefill launch at `head_dim` holds on a device
+/// of `sm_count` SMs: the launcher splits only a grid narrower than the card,
+/// so its rows times its splits is at most its rows a block times its target
+/// blocks an SM times the SMs (`i8_m_rows · i8_min_blocks` in
+/// `candle-kernels/src/paged-prefill/paged_prefill_int8_kernel/prefill_helpers.cuh`:
+/// eight warps over a 4-way output-dim split and 2 blocks an SM at head dim
+/// 256, a 2-way split and 4 blocks below it). The reading adapter's prefill
+/// scratch is priced at it (`ReadingAdapterWidths::split_rows`).
+pub fn prefill_split_rows(head_dim: usize, sm_count: usize) -> usize {
+    let (dim_split, min_blocks) = if head_dim >= 256 { (4, 2) } else { (2, 4) };
+    (8 / dim_split) * 16 * min_blocks * sm_count
+}
+
 /// One attention launch's reading adapter, as device addresses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AdapterLaunch {
@@ -98,7 +111,18 @@ pub(super) fn adapter_args(adapter: Option<&AdapterLaunch>) -> (*const u64, Adap
 
 #[cfg(test)]
 mod tests {
+    use candle_nn::kv_cache::READING_ADAPTER_CLASSES;
+
     use super::*;
+
+    /// **A split launch's rows are its block's rows times its blocks an SM
+    /// times the SMs**: 32 × 2 × 82 at head dim 256 on a 3090, 64 × 4 × 82
+    /// below it.
+    #[test]
+    fn a_split_launch_holds_a_devices_rows() {
+        assert_eq!(prefill_split_rows(256, 82), 5248);
+        assert_eq!(prefill_split_rows(128, 82), 20_992);
+    }
 
     /// **A chunk's byte gives each of its rows the class the token there
     /// has**: the first chunk's rows 0–7 and 8–31 two offset bands, every
@@ -135,5 +159,12 @@ mod tests {
         assert_eq!(slice_byte(0, true, true), 0x82);
         assert_eq!(slice_byte(4, false, false), 0x07);
         assert_eq!(CLASSES, 30);
+    }
+
+    /// **The plan prices the classes the kernels sum**: the wave plan's class
+    /// count, which sizes the prefill scratch, is this one.
+    #[test]
+    fn the_plan_prices_these_classes() {
+        assert_eq!(CLASSES, READING_ADAPTER_CLASSES);
     }
 }

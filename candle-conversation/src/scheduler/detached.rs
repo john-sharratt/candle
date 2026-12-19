@@ -150,6 +150,7 @@ impl SchedulerRequest {
             | Self::ElevateTurns { .. }
             | Self::ReleaseCapture { .. }
             | Self::ReadCaptureValues { .. }
+            | Self::InstallReadingAdapter { .. }
             | Self::Wake
             | Self::Settle { .. }
             | Self::Shutdown => Vec::new(),
@@ -197,6 +198,7 @@ impl SchedulerRequest {
             | Self::Transplant { .. }
             | Self::ReleaseCapture { .. }
             | Self::ReadCaptureValues { .. }
+            | Self::InstallReadingAdapter { .. }
             | Self::SealNatively { .. }
             | Self::QuantizeSpans { .. }
             | Self::ProbeWideSigs { .. }

@@ -23,7 +23,9 @@ use safetensors::tensor::{Dtype, TensorView};
 use safetensors::SafeTensors;
 use serde_json::{json, Value};
 
-use super::class_core::{HeadCore, Layout};
+use candle_transformers::models::reading_adapter::{AdapterHost, LayerHost};
+
+use super::class_core::{HeadCore, Layout, CLASSES};
 use crate::persistence::content_hash::ContentHash;
 
 /// The collection whose frame an adapter is fitted behind: the knowledge
@@ -316,6 +318,37 @@ impl StoredAdapter {
             && (self.fitted.n_kv_head, self.fitted.head_dim) == (n_kv_head, head_dim)
             && frame == Some(self.fitted.frame)
     }
+
+    /// The adapter as a model installs it: per KV layer each tensor's heads
+    /// back to back in BF16, the layout the attention kernels read. Refused
+    /// for another class count than the kernels sum.
+    pub fn host(&self) -> anyhow::Result<AdapterHost> {
+        let f = &self.fitted;
+        anyhow::ensure!(
+            f.classes == CLASSES,
+            "an adapter of {} classes: the kernels sum {CLASSES}",
+            f.classes
+        );
+        let layers = (0..f.kv_layers)
+            .map(|l| {
+                let heads = &self.heads[l * f.n_kv_head..(l + 1) * f.n_kv_head];
+                let packed = |part: fn(&HeadWeights) -> &Vec<f32>| -> Vec<u8> {
+                    heads.iter().flat_map(|h| bf16_bytes(part(h))).collect()
+                };
+                LayerHost {
+                    w_x: packed(|h| &h.w_x),
+                    a: packed(|h| &h.a),
+                    w_core: packed(|h| &h.w_core),
+                }
+            })
+            .collect();
+        Ok(AdapterHost {
+            head_dim: f.head_dim,
+            n_kv_head: f.n_kv_head,
+            rank: f.rank,
+            layers,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -402,6 +435,45 @@ mod tests {
         );
         assert_eq!(unhex32(&key(&trunk)[PREFIX.len()..]).unwrap(), trunk);
         assert!(unhex32("0f").is_err());
+    }
+
+    /// **A model installs each layer's heads back to back in BF16**: head 0's
+    /// tensor then head 1's, little-endian, and an adapter of another class
+    /// count than the kernels' is refused.
+    #[test]
+    fn a_layer_installs_its_heads_back_to_back() {
+        let at = |c: usize| -> Fitted {
+            Fitted {
+                classes: c,
+                ..fitted()
+            }
+        };
+        // Cores of the kernels' 30 classes, rank 1, heads of 2.
+        let layout = at(CLASSES).layout();
+        let core = |base: f32| HeadCore {
+            layout,
+            a: vec![base, 0.5],
+            w_x: vec![base, 0.0, 0.0, 1.0],
+            w_core: vec![0.0; CLASSES * 2],
+            ridge: 1e-3,
+            held: 0.3,
+            held_energy: 1.0,
+        };
+        let adapter =
+            StoredAdapter::from_cores(at(CLASSES), &[vec![core(1.0), core(-2.0)]]).unwrap();
+        let host = adapter.host().unwrap();
+        assert_eq!((host.head_dim, host.n_kv_head, host.rank), (2, 2, 1));
+        assert_eq!(host.layers.len(), 1);
+        // 1.0 = 0x3f80, 0.5 = 0x3f00, -2.0 = 0xc000 in BF16.
+        assert_eq!(
+            host.layers[0].a,
+            vec![0x80, 0x3f, 0x00, 0x3f, 0x00, 0xc0, 0x00, 0x3f]
+        );
+        assert_eq!(&host.layers[0].w_x[..2], &[0x80, 0x3f]);
+        assert_eq!(&host.layers[0].w_x[8..10], &[0x00, 0xc0]);
+        assert_eq!(host.layers[0].w_core.len(), 2 * CLASSES * 2 * 2);
+        let other = StoredAdapter::from_cores(fitted(), &cores()).unwrap();
+        assert!(other.host().is_err());
     }
 
     /// **A blob with no bytes is refused.**

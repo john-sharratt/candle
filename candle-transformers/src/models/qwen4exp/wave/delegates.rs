@@ -77,6 +77,9 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
             }),
             // The multi-stream head is the one `HyperWidths` states.
             mtp_head: false,
+            // The reading adapter's prefill scratch and class tables: its buffer
+            // is read by every wave, the identity until one is loaded.
+            reading_adapter: Some(self.reading_widths),
         }
     }
 
@@ -396,7 +399,10 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
     /// A view carve. The child borrows the parent's K/V; its carried state has
     /// to be copied, because it is about to advance it.
     fn fork_recurrent(&self, parent: usize, child: usize) -> Result<()> {
-        Qwen4ExpBatched::fork_recurrent(self, parent, child)
+        Qwen4ExpBatched::fork_recurrent(self, parent, child)?;
+        // The view borrows the parent's chunks in place, so it reads them
+        // through the parent's class table.
+        self.reading_tables.fork(parent, child)
     }
 
     /// A view finalizes: its decoded blocks transfer to the parent, and its
@@ -457,6 +463,7 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
         let mut props = ManagedBatchedModel::default_core_properties(self);
         let cfg = &self.model.cfg;
         props.provenance_capture_layers = cfg.n_attention_layers();
+        props.reading_adapter_layers = self.reading_weights.layers();
         (props.capture_first, props.capture_step) =
             capture_spacing(cfg.layer_kinds.iter().map(|k| *k == LayerKind::Attention));
         props.rotary_pairs = cfg.rope_dim / 2;
@@ -942,6 +949,14 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
         Qwen4ExpBatched::set_selection_pins(self, seq, ranges)
     }
 
+    fn install_reading_adapter(&self, adapter: Option<&AdapterHost>) -> Result<()> {
+        Qwen4ExpBatched::install_reading_adapter(self, adapter)
+    }
+
+    fn set_reading_classes(&self, seq: usize, bytes: &[u8]) -> Result<()> {
+        Qwen4ExpBatched::set_reading_classes(self, seq, bytes)
+    }
+
     fn set_hit_layers(&mut self, layers: &HitPercentiles) -> Result<()> {
         Qwen4ExpBatched::set_hit_layers(self, layers)
     }
@@ -1091,10 +1106,12 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
             m.remove(&seq);
         }
         self.pooled.release(seq);
-        // A recycled id must not inherit the previous conversation's pieces.
+        // A recycled id must not inherit the previous conversation's pieces,
+        // nor the classes its placement declared.
         if let Ok(mut m) = self.hits.write() {
             m.remove(&seq);
         }
+        self.reading_tables.release(seq)?;
         if let Ok(mut m) = self.retired.write() {
             m.remove(&seq);
         }

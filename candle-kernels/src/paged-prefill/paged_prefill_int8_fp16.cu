@@ -40,7 +40,9 @@ extern "C" void run_paged_prefill_int8_fp16(
     float* carry,
     uint32_t* resume_words,
     const uint64_t* ra_slot_cls,   // the reading adapter's class tables, one per sequence (null: none)
-    AdapterWeights ra_w            // and this layer's weights (null w_x: none)
+    AdapterWeights ra_w,           // and this layer's weights (null w_x: none)
+    uint8_t* ra_scratch,           // its scratch, carved from the wave's span
+    int64_t ra_scratch_bytes
 ) {
     const QsaSel sel{sel_entries, sel_cnt, sel_pages, sel_page_win, sel_stride, sel_ratio};
     const AdapterSel ad{ra_slot_cls};
@@ -56,7 +58,8 @@ extern "C" void run_paged_prefill_int8_fp16(
                 o_ptr, total_q, batch_size, n_head, n_kv_head, max_q_len,
                 softmax_scale, rungs, rope_interleaved, stream, sel,
                 stage, stage_bytes, stage_max_kv,
-                group_chunks, n_groups, group_blocks, chunk_positions, carry, resume, ad, ra_w);
+                group_chunks, n_groups, group_blocks, chunk_positions, carry, resume, ad, ra_w,
+                ra_scratch, ra_scratch_bytes);
             break;
         case 128:
             launch_paged_prefill_int8<__half, 128>(
@@ -64,7 +67,8 @@ extern "C" void run_paged_prefill_int8_fp16(
                 o_ptr, total_q, batch_size, n_head, n_kv_head, max_q_len,
                 softmax_scale, rungs, rope_interleaved, stream, sel,
                 stage, stage_bytes, stage_max_kv,
-                group_chunks, n_groups, group_blocks, chunk_positions, carry, resume, ad, ra_w);
+                group_chunks, n_groups, group_blocks, chunk_positions, carry, resume, ad, ra_w,
+                ra_scratch, ra_scratch_bytes);
             break;
         case 256:
             launch_paged_prefill_int8<__half, 256>(
@@ -72,7 +76,8 @@ extern "C" void run_paged_prefill_int8_fp16(
                 o_ptr, total_q, batch_size, n_head, n_kv_head, max_q_len,
                 softmax_scale, rungs, rope_interleaved, stream, sel,
                 stage, stage_bytes, stage_max_kv,
-                group_chunks, n_groups, group_blocks, chunk_positions, carry, resume, ad, ra_w);
+                group_chunks, n_groups, group_blocks, chunk_positions, carry, resume, ad, ra_w,
+                ra_scratch, ra_scratch_bytes);
             break;
         default:
             fprintf(stderr, "run_paged_prefill_int8_fp16: unsupported head_dim %d\n", head_dim);

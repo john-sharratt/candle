@@ -11,6 +11,7 @@
 //! rewind is refused at the speculative entry point before anything is drafted.
 
 use super::*;
+use crate::models::reading_adapter::AdapterHost;
 use std::ops::Range;
 
 /// **You don't need to implement this trait manually.** Any type that implements
@@ -298,6 +299,7 @@ pub trait ManagedBatchedModel {
             // per-sequence memory is a recurrence overrides it.
             // Uniform transformer: every layer attends, so every layer has a Q.
             provenance_capture_layers: self.num_layers(),
+            reading_adapter_layers: 0,
             capture_first: 0,
             capture_step: 1,
             rotary_pairs: self.head_dim() / 2,
@@ -721,6 +723,27 @@ pub trait ManagedBatchedModel {
     /// (`docs/hit_driven_projection.md` §5). Replaces any declared before.
     /// A model that attends every position has nothing to pin.
     fn set_selection_pins(&self, _seq: usize, _ranges: &[Range<usize>]) -> Result<()> {
+        Ok(())
+    }
+
+    /// Load `adapter` into the model's reading adapter buffer, which every
+    /// attention layer it adapts applies to the placed sections it reads
+    /// (`docs/kv_reading_adapter.md` §3.3), replacing what it held; `None`
+    /// puts the identity back. The buffer and the scratch its waves need are
+    /// the model's from load, so the geometry does not change with it. A model
+    /// whose attention applies no adapter refuses one.
+    fn install_reading_adapter(&self, adapter: Option<&AdapterHost>) -> Result<()> {
+        match adapter {
+            None => Ok(()),
+            Some(_) => candle::bail!("this model's attention applies no reading adapter"),
+        }
+    }
+
+    /// `seq`'s class table: a byte per chunk of its slot, as its placement
+    /// placed it (`prefill_utils::slice_byte`, 0 for a chunk read base),
+    /// replacing any declared before. Read only while an adapter is installed;
+    /// a model that applies none has nothing to keep.
+    fn set_reading_classes(&self, _seq: usize, _bytes: &[u8]) -> Result<()> {
         Ok(())
     }
 

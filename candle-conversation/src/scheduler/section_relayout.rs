@@ -38,7 +38,7 @@ pub(super) fn range_layout(
             Place::Hole(positions) => ProjectionSegment::Hole { positions },
             Place::Section(e) => match held.get(&e.key) {
                 Some(h) => {
-                    ProjectionSegment::Sealed(SealedKind::Section(ResolvedSection::new(h.id)))
+                    ProjectionSegment::Sealed(SealedKind::Section(ResolvedSection::member(h.id)))
                 }
                 None => ProjectionSegment::Hole {
                     positions: e.tokens,

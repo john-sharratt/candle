@@ -14,6 +14,7 @@ use crate::decoded_text::decode_text;
 use crate::projection::TokenRun;
 use crate::scheduler::exported_state::SharedState;
 use crate::{CaptureValues, SlotLayout, SpanQuant, TransplantFrom};
+use candle_transformers::models::reading_adapter::AdapterHost;
 
 /// Live progress of the startup substrate reload (redo-log replay), shared
 /// between the scheduler thread (writer) and the daemon's load-state machine
@@ -431,6 +432,22 @@ impl ConversationEngine {
             .send(SchedulerRequest::ReadCaptureValues {
                 capture,
                 layer,
+                response_tx: tx,
+            })
+            .map_err(|_| ConversationError::SchedulerGone)?;
+        rx.recv().map_err(|_| ConversationError::SchedulerGone)?
+    }
+
+    /// Install `adapter` as the model's reading adapter, or with `None` remove
+    /// it (`docs/kv_reading_adapter.md` §8.1). Answered once the scheduler has
+    /// handed it to the model: every wave after it reads the placed sections
+    /// corrected.
+    pub fn install_reading_adapter(&self, adapter: Option<AdapterHost>) -> crate::Result<()> {
+        let (tx, rx) = flume::bounded(1);
+        self.core
+            .scheduler_tx
+            .send(SchedulerRequest::InstallReadingAdapter {
+                adapter: adapter.map(Box::new),
                 response_tx: tx,
             })
             .map_err(|_| ConversationError::SchedulerGone)?;

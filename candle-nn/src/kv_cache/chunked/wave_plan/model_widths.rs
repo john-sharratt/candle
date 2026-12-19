@@ -1,5 +1,5 @@
 //! Holds the widths of the model features that are not plain attention or FFN:
-//! DeltaNet, the shared expert and the Gated Residual.
+//! DeltaNet, the shared expert, the Gated Residual and the reading adapter.
 //!
 //! DeltaNet's mixer stays F32 throughout, because its recurrent state sums over
 //! every token of a sequence, where half precision drifts without bound with
@@ -10,6 +10,18 @@
 //! pre-mix, which runs in F32 whatever the session's dtype.
 
 use super::*;
+
+/// What an installed reading adapter's prefill scratch scales with beyond the
+/// prefill rows, as [`ModelGeometry::reading_adapter`] carries it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReadingAdapterWidths {
+    /// The most row-splits a **split** prefill launch holds. The launcher
+    /// splits only a grid narrower than the card, so a split launch's rows
+    /// times its splits is at most the kernel's rows a block, times its target
+    /// blocks an SM, times the device's SMs — a constant of the device, which
+    /// the model states (`candle-kernels`' `i8_m_rows · i8_min_blocks`).
+    pub split_rows: usize,
+}
 
 /// A DeltaNet mixer's widths, as [`ModelGeometry::delta_net`] carries them.
 ///

@@ -20,7 +20,7 @@ extern "C" void run_paged_prefill_int8_fp16(
     const uint32_t*, const uint32_t*, const uint2*, const uint2*, int32_t, int32_t,
     uint8_t*, int64_t, int64_t, int32_t, int32_t,
     const uint32_t*, int32_t, int32_t, int32_t, float*, uint32_t*,
-    const uint64_t*, AdapterWeights);
+    const uint64_t*, AdapterWeights, uint8_t*, int64_t);
 
 extern "C" void run_paged_prefill_int8_bf16(
     const void*, const void*, const void*, const uint8_t*,
@@ -30,7 +30,7 @@ extern "C" void run_paged_prefill_int8_bf16(
     const uint32_t*, const uint32_t*, const uint2*, const uint2*, int32_t, int32_t,
     uint8_t*, int64_t, int64_t, int32_t, int32_t,
     const uint32_t*, int32_t, int32_t, int32_t, float*, uint32_t*,
-    const uint64_t*, AdapterWeights);
+    const uint64_t*, AdapterWeights, uint8_t*, int64_t);
 
 extern "C" void run_paged_prefill_kv_stage_fp16(
     const void*, const void*, const uint8_t*,
@@ -82,7 +82,9 @@ extern "C" void run_paged_prefill_int8(
     float* carry,
     uint32_t* resume,
     const uint64_t* ra_slot_cls,
-    AdapterWeights ra_w
+    AdapterWeights ra_w,
+    uint8_t* ra_scratch,
+    int64_t ra_scratch_bytes
 ) {
     cudaStream_t stream = (cudaStream_t)stream_ptr;
     switch (q_dtype) {
@@ -95,7 +97,7 @@ extern "C" void run_paged_prefill_int8(
                 sel_stride, sel_ratio,
                 stage_buf, stage_bytes, stage_positions, stage_min_q_len, stage_max_kv,
                 group_chunks, n_groups, group_blocks, chunk_positions, carry, resume,
-                ra_slot_cls, ra_w);
+                ra_slot_cls, ra_w, ra_scratch, ra_scratch_bytes);
             break;
         case ArenaFormat::BF16:
             run_paged_prefill_int8_bf16(
@@ -106,7 +108,7 @@ extern "C" void run_paged_prefill_int8(
                 sel_stride, sel_ratio,
                 stage_buf, stage_bytes, stage_positions, stage_min_q_len, stage_max_kv,
                 group_chunks, n_groups, group_blocks, chunk_positions, carry, resume,
-                ra_slot_cls, ra_w);
+                ra_slot_cls, ra_w, ra_scratch, ra_scratch_bytes);
             break;
         default:
             fprintf(stderr, "run_paged_prefill_int8: unsupported q_dtype %d\n", q_dtype);

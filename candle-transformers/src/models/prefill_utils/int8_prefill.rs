@@ -148,6 +148,19 @@ impl<'k> PagedPrefillInt8<'k> {
         } else {
             None
         };
+        // The reading adapter's scratch, carved after the stage as the plan
+        // walks the chain (`WaveBuffer::ReadingAdapterScratch`): a row per
+        // token and query head, its row-splits a split launch's most on this
+        // device when that is more. Never zeroed, as `ra_prefill_carve` says.
+        let ra_scratch = match &self.adapter {
+            Some(_) => {
+                let rows = total_q * self.n_head;
+                let split = prefill_split_rows(self.head_dim, dev.multiprocessor_count()?);
+                let bytes = reading_adapter_scratch_bytes(rows, rows.max(split), self.head_dim);
+                Some((KernelOutput::<u8>::new(dev, bytes, wave)?, bytes))
+            }
+            None => None,
+        };
 
         // Compute q_dtype code from Q's actual dtype
         // q_dtype codes: 0=F32, 1=F16, 2=BF16, 3=F8E4M3
@@ -181,6 +194,11 @@ impl<'k> PagedPrefillInt8<'k> {
                 Some(s) => s.device_ptr(&stream),
                 None => (0, None),
             };
+            let (ra_scratch_ptr, _guard) = match &ra_scratch {
+                Some((s, _)) => s.device_ptr(&stream),
+                None => (0, None),
+            };
+            let ra_scratch_bytes = ra_scratch.as_ref().map_or(0, |(_, b)| *b);
             let (carry_ptr, resume_ptr) = if layout.carry_tokens > 0 && stage_ptr != 0 {
                 (
                     stage_ptr + layout.carry_offset() as u64,
@@ -262,6 +280,8 @@ impl<'k> PagedPrefillInt8<'k> {
                         resume_ptr as *mut u32,
                         ra_cls,
                         ra_w,
+                        ra_scratch_ptr as *mut u8,
+                        ra_scratch_bytes as i64,
                     )
                 },
             )?;

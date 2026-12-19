@@ -659,9 +659,25 @@
       itemTxt: '',
     };
   }
+  // The reading adapter's pass (`reading_adapter`: `{ done, total }`) goes
+  // once the questions' calibration has drained, so its strip comes after
+  // theirs: the pairs drawn of those the pass fits and scores on.
+  function readingAdapterView(r) {
+    const total = r.total || 0;
+    const done = Math.min(r.done || 0, total);
+    return {
+      total, processed: done,
+      pct: total > 0 ? Math.round((done / total) * 100) : 0,
+      label: 'Reading adapter',
+      left: (total - done).toLocaleString() + ' pairs left',
+      item: '',
+      itemTxt: '',
+    };
+  }
   // Which strip the bottom of the page shows, if any: `{ kind, v }`.
   function bottomBar() {
     if (S.ingestBacklog) return { kind: 'ingest', v: ingestView(S.ingestBacklog) };
+    if (S.readingAdapter) return { kind: 'reading', v: readingAdapterView(S.readingAdapter) };
     if (S.experience) return { kind: 'experience', v: experienceView(S.experience) };
     return null;
   }

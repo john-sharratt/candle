@@ -210,6 +210,11 @@ impl WaveBuffer {
             }
             Self::AttnOutput => dense(w.rows(), g.attn_cols(), g.act_dtype),
             Self::PrefillKvStage => dense(w.kv_stage.bytes(), 1, DType::U8),
+            Self::ReadingAdapterScratch => dense(
+                reading_adapter_prefill_bytes(g, w.prefill_rows),
+                1,
+                DType::U8,
+            ),
             // Only where the decode kernel emits it — see
             // `ModelGeometry::decode_q8_context`.
             Self::DecodeContext if g.decode_q8_context => q8(w.decode_rows, g.attn_cols()),
@@ -500,6 +505,12 @@ impl WaveBuffer {
                     1,
                     DType::U8,
                 ),
+                _ => dense(0, 0, DType::U8),
+            },
+            // Two carves, the decode group's and the prefill group's, an address
+            // and a length per sequence; a group has at most one sequence a row.
+            Self::ReadingClassTables => match g.reading_adapter {
+                Some(_) if rows > 0 => dense(rows * 16 + BUMP_ALIGNMENT, 1, DType::U8),
                 _ => dense(0, 0, DType::U8),
             },
             // One carve on a single-stream stack: the ids laid on the span for

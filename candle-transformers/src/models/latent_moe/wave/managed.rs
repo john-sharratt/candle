@@ -68,6 +68,7 @@ impl ManagedBatchedModel for BatchedEngine {
             hyper: None,
             // Its drafter is not a NextN head on the wave.
             mtp_head: false,
+            reading_adapter: None,
         }
     }
 

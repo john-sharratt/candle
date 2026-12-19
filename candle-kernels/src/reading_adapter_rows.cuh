@@ -21,7 +21,9 @@
 //                            added to the prefill's output (before the gate).
 //
 // A row whose class is absent contributes a zero input to the tile's product,
-// and a class no row of the tile summed is skipped.
+// and a class no row of the tile summed is skipped. The merged sum x_c of a
+// row is written over its first split's sum of c (the prefill carve keeps no
+// `x` of its own, `reading_adapter_pool.cuh`).
 
 #pragma once
 
@@ -122,6 +124,8 @@ __global__ void ra_merge_rows_kernel(
     if (s_any == 0u) return;
 
     // x_c of each row, thread t dim t: zero for a row without the class.
+    // Written over the class's sum of the row's first split, which this
+    // thread alone reads, and only after reading it.
     for (int i = 0; i < RA_TILE_ROWS; ++i) {
         float x = 0.f;
         if (s_has[i]) {
@@ -133,7 +137,7 @@ __global__ void ra_merge_rows_kernel(
                 x += ad.acc[base * HEAD_DIM + t] * expf(ad.cls_m[base * RA_SLOTS] - s_gm[i]);
             }
             x *= s_inv[i];
-            ad.x[(row * RA_CLASSES + c) * HEAD_DIM + t] = x;
+            ad.acc[(row * num_splits * RA_CLASSES + c) * HEAD_DIM + t] = x;
         }
         s_x[i][t] = x;
     }
@@ -163,6 +167,7 @@ template <int HEAD_DIM, typename O>
 __global__ void ra_correct_rows_kernel(
     AdapterSel ad,
     AdapterWeights aw,
+    int num_splits,
     int n_head,
     int n_kv_head,
     int64_t total_q,
@@ -199,7 +204,8 @@ __global__ void ra_correct_rows_kernel(
         float s = 0.f;
         const uint32_t cls = s_cls[i];
         if (cls != 0u) {
-            const float* xr = ad.x + s_row[i] * RA_CLASSES * HEAD_DIM + d;
+            // The merged sums, over the row's first split's class sums.
+            const float* xr = ad.acc + s_row[i] * num_splits * RA_CLASSES * HEAD_DIM + d;
             for (uint32_t rest = cls; rest != 0u; rest &= rest - 1u)
                 s += xr[(int64_t)(__ffs(rest) - 1) * HEAD_DIM];
         }

@@ -196,6 +196,7 @@ impl HybridBatched {
             // **Attention layers only.** Three quarters of this stack is
             // recurrent and has no Q in a KV cache to capture.
             provenance_capture_layers: self.kv_map.num_kv_layers(),
+            reading_adapter_layers: 0,
             capture_first,
             capture_step,
             rotary_pairs: self.model.cfg.rope_dim / 2,

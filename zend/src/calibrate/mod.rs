@@ -21,6 +21,9 @@
 //! every sealed section without a calibration carrying its current marker and
 //! calibrates it ([`run`]), so a section sealed again — a new version, a
 //! changed prompt — is calibrated again.
+//!
+//! Behind it, once it has drained, the reading adapter is fitted over the
+//! knowledge base it sealed ([`reading`]).
 
 pub mod ask;
 pub mod band;
@@ -39,6 +42,7 @@ pub mod plan;
 pub mod profile;
 pub mod questions;
 pub mod rank_wake;
+pub mod reading;
 pub mod retire_replies;
 pub mod review;
 pub mod run;

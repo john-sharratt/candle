@@ -54,6 +54,8 @@ pub mod sealed;
 pub mod stats;
 pub mod stored;
 
+/// The adapter as a model is handed it ([`StoredAdapter::host`]).
+pub use candle_transformers::models::reading_adapter::AdapterHost;
 pub use draw::Draw;
 pub use fitting::{Fitting, Report};
 pub use pair::ReadingPair;

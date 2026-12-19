@@ -118,6 +118,7 @@ fn a_pinned_section_after_a_hole_is_pinned_at_its_position() {
         ProjectionSegment::Sealed(SealedKind::Section(ResolvedSection {
             id: SectionId::new(id),
             pin: Pin::Whole,
+            member: false,
         }))
     };
     let segments = vec![

@@ -128,7 +128,7 @@ int launch_int8_decode_attn(
             // (the combine projects A·x a lane per rank row).
             const bool adapt = ra_active(ad) && aw.w_x != nullptr && aw.rank >= 1 && aw.rank <= 32;
             if (adapt &&
-                !ra_partial_pool<HEAD_DIM, 0>((int64_t)num_active_slots * n_q_head, splits, ad)) {
+                !ra_partial_pool<HEAD_DIM>((int64_t)num_active_slots * n_q_head, splits, ad)) {
                 return 1;
             }
             dim3 grid(num_active_slots, n_kv_head, splits);

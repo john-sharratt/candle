@@ -15,13 +15,16 @@ use candle_conversation::files::{FileRecord, FileUnit};
 use candle_conversation::members_frame_of;
 use candle_conversation::persistence::content_hash::ContentHash;
 use candle_conversation::reading_adapter::stored::FITTED_COLLECTION;
-use candle_conversation::reading_adapter::ReadingPair;
+use candle_conversation::reading_adapter::{AdapterHost, Draw, ReadingPair};
 
-use super::sealed_fresh::{seed_paths, SealedHalf};
+use super::sealed_fresh::{
+    seed_paths, Layout, Recurrent, Reseal, SealedFreshReq, SealedHalf, Source,
+};
 use super::ZendSession;
 use crate::code_read::boot_restore::restore_recorded;
 use crate::files::records;
 use crate::ingest::IngestMode;
+use crate::types::ToolMode;
 
 /// A file the knowledge base records.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +71,103 @@ pub const READER_TEXTS: [&str; 6] = [
 /// Reader text `which` (taken modulo their count) over `path`.
 pub fn reader_text(which: usize, path: &str) -> String {
     READER_TEXTS[which % READER_TEXTS.len()].replace("{}", path)
+}
+
+/// The most tokens of other files a draw places beside its needle.
+pub const MAX_AFTER_TOKENS: usize = 6000;
+
+/// The files of `files` a draw may read as its needle: a file's text, holding
+/// tokens. Any recorded file may stand beside one.
+pub fn needles(files: &[RecordedFile]) -> Vec<usize> {
+    (0..files.len())
+        .filter(|&i| !files[i].folder && files[i].tokens > 0)
+        .collect()
+}
+
+/// One draw over `files[needle]` (`docs/kv_reading_adapter.md` §5.1): the
+/// needle read under a reader text, the seed's files ahead of it, other files
+/// in a drawn order beside it up to a drawn token count of at most
+/// `max_after_tokens`, the needle first or last, under a drawn tools mode;
+/// and a line saying what it drew.
+pub fn draw_request(
+    draw: &mut Draw,
+    files: &[RecordedFile],
+    needle: usize,
+    max_after_tokens: usize,
+) -> (SealedFreshReq, String) {
+    let file = &files[needle].path;
+    let question = reader_text(draw.below(READER_TEXTS.len()), file);
+    let tools = ToolMode::ALL[draw.below(ToolMode::ALL.len())];
+    let budget = draw.below(max_after_tokens + 1);
+    let needle_last = draw.coin();
+    // The needle's neighbours: files in a drawn order until their tokens
+    // reach the budget.
+    let mut after: Vec<String> = Vec::new();
+    let mut after_tokens = 0;
+    for other in draw.sample(files.len(), files.len()) {
+        if after_tokens >= budget {
+            break;
+        }
+        if files[other].path != *file {
+            after_tokens += files[other].tokens;
+            after.push(files[other].path.clone());
+        }
+    }
+    let what = format!(
+        "{file} · tools {} · {} files after ({after_tokens} tokens) · needle {}",
+        tools.id(),
+        after.len(),
+        if needle_last { "last" } else { "first" }
+    );
+    let req = SealedFreshReq {
+        question,
+        file: Some(file.clone()),
+        n: 1,
+        recurrent: Recurrent::Sealed,
+        fresh_recurrent: Recurrent::Fresh,
+        fresh_quantize: None,
+        fresh_layout: Layout::Spans,
+        reseal: Reseal::None,
+        reseal_boundary: false,
+        fresh_kv: Source::Fresh,
+        fresh_index: Source::Fresh,
+        tools: Some(tools),
+        live_tail: 0,
+        anchor_head: 0,
+        anchor_tail: 0,
+        after_tokens: 0,
+        after,
+        needle_last,
+    };
+    (req, what)
+}
+
+impl ZendSession {
+    /// Load `adapter` into the model's adapter buffer, or with `None` put the
+    /// identity back (`docs/kv_reading_adapter.md` §8.1).
+    pub fn install_reading_adapter(&self, adapter: Option<AdapterHost>) -> anyhow::Result<()> {
+        let state = self
+            .inference
+            .load_full()
+            .context("the model is not loaded")?;
+        state.engine.install_reading_adapter(adapter)?;
+        Ok(())
+    }
+
+    /// The reading pair of `req`, its placed files restored first: what one
+    /// draw adds to a fit.
+    pub fn draw_pair<T>(
+        &self,
+        req: &SealedFreshReq,
+        f: impl FnOnce(&ReadingPair<'_>) -> anyhow::Result<T>,
+    ) -> anyhow::Result<T> {
+        let mut placed = req.after.clone();
+        placed.extend(req.file.iter().cloned());
+        self.restore_recorded_files(&placed)?;
+        let half = self.sealed_half(req)?;
+        let pair = half.reading_pair()?;
+        f(&pair)
+    }
 }
 
 impl ZendSession {

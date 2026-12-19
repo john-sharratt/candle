@@ -65,9 +65,14 @@ extern "C" {
         // The reading adapter (`src/reading_adapter.cuh`): one device pointer
         // per sequence to its class table (null entries for none) and the
         // layer's weights; a null `ra_slot_cls` or `ra_w.w_x` is no adapter.
-        // Its correction is added to `o_ptr` before the caller's gate.
+        // Its correction is added to `o_ptr` before the caller's gate. Its
+        // scratch is `ra_scratch` (`ra_scratch_bytes` long), carved from the
+        // wave's span as `reading_adapter_scratch_bytes` prices it; a launch
+        // that does not fit it is refused.
         ra_slot_cls: *const u64,
         ra_w: AdapterWeightsFfi,
+        ra_scratch: *mut u8,
+        ra_scratch_bytes: i64,
     );
 
     /// The pre-staging pass of [`run_paged_prefill_int8`] alone, into

@@ -1,13 +1,14 @@
 # The reading adapter: a low-rank correction of what attention reads from placed sections
 
-**Status:** design, revised 2026-12-19. The fit is built (§9, steps 1–3, 5): the binary
+**Status:** built, revised 2026-12-20 (§9, steps 1–6): the binary
 `motherd/examples/reading_adapter` draws projections from either tenant's substrate,
 read-only, fits the adapter in closed form, tests it on held-out draws and breaks the
 held-out share down by where a placed token sits (§5.2); its captures feed a lab that
 compares forms of the adapter on the same draws, and the class core — one matrix whose
-argument is the chunk's class — is the form it chose (§5.3). The adapter file is kept per
-trunk in the repository. Applying it inside the attention kernels (step 4) is not built:
-it waits on the fit's numbers and their review. The adapter is a LoRA on o_proj
+argument is the chunk's class — is the form it chose (§5.3). zend's calibration fits the
+class core behind the question calibration and keeps it in the substrate per trunk, and
+every member installs it; the attention kernels apply it (§3.3, §8.1). What remains is
+the measure of §6 on a fitted adapter (step 7). The adapter is a LoRA on o_proj
 restricted to what attention read from placed sections; by linearity it is applied once
 per row and KV head, to the placed part of the attention sum, in the attention kernel's
 epilogue (§3.3). Stored K/V, the seal and ingest paths and the K/V convert kernels are
@@ -265,12 +266,22 @@ segmented scenario and format (`decode_ab compare-adapter`, with `--prefill-toke
 prefill): cosine 0.99996–0.99999, relative error 3.7e-3 to 9.3e-3.
 
 The adapter's weights — per KV head and layer `W_x` (`d × d`), `A` (`r × d`) and a core
-`W_c` (`d × r`) per class, BF16, ~13 MB for Qwen4 — are device-resident while it is
-installed.
+`W_c` (`d × r`) per class, BF16 — live in one buffer per engine instance, allocated with
+the model inside its load window on the reservation's held ground, at the kernels'
+widest rank (32): 14.06 MB for Qwen4's eleven KV layers of two KV heads. It is the
+identity — every weight zero, so δ = 0 — until a fitted adapter is loaded into it, and every wave's
+attention reads it whether or not one is. A load writes it in place on the device's
+stream, ordered after every wave already issued, a lower-rank adapter padded with zeros
+to 32 (`models::reading_adapter::AdapterBuffer`); with none, the identity is written
+back. Nothing about a wave's geometry changes with it.
 
-The draft head's attention layer reads base V. It proposes tokens; the main model's
-acceptance decides what is emitted. If acceptance falls on placed content, it gets its own
-adapter, fitted the same way.
+The draft head's attention layer is adapted as the trunk's are: it reads the same placed
+sections, and a draft that reads them uncorrected proposes what the corrected trunk will
+not accept. Its KV layer is the buffer's last, fitted with the trunk's from the same
+pairs. Its wave pass reads it from the wave's adapter at its own KV layer, and the draft
+walk builds an adapter of the walk's sequences' tables read from the head's layer
+(`WaveAdapter::from_layer`), since a walk step names its caches' layer 0. A drafted
+position lies past every table and reads base.
 
 ### 3.4 Beyond a flag: classes read from the data
 
@@ -644,9 +655,36 @@ repository. With none stored, placed sections read base — the identity.
   engine's: a new model or a new prompt ahead of the knowledge base. Nothing is carried
   across either; the old statistics are not kept.
 - **Who fits it.** One member at a time, under a lease of its own beside the calibration
-  units' (`ingest_lease`), as the exclusion fold is; the others wait for its record.
-- **Progress.** The status reports the pairs done and owed, and the zend page shows it as
-  the calibration strip after the questions'.
+  units' (`ingest_lease::share_reading_adapter`), as the exclusion fold is; the others wait
+  for its record. Every pass, stored or not, is recorded as `reading_adapter_fit/<trunk>`
+  with its frame and share, so a pass under the floor is not run again until the frame
+  changes.
+- **Progress.** The status reports the pairs drawn of those the pass draws
+  (`reading_adapter` on `/v1/status`), and the zend page shows it as the strip after the
+  questions'.
+- **Built** (`zend/src/calibrate/reading/`, `zend/src/session/reading_calibration.rs`): every
+  member looks at the record at load and every ten minutes and installs it in the model
+  (`ConversationEngine::install_reading_adapter`); one member, under the lease and once
+  the calibration has drained, draws 160 fitting and 40 held-out pairs as the fit binary
+  draws them (`session::reading_pairs::draw_request`), `calibrate.files_in_flight` at once,
+  sums each head's class statistics pair by pair (`class_core::CorePass`), solves the class
+  core at rank 32, and stores and installs it at 20% held out or more.
+
+The model holds the adapter buffer (§3.3), the identity from load until a stored adapter
+is loaded into it, and the KV layers it spans are the engine's
+(`ConversationEngine::reading_adapter_layers`), which is what a pair matches and a fit
+spans — the draft head's included. It holds each
+slot's class table as its placement declared it — a byte per chunk of the sections after
+the first (`projection_assembler::class_bytes_of`, a knowledge-base member marked by the
+projection as it places it, `ResolvedSection::member`), copied to a view at its carve and
+dropped with the slot. A wave builds each group's array of tables once a forward on its
+span (`WaveBuffer::ReadingClassTables`), and each attention layer reads its launch from it.
+A prefill launch's class sums are a carve of the wave's span the plan prices
+(`WaveBuffer::ReadingAdapterScratch`, `reading_adapter_scratch_bytes`): a row per token and
+query head, its row-splits a split launch's most on the device
+(`prefill_utils::prefill_split_rows`), ~40 KB a row at head dim 256 — so a wave's width is
+chosen with the adapter's scratch in it. Decode's, bounded by the card's SMs rather than
+the wave, is taken as the split-KV partials are.
 
 ## 9. Build order
 
@@ -669,9 +707,11 @@ repository. With none stored, placed sections read base — the identity.
    multi-slot prefill and the chunked prefill; the correction after decode (into the
    combine) and after prefill, before the gate; the launch arguments
    (`prefill_utils::AdapterLaunch`, taken by `paged_decode_attn`, `paged_decode_attn_q8`
-   and `paged_prefill_batched`); measured in §3.3. **Next:** the per-slot class table,
-   set by the projection for placed sections and never by a seal slot, and the
-   adapter's weights device-resident while installed, passed by the layer's attention.
+   and `paged_prefill_batched`); measured in §3.3. **Built:** the per-slot class table,
+   set by the projection for placed sections and never by a seal slot, bounded by its
+   length in the kernels, and the adapter's buffer allocated with the model as the
+   identity and loaded in place, read by every attention layer, the draft head's in its
+   wave pass and its walk included (§3.3, §8.1).
    Each existing kernel is changed on the micro harness
    (`candle-examples/examples/decode_ab`, Qwen4 scenarios), its golden extended to the
    per-class sums and its profile measured before and after on every card. Baseline,
@@ -682,12 +722,13 @@ repository. With none stored, placed sections read base — the identity.
    (`candle-conversation/src/reading_adapter/class_core/`, `stored.rs`): the per-class
    statistics, their assembly and solve, and the substrate object
    `reading_adapter/<trunk>` with the trunk, the files collection's frame
-   (`members_frame_of`), the core's rank, the classes, the KV layers (the trunk's; a draft
-   head's KV layer is not fitted), the head shape, the held-out share and the pairs in its
+   (`members_frame_of`), the core's rank, the classes, the KV layers (the trunk's and the
+   draft head's), the head shape, the held-out share and the pairs in its
    metadata. An adapter whose trunk, heads or frame are not the engine's is not read
    (§7, risk 1; `StoredAdapter::reads`).
-6. **The calibration phase** (§8.1): pairs drawn as the fit binary draws them, the statistics
-   summed, the solve, the gate, the store and the install, the progress on the status.
+6. **Built.** The calibration phase (§8.1): pairs drawn as the fit binary draws them, the
+   statistics summed, the solve, the gate, the store and the install, the progress on the
+   status.
 7. The patching run of §4 and, after step 4, the measures of §6, light battery first. The
    patching run decides whether K needs a correction of its own.
 

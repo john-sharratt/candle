@@ -11,6 +11,7 @@
 //! have not yet run, and it is read by the large-batch trigger.
 
 use super::*;
+use candle_transformers::models::reading_adapter::AdapterHost;
 
 // ————————————————————————————————————————————————————————————————————————————
 // Scheduler request types (sent from caller threads)
@@ -463,6 +464,14 @@ pub(crate) enum SchedulerRequest {
         response_tx: Sender<Result<CaptureValues, ConversationError>>,
     },
 
+    /// Install `adapter` as the model's reading adapter, or with `None`
+    /// remove it (`docs/kv_reading_adapter.md` §3.3, §8.1): the waves after it
+    /// correct the placed sections they read.
+    InstallReadingAdapter {
+        adapter: Option<Box<AdapterHost>>,
+        response_tx: Sender<Result<(), ConversationError>>,
+    },
+
     /// Leave `sequence_id`'s blocks native in the gap from here on, so the only
     /// quantization its K/V takes is a [`Self::QuantizeSpans`] asked for.
     SealNatively {
@@ -876,6 +885,7 @@ impl SchedulerRequest {
             Self::Transplant { .. } => "req:transplant",
             Self::ReleaseCapture { .. } => "req:release_capture",
             Self::ReadCaptureValues { .. } => "req:read_capture_values",
+            Self::InstallReadingAdapter { .. } => "req:install_reading_adapter",
             Self::SealNatively { .. } => "req:seal_natively",
             Self::QuantizeSpans { .. } => "req:quantize_spans",
             Self::SeedRecurrentFromLineage { .. } => "req:seed_recurrent_from_lineage",

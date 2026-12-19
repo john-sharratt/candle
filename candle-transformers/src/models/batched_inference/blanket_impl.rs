@@ -79,6 +79,7 @@ impl<M: BatchedModelCore> ManagedBatchedModel for BatchedInference<M> {
             v_low_error_threshold_factor: self.model().v_low_error_threshold_factor(),
             // Uniform transformer: every layer attends, so every layer has a Q.
             provenance_capture_layers: ManagedBatchedModel::num_layers(self),
+            reading_adapter_layers: 0,
             capture_first: 0,
             capture_step: 1,
             rotary_pairs: self.model().head_dim() / 2,
