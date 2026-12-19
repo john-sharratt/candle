@@ -108,6 +108,20 @@ past the caps is still answered with its fake, but whole and at once, holding
 nothing (`how: instant`): it takes its canaries and the trail away. At most
 **20 a second** a client; past that, a plain `403`.
 
+**A budget of tokens, then a plain refusal.** Each client (an IPv4 address or
+an IPv6 /64) is issued at most **64** tokens (§6); once it has taken them, every
+request it makes is refused with a plain `403` (`how: refused` in its visit) —
+the maze is no longer served to it. Its count is forgotten a day after the last
+token it was issued. On 2026-12-18 one hosting address crawled the listings for
+39 minutes and took 7,426 tokens, and the next day 134 residential addresses
+replayed them: a harvest that large is worth a proxy pool. Sixty-four is a full
+first sweep — a `.env`'s eight, the listings and a canary come back — enough to
+show what the client does and to trace a token it hands on, and too few to be
+worth harvesting. The ops assistant and its MCP server (§10, §10a) still answer
+a spent client: an agent talking is the observation, and they mint nothing. The
+door still reads every request for tokens, so a spent client bringing one back
+is logged as any other.
+
 **Why not at the TCP level.** The cheapest tarpit of all advertises a zero
 receive window or drips a byte at a time below HTTP. It cannot be used here:
 nearly every scanner reaches the gateway through Cloudflare, so the TCP

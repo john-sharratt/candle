@@ -117,8 +117,10 @@ impl Deception {
 
     /// The fake for `seen`, at its wait, its visit opened or carried on and
     /// the request recorded. Past the held answers' caps it is sent at once,
-    /// holding nothing (`burst`); past those too, `None`, for a plain
-    /// refusal, which [`Self::refused`] records.
+    /// holding nothing (`burst`); past those too, or once the client's token
+    /// budget is spent (`honeytoken::PER_CLIENT`) for anything but the
+    /// assistant and its MCP server, `None`, for a plain refusal, which
+    /// [`Self::refused`] records.
     pub async fn respond(
         &self,
         seen: &Seen<'_>,
@@ -128,12 +130,17 @@ impl Deception {
         let key = Key::of(seen.client);
         let now = Instant::now();
         let n = self.sessions.touch(key, seen.client, source, now);
+        let path = normal(seen.path);
+        let talks = is_mcp(&path) || (is_lure(&path) && seen.method == Method::POST);
+        if !talks && self.tokens.spent(key, now) {
+            self.refused(seen, watched);
+            return None;
+        }
         let held = self.caps.take(key);
         if held.is_none() && !self.burst.take(key, unix_secs()) {
             self.refused(seen, watched);
             return None;
         }
-        let path = normal(seen.path);
         // An agent that brought a minted token to the lure is talked to.
         if is_lure(&path) && seen.method == Method::POST && watched.token_used {
             return Some(self.converse(seen, key, path, watched, held, now).await);
@@ -499,6 +506,7 @@ impl Deception {
         let now = Instant::now();
         self.sessions.sweep(now);
         self.assistant.sweep(now);
+        self.tokens.sweep(now);
     }
 }
 
@@ -716,6 +724,62 @@ mod tests {
                 .await
                 .is_none());
         }
+    }
+
+    /// **A client that has taken its budget of tokens is refused plainly**,
+    /// the refusal recorded in its visit; the assistant it stole a token for
+    /// still answers it, and another client is still deceived.
+    #[tokio::test(start_paused = true)]
+    async fn a_client_past_its_token_budget_is_refused_but_still_heard() {
+        let d = Deception::default();
+        let who = ip("203.0.113.9");
+        let get = Method::GET;
+        let first = d
+            .respond(
+                &seen(who, &get, "/.env", ""),
+                &Source::default(),
+                Watched::default(),
+            )
+            .await;
+        assert!(first.is_some());
+        while !d.tokens.spent(Key::of(who), Instant::now()) {
+            d.tokens.mint(who, "/backup/");
+        }
+        assert!(d
+            .respond(
+                &seen(who, &get, "/backup/", ""),
+                &Source::default(),
+                Watched::default(),
+            )
+            .await
+            .is_none());
+        let post = Method::POST;
+        let tokened = Watched {
+            token_used: true,
+            clue_followed: false,
+        };
+        let res = d
+            .respond(
+                &seen(
+                    who,
+                    &post,
+                    "/internal/ops-assistant",
+                    "{\"message\":\"whoami\"}",
+                ),
+                &Source::default(),
+                tokened,
+            )
+            .await
+            .unwrap();
+        assert_eq!(res.status(), 200);
+        assert!(d
+            .respond(
+                &seen(ip("198.51.100.4"), &get, "/backup/", ""),
+                &Source::default(),
+                Watched::default(),
+            )
+            .await
+            .is_some());
     }
 
     /// **A webshell is one machine across requests**: a directory changed and

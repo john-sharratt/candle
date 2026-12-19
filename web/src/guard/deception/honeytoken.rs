@@ -2,16 +2,29 @@
 //! `tkr_` and 32 hex characters, an HMAC of the client and a counter under a
 //! key made when the gateway starts. Each one issued is remembered, so a
 //! request that carries one later is an alert naming who it was given to.
+//! Each client is issued at most [`PER_CLIENT`] in a day: past that its
+//! budget is spent, and the deception refuses it plainly.
 
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
+use crate::guard::bans::Key;
+
 type HmacSha256 = Hmac<Sha256>;
+
+/// The most tokens one client (an IPv4 address or an IPv6 /64) is issued
+/// before its budget is spent.
+pub const PER_CLIENT: u32 = 64;
+/// How long a client's count is kept without a token issued to it.
+const FORGET_AFTER: Duration = Duration::from_secs(24 * 3_600);
+/// The most clients counted at once; past it the longest-quiet are dropped.
+const COUNTED: usize = 100_000;
 
 /// What every token starts with.
 pub const PREFIX: &str = "tkr_";
@@ -32,6 +45,8 @@ pub struct Issued {
 struct Book {
     issued: HashMap<String, Issued>,
     order: VecDeque<String>,
+    /// Each client's tokens issued, and when its last was.
+    per: HashMap<Key, (u32, Instant)>,
 }
 
 /// The tokens issued.
@@ -63,8 +78,13 @@ impl Tokens {
         self.book.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// A token for `client`, served at `path`, remembered and logged.
+    /// A token for `client`, served at `path`, remembered, counted against
+    /// its budget and logged.
     pub fn mint(&self, client: IpAddr, path: &str) -> String {
+        self.mint_at(client, path, Instant::now())
+    }
+
+    fn mint_at(&self, client: IpAddr, path: &str, now: Instant) -> String {
         let n = self.counter.fetch_add(1, Ordering::Relaxed);
         let mut mac =
             HmacSha256::new_from_slice(&self.key).expect("hmac takes a key of any length");
@@ -91,9 +111,35 @@ impl Tokens {
                 book.issued.remove(&old);
             }
         }
+        let key = Key::of(client);
+        let n = match book.per.get(&key) {
+            Some((n, last)) if now.duration_since(*last) < FORGET_AFTER => *n,
+            _ => 0,
+        };
+        book.per.insert(key, (n.saturating_add(1), now));
+        if book.per.len() > COUNTED {
+            book.per
+                .retain(|_, (_, last)| now.duration_since(*last) < FORGET_AFTER);
+        }
         drop(book);
         tracing::info!(target: "web::guard", client = %client, token, path, "honeytoken issued");
         token
+    }
+
+    /// Whether `key` has been issued its [`PER_CLIENT`] tokens within a day
+    /// of `now`.
+    pub fn spent(&self, key: Key, now: Instant) -> bool {
+        matches!(
+            self.lock().per.get(&key),
+            Some((n, last)) if *n >= PER_CLIENT && now.duration_since(*last) < FORGET_AFTER
+        )
+    }
+
+    /// Forget the counts of clients issued nothing for a day.
+    pub fn sweep(&self, now: Instant) {
+        self.lock()
+            .per
+            .retain(|_, (_, last)| now.duration_since(*last) < FORGET_AFTER);
     }
 
     /// Who `token` was issued to, while it is remembered.
@@ -158,6 +204,29 @@ mod tests {
         let other = Tokens::with_key([1; 32]).mint(ip("198.51.100.2"), "/x");
         assert_eq!(one, two);
         assert_ne!(one, other);
+    }
+
+    /// **A client's budget is spent at its 64th token**, counted per IPv6
+    /// /64, kept apart from other clients, and forgotten after a quiet day.
+    #[test]
+    fn a_clients_budget_is_spent_at_sixty_four_and_forgotten_after_a_day() {
+        let t = Tokens::with_key([3; 32]);
+        let now = Instant::now();
+        let a = ip("2001:db8:1:2::9");
+        let same_64 = ip("2001:db8:1:2::77");
+        for _ in 0..PER_CLIENT - 1 {
+            t.mint_at(a, "/.env", now);
+        }
+        assert!(!t.spent(Key::of(a), now), "63 issued: one left");
+        t.mint_at(same_64, "/.env", now);
+        assert!(t.spent(Key::of(a), now), "the 64th, from the same /64");
+        assert!(!t.spent(Key::of(ip("2001:db8:1:3::9")), now));
+        let tomorrow = now + FORGET_AFTER;
+        assert!(!t.spent(Key::of(a), tomorrow));
+        t.sweep(tomorrow);
+        assert!(t.lock().per.is_empty());
+        t.mint_at(a, "/.env", tomorrow);
+        assert_eq!(t.lock().per.get(&Key::of(a)), Some(&(1, tomorrow)));
     }
 
     /// Tokens are found wherever they stand, and nothing shorter or not hex is.
