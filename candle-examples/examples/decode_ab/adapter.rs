@@ -108,14 +108,16 @@ impl HarnessAdapter {
         let tables = (0..sc.num_slots)
             .map(|_| Tensor::from_vec(bytes.clone(), slices, device))
             .collect::<Result<Vec<_>>>()?;
+        // Per slot its table's address and length.
         let ptrs: Vec<u8> = tables
             .iter()
             .map(tensor_u8_device_ptr)
             .collect::<Result<Vec<u64>>>()?
             .into_iter()
-            .flat_map(|p| p.to_le_bytes())
+            .flat_map(|p| [p, slices as u64])
+            .flat_map(u64::to_le_bytes)
             .collect();
-        let table_ptrs = Tensor::from_vec(ptrs, sc.num_slots * 8, device)?;
+        let table_ptrs = Tensor::from_vec(ptrs, sc.num_slots * 16, device)?;
         let kv = sc.n_kv_head;
         let w_x = weights(kv * d * d, 0xA1, 0.5 / (d as f32).sqrt());
         let a = weights(kv * RANK * d, 0xA2, 1.0 / (d as f32).sqrt());

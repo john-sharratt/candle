@@ -294,25 +294,17 @@ impl Fixture {
 
     /// Every decode and prefill after this applies the reading adapter of the
     /// scenario's sections ([`HarnessAdapter`]) — or with `empty` one that
-    /// corrects nothing — its class tables sized to the slots' chunks and the
-    /// chunks the `walk_tokens` the steps after them write open.
-    pub fn attach_adapter(
-        &mut self,
-        empty: bool,
-        walk_tokens: usize,
-        device: &Device,
-    ) -> Result<()> {
+    /// corrects nothing — its class tables exactly as long as the slots'
+    /// chunks, as placement declares them: the chunks the steps after them
+    /// write lie past the table and read uncorrected.
+    pub fn attach_adapter(&mut self, empty: bool, device: &Device) -> Result<()> {
         let chunks = (0..self.scenario.num_slots)
             .map(|s| self.backing.sequence_block_count(s).unwrap_or(0))
             .max()
             .unwrap_or(0);
-        // The table covers every slice the walk reaches: a prefill reads the
-        // class of every prefix position, the tokens earlier steps wrote among
-        // them (uncorrected, byte 0).
-        let slices = chunks + walk_tokens.div_ceil(CHUNK_SIZE) + 8;
         self.adapter = Some(HarnessAdapter::build(
             &self.scenario,
-            slices,
+            chunks,
             empty,
             device,
         )?);

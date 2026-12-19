@@ -544,12 +544,8 @@ fn run_golden_adapter(
         for &fmt in fmts {
             eprint!("adapter {:<24} {:<14} ... ", sc.name, fmt.label());
             let cell = || -> candle::Result<(f32, f32, f32)> {
-                let walk = match stage {
-                    Stage::Decode => 1,
-                    Stage::Prefill(n) => n,
-                };
                 let mut with = Fixture::build(sc, fmt, Rope::Identity, device, stager)?;
-                with.attach_adapter(false, walk, device)?;
+                with.attach_adapter(false, device)?;
                 let stored: Vec<(Vec<f32>, Vec<f32>)> = (0..sc.num_slots)
                     .map(|s| with.stored_context(s))
                     .collect::<candle::Result<_>>()?;
@@ -682,9 +678,7 @@ fn run_profile(
             let run = || -> candle::Result<ProfileRow> {
                 let mut fix = Fixture::build(sc, fmt, Rope::Real, device, stager)?;
                 if it.adapter || it.adapter_empty {
-                    let walk = 2 * (it.warmup + it.decode.max(1))
-                        + (it.warmup + it.prefill.max(1)) * it.prefill_tokens;
-                    fix.attach_adapter(it.adapter_empty, walk, device)?;
+                    fix.attach_adapter(it.adapter_empty, device)?;
                 }
                 for _ in 0..it.warmup {
                     fix.decode(device, stager)?;

@@ -152,6 +152,7 @@ int8_decode_tile_kernel(
     // writes the other, so no thread of a tile writes what another of it still
     // reads.
     __shared__ const uint8_t* s_ra_tbl;
+    __shared__ uint32_t s_ra_len;
     __shared__ int s_ra_run[2];
     __shared__ uint32_t s_ra_present[2];
 
@@ -206,11 +207,13 @@ int8_decode_tile_kernel(
     const uint64_t slices_ptr = slot.slices_ptr;
     // The slot's own rung: its table for K and the unit step, its m² for Q.
     const RopeView rope = rope_view(rungs, slot.rope_rung);
-    // ADAPT: the slot's class table, a byte per slice. Every thread writes
-    // the same value before any reads it, so no barrier stands before its
-    // first reader (warp 7's prologue staging).
+    // ADAPT: the slot's class table, a byte per slice, and its length. Every
+    // thread writes the same values before any reads them, so no barrier
+    // stands before their first reader (warp 7's prologue staging).
     if constexpr (ADAPT) {
-        s_ra_tbl = (const uint8_t*)(uintptr_t)ad.slot_cls[slot_idx];
+        uint32_t len;
+        s_ra_tbl = ra_table(ad, slot_idx, len);
+        s_ra_len = len;
         if (tid == 0) {
             s_ra_run[0] = 0;
             s_ra_present[0] = 0u;
@@ -535,8 +538,9 @@ int8_decode_tile_kernel(
             // (corrected chunks are sealed from row 0). Only the item that
             // commits the group's descriptor carries it.
             const uint8_t* tbl = s_ra_tbl;
-            if (side == 0 && p == 0 && grp_mask(g.desc) != 0u && tbl != nullptr)
-                nx.cls = (uint32_t)ra_class(tbl[grp_slice(g.desc)], grp_within(g.desc));
+            const uint32_t sl = (uint32_t)grp_slice(g.desc);
+            if (side == 0 && p == 0 && grp_mask(g.desc) != 0u && tbl != nullptr && sl < s_ra_len)
+                nx.cls = (uint32_t)ra_class(tbl[sl], grp_within(g.desc));
         }
         if (grp_mask(g.desc) != 0u) {
             const uint8_t* hd = get_head_at<HEAD_DIM>(g.src.kvheads, kv_head_idx);

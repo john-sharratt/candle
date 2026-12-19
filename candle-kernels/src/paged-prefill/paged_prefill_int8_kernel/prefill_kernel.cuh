@@ -218,13 +218,16 @@ paged_prefill_int8_kernel(
     // buffer n & 1 and writes the other.
     __shared__ __align__(4) uint8_t s_ccol[ADAPT ? I8_TILE_TOK : 4];
     __shared__ const uint8_t* s_ra_tbl;
+    __shared__ uint32_t s_ra_len;
     __shared__ int s_ra_run[2];
     __shared__ uint32_t s_ra_present[2];
-    // The sequence's class table (every thread writes the same value before
-    // any reads it) and a closed run state; a block resuming a carry reads
-    // its own below.
+    // The sequence's class table and its length (every thread writes the
+    // same values before any reads them) and a closed run state; a block
+    // resuming a carry reads its own below.
     if constexpr (ADAPT) {
-        s_ra_tbl = (const uint8_t*)(uintptr_t)ad.slot_cls[batch_idx];
+        uint32_t len;
+        s_ra_tbl = ra_table(ad, batch_idx, len);
+        s_ra_len = len;
         if (tid == 0) {
             s_ra_run[0] = 0;
             s_ra_present[0] = 0u;
@@ -680,7 +683,7 @@ paged_prefill_int8_kernel(
                 if (tbl != nullptr && my_q != QSA_WALK_END && pos < prefix_len) {
                     int sl, ib;
                     resolve_pos(slot_hdr, pos, sl, ib);
-                    cls = ra_class(tbl[sl], ib);
+                    if ((uint32_t)sl < s_ra_len) cls = ra_class(tbl[sl], ib);
                 }
                 s_ccol[j0 + lane] = (uint8_t)cls;
             }

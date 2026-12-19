@@ -34,8 +34,10 @@
 #define RA_OFFSET_BANDS 3
 
 struct AdapterSel {
-    // [num_slots]: each slot's class table, a byte per slice; 0 for a slot
-    // with none. Null for a launch with no adapter.
+    // [num_slots][2]: each slot's class table, a byte per slice — its device
+    // address and its length in bytes, a slice past it uncorrected (a slot's
+    // writer chunks are appended after the table its placement declared);
+    // address 0 for a slot with none. Null for a launch with no adapter.
     const uint64_t* slot_cls;
     // [row·splits + split][HEAD_DIM]: the running sum at the open run's start.
     float* snap;
@@ -84,19 +86,24 @@ __host__ __device__ __forceinline__ bool ra_active(const AdapterSel& ad) {
     return ad.slot_cls != nullptr;
 }
 
+// The ordinal bands (class_core::ORDINAL_EDGES).
+#define RA_ORDINAL_BANDS 5
+
 // Class (1..RA_CLASSES, 0 for none) of a token at row `row` of a chunk whose
-// table byte is `b`.
+// table byte is `b`. A byte naming no ordinal band is no class: whatever a
+// table holds, the class indexes inside the sums.
 __device__ __forceinline__ int ra_class(uint32_t b, int row) {
-    if (b == 0u) return 0;
     const int base = (int)(b & 0x7fu) - 1;   // ordinal_band·2 + member
+    if (base < 0 || base >= RA_ORDINAL_BANDS * 2) return 0;
     const int ord = base >> 1;
     const int member = base & 1;
     const int off = (b & 0x80u) ? (row < 8 ? 0 : 1) : 2;
     return (ord * RA_OFFSET_BANDS + off) * 2 + member + 1;
 }
 
-// The class table byte of slice `slice` of slot `slot`, 0 without one.
-__device__ __forceinline__ uint32_t ra_slice_byte(const AdapterSel& ad, int slot, int slice) {
-    const uint8_t* t = (const uint8_t*)(uintptr_t)ad.slot_cls[slot];
-    return t != nullptr ? (uint32_t)t[slice] : 0u;
+// The class table of slot `slot` (its bytes and their count), null and 0
+// without one.
+__device__ __forceinline__ const uint8_t* ra_table(const AdapterSel& ad, int slot, uint32_t& len) {
+    len = (uint32_t)ad.slot_cls[2 * slot + 1];
+    return (const uint8_t*)(uintptr_t)ad.slot_cls[2 * slot];
 }

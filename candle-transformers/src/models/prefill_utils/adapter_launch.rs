@@ -65,8 +65,9 @@ pub fn class_of_byte(b: u8, row: usize) -> usize {
 /// One attention launch's reading adapter, as device addresses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AdapterLaunch {
-    /// Device address of `[num_slots]` u64: each slot's class table, 0 for a
-    /// slot with none.
+    /// Device address of `[num_slots][2]` u64: each slot's class table — its
+    /// device address and its length in bytes, a slice past it uncorrected;
+    /// address 0 for a slot with none.
     pub slot_cls: u64,
     /// The layer's weights, all BF16 for the launch's head: `w_x` the
     /// full-rank map `[d, d]`, `a` the projection `[rank, d]`, `w_core` the
