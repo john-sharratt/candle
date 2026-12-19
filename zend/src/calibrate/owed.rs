@@ -7,7 +7,9 @@
 //! failed. A failed unit is calibrated again only by a later pass, so between
 //! passes it is calibrated nowhere and counted nowhere. This ledger holds it:
 //! a pass sets its layer's count from the units it runs, every unit sealed
-//! here or by another member pays one off, and a failure pays nothing.
+//! here or found sealed by another member pays one off, and a failure pays
+//! nothing — nor does a unit whose lease this member did not get, which no one
+//! is known to have calibrated.
 //! `/v1/status` reads the sum, and the memory is not settled while it is
 //! above zero.
 //!

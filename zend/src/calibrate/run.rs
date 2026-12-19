@@ -170,10 +170,15 @@ pub struct Report {
     /// of theirs, and calibrated again by a later pass. Counted apart, or every
     /// restart reads as one in-flight unit per worker failing.
     pub cancelled: usize,
-    /// Units another member was calibrating, or had calibrated by the time
-    /// this one held its lease ([`ingest_lease::share_calibration`]). Their
-    /// calibrations arrive with replication.
+    /// Units another member had calibrated by the time this one held its
+    /// lease ([`ingest_lease::share_calibration`]). Their calibrations arrived
+    /// with replication, and each paid off its unit's debt.
     pub elsewhere: usize,
+    /// Units whose lease this member did not get — another member held it,
+    /// the vote was not won, or this one was reserved or held off. **Still
+    /// owed**: nothing is known to have calibrated them, so a later pass, here
+    /// or on the member holding them, finds them owed or calibrated.
+    pub left: usize,
     /// Units neither calibrated nor ready, calibrated by a later pass once
     /// they are.
     pub waiting: usize,
@@ -268,6 +273,7 @@ pub fn calibrate_layer(
     let failed = AtomicUsize::new(0);
     let cancelled = AtomicUsize::new(0);
     let elsewhere = AtomicUsize::new(0);
+    let left = AtomicUsize::new(0);
     let drafts = Permits::new(&DRAFT_WIDTH);
     // **The files in flight are a gate, not a thread count**, so the width is
     // set while the pass runs: the pass holds as many workers as the width can
@@ -320,12 +326,18 @@ pub fn calibrate_layer(
                 // the vote names asks for them, and a calibration handed back
                 // is looked for again before it is asked for twice.
                 stage::at(Stage::Lease, subject);
+                // **A lease not got pays no debt.** A vote that cannot finish
+                // — the member's cluster socket dropped, as every gateway
+                // restart drops it — reads as another member's hold, and on a
+                // member with no other every unit of the file was counted
+                // committed with none calibrated: 1,669 and 787 units in two
+                // passes on BlackWorld (2026-12-19), the owed count falling
+                // faster than drafts sealed. Left, they stay owed for the next
+                // pass, which finds them calibrated by whoever held them, or
+                // runs them.
                 let _lease = match ingest_lease::share_calibration(&units[0].content_key) {
                     Share::Left(_) => {
-                        elsewhere.fetch_add(units.len(), Ordering::Relaxed);
-                        for _ in units.iter() {
-                            owed::global().committed(&spec.layer);
-                        }
+                        left.fetch_add(units.len(), Ordering::Relaxed);
                         done(subject);
                         continue;
                     }
@@ -415,6 +427,7 @@ pub fn calibrate_layer(
     report.failed = failed.into_inner();
     report.cancelled = cancelled.into_inner();
     report.elsewhere = elsewhere.into_inner();
+    report.left = left.into_inner();
     report.replies = retire_reply_records(engine);
     tracing::info!(
         target: "zend::calibrate",
@@ -424,6 +437,7 @@ pub fn calibrate_layer(
         failed = report.failed,
         cancelled = report.cancelled,
         elsewhere = report.elsewhere,
+        left = report.left,
         waiting = report.waiting,
         retired = report.retired,
         replies_ended = report.replies,

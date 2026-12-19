@@ -313,8 +313,13 @@ unleased each one calibrated all of it: on 2026-10-31 BlackWorld and WhiteWorld 
 took the same fifteen code_reading units at startup, and WhiteWorld's copy — 24
 questions a unit, each in a conversation of its own — filled its 24 GB card with
 conversations it could not admit while BlackWorld's had already sealed. The member
-the vote names calibrates the unit; another leaves it and counts it `elsewhere`; a
-calibration handed back is looked for again before it is asked for twice. A unit
+the vote names calibrates the unit; another leaves it and counts it `left`, still
+owed, and one that takes the lease to find the calibration already there counts it
+`elsewhere`, paid; a calibration handed back is looked for again before it is asked
+for twice. Left units pay nothing because nothing is known to have calibrated them:
+a vote that cannot finish — the cluster socket dropping, as each gateway restart
+drops it — also leaves the unit, and counted paid, a member with no other settled
+1,669 units no one calibrated (BlackWorld, 2026-12-19). A unit
 calibrated as its ingest commits it is already under that reading's `ingest/` lease.
 
 **A lease is held only while its work moves.** The holder renews on a timer, so a
