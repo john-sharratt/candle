@@ -280,7 +280,8 @@ questions joined them as exemplars Top-1 rose 74.5% → 87.9%
 - **A part about what the section defines is counted by its definitions.**
   A rule with `per_definitions` asks a section whose language the carver
   parses one question per that many of its definitions — the distinct scopes
-  its parts' fences name, an item cut into `[part N]`s once
+  its parts' fences name, an item cut into `[part N]`s once, a module itself
+  (`pub mod fit;`, or an inline module's own lines) not at all
   (`calibrate/definitions.rs`) — at most its `max`, and none of a section that
   defines nothing; a language the carver does not parse is counted by
   `per_tokens`. Code's `definitions` asks one a definition and `identify` and
@@ -308,8 +309,11 @@ questions joined them as exemplars Top-1 rose 74.5% → 87.9%
   hours (BlackWorld, 2026-12-19). Read back, a part's heading opens it once: a
   heading written again, or one naming no part, is a line of the part it stands
   in, so a draft that heads every question `## guidance` keeps them all, not
-  the first. The grammar is not what a unit is asked, so the marker does not
-  digest it.
+  the first. A question is cut at its `?` where a space, a heading's `#` or a
+  capital letter follows (`calibrate/questions.rs`), so a heading or a
+  sentence run on with no space — `…change it?The file text…` — leaves the
+  question whole. The grammar is not what a unit is asked, so the marker does
+  not digest it.
 - **A draft that stops short is asked again.** A draft that stops early
   leaves its later parts empty, so a unit one of whose required parts kept no
   question fails as its own failure and is calibrated again by a later pass,

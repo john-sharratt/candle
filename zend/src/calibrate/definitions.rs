@@ -47,9 +47,22 @@ pub fn in_section(text: &str) -> usize {
         .filter(|line| line.starts_with("```") && line.contains(" part="))
         .filter_map(scope_of)
         .map(|scope| whole_item(&scope).to_string())
-        .filter(|scope| scope != FILE_HEADER_SCOPE)
+        .filter(|scope| scope != FILE_HEADER_SCOPE && !names_a_module(scope))
         .collect::<BTreeSet<_>>()
         .len()
+}
+
+/// Whether `scope` is a module itself rather than an item in one. A module
+/// declared `pub mod fit;` defines nothing in the file declaring it — its items
+/// are another file's — and an inline module's items are counted by their own
+/// scopes (`mod tests > fn check`). `reading_adapter/mod.rs`, fourteen `pub
+/// mod`s and their re-exports, was asked fourteen questions of definitions it
+/// does not hold, and its draft said so (BlackWorld, 2026-12-19).
+fn names_a_module(scope: &str) -> bool {
+    scope
+        .rsplit(" > ")
+        .next()
+        .is_some_and(|last| last.starts_with("mod "))
 }
 
 /// The `scope="…"` a fence line names, unquoted.
@@ -168,6 +181,29 @@ mod tests {
                     pub const LIMIT: usize = 4;\n";
         let section = sealed("src/cache.rs", text);
         assert_eq!(in_section(&section), 4, "{section}");
+    }
+
+    /// **A module file that declares and re-exports others defines nothing**,
+    /// and an inline module's items are each one definition.
+    #[test]
+    fn module_declarations_define_nothing() {
+        let text = "//! The reading adapter.\n\
+                    //! Its parts.\n\
+                    \n\
+                    pub mod bolt_on;\n\
+                    pub mod fit;\n\
+                    pub mod pair;\n\
+                    \n\
+                    pub use bolt_on::{Fitted, ReadingAdapter};\n\
+                    pub use pair::ReadingPair;\n";
+        let section = sealed("src/reading_adapter/mod.rs", text);
+        assert_eq!(in_section(&section), 0, "{section}");
+        let inline = "fn top() {}\n\
+                      \n\
+                      #[cfg(test)]\n\
+                      mod tests {\n    fn check_one() {}\n\n    fn check_two() {}\n}\n";
+        let section = sealed("src/a.rs", inline);
+        assert_eq!(in_section(&section), 3, "{section}");
     }
 
     /// **An item cut into parts is one definition**, and a scope is read

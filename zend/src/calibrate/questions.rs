@@ -29,14 +29,16 @@ pub fn questions(answer: &str, n: usize) -> Vec<String> {
     out
 }
 
-/// `line` cut after every question mark followed by whitespace or a heading's
-/// `#`, outside backticks: the questions a line runs together, each trimmed. A
-/// `?` inside code (`` `x?` ``) or ending the line is no cut.
+/// `line` cut after every question mark followed by whitespace, a heading's
+/// `#` or a capital letter, outside backticks: the questions a line runs
+/// together, each trimmed. A `?` inside code (`` `x?` ``) or ending the line is
+/// no cut.
 ///
-/// **A heading run onto a question does not unmake it.** A draft that went
-/// round its parts again wrote the next heading straight after its last
-/// question — `…what came of it?## decisions` — and with no cut there the
-/// question read as a fragment: a `problem` part kept none, and the draft
+/// **Text run onto a question does not unmake it.** A draft that went round
+/// its parts again wrote the next heading straight after its last question —
+/// `…what came of it?## decisions` — and another ran a sentence of its own on
+/// with no space, `…need to change it?The file text supplied…`; with no cut
+/// there the question read as a fragment, the part kept none, and the draft
 /// failed for leaving a part empty (BlackWorld, 2026-12-19).
 fn asked(line: &str) -> Vec<&str> {
     let mut out = Vec::new();
@@ -49,7 +51,7 @@ fn asked(line: &str) -> Vec<&str> {
             '?' if !in_code
                 && chars
                     .peek()
-                    .is_some_and(|&(_, n)| n.is_whitespace() || n == '#') =>
+                    .is_some_and(|&(_, n)| n.is_whitespace() || n == '#' || n.is_uppercase()) =>
             {
                 out.push(line[start..=i].trim());
                 start = i + 1;
@@ -149,6 +151,21 @@ mod tests {
                 "What was being solved, and what came of it?",
                 "How was the cache kept warm?"
             ]
+        );
+        assert_eq!(
+            questions(
+                "1. Why is this module split into a per-module chain, and when would \
+                 someone need to change it?The file text supplied is only the module header.",
+                16
+            ),
+            vec![
+                "Why is this module split into a per-module chain, and when would \
+                 someone need to change it?"
+            ]
+        );
+        assert_eq!(
+            questions("Does `a?b` hold, or does a?b not?", 16),
+            vec!["Does `a?b` hold, or does a?b not?"]
         );
     }
 
