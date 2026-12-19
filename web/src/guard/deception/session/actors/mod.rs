@@ -283,13 +283,28 @@ impl Actors {
     }
 
     /// Remember `key` as `actor`'s, as the log says it was at `seen` — how a
-    /// start takes up the actors the last run knew. A client already
-    /// remembered is kept as it is.
+    /// start takes up the actors the last run knew. The log is read oldest
+    /// first and a client opens many visits a day, so a later seed of a client
+    /// already remembered takes its place: the client is remembered a day
+    /// after its *last* visit, as the run that wrote the log remembered it,
+    /// with the actor and signature that visit had. A client remembered since
+    /// a later moment — one the start already saw live — is kept as it is.
     pub fn seed(&mut self, key: Key, actor: &str, sig: Signature, seen: Instant) {
-        if self.members.contains_key(&key) {
-            return;
+        if let Some(m) = self.members.get_mut(&key) {
+            if seen < m.seen {
+                return;
+            }
+            let (was, is) = (m.sig.asn, sig.asn);
+            m.actor = actor.to_string();
+            m.sig = sig;
+            m.seen = seen;
+            if was != is {
+                self.unindex(was, key);
+                self.index(is, key);
+            }
+        } else {
+            self.add(key, actor.to_string(), sig, seen);
         }
-        self.add(key, actor.to_string(), sig, seen);
         let first = self.first.entry(actor.to_string()).or_insert(seen);
         *first = (*first).min(seen);
     }
@@ -374,6 +389,47 @@ mod tests {
             sorted(a.fellows(Key::V4(3))),
             [Key::V4(1), Key::V4(2), Key::V4(3)]
         );
+    }
+
+    /// **A client seeded twice is remembered from its last visit**: on
+    /// 2026-12-19 the DMZHost actor's 45.148.10.16 opened visits at 12-18
+    /// 17:30Z and 12-19 10:51Z; the 13:45Z start kept the first seed, so the
+    /// address was forgotten at 17:30Z with the 65 tokens it had taken, and at
+    /// 19:40Z the actor's 93.123.109.14 found 63 left and took them. A later
+    /// seed takes the place of an earlier one, actor and signature too; one
+    /// older than what the start already saw live does not.
+    #[test]
+    fn a_client_seeded_twice_is_remembered_from_its_last_visit() {
+        let mut a = Actors::default();
+        let t = Instant::now();
+        let dmz = Key::V4(0x2d94_0a10);
+        let later = Key::V4(0x5d7b_6d0e);
+        let at = |mins: u64| t + Duration::from_secs(mins * 60);
+        a.seed(dmz, "actor-old", sig("45.148.10.0/24", 1), t);
+        a.seed(
+            dmz,
+            "actor-2725ded0",
+            sig("45.148.10.0/24", 48090),
+            at(17 * 60 + 21),
+        );
+        a.seed(
+            later,
+            "actor-2725ded0",
+            sig("93.123.109.0/24", 48090),
+            at(2 * 60 + 37),
+        );
+        a.forget(at(26 * 60 + 10));
+        assert_eq!(a.actor_of(dmz), Some("actor-2725ded0"));
+        let mut fellows = a.fellows(later);
+        fellows.sort_by_key(|k| k.spelled());
+        assert_eq!(fellows, [dmz, later]);
+        assert!(!a.by_asn.contains_key(&1), "reindexed by its last network");
+        assert_eq!(a.by_asn[&48090].len(), 2);
+        let live = Key::V4(9);
+        a.join(live, sig("9.9.9.0/24", 9), at(27 * 60));
+        a.seed(live, "actor-seeded", sig("9.9.9.0/24", 9), at(26 * 60));
+        assert_ne!(a.actor_of(live), Some("actor-seeded"), "seen live since");
+        assert_eq!(a.members[&live].seen, at(27 * 60));
     }
 
     /// **The same list from one network merges at close.**

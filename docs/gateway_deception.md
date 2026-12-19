@@ -445,14 +445,21 @@ into the older, and a `link` line records it: the actor kept, the one merged,
 the two clients and why. A client's actor is remembered a day after it was
 last seen, at most 5,000 clients, each with at most 200 paths; a restart takes
 the actors back up from the log's `open`, `hit` and `link` lines — each client
-with its actor and the paths its visits of the day asked for — and **compares
+with its actor and the paths its visits of the day asked for, remembered from
+its *last* `open` line, not its first — and **compares
 the list of every visit it closed** (`ended: restart`) as a live close would.
 The gateway is redeployed often and a visit stays open thirty minutes after its
 last request, so a close that compared nothing kept apart what one list joins:
 on 2026-12-19 34.96.52.10 and 34.34.246.230, Google Cloud clients of two actors
 on two request fingerprints, walked 97 % of one list 26 s apart, and the 03:52Z
 deploy closed both visits uncompared — the two actors then took a budget each
-(§4) when they came back at 05:30Z.
+(§4) when they came back at 05:30Z. Taken up from its first `open`, a client
+was forgotten a day after the oldest visit the log held of it, however often it
+had come back since, and its count left its actor's budget with it: on
+2026-12-19 the 13:45Z start remembered the DMZHost actor's 45.148.10.16 from
+12-18 17:30Z, not from its visit at 10:51Z, so it was forgotten at 17:30Z with
+the 65 tokens it had taken, and at 19:40Z the actor's 93.123.109.14 found 63
+left and took them.
 
 **A certain link bans.** A minted token brought back is a honeypot from any
 address (`honeytoken`, or `decoy credential` on a real endpoint, §6a): the new
