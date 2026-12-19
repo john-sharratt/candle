@@ -22,11 +22,12 @@ use candle_nn::kv_cache::{
     quantize_sealed_in_place, ChunkedKvBacking, CompressionPolicy, KvCache, KvFormat, CHUNK_SIZE,
 };
 use candle_transformers::models::prefill_utils::{
-    paged_decode_attn, paged_decode_attn_q8, paged_prefill_batched,
+    paged_decode_attn, paged_decode_attn_q8, paged_prefill_batched, CLASSES,
 };
 use candle_transformers::models::rope_schedule::{RopeRungs, RopeSchedule};
 use candle_transformers::models::slot_header::{SlotHeaderHost, SLOT_HEADER_BYTES};
 
+use crate::adapter::{class_sums, f16_rounded, HarnessAdapter};
 use crate::formats::ArenaFmt;
 use crate::scenarios::Scenario;
 use crate::timing::gpu_timed;
@@ -81,6 +82,8 @@ pub struct Fixture {
     v_new: Tensor,
     /// The q8 decode's output gate, `[num_slots, n_q_head · head_dim]` BF16.
     gate: Tensor,
+    /// The reading adapter every decode applies, once attached.
+    adapter: Option<HarnessAdapter>,
     rope_rungs: RopeRungs,
     /// The Q/K/V and kernel-output dtype.
     qkv_dt: DType,
@@ -280,12 +283,45 @@ impl Fixture {
             k_new,
             v_new,
             gate,
+            adapter: None,
             rope_rungs,
             qkv_dt,
             arena_dtype,
             softmax_scale: 1.0f32 / (sc.head_dim as f32).sqrt(),
             seal,
         })
+    }
+
+    /// Every decode and prefill after this applies the reading adapter of the
+    /// scenario's sections ([`HarnessAdapter`]) — or with `empty` one that
+    /// corrects nothing — its class tables sized to the slots' chunks and the
+    /// chunks the `walk_tokens` the steps after them write open.
+    pub fn attach_adapter(
+        &mut self,
+        empty: bool,
+        walk_tokens: usize,
+        device: &Device,
+    ) -> Result<()> {
+        let chunks = (0..self.scenario.num_slots)
+            .map(|s| self.backing.sequence_block_count(s).unwrap_or(0))
+            .max()
+            .unwrap_or(0);
+        // The table covers every slice the walk reaches: a prefill reads the
+        // class of every prefix position, the tokens earlier steps wrote among
+        // them (uncorrected, byte 0).
+        let slices = chunks + walk_tokens.div_ceil(CHUNK_SIZE) + 8;
+        self.adapter = Some(HarnessAdapter::build(
+            &self.scenario,
+            slices,
+            empty,
+            device,
+        )?);
+        Ok(())
+    }
+
+    /// The attached adapter.
+    pub fn adapter(&self) -> Option<&HarnessAdapter> {
+        self.adapter.as_ref()
     }
 
     /// Slot `slot`'s stored context — its `ctx_len` prefilled tokens — as the
@@ -365,6 +401,7 @@ impl Fixture {
                 &generation,
                 &std::cell::RefCell::new(None),
                 None,
+                self.adapter.as_ref().map(|a| &a.launch),
             )
         })?;
         for (cache, &off) in caches.iter_mut().zip(&offsets) {
@@ -486,6 +523,7 @@ impl Fixture {
                 &self.rope_rungs,
                 sc.rope_interleaved,
                 None,
+                self.adapter.as_ref().map(|a| &a.launch),
             ),
             DecodePath::Q8Gated => paged_decode_attn_q8(
                 None,
@@ -502,6 +540,7 @@ impl Fixture {
                 sc.rope_interleaved,
                 Some(&self.gate),
                 None,
+                self.adapter.as_ref().map(|a| &a.launch),
             ),
         })?;
         drop(headers_gpu);
@@ -624,6 +663,45 @@ pub fn golden_decode(
     Tensor::from_vec(out, (sc.num_slots, nq, hd), device)
 }
 
+/// FP32 reference of the reading adapter's correction for one decode step
+/// over each slot's `context`, as [`golden_decode`] takes the step: per slot
+/// and query head the row's per-class sums ([`class_sums`]) and the class
+/// core's correction of them. `(num_slots · n_q_head · head_dim)`, flattened.
+pub fn golden_correction(
+    sc: &Scenario,
+    device: &Device,
+    adapter: &HarnessAdapter,
+    context: impl Fn(usize) -> Result<(Vec<f32>, Vec<f32>)>,
+) -> Result<Vec<f32>> {
+    let (nq, nkv, hd) = (sc.n_q_head, sc.n_kv_head, sc.head_dim);
+    let group = nq / nkv;
+    let (q_d, k_d, v_d) = make_decode_qkv(sc, DType::F16, device)?;
+    let (qv, knv, vnv) = (f16_rounded(&q_d)?, f16_rounded(&k_d)?, f16_rounded(&v_d)?);
+    let mut out = Vec::with_capacity(sc.num_slots * nq * hd);
+    for slot in 0..sc.num_slots {
+        let (k_ctx, v_ctx) = context(slot)?;
+        for h in 0..nq {
+            let g = h / group;
+            let q = &qv[(slot * nq + h) * hd..(slot * nq + h + 1) * hd];
+            let kn = &knv[(slot * nkv + g) * hd..(slot * nkv + g + 1) * hd];
+            let vn = &vnv[(slot * nkv + g) * hd..(slot * nkv + g + 1) * hd];
+            let x = class_sums(
+                q,
+                &k_ctx,
+                &v_ctx,
+                kn,
+                vn,
+                &adapter.token_class[slot],
+                nkv,
+                g,
+                hd,
+            );
+            out.extend(adapter.correction(g, &x, hd));
+        }
+    }
+    Ok(out)
+}
+
 /// Seed of the fresh tokens [`Fixture::prefill_step`] prefills onto `slot` at
 /// offset `off`.
 fn fresh_seed(slot: usize, off: usize) -> u64 {
@@ -706,6 +784,69 @@ pub fn golden_prefill(
             });
     }
     Tensor::from_vec(out, (sc.num_slots * n_tokens, nq, hd), device)
+}
+
+/// FP32 reference of the reading adapter's correction for the first
+/// [`Fixture::prefill_step`] after a build, as [`golden_prefill`] takes the
+/// step: per fresh token and query head, the row's softmax weights over the
+/// context and the fresh tokens up to its own, times V, summed by token class
+/// (the fresh tokens uncorrected) and normalised, and the class core's
+/// correction of those sums. `(num_slots · n_tokens · n_q_head · head_dim)`,
+/// flattened, slot-major.
+pub fn golden_prefill_correction(
+    sc: &Scenario,
+    n_tokens: usize,
+    device: &Device,
+    adapter: &HarnessAdapter,
+    context: impl Fn(usize) -> Result<(Vec<f32>, Vec<f32>)>,
+) -> Result<Vec<f32>> {
+    let (nq, nkv, hd) = (sc.n_q_head, sc.n_kv_head, sc.head_dim);
+    let group = nq / nkv;
+    let scale = 1.0f32 / (hd as f32).sqrt();
+    let ctx = sc.ctx_len;
+    let mut out = vec![0f32; sc.num_slots * n_tokens * nq * hd];
+    for slot in 0..sc.num_slots {
+        let (kpv, vpv) = context(slot)?;
+        let (qf, kf, vf) =
+            make_prefill_qkv(sc, n_tokens, fresh_seed(slot, ctx), DType::F32, device)?;
+        let (qfv, kfv, vfv) = (f16_rounded(&qf)?, f16_rounded(&kf)?, f16_rounded(&vf)?);
+        let classes = &adapter.token_class[slot];
+        let row_of = |t: usize, g: usize, ctx_rows: &[f32], fresh: &[f32]| -> Vec<f32> {
+            if t < ctx {
+                ctx_rows[(t * nkv + g) * hd..][..hd].to_vec()
+            } else {
+                fresh[((t - ctx) * nkv + g) * hd..][..hd].to_vec()
+            }
+        };
+        let slot_out = &mut out[slot * n_tokens * nq * hd..(slot + 1) * n_tokens * nq * hd];
+        slot_out
+            .par_chunks_mut(hd)
+            .enumerate()
+            .for_each(|(row, o)| {
+                let (i, h) = (row / nq, row % nq);
+                let n_keys = ctx + i + 1;
+                let g = h / group;
+                let q = &qfv[(i * nq + h) * hd..][..hd];
+                let logits: Vec<f32> = (0..n_keys)
+                    .map(|t| {
+                        let k = row_of(t, g, &kpv, &kfv);
+                        q.iter().zip(&k).map(|(a, b)| a * b).sum::<f32>() * scale
+                    })
+                    .collect();
+                let m = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+                let w: Vec<f32> = logits.iter().map(|l| (l - m).exp()).collect();
+                let inv = 1.0f32 / w.iter().sum::<f32>();
+                let mut x = vec![vec![0f32; hd]; CLASSES + 1];
+                for (t, &wt) in w.iter().enumerate() {
+                    let class = if t < ctx { classes[t] } else { 0 };
+                    for (xo, v) in x[class].iter_mut().zip(row_of(t, g, &vpv, &vfv)) {
+                        *xo += wt * inv * v;
+                    }
+                }
+                o.copy_from_slice(&adapter.correction(g, &x, hd));
+            });
+    }
+    Ok(out)
 }
 
 /// Deterministic pseudo-random value in roughly [-0.5, 0.5].
@@ -833,6 +974,7 @@ fn run_prefill(
         &generation,
         // No shared position-map cache in this one-shot fixture prefill.
         &std::cell::RefCell::new(None),
+        None,
         None,
     )?;
     caches_arr[0].set_current_seq_len(offset + n_tokens)?;

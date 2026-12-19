@@ -271,6 +271,7 @@ fn build_history_slot_after(
             &generation,
             &std::cell::RefCell::new(None),
             Some(&tail_only),
+            None,
         )?;
     }
     cache.set_current_seq_len(history)?;
@@ -494,6 +495,7 @@ impl SlotHeaders {
             rope,
             false,
             qsa,
+            None,
         )
     }
 }
@@ -1227,6 +1229,7 @@ fn prefill_case(g: Geom, history: usize, q_len: usize, seed: u64) -> Result<()> 
                 &generation,
                 &std::cell::RefCell::new(None),
                 sel,
+                None,
             )?
         };
         bits(&out.to_owned_tensor()?)
@@ -1358,6 +1361,7 @@ fn prefill_paged_case(g: Geom, seed: u64) -> Result<()> {
                 &generation,
                 &std::cell::RefCell::new(None),
                 sel,
+                None,
             )?
         };
         bits(&out.to_owned_tensor()?)
@@ -1518,6 +1522,7 @@ fn prefill_hole_case(g: Geom, seed: u64) -> Result<()> {
                 false,
                 &generation,
                 &std::cell::RefCell::new(None),
+                None,
                 None,
             )?
         };
@@ -1757,6 +1762,7 @@ fn prefill_walk_case(g: Geom, history: usize, q_len: usize, seed: u64) -> Result
                 &generation,
                 &std::cell::RefCell::new(None),
                 Some(sel),
+                None,
             )?
         };
         let out = bits(&out.to_owned_tensor()?)?;
@@ -1972,6 +1978,7 @@ fn prefill_verify_window_case(history: usize, seed: u64) -> Result<()> {
                 &generation,
                 &std::cell::RefCell::new(None),
                 Some(sel),
+                None,
             )?
         };
         let out = bits(&out.to_owned_tensor()?)?;
@@ -2173,6 +2180,7 @@ fn bench_verify_window_geometry(
                         &generation,
                         &std::cell::RefCell::new(None),
                         sel,
+                        None,
                     )?;
                     Ok(())
                 };
@@ -2315,6 +2323,7 @@ fn prefill_history(
             &generation,
             &std::cell::RefCell::new(None),
             None,
+            None,
         )?;
     }
     cache.set_current_seq_len(history)?;
@@ -2394,6 +2403,7 @@ fn prefill_bits_bounded(
             &generation,
             &std::cell::RefCell::new(None),
             sel,
+            None,
             bounds,
         )?
     };
@@ -3140,6 +3150,7 @@ fn ragged_bulk_launch_matches_single_launches() -> Result<()> {
                 &generation,
                 &std::cell::RefCell::new(None),
                 joint_sel.as_ref(),
+                None,
             )?
         };
         let joint = bits(&joint.to_owned_tensor()?)?;
@@ -3249,6 +3260,7 @@ fn ragged_launch_under_cuts_matches_the_uncut_launch() -> Result<()> {
                 &generation,
                 &std::cell::RefCell::new(None),
                 sel,
+                None,
                 bounds,
             )?;
             bits(&out.to_owned_tensor()?)
@@ -3829,6 +3841,7 @@ fn bench_prefill_cost_vs_depth() -> Result<()> {
                     &generation,
                     &std::cell::RefCell::new(None),
                     s,
+                    None,
                 )?;
                 Ok(())
             };
@@ -3936,6 +3949,7 @@ fn bench_prefill_many_members() -> Result<()> {
                 &generation,
                 &std::cell::RefCell::new(None),
                 Some(&tail_only),
+                None,
             )?;
         }
         cache.set_current_seq_len(HISTORY)?;
@@ -3979,6 +3993,7 @@ fn bench_prefill_many_members() -> Result<()> {
                 &generation,
                 &std::cell::RefCell::new(None),
                 Some(&sel),
+                None,
             )?;
             Ok(())
         };
@@ -4085,6 +4100,7 @@ fn bench_prefill_production_shape() -> Result<()> {
                 &generation,
                 &std::cell::RefCell::new(None),
                 Some(s),
+                None,
             )?;
             Ok(())
         };

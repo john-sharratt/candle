@@ -273,6 +273,7 @@ fn prefill(
         &generation,
         &RefCell::new(None),
         None,
+        None,
     )?;
     for (cache, (&offset, &len)) in caches.iter_mut().zip(offsets.iter().zip(q_lens)) {
         cache.set_current_seq_len(offset + len)?;
@@ -446,6 +447,7 @@ fn decode_launch(
         v_new,
         rope,
         false,
+        None,
         None,
     )?;
     let owned = out.to_owned_tensor()?;

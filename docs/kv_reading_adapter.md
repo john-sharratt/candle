@@ -227,15 +227,46 @@ marks no chunk placed. The stored corpus stays what the base model writes, and r
 never orphans it.
 
 **What it costs.** Registers: none in the loop. Memory traffic: a snapshot and a class
-sum's read-modify-write (`d` floats per live row) at each class change, through L2.
-Compute: one extra masked PV per run on a tile two runs share, and the correction —
-`d²` multiply-adds for the shared part and `2·r·d` per class present — once per row in the
-combine. Every attention path that reads placed chunks carries it: paged decode, the
-multi-slot prefill and the chunked prefill (whose carry holds the open run). Decode and
-prefill are measured before and after on the micro harness (`decode_ab profile`, the Qwen4
-scenarios) on every card (§6). The adapter's weights — per KV head and layer `W_x`
-(`d × d`), `A` (`r × d`) and a core `W_c` (`d × r`) per class, BF16, ~13 MB for Qwen4 — are
-device-resident while it is installed.
+sum's read-modify-write (`d` floats per live row) at each class change. Compute: one extra
+masked PV per run on a tile two runs share, and the correction — `d²` multiply-adds for
+the shared part and `2·r·d` per class present — once per row after the attention. Every
+attention path that reads placed chunks carries it: paged decode, the multi-slot prefill
+and the chunked prefill (whose carry holds the open run and the classes summed, in a
+buffer of its own). The class state is double-buffered by tile in shared memory, one
+thread writing the state the next tile reads behind that tile's barriers, and a thread
+keeps its own copy of each row's maxes, so a switch waits on no other thread. The
+correction runs in two launches after the attention (`reading_adapter_correct.cuh`):
+for decode, a block per (row, class) merging the splits and projecting through `A`, then
+a block per (row, 32 output dims); for prefill, whose launch has thousands of rows, the
+same two steps over tiles of 16 rows of one KV head (`reading_adapter_rows.cuh`), each
+weight read once a tile rather than once a row.
+
+Measured on the micro harness (`decode_ab profile`, Qwen4's shape, BF16 arena, RTX 3090
+WhiteWorld, 2026-12-19), a 40-section knowledge base, µs, the base kernels against the
+adapter's with every table zero (its kernels, nothing to correct) and with the sections
+corrected:
+
+| | base | adapter, nothing corrected | adapter, corrected |
+|---|---:|---:|---:|
+| decode b1 | 624 | 655 | 721 |
+| decode b8 | 4477 | 4556 | 4837 |
+| prefill 256 tokens b1 | 23,895 | 13,397 | 18,411 |
+| prefill 256 tokens b8 | 202,416 | 114,882 | 147,066 |
+
+The adapter's prefill instantiation is faster than the base one at the same work: the
+same registers (128) and near the same stack (392 B base, 408 B adapter on sm_86), but
+the base kernel's spills sit in its hot loop — one launch at b1 reads 10.4 GB and writes
+4.8 GB of local memory against 7.9 GB and 1.4 GB for the adapter's, 19.5 ms against
+11.5 ms (Nsight Compute). The fair measure of the adapter is the difference between its
+two columns. The switches cost about a third of a prefill at ~117 class changes a row
+over the knowledge base; an L2 prefetch of a tile's switch lines under its QK made both
+batch sizes ~9% slower and is not used. The correction checks against FP32 on every
+segmented scenario and format (`decode_ab compare-adapter`, with `--prefill-tokens` for
+prefill): cosine 0.99996–0.99999, relative error 3.7e-3 to 9.3e-3.
+
+The adapter's weights — per KV head and layer `W_x` (`d × d`), `A` (`r × d`) and a core
+`W_c` (`d × r`) per class, BF16, ~13 MB for Qwen4 — are device-resident while it is
+installed.
 
 The draft head's attention layer reads base V. It proposes tokens; the main model's
 acceptance decides what is emitted. If acceptance falls on placed content, it gets its own
@@ -633,12 +664,15 @@ repository. With none stored, placed sections read base — the identity.
    held-out share, each unit-tested on exact values. Each tenant's projection beside its
    own code (`zend/src/session/reading_pairs.rs`, `npcd/src/engine/mind/reading.rs`), and
    one binary for both, `motherd/examples/reading_adapter`.
-4. The adapter in the attention kernels (§3.3, §3.4): the per-slot class table, set by the
-   projection for placed sections and never by a seal slot; the run snapshots, the masked
-   PV of a tile two runs share and the per-class sums in paged decode, the multi-slot
-   prefill and the chunked prefill; the correction in the decode combine and in a
-   correction pass after prefill, before the gate; the adapter's weights device-resident
-   while installed. Each existing kernel is changed on the micro harness
+4. The adapter in the attention kernels (§3.3, §3.4). **Built:** the run snapshots, the
+   masked PV of a tile two runs share and the per-class sums in paged decode, the
+   multi-slot prefill and the chunked prefill; the correction after decode (into the
+   combine) and after prefill, before the gate; the launch arguments
+   (`prefill_utils::AdapterLaunch`, taken by `paged_decode_attn`, `paged_decode_attn_q8`
+   and `paged_prefill_batched`); measured in §3.3. **Next:** the per-slot class table,
+   set by the projection for placed sections and never by a seal slot, and the
+   adapter's weights device-resident while installed, passed by the layer's attention.
+   Each existing kernel is changed on the micro harness
    (`candle-examples/examples/decode_ab`, Qwen4 scenarios), its golden extended to the
    per-class sums and its profile measured before and after on every card. Baseline,
    RTX 3090 (WhiteWorld), kernels at `9d31d5f25`, µs: decode b1 2K 82.6, b1 32K 613.1,

@@ -337,6 +337,7 @@ pub(super) fn paged_decode_attention<'w>(
                 rope_interleaved,
                 gate_kernel.as_ref(),
                 qsa,
+                None,
             )?
         } else {
             paged_decode_attn(
@@ -353,6 +354,7 @@ pub(super) fn paged_decode_attention<'w>(
                 rope,
                 rope_interleaved,
                 qsa,
+                None,
             )?
         };
         g_kernel.end();

@@ -4,11 +4,19 @@
 // Holds the `__launch_bounds__` kernel of the `fused_attn` namespace, which
 // runs the softmax warps and the V warps over each 32-token INT8 tile.
 // It is one 85 KB function, so it stays whole.
+//
+// `ADAPT` is the reading adapter's instantiation (reading_adapter.cuh,
+// docs/kv_reading_adapter.md §3.3): each tile's columns carry the class of
+// the chunk row they read, and where the class changes the running sum is
+// snapshotted and the run it closes is added into its class's sum — a tile
+// two runs share is multiplied once per run with the other runs' columns of
+// P masked. A launch without an adapter runs the instantiation without it,
+// whose code is the base kernel's.
 
 // ============================================================================
 // The kernel
 // ============================================================================
-template <typename Q_T, typename T, int HEAD_DIM, bool ROPE_INTERLEAVED>
+template <typename Q_T, typename T, int HEAD_DIM, bool ROPE_INTERLEAVED, bool ADAPT>
 __global__ void __launch_bounds__(TILE_THREADS, TILE_MIN_BLOCKS)
 int8_decode_tile_kernel(
     const Q_T* __restrict__ q,                 // [slots, n_q_head, HD], unrotated
@@ -22,7 +30,8 @@ int8_decode_tile_kernel(
     const RopeRungs rungs,
     float* __restrict__ partial_acc,           // [slot·n_q_head + qh][split][HD]
     float* __restrict__ partial_ml,            // [slot·n_q_head + qh][split][2]
-    QsaSel sel
+    QsaSel sel,
+    AdapterSel ad                              // ADAPT only: the class tables and the class sums
 ) {
     static_assert(HEAD_DIM % 64 == 0 && HEAD_DIM >= 64 && HEAD_DIM <= 256,
                   "int8 tile decode: HEAD_DIM must be a multiple of 64 in [64, 256]");
@@ -130,6 +139,21 @@ int8_decode_tile_kernel(
     // tile's absmax buffer). Written by the V warps before the tile's last
     // barrier, read after it.
     __shared__ int s_v_affine;
+    // ADAPT: the class (1..RA_CLASSES, 0 uncorrected) of each column of the
+    // tile in descriptor buffer b, written where a group's descriptor is
+    // committed; and each row's running max after the tile's softmax
+    // (log2 units), posted by warp 0 beside the rescale factor.
+    __shared__ __align__(4) uint8_t s_ccol[ADAPT ? 2 : 1][ADAPT ? TILE_TOK : 4];
+    __shared__ float s_mnow[ADAPT ? TILE_M_ROWS : 1];
+    // ADAPT: the slot's class table (null: nothing corrected), and the run
+    // state — the open run's class (0: an uncorrected run) and the classes
+    // this split has summed. In shared memory, not registers: the loop carries
+    // nothing for them. Double-buffered by tile: tile n reads buffer n & 1 and
+    // writes the other, so no thread of a tile writes what another of it still
+    // reads.
+    __shared__ const uint8_t* s_ra_tbl;
+    __shared__ int s_ra_run[2];
+    __shared__ uint32_t s_ra_present[2];
 
     int8_t* s_q8 = reinterpret_cast<int8_t*>(s_arena + OFF_Q8);
     int8_t* s_k8 = reinterpret_cast<int8_t*>(s_arena + OFF_K8);
@@ -163,6 +187,10 @@ int8_decode_tile_kernel(
             partial_ml[base * 2] = -1e38f;
             partial_ml[base * 2 + 1] = 0.f;
         }
+        if constexpr (ADAPT) {
+            if (tid < hpg)
+                ad.present[((int64_t)slot_idx * n_q_head + first_q_head + tid) * num_splits + split_idx] = 0u;
+        }
     };
 
     // Three independent loads open the block — the slot header, the row's
@@ -178,6 +206,16 @@ int8_decode_tile_kernel(
     const uint64_t slices_ptr = slot.slices_ptr;
     // The slot's own rung: its table for K and the unit step, its m² for Q.
     const RopeView rope = rope_view(rungs, slot.rope_rung);
+    // ADAPT: the slot's class table, a byte per slice. Every thread writes
+    // the same value before any reads it, so no barrier stands before its
+    // first reader (warp 7's prologue staging).
+    if constexpr (ADAPT) {
+        s_ra_tbl = (const uint8_t*)(uintptr_t)ad.slot_cls[slot_idx];
+        if (tid == 0) {
+            s_ra_run[0] = 0;
+            s_ra_present[0] = 0u;
+        }
+    }
 
     const bool qsa_on = qsa_active(sel) && !qsa_row_dense(sel, slot_idx);
     const int sel_cnt = qsa_on ? (int)sel.cnt[slot_idx] : 0;
@@ -491,6 +529,15 @@ int8_decode_tile_kernel(
     // One descriptor item of a resolved group: (side, palette p).
     auto desc_of = [&](const GroupInfo& g, int side, int p, NextTile& nx) {
         nx.desc = g.desc; nx.rope0 = 0; nx.col0 = 0; nx.ptr = 0; nx.inv = 1.f; nx.fmt = 0;
+        nx.cls = 0u;
+        if constexpr (ADAPT) {
+            // The group's class: the slice's table byte and the quad's row
+            // (corrected chunks are sealed from row 0). Only the item that
+            // commits the group's descriptor carries it.
+            const uint8_t* tbl = s_ra_tbl;
+            if (side == 0 && p == 0 && grp_mask(g.desc) != 0u && tbl != nullptr)
+                nx.cls = (uint32_t)ra_class(tbl[grp_slice(g.desc)], grp_within(g.desc));
+        }
         if (grp_mask(g.desc) != 0u) {
             const uint8_t* hd = get_head_at<HEAD_DIM>(g.src.kvheads, kv_head_idx);
             nx.ptr = side ? kvhead_v_ptr<HEAD_DIM>(hd, p) : kvhead_k_ptr<HEAD_DIM>(hd, p);
@@ -512,6 +559,15 @@ int8_decode_tile_kernel(
             s_tg[buf].rope0[gi] = nx.rope0;
             s_tg[buf].col0[gi] = (int8_t)nx.col0;
             if (gi == 0) s_tg[buf].n_groups = nx.ngroups;
+            if constexpr (ADAPT) {
+                // The group's columns take its class.
+                const uint32_t m = grp_mask(nx.desc);
+                #pragma unroll
+                for (int j = 0; j < GROUP_TOK; ++j) {
+                    const int c = nx.col0 + j;
+                    if (((m >> j) & 1u) && c >= 0 && c < TILE_TOK) s_ccol[buf][c] = (uint8_t)nx.cls;
+                }
+            }
         }
     };
     // The tile's pass count comes from its window's quad count: a sparse
@@ -850,6 +906,66 @@ int8_decode_tile_kernel(
     float m_run[2] = { -INFINITY, -INFINITY };
     float l_run[2] = { 0.f, 0.f };
 
+    // The row of fragment row `row` this thread holds, and where its split's
+    // snapshot and class sums sit.
+    auto ra_row_base = [&](int row) -> int64_t {
+        return ((int64_t)slot_idx * n_q_head + first_q_head + g + row * 8) * num_splits + split_idx;
+    };
+    // This thread's slot among the 32 holding a row (8 warps × 4 lanes): the
+    // copy of the row's maxes it reads and writes alone.
+    const int ra_slot = warp * 4 + (lane & 3);
+    // Close the open run (`run`, 0 for an uncorrected one) into its class's
+    // sum and open one of class `next`, with o_acc scaled to this tile's max
+    // (s_mnow); `run` and `present` are the caller's copies of the run state.
+    // Every thread calls it at the same column of the same tile and touches
+    // only its own dims and its own copies of the maxes, so nothing here waits
+    // on another thread.
+    auto ra_switch = [&](int& run, uint32_t& present, int next) {
+        if (run != 0) {
+            const int c = run - 1;
+            const bool had = ((present >> c) & 1u) != 0u;
+            #pragma unroll
+            for (int row = 0; row < 2; ++row) {
+                if (g + row * 8 >= hpg) continue;
+                const int64_t base = ra_row_base(row);
+                const float m_now = s_mnow[g + row * 8];
+                float* cm = ad.cls_m + (base * RA_CLASSES + c) * RA_SLOTS + ra_slot;
+                const float s_snap = exp2f(ad.snap_m[base * RA_SLOTS + ra_slot] - m_now);
+                const float s_cls = had ? exp2f(*cm - m_now) : 0.f;
+                const float* snap = ad.snap + base * HEAD_DIM;
+                float* acc = ad.acc + (base * RA_CLASSES + c) * HEAD_DIM;
+                #pragma unroll
+                for (int sl8 = 0; sl8 < PV_H; ++sl8) {
+                    const int dim = dim_base + sl8 * 8 + n0;
+                    const float2 sv = *(const float2*)&snap[dim];
+                    const float d0 = o_acc[sl8][row * 2] - sv.x * s_snap;
+                    const float d1 = o_acc[sl8][row * 2 + 1] - sv.y * s_snap;
+                    float2 av = had ? *(const float2*)&acc[dim] : make_float2(0.f, 0.f);
+                    av.x = av.x * s_cls + d0;
+                    av.y = av.y * s_cls + d1;
+                    *(float2*)&acc[dim] = av;
+                }
+                *cm = m_now;
+            }
+            present |= 1u << c;
+        }
+        if (next != 0) {
+            #pragma unroll
+            for (int row = 0; row < 2; ++row) {
+                if (g + row * 8 >= hpg) continue;
+                const int64_t base = ra_row_base(row);
+                float* snap = ad.snap + base * HEAD_DIM;
+                #pragma unroll
+                for (int sl8 = 0; sl8 < PV_H; ++sl8) {
+                    const int dim = dim_base + sl8 * 8 + n0;
+                    *(float2*)&snap[dim] = make_float2(o_acc[sl8][row * 2], o_acc[sl8][row * 2 + 1]);
+                }
+                ad.snap_m[base * RA_SLOTS + ra_slot] = s_mnow[g + row * 8];
+            }
+        }
+        run = next;
+    };
+
     // ==================================================================
     // Tile loop. The outer loop re-runs it per resolved sparse chunk; a
     // dense split is one pass.
@@ -1170,7 +1286,10 @@ int8_decode_tile_kernel(
                 *(uint16_t*)(s_p8 + sw_off<TILE_TOK>(r, c)) = (uint16_t)i8_pack2(p0, p1, 127.f);
                 if ((lane & 3) == 0) {
                     s_lsum[r][ns] = ls;
-                    if (warp == 0) s_alpha[r] = alpha;
+                    if (warp == 0) {
+                        s_alpha[r] = alpha;
+                        if constexpr (ADAPT) s_mnow[r] = m_new;
+                    }
                 }
                 m_run[row] = m_new;
             }
@@ -1449,6 +1568,129 @@ int8_decode_tile_kernel(
         // S·b, and C · Σp is added here.
         const bool v_affine = s_v_affine != 0;
         const int* v_cent = s_vabs + (tile_no & 1) * HEAD_DIM;
+        // ADAPT: the tile's live columns and whether any of them is another
+        // class than the open run's (block-uniform: every thread reads the
+        // same shared descriptors). A tile wholly of the open run's class is
+        // the base PV below.
+        bool ra_slow = false;
+        uint32_t ra_live = 0u;
+        const int ra_b = tile_no & 1;   // the run state's buffer this tile reads
+        if constexpr (ADAPT) {
+            ra_live = s_colmask;
+            #pragma unroll
+            for (int gi = 0; gi < TILE_SLOTS; ++gi)
+                ra_live |= grp_cols(grp_mask(tg.desc[gi]), (int)tg.col0[gi]);
+            // Four columns a word: each live column's byte against the run's.
+            const uint32_t rep = (uint32_t)s_ra_run[ra_b] * 0x01010101u;
+            const uint32_t* cw = reinterpret_cast<const uint32_t*>(s_ccol[cur]);
+            uint32_t diff = 0u;
+            #pragma unroll
+            for (int w = 0; w < TILE_TOK / 4; ++w) {
+                const uint32_t nib = (ra_live >> (4 * w)) & 15u;
+                const uint32_t m = ((nib & 1u) ? 0xffu : 0u) | ((nib & 2u) ? 0xff00u : 0u)
+                                 | ((nib & 4u) ? 0xff0000u : 0u) | ((nib & 8u) ? 0xff000000u : 0u);
+                diff |= (cw[w] ^ rep) & m;
+            }
+            ra_slow = diff != 0u;
+            // A tile of the open run's class carries the state on unchanged.
+            if (!ra_slow && tid == 0) {
+                s_ra_run[ra_b ^ 1] = s_ra_run[ra_b];
+                s_ra_present[ra_b ^ 1] = s_ra_present[ra_b];
+            }
+        }
+        if (ADAPT && ra_slow) {
+            // Each run of one class across the tile's columns, in column
+            // order: the running sum scaled to this tile's max first, the
+            // run switched where the class changes, and P masked to the
+            // run's columns for its PV.
+            #pragma unroll
+            for (int sl8 = 0; sl8 < PV_H; ++sl8) {
+                o_acc[sl8][0] *= alpha[0];
+                o_acc[sl8][1] *= alpha[0];
+                o_acc[sl8][2] *= alpha[1];
+                o_acc[sl8][3] *= alpha[1];
+            }
+            // Column k of the A fragment: registers 0/1 hold columns
+            // 4·(lane&3)+j, registers 2/3 the same plus 16 (rows g, g+8).
+            const int kq = (lane & 3) * 4;
+            // The tile's quantised row sums of P, for a read-through tile's
+            // centroid term: each run takes Σp in proportion to its share.
+            int q_all[2] = { 0, 0 };
+            if (v_affine) {
+                q_all[0] = __dp4a((int)pa[0], 0x01010101, __dp4a((int)pa[2], 0x01010101, 0));
+                q_all[1] = __dp4a((int)pa[1], 0x01010101, __dp4a((int)pa[3], 0x01010101, 0));
+                #pragma unroll
+                for (int row = 0; row < 2; ++row) {
+                    q_all[row] += __shfl_xor_sync(0xffffffffu, q_all[row], 1);
+                    q_all[row] += __shfl_xor_sync(0xffffffffu, q_all[row], 2);
+                }
+            }
+            int run = s_ra_run[ra_b];
+            uint32_t present = s_ra_present[ra_b];
+            uint32_t rest = ra_live;
+            while (rest != 0u) {
+                const int c0 = __ffs(rest) - 1;
+                const int cls = (int)s_ccol[cur][c0];
+                uint32_t seg = 0u;
+                for (int c = c0; c < TILE_TOK; ++c) {
+                    if (!((rest >> c) & 1u)) continue;
+                    if ((int)s_ccol[cur][c] != cls) break;
+                    seg |= 1u << c;
+                }
+                rest &= ~seg;
+                if (cls != run) ra_switch(run, present, cls);
+                uint32_t lo = 0u, hi = 0u;
+                #pragma unroll
+                for (int j = 0; j < 4; ++j) {
+                    if ((seg >> (kq + j)) & 1u) lo |= 0xffu << (8 * j);
+                    if ((seg >> (16 + kq + j)) & 1u) hi |= 0xffu << (8 * j);
+                }
+                const uint32_t pm[4] = { pa[0] & lo, pa[1] & lo, pa[2] & hi, pa[3] & hi };
+                float ps[2] = { 0.f, 0.f };
+                if (v_affine) {
+                    int q_seg[2];
+                    q_seg[0] = __dp4a((int)pm[0], 0x01010101, __dp4a((int)pm[2], 0x01010101, 0));
+                    q_seg[1] = __dp4a((int)pm[1], 0x01010101, __dp4a((int)pm[3], 0x01010101, 0));
+                    #pragma unroll
+                    for (int row = 0; row < 2; ++row) {
+                        q_seg[row] += __shfl_xor_sync(0xffffffffu, q_seg[row], 1);
+                        q_seg[row] += __shfl_xor_sync(0xffffffffu, q_seg[row], 2);
+                        ps[row] = q_all[row] > 0 ? psum[row] * ((float)q_seg[row] / (float)q_all[row]) : 0.f;
+                    }
+                }
+                #pragma unroll
+                for (int sl8 = 0; sl8 < PV_H; ++sl8) {
+                    const int dim = dim_base + sl8 * 8;
+                    uint32_t vb[2];
+                    ldmatrix_x2_b16(vb, sw_b_frag_addr<TILE_TOK>(s_v8t, dim, 0, lane));
+                    const float vs0 = __half2float(s_v_scale[dim + n0]) * (1.f / 127.f);
+                    const float vs1 = __half2float(s_v_scale[dim + n0 + 1]) * (1.f / 127.f);
+                    int32_t c_i[4] = { 0, 0, 0, 0 };
+                    int32_t d_i[4];
+                    mma_int8_m16n8k32(d_i, pm, vb, c_i);
+                    float t0 = (float)d_i[0] * vs0, t1 = (float)d_i[1] * vs1;
+                    float t2 = (float)d_i[2] * vs0, t3 = (float)d_i[3] * vs1;
+                    if (v_affine) {
+                        const float k0 = __int_as_float(v_cent[dim + n0]);
+                        const float k1 = __int_as_float(v_cent[dim + n0 + 1]);
+                        t0 += k0 * ps[0];
+                        t1 += k1 * ps[0];
+                        t2 += k0 * ps[1];
+                        t3 += k1 * ps[1];
+                    }
+                    o_acc[sl8][0] += t0;
+                    o_acc[sl8][1] += t1;
+                    o_acc[sl8][2] += t2;
+                    o_acc[sl8][3] += t3;
+                }
+            }
+            // Every thread holds the same run state; one writes it to the
+            // buffer the next tile reads, behind that tile's barriers.
+            if (tid == 0) {
+                s_ra_run[ra_b ^ 1] = run;
+                s_ra_present[ra_b ^ 1] = present;
+            }
+        } else {
         #pragma unroll
         for (int sl8 = 0; sl8 < PV_H; ++sl8) {
             const int dim = dim_base + sl8 * 8;
@@ -1474,6 +1716,7 @@ int8_decode_tile_kernel(
             o_acc[sl8][2] = o_acc[sl8][2] * alpha[1] + t2;
             o_acc[sl8][3] = o_acc[sl8][3] * alpha[1] + t3;
         }
+        }
     }
     if (!qsa_on || chunk_lo >= e_hi) break;
     // Next sparse chunk: warp 7 resolves it and stages its tile 0, exposed;
@@ -1497,10 +1740,24 @@ int8_decode_tile_kernel(
     __syncthreads();
     n_tiles = s_n_tiles;
     }
+    // ADAPT: the split's last run closes at its last tile's max. The last
+    // tile's PV wrote the run state with no barrier behind it (the dense walk
+    // leaves the loop straight from the PV), so one publishes it here.
+    uint32_t ra_present = 0u;
+    if constexpr (ADAPT) {
+        __syncthreads();
+        int run = s_ra_run[tile_no & 1];
+        ra_present = s_ra_present[tile_no & 1];
+        if (run != 0) ra_switch(run, ra_present, 0);
+    }
     // No tile carried a live token (every selected cell fell outside the
     // slot, or the dense range was all sealed holes): this split is null.
     // Every warp reads the same row sums, so the test is block-uniform.
     if (l_run[0] == 0.f) { emit_null(); return; }
+    if constexpr (ADAPT) {
+        if (tid < hpg)
+            ad.present[((int64_t)slot_idx * n_q_head + first_q_head + tid) * num_splits + split_idx] = ra_present;
+    }
 
     // ------------------------------------------------------------------
     // Epilogue: this split's un-normalised (ΣpV, m, l) per live row. The

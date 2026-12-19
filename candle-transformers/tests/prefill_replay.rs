@@ -239,6 +239,7 @@ fn prefill_replay_runs_and_benchmarks() -> Result<()> {
             &generation,
             &RefCell::new(None),
             None,
+            None,
         )
     };
 

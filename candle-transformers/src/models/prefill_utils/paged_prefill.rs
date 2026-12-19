@@ -43,6 +43,7 @@ pub(super) fn paged_prefill_batched_impl<'w>(
     generation: &Generation,
     shared_pm: &std::cell::RefCell<Option<SharedPm>>,
     qsa: Option<&QsaSelection>,
+    adapter: Option<&AdapterLaunch>,
     bounds: PrefillLaunchBounds,
 ) -> Result<LiveTensor<'w>> {
     // Ragged/varlen prefill. q/k/v arrive FLAT-packed:
@@ -282,6 +283,7 @@ pub(super) fn paged_prefill_batched_impl<'w>(
         max_add,
         PrefillLaunchCut::new(q_lens, offsets, n_head, n_kv_head, head_dim, bounds),
         qsa,
+        adapter,
     )?;
     g_kernel.end();
     pipeline_record("prefill:launch", t_launch);
@@ -312,7 +314,9 @@ pub(super) fn paged_prefill_batched_impl<'w>(
 /// Public wrapper: full-context prefill through the INT8 prefix-attention
 /// kernel — GQA-packed M,
 /// slice-aligned tiles, int8 m16n8k32 QK/PV computed directly over the
-/// quantized arena.
+/// quantized arena. `adapter` is the reading adapter the launch applies, one
+/// class table per sequence (`docs/kv_reading_adapter.md` §3.3); none runs the
+/// base kernels.
 #[cfg(feature = "cuda")]
 #[allow(clippy::too_many_arguments)]
 pub fn paged_prefill_batched<'w>(
@@ -333,6 +337,7 @@ pub fn paged_prefill_batched<'w>(
     generation: &Generation,
     shared_pm: &std::cell::RefCell<Option<SharedPm>>,
     qsa: Option<&QsaSelection>,
+    adapter: Option<&AdapterLaunch>,
 ) -> Result<LiveTensor<'w>> {
     paged_prefill_batched_impl(
         wave,
@@ -352,6 +357,7 @@ pub fn paged_prefill_batched<'w>(
         generation,
         shared_pm,
         qsa,
+        adapter,
         PrefillLaunchBounds::PRODUCTION,
     )
 }
@@ -380,6 +386,7 @@ pub fn paged_prefill_batched_bounded<'w>(
     generation: &Generation,
     shared_pm: &std::cell::RefCell<Option<SharedPm>>,
     qsa: Option<&QsaSelection>,
+    adapter: Option<&AdapterLaunch>,
     bounds: PrefillLaunchBounds,
 ) -> Result<LiveTensor<'w>> {
     paged_prefill_batched_impl(
@@ -400,6 +407,7 @@ pub fn paged_prefill_batched_bounded<'w>(
         generation,
         shared_pm,
         qsa,
+        adapter,
         bounds,
     )
 }
@@ -427,15 +435,23 @@ pub fn paged_prefill_batched(
     _generation: &Generation,
     _shared_pm: &std::cell::RefCell<Option<SharedPm>>,
     qsa: Option<&QsaSelection>,
+    adapter: Option<&AdapterLaunch>,
 ) -> Result<Tensor> {
     // CPU fallback: per-sequence standard attention. The paged CUDA kernel is
     // the production path; this exists only for non-chunked CPU caches. It
     // reads the whole prefix, so a block-sparse selection is refused rather
-    // than silently answered densely.
+    // than silently answered densely, and so is a reading adapter, whose
+    // correction only the kernels apply.
     if qsa.is_some() {
         candle::bail!(
             "QSA selection on the CPU prefill fallback: it reads the whole causal \
              prefix and cannot honour a block-sparse selection"
+        );
+    }
+    if adapter.is_some() {
+        candle::bail!(
+            "a reading adapter on the CPU prefill fallback: only the paged kernels \
+             apply its correction"
         );
     }
     // Q/K/V arrive FLAT-packed [total_q, n_*head, head_dim] in cu_seqlens order;

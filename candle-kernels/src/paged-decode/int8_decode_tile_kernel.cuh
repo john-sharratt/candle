@@ -112,6 +112,7 @@
 #include "../convert/int8_elem.cuh"
 #include "../mma/mma_wrappers.cuh"
 #include "../qsa_select.cuh"
+#include "../reading_adapter.cuh"
 #include "slot_types.cuh"
 #include "decode_helpers.cuh"
 

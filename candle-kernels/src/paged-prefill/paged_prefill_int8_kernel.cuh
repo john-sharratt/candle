@@ -116,6 +116,12 @@
 #include "../qsa_select.cuh"
 #include "qsa_walk.cuh"
 #include "rope_hoist.cuh"
+// The reading adapter: the class tables and sums, the correction, the scratch.
+#include "../reading_adapter.cuh"
+#include "../reading_adapter_correct.cuh"
+#include "../reading_adapter_pool.cuh"
+#include "../reading_adapter_rows.cuh"
+#include <type_traits>
 
 namespace prefill_int8 {
 

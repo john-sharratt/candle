@@ -18,6 +18,7 @@
 //!   cargo run --release --features cuda --example decode_ab -- profile \
 //!       --scenarios gqa4_ctx2048_b16 --formats rq-uni-q0_v-L0,rq-uni-q0_x-L0
 
+mod adapter;
 mod fixture;
 mod formats;
 mod metrics;
@@ -101,6 +102,23 @@ enum Cmd {
         #[arg(long, default_value_t = 64)]
         prefill_tokens: usize,
     },
+    /// Check the reading adapter's decode (`docs/kv_reading_adapter.md`
+    /// §3.3) on segmented scenarios: the same decode with the adapter and
+    /// without it, their difference against the FP32 reference correction of
+    /// the stored context's per-class sums (gated), and the adapted output
+    /// against FP32 attention plus that correction (reported). With
+    /// `--prefill-tokens` the same of a prefill step of that many fresh tokens
+    /// per slot.
+    CompareAdapter {
+        /// Pass gate: min cosine of the kernel's correction against the
+        /// reference correction.
+        #[arg(long, default_value_t = 0.999)]
+        cosine_tol: f32,
+        /// Check a prefill step of this many fresh tokens per slot instead of
+        /// a decode step.
+        #[arg(long)]
+        prefill_tokens: Option<usize>,
+    },
     /// Benchmark per-call INT8 kernel time across the matrix.
     Bench {
         /// Timed iterations per (scenario, format).
@@ -127,6 +145,14 @@ enum Cmd {
         /// Untimed warmup iterations of each timed stage.
         #[arg(long, default_value_t = 5)]
         warmup: usize,
+        /// Decode and prefill with the reading adapter of each scenario's
+        /// sections (segmented scenarios only).
+        #[arg(long)]
+        adapter: bool,
+        /// Decode and prefill with an adapter whose class tables are all
+        /// zero: the adapter's kernels with nothing to correct.
+        #[arg(long)]
+        adapter_empty: bool,
     },
     /// Comprehensive ground-truth regression suite: run the golden gate across
     /// the full quant × shape matrix in one pass. Defaults to a codec sweep
@@ -215,6 +241,8 @@ fn main() -> Result<()> {
             prefill_iters,
             prefill_tokens,
             warmup,
+            adapter,
+            adapter_empty,
         } => run_profile(
             &scenarios,
             &fmts,
@@ -223,7 +251,20 @@ fn main() -> Result<()> {
                 prefill: *prefill_iters,
                 prefill_tokens: *prefill_tokens,
                 warmup: *warmup,
+                adapter: *adapter,
+                adapter_empty: *adapter_empty,
             },
+            &device,
+            &stager,
+        )?,
+        Cmd::CompareAdapter {
+            cosine_tol,
+            prefill_tokens,
+        } => run_golden_adapter(
+            &scenarios,
+            &fmts,
+            *cosine_tol,
+            prefill_tokens.map_or(Stage::Decode, Stage::Prefill),
             &device,
             &stager,
         )?,
@@ -473,6 +514,137 @@ struct StageIters {
     prefill: usize,
     prefill_tokens: usize,
     warmup: usize,
+    /// Decode and prefill with the reading adapter attached.
+    adapter: bool,
+    /// Decode and prefill with an adapter that corrects nothing attached: the
+    /// cost of the adapter's kernels themselves.
+    adapter_empty: bool,
+}
+
+/// The reading adapter's gate: per cell, two fresh identity-RoPE fixtures of
+/// the same scenario take one step of `stage`, one with the adapter; their
+/// difference is the kernel's correction, held to the FP32 correction of the
+/// stored context's per-class sums.
+fn run_golden_adapter(
+    scenarios: &[Scenario],
+    fmts: &[ArenaFmt],
+    cosine_tol: f32,
+    stage: Stage,
+    device: &Device,
+    stager: &PinnedStager,
+) -> Result<String> {
+    let mut out = format!(
+        "# decode_ab adapter ({}) — the kernel's correction against FP32\n\n\
+         | scenario | format | correction cos | correction rel err | adapted vs FP32 cos | gate |\n\
+         |---|---|---|---|---|---|\n",
+        stage.name()
+    );
+    let mut any_fail = false;
+    for sc in scenarios.iter().filter(|s| !s.segments.is_empty()) {
+        for &fmt in fmts {
+            eprint!("adapter {:<24} {:<14} ... ", sc.name, fmt.label());
+            let cell = || -> candle::Result<(f32, f32, f32)> {
+                let walk = match stage {
+                    Stage::Decode => 1,
+                    Stage::Prefill(n) => n,
+                };
+                let mut with = Fixture::build(sc, fmt, Rope::Identity, device, stager)?;
+                with.attach_adapter(false, walk, device)?;
+                let stored: Vec<(Vec<f32>, Vec<f32>)> = (0..sc.num_slots)
+                    .map(|s| with.stored_context(s))
+                    .collect::<candle::Result<_>>()?;
+                let mut base = Fixture::build(sc, fmt, Rope::Identity, device, stager)?;
+                let (adapted, plain) = match stage {
+                    Stage::Decode => (
+                        with.decode(device, stager)?.0,
+                        base.decode(device, stager)?.0,
+                    ),
+                    Stage::Prefill(n) => (
+                        with.prefill_step(n, device, stager)?.0,
+                        base.prefill_step(n, device, stager)?.0,
+                    ),
+                };
+                let flat = |t: &candle::Tensor| -> candle::Result<Vec<f32>> {
+                    t.to_dtype(DType::F32)?.flatten_all()?.to_vec1::<f32>()
+                };
+                let (a, b) = (flat(&adapted)?, flat(&plain)?);
+                let adapter = with.adapter().expect("attached");
+                let ctx = |s: usize| Ok(stored[s].clone());
+                let reference = match stage {
+                    Stage::Decode => fixture::golden_correction(sc, device, adapter, ctx)?,
+                    Stage::Prefill(n) => {
+                        fixture::golden_prefill_correction(sc, n, device, adapter, ctx)?
+                    }
+                };
+                let kernel: Vec<f32> = a.iter().zip(&b).map(|(x, y)| x - y).collect();
+                let dot: f64 = kernel
+                    .iter()
+                    .zip(&reference)
+                    .map(|(x, y)| f64::from(x * y))
+                    .sum();
+                let nk: f64 = kernel.iter().map(|x| f64::from(x * x)).sum::<f64>().sqrt();
+                let nr: f64 = reference
+                    .iter()
+                    .map(|x| f64::from(x * x))
+                    .sum::<f64>()
+                    .sqrt();
+                let err: f64 = kernel
+                    .iter()
+                    .zip(&reference)
+                    .map(|(x, y)| f64::from((x - y) * (x - y)))
+                    .sum::<f64>()
+                    .sqrt();
+                let gold = match stage {
+                    Stage::Decode => fixture::golden_decode(sc, device, ctx)?,
+                    Stage::Prefill(n) => fixture::golden_prefill(sc, n, device, ctx)?,
+                };
+                let gold: Vec<f32> = flat(&gold)?
+                    .iter()
+                    .zip(&reference)
+                    .map(|(g, c)| g + c)
+                    .collect();
+                let gold = candle::Tensor::from_vec(gold, adapted.shape(), device)?;
+                let full = Metrics::compute(&gold, &adapted, sc.n_q_head, sc.head_dim)?;
+                Ok((
+                    (dot / (nk * nr).max(1e-30)) as f32,
+                    (err / nr.max(1e-30)) as f32,
+                    full.cosine,
+                ))
+            };
+            match cell() {
+                Ok((cos, rel, full)) => {
+                    let pass = cos >= cosine_tol;
+                    any_fail |= !pass;
+                    eprintln!(
+                        "{} correction_cos={cos:.6} rel_err={rel:.2e} adapted_cos={full:.6}",
+                        if pass { "pass" } else { "FAIL" }
+                    );
+                    out.push_str(&format!(
+                        "| {} | {} | {cos:.6} | {rel:.2e} | {full:.6} | {} |\n",
+                        sc.name,
+                        fmt.label(),
+                        if pass { "pass" } else { "FAIL" }
+                    ));
+                }
+                Err(e) => {
+                    let msg = short_err(&e);
+                    eprintln!("skip ({msg})");
+                    out.push_str(&format!(
+                        "| {} | {} | skip: {msg} | | | |\n",
+                        sc.name,
+                        fmt.label()
+                    ));
+                    if is_context_fatal(&msg) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if any_fail {
+        eprintln!("note: one or more adapter cells FAILED");
+    }
+    Ok(out)
 }
 
 /// The stage profile: per cell, build a real-RoPE fixture (the seal is timed
@@ -509,6 +681,11 @@ fn run_profile(
             eprint!("profile {:<24} {:<14} ... ", sc.name, fmt.label());
             let run = || -> candle::Result<ProfileRow> {
                 let mut fix = Fixture::build(sc, fmt, Rope::Real, device, stager)?;
+                if it.adapter || it.adapter_empty {
+                    let walk = 2 * (it.warmup + it.decode.max(1))
+                        + (it.warmup + it.prefill.max(1)) * it.prefill_tokens;
+                    fix.attach_adapter(it.adapter_empty, walk, device)?;
+                }
                 for _ in 0..it.warmup {
                     fix.decode(device, stager)?;
                 }

@@ -79,6 +79,7 @@ pub(super) mod tests {
             generation,
             &std::cell::RefCell::new(None),
             None,
+            None,
         )?;
         // Flat [total_q, n_head, head_dim] -> per-seq [1, n_head, seq_len, head_dim].
         let mut per_seq = Vec::with_capacity(b_sz);

@@ -9,9 +9,41 @@
 //! slot. A null `sel_entries` is a full causal read, which is what every other
 //! model passes.
 
+//!
+//! # The reading adapter's arguments
+//!
+//! The BF16 entry points end with `ra_slot_cls` and `ra_w`
+//! (`candle-kernels/src/reading_adapter.cuh`, `docs/kv_reading_adapter.md`
+//! §3.3): one device pointer per slot to that slot's class table (a byte per
+//! slice, a null entry for a slot with none) and the layer's adapter weights.
+//! A null `ra_slot_cls` or a null `ra_w.w_x` is no adapter: the base kernels.
+
 use core::ffi::c_void;
 
 use crate::rope::RopeRungsFfi;
+
+/// One KV layer's reading-adapter weights as the kernels read them
+/// (`AdapterWeights` in `reading_adapter.cuh`): BF16, per KV head back to
+/// back, `w_x` `[head_dim][head_dim]`, `a` `[rank][head_dim]` and `w_core`
+/// `[classes][rank][head_dim]`. A null `w_x` is no adapter.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct AdapterWeightsFfi {
+    pub w_x: *const c_void,
+    pub a: *const c_void,
+    pub w_core: *const c_void,
+    pub rank: i32,
+}
+
+impl AdapterWeightsFfi {
+    /// No adapter.
+    pub const NONE: Self = Self {
+        w_x: core::ptr::null(),
+        a: core::ptr::null(),
+        w_core: core::ptr::null(),
+        rank: 0,
+    };
+}
 
 /// The allocator every launcher's grow-only scratch is taken from: `bytes` of
 /// device memory on device `device`, held until released, or null when none can
@@ -67,6 +99,8 @@ extern "C" {
         sel_page_win: *const u32,
         sel_stride: i32,
         sel_ratio: i32,
+        ra_slot_cls: *const u64,
+        ra_w: AdapterWeightsFfi,
     ) -> i32;
 
     /// See [`run_paged_decode_fp16`] for the return-code contract.
@@ -90,6 +124,8 @@ extern "C" {
         sel_page_win: *const u32,
         sel_stride: i32,
         sel_ratio: i32,
+        ra_slot_cls: *const u64,
+        ra_w: AdapterWeightsFfi,
     ) -> i32;
 
     /// B2: decode with fused q8a128 context output (head_dim 128 or 256). Writes the per-head
@@ -123,6 +159,8 @@ extern "C" {
         sel_page_win: *const u32,
         sel_stride: i32,
         sel_ratio: i32,
+        ra_slot_cls: *const u64,
+        ra_w: AdapterWeightsFfi,
     ) -> i32;
 
     /// B2 bf16 sibling of [`run_paged_decode_fp16_q8`] (`gate` is bf16).
@@ -148,6 +186,8 @@ extern "C" {
         sel_page_win: *const u32,
         sel_stride: i32,
         sel_ratio: i32,
+        ra_slot_cls: *const u64,
+        ra_w: AdapterWeightsFfi,
     ) -> i32;
 
     /// Regression-test entry for the int8 m16n8k32 MMA fragment loaders.

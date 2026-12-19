@@ -3,6 +3,7 @@
 #include <cuda_runtime.h>
 #include "../arena_table.cuh" // ArenaFormat dtype codes
 #include "../rope/rope_table.cuh" // RopeRungs
+#include "../reading_adapter.cuh"  // AdapterWeights
 
 // ============================================================================
 // INT8 Prefix-Attention Prefill API — Unified Dispatcher
@@ -18,7 +19,8 @@ extern "C" void run_paged_prefill_int8_fp16(
     float, const RopeRungs, int32_t, cudaStream_t,
     const uint32_t*, const uint32_t*, const uint2*, const uint2*, int32_t, int32_t,
     uint8_t*, int64_t, int64_t, int32_t, int32_t,
-    const uint32_t*, int32_t, int32_t, int32_t, float*, uint32_t*);
+    const uint32_t*, int32_t, int32_t, int32_t, float*, uint32_t*,
+    const uint64_t*, AdapterWeights);
 
 extern "C" void run_paged_prefill_int8_bf16(
     const void*, const void*, const void*, const uint8_t*,
@@ -27,7 +29,8 @@ extern "C" void run_paged_prefill_int8_bf16(
     float, const RopeRungs, int32_t, cudaStream_t,
     const uint32_t*, const uint32_t*, const uint2*, const uint2*, int32_t, int32_t,
     uint8_t*, int64_t, int64_t, int32_t, int32_t,
-    const uint32_t*, int32_t, int32_t, int32_t, float*, uint32_t*);
+    const uint32_t*, int32_t, int32_t, int32_t, float*, uint32_t*,
+    const uint64_t*, AdapterWeights);
 
 extern "C" void run_paged_prefill_kv_stage_fp16(
     const void*, const void*, const uint8_t*,
@@ -77,7 +80,9 @@ extern "C" void run_paged_prefill_int8(
     int32_t group_blocks,
     int32_t chunk_positions,
     float* carry,
-    uint32_t* resume
+    uint32_t* resume,
+    const uint64_t* ra_slot_cls,
+    AdapterWeights ra_w
 ) {
     cudaStream_t stream = (cudaStream_t)stream_ptr;
     switch (q_dtype) {
@@ -89,7 +94,8 @@ extern "C" void run_paged_prefill_int8(
                 rope_interleaved, stream, sel_entries, sel_cnt, sel_pages, sel_page_win,
                 sel_stride, sel_ratio,
                 stage_buf, stage_bytes, stage_positions, stage_min_q_len, stage_max_kv,
-                group_chunks, n_groups, group_blocks, chunk_positions, carry, resume);
+                group_chunks, n_groups, group_blocks, chunk_positions, carry, resume,
+                ra_slot_cls, ra_w);
             break;
         case ArenaFormat::BF16:
             run_paged_prefill_int8_bf16(
@@ -99,7 +105,8 @@ extern "C" void run_paged_prefill_int8(
                 rope_interleaved, stream, sel_entries, sel_cnt, sel_pages, sel_page_win,
                 sel_stride, sel_ratio,
                 stage_buf, stage_bytes, stage_positions, stage_min_q_len, stage_max_kv,
-                group_chunks, n_groups, group_blocks, chunk_positions, carry, resume);
+                group_chunks, n_groups, group_blocks, chunk_positions, carry, resume,
+                ra_slot_cls, ra_w);
             break;
         default:
             fprintf(stderr, "run_paged_prefill_int8: unsupported q_dtype %d\n", q_dtype);

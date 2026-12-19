@@ -2,6 +2,7 @@
 
 use core::ffi::c_void;
 
+use crate::paged_decode::AdapterWeightsFfi;
 use crate::rope::RopeRungsFfi;
 
 extern "C" {
@@ -61,6 +62,12 @@ extern "C" {
         chunk_positions: i32,
         carry: *mut f32,
         resume: *mut u32,
+        // The reading adapter (`src/reading_adapter.cuh`): one device pointer
+        // per sequence to its class table (null entries for none) and the
+        // layer's weights; a null `ra_slot_cls` or `ra_w.w_x` is no adapter.
+        // Its correction is added to `o_ptr` before the caller's gate.
+        ra_slot_cls: *const u64,
+        ra_w: AdapterWeightsFfi,
     );
 
     /// The pre-staging pass of [`run_paged_prefill_int8`] alone, into

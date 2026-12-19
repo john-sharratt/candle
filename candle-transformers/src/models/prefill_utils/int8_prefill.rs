@@ -42,6 +42,9 @@ pub(super) struct PagedPrefillInt8<'k> {
     /// QSA: the block-sparse selection this layer reads through, one row per
     /// packed query (`cu_seqlens_q[b] + token`). `None` is a full causal read.
     pub(super) qsa: Option<QsaSelection>,
+    /// The reading adapter this launch applies, one class table per sequence;
+    /// none runs the base kernels.
+    pub(super) adapter: Option<AdapterLaunch>,
 }
 
 #[cfg(feature = "cuda")]
@@ -193,6 +196,7 @@ impl<'k> PagedPrefillInt8<'k> {
             let headers_ptr = self.headers_ptr as *const u8;
 
             let raw_stream = stream.cu_stream() as *mut core::ffi::c_void;
+            let (ra_cls, ra_w) = adapter_args(self.adapter.as_ref());
             candle::set_kernel_breadcrumb("run_paged_prefill_int8", file!(), line!());
             QsaSelection::with_kernel_args(
                 self.qsa.as_ref(),
@@ -256,6 +260,8 @@ impl<'k> PagedPrefillInt8<'k> {
                         layout.chunk_positions as i32,
                         carry_ptr as *mut f32,
                         resume_ptr as *mut u32,
+                        ra_cls,
+                        ra_w,
                     )
                 },
             )?;
@@ -351,6 +357,8 @@ pub(crate) fn paged_decode_q8_head_dim(head_dim: usize) -> bool {
 /// same persistent slot-payload representation as decode.
 /// `compute_dtype` is the pre-resolved F16 or BF16 dtype for Q/K/V (derived from arena formats).
 /// `cut` is how the launch is cut and what it carves ([`PrefillLaunchCut`]).
+/// `adapter` is the reading adapter the launch applies
+/// (`docs/kv_reading_adapter.md` §3.3); none runs the base kernels.
 pub(super) fn paged_prefill_attn_varlen_chunks<'w>(
     wave: Option<&'w WaveGeneration>,
     q: &LiveTensor<'_>,
@@ -370,6 +378,7 @@ pub(super) fn paged_prefill_attn_varlen_chunks<'w>(
     max_q_len: usize,
     cut: PrefillLaunchCut,
     qsa: Option<&QsaSelection>,
+    adapter: Option<&AdapterLaunch>,
 ) -> Result<LiveTensor<'w>> {
     // The kernel handles both RoPE pairings (half-split in-thread; interleaved
     // via a lane^1 partner shuffle — see `i8_apply_rope`).
@@ -439,6 +448,7 @@ pub(super) fn paged_prefill_attn_varlen_chunks<'w>(
                 s.rows()
             ),
         },
+        adapter: adapter.copied(),
     };
     with_q_storage(&q, |s, l| op.run(s, l, wave))
 }

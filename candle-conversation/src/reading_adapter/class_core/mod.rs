@@ -2,8 +2,7 @@
 //! of the reading adapter the lab chose, fitted from statistics summed in one
 //! pass.
 //!
-//! - `class`: a corrected token's class, and the class the slot's chunk
-//!   table carries for it.
+//! - `class`: a corrected token's class from its place in the fit's rows.
 //! - `stats`: one KV head's sufficient statistics per class.
 //! - `assemble`: the class core's normal equations from those statistics,
 //!   under a projection `A`.
@@ -16,6 +15,6 @@ pub mod solve;
 pub mod stats;
 
 pub use assemble::Layout;
-pub use class::{class_of, slot_class, CLASSES};
+pub use class::{class_of, slice_byte, CLASSES};
 pub use solve::{columns, solve_head, weighed_share, HeadCore};
 pub use stats::ClassStats;

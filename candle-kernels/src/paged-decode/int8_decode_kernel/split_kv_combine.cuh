@@ -30,7 +30,13 @@
 // kernel is already the launch that does, so a separate commit launch would
 // be one more fixed cost per step.
 // -----------------------------------------------------------------------------
-template <typename O, int HEAD_DIM>
+//
+// `ADAPT` (docs/kv_reading_adapter.md §3.3): the row's reading-adapter
+// correction (`adapter_combine.cuh`, `AdapterSel::corr`) is added to the row
+// before the emit — before the gate, as the adapter acts on what attention
+// read.
+// -----------------------------------------------------------------------------
+template <typename O, int HEAD_DIM, bool ADAPT>
 __global__ void int8_decode_combine_kernel(
     O* __restrict__ out,
     const float* __restrict__ partial_acc,   // [row][split][HEAD_DIM]
@@ -49,7 +55,8 @@ __global__ void int8_decode_combine_kernel(
                                              // for the gate and the commit
     const uint8_t* __restrict__ commit_headers,  // non-null → commit each slot's write-slice
                                                  // length (slot headers of the decode launch)
-    int n_kv_head
+    int n_kv_head,
+    AdapterSel ad                                // ADAPT only: the rows' corrections
 ) {
     static_assert(HEAD_DIM % WARP_SIZE == 0, "combine block is HEAD_DIM threads, whole warps");
     constexpr int WARPS = HEAD_DIM / WARP_SIZE;
@@ -143,6 +150,7 @@ __global__ void int8_decode_combine_kernel(
     }
     float inv = __fdividef(1.f, fmaxf(L, 1e-10f));
     float val = acc * inv;
+    if constexpr (ADAPT) val += ad.corr[(int64_t)row * HEAD_DIM + d];
 
     // The emit — the plain O store, or B2's fused q8a128 context with the
     // optional output gate — is `int8_decode_emit_row`, shared with the tile

@@ -246,6 +246,7 @@ pub(super) fn forward_attn_batched_multi<'w, L: BatchedAttentionLayer>(
             generation,
             shared_pm,
             qsa,
+            None,
         )?,
     };
 

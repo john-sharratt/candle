@@ -115,7 +115,11 @@ inline void launch_paged_prefill_int8(
     int32_t group_blocks,
     int32_t chunk_positions,
     float* carry,
-    uint2* resume
+    uint2* resume,
+    // The reading adapter (docs/kv_reading_adapter.md §3.3): the sequences'
+    // class tables and this layer's weights; none runs the base kernels.
+    AdapterSel ad,
+    AdapterWeights aw
 ) {
     // The tile packs 32 / ratio selection blocks, so the ratio must divide
     // the tile. A selection built at any other ratio is a host bug, not a
@@ -203,6 +207,21 @@ inline void launch_paged_prefill_int8(
 
     dim3 block(I8_THREADS, 1, 1);
 
+    // The adapter's instantiation runs only with a class table and a layer's
+    // weights both bound, a core no wider than a warp, and the scratch its
+    // class sums need (a launch it cannot be had for is refused: its rows
+    // would read uncorrected where the model reads corrected).
+    const bool adapt = HEAD_DIM == 256 && ra_active(ad) && aw.w_x != nullptr && aw.rank >= 1
+                       && aw.rank <= RA_RANK_MAX;
+    const int64_t total_rows = (int64_t)total_q * n_head;
+    if (adapt && !ra_partial_pool<HEAD_DIM, 1>(total_rows, num_splits, ad)) {
+        fprintf(stderr,
+                "PAGED PREFILL INT8: the reading adapter's scratch for %lld rows × %d splits "
+                "could not be had\n",
+                (long long)total_rows, num_splits);
+        abort();
+    }
+
     // Clear any error left sticky on this thread by a PRIOR launch so the
     // post-launch check below reflects only this kernel — otherwise a stale
     // error is misattributed here (printed against this grid) even though this
@@ -225,35 +244,58 @@ inline void launch_paged_prefill_int8(
             window.chunk_lo = k * chunk_positions;
             window.chunk_hi = (k + 1) * chunk_positions;
             window.tok_lo = blk_lo * block_m_tok;
+            auto attend = [&](auto staged_c, auto adapt_c) {
+                constexpr bool S = decltype(staged_c)::value;
+                constexpr bool A = decltype(adapt_c)::value;
+                paged_prefill_int8_kernel<QT, HEAD_DIM, S, A><<<grid, block, 0, stream>>>(
+                    (const QT*)q_ptr, (const QT*)k_ptr, (const QT*)v_ptr,
+                    headers_ptr, cu_seqlens_q, q_lens, kv_lens,
+                    (QT*)o_ptr, (int)batch_size, (int)n_head, (int)n_kv_head,
+                    softmax_scale, rungs, (int)rope_interleaved,
+                    num_splits, partials, sel, window, cut, ad);
+            };
+            // The adapter's instantiation exists for HEAD_DIM 256 alone.
+            auto attend_as = [&](auto staged_c) {
+                if constexpr (HEAD_DIM == 256) {
+                    if (adapt) {
+                        attend(staged_c, std::true_type{});
+                        return;
+                    }
+                }
+                attend(staged_c, std::false_type{});
+            };
             if (stage.buf != nullptr) {
                 launch_paged_prefill_kv_prestage<QT, HEAD_DIM>(
                     k_ptr, v_ptr, headers_ptr, cu_seqlens_q, q_lens, kv_lens,
                     batch_size, n_kv_head, stage_max_kv, rungs, rope_interleaved,
                     window, stage_bytes, stream);
-                paged_prefill_int8_kernel<QT, HEAD_DIM, true><<<grid, block, 0, stream>>>(
-                    (const QT*)q_ptr, (const QT*)k_ptr, (const QT*)v_ptr,
-                    headers_ptr, cu_seqlens_q, q_lens, kv_lens,
-                    (QT*)o_ptr, (int)batch_size, (int)n_head, (int)n_kv_head,
-                    softmax_scale, rungs, (int)rope_interleaved,
-                    num_splits, partials, sel, window, cut);
+                attend_as(std::true_type{});
             } else {
-                paged_prefill_int8_kernel<QT, HEAD_DIM, false><<<grid, block, 0, stream>>>(
-                    (const QT*)q_ptr, (const QT*)k_ptr, (const QT*)v_ptr,
-                    headers_ptr, cu_seqlens_q, q_lens, kv_lens,
-                    (QT*)o_ptr, (int)batch_size, (int)n_head, (int)n_kv_head,
-                    softmax_scale, rungs, (int)rope_interleaved,
-                    num_splits, partials, sel, window, cut);
+                attend_as(std::false_type{});
             }
         }
     }
 
     // One combine over every row: the groups' partial rows are disjoint.
     if (num_splits > 1) {
-        int64_t total_rows = (int64_t)total_q * n_head;
         dim3 cgrid((uint32_t)total_rows);
         dim3 cblock(HEAD_DIM, 1, 1);
         paged_prefill_int8_combine_kernel<QT, HEAD_DIM><<<cgrid, cblock, 0, stream>>>(
             partials, (QT*)o_ptr, num_splits, total_rows);
+    }
+    // The adapter's correction of every row, from the class sums every key
+    // window left, added to the output (before the gate, which the caller
+    // applies).
+    // Over tiles of rows (`reading_adapter_rows.cuh`): a prefill's thousands
+    // of rows read each weight once a tile, not once a row.
+    if constexpr (HEAD_DIM == 256) {
+        if (adapt) {
+            const uint32_t tiles = (uint32_t)ra_row_tiles(total_q, n_head, n_kv_head);
+            ra_merge_rows_kernel<HEAD_DIM><<<dim3(tiles, RA_CLASSES), HEAD_DIM, 0, stream>>>(
+                ad, aw, ad.ml, num_splits, n_head, n_kv_head, (int64_t)total_q);
+            ra_correct_rows_kernel<HEAD_DIM, QT><<<tiles, HEAD_DIM, 0, stream>>>(
+                ad, aw, n_head, n_kv_head, (int64_t)total_q, (QT*)o_ptr);
+        }
     }
 
     cudaError_t err = cudaGetLastError();

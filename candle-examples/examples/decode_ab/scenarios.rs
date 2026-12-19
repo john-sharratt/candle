@@ -311,6 +311,13 @@ pub fn qwen4_scenarios() -> Vec<Scenario> {
         qwen4("q4_b8_ctx8k", 8192, 8),
         qwen4_sections("q4_b1_kb40", KB_40, 1),
         qwen4_sections("q4_b8_kb40", KB_40, 8),
+        // Sections shorter than a window and off the 4-grid: classes that
+        // change inside a tile, and come back within one.
+        qwen4_sections(
+            "q4_b2_small_sections",
+            &[100, 40, 7, 300, 25, 3, 5, 64, 129],
+            2,
+        ),
     ]
 }
 

@@ -51,6 +51,10 @@ use crate::models::slot_state::{tensor_u8_device_ptr, SlotTokenLayout};
 #[cfg(feature = "cuda")]
 use crate::models::wave_buffers::wave_from_vec_ticketed;
 #[cfg(feature = "cuda")]
+use adapter_launch::adapter_args;
+#[cfg(feature = "cuda")]
+use candle_kernels::paged_decode::AdapterWeightsFfi;
+#[cfg(feature = "cuda")]
 use candle_kernels::rope::RopeRungsFfi;
 #[cfg(feature = "cuda")]
 use candle_nn::kv_cache::ChunkPin;
@@ -67,6 +71,7 @@ use candle::LiveTensor;
 #[cfg(feature = "cuda")]
 use candle_nn::kv_cache::WaveGeneration;
 
+mod adapter_launch;
 mod decode_attn;
 mod glue_attn;
 mod int8_prefill;
@@ -82,6 +87,9 @@ mod tests_pm_divergence;
 #[cfg(test)]
 mod tests_support;
 
+pub use adapter_launch::{
+    band, class_at, class_of_byte, slice_byte, AdapterLaunch, CLASSES, OFFSET_EDGES, ORDINAL_EDGES,
+};
 pub use decode_attn::*;
 pub use glue_attn::*;
 pub(crate) use int8_prefill::*;

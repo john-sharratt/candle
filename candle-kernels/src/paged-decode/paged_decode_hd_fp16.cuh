@@ -46,12 +46,15 @@ extern "C" int32_t DECODE_CAT(run_paged_decode_fp16_hd, DECODE_HD)(
     const uint2* sel_pages,
     const uint2* sel_page_win,
     int32_t sel_stride,
-    int32_t sel_ratio
+    int32_t sel_ratio,
+    const uint64_t* ra_slot_cls,   // the reading adapter's class tables, one per slot (null: none)
+    AdapterWeights ra_w            // and this layer's weights (null w_x: none)
 ) {
     return fused_attn::launch_int8_decode_attn<__half, __half, __half, DECODE_HD>(
         (const __half*)q_ptr, headers_ptr, (__half*)o_ptr, num_active_slots, n_q_head,
         n_kv_head, softmax_scale, (const __half*)k_new, (const __half*)v_new, rungs,
         rope_interleaved, (cudaStream_t)stream_ptr, (uint8_t*)q8_out, (const __half*)gate,
         gate_slot_stride,
-        QsaSel{sel_entries, sel_cnt, sel_pages, sel_page_win, sel_stride, sel_ratio});
+        QsaSel{sel_entries, sel_cnt, sel_pages, sel_page_win, sel_stride, sel_ratio},
+        AdapterSel{ra_slot_cls}, ra_w);
 }

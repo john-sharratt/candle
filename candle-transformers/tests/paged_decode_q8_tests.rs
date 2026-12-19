@@ -148,6 +148,7 @@ fn build_history_slot(
             &generation,
             &std::cell::RefCell::new(None),
             None,
+            None,
         )?;
     }
     cache.set_current_seq_len(HISTORY_TOKENS)?;
@@ -286,6 +287,7 @@ fn decode_one_slot(
             rope,
             false,
             None,
+            None,
         )?,
         DecodeEmit::Q8 { gate } => paged_decode_attn_q8(
             None,
@@ -301,6 +303,7 @@ fn decode_one_slot(
             rope,
             false,
             gate,
+            None,
             None,
         )?,
     };

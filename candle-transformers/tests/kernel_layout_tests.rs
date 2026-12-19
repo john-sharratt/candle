@@ -664,6 +664,7 @@ fn run_prefill(
         &generation,
         &std::cell::RefCell::new(None),
         None,
+        None,
     )?;
     caches_arr[0].set_current_seq_len(offset + seq_len)?;
     // `paged_prefill_batched` returns the flat attention output
@@ -801,6 +802,7 @@ fn decode_one_slot(
         v_new,
         rope,
         false,
+        None,
         None,
     )?;
     drop(headers_gpu);

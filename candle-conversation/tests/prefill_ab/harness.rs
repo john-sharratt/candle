@@ -530,6 +530,7 @@ pub fn run_prefill(case: &mut BuiltCase) -> Result<Tensor> {
         &generation,
         &std::cell::RefCell::new(None),
         None,
+        None,
     )?;
     for (si, seq) in case.spec.seqs.iter().enumerate() {
         let off = offsets[si];
