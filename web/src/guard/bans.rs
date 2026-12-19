@@ -57,7 +57,16 @@ impl Key {
         }
     }
 
-    fn parse(s: &str) -> Option<Key> {
+    /// An address the key holds: the IPv4 address, or the first of the /64.
+    pub fn ip(self) -> IpAddr {
+        match self {
+            Key::V4(a) => IpAddr::V4(Ipv4Addr::from(a)),
+            Key::V6(p) => IpAddr::V6(Ipv6Addr::from((p as u128) << 64)),
+        }
+    }
+
+    /// The key [`Key::spelled`] spells.
+    pub fn parse(s: &str) -> Option<Key> {
         match s.strip_suffix("/64") {
             Some(block) => block.parse::<IpAddr>().ok().map(Key::of),
             None => s.parse::<IpAddr>().ok().map(Key::of),
@@ -461,5 +470,15 @@ mod tests {
         for s in ["203.0.113.9", "2001:db8:1:2::/64"] {
             assert_eq!(Key::parse(s).unwrap().spelled(), s);
         }
+    }
+
+    /// A key's address is the IPv4 address, or the /64's first, and is the
+    /// key again.
+    #[test]
+    fn a_keys_address_is_its_own() {
+        assert_eq!(Key::V4(0xcb00_7109).ip(), ip("203.0.113.9"));
+        let six = Key::of(ip("2001:db8:1:2::77"));
+        assert_eq!(six.ip(), ip("2001:db8:1:2::"));
+        assert_eq!(Key::of(six.ip()), six);
     }
 }

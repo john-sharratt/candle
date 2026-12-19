@@ -27,7 +27,10 @@
 //! `docs/gateway_deception.md`): a client banned for an offense only a scanner
 //! commits, and the request that trips a honeypot, is answered with a fake of
 //! what it asked for — slower each time, its secrets tokens minted for it — and
-//! any request carrying such a token is logged as caught.
+//! any request carrying such a token is logged as caught: presented as a
+//! credential to a real endpoint, it is never forwarded
+//! (`deception::tripwire`), and from an address it was not issued to it is a
+//! replay of the issuer's harvest (`deception::campaigns`).
 //!
 //! **Every request is logged** at `web::access`: who (the visitor
 //! [`client_ip`] names, and how it came), its fingerprints ([`ja4`] on the TLS
@@ -70,9 +73,12 @@ use asn::{Asns, Origin};
 use bans::{Bans, Key};
 use client_ip::{client_ip, is_cloudflare, is_local, Via};
 use crs::Inspected;
+use deception::campaigns::Campaigns;
+use deception::honeytoken::Tokens;
 use deception::session::recover::Seed;
 use deception::session::Source;
-use deception::{Deception, Seen, Watched};
+use deception::tripwire::{bodiless, carries, peek, suspects, Place};
+use deception::{Deception, Seen, Watched, Who};
 use home::Home;
 use hygiene::Unfit;
 use ja4::Ja4;
@@ -122,12 +128,22 @@ impl Guard {
         self.deception.sweep();
     }
 
-    /// Write the ban list if it changed (`bans::Bans::keep`). Blocking.
-    pub fn keep_bans(&self) {
+    /// Write the ban list and the campaigns if they changed
+    /// (`bans::Bans::keep`, `deception::campaigns::Campaigns::keep`).
+    /// Blocking.
+    pub fn keep(&self) {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
         self.bans.keep(now);
+        self.deception.keep(now);
+    }
+
+    /// The guard, its campaigns (`deception::campaigns`) kept by `campaigns`.
+    pub fn keeping_campaigns(mut self, campaigns: Campaigns) -> Guard {
+        let tokens = tokens_for(self.auth.as_deref());
+        self.deception = Deception::new(tokens, campaigns);
+        self
     }
 
     /// Take up the actors the last run knew, read back from its log.
@@ -141,7 +157,7 @@ impl Guard {
             limits: Limits::default(),
             bans,
             offenses: Offenses::default(),
-            deception: Deception::default(),
+            deception: Deception::new(tokens_for(auth.as_deref()), Campaigns::default()),
             asns,
             auth,
             home: Arc::default(),
@@ -155,6 +171,20 @@ impl Guard {
         self.auth.as_ref().is_some_and(|a| {
             a.identity(req.headers()).is_some() || a.mcp_identity(req.headers(), path).is_some()
         })
+    }
+}
+
+/// What a honeytoken's key is named, drawn from the session key.
+const TOKEN_KEY: &str = "guard deception: honeytokens";
+
+/// The honeytokens of a gateway with sign-in `auth`: sealed under a key drawn
+/// from its session key, so a token is recognised on every gateway of the
+/// estate and across restarts (`deception::honeytoken`); without sign-in,
+/// under a key made at start.
+fn tokens_for(auth: Option<&Auth>) -> Tokens {
+    match auth {
+        Some(a) => Tokens::under(a.derived_key(TOKEN_KEY)),
+        None => Tokens::default(),
     }
 }
 
@@ -241,24 +271,29 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
     };
 
     // A token minted into a fake, or a clue given in one, wherever it comes
-    // back from.
+    // back from: the path, and the credentials' places, read where they lie
+    // (`deception::tripwire`).
     let query = req.uri().query().unwrap_or("").to_owned();
-    let authorization = header_text(&req, header::AUTHORIZATION, 512);
-    let x_api_key = header_text(&req, header::HeaderName::from_static("x-api-key"), 512);
-    let api_key = if !x_api_key.is_empty() {
-        Some(x_api_key.clone())
-    } else {
-        authorization.strip_prefix("Bearer ").map(str::to_owned)
-    };
-    let watched = match (own, client) {
-        (false, Some(client)) => guard.deception.watch(
-            client,
-            origin.as_ref(),
-            &host,
-            &path,
-            &[&path, &query, &authorization, &x_api_key],
-        ),
+    let who = client.map(|client| Who {
+        client,
+        origin: origin.as_ref(),
+        ja4: ja4.as_deref(),
+        ja4h: &ja4h,
+        exempt,
+    });
+    let mut watched = match (own, &who) {
+        (false, Some(who)) => {
+            let mut texts = vec![(Place::Path, path.as_str())];
+            texts.extend(suspects(req.headers(), &query));
+            guard.deception.watch(who, &host, &path, &texts)
+        }
         _ => Watched::default(),
+    };
+    // A fingerprint a campaign was learned by: deceived from its first
+    // scanner's act, never banned for it alone (§8b).
+    let known = match (own, &who) {
+        (false, Some(who)) => guard.deception.known_campaign(who).is_some(),
+        _ => false,
     };
 
     let refusal = match (own, client, peer) {
@@ -276,22 +311,74 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
             started,
             ja4.as_deref(),
             &ja4h,
-            watched.token_used,
+            &watched,
         )
+        .map(|r| if known { r.met() } else { r })
         .map(|r| if spared { r.spared() } else { r }),
         _ => None,
     };
+    // A request on its way to a real endpoint is read for a decoy credential
+    // in its body's start; one from a client the door spares never is.
+    let mut body_watched = false;
+    let refusal = match (&refusal, &who) {
+        (None, Some(who))
+            if !own && !spared && !is_cloudflare(who.client) && !bodiless(req.body()) =>
+        {
+            let (parts, body) = req.into_parts();
+            let (body, head) = peek(body).await;
+            req = Request::from_parts(parts, body);
+            match head.filter(|h| carries(h)) {
+                Some(head) => {
+                    body_watched = true;
+                    let text = String::from_utf8_lossy(&head);
+                    let found =
+                        guard
+                            .deception
+                            .tokens_in(who, &host, &path, &[(Place::Body, &text)]);
+                    watched = watched.and(found);
+                    found.credential.map(|_| decoy())
+                }
+                None => None,
+            }
+        }
+        _ => refusal,
+    };
+    if let (Some(r), Some(c), Some(client)) = (&refusal, watched.credential, client) {
+        if r.offense == Some(Offense::DecoyCredential) {
+            tracing::error!(
+                target: "web::guard",
+                campaign = %guard.deception.campaign_of(c.issuer),
+                client = %client,
+                route = %kept(&path, PATH_KEPT),
+                r#where = c.place.name(),
+                issued_to = %c.issuer.spelled(),
+                country = %dash(&country),
+                asn = origin.as_ref().map_or(0, |o| o.asn),
+                as_name = origin.as_ref().map_or("-", |o| o.name.as_str()),
+                network = origin.as_ref().map_or("-", |o| o.network.name()),
+                ja4 = ja4.as_deref().unwrap_or("-"),
+                ja4h = %ja4h,
+                "decoy credential used on a real endpoint"
+            );
+        }
+    }
     let mut deceived = false;
-    let res = match (&refusal, client) {
-        (Some(r), Some(client)) if r.deceive => {
+    let res = match (&refusal, &who) {
+        (Some(r), Some(who)) if r.deceive => {
+            let client = who.client;
+            let api_key = api_key_of(&req);
             // The body is read for the fake to answer — a login's form, an
             // injection — and for a stolen token typed into it.
             let body = read_body(req).await;
-            let mut watched = watched;
-            watched.token_used |=
-                guard
-                    .deception
-                    .tokens_in(client, origin.as_ref(), &host, &path, &[&body]);
+            let watched = if body_watched {
+                watched
+            } else {
+                watched.and(
+                    guard
+                        .deception
+                        .tokens_in(who, &host, &path, &[(Place::Body, &body)]),
+                )
+            };
             let seen = Seen {
                 client,
                 method: &method,
@@ -336,7 +423,12 @@ pub async fn layer(State(guard): State<Arc<Guard>>, mut req: Request, next: Next
             _ => None,
         }
     });
-    if let (Some(offense), Some(client), false, false) = (earned, client, own, unnamed_edge) {
+    // A Cloudflare address a visitor's header names — a Worker's fetch — is
+    // Cloudflare's, shared by every one of its customers: never banned.
+    let bannable = client.is_some_and(|c| !is_cloudflare(c));
+    if let (Some(offense), Some(client), false, false, true) =
+        (earned, client, own, unnamed_edge, bannable)
+    {
         if guard.offenses.add(Key::of(client), offense, started) {
             let secs = guard.bans.ban(client, offense.name(), now);
             tracing::warn!(
@@ -398,7 +490,7 @@ fn check(
     started: Instant,
     ja4: Option<&str>,
     ja4h: &str,
-    token_used: bool,
+    watched: &Watched,
 ) -> Option<Refusal> {
     let mut prints: Vec<&str> = vec![ja4h];
     prints.extend(ja4);
@@ -453,9 +545,13 @@ fn check(
     // A clue given in a fake is a honeypot too: only a reader of one can ask.
     // So is a minted token brought back, from any address: only the operator
     // it was minted for has one, so a new address carrying it is theirs, and
-    // is banned and deceived on that request.
+    // is banned and deceived on that request. Presented as a credential to a
+    // route the gateway would forward, it is a decoy tried on the real thing.
     let trap = honeypot::is_honeypot(path) || guard.deception.names_clue(path);
-    if trap || token_used {
+    if !trap && !exempt && watched.credential.is_some() {
+        return Some(decoy());
+    }
+    if trap || watched.token_used {
         // The scan's first ask already looks like a find.
         let mut r = refusal(
             StatusCode::NOT_FOUND,
@@ -516,6 +612,19 @@ fn refusal(
     }
 }
 
+/// The refusal of a decoy credential presented to a real endpoint: banned at
+/// once, and deceived.
+fn decoy() -> Refusal {
+    let mut r = refusal(
+        StatusCode::NOT_FOUND,
+        "not found\n",
+        Some(Offense::DecoyCredential),
+        "decoy credential".to_string(),
+    );
+    r.deceive = true;
+    r
+}
+
 impl Refusal {
     /// The refusal for a client the door spares: the same answer, but no
     /// points toward a ban and no fake.
@@ -526,6 +635,25 @@ impl Refusal {
             ..self
         }
     }
+
+    /// The refusal for a client carrying a campaign's fingerprint (§8b): an
+    /// offense only a scanner commits is deceived at once, not once its points
+    /// reach a ban; its points are what they would be.
+    fn met(self) -> Refusal {
+        let deceive = self.deceive || self.offense.is_some_and(Offense::is_scanners);
+        Refusal { deceive, ..self }
+    }
+}
+
+/// The key `req` presents: its `X-Api-Key`, or its `Authorization` bearer.
+fn api_key_of(req: &Request) -> Option<String> {
+    let x_api_key = header_text(req, header::HeaderName::from_static("x-api-key"), 512);
+    if !x_api_key.is_empty() {
+        return Some(x_api_key);
+    }
+    header_text(req, header::AUTHORIZATION, 512)
+        .strip_prefix("Bearer ")
+        .map(str::to_owned)
 }
 
 /// Whether a browser sent `req` for another site's page (`Sec-Fetch-Site:
@@ -588,3 +716,5 @@ fn kept(s: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_tripwire;

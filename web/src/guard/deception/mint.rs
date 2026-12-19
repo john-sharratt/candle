@@ -45,7 +45,7 @@ pub struct Counting(pub u32);
 impl Mint for Counting {
     fn token(&mut self) -> String {
         self.0 += 1;
-        format!("tkr_{:032x}", self.0)
+        format!("tkr_{:048x}", self.0)
     }
 
     fn clue(&mut self, kind: Kind) -> String {

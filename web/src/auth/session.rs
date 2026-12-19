@@ -101,6 +101,18 @@ impl Key {
         m.update(msg);
         m.finalize().into_bytes().to_vec()
     }
+
+    /// A key for another purpose, named by `label`: the HMAC of the label, so
+    /// it says nothing of this key, and every gateway holding this key draws
+    /// the same one. `label` holds a byte outside base64url — a space — so it
+    /// is never a session's payload, and the key drawn is never a session's
+    /// signature.
+    pub fn derive(&self, label: &str) -> [u8; 32] {
+        assert!(label.contains(' '), "a derived key's label is no payload");
+        let mut out = [0u8; 32];
+        out.copy_from_slice(&self.mac(label.as_bytes()));
+        out
+    }
 }
 
 pub fn sign<T: Serialize>(key: &Key, claims: &T) -> String {
@@ -134,7 +146,7 @@ pub fn open(key: &Key, token: &str, now_secs: u64) -> Result<Identity, Invalid> 
     Ok(id)
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -158,6 +170,20 @@ mod tests {
 
     fn key() -> Key {
         Key::new(b"0123456789abcdef0123456789abcdef".to_vec()).unwrap()
+    }
+
+    /// **A derived key is the HMAC of its label**: the same from the same
+    /// key, another for another label, and never from a label that could be
+    /// a session's payload.
+    #[test]
+    fn a_derived_key_is_the_hmac_of_its_label() {
+        let k = key();
+        assert_eq!(
+            k.derive("guard deception").to_vec(),
+            k.mac(b"guard deception")
+        );
+        assert_ne!(k.derive("guard deception"), k.derive("guard other"));
+        assert!(std::panic::catch_unwind(|| key().derive("eyJhIjoxfQ")).is_err());
     }
 
     fn ident(exp: u64) -> Identity {

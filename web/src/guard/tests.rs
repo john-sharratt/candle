@@ -29,7 +29,7 @@ fn door() -> Router {
 }
 
 /// A request from `peer`, through Cloudflare naming `visitor` when given.
-fn from(peer: &str, visitor: Option<&str>, uri: &str) -> HttpRequest<Body> {
+pub(super) fn from(peer: &str, visitor: Option<&str>, uri: &str) -> HttpRequest<Body> {
     let mut b = HttpRequest::get(uri).header("host", "tokera.com");
     if let Some(v) = visitor {
         b = b.header("cf-connecting-ip", v);
@@ -40,15 +40,15 @@ fn from(peer: &str, visitor: Option<&str>, uri: &str) -> HttpRequest<Body> {
     req
 }
 
-const EDGE: &str = "172.68.10.4";
+pub(super) const EDGE: &str = "172.68.10.4";
 
-async fn status(app: &Router, req: HttpRequest<Body>) -> StatusCode {
+pub(super) async fn status(app: &Router, req: HttpRequest<Body>) -> StatusCode {
     app.clone().oneshot(req).await.unwrap().status()
 }
 
 /// Whether `req` is answered by the deception: a fake, which says a server
 /// that is not the gateway served it.
-async fn deceived(app: &Router, req: HttpRequest<Body>) -> bool {
+pub(super) async fn deceived(app: &Router, req: HttpRequest<Body>) -> bool {
     let res = app.clone().oneshot(req).await.unwrap();
     res.headers()
         .get(header::SERVER)
@@ -144,7 +144,7 @@ async fn a_honeypots_fake_is_a_env_of_minted_tokens() {
 }
 
 /// The body of `req`'s answer, as text.
-async fn body_of(app: &Router, req: HttpRequest<Body>) -> String {
+pub(super) async fn body_of(app: &Router, req: HttpRequest<Body>) -> String {
     let res = app.clone().oneshot(req).await.unwrap();
     let body = http_body_util::BodyExt::collect(res.into_body())
         .await
@@ -179,7 +179,7 @@ async fn a_token_brought_back_from_a_new_address_is_deceived() {
 #[tokio::test(start_paused = true)]
 async fn a_token_never_issued_is_served_as_usual() {
     let app = door();
-    let made_up = "/?key=tkr_0123456789abcdef0123456789abcdef";
+    let made_up = "/?key=tkr_0123456789abcdef0123456789abcdef0123456789abcdef";
     for _ in 0..3 {
         assert_eq!(
             status(&app, from(EDGE, Some("203.0.113.83"), made_up)).await,

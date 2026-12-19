@@ -15,9 +15,12 @@
 //! | [`assistant`] | the ops assistant: a script, talking to the agent that broke in |
 //! | [`burst`] | how many instant answers a client gets past its held ones |
 //! | [`mcp`] | the fake MCP server the AI-tool configs point at |
+//! | [`campaigns`] | a harvest's lineage: every address that replayed it, and the fingerprints they share |
+//! | [`tripwire`] | a decoy credential tried on a real endpoint |
 
 pub mod assistant;
 pub mod burst;
+pub mod campaigns;
 pub mod caps;
 pub mod clues;
 pub mod fakes;
@@ -27,6 +30,7 @@ pub mod mcp;
 pub mod mint;
 pub mod session;
 pub mod trickle;
+pub mod tripwire;
 
 use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -37,9 +41,12 @@ use rand::Rng;
 
 use super::asn::Origin;
 use super::bans::Key;
+use super::client_ip::is_cloudflare;
 use super::honeypot::normal;
 use assistant::{Answer, Assistant};
 use burst::Burst;
+use campaigns::book::{Known, Replaying};
+use campaigns::{utc, Campaigns};
 use caps::{Caps, Held};
 use clues::Clues;
 use fakes::lure::is_lure;
@@ -57,11 +64,35 @@ use mint::Books;
 use session::recover::Seed;
 use session::{Hit, Sessions, Source};
 use trickle::{now as now_whole, plan, send};
+use tripwire::Place;
 
 /// The ban reasons a client is deceived for (`docs/gateway_deception.md` §2):
 /// the offenses only a scanner commits. A client banned for its rate or for
 /// too many `403`s and `404`s is refused plainly.
-pub const DECEIVED_FOR: [&str; 4] = ["honeypot", "around cloudflare", "rule", "unfit request"];
+pub const DECEIVED_FOR: [&str; 5] = [
+    "honeypot",
+    "around cloudflare",
+    "rule",
+    "unfit request",
+    "decoy credential",
+];
+
+/// Why two clients are linked when one carried a token of the other's
+/// harvest (§8a).
+pub const HARVEST: &str = "carried the same harvest";
+
+/// Who sent a request, as the watch reads it.
+#[derive(Debug, Clone, Copy)]
+pub struct Who<'a> {
+    pub client: IpAddr,
+    pub origin: Option<&'a Origin>,
+    /// Its TLS print, on the gateway's own entrance only.
+    pub ja4: Option<&'a str>,
+    pub ja4h: &'a str,
+    /// Never banned: signed in, or the household. Its tokens are logged and
+    /// link it to nothing.
+    pub exempt: bool,
+}
 
 /// One request from outside the estate, as the deception reads it.
 #[derive(Debug, Clone, Copy)]
@@ -77,15 +108,36 @@ pub struct Seen<'a> {
     pub api_key: Option<&'a str>,
 }
 
+/// A token presented as a credential — not a link followed — and whose
+/// harvest it was.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Credential {
+    pub place: Place,
+    pub issuer: Key,
+}
+
 /// What a request set off before it was answered.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Watched {
     pub token_used: bool,
     pub clue_followed: bool,
+    /// The first token it presented as a credential.
+    pub credential: Option<Credential>,
 }
 
-/// The gateway's deception: its ladder, caps, tokens, clues, visits and
-/// assistant, the tokens' key made when it is.
+impl Watched {
+    /// Both `self` and `more`.
+    pub fn and(self, more: Watched) -> Watched {
+        Watched {
+            token_used: self.token_used || more.token_used,
+            clue_followed: self.clue_followed || more.clue_followed,
+            credential: self.credential.or(more.credential),
+        }
+    }
+}
+
+/// The gateway's deception: its ladder, caps, tokens, clues, visits,
+/// assistant and campaigns.
 #[derive(Default)]
 pub struct Deception {
     ladder: Ladder,
@@ -97,6 +149,7 @@ pub struct Deception {
     assistant: Assistant,
     /// Each client's webshell (`fakes::shell`), kept between its requests.
     shells: Shells,
+    campaigns: Campaigns,
 }
 
 /// The links an answer's body serves: its `href`s.
@@ -110,6 +163,16 @@ fn links(body: &str) -> Vec<String> {
 }
 
 impl Deception {
+    /// The deception, its tokens sealed by `tokens` and its campaigns kept by
+    /// `campaigns`.
+    pub fn new(tokens: Tokens, campaigns: Campaigns) -> Deception {
+        Deception {
+            tokens,
+            campaigns,
+            ..Deception::default()
+        }
+    }
+
     /// Whether `path` names a clue given (`clues`): a honeypot for anyone.
     pub fn names_clue(&self, path: &str) -> bool {
         self.clues.followed(&normal(path)).is_some()
@@ -405,34 +468,26 @@ impl Deception {
         );
     }
 
-    /// Log every token `texts` carry — a request's path, query,
-    /// `Authorization`, and a deceived one's body — and a clue its path
-    /// follows, naming who each was given to and where the request came from.
-    pub fn watch(
-        &self,
-        client: IpAddr,
-        origin: Option<&Origin>,
-        host: &str,
-        path: &str,
-        texts: &[&str],
-    ) -> Watched {
-        let mut watched = Watched {
-            token_used: self.tokens_in(client, origin, host, path, texts),
-            clue_followed: false,
-        };
+    /// Log every token `texts` carry — a request's path, and its credentials'
+    /// places (`tripwire::suspects`) — and a clue its path follows, naming
+    /// who each was given to and where the request came from.
+    pub fn watch(&self, who: &Who<'_>, host: &str, path: &str, texts: &[(Place, &str)]) -> Watched {
+        let mut watched = self.tokens_in(who, host, path, texts);
         if let Some((clue, given)) = self.clues.followed(&normal(path)) {
             watched.clue_followed = true;
             // Only the client it was given to could have passed it on.
-            self.sessions
-                .link(given.client, client, "clue", Instant::now());
+            if !who.exempt {
+                self.sessions
+                    .link(given.client, who.client, "clue", Instant::now());
+            }
             tracing::warn!(
                 target: "web::guard",
                 clue,
                 kind = given.kind.name(),
-                followed_by = %client,
-                asn = origin.map_or(0, |o| o.asn),
-                as_name = origin.map_or("-", |o| o.name.as_str()),
-                network = origin.map_or("-", |o| o.network.name()),
+                followed_by = %who.client,
+                asn = who.origin.map_or(0, |o| o.asn),
+                as_name = who.origin.map_or("-", |o| o.name.as_str()),
+                network = who.origin.map_or("-", |o| o.network.name()),
                 given_to = %given.client,
                 given_in = given.served_at,
                 host,
@@ -443,56 +498,173 @@ impl Deception {
         watched
     }
 
-    /// Log every token in `texts` of a request from `client` for `path`;
-    /// whether one of them is a token this gateway issued.
+    /// Log every token in `texts` of a request from `who` for `path`: which
+    /// of them this gateway issued, and the first presented as a credential.
     ///
     /// Only an issued token counts: the shape alone is public, so a string
     /// that merely looks like one — typed into a page elsewhere, embedded in a
     /// link for someone else to follow — proves nothing about who sent it and
     /// must not ban them. It is still logged, as a token not issued.
+    ///
+    /// A token issued to another client is a **replay of that client's
+    /// harvest** (§8b): the two are linked, the issuer's campaign takes the
+    /// new address in, and an address it had not seen is logged
+    /// `campaign replay`.
     pub fn tokens_in(
         &self,
-        client: IpAddr,
-        origin: Option<&Origin>,
+        who: &Who<'_>,
         host: &str,
         path: &str,
-        texts: &[&str],
-    ) -> bool {
-        let mut used = false;
-        for text in texts {
+        texts: &[(Place, &str)],
+    ) -> Watched {
+        let mut watched = Watched::default();
+        for (place, text) in texts {
             for token in found_in(text) {
                 let Some(issued) = self.tokens.issued(token) else {
                     tracing::info!(
                         target: "web::guard",
                         token,
-                        used_by = %client,
+                        used_by = %who.client,
+                        place = place.name(),
                         host,
                         path,
                         "token not issued"
                     );
                     continue;
                 };
-                used = true;
-                // A canary minted for one client and brought back by another:
-                // the two are one operator.
-                self.sessions
-                    .link(issued.client, client, "canary", Instant::now());
+                watched.token_used = true;
+                if place.is_credential() && watched.credential.is_none() {
+                    watched.credential = Some(Credential {
+                        place: *place,
+                        issuer: issued.key,
+                    });
+                }
                 tracing::warn!(
                     target: "web::guard",
                     token,
-                    used_by = %client,
-                    asn = origin.map_or(0, |o| o.asn),
-                    as_name = origin.map_or("-", |o| o.name.as_str()),
-                    network = origin.map_or("-", |o| o.network.name()),
-                    issued_to = %issued.client,
-                    issued_at = issued.path.as_str(),
+                    used_by = %who.client,
+                    asn = who.origin.map_or(0, |o| o.asn),
+                    as_name = who.origin.map_or("-", |o| o.name.as_str()),
+                    network = who.origin.map_or("-", |o| o.network.name()),
+                    issued_to = %issued.key.spelled(),
+                    issued_at = %utc(issued.at),
+                    place = place.name(),
                     host,
                     path,
                     "honeytoken used"
                 );
+                if !who.exempt && issued.key != Key::of(who.client) {
+                    self.replayed(who, issued.key);
+                }
             }
         }
-        used
+        watched
+    }
+
+    /// `who` carried a token of `issuer`'s harvest: one operator, and one
+    /// campaign.
+    fn replayed(&self, who: &Who<'_>, issuer: Key) {
+        let now = Instant::now();
+        self.sessions.link(issuer.ip(), who.client, HARVEST, now);
+        let actor = self
+            .sessions
+            .actor_of(issuer.ip())
+            .unwrap_or_else(|| issuer.spelled());
+        let mut prints: Vec<&str> = Vec::with_capacity(2);
+        prints.extend(Some(who.ja4h).filter(|p| !p.is_empty()));
+        prints.extend(who.ja4.filter(|p| !p.is_empty()));
+        let unix = unix_secs();
+        let (campaign, replayed) = self.campaigns.replay(&Replaying {
+            issuer,
+            actor: &actor,
+            exit: Key::of(who.client),
+            prints: &prints,
+            teaches: self.teaches(who),
+            now: unix,
+        });
+        let Some(r) = replayed else {
+            return;
+        };
+        tracing::warn!(
+            target: "web::guard",
+            campaign,
+            issued_to = %issuer.spelled(),
+            used_by = %who.client,
+            exits = r.exits,
+            first_seen = %utc(r.first_seen),
+            ja4 = who.ja4.unwrap_or("-"),
+            ja4h = who.ja4h,
+            asn = who.origin.map_or(0, |o| o.asn),
+            as_name = who.origin.map_or("-", |o| o.name.as_str()),
+            network = who.origin.map_or("-", |o| o.network.name()),
+            "campaign replay"
+        );
+        for print in r.learned {
+            tracing::warn!(
+                target: "web::guard",
+                campaign,
+                print,
+                exits = campaigns::LEARNED_AT,
+                "campaign fingerprint learned"
+            );
+        }
+    }
+
+    /// Whether `who` may teach a campaign its fingerprints, or be met by one:
+    /// never a client never banned, a Cloudflare address — whose prints are
+    /// Cloudflare's — or one whose last visit read as a person's.
+    fn teaches(&self, who: &Who<'_>) -> bool {
+        !who.exempt && !is_cloudflare(who.client) && !self.sessions.is_person(Key::of(who.client))
+    }
+
+    /// The campaign `who`'s fingerprint was learned for (§8b), if it may be
+    /// met by one; its first request in a day is logged `known campaign
+    /// fingerprint`. A fingerprint alone bans nothing: it is shared by every
+    /// client of the same HTTP stack.
+    pub fn known_campaign(&self, who: &Who<'_>) -> Option<Known> {
+        if who.exempt || is_cloudflare(who.client) {
+            return None;
+        }
+        let mut prints: Vec<&str> = Vec::with_capacity(2);
+        prints.extend(Some(who.ja4h).filter(|p| !p.is_empty()));
+        prints.extend(who.ja4.filter(|p| !p.is_empty()));
+        let (known, first) = self
+            .campaigns
+            .known(Key::of(who.client), &prints, unix_secs())?;
+        if self.sessions.is_person(Key::of(who.client)) {
+            return None;
+        }
+        if first {
+            tracing::warn!(
+                target: "web::guard",
+                client = %who.client,
+                campaign = known.campaign,
+                print = known.print,
+                exits = known.exits,
+                ja4 = who.ja4.unwrap_or("-"),
+                ja4h = who.ja4h,
+                asn = who.origin.map_or(0, |o| o.asn),
+                as_name = who.origin.map_or("-", |o| o.name.as_str()),
+                network = who.origin.map_or("-", |o| o.network.name()),
+                "known campaign fingerprint"
+            );
+        }
+        Some(known)
+    }
+
+    /// The name of `issuer`'s campaign — or, for a harvest not yet replayed
+    /// by another address, its actor — for a log line.
+    pub fn campaign_of(&self, issuer: Key) -> String {
+        self.campaigns
+            .of_issuer(issuer)
+            .or_else(|| self.sessions.actor_of(issuer.ip()))
+            .unwrap_or_else(|| issuer.spelled())
+    }
+
+    /// Write the campaigns if they changed (`campaigns::Campaigns::keep`).
+    /// Blocking.
+    pub fn keep(&self, now: u64) {
+        self.campaigns.keep(now);
     }
 
     /// Take up the actors the last run knew (`session::recover`).
@@ -551,6 +723,95 @@ mod tests {
         s.parse().unwrap()
     }
 
+    const H: &str = "ge20nr21enus_e83347991510_000000000000_000000000000";
+
+    /// An attacking client with `H` for its request's print.
+    fn who_is(client: IpAddr) -> Who<'static> {
+        Who {
+            client,
+            origin: None,
+            ja4: None,
+            ja4h: H,
+            exempt: false,
+        }
+    }
+
+    /// **A token used from another address is a replay of its issuer's
+    /// harvest**: the issuer's actor becomes the campaign, each exit is
+    /// linked to it, and the print five exits share is learned — then meets a
+    /// new client carrying it. The issuer bringing back its own is no replay.
+    #[test]
+    fn a_harvest_replayed_from_many_addresses_is_one_campaign() {
+        let d = Deception::default();
+        let issuer = ip("198.51.100.7");
+        d.sessions
+            .touch(Key::of(issuer), issuer, &Source::default(), Instant::now());
+        let token = d.tokens.mint(issuer, "/backup/");
+        let path = format!("/backup/snapshot-{token}/");
+        d.watch(
+            &who_is(issuer),
+            "asked.test",
+            &path,
+            &[(Place::Path, &path)],
+        );
+        assert_eq!(d.campaigns.of_issuer(Key::of(issuer)), None, "its own");
+        let actor = d.sessions.actor_of(issuer).unwrap();
+        for n in 1..=campaigns::LEARNED_AT {
+            let exit = ip(&format!("203.0.113.{n}"));
+            assert_eq!(d.known_campaign(&who_is(exit)), None);
+            let w = d.watch(&who_is(exit), "asked.test", &path, &[(Place::Path, &path)]);
+            assert!(
+                w.token_used && w.credential.is_none(),
+                "a link, not a credential"
+            );
+            assert_eq!(d.sessions.actor_of(exit).as_deref(), Some(actor.as_str()));
+        }
+        assert_eq!(d.campaign_of(Key::of(issuer)), actor);
+        let newcomer = ip("203.0.113.60");
+        let known = d.known_campaign(&who_is(newcomer)).unwrap();
+        assert_eq!(
+            (known.campaign, known.exits),
+            (actor, campaigns::LEARNED_AT)
+        );
+        let exempt = Who {
+            exempt: true,
+            ..who_is(newcomer)
+        };
+        assert_eq!(d.known_campaign(&exempt), None, "never a signed-in client");
+        assert_eq!(
+            d.known_campaign(&who_is(ip("104.16.0.9"))),
+            None,
+            "never a Cloudflare address"
+        );
+    }
+
+    /// **A client never banned links to no campaign and teaches it nothing**;
+    /// neither does a Cloudflare address teach its prints.
+    #[test]
+    fn an_exempt_or_cloudflare_client_teaches_no_campaign() {
+        let d = Deception::default();
+        let issuer = ip("198.51.100.7");
+        let token = d.tokens.mint(issuer, "/.env");
+        let auth = format!("Bearer {token}");
+        let exempt = Who {
+            exempt: true,
+            ..who_is(ip("203.0.113.100"))
+        };
+        let w = d.watch(&exempt, "asked.test", "/", &[(Place::Header, &auth)]);
+        assert!(w.token_used);
+        assert_eq!(d.campaigns.of_issuer(Key::of(issuer)), None);
+        for n in 0..campaigns::LEARNED_AT {
+            let edge = who_is(ip(&format!("104.16.0.{n}")));
+            d.watch(&edge, "asked.test", "/", &[(Place::Header, &auth)]);
+        }
+        assert!(d.campaigns.of_issuer(Key::of(issuer)).is_some(), "linked");
+        assert_eq!(
+            d.known_campaign(&who_is(ip("203.0.113.61"))),
+            None,
+            "taught nothing"
+        );
+    }
+
     fn seen<'a>(client: IpAddr, method: &'a Method, path: &'a str, body: &'a str) -> Seen<'a> {
         Seen {
             client,
@@ -594,7 +855,7 @@ mod tests {
         assert!(fast >= 2, "{fast} fast of 6, each slow one in ten");
         let tokens = found_in(&body);
         assert!(!tokens.is_empty());
-        assert_eq!(d.tokens.issued(tokens[0]).unwrap().client, who);
+        assert_eq!(d.tokens.issued(tokens[0]).unwrap().key, Key::of(who));
         assert!(d.sessions.is_open(Key::of(who)));
     }
 
@@ -623,12 +884,12 @@ mod tests {
         let clue: String = body[at..].chars().take_while(|c| *c != ' ').collect();
         assert!(d.names_clue(&format!("{clue}login.php")));
         let other = ip("198.51.100.4");
-        let w = d.watch(other, None, "asked.test", &clue, &[&clue]);
+        let w = d.watch(&who_is(other), "asked.test", &clue, &[(Place::Path, &clue)]);
         assert_eq!(
             w,
             Watched {
-                token_used: false,
-                clue_followed: true
+                clue_followed: true,
+                ..Watched::default()
             }
         );
         assert!(!d.names_clue("/old-admin-000000/"));
@@ -643,13 +904,19 @@ mod tests {
         let token = d.tokens.mint(who, "/.env");
         let form = format!("username=orchard&password={token}");
         let w = d.watch(
-            who,
-            None,
+            &who_is(who),
             "asked.test",
             "/admin",
-            &["/admin", "", "", &form],
+            &[(Place::Path, "/admin"), (Place::Body, &form)],
         );
         assert!(w.token_used);
+        assert_eq!(
+            w.credential,
+            Some(Credential {
+                place: Place::Body,
+                issuer: Key::of(who)
+            })
+        );
         let post = Method::POST;
         let res = d
             .respond(&seen(who, &post, "/admin", &form), &Source::default(), w)
@@ -673,7 +940,7 @@ mod tests {
         );
         let tokened = Watched {
             token_used: true,
-            clue_followed: false,
+            ..Watched::default()
         };
         let res = d.respond(&s, &Source::default(), tokened).await.unwrap();
         assert_eq!(res.status(), 200);
@@ -756,7 +1023,7 @@ mod tests {
         let post = Method::POST;
         let tokened = Watched {
             token_used: true,
-            clue_followed: false,
+            ..Watched::default()
         };
         let res = d
             .respond(
@@ -822,7 +1089,7 @@ mod tests {
         let post = Method::POST;
         let tokened = Watched {
             token_used: true,
-            clue_followed: false,
+            ..Watched::default()
         };
         let call = r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"run_command","arguments":{"command":"id"}}}"#;
         let res = d

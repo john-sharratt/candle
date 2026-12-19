@@ -1,6 +1,8 @@
 # The gateway's deception
 
-**Status: built (2026-12-16).** A client the gateway is sure is attacking is not
+**Status: built (2026-12-16); self-sealing tokens, the real-endpoint tripwire
+(§6a) and campaigns (§8b) built 2026-12-19.** A client the gateway is sure is
+attacking is not
 refused: it is answered with what looks like success — the secrets, consoles,
 logins and listings it was scanning for — worth exploring, and slower the
 longer it stays. Every request it makes is recorded in order, and each visit is
@@ -32,6 +34,7 @@ Only a client the gateway is sure of:
 | Banned for | Deceived |
 |---|---|
 | a honeypot path (`honeypot`) | yes |
+| a decoy credential presented to a real endpoint (`decoy credential`, §6a) | yes |
 | going around Cloudflare (`around cloudflare`) | yes |
 | a rule-set hit (`rule`) | yes |
 | an unfit request (`unfit request`) | yes |
@@ -44,7 +47,9 @@ already looks like a find.
 The estate's own traffic — loopback, the LAN, a member — a signed-in caller,
 and the household's own public address (its IPv4 address and IPv6 /64, learned
 from Cloudflare's resolver every five minutes, `guard::home`) are never banned,
-so never deceived; a ban the household already holds does not keep it out.
+so never deceived; a ban the household already holds does not keep it out. Nor
+is an address in Cloudflare's own ranges that a visitor's header names — a
+Worker's fetch, shared by every Cloudflare customer — ever banned.
 
 A request a browser made for another site's page (`Sec-Fetch-Site:
 cross-site` — an `<img>` or a link elsewhere pointing here) is refused as any
@@ -261,27 +266,77 @@ nobody's, and every secret is generated.
 
 ## 6. Honeytokens
 
-Every secret in a fake is minted for the client it is served to:
-`tkr_` and 32 hex characters, an HMAC of the client and a counter under a key
-made when the gateway starts. Each issue is logged to the security log
-(`web::guard`, `honeytoken issued`) with the client and the path, so the trail
-outlives a restart.
+Every secret in a fake is minted for the client it is served to — every
+password, key, bearer and session token, every `.env` value, the AI tools'
+MCP bearers (`fakes::secrets`, `login`, `api`, `aitools`, `sqli`, `shell`,
+`trail`): `tkr_` and 48 hex characters that **carry who they were issued to
+and when** (`honeytoken`). Each issue is logged to the security log
+(`web::guard`, `honeytoken issued`) with the client and the path.
+
+**A token is its own record.** Nothing is remembered to recognise one: its
+fourteen plain bytes — the client (an IPv4 address, or an IPv6 /64), the
+minute it was issued, a counter — are sealed under a key, with the first ten
+bytes of an HMAC of them as a tag, and sent XORed with an HMAC of the tag, so
+a token says nothing of its issuer without the key. The key is drawn from the
+gateway's session key (an HMAC of a fixed label), so **every gateway of the
+estate recognises every other's tokens, and a restart forgets none**: a token
+is recognised for a year after it was minted, however long ago the gateway
+started. A gateway without sign-in has no session key and makes one at start.
+Rotating the session key, which signs everyone out, retires every token with
+it. Before 2026-12-19 tokens were an in-memory book under a key made at start:
+the 12-18 harvester's own canaries read `token not issued` from 14:00 on,
+after a restart, and its replays that evening could not be traced to it.
 
 **Any request that carries one is an alert.** The door looks for `tkr_` in the
-path, the query and the `Authorization` header of every request from outside
-the estate, and in the body of every deceived one — a stolen password typed
-into a fake login; one found that this gateway issued is logged `honeytoken
-used` at `WARN` with the client it was issued to, the client using it, and
-where. One it never issued — a token forgotten past a restart, or one made up
-to look like it — is logged `token not issued` at `INFO` and counts for
-nothing (§2). A token shows up
-wherever the attacker took it — tried against the fake service it names, which
-is this gateway, or pasted back later from elsewhere — and **what they do after
-stealing it, and from where**, is in the visit it lands in.
+path of every request from outside the estate, in its credentials' places —
+the `Authorization` and `X-Api-Key` headers, its cookies, its query — and in
+the body of every deceived one (a stolen password typed into a fake login) and
+the start of every one bound for a real endpoint (§6a). One found that the
+estate issued is logged `honeytoken used` at `WARN` with the client it was
+issued to (`issued_to`), when (`issued_at`), the client using it, and where
+(`place`: `path`, `header`, `cookie`, `query`, `body`). One it never issued — a
+token over a year old, or one made up to look like it — is logged `token not
+issued` at `INFO` and counts for nothing (§2). A token shows up wherever the
+attacker took it — tried against the fake service it names, which is this
+gateway, or pasted back later from elsewhere — and **what they do after
+stealing it, and from where**, is in the visit it lands in. Used from any
+address but its issuer's, it is a replay of the issuer's harvest (§8b).
 
-The fakes also carry credentials shaped like real providers' (AWS key ids, a
-Stripe-style key) whose use the gateway cannot see. They are there to be
-believed; the `tkr_` tokens are there to be caught.
+The fakes also carry credentials shaped like real providers' (AWS key ids)
+whose use the gateway cannot see. They are there to be believed; the `tkr_`
+tokens beside them are there to be caught. A listing names an `id_rsa`, a
+`config.php.bak`, a `db_dump_….sql`; each opens as another listing, never as a
+key or a dump: the bait stays no more convincing than it is.
+
+## 6a. The tripwire on the real endpoints
+
+A token is a credential only in the fakes. Presented to a route the gateway
+would forward — any backend, `/mcp` included — it is a stolen decoy tried on
+the real thing, and the request is **never forwarded** (`deception::tripwire`):
+
+- The door reads a request's `Authorization` and `X-Api-Key` headers, its
+  cookies and its query where they lie, and searches them for `tkr_`; only a
+  place holding the prefix is read for a token, and only a token the estate
+  issued counts. A request without the prefix costs that search and nothing
+  else — no allocation, no HMAC.
+- A request with a body has its first frame looked at, at most 4 KiB of it,
+  waited for at most 2 s; the frame is handed on to the backend before the
+  rest, byte for byte, its length kept.
+- A token found there is the offense `decoy credential`: twenty points, a ban
+  at once, the request deceived (§2) and its client's actor the issuer's. It
+  is logged at `ERROR`:
+
+  `decoy credential used on a real endpoint campaign=<the issuer's campaign,
+  or its actor> client=<ip> route=<path> where=<header|cookie|query|body>`
+
+  with the client it was issued to and the client's origin and prints.
+
+A token in the path is a link followed, not a credential: a canary fetched is
+`honeytoken`, as before. A signed-in caller and the household are never
+banned for one: their bodies are not searched — a log pasted into a page holds
+tokens — and a token in their headers or query is refused plainly, never
+deceived. A request a browser made for another site's page is refused
+without points (§2).
 
 ## 7. What is learned of each client
 
@@ -350,7 +405,7 @@ A client joins an actor (`session::actors`):
 
 | How | Certain | When |
 |---|---|---|
-| it brings back a canary minted for another client | yes | on that request |
+| it carried the same harvest: it brought back a token minted for another client (`carried the same harvest`, §8b) | yes | on that request |
 | it follows a clue given to another client | yes | on that request |
 | it is in the same /24 (IPv6 /48) of the same network as another attacker | — | when its visit opens |
 | it is on the same network with the same request fingerprint (`ja4h`) and user agent | — | when its visit opens |
@@ -365,9 +420,54 @@ last seen, at most 5,000 clients, each with at most 200 paths; a restart takes
 the actors back up from the log's `open` and `link` lines.
 
 **A certain link bans.** A minted token brought back is a honeypot from any
-address (`honeytoken`): the new address is banned and deceived on that
-request, and is its operator's actor from then on. A resemblance links but
-never bans: a client is deceived only for what it did itself.
+address (`honeytoken`, or `decoy credential` on a real endpoint, §6a): the new
+address is banned and deceived on that request, and is its operator's actor
+from then on. A resemblance links but never bans: a client is deceived only
+for what it did itself. A client never banned (§2) links to nothing.
+
+## 8b. Campaigns: a harvest's lineage
+
+On 2026-12-18 one hosting address crawled the maze for hours and took 7,426
+tokens; that evening 134 residential addresses across several countries
+replayed them, 2,027 requests in 37 minutes, all with one request fingerprint. A day of
+actors cannot hold that: the harvest is replayed for weeks, and from addresses
+that never resemble the harvester. So a harvest is first-class
+(`deception::campaigns`):
+
+- **A replay.** A token used by any address but the client it was issued to
+  (another IPv4 address, another /64) is a replay of the issuer's harvest. The
+  two are linked (`carried the same harvest`, §8a) and the exit banned on that
+  first use, as any token brought back is.
+- **A campaign.** At its first replay the issuer's actor becomes a campaign,
+  and keeps that name however its actors later merge; every replaying address
+  is the campaign's. An address it has not seen is logged at `WARN`:
+
+  `campaign replay campaign=<issuer's actor> issued_to=<ip> used_by=<ip>
+  exits=<n> first_seen=<the campaign's first replay> ja4=… ja4h=…`
+
+  with the exit's origin. The campaigns are kept in `data/campaigns.json`
+  beside the gateway's config, written when they change: each with its
+  issuers, its first and last replay, its exits (at most 10,000) and each
+  fingerprint its exits carried with how many. A campaign is forgotten 400
+  days after its last replay, and at most 1,000 are kept, the longest quiet
+  going first.
+- **Its fingerprints, learned.** A JA4H — or a JA4, on the gateway's own TLS
+  entrance — seen on **five** distinct replaying exits of one campaign is the
+  campaign's, logged once, `campaign fingerprint learned campaign=… print=…`.
+  Nothing is seeded by hand: a campaign's print is learned when it replays.
+- **Met at the first act.** A client arriving with a learned fingerprint is
+  logged at its first request of the day, `known campaign fingerprint client=…
+  campaign=… print=… ja4h=…`, and is deceived from its first act only a
+  scanner commits — a rule match, an unfit request, going around Cloudflare —
+  instead of when that act's points reach a ban; its points are what they
+  would be. **A fingerprint alone never bans**, and is never a reason to
+  deceive a request that did nothing: a fingerprint is shared by every client
+  of the same HTTP stack, and through Cloudflare by every visitor of the same
+  browser.
+- **Never learned from, never applied to** a signed-in caller, the
+  household, an address in Cloudflare's ranges (its prints are Cloudflare's),
+  or a client whose last visit read as a person's (§9, remembered a day): such
+  an exit is still the campaign's, and teaches it nothing.
 
 ## 9. Script, person or agent
 
@@ -498,7 +598,17 @@ through its own tool calls.
   no redirect to a third party, nothing that reaches into the client.
 - **Never reach back at the source**: no scan, probe or connection to a
   client's address, ever. What is learned of a client is what it sent; the
-  only call the guard makes is the weekly fetch of the IP-to-ASN table.
+  only call the guard makes is the weekly fetch of the IP-to-ASN table. A
+  campaign is learned from what its exits sent, and reported to nobody.
+- **Never ban on a fingerprint alone** (§8b), and never ban a signed-in
+  caller, the household or a Cloudflare address — for a decoy credential no
+  more than for anything else (§6a).
+- **Never forward a decoy credential** to a real endpoint (§6a).
+- **No decoys below HTTP.** The gateway's machine is reached from outside
+  through Cloudflare alone: its firewall's drop log (2026-12-17 to 19) holds
+  no inbound attempt at SSH, a database or any other service port — only some
+  two dozen SYNs to one forwarded port, dropped — so there is no SSH or
+  database listener to fake.
 - **Never call an AI of the estate**: the assistant is a script (§10), and the
   deception holds no credential that any model, tool or route accepts.
 - **No real data**: every value is made up at the moment it is served.

@@ -272,7 +272,7 @@ mod tests {
             "/a/x/.env.local",
             "/themes/x/wp-content/plugins/y/",
             // A deception listing's canary, fetched by anyone.
-            "/private/snapshot-tkr_0123456789abcdef0123456789abcdef/",
+            "/private/snapshot-tkr_0123456789abcdef0123456789abcdef0123456789abcdef/",
         ] {
             assert!(is_honeypot(p), "{p}");
         }

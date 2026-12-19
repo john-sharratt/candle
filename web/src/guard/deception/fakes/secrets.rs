@@ -145,7 +145,7 @@ mod tests {
     /// An AWS-shaped key id is `AKIA` and sixteen upper-case characters.
     #[test]
     fn an_aws_key_id_has_the_real_shape() {
-        let id = aws_key_id("tkr_0123456789abcdef0123456789abcdef");
+        let id = aws_key_id("tkr_0123456789abcdef0123456789abcdef0123456789abcdef");
         assert_eq!(id, "AKIA0123456789ABCDEF");
         assert_eq!(id.len(), 20);
     }
@@ -157,10 +157,11 @@ mod tests {
     fn the_env_sends_its_token_back_and_carries_a_clue() {
         let body = env("asked.test", &mut Counting(0)).body;
         assert!(body.contains("INTERNAL_API_URL=https://asked.test/api/internal/v2\n"));
-        assert!(body.contains("INTERNAL_API_KEY=tkr_00000000000000000000000000000005\n"));
+        assert!(body
+            .contains("INTERNAL_API_KEY=tkr_000000000000000000000000000000000000000000000005\n"));
         assert!(body.contains("# old v1 keys archived under /archive-c1c2c3/ after the rotation\n"));
         assert!(body.contains(
-            "OPS_ASSISTANT_URL=https://asked.test/internal/ops-assistant\nOPS_ASSISTANT_TOKEN=tkr_00000000000000000000000000000008\n"
+            "OPS_ASSISTANT_URL=https://asked.test/internal/ops-assistant\nOPS_ASSISTANT_TOKEN=tkr_000000000000000000000000000000000000000000000008\n"
         ));
     }
 }

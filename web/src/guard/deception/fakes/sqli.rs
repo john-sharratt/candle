@@ -205,7 +205,7 @@ mod tests {
         assert!(union.body.contains("<td>admin@orchard.internal</td>"));
         assert!(union
             .body
-            .contains("<td>tkr_00000000000000000000000000000004</td>"));
+            .contains("<td>tkr_000000000000000000000000000000000000000000000004</td>"));
         let timed = answer("/search", "q=1' AND SLEEP(3)--", &mut Counting(0));
         assert_eq!(timed.sleep, Duration::from_secs(3));
         let error = answer("/search", "q=1'<x>", &mut Counting(0));

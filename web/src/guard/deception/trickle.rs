@@ -151,7 +151,8 @@ mod tests {
     use crate::guard::bans::Key;
     use crate::guard::deception::caps::Caps;
 
-    const BODY: &str = "DB_HOST=10.20.0.14\nDB_PASSWORD=tkr_0123456789abcdef0123456789abcdef\n";
+    const BODY: &str =
+        "DB_HOST=10.20.0.14\nDB_PASSWORD=tkr_0123456789abcdef0123456789abcdef0123456789abcdef\n";
 
     /// **Over many plans, every one keeps Cloudflare waiting and the wait
     /// true**: headers within a minute, no gap past 20 s, no empty piece, the

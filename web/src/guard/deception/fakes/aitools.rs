@@ -99,7 +99,7 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&mcp).unwrap();
         assert_eq!(
             v["mcpServers"]["orchard-ops"]["headers"]["Authorization"],
-            "Bearer tkr_00000000000000000000000000000001"
+            "Bearer tkr_000000000000000000000000000000000000000000000001"
         );
     }
 }

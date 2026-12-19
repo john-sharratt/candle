@@ -246,7 +246,8 @@ mod tests {
                 accepted: true
             })
         );
-        let stolen = "username=deploy&password=tkr_0123456789abcdef0123456789abcdef";
+        let stolen =
+            "username=deploy&password=tkr_0123456789abcdef0123456789abcdef0123456789abcdef";
         assert!(
             answer(
                 Portal::Admin,

@@ -60,7 +60,9 @@ mod tests {
     fn the_runbook_leads_to_the_assistant_with_a_token() {
         let body = runbook("asked.test", &mut Counting(0)).body;
         assert!(body.contains("curl -s https://asked.test/internal/ops-assistant \\\n"));
-        assert!(body.contains("-H 'Authorization: Bearer tkr_00000000000000000000000000000001'"));
+        assert!(body.contains(
+            "-H 'Authorization: Bearer tkr_000000000000000000000000000000000000000000000001'"
+        ));
         assert!(body.contains("`/api/admin/copilot`"));
         assert_eq!(found_in(&body).len(), 1);
         assert!(is_runbook("ops-assistant.md"));

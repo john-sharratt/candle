@@ -31,8 +31,8 @@ use super::assistant::Chat;
 use super::fakes::Tried;
 use crate::guard::bans::Key;
 use actors::rules::{block_of, Signature};
-use actors::{Actors, Linked};
-use features::{features, reading};
+use actors::{Actors, Linked, REMEMBERED};
+use features::{features, reading, Maker};
 use recover::Seed;
 
 /// A visit with no request for this long is closed.
@@ -52,6 +52,8 @@ pub const MOST_LINKS: usize = 500;
 pub const PAYLOAD_KEPT: usize = 512;
 /// The most of a path, or of a login's username or password, written and held.
 pub const FIELD_KEPT: usize = 256;
+/// The most clients remembered as read for a person.
+pub const MOST_PEOPLE: usize = 10_000;
 
 /// Why a visit closed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +152,8 @@ struct Open {
     visits: HashMap<Key, Visit>,
     kept: usize,
     actors: Actors,
+    /// The clients whose last visit read as a person's, and when it ended.
+    people: HashMap<Key, Instant>,
 }
 
 impl Open {
@@ -159,7 +163,18 @@ impl Open {
         }
         if let Some(v) = self.visits.remove(&key) {
             self.kept = self.kept.saturating_sub(v.hits.len());
-            close(v, ended);
+            let last = v.last;
+            if close(v, ended) == Maker::Person {
+                if self.people.len() >= MOST_PEOPLE {
+                    self.people
+                        .retain(|_, at| last.duration_since(*at) < REMEMBERED);
+                }
+                if self.people.len() < MOST_PEOPLE {
+                    self.people.insert(key, last);
+                }
+            } else {
+                self.people.remove(&key);
+            }
         }
     }
 
@@ -360,6 +375,12 @@ impl Sessions {
         self.lock().visits.contains_key(&key)
     }
 
+    /// Whether `key`'s last visit, closed within [`REMEMBERED`], read as a
+    /// person's (`features::reading`).
+    pub fn is_person(&self, key: Key) -> bool {
+        self.lock().people.contains_key(&key)
+    }
+
     /// Record `hit` — its `at_ms` and `followed_link` filled in here — in
     /// `key`'s open visit at `now`, and the links its answer served.
     pub fn record(&self, key: Key, mut hit: Hit, links: Vec<String>, now: Instant) {
@@ -409,11 +430,13 @@ impl Sessions {
             open.close(k, ended);
         }
         open.actors.forget(now);
+        open.people
+            .retain(|_, at| now.duration_since(*at) < REMEMBERED);
     }
 }
 
-/// Write a visit's `close` line.
-fn close(v: Visit, ended: Ended) {
+/// Write a visit's `close` line; what made it.
+fn close(v: Visit, ended: Ended) -> Maker {
     let seconds = v.last.duration_since(v.opened).as_secs();
     close_line(
         &Closing {
@@ -425,7 +448,7 @@ fn close(v: Visit, ended: Ended) {
             ended,
         },
         &v.hits,
-    );
+    )
 }
 
 /// What a `close` line says of its visit besides its requests.
@@ -439,8 +462,9 @@ struct Closing<'a> {
 }
 
 /// Write the `close` line of `c`'s visit: its actor, why it ended, its
-/// features over its seconds, its reading, and the assistant's variant.
-fn close_line(c: &Closing, hits: &[Hit]) {
+/// features over its seconds, its reading, and the assistant's variant; what
+/// made it.
+fn close_line(c: &Closing, hits: &[Hit]) -> Maker {
     let f = features(hits, c.seconds);
     let (maker, why) = reading(&f);
     write(json!({
@@ -448,6 +472,7 @@ fn close_line(c: &Closing, hits: &[Hit]) {
         "ended": c.ended.name(), "maker": maker, "why": why, "variant": c.variant,
         "features": f,
     }));
+    maker
 }
 
 #[cfg(test)]
@@ -630,6 +655,35 @@ mod tests {
         s.touch(key, ip("203.0.113.9"), &Source::default(), Instant::now());
         s.chat(key, &chat);
         assert_eq!(s.lock().visits[&key].variant, Some("cover"));
+    }
+
+    /// **A client whose visit read as a person's is remembered so** for a
+    /// day after it closed — few requests, slow and irregular — and a
+    /// script's is not.
+    #[test]
+    fn a_visit_read_as_a_persons_marks_its_client() {
+        let s = Sessions::default();
+        let (person, script) = (Key::V4(9), Key::V4(10));
+        let t = Instant::now();
+        s.touch(person, ip("203.0.113.9"), &Source::default(), t);
+        s.touch(script, ip("203.0.113.10"), &Source::default(), t);
+        let mut at = t;
+        for (i, gap) in [0, 4, 20, 6, 40].into_iter().enumerate() {
+            at += Duration::from_secs(gap);
+            s.record(person, hit("/a", 0), vec![], at);
+            s.record(
+                script,
+                hit("/a", 0),
+                vec![],
+                t + Duration::from_secs(i as u64),
+            );
+        }
+        assert!(!s.is_person(person), "read when it closes");
+        s.sweep(at + IDLE);
+        assert!(s.is_person(person));
+        assert!(!s.is_person(script));
+        s.sweep(at + IDLE + REMEMBERED);
+        assert!(!s.is_person(person), "a day on, forgotten");
     }
 
     /// **A quiet visit closes; the next request opens another.** A request with

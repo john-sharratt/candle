@@ -158,6 +158,13 @@ impl Auth {
         }
     }
 
+    /// A key for another purpose named by `label`, drawn from the session
+    /// key ([`session::Key::derive`]): the same on every gateway of the
+    /// estate, and changed when the session key is.
+    pub fn derived_key(&self, label: &str) -> [u8; 32] {
+        self.key.derive(label)
+    }
+
     /// The signed session token as presented, for forwarding to a daemon that
     /// wants to verify rather than trust.
     pub fn raw_token<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {

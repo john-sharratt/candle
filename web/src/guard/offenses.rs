@@ -7,6 +7,7 @@
 //! | Offense | Points | Reaches a ban at |
 //! |---|---|---|
 //! | a honeypot path | 20 | once |
+//! | a decoy credential presented to a real endpoint | 20 | once |
 //! | a rule-set match | 7 | the third |
 //! | an unfit request | 4 | the fifth |
 //! | the origin refused (went around Cloudflare) | 2 | ten in a few minutes |
@@ -35,6 +36,9 @@ const PRUNE_AT: usize = 20_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Offense {
     Honeypot,
+    /// A token minted into a fake, presented as a credential to a route the
+    /// gateway would forward (`deception::tripwire`).
+    DecoyCredential,
     Rule,
     Unfit,
     AroundCloudflare,
@@ -44,9 +48,18 @@ pub enum Offense {
 }
 
 impl Offense {
+    /// Whether only a scanner commits it: never a person who clicked too
+    /// fast or followed a dead link.
+    pub fn is_scanners(self) -> bool {
+        !matches!(
+            self,
+            Offense::TooMany | Offense::Forbidden | Offense::Missing
+        )
+    }
+
     pub fn points(self) -> f64 {
         match self {
-            Offense::Honeypot => 20.0,
+            Offense::Honeypot | Offense::DecoyCredential => 20.0,
             Offense::Rule => 7.0,
             Offense::Unfit => 4.0,
             Offense::AroundCloudflare => 2.0,
@@ -58,6 +71,7 @@ impl Offense {
     pub fn name(self) -> &'static str {
         match self {
             Offense::Honeypot => "honeypot",
+            Offense::DecoyCredential => "decoy credential",
             Offense::Rule => "rule",
             Offense::Unfit => "unfit request",
             Offense::AroundCloudflare => "around cloudflare",
@@ -102,6 +116,7 @@ fn decayed(p: f64, at: Instant, now: Instant) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::deception::DECEIVED_FOR;
     use super::*;
     use std::time::Duration;
 
@@ -111,6 +126,32 @@ mod tests {
     fn one_honeypot_bans() {
         let o = Offenses::default();
         assert!(o.add(WHO, Offense::Honeypot, Instant::now()));
+    }
+
+    /// A decoy credential bans at once, and is a scanner's; a rate, a `403`
+    /// and a `404` are anyone's.
+    #[test]
+    fn a_decoy_credential_bans_and_is_a_scanners() {
+        let o = Offenses::default();
+        assert!(o.add(WHO, Offense::DecoyCredential, Instant::now()));
+        assert_eq!(Offense::DecoyCredential.name(), "decoy credential");
+        for (offense, scanners) in [
+            (Offense::Honeypot, true),
+            (Offense::DecoyCredential, true),
+            (Offense::Rule, true),
+            (Offense::Unfit, true),
+            (Offense::AroundCloudflare, true),
+            (Offense::TooMany, false),
+            (Offense::Forbidden, false),
+            (Offense::Missing, false),
+        ] {
+            assert_eq!(offense.is_scanners(), scanners, "{offense:?}");
+            assert_eq!(
+                DECEIVED_FOR.contains(&offense.name()),
+                scanners,
+                "{offense:?}: deceived exactly when only a scanner commits it"
+            );
+        }
     }
 
     #[test]

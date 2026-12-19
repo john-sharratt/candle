@@ -412,10 +412,13 @@ mod tests {
         let body = listing("/private", &mut Counting(0)).body;
         assert!(body.contains("<a href=\"/private/db_dump_2026-12-01.sql\">"));
         assert!(body.contains("<a href=\"/private/backup/\">"));
-        assert!(
-            body.contains("<a href=\"/private/snapshot-tkr_00000000000000000000000000000001/\">")
+        assert!(body.contains(
+            "<a href=\"/private/snapshot-tkr_000000000000000000000000000000000000000000000001/\">"
+        ));
+        assert_eq!(
+            found_in(&body),
+            ["tkr_000000000000000000000000000000000000000000000001"; 2]
         );
-        assert_eq!(found_in(&body), ["tkr_00000000000000000000000000000001"; 2]);
         assert!(body.contains(
             "<!-- ops: the legacy admin panel moved to /old-admin-c1c2c3/ until the v3 migration"
         ));
