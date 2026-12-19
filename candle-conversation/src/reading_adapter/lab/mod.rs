@@ -6,12 +6,12 @@
 //! - `blocks`: the inputs a form may read — the token's V, a constant, its
 //!   class, the class core, its section's context, random features of V —
 //!   laid end to end as one feature row.
-//! - `normal_eq`: the Gram statistics of the full row, and the ridge solve and
-//!   held-out share of any subset of its columns.
-//! - `run`: the splits, the two passes per KV layer, the forms, the scores.
+//! - `output`: a form's output reduced to its top directions.
+//! - `run`: the splits, the two passes per KV layer, the forms, the scores,
+//!   each form solved by the Gram of its full row (`super::normal_eq`).
 
 pub mod blocks;
-pub mod normal_eq;
+pub mod output;
 pub mod run;
 
 pub use run::{run, summarise, FormScore, FormSummary, LabArgs, FORMS};

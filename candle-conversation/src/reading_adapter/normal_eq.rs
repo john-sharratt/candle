@@ -10,7 +10,7 @@
 
 use candle::{Device, Tensor};
 
-use super::super::linalg::{cholesky, cholesky_solve};
+use super::linalg::{cholesky, cholesky_solve};
 
 /// `Σ z·zᵀ`, `Σ z·yᵀ` and `Σ|y|²` over the rows added.
 #[derive(Debug, Clone, PartialEq)]
@@ -100,6 +100,37 @@ impl Gram {
         Ok(w)
     }
 
+    /// The energy the map `w` on `cols` puts in each pair of output
+    /// directions over these rows: `wᵀ·G·w` (`d × d`, row-major), whose top
+    /// eigenvectors are the directions a reduced output keeps.
+    pub fn output_energy(&self, cols: &[usize], w: &[f64]) -> Vec<f64> {
+        let (g, _) = self.sub(cols);
+        let (q, d) = (cols.len(), self.d);
+        let mut gw = vec![0.0; q * d];
+        for i in 0..q {
+            for j in 0..q {
+                let gij = g[i * q + j];
+                if gij != 0.0 {
+                    for k in 0..d {
+                        gw[i * d + k] += gij * w[j * d + k];
+                    }
+                }
+            }
+        }
+        let mut out = vec![0.0; d * d];
+        for i in 0..q {
+            for a in 0..d {
+                let wia = w[i * d + a];
+                if wia != 0.0 {
+                    for b in 0..d {
+                        out[a * d + b] += wia * gw[i * d + b];
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// The share of these rows' displacement energy the map `w` on `cols`
     /// removes: `1 − Σ|y − zᵀ·w|² / Σ|y|²`.
     pub fn explained(&self, cols: &[usize], w: &[f64]) -> f64 {
@@ -166,6 +197,18 @@ mod tests {
         gram.add(&[2.0], &[4.0]).unwrap();
         let w = gram.solve(&[0], 1.0).unwrap();
         assert!((w[0] - 1.0).abs() < 1e-12, "{w:?}");
+    }
+
+    /// **A map's output energy is `wᵀ·G·w`**: one column of energy 4 mapped
+    /// to (1, 2).
+    #[test]
+    fn the_output_energy_is_w_g_w() {
+        let mut gram = Gram::new(1, 2);
+        gram.add(&[2.0], &[0.0, 0.0]).unwrap();
+        assert_eq!(
+            gram.output_energy(&[0], &[1.0, 2.0]),
+            vec![4.0, 8.0, 8.0, 16.0]
+        );
     }
 
     /// **Unmatched rows are refused.**

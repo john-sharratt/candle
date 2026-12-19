@@ -113,6 +113,8 @@ pub struct ProfileRow {
     pub seal_us: f64,
     /// Median decode step, in µs.
     pub decode_us: f64,
+    /// Median decode step on the q8 path (gate fused, q8a1024 emitted), in µs.
+    pub decode_q8_us: f64,
     /// Tokens per slot in each timed prefill step.
     pub prefill_tokens: usize,
     /// Median batched prefill step over the stored context, in µs.
@@ -125,15 +127,24 @@ pub fn render_profile(rows: &[ProfileRow]) -> String {
     s.push_str("# decode_ab profile — device time per stage (CUDA events)\n\n");
     s.push_str(
         "seal = format selection + palette conversion of the prefilled context \
-         (all slots); decode = one step, median; prefill = one batched step of \
-         `tok` new tokens per slot over the stored context, median.\n\n",
+         (all slots); decode = one step, median; decode q8 = the same on the \
+         gated q8a1024 path; prefill = one batched step of `tok` new tokens per \
+         slot over the stored context, median.\n\n",
     );
-    s.push_str("| scenario | format | seal µs | decode µs | prefill tok | prefill µs |\n");
-    s.push_str("|---|---|---|---|---|---|\n");
+    s.push_str(
+        "| scenario | format | seal µs | decode µs | decode q8 µs | prefill tok | prefill µs |\n",
+    );
+    s.push_str("|---|---|---|---|---|---|---|\n");
     for r in rows {
         s.push_str(&format!(
-            "| {} | {} | {:.1} | {:.1} | {} | {:.1} |\n",
-            r.scenario, r.format, r.seal_us, r.decode_us, r.prefill_tokens, r.prefill_us,
+            "| {} | {} | {:.1} | {:.1} | {:.1} | {} | {:.1} |\n",
+            r.scenario,
+            r.format,
+            r.seal_us,
+            r.decode_us,
+            r.decode_q8_us,
+            r.prefill_tokens,
+            r.prefill_us,
         ));
     }
     s

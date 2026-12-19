@@ -19,9 +19,10 @@ use serde::Serialize;
 use super::super::capture::{read_layer, read_places, CaptureLayer, CapturePlaces};
 use super::super::draw::Draw;
 use super::super::fit::fit;
+use super::super::normal_eq::Gram;
 use super::super::stats::HeadStats;
 use super::blocks::{rows, Basis, Block, Scheme, Widths};
-use super::normal_eq::Gram;
+use super::output::{output_basis, project_output};
 
 /// A form of the adapter: the blocks it reads.
 #[derive(Debug, Clone, Copy)]
@@ -33,7 +34,7 @@ pub struct Form {
     pub applicable: bool,
 }
 
-pub const FORMS: [Form; 8] = [
+pub const FORMS: [Form; 9] = [
     Form {
         name: "linear",
         blocks: &[Block::V],
@@ -52,6 +53,13 @@ pub const FORMS: [Form; 8] = [
     Form {
         name: "class_core",
         blocks: &[Block::V, Block::Class, Block::Core],
+        applicable: true,
+    },
+    // The class core without its per-class shift: what the attention kernels
+    // apply from per-class sums of a·v alone, with no per-class attention mass.
+    Form {
+        name: "class_core_noshift",
+        blocks: &[Block::V, Block::Core],
         applicable: true,
     },
     Form {
@@ -91,6 +99,25 @@ pub const FORMS: [Form; 8] = [
 
 /// The ridges tried, each relative to a column's own energy.
 pub const RIDGES: [f64; 3] = [1e-3, 1e-2, 1e-1];
+
+/// The class core with its output reduced to its top `R` directions — the
+/// width the attention kernels accumulate (`class_core::output`) — by `R`.
+pub const OUT_FORMS: [(usize, &str); 4] = [
+    (16, "class_core_out16"),
+    (32, "class_core_out32"),
+    (64, "class_core_out64"),
+    (128, "class_core_out128"),
+];
+
+/// The class core with its linear part on `x` kept whole and only its class
+/// part — the shift and the core, `[e_c | e_c ⊗ A·x]` — reduced to its top
+/// `R` output directions, by `R`: a full-width placed sum and an `R`-wide one
+/// in the kernels.
+pub const SPLIT_FORMS: [(usize, &str); 3] = [
+    (16, "class_core_split16"),
+    (32, "class_core_split32"),
+    (64, "class_core_split64"),
+];
 
 /// Offset bands the test share is broken down by.
 pub const BANDS: [(usize, &str); 3] = [(0, "0-7"), (8, "8-31"), (32, "32+")];
@@ -344,9 +371,65 @@ pub fn run_layer(
                 })
                 .collect()
         });
-        for s in scores {
-            out.push(s?);
+        let mut scores = scores.into_iter().collect::<anyhow::Result<Vec<_>>>()?;
+        // The class core at its chosen ridge, its output reduced.
+        let core = FORMS
+            .iter()
+            .find(|f| f.name == "class_core")
+            .context("no class core form")?;
+        let ridge = scores
+            .iter()
+            .find(|s| s.form == core.name)
+            .map(|s| s.ridge)
+            .context("the class core was not scored")?;
+        let cols = widths.columns(core.blocks);
+        let w = fit_g[h].solve(&cols, ridge)?;
+        let energy = fit_g[h].output_energy(&cols, &w);
+        // The class part's rows follow x's d rows.
+        let class_cols = &cols[d..];
+        let class_w = &w[d * d..];
+        let class_energy = fit_g[h].output_energy(class_cols, class_w);
+        let outs = OUT_FORMS.iter().map(|&(r_out, name)| {
+            let basis = output_basis(&energy, d, r_out);
+            (
+                name,
+                project_output(&w, cols.len(), d, &basis, r_out.min(d)),
+            )
+        });
+        let splits = SPLIT_FORMS.iter().map(|&(r_out, name)| {
+            let basis = output_basis(&class_energy, d, r_out);
+            let mut split = w[..d * d].to_vec();
+            split.extend(project_output(
+                class_w,
+                class_cols.len(),
+                d,
+                &basis,
+                r_out.min(d),
+            ));
+            (name, split)
+        });
+        for (name, reduced) in outs.chain(splits) {
+            let val = if val_g[h].rows > 0 {
+                &val_g[h]
+            } else {
+                &test_g[h]
+            };
+            scores.push(FormScore {
+                layer,
+                head: h,
+                form: name,
+                ridge,
+                val: val.explained(&cols, &reduced),
+                test: test_g[h].explained(&cols, &reduced),
+                test_energy: test_g[h].y_sq,
+                bands: BANDS
+                    .iter()
+                    .zip(&band_g[h])
+                    .map(|(&(_, band), g)| (band, g.explained(&cols, &reduced), g.y_sq))
+                    .collect(),
+            });
         }
+        out.extend(scores);
     }
     Ok(out)
 }
@@ -364,8 +447,11 @@ pub struct FormSummary {
 pub fn summarise(scores: &[FormScore]) -> Vec<FormSummary> {
     FORMS
         .iter()
-        .map(|form| {
-            let of: Vec<&FormScore> = scores.iter().filter(|s| s.form == form.name).collect();
+        .map(|form| (form.name, form.applicable))
+        .chain(OUT_FORMS.iter().map(|&(_, name)| (name, true)))
+        .chain(SPLIT_FORMS.iter().map(|&(_, name)| (name, true)))
+        .map(|(name, applicable)| {
+            let of: Vec<&FormScore> = scores.iter().filter(|s| s.form == name).collect();
             let weigh = |pairs: &mut dyn Iterator<Item = (f64, f64)>| {
                 let (mut resid, mut energy) = (0.0, 0.0);
                 for (share, e) in pairs {
@@ -379,8 +465,8 @@ pub fn summarise(scores: &[FormScore]) -> Vec<FormSummary> {
                 }
             };
             FormSummary {
-                form: form.name,
-                applicable: form.applicable,
+                form: name,
+                applicable,
                 test: weigh(&mut of.iter().map(|s| (s.test, s.test_energy))),
                 bands: BANDS
                     .iter()

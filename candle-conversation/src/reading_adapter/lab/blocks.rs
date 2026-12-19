@@ -22,21 +22,9 @@
 use candle::{Device, Tensor};
 
 use super::super::breakdown::RowPlace;
+use super::super::class_core::class::{band, class_of, is_member, OFFSET_EDGES, ORDINAL_EDGES};
 
-/// Ordinal bands: the 2nd placed section, the 3rd, the 4th–5th, the 6th–9th,
-/// and later (ordinals count the corrected sections from 0).
-const ORDINAL_EDGES: [usize; 5] = [0, 1, 2, 4, 8];
-/// Offset bands: a section's first rows, its next, its body.
-const OFFSET_EDGES: [usize; 3] = [0, 8, 32];
-/// The kind a knowledge-base member carries.
-const MEMBER: &str = "section";
-
-/// The classes of the full scheme.
-pub const CLASSES: usize = ORDINAL_EDGES.len() * OFFSET_EDGES.len() * 2;
-
-fn band(n: usize, edges: &[usize]) -> usize {
-    edges.iter().rposition(|&e| e <= n).unwrap_or(0)
-}
+pub use super::super::class_core::class::CLASSES;
 
 /// Which of a token's places its class reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,9 +79,9 @@ impl Scheme {
     pub fn class_of(self, place: &RowPlace) -> usize {
         let ordinal = band(place.ordinal, &ORDINAL_EDGES);
         let offset = band(place.offset, &OFFSET_EDGES);
-        let member = usize::from(place.kind == MEMBER);
+        let member = usize::from(is_member(&place.kind));
         match self {
-            Scheme::Full => (ordinal * OFFSET_EDGES.len() + offset) * 2 + member,
+            Scheme::Full => class_of(place),
             Scheme::Offset => offset,
             Scheme::Ordinal => ordinal,
             Scheme::OffsetMember => offset * 2 + member,

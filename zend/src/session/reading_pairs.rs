@@ -14,7 +14,7 @@ use anyhow::Context;
 use candle_conversation::files::{FileRecord, FileUnit};
 use candle_conversation::members_frame_of;
 use candle_conversation::persistence::content_hash::ContentHash;
-use candle_conversation::reading_adapter::bolt_on::FITTED_COLLECTION;
+use candle_conversation::reading_adapter::stored::FITTED_COLLECTION;
 use candle_conversation::reading_adapter::ReadingPair;
 
 use super::sealed_fresh::{seed_paths, SealedHalf};

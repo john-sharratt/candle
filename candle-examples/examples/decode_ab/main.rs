@@ -518,6 +518,14 @@ fn run_profile(
                         .collect::<candle::Result<_>>()?,
                 );
                 for _ in 0..it.warmup {
+                    fix.decode_q8(device, stager)?;
+                }
+                let decode_q8 = median(
+                    (0..it.decode.max(1))
+                        .map(|_| fix.decode_q8(device, stager).map(|(_, dt)| dt))
+                        .collect::<candle::Result<_>>()?,
+                );
+                for _ in 0..it.warmup {
                     fix.prefill_step(it.prefill_tokens, device, stager)?;
                 }
                 let prefill = median(
@@ -533,6 +541,7 @@ fn run_profile(
                     format: fmt.label(),
                     seal_us: fix.seal.as_secs_f64() * 1e6,
                     decode_us: decode.as_secs_f64() * 1e6,
+                    decode_q8_us: decode_q8.as_secs_f64() * 1e6,
                     prefill_tokens: it.prefill_tokens,
                     prefill_us: prefill.as_secs_f64() * 1e6,
                 })
@@ -540,8 +549,8 @@ fn run_profile(
             match run() {
                 Ok(row) => {
                     eprintln!(
-                        "seal={:.1}µs decode={:.1}µs prefill={:.1}µs",
-                        row.seal_us, row.decode_us, row.prefill_us
+                        "seal={:.1}µs decode={:.1}µs decode_q8={:.1}µs prefill={:.1}µs",
+                        row.seal_us, row.decode_us, row.decode_q8_us, row.prefill_us
                     );
                     rows.push(row);
                 }

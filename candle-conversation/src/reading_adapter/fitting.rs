@@ -1,7 +1,8 @@
 //! A run's fit: every KV head's statistics over the fitting pairs and, apart,
 //! over the held-out ones, whole and bucket by bucket; each head solved; the
 //! held-out share of the displacement explained at each rank and in each
-//! bucket; and the adapter written.
+//! bucket. A diagnostic of the linear map beside the lab; the adapter itself
+//! is fitted by the calibration pass (`docs/kv_reading_adapter.md` §8.1).
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -9,7 +10,6 @@ use std::path::Path;
 use anyhow::Context;
 use serde::Serialize;
 
-use super::bolt_on::{file_name, hex, write_adapter, Fitted};
 use super::breakdown::{add_by_bucket, rows_by_bucket, BucketStats};
 use super::breakdown_report::{
     head_buckets, summarise, summary_table, BucketReport, BucketSummary,
@@ -18,7 +18,7 @@ use super::fit::{explained, fit};
 use super::pair::{Matched, ReadingPair};
 use super::rows::LayerRows;
 use super::stats::HeadStats;
-use crate::persistence::content_hash::ContentHash;
+use super::stored::hex;
 
 /// Per KV layer, per KV head.
 type Grid = Vec<Vec<HeadStats>>;
@@ -75,20 +75,16 @@ pub struct HeadReport {
     pub fitted_explained: f64,
 }
 
-/// A run's fit, and the adapter it makes.
+/// A run's fit.
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
     pub rank: usize,
     pub ridge: f64,
     pub heads: Vec<HeadReport>,
-    /// Every head's held-out buckets at the adapter's rank.
+    /// Every head's held-out buckets at the report's rank.
     pub buckets: Vec<BucketReport>,
     /// The buckets over every head and layer.
     pub breakdown: Vec<BucketSummary>,
-    /// `(name, A or B, shape)` per head, `layers.{l}.heads.{h}.lora_A` (`r × d`)
-    /// and `lora_B` (`d × r`).
-    #[serde(skip)]
-    lora: Vec<(String, Vec<f32>, (usize, usize))>,
 }
 
 /// The ranks reported: powers of two below the head's width, the width, and
@@ -158,7 +154,6 @@ impl Fitting {
         let (fitting, held) = self.sides.as_ref().context("no pair was added")?;
         let mut heads = Vec::new();
         let mut buckets = Vec::new();
-        let mut lora = Vec::new();
         for (l, (fit_heads, held_heads)) in fitting.whole.iter().zip(&held.whole).enumerate() {
             for (h, (f, ho)) in fit_heads.iter().zip(held_heads).enumerate() {
                 let d = f.d;
@@ -176,9 +171,6 @@ impl Fitting {
                     )
                     .with_context(|| format!("layer {l} head {h}'s buckets"))?,
                 );
-                let (a, b) = head.lora(r);
-                lora.push((format!("layers.{l}.heads.{h}.lora_A"), a, (r, d)));
-                lora.push((format!("layers.{l}.heads.{h}.lora_B"), b, (d, r)));
                 heads.push(HeadReport {
                     kv_layer: l,
                     head: h,
@@ -204,7 +196,6 @@ impl Fitting {
             heads,
             buckets,
             breakdown,
-            lora,
         })
     }
 }
@@ -244,38 +235,14 @@ impl Report {
         out
     }
 
-    /// What the adapter this report makes is fitted against, the model's
-    /// `trunk` and the fitting substrate's knowledge-base `frame` given.
-    pub fn fitted(&self, trunk: [u8; 32], frame: Option<ContentHash>) -> anyhow::Result<Fitted> {
-        let (_, _, (rank, head_dim)) = self.lora.first().context("the report fits no head")?;
-        Ok(Fitted {
-            trunk,
-            frame,
-            rank: *rank,
-            kv_layers: self.heads.iter().map(|h| h.kv_layer + 1).max().unwrap_or(0),
-            n_kv_head: self.heads.iter().map(|h| h.head + 1).max().unwrap_or(0),
-            head_dim: *head_dim,
-        })
-    }
-
-    /// Write `adapter.safetensors` — the file the repository carries, as
-    /// [`Self::fitted`] records it — and `report.json`, this report beside
-    /// `run`, what the caller drew, into `dir`.
-    pub fn save(
-        &self,
-        dir: &Path,
-        run: &serde_json::Value,
-        trunk: [u8; 32],
-        frame: Option<ContentHash>,
-    ) -> anyhow::Result<()> {
+    /// Write `report.json` — this report beside `run`, what the caller drew,
+    /// and the model's `trunk` — into `dir`.
+    pub fn save(&self, dir: &Path, run: &serde_json::Value, trunk: [u8; 32]) -> anyhow::Result<()> {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-        let fitted = self.fitted(trunk, frame)?;
-        write_adapter(&dir.join("adapter.safetensors"), &self.lora, &fitted)?;
         let report = dir.join("report.json");
         let body = serde_json::json!({
             "run": run,
             "trunk": hex(&trunk),
-            "file": file_name(&trunk),
             "fit": self,
         });
         std::fs::write(&report, serde_json::to_string_pretty(&body)?)

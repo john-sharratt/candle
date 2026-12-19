@@ -21,7 +21,9 @@ use candle::{DType, Device, Result, Tensor};
 use candle_nn::kv_cache::{
     quantize_sealed_in_place, ChunkedKvBacking, CompressionPolicy, KvCache, KvFormat, CHUNK_SIZE,
 };
-use candle_transformers::models::prefill_utils::{paged_decode_attn, paged_prefill_batched};
+use candle_transformers::models::prefill_utils::{
+    paged_decode_attn, paged_decode_attn_q8, paged_prefill_batched,
+};
 use candle_transformers::models::rope_schedule::{RopeRungs, RopeSchedule};
 use candle_transformers::models::slot_header::{SlotHeaderHost, SLOT_HEADER_BYTES};
 
@@ -60,6 +62,15 @@ pub enum Rope {
     Real,
 }
 
+/// Which decode a step runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DecodePath {
+    /// `paged_decode_attn`: the normalised row in the compute dtype.
+    Plain,
+    /// `paged_decode_attn_q8`: the gate fused, the row emitted as q8a1024.
+    Q8Gated,
+}
+
 /// A built, ready-to-run synthetic decode problem.
 pub struct Fixture {
     pub scenario: Scenario,
@@ -68,6 +79,8 @@ pub struct Fixture {
     q_dec: Tensor,
     k_new: Tensor,
     v_new: Tensor,
+    /// The q8 decode's output gate, `[num_slots, n_q_head · head_dim]` BF16.
+    gate: Tensor,
     rope_rungs: RopeRungs,
     /// The Q/K/V and kernel-output dtype.
     qkv_dt: DType,
@@ -253,6 +266,11 @@ impl Fixture {
         }
 
         let (q_dec, k_new, v_new) = make_decode_qkv(sc, qkv_dt, device)?;
+        let gate = Tensor::zeros(
+            (sc.num_slots, sc.n_q_head * sc.head_dim),
+            DType::BF16,
+            device,
+        )?;
 
         Ok(Fixture {
             scenario: sc.clone(),
@@ -261,6 +279,7 @@ impl Fixture {
             q_dec,
             k_new,
             v_new,
+            gate,
             rope_rungs,
             qkv_dt,
             arena_dtype,
@@ -367,6 +386,27 @@ impl Fixture {
     /// included) instead of replaying a frozen state. Returns the output and
     /// the device-synchronized kernel wall time.
     pub fn decode(&mut self, device: &Device, stager: &PinnedStager) -> Result<(Tensor, Duration)> {
+        self.decode_step(DecodePath::Plain, device, stager)
+    }
+
+    /// [`Fixture::decode`] on the path a model whose output projection reads
+    /// int8 takes (`paged_decode_attn_q8`): the output gate fused into the
+    /// combine and the row emitted as q8a1024, the gate's logits zero (every
+    /// row halved).
+    pub fn decode_q8(
+        &mut self,
+        device: &Device,
+        stager: &PinnedStager,
+    ) -> Result<(Tensor, Duration)> {
+        self.decode_step(DecodePath::Q8Gated, device, stager)
+    }
+
+    fn decode_step(
+        &mut self,
+        path: DecodePath,
+        device: &Device,
+        stager: &PinnedStager,
+    ) -> Result<(Tensor, Duration)> {
         let sc = &self.scenario;
 
         // Ensure every slot's writer chunk exists BEFORE resolving arena
@@ -428,11 +468,11 @@ impl Fixture {
         // Pure GPU kernel time (see `timing`): the host-side launch/sync
         // overhead would otherwise be added to every format alike and
         // compress the ratios between them.
-        let (out, elapsed) = gpu_timed(device, || {
-            paged_decode_attn(
-                // This is a kernel A/B harness, not the wave path: it times one
-                // decode in isolation, so there is no generation to carve from and
-                // the output is an ordinary pool allocation.
+        // This is a kernel A/B harness, not the wave path: it times one decode
+        // in isolation, so there is no generation to carve from and the output
+        // is an ordinary pool allocation.
+        let (out, elapsed) = gpu_timed(device, || match path {
+            DecodePath::Plain => paged_decode_attn(
                 None,
                 &self.q_dec,
                 headers_ptr,
@@ -446,7 +486,23 @@ impl Fixture {
                 &self.rope_rungs,
                 sc.rope_interleaved,
                 None,
-            )
+            ),
+            DecodePath::Q8Gated => paged_decode_attn_q8(
+                None,
+                &self.q_dec,
+                headers_ptr,
+                self.arena_dtype,
+                sc.n_q_head,
+                sc.n_kv_head,
+                sc.head_dim,
+                self.softmax_scale,
+                &self.k_new,
+                &self.v_new,
+                &self.rope_rungs,
+                sc.rope_interleaved,
+                Some(&self.gate),
+                None,
+            ),
         })?;
         drop(headers_gpu);
 

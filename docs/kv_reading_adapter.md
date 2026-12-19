@@ -188,30 +188,37 @@ anything other than what it was sealed behind; the first carries class 0. So:
 - the adapter can stay installed for every conversation, because what it corrects is
   selected by the K/V it reads, not by which rows are asked for.
 
-**Applied in the attention kernel, once per row.** The attention kernel keeps, beside
-its running sum over everything a row attends, a second over the placed chunks alone,
-under the same softmax weights and the same running rescale:
+**Applied in the attention kernel, once per row.** The correction a row needs is linear in
+the sums of what it attends, class by class (§3.4): `Σ_c M_c·x_c` with
+`x_c = Σ_{j ∈ c} aⱼ·vⱼ`, a full-width sum per class under the softmax weights attention
+computes anyway. The kernels do not keep those sums beside their own: their one running
+sum `acc = Σ aⱼ·vⱼ` is walked in position order, and a class is a run of positions, so
+the sum a run added is the difference of `acc` across it. Where the class of the next
+columns differs from the run's, the kernel **snapshots** `acc` (and the running max it is
+scaled to) to a scratch the launch owns; closing a run of class `c ≠ 0`, it adds
+`acc − snapshot · 2^{m_snap − m}` to that class's sum in the scratch, rescaled to the
+current max as the running sum is. A tile whose columns span two runs — a section's first
+chunk holds two offset bands, a window can hold the end of one section and the start of
+the next — is multiplied in one masked PV per run instead of one PV. The combine (decode)
+and the correction pass (prefill) merge each class's sums across splits under the same
+log-sum-exp weights as the output, and add `Σ_c M_c·x_c / L` before the gate.
 
-`acc = Σ_all aⱼ·vⱼ`, `acc_placed = Σ_placed aⱼ·vⱼ`
-
-and its epilogue writes, per KV head and before the gate,
-
-`out = acc + B·(A·acc_placed)`.
-
-That is `2·r·d` multiply-adds per row and query head, whatever the context's length; the
-same delta applied to each placed `vⱼ` as it is loaded would cost that per placed token,
-thousands of times more at decode. Placed sections are read exactly as they are stored:
-no dequantize, no requantize, no copy, so the adapter adds no quantization error of its
-own and nothing to the cost of placing a section. The K/V convert kernels, the seal and
+So the hot loop keeps exactly its registers — both attention kernels sit at the 128-register
+cap at head_dim 256 and already spill, and a second full-width accumulator would cost every
+token — and does extra work only where a class changes: a few times a section, against
+the tens of tiles a section is read in. Placed sections are read exactly as they are
+stored: no dequantize, no requantize, no copy, so the adapter adds no quantization error of
+its own and nothing to the cost of placing a section. The K/V convert kernels, the seal and
 ingest paths and the stored chunks are not touched.
 
 **Placed is a property of the slot, not of the stored chunk.** The same stored chunk is
 read corrected in a reader's slot and base in a seal slot, so the mark cannot live in the
-chunk's own record. It lives in the per-slot table the attention kernels already read
-(invariant 2b: a descriptor table, read in place): each chunk entry carries a class, 0 for
-live and nonzero for placed, set by the projection that places it. A slot with nothing
-placed carries only zeros; its placed sum stays empty and its rows read the base model's
-attention output.
+chunk's own record. It lives in a per-slot class table — one byte per chunk entry of the
+slot's table, beside it, passed with the launch as the QSA selection is (invariant 2b: read
+in place) — set by the projection that places it: 0 for live and for the first placed
+section, else the section's ordinal band and membership and whether the chunk is the
+section's first. A token's class follows from that byte and its row in the chunk. A slot
+with no table, or one of zeros, reads the base model's attention output bit for bit.
 
 **Seal slots run base.** Ingest seals a member behind its lead and the file's earlier
 sections, which are placed chunks, so an adapter applied there would make stored K/V
@@ -219,11 +226,16 @@ depend on it. A seal slot (a member seal, a reseal, the creation walk's system s
 marks no chunk placed. The stored corpus stays what the base model writes, and refitting
 never orphans it.
 
-**What it costs.** The second sum doubles each thread's output accumulators, which may
-lower occupancy in some attention variants; decode and prefill throughput are measured
-before and after (§6). Every attention path that reads placed chunks carries the epilogue:
-paged decode, the multi-slot prefill and the chunked prefill. The adapter's weights, `2·r·d`
-floats per KV head and layer, are device-resident for the engine's life.
+**What it costs.** Registers: none in the loop. Memory traffic: a snapshot and a class
+sum's read-modify-write (`d` floats per live row) at each class change, through L2.
+Compute: one extra masked PV per run on a tile two runs share, and the correction —
+`d²` multiply-adds for the shared part and `2·r·d` per class present — once per row in the
+combine. Every attention path that reads placed chunks carries it: paged decode, the
+multi-slot prefill and the chunked prefill (whose carry holds the open run). Decode and
+prefill are measured before and after on the micro harness (`decode_ab profile`, the Qwen4
+scenarios) on every card (§6). The adapter's weights — per KV head and layer `W_x`
+(`d × d`), `A` (`r × d`) and a core `W_c` (`d × r`) per class, BF16, ~13 MB for Qwen4 — are
+device-resident while it is installed.
 
 The draft head's attention layer reads base V. It proposes tokens; the main model's
 acceptance decides what is emitted. If acceptance falls on placed content, it gets its own
@@ -240,13 +252,14 @@ fit (§5.2), not guessed. The displacement may depend on
 - **the section's ordinal** among those placed.
 
 The cheap use of a class would be a gain, one scalar per class on one shared map; the
-lab (§5.3) finds it buys under a point. What works is the class choosing the map: one
-matrix `B·D_c·A`, a shared rank-`r` pair `A`, `B` and an `r × r` core per class, its
-argument the class of the chunk read. In the kernel that is one `r`-wide placed sum per
-class over `u = A·v` precomputed per placed token, not one `d`-wide sum per class
-(§5.3). The kernel
-also has `Σ_placed aⱼ`, the share of the row's attention on placed content, for free, if
-the fit shows the correction should scale with it.
+lab (§5.3) finds it buys under a point. What works is the class choosing the map: the
+**class core**, `δ = W_x·v + W_c·(A·v)` for a token of class `c` — a full-rank linear map
+shared by every class, and a rank-`r` core per class through one shared projection `A` —
+one matrix whose argument is the class. A shift per class adds 0.2 points over it and is
+left out, so the kernels need per-class sums of `aⱼ·vⱼ` and no per-class attention mass.
+The correction is high-rank in its output: reduced to its top 32 output directions it
+keeps 15% of the displacement against 33% (§5.3), so it cannot ride on a narrow
+accumulator; the per-class sums are full width.
 
 **K is partly reachable from the kernel.** A correction of placed K moves onto the query:
 placed chunks scored with `q' = q + Aᵀ·(Bᵀ·q)`, computed once per row. RoPE is applied at
@@ -484,12 +497,23 @@ What it says:
   not a function of the token's V, its class or those context means. What drives it there
   is not yet found; attention-weighted context and the token's own K are the next inputs.
 
-**What it asks of the kernel.** Thirty classes at rank 32 are too many accumulators for
-registers, so the class core is applied in three parts: when the slot is projected, each
-placed token's `u = A·v` (`r` values per head) is written once to a side buffer the slot
-owns, the stored K/V untouched; the attention loop adds `aⱼ·uⱼ` into its class's `r`-wide
-sum in shared memory (30 × 32 floats, 4 KB per row and head); and the epilogue adds
-`Σ_c B·D_c·sum_c` before the gate. Step 4 is built to that shape.
+**What it asks of the kernel.** Three further measures (160 pairs, layers 0, 5 and 9;
+`lab/run.rs` `OUT_FORMS`, `SPLIT_FORMS`, `class_core_noshift`) fix the kernel's shape:
+
+| Form (layers 0/5/9) | all | offset 0–7 | 8–31 | 32+ |
+|---|---:|---:|---:|---:|
+| class core | 33.2% | 63.9% | 47.9% | 28.8% |
+| class core, no shift per class | 33.0% | 63.6% | 47.6% | 28.7% |
+| class core, output reduced to 128 directions | 26.7% | 55.9% | 39.7% | 22.7% |
+| … to 32 | 15.4% | 39.5% | 24.3% | 12.4% |
+| linear part whole, class part reduced to 32 | 30.6% | 51.5% | 39.4% | 27.9% |
+
+The correction is high-rank in its output, so no narrow accumulator carries it, and the
+shift adds nothing worth a per-class mass. Per-class sums at full width do not fit beside
+the kernels' own (30 × 256 floats a row against ~3 KB of free shared memory, and no free
+registers), so they are taken as differences of the one running sum at class changes
+(§3.3), and the correction is applied once per row after the merge. Step 4 is built to that
+shape.
 
 ## 6. Measures
 
@@ -565,35 +589,33 @@ confirms the result.
   with the adapter if the adapter alone falls short.
 - **Run the recurrence over placed sections.** The recurrence is not the cause (§1).
 
-## 8.1 Fitting in production: a calibration pass
+## 8.1 Fitting in production: a calibration phase
 
-The offline binary fits an adapter once and the repository carries it. A model change (a
-new trunk) or a prompt change ahead of the knowledge base (a new frame) then waits on
-someone running it again. In production the adapter is instead fitted by the engine
-itself, as a calibration pass beside the question calibration (`zend/src/calibrate/`),
-with the same resume filter: a pass finds what is owed and does it.
+The adapter is fitted by the engine itself, as a calibration phase that runs once the
+question calibration has drained (`zend/src/calibrate/`), at its urgency and its
+parallelism, and it is the only way an engine has one: no adapter is carried in the
+repository. With none stored, placed sections read base — the identity.
 
-- **What it accumulates.** The fit needs only sums: per KV layer, head and class, `G_c =
-  Σ x·xᵀ` and `C_c = Σ x·yᵀ` and the displacement energy, over the corrected rows of every
-  pair drawn (§5.2's per-bucket statistics, by the class of §3.4). They are independent
-  of the solve — the class core `B·D_c·A` is solved from them by alternating least squares
-  — so they grow a pair at a time, across days and across members, and are solved in
-  seconds whenever asked.
-- **Where it is kept.** A keyed object per `(trunk, frame)` in the substrate, beside the
-  files' records, with the fitting and held-out sums apart and the pairs counted; it
-  replicates as the records do, so every member's pairs add to one fit. A new trunk or
-  frame starts empty: nothing is carried across a model or prompt change.
-- **What a pair costs.** A placement (cheap) and one fresh prefill of the same prompt and
-  reader text (§5.1): the pass is an idle-priority job, owed while the held-out share is
-  still rising and once a substrate holds enough sections to draw from. The question
-  calibration already budgets prefill per section, and the draw can share its batches.
-- **When it is installed.** After each batch of pairs the pass solves, scores the held-out
-  sums, and installs the adapter into the running engine when the held-out share clears a
-  floor and has stopped improving; until then placed sections are read base. The adapter
-  file in the repository (§9 step 5) becomes a seed or a pinned version, not the only way
-  to have one.
-- **What it needs first.** Step 4 (the adapter in the attention kernels), and the lab's
-  choice of form (§5.3): the pass fits that form and no other.
+- **What it accumulates.** Only sums, in one pass: per KV layer, head and class, `G_c =
+  Σ x·xᵀ`, `C_c = Σ x·yᵀ`, `Σ x`, `Σ y` and the energies, over the corrected rows of every
+  pair drawn (`class_core/stats.rs`), fitting and held-out pairs apart. The class core's
+  normal equations under any projection `A` are assembled from them
+  (`class_core/assemble.rs`), so `A` is chosen after the rows are summed and the pairs run
+  in parallel waves in any order.
+- **How it is solved.** As the lab solves it (`class_core/solve.rs`): `A` from the linear
+  fit, each ridge solved on the fitting pairs and scored on the held-out ones, the best
+  kept. The share over every head, weighed by energy, is the adapter's.
+- **When it is installed.** When the held-out share clears 20% it is written to the
+  substrate as `reading_adapter/<trunk>` (`stored.rs`), with the frame it was fitted
+  behind, and every member installs it as the record applies — as the chunk exclusion is
+  installed. A share under the floor stores nothing and the engine reads base.
+- **When it is fitted again.** When the stored adapter's trunk or frame is not the
+  engine's: a new model or a new prompt ahead of the knowledge base. Nothing is carried
+  across either; the old statistics are not kept.
+- **Who fits it.** One member at a time, under a lease of its own beside the calibration
+  units' (`ingest_lease`), as the exclusion fold is; the others wait for its record.
+- **Progress.** The status reports the pairs done and owed, and the zend page shows it as
+  the calibration strip after the questions'.
 
 ## 9. Build order
 
@@ -611,25 +633,29 @@ with the same resume filter: a pass finds what is owed and does it.
    held-out share, each unit-tested on exact values. Each tenant's projection beside its
    own code (`zend/src/session/reading_pairs.rs`, `npcd/src/engine/mind/reading.rs`), and
    one binary for both, `motherd/examples/reading_adapter`.
-4. The adapter in the attention kernels (§3.3, §3.4), built once the fit's numbers and
-   the breakdown have been reviewed: the class per chunk entry in the slot's table, set by
-   the projection for placed sections and never by a seal slot; the placed sum and the
-   epilogue in paged decode, the multi-slot prefill and the chunked prefill; the adapter's
-   weights device-resident, and the gain table if §5.2 calls for one; an engine of the
-   adapter's trunk reading it, behind the frame it was fitted behind. Decode and prefill
-   measured before and after on every card.
-5. **Built.** The bolt-on (`candle-conversation/src/reading_adapter/bolt_on.rs`). The fit
-   writes `adapter.safetensors` with what it was fitted against in its metadata: the trunk
-   digest, the files collection's frame (`members_frame_of`) on the fitting substrate, the
-   rank, the KV layers (the trunk's; a draft head's KV layer is not fitted) and the head
-   shape. Kept as `candle-conversation/reading_adapters/<trunk>.safetensors`, it is embedded
-   by `build.rs` and found by trunk (`ReadingAdapter::bolted_on`); a file whose trunk or
-   heads do not match is refused. A substrate whose knowledge base is addressed behind
-   another frame was sealed behind another prompt, and is read base (§7, risk 1;
-   `ReadingAdapter::reads`).
-6. The fit on the full draw with its breakdown (§5.2), the patching run of §4, and, after
-   step 4, the measures of §6, light battery first. The patching run decides whether K
-   needs a correction of its own.
+4. The adapter in the attention kernels (§3.3, §3.4): the per-slot class table, set by the
+   projection for placed sections and never by a seal slot; the run snapshots, the masked
+   PV of a tile two runs share and the per-class sums in paged decode, the multi-slot
+   prefill and the chunked prefill; the correction in the decode combine and in a
+   correction pass after prefill, before the gate; the adapter's weights device-resident
+   while installed. Each existing kernel is changed on the micro harness
+   (`candle-examples/examples/decode_ab`, Qwen4 scenarios), its golden extended to the
+   per-class sums and its profile measured before and after on every card. Baseline,
+   RTX 3090 (WhiteWorld), kernels at `9d31d5f25`, µs: decode b1 2K 82.6, b1 32K 613.1,
+   b8 2K 332.5, b8 8K 1157.6 (BF16 arena); b1 40-section KB 785.8, b8 5777.6 (Q8_0);
+   prefill of 256 tokens b1 2K 4394, b1 40-section KB 25973.
+5. **Built.** The class core and its store
+   (`candle-conversation/src/reading_adapter/class_core/`, `stored.rs`): the per-class
+   statistics, their assembly and solve, and the substrate object
+   `reading_adapter/<trunk>` with the trunk, the files collection's frame
+   (`members_frame_of`), the core's rank, the classes, the KV layers (the trunk's; a draft
+   head's KV layer is not fitted), the head shape, the held-out share and the pairs in its
+   metadata. An adapter whose trunk, heads or frame are not the engine's is not read
+   (§7, risk 1; `StoredAdapter::reads`).
+6. **The calibration phase** (§8.1): pairs drawn as the fit binary draws them, the statistics
+   summed, the solve, the gate, the store and the install, the progress on the status.
+7. The patching run of §4 and, after step 4, the measures of §6, light battery first. The
+   patching run decides whether K needs a correction of its own.
 
 ## Sources
 

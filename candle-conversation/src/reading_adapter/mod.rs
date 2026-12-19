@@ -1,8 +1,9 @@
-//! The reading adapter (`docs/kv_reading_adapter.md`): a low-rank map per KV
-//! head of each attention layer, `M = B·A`, that corrects what attention reads
-//! from placed sections, fitted in closed form so that the V a sealed section
-//! carries reads as the V the same tokens carry prefilled fresh; and the
-//! fitted adapters the repository carries, one per trunk.
+//! The reading adapter (`docs/kv_reading_adapter.md`): a map per KV head of
+//! each attention layer — the class core, whose argument is the class of the
+//! token read — that corrects what attention reads from placed sections,
+//! fitted in closed form so that the V a sealed section carries reads as the
+//! V the same tokens carry prefilled fresh; kept in the substrate, one per
+//! trunk.
 //!
 //! Nothing here knows a tenant. A tenant opens a projected [`Sequence`] the
 //! way its own turns are projected; the rest is the model's and the
@@ -15,6 +16,8 @@
 //! - `rows`: the matched rows of one KV layer, per head.
 //! - `stats`: one KV head's sufficient statistics, summed pair by pair.
 //! - `linalg`: the Cholesky and Jacobi solves the fit needs, in `f64`.
+//! - `normal_eq`: ridge regression on a feature row from its Gram
+//!   statistics, for any subset of its columns.
 //! - `fit`: ridge regression, its reduced rank, the LoRA pair, the held-out
 //!   share it explains, and the gain that rescales it to a bucket.
 //! - `breakdown`: where each placed token sits — offset, section ordinal,
@@ -25,30 +28,34 @@
 //!   each, its report and the adapter file.
 //! - `context`: what precedes each corrected section in the reading slot.
 //! - `capture`: a pair's rows and context kept on disk, for the lab.
+//! - `class_core`: the form the lab chose — classes, per-class statistics,
+//!   their assembly and solve.
 //! - `lab`: forms of the adapter compared on captured pairs.
 //! - `draw`: the seeded generator a run draws with.
-//! - `bolt_on`: the adapter file, and the adapters the repository carries
-//!   (`reading_adapters/<trunk>.safetensors`), found by trunk.
+//! - `stored`: the fitted adapter as the substrate keeps it, one keyed object
+//!   per trunk.
 //!
 //! [`Sequence`]: crate::Sequence
 
-pub mod bolt_on;
 pub mod breakdown;
 pub mod breakdown_report;
 pub mod capture;
+pub mod class_core;
 pub mod context;
 pub mod draw;
 pub mod fit;
 pub mod fitting;
 pub mod lab;
 pub mod linalg;
+pub mod normal_eq;
 pub mod pair;
 pub mod rows;
 pub mod sealed;
 pub mod stats;
+pub mod stored;
 
-pub use bolt_on::{Fitted, ReadingAdapter};
 pub use draw::Draw;
 pub use fitting::{Fitting, Report};
 pub use pair::ReadingPair;
 pub use sealed::SealedSide;
+pub use stored::{Fitted, StoredAdapter};

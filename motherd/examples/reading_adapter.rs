@@ -17,13 +17,10 @@
 //! - `npcd`: a character's conversation, resumed under the mind's projection as
 //!   its talk turn resumes it, and one of the lines its turns read.
 //!
-//! Writes `adapter.safetensors` — `layers.{l}.heads.{h}.lora_A` (`r × d`) and
-//! `lora_B` (`d × r`), F32, `v' = v + B·(A·v)`, with the trunk and the frame it
-//! was fitted against in its metadata — and `report.json` to `--out`. The
-//! adapter is installed by copying it into
-//! `candle-conversation/reading_adapters/` under the name `report.json` gives
-//! it (`file`).
-//! Nothing is written to the substrate: it is opened read-only and every turn
+//! Writes `report.json` to `--out`, and with `--capture` each draw's rows for
+//! the lab (`reading_adapter_lab`). The adapter itself is fitted by zend's
+//! calibration pass (`docs/kv_reading_adapter.md` §8.1); this run is its
+//! diagnostic. Nothing is written to the substrate: it is opened read-only and every turn
 //! lives in RAM; the repositories are read from the substrate, as the daemon
 //! reads them. The model takes the whole card, so stop the daemon first. On
 //! WhiteWorld, whose zend works in `D:\prog` and whose npcd keeps its data in
@@ -41,10 +38,7 @@ use std::time::Instant;
 
 use anyhow::{bail, Context};
 use candle::Device;
-use candle_conversation::members_frame_of;
-use candle_conversation::persistence::content_hash::ContentHash;
 use candle_conversation::persistence::SUBSTRATE_DIR;
-use candle_conversation::reading_adapter::bolt_on::FITTED_COLLECTION;
 use candle_conversation::reading_adapter::capture::{
     kept, write_layer, write_places, CapturePlaces,
 };
@@ -83,7 +77,7 @@ struct Args {
     /// The draw's seed.
     #[arg(long, default_value_t = 1)]
     seed: u64,
-    /// Where `adapter.safetensors` and `report.json` are written.
+    /// Where `report.json` is written.
     #[arg(long)]
     out: PathBuf,
     /// Also keep each draw's rows here, a folder per draw
@@ -203,11 +197,10 @@ fn capture_dir(args: &Args, i: usize) -> Option<PathBuf> {
     args.capture.as_ref().map(|c| c.join(format!("pair{i:04}")))
 }
 
-/// What a tenant drew, and what the adapter fitted from it is fitted against.
+/// What a tenant drew, and the trunk it drew with.
 struct Drawn {
     run: serde_json::Value,
     trunk: [u8; 32],
-    frame: Option<ContentHash>,
 }
 
 /// zend's draws, into `fitting`.
@@ -317,7 +310,7 @@ fn zend(
         });
         failed += usize::from(!ok);
     }
-    let (trunk, frame) = session
+    let (trunk, _) = session
         .fitted_against()
         .context("the model is not loaded")?;
     Ok(Drawn {
@@ -331,7 +324,6 @@ fn zend(
             "failed": failed,
         }),
         trunk,
-        frame,
     })
 }
 
@@ -406,7 +398,6 @@ fn npcd(args: &Args, data: &Path, mind: &Path, fitting: &mut Fitting) -> anyhow:
             "failed": failed,
         }),
         trunk: engine.model_key().trunk,
-        frame: members_frame_of(&engine.conversation().shared(), FITTED_COLLECTION),
     })
 }
 
@@ -449,7 +440,7 @@ fn main() -> anyhow::Result<()> {
         "seed": args.seed,
         "drawn": drawn.run,
     });
-    report.save(&args.out, &run, drawn.trunk, drawn.frame)?;
+    report.save(&args.out, &run, drawn.trunk)?;
     println!("wrote {}", args.out.display());
     Ok(())
 }

@@ -266,6 +266,54 @@ pub fn flash_next_deep_scenarios() -> Vec<Scenario> {
     ]
 }
 
+/// Qwen4-35B-A3B's full-attention shape, zend's model (16 query heads over 2
+/// KV heads, head_dim 256, half-split RoPE, BF16 compute): eight heads a
+/// group, so half the tile kernel's 16 MMA rows are the group's and half are
+/// idle. The shape the reading adapter's kernels are measured on
+/// (`docs/kv_reading_adapter.md` §3.3).
+fn qwen4(name: &'static str, ctx: usize, slots: usize) -> Scenario {
+    Scenario {
+        name,
+        n_q_head: 16,
+        n_kv_head: 2,
+        head_dim: 256,
+        ctx_len: ctx,
+        num_slots: slots,
+        rope_interleaved: false,
+        compute: DType::BF16,
+        segments: PACKED,
+    }
+}
+
+/// Qwen4 over a knowledge base's layout: sections placed one after another,
+/// each in a fresh chunk, so every boundary leaves a hole.
+fn qwen4_sections(name: &'static str, segments: &'static [usize], slots: usize) -> Scenario {
+    Scenario {
+        segments,
+        ..qwen4(name, segments.iter().sum(), slots)
+    }
+}
+
+/// A knowledge base of 40 sections of the sizes the files collection seals.
+const KB_40: &[usize] = &[
+    1225, 412, 980, 133, 2210, 57, 640, 1503, 301, 777, 1890, 95, 420, 1311, 260, 845, 1999, 71,
+    512, 1088, 333, 1450, 205, 690, 1777, 140, 560, 1234, 88, 910, 1601, 245, 705, 1402, 190, 880,
+    1555, 66, 455, 37,
+];
+
+/// Qwen4 decode and prefill, shallow to deep, packed and sectioned: the
+/// reading adapter's before-and-after matrix.
+pub fn qwen4_scenarios() -> Vec<Scenario> {
+    vec![
+        qwen4("q4_b1_ctx2k", 2048, 1),
+        qwen4("q4_b1_ctx32k", 32768, 1),
+        qwen4("q4_b8_ctx2k", 2048, 8),
+        qwen4("q4_b8_ctx8k", 8192, 8),
+        qwen4_sections("q4_b1_kb40", KB_40, 1),
+        qwen4_sections("q4_b8_kb40", KB_40, 8),
+    ]
+}
+
 /// Perf-focused scenarios for `bench`: **batch = 8** (so 8 query rows can fill
 /// the INT8 MMA's M=16 dimension), GQA 3:1, hd128 (Llama-3.2-3B-ish), swept over
 /// context depth. This is the regime Track A's INT8 path is meant to win in —
@@ -387,6 +435,7 @@ pub fn select_scenarios(filter: &str) -> Result<Vec<Scenario>, String> {
     universe.extend(flash_next_scenarios());
     universe.extend(flash_next_deep_scenarios());
     universe.extend(flash_next_holed_scenarios());
+    universe.extend(qwen4_scenarios());
     universe.extend(perf_scenarios());
     universe.extend(single_decode_scenarios());
     universe.extend(suite_scenarios());
