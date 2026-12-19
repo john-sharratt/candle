@@ -97,8 +97,16 @@ const ADMIN: &[&str] = &["admin", "login", "signin", "panel", "dashboard", "cpan
 pub fn fake(ask: &Ask, m: &mut dyn Mint) -> Fake {
     let p = ask.path;
     let tail = p.rsplit('/').next().unwrap_or("");
-    // An injection is answered first, wherever it was aimed.
-    for payload in [ask.query, ask.body] {
+    // An injection is answered first, wherever it was aimed. An XML-RPC call's
+    // body is a document, not a form: its prolog's `version="1.0"` is a quote
+    // after a digit, and every call would read as an injection and be answered
+    // with MySQL's error instead of WordPress's answer.
+    let body = if pages::is_xml_rpc_call(ask.body) {
+        ""
+    } else {
+        ask.body
+    };
+    for payload in [ask.query, body] {
         if sqli::looks_like(payload) {
             return sqli::answer(p, payload, m);
         }
@@ -296,6 +304,26 @@ mod tests {
             &mut Counting(0),
         );
         assert!(b.body.contains("SQL syntax"));
+    }
+
+    /// **An XML-RPC call is WordPress's to answer, never an injection**: its
+    /// prolog's quote after a digit read as a stray quote, and on 2026-12-16 to
+    /// 2026-12-19 all 76 deceived `newPost`s were answered with MySQL's error.
+    /// A query injection on the same path is still answered as one.
+    #[test]
+    fn an_xml_rpc_call_is_answered_by_xml_rpc_not_as_an_injection() {
+        let post = Method::POST;
+        let spam = "<?xml version=\"1.0\"?><methodCall><methodName>metaWeblog.newPost</methodName><params><param><value><string>1</string></value></param><param><value><string>00orbmyra</string></value></param><param><value><string>qa30824wnl4</string></value></param></params></methodCall>";
+        assert!(sqli::looks_like(spam), "the prolog reads as a stray quote");
+        let answer = fake(&ask(&post, "/xmlrpc.php", "", spam), &mut Counting(0));
+        assert_eq!(answer, pages::xmlrpc(&post, spam));
+        assert_eq!(answer.status, 200);
+        let probe = "<?xml version=\"1.0\"?><methodCall><methodName>system.listMethods</methodName></methodCall>";
+        let answer = fake(&ask(&post, "/xmlrpc.php", "", probe), &mut Counting(0));
+        assert_eq!(answer, pages::xmlrpc(&post, probe));
+        let q = fake(&ask(&post, "/xmlrpc.php", "id=1'", probe), &mut Counting(0));
+        assert_eq!(q.status, 500);
+        assert!(q.body.contains("near 'id=1''"));
     }
 
     /// **Every secret is a minted token**, a new one for each.

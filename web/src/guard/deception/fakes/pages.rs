@@ -40,6 +40,14 @@ pub fn is_appliance(path: &str) -> bool {
     APPLIANCES.iter().any(|a| path.starts_with(a))
 }
 
+/// Whether `body` is an XML-RPC call: an XML document, its prolog optional,
+/// carrying a `<methodCall>`.
+pub fn is_xml_rpc_call(body: &str) -> bool {
+    let start = body.trim_start();
+    (start.starts_with("<?xml") || start.starts_with("<methodCall>"))
+        && body.contains("<methodCall>")
+}
+
 /// Whether an XML-RPC `body` publishes a post: `metaWeblog.newPost`,
 /// `wp.newPost`, `blogger.newPost`.
 pub fn is_new_post(body: &str) -> bool {
@@ -170,6 +178,12 @@ mod tests {
     fn a_spam_post_is_taken() {
         let post = "<?xml version=\"1.0\"?><methodCall><methodName>metaWeblog.newPost</methodName></methodCall>";
         assert!(is_new_post(post));
+        assert!(is_xml_rpc_call(post));
+        assert!(is_xml_rpc_call(
+            "\n<methodCall><methodName>pingback.ping</methodName></methodCall>"
+        ));
+        assert!(!is_xml_rpc_call("username=admin&password=x"));
+        assert!(!is_xml_rpc_call("id=1' <methodCall>"));
         assert!(xmlrpc(&Method::POST, post)
             .body
             .contains("<value><string>4127</string></value>"));

@@ -185,7 +185,11 @@ the observation.
 **An injection hole that seems to work.** A deceived request whose query or
 body looks like SQL injection — a stray quote, `OR 1=1`, `UNION SELECT`,
 `SLEEP(…)`, a comment — is answered as a vulnerable page would answer it,
-before any other fake:
+before any other fake. An XML-RPC call's body is a document, not a form, and is
+never read for injection (its prolog's `version="1.0"` is a quote after a digit):
+it is XML-RPC's to answer, a `newPost` taken as the table above says. Until
+2026-12-19 every deceived `newPost` — 76 over four days — had been answered with
+MySQL's error from WordPress's own endpoint.
 
 - `UNION SELECT` returns rows of a `users` table: ids, emails at a `.internal`
   domain, bcrypt-shaped hashes, and an `api_key` column of minted tokens (§6);
