@@ -38,6 +38,14 @@ pub fn block_of(ip: IpAddr) -> String {
     }
 }
 
+/// A request fingerprint's shape: its first part — method, version, cookie,
+/// referer, header count and language — without the hash of the headers'
+/// names in their order, which a scanner that shuffles its headers changes
+/// on every request.
+pub fn shape(ja4h: &str) -> &str {
+    ja4h.split('_').next().unwrap_or_default()
+}
+
 /// Why two attackers of `a` and `b` are one operator, by what they are.
 pub fn resembles(a: &Signature, b: &Signature) -> Option<&'static str> {
     if a.asn == 0 || a.asn != b.asn {
@@ -46,8 +54,9 @@ pub fn resembles(a: &Signature, b: &Signature) -> Option<&'static str> {
     if !a.block.is_empty() && a.block == b.block {
         return Some("same block");
     }
-    if !a.ja4h.is_empty() && a.ja4h == b.ja4h && !a.agent.is_empty() && a.agent == b.agent {
-        return Some("same network, request fingerprint and agent");
+    let (sa, sb) = (shape(&a.ja4h), shape(&b.ja4h));
+    if !sa.is_empty() && sa == sb && !a.agent.is_empty() && a.agent == b.agent {
+        return Some("same network, request shape and agent");
     }
     None
 }
@@ -115,13 +124,59 @@ mod tests {
         let c = sig("85.11.168.0/24", 197170, H1, LINUX);
         assert_eq!(
             resembles(&a, &c),
-            Some("same network, request fingerprint and agent")
+            Some("same network, request shape and agent")
         );
         let d = sig("85.11.168.0/24", 197170, H1, "curl/8.4");
         assert_eq!(resembles(&a, &d), None);
         let e = sig("85.11.167.0/24", 31898, H1, LINUX);
         assert_eq!(resembles(&a, &e), None, "another network");
         assert_eq!(resembles(&sig("x", 0, "", ""), &sig("x", 0, "", "")), None);
+    }
+
+    /// **A scanner that shuffles its headers is one operator by its request's
+    /// shape and agent**: on 2026-12-19 the Kestrel/2.0 sweeper's 34.96.48.65
+    /// opened on one header order and 34.96.50.143, 4 s later on the same
+    /// network and agent, on another, and was taken for a new actor with a
+    /// budget of its own. Another shape — another header count — or another
+    /// agent is still another operator.
+    #[test]
+    fn a_scanner_shuffling_its_headers_is_one_operator() {
+        const KESTREL: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \
+            (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36 Kestrel/2.0";
+        const OLD: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 \
+            (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Kestrel/1.0";
+        let first = sig(
+            "34.96.48.0/24",
+            396982,
+            "ge20nn12enus_44b943ad4820_000000000000_000000000000",
+            KESTREL,
+        );
+        let next = sig(
+            "34.96.50.0/24",
+            396982,
+            "ge20nn12enus_fc8f355ccf4d_000000000000_000000000000",
+            KESTREL,
+        );
+        assert_eq!(shape(&first.ja4h), "ge20nn12enus");
+        assert_eq!(shape(""), "");
+        assert_eq!(
+            resembles(&next, &first),
+            Some("same network, request shape and agent")
+        );
+        let fewer = sig(
+            "34.96.50.0/24",
+            396982,
+            "ge20nn110000_44b943ad4820_000000000000_000000000000",
+            KESTREL,
+        );
+        assert_eq!(resembles(&fewer, &first), None, "another shape");
+        let older = sig(
+            "34.96.50.0/24",
+            396982,
+            "ge20nn12enus_fc8f355ccf4d_000000000000_000000000000",
+            OLD,
+        );
+        assert_eq!(resembles(&older, &first), None, "another agent");
     }
 
     /// **One list walked from two addresses of one network is one operator**;

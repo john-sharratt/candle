@@ -425,12 +425,17 @@ A client joins an actor (`session::actors`):
 | it carried the same harvest: it brought back a token minted for another client (`carried the same harvest`, §8b) | yes | on that request |
 | it follows a clue given to another client | yes | on that request |
 | it is in the same /24 (IPv6 /48) of the same network as another attacker | — | when its visit opens |
-| it is on the same network with the same request fingerprint (`ja4h`) and user agent | — | when its visit opens |
+| it is on the same network with the same request shape (the first part of its `ja4h`) and user agent | — | when its visit opens |
 | it walked the same list as another attacker on its network: five paths or more each, 60 % shared | — | when its visit closes |
 
 Every client compared is already caught attacking, so a block shared by two
 of them within a day is one operator, not two neighbours. The TLS print is not
-used: through Cloudflare it is Cloudflare's. Two actors found to be one merge
+used: through Cloudflare it is Cloudflare's. Nor is the `ja4h`'s hash of the
+headers' names: a scanner that shuffles its headers changes it on every
+request — on 2026-12-19 the Kestrel/2.0 sweeper on Google Cloud showed four
+within a minute on one agent, so each address opened as a new actor with a
+budget of its own (§4) — and the request's shape (method, version, cookie,
+referer, header count, language) beside the exact agent is what stays. Two actors found to be one merge
 into the older, and a `link` line records it: the actor kept, the one merged,
 the two clients and why. A client's actor is remembered a day after it was
 last seen, at most 5,000 clients, each with at most 200 paths; a restart takes
