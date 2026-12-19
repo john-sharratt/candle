@@ -331,6 +331,12 @@ impl Sessions {
             .map(str::to_string)
     }
 
+    /// Every client of `key`'s actor, `key` among them (`actors`): whose
+    /// tokens count against one budget.
+    pub fn fellows(&self, key: Key) -> Vec<Key> {
+        self.lock().actors.fellows(key)
+    }
+
     /// Write a turn with the ops assistant in `key`'s open visit: its variant
     /// and number, and what was said and answered.
     pub fn chat(&self, key: Key, chat: &Chat) {

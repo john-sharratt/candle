@@ -76,6 +76,19 @@ impl Actors {
         self.members.get(&key).map(|m| m.actor.as_str())
     }
 
+    /// Every client of `key`'s actor, `key` among them — `key` alone when it
+    /// belongs to none. A walk of at most [`MOST_MEMBERS`] clients.
+    pub fn fellows(&self, key: Key) -> Vec<Key> {
+        let Some(actor) = self.actor_of(key) else {
+            return vec![key];
+        };
+        self.members
+            .iter()
+            .filter(|(_, m)| m.actor == actor)
+            .map(|(k, _)| *k)
+            .collect()
+    }
+
     /// The clients on autonomous system `asn` but `key`, with what is
     /// remembered of each.
     fn neighbours(&self, asn: u32, key: Key) -> impl Iterator<Item = (Key, &Member)> {
@@ -338,6 +351,29 @@ mod tests {
         // A client never seen is taken in by a certain link.
         assert!(a.link(Key::V4(9), Key::V4(1), "canary", t).is_some());
         assert_eq!(a.actor_of(Key::V4(9)), Some(old.as_str()));
+    }
+
+    /// **An actor's fellows are its clients**, a merge's included; a client
+    /// of none is its own alone.
+    #[test]
+    fn an_actors_fellows_are_its_clients() {
+        let mut a = Actors::default();
+        let t = Instant::now();
+        a.join(Key::V4(1), sig("1.1.1.0/24", 1), t);
+        a.join(Key::V4(2), sig("1.1.1.0/24", 1), t);
+        a.join(Key::V4(3), sig("3.3.3.0/24", 3), t);
+        let sorted = |mut v: Vec<Key>| {
+            v.sort_by_key(|k| k.spelled());
+            v
+        };
+        assert_eq!(sorted(a.fellows(Key::V4(1))), [Key::V4(1), Key::V4(2)]);
+        assert_eq!(a.fellows(Key::V4(3)), [Key::V4(3)]);
+        assert_eq!(a.fellows(Key::V4(9)), [Key::V4(9)], "of no actor");
+        a.link(Key::V4(3), Key::V4(2), "canary", t);
+        assert_eq!(
+            sorted(a.fellows(Key::V4(3))),
+            [Key::V4(1), Key::V4(2), Key::V4(3)]
+        );
     }
 
     /// **The same list from one network merges at close.**

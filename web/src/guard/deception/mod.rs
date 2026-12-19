@@ -180,10 +180,10 @@ impl Deception {
 
     /// The fake for `seen`, at its wait, its visit opened or carried on and
     /// the request recorded. Past the held answers' caps it is sent at once,
-    /// holding nothing (`burst`); past those too, or once the client's token
-    /// budget is spent (`honeytoken::PER_CLIENT`) for anything but the
-    /// assistant and its MCP server, `None`, for a plain refusal, which
-    /// [`Self::refused`] records.
+    /// holding nothing (`burst`); past those too, or once the token budget of
+    /// the client's actor is spent (`honeytoken::PER_ACTOR`, counted across
+    /// every client of it) for anything but the assistant and its MCP
+    /// server, `None`, for a plain refusal, which [`Self::refused`] records.
     pub async fn respond(
         &self,
         seen: &Seen<'_>,
@@ -195,7 +195,7 @@ impl Deception {
         let n = self.sessions.touch(key, seen.client, source, now);
         let path = normal(seen.path);
         let talks = is_mcp(&path) || (is_lure(&path) && seen.method == Method::POST);
-        if !talks && self.tokens.spent(key, now) {
+        if !talks && self.tokens.spent(&self.sessions.fellows(key), now) {
             self.refused(seen, watched);
             return None;
         }
@@ -1009,7 +1009,7 @@ mod tests {
             )
             .await;
         assert!(first.is_some());
-        while !d.tokens.spent(Key::of(who), Instant::now()) {
+        while !d.tokens.spent(&[Key::of(who)], Instant::now()) {
             d.tokens.mint(who, "/backup/");
         }
         assert!(d
@@ -1043,6 +1043,48 @@ mod tests {
             .respond(
                 &seen(ip("198.51.100.4"), &get, "/backup/", ""),
                 &Source::default(),
+                Watched::default(),
+            )
+            .await
+            .is_some());
+    }
+
+    /// **An actor's budget is one, however many addresses it rotates
+    /// through**: a client joining the actor of one that has spent it is
+    /// refused from its first request; a client of another network is not.
+    #[tokio::test(start_paused = true)]
+    async fn a_new_address_of_a_spent_actor_is_refused() {
+        let d = Deception::default();
+        let (first, second) = (ip("203.0.113.9"), ip("203.0.113.77"));
+        let pool = Source {
+            asn: 396_982,
+            ..Source::default()
+        };
+        let get = Method::GET;
+        assert!(d
+            .respond(&seen(first, &get, "/.env", ""), &pool, Watched::default())
+            .await
+            .is_some());
+        while !d.tokens.spent(&[Key::of(first)], Instant::now()) {
+            d.tokens.mint(first, "/backup/");
+        }
+        assert!(d
+            .respond(&seen(second, &get, "/.env", ""), &pool, Watched::default())
+            .await
+            .is_none());
+        assert_eq!(
+            d.sessions.actor_of(second),
+            d.sessions.actor_of(first),
+            "joined by its block"
+        );
+        let elsewhere = Source {
+            asn: 64_500,
+            ..Source::default()
+        };
+        assert!(d
+            .respond(
+                &seen(ip("203.0.113.200"), &get, "/.env", ""),
+                &elsewhere,
                 Watched::default(),
             )
             .await

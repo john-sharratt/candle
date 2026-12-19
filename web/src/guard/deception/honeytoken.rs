@@ -3,9 +3,10 @@
 //! when**, sealed under the gateway's key. Nothing is remembered to recognise
 //! one: a token opens to its issuer and its issue time, or to nothing, for as
 //! long as [`RECOGNISED`] after it was minted — across restarts, and on every
-//! gateway holding the same key. Each client is issued at most [`PER_CLIENT`]
-//! in a day: past that its budget is spent, and the deception refuses it
-//! plainly.
+//! gateway holding the same key. Each client's count is kept, and an actor —
+//! every client found to be one operator — is issued at most [`PER_ACTOR`]
+//! across its clients in a day: past that its budget is spent, and the
+//! deception refuses each of them plainly.
 //!
 //! **The seal.** The plain fourteen bytes are the issuer (an IPv4 address, or
 //! an IPv6 /64, eight bytes), the minute it was issued (four) and a counter
@@ -30,9 +31,9 @@ use crate::guard::bans::Key;
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// The most tokens one client (an IPv4 address or an IPv6 /64) is issued
-/// before its budget is spent.
-pub const PER_CLIENT: u32 = 64;
+/// The most tokens one actor's clients (each an IPv4 address or an IPv6 /64)
+/// are issued between them before its budget is spent.
+pub const PER_ACTOR: u32 = 64;
 /// How long a client's count is kept without a token issued to it.
 const FORGET_AFTER: Duration = Duration::from_secs(24 * 3_600);
 /// The most clients counted at once; past it the longest-quiet are dropped.
@@ -214,13 +215,17 @@ impl Tokens {
         token
     }
 
-    /// Whether `key` has been issued its [`PER_CLIENT`] tokens within a day
-    /// of `now`.
-    pub fn spent(&self, key: Key, now: Instant) -> bool {
-        matches!(
-            self.lock().get(&key),
-            Some((n, last)) if *n >= PER_CLIENT && now.duration_since(*last) < FORGET_AFTER
-        )
+    /// Whether the clients `keys` — one actor's — have been issued
+    /// [`PER_ACTOR`] tokens between them, each count kept within a day of
+    /// `now`.
+    pub fn spent(&self, keys: &[Key], now: Instant) -> bool {
+        let per = self.lock();
+        let issued: u32 = keys
+            .iter()
+            .filter_map(|k| per.get(k))
+            .filter(|(_, last)| now.duration_since(*last) < FORGET_AFTER)
+            .fold(0, |sum, (n, _)| sum.saturating_add(*n));
+        issued >= PER_ACTOR
     }
 
     /// Forget the counts of clients issued nothing for a day.
@@ -349,19 +354,49 @@ mod tests {
         let now = Instant::now();
         let a = ip("2001:db8:1:2::9");
         let same_64 = ip("2001:db8:1:2::77");
-        for _ in 0..PER_CLIENT - 1 {
+        for _ in 0..PER_ACTOR - 1 {
             t.mint_at(a, "/.env", now, NOON);
         }
-        assert!(!t.spent(Key::of(a), now), "63 issued: one left");
+        assert!(!t.spent(&[Key::of(a)], now), "63 issued: one left");
         t.mint_at(same_64, "/.env", now, NOON);
-        assert!(t.spent(Key::of(a), now), "the 64th, from the same /64");
-        assert!(!t.spent(Key::of(ip("2001:db8:1:3::9")), now));
+        assert!(t.spent(&[Key::of(a)], now), "the 64th, from the same /64");
+        assert!(!t.spent(&[Key::of(ip("2001:db8:1:3::9"))], now));
         let tomorrow = now + FORGET_AFTER;
-        assert!(!t.spent(Key::of(a), tomorrow));
+        assert!(!t.spent(&[Key::of(a)], tomorrow));
         t.sweep(tomorrow);
         assert!(t.lock().is_empty());
         t.mint_at(a, "/.env", tomorrow, NOON);
         assert_eq!(t.lock().get(&Key::of(a)), Some(&(1, tomorrow)));
+    }
+
+    /// **An actor's clients share one budget**: on 2026-12-19 one Google
+    /// Cloud pool took 42, 64 and 64 from three addresses linked as one
+    /// actor. Counted together, the third address finds the budget spent; a
+    /// count a day old is no longer counted.
+    #[test]
+    fn an_actors_clients_share_one_budget() {
+        let t = Tokens::under([4; 32]);
+        let now = Instant::now();
+        let (a, b, c) = (ip("192.0.2.72"), ip("198.51.100.131"), ip("203.0.113.16"));
+        for _ in 0..42 {
+            t.mint_at(a, "/.env", now, NOON);
+        }
+        for _ in 0..21 {
+            t.mint_at(b, "/.env", now, NOON);
+        }
+        let pool = [Key::of(a), Key::of(b), Key::of(c)];
+        assert!(!t.spent(&pool, now), "63 between them: one left");
+        assert!(!t.spent(&[Key::of(b)], now), "b alone took 21");
+        t.mint_at(b, "/.env", now, NOON);
+        assert!(t.spent(&pool, now), "the 64th, from the second address");
+        assert!(t.spent(&[Key::of(c), Key::of(a), Key::of(b)], now));
+        assert!(!t.spent(&[Key::of(c)], now), "c, of no actor, has its own");
+        let later = now + Duration::from_secs(3_600);
+        t.mint_at(c, "/.env", later, NOON);
+        assert!(
+            !t.spent(&pool, now + FORGET_AFTER),
+            "a and b a day quiet: c's one alone"
+        );
     }
 
     /// Tokens are found wherever they stand, and nothing shorter or not hex is.

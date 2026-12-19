@@ -113,11 +113,15 @@ past the caps is still answered with its fake, but whole and at once, holding
 nothing (`how: instant`): it takes its canaries and the trail away. At most
 **20 a second** a client; past that, a plain `403`.
 
-**A budget of tokens, then a plain refusal.** Each client (an IPv4 address or
-an IPv6 /64) is issued at most **64** tokens (§6); once it has taken them, every
-request it makes is refused with a plain `403` (`how: refused` in its visit) —
-the maze is no longer served to it. Its count is forgotten a day after the last
-token it was issued. On 2026-12-18 one hosting address crawled the listings for
+**A budget of tokens, then a plain refusal.** Each actor (§8a) — every client
+(an IPv4 address or an IPv6 /64) found to be one operator — is issued at most
+**64** tokens (§6) across its clients; once they have taken them, every request
+any of them makes is refused with a plain `403` (`how: refused` in its visit) —
+the maze is no longer served to it, and an address the actor rotates to is
+refused from its first request, once it is linked to the actor. Each client's
+count is forgotten a day after the last token it was issued. On 2026-12-19,
+with the budget counted per address, one Google Cloud pool linked as one actor
+took 42, 64 and 64 from three addresses within ninety minutes. On 2026-12-18 one hosting address crawled the listings for
 39 minutes and took 7,426 tokens, and the next day 134 residential addresses
 replayed them: a harvest that large is worth a proxy pool. Sixty-four is a full
 first sweep — a `.env`'s eight, the listings and a canary come back — enough to
