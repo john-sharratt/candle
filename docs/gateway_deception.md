@@ -121,7 +121,16 @@ the maze is no longer served to it, and an address the actor rotates to is
 refused from its first request, once it is linked to the actor. Each client's
 count is forgotten a day after the last token it was issued. On 2026-12-19,
 with the budget counted per address, one Google Cloud pool linked as one actor
-took 42, 64 and 64 from three addresses within ninety minutes. On 2026-12-18 one hosting address crawled the listings for
+took 42, 64 and 64 from three addresses within ninety minutes. **The counts
+outlive a restart** (`deception::budget`): kept in `data/token_counts.json`
+beside the campaigns — each client spelled as the ban list spells it, its
+`issued` count and its `last` issue in unix seconds — written whole when they
+changed, when the ban list and the campaigns (§8b) are, and read back at
+start. Every deploy restarts
+the gateway and the actors are taken up again from the visits' log, so counts
+held in memory alone handed a known actor a fresh budget each time: on
+2026-12-19 that same pool, 170 tokens spent by 02:03Z, took 64 more from a
+fifth address at 03:40Z, an hour after a deploy. On 2026-12-18 one hosting address crawled the listings for
 39 minutes and took 7,426 tokens, and the next day 134 residential addresses
 replayed them: a harvest that large is worth a proxy pool. Sixty-four is a full
 first sweep — a `.env`'s eight, the listings and a canary come back — enough to

@@ -58,6 +58,7 @@ pub mod offenses;
 pub mod origin;
 
 use std::net::{IpAddr, SocketAddr};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -128,9 +129,9 @@ impl Guard {
         self.deception.sweep();
     }
 
-    /// Write the ban list and the campaigns if they changed
-    /// (`bans::Bans::keep`, `deception::campaigns::Campaigns::keep`).
-    /// Blocking.
+    /// Write the ban list, the campaigns and the token counts if they changed
+    /// (`bans::Bans::keep`, `deception::campaigns::Campaigns::keep`,
+    /// `deception::budget::Budget::keep`). Blocking.
     pub fn keep(&self) {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -139,9 +140,11 @@ impl Guard {
         self.deception.keep(now);
     }
 
-    /// The guard, its campaigns (`deception::campaigns`) kept by `campaigns`.
-    pub fn keeping_campaigns(mut self, campaigns: Campaigns) -> Guard {
-        let tokens = tokens_for(self.auth.as_deref());
+    /// The guard, the deception's campaigns (`deception::campaigns`) and
+    /// token counts (`deception::budget`) kept in the folder `data`.
+    pub fn keeping_in(mut self, data: &Path) -> Guard {
+        let tokens = tokens_for(self.auth.as_deref()).counted_in(data.join(TOKEN_COUNTS));
+        let campaigns = Campaigns::kept_in(data.join(CAMPAIGNS));
         self.deception = Deception::new(tokens, campaigns);
         self
     }
@@ -176,6 +179,10 @@ impl Guard {
 
 /// What a honeytoken's key is named, drawn from the session key.
 const TOKEN_KEY: &str = "guard deception: honeytokens";
+/// The deception's campaigns' file, in its data folder.
+const CAMPAIGNS: &str = "campaigns.json";
+/// The deception's token counts' file, in its data folder.
+const TOKEN_COUNTS: &str = "token_counts.json";
 
 /// The honeytokens of a gateway with sign-in `auth`: sealed under a key drawn
 /// from its session key, so a token is recognised on every gateway of the

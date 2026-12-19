@@ -3,10 +3,13 @@
 //! when**, sealed under the gateway's key. Nothing is remembered to recognise
 //! one: a token opens to its issuer and its issue time, or to nothing, for as
 //! long as [`RECOGNISED`] after it was minted — across restarts, and on every
-//! gateway holding the same key. Each client's count is kept, and an actor —
-//! every client found to be one operator — is issued at most [`PER_ACTOR`]
-//! across its clients in a day: past that its budget is spent, and the
-//! deception refuses each of them plainly.
+//! gateway holding the same key. Each client's count is kept ([`budget`],
+//! across restarts too), and an actor — every client found to be one
+//! operator — is issued at most [`PER_ACTOR`] across its clients in a day:
+//! past that its budget is spent, and the deception refuses each of them
+//! plainly.
+//!
+//! [`budget`]: super::budget
 //!
 //! **The seal.** The plain fourteen bytes are the issuer (an IPv4 address, or
 //! an IPv6 /64, eight bytes), the minute it was issued (four) and a counter
@@ -17,27 +20,21 @@
 //! whose first 32 bits are zero (`::/32`, no global address) reads back as
 //! the IPv4 address in its low half.
 
-use std::collections::HashMap;
 use std::net::IpAddr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 
+use super::budget::Budget;
 use crate::auth::session::constant_time_eq;
 use crate::guard::bans::Key;
 
-type HmacSha256 = Hmac<Sha256>;
+pub use super::budget::PER_ACTOR;
 
-/// The most tokens one actor's clients (each an IPv4 address or an IPv6 /64)
-/// are issued between them before its budget is spent.
-pub const PER_ACTOR: u32 = 64;
-/// How long a client's count is kept without a token issued to it.
-const FORGET_AFTER: Duration = Duration::from_secs(24 * 3_600);
-/// The most clients counted at once; past it the longest-quiet are dropped.
-const COUNTED: usize = 100_000;
+type HmacSha256 = Hmac<Sha256>;
 
 /// What every token starts with.
 pub const PREFIX: &str = "tkr_";
@@ -67,7 +64,7 @@ pub struct Tokens {
     key: [u8; 32],
     counter: AtomicU64,
     /// Each client's tokens issued, and when its last was.
-    per: Mutex<HashMap<Key, (u32, Instant)>>,
+    budget: Budget,
 }
 
 impl Default for Tokens {
@@ -132,12 +129,17 @@ impl Tokens {
         Tokens {
             key,
             counter: AtomicU64::new(0),
-            per: Mutex::new(HashMap::new()),
+            budget: Budget::default(),
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<Key, (u32, Instant)>> {
-        self.per.lock().unwrap_or_else(|e| e.into_inner())
+    /// The tokens, each client's count kept in `file` (`budget`) and read
+    /// back from it now.
+    pub fn counted_in(self, file: PathBuf) -> Tokens {
+        Tokens {
+            budget: Budget::kept_in(file),
+            ..self
+        }
     }
 
     fn mac(&self, label: &[u8], msg: &[u8]) -> [u8; 32] {
@@ -194,44 +196,34 @@ impl Tokens {
     /// A token for `client`, served at `path`, counted against its budget and
     /// logged.
     pub fn mint(&self, client: IpAddr, path: &str) -> String {
-        self.mint_at(client, path, Instant::now(), unix_secs())
+        self.mint_at(client, path, unix_secs())
     }
 
-    fn mint_at(&self, client: IpAddr, path: &str, now: Instant, unix: u64) -> String {
+    fn mint_at(&self, client: IpAddr, path: &str, unix: u64) -> String {
         let n = self.counter.fetch_add(1, Ordering::Relaxed) as u16;
         let key = Key::of(client);
         let token = self.seal(key, (unix / 60) as u32, n);
-        let mut per = self.lock();
-        let count = match per.get(&key) {
-            Some((c, last)) if now.duration_since(*last) < FORGET_AFTER => *c,
-            _ => 0,
-        };
-        per.insert(key, (count.saturating_add(1), now));
-        if per.len() > COUNTED {
-            per.retain(|_, (_, last)| now.duration_since(*last) < FORGET_AFTER);
-        }
-        drop(per);
+        self.budget.count(key, unix);
         tracing::info!(target: "web::guard", client = %client, token, path, "honeytoken issued");
         token
     }
 
     /// Whether the clients `keys` — one actor's — have been issued
     /// [`PER_ACTOR`] tokens between them, each count kept within a day of
-    /// `now`.
-    pub fn spent(&self, keys: &[Key], now: Instant) -> bool {
-        let per = self.lock();
-        let issued: u32 = keys
-            .iter()
-            .filter_map(|k| per.get(k))
-            .filter(|(_, last)| now.duration_since(*last) < FORGET_AFTER)
-            .fold(0, |sum, (n, _)| sum.saturating_add(*n));
-        issued >= PER_ACTOR
+    /// unix `now`.
+    pub fn spent(&self, keys: &[Key], now: u64) -> bool {
+        self.budget.spent(keys, now)
     }
 
-    /// Forget the counts of clients issued nothing for a day.
-    pub fn sweep(&self, now: Instant) {
-        self.lock()
-            .retain(|_, (_, last)| now.duration_since(*last) < FORGET_AFTER);
+    /// Forget the counts of clients issued nothing for a day by unix `now`.
+    pub fn sweep(&self, now: u64) {
+        self.budget.sweep(now);
+    }
+
+    /// Write the counts to their file if one changed (`budget::Budget::keep`).
+    /// Blocking.
+    pub fn keep(&self, now: u64) {
+        self.budget.keep(now);
     }
 }
 
@@ -271,9 +263,8 @@ mod tests {
     #[test]
     fn a_minted_token_is_unique_and_names_its_issuer() {
         let t = Tokens::under([7; 32]);
-        let now = Instant::now();
-        let a = t.mint_at(ip("203.0.113.9"), "/.env", now, NOON + 59);
-        let b = t.mint_at(ip("203.0.113.9"), "/.env", now, NOON + 59);
+        let a = t.mint_at(ip("203.0.113.9"), "/.env", NOON + 59);
+        let b = t.mint_at(ip("203.0.113.9"), "/.env", NOON + 59);
         assert_ne!(a, b);
         assert!(a.starts_with(PREFIX) && a.len() == PREFIX.len() + HEX);
         assert_eq!(
@@ -315,8 +306,7 @@ mod tests {
     /// minted; one edited, under another key, or from the future is not.
     #[test]
     fn a_token_is_recognised_for_a_year_wherever_the_key_is() {
-        let minted =
-            Tokens::under([5; 32]).mint_at(ip("2001:db8:1:2::9"), "/backup/", Instant::now(), NOON);
+        let minted = Tokens::under([5; 32]).mint_at(ip("2001:db8:1:2::9"), "/backup/", NOON);
         let restarted = Tokens::under([5; 32]);
         let issued = Some(Issued {
             key: Key::of(ip("2001:db8:1:2::77")),
@@ -346,57 +336,25 @@ mod tests {
         assert_eq!(restarted.issued_at("tkr_0123", NOON), None);
     }
 
-    /// **A client's budget is spent at its 64th token**, counted per IPv6
-    /// /64, kept apart from other clients, and forgotten after a quiet day.
+    /// **Every token minted is counted against its issuer's budget**, and
+    /// tokens counted in a file are counted again by the next start.
     #[test]
-    fn a_clients_budget_is_spent_at_sixty_four_and_forgotten_after_a_day() {
-        let t = Tokens::under([3; 32]);
-        let now = Instant::now();
+    fn a_minted_token_is_counted_and_the_count_outlives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("token_counts.json");
+        let t = Tokens::under([3; 32]).counted_in(file.clone());
         let a = ip("2001:db8:1:2::9");
-        let same_64 = ip("2001:db8:1:2::77");
         for _ in 0..PER_ACTOR - 1 {
-            t.mint_at(a, "/.env", now, NOON);
+            t.mint_at(a, "/.env", NOON);
         }
-        assert!(!t.spent(&[Key::of(a)], now), "63 issued: one left");
-        t.mint_at(same_64, "/.env", now, NOON);
-        assert!(t.spent(&[Key::of(a)], now), "the 64th, from the same /64");
-        assert!(!t.spent(&[Key::of(ip("2001:db8:1:3::9"))], now));
-        let tomorrow = now + FORGET_AFTER;
-        assert!(!t.spent(&[Key::of(a)], tomorrow));
-        t.sweep(tomorrow);
-        assert!(t.lock().is_empty());
-        t.mint_at(a, "/.env", tomorrow, NOON);
-        assert_eq!(t.lock().get(&Key::of(a)), Some(&(1, tomorrow)));
-    }
-
-    /// **An actor's clients share one budget**: on 2026-12-19 one Google
-    /// Cloud pool took 42, 64 and 64 from three addresses linked as one
-    /// actor. Counted together, the third address finds the budget spent; a
-    /// count a day old is no longer counted.
-    #[test]
-    fn an_actors_clients_share_one_budget() {
-        let t = Tokens::under([4; 32]);
-        let now = Instant::now();
-        let (a, b, c) = (ip("192.0.2.72"), ip("198.51.100.131"), ip("203.0.113.16"));
-        for _ in 0..42 {
-            t.mint_at(a, "/.env", now, NOON);
-        }
-        for _ in 0..21 {
-            t.mint_at(b, "/.env", now, NOON);
-        }
-        let pool = [Key::of(a), Key::of(b), Key::of(c)];
-        assert!(!t.spent(&pool, now), "63 between them: one left");
-        assert!(!t.spent(&[Key::of(b)], now), "b alone took 21");
-        t.mint_at(b, "/.env", now, NOON);
-        assert!(t.spent(&pool, now), "the 64th, from the second address");
-        assert!(t.spent(&[Key::of(c), Key::of(a), Key::of(b)], now));
-        assert!(!t.spent(&[Key::of(c)], now), "c, of no actor, has its own");
-        let later = now + Duration::from_secs(3_600);
-        t.mint_at(c, "/.env", later, NOON);
-        assert!(
-            !t.spent(&pool, now + FORGET_AFTER),
-            "a and b a day quiet: c's one alone"
-        );
+        assert!(!t.spent(&[Key::of(a)], NOON), "63 issued: one left");
+        t.mint_at(ip("2001:db8:1:2::77"), "/.env", NOON);
+        assert!(t.spent(&[Key::of(a)], NOON), "the 64th, from the same /64");
+        t.keep(NOON);
+        let restarted = Tokens::under([3; 32]).counted_in(file);
+        assert!(restarted.spent(&[Key::of(a)], NOON + 3_600));
+        restarted.sweep(NOON + 24 * 3_600);
+        assert!(!restarted.spent(&[Key::of(a)], NOON + 24 * 3_600));
     }
 
     /// Tokens are found wherever they stand, and nothing shorter or not hex is.

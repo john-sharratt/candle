@@ -8,6 +8,7 @@
 //! | [`caps`] | how many deceived responses may be in flight |
 //! | [`fakes`] | what a scanner is shown, by what it sent |
 //! | [`honeytoken`] | the credentials minted into fakes, and the alert when one comes back |
+//! | [`budget`] | how many tokens each actor's clients were issued, kept across restarts |
 //! | [`clues`] | remarks only a reader follows, and the alert when one is |
 //! | [`mint`] | the seam a fake takes its tokens and clues through |
 //! | [`trickle`] | a fake sent over its wait, in ragged pieces, now and then cut |
@@ -19,6 +20,7 @@
 //! | [`tripwire`] | a decoy credential tried on a real endpoint |
 
 pub mod assistant;
+pub mod budget;
 pub mod burst;
 pub mod campaigns;
 pub mod caps;
@@ -195,7 +197,7 @@ impl Deception {
         let n = self.sessions.touch(key, seen.client, source, now);
         let path = normal(seen.path);
         let talks = is_mcp(&path) || (is_lure(&path) && seen.method == Method::POST);
-        if !talks && self.tokens.spent(&self.sessions.fellows(key), now) {
+        if !talks && self.tokens.spent(&self.sessions.fellows(key), unix_secs()) {
             self.refused(seen, watched);
             return None;
         }
@@ -661,10 +663,11 @@ impl Deception {
             .unwrap_or_else(|| issuer.spelled())
     }
 
-    /// Write the campaigns if they changed (`campaigns::Campaigns::keep`).
-    /// Blocking.
+    /// Write the campaigns and the token counts if they changed
+    /// (`campaigns::Campaigns::keep`, `budget::Budget::keep`). Blocking.
     pub fn keep(&self, now: u64) {
         self.campaigns.keep(now);
+        self.tokens.keep(now);
     }
 
     /// Take up the actors the last run knew (`session::recover`).
@@ -678,7 +681,7 @@ impl Deception {
         let now = Instant::now();
         self.sessions.sweep(now);
         self.assistant.sweep(now);
-        self.tokens.sweep(now);
+        self.tokens.sweep(unix_secs());
     }
 }
 
@@ -1009,7 +1012,7 @@ mod tests {
             )
             .await;
         assert!(first.is_some());
-        while !d.tokens.spent(&[Key::of(who)], Instant::now()) {
+        while !d.tokens.spent(&[Key::of(who)], unix_secs()) {
             d.tokens.mint(who, "/backup/");
         }
         assert!(d
@@ -1065,7 +1068,7 @@ mod tests {
             .respond(&seen(first, &get, "/.env", ""), &pool, Watched::default())
             .await
             .is_some());
-        while !d.tokens.spent(&[Key::of(first)], Instant::now()) {
+        while !d.tokens.spent(&[Key::of(first)], unix_secs()) {
             d.tokens.mint(first, "/backup/");
         }
         assert!(d

@@ -298,16 +298,16 @@ async fn main() -> anyhow::Result<()> {
     // above writes them.
     let session_logs = cfg.base.join("logs");
     // The deception's campaigns — a harvest's every replaying address, and
-    // the fingerprints they share — beside the table, gitignored
-    // (`guard::deception::campaigns`).
-    let campaign_file = cfg.base.join("data").join("campaigns.json");
+    // the fingerprints they share — and each actor's token counts, beside the
+    // table, gitignored (`guard::deception::campaigns`, `budget`).
+    let deception_data = cfg.base.join("data");
     let mut b = Builder::new(cfg)
         .with_auth()?
         .with_cluster()?
         .ban_file(ban_file)
         .asn_file(asn_file)
         .session_logs(session_logs)
-        .campaign_file(campaign_file);
+        .deception_data(deception_data);
     if cli.authoritative {
         tracing::info!("authoritative: APIs answered from the built-in mocks, nothing forwarded");
         let sites: Vec<String> = b.sites().map(str::to_owned).collect();

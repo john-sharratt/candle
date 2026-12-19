@@ -53,7 +53,6 @@ use crate::errors::{self, Problem};
 use crate::guard::asn::{self, Asns};
 use crate::guard::bans::{self, Bans};
 use crate::guard::client_ip::is_local;
-use crate::guard::deception::campaigns::Campaigns;
 use crate::guard::deception::session::recover::recover;
 use crate::guard::home;
 use crate::guard::{self, Guard};
@@ -119,9 +118,9 @@ pub struct Builder {
     /// Where the deception's day files of visits are ([`Self::session_logs`]);
     /// without it, visits a stopped run left open stay so.
     session_logs: Option<PathBuf>,
-    /// Where the deception keeps its campaigns ([`Self::campaign_file`]);
-    /// kept in memory alone without one.
-    campaign_file: Option<PathBuf>,
+    /// Where the deception keeps its campaigns and token counts
+    /// ([`Self::deception_data`]); kept in memory alone without one.
+    deception_data: Option<PathBuf>,
 }
 
 /// A layer a daemon puts around the whole router.
@@ -148,7 +147,7 @@ impl Builder {
             ban_file: None,
             asn_file: None,
             session_logs: None,
-            campaign_file: None,
+            deception_data: None,
         };
 
         // Sites this crate is itself the backend for — tokera.com is documents,
@@ -193,11 +192,12 @@ impl Builder {
         self
     }
 
-    /// Keep the deception's campaigns in `file`, read at start and written as
-    /// they change (`deception::campaigns`). The gateway's own process does;
-    /// a daemon's listener and a test do not.
-    pub fn campaign_file(mut self, file: PathBuf) -> Self {
-        self.campaign_file = Some(file);
+    /// Keep the deception's campaigns and each actor's token counts in the
+    /// folder `dir`, read at start and written as they change
+    /// (`deception::campaigns`, `deception::budget`). The gateway's own
+    /// process does; a daemon's listener and a test do not.
+    pub fn deception_data(mut self, dir: PathBuf) -> Self {
+        self.deception_data = Some(dir);
         self
     }
 
@@ -411,8 +411,8 @@ impl Builder {
         // rate before anything else answers it — a redirect, a refusal, a
         // member's forward included (`guard`).
         let guard = Guard::new(guard_auth, bans, asns);
-        let guard = match self.campaign_file {
-            Some(file) => guard.keeping_campaigns(Campaigns::kept_in(file)),
+        let guard = match &self.deception_data {
+            Some(dir) => guard.keeping_in(dir),
             None => guard,
         };
         let guard = Arc::new(if pull_required {
