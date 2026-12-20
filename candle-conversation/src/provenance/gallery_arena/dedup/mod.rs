@@ -342,7 +342,7 @@ mod tests {
     /// the card, the turn's mask keeps the same two tokens, and is cached.
     #[test]
     fn a_prepared_mask_is_the_one_asked_for_alone() {
-        let Ok(candle::Device::Cuda(dev)) = candle::Device::cuda_if_available(0) else {
+        let Some(candle::Device::Cuda(dev)) = crate::card_alone::cuda_alone(0) else {
             return;
         };
         let dedup = Dedup::new();

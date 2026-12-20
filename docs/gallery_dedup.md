@@ -129,6 +129,14 @@ below it. One atomic a token on 64 cursors serialised the ordering at 408 µs;
 reserved a warp and then a block at a time it is 43 µs. 20.5 M tokens name in
 about 25 ms.
 
+A naming's buffers — the codebook's tables, the words, the scratch and the
+codes — are carves of the wave thread's transient tier, opened for the naming
+and given up with it, as every gallery launch's are. Taken from held ground
+instead, whose arenas are provisioned for what forwards take, they pushed the
+forwards' own scratch to the driver, outside the reservation, and the decode's
+split-KV pool found no VRAM: on BlackWorld on 2026-12-20, draft walks, turns
+and calibration readings failed for as long as the namings ran.
+
 Named on the card, the first turn after a restart on 2026-12-20 named every
 one of 23,391 turns, 44.9 M tokens, in 4.2 s: 3.1 s reading their records from
 the log, 0.73 s sending their sign words up and naming them, 0.05 s their masks

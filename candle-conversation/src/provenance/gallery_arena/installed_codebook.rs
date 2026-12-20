@@ -25,7 +25,7 @@ impl GalleryArena {
         let Device::Cuda(dev) = &self.device else {
             candle::bail!("the gallery arena requires a CUDA device");
         };
-        let card = CardBook::upload(dev, &book)?;
+        let card = CardBook::of(&book)?;
         Ok(Some((book.id(), name_words(dev, &card, words)?)))
     }
 
