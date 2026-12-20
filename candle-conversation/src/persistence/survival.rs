@@ -92,7 +92,8 @@ pub fn survival(rt: RecordType) -> Survival {
         | RecordType::Commit
         | RecordType::ProjectionEvents
         | RecordType::WideQSig
-        | RecordType::TurnIndexPage => Survival::Resident,
+        | RecordType::TurnIndexPage
+        | RecordType::DedupCodes => Survival::Resident,
         // Per-timeline metadata.
         RecordType::Label
         | RecordType::ConvState
@@ -179,6 +180,7 @@ pub const WRITTEN_RECORD_TYPES: &[RecordType] = &[
     RecordType::Blob,
     RecordType::Rebase,
     RecordType::Deleted,
+    RecordType::DedupCodes,
 ];
 
 /// A per-record-type tally, for reporting what a store holds and what a rewrite
@@ -196,12 +198,23 @@ pub const WRITTEN_RECORD_TYPES: &[RecordType] = &[
 /// after and notice a number that went to zero. Restarts print a census, every
 /// rewrite prints what it carried, and the pair makes a drop legible instead of
 /// something to be inferred later from a missing feature.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 pub struct RecordCensus {
     /// Indexed by [`RecordType::tag`]. Sized past the largest live tag so a new
     /// type lands in the array rather than off the end; `Unknown`'s tag is its
-    /// enum position and shares the last slot with nothing that matters.
-    counts: [u64; 32],
+    /// enum position and shares its slot with nothing that matters.
+    counts: [u64; CENSUS_TAGS],
+}
+
+/// Tags the census and the held-type masks span: one bit of a `u64` each.
+pub const CENSUS_TAGS: usize = 64;
+
+impl Default for RecordCensus {
+    fn default() -> Self {
+        Self {
+            counts: [0; CENSUS_TAGS],
+        }
+    }
 }
 
 impl RecordCensus {
@@ -228,7 +241,7 @@ impl RecordCensus {
     }
 
     /// Every type it counted any of, as bit `tag`.
-    pub fn held_mask(&self) -> u32 {
+    pub fn held_mask(&self) -> u64 {
         self.counts
             .iter()
             .enumerate()
@@ -300,6 +313,7 @@ pub fn type_label(rt: RecordType) -> &'static str {
         RecordType::Deleted => "deleted",
         RecordType::Replica => "replica",
         RecordType::Rebase => "rebase",
+        RecordType::DedupCodes => "dedup_codes",
         RecordType::Unknown => "unknown",
     }
 }
@@ -365,12 +379,23 @@ mod tests {
         assert_eq!(survival(RecordType::Unknown), Survival::NeverWritten);
     }
 
-    /// Every written type has a slot in the census array. A tag past the end
-    /// would be counted as nothing and read as "this store holds none", which
-    /// is precisely the false negative the census exists to rule out.
+    /// Every written type has a slot in the census array and a bit in its
+    /// mask. A tag past the end would be counted as nothing and read as "this
+    /// store holds none", which is precisely the false negative the census
+    /// exists to rule out — and the upgrade check reads the mask to refuse a
+    /// build that cannot decode what the substrate holds.
     #[test]
     fn every_written_type_fits_the_census() {
         for &rt in WRITTEN_RECORD_TYPES {
+            assert!(
+                (rt.tag() as usize) < CENSUS_TAGS,
+                "{} (tag {}) is past the census's {CENSUS_TAGS} tags",
+                type_label(rt),
+                rt.tag()
+            );
+            let mut held = RecordCensus::new();
+            held.record(rt);
+            assert_eq!(held.held_mask(), 1u64 << rt.tag(), "{}", type_label(rt));
             let mut c = RecordCensus::new();
             c.record(rt);
             assert_eq!(

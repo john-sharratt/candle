@@ -90,6 +90,9 @@ fn payload_needed(rt: RecordType) -> bool {
             // on WhiteWorld's store (`docs/substrate_scale.md` O1).
             | RecordType::WideQSig
             | RecordType::ProjectionEvents
+            // A turn's dedup codes likewise: read when a reader takes a mask
+            // from them.
+            | RecordType::DedupCodes
     )
 }
 

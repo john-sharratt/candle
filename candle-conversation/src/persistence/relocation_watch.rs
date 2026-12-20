@@ -73,6 +73,7 @@ fn key(rt: RecordType, stream_id: u64, writer: u64, payload: &[u8]) -> Option<Ke
         | RecordType::ProjectionEvents
         | RecordType::WideQSig
         | RecordType::TurnIndexPage
+        | RecordType::DedupCodes
         | RecordType::Commit => Some(Key::Header(rt, stream_id, writer)),
         RecordType::ConvState | RecordType::CustomObject => Some(Key::Header(rt, stream_id, 0)),
         RecordType::Label => decode_label_payload(payload)
@@ -100,6 +101,7 @@ fn stream_keyed(rt: RecordType) -> bool {
             | RecordType::ProjectionEvents
             | RecordType::WideQSig
             | RecordType::TurnIndexPage
+            | RecordType::DedupCodes
             | RecordType::Commit
             | RecordType::SectionTombstone
     )

@@ -273,8 +273,11 @@ impl Conversation {
         // Queued to the log's owner, so the parallel code_read splice never
         // waits on the disk.
         self.enqueue_tokens(stream_id, token_ids.clone());
+        // The window is written again under a new record, so the fork's codes
+        // would name a record the adopted turn does not hold: it is read
+        // without codes, and named by its readers.
         if let Some(blob) = sigs_blob {
-            self.enqueue_wide_q_sigs(stream_id, blob);
+            self.enqueue_wide_q_sigs(stream_id, blob, None);
         }
         // The QSA index page is keyed by stream exactly like the sigs, and the
         // fork is tombstoned right after the splice — a page left under the

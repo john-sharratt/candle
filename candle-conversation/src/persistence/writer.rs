@@ -123,6 +123,14 @@ pub(crate) enum WriteJob {
         payload: Vec<u8>,
         identity: RecordIdentity,
     },
+    /// A turn's dedup codes (`DedupCodes` record, last-writer-wins per
+    /// stream; `docs/gallery_dedup.md` §2.2). Held in RAM by the enqueuer
+    /// until this append settles them to their location.
+    DedupCodes {
+        stream_id: StreamId,
+        payload: Vec<u8>,
+        identity: RecordIdentity,
+    },
     /// A pre-encoded conversation-metadata record — `Label` (the fields of a
     /// ConvMeta the write sets: conv_id, label, custom keys) or `Distilled`.
     /// Both are small and need no index registration after the append, so one
@@ -175,6 +183,7 @@ impl WriteJob {
             WriteJob::WideQSigs { payload, .. } => payload.len() as u64,
             WriteJob::TurnIndexPage { payload, .. } => payload.len() as u64,
             WriteJob::ProjectionEvents { payload, .. } => payload.len() as u64,
+            WriteJob::DedupCodes { payload, .. } => payload.len() as u64,
             WriteJob::ConvMeta { payload, .. } => payload.len() as u64,
             WriteJob::ConvState { payload, .. } => payload.len() as u64,
             WriteJob::TimelineTombstone { reason, .. }
@@ -323,6 +332,21 @@ pub(super) fn process(
                     target: "candle_conversation::persistence::writer",
                     stream_id = stream_id.0,
                     "projection events append failed: {e}"
+                );
+            }
+        },
+        WriteJob::DedupCodes {
+            stream_id,
+            payload,
+            identity,
+        } => match p.append_dedup_codes(stream_id, &payload, identity) {
+            Ok(loc) => substrate.update(|s| s.apply_dedup_codes_loc(stream_id, loc, identity)),
+            Err(e) => {
+                p.mark_unwritten(identity);
+                tracing::error!(
+                    target: "candle_conversation::persistence::writer",
+                    stream_id = stream_id.0,
+                    "dedup codes append failed: {e}; the coder names the turn again"
                 );
             }
         },

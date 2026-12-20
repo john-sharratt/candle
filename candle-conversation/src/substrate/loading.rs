@@ -289,6 +289,11 @@ impl Substrate {
                 // projection reads it when it needs it.
                 self.apply_index_page_loc(stream_id, record_loc(entry), id);
             }
+            // A turn's dedup codes: located, read when a reader takes a mask
+            // from them.
+            RecordType::DedupCodes => {
+                self.apply_dedup_codes_loc(stream_id, record_loc(entry), id);
+            }
             // Singletons go to the manifest, not the substrate; the
             // header-index chain is consumed by recovery, never here.
             RecordType::ModelKey

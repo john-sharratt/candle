@@ -738,7 +738,8 @@ impl Scheduler {
         // entry a provenance scan matches against the summary — stamped with
         // this process's parameters like every other capture.
         if let (Some(params), false) = (&self.sig_params, wide_sigs.is_empty()) {
-            conversation.enqueue_wide_q_sigs(stream_id, encode_history(params, &wide_sigs));
+            let codes = self.seal_codes(&wide_sigs);
+            conversation.enqueue_wide_q_sigs(stream_id, encode_history(params, &wide_sigs), codes);
         }
         // Synthesize + persist the node's projection event: the mandatory
         // provenance linkage naming the node itself and the turns it covers

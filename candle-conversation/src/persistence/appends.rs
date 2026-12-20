@@ -192,7 +192,7 @@ impl SubstratePersistence {
             watch.record(&header, payload);
         }
         self.facts.note_held(
-            1u32.checked_shl(header.record_type.tag() as u32)
+            1u64.checked_shl(header.record_type.tag() as u32)
                 .unwrap_or(0),
         );
         self.track_identity(&header, segment, offset);

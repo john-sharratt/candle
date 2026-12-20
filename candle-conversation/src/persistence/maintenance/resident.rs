@@ -126,6 +126,16 @@ pub(in super::super) fn gather_resident_set(
                     id: entry.ids.index_page,
                 });
             }
+            // The dedup codes ride with the signature window they name.
+            if let Some(Located::Held(p)) = &entry.dedup_codes {
+                out.push(Resident {
+                    rt: RecordType::DedupCodes,
+                    stream_id: stream_id.0,
+                    chunk_index: 0,
+                    payload: Arc::clone(p),
+                    id: entry.ids.dedup_codes,
+                });
+            }
         }
         if let Some(through) = entry.committed_through {
             out.push(Resident {

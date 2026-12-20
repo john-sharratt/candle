@@ -37,6 +37,7 @@ pub(super) fn is_tracked_metadata(rt: RecordType) -> bool {
             | RecordType::ProjectionEvents
             | RecordType::WideQSig
             | RecordType::TurnIndexPage
+            | RecordType::DedupCodes
             | RecordType::Commit
             | RecordType::CustomObject
             | RecordType::Deleted
@@ -459,7 +460,7 @@ impl SubstratePersistence {
     /// record and has no gaps writes none.
     pub(super) fn replica_record(&self) -> ReplicaPayload {
         let mut record = self.replica.clone();
-        let holds_one = self.facts.holds(1u32 << RecordType::Replica.tag());
+        let holds_one = self.facts.holds(1u64 << RecordType::Replica.tag());
         let needed = holds_one || !self.replica.is_empty() || !self.own_written.gaps().is_empty();
         if self.own_written.top() > 0 && needed {
             record

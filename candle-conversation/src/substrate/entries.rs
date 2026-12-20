@@ -366,6 +366,7 @@ pub(super) fn leftmost_normal_in(
 pub struct HeldPayloadBytes {
     pub wide_q_sigs: u64,
     pub projection_events: u64,
+    pub dedup_codes: u64,
 }
 
 /// Per-stream in-RAM runtime state — built by replaying the redo log
@@ -415,6 +416,13 @@ pub struct StreamRuntime {
     /// digest per projection were most of what re-injecting a turn cost. See
     /// [`StoredPages`].
     pub index_page: Option<IndexPage>,
+    /// The turn's dedup codes (`docs/gallery_dedup.md` §2.2): its signature
+    /// window's tokens named by the gallery codebook, two bytes a token.
+    /// Last-writer-wins; held until this process's append lands, then where
+    /// the log keeps it ([`Located`]). They name the window record and the
+    /// codebook they were named from, so a rewritten window leaves them stale
+    /// rather than wrong.
+    pub dedup_codes: Option<Located>,
     /// Highest chunk index the stream is durably committed through — the
     /// greatest any `Commit` record stated.
     pub committed_through: Option<u64>,
@@ -487,6 +495,7 @@ impl StreamRuntime {
             && self.projection_events.is_none()
             && self.wide_q_sigs.is_none()
             && self.index_page.is_none()
+            && self.dedup_codes.is_none()
             && self.committed_through.is_none()
     }
 
@@ -513,6 +522,7 @@ impl StreamRuntime {
             &ids.projection_events,
             &ids.wide_q_sigs,
             &ids.index_page,
+            &ids.dedup_codes,
             &ids.commit,
         ]
         .into_iter()

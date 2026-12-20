@@ -142,6 +142,22 @@ impl SubstratePersistence {
         Ok(at.loc(payload.len() as u64))
     }
 
+    /// Append a turn's `DedupCodes` record `id` (`provenance::dedup_codes`),
+    /// keyed by stream id.
+    ///
+    /// Returns the record's location, which the writer settles the substrate's
+    /// held copy to ([`crate::substrate::Substrate::apply_dedup_codes_loc`]).
+    pub fn append_dedup_codes(
+        &mut self,
+        stream_id: StreamId,
+        payload: &[u8],
+        id: RecordIdentity,
+    ) -> Result<RecordLoc> {
+        let at =
+            self.append_carried(RecordType::DedupCodes, 0, stream_id.0, 0, 0, 0, payload, id)?;
+        Ok(at.loc(payload.len() as u64))
+    }
+
     /// Append a turn's QSA index page, record `id` (opaque payload), keyed by
     /// stream id.
     ///

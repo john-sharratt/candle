@@ -33,17 +33,19 @@ pub enum StrandedKind {
     IndexPage,
     WideQSig,
     ProjectionEvents,
+    DedupCodes,
     Snapshot,
     BranchCheckpoint,
 }
 
 impl StrandedKind {
     /// The kind of a located per-stream record of type `rt` — an index page,
-    /// a signature window or projection events.
+    /// a signature window, projection events or dedup codes.
     pub fn of_located(rt: RecordType) -> Self {
         match rt {
             RecordType::WideQSig => Self::WideQSig,
             RecordType::ProjectionEvents => Self::ProjectionEvents,
+            RecordType::DedupCodes => Self::DedupCodes,
             _ => Self::IndexPage,
         }
     }
@@ -54,6 +56,7 @@ impl StrandedKind {
             Self::IndexPage => Some(RecordType::TurnIndexPage),
             Self::WideQSig => Some(RecordType::WideQSig),
             Self::ProjectionEvents => Some(RecordType::ProjectionEvents),
+            Self::DedupCodes => Some(RecordType::DedupCodes),
             Self::Chunk | Self::Tokens | Self::Snapshot | Self::BranchCheckpoint => None,
         }
     }
@@ -91,7 +94,10 @@ impl StrandedRecord {
                 .stream_at(key)
                 .and_then(|s| s.tokens)
                 .is_some_and(|l| at(l.segment, l.offset)),
-            StrandedKind::IndexPage | StrandedKind::WideQSig | StrandedKind::ProjectionEvents => {
+            StrandedKind::IndexPage
+            | StrandedKind::WideQSig
+            | StrandedKind::ProjectionEvents
+            | StrandedKind::DedupCodes => {
                 let rt = self.kind.located_type().expect("a located kind");
                 substrate
                     .stored_record_of(key, rt)

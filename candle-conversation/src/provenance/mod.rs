@@ -24,6 +24,7 @@
 pub mod belief;
 pub mod boundaries;
 pub mod chunk_exclusion;
+pub mod dedup_codes;
 pub mod fusion;
 pub mod gallery_arena;
 pub mod gather;
@@ -34,6 +35,7 @@ pub mod raw_store;
 pub mod selection;
 pub mod sig_v2;
 pub mod sig_window;
+pub mod stored_codebook;
 pub mod tally;
 pub mod three_phase;
 pub mod vote_law;
@@ -49,6 +51,6 @@ pub use sig_v2::{
     active_params, decode_history_for_scoring, encode_history, set_active_params, ProbeRows,
     SigParams, SigRecord, SIG_LAYERS,
 };
-pub use sig_window::{SigHead, SigWindow, StoredSig};
+pub use sig_window::{CodesAt, SigHead, SigWindow, StoredCodes, StoredSig};
 pub use tally::{gate, Vote};
 pub use vote_law::VoteLaw;

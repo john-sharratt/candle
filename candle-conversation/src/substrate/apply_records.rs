@@ -440,6 +440,47 @@ impl Substrate {
         self.stream_content_changed(key);
     }
 
+    /// Record `stream_id`'s dedup codes, record `id`, from the bytes this
+    /// process wrote — the greatest stamp holds them. Held until the append
+    /// lands ([`Self::apply_dedup_codes_loc`] settles them).
+    pub fn apply_dedup_codes(&mut self, stream_id: StreamId, payload: Vec<u8>, id: RecordIdentity) {
+        self.apply_codes_value(stream_id, Located::Held(payload.into()), id);
+    }
+
+    /// Record `stream_id`'s dedup codes, record `id`, left in the log at
+    /// `loc` — what recovery, a replicated record, a rewrite's re-apply and a
+    /// settled append record.
+    pub fn apply_dedup_codes_loc(
+        &mut self,
+        stream_id: StreamId,
+        loc: RecordLoc,
+        id: RecordIdentity,
+    ) {
+        self.apply_codes_value(stream_id, Located::Stored(loc), id);
+    }
+
+    fn apply_codes_value(&mut self, stream_id: StreamId, value: Located, id: RecordIdentity) {
+        let key = StreamKey::of(stream_id, &id);
+        if !self.admits(key, &id) {
+            return;
+        }
+        let entry = self.streams.entry(key);
+        // The record already held, placed again: a settle or a relocation.
+        if !id.is_none() && entry.ids.dedup_codes == id && entry.dedup_codes.is_some() {
+            if matches!(value, Located::Stored(_)) {
+                entry.dedup_codes = Some(value);
+            }
+            return;
+        }
+        if !take(&mut entry.ids.dedup_codes, id) {
+            return;
+        }
+        entry.dedup_codes = Some(value);
+        // A gallery assembled before carries the turn's window without them.
+        self.gallery_epoch += 1;
+        self.stream_gallery_changed(key);
+    }
+
     /// Record the QSA index page of a turn or a prompt section, record `id` —
     /// the greatest stamp holds it.
     pub fn apply_index_page(
@@ -473,9 +514,9 @@ impl Substrate {
     }
 
     /// Record `stream_id`'s located per-stream record of type `rt` — an index
-    /// page, a signature window or projection events — left in the log at
-    /// `loc`: where a relocation or a rewrite placed it. Any other type is
-    /// not a located per-stream record and changes nothing.
+    /// page, a signature window, projection events or dedup codes — left in
+    /// the log at `loc`: where a relocation or a rewrite placed it. Any other
+    /// type is not a located per-stream record and changes nothing.
     pub fn apply_stored_loc(
         &mut self,
         stream_id: StreamId,
@@ -487,6 +528,7 @@ impl Substrate {
             RecordType::TurnIndexPage => self.apply_index_page_loc(stream_id, loc, id),
             RecordType::WideQSig => self.apply_wide_q_sigs_loc(stream_id, loc, id),
             RecordType::ProjectionEvents => self.apply_projection_events_loc(stream_id, loc, id),
+            RecordType::DedupCodes => self.apply_dedup_codes_loc(stream_id, loc, id),
             _ => {}
         }
     }

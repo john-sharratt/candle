@@ -22,7 +22,7 @@ use super::Codebook;
 
 /// Tokens one naming takes, at most: 48 MiB of sign words, so its launches
 /// fill the card. A turn longer than this is named alone.
-const BATCH_TOKENS: usize = 1 << 18;
+pub const BATCH_TOKENS: usize = 1 << 18;
 
 /// Turns' codes, in their order, and where the time went: reading their
 /// signatures, and naming them on the card (the upload, the launches and the
@@ -33,28 +33,111 @@ pub(super) struct Named {
     pub name: Duration,
 }
 
+/// A codebook's tables on the card, uploaded once for every naming of a call.
+pub(in super::super) struct CardBook {
+    coarse: Held<u64>,
+    fine: Held<u64>,
+    fine_start: Held<i32>,
+    n_coarse: usize,
+    fanout: usize,
+}
+
+impl CardBook {
+    /// `book`'s tables, on `dev`.
+    pub(in super::super) fn upload(dev: &CudaDevice, book: &Codebook) -> Result<Self> {
+        if book.width() != SIGN_WORDS_PER_TOKEN {
+            candle::bail!(
+                "dedup naming: a codebook of {} words a token, a signature carries \
+                 {SIGN_WORDS_PER_TOKEN}",
+                book.width()
+            );
+        }
+        let (fine, fine_start) = book.fine_table();
+        Ok(Self {
+            coarse: Held::from_host(dev, book.coarse())?,
+            // A codebook whose every fine code is empty still passes the
+            // kernel a table to point at.
+            fine: Held::from_host(dev, if fine.is_empty() { &[0u64][..] } else { &fine })?,
+            fine_start: Held::from_host(dev, &fine_start)?,
+            n_coarse: book.coarse().len() / book.width(),
+            fanout: book.fanout(),
+        })
+    }
+}
+
+/// The codes of `words` — tokens' sign words, [`SIGN_WORDS_PER_TOKEN`] a
+/// token, at most [`BATCH_TOKENS`] tokens — named by `book` in one naming.
+pub(in super::super) fn name_words(
+    dev: &CudaDevice,
+    book: &CardBook,
+    words: &[u64],
+) -> Result<Vec<u32>> {
+    let n = words.len() / SIGN_WORDS_PER_TOKEN;
+    if n == 0 {
+        return Ok(Vec::new());
+    }
+    if n > BATCH_TOKENS || !words.len().is_multiple_of(SIGN_WORDS_PER_TOKEN) {
+        candle::bail!(
+            "dedup naming: {} words is not a naming of at most {BATCH_TOKENS} tokens",
+            words.len()
+        );
+    }
+    let stream = dev.cuda_stream();
+    let _eager = dev.pause_capture()?;
+    let d_words = Held::from_host(dev, words)?;
+    // SAFETY: the launches write every code, and nothing of the scratch is read
+    // before they write it.
+    let mut d_codes = unsafe { Held::<u32>::alloc(dev, n)? };
+    let mut d_scratch =
+        unsafe { Held::<u8>::alloc(dev, prov_dedup_codes_scratch(n as i32).max(1))? };
+    let rc = {
+        let (p_words, _a) = d_words.device_ptr(&stream);
+        let (p_coarse, _b) = book.coarse.device_ptr(&stream);
+        let (p_fine, _c) = book.fine.device_ptr(&stream);
+        let (p_start, _d) = book.fine_start.device_ptr(&stream);
+        let (p_scratch, _e) = d_scratch.device_ptr_mut(&stream);
+        let (p_codes, _f) = d_codes.device_ptr_mut(&stream);
+        // SAFETY: every buffer is sized as the launcher's contract states:
+        // records of 24 words with the signs at word 0, the codebook's tables,
+        // the scratch from `prov_dedup_codes_scratch`.
+        unsafe {
+            run_prov_dedup_codes(
+                p_words as *const u64,
+                SIGN_WORDS_PER_TOKEN as i32,
+                0,
+                n as i32,
+                p_coarse as *const u64,
+                book.n_coarse as i32,
+                p_fine as *const u64,
+                p_start as *const i32,
+                book.fanout as i32,
+                p_scratch as *mut c_void,
+                p_codes as *mut u32,
+                stream.cu_stream() as *mut c_void,
+            )
+        }
+    };
+    if rc != 0 {
+        let _ = stream.synchronize();
+        candle::bail!("dedup naming: run_prov_dedup_codes returned {rc} over {n} tokens");
+    }
+    stream.memcpy_dtov(&*d_codes).w()
+}
+
 /// Every token of `turns` named by `book`, on `dev`.
 pub(super) fn name_on_card(
     dev: &CudaDevice,
     book: &Codebook,
     turns: &[TurnSigs<'_>],
 ) -> Result<Named> {
-    if book.width() != SIGN_WORDS_PER_TOKEN {
-        candle::bail!(
-            "dedup naming: a codebook of {} words a token, a signature carries {SIGN_WORDS_PER_TOKEN}",
-            book.width()
-        );
+    if turns.is_empty() {
+        return Ok(Named {
+            codes: Vec::new(),
+            read: Duration::ZERO,
+            name: Duration::ZERO,
+        });
     }
-    let (fine, fine_start) = book.fine_table();
-    let n_coarse = book.coarse().len() / book.width();
-    let d_coarse = Held::from_host(dev, book.coarse())?;
-    // A codebook whose every fine code is empty still passes the kernel a
-    // table to point at.
-    let d_fine = Held::from_host(dev, if fine.is_empty() { &[0u64][..] } else { &fine })?;
-    let d_start = Held::from_host(dev, &fine_start)?;
-    let stream = dev.cuda_stream();
-    let _eager = dev.pause_capture()?;
-
+    let card = CardBook::upload(dev, book)?;
     let mut named = Named {
         codes: Vec::with_capacity(turns.len()),
         read: Duration::ZERO,
@@ -81,51 +164,9 @@ pub(super) fn name_on_card(
             .collect();
         let words: Vec<u64> = parts.concat();
         named.read += t_read.elapsed();
-        let n = words.len() / SIGN_WORDS_PER_TOKEN;
-        if n == 0 {
-            named.codes.extend(lens.iter().map(|_| Vec::new()));
-            continue;
-        }
 
         let t_name = Instant::now();
-        let d_words = Held::from_host(dev, &words)?;
-        // SAFETY: the launches write every code, and nothing of the scratch
-        // is read before they write it.
-        let mut d_codes = unsafe { Held::<u32>::alloc(dev, n)? };
-        let mut d_scratch =
-            unsafe { Held::<u8>::alloc(dev, prov_dedup_codes_scratch(n as i32).max(1))? };
-        let rc = {
-            let (p_words, _a) = d_words.device_ptr(&stream);
-            let (p_coarse, _b) = d_coarse.device_ptr(&stream);
-            let (p_fine, _c) = d_fine.device_ptr(&stream);
-            let (p_start, _d) = d_start.device_ptr(&stream);
-            let (p_scratch, _e) = d_scratch.device_ptr_mut(&stream);
-            let (p_codes, _f) = d_codes.device_ptr_mut(&stream);
-            // SAFETY: every buffer is sized as the launcher's contract states:
-            // records of 24 words with the signs at word 0, the codebook's
-            // tables, the scratch from `prov_dedup_codes_scratch`.
-            unsafe {
-                run_prov_dedup_codes(
-                    p_words as *const u64,
-                    SIGN_WORDS_PER_TOKEN as i32,
-                    0,
-                    n as i32,
-                    p_coarse as *const u64,
-                    n_coarse as i32,
-                    p_fine as *const u64,
-                    p_start as *const i32,
-                    book.fanout() as i32,
-                    p_scratch as *mut c_void,
-                    p_codes as *mut u32,
-                    stream.cu_stream() as *mut c_void,
-                )
-            }
-        };
-        if rc != 0 {
-            let _ = stream.synchronize();
-            candle::bail!("dedup naming: run_prov_dedup_codes returned {rc} over {n} tokens");
-        }
-        let codes = stream.memcpy_dtov(&*d_codes).w()?;
+        let codes = name_words(dev, &card, &words)?;
         named.name += t_name.elapsed();
         let mut rest = codes.as_slice();
         for len in lens {

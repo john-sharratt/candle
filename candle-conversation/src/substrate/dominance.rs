@@ -55,6 +55,7 @@ impl Substrate {
             | RecordType::Commit
             | RecordType::WideQSig
             | RecordType::TurnIndexPage
+            | RecordType::DedupCodes
             | RecordType::ProjectionEvents => self.covers_stream_record(stream, &id),
             RecordType::Label => {
                 decode_label_payload(payload).is_ok_and(|(tl, _)| self.is_timeline_dead(tl))

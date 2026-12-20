@@ -222,6 +222,10 @@ impl LiveIndexes {
                     RecordType::ProjectionEvents,
                     entry.projection_events.as_ref().and_then(Located::stored),
                 ),
+                (
+                    RecordType::DedupCodes,
+                    entry.dedup_codes.as_ref().and_then(Located::stored),
+                ),
             ];
             let in_target: Vec<(RecordType, RecordLoc)> = stored
                 .into_iter()
@@ -261,7 +265,8 @@ impl LiveIndexes {
     /// The current per-stream metadata records maintenance carries forward —
     /// what a segment's liveness counts, and so exactly what a drop must not
     /// lose. `carried` maps each carried stream to whether its signature
-    /// records (`ProjectionEvents` / `WideQSig` / `TurnIndexPage`) go with it;
+    /// records (`ProjectionEvents` / `WideQSig` / `TurnIndexPage` /
+    /// `DedupCodes`) go with it;
     /// the decl and commit always do.
     ///
     /// `CustomObject` is always carried. It is keyed by a content hash of its
@@ -291,7 +296,10 @@ impl LiveIndexes {
                 let keep_sig = *carried.get(&(stream_id, writer))?;
                 let is_signature = matches!(
                     rt,
-                    RecordType::ProjectionEvents | RecordType::WideQSig | RecordType::TurnIndexPage
+                    RecordType::ProjectionEvents
+                        | RecordType::WideQSig
+                        | RecordType::TurnIndexPage
+                        | RecordType::DedupCodes
                 );
                 (!is_signature || keep_sig).then_some((rt, loc))
             })

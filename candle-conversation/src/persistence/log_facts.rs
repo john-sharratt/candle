@@ -10,12 +10,14 @@
 //! not: a lease's next holder waits for that `oseq`, so a stale, low answer
 //! would let it serve before it had what the last holder wrote.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
+
+use super::survival::CENSUS_TAGS;
 
 #[derive(Debug)]
 struct Cells {
-    held_types: AtomicU32,
+    held_types: AtomicU64,
     out_of_space: AtomicBool,
     dead_ratio: AtomicU32,
 }
@@ -28,16 +30,16 @@ pub struct LogFacts(Arc<Cells>);
 impl LogFacts {
     /// A log holding the record types `held_types`, one bit per tag, with no
     /// write failed and no liveness scan yet.
-    pub(super) fn new(held_types: u32) -> LogFacts {
+    pub(super) fn new(held_types: u64) -> LogFacts {
         LogFacts(Arc::new(Cells {
-            held_types: AtomicU32::new(held_types),
+            held_types: AtomicU64::new(held_types),
             out_of_space: AtomicBool::new(false),
             dead_ratio: AtomicU32::new(f32::NAN.to_bits()),
         }))
     }
 
     /// A record of the type with bit `mask` was appended.
-    pub(super) fn note_held(&self, mask: u32) {
+    pub(super) fn note_held(&self, mask: u64) {
         // Every append lands here, and nearly every one is of a type already
         // held: the load keeps those off the cache line a reader wants.
         if self.0.held_types.load(Ordering::Relaxed) & mask != mask {
@@ -46,7 +48,7 @@ impl LogFacts {
     }
 
     /// Whether a record of the type with bit `mask` has been held since open.
-    pub(super) fn holds(&self, mask: u32) -> bool {
+    pub(super) fn holds(&self, mask: u64) -> bool {
         self.0.held_types.load(Ordering::Relaxed) & mask == mask
     }
 
@@ -54,7 +56,9 @@ impl LogFacts {
     /// walk's, and each appended since — by tag, ascending.
     pub fn held_record_tags(&self) -> Vec<u8> {
         let held = self.0.held_types.load(Ordering::Relaxed);
-        (0..32u8).filter(|t| held & (1 << t) != 0).collect()
+        (0..CENSUS_TAGS as u8)
+            .filter(|t| held & (1 << t) != 0)
+            .collect()
     }
 
     pub(super) fn set_out_of_space(&self, full: bool) {
@@ -90,7 +94,8 @@ mod tests {
         assert_eq!(reader.held_record_tags(), [0, 2]);
         facts.note_held(1 << 31);
         facts.note_held(1 << 31);
-        assert_eq!(reader.held_record_tags(), [0, 2, 31]);
+        facts.note_held(1 << 32);
+        assert_eq!(reader.held_record_tags(), [0, 2, 31, 32]);
         assert!(reader.holds(1 << 2));
         assert!(!reader.holds(1 << 1));
     }

@@ -25,9 +25,29 @@ codebook** names each token by its nearest code:
 - 4 rounds a level, on at most 200,000 tokens: every `k`-th turn whole, `k`
   spreading the sample over the corpus. ~1 s.
 
-The arena trains its codebook once, from the first corpus a dedup reader
-scans or preloads, and names every turn with it for the arena's life.
 Signatures are already bits: nothing is hashed.
+
+### 1.1 One codebook a signature format, kept in the substrate
+
+A code means something only under the codebook that named it, so the codebook
+is the substrate's, not a process's: one keyed object a signature format,
+`gallery_codebook/<stamp>` (`stamp` the history header's signing stamp,
+`sig_v2::SigParams::stamp`, sixteen hex digits;
+`provenance::stored_codebook`). Its blob is `{"b": "<base64>", "id":
+"<hex>"}`, `b` the tables, little-endian — `width`, `coarse`, `fanout` (u32
+each), the coarse codes (`coarse × width` u64), then each coarse code's fine
+count (u32) and fine codes — and its id, which every code and mask names, is
+the first eight bytes of the tables' content hash
+(`persistence::content_hash::hash_bytes`), so every member and every build
+computes it alike.
+
+Every member installs the object as it is applied — at load, from recovery or
+replication — and the arena names with the installed codebook. A member that
+reads by code and finds none installed trains one from the corpus it is
+reading (§1) and writes the object; if two members train at once the later
+write wins everywhere, and codes and masks named under the other are stale by
+their id and named again (§2.2). A codebook is replaced only by a write;
+nothing retrains one that is installed, so a restart names nothing anew.
 
 ## 2. Keeping a turn's tokens: the mask
 
@@ -44,9 +64,27 @@ deduped scan is therefore exactly the raw scan of its kept tokens
 (`a_deduped_scan_is_the_raw_scan_of_its_kept_tokens`).
 
 Masks are computed before a scan index's, a lock score's or a preload's
-uploads, every turn lacking one named together on the card (§2.1), and cached
-per turn under (content fingerprint, keep, codebook), so a turn evicted and
-uploaded again is not renamed.
+uploads and cached per turn under (content fingerprint, keep, codebook), so a
+turn evicted and uploaded again is not renamed. A turn whose codes the
+substrate holds under the installed codebook (§2.2) takes its mask from them
+— two bytes a token read, where naming reads the turn's 256-byte records —
+and only the turns without are named, together, on the card (§2.1).
+
+Measured (`provenance_gates dedup`, 200 calibrated `code_reading` files,
+1.54 M tokens, 600 questions, production rule `[0,1,1] + 0.5 × [0,0,1]`):
+
+| setting | kept | R@1 | R@10 | MRR |
+|---|---|---|---|---|
+| every token | 100% | 0.355 | 0.687 | 0.460 |
+| every 4th (control) | 25.0% | 0.292 | 0.637 | 0.395 |
+| random 1 in 4 (control) | 25.0% | 0.278 | 0.627 | 0.383 |
+| 64×64 over groups 1–2, 1 per code per turn | 23.0% | 0.362 | 0.668 | 0.457 |
+| **64×64 over every group, 1 per code per turn** | **27.9%** | **0.363** | **0.677** | **0.463** |
+| 64×64 over every group, 2 per code per turn | 44.2% | 0.367 | 0.682 | 0.465 |
+
+Dropping a code found in many files, as carrying no signal, was measured and
+refused: at every cutoff it cost most of the retrieval (a token sits ~22% of
+its bits from its code, so codes are regions every file reaches).
 
 ### 2.1 Naming on the card
 
@@ -91,21 +129,40 @@ below it. One atomic a token on 64 cursors serialised the ordering at 408 µs;
 reserved a warp and then a block at a time it is 43 µs. 20.5 M tokens name in
 about 25 ms.
 
-Measured (`provenance_gates dedup`, 200 calibrated `code_reading` files,
-1.54 M tokens, 600 questions, production rule `[0,1,1] + 0.5 × [0,0,1]`):
+Named on the card, the first turn after a restart on 2026-12-20 named every
+one of 23,391 turns, 44.9 M tokens, in 4.2 s: 3.1 s reading their records from
+the log, 0.73 s sending their sign words up and naming them, 0.05 s their masks
+— and the first token waited 13.7 s against the morning's 25.7 s. What is left
+is the reading, which §2.2 takes off the request path.
 
-| setting | kept | R@1 | R@10 | MRR |
-|---|---|---|---|---|
-| every token | 100% | 0.355 | 0.687 | 0.460 |
-| every 4th (control) | 25.0% | 0.292 | 0.637 | 0.395 |
-| random 1 in 4 (control) | 25.0% | 0.278 | 0.627 | 0.383 |
-| 64×64 over groups 1–2, 1 per code per turn | 23.0% | 0.362 | 0.668 | 0.457 |
-| **64×64 over every group, 1 per code per turn** | **27.9%** | **0.363** | **0.677** | **0.463** |
-| 64×64 over every group, 2 per code per turn | 44.2% | 0.367 | 0.682 | 0.465 |
+### 2.2 A turn's codes, kept in the substrate
 
-Dropping a code found in many files, as carrying no signal, was measured and
-refused: at every cutoff it cost most of the retrieval (a token sits ~22% of
-its bits from its code, so codes are regions every file reaches).
+The codes are a turn's own record beside its signatures: `RecordType::
+DedupCodes`, keyed by the turn's stream id in the header, last writer wins —
+a sibling of `WideQSig` and `TurnIndexPage`, carried, relocated, superseded,
+tombstoned and replicated as they are. Payload, little-endian: magic `PDC1`,
+the codebook id (u64), the identity of the `WideQSig` record the codes name
+(origin u64, oseq u64), the token count (u32), then a u16 code a token. Codes
+are valid while both still name what is installed: the codebook's id is the
+installed one's and the record named is the stream's current signature
+window. A rewritten window, or a replaced codebook, leaves them stale, and
+they are read as absent until they are named again.
+
+**They are named at the seal** (`scheduler::seal_codes`), on the scheduler
+thread where the arena lives: the seal holds the window's signatures already,
+so naming them is one naming on the card (§2.1) and reads nothing from the
+log. A turn's codes follow its window into the queued writes as the record
+naming the window identity just minted (`Conversation::enqueue_wide_q_sigs`); a
+knowledge-base member's are held with its signatures and written straight
+after them, under the identity minted at that append
+(`Conversation::write_held_section_sigs`). Either is written by the member
+that wrote the window, so a turn is named once in the cluster and every other
+member receives its codes by replication. No other thread writes them.
+
+There is no backfill: a turn sealed before codes were kept, a window adopted
+by another turn (written again under a new record), and one sealed while the
+arena held no codebook are read without codes, and their readers name them
+(§2.1) — a read never writes — until they are sealed again.
 
 ## 3. Readers, and a turn several read
 

@@ -9,6 +9,7 @@
 //! wrote.
 
 use super::*;
+use crate::provenance::dedup_codes::SealedCodes;
 
 impl Conversation {
     /// Clear a turn's hot sealed grid, releasing VRAM arena chunks via
@@ -267,6 +268,20 @@ impl Conversation {
         });
     }
 
+    /// Record a turn's dedup codes (`DedupCodes` record, the greatest stamp per
+    /// stream; `docs/gallery_dedup.md` §2.2): mirrored in RAM now, so the next
+    /// scan reads them, and the durable append enqueued onto the log's owner,
+    /// as projection events are.
+    pub fn persist_dedup_codes(&self, stream_id: StreamId, payload: Vec<u8>) {
+        let identity = self.minter.mint_for(RecordType::DedupCodes, stream_id.0);
+        self.update(|s| s.apply_dedup_codes(stream_id, payload.clone(), identity));
+        self.persistence.enqueue(WriteJob::DedupCodes {
+            stream_id,
+            payload,
+            identity,
+        });
+    }
+
     /// Persist a turn's encoded wide-Q signature window to the redo log (`WideQSig`
     /// record, the greatest stamp per stream) and mirror it into the in-RAM
     /// substrate under the same identity.
@@ -329,7 +344,15 @@ impl Conversation {
     /// (the same-session provenance scan reads it back immediately) and enqueue
     /// the durable redo-log append onto the log's owner — so the seal never
     /// waits on the disk. Same crash-safety as [`Self::enqueue_tokens`].
-    pub fn enqueue_wide_q_sigs(&self, stream_id: StreamId, payload: Vec<u8>) {
+    ///
+    /// `codes`, the window's dedup codes named at its seal, follow it as the
+    /// record naming the identity minted here (`docs/gallery_dedup.md` §2.2).
+    pub fn enqueue_wide_q_sigs(
+        &self,
+        stream_id: StreamId,
+        payload: Vec<u8>,
+        codes: Option<SealedCodes>,
+    ) {
         let identity = self.minter.mint_for(RecordType::WideQSig, stream_id.0);
         self.update(|s| s.apply_wide_q_sigs(stream_id, payload.clone(), identity));
         self.persistence.enqueue(WriteJob::WideQSigs {
@@ -337,6 +360,9 @@ impl Conversation {
             payload,
             identity,
         });
+        if let Some(codes) = codes {
+            self.persist_dedup_codes(stream_id, codes.payload_for(identity));
+        }
     }
 
     /// Enqueue a turn's or a prompt section's QSA index page under its stream

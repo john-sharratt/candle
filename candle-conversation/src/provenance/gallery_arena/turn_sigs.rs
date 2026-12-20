@@ -34,6 +34,16 @@ impl TurnSigs<'_> {
         self.len() == 0
     }
 
+    /// The turn's dedup codes under the codebook `book`, when the substrate
+    /// keeps codes naming its window under it (`docs/gallery_dedup.md` §2.2).
+    /// Signatures handed over decoded have none kept.
+    pub fn codes_under(&self, book: u64) -> Option<Vec<u16>> {
+        match self {
+            Self::Decoded(_) => None,
+            Self::Encoded(w) => w.codes_under(book),
+        }
+    }
+
     /// Run `f` over the turn's decoded records. A stored window is decoded for
     /// the call and dropped after it.
     pub fn with_decoded<R>(&self, f: impl FnOnce(&[SigRecord]) -> R) -> R {

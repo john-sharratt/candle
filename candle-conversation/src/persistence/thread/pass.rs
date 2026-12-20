@@ -508,7 +508,7 @@ pub(super) fn run_pass(
         (
             read.warm_resident_count(),
             read.warm_resident_bytes(),
-            held.wide_q_sigs + held.projection_events,
+            held.wide_q_sigs + held.projection_events + held.dedup_codes,
         )
     };
     backlog.stamp_residents(warm_resident as u64, warm_bytes, held);

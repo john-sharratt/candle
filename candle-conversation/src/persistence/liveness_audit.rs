@@ -107,6 +107,7 @@ pub fn resident_key(
         | RecordType::ProjectionEvents
         | RecordType::WideQSig
         | RecordType::TurnIndexPage
+        | RecordType::DedupCodes
         | RecordType::Commit => Some(ResidentKey {
             record_type: rt,
             id: stream_id,

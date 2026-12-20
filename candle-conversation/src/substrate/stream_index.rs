@@ -290,6 +290,11 @@ impl StreamIndex {
             ids.index_page = RecordIdentity::NONE;
             dropped = true;
         }
+        if rt.dedup_codes.is_some() && !keep(&ids.dedup_codes) {
+            rt.dedup_codes = None;
+            ids.dedup_codes = RecordIdentity::NONE;
+            dropped = true;
+        }
         if rt.committed_through.is_some() && !keep(&ids.commit) {
             rt.committed_through = None;
             ids.commit = RecordIdentity::NONE;
@@ -299,7 +304,8 @@ impl StreamIndex {
         dropped
     }
 
-    /// Drop every chunk, tokens and index-page location that lies in one of
+    /// Drop every chunk, tokens, index-page and other located-record location
+    /// that lies in one of
     /// `old`'s segments, with the identity it was held under, and each stream
     /// left holding nothing. What a rewrite does with whatever it did not
     /// carry forward ([`crate::persistence::rewritten::Rewritten::settle`]).
@@ -319,6 +325,7 @@ impl StreamIndex {
                     .is_some_and(|l| old.contains(&l.segment))
                 || located_in_old(&rt.wide_q_sigs)
                 || located_in_old(&rt.projection_events)
+                || located_in_old(&rt.dedup_codes)
         };
         let touched: Vec<StreamKey> = self
             .iter_physical()
@@ -359,6 +366,10 @@ impl StreamIndex {
                     rt.projection_events = None;
                     rt.ids.projection_events = RecordIdentity::NONE;
                     rt.events_digest = OnceLock::new();
+                }
+                if located_in_old(&rt.dedup_codes) {
+                    rt.dedup_codes = None;
+                    rt.ids.dedup_codes = RecordIdentity::NONE;
                 }
             }
             self.drop_if_empty(key);

@@ -430,6 +430,12 @@ pub fn collect_live_records(
                     &entry.wide_q_sigs,
                     entry.ids.wide_q_sigs,
                 ),
+                // The dedup codes ride with the window they name.
+                (
+                    RecordType::DedupCodes,
+                    &entry.dedup_codes,
+                    entry.ids.dedup_codes,
+                ),
             ] {
                 let header = |payload_len: u64| {
                     RecordHeader {

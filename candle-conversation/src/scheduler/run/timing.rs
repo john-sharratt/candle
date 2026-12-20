@@ -52,6 +52,7 @@ impl Scheduler {
         let _stage = census_stage::enter(Stage::Gallery);
         let t = Instant::now();
         self.update_gallery_keep();
+        self.sync_gallery_codebook();
         self.sweep_gallery();
         let gallery = t.elapsed();
         self.publish_learned_rates();

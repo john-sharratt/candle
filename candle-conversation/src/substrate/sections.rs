@@ -32,9 +32,9 @@ impl Substrate {
     }
 
     /// Where `key`'s stream keeps its located per-stream record of type `rt` —
-    /// an index page, a signature window or projection events — in the log,
-    /// with the identity it is held under. `None` when the value is held in
-    /// RAM, absent, or `rt` is no such type.
+    /// an index page, a signature window, projection events or dedup codes —
+    /// in the log, with the identity it is held under. `None` when the value
+    /// is held in RAM, absent, or `rt` is no such type.
     pub fn stored_record_of(
         &self,
         key: StreamKey,
@@ -57,6 +57,11 @@ impl Substrate {
                 .as_ref()
                 .and_then(Located::stored)
                 .map(|l| (l, s.ids.projection_events)),
+            RecordType::DedupCodes => s
+                .dedup_codes
+                .as_ref()
+                .and_then(Located::stored)
+                .map(|l| (l, s.ids.dedup_codes)),
             _ => None,
         }
     }

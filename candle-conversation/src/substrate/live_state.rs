@@ -565,7 +565,7 @@ impl Substrate {
                 (*stream.sig_head.get_or_init(|| head))?
             }
         };
-        match value {
+        let window = match value {
             Located::Held(blob) => SigWindow::held(head, Arc::clone(blob), stream.sig_stamp),
             Located::Stored(loc) => SigWindow::stored(
                 head,
@@ -576,7 +576,21 @@ impl Substrate {
                 },
                 stream.sig_stamp,
             ),
-        }
+        }?;
+        // The turn's dedup codes, read only when a reader by code takes a mask
+        // from them (`docs/gallery_dedup.md` §2.2).
+        let Some(codes) = &stream.dedup_codes else {
+            return Some(window);
+        };
+        let bytes = match codes {
+            Located::Held(blob) => CodesAt::Held(Arc::clone(blob)),
+            Located::Stored(loc) => CodesAt::Stored(StoredSig {
+                source: Arc::clone(&self.payloads),
+                id: stream.ids.dedup_codes,
+                loc: *loc,
+            }),
+        };
+        Some(window.with_codes(StoredCodes { bytes, window: id }))
     }
 
     /// [`Self::wide_sig_window`] of a stream whose K/V reads whole: its stored

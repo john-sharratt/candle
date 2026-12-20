@@ -326,9 +326,17 @@ impl Scheduler {
                 // turn's signature history, keyed to the same turn stream.
                 // Stamped with the parameters that signed it, so a build that
                 // signs differently refuses to score them.
+                // The turn's dedup codes are named now, from the signatures
+                // in hand, and follow the window as the record naming it
+                // (`docs/gallery_dedup.md` §2.2).
                 if let (Some(params), false) = (&self.sig_params, wide_sigs.is_empty()) {
                     let stream_id = turn_stream_id(target.timeline.raw(), idx.0);
-                    conversation.enqueue_wide_q_sigs(stream_id, encode_history(params, &wide_sigs));
+                    let codes = self.seal_codes(&wide_sigs);
+                    conversation.enqueue_wide_q_sigs(
+                        stream_id,
+                        encode_history(params, &wide_sigs),
+                        codes,
+                    );
                 }
                 // The QSA index rows describing the K/V just sealed. Taken here,
                 // in the one place every turn is written, so a turn cannot be
@@ -644,14 +652,20 @@ impl Scheduler {
                     // pass writes them after the member's chunks and before its
                     // commit (`Conversation::persist_section_chunks`), so a
                     // stop between seal and pass leaves no signatures over
-                    // chunks that never reached the log.
+                    // chunks that never reached the log. The member's dedup
+                    // codes are named now, from the signatures in hand, and
+                    // held with them (`docs/gallery_dedup.md` §2.2).
                     if let (Some(params), true, false) = (
                         &self.sig_params,
                         is_member_stream_name(debug_name),
                         wide_sigs.is_empty(),
                     ) {
-                        conversation
-                            .hold_section_sigs(stream_id, encode_history(params, &wide_sigs));
+                        let codes = self.seal_codes(&wide_sigs);
+                        conversation.hold_section_sigs(
+                            stream_id,
+                            encode_history(params, &wide_sigs),
+                            codes,
+                        );
                     }
                 }
                 // The pending-quantize flag is raised inside the edit that

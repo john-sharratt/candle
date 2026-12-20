@@ -164,6 +164,7 @@ impl Scheduler {
             gallery_arena,
             state_census: None,
             gallery_sweep: gallery_sweep::SweepState::default(),
+            codebook_synced: None,
             tag_ids: TagIds::of(&tokenizer),
             tokenizer,
             think_close,
@@ -399,7 +400,7 @@ impl Scheduler {
     /// manifest). The KV bytes stay on disk until the runtime inject
     /// path demand-materialises them via [`elevate_to_hot`].
     pub fn reconstruct_substrate(
-        &self,
+        &mut self,
         conversation: &Conversation,
         status: &SubstrateReloadStatus,
     ) {
@@ -418,5 +419,10 @@ impl Scheduler {
             Ok(n) => tracing::info!("substrate reload: {n} turns restored from redo log"),
             Err(e) => tracing::error!("substrate reload failed: {e}"),
         }
+        // Before anything reads it, and once its keyed objects are back: a
+        // restarted arena names by the codebook the substrate holds rather
+        // than training another (`docs/gallery_dedup.md` §1.1).
+        self.codebook_synced = None;
+        self.sync_gallery_codebook();
     }
 }

@@ -110,6 +110,7 @@ impl Rewritten {
                 | RecordType::TurnIndexPage
                 | RecordType::WideQSig
                 | RecordType::ProjectionEvents
+                | RecordType::DedupCodes
         ) {
             kept.record.payload = Vec::new();
         }

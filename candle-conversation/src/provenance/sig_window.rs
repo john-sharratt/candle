@@ -17,6 +17,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use super::dedup_codes::DedupCodes;
 use super::sig_v2::{admits, decode_records, history_len, history_stamp, SigRecord};
 use super::sig_v2::{HISTORY_HEADER, SIG_BYTES};
 use crate::persistence::identity::RecordIdentity;
@@ -73,6 +74,26 @@ pub struct SigWindow {
     head: SigHead,
     /// [`Self::fingerprint`], taken once: a scan reads it per window, per scan.
     fingerprint: u64,
+    /// The turn's dedup codes as the substrate keeps them, when it keeps any
+    /// (`docs/gallery_dedup.md` §2.2), and the window record they must name.
+    codes: Option<StoredCodes>,
+}
+
+/// A turn's dedup codes as the substrate keeps them: their bytes, held, or
+/// the record in the log that holds them, and the identity of the window
+/// record they are to name.
+#[derive(Clone, Debug)]
+pub struct StoredCodes {
+    pub bytes: CodesAt,
+    /// The window record the stream holds — codes naming another are stale.
+    pub window: RecordIdentity,
+}
+
+/// Where a turn's dedup codes are.
+#[derive(Clone, Debug)]
+pub enum CodesAt {
+    Held(Arc<[u8]>),
+    Stored(StoredSig),
 }
 
 /// Set once an unreadable stored window has been reported.
@@ -118,9 +139,31 @@ impl SigWindow {
             bytes,
             head,
             fingerprint: hasher.finish(),
+            codes: None,
         })
     }
 
+    /// This window with the turn's dedup codes as the substrate keeps them.
+    /// The fingerprint stands: the codes name the window, they are not it.
+    pub fn with_codes(mut self, codes: StoredCodes) -> Self {
+        self.codes = Some(codes);
+        self
+    }
+
+    /// The turn's dedup codes under the codebook `book`, when the substrate
+    /// keeps codes that name this window under it. Stale codes — of another
+    /// codebook or another window record — unreadable ones, and ones of
+    /// another length are none.
+    pub fn codes_under(&self, book: u64) -> Option<Vec<u16>> {
+        let stored = self.codes.as_ref()?;
+        let decode = |bytes: &[u8]| DedupCodes::decode(bytes).ok();
+        let codes = match &stored.bytes {
+            CodesAt::Held(bytes) => decode(bytes),
+            CodesAt::Stored(s) => s.source.read(s.id, s.loc).ok().and_then(|b| decode(&b)),
+        }?;
+        (codes.name(book, stored.window) && codes.codes.len() == self.head.n_tokens)
+            .then_some(codes.codes)
+    }
     /// Tokens in the window.
     pub fn len(&self) -> usize {
         self.head.n_tokens

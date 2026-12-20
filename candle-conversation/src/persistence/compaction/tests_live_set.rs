@@ -60,12 +60,14 @@ pub(super) mod tests {
         substrate.apply_projection_events(sid, vec![1, 2, 3], none);
         substrate.apply_wide_q_sigs(sid, vec![4, 5, 6, 7], none);
         substrate.apply_index_page(sid, vec![8, 9], none);
+        substrate.apply_dedup_codes(sid, vec![10, 11, 12, 13, 14], none);
         // The payloads held whole are what the memory report counts.
         assert_eq!(
             substrate.held_payload_bytes(),
             HeldPayloadBytes {
                 wide_q_sigs: 4,
                 projection_events: 3,
+                dedup_codes: 5,
             }
         );
 
@@ -110,6 +112,13 @@ pub(super) mod tests {
         assert!(Arc::ptr_eq(
             sigs,
             entry.wide_q_sigs.as_ref().and_then(Located::held).unwrap()
+        ));
+
+        let codes = payload_of(RecordType::DedupCodes);
+        assert_eq!(&codes[..], &[10, 11, 12, 13, 14]);
+        assert!(Arc::ptr_eq(
+            codes,
+            entry.dedup_codes.as_ref().and_then(Located::held).unwrap()
         ));
 
         let page = payload_of(RecordType::TurnIndexPage);
@@ -399,6 +408,7 @@ pub(super) mod tests {
             0,
             &history(&[sig_record(1)]),
         ));
+        blob.extend_from_slice(&record(RecordType::DedupCodes, live_sid, 0, b"codes"));
         // Per-timeline metadata. `ConvState` is emitted only for a state that
         // differs from an untouched one, so archive this one and give it a
         // branch.

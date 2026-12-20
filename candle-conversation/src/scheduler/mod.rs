@@ -81,6 +81,7 @@ mod first_reading;
 mod first_reading_choice;
 mod first_sample;
 mod frame;
+mod gallery_codebook;
 mod gallery_sweep;
 mod gang;
 mod gap_residence;
@@ -133,6 +134,7 @@ mod request_laps;
 mod restore_split;
 mod run;
 mod sample;
+mod seal_codes;
 mod section_pack;
 mod section_pages;
 mod section_timing;
@@ -393,6 +395,9 @@ pub(crate) struct Scheduler {
     state_census: Option<state_census::CensusCache>,
     /// What the gallery sweep has seen and owes — see [`gallery_sweep`].
     gallery_sweep: gallery_sweep::SweepState,
+    /// When the gallery codebook was last held up against the substrates' —
+    /// see [`gallery_codebook`].
+    codebook_synced: Option<Instant>,
     /// Active decode state per sequence ID.
     active_decodes: HashMap<SequenceId, DecodeState>,
     /// Persistent sampling state per sequence ID (survives across turns).

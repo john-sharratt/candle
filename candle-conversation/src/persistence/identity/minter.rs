@@ -53,6 +53,7 @@ fn generational(rt: RecordType) -> bool {
             | RecordType::TurnIndexPage
             | RecordType::ProjectionEvents
             | RecordType::WideQSig
+            | RecordType::DedupCodes
     )
 }
 

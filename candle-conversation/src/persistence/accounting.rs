@@ -71,6 +71,7 @@ fn stream_owned(rt: RecordType) -> bool {
             | RecordType::ProjectionEvents
             | RecordType::WideQSig
             | RecordType::TurnIndexPage
+            | RecordType::DedupCodes
     )
 }
 
@@ -173,6 +174,7 @@ impl RecordAccounting {
             | RecordType::ProjectionEvents
             | RecordType::WideQSig
             | RecordType::TurnIndexPage
+            | RecordType::DedupCodes
             // `CustomObject` carries its key's hash in the header's `stream_id`
             // (see `CustomObjectPayload::stream_id`), so a re-write for the same
             // key supersedes the previous one here mechanically — the resident

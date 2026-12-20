@@ -97,7 +97,7 @@ pub(super) fn recover_view(log: &mut LogFile) -> Result<()> {
 
 /// Every record type, in discriminant order. A type missing here is counted but
 /// never printed, so a segment's histogram then sums to less than the segment.
-pub(super) const ALL_TYPES: [RecordType; 30] = [
+pub(super) const ALL_TYPES: [RecordType; 31] = [
     RecordType::ModelKey,
     RecordType::Template,
     RecordType::StreamDecl,
@@ -127,6 +127,7 @@ pub(super) const ALL_TYPES: [RecordType; 30] = [
     RecordType::Blob,
     RecordType::Rebase,
     RecordType::Deleted,
+    RecordType::DedupCodes,
     RecordType::Unknown,
 ];
 
@@ -167,6 +168,7 @@ pub(super) fn walk_reads_payload(rt: RecordType) -> bool {
             | RecordType::TurnIndexPage
             | RecordType::WideQSig
             | RecordType::ProjectionEvents
+            | RecordType::DedupCodes
     )
 }
 

@@ -289,6 +289,19 @@ pub enum RecordType {
     /// rewritten whole by each compaction and carried by maintenance, never
     /// replicated, with no identity.
     Deleted = 31,
+    /// A turn's **dedup codes** — each of its signature window's tokens named
+    /// by the gallery codebook (`docs/gallery_dedup.md` §2.2). Opaque payload
+    /// ([`crate::provenance::dedup_codes::DedupCodes`]), keyed by the turn's
+    /// stream id in the header, last-writer-wins, structurally a sibling of
+    /// [`Self::WideQSig`] and [`Self::TurnIndexPage`].
+    ///
+    /// **Why this is on disk.** A reader keeping the first few tokens of each
+    /// code takes a turn's mask from its codes: two bytes a token, where naming
+    /// them reads the turn's 256-byte records from the log and compares each
+    /// with 128 codes. Held only in RAM they were named again by the first
+    /// reading after every restart — 23,391 turns, 44.9 M tokens, 4.2 s of a
+    /// 13.7 s first token on BlackWorld (2026-12-20).
+    DedupCodes = 32,
     /// Catch-all for record-type tags this version doesn't recognise.
     /// Records that deserialize as `Unknown` are skipped by the walker.
     #[serde(other)]
@@ -374,6 +387,7 @@ impl RecordType {
             29 => RecordType::Blob,
             30 => RecordType::Rebase,
             31 => RecordType::Deleted,
+            32 => RecordType::DedupCodes,
             _ => RecordType::Unknown,
         }
     }

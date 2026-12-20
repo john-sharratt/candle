@@ -238,6 +238,7 @@ impl Manifest {
             // Blobs are located by the persistence layer's `BlobIndex`.
             | RecordType::Blob
             | RecordType::WideQSig
+            | RecordType::DedupCodes
             | RecordType::Snapshot
             | RecordType::BranchCheckpoint
             | RecordType::CustomObject

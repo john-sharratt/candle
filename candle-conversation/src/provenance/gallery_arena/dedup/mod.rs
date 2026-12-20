@@ -8,7 +8,7 @@
 //! of a token already held vote as it does. The turn's pages pack its kept
 //! tokens in order ([`KeepMask::rank`]), and a scan index reads only them.
 
-mod card_naming;
+pub(super) mod card_naming;
 mod codebook;
 mod keep_mask;
 
@@ -184,15 +184,30 @@ impl Dedup {
             .map(|m| Arc::clone(&m.mask))
     }
 
-    /// The codebook, if one is trained.
+    /// The codebook, if one is trained or installed.
     pub(super) fn book(&self) -> Option<Arc<Codebook>> {
         self.book.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
+    /// Install `book` — the substrate's — as the codebook every turn is named
+    /// by, when none is held yet: whether it was. A held codebook is never
+    /// replaced, since the pages of resident turns are laid out under its
+    /// masks (`docs/gallery_dedup.md` §1.1).
+    pub(super) fn install(&self, book: Arc<Codebook>) -> bool {
+        let mut held = self.book.lock().unwrap_or_else(|e| e.into_inner());
+        if held.is_some() {
+            return false;
+        }
+        *held = Some(book);
+        true
+    }
+
     /// Compute every mask `turns` lack under their keeps — so the uploads
     /// after it, one turn at a time under the residency lock, find theirs
-    /// computed. The turns lacking one are named together on `dev`
-    /// ([`card_naming`]), and their masks taken from the codes in parallel.
+    /// computed. A turn whose codes the substrate keeps under `book` takes its
+    /// mask from them (`docs/gallery_dedup.md` §2.2); the rest are named
+    /// together on `dev` ([`card_naming`]); and every mask is taken from its
+    /// codes in parallel.
     pub(super) fn prepare(
         &self,
         dev: &CudaDevice,
@@ -209,13 +224,29 @@ impl Dedup {
             return Ok(());
         }
         let t0 = Instant::now();
-        let sigs: Vec<TurnSigs<'_>> = missing.iter().map(|t| t.1).collect();
+        let mut codes: Vec<Option<Vec<u32>>> = missing
+            .par_iter()
+            .map(|(_, sigs, _, _)| {
+                sigs.codes_under(book.id())
+                    .map(|c| c.into_iter().map(u32::from).collect())
+            })
+            .collect();
+        let stored_ms = t0.elapsed().as_millis() as u64;
+        let stored = codes.iter().filter(|c| c.is_some()).count();
+        let unnamed: Vec<usize> = (0..missing.len()).filter(|&i| codes[i].is_none()).collect();
+        let sigs: Vec<TurnSigs<'_>> = unnamed.iter().map(|&i| missing[i].1).collect();
         let named = card_naming::name_on_card(dev, book, &sigs)?;
+        for (&i, c) in unnamed.iter().zip(named.codes) {
+            codes[i] = Some(c);
+        }
         let t_masks = Instant::now();
         let masks: Vec<CachedMask> = missing
             .par_iter()
-            .zip(&named.codes)
+            .zip(&codes)
             .map(|((_, _, fp, keep), codes)| {
+                let codes = codes
+                    .as_ref()
+                    .expect("every turn's codes are kept or named");
                 let Keep::FirstPerCode(per_code) = keep else {
                     unreachable!("a keep of every token needs no mask")
                 };
@@ -236,7 +267,10 @@ impl Dedup {
         tracing::debug!(
             target: "candle_conversation::provenance::gallery_arena",
             turns = missing.len(),
-            tokens = sigs.iter().map(TurnSigs::len).sum::<usize>(),
+            stored,
+            stored_ms,
+            named = sigs.len(),
+            named_tokens = sigs.iter().map(TurnSigs::len).sum::<usize>(),
             read_ms = named.read.as_millis() as u64,
             name_ms = named.name.as_millis() as u64,
             masks_ms,

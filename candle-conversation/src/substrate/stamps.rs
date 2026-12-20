@@ -21,6 +21,7 @@ pub struct StreamIds {
     pub projection_events: RecordIdentity,
     pub wide_q_sigs: RecordIdentity,
     pub index_page: RecordIdentity,
+    pub dedup_codes: RecordIdentity,
     /// The `Commit` that set `committed_through`, the greatest.
     pub commit: RecordIdentity,
     pub chunks: POrdMap<u64, RecordIdentity>,

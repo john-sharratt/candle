@@ -12,9 +12,10 @@
 
 use std::cmp::Reverse;
 use std::collections::HashSet;
-use std::hash::{DefaultHasher, Hash, Hasher};
 
 use rayon::prelude::*;
+
+use crate::persistence::content_hash::hash_bytes;
 
 /// Hamming distance between two slices of one width.
 #[inline]
@@ -169,18 +170,90 @@ impl Codebook {
             .enumerate()
             .map(|(c, m)| train_level(m, width, fine, iterations, seed ^ c as u64))
             .collect();
-        let mut h = DefaultHasher::new();
-        width.hash(&mut h);
-        fine.hash(&mut h);
-        top.hash(&mut h);
-        fine_codes.hash(&mut h);
-        Codebook {
+        Self::from_tables(width, fine, top, fine_codes)
+    }
+
+    /// The codebook of these tables, its id the first eight bytes of their
+    /// encoding's content hash — what every member and every build computes
+    /// alike (`docs/gallery_dedup.md` §1.1).
+    fn from_tables(width: usize, fanout: usize, coarse: Vec<u64>, fine: Vec<Vec<u64>>) -> Self {
+        let mut book = Codebook {
             width,
-            fanout: fine,
-            coarse: top,
-            fine: fine_codes,
-            id: h.finish(),
+            fanout,
+            coarse,
+            fine,
+            id: 0,
+        };
+        let digest = hash_bytes(&book.to_bytes()).to_bytes();
+        book.id = u64::from_le_bytes(digest[..8].try_into().expect("8 bytes"));
+        book
+    }
+
+    /// The tables as the substrate keeps them, little-endian: `width`,
+    /// `coarse`, `fanout` (u32 each), the coarse codes, then each coarse
+    /// code's fine count (u32) and fine codes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let n_coarse = self.coarse.len() / self.width;
+        let words = self.coarse.len() + self.fine.iter().map(Vec::len).sum::<usize>();
+        let mut out = Vec::with_capacity(12 + 4 * n_coarse + 8 * words);
+        for v in [self.width, n_coarse, self.fanout] {
+            out.extend_from_slice(&(v as u32).to_le_bytes());
         }
+        for w in &self.coarse {
+            out.extend_from_slice(&w.to_le_bytes());
+        }
+        for f in &self.fine {
+            out.extend_from_slice(&((f.len() / self.width) as u32).to_le_bytes());
+            for w in f {
+                out.extend_from_slice(&w.to_le_bytes());
+            }
+        }
+        out
+    }
+
+    /// The codebook `bytes` hold ([`Self::to_bytes`]), or why they hold none.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let mut at = 0usize;
+        let u32_at = |at: &mut usize| -> Result<usize, String> {
+            let b = bytes
+                .get(*at..*at + 4)
+                .ok_or_else(|| format!("the codebook ends at byte {at} inside a count"))?;
+            *at += 4;
+            Ok(u32::from_le_bytes(b.try_into().expect("4 bytes")) as usize)
+        };
+        let width = u32_at(&mut at)?;
+        let n_coarse = u32_at(&mut at)?;
+        let fanout = u32_at(&mut at)?;
+        if width == 0 || n_coarse == 0 || fanout == 0 {
+            return Err(format!(
+                "a codebook of width {width}, {n_coarse} coarse codes, fanout {fanout}"
+            ));
+        }
+        let words = |at: &mut usize, n: usize| -> Result<Vec<u64>, String> {
+            let b = bytes
+                .get(*at..*at + 8 * n)
+                .ok_or_else(|| format!("the codebook ends at byte {at} inside {n} words"))?;
+            *at += 8 * n;
+            Ok(b.chunks_exact(8)
+                .map(|w| u64::from_le_bytes(w.try_into().expect("8 bytes")))
+                .collect())
+        };
+        let coarse = words(&mut at, n_coarse * width)?;
+        let mut fine = Vec::with_capacity(n_coarse);
+        for _ in 0..n_coarse {
+            let n = u32_at(&mut at)?;
+            if n > fanout {
+                return Err(format!("{n} fine codes under a fanout of {fanout}"));
+            }
+            fine.push(words(&mut at, n * width)?);
+        }
+        if at != bytes.len() {
+            return Err(format!(
+                "{} bytes after the codebook's last code",
+                bytes.len() - at
+            ));
+        }
+        Ok(Self::from_tables(width, fanout, coarse, fine))
     }
 
     /// Words a signature it names holds.
@@ -297,6 +370,37 @@ mod tests {
         assert!(codes[4..].iter().all(|c| c / 2 != low), "{codes:?}");
         assert_eq!(book.code(&points[5..6]), codes[5]);
         assert_eq!(book.width(), 1);
+    }
+
+    /// **The tables encode to exactly these bytes and decode to the same
+    /// codebook**: width 1, two coarse codes 0x01 and 0x02, fanout 2, the
+    /// first with one fine code 0x03 and the second with none. A truncated or
+    /// overlong encoding, or one with more fine codes than its fanout, is
+    /// refused.
+    #[test]
+    fn the_tables_encode_to_their_bytes_and_back() {
+        let book = Codebook::from_tables(1, 2, vec![0x01, 0x02], vec![vec![0x03], vec![]]);
+        let bytes = book.to_bytes();
+        let mut expect = Vec::new();
+        expect.extend_from_slice(&[1, 0, 0, 0, 2, 0, 0, 0, 2, 0, 0, 0]);
+        expect.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
+        expect.extend_from_slice(&[1, 0, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0]);
+        expect.extend_from_slice(&[0, 0, 0, 0]);
+        assert_eq!(bytes, expect);
+        let back = Codebook::from_bytes(&bytes).unwrap();
+        assert_eq!(back.id(), book.id());
+        assert_eq!(back.to_bytes(), bytes);
+        assert_eq!((back.code(&[0x03]), back.code(&[0x02])), (0, 2));
+        assert!(Codebook::from_bytes(&bytes[..bytes.len() - 1]).is_err());
+        let mut long = bytes.clone();
+        long.push(0);
+        assert!(Codebook::from_bytes(&long).is_err());
+        let mut wide = bytes.clone();
+        wide[28] = 3;
+        assert!(
+            Codebook::from_bytes(&wide).is_err(),
+            "3 fine codes under fanout 2"
+        );
     }
 
     /// **Training is deterministic in its seed**, and the id names the codes.

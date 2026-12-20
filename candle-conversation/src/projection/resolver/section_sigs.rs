@@ -26,32 +26,37 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::*;
+use crate::provenance::dedup_codes::SealedCodes;
+
+/// A sealed member's encoded signatures, and the dedup codes its seal named
+/// them by (`docs/gallery_dedup.md` §2.2), written after them.
+type Held = (Vec<u8>, Option<SealedCodes>);
 
 /// The encoded signatures of sealed members whose chunks the persistence pass
 /// has not yet written, by stream.
 #[derive(Default)]
-pub(super) struct HeldSectionSigs(Mutex<HashMap<StreamId, Vec<u8>>>);
+pub(super) struct HeldSectionSigs(Mutex<HashMap<StreamId, Held>>);
 
 impl HeldSectionSigs {
-    fn map(&self) -> MutexGuard<'_, HashMap<StreamId, Vec<u8>>> {
+    fn map(&self) -> MutexGuard<'_, HashMap<StreamId, Held>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Hold `stream`'s signatures; a later seal of the stream replaces an
     /// earlier one's.
-    fn hold(&self, stream: StreamId, payload: Vec<u8>) {
-        self.map().insert(stream, payload);
+    fn hold(&self, stream: StreamId, held: Held) {
+        self.map().insert(stream, held);
     }
 
     /// Take `stream`'s held signatures to write them.
-    fn take(&self, stream: StreamId) -> Option<Vec<u8>> {
+    fn take(&self, stream: StreamId) -> Option<Held> {
         self.map().remove(&stream)
     }
 
     /// Hold again signatures whose write failed, unless a later seal of the
     /// stream has held its own meanwhile.
-    fn restore(&self, stream: StreamId, payload: Vec<u8>) {
-        self.map().entry(stream).or_insert(payload);
+    fn restore(&self, stream: StreamId, held: Held) {
+        self.map().entry(stream).or_insert(held);
     }
 
     /// Whether `stream` has signatures held.
@@ -61,16 +66,26 @@ impl HeldSectionSigs {
 }
 
 impl Conversation {
-    /// Keep a sealed member's encoded signatures until its chunks are written:
+    /// Keep a sealed member's encoded signatures, and the dedup codes its seal
+    /// named them by, until its chunks are written:
     /// [`Self::persist_section_chunks`] writes them between the chunks and the
     /// `Commit`. Until then no scan sees the member.
-    pub fn hold_section_sigs(&self, stream_id: StreamId, payload: Vec<u8>) {
+    pub fn hold_section_sigs(
+        &self,
+        stream_id: StreamId,
+        payload: Vec<u8>,
+        codes: Option<SealedCodes>,
+    ) {
         if self.read_only {
             let identity = self.minter.mint_for(RecordType::WideQSig, stream_id.0);
             self.update(|s| s.apply_wide_q_sigs(stream_id, payload.clone(), identity));
+            if let Some(codes) = codes {
+                let id = self.minter.mint_for(RecordType::DedupCodes, stream_id.0);
+                self.update(|s| s.apply_dedup_codes(stream_id, codes.payload_for(identity), id));
+            }
             return;
         }
-        self.held_section_sigs.hold(stream_id, payload);
+        self.held_section_sigs.hold(stream_id, (payload, codes));
     }
 
     /// Whether a sealed member's signatures still wait on its chunks.
@@ -105,7 +120,7 @@ impl Conversation {
     /// identity is minted here, at the append, so a record held back for its
     /// chunks holds back no other record's replication.
     fn write_held_section_sigs(&self, stream_id: StreamId) -> candle::Result<()> {
-        let Some(payload) = self.held_section_sigs.take(stream_id) else {
+        let Some((payload, codes)) = self.held_section_sigs.take(stream_id) else {
             return Ok(());
         };
         let identity = self.minter.mint_for(RecordType::WideQSig, stream_id.0);
@@ -119,10 +134,15 @@ impl Conversation {
         match written {
             Ok(loc) => {
                 self.update(|s| s.apply_wide_q_sigs_loc(stream_id, loc, identity));
+                // The codes follow the window they name, under its identity;
+                // one that never lands leaves the readers naming the member.
+                if let Some(codes) = codes {
+                    self.persist_dedup_codes(stream_id, codes.payload_for(identity));
+                }
                 Ok(())
             }
             Err(e) => {
-                self.held_section_sigs.restore(stream_id, payload);
+                self.held_section_sigs.restore(stream_id, (payload, codes));
                 Err(candle::Error::Msg(format!(
                     "persist section signatures: {e}"
                 )))
@@ -200,7 +220,7 @@ mod tests {
     fn seal(conv: &Conversation) -> StreamId {
         let stream = conv.declare_section_stream(address(), NAME).unwrap();
         conv.enqueue_tokens(stream, vec![7, 8, 9]);
-        conv.hold_section_sigs(stream, sigs());
+        conv.hold_section_sigs(stream, sigs(), None);
         stream
     }
 
@@ -277,20 +297,110 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// **A member's dedup codes follow its signatures into the log, naming
+    /// them.** Sealed with codes 5, 6 and 7 under codebook 0xB00C, the member
+    /// is written and reopened: its window reads those codes back under that
+    /// codebook — from the log, by the window record they name — and none
+    /// under another. A member sealed without codes reads none.
+    #[test]
+    fn a_members_codes_follow_its_signatures_and_name_them() {
+        let dir = tmp_dir("codes");
+        let codes = SealedCodes {
+            book: 0xB00C,
+            codes: vec![5, 6, 7],
+        };
+        let stream = {
+            let conv = open(&dir);
+            let stream = conv.declare_section_stream(address(), NAME).unwrap();
+            conv.enqueue_tokens(stream, vec![7, 8, 9]);
+            conv.hold_section_sigs(stream, sigs(), Some(codes.clone()));
+            conv.persist_section_chunks(stream, &grid()).unwrap();
+            assert_eq!(
+                conv.read()
+                    .wide_sig_window(stream)
+                    .unwrap()
+                    .codes_under(0xB00C),
+                Some(vec![5, 6, 7]),
+                "held until the append settles them"
+            );
+            conv.flush_writer();
+            stream
+        };
+
+        let reopened = open(&dir);
+        let view = reopened.read();
+        let window = view.wide_sig_window(stream).unwrap();
+        assert_eq!(window.codes_under(0xB00C), Some(vec![5, 6, 7]));
+        assert_eq!(window.codes_under(0xB00D), None, "another codebook's");
+        let s = view.stream_of(stream).unwrap();
+        assert!(
+            s.ids.wide_q_sigs.oseq < s.ids.dedup_codes.oseq,
+            "codes after the window"
+        );
+        drop(view);
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let dir = tmp_dir("no-codes");
+        let conv = open(&dir);
+        let stream = seal(&conv);
+        conv.persist_section_chunks(stream, &grid()).unwrap();
+        assert_eq!(
+            conv.read()
+                .wide_sig_window(stream)
+                .unwrap()
+                .codes_under(0xB00C),
+            None
+        );
+        drop(conv);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **A window written again leaves its old codes stale.** A member sealed
+    /// with codes and then sealed again without them holds a new window
+    /// record; the codes still name the first, so they read as none.
+    #[test]
+    fn a_rewritten_window_leaves_its_codes_stale() {
+        let dir = tmp_dir("stale");
+        let conv = open(&dir);
+        let stream = conv.declare_section_stream(address(), NAME).unwrap();
+        conv.enqueue_tokens(stream, vec![7, 8, 9]);
+        let codes = SealedCodes {
+            book: 1,
+            codes: vec![1, 2, 3],
+        };
+        conv.hold_section_sigs(stream, sigs(), Some(codes));
+        conv.persist_section_chunks(stream, &grid()).unwrap();
+        assert!(conv
+            .read()
+            .wide_sig_window(stream)
+            .unwrap()
+            .codes_under(1)
+            .is_some());
+        conv.hold_section_sigs(stream, sigs(), None);
+        conv.persist_section_chunks(stream, &grid()).unwrap();
+        assert_eq!(
+            conv.read().wide_sig_window(stream).unwrap().codes_under(1),
+            None
+        );
+        drop(conv);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// **The held map keeps a later seal's signatures over a failed write's.**
     #[test]
     fn a_failed_write_does_not_displace_a_later_seal() {
         let held = HeldSectionSigs::default();
         let s = StreamId(5);
-        held.hold(s, vec![1]);
+        held.hold(s, (vec![1], None));
         let taken = held.take(s).unwrap();
-        assert_eq!(taken, vec![1]);
+        assert_eq!(taken, (vec![1], None));
         assert!(!held.holds(s));
-        held.hold(s, vec![2]);
+        held.hold(s, (vec![2], None));
         held.restore(s, taken);
-        assert_eq!(held.take(s), Some(vec![2]));
-        held.restore(s, vec![3]);
-        assert_eq!(held.take(s), Some(vec![3]));
+        assert_eq!(held.take(s), Some((vec![2], None)));
+        held.restore(s, (vec![3], None));
+        assert_eq!(held.take(s), Some((vec![3], None)));
         assert_eq!(held.take(s), None);
     }
 }

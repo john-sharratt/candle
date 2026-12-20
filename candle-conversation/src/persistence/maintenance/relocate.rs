@@ -843,7 +843,8 @@ impl SubstratePersistence {
                     .map(|loc| (loc.segment.0, loc.offset)),
                 StrandedKind::IndexPage
                 | StrandedKind::WideQSig
-                | StrandedKind::ProjectionEvents => record.kind.located_type().and_then(|rt| {
+                | StrandedKind::ProjectionEvents
+                | StrandedKind::DedupCodes => record.kind.located_type().and_then(|rt| {
                     self.metadata_locs
                         .get(&metadata_key_parts(rt, record.stream_id, record.writer))
                         .map(|loc| (loc.segment.0, loc.offset))

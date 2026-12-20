@@ -48,6 +48,7 @@ impl Substrate {
             RecordType::ProjectionEvents => physical().map(|rt| rt.ids.projection_events),
             RecordType::WideQSig => physical().map(|rt| rt.ids.wide_q_sigs),
             RecordType::TurnIndexPage => physical().map(|rt| rt.ids.index_page),
+            RecordType::DedupCodes => physical().map(|rt| rt.ids.dedup_codes),
             RecordType::Chunk => {
                 physical().and_then(|rt| rt.ids.chunks.get(&header.chunk_index).copied())
             }

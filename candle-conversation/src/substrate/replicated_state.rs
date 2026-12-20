@@ -110,6 +110,14 @@ impl Substrate {
                 };
                 let _ = writeln!(out, "  index_page {} len={len}", id(&ids.index_page));
             }
+            if let Some(p) = &s.dedup_codes {
+                let _ = writeln!(
+                    out,
+                    "  dedup_codes {} len={}",
+                    id(&ids.dedup_codes),
+                    p.payload_len()
+                );
+            }
             if let Some(through) = s.committed_through {
                 let _ = writeln!(out, "  committed {through} {}", id(&ids.commit));
             }

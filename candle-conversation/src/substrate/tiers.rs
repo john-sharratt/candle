@@ -731,8 +731,8 @@ impl Substrate {
     }
 
     /// Host bytes held by the per-turn payloads the substrate keeps resident
-    /// whole, rebuilt from the redo log at open: each stream's wide-Q
-    /// signature window and its projection events. These sit outside the warm
+    /// until their appends land: each stream's wide-Q signature window, its
+    /// projection events and its dedup codes. These sit outside the warm
     /// KV budget and grow with the corpus. O(streams), for the memory report.
     pub fn held_payload_bytes(&self) -> HeldPayloadBytes {
         let mut held = HeldPayloadBytes::default();
@@ -744,6 +744,7 @@ impl Substrate {
             };
             held.wide_q_sigs += held_len(&stream.wide_q_sigs);
             held.projection_events += held_len(&stream.projection_events);
+            held.dedup_codes += held_len(&stream.dedup_codes);
         }
         held
     }
