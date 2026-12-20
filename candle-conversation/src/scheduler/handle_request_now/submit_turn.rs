@@ -1007,6 +1007,7 @@ impl Scheduler {
                 kv,
                 index,
                 own_chunks,
+                kept_side,
                 response_tx,
             } => {
                 let _ = response_tx.send(self.transplant(
@@ -1016,6 +1017,7 @@ impl Scheduler {
                     kv,
                     index,
                     &own_chunks,
+                    kept_side,
                 ));
                 true
             }
@@ -1025,12 +1027,31 @@ impl Scheduler {
                 true
             }
 
+            SchedulerRequest::ForkCapture {
+                capture,
+                response_tx,
+            } => {
+                let _ = response_tx.send(self.fork_capture(capture));
+                true
+            }
+
+            SchedulerRequest::CorrectCaptureLayer {
+                capture,
+                layer,
+                writes,
+                response_tx,
+            } => {
+                let _ = response_tx.send(self.correct_capture_layer(capture, layer, &writes));
+                true
+            }
+
             SchedulerRequest::ReadCaptureValues {
                 capture,
                 layer,
+                side,
                 response_tx,
             } => {
-                let _ = response_tx.send(self.read_capture_values(capture, layer));
+                let _ = response_tx.send(self.read_capture_values(capture, layer, side));
                 true
             }
 

@@ -28,6 +28,7 @@ use candle_conversation::persistence::content_hash::ContentHash;
 use candle_conversation::reading_adapter::class_core::{pair_classes, CorePass, CLASSES};
 use candle_conversation::reading_adapter::stored::hex;
 use candle_conversation::reading_adapter::{Draw, Fitted, StoredAdapter};
+use candle_conversation::KvSide;
 
 use super::reading_pairs::{draw_request, needles, MAX_AFTER_TOKENS};
 use super::*;
@@ -226,7 +227,7 @@ fn fit(
                     // Each layer read outside the pass's lock: only the sums
                     // are shared.
                     for layer in 0..layers {
-                        let rows = pair.layer(layer)?;
+                        let rows = pair.layer(layer, KvSide::V)?;
                         lock(&pass).add_layer(layers, layer, &rows, &classes, *held_out)?;
                     }
                     lock(&pass).count_pair(*held_out);

@@ -1,6 +1,8 @@
 //! What a raw decode takes from a described slot before its user half: the
 //! captured K/V of its prompt, the captured index pages, or both.
 
+use crate::KvSide;
+
 /// A described slot's capture ([`crate::SlotLayout::capture`]) and what of it
 /// to take.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,4 +21,9 @@ pub struct TransplantFrom {
     /// and last tokens — computed in the prompt's context, the rest of it as
     /// sealed. Empty takes every chunk.
     pub own_chunks: Vec<usize>,
+    /// With `kv`, the side every chunk it takes keeps of the slot's own: the
+    /// patching run's split (`docs/kv_reading_adapter.md` §4) — the slot's own
+    /// K under the capture's V tells the damage V carries, its own V under the
+    /// capture's K the damage K carries. `None` takes both sides.
+    pub kept_side: Option<KvSide>,
 }

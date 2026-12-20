@@ -13,7 +13,8 @@ use super::breakdown::RowPlace;
 use super::context::{section_context, SectionContext};
 use super::rows::{gather_rows, LayerRows};
 use crate::{
-    piece_chunks, CaptureValues, ConversationEngine, PieceKind, PromptDump, SlotLayout, SpanQuant,
+    piece_chunks, CaptureValues, ConversationEngine, KvSide, PieceKind, PromptDump, SlotLayout,
+    SpanQuant,
 };
 
 /// Whether a piece of a prompt is placed: K/V spliced in from a sealed
@@ -145,16 +146,20 @@ impl<'a> ReadingPair<'a> {
         }
     }
 
-    /// KV layer `layer`'s placed rows on both sides.
-    pub fn layer(&self, layer: usize) -> anyhow::Result<LayerRows> {
-        let (sealed, fresh) = self.read(layer)?;
+    /// KV layer `layer`'s placed rows of `side`, sealed and fresh.
+    pub fn layer(&self, layer: usize, side: KvSide) -> anyhow::Result<LayerRows> {
+        let (sealed, fresh) = self.read(layer, side)?;
         self.rows(layer, &sealed, &fresh)
     }
 
-    /// KV layer `layer`'s placed rows, and what precedes each corrected
-    /// section in the slot that read it sealed.
-    pub fn layer_with_context(&self, layer: usize) -> anyhow::Result<(LayerRows, SectionContext)> {
-        let (sealed, fresh) = self.read(layer)?;
+    /// KV layer `layer`'s placed rows of `side`, and what precedes each
+    /// corrected section in the slot that read it sealed.
+    pub fn layer_with_context(
+        &self,
+        layer: usize,
+        side: KvSide,
+    ) -> anyhow::Result<(LayerRows, SectionContext)> {
+        let (sealed, fresh) = self.read(layer, side)?;
         let rows = self.rows(layer, &sealed, &fresh)?;
         let firsts: Vec<usize> = self
             .matched
@@ -166,17 +171,17 @@ impl<'a> ReadingPair<'a> {
         Ok((rows, context))
     }
 
-    /// Both slots' V of KV layer `layer`.
-    fn read(&self, layer: usize) -> anyhow::Result<(CaptureValues, CaptureValues)> {
+    /// Both slots' `side` of KV layer `layer`.
+    fn read(&self, layer: usize, side: KvSide) -> anyhow::Result<(CaptureValues, CaptureValues)> {
         let read = |capture: u64| -> anyhow::Result<CaptureValues> {
             self.engine
-                .read_capture_values(capture, layer)
-                .map_err(|e| anyhow::anyhow!("reading layer {layer}'s V: {e}"))
+                .read_capture_values(capture, layer, side)
+                .map_err(|e| anyhow::anyhow!("reading layer {layer}'s {side:?}: {e}"))
         };
         Ok((read(self.sealed_capture)?, read(self.fresh_capture)?))
     }
 
-    /// The corrected rows of `sealed` and `fresh`, one KV layer's V.
+    /// The corrected rows of `sealed` and `fresh`, one KV layer's side.
     fn rows(
         &self,
         layer: usize,

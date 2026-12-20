@@ -170,7 +170,7 @@ pub use backing::{
     is_tier_standing_over_free, tier_refusal_shortfall, KV_DEVICE_OOM_MARKER, SPAN_FULL_MARKER,
     TIER_REFUSED_MARKER, TIER_SHORT_BY, TIER_STANDS_OVER_FREE,
 };
-pub use backing::{ChunkValues, ChunkedKvBacking, DecodeGpuChunkSyncStats, DecodeSlot};
+pub use backing::{ChunkValues, ChunkWrite, ChunkedKvBacking, DecodeGpuChunkSyncStats, DecodeSlot};
 pub use chunk_ops::MIGRATION_STAGING_CAP_BYTES;
 pub use chunk_ops::{BlockAllocSpec, ColdChunk};
 pub use cold_keys::decode_cold_keys;
@@ -222,8 +222,8 @@ pub use size_class::{
 };
 pub use types::{ChunkMeta, CHUNK_SIZE};
 pub use types::{
-    DetachedChunks, LiveChunkRef, ProvSource, SealedChunk, SealedSequence, SigParts, WriterTail,
-    SIG_PART_BYTES,
+    DetachedChunks, KvSide, LiveChunkRef, ProvSource, SealedChunk, SealedSequence, SigParts,
+    WriterTail, SIG_PART_BYTES,
 };
 #[cfg(feature = "cuda")]
 pub use warm_lift::{lift_warm_to_gpu, LiftSplit, WarmLiftRing, WarmLifted};

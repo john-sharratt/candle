@@ -9,7 +9,7 @@
 //! captured chunks in place of its own, the captured pages in place of its
 //! index, or both, before its own turn decodes over them.
 
-use candle_nn::kv_cache::{rewrite_sealed, SealedSequence, Sweep};
+use candle_nn::kv_cache::{rewrite_sealed, KvSide, SealedChunk, SealedSequence, Sweep};
 
 use super::*;
 
@@ -99,13 +99,50 @@ pub(super) fn mixed_chunks<T: Clone>(
     Ok(out)
 }
 
+/// The first `n` chunks of `captured` with their `kept` side taken from the
+/// same chunk of `ours` ([`SealedChunk::with_side_of`]), except those `own`
+/// names, which are `ours` whole; and how many were taken whole from the
+/// capture instead.
+///
+/// A chunk splits only where both slots hold the same window. A placed
+/// section always does — both lay it in its own chunks — but the two can cut
+/// a run of live glue differently, and such a chunk, or one past the slot's
+/// own, is the capture's whole.
+pub(super) fn side_kept_chunks(
+    captured: &[SealedChunk],
+    ours: &[SealedChunk],
+    n: usize,
+    own: &[usize],
+    kept: KvSide,
+    elems_per_chunk: usize,
+) -> Result<(Vec<SealedChunk>, usize), ConversationError> {
+    let mut out = mixed_chunks(captured, ours, n, own, |c| (c.offset, c.token_count))?;
+    let mut whole = 0;
+    for (i, chunk) in out.iter_mut().enumerate() {
+        if own.contains(&i) {
+            continue;
+        }
+        match ours.get(i) {
+            Some(o) if (o.offset, o.token_count) == (chunk.offset, chunk.token_count) => {
+                *chunk = chunk.with_side_of(o, kept, elems_per_chunk).map_err(|e| {
+                    ConversationError::Channel(format!("transplant: chunk {i}: {e}"))
+                })?;
+            }
+            _ => whole += 1,
+        }
+    }
+    Ok((out, whole))
+}
+
 impl Scheduler {
     /// Give `slot`, holding the first `prompt_tokens` of the captured slot's
     /// prompt in the same windows, the capture's K/V for them (`kv`), its
     /// index pages for them (`index`), or both. With `kv`, the chunks
-    /// `own_chunks` names keep the slot's own K/V. The capture stays until it is
+    /// `own_chunks` names keep the slot's own K/V, and with `kept_side` every
+    /// other keeps the slot's own side of it. The capture stays until it is
     /// released ([`SchedulerRequest::ReleaseCapture`]), so one described slot
     /// can be given to as many slots as ask for it.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn transplant(
         &mut self,
         slot: SequenceId,
@@ -114,6 +151,7 @@ impl Scheduler {
         kv: bool,
         index: bool,
         own_chunks: &[usize],
+        kept_side: Option<KvSide>,
     ) -> Result<(), ConversationError> {
         let cap = self
             .captures
@@ -129,18 +167,37 @@ impl Scheduler {
                     .collect();
                 let n = leading_covering(&widths, prompt_tokens)?;
                 let mut prompt = sealed.clone();
-                if own_chunks.is_empty() {
+                if own_chunks.is_empty() && kept_side.is_none() {
                     prompt.chunks.truncate(n);
                 } else {
                     // The slot's own chunks, held before it is cut back: what
-                    // the kept anchors are read from.
+                    // the kept anchors and the kept side are read from.
                     let ours = backing
                         .record_turn(slot.0)
                         .map_err(ConversationError::Model)?;
-                    prompt.chunks =
-                        mixed_chunks(&sealed.chunks, &ours.chunks, n, own_chunks, |c| {
+                    prompt.chunks = match kept_side {
+                        Some(side) => {
+                            let (chunks, whole) = side_kept_chunks(
+                                &sealed.chunks,
+                                &ours.chunks,
+                                n,
+                                own_chunks,
+                                side,
+                                backing.elems_per_chunk(),
+                            )?;
+                            tracing::info!(
+                                kept = ?side,
+                                chunks = n,
+                                whole,
+                                "transplant: each chunk keeps the slot's own side but those \
+                                 the two slots cut apart, taken whole"
+                            );
+                            chunks
+                        }
+                        None => mixed_chunks(&sealed.chunks, &ours.chunks, n, own_chunks, |c| {
                             (c.offset, c.token_count)
-                        })?;
+                        })?,
+                    };
                 }
                 prompt.token_count = prompt_tokens;
                 backing
@@ -251,6 +308,63 @@ mod tests {
         assert!(mixed_chunks(&captured, &ours, 1, &[1], window).is_err());
         assert!(mixed_chunks(&captured, &ours, 2, &[1], window).is_err());
         assert!(mixed_chunks(&captured, &ours[..1], 2, &[1], window).is_err());
+    }
+
+    /// A one-head chunk whose every band is a detached gid numbered from
+    /// `base`, over the window `(0, tokens)`.
+    fn banded(base: i64, tokens: u16) -> SealedChunk {
+        use std::sync::Arc;
+
+        use candle_nn::kv_cache::{ArenaFormatTag, ChunkGid, HeadGids};
+
+        SealedChunk {
+            gids: HeadGids::from_vec((0..8).map(|i| ChunkGid::detached(base + i)).collect()),
+            k_fmt: Arc::new(vec![ArenaFormatTag::F16.as_u8(); 4]),
+            v_fmt: Arc::new(vec![ArenaFormatTag::F16.as_u8(); 4]),
+            ..SealedChunk::for_test(base, tokens)
+        }
+    }
+
+    /// **A kept side is the slot's own in every chunk taken, and an own chunk
+    /// is the slot's whole**: K slots are the even gids, V the odd.
+    #[test]
+    fn a_kept_side_is_the_slots_own_in_every_chunk() {
+        use crate::substrate::residence::own_device_frees;
+
+        own_device_frees();
+        let captured = [banded(100, 32), banded(200, 32), banded(300, 5)];
+        let ours = [banded(1000, 32), banded(2000, 32), banded(3000, 5)];
+        let raws =
+            |c: &SealedChunk| -> Vec<i64> { c.gids.as_slice().iter().map(|g| g.raw()).collect() };
+        let (got, whole) = side_kept_chunks(&captured, &ours, 3, &[1], KvSide::K, 32).unwrap();
+        assert_eq!(whole, 0);
+        let mix = |k: i64, v: i64| -> Vec<i64> {
+            (0..8)
+                .map(|i| if i % 2 == 0 { k + i } else { v + i })
+                .collect()
+        };
+        assert_eq!(raws(&got[0]), mix(1000, 100), "own K, the capture's V");
+        assert_eq!(raws(&got[1]), raws(&ours[1]), "an own chunk whole");
+        assert_eq!(raws(&got[2]), mix(3000, 300));
+        let (v, _) = side_kept_chunks(&captured, &ours, 2, &[], KvSide::V, 32).unwrap();
+        assert_eq!(v.len(), 2);
+        assert_eq!(raws(&v[0]), mix(100, 1000), "the capture's K, own V");
+    }
+
+    /// **A chunk the two slots cut apart is the capture's whole**, and
+    /// counted: a glue run the sealed slot packs in one chunk and the slot in
+    /// pieces.
+    #[test]
+    fn a_chunk_cut_apart_is_the_captures_whole() {
+        use crate::substrate::residence::own_device_frees;
+
+        own_device_frees();
+        let captured = [banded(100, 32), banded(200, 32)];
+        let ours = [banded(1000, 32), banded(2000, 1)];
+        let (got, whole) = side_kept_chunks(&captured, &ours, 2, &[], KvSide::K, 32).unwrap();
+        assert_eq!(whole, 1);
+        let raws: Vec<i64> = got[1].gids.as_slice().iter().map(|g| g.raw()).collect();
+        assert_eq!(raws, (200..208).collect::<Vec<i64>>());
     }
 
     /// **A prompt that ends inside an item is refused.**

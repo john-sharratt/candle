@@ -1176,6 +1176,7 @@ pub use quantize_slot::SpanQuant;
 mod slot_layout;
 mod transplant;
 pub use slot_layout::{format_name, piece_chunks, ChunkLayout, IndexPage, SlotLayout};
+mod capture_correct;
 mod capture_values;
 pub use capture_values::CaptureValues;
 mod prefix_run;

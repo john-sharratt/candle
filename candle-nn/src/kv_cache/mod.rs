@@ -202,7 +202,7 @@ pub use chunked::{
     QWEN4_35B_KV_FACTORS,
 };
 pub use chunked::{rewrite_sealed, ArenaSet, CompactionMap, Sweep};
-pub use chunked::{ChunkValues, DecodeGpuChunkSyncStats, DecodeSlot};
+pub use chunked::{ChunkValues, ChunkWrite, DecodeGpuChunkSyncStats, DecodeSlot, KvSide};
 pub use chunked::{
     DetachedChunks, LiveChunkRef, MetaGid, ProvSource, SealedChunk, SealedSequence, SigCapture,
     SigParts, WriterTail, CHUNK_SIZE, SIG_PART_BYTES,

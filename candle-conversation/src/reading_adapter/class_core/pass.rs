@@ -12,6 +12,7 @@ use super::super::rows::LayerRows;
 use super::class::{class_of, CLASSES};
 use super::solve::{solve_head, weighed_share, HeadCore};
 use super::stats::ClassStats;
+use crate::KvSide;
 
 /// Per KV layer, per KV head.
 type Grid = Vec<Vec<ClassStats>>;
@@ -54,7 +55,7 @@ impl CorePass {
     pub fn add(&mut self, pair: &ReadingPair<'_>, held_out: bool) -> anyhow::Result<()> {
         let classes = pair_classes(pair);
         for layer in 0..pair.matched.layers {
-            let rows = pair.layer(layer)?;
+            let rows = pair.layer(layer, KvSide::V)?;
             self.add_layer(pair.matched.layers, layer, &rows, &classes, held_out)?;
         }
         self.count_pair(held_out);

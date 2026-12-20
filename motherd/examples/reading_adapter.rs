@@ -16,6 +16,16 @@
 //!   substrate's own form of it (`stored.rs`), beside `class_core.json`.
 //! - `--form linear`: the linear map's diagnostic report, `report.json`, by
 //!   rank and by where a placed token sits.
+//! - `--side k`: either form over K instead of V, to measure K's
+//!   displacement; nothing is written as an adapter or loaded.
+//! - `--side kv --trial N` (zend, class core): K's and V's cores fitted from
+//!   the same pairs, then N held-out draws decoded fresh over the sealed K/V
+//!   as it is and with its placed sections corrected on the host by V's
+//!   cores, K's and both (`reading_adapter::correct`) — what the kernels
+//!   applying them would read — in `class_core.json`.
+//! - `--patch N` (zend): the patching run of §4 — N draws decoded sealed,
+//!   then fresh with its own K/V, the sealed K/V, the sealed V alone and the
+//!   sealed K alone, as `patch.json`; with `--pairs 0 --held-out 0` alone.
 //! - `--verify N` (zend, class core): N further draws decoded sealed and
 //!   fresh (`session::sealed_fresh`), first with the model's adapter buffer the
 //!   identity and then with the fitted adapter loaded into it; how long the
@@ -51,12 +61,16 @@ use candle_conversation::persistence::SUBSTRATE_DIR;
 use candle_conversation::reading_adapter::capture::{
     kept, write_layer, write_places, CapturePlaces,
 };
-use candle_conversation::reading_adapter::class_core::{class_of, CorePass, SolvedPass, CLASSES};
-use candle_conversation::reading_adapter::pair::Matched;
+use candle_conversation::reading_adapter::class_core::{
+    class_of, CorePass, HeadCore, SolvedPass, CLASSES,
+};
+use candle_conversation::reading_adapter::correct::{correct_capture, TrialCores};
+use candle_conversation::reading_adapter::pair::{matched, Matched};
 use candle_conversation::reading_adapter::rows::LayerRows;
 use candle_conversation::reading_adapter::{
     Draw, Fitted, Fitting, ReadingPair, SealedSide, StoredAdapter,
 };
+use candle_conversation::KvSide;
 use clap::{Parser, Subcommand, ValueEnum};
 use host::cluster::standalone_agent_at;
 use npcd::engine::mind::{reading_projection, talks, Minds};
@@ -67,7 +81,8 @@ use tokio::runtime::Runtime;
 use tracing_subscriber::EnvFilter;
 use zend::config::DaemonConfig;
 use zend::session::reading_pairs::{draw_request, needles, RecordedFile, MAX_AFTER_TOKENS};
-use zend::session::sealed_fresh::SealedFresh;
+use zend::session::sealed_fresh::{SealedFresh, SealedFreshReq, Side as FreshSide, Source};
+use zend::session::sealed_fresh_sweep::common_prefix_chars;
 use zend::session::ZendSession;
 use zend::substrate_git::open_workspace;
 
@@ -78,6 +93,25 @@ enum Form {
     ClassCore,
     /// The linear map's diagnostic report.
     Linear,
+}
+
+/// The sides a run reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum Side {
+    K,
+    V,
+    /// K and V, each fitted from the same pairs.
+    Kv,
+}
+
+impl Side {
+    fn sides(self) -> &'static [KvSide] {
+        match self {
+            Side::K => &[KvSide::K],
+            Side::V => &[KvSide::V],
+            Side::Kv => &[KvSide::K, KvSide::V],
+        }
+    }
 }
 
 #[derive(Parser)]
@@ -94,6 +128,10 @@ struct Args {
     /// What is fitted.
     #[arg(long, value_enum, default_value_t = Form::ClassCore)]
     form: Form,
+    /// The sides fitted: V, which the adapter buffer corrects; K; or both,
+    /// for the trial.
+    #[arg(long, value_enum, default_value_t = Side::V)]
+    side: Side,
     /// The class core's ranks tried; the best held out is kept.
     #[arg(long, value_delimiter = ',', default_values_t = [8, 16, 32])]
     core_ranks: Vec<usize>,
@@ -114,6 +152,16 @@ struct Args {
     /// Tokens each side of a verifying draw decodes.
     #[arg(long, default_value_t = 64)]
     verify_tokens: usize,
+    /// Draws the patching run decodes (zend): sealed once, then fresh with
+    /// its own K/V, the sealed K/V, the sealed V alone and the sealed K alone.
+    /// With `--pairs 0 --held-out 0` nothing is fitted.
+    #[arg(long, default_value_t = 0)]
+    patch: usize,
+    /// Draws the trial decodes (zend, class core): sealed once, then fresh
+    /// over the sealed K/V as it is and corrected on the host by the fitted
+    /// cores — V's, K's and both.
+    #[arg(long, default_value_t = 0)]
+    trial: usize,
     /// Where the run's files are written.
     #[arg(long)]
     out: PathBuf,
@@ -157,22 +205,37 @@ enum Tenant {
     },
 }
 
-/// What a run sums its pairs into.
+/// What a run sums its pairs into, a side at a time.
 enum Sink {
-    Linear(Fitting),
-    Core(CorePass),
+    Linear(KvSide, Fitting),
+    Core(Vec<(KvSide, CorePass)>),
 }
 
 impl Sink {
-    fn new(form: Form) -> Self {
-        match form {
-            Form::Linear => Sink::Linear(Fitting::new()),
-            Form::ClassCore => Sink::Core(CorePass::new()),
+    fn new(form: Form, side: Side) -> anyhow::Result<Self> {
+        Ok(match form {
+            Form::Linear => {
+                let &[one] = side.sides() else {
+                    bail!("the linear report reads one side");
+                };
+                Sink::Linear(one, Fitting::new())
+            }
+            Form::ClassCore => {
+                Sink::Core(side.sides().iter().map(|&s| (s, CorePass::new())).collect())
+            }
+        })
+    }
+
+    fn sides(&self) -> Vec<KvSide> {
+        match self {
+            Sink::Linear(s, _) => vec![*s],
+            Sink::Core(passes) => passes.iter().map(|(s, _)| *s).collect(),
         }
     }
 
     fn add_layer(
         &mut self,
+        side: KvSide,
         matched: &Matched,
         layer: usize,
         rows: &LayerRows,
@@ -180,14 +243,22 @@ impl Sink {
         held_out: bool,
     ) -> anyhow::Result<()> {
         match self {
-            Sink::Linear(f) => f.add_layer(matched, layer, rows, held_out),
-            Sink::Core(p) => p.add_layer(matched.layers, layer, rows, classes, held_out),
+            Sink::Linear(_, f) => f.add_layer(matched, layer, rows, held_out),
+            Sink::Core(passes) => {
+                let (_, p) = passes
+                    .iter_mut()
+                    .find(|(s, _)| *s == side)
+                    .context("a side this run does not fit")?;
+                p.add_layer(matched.layers, layer, rows, classes, held_out)
+            }
         }
     }
 
     fn count_pair(&mut self, held_out: bool) {
-        if let Sink::Core(p) = self {
-            p.count_pair(held_out);
+        if let Sink::Core(passes) = self {
+            for (_, p) in passes {
+                p.count_pair(held_out);
+            }
         }
     }
 }
@@ -227,8 +298,9 @@ fn added(
     }
 }
 
-/// `pair` into `sink` a KV layer at a time, and its kept rows into a capture
-/// folder under `capture` when one is given: its corrected sections and rows.
+/// `pair` into `sink` a KV layer and side at a time, and its kept rows into a
+/// capture folder under `capture` when one is given (one side only): its
+/// corrected sections and rows.
 fn fit_pair(
     sink: &mut Sink,
     pair: &ReadingPair<'_>,
@@ -240,16 +312,18 @@ fn fit_pair(
     let keep = capture.map(|_| kept(&matched.places));
     let mut shape = None;
     for layer in 0..matched.layers {
-        match (capture, keep.as_ref()) {
-            (Some(dir), Some(keep)) => {
-                let (rows, context) = pair.layer_with_context(layer)?;
-                sink.add_layer(matched, layer, &rows, &classes, held_out)?;
-                write_layer(dir, layer, &rows, keep, &context)?;
-                shape = Some((rows.n_kv_head, rows.head_dim));
-            }
-            _ => {
-                let rows = pair.layer(layer)?;
-                sink.add_layer(matched, layer, &rows, &classes, held_out)?;
+        for side in sink.sides() {
+            match (capture, keep.as_ref()) {
+                (Some(dir), Some(keep)) => {
+                    let (rows, context) = pair.layer_with_context(layer, side)?;
+                    sink.add_layer(side, matched, layer, &rows, &classes, held_out)?;
+                    write_layer(dir, layer, &rows, keep, &context)?;
+                    shape = Some((rows.n_kv_head, rows.head_dim));
+                }
+                _ => {
+                    let rows = pair.layer(layer, side)?;
+                    sink.add_layer(side, matched, layer, &rows, &classes, held_out)?;
+                }
             }
         }
     }
@@ -466,6 +540,186 @@ fn agreed(r: &SealedFresh) -> usize {
         .unwrap_or(r.sealed_decoded.min(r.fresh_decoded))
 }
 
+/// `n` draws the fit did not use, each decoding `tokens`.
+fn held_draws(z: &ZendRun, n: usize, tokens: usize, seed: u64) -> Vec<(SealedFreshReq, String)> {
+    let mut draw = Draw::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x7e51f);
+    let picks: Vec<usize> = draw
+        .sample(z.pool.len(), z.pool.len())
+        .into_iter()
+        .filter(|at| !z.used.contains(at))
+        .take(n)
+        .collect();
+    picks
+        .into_iter()
+        .map(|at| {
+            let (mut req, what) = draw_request(&mut draw, &z.files, z.pool[at], z.max_after_tokens);
+            req.n = tokens;
+            (req, what)
+        })
+        .collect()
+}
+
+/// Restore the files `req` places.
+fn restore(z: &ZendRun, req: &SealedFreshReq) -> anyhow::Result<()> {
+    let mut placed = req.after.clone();
+    placed.extend(req.file.iter().cloned());
+    z.session.restore_recorded_files(&placed)?;
+    Ok(())
+}
+
+/// The patching run (`docs/kv_reading_adapter.md` §4): `n` draws, each
+/// decoded sealed once and then fresh four ways over it — its own K/V, the
+/// sealed K/V transplanted, the sealed V under its own K and the sealed K
+/// under its own V. A side whose transplant alone reads as the sealed side
+/// does carries the damage.
+fn patch(z: &ZendRun, n: usize, tokens: usize, seed: u64) -> anyhow::Result<Value> {
+    let _entered = z.rt.enter();
+    let arms: [(&str, Source, Option<FreshSide>); 4] = [
+        ("fresh", Source::Fresh, None),
+        ("sealed_kv", Source::Sealed, None),
+        ("sealed_v", Source::Sealed, Some(FreshSide::K)),
+        ("sealed_k", Source::Sealed, Some(FreshSide::V)),
+    ];
+    let mut each = Vec::new();
+    for (i, (req, what)) in held_draws(z, n, tokens, seed).into_iter().enumerate() {
+        let start = Instant::now();
+        let got = (|| -> anyhow::Result<Value> {
+            restore(z, &req)?;
+            let half = z.session.sealed_half(&req)?;
+            // The prompt's last pieces prefilled live after the transplant,
+            // the fewest that end it on a sealed chunk's end: the sealed slot
+            // can hold the last one with the turn's start. Every arm alike.
+            let live_tail = half.live_tail()?;
+            let mut texts = serde_json::Map::new();
+            texts.insert("sealed".into(), json!(half.sealed_text()));
+            for (name, kv, keep) in arms {
+                let run = half.fresh(&SealedFreshReq {
+                    fresh_kv: kv,
+                    keep_fresh: keep,
+                    live_tail,
+                    ..req.clone()
+                })?;
+                texts.insert(name.into(), json!(run.fresh_text));
+            }
+            Ok(json!({"draw": i, "what": what, "question": req.question,
+                      "live_tail": live_tail, "texts": texts}))
+        })();
+        match got {
+            Ok(v) => {
+                let t = &v["texts"];
+                let fresh = t["fresh"].as_str().unwrap_or_default();
+                let with =
+                    |arm: &str| common_prefix_chars(t[arm].as_str().unwrap_or_default(), fresh);
+                println!(
+                    "patch {i:>3} · {what} · chars agreeing with fresh: sealed {}, sealed K/V {}, \
+                     sealed V {}, sealed K {} · {:.1} s",
+                    with("sealed"),
+                    with("sealed_kv"),
+                    with("sealed_v"),
+                    with("sealed_k"),
+                    start.elapsed().as_secs_f64()
+                );
+                each.push(v);
+            }
+            Err(e) => println!("patch {i:>3} · {what} · failed: {e:#}"),
+        }
+    }
+    Ok(json!({"draws": each.len(), "tokens": tokens, "each": each}))
+}
+
+/// The trial (`docs/kv_reading_adapter.md` §9): `n` draws the fit did not
+/// use, each decoded sealed once and then fresh over five K/Vs — its own; the
+/// sealed slot's as it is; and the sealed slot's with its corrected sections
+/// corrected on the host by the fitted V cores, the K cores, and both. The
+/// corrected arms read what the kernels applying those cores would read.
+fn trial(
+    z: &ZendRun,
+    cores: &[(KvSide, Vec<Vec<HeadCore>>)],
+    n: usize,
+    tokens: usize,
+    seed: u64,
+) -> anyhow::Result<Value> {
+    let _entered = z.rt.enter();
+    let of = |side: KvSide| {
+        cores
+            .iter()
+            .find(|(s, _)| *s == side)
+            .map(|(_, c)| c.as_slice())
+    };
+    let (k, v) = (of(KvSide::K), of(KvSide::V));
+    anyhow::ensure!(
+        k.is_some() && v.is_some(),
+        "the trial needs K's and V's cores: --side kv"
+    );
+    let corrected: [(&str, TrialCores<'_>); 3] = [
+        ("corrected_v", TrialCores { k: None, v }),
+        ("corrected_k", TrialCores { k, v: None }),
+        ("corrected_kv", TrialCores { k, v }),
+    ];
+    let mut each = Vec::new();
+    for (i, (req, what)) in held_draws(z, n, tokens, seed).into_iter().enumerate() {
+        let start = Instant::now();
+        let got = (|| -> anyhow::Result<Value> {
+            restore(z, &req)?;
+            let half = z.session.sealed_half(&req)?;
+            let engine = half.engine();
+            let live_tail = half.live_tail()?;
+            let sealed = half.layout();
+            let matched = matched(half.dump(), sealed, sealed, engine.reading_adapter_layers())?;
+            let transplanted = SealedFreshReq {
+                fresh_kv: Source::Sealed,
+                live_tail,
+                ..req.clone()
+            };
+            let mut texts = serde_json::Map::new();
+            texts.insert("sealed".into(), json!(half.sealed_text()));
+            let fresh = half.fresh(&SealedFreshReq {
+                fresh_kv: Source::Fresh,
+                ..req.clone()
+            })?;
+            texts.insert("fresh".into(), json!(fresh.fresh_text));
+            texts.insert(
+                "sealed_kv".into(),
+                json!(half.fresh(&transplanted)?.fresh_text),
+            );
+            let mut refused = 0;
+            for (name, with) in corrected {
+                let (fork, r) = correct_capture(engine, sealed.capture, &matched, with)?;
+                refused += r;
+                let run = half.fresh_from(&transplanted, fork);
+                engine.release_capture(fork);
+                texts.insert(name.into(), json!(run?.fresh_text));
+            }
+            Ok(
+                json!({"draw": i, "what": what, "question": req.question, "live_tail": live_tail,
+                      "corrected_rows": matched.rows, "refused_writes": refused, "texts": texts}),
+            )
+        })();
+        match got {
+            Ok(v) => {
+                let t = &v["texts"];
+                let fresh = t["fresh"].as_str().unwrap_or_default();
+                let with =
+                    |arm: &str| common_prefix_chars(t[arm].as_str().unwrap_or_default(), fresh);
+                println!(
+                    "trial {i:>3} · {what} · chars agreeing with fresh: sealed {}, transplanted {}, \
+                     corrected V {}, K {}, K+V {} · {} writes refused · {:.1} s",
+                    with("sealed"),
+                    with("sealed_kv"),
+                    with("corrected_v"),
+                    with("corrected_k"),
+                    with("corrected_kv"),
+                    v["refused_writes"],
+                    start.elapsed().as_secs_f64()
+                );
+                each.push(v);
+            }
+            Err(e) => println!("trial {i:>3} · {what} · failed: {e:#}"),
+        }
+    }
+    Ok(json!({"draws": each.len(), "tokens": tokens, "each": each}))
+}
+
 /// `n` draws the fit did not use, each decoded sealed and fresh twice: with
 /// the model's adapter buffer the identity, then with `adapter` loaded.
 fn verify(
@@ -476,32 +730,13 @@ fn verify(
     seed: u64,
 ) -> anyhow::Result<Value> {
     let _entered = z.rt.enter();
-    let mut draw = Draw::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x7e51f);
-    let picks: Vec<usize> = draw
-        .sample(z.pool.len(), z.pool.len())
-        .into_iter()
-        .filter(|at| !z.used.contains(at))
-        .take(n)
-        .collect();
-    let reqs: Vec<_> = picks
-        .into_iter()
-        .map(|at| {
-            let (mut req, what) = draw_request(&mut draw, &z.files, z.pool[at], z.max_after_tokens);
-            req.n = tokens;
-            (req, what)
-        })
-        .collect();
+    let reqs = held_draws(z, n, tokens, seed);
     let run_all = |label: &str| -> Vec<Option<SealedFresh>> {
         reqs.iter()
             .enumerate()
             .map(|(i, (req, what))| {
                 let start = Instant::now();
-                let mut placed = req.after.clone();
-                placed.extend(req.file.iter().cloned());
-                let got = z
-                    .session
-                    .restore_recorded_files(&placed)
-                    .and_then(|_| z.session.sealed_fresh(req));
+                let got = restore(z, req).and_then(|_| z.session.sealed_fresh(req));
                 match &got {
                     Ok(r) => println!(
                         "verify {label} {i:>3} · {what} · agrees {} of {} · {:.1} s",
@@ -577,18 +812,22 @@ fn verify(
     }))
 }
 
-/// The class core solved at each rank, the best held out kept: written as
-/// `class_core.json` and, with a frame, `adapter.safetensors`; then verified.
-fn class_core(args: &Args, pass: &CorePass, drawn: &Drawn, run: &Value) -> anyhow::Result<()> {
+/// One side's class core solved at each rank, the best held out kept: its
+/// report and the kept solve.
+fn solve_side(
+    args: &Args,
+    side: KvSide,
+    pass: &CorePass,
+) -> anyhow::Result<(Value, usize, SolvedPass)> {
     let (fit_pairs, held_pairs) = pass.pairs();
-    println!("\nclass core over {fit_pairs} fitting and {held_pairs} held-out pairs");
+    println!("\n{side:?} class core over {fit_pairs} fitting and {held_pairs} held-out pairs");
     let mut ranks = Vec::new();
     let mut best: Option<(usize, SolvedPass)> = None;
     for &rank in &args.core_ranks {
         let start = Instant::now();
         let solved = pass.solve(rank)?;
         println!(
-            "rank {rank:>2}: held-out share {:.2}% · {:.0} s",
+            "{side:?} rank {rank:>2}: held-out share {:.2}% · {:.0} s",
             solved.share * 100.0,
             start.elapsed().as_secs_f64()
         );
@@ -609,10 +848,61 @@ fn class_core(args: &Args, pass: &CorePass, drawn: &Drawn, run: &Value) -> anyho
         }
     }
     let (rank, solved) = best.context("no rank tried")?;
-    println!("kept rank {rank}: {:.2}% held out", solved.share * 100.0);
+    println!(
+        "{side:?} kept rank {rank}: {:.2}% held out",
+        solved.share * 100.0
+    );
+    Ok((
+        json!({"ranks": ranks, "kept_rank": rank, "share": solved.share}),
+        rank,
+        solved,
+    ))
+}
+
+/// Each side's class core solved, the best rank held out kept, as
+/// `class_core.json`; V's, with a frame, written as `adapter.safetensors` and
+/// verified through the model's buffer; then, with both sides, the trial.
+fn class_core(
+    args: &Args,
+    passes: &[(KvSide, CorePass)],
+    drawn: &Drawn,
+    run: &Value,
+) -> anyhow::Result<()> {
     std::fs::create_dir_all(&args.out)?;
-    let mut report = json!({"run": run, "ranks": ranks, "kept_rank": rank, "share": solved.share});
-    if let Some(frame) = drawn.frame {
+    let mut report = json!({"run": run});
+    let mut cores: Vec<(KvSide, Vec<Vec<HeadCore>>)> = Vec::new();
+    for (side, pass) in passes {
+        let (side_report, _, solved) = solve_side(args, *side, pass)?;
+        report[format!("{side:?}")] = side_report;
+        // Only V's fit is the adapter the buffer holds: K's is never written
+        // as one or loaded into it.
+        if *side == KvSide::V {
+            if let Some(frame) = drawn.frame {
+                report["verify"] = v_adapter(args, &solved, drawn, frame)?;
+            }
+        }
+        cores.push((*side, solved.cores));
+    }
+    if let (Some(z), true) = (&drawn.zend, args.trial > 0) {
+        report["trial"] = trial(z, &cores, args.trial, args.verify_tokens, args.seed)?;
+    }
+    std::fs::write(
+        args.out.join("class_core.json"),
+        serde_json::to_vec_pretty(&report)?,
+    )?;
+    println!("wrote {}", args.out.join("class_core.json").display());
+    Ok(())
+}
+
+/// V's solve as the substrate's adapter file, and — asked — verified through
+/// the model's adapter buffer.
+fn v_adapter(
+    args: &Args,
+    solved: &SolvedPass,
+    drawn: &Drawn,
+    frame: ContentHash,
+) -> anyhow::Result<Value> {
+    {
         let layout = solved.cores[0][0].layout;
         let adapter = StoredAdapter::from_cores(
             Fitted {
@@ -630,16 +920,11 @@ fn class_core(args: &Args, pass: &CorePass, drawn: &Drawn, run: &Value) -> anyho
         )?;
         std::fs::write(args.out.join("adapter.safetensors"), adapter.to_bytes()?)?;
         println!("wrote {}", args.out.join("adapter.safetensors").display());
-        if let (Some(z), true) = (&drawn.zend, args.verify > 0) {
-            report["verify"] = verify(z, &adapter, args.verify, args.verify_tokens, args.seed)?;
+        match (&drawn.zend, args.verify > 0) {
+            (Some(z), true) => verify(z, &adapter, args.verify, args.verify_tokens, args.seed),
+            _ => Ok(Value::Null),
         }
     }
-    std::fs::write(
-        args.out.join("class_core.json"),
-        serde_json::to_vec_pretty(&report)?,
-    )?;
-    println!("wrote {}", args.out.join("class_core.json").display());
-    Ok(())
 }
 
 fn main() -> anyhow::Result<()> {
@@ -650,15 +935,20 @@ fn main() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let args = Args::parse();
+    let patch_only = args.patch > 0 && args.pairs == 0 && args.held_out == 0;
     anyhow::ensure!(
-        args.pairs > 0 && args.held_out > 0 && args.rank > 0,
-        "--pairs, --held-out and --rank must be above zero"
+        patch_only || (args.pairs > 0 && args.held_out > 0 && args.rank > 0),
+        "--pairs, --held-out and --rank must be above zero, or both pairs counts zero with --patch"
     );
     anyhow::ensure!(
         args.core_ranks.iter().all(|&r| (1..=32).contains(&r)),
         "the class core's ranks are 1 to 32, the kernels' widest"
     );
-    let mut sink = Sink::new(args.form);
+    anyhow::ensure!(
+        args.capture.is_none() || args.side.sides().len() == 1,
+        "a capture keeps one side's rows"
+    );
+    let mut sink = Sink::new(args.form, args.side)?;
     let drawn = match &args.tenant {
         Tenant::Zend {
             workspace,
@@ -679,16 +969,33 @@ fn main() -> anyhow::Result<()> {
         "pairs": args.pairs,
         "held_out": args.held_out,
         "seed": args.seed,
+        "side": format!("{:?}", args.side),
         "drawn": drawn.run,
     });
+    if args.patch > 0 {
+        let z = drawn
+            .zend
+            .as_ref()
+            .context("the patching run reads zend's knowledge base")?;
+        let report = patch(z, args.patch, args.verify_tokens, args.seed)?;
+        std::fs::create_dir_all(&args.out)?;
+        std::fs::write(
+            args.out.join("patch.json"),
+            serde_json::to_vec_pretty(&json!({"run": run, "patch": report}))?,
+        )?;
+        println!("wrote {}", args.out.join("patch.json").display());
+    }
+    if args.pairs == 0 {
+        return Ok(());
+    }
     match &sink {
-        Sink::Linear(fitting) => {
+        Sink::Linear(_, fitting) => {
             let report = fitting.report(args.rank, args.ridge)?;
             println!("\n{}", report.table());
             report.save(&args.out, &run, drawn.trunk)?;
             println!("wrote {}", args.out.display());
         }
-        Sink::Core(pass) => class_core(&args, pass, &drawn, &run)?,
+        Sink::Core(passes) => class_core(&args, passes, &drawn, &run)?,
     }
     Ok(())
 }

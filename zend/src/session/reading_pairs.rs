@@ -135,6 +135,7 @@ pub fn draw_request(
         live_tail: 0,
         anchor_head: 0,
         anchor_tail: 0,
+        keep_fresh: None,
         after_tokens: 0,
         after,
         needle_last,

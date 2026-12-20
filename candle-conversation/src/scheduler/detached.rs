@@ -149,6 +149,8 @@ impl SchedulerRequest {
             | Self::DemoteTimelinesHot { .. }
             | Self::ElevateTurns { .. }
             | Self::ReleaseCapture { .. }
+            | Self::ForkCapture { .. }
+            | Self::CorrectCaptureLayer { .. }
             | Self::ReadCaptureValues { .. }
             | Self::InstallReadingAdapter { .. }
             | Self::Wake
@@ -197,6 +199,8 @@ impl SchedulerRequest {
             | Self::DescribeAtSeal { .. }
             | Self::Transplant { .. }
             | Self::ReleaseCapture { .. }
+            | Self::ForkCapture { .. }
+            | Self::CorrectCaptureLayer { .. }
             | Self::ReadCaptureValues { .. }
             | Self::InstallReadingAdapter { .. }
             | Self::SealNatively { .. }

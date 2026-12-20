@@ -42,6 +42,7 @@ pub mod breakdown_report;
 pub mod capture;
 pub mod class_core;
 pub mod context;
+pub mod correct;
 pub mod draw;
 pub mod fit;
 pub mod fitting;

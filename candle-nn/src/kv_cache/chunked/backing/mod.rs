@@ -137,6 +137,7 @@ mod compression_stats;
 mod constructors;
 mod decode_slots;
 mod dump;
+mod float_copy;
 mod provenance;
 mod record_pool;
 mod refusals;
@@ -147,6 +148,7 @@ mod values;
 #[cfg(feature = "tensor-assert")]
 pub use arena_census::*;
 pub(crate) use backing_inner::*;
+pub use float_copy::ChunkWrite;
 pub use refusals::*;
 pub use registry::*;
 pub use values::ChunkValues;

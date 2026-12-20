@@ -12,6 +12,7 @@
 //! - `chunk_meta`: the per-block record the paged attention kernels read.
 //! - `chunk_list`: structural edits to the chunk list, each keeping the decode buffer true.
 //! - `decode_layout`: the layer summary that decides whether one position map serves all layers.
+//! - `kv_side`: a chunk's two sides, and a chunk mixing one side of each of two.
 //! - `gpu_sync`: keeps the cached GPU slot-state buffer in step with the host list.
 //! - `live_chunk`: the per-block chunk window and its borrowed view.
 //! - `sealed`: the immutable, shareable record of committed history.
@@ -148,6 +149,7 @@ impl BlockTableState {
 
 mod chunk_meta;
 mod decode_layout;
+mod kv_side;
 mod live_chunk;
 mod sealed;
 mod sequence_state;
@@ -172,6 +174,7 @@ pub use chunk_list::*;
 pub use chunk_meta::*;
 pub(super) use decode_layout::*;
 pub(crate) use gpu_sync::*;
+pub use kv_side::KvSide;
 pub use live_chunk::*;
 pub use sealed::*;
 pub use writer_tail::*;

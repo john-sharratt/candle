@@ -11,6 +11,7 @@
 //! have not yet run, and it is read by the large-batch trigger.
 
 use super::*;
+use candle_nn::kv_cache::{ChunkWrite, KvSide};
 use candle_transformers::models::reading_adapter::AdapterHost;
 
 // ————————————————————————————————————————————————————————————————————————————
@@ -440,7 +441,8 @@ pub(crate) enum SchedulerRequest {
     /// slot's prompt in the same chunk windows — that slot's K/V for them
     /// (`kv`), its index pages for them (`index`), or both, from the capture
     /// its description named. With `kv`, the chunks `own_chunks` names keep
-    /// the slot's own K/V. The capture stays for further transplants until it
+    /// the slot's own K/V, and every other keeps the slot's own `kept_side`
+    /// when one is named. The capture stays for further transplants until it
     /// is released.
     Transplant {
         sequence_id: SequenceId,
@@ -449,18 +451,37 @@ pub(crate) enum SchedulerRequest {
         kv: bool,
         index: bool,
         own_chunks: Vec<usize>,
+        kept_side: Option<KvSide>,
         response_tx: Sender<Result<(), ConversationError>>,
     },
 
     /// Drop a capture, once every slot it was to be given to has had it.
     ReleaseCapture { capture: u64 },
 
-    /// Read a capture's V on KV layer `layer` back to the host, each chunk in
-    /// logical `[head][token][dim]` order over its window. The capture stays
-    /// until it is released.
+    /// A new capture holding what `capture` holds: its id, released as any
+    /// capture is.
+    ForkCapture {
+        capture: u64,
+        response_tx: Sender<Result<u64, ConversationError>>,
+    },
+
+    /// Replace KV layer `layer` of `capture` with a float copy of it,
+    /// `writes` laid over it (`scheduler/capture_correct.rs`): how many were
+    /// refused.
+    CorrectCaptureLayer {
+        capture: u64,
+        layer: usize,
+        writes: Vec<ChunkWrite>,
+        response_tx: Sender<Result<usize, ConversationError>>,
+    },
+
+    /// Read a capture's `side` on KV layer `layer` back to the host, each
+    /// chunk in logical `[head][token][dim]` order over its window. The
+    /// capture stays until it is released.
     ReadCaptureValues {
         capture: u64,
         layer: usize,
+        side: KvSide,
         response_tx: Sender<Result<CaptureValues, ConversationError>>,
     },
 
@@ -884,6 +905,8 @@ impl SchedulerRequest {
             Self::DescribeAtSeal { .. } => "req:describe_at_seal",
             Self::Transplant { .. } => "req:transplant",
             Self::ReleaseCapture { .. } => "req:release_capture",
+            Self::ForkCapture { .. } => "req:fork_capture",
+            Self::CorrectCaptureLayer { .. } => "req:correct_capture_layer",
             Self::ReadCaptureValues { .. } => "req:read_capture_values",
             Self::InstallReadingAdapter { .. } => "req:install_reading_adapter",
             Self::SealNatively { .. } => "req:seal_natively",

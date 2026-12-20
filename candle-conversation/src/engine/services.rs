@@ -13,7 +13,7 @@ use crate::conversation::run_state;
 use crate::decoded_text::decode_text;
 use crate::projection::TokenRun;
 use crate::scheduler::exported_state::SharedState;
-use crate::{CaptureValues, SlotLayout, SpanQuant, TransplantFrom};
+use crate::{CaptureValues, ChunkWrite, KvSide, SlotLayout, SpanQuant, TransplantFrom};
 use candle_transformers::models::reading_adapter::AdapterHost;
 
 /// Live progress of the startup substrate reload (redo-log replay), shared
@@ -316,6 +316,7 @@ impl ConversationEngine {
                         kv: t.kv,
                         index: t.index,
                         own_chunks: t.own_chunks,
+                        kept_side: t.kept_side,
                         response_tx: tx,
                     })
                     .map_err(|_| ConversationError::SchedulerGone)?;
@@ -422,16 +423,58 @@ impl ConversationEngine {
             .send(SchedulerRequest::ReleaseCapture { capture });
     }
 
-    /// A described slot's V on KV layer `layer`, read from its capture: each
-    /// chunk `[head][token][dim]` over its window ([`CaptureValues`]). The
-    /// capture stays until it is released.
-    pub fn read_capture_values(&self, capture: u64, layer: usize) -> crate::Result<CaptureValues> {
+    /// A described slot's `side` on KV layer `layer`, read from its capture:
+    /// each chunk `[head][token][dim]` over its window ([`CaptureValues`]).
+    /// The capture stays until it is released.
+    pub fn read_capture_values(
+        &self,
+        capture: u64,
+        layer: usize,
+        side: KvSide,
+    ) -> crate::Result<CaptureValues> {
         let (tx, rx) = flume::bounded(1);
         self.core
             .scheduler_tx
             .send(SchedulerRequest::ReadCaptureValues {
                 capture,
                 layer,
+                side,
+                response_tx: tx,
+            })
+            .map_err(|_| ConversationError::SchedulerGone)?;
+        rx.recv().map_err(|_| ConversationError::SchedulerGone)?
+    }
+
+    /// A new capture holding what `capture` holds (`scheduler/capture_correct.rs`),
+    /// released as any capture is.
+    pub fn fork_capture(&self, capture: u64) -> crate::Result<u64> {
+        let (tx, rx) = flume::bounded(1);
+        self.core
+            .scheduler_tx
+            .send(SchedulerRequest::ForkCapture {
+                capture,
+                response_tx: tx,
+            })
+            .map_err(|_| ConversationError::SchedulerGone)?;
+        rx.recv().map_err(|_| ConversationError::SchedulerGone)?
+    }
+
+    /// Replace KV layer `layer` of `capture` with a float copy of it, `writes`
+    /// laid over it: how many writes were refused, each onto a chunk whose
+    /// bands the corpus holds.
+    pub fn correct_capture_layer(
+        &self,
+        capture: u64,
+        layer: usize,
+        writes: Vec<ChunkWrite>,
+    ) -> crate::Result<usize> {
+        let (tx, rx) = flume::bounded(1);
+        self.core
+            .scheduler_tx
+            .send(SchedulerRequest::CorrectCaptureLayer {
+                capture,
+                layer,
+                writes,
                 response_tx: tx,
             })
             .map_err(|_| ConversationError::SchedulerGone)?;

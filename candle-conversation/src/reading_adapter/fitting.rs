@@ -19,6 +19,7 @@ use super::pair::{Matched, ReadingPair};
 use super::rows::LayerRows;
 use super::stats::HeadStats;
 use super::stored::hex;
+use crate::KvSide;
 
 /// Per KV layer, per KV head.
 type Grid = Vec<Vec<HeadStats>>;
@@ -107,7 +108,7 @@ impl Fitting {
     /// when `held_out`.
     pub fn add(&mut self, pair: &ReadingPair<'_>, held_out: bool) -> anyhow::Result<()> {
         for layer in 0..pair.matched.layers {
-            let rows = pair.layer(layer)?;
+            let rows = pair.layer(layer, KvSide::V)?;
             self.add_layer(&pair.matched, layer, &rows, held_out)?;
         }
         Ok(())

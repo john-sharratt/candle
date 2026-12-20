@@ -43,10 +43,10 @@ use candle_conversation::projection::{
 };
 use candle_conversation::stencil::TriggerRegistry;
 use candle_conversation::{
-    format_name, piece_chunks, ChunkLayout, PieceKind, PromptDump, SealAs, SlotLayout, SpanQuant,
-    TransplantFrom,
+    format_name, piece_chunks, ChunkLayout, KvSide, PieceKind, PromptDump, SealAs, SlotLayout,
+    SpanQuant, TransplantFrom,
 };
-use candle_conversation::{SamplingConfig, Sequence, TurnOptions};
+use candle_conversation::{ConversationEngine, SamplingConfig, Sequence, TurnOptions};
 use serde::{Deserialize, Serialize};
 
 use super::builders::turn_projection;
@@ -132,6 +132,12 @@ pub struct SealedFreshReq {
     /// As [`Self::anchor_head`], each section's last this many tokens.
     #[serde(default)]
     pub anchor_tail: usize,
+    /// With the sealed K/V transplanted, the side every chunk keeps of the
+    /// fresh prefill's own: the patching run (`docs/kv_reading_adapter.md`
+    /// §4). Fresh K under the sealed V decodes what the damage V carries does;
+    /// fresh V under the sealed K, what K's does. Absent takes both sides.
+    #[serde(default)]
+    pub keep_fresh: Option<Side>,
     /// Other knowledge-base files placed after the file, in path order, until
     /// their tokens reach this — the file no longer the last thing the
     /// question reads.
@@ -276,6 +282,23 @@ pub enum Source {
     Fresh,
     /// The sealed slot's, transplanted.
     Sealed,
+}
+
+/// One side of the K/V.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    K,
+    V,
+}
+
+impl Side {
+    pub fn kv(self) -> KvSide {
+        match self {
+            Side::K => KvSide::K,
+            Side::V => KvSide::V,
+        }
+    }
 }
 
 /// How the fresh side's prompt lies in its slot.
@@ -450,6 +473,29 @@ pub struct SealedFresh {
 pub struct ResealedLead {
     pub listing_sections: usize,
     pub listing_tokens: usize,
+}
+
+/// The fewest of the last of `pieces` — each a token count — to leave out so
+/// that the rest, holding at least one token, end exactly where a run of the
+/// leading `widths` does; `None` when no cut does. An empty piece is left out
+/// with the one after it.
+pub fn aligned_tail(pieces: &[usize], widths: &[usize]) -> Option<usize> {
+    let mut ends = HashSet::new();
+    let mut held = 0usize;
+    for &w in widths {
+        held += w;
+        ends.insert(held);
+    }
+    let mut kept: usize = pieces.iter().sum();
+    for tail in 0..pieces.len() {
+        if tail > 0 {
+            kept -= pieces[pieces.len() - tail];
+        }
+        if kept > 0 && ends.contains(&kept) {
+            return Some(tail);
+        }
+    }
+    None
 }
 
 /// The first index where `a` and `b` differ, within the shorter; `None` when
@@ -774,11 +820,49 @@ impl SealedHalf {
             .unwrap_or_default()
     }
 
+    /// The prompt this sealed side decoded, laid out.
+    pub fn dump(&self) -> &PromptDump {
+        &self.dump
+    }
+
+    /// The sealed slot as it was described at its turn's end.
+    pub fn layout(&self) -> &SlotLayout {
+        &self.layout
+    }
+
+    /// The engine both sides run on.
+    pub fn engine(&self) -> &ConversationEngine {
+        &self.state.engine
+    }
+
+    /// The fewest of the prompt's last pieces a transplant leaves to be
+    /// prefilled live so that what it takes ends where a chunk of the sealed
+    /// slot does ([`aligned_tail`]): the sealed slot can hold the prompt's
+    /// last piece in one chunk with the turn's start.
+    pub fn live_tail(&self) -> anyhow::Result<usize> {
+        let tokens: Vec<usize> = self.dump.pieces.iter().map(|p| p.token_ids.len()).collect();
+        let widths: Vec<usize> = self
+            .layout
+            .chunks
+            .iter()
+            .map(|c| c.tokens as usize)
+            .collect();
+        aligned_tail(&tokens, &widths)
+            .context("no run of the prompt's leading pieces ends where a sealed chunk does")
+    }
+
     /// One fresh side under `req`'s fresh dials, over the prompt this sealed
     /// side decoded: prefilled on a slot of its own, given what `req` takes
     /// from the sealed slot's capture, and decoded — the capture left for the
     /// next.
     pub fn fresh(&self, req: &SealedFreshReq) -> anyhow::Result<SealedFresh> {
+        self.fresh_from(req, self.layout.capture)
+    }
+
+    /// [`Self::fresh`], transplanting from `capture` — a capture of the same
+    /// slot's chunks, as a corrected fork of the sealed slot's is — in place
+    /// of the sealed slot's own.
+    pub fn fresh_from(&self, req: &SealedFreshReq, capture: u64) -> anyhow::Result<SealedFresh> {
         let engine = &self.state.engine;
         let dump = &self.dump;
         let sealed_layout = &self.layout;
@@ -820,13 +904,20 @@ impl SealedHalf {
             Vec::new()
         };
         let anchored_chunks = own_chunks.len();
+        anyhow::ensure!(
+            req.keep_fresh.is_none()
+                || (req.fresh_kv == Source::Sealed && req.fresh_layout != Layout::Contiguous),
+            "a side kept fresh splits a sealed K/V transplant: it needs fresh_kv: sealed and \
+             the fresh side laid out in pieces"
+        );
         let transplant = (req.fresh_kv == Source::Sealed || req.fresh_index == Source::Sealed)
             .then_some(TransplantFrom {
-                capture: sealed_layout.capture,
+                capture,
                 kv: req.fresh_kv == Source::Sealed,
                 index: req.fresh_index == Source::Sealed,
                 live_tail: req.live_tail,
                 own_chunks,
+                kept_side: req.keep_fresh.map(Side::kv),
             });
         let one_pass = req.fresh_recurrent == Recurrent::Fresh
             && req.fresh_quantize.is_none()
@@ -916,6 +1007,22 @@ mod tests {
         assert_eq!(first_divergence(&[9], &[1]), Some(0));
         assert_eq!(first_divergence(&[1, 2], &[1, 2, 3]), None);
         assert_eq!(first_divergence(&[], &[1]), None);
+    }
+
+    /// **A transplant leaves out the fewest last pieces that end it on a
+    /// chunk's end**: none when the prompt ends on one, the piece that shares
+    /// the last chunk with the turn otherwise, and the empty piece before it
+    /// with it.
+    #[test]
+    fn a_transplant_leaves_out_the_fewest_pieces_to_end_on_a_chunk() {
+        assert_eq!(aligned_tail(&[32, 8], &[32, 8, 5]), Some(0));
+        assert_eq!(aligned_tail(&[32, 8, 3], &[32, 8, 9]), Some(1));
+        assert_eq!(aligned_tail(&[32, 8, 2, 0, 3], &[32, 8, 9]), Some(3));
+        assert_eq!(
+            aligned_tail(&[30, 5], &[32, 2]),
+            None,
+            "nothing but nothing aligns"
+        );
     }
 
     /// **The sealed side keeps production's recurrence unless the swap is
