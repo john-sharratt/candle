@@ -250,3 +250,35 @@ dialogue turns, which the substrate indexes as it indexes the tagged turns
 (`substrate::tag_index`), so their gallery walks only those: walking every turn
 to find them was ~440 ms of each assembly, paid by the seal scan and by the
 first reprojection after every seal.
+
+## 8. A quiet card is kept warm
+
+The keep trade gives turns back while the weights press and stops giving
+them back when nothing presses, but nothing brings them back: a card that
+worked through the day and then stood quiet holds what the day left. A new
+conversation's first reading then uploads the rest before its first token.
+On BlackWorld (2026-12-20) the first conversation after an idle evening
+uploaded 16,752 turns, 4.3 GB, in 26.8 s and read the exact pass's records
+in 13.2 s: a 45.5 s first token, of which the first reading was 44.4 s. The
+conversation straight after it uploaded nothing and had its first token in
+2.4 s.
+
+So zend reads one question the way a first reading does
+(`zend/src/session/reading_warm.rs`): once when the model has loaded, and then
+each quarter hour in which the scheduler has run no forward for two minutes
+(`scheduler::forward_clock`, stamped by every prefill wave, decode step and
+co-batched section the wave telemetry records). The reading is the selection
+probe at production's settings (`ProbeCtx::selection_probe`): its question is
+captured on an ephemeral slot that projects, decodes four tokens and seals
+nothing, and the three phases run over the whole knowledge base's pool, their
+launches on the wave thread (`scheduler::RemotePhases`). It writes nothing —
+no turn, no files set, no journal. What it leaves is the gallery's turns on
+the card, their records read into memory, and the experts its decode routed
+to; the keep trade gives them back again as soon as the weights need the
+ground. Each reading logs `first reading warmed` with its cause (`start` or
+`idle`), how long the card had been idle and the phases' timings, so how cold
+a quiet card went is read from what the reading had to upload.
+
+A conversation that arrives while a reading runs waits at most for the launch
+in flight — the upload its own first reading would have made on the cold
+card.

@@ -174,6 +174,7 @@ pub use projection::{
 pub use recovered_message::RecoveredMessage;
 pub use scheduler::admission_view;
 pub use scheduler::branch_checkpoint_counts;
+pub use scheduler::forward_clock;
 pub use scheduler::memory_report;
 pub use scheduler::phase_ring;
 pub use scheduler::provenance_captures;

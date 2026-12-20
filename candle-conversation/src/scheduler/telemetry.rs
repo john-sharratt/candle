@@ -344,6 +344,7 @@ impl WaveStats {
         kv_len: usize,
         fwd_ms: u64,
     ) {
+        forward_clock::note_forward();
         let ch = if prefill {
             &mut self.prefill
         } else {
@@ -373,6 +374,7 @@ impl WaveStats {
         kv_len: usize,
         fwd_ms: u64,
     ) {
+        forward_clock::note_forward();
         let ch = &mut self.section;
         ch.fwds += 1;
         ch.seq_sum += n_seqs as u64;

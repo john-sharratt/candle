@@ -1262,6 +1262,9 @@ impl InferenceState {
             state.prewarm.seed(&state.engine.known_conversations());
             tokio::spawn(prewarm::run(Arc::downgrade(&state)));
         }
+        // A first reading's ground kept warm: one reading now, and one each
+        // quarter hour the card stands idle (`docs/gallery_residency.md` §8).
+        tokio::spawn(reading_warm::run(Arc::downgrade(&state)));
         // The journals' calendar: every open conversation folds the periods
         // that have ended since it last looked — a day turning over while
         // nobody talks to it included.

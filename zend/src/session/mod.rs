@@ -236,6 +236,7 @@ pub mod diag;
 mod kv_census;
 mod memory_writer;
 mod prewarm;
+mod reading_warm;
 mod replay;
 mod titler;
 use prewarm::Prewarm;
