@@ -181,7 +181,9 @@ pub use scheduler::recurrent_state_cost;
 pub use scheduler::relief_trace;
 pub use scheduler::SettleReport;
 pub use scheduler::SpanQuant;
-pub use scheduler::{format_name, piece_chunks, CaptureValues, ChunkLayout, IndexPage, SlotLayout};
+pub use scheduler::{
+    format_name, piece_chunks, CaptureQueries, CaptureValues, ChunkLayout, IndexPage, SlotLayout,
+};
 pub use sealed_turn::{SealedPages, SealedTurn};
 pub use sequence_handle::SequenceId;
 pub use stats::{FinishReason, TurnStats};

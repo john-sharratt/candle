@@ -83,6 +83,7 @@ impl<M: BatchedModelCore> ManagedBatchedModel for BatchedInference<M> {
             capture_first: 0,
             capture_step: 1,
             rotary_pairs: self.model().head_dim() / 2,
+            rope_theta: None,
             can_gap_fill: !self.carries_recurrent_state(),
             carries_recurrent_state: self.carries_recurrent_state(),
         }

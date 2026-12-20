@@ -51,7 +51,15 @@ pub struct Matched {
     pub rows: usize,
     /// Where each placed token sits, in row order.
     pub places: Vec<RowPlace>,
+    /// The opening of each corrected section's text, up to [`HEAD_CHARS`]:
+    /// enough to name the file a knowledge-base member holds.
+    pub heads: Vec<String>,
+    /// The first chunk of the fresh slot past the prompt: the reader's text.
+    pub fresh_reader: usize,
 }
+
+/// Characters of a corrected section's text kept in [`Matched::heads`].
+pub const HEAD_CHARS: usize = 512;
 
 /// The placed sections of `dump`, cut out of the `sealed` and `fresh` slots,
 /// at the first `trunk` KV layers: the ones the adapter corrects.
@@ -97,6 +105,11 @@ pub fn matched(
         layers,
         rows: at.iter().map(|&i| tokens[i]).sum(),
         places,
+        heads: at
+            .iter()
+            .map(|&i| pieces[i].text.chars().take(HEAD_CHARS).collect())
+            .collect(),
+        fresh_reader: fresh_all.last().map_or(0, |&(_, end)| end),
     })
 }
 
@@ -144,6 +157,16 @@ impl<'a> ReadingPair<'a> {
                 Err(e)
             }
         }
+    }
+
+    /// The engine both slots were read on.
+    pub fn engine(&self) -> &'a ConversationEngine {
+        self.engine
+    }
+
+    /// The sealed slot's capture and the fresh slot's.
+    pub fn captures(&self) -> (u64, u64) {
+        (self.sealed_capture, self.fresh_capture)
     }
 
     /// KV layer `layer`'s placed rows of `side`, sealed and fresh.
@@ -290,6 +313,25 @@ mod tests {
         assert_eq!(m.fresh, vec![(2, 5), (6, 7)]);
         assert_eq!(m.layers, 3);
         assert_eq!(m.rows, 47);
+        assert_eq!(m.fresh_reader, 7);
+        assert_eq!(m.heads, vec![String::new(), String::new()]);
+    }
+
+    /// **A corrected section's head is its text's opening**, cut at
+    /// [`HEAD_CHARS`] characters.
+    #[test]
+    fn a_sections_head_is_its_texts_opening() {
+        let mut long = named(PieceKind::Section, 3, "section#7");
+        long.text = format!("// src/lib.rs\n{}", "é".repeat(HEAD_CHARS));
+        let dump = PromptDump {
+            pieces: vec![piece(PieceKind::Section, 2), long],
+            token_count: 5,
+            token_ids: vec![1; 5],
+            text: String::new(),
+        };
+        let m = matched(&dump, &slot(&[2, 3]), &slot(&[2, 3]), 3).unwrap();
+        assert_eq!(m.heads[0].chars().count(), HEAD_CHARS);
+        assert!(m.heads[0].starts_with("// src/lib.rs\né"));
     }
 
     /// **The first placed piece is read base, wherever it stands.**

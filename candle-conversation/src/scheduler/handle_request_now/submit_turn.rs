@@ -1055,6 +1055,15 @@ impl Scheduler {
                 true
             }
 
+            SchedulerRequest::ReadCaptureQueries {
+                capture,
+                layer,
+                response_tx,
+            } => {
+                let _ = response_tx.send(self.read_capture_queries(capture, layer));
+                true
+            }
+
             SchedulerRequest::InstallReadingAdapter {
                 adapter,
                 response_tx,

@@ -139,6 +139,7 @@ mod decode_slots;
 mod dump;
 mod float_copy;
 mod provenance;
+mod queries;
 mod record_pool;
 mod refusals;
 mod registry;

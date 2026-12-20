@@ -200,6 +200,7 @@ impl HybridBatched {
             capture_first,
             capture_step,
             rotary_pairs: self.model.cfg.rope_dim / 2,
+            rope_theta: Some(self.model.cfg.rope_theta),
             can_gap_fill: false,
             carries_recurrent_state: true,
         }

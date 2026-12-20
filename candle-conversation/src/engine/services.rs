@@ -13,7 +13,9 @@ use crate::conversation::run_state;
 use crate::decoded_text::decode_text;
 use crate::projection::TokenRun;
 use crate::scheduler::exported_state::SharedState;
-use crate::{CaptureValues, ChunkWrite, KvSide, SlotLayout, SpanQuant, TransplantFrom};
+use crate::{
+    CaptureQueries, CaptureValues, ChunkWrite, KvSide, SlotLayout, SpanQuant, TransplantFrom,
+};
 use candle_transformers::models::reading_adapter::AdapterHost;
 
 /// Live progress of the startup substrate reload (redo-log replay), shared
@@ -439,6 +441,26 @@ impl ConversationEngine {
                 capture,
                 layer,
                 side,
+                response_tx: tx,
+            })
+            .map_err(|_| ConversationError::SchedulerGone)?;
+        rx.recv().map_err(|_| ConversationError::SchedulerGone)?
+    }
+
+    /// The Q a described slot's R16 chunks co-store on KV layer `layer`
+    /// ([`CaptureQueries`]): the first query head of each KV group, un-rotated.
+    /// The capture stays until it is released.
+    pub fn read_capture_queries(
+        &self,
+        capture: u64,
+        layer: usize,
+    ) -> crate::Result<CaptureQueries> {
+        let (tx, rx) = flume::bounded(1);
+        self.core
+            .scheduler_tx
+            .send(SchedulerRequest::ReadCaptureQueries {
+                capture,
+                layer,
                 response_tx: tx,
             })
             .map_err(|_| ConversationError::SchedulerGone)?;

@@ -605,6 +605,14 @@ impl ConversationEngine {
         self.core.model_core.reading_adapter_layers
     }
 
+    /// The attention's rotary pairs and base `θ`, in the kernels' half-split
+    /// order: what a host scoring a stored Q against a stored K rotates them
+    /// by. `None` for a model that does not report its base.
+    pub fn rotary(&self) -> Option<(usize, f32)> {
+        let core = &self.core.model_core;
+        core.rope_theta.map(|theta| (core.rotary_pairs, theta))
+    }
+
     /// The model's chat dialect.
     pub fn dialect(&self) -> &Dialect {
         &self.core.dialect

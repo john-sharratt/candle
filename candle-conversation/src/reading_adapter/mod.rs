@@ -34,9 +34,14 @@
 //! - `draw`: the seeded generator a run draws with.
 //! - `stored`: the fitted adapter as the substrate keeps it, one keyed object
 //!   per trunk.
+//! - `offset`: the offset decode — each corrected section's shared
+//!   displacement taken out of its sealed K or V, or its fresh rows given.
+//! - `attention`: a pair measured as the reader's queries see it — score
+//!   moves and attention mass, sealed against fresh.
 //!
 //! [`Sequence`]: crate::Sequence
 
+pub mod attention;
 pub mod breakdown;
 pub mod breakdown_report;
 pub mod capture;
@@ -49,6 +54,7 @@ pub mod fitting;
 pub mod lab;
 pub mod linalg;
 pub mod normal_eq;
+pub mod offset;
 pub mod pair;
 pub mod rows;
 pub mod sealed;

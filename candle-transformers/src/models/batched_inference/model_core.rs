@@ -107,6 +107,10 @@ pub struct ModelCoreProperties {
     /// Rotary pairs a head has, in the kernels' half-split order: pair `i` is
     /// dims `i` and `i + head_dim / 2`. `head_dim / 2` when every dim rotates.
     pub rotary_pairs: usize,
+    /// The rotary base `θ` the attention rotates its pairs at, pair `i` at the
+    /// plain inverse frequency `θ^(−i / rotary_pairs)` inside the trained
+    /// window. `None` for a model that does not report it.
+    pub rope_theta: Option<f32>,
     /// Whether this model can compute K/V for tokens inserted **mid-sequence**
     /// — a glue island the projection reserves a gap chunk for.
     ///

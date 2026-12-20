@@ -485,6 +485,14 @@ pub(crate) enum SchedulerRequest {
         response_tx: Sender<Result<CaptureValues, ConversationError>>,
     },
 
+    /// Read the Q a capture's R16 chunks co-store on KV layer `layer`, each
+    /// chunk that kept it in logical `[head][token][dim]` order over its window.
+    ReadCaptureQueries {
+        capture: u64,
+        layer: usize,
+        response_tx: Sender<Result<CaptureQueries, ConversationError>>,
+    },
+
     /// Install `adapter` as the model's reading adapter, or with `None`
     /// remove it (`docs/kv_reading_adapter.md` §3.3, §8.1): the waves after it
     /// correct the placed sections they read.
@@ -908,6 +916,7 @@ impl SchedulerRequest {
             Self::ForkCapture { .. } => "req:fork_capture",
             Self::CorrectCaptureLayer { .. } => "req:correct_capture_layer",
             Self::ReadCaptureValues { .. } => "req:read_capture_values",
+            Self::ReadCaptureQueries { .. } => "req:read_capture_queries",
             Self::InstallReadingAdapter { .. } => "req:install_reading_adapter",
             Self::SealNatively { .. } => "req:seal_natively",
             Self::QuantizeSpans { .. } => "req:quantize_spans",

@@ -1,0 +1,308 @@
+# Placed K/V: where the reading error is, and unmasking it in the attention
+
+**Status:** measured and reasoned 2026-12-20. §2 holds the measurements, every one from
+WhiteWorld's RTX 3090 over zend's substrate opened read-only (`motherd/examples/reading_adapter`,
+held-out draws at seed 1). §3 says what they mean. §4 lists what is ruled out and why. §5 is the
+thought experiment, §6 the maths it leads to, §7 the tests that decide it, and §8 where the code
+is. It follows
+`docs/kv_reading_adapter.md`, whose per-row class core this replaces as the direction of the work.
+
+## 1. The problem in one paragraph
+
+A knowledge-base section is sealed once, behind the prompt up to its collection, its tree lead
+and its file's earlier sections, and its K/V is stored at every attention layer. A turn places it
+in the files range among other sections and reads that stored K/V. The model reads it far less
+reliably than the same text prefilled fresh: it attends the file, can quote it when forced, and
+still decides it does not hold it (`docs/kv_reading_adapter.md` §1). The recurrent state is not
+the cause, tested at length before this work. The K/V is.
+
+## 2. Measurements
+
+### 2.1 The patching run: both sides carry it
+
+10 draws decoded fresh over four K/Vs (`--patch`), recognition read from the texts:
+
+| K/V the fresh slot decodes over | Recognises the placed file |
+|---|---:|
+| its own (fresh) | 10 / 10 |
+| production's sealed read | 4 |
+| sealed K and V transplanted | 3 |
+| sealed V, fresh K | 2 |
+| sealed K, fresh V | 2–3 |
+
+Either side alone carries the failure.
+
+### 2.2 Per-row corrections from the stored row plateau
+
+The class core (`docs/kv_reading_adapter.md` §3.4) predicts each row's correction from the
+stored row and its class. Held out, it explains 27.1%, 27.3% and 27.6% of V's displacement at
+ranks 8, 16 and 32 (48 fitting, 16 held-out pairs), and K 26.7% and V 27.6% at rank 32 from 8 and
+4. Neither data nor rank moves it. Decoded (`--trial`, 12 draws, the sections corrected on the host
+and transplanted), V-only lowered recognition from 6 of 16 to 2 of 16 earlier, and the K, V and
+K+V arms moved greedy decodes either way without a gain; K+V was never better than the better side.
+
+### 2.3 The attention-space measure
+
+`--attention` (`candle-conversation/src/reading_adapter/attention/`, `kv_reading_adapter.md`
+§5.4) scores the reader's own queries — read from the fresh slot's R16 chunks — against every
+row of the fresh slot, with each corrected section's K and V then taken from the sealed slot at
+the same positions. 12 draws, the reader's last 32 queries, every KV layer and head; means over
+all of them:
+
+| Measure | Value |
+|---|---:|
+| needle's attention mass, fresh → sealed K | 19.2% → 11.2% |
+| needle's log mass | −0.36 |
+| the other corrected sections' log mass | +0.22 |
+| all corrected sections' log mass | +0.05 |
+| score move μ, needle sections / others | −0.08 / +0.78 |
+| spread σ about a section's μ | 1.22 / 1.23 |
+| largest raise of a placed row's score | 10.2 logits |
+| mass on the 8 most raised rows, fresh → sealed | 0.014% → 5.2% |
+| δs over the rows the fresh query attends (mass-weighted) / over all rows | −0.94 / +0.32 |
+| slope of δs on the fresh score, across rows / within a section | −0.10 to −0.14 / about the same |
+| the needle's top row unchanged | 30% |
+| KL of the needle's own distribution, fresh ∥ sealed | 1.15 |
+| sink mass (the slot's first 4 rows), fresh → sealed | 3.9% → 2.4% |
+| output error: sealed K / sealed V / both | 23.6% / 23.9% / 27.5% |
+| output error, sealed V replaced by its section means | 14.0% |
+
+Every one of the 12 draws showed the needle losing mass to its neighbours (19–46%), the placed
+total barely moving.
+
+**By RoPE band** (the head's 256 dims: 64 in 32 rotary pairs, θ 10⁷; a pair is *fast* if it
+turns within 1,024 tokens; 192 *flat* dims never turn):
+
+| Band | mean δs | rms δs |
+|---|---:|---:|
+| fast pairs | 0.00 | 0.08 |
+| slow pairs | 0.01 | 0.36 |
+| flat dims | +0.32 | 1.12 |
+
+| Place in a section | mean δs | rms δs |
+|---|---:|---:|
+| first 8 rows | +0.94 | 2.34 |
+| the rest | +0.32 | 1.20 |
+
+**The rows themselves, un-rotated** (KV layer 0 shown; the other layers alike): K's sealed/fresh
+norm ratio 0.99, cosine 0.95–0.98; 68% of `|δk|²` lies in the flat dims, against 67% of `|k|²`;
+39% of `|δk|²` is its section's mean, 6.5% of `|δv|²`; `|δv|/|v|` 51%.
+
+### 2.4 Candidate corrections of K, scored by attention
+
+`attention/arms.rs`, the same 12 draws: each arm alters the corrected sections' sealed K, and
+scores the needle's log mass and the output error. Oracle arms read the fresh K.
+
+| Arm | Needle log mass | Others | Output error K / K+V |
+|---|---:|---:|---:|
+| sealed | −0.37 | +0.23 | 23.5% / 27.5% |
+| oracle: each section's shared δk removed | −0.06 | +0.06 | 17.2% / 25.0% |
+| oracle: the same, flat dims only | −0.12 | +0.08 | 18.1% / 25.1% |
+| oracle: fresh K in the flat dims | −0.07 | +0.03 | 7.2% / 23.7% |
+| oracle: fresh K in each section's first 8 rows | −0.23 | +0.19 | 18.1% / 25.7% |
+| re-centre each section's mean K on the live rows' mean | −0.06 | +0.36 | 33.7% / 37.8% |
+| the same, half way | +0.03 | +0.35 | 29.8% / 32.8% |
+| the same, flat dims only | +0.02 | +0.34 | 33.1% / 37.4% |
+
+The shared offset restores 84% of the needle's lost log mass. Re-centring restores the needle's
+mass only by lifting every section, and worsens the output.
+
+### 2.5 Decodes over corrected K/V
+
+`--offset` (`reading_adapter/offset.rs`), decoded fresh over the sealed K/V with the corrected
+sections altered on the host and transplanted; the draws the patching run read sealed and
+missed or doubted are 2, 4, 6, 9 and 10.
+
+The shared offset removed from K, on draw 2 (`style.css`, which sealed misses): with V sealed
+it still says "the contents of that file aren't displayed"; with V fresh, "the files shown are
+only README.md and AGENTS.md". The offset alone does not give the read back.
+
+Fresh K in one band, V fresh, on all five failing draws:
+
+| Draw | fresh K and V | fresh K in the flat dims | fresh K in the rotary pairs |
+|---|---|---|---|
+| 2 `style.css` | reads it | reads it, word for word as fresh | hesitates, does not |
+| 4 `probe.rs` | reads it | reads it, identical | "there's a file ca…" |
+| 6 `ground_lens.rs` | reads it | reads it | "there's a file called…" |
+| 9 `remote_fs_session.rs` | reads it | reads it, identical | "there's a file…" |
+| 10 `drafts/tests.rs` | reads it | reads it | "there's a file called…" |
+
+### 2.6 How many directions a section's displacement spans
+
+`attention/rank.rs`, 6 draws, every KV layer: the share of a section's displacement energy its
+mean and its top `r` directions hold, the directions taken from its own rows ("own"), and the
+share of its rows past the 32nd that its first 32 rows' mean and directions hold ("later").
+
+| Directions | 0 | 1 | 2 | 4 | 8 | 16 | 32 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| K flat dims, own | 21% | 27% | 31% | 37% | 45% | 55% | 67% |
+| K flat dims, later | −4% | 0% | 3% | 7% | 13% | 20% | 31% |
+| V, own | 2% | 15% | 17% | 20% | 25% | 33% | 44% |
+| V, later | −8% | 0% | 1% | 3% | 6% | 10% | 17% |
+
+All six draws within two points of these.
+
+## 3. What the measurements say
+
+1. **The error is in the content of K, not its position.** The rotary pairs carry almost none of
+   the score error; the 192 flat dims carry about 90% of it and all of the mean shift, because
+   the reader's queries are heavy there (RoPE models keep large Q and K values in the
+   position-free dims — Jin et al., arXiv 2502.01563; Barbero et al., arXiv 2410.06205). K is
+   turned, not stretched.
+2. **A fifth of it is shared by a section, and that part is the loudness.** Each sealed section
+   is lifted as a whole; the lift takes the needle's attention for its neighbours. Removing it
+   restores most of the needle's mass but not the read.
+3. **The rest is each row's own, and high-dimensional.** It is not a function of the stored row
+   (the 27% ceiling), not of a section's first rows (−4%), and not a few directions (32 hold
+   two-thirds even fitted on the section itself). It reshuffles which of the needle's rows are
+   read, and the read depends on that.
+4. **It lives where §2.5 says.** Fresh flat dims of K, with V fresh, give the fresh read on every
+   failing draw; fresh rotary pairs never do. V's part is per row (6.5% shared) and is not yet
+   isolated in a decode.
+
+## 4. Ruled out
+
+- **A correction computed from the stored tensor alone** — the class core, any per-row map, a
+  per-section offset, a re-centring: §2.2, §2.4–§2.6.
+- **Resealing behind another prefix.** The seal prefixes are deliberate: without a prefix in
+  front the model read even worse, and today's seals are the most coherent base without
+  adjustment. A fix acts at read time on top of them.
+- **Recomputing placed sections at read**, whole or in part (CacheBlend's selective recompute):
+  it is the prefill provenance selection exists to avoid.
+
+## 5. The thought experiment
+
+Two sections in two separate conversations, placed at positions that do not overlap in the
+gap: each conversation reads its own section correctly. In one conversation together, the read
+fails.
+
+- **Where masks act.** A mask decides what a token being computed attends to. At read only the
+  reader's tokens are computed; placed sections are stored.
+- **Sealed sections are already masked from each other.** Each was prefilled behind its own
+  seal prefix and never saw the sections it is placed beside, so each section's K/V is exactly
+  what it is in its own conversation (block attention, parallel encoding).
+- **Fresh is the unmasked case.** A fresh prefill is causal: a later section attends to every
+  section before it and its K/V carries them. Part of the sealed–fresh displacement of §2 is
+  just that.
+- **So the combined case differs from the separate ones only in the reader's softmax over the
+  union**, and in what each section would have carried had it seen the others.
+
+The question it leads to: can a section's K/V be made, after the fact, to have seen the
+sections now placed before it — and every later token likewise — without recomputing anything?
+
+## 6. The maths
+
+### 6.1 Attention over a union is a merge
+
+For a token `t` with query `q_t` over a visible set `X`, with `s_tj = q_t·R(p_j − p_t)·k_j/√d`:
+
+`Z_t(X) = Σ_{j∈X} exp(s_tj)`, `o_t(X) = Σ_{j∈X} exp(s_tj)·v_j / Z_t(X)`,
+
+and for disjoint `X`, `Y`, exactly:
+
+`o_t(X ∪ Y) = [Z_t(X)·o_t(X) + Z_t(Y)·o_t(Y)] / [Z_t(X) + Z_t(Y)]`.
+
+The reader's output over the placed sections is `Σ_S w_S·o(S)` with `w_S ∝ Z(S)`: the
+loudness of §3 (2) is these weights.
+
+### 6.2 Unmasking at one layer is exact and cheap
+
+Token `t` of section B saw `X = C_t` (its seal context and its own earlier rows). Seeing the
+placed sections before it, `Π_{<t}`, as well:
+
+`o_t* = o_t + m_t`, `m_t = λ_t·(o_t(Π_{<t}) − o_t)`, `λ_t = Z_t(Π_{<t}) / (Z_t(Π_{<t}) + Z_t(C_t))`.
+
+Removing a context `P` it saw and should not have is the same with a minus:
+`o_t' = (Z_t(C)·o_t(C) − Z_t(P)·o_t(P)) / (Z_t(C) − Z_t(P))`. The message `m_t` needs only `t`'s
+query and the placed sections' stored K/V: an attention, no prefill, no FFN, no MoE.
+
+**This is the error of §3 (3).** Each row's message is what that row would have read from the
+context: every row's query meets the context's keys differently, so it is per row,
+high-dimensional, and not a function of the row's stored K or V. Its section mean is the shared
+offset.
+
+### 6.3 The cascade
+
+The message reaches the residual as `W_o^{(l')}·m_t^{(l')}` (through the output gate), and from
+there every layer above:
+
+- the K/V of B at higher layers: `Δk_t^{(l)} = W_k^{(l)}·J_t^{(l)}·Δh_t^{(l)} + …`, `J_t` the
+  RMSNorm Jacobian `diag(g)/rms_t·(I − ĥĥᵀ/d)`;
+- B's own queries at higher layers, so the next layer's `λ_t` and `o_t(Π)` change;
+- B's later tokens, which attend B's earlier ones.
+
+The exact unmask is B's forward again with `Π` visible — recomputation, ruled out. The cheaper
+levels:
+
+1. **The direct path:** each attention layer's message exact, carried straight up,
+   `Δh_t^{(l)} ≈ Σ_{l'<l} W_o^{(l')}·m_t^{(l')}`, `Δk_t^{(l)} ≈ W_k^{(l)} J_t^{(l)} Δh_t^{(l)}`,
+   `Δv_t^{(l)} ≈ W_v^{(l)} J_t^{(l)} Δh_t^{(l)}` — the MoE and the messages' effect on each other
+   left out.
+2. **First order:** the linearised cascade through the norms and the attention projections, the
+   MoE still out.
+
+### 6.4 In the reader's attention, as a correction term
+
+The reader needs `q·Δk_j`, not `Δk_j`:
+
+`q·Δk_j = Σ_{l'<l} (A_{l,l'}·q)·m_j^{(l')}`, `A_{l,l'} = (W_k^{(l)} J W_o^{(l')})ᵀ`:
+
+the reader's query mapped down to a virtual query at each lower layer, read against `j`'s
+message there. `Σ_j p_j·Δv_j` collapses the same way through `W_v J W_o`. The correction is a
+term in the attention function — on the scores and on the output — and nothing stored is
+rewritten. Every stored token after a placed section takes it: the sections beside it, earlier
+turns, everything not computed at read.
+
+### 6.5 Cumulative and cheap: the placed flags as a running state
+
+Computed directly, `m_j` costs every stored token's query against every placed key, `O(N·|Π|)` a
+layer — a prefill's attention. With a feature map, `exp(q·k) ≈ φ(q)·φ(k)` of rank `r`:
+
+`Z_j(Π) ≈ φ(q_j)·z_Π`, `Z_j(Π)·o_j(Π) ≈ φ(q_j)ᵀ·S_Π`, `z_Π = Σ_{i∈Π} φ(k_i)`,
+`S_Π = Σ_{i∈Π} φ(k_i)·v_iᵀ`.
+
+- **A section's state `(S_I, z_I)` depends only on its own K/V,** so it is computed once, at
+  seal, and stored with it: `r × d` a layer and head.
+- **A placement is a sum.** Walking the positions in order, each placed flag adds its section's
+  state to a running prefix, `S_{<j} = Σ_{I before j} S_I`, carried to every token after it; a
+  context to be removed subtracts.
+- **A stored token's message then costs `O(r·d)` a layer, however much is placed:**
+  `m_j ≈ λ_j·(φ(q_j)ᵀ S_{<j} / φ(q_j)·z_{<j} − o_j)`.
+- **In the flat dims there is no position.** The damage is there (§3 (4)); a feature map over the
+  flat dims alone makes every state position-free, the same wherever its section is placed in
+  the gap. The rotary pairs are left out, as §2.5 allows.
+
+### 6.6 What a stored token must carry
+
+For `λ_j` and `m_j` at each lower layer:
+
+- `φ(q_j)`, its query features: today only the first query head of a KV group is kept, and only
+  while a block is R16. A rank-`r` feature vector a layer is the compact form.
+- `Z_j(C_j)`, its own log-sum-exp: one scalar a head and layer, kept at seal.
+- `o_j`, or its effect `W_o·o_j`, for the `−λ_j·o_j` term — the old context's dilution. The open
+  term: to first order a rescale of the attention part of the residual; a low-rank form, or
+  folding it into the readout, are the candidates.
+
+## 7. The approximations, and the tests that decide them
+
+1. **The direct path against the measured displacement.** For a section, with the fresh slot's
+   queries kept native at every layer, compute the direct-path `Δk, Δv` exactly and compare with
+   the sealed–fresh displacement of §2 in the flat dims: the share it holds, and — decoded as the
+   offset arms are — whether it gives the read back.
+2. **The feature map.** How well a rank-`r` `φ` reproduces `Z` and `o(Π)` on real Q and K.
+3. **What a token carries.** Whether a first-head or low-rank query, and a stored LSE, are
+   enough: a sweep of (1).
+4. **V on its own.** Fresh K in the flat dims with V sealed: whether V's per-row part breaks the
+   read once K is right (built as `k_flat_fresh_v_sealed`, with the rank arms
+   `k_r{0,4,16}_v_fresh`, not yet run).
+
+## 8. Where the code is
+
+| What | Where |
+|---|---|
+| Q read from a capture's R16 chunks | `candle-nn/src/kv_cache/chunked/backing/queries.rs`, `ConversationEngine::read_capture_queries` |
+| the model's rotary pairs and base | `ModelCoreProperties::rope_theta`, `ConversationEngine::rotary` |
+| the attention-space measure | `candle-conversation/src/reading_adapter/attention/` (`query`, `arms`, `geometry`, `rank`) |
+| K/V altered per section and decoded | `candle-conversation/src/reading_adapter/offset.rs` |
+| the runs | `motherd/examples/reading_adapter`: `--attention`, `--offset`, `--offset-draws` |
+| the data | `D:\reading_adapter\attn1`, `attn2`, `offset2`, `offset3`, `rank1` on WhiteWorld |

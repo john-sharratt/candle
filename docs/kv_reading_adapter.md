@@ -1,5 +1,11 @@
 # The reading adapter: a low-rank correction of what attention reads from placed sections
 
+> **Superseded as the direction of the work (2026-12-20).** Measured in attention space and
+> decoded, the error is each row's own and high-dimensional, in the dims of K that never rotate,
+> and no correction computed from the stored tensor reaches it; see
+> `docs/kv_placed_unmask.md`, which records where the error is and the unmasking in the
+> attention it leads to. The adapter below stays built and measured.
+
 **Status:** built, revised 2026-12-20 (§9, steps 1–6): the binary
 `motherd/examples/reading_adapter` draws projections from either tenant's substrate,
 read-only, fits the adapter in closed form, tests it on held-out draws and breaks the
@@ -556,6 +562,52 @@ the kernels' own (30 × 256 floats a row against ~3 KB of free shared memory, an
 registers), so they are taken as differences of the one running sum at class changes
 (§3.3), and the correction is applied once per row after the merge. Step 4 is built to that
 shape.
+
+### 5.4 The attention-space measure
+
+The fits of §5–§5.3 score a correction by the share of `|y|²` it removes, distance between
+rows. The reader never sees that distance. It sees scores, `s_j = q·R(p_j)k_j / √d`, and an
+output, `o = Σ softmax(s)_j·v_j`, and the two weigh a displacement unlike any row norm:
+
+- **K reaches the reader through the softmax, which exponentiates it.** Write a corrected
+  section's score moves as `δs_j = μ + ε_j`, its mean and the spread about it. The
+  section's log mass moves by about `μ + ½·Var(ε)`, and within the section the mass moves
+  to the rows `ε` raised most. Zero-mean noise in K does not cancel: it raises the
+  section's mass and makes it spiky. The largest of `N` spurious raises grows like
+  `σ·√(2 ln N)`, so a needle that holds its own against a few rows loses to many.
+- **V reaches it through an average.** Per-row noise in V shrinks with the rows a query
+  attends; a part every row of a section shares does not, and lands in the output whole.
+- **Not every dim of K is alike.** A rotary pair that turns within a section's length
+  carries position; one that barely turns, and the dims past the rotary ones, carry
+  content alike at every row, and RoPE models concentrate large Q and K values in exactly
+  those (Jin et al., arXiv 2502.01563; Barbero et al., arXiv 2410.06205). A
+  context-dependent offset there moves every row of a section the same way: it is `μ`.
+
+So the measure scores the reader's own queries
+(`candle-conversation/src/reading_adapter/attention/`). The R16 K format co-stores each
+token's Q — the first query head of its KV group, un-rotated — so the fresh slot's reader
+rows give the queries (`ChunkedKvBacking::read_sealed_queries`,
+`ConversationEngine::read_capture_queries`), and the model's rotary base gives the rotation
+(`ConversationEngine::rotary`). The fresh slot is the reference; the sealed arm is the same
+slot with each corrected section's K and V taken from the sealed slot at the fresh
+positions — what the patching run's sealed transplant (§4) reads. For each of the reader's
+last queries, every KV layer and head (`query.rs`):
+
+- each corrected section's attention mass fresh and with the sealed K, the needle's apart
+  from the others', and the sink's (the slot's first four rows);
+- `δs` over the corrected rows: its mean, its mass-weighted mean, its maximum, each
+  section's `μ` and `σ`, by band — **fast** pairs (a full turn within 1,024 tokens),
+  **slow** pairs and **flat** dims — and in a section's first eight rows against its body;
+- the mass on the eight most raised rows, fresh and sealed, and the needle's own
+  distribution, fresh against sealed (KL, and whether its top row moves);
+- the output's relative error with the sealed K, the sealed V, both, and the sealed V with
+  each section's `δv` replaced by its mean.
+
+Beside it, the corrected rows' own geometry, un-rotated (`geometry.rs`): the norm ratio and
+cosine of sealed against fresh — a stretch or a turn — the share of `|δk|²` in each band
+against the share of `|k|²`, and the share of `|δk|²` and `|δv|²` each section's mean
+carries. `motherd/examples/reading_adapter --attention N` runs it over N held-out zend draws
+as `attention.json`.
 
 ## 6. Measures
 

@@ -26,6 +26,15 @@
 //! - `--patch N` (zend): the patching run of §4 — N draws decoded sealed,
 //!   then fresh with its own K/V, the sealed K/V, the sealed V alone and the
 //!   sealed K alone, as `patch.json`; with `--pairs 0 --held-out 0` alone.
+//! - `--attention N` (zend): N draws measured in attention space
+//!   (`reading_adapter::attention`) — the reader's last `--attention-queries`
+//!   queries scored against each corrected section's sealed K/V and its fresh
+//!   one: score moves by band and place, attention mass, output error — as
+//!   `attention.json`; with `--pairs 0 --held-out 0` alone.
+//! - `--offset N` (zend): N of the patching run's draws decoded fresh over
+//!   the sealed K/V with each corrected section's shared displacement taken
+//!   out of K, V sealed or fresh (`reading_adapter::offset`), as
+//!   `offset.json`.
 //! - `--verify N` (zend, class core): N further draws decoded sealed and
 //!   fresh (`session::sealed_fresh`), first with the model's adapter buffer the
 //!   identity and then with the fitted adapter loaded into it; how long the
@@ -58,6 +67,8 @@ use anyhow::{bail, Context};
 use candle::Device;
 use candle_conversation::persistence::content_hash::ContentHash;
 use candle_conversation::persistence::SUBSTRATE_DIR;
+use candle_conversation::reading_adapter::attention::rank::{FIT_ROWS, RANKS};
+use candle_conversation::reading_adapter::attention::{measure_pair, Tally};
 use candle_conversation::reading_adapter::capture::{
     kept, write_layer, write_places, CapturePlaces,
 };
@@ -65,6 +76,7 @@ use candle_conversation::reading_adapter::class_core::{
     class_of, CorePass, HeadCore, SolvedPass, CLASSES,
 };
 use candle_conversation::reading_adapter::correct::{correct_capture, TrialCores};
+use candle_conversation::reading_adapter::offset::{offset_capture, Fix};
 use candle_conversation::reading_adapter::pair::{matched, Matched};
 use candle_conversation::reading_adapter::rows::LayerRows;
 use candle_conversation::reading_adapter::{
@@ -162,6 +174,24 @@ struct Args {
     /// cores — V's, K's and both.
     #[arg(long, default_value_t = 0)]
     trial: usize,
+    /// Draws measured in attention space (zend): the reader's queries scored
+    /// against the corrected sections' sealed K/V and their fresh ones. With
+    /// `--pairs 0 --held-out 0` nothing is fitted.
+    #[arg(long, default_value_t = 0)]
+    attention: usize,
+    /// Draws the offset decode decodes (zend): sealed once, then fresh over
+    /// the sealed K/V with each corrected section's shared displacement taken
+    /// out of K, of K and V, and with the fresh V (`reading_adapter::offset`).
+    /// With `--pairs 0 --held-out 0` nothing is fitted.
+    #[arg(long, default_value_t = 0)]
+    offset: usize,
+    /// Only these of the offset decode's draws, by index: the draws the
+    /// patching run read sealed and missed.
+    #[arg(long, value_delimiter = ',')]
+    offset_draws: Vec<usize>,
+    /// The reader's last tokens whose queries the attention measure scores.
+    #[arg(long, default_value_t = 32)]
+    attention_queries: usize,
     /// Where the run's files are written.
     #[arg(long)]
     out: PathBuf,
@@ -661,7 +691,13 @@ fn trial(
         let start = Instant::now();
         let got = (|| -> anyhow::Result<Value> {
             restore(z, &req)?;
-            let half = z.session.sealed_half(&req)?;
+            // The sealed side decodes one token, as a fit's draw does: the
+            // slot is described with its prompt laid out piece by piece, which
+            // a longer turn re-lays. Every arm decodes `tokens` over it.
+            let half = z.session.sealed_half(&SealedFreshReq {
+                n: 1,
+                ..req.clone()
+            })?;
             let engine = half.engine();
             let live_tail = half.live_tail()?;
             let sealed = half.layout();
@@ -672,7 +708,6 @@ fn trial(
                 ..req.clone()
             };
             let mut texts = serde_json::Map::new();
-            texts.insert("sealed".into(), json!(half.sealed_text()));
             let fresh = half.fresh(&SealedFreshReq {
                 fresh_kv: Source::Fresh,
                 ..req.clone()
@@ -702,9 +737,8 @@ fn trial(
                 let with =
                     |arm: &str| common_prefix_chars(t[arm].as_str().unwrap_or_default(), fresh);
                 println!(
-                    "trial {i:>3} · {what} · chars agreeing with fresh: sealed {}, transplanted {}, \
+                    "trial {i:>3} · {what} · chars agreeing with fresh: sealed {}, \
                      corrected V {}, K {}, K+V {} · {} writes refused · {:.1} s",
-                    with("sealed"),
                     with("sealed_kv"),
                     with("corrected_v"),
                     with("corrected_k"),
@@ -715,6 +749,267 @@ fn trial(
                 each.push(v);
             }
             Err(e) => println!("trial {i:>3} · {what} · failed: {e:#}"),
+        }
+    }
+    Ok(json!({"draws": each.len(), "tokens": tokens, "each": each}))
+}
+
+/// Which of a pair's corrected sections hold `file`: those whose text opens
+/// naming it.
+fn needle_marks(heads: &[String], file: &str) -> Vec<bool> {
+    heads.iter().map(|h| h.contains(file)).collect()
+}
+
+/// The measures the attention run prints a draw by, averaged over its KV
+/// layers.
+const ATTENTION_LINE: [&str; 11] = [
+    "logmass.placed.delta",
+    "logmass.needle.delta",
+    "ds.vs_fresh.slope",
+    "ds.vs_fresh.within_slope",
+    "ds.section.needle.mu",
+    "ds.section.needle.sigma",
+    "ds.section.other.mu",
+    "ds.section.other.sigma",
+    "out.rel.k",
+    "out.rel.v",
+    "out.rel.kv",
+];
+
+/// The share of `tag`'s displacement energy the offset and the top
+/// directions hold (`reading_adapter::attention::rank`), each section's own
+/// and — `rest` — its later rows' under its first rows' directions.
+fn rank_line(t: &Tally, tag: &str, rest: bool) -> String {
+    let at = if rest { ".rest" } else { "" };
+    let Some(total) = t.mean(&format!("rank.{tag}{at}.total")) else {
+        return "-".to_string();
+    };
+    std::iter::once(0)
+        .chain(RANKS)
+        .filter_map(|r| {
+            t.mean(&format!("rank.{tag}{at}.r{r}"))
+                .map(|x| format!("{r}: {:.0}%", 100.0 * x / total))
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The arms of placed K the attention run summarises
+/// (`reading_adapter::attention::arms`).
+const ATTENTION_ARMS: [&str; 8] = [
+    "sealed",
+    "oracle_common",
+    "oracle_flat_common",
+    "oracle_flat",
+    "oracle_head",
+    "recentre",
+    "recentre_half",
+    "recentre_flat",
+];
+
+/// The attention measure (`docs/kv_reading_adapter.md` §5.4): `n` draws the
+/// fit did not use, each prefilled sealed and fresh as a fit's pair is, and
+/// its reader's last `queries` queries scored against the corrected sections'
+/// sealed K/V and their fresh ones, every KV layer.
+fn attention(z: &ZendRun, n: usize, queries: usize, seed: u64) -> anyhow::Result<Value> {
+    let _entered = z.rt.enter();
+    let mut all = Tally::default();
+    let mut by_layer: Vec<Tally> = Vec::new();
+    let mut rows_by_layer: Vec<Tally> = Vec::new();
+    let mut each = Vec::new();
+    for (i, (mut req, what)) in held_draws(z, n, 1, seed).into_iter().enumerate() {
+        req.n = 1;
+        let start = Instant::now();
+        let file = req.file.clone().unwrap_or_default();
+        let got = z.session.draw_pair(&req, |pair| {
+            let marks = needle_marks(&pair.matched.heads, &file);
+            let m = measure_pair(pair, &marks, queries)?;
+            Ok((m, marks, pair.matched.rows))
+        });
+        match got {
+            Ok((m, marks, rows)) => {
+                let mut draw = Tally::default();
+                for (l, (q, r)) in m.queries.iter().zip(&m.rows).enumerate() {
+                    draw.merge(q);
+                    if by_layer.len() <= l {
+                        by_layer.push(Tally::default());
+                        rows_by_layer.push(Tally::default());
+                    }
+                    by_layer[l].merge(q);
+                    rows_by_layer[l].merge(r);
+                }
+                all.merge(&draw);
+                let line: Vec<String> = ATTENTION_LINE
+                    .iter()
+                    .map(|k| match draw.mean(k) {
+                        Some(x) => format!("{k} {x:+.3}"),
+                        None => format!("{k} -"),
+                    })
+                    .collect();
+                println!(
+                    "attention {i:>3} · {what} · {} needle sections of {}, {rows} rows, {} queries \
+                     · {} · {:.1} s",
+                    marks.iter().filter(|&&b| b).count(),
+                    marks.len(),
+                    m.reader,
+                    line.join(", "),
+                    start.elapsed().as_secs_f64()
+                );
+                let arms: Vec<String> = ATTENTION_ARMS
+                    .iter()
+                    .filter_map(|a| {
+                        draw.mean(&format!("arm.{a}.logmass.needle"))
+                            .map(|x| format!("{a} {x:+.3}"))
+                    })
+                    .collect();
+                println!("arms {i:>3} · needle log mass · {}", arms.join(", "));
+                let mut rows_draw = Tally::default();
+                for r in &m.rows {
+                    rows_draw.merge(r);
+                }
+                for tag in ["k_flat", "v"] {
+                    println!(
+                        "rank {i:>3} {tag:<6} own rows · {} · later rows from the first {FIT_ROWS} · {}",
+                        rank_line(&rows_draw, tag, false),
+                        rank_line(&rows_draw, tag, true)
+                    );
+                }
+                each.push(json!({"draw": i, "what": what, "question": req.question,
+                                 "needle_sections": marks, "rows": rows,
+                                 "measure": draw.to_json()}));
+            }
+            Err(e) => println!("attention {i:>3} · {what} · failed: {e:#}"),
+        }
+    }
+    println!("\nattention over {} draws, by KV layer:", each.len());
+    for (l, t) in by_layer.iter().enumerate() {
+        let line: Vec<String> = ATTENTION_LINE
+            .iter()
+            .filter_map(|k| t.mean(k).map(|x| format!("{k} {x:+.3}")))
+            .collect();
+        println!("layer {l:>2} · {}", line.join(", "));
+    }
+    let mut rows_all = Tally::default();
+    for r in &rows_by_layer {
+        rows_all.merge(r);
+    }
+    println!("\ndirections of each section's displacement, over every draw and layer:");
+    for tag in ["k_flat", "v"] {
+        println!(
+            "{tag:<6} own rows · {} · later rows from the first {FIT_ROWS} · {}",
+            rank_line(&rows_all, tag, false),
+            rank_line(&rows_all, tag, true)
+        );
+    }
+    println!("\neach arm of placed K, over every draw and layer:");
+    for arm in ATTENTION_ARMS {
+        let at = |what: &str| {
+            all.mean(&format!("arm.{arm}.{what}"))
+                .map_or("-".to_string(), |x| format!("{x:+.3}"))
+        };
+        println!(
+            "{arm:<20} needle log mass {}, others {} · output error K {}, K+V {}",
+            at("logmass.needle"),
+            at("logmass.other"),
+            at("out.rel.k"),
+            at("out.rel.kv")
+        );
+    }
+    Ok(json!({
+        "draws": each.len(),
+        "queries": queries,
+        "all": all.to_json(),
+        "layers": by_layer.iter().map(Tally::to_json).collect::<Vec<_>>(),
+        "rows": rows_by_layer.iter().map(Tally::to_json).collect::<Vec<_>>(),
+        "each": each,
+    }))
+}
+
+/// The offset decode's arms over the sealed K/V: what each corrected
+/// section's K and V are given (`reading_adapter::offset`).
+const OFFSET_ARMS: [(&str, Fix, Fix); 4] = [
+    ("k_r0_v_fresh", Fix::FlatRank(0), Fix::Fresh),
+    ("k_r4_v_fresh", Fix::FlatRank(4), Fix::Fresh),
+    ("k_r16_v_fresh", Fix::FlatRank(16), Fix::Fresh),
+    ("k_flat_fresh_v_sealed", Fix::FreshFlat, Fix::Sealed),
+];
+
+/// Characters of each arm's text the offset decode prints a draw by.
+const OFFSET_SHOWN: usize = 160;
+
+/// The offset decode (`docs/kv_reading_adapter.md` §5.4): `n` draws the fit
+/// did not use, each decoded fresh over the sealed K/V with its corrected
+/// sections given each of [`OFFSET_ARMS`] — the shared displacement taken
+/// out of K, read from the same prompt prefilled fresh, with V sealed or its
+/// fresh rows. The draws are the patching run's (`--patch`, the same seed),
+/// whose fresh and sealed texts they are read against.
+fn offset_decode(
+    z: &ZendRun,
+    n: usize,
+    only: &[usize],
+    tokens: usize,
+    seed: u64,
+) -> anyhow::Result<Value> {
+    let _entered = z.rt.enter();
+    let mut each = Vec::new();
+    let reach = only.iter().max().map_or(n, |&m| n.max(m + 1));
+    for (i, (req, what)) in held_draws(z, reach, tokens, seed)
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| only.is_empty() || only.contains(i))
+    {
+        let start = Instant::now();
+        let got = (|| -> anyhow::Result<Value> {
+            restore(z, &req)?;
+            // The sealed side decodes one token, so its slot is described
+            // laid out piece by piece; every arm decodes `tokens` over it.
+            let half = z.session.sealed_half(&SealedFreshReq {
+                n: 1,
+                ..req.clone()
+            })?;
+            let engine = half.engine();
+            let live_tail = half.live_tail()?;
+            let pair = half.reading_pair()?;
+            let (sealed_cap, fresh_cap) = pair.captures();
+            let transplanted = SealedFreshReq {
+                fresh_kv: Source::Sealed,
+                live_tail,
+                ..req.clone()
+            };
+            let mut texts = serde_json::Map::new();
+            let mut refused = 0;
+            for (name, k, v) in OFFSET_ARMS {
+                let (fork, r) = offset_capture(engine, sealed_cap, fresh_cap, &pair.matched, k, v)?;
+                refused += r;
+                let run = half.fresh_from(&transplanted, fork);
+                engine.release_capture(fork);
+                texts.insert(name.into(), json!(run?.fresh_text));
+            }
+            Ok(
+                json!({"draw": i, "what": what, "question": req.question, "live_tail": live_tail,
+                      "corrected_rows": pair.matched.rows, "refused_writes": refused,
+                      "texts": texts}),
+            )
+        })();
+        match got {
+            Ok(v) => {
+                println!(
+                    "offset {i:>3} · {what} · {} writes refused · {:.1} s",
+                    v["refused_writes"],
+                    start.elapsed().as_secs_f64()
+                );
+                for (arm, _, _) in OFFSET_ARMS {
+                    let text: String = v["texts"][arm]
+                        .as_str()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(OFFSET_SHOWN)
+                        .collect();
+                    println!("offset {i:>3} {arm:<17} {}", text.replace('\n', " ⏎ "));
+                }
+                each.push(v);
+            }
+            Err(e) => println!("offset {i:>3} · {what} · failed: {e:#}"),
         }
     }
     Ok(json!({"draws": each.len(), "tokens": tokens, "each": each}))
@@ -935,10 +1230,13 @@ fn main() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let args = Args::parse();
-    let patch_only = args.patch > 0 && args.pairs == 0 && args.held_out == 0;
+    let draws_only = (args.patch > 0 || args.attention > 0 || args.offset > 0)
+        && args.pairs == 0
+        && args.held_out == 0;
     anyhow::ensure!(
-        patch_only || (args.pairs > 0 && args.held_out > 0 && args.rank > 0),
-        "--pairs, --held-out and --rank must be above zero, or both pairs counts zero with --patch"
+        draws_only || (args.pairs > 0 && args.held_out > 0 && args.rank > 0),
+        "--pairs, --held-out and --rank must be above zero, or both pairs counts zero with \
+         --patch, --attention or --offset"
     );
     anyhow::ensure!(
         args.core_ranks.iter().all(|&r| (1..=32).contains(&r)),
@@ -984,6 +1282,38 @@ fn main() -> anyhow::Result<()> {
             serde_json::to_vec_pretty(&json!({"run": run, "patch": report}))?,
         )?;
         println!("wrote {}", args.out.join("patch.json").display());
+    }
+    if args.attention > 0 {
+        let z = drawn
+            .zend
+            .as_ref()
+            .context("the attention measure reads zend's knowledge base")?;
+        let report = attention(z, args.attention, args.attention_queries, args.seed)?;
+        std::fs::create_dir_all(&args.out)?;
+        std::fs::write(
+            args.out.join("attention.json"),
+            serde_json::to_vec_pretty(&json!({"run": run, "attention": report}))?,
+        )?;
+        println!("wrote {}", args.out.join("attention.json").display());
+    }
+    if args.offset > 0 {
+        let z = drawn
+            .zend
+            .as_ref()
+            .context("the offset decode reads zend's knowledge base")?;
+        let report = offset_decode(
+            z,
+            args.offset,
+            &args.offset_draws,
+            args.verify_tokens,
+            args.seed,
+        )?;
+        std::fs::create_dir_all(&args.out)?;
+        std::fs::write(
+            args.out.join("offset.json"),
+            serde_json::to_vec_pretty(&json!({"run": run, "offset": report}))?,
+        )?;
+        println!("wrote {}", args.out.join("offset.json").display());
     }
     if args.pairs == 0 {
         return Ok(());

@@ -152,6 +152,7 @@ impl SchedulerRequest {
             | Self::ForkCapture { .. }
             | Self::CorrectCaptureLayer { .. }
             | Self::ReadCaptureValues { .. }
+            | Self::ReadCaptureQueries { .. }
             | Self::InstallReadingAdapter { .. }
             | Self::Wake
             | Self::Settle { .. }
@@ -202,6 +203,7 @@ impl SchedulerRequest {
             | Self::ForkCapture { .. }
             | Self::CorrectCaptureLayer { .. }
             | Self::ReadCaptureValues { .. }
+            | Self::ReadCaptureQueries { .. }
             | Self::InstallReadingAdapter { .. }
             | Self::SealNatively { .. }
             | Self::QuantizeSpans { .. }

@@ -59,6 +59,7 @@ mod tests {
             capture_first: first,
             capture_step: step,
             rotary_pairs: 32,
+            rope_theta: None,
             can_gap_fill: true,
             carries_recurrent_state: false,
         }

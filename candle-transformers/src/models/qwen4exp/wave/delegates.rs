@@ -467,6 +467,7 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
         (props.capture_first, props.capture_step) =
             capture_spacing(cfg.layer_kinds.iter().map(|k| *k == LayerKind::Attention));
         props.rotary_pairs = cfg.rope_dim / 2;
+        props.rope_theta = Some(cfg.rope_theta);
         props
     }
 
