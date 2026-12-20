@@ -1,8 +1,7 @@
 //! A run's fit: every KV head's statistics over the fitting pairs and, apart,
 //! over the held-out ones, whole and bucket by bucket; each head solved; the
 //! held-out share of the displacement explained at each rank and in each
-//! bucket. A diagnostic of the linear map beside the lab; the adapter itself
-//! is fitted by the calibration pass (`docs/kv_reading_adapter.md` §8.1).
+//! bucket: the linear map's diagnostic (`docs/kv_reading_adapter.md` §5).
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -18,7 +17,7 @@ use super::fit::{explained, fit};
 use super::pair::{Matched, ReadingPair};
 use super::rows::LayerRows;
 use super::stats::HeadStats;
-use super::stored::hex;
+use crate::persistence::blob::hex;
 use crate::KvSide;
 
 /// Per KV layer, per KV head.

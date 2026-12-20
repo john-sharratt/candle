@@ -12,7 +12,7 @@
 
 use super::*;
 use candle_nn::kv_cache::{ChunkWrite, KvSide};
-use candle_transformers::models::reading_adapter::{AdapterHost, OffsetsHost};
+use candle_transformers::models::reading_adapter::OffsetsHost;
 
 // ————————————————————————————————————————————————————————————————————————————
 // Scheduler request types (sent from caller threads)
@@ -493,14 +493,6 @@ pub(crate) enum SchedulerRequest {
         response_tx: Sender<Result<CaptureQueries, ConversationError>>,
     },
 
-    /// Install `adapter` as the model's reading adapter, or with `None`
-    /// remove it (`docs/kv_reading_adapter.md` §3.3, §8.1): the waves after it
-    /// correct the placed sections they read.
-    InstallReadingAdapter {
-        adapter: Option<Box<AdapterHost>>,
-        response_tx: Sender<Result<(), ConversationError>>,
-    },
-
     /// Install `offsets` as the model's class offsets, or with `None` remove
     /// them (`docs/kv_placed_unmask_theory.md` §4): the waves after it bias
     /// the placed sections they read by their classes' offsets.
@@ -925,7 +917,6 @@ impl SchedulerRequest {
             Self::CorrectCaptureLayer { .. } => "req:correct_capture_layer",
             Self::ReadCaptureValues { .. } => "req:read_capture_values",
             Self::ReadCaptureQueries { .. } => "req:read_capture_queries",
-            Self::InstallReadingAdapter { .. } => "req:install_reading_adapter",
             Self::InstallReadingOffsets { .. } => "req:install_reading_offsets",
             Self::SealNatively { .. } => "req:seal_natively",
             Self::QuantizeSpans { .. } => "req:quantize_spans",

@@ -4,7 +4,15 @@
 > decoded, the error is each row's own and high-dimensional, in the dims of K that never rotate,
 > and no correction computed from the stored tensor reaches it; see
 > `docs/kv_placed_unmask.md`, which records where the error is and the unmasking in the
-> attention it leads to. The adapter below stays built and measured.
+> attention it leads to.
+>
+> **The class core is removed from the code (2026-12-21).** Its kernel paths (the run
+> snapshots, the per-class sums and the correction after the attention), its weights
+> buffer, the plan's class-sum scratch, its fit and lab, its substrate object, zend's
+> calibration phase and `decode_ab compare-adapter` are gone. What it shared with the
+> class bias of `docs/kv_placed_unmask.md` §9 stays: the classes (§3.4), each slot's class
+> table and the pairs (§5.1). The sections below record how the adapter was built and what
+> it measured; the files and functions they name for the class core no longer exist.
 
 **Status:** built, revised 2026-12-20 (§9, steps 1–6): the binary
 `motherd/examples/reading_adapter` draws projections from either tenant's substrate,
@@ -746,11 +754,11 @@ is priced for (`kernel_scratch.rs` prices the recent asks), so the ask fell thro
 ground to the driver until decode found no VRAM: draft walks, turns and calibration readings
 failed with "the split-KV partial pool could not be allocated" from 08:26Z on BlackWorld on
 2026-12-20, the adapter's pool failing under the split-KV pool's status. Qwen4's wave and
-draft walk therefore bind no class core; the buffer, the fitting and the install stand. What
-they bind instead, once class offsets are fitted, is the class bias
-(`docs/kv_placed_unmask.md` §9): the same class tables, a score bias per class, no class sums,
-31 values of scratch a row; its plan prices the class tables and the prefill's row biases
-(`ReadingAdapterWidths::class_sums` false).
+draft walk therefore bound no class core, and on 2026-12-21 it was removed: the buffer, the
+fitting, the store and the install with it. What they bind instead, once class offsets are
+fitted, is the class bias (`docs/kv_placed_unmask.md` §9): the same class tables, a score
+bias per class, no class sums, 31 values of scratch a row; its plan prices the class tables
+and the prefill's row biases (`ModelGeometry::class_bias`).
 
 ## 9. Build order
 

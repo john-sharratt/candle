@@ -495,7 +495,6 @@
         // paint instead of up to a cadence later.
         S.ingestBacklog = zendLine(st).ingest_backlog || null;
         S.experience = zendLine(st).experience || null;
-        S.readingAdapter = zendLine(st).reading_adapter || null;
         // The chat is already on screen and this is the same process: put it
         // back. Re-fetching every conversation here is the freeze after a
         // status blip.
@@ -626,9 +625,6 @@
       // The calibration runs, which go once the ingest has drained, have a
       // bar of their own in its place (`experienceView`).
       S.experience = zendLine(st).experience || null;
-      // The reading adapter's pass, behind the questions' calibration
-      // (`readingAdapterView`).
-      S.readingAdapter = zendLine(st).reading_adapter || null;
       // The sidebar keeps its own 5s cadence even when the status poll runs
       // at 1s for the backlog bar: it is a second endpoint per tick, and
       // the conversation list has not started changing any faster.

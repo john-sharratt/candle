@@ -520,9 +520,8 @@ inline void launch_paged_glue_attn(
         // No q8 emit, no gate and no write-slice commit on the glue path (its
         // write positions are host-assigned); the row/head decompose is read
         // only for the gate and the commit, so 1 keeps it well-defined.
-        fused_attn::int8_decode_combine_kernel<O, HEAD_DIM, false><<<num_rows, HEAD_DIM, 0, stream>>>(
-            out, pa, pm, num_rows, num_splits, nullptr, nullptr, 0, 1, nullptr, 0,
-            AdapterSel{});
+        fused_attn::int8_decode_combine_kernel<O, HEAD_DIM><<<num_rows, HEAD_DIM, 0, stream>>>(
+            out, pa, pm, num_rows, num_splits, nullptr, nullptr, 0, 1, nullptr, 0);
         e3 = cudaGetLastError();
     }
     if (e1 != cudaSuccess || e2 != cudaSuccess || e3 != cudaSuccess) {

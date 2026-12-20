@@ -2,7 +2,7 @@
 //! (`docs/kv_placed_unmask_theory.md` §3, Tier A).
 //!
 //! For every KV layer, KV head and class of a corrected row (its section's
-//! ordinal band, its offset band, whether a member: `class_core::class_of`),
+//! ordinal band, its offset band, whether a member: `class::class_of`),
 //! the mean over the fitting draws' rows of `k_sealed − k_fresh` and of
 //! `v_sealed − v_fresh`, un-rotated. Applied, a sealed row is read less its
 //! class's mean: in the dims that never rotate a constant K shift is a score
@@ -13,7 +13,7 @@
 use candle_transformers::models::reading_adapter::OffsetsHost;
 
 use super::rope::{Band, Rotary};
-use crate::reading_adapter::class_core::CLASSES;
+use crate::reading_adapter::class::CLASSES;
 
 /// The running sums of one (layer, head, class).
 #[derive(Debug, Clone, Default, PartialEq)]

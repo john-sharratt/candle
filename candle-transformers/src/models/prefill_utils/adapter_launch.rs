@@ -1,12 +1,12 @@
-//! The reading adapter's arguments to one attention launch
-//! (`docs/kv_reading_adapter.md` §3.3, §3.4; `candle-kernels/src/reading_adapter.cuh`).
+//! The class bias's arguments to one attention launch
+//! (`docs/kv_placed_unmask.md` §9; `candle-kernels/src/reading_adapter.cuh`).
 //!
-//! A launch reads the adapter through two things: per slot, the device
+//! A launch reads the class bias through two things: per slot, the device
 //! address of that slot's class table — a byte per slice of its slice table
 //! ([`slice_byte`]) — gathered into one device array of `num_slots`
-//! addresses; and the layer's weights. Both are raw device addresses, like the
-//! slot headers: the caller keeps what they point at alive until the launch
-//! has run. A launch without an adapter passes none and runs the base kernels.
+//! addresses; and the layer's class K offsets. Both are raw device addresses,
+//! like the slot headers: the caller keeps what they point at alive until the
+//! launch has run. A launch without one passes none and runs the base kernels.
 //!
 //! The classes themselves are defined here, beside the byte the kernels read
 //! them from: a corrected token's class is its section's ordinal band among
@@ -62,51 +62,27 @@ pub fn class_of_byte(b: u8, row: usize) -> usize {
     (ord * OFFSET_EDGES.len() + off) * 2 + member + 1
 }
 
-/// The most row-splits a split prefill launch at `head_dim` holds on a device
-/// of `sm_count` SMs: the launcher splits only a grid narrower than the card,
-/// so its rows times its splits is at most its rows a block times its target
-/// blocks an SM times the SMs (`i8_m_rows · i8_min_blocks` in
-/// `candle-kernels/src/paged-prefill/paged_prefill_int8_kernel/prefill_helpers.cuh`:
-/// eight warps over a 4-way output-dim split and 2 blocks an SM at head dim
-/// 256, a 2-way split and 4 blocks below it). The reading adapter's prefill
-/// scratch is priced at it (`ReadingAdapterWidths::split_rows`).
-pub fn prefill_split_rows(head_dim: usize, sm_count: usize) -> usize {
-    let (dim_split, min_blocks) = if head_dim >= 256 { (4, 2) } else { (2, 4) };
-    (8 / dim_split) * 16 * min_blocks * sm_count
-}
-
-/// One attention launch's reading adapter, as device addresses.
+/// One attention launch's class bias, as device addresses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AdapterLaunch {
     /// Device address of `[num_slots][2]` u64: each slot's class table — its
     /// device address and its length in bytes, a slice past it uncorrected;
     /// address 0 for a slot with none.
     pub slot_cls: u64,
-    /// The layer's weights, all BF16 for the launch's head: `w_x` the
-    /// full-rank map `[d, d]`, `a` the projection `[rank, d]`, `w_core` the
-    /// class cores `[CLASSES, rank, d]`.
-    pub w_x: u64,
-    pub a: u64,
-    pub w_core: u64,
-    pub rank: usize,
     /// The class K offsets, BF16 `[n_kv_head, CLASSES, d]`, a corrected key's
     /// score biased by its class's (`docs/kv_placed_unmask_theory.md` §4); 0
     /// for none.
     pub cls_k: u64,
 }
 
-/// The kernel arguments of `adapter`: the class tables' array and the
-/// weights, or none.
+/// The kernel arguments of `adapter`: the class tables' array and the class
+/// K offsets, or none.
 #[cfg(feature = "cuda")]
 pub(super) fn adapter_args(adapter: Option<&AdapterLaunch>) -> (*const u64, AdapterWeightsFfi) {
     match adapter {
         Some(a) => (
             a.slot_cls as *const u64,
             AdapterWeightsFfi {
-                w_x: a.w_x as *const core::ffi::c_void,
-                a: a.a as *const core::ffi::c_void,
-                w_core: a.w_core as *const core::ffi::c_void,
-                rank: a.rank as i32,
                 cls_k: a.cls_k as *const core::ffi::c_void,
             },
         ),
@@ -119,15 +95,6 @@ mod tests {
     use candle_nn::kv_cache::READING_ADAPTER_CLASSES;
 
     use super::*;
-
-    /// **A split launch's rows are its block's rows times its blocks an SM
-    /// times the SMs**: 32 × 2 × 82 at head dim 256 on a 3090, 64 × 4 × 82
-    /// below it.
-    #[test]
-    fn a_split_launch_holds_a_devices_rows() {
-        assert_eq!(prefill_split_rows(256, 82), 5248);
-        assert_eq!(prefill_split_rows(128, 82), 20_992);
-    }
 
     /// **A chunk's byte gives each of its rows the class the token there
     /// has**: the first chunk's rows 0–7 and 8–31 two offset bands, every
@@ -166,8 +133,8 @@ mod tests {
         assert_eq!(CLASSES, 30);
     }
 
-    /// **The plan prices the classes the kernels sum**: the wave plan's class
-    /// count, which sizes the prefill scratch, is this one.
+    /// **The plan prices the classes the kernels bias**: the wave plan's
+    /// class count, which sizes the prefill's row biases, is this one.
     #[test]
     fn the_plan_prices_these_classes() {
         assert_eq!(CLASSES, READING_ADAPTER_CLASSES);

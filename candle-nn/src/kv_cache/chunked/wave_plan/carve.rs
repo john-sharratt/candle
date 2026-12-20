@@ -509,10 +509,10 @@ impl WaveBuffer {
             },
             // Two carves, the decode group's and the prefill group's, an address
             // and a length per sequence; a group has at most one sequence a row.
-            Self::ReadingClassTables => match g.reading_adapter {
-                Some(_) if rows > 0 => dense(rows * 16 + BUMP_ALIGNMENT, 1, DType::U8),
-                _ => dense(0, 0, DType::U8),
-            },
+            Self::ReadingClassTables if g.class_bias && rows > 0 => {
+                dense(rows * 16 + BUMP_ALIGNMENT, 1, DType::U8)
+            }
+            Self::ReadingClassTables => dense(0, 0, DType::U8),
             // One carve on a single-stream stack: the ids laid on the span for
             // the embedding, nothing read back.
             Self::RowTokenIds if g.hyper.is_none() => dense(rows, 1, DType::U32),

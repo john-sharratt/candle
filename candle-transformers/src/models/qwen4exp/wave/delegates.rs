@@ -77,9 +77,9 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
             }),
             // The multi-stream head is the one `HyperWidths` states.
             mtp_head: false,
-            // The class bias's class tables, every forward (`layers.rs`); it
-            // keeps no class sums, so no prefill scratch is priced.
-            reading_adapter: Some(self.reading_widths()),
+            // The class bias's class tables every forward (`layers.rs`), and
+            // its prefill rows' biases.
+            class_bias: true,
         }
     }
 
@@ -463,7 +463,7 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
         let mut props = ManagedBatchedModel::default_core_properties(self);
         let cfg = &self.model.cfg;
         props.provenance_capture_layers = cfg.n_attention_layers();
-        props.reading_adapter_layers = self.reading_weights.layers();
+        props.reading_adapter_layers = self.reading_offsets.layers();
         (props.capture_first, props.capture_step) =
             capture_spacing(cfg.layer_kinds.iter().map(|k| *k == LayerKind::Attention));
         props.rotary_pairs = cfg.rope_dim / 2;
@@ -948,10 +948,6 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
 
     fn set_selection_pins(&self, seq: usize, ranges: &[Range<usize>]) -> Result<()> {
         Qwen4ExpBatched::set_selection_pins(self, seq, ranges)
-    }
-
-    fn install_reading_adapter(&self, adapter: Option<&AdapterHost>) -> Result<()> {
-        Qwen4ExpBatched::install_reading_adapter(self, adapter)
     }
 
     fn install_reading_offsets(&self, offsets: Option<&OffsetsHost>) -> Result<()> {

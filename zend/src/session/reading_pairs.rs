@@ -12,10 +12,7 @@ use std::collections::BTreeMap;
 
 use anyhow::Context;
 use candle_conversation::files::{FileRecord, FileUnit};
-use candle_conversation::members_frame_of;
-use candle_conversation::persistence::content_hash::ContentHash;
-use candle_conversation::reading_adapter::stored::FITTED_COLLECTION;
-use candle_conversation::reading_adapter::{AdapterHost, Draw, OffsetsHost, ReadingPair};
+use candle_conversation::reading_adapter::{Draw, OffsetsHost, ReadingPair};
 
 use super::sealed_fresh::{
     seed_paths, Layout, Recurrent, Reseal, SealedFreshReq, SealedHalf, Source,
@@ -144,17 +141,6 @@ pub fn draw_request(
 }
 
 impl ZendSession {
-    /// Load `adapter` into the model's adapter buffer, or with `None` put the
-    /// identity back (`docs/kv_reading_adapter.md` §8.1).
-    pub fn install_reading_adapter(&self, adapter: Option<AdapterHost>) -> anyhow::Result<()> {
-        let state = self
-            .inference
-            .load_full()
-            .context("the model is not loaded")?;
-        state.engine.install_reading_adapter(adapter)?;
-        Ok(())
-    }
-
     /// Load `offsets` into the model's class offsets, or with `None` remove
     /// them (`docs/kv_placed_unmask_theory.md` §4).
     pub fn install_reading_offsets(&self, offsets: Option<OffsetsHost>) -> anyhow::Result<()> {
@@ -213,13 +199,11 @@ impl ZendSession {
         Ok(restored)
     }
 
-    /// What an adapter fitted here is fitted against: the model's trunk, and
-    /// the frame its knowledge base is addressed behind, when one is
-    /// recorded. `None` while the model is not loaded.
-    pub fn fitted_against(&self) -> Option<([u8; 32], Option<ContentHash>)> {
+    /// The model's trunk digest (`ModelKey::trunk`), what a fit's report
+    /// names. `None` while the model is not loaded.
+    pub fn trunk(&self) -> Option<[u8; 32]> {
         let state = self.inference.load_full()?;
-        let frame = members_frame_of(&state.engine.conversation().shared(), FITTED_COLLECTION);
-        Some((state.engine.model_key().trunk, frame))
+        Some(state.engine.model_key().trunk)
     }
 
     /// Every recorded file, one version of each path, in path order: what a

@@ -1,5 +1,5 @@
 //! Holds the widths of the model features that are not plain attention or FFN:
-//! DeltaNet, the shared expert, the Gated Residual and the reading adapter.
+//! DeltaNet, the shared expert and the Gated Residual.
 //!
 //! DeltaNet's mixer stays F32 throughout, because its recurrent state sums over
 //! every token of a sequence, where half precision drifts without bound with
@@ -10,24 +10,6 @@
 //! pre-mix, which runs in F32 whatever the session's dtype.
 
 use super::*;
-
-/// What an installed reading adapter's buffers scale with beyond the rows, as
-/// [`ModelGeometry::reading_adapter`] carries it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReadingAdapterWidths {
-    /// The most row-splits a **split** prefill launch holds. The launcher
-    /// splits only a grid narrower than the card, so a split launch's rows
-    /// times its splits is at most the kernel's rows a block, times its target
-    /// blocks an SM, times the device's SMs — a constant of the device, which
-    /// the model states (`candle-kernels`' `i8_m_rows · i8_min_blocks`).
-    pub split_rows: usize,
-    /// Whether the adapter's prefill keeps class sums — the class core does,
-    /// and its scratch is priced at their width ([`WaveBuffer::ReadingAdapterScratch`]);
-    /// the class bias (`docs/kv_placed_unmask_theory.md` §4) biases scores in
-    /// place, so its scratch is its rows' biases alone
-    /// ([`reading_adapter_bias_bytes`]).
-    pub class_sums: bool,
-}
 
 /// A DeltaNet mixer's widths, as [`ModelGeometry::delta_net`] carries them.
 ///

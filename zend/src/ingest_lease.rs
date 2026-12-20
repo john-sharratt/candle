@@ -86,8 +86,6 @@ const PREWARM_PREFIX: &[u8] = b"prewarm/";
 
 const RUN_PREFIX: &[u8] = b"experience/";
 
-const READING_PREFIX: &[u8] = b"reading_adapter/";
-
 /// The lease key for a content key.
 pub fn lease_key(content_key: &str) -> Vec<u8> {
     prefixed(PREFIX, content_key)
@@ -125,12 +123,6 @@ pub fn run_key(marker: &str) -> Vec<u8> {
     prefixed(RUN_PREFIX, marker)
 }
 
-/// The lease key for the reading adapter's calibration pass, by the trunk it
-/// fits (`docs/kv_reading_adapter.md` §8.1).
-pub fn reading_adapter_key(trunk: &str) -> Vec<u8> {
-    prefixed(READING_PREFIX, trunk)
-}
-
 fn prefixed(prefix: &[u8], name: &str) -> Vec<u8> {
     let mut key = Vec::with_capacity(prefix.len() + name.len());
     key.extend_from_slice(prefix);
@@ -139,8 +131,8 @@ fn prefixed(prefix: &[u8], name: &str) -> Vec<u8> {
 }
 
 /// Whether `key` is one of this module's: a reading's, a calibration's, a
-/// worker's, a face's, an exclusion learner's, a warm scope's, a calibration
-/// run's or the reading adapter's pass.
+/// worker's, a face's, an exclusion learner's, a warm scope's or a
+/// calibration run's.
 fn is_unit_lease(key: &[u8]) -> bool {
     [
         PREFIX,
@@ -150,7 +142,6 @@ fn is_unit_lease(key: &[u8]) -> bool {
         EXCLUSION_PREFIX,
         PREWARM_PREFIX,
         RUN_PREFIX,
-        READING_PREFIX,
     ]
     .iter()
     .any(|prefix| key.starts_with(prefix))
@@ -336,26 +327,6 @@ pub fn share_exclusion(group: &str) -> Share {
     let seat = SEAT.lock().unwrap_or_else(|e| e.into_inner()).clone();
     match seat {
         Some(seat) => claim_worker(seat, exclusion_key(group)),
-        None => Share::Mine(Guard::local()),
-    }
-}
-
-/// Lease the reading adapter's calibration pass for the trunk `trunk` (its
-/// hex) names (`docs/kv_reading_adapter.md` §8.1). [`Share::Mine`] when this
-/// member should fit it — one member in the cluster at a time, every other
-/// installing the adapter its record replicates.
-///
-/// **Left alone when this member cannot propose**, as the exclusion learner
-/// is: two members fitting at once would each write an adapter, and the
-/// greatest stamp would keep one of two fits for the pairs both spent. A
-/// member outside any cluster fits it itself; a reserved machine leaves it.
-pub fn share_reading_adapter(trunk: &str) -> Share {
-    if reservation().holds() {
-        return Share::Left(Left::Reserved);
-    }
-    let seat = SEAT.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    match seat {
-        Some(seat) => claim_worker(seat, reading_adapter_key(trunk)),
         None => Share::Mine(Guard::local()),
     }
 }
@@ -769,17 +740,6 @@ mod tests {
         );
         assert_ne!(run_key("x"), calibration_key("x"));
         assert!(is_unit_lease(&run_key("x")));
-    }
-
-    /// **The reading adapter's pass is leased by its trunk**, apart from every
-    /// unit's, and is one of this module's leases.
-    #[test]
-    fn reading_adapter_key_names_the_trunk() {
-        assert_eq!(
-            reading_adapter_key("0fa0"),
-            b"reading_adapter/0fa0".to_vec()
-        );
-        assert!(is_unit_lease(&reading_adapter_key("0fa0")));
     }
 
     /// **A group's exclusion learner is leased by the group's name**, apart

@@ -123,9 +123,9 @@ pub struct BatchedAttentionParams<'a> {
     /// The group's image rows, turned by their place in their image before
     /// any reader rotates them by their slot. `None` for a group with no image.
     pub image_rotation: Option<&'a ImageRotation>,
-    /// The group's reading adapter — its sequences' class tables and the
-    /// installed weights (`docs/kv_reading_adapter.md` §3.3) — which every
-    /// attention layer it adapts reads its launch from. `None` runs the base
+    /// The group's class bias — its sequences' class tables and the installed
+    /// class offsets (`docs/kv_placed_unmask.md` §9) — which every attention
+    /// layer the offsets hold reads its launch from. `None` runs the base
     /// kernels.
     pub adapter: Option<&'a WaveAdapter>,
 }
@@ -161,7 +161,7 @@ impl<'a> BatchedAttentionParams<'a> {
         self
     }
 
-    /// These params with the group's reading adapter.
+    /// These params with the group's class bias.
     pub fn with_adapter(mut self, adapter: Option<&'a WaveAdapter>) -> Self {
         self.adapter = adapter;
         self
@@ -324,8 +324,8 @@ pub fn forward_attn_batched<'w, L: BatchedAttentionLayer>(
     // ([1,1,h]) or a multi-token decode group ([D,1,h]) must still take the
     // correct path — a shape test (`dim(1)==1`) would misroute both.
     let is_decode = matches!(params.decode_headers, DecodeHeaders::Decode { .. });
-    // The layer's reading adapter, when the group has one and it adapts this
-    // KV layer.
+    // The layer's class bias, when the group has one and its offsets hold
+    // this KV layer.
     let adapter = match params.adapter {
         Some(a) => a.launch(layer_idx)?,
         None => None,

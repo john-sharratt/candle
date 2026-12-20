@@ -491,13 +491,6 @@ impl ZendSession {
                                 Arc::clone(&session_for_loader),
                                 Arc::clone(&state),
                             );
-                            // The reading adapter: installed from its record,
-                            // and fitted behind the calibration when none
-                            // reads (`session::reading_calibration`).
-                            run_reading_adapter(
-                                Arc::clone(&session_for_loader),
-                                Arc::clone(&state),
-                            );
                         }
                     }
                     Ok(None) => {

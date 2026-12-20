@@ -78,8 +78,8 @@ extern "C" int32_t DECODE_CAT(run_paged_decode_bf16_hd, DECODE_HD)(
     const uint2* sel_page_win,
     int32_t sel_stride,
     int32_t sel_ratio,
-    const uint64_t* ra_slot_cls,   // the reading adapter's class tables, one per slot (null: none)
-    AdapterWeights ra_w            // and this layer's weights (null w_x: none)
+    const uint64_t* ra_slot_cls,   // the class bias's class tables, one per slot (null: none)
+    AdapterWeights ra_w            // and this layer's class K offsets (null cls_k: none)
 ) {
     return fused_attn::launch_int8_decode_attn<__nv_bfloat16, __nv_bfloat16, __nv_bfloat16,
                                                DECODE_HD>(

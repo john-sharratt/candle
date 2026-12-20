@@ -13,7 +13,7 @@ use super::*;
 
 /// A paged decode entry (`run_paged_decode_{fp16,bf16}`): queries, the slot
 /// headers, the output, the launch shape, the step's K/V, RoPE, the stream,
-/// the QSA selection and the reading adapter. Returns the routing status.
+/// the QSA selection and the class bias. Returns the routing status.
 #[cfg(feature = "cuda")]
 type DecodeEntry = unsafe extern "C" fn(
     *const c_void,
@@ -78,9 +78,9 @@ type DecodeQ8Entry = unsafe extern "C" fn(
 /// The kernel self-increments ws.len after scatter, so no write_offsets needed.
 ///
 /// Runs the production INT8 split-KV / warp-stripe / batched-M decode kernel
-/// (`run_paged_decode_*`) for head_dim 64/128/256. `adapter` is the reading
-/// adapter the launch applies (`docs/kv_reading_adapter.md` §3.3); none runs
-/// the base kernels.
+/// (`run_paged_decode_*`) for head_dim 64/128/256. `adapter` is the class
+/// bias the launch applies (`docs/kv_placed_unmask.md` §9); none runs the
+/// base kernels.
 #[cfg(feature = "cuda")]
 #[allow(clippy::too_many_arguments)]
 pub fn paged_decode_attn<'w>(
@@ -258,7 +258,7 @@ pub(super) struct PagedDecode<'k> {
     /// slot. `None` is a full causal read — every model but Qwen3.8-Flash-Next's
     /// full-attention layers.
     pub(super) qsa: Option<QsaSelection>,
-    /// The reading adapter this launch applies; none runs the base kernels.
+    /// The class bias this launch applies; none runs the base kernels.
     pub(super) adapter: Option<AdapterLaunch>,
 }
 

@@ -10,7 +10,6 @@
 use anyhow::Context;
 
 use super::breakdown::RowPlace;
-use super::context::{section_context, SectionContext};
 use super::rows::{gather_rows, LayerRows};
 use crate::{
     piece_chunks, CaptureValues, ConversationEngine, KvSide, PieceKind, PromptDump, SlotLayout,
@@ -173,25 +172,6 @@ impl<'a> ReadingPair<'a> {
     pub fn layer(&self, layer: usize, side: KvSide) -> anyhow::Result<LayerRows> {
         let (sealed, fresh) = self.read(layer, side)?;
         self.rows(layer, &sealed, &fresh)
-    }
-
-    /// KV layer `layer`'s placed rows of `side`, and what precedes each
-    /// corrected section in the slot that read it sealed.
-    pub fn layer_with_context(
-        &self,
-        layer: usize,
-        side: KvSide,
-    ) -> anyhow::Result<(LayerRows, SectionContext)> {
-        let (sealed, fresh) = self.read(layer, side)?;
-        let rows = self.rows(layer, &sealed, &fresh)?;
-        let firsts: Vec<usize> = self
-            .matched
-            .sealed
-            .iter()
-            .map(|&(first, _)| first)
-            .collect();
-        let context = section_context(&sealed.chunks, &firsts, rows.n_kv_head, rows.head_dim)?;
-        Ok((rows, context))
     }
 
     /// Both slots' `side` of KV layer `layer`.

@@ -42,8 +42,8 @@ pub(super) struct PagedPrefillInt8<'k> {
     /// QSA: the block-sparse selection this layer reads through, one row per
     /// packed query (`cu_seqlens_q[b] + token`). `None` is a full causal read.
     pub(super) qsa: Option<QsaSelection>,
-    /// The reading adapter this launch applies, one class table per sequence;
-    /// none runs the base kernels.
+    /// The class bias this launch applies, one class table per sequence; none
+    /// runs the base kernels.
     pub(super) adapter: Option<AdapterLaunch>,
 }
 
@@ -148,19 +148,12 @@ impl<'k> PagedPrefillInt8<'k> {
         } else {
             None
         };
-        // The reading adapter's scratch, carved after the stage as the plan
+        // The class bias's row biases, carved after the stage as the plan
         // walks the chain (`WaveBuffer::ReadingAdapterScratch`): a row per
-        // token and query head, its row-splits a split launch's most on this
-        // device when that is more. Never zeroed, as `ra_prefill_carve` says.
-        // A class core keeps class sums; the class bias keeps its rows'
-        // biases, every one written ahead of the attention that reads it.
-        let rows = total_q * self.n_head;
+        // token and query head. Never zeroed: every one is written ahead of
+        // the attention that reads it (invariant 6).
         let ra_bytes = match &self.adapter {
-            Some(a) if a.w_x != 0 => {
-                let split = prefill_split_rows(self.head_dim, dev.multiprocessor_count()?);
-                reading_adapter_scratch_bytes(rows, rows.max(split), self.head_dim)
-            }
-            Some(a) if a.cls_k != 0 => reading_adapter_bias_bytes(rows),
+            Some(a) if a.cls_k != 0 => reading_adapter_bias_bytes(total_q * self.n_head),
             _ => 0,
         };
         let ra_scratch = match ra_bytes {
@@ -383,8 +376,8 @@ pub(crate) fn paged_decode_q8_head_dim(head_dim: usize) -> bool {
 /// same persistent slot-payload representation as decode.
 /// `compute_dtype` is the pre-resolved F16 or BF16 dtype for Q/K/V (derived from arena formats).
 /// `cut` is how the launch is cut and what it carves ([`PrefillLaunchCut`]).
-/// `adapter` is the reading adapter the launch applies
-/// (`docs/kv_reading_adapter.md` §3.3); none runs the base kernels.
+/// `adapter` is the class bias the launch applies
+/// (`docs/kv_placed_unmask.md` §9); none runs the base kernels.
 pub(super) fn paged_prefill_attn_varlen_chunks<'w>(
     wave: Option<&'w WaveGeneration>,
     q: &LiveTensor<'_>,

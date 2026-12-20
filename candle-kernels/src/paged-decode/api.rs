@@ -10,42 +10,31 @@
 //! model passes.
 
 //!
-//! # The reading adapter's arguments
+//! # The class bias's arguments
 //!
 //! The BF16 entry points end with `ra_slot_cls` and `ra_w`
-//! (`candle-kernels/src/reading_adapter.cuh`, `docs/kv_reading_adapter.md`
-//! §3.3): one device pointer per slot to that slot's class table (a byte per
-//! slice, a null entry for a slot with none) and the layer's adapter weights.
-//! A null `ra_slot_cls` or a null `ra_w.w_x` is no adapter: the base kernels.
+//! (`candle-kernels/src/reading_adapter.cuh`, `docs/kv_placed_unmask.md` §9):
+//! one device pointer per slot to that slot's class table (a byte per slice,
+//! a null entry for a slot with none) and the layer's class K offsets. A null
+//! `ra_slot_cls` or a null `ra_w.cls_k` is no class bias: the base kernels.
 
 use core::ffi::c_void;
 
 use crate::rope::RopeRungsFfi;
 
-/// One KV layer's reading-adapter weights as the kernels read them
-/// (`AdapterWeights` in `reading_adapter.cuh`): BF16, per KV head back to
-/// back, `w_x` `[head_dim][head_dim]`, `a` `[rank][head_dim]` and `w_core`
-/// `[classes][rank][head_dim]`. A null `w_x` is no adapter. `cls_k`, the
-/// class K offsets `[n_kv_head][classes][head_dim]` the decode kernel biases
-/// a corrected key's score by (`docs/kv_placed_unmask_theory.md` §4); null is
-/// none.
+/// One KV layer's class K offsets as the kernels read them (`AdapterWeights`
+/// in `reading_adapter.cuh`): BF16 `[n_kv_head][classes][head_dim]`, the
+/// offsets the attention kernels bias a corrected key's score by
+/// (`docs/kv_placed_unmask_theory.md` §4). Null is none.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct AdapterWeightsFfi {
-    pub w_x: *const c_void,
-    pub a: *const c_void,
-    pub w_core: *const c_void,
-    pub rank: i32,
     pub cls_k: *const c_void,
 }
 
 impl AdapterWeightsFfi {
-    /// No adapter.
+    /// No class bias.
     pub const NONE: Self = Self {
-        w_x: core::ptr::null(),
-        a: core::ptr::null(),
-        w_core: core::ptr::null(),
-        rank: 0,
         cls_k: core::ptr::null(),
     };
 }

@@ -6,8 +6,10 @@
 //! Built once per forward for each group, on the forward span
 //! (`WaveBuffer::ReadingClassTables`), and read by every attention layer. A
 //! group none of whose sequences has a table, or a model with no fitted
-//! offsets, has none: it runs the base kernels. The bias takes no scratch —
-//! each attention block computes its rows' biases itself.
+//! offsets, has none: it runs the base kernels. Each launch computes its rows'
+//! biases once ahead of the attention (`reading_adapter_cbias.cuh`): decode's
+//! into a pool of the launcher's, prefill's into the carve the plan prices
+//! (`reading_adapter_bias_bytes`).
 
 use std::sync::Arc;
 
@@ -94,8 +96,7 @@ impl WaveAdapter {
     }
 
     /// Launch layer `layer`'s arguments — the class tables and the layer's
-    /// class offsets, no class core — none for a KV layer the offsets do not
-    /// hold.
+    /// class offsets — none for a KV layer the offsets do not hold.
     pub fn launch(&self, layer: usize) -> Result<Option<AdapterLaunch>> {
         let kv = layer_of(self.first_layer, layer);
         let Some(cls_k) = self.offsets.address(kv)? else {
@@ -103,10 +104,6 @@ impl WaveAdapter {
         };
         Ok(Some(AdapterLaunch {
             slot_cls: tensor_u8_device_ptr(&self.slot_cls)?,
-            w_x: 0,
-            a: 0,
-            w_core: 0,
-            rank: 0,
             cls_k,
         }))
     }

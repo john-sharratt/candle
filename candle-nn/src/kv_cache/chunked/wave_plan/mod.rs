@@ -18,7 +18,7 @@
 //! - `model_widths`: the DeltaNet, shared expert and Gated Residual widths.
 //! - `phase`: the generations and how their spans are laid out.
 //! - `plan`: prices a wave against the geometry for admission.
-//! - `reading_adapter_scratch`: a prefill launch's reading-adapter scratch.
+//! - `reading_adapter_scratch`: a prefill launch's class-bias scratch.
 //! - `shape`: a buffer's byte count from its shape and encoding.
 //! - `bounds`: width searches that stop at an unspendable budget.
 //! - `tests_attention`: attention chain pinned to its census.

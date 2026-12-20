@@ -92,10 +92,10 @@ pub struct ModelCoreProperties {
     /// `[n − 2, 1, 1]` over this, so passing transformer depth on a hybrid
     /// would size the lower group for layers that contribute nothing.
     pub provenance_capture_layers: usize,
-    /// The leading KV layers the reading adapter corrects
-    /// (`docs/kv_reading_adapter.md` §3.3): the trunk's attention layers and a
-    /// draft head's after them. 0 on a model whose attention applies no
-    /// adapter.
+    /// The leading KV layers the class bias corrects
+    /// (`docs/kv_placed_unmask.md` §9): the trunk's attention layers and a
+    /// draft head's after them. 0 on a model whose attention applies no class
+    /// bias.
     pub reading_adapter_layers: usize,
     /// The model layer index of capture layer 0, and the step between capture
     /// layers: capture layer `i` is model layer `capture_first + i ·

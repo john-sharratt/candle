@@ -21,7 +21,7 @@
 
 #include "reading_adapter.cuh"
 
-// The values a row's bias table holds: the class bias and the 30 classes.
+// The values a row's bias table holds: class 0 (none) and the 30 classes.
 #define RA_CBIAS_STRIDE (RA_CLASSES + 1)
 
 __device__ __forceinline__ float ra_cbias_in(float v) { return v; }

@@ -39,8 +39,8 @@ extern "C" void run_paged_prefill_int8_bf16(
     int32_t chunk_positions,
     float* carry,
     uint32_t* resume_words,
-    const uint64_t* ra_slot_cls,   // the reading adapter's class tables, one per sequence (null: none)
-    AdapterWeights ra_w,           // and this layer's weights (null w_x: none)
+    const uint64_t* ra_slot_cls,   // the class bias's class tables, one per sequence (null: none)
+    AdapterWeights ra_w,           // and this layer's class K offsets (null cls_k: none)
     uint8_t* ra_scratch,           // its scratch, carved from the wave's span
     int64_t ra_scratch_bytes
 ) {

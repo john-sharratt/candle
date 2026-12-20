@@ -1,6 +1,7 @@
-//! A corrected token's class (`docs/kv_reading_adapter.md` §3.4, §5.3): its
-//! section's ordinal band among the corrected sections, its offset band in
-//! the section, and whether the section is a knowledge-base member.
+//! A corrected token's class (`docs/kv_reading_adapter.md` §3.4,
+//! `docs/kv_placed_unmask.md` §9): its section's ordinal band among the
+//! corrected sections, its offset band in the section, and whether the
+//! section is a knowledge-base member.
 //!
 //! The classes and the byte the attention kernels read them from are defined
 //! beside the kernels' launch arguments
@@ -9,11 +10,9 @@
 
 use candle_transformers::models::prefill_utils::class_at;
 
-pub use candle_transformers::models::prefill_utils::{
-    band, slice_byte, CLASSES, OFFSET_EDGES, ORDINAL_EDGES,
-};
+pub use candle_transformers::models::prefill_utils::CLASSES;
 
-use super::super::breakdown::RowPlace;
+use super::breakdown::RowPlace;
 
 /// The kind a knowledge-base member carries.
 pub const MEMBER: &str = "section";

@@ -6,7 +6,7 @@
 
 use super::attention::class_offset::ClassOffsets;
 use super::attention::rope::Rotary;
-use super::class_core::class_of;
+use super::class::class_of;
 use super::pair::Matched;
 use crate::{ChunkValues, ChunkWrite, ConversationEngine, KvSide};
 

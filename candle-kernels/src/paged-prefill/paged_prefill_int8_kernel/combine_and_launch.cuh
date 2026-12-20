@@ -116,10 +116,10 @@ inline void launch_paged_prefill_int8(
     int32_t chunk_positions,
     float* carry,
     uint2* resume,
-    // The reading adapter (docs/kv_reading_adapter.md §3.3): the sequences'
-    // class tables and this layer's weights, and the scratch carved for it
-    // from the wave's span (`ra_scratch_bytes` long); none runs the base
-    // kernels.
+    // The class bias (docs/kv_placed_unmask.md §9): the sequences' class
+    // tables and this layer's class K offsets, and the scratch carved for its
+    // row biases from the wave's span (`ra_scratch_bytes` long); none runs
+    // the base kernels.
     AdapterSel ad,
     AdapterWeights aw,
     uint8_t* ra_scratch,
@@ -192,21 +192,12 @@ inline void launch_paged_prefill_int8(
     // combine can merge.
     if (chunked) num_splits = 1;
 
-    // The adapter's instantiation runs only with a class table and a layer's
-    // weights both bound, a core no wider than a warp, and a carve its class
-    // sums fit; a launch it cannot be had for is refused, since its rows would
-    // read uncorrected where the model reads corrected. Its split count is the
-    // most the carve holds (the plan prices a split launch at the device's
-    // bound, so this cuts nothing it priced).
-    const bool adapt = HEAD_DIM == 256 && ra_active(ad) && aw.w_x != nullptr && aw.rank >= 1
-                       && aw.rank <= RA_RANK_MAX;
-    // The class bias (docs/kv_placed_unmask_theory.md §4) reads the class
-    // tables and its rows' biases, computed once here from the class K offsets
-    // into the carve the plan priced for them (`reading_adapter_bias_bytes`,
-    // a half per row and class): a launch they do not fit is refused, as the
-    // class core's is. The class core, where one is bound, is the other
-    // instantiation; the two are not combined.
-    const bool cbias = HEAD_DIM == 256 && !adapt && ra_active(ad) && aw.cls_k != nullptr;
+    // The class bias reads the class tables and its rows' biases, computed
+    // once here from the class K offsets into the carve the plan priced for
+    // them (`reading_adapter_bias_bytes`, a half per row and class). A launch
+    // they do not fit is refused, since its rows would read uncorrected where
+    // the model reads corrected.
+    const bool cbias = HEAD_DIM == 256 && ra_active(ad) && aw.cls_k != nullptr;
     const int64_t total_rows = (int64_t)total_q * n_head;
     __half* cbias_rows = nullptr;
     if (cbias) {
@@ -222,19 +213,6 @@ inline void launch_paged_prefill_int8(
         ra_cbias_rows<QT, __half, HEAD_DIM>((const QT*)q_ptr, (const __nv_bfloat16*)aw.cls_k,
                                             cbias_rows, total_rows, (int)n_head, (int)n_kv_head,
                                             -softmax_scale, stream);
-    }
-    if (adapt) {
-        while (num_splits > 1 && ra_prefill_bytes(total_rows, num_splits, HEAD_DIM) > ra_scratch_bytes)
-            --num_splits;
-        if (!ra_prefill_carve(ra_scratch, ra_scratch_bytes, total_rows, num_splits, HEAD_DIM, ad)) {
-            fprintf(stderr,
-                    "PAGED PREFILL INT8: the reading adapter's %lld rows need %lld bytes of "
-                    "scratch, the carve holds %lld\n",
-                    (long long)total_rows,
-                    (long long)ra_prefill_bytes(total_rows, 1, HEAD_DIM),
-                    (long long)ra_scratch_bytes);
-            abort();
-        }
     }
 
     // The partial pool, held for one scratch epoch (same idiom as the decode
@@ -278,31 +256,25 @@ inline void launch_paged_prefill_int8(
             window.chunk_lo = k * chunk_positions;
             window.chunk_hi = (k + 1) * chunk_positions;
             window.tok_lo = blk_lo * block_m_tok;
-            auto attend = [&](auto staged_c, auto adapt_c, auto bias_c) {
+            auto attend = [&](auto staged_c, auto bias_c) {
                 constexpr bool S = decltype(staged_c)::value;
-                constexpr bool A = decltype(adapt_c)::value;
                 constexpr bool B = decltype(bias_c)::value;
-                paged_prefill_int8_kernel<QT, HEAD_DIM, S, A, B><<<grid, block, 0, stream>>>(
+                paged_prefill_int8_kernel<QT, HEAD_DIM, S, B><<<grid, block, 0, stream>>>(
                     (const QT*)q_ptr, (const QT*)k_ptr, (const QT*)v_ptr,
                     headers_ptr, cu_seqlens_q, q_lens, kv_lens,
                     (QT*)o_ptr, (int)batch_size, (int)n_head, (int)n_kv_head,
                     softmax_scale, rungs, (int)rope_interleaved,
                     num_splits, partials, sel, window, cut, ad, cbias_rows);
             };
-            // The adapter's and the class bias's instantiations exist for
-            // HEAD_DIM 256 alone.
+            // The class bias's instantiation exists for HEAD_DIM 256 alone.
             auto attend_as = [&](auto staged_c) {
                 if constexpr (HEAD_DIM == 256) {
-                    if (adapt) {
-                        attend(staged_c, std::true_type{}, std::false_type{});
-                        return;
-                    }
                     if (cbias) {
-                        attend(staged_c, std::false_type{}, std::true_type{});
+                        attend(staged_c, std::true_type{});
                         return;
                     }
                 }
-                attend(staged_c, std::false_type{}, std::false_type{});
+                attend(staged_c, std::false_type{});
             };
             if (stage.buf != nullptr) {
                 launch_paged_prefill_kv_prestage<QT, HEAD_DIM>(
@@ -322,20 +294,6 @@ inline void launch_paged_prefill_int8(
         dim3 cblock(HEAD_DIM, 1, 1);
         paged_prefill_int8_combine_kernel<QT, HEAD_DIM><<<cgrid, cblock, 0, stream>>>(
             partials, (QT*)o_ptr, num_splits, total_rows);
-    }
-    // The adapter's correction of every row, from the class sums every key
-    // window left, added to the output (before the gate, which the caller
-    // applies).
-    // Over tiles of rows (`reading_adapter_rows.cuh`): a prefill's thousands
-    // of rows read each weight once a tile, not once a row.
-    if constexpr (HEAD_DIM == 256) {
-        if (adapt) {
-            const uint32_t tiles = (uint32_t)ra_row_tiles(total_q, n_head, n_kv_head);
-            ra_merge_rows_kernel<HEAD_DIM><<<dim3(tiles, RA_CLASSES), HEAD_DIM, 0, stream>>>(
-                ad, aw, ad.ml, num_splits, n_head, n_kv_head, (int64_t)total_q);
-            ra_correct_rows_kernel<HEAD_DIM, QT><<<tiles, HEAD_DIM, 0, stream>>>(
-                ad, aw, num_splits, n_head, n_kv_head, (int64_t)total_q, (QT*)o_ptr);
-        }
     }
 
     cudaError_t err = cudaGetLastError();

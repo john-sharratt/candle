@@ -1,5 +1,5 @@
-//! Each sequence's class table on the device (`docs/kv_reading_adapter.md`
-//! §3.3): a byte per chunk of its slot, as the projection that placed its
+//! Each sequence's class table on the device (`docs/kv_placed_unmask.md`
+//! §9): a byte per chunk of its slot, as the projection that placed its
 //! sections declared it (`prefill_utils::slice_byte`), 0 for a chunk that is
 //! not corrected — on the reservation's held ground, for as long as the slot
 //! keeps it.

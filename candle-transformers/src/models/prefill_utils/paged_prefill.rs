@@ -314,9 +314,9 @@ pub(super) fn paged_prefill_batched_impl<'w>(
 /// Public wrapper: full-context prefill through the INT8 prefix-attention
 /// kernel — GQA-packed M,
 /// slice-aligned tiles, int8 m16n8k32 QK/PV computed directly over the
-/// quantized arena. `adapter` is the reading adapter the launch applies, one
-/// class table per sequence (`docs/kv_reading_adapter.md` §3.3); none runs the
-/// base kernels.
+/// quantized arena. `adapter` is the class bias the launch applies, one class
+/// table per sequence (`docs/kv_placed_unmask.md` §9); none runs the base
+/// kernels.
 #[cfg(feature = "cuda")]
 #[allow(clippy::too_many_arguments)]
 pub fn paged_prefill_batched<'w>(
@@ -440,8 +440,8 @@ pub fn paged_prefill_batched(
     // CPU fallback: per-sequence standard attention. The paged CUDA kernel is
     // the production path; this exists only for non-chunked CPU caches. It
     // reads the whole prefix, so a block-sparse selection is refused rather
-    // than silently answered densely, and so is a reading adapter, whose
-    // correction only the kernels apply.
+    // than silently answered densely, and so is a class bias, which only the
+    // kernels apply.
     if qsa.is_some() {
         candle::bail!(
             "QSA selection on the CPU prefill fallback: it reads the whole causal \
@@ -450,8 +450,8 @@ pub fn paged_prefill_batched(
     }
     if adapter.is_some() {
         candle::bail!(
-            "a reading adapter on the CPU prefill fallback: only the paged kernels \
-             apply its correction"
+            "a class bias on the CPU prefill fallback: only the paged kernels \
+             apply it"
         );
     }
     // Q/K/V arrive FLAT-packed [total_q, n_*head, head_dim] in cu_seqlens order;

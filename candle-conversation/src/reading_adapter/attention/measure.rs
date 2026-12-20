@@ -18,7 +18,7 @@ use super::rank::section_rank;
 use super::rope::{Band, Rotary};
 use super::rows::{chunk_range, chunk_starts, head_rows, HeadRows};
 use super::tally::Tally;
-use crate::reading_adapter::class_core::class_of;
+use crate::reading_adapter::class::class_of;
 use crate::reading_adapter::ReadingPair;
 use crate::KvSide;
 use candle_nn::kv_cache::ChunkValues;

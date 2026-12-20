@@ -143,7 +143,7 @@ pub fn wave_geometry(
         partial_rotary: cfg.rope_dim < cfg.attn_head_dim,
         hyper: None,
         mtp_head,
-        reading_adapter: None,
+        class_bias: false,
     }
 }
 

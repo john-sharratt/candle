@@ -269,8 +269,8 @@ pub fn flash_next_deep_scenarios() -> Vec<Scenario> {
 /// Qwen4-35B-A3B's full-attention shape, zend's model (16 query heads over 2
 /// KV heads, head_dim 256, half-split RoPE, BF16 compute): eight heads a
 /// group, so half the tile kernel's 16 MMA rows are the group's and half are
-/// idle. The shape the reading adapter's kernels are measured on
-/// (`docs/kv_reading_adapter.md` §3.3).
+/// idle. The shape the class bias's kernels are measured on
+/// (`docs/kv_placed_unmask.md` §9).
 fn qwen4(name: &'static str, ctx: usize, slots: usize) -> Scenario {
     Scenario {
         name,
@@ -302,7 +302,7 @@ const KB_40: &[usize] = &[
 ];
 
 /// Qwen4 decode and prefill, shallow to deep, packed and sectioned: the
-/// reading adapter's before-and-after matrix.
+/// class bias's before-and-after matrix.
 pub fn qwen4_scenarios() -> Vec<Scenario> {
     vec![
         qwen4("q4_b1_ctx2k", 2048, 1),

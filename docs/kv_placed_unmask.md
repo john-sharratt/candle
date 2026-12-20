@@ -315,11 +315,11 @@ For `λ_j` and `m_j` at each lower layer:
 | the attention-space measure | `candle-conversation/src/reading_adapter/attention/` (`query`, `arms`, `geometry`, `rank`) |
 | K/V altered per section and decoded | `candle-conversation/src/reading_adapter/offset.rs` (`Fix`, `Layers`) |
 | class offsets fitted and applied on the host | `reading_adapter/attention/class_offset.rs`, `reading_adapter/class_correct.rs` |
-| the class bias in the kernels | `candle-kernels/src/paged-decode/int8_decode_tile_kernel/fused_kernel.cuh`, `paged-prefill/paged_prefill_int8_kernel/prefill_kernel.cuh` (`CBIAS`), `reading_adapter.cuh` (`AdapterWeights::cls_k`) |
+| the class bias in the kernels | `candle-kernels/src/paged-decode/int8_decode_tile_kernel/fused_kernel.cuh`, `paged-prefill/paged_prefill_int8_kernel/prefill_kernel.cuh` (`CBIAS`), `reading_adapter.cuh` (`AdapterWeights::cls_k`), `reading_adapter_cbias.cuh` (the row biases) |
 | the class offsets in the model | `candle-transformers/src/models/reading_adapter/{offsets,offsets_host,wave}.rs`, `qwen4exp/wave/reading.rs` |
 | the runs | `motherd/examples/reading_adapter`: `--attention`, `--attention-fit`, `--offset`, `--offset-draws`, `--offset-fit`, `--bias-verify` |
 | the kernels' gates and timing | `candle-examples/examples/decode_ab`: `compare-bias` (with `--prefill-tokens`), `profile --bias` |
-| the data | `D:\reading_adapter\attn1`, `attn2`, `offset2`, `offset3`, `rank1`, `night1`–`night3`, `bench` on WhiteWorld |
+| the data | `D:\reading_adapter\attn1`, `attn2`, `offset2`, `offset3`, `rank1`, `night1`–`night4`, `bench` on WhiteWorld |
 
 ## 9. The class bias
 
@@ -341,7 +341,7 @@ enough for every one. And the failing reads are fragile — one layer's repair f
 
 ### 9.2 A class's mean, fitted on other draws
 
-The class core's classes (ordinal band × offset band × member, 30) each take the mean K
+The classes (ordinal band × offset band × member, 30; `reading_adapter/class.rs`) each take the mean K
 displacement in the flat dims and the mean V displacement over the corrected rows of draws
 apart from the ones read (`attention/class_offset.rs`). Read less their classes' means — no
 fresh row, nothing per section — the five failing draws, against the sealed K/V transplanted
@@ -362,7 +362,8 @@ it in parts).
 
 A class's mean K displacement lies in the flat dims, which never rotate: a stored key of class
 `c` read as `k − c_c` scores `q·k − q·c_c`, the same bias for every key of the class. So the
-kernels bias the score, not the key (`CBIAS`, beside the class core's `ADAPT`):
+kernels bias the score, not the key (`CBIAS`, the int8 decode tile kernel's and the int8
+prefill kernel's one instantiation beside the base):
 
 - each launch computes its rows' biases `−(q·c_c)·scale` for every class once, ahead of the
   attention, from the unrotated query (the offsets are zero in the rotary pairs, so the rotation
@@ -373,16 +374,15 @@ kernels bias the score, not the key (`CBIAS`, beside the class core's `ADAPT`):
   prefill kernel, whose float table would pass the 48 KB of static shared memory). Computed in
   each block's prologue instead, every KV split and key window reread the head's 30 offsets
   (15 KB) for the same rows;
-- each column's class is read from the slot's class table where its group is committed, as the
-  class core reads it;
+- each column's class is read from the slot's class table where its group is committed;
 - at QK, each live column's score takes its row's bias for its class, before the mask and the
   softmax; nothing else in the loop changes.
 
 It keeps **no class sums and no per-split state**: the class-sum pool that had the class core
-unbound from production (`docs/kv_reading_adapter.md` §8), up to ~3 GB a launch, has no
-counterpart; its scratch is 31 values a row. A launch with no class offsets runs the base
-instantiation, bit for bit. The V means are not applied in the kernels: on held-out draws
-they cost reads (§9.6).
+unbound from production and then removed (`docs/kv_reading_adapter.md` §8), up to ~3 GB a
+launch, has no counterpart; its scratch is 31 values a row. A launch with no class offsets
+runs the base instantiation, bit for bit. The V means are not applied in the kernels: on
+held-out draws they cost reads (§9.6).
 
 ### 9.4 Correctness
 
@@ -395,20 +395,18 @@ key less its class's offset (seeded offsets in the flat dims), RTX 3090, Qwen4's
 | prefill, 64 tokens | 2 × 3 (bf16, q8_0, q4_0) | 0.999985–0.999987 | 0.99391–0.99522 |
 
 Every cell passes; the kernel follows the biased reference, not the plain one. The base
-kernels and the class core are unchanged: `compare` 242 of 242 and `compare-prefill` 242 of
-242 (the full default sweeps), `compare-adapter` 4 of 4 (correction cosine 0.99996, relative
-error 9e-3, as before).
+kernels are unchanged: `compare` 242 of 242 and `compare-prefill` 242 of 242 (the full default
+sweeps).
 
 ### 9.5 In the model
 
 The class offsets are a buffer of the load on the held ground, one per engine instance, over
 every KV layer including the draft head's (`OffsetsBuffer`, 337,920 B on Qwen4), zero and bound
 to no launch until fitted offsets are loaded (`install_reading_offsets`, through the model, the
-scheduler and the engine as the class core's install goes). Every wave's decode and prefill
-groups and every draft walk then bind them with their sequences' class tables
-(`WaveAdapter`); the plan prices the class tables and the prefill's row biases
-(`ReadingAdapterWidths::class_sums` false), and the prefill launcher carves a class core's
-class sums or the class bias's row biases.
+scheduler and the engine). Every wave's decode and prefill groups and every draft walk then bind
+them with their sequences' class tables (`WaveAdapter`); the plan prices the class tables and
+the prefill's row biases (`ModelGeometry::class_bias`), and the prefill launcher carves the row
+biases.
 
 ### 9.6 Held out
 

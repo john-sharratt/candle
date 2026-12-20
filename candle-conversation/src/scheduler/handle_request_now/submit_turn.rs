@@ -1064,18 +1064,6 @@ impl Scheduler {
                 true
             }
 
-            SchedulerRequest::InstallReadingAdapter {
-                adapter,
-                response_tx,
-            } => {
-                let installed = self
-                    .model
-                    .install_reading_adapter(adapter.as_deref())
-                    .map_err(ConversationError::Model);
-                let _ = response_tx.send(installed);
-                true
-            }
-
             SchedulerRequest::InstallReadingOffsets {
                 offsets,
                 response_tx,

@@ -29,11 +29,11 @@ int launch_int8_decode_attn(
                                   // the fused [q|gate] projection's row width when
                                   // the gate is a strided view of it)
     QsaSel sel = {nullptr, nullptr, nullptr, nullptr, 0, 1}, // QSA: one selection row per slot
-    // The reading adapter (docs/kv_reading_adapter.md §3.3): the slots' class
-    // tables and this layer's weights. Read by the tile kernel and its
-    // combine only (HEAD_DIM 256); none is the base kernels.
+    // The class bias (docs/kv_placed_unmask.md §9): the slots' class tables
+    // and this layer's class K offsets. Read by the tile kernel only
+    // (HEAD_DIM 256); none is the base kernels.
     AdapterSel ad = {},
-    AdapterWeights aw = {nullptr, nullptr, nullptr, 0, nullptr}
+    AdapterWeights aw = {nullptr}
 ) {
     int heads_per_group = (n_kv_head > 0) ? (n_q_head / n_kv_head) : 1;
     if (heads_per_group < 1) heads_per_group = 1;
@@ -123,19 +123,10 @@ int launch_int8_decode_attn(
             // loads on the critical path — cost a constant 36 µs at every
             // depth, seven times the launch it saved. The combine kernel
             // stays.
-            // The adapter's instantiations run only with a class table and a
-            // layer's weights both bound, and a core no wider than a warp
-            // (the combine projects A·x a lane per rank row).
-            const bool adapt = ra_active(ad) && aw.w_x != nullptr && aw.rank >= 1 && aw.rank <= 32;
-            if (adapt &&
-                !ra_partial_pool<HEAD_DIM>((int64_t)num_active_slots * n_q_head, splits, ad)) {
-                return 1;
-            }
             // The class bias reads the class tables and the rows' biases,
-            // computed once a step from the class K offsets (124 B a row; no
-            // class sums, nothing per split). The class core, where one is
-            // bound, is the other instantiation; the two are not combined.
-            const bool cbias = !adapt && ra_active(ad) && aw.cls_k != nullptr;
+            // computed once a step from the class K offsets (124 B a row;
+            // nothing per split). It runs only with both bound.
+            const bool cbias = ra_active(ad) && aw.cls_k != nullptr;
             float* cbias_rows = nullptr;
             if (cbias) {
                 const int64_t rows = (int64_t)num_active_slots * n_q_head;
@@ -147,40 +138,26 @@ int launch_int8_decode_attn(
             }
             dim3 grid(num_active_slots, n_kv_head, splits);
             dim3 block(TILE_THREADS);
-            auto tile = [&](auto rope_c, auto adapt_c, auto bias_c) {
+            auto tile = [&](auto rope_c, auto bias_c) {
                 constexpr bool R = decltype(rope_c)::value;
-                constexpr bool A = decltype(adapt_c)::value;
                 constexpr bool B = decltype(bias_c)::value;
-                int8_decode_tile_kernel<Q_T, T, HEAD_DIM, R, A, B><<<grid, block, 0, stream>>>(
+                int8_decode_tile_kernel<Q_T, T, HEAD_DIM, R, B><<<grid, block, 0, stream>>>(
                     q, headers_ptr, num_active_slots, n_q_head, n_kv_head,
                     softmax_scale, k_new, v_new, rungs, pa, pm, sel, ad, cbias_rows);
             };
             auto with_rope = [&](auto rope_c) {
-                if (adapt) tile(rope_c, std::true_type{}, std::false_type{});
-                else if (cbias) tile(rope_c, std::false_type{}, std::true_type{});
-                else tile(rope_c, std::false_type{}, std::false_type{});
+                if (cbias) tile(rope_c, std::true_type{});
+                else tile(rope_c, std::false_type{});
             };
             if (rope_interleaved) with_rope(std::true_type{});
             else with_rope(std::false_type{});
             const int num_rows = num_active_slots * n_q_head;
             const int64_t g_stride =
                 (gate_slot_stride != 0) ? gate_slot_stride : (int64_t)n_q_head * HEAD_DIM;
-            // The combine also commits the write-slice lengths. With an
-            // adapter the rows' corrections are made first, from the tile
-            // kernel's class sums, and the combine adds them.
-            if (adapt) {
-                ra_merge_kernel<HEAD_DIM><<<dim3(num_rows, RA_CLASSES), HEAD_DIM, 0, stream>>>(
-                    ad, aw, pm, splits, n_q_head, n_kv_head, RA_LN2);
-                ra_correct_kernel<HEAD_DIM, float><<<dim3(num_rows, HEAD_DIM / 32), 256, 0, stream>>>(
-                    ad, aw, n_q_head, n_kv_head, nullptr);
-                int8_decode_combine_kernel<O, HEAD_DIM, true><<<num_rows, HEAD_DIM, 0, stream>>>(
-                    out, pa, pm, num_rows, splits, q8_out, gate, g_stride, n_q_head,
-                    headers_ptr, n_kv_head, ad);
-            } else {
-                int8_decode_combine_kernel<O, HEAD_DIM, false><<<num_rows, HEAD_DIM, 0, stream>>>(
-                    out, pa, pm, num_rows, splits, q8_out, gate, g_stride, n_q_head,
-                    headers_ptr, n_kv_head, ad);
-            }
+            // The combine also commits the write-slice lengths.
+            int8_decode_combine_kernel<O, HEAD_DIM><<<num_rows, HEAD_DIM, 0, stream>>>(
+                out, pa, pm, num_rows, splits, q8_out, gate, g_stride, n_q_head,
+                headers_ptr, n_kv_head);
             return 0;
         }
     }
@@ -322,9 +299,9 @@ int launch_int8_decode_attn(
             int num_rows = num_active_slots * n_q_head;
             const int64_t g_stride =
                 (gate_slot_stride != 0) ? gate_slot_stride : (int64_t)n_q_head * HEAD_DIM;
-            int8_decode_combine_kernel<O, HEAD_DIM, false><<<num_rows, HEAD_DIM, 0, stream>>>(
+            int8_decode_combine_kernel<O, HEAD_DIM><<<num_rows, HEAD_DIM, 0, stream>>>(
                 out, pa, pm, num_rows, partials_per_row, q8_out, gate, g_stride, n_q_head,
-                headers_ptr, n_kv_head, AdapterSel{});
+                headers_ptr, n_kv_head);
         } else {
             constexpr int COMMIT_THREADS = 128;
             dim3 commit_grid((num_active_slots + COMMIT_THREADS - 1) / COMMIT_THREADS);
