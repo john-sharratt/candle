@@ -6,6 +6,13 @@ held-out draws at seed 1). §3 says what they mean. §4 lists what is ruled out 
 thought experiment, §6 the maths it leads to, §7 the tests that decide it, and §8 where the code
 is. It follows
 `docs/kv_reading_adapter.md`, whose per-row class core this replaces as the direction of the work.
+`docs/kv_placed_unmask_theory.md` is the theory review of §5–§7: theorems with their assumptions,
+the corrected first-order formulas, the recurrent layers' exact cumulative form, error and kernel
+cost, and the experiments E1–E15 that decide them. Two of its findings amend this document: KV
+layer 0 has no attention below it, so part of the displacement is carried by the recurrent state
+the prefill brought into a section (§5 below describes the attention half only); and the
+Jacobian of §6.3 is the K-norm's, `diag(g_k)/rms·(I − κ̂κ̂ᵀ)` behind `hc_mix`, not a
+residual RMSNorm's.
 
 ## 1. The problem in one paragraph
 
