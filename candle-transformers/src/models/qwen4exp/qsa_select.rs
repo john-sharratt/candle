@@ -134,13 +134,15 @@ pub fn max_entries(top_k: usize, ratio: usize) -> usize {
     }
 }
 
-/// Whether the selection kernel can run a budget of `top_k` positions on a
-/// checkpoint of `context` tokens whose attention layers select at `ratios`,
-/// when the kernel keeps at most `kernel_keep` blocks a row.
+/// Whether the selection kernel can run a budget of `top_k` positions where a
+/// sequence reaches at most `context` positions — the RoPE schedule's reach,
+/// not the checkpoint's trained context, which the schedule's rungs extend
+/// past — on attention layers that select at `ratios`, when the kernel keeps
+/// at most `kernel_keep` blocks a row.
 ///
 /// A budget whose [`max_keep`] passes the kernel's ceiling fails the first wave
 /// that selects — every wave past the budget, mid-decode — so it is refused
-/// where it is set. A budget at or past the context is the one wide budget that
+/// where it is set. A budget at or past the reach is the one wide budget that
 /// runs: no row ever has more visible cells than it, so nothing selects and the
 /// read is dense through the same code.
 pub fn budget_fits_kernel(
@@ -162,7 +164,8 @@ pub fn budget_fits_kernel(
         Some(ratio) => Err(format!(
             "a QSA selection budget of {top_k} position(s) keeps up to {} blocks a row at \
              ratio {ratio}, past the selection kernel's {kernel_keep}: set one the kernel can \
-             run, or one of at least the {context}-token context, where nothing selects",
+             run, or one of at least the {context} positions a sequence reaches, where \
+             nothing selects",
             max_keep(top_k, ratio)
         )),
     }
@@ -846,30 +849,30 @@ mod tests {
     #[test]
     fn a_budget_the_selection_kernel_cannot_run_is_refused() {
         let ratios = [0usize, 4, 4];
-        let context = 262_144usize;
-        assert_eq!(budget_fits_kernel(2048, &ratios, context, 768), Ok(()));
-        assert_eq!(budget_fits_kernel(3069, &ratios, context, 768), Ok(()));
+        let reach = 262_144usize;
+        assert_eq!(budget_fits_kernel(2048, &ratios, reach, 768), Ok(()));
+        assert_eq!(budget_fits_kernel(3069, &ratios, reach, 768), Ok(()));
         assert_eq!(
-            budget_fits_kernel(3070, &ratios, context, 768),
+            budget_fits_kernel(3070, &ratios, reach, 768),
             Err(
                 "a QSA selection budget of 3070 position(s) keeps up to 769 blocks a row at \
                  ratio 4, past the selection kernel's 768: set one the kernel can run, or one \
-                 of at least the 262144-token context, where nothing selects"
+                 of at least the 262144 positions a sequence reaches, where nothing selects"
                     .to_string()
             )
         );
         assert_eq!(
-            budget_fits_kernel(49_152, &ratios, context, 768),
+            budget_fits_kernel(49_152, &ratios, reach, 768),
             Err(
                 "a QSA selection budget of 49152 position(s) keeps up to 12289 blocks a row at \
                  ratio 4, past the selection kernel's 768: set one the kernel can run, or one \
-                 of at least the 262144-token context, where nothing selects"
+                 of at least the 262144 positions a sequence reaches, where nothing selects"
                     .to_string()
             )
         );
-        // At or past the context nothing selects, however wide.
-        assert_eq!(budget_fits_kernel(context, &ratios, context, 768), Ok(()));
-        assert_eq!(budget_fits_kernel(1 << 20, &ratios, context, 768), Ok(()));
+        // At or past the reach nothing selects, however wide.
+        assert_eq!(budget_fits_kernel(reach, &ratios, reach, 768), Ok(()));
+        assert_eq!(budget_fits_kernel(1 << 20, &ratios, reach, 768), Ok(()));
     }
 
     // —— Stratified selection ————————————————————————————————————————————————
