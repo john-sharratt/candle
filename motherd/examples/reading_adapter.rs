@@ -68,15 +68,16 @@ use candle::Device;
 use candle_conversation::persistence::content_hash::ContentHash;
 use candle_conversation::persistence::SUBSTRATE_DIR;
 use candle_conversation::reading_adapter::attention::rank::{FIT_ROWS, RANKS};
-use candle_conversation::reading_adapter::attention::{measure_pair, Tally};
+use candle_conversation::reading_adapter::attention::{measure_pair, ClassOffsets, Offsets, Tally};
 use candle_conversation::reading_adapter::capture::{
     kept, write_layer, write_places, CapturePlaces,
 };
 use candle_conversation::reading_adapter::class_core::{
     class_of, CorePass, HeadCore, SolvedPass, CLASSES,
 };
+use candle_conversation::reading_adapter::class_correct::class_capture;
 use candle_conversation::reading_adapter::correct::{correct_capture, TrialCores};
-use candle_conversation::reading_adapter::offset::{offset_capture, Fix};
+use candle_conversation::reading_adapter::offset::{offset_capture, Fix, Layers};
 use candle_conversation::reading_adapter::pair::{matched, Matched};
 use candle_conversation::reading_adapter::rows::LayerRows;
 use candle_conversation::reading_adapter::{
@@ -189,9 +190,19 @@ struct Args {
     /// patching run read sealed and missed.
     #[arg(long, value_delimiter = ',')]
     offset_draws: Vec<usize>,
+    /// Draws past the decoded ones the class offsets are fitted on; with it
+    /// the offset decode decodes each draw with its sections read less their
+    /// classes' fitted means (`reading_adapter::class_correct`), and no other arm.
+    #[arg(long, default_value_t = 0)]
+    offset_fit: usize,
     /// The reader's last tokens whose queries the attention measure scores.
     #[arg(long, default_value_t = 32)]
     attention_queries: usize,
+    /// Draws, ahead of the measured ones, the class offsets are fitted on
+    /// (`reading_adapter::attention::class_offset`); the measured draws score
+    /// them as the `class_k` and `class_kv` arms, held out.
+    #[arg(long, default_value_t = 0)]
+    attention_fit: usize,
     /// Where the run's files are written.
     #[arg(long)]
     out: PathBuf,
@@ -796,7 +807,7 @@ fn rank_line(t: &Tally, tag: &str, rest: bool) -> String {
 
 /// The arms of placed K the attention run summarises
 /// (`reading_adapter::attention::arms`).
-const ATTENTION_ARMS: [&str; 8] = [
+const ATTENTION_ARMS: [&str; 10] = [
     "sealed",
     "oracle_common",
     "oracle_flat_common",
@@ -805,25 +816,55 @@ const ATTENTION_ARMS: [&str; 8] = [
     "recentre",
     "recentre_half",
     "recentre_flat",
+    "class_k",
+    "class_kv",
 ];
 
 /// The attention measure (`docs/kv_reading_adapter.md` §5.4): `n` draws the
 /// fit did not use, each prefilled sealed and fresh as a fit's pair is, and
 /// its reader's last `queries` queries scored against the corrected sections'
 /// sealed K/V and their fresh ones, every KV layer.
-fn attention(z: &ZendRun, n: usize, queries: usize, seed: u64) -> anyhow::Result<Value> {
+fn attention(
+    z: &ZendRun,
+    n: usize,
+    fit: usize,
+    queries: usize,
+    seed: u64,
+) -> anyhow::Result<Value> {
     let _entered = z.rt.enter();
     let mut all = Tally::default();
     let mut by_layer: Vec<Tally> = Vec::new();
     let mut rows_by_layer: Vec<Tally> = Vec::new();
     let mut each = Vec::new();
-    for (i, (mut req, what)) in held_draws(z, n, 1, seed).into_iter().enumerate() {
+    let mut fitted = ClassOffsets::default();
+    for (i, (mut req, what)) in held_draws(z, fit + n, 1, seed).into_iter().enumerate() {
         req.n = 1;
         let start = Instant::now();
         let file = req.file.clone().unwrap_or_default();
+        if i < fit {
+            // A fitting draw: its rows' displacements into the class offsets.
+            let got = z.session.draw_pair(&req, |pair| {
+                let marks = needle_marks(&pair.matched.heads, &file);
+                measure_pair(pair, &marks, 0, &mut Offsets::Fit(&mut fitted))?;
+                Ok(pair.matched.rows)
+            });
+            match got {
+                Ok(rows) => println!(
+                    "attention fit {i:>3} · {what} · {rows} rows · {:.1} s",
+                    start.elapsed().as_secs_f64()
+                ),
+                Err(e) => println!("attention fit {i:>3} · {what} · failed: {e:#}"),
+            }
+            continue;
+        }
+        let mut offsets = if fit > 0 {
+            Offsets::Apply(&fitted)
+        } else {
+            Offsets::None
+        };
         let got = z.session.draw_pair(&req, |pair| {
             let marks = needle_marks(&pair.matched.heads, &file);
-            let m = measure_pair(pair, &marks, queries)?;
+            let m = measure_pair(pair, &marks, queries, &mut offsets)?;
             Ok((m, marks, pair.matched.rows))
         });
         match got {
@@ -927,11 +968,11 @@ fn attention(z: &ZendRun, n: usize, queries: usize, seed: u64) -> anyhow::Result
 
 /// The offset decode's arms over the sealed K/V: what each corrected
 /// section's K and V are given (`reading_adapter::offset`).
-const OFFSET_ARMS: [(&str, Fix, Fix); 4] = [
-    ("k_r0_v_fresh", Fix::FlatRank(0), Fix::Fresh),
-    ("k_r4_v_fresh", Fix::FlatRank(4), Fix::Fresh),
-    ("k_r16_v_fresh", Fix::FlatRank(16), Fix::Fresh),
-    ("k_flat_fresh_v_sealed", Fix::FreshFlat, Fix::Sealed),
+const OFFSET_ARMS: [(&str, Fix, Fix, Layers); 4] = [
+    ("k_flat_v_sealed", Fix::FreshFlat, Fix::Sealed, Layers::All),
+    ("k_r32_v_fresh", Fix::FlatRank(32), Fix::Fresh, Layers::All),
+    ("kv_layer0", Fix::Fresh, Fix::Fresh, Layers::Only(0)),
+    ("kv_layers1up", Fix::Fresh, Fix::Fresh, Layers::From(1)),
 ];
 
 /// Characters of each arm's text the offset decode prints a draw by.
@@ -947,15 +988,38 @@ fn offset_decode(
     z: &ZendRun,
     n: usize,
     only: &[usize],
+    fit: usize,
     tokens: usize,
     seed: u64,
 ) -> anyhow::Result<Value> {
     let _entered = z.rt.enter();
     let mut each = Vec::new();
     let reach = only.iter().max().map_or(n, |&m| n.max(m + 1));
-    for (i, (req, what)) in held_draws(z, reach, tokens, seed)
+    let draws = held_draws(z, reach + fit, tokens, seed);
+    // The class offsets, fitted on the draws past the decoded ones: with them
+    // the decode reads its sections less their classes' means, and nothing else.
+    let mut fitted = ClassOffsets::default();
+    for (i, (mut req, what)) in draws.iter().cloned().enumerate().skip(reach) {
+        req.n = 1;
+        let start = Instant::now();
+        let file = req.file.clone().unwrap_or_default();
+        let got = z.session.draw_pair(&req, |pair| {
+            let marks = needle_marks(&pair.matched.heads, &file);
+            measure_pair(pair, &marks, 0, &mut Offsets::Fit(&mut fitted))?;
+            Ok(pair.matched.rows)
+        });
+        match got {
+            Ok(rows) => println!(
+                "offset fit {i:>3} · {what} · {rows} rows · {:.1} s",
+                start.elapsed().as_secs_f64()
+            ),
+            Err(e) => println!("offset fit {i:>3} · {what} · failed: {e:#}"),
+        }
+    }
+    for (i, (req, what)) in draws
         .into_iter()
         .enumerate()
+        .take(reach)
         .filter(|(i, _)| only.is_empty() || only.contains(i))
     {
         let start = Instant::now();
@@ -978,12 +1042,21 @@ fn offset_decode(
             };
             let mut texts = serde_json::Map::new();
             let mut refused = 0;
-            for (name, k, v) in OFFSET_ARMS {
-                let (fork, r) = offset_capture(engine, sealed_cap, fresh_cap, &pair.matched, k, v)?;
+            if fit > 0 {
+                let (fork, r) = class_capture(engine, sealed_cap, &pair.matched, &fitted)?;
                 refused += r;
                 let run = half.fresh_from(&transplanted, fork);
                 engine.release_capture(fork);
-                texts.insert(name.into(), json!(run?.fresh_text));
+                texts.insert("class_kv".into(), json!(run?.fresh_text));
+            } else {
+                for (name, k, v, layers) in OFFSET_ARMS {
+                    let (fork, r) =
+                        offset_capture(engine, sealed_cap, fresh_cap, &pair.matched, k, v, layers)?;
+                    refused += r;
+                    let run = half.fresh_from(&transplanted, fork);
+                    engine.release_capture(fork);
+                    texts.insert(name.into(), json!(run?.fresh_text));
+                }
             }
             Ok(
                 json!({"draw": i, "what": what, "question": req.question, "live_tail": live_tail,
@@ -998,14 +1071,16 @@ fn offset_decode(
                     v["refused_writes"],
                     start.elapsed().as_secs_f64()
                 );
-                for (arm, _, _) in OFFSET_ARMS {
-                    let text: String = v["texts"][arm]
-                        .as_str()
-                        .unwrap_or_default()
-                        .chars()
-                        .take(OFFSET_SHOWN)
-                        .collect();
-                    println!("offset {i:>3} {arm:<17} {}", text.replace('\n', " ⏎ "));
+                if let Some(texts) = v["texts"].as_object() {
+                    for (arm, text) in texts {
+                        let text: String = text
+                            .as_str()
+                            .unwrap_or_default()
+                            .chars()
+                            .take(OFFSET_SHOWN)
+                            .collect();
+                        println!("offset {i:>3} {arm:<17} {}", text.replace('\n', " ⏎ "));
+                    }
                 }
                 each.push(v);
             }
@@ -1288,7 +1363,13 @@ fn main() -> anyhow::Result<()> {
             .zend
             .as_ref()
             .context("the attention measure reads zend's knowledge base")?;
-        let report = attention(z, args.attention, args.attention_queries, args.seed)?;
+        let report = attention(
+            z,
+            args.attention,
+            args.attention_fit,
+            args.attention_queries,
+            args.seed,
+        )?;
         std::fs::create_dir_all(&args.out)?;
         std::fs::write(
             args.out.join("attention.json"),
@@ -1305,6 +1386,7 @@ fn main() -> anyhow::Result<()> {
             z,
             args.offset,
             &args.offset_draws,
+            args.offset_fit,
             args.verify_tokens,
             args.seed,
         )?;

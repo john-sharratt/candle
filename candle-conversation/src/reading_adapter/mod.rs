@@ -34,6 +34,8 @@
 //! - `draw`: the seeded generator a run draws with.
 //! - `stored`: the fitted adapter as the substrate keeps it, one keyed object
 //!   per trunk.
+//! - `class_correct`: sealed rows read less their classes' fitted mean
+//!   displacements, for a decode.
 //! - `offset`: the offset decode — each corrected section's shared
 //!   displacement taken out of its sealed K or V, or its fresh rows given.
 //! - `attention`: a pair measured as the reader's queries see it — score
@@ -46,6 +48,7 @@ pub mod breakdown;
 pub mod breakdown_report;
 pub mod capture;
 pub mod class_core;
+pub mod class_correct;
 pub mod context;
 pub mod correct;
 pub mod draw;

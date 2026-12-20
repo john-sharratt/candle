@@ -10,13 +10,15 @@
 
 use rayon::prelude::*;
 
-use super::arms::{build_arms, measure_arms};
+use super::arms::{build_arms, class_arms, measure_arms};
+use super::class_offset::ClassOffsets;
 use super::geometry::row_geometry;
 use super::query::{measure_query, HeadInputs, Section};
 use super::rank::section_rank;
 use super::rope::{Band, Rotary};
 use super::rows::{chunk_range, chunk_starts, head_rows, HeadRows};
 use super::tally::Tally;
+use crate::reading_adapter::class_core::class_of;
 use crate::reading_adapter::ReadingPair;
 use crate::KvSide;
 use candle_nn::kv_cache::ChunkValues;
@@ -31,12 +33,22 @@ pub struct PairMeasure {
     pub reader: usize,
 }
 
+/// What a measured pair does with the class offsets (`class_offset.rs`).
+pub enum Offsets<'a> {
+    None,
+    /// Add its corrected rows' displacements to the fit.
+    Fit(&'a mut ClassOffsets),
+    /// Score the fitted offsets as arms (`class_arms`).
+    Apply(&'a ClassOffsets),
+}
+
 /// `pair` measured over its reader's last `queries` tokens, the corrected
 /// sections `needle[i]` marks the draw's needle.
 pub fn measure_pair(
     pair: &ReadingPair<'_>,
     needle: &[bool],
     queries: usize,
+    offsets: &mut Offsets<'_>,
 ) -> anyhow::Result<PairMeasure> {
     let engine = pair.engine();
     let (pairs, theta) = engine
@@ -159,10 +171,20 @@ pub fn measure_pair(
             mean
         };
 
+        let vf_u = unrotated(fresh_chunks(&fv.chunks), &row_pos)?;
+        let vs_u = unrotated(sealed_chunks(&sv.chunks), &row_pos)?;
+        let classes: Vec<usize> = m.places.iter().map(class_of).collect();
+        anyhow::ensure!(
+            classes.len() == row_pos.len(),
+            "layer {layer}: {} places for {} corrected rows",
+            classes.len(),
+            row_pos.len()
+        );
+
         let scale = 1.0 / (d as f64).sqrt();
         let mut layer_tally = Tally::default();
         for h in 0..nh {
-            let arms = build_arms(
+            let mut arms = build_arms(
                 &rotary,
                 &kf_u.rows[h],
                 &ks_u.rows[h],
@@ -170,6 +192,38 @@ pub fn measure_pair(
                 &sealed_pos,
                 &sections,
             );
+            match offsets {
+                Offsets::None => {}
+                Offsets::Fit(fit) => {
+                    let less = |a: &[f64], b: &[f64]| -> Vec<f64> {
+                        a.iter().zip(b).map(|(s, f)| s - f).collect()
+                    };
+                    for (r, &c) in classes.iter().enumerate() {
+                        let dk = less(ks_u.row(h, r), kf_u.row(h, r));
+                        let dv = less(vs_u.row(h, r), vf_u.row(h, r));
+                        fit.add(layer, h, c, &dk, &dv);
+                    }
+                }
+                Offsets::Apply(fitted) => {
+                    let mut dk = Vec::with_capacity(classes.len() * d);
+                    let mut dv = Vec::with_capacity(classes.len() * d);
+                    for &c in &classes {
+                        let (k, v) = fitted
+                            .means(&rotary, layer, h, c)
+                            .unwrap_or_else(|| (vec![0.0; d], vec![0.0; d]));
+                        dk.extend(k);
+                        dv.extend(v);
+                    }
+                    arms.extend(class_arms(
+                        &rotary,
+                        &ks_u.rows[h],
+                        &vs.rows[h],
+                        &dk,
+                        &dv,
+                        &sealed_pos,
+                    ));
+                }
+            }
             let inp = HeadInputs {
                 rotary: &rotary,
                 scale,
@@ -194,8 +248,6 @@ pub fn measure_pair(
         }
         out.queries.push(layer_tally);
 
-        let vf_u = unrotated(fresh_chunks(&fv.chunks), &row_pos)?;
-        let vs_u = unrotated(sealed_chunks(&sv.chunks), &row_pos)?;
         let mut rows_tally = row_geometry(&rotary, &kf_u, &ks_u, &vf_u, &vs_u, &sections);
 
         // How many directions each section's displacement spans: K in the

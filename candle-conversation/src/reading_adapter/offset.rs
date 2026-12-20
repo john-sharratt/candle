@@ -238,9 +238,29 @@ pub fn section_writes(
     Ok(writes)
 }
 
+/// The KV layers an arm alters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layers {
+    All,
+    /// This layer alone.
+    Only(usize),
+    /// This layer and every one above it.
+    From(usize),
+}
+
+impl Layers {
+    pub fn holds(self, layer: usize) -> bool {
+        match self {
+            Layers::All => true,
+            Layers::Only(l) => layer == l,
+            Layers::From(l) => layer >= l,
+        }
+    }
+}
+
 /// A fork of the sealed capture with every corrected section's K and V given
-/// `k` and `v` at every KV layer `matched` spans, read against the fresh
-/// capture: the fork's id and the writes refused.
+/// `k` and `v` at the KV layers `layers` holds of those `matched` spans, read
+/// against the fresh capture: the fork's id and the writes refused.
 pub fn offset_capture(
     engine: &ConversationEngine,
     sealed: u64,
@@ -248,6 +268,7 @@ pub fn offset_capture(
     matched: &Matched,
     k: Fix,
     v: Fix,
+    layers: Layers,
 ) -> anyhow::Result<(u64, usize)> {
     let (pairs, _) = engine
         .rotary()
@@ -257,7 +278,7 @@ pub fn offset_capture(
         .map_err(|e| anyhow::anyhow!("forking the capture: {e}"))?;
     let mut refused = 0;
     let out = (|| -> anyhow::Result<()> {
-        for layer in 0..matched.layers {
+        for layer in (0..matched.layers).filter(|&l| layers.holds(l)) {
             let mut writes = Vec::new();
             for (side, fix) in [(KvSide::K, k), (KvSide::V, v)] {
                 if fix == Fix::Sealed {
@@ -357,6 +378,14 @@ mod tests {
         let w = writes(KvSide::K, Fix::FlatRank(1));
         assert_eq!(w[0].values, vec![2.0, 0.0, 4.0, 0.0]);
         assert_eq!(w[1].values, vec![6.0, 0.0]);
+    }
+
+    /// **An arm's layers are one, all, or one and those above it.**
+    #[test]
+    fn an_arms_layers_are_one_all_or_those_above() {
+        assert!(Layers::All.holds(7));
+        assert!(Layers::Only(0).holds(0) && !Layers::Only(0).holds(1));
+        assert!(!Layers::From(1).holds(0) && Layers::From(1).holds(1) && Layers::From(1).holds(9));
     }
 
     /// **The flat dims are those past the rotary pairs in each half**: 2

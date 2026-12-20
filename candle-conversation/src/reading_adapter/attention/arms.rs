@@ -13,11 +13,44 @@ use super::query::{dist, norm, softmax, HeadInputs, Section, HEAD_ROWS};
 use super::rope::{Band, Rotary};
 use super::tally::Tally;
 
-/// One way of altering the sealed K: rotated rows in the sealed rows' order.
+/// One way of altering the sealed K: rotated rows in the sealed rows' order,
+/// and, when the arm alters V too, its V rows in that order.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KArm {
     pub name: &'static str,
     pub k: Vec<f64>,
+    pub v: Option<Vec<f64>>,
+}
+
+/// The arms of a fitted class offset (`class_offset.rs`): the sealed rows less
+/// each row's class mean — `dk`, `dv` the means a row takes, un-rotated, in
+/// the sealed rows' order — K alone, then K and V.
+pub fn class_arms(
+    rotary: &Rotary,
+    ks: &[f64],
+    vs: &[f64],
+    dk: &[f64],
+    dv: &[f64],
+    pos: &[usize],
+) -> Vec<KArm> {
+    let d = rotary.head_dim();
+    let mut k: Vec<f64> = ks.iter().zip(dk).map(|(a, b)| a - b).collect();
+    for (r, &p) in pos.iter().enumerate() {
+        rotary.rotate(&mut k[r * d..(r + 1) * d], p);
+    }
+    let v: Vec<f64> = vs.iter().zip(dv).map(|(a, b)| a - b).collect();
+    vec![
+        KArm {
+            name: "class_k",
+            k: k.clone(),
+            v: None,
+        },
+        KArm {
+            name: "class_kv",
+            k,
+            v: Some(v),
+        },
+    ]
 }
 
 /// The arms over one head's corrected rows: `kf` and `ks` their fresh and
@@ -83,7 +116,7 @@ pub fn build_arms(
             for (r, &p) in pos.iter().enumerate() {
                 rotary.rotate(&mut k[r * d..(r + 1) * d], p);
             }
-            KArm { name, k }
+            KArm { name, k, v: None }
         })
         .collect()
 }
@@ -109,17 +142,19 @@ pub fn measure_arms(inp: &HeadInputs<'_>, arms: &[KArm], q: &[f64], pos: usize, 
         return;
     }
     let pf = softmax(&fresh_s);
-    let out = |p: &[f64], sealed_v: bool| -> Vec<f64> {
+    // The output under weights `p`, the corrected rows read with `sealed_v`'s
+    // V rows when given and with the fresh V without.
+    let out = |p: &[f64], sealed_v: Option<&[f64]>| -> Vec<f64> {
         let mut o = vec![0.0; d];
         for (j, &w) in p.iter().enumerate() {
             for (x, v) in o.iter_mut().zip(&inp.v[j * d..(j + 1) * d]) {
                 *x += w * v;
             }
         }
-        if sealed_v {
+        if let Some(vs) = sealed_v {
             for &(j, sr, _) in &rows {
                 let fresh = &inp.v[j * d..(j + 1) * d];
-                let sealed = &inp.v_sealed[sr * d..(sr + 1) * d];
+                let sealed = &vs[sr * d..(sr + 1) * d];
                 for ((x, s), f) in o.iter_mut().zip(sealed).zip(fresh) {
                     *x += p[j] * (s - f);
                 }
@@ -127,7 +162,7 @@ pub fn measure_arms(inp: &HeadInputs<'_>, arms: &[KArm], q: &[f64], pos: usize, 
         }
         o
     };
-    let o_f = out(&pf, false);
+    let o_f = out(&pf, None);
     let base = norm(&o_f).max(f64::MIN_POSITIVE);
     let mass = |p: &[f64], needle: bool| -> f64 {
         rows.iter()
@@ -156,11 +191,12 @@ pub fn measure_arms(inp: &HeadInputs<'_>, arms: &[KArm], q: &[f64], pos: usize, 
         }
         t.add(
             &format!("arm.{}.out.rel.k", arm.name),
-            dist(&out(&p, false), &o_f) / base,
+            dist(&out(&p, None), &o_f) / base,
         );
+        let v = arm.v.as_deref().unwrap_or(inp.v_sealed);
         t.add(
             &format!("arm.{}.out.rel.kv", arm.name),
-            dist(&out(&p, true), &o_f) / base,
+            dist(&out(&p, Some(v)), &o_f) / base,
         );
     }
 }
