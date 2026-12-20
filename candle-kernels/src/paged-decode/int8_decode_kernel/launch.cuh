@@ -33,7 +33,7 @@ int launch_int8_decode_attn(
     // tables and this layer's weights. Read by the tile kernel and its
     // combine only (HEAD_DIM 256); none is the base kernels.
     AdapterSel ad = {},
-    AdapterWeights aw = {nullptr, nullptr, nullptr, 0}
+    AdapterWeights aw = {nullptr, nullptr, nullptr, 0, nullptr}
 ) {
     int heads_per_group = (n_kv_head > 0) ? (n_q_head / n_kv_head) : 1;
     if (heads_per_group < 1) heads_per_group = 1;
@@ -131,22 +131,37 @@ int launch_int8_decode_attn(
                 !ra_partial_pool<HEAD_DIM>((int64_t)num_active_slots * n_q_head, splits, ad)) {
                 return 1;
             }
+            // The class bias reads the class tables and the rows' biases,
+            // computed once a step from the class K offsets (124 B a row; no
+            // class sums, nothing per split). The class core, where one is
+            // bound, is the other instantiation; the two are not combined.
+            const bool cbias = !adapt && ra_active(ad) && aw.cls_k != nullptr;
+            float* cbias_rows = nullptr;
+            if (cbias) {
+                const int64_t rows = (int64_t)num_active_slots * n_q_head;
+                cbias_rows = int8_decode_cbias_rows_pool(rows);
+                if (cbias_rows == nullptr) return 1;
+                ra_cbias_rows<Q_T, float, HEAD_DIM>(q, (const __nv_bfloat16*)aw.cls_k, cbias_rows,
+                                                    rows, n_q_head, n_kv_head,
+                                                    -softmax_scale * TILE_LOG2E, stream);
+            }
             dim3 grid(num_active_slots, n_kv_head, splits);
             dim3 block(TILE_THREADS);
-            auto tile = [&](auto rope_c, auto adapt_c) {
+            auto tile = [&](auto rope_c, auto adapt_c, auto bias_c) {
                 constexpr bool R = decltype(rope_c)::value;
                 constexpr bool A = decltype(adapt_c)::value;
-                int8_decode_tile_kernel<Q_T, T, HEAD_DIM, R, A><<<grid, block, 0, stream>>>(
+                constexpr bool B = decltype(bias_c)::value;
+                int8_decode_tile_kernel<Q_T, T, HEAD_DIM, R, A, B><<<grid, block, 0, stream>>>(
                     q, headers_ptr, num_active_slots, n_q_head, n_kv_head,
-                    softmax_scale, k_new, v_new, rungs, pa, pm, sel, ad);
+                    softmax_scale, k_new, v_new, rungs, pa, pm, sel, ad, cbias_rows);
             };
-            if (rope_interleaved) {
-                if (adapt) tile(std::true_type{}, std::true_type{});
-                else tile(std::true_type{}, std::false_type{});
-            } else {
-                if (adapt) tile(std::false_type{}, std::true_type{});
-                else tile(std::false_type{}, std::false_type{});
-            }
+            auto with_rope = [&](auto rope_c) {
+                if (adapt) tile(rope_c, std::true_type{}, std::false_type{});
+                else if (cbias) tile(rope_c, std::false_type{}, std::true_type{});
+                else tile(rope_c, std::false_type{}, std::false_type{});
+            };
+            if (rope_interleaved) with_rope(std::true_type{});
+            else with_rope(std::false_type{});
             const int num_rows = num_active_slots * n_q_head;
             const int64_t g_stride =
                 (gate_slot_stride != 0) ? gate_slot_stride : (int64_t)n_q_head * HEAD_DIM;

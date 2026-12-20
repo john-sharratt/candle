@@ -11,7 +11,7 @@
 //! rewind is refused at the speculative entry point before anything is drafted.
 
 use super::*;
-use crate::models::reading_adapter::AdapterHost;
+use crate::models::reading_adapter::{AdapterHost, OffsetsHost};
 use std::ops::Range;
 
 /// **You don't need to implement this trait manually.** Any type that implements
@@ -737,6 +737,19 @@ pub trait ManagedBatchedModel {
         match adapter {
             None => Ok(()),
             Some(_) => candle::bail!("this model's attention applies no reading adapter"),
+        }
+    }
+
+    /// Load `offsets` into the model's class offsets, by which every attention
+    /// layer then biases the scores of the placed sections it reads
+    /// (`docs/kv_placed_unmask_theory.md` §4), replacing what it held; `None`
+    /// puts the zeros back and binds none. The buffer is the model's from load
+    /// and the bias takes no scratch. A model whose attention applies none
+    /// refuses offsets.
+    fn install_reading_offsets(&self, offsets: Option<&OffsetsHost>) -> Result<()> {
+        match offsets {
+            None => Ok(()),
+            Some(_) => candle::bail!("this model's attention applies no class offsets"),
         }
     }
 

@@ -1,20 +1,21 @@
-//! One wave group's reading adapter (`docs/kv_reading_adapter.md` §3.3): its
-//! sequences' class tables gathered into the array a launch reads — an address
-//! and a length per sequence, in the group's order — and the model's adapter
-//! buffer, from which each attention layer's launch arguments are read.
+//! One wave group's class bias (`docs/kv_placed_unmask_theory.md` §4, Tier A):
+//! its sequences' class tables gathered into the array a launch reads — an
+//! address and a length per sequence, in the group's order — and the model's
+//! class offsets, from which each attention layer's launch arguments are read.
 //!
 //! Built once per forward for each group, on the forward span
 //! (`WaveBuffer::ReadingClassTables`), and read by every attention layer. A
-//! group none of whose sequences has a table has no adapter: it runs the base
-//! kernels.
+//! group none of whose sequences has a table, or a model with no fitted
+//! offsets, has none: it runs the base kernels. The bias takes no scratch —
+//! each attention block computes its rows' biases itself.
 
 use std::sync::Arc;
 
 use candle::cuda_backend::wave_provenance::WaveTicket;
 use candle::{Device, Result, Tensor};
 
+use super::offsets::OffsetsBuffer;
 use super::tables::{ClassTable, ClassTables};
-use super::weights::AdapterBuffer;
 use crate::models::prefill_utils::AdapterLaunch;
 use crate::models::slot_state::tensor_u8_device_ptr;
 use crate::models::wave_buffers::wave_from_vec_ticketed;
@@ -38,13 +39,13 @@ pub fn layer_of(first: usize, layer: usize) -> usize {
     first + layer
 }
 
-/// A group's adapter for one forward.
+/// A group's class bias for one forward.
 pub struct WaveAdapter {
     slot_cls: Tensor,
     // The tables the array points at, held until the forward's launches are
     // enqueued.
     _tables: Vec<ClassTable>,
-    weights: Arc<AdapterBuffer>,
+    offsets: Arc<OffsetsBuffer>,
     /// The buffer's layer a launch's layer 0 reads: 0 for a wave, whose
     /// launches name the KV layer itself, and the draft head's layer for a
     /// draft walk, whose caches start there.
@@ -52,15 +53,19 @@ pub struct WaveAdapter {
 }
 
 impl WaveAdapter {
-    /// The adapter of the group whose sequences are `seqs`, in order, under the
-    /// model's `weights`: none when no sequence has a table.
+    /// The class bias of the group whose sequences are `seqs`, in order, under
+    /// the model's `offsets`: none when no offsets are fitted or no sequence
+    /// has a table.
     pub fn build(
         tables: &ClassTables,
         seqs: &[usize],
-        weights: &Arc<AdapterBuffer>,
+        offsets: &Arc<OffsetsBuffer>,
         device: &Device,
         ticket: Option<WaveTicket>,
     ) -> Result<Option<Self>> {
+        if !offsets.fitted() {
+            return Ok(None);
+        }
         let held = tables.snapshot(seqs)?;
         if held.iter().all(Option::is_none) {
             return Ok(None);
@@ -74,7 +79,7 @@ impl WaveAdapter {
         Ok(Some(Self {
             slot_cls: wave_from_vec_ticketed(pairs, n, device, ticket)?,
             _tables: held.into_iter().flatten().collect(),
-            weights: Arc::clone(weights),
+            offsets: Arc::clone(offsets),
             first_layer: 0,
         }))
     }
@@ -88,19 +93,21 @@ impl WaveAdapter {
         }
     }
 
-    /// Launch layer `layer`'s arguments, none when the adapter does not adapt
-    /// the KV layer it names.
+    /// Launch layer `layer`'s arguments — the class tables and the layer's
+    /// class offsets, no class core — none for a KV layer the offsets do not
+    /// hold.
     pub fn launch(&self, layer: usize) -> Result<Option<AdapterLaunch>> {
         let kv = layer_of(self.first_layer, layer);
-        let Some([w_x, a, w_core]) = self.weights.addresses(kv)? else {
+        let Some(cls_k) = self.offsets.address(kv)? else {
             return Ok(None);
         };
         Ok(Some(AdapterLaunch {
             slot_cls: tensor_u8_device_ptr(&self.slot_cls)?,
-            w_x,
-            a,
-            w_core,
-            rank: self.weights.rank(),
+            w_x: 0,
+            a: 0,
+            w_core: 0,
+            rank: 0,
+            cls_k,
         }))
     }
 }

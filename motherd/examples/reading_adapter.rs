@@ -31,6 +31,10 @@
 //!   queries scored against each corrected section's sealed K/V and its fresh
 //!   one: score moves by band and place, attention mass, output error — as
 //!   `attention.json`; with `--pairs 0 --held-out 0` alone.
+//! - `--bias-verify N --offset-fit M` (zend): the class bias end to end — the
+//!   class offsets fitted on M draws, installed in the model, and N other
+//!   draws decoded on production's sealed path without and with them, through
+//!   the attention kernels' class bias, as `bias.json`.
 //! - `--offset N` (zend): N of the patching run's draws decoded fresh over
 //!   the sealed K/V with each corrected section's shared displacement taken
 //!   out of K, V sealed or fresh (`reading_adapter::offset`), as
@@ -68,6 +72,7 @@ use candle::Device;
 use candle_conversation::persistence::content_hash::ContentHash;
 use candle_conversation::persistence::SUBSTRATE_DIR;
 use candle_conversation::reading_adapter::attention::rank::{FIT_ROWS, RANKS};
+use candle_conversation::reading_adapter::attention::rope::Rotary;
 use candle_conversation::reading_adapter::attention::{measure_pair, ClassOffsets, Offsets, Tally};
 use candle_conversation::reading_adapter::capture::{
     kept, write_layer, write_places, CapturePlaces,
@@ -195,6 +200,12 @@ struct Args {
     /// classes' fitted means (`reading_adapter::class_correct`), and no other arm.
     #[arg(long, default_value_t = 0)]
     offset_fit: usize,
+    /// Draws the class bias is verified on end to end (zend): the class
+    /// offsets fitted on `--offset-fit` other draws, installed in the model,
+    /// and each draw decoded on production's sealed path without them and
+    /// with them, as `bias.json`.
+    #[arg(long, default_value_t = 0)]
+    bias_verify: usize,
     /// The reader's last tokens whose queries the attention measure scores.
     #[arg(long, default_value_t = 32)]
     attention_queries: usize,
@@ -966,6 +977,96 @@ fn attention(
     }))
 }
 
+/// The class offsets fitted on `draws` from the `from`-th on, each prefilled
+/// sealed and fresh as a fit's pair is (`attention::class_offset`); and the
+/// model's rotary pairs and base, read on the way.
+fn fit_offsets(
+    z: &ZendRun,
+    draws: &[(SealedFreshReq, String)],
+    from: usize,
+) -> anyhow::Result<(ClassOffsets, Option<(usize, f32)>)> {
+    let mut fitted = ClassOffsets::default();
+    let mut rotary = None;
+    for (i, (req, what)) in draws.iter().enumerate().skip(from) {
+        let req = SealedFreshReq {
+            n: 1,
+            ..req.clone()
+        };
+        let start = Instant::now();
+        let file = req.file.clone().unwrap_or_default();
+        let got = z.session.draw_pair(&req, |pair| {
+            rotary = pair.engine().rotary();
+            let marks = needle_marks(&pair.matched.heads, &file);
+            measure_pair(pair, &marks, 0, &mut Offsets::Fit(&mut fitted))?;
+            Ok(pair.matched.rows)
+        });
+        match got {
+            Ok(rows) => println!(
+                "offset fit {i:>3} · {what} · {rows} rows · {:.1} s",
+                start.elapsed().as_secs_f64()
+            ),
+            Err(e) => println!("offset fit {i:>3} · {what} · failed: {e:#}"),
+        }
+    }
+    Ok((fitted, rotary))
+}
+
+/// The class bias end to end (`docs/kv_placed_unmask_theory.md` §4): the
+/// class offsets fitted on `fit` draws, installed in the model, and `n` other
+/// draws decoded on production's sealed path twice — the offsets removed, then
+/// installed — so every placed section is read through the attention kernels'
+/// class bias. Held out: no decoded draw is fitted on.
+fn bias_verify(
+    z: &ZendRun,
+    n: usize,
+    fit: usize,
+    tokens: usize,
+    seed: u64,
+) -> anyhow::Result<Value> {
+    let _entered = z.rt.enter();
+    anyhow::ensure!(fit > 0, "the class bias needs offsets fitted: --offset-fit");
+    let draws = held_draws(z, n + fit, tokens, seed);
+    let (fitted, rotary) = fit_offsets(z, &draws, n)?;
+    let (pairs, theta) = rotary.context("no fitting draw read the model's rotary base")?;
+    let (layers, heads, d) = fitted.shape().context("no fitting draw added a row")?;
+    let host = fitted.host(&Rotary::new(pairs, theta, d)?, layers, heads);
+    let mut each = Vec::new();
+    for (i, (req, what)) in draws.into_iter().enumerate().take(n) {
+        let start = Instant::now();
+        let got = (|| -> anyhow::Result<Value> {
+            restore(z, &req)?;
+            z.session.install_reading_offsets(None)?;
+            let base = z.session.sealed_half(&req)?.sealed_text();
+            z.session.install_reading_offsets(Some(host.clone()))?;
+            let biased = z.session.sealed_half(&req);
+            z.session.install_reading_offsets(None)?;
+            let biased = biased?.sealed_text();
+            Ok(json!({"draw": i, "what": what, "question": req.question,
+                      "texts": {"sealed": base, "class_bias": biased}}))
+        })();
+        match got {
+            Ok(v) => {
+                println!(
+                    "bias {i:>3} · {what} · {:.1} s",
+                    start.elapsed().as_secs_f64()
+                );
+                for arm in ["sealed", "class_bias"] {
+                    let text: String = v["texts"][arm]
+                        .as_str()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(OFFSET_SHOWN)
+                        .collect();
+                    println!("bias {i:>3} {arm:<11} {}", text.replace('\n', " ⏎ "));
+                }
+                each.push(v);
+            }
+            Err(e) => println!("bias {i:>3} · {what} · failed: {e:#}"),
+        }
+    }
+    Ok(json!({"draws": each.len(), "tokens": tokens, "fit": fit, "each": each}))
+}
+
 /// The offset decode's arms over the sealed K/V: what each corrected
 /// section's K and V are given (`reading_adapter::offset`).
 const OFFSET_ARMS: [(&str, Fix, Fix, Layers); 4] = [
@@ -998,24 +1099,7 @@ fn offset_decode(
     let draws = held_draws(z, reach + fit, tokens, seed);
     // The class offsets, fitted on the draws past the decoded ones: with them
     // the decode reads its sections less their classes' means, and nothing else.
-    let mut fitted = ClassOffsets::default();
-    for (i, (mut req, what)) in draws.iter().cloned().enumerate().skip(reach) {
-        req.n = 1;
-        let start = Instant::now();
-        let file = req.file.clone().unwrap_or_default();
-        let got = z.session.draw_pair(&req, |pair| {
-            let marks = needle_marks(&pair.matched.heads, &file);
-            measure_pair(pair, &marks, 0, &mut Offsets::Fit(&mut fitted))?;
-            Ok(pair.matched.rows)
-        });
-        match got {
-            Ok(rows) => println!(
-                "offset fit {i:>3} · {what} · {rows} rows · {:.1} s",
-                start.elapsed().as_secs_f64()
-            ),
-            Err(e) => println!("offset fit {i:>3} · {what} · failed: {e:#}"),
-        }
-    }
+    let (fitted, _) = fit_offsets(z, &draws, reach)?;
     for (i, (req, what)) in draws
         .into_iter()
         .enumerate()
@@ -1043,11 +1127,24 @@ fn offset_decode(
             let mut texts = serde_json::Map::new();
             let mut refused = 0;
             if fit > 0 {
-                let (fork, r) = class_capture(engine, sealed_cap, &pair.matched, &fitted)?;
-                refused += r;
-                let run = half.fresh_from(&transplanted, fork);
-                engine.release_capture(fork);
-                texts.insert("class_kv".into(), json!(run?.fresh_text));
+                // The sealed K/V as it is, then read less the class means of
+                // K alone (what the decode kernel's class bias applies) and of
+                // K and V.
+                texts.insert(
+                    "sealed".into(),
+                    json!(half.fresh(&transplanted)?.fresh_text),
+                );
+                for (name, sides) in [
+                    ("class_k", &[KvSide::K][..]),
+                    ("class_kv", &[KvSide::K, KvSide::V][..]),
+                ] {
+                    let (fork, r) =
+                        class_capture(engine, sealed_cap, &pair.matched, &fitted, sides)?;
+                    refused += r;
+                    let run = half.fresh_from(&transplanted, fork);
+                    engine.release_capture(fork);
+                    texts.insert(name.into(), json!(run?.fresh_text));
+                }
             } else {
                 for (name, k, v, layers) in OFFSET_ARMS {
                     let (fork, r) =
@@ -1305,13 +1402,14 @@ fn main() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let args = Args::parse();
-    let draws_only = (args.patch > 0 || args.attention > 0 || args.offset > 0)
-        && args.pairs == 0
-        && args.held_out == 0;
+    let draws_only =
+        (args.patch > 0 || args.attention > 0 || args.offset > 0 || args.bias_verify > 0)
+            && args.pairs == 0
+            && args.held_out == 0;
     anyhow::ensure!(
         draws_only || (args.pairs > 0 && args.held_out > 0 && args.rank > 0),
         "--pairs, --held-out and --rank must be above zero, or both pairs counts zero with \
-         --patch, --attention or --offset"
+         --patch, --attention, --offset or --bias-verify"
     );
     anyhow::ensure!(
         args.core_ranks.iter().all(|&r| (1..=32).contains(&r)),
@@ -1396,6 +1494,25 @@ fn main() -> anyhow::Result<()> {
             serde_json::to_vec_pretty(&json!({"run": run, "offset": report}))?,
         )?;
         println!("wrote {}", args.out.join("offset.json").display());
+    }
+    if args.bias_verify > 0 {
+        let z = drawn
+            .zend
+            .as_ref()
+            .context("the class bias's verify reads zend's knowledge base")?;
+        let report = bias_verify(
+            z,
+            args.bias_verify,
+            args.offset_fit,
+            args.verify_tokens,
+            args.seed,
+        )?;
+        std::fs::create_dir_all(&args.out)?;
+        std::fs::write(
+            args.out.join("bias.json"),
+            serde_json::to_vec_pretty(&json!({"run": run, "bias": report}))?,
+        )?;
+        println!("wrote {}", args.out.join("bias.json").display());
     }
     if args.pairs == 0 {
         return Ok(());

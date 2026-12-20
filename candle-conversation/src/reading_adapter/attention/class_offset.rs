@@ -10,6 +10,8 @@
 //! constant added to what the class contributes — both a kernel applies per
 //! class at the switch it already takes.
 
+use candle_transformers::models::reading_adapter::OffsetsHost;
+
 use super::rope::{Band, Rotary};
 use crate::reading_adapter::class_core::CLASSES;
 
@@ -75,6 +77,47 @@ impl ClassOffsets {
         let v = s.v.iter().map(|x| x / n).collect();
         Some((k, v))
     }
+
+    /// The fit's KV layers, heads and head width, `None` before any row.
+    pub fn shape(&self) -> Option<(usize, usize, usize)> {
+        let heads = self.sums.iter().map(Vec::len).max()?;
+        let d = self
+            .sums
+            .iter()
+            .flatten()
+            .flatten()
+            .find(|s| s.n > 0)
+            .map(|s| s.k.len())?;
+        Some((self.sums.len(), heads, d))
+    }
+
+    /// The K means as the model installs them (`OffsetsHost`): `layers` KV
+    /// layers of `n_kv_head` heads, each `[head][class][dim]` in BF16 — a
+    /// class no fitting row held is zero, which biases nothing.
+    pub fn host(&self, rotary: &Rotary, layers: usize, n_kv_head: usize) -> OffsetsHost {
+        let d = rotary.head_dim();
+        let layers = (0..layers)
+            .map(|l| {
+                let mut bytes = Vec::with_capacity(n_kv_head * CLASSES * d * 2);
+                for h in 0..n_kv_head {
+                    for c in 0..CLASSES {
+                        let k = self
+                            .means(rotary, l, h, c)
+                            .map_or_else(|| vec![0.0; d], |(k, _)| k);
+                        for x in k {
+                            bytes.extend(half::bf16::from_f64(x).to_le_bytes());
+                        }
+                    }
+                }
+                bytes
+            })
+            .collect();
+        OffsetsHost {
+            head_dim: d,
+            n_kv_head,
+            layers,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -102,5 +145,28 @@ mod tests {
             c.means(&paired, 1, 0, 3).map(|(k, _)| k),
             Some(vec![0.0, 0.0])
         );
+    }
+
+    /// **The installed offsets are the K means in BF16, every other class
+    /// zero**: layer 1's class 3 mean (2, 3) lands at its head's class 3, and
+    /// layer 0, which nothing fitted, is all zero.
+    #[test]
+    fn the_installed_offsets_are_the_k_means_in_bf16() {
+        let mut c = ClassOffsets::default();
+        c.add(1, 0, 3, &[1.0, 2.0], &[0.0, 0.0]);
+        c.add(1, 0, 3, &[3.0, 4.0], &[0.0, 0.0]);
+        let flat = Rotary::new(0, 10000.0, 2).unwrap();
+        assert_eq!(c.shape(), Some((2, 1, 2)));
+        assert_eq!(ClassOffsets::default().shape(), None);
+        let host = c.host(&flat, 2, 1);
+        assert_eq!(
+            (host.head_dim, host.n_kv_head, host.layers.len()),
+            (2, 1, 2)
+        );
+        assert_eq!(host.layers[0].len(), CLASSES * 2 * 2);
+        assert!(host.layers[0].iter().all(|&b| b == 0));
+        // 2.0 is BF16 0x4000, 3.0 is 0x4040.
+        assert_eq!(&host.layers[1][3 * 4..3 * 4 + 4], &[0x00, 0x40, 0x40, 0x40]);
+        assert!(host.layers[1][..3 * 4].iter().all(|&b| b == 0));
     }
 }

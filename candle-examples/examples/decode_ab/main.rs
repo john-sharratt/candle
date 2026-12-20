@@ -119,6 +119,21 @@ enum Cmd {
         #[arg(long)]
         prefill_tokens: Option<usize>,
     },
+    /// Check the class bias's decode (`docs/kv_placed_unmask_theory.md` §4)
+    /// on segmented scenarios: the decode with each corrected key's score
+    /// biased by its class's K offset, against FP32 attention over the stored
+    /// context with each corrected key less its class's offset (gated), and
+    /// the same decode's output against FP32 attention without them
+    /// (reported: how far the bias moved it).
+    CompareBias {
+        /// Pass gate: min cosine against FP32 attention over the biased keys.
+        #[arg(long, default_value_t = 0.999)]
+        cosine_tol: f32,
+        /// Check a prefill step of this many fresh tokens per slot instead of
+        /// a decode step.
+        #[arg(long)]
+        prefill_tokens: Option<usize>,
+    },
     /// Benchmark per-call INT8 kernel time across the matrix.
     Bench {
         /// Timed iterations per (scenario, format).
@@ -153,6 +168,10 @@ enum Cmd {
         /// zero: the adapter's kernels with nothing to correct.
         #[arg(long)]
         adapter_empty: bool,
+        /// Decode and prefill with the class bias of each scenario's sections
+        /// (segmented scenarios only).
+        #[arg(long)]
+        bias: bool,
     },
     /// Comprehensive ground-truth regression suite: run the golden gate across
     /// the full quant × shape matrix in one pass. Defaults to a codec sweep
@@ -243,6 +262,7 @@ fn main() -> Result<()> {
             warmup,
             adapter,
             adapter_empty,
+            bias,
         } => run_profile(
             &scenarios,
             &fmts,
@@ -253,7 +273,19 @@ fn main() -> Result<()> {
                 warmup: *warmup,
                 adapter: *adapter,
                 adapter_empty: *adapter_empty,
+                bias: *bias,
             },
+            &device,
+            &stager,
+        )?,
+        Cmd::CompareBias {
+            cosine_tol,
+            prefill_tokens,
+        } => run_golden_bias(
+            &scenarios,
+            &fmts,
+            *cosine_tol,
+            prefill_tokens.map_or(Stage::Decode, Stage::Prefill),
             &device,
             &stager,
         )?,
@@ -519,6 +551,8 @@ struct StageIters {
     /// Decode and prefill with an adapter that corrects nothing attached: the
     /// cost of the adapter's kernels themselves.
     adapter_empty: bool,
+    /// Decode and prefill with the class bias attached.
+    bias: bool,
 }
 
 /// The reading adapter's gate: per cell, two fresh identity-RoPE fixtures of
@@ -643,6 +677,99 @@ fn run_golden_adapter(
     Ok(out)
 }
 
+/// The class bias's gate: per cell, an identity-RoPE fixture with the class
+/// bias attached takes one step of `stage`; its output is held to FP32
+/// attention over the stored context with every corrected key less its
+/// class's offset, and set beside FP32 attention over the context as stored.
+fn run_golden_bias(
+    scenarios: &[Scenario],
+    fmts: &[ArenaFmt],
+    cosine_tol: f32,
+    stage: Stage,
+    device: &Device,
+    stager: &PinnedStager,
+) -> Result<String> {
+    let mut out = format!(
+        "# decode_ab class bias ({}) — the biased kernel against FP32\n\n\
+         | scenario | format | vs FP32 biased cos | vs FP32 biased MAE | vs FP32 unbiased cos | gate |\n\
+         |---|---|---|---|---|---|\n",
+        stage.name()
+    );
+    let mut any_fail = false;
+    for sc in scenarios.iter().filter(|s| !s.segments.is_empty()) {
+        for &fmt in fmts {
+            eprint!("bias {:<24} {:<14} ... ", sc.name, fmt.label());
+            let cell = || -> candle::Result<(f32, f32, f32)> {
+                let mut fix = Fixture::build(sc, fmt, Rope::Identity, device, stager)?;
+                fix.attach_bias(device)?;
+                let stored: Vec<(Vec<f32>, Vec<f32>)> = (0..sc.num_slots)
+                    .map(|s| fix.stored_context(s))
+                    .collect::<candle::Result<_>>()?;
+                let out = match stage {
+                    Stage::Decode => fix.decode(device, stager)?.0,
+                    Stage::Prefill(n) => fix.prefill_step(n, device, stager)?.0,
+                };
+                let bias = fix.adapter().expect("attached");
+                let biased_ctx = |s: usize| {
+                    Ok(bias.biased_context(s, stored[s].clone(), sc.n_kv_head, sc.head_dim))
+                };
+                let plain_ctx = |s: usize| Ok(stored[s].clone());
+                let (biased, plain) = match stage {
+                    Stage::Decode => (
+                        fixture::golden_decode(sc, device, biased_ctx)?,
+                        fixture::golden_decode(sc, device, plain_ctx)?,
+                    ),
+                    Stage::Prefill(n) => (
+                        fixture::golden_prefill(sc, n, device, biased_ctx)?,
+                        fixture::golden_prefill(sc, n, device, plain_ctx)?,
+                    ),
+                };
+                let with = Metrics::compute(&biased, &out, sc.n_q_head, sc.head_dim)?;
+                let without = Metrics::compute(&plain, &out, sc.n_q_head, sc.head_dim)?;
+                Ok((with.cosine, with.mae, without.cosine))
+            };
+            match cell() {
+                Ok((cos, mae, plain)) => {
+                    let pass = cos >= cosine_tol;
+                    any_fail |= !pass;
+                    eprintln!(
+                        "{} biased_cos={cos:.6} mae={mae:.2e} unbiased_cos={plain:.6}",
+                        if pass { "pass" } else { "FAIL" }
+                    );
+                    let measures = format!("{cos:.6} | {mae:.2e} | {plain:.6}");
+                    out_row(&mut out, sc, fmt, &measures, pass);
+                }
+                Err(e) => {
+                    let msg = short_err(&e);
+                    eprintln!("skip ({msg})");
+                    out.push_str(&format!(
+                        "| {} | {} | skip: {msg} | | | |\n",
+                        sc.name,
+                        fmt.label()
+                    ));
+                    if is_context_fatal(&msg) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if any_fail {
+        eprintln!("note: one or more class-bias cells FAILED");
+    }
+    Ok(out)
+}
+
+/// One gate table row: the cell, its measures and its verdict.
+fn out_row(out: &mut String, sc: &Scenario, fmt: ArenaFmt, measures: &str, pass: bool) {
+    out.push_str(&format!(
+        "| {} | {} | {measures} | {} |\n",
+        sc.name,
+        fmt.label(),
+        if pass { "pass" } else { "FAIL" }
+    ));
+}
+
 /// The stage profile: per cell, build a real-RoPE fixture (the seal is timed
 /// inside the build), then time decode steps, then prefill steps — each walks
 /// the contexts forward, so the prefill reads the decoded tokens too.
@@ -677,7 +804,9 @@ fn run_profile(
             eprint!("profile {:<24} {:<14} ... ", sc.name, fmt.label());
             let run = || -> candle::Result<ProfileRow> {
                 let mut fix = Fixture::build(sc, fmt, Rope::Real, device, stager)?;
-                if it.adapter || it.adapter_empty {
+                if it.bias {
+                    fix.attach_bias(device)?;
+                } else if it.adapter || it.adapter_empty {
                     fix.attach_adapter(it.adapter_empty, device)?;
                 }
                 for _ in 0..it.warmup {

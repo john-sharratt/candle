@@ -200,7 +200,29 @@ inline void launch_paged_prefill_int8(
     // bound, so this cuts nothing it priced).
     const bool adapt = HEAD_DIM == 256 && ra_active(ad) && aw.w_x != nullptr && aw.rank >= 1
                        && aw.rank <= RA_RANK_MAX;
+    // The class bias (docs/kv_placed_unmask_theory.md §4) reads the class
+    // tables and its rows' biases, computed once here from the class K offsets
+    // into the carve the plan priced for them (`reading_adapter_bias_bytes`,
+    // a half per row and class): a launch they do not fit is refused, as the
+    // class core's is. The class core, where one is bound, is the other
+    // instantiation; the two are not combined.
+    const bool cbias = HEAD_DIM == 256 && !adapt && ra_active(ad) && aw.cls_k != nullptr;
     const int64_t total_rows = (int64_t)total_q * n_head;
+    __half* cbias_rows = nullptr;
+    if (cbias) {
+        const int64_t need = total_rows * RA_CBIAS_STRIDE * (int64_t)sizeof(__half);
+        if (ra_scratch == nullptr || ra_scratch_bytes < need) {
+            fprintf(stderr,
+                    "PAGED PREFILL INT8: the class bias's %lld rows need %lld bytes of "
+                    "scratch, the carve holds %lld\n",
+                    (long long)total_rows, (long long)need, (long long)ra_scratch_bytes);
+            abort();
+        }
+        cbias_rows = (__half*)ra_scratch;
+        ra_cbias_rows<QT, __half, HEAD_DIM>((const QT*)q_ptr, (const __nv_bfloat16*)aw.cls_k,
+                                            cbias_rows, total_rows, (int)n_head, (int)n_kv_head,
+                                            -softmax_scale, stream);
+    }
     if (adapt) {
         while (num_splits > 1 && ra_prefill_bytes(total_rows, num_splits, HEAD_DIM) > ra_scratch_bytes)
             --num_splits;
@@ -256,25 +278,31 @@ inline void launch_paged_prefill_int8(
             window.chunk_lo = k * chunk_positions;
             window.chunk_hi = (k + 1) * chunk_positions;
             window.tok_lo = blk_lo * block_m_tok;
-            auto attend = [&](auto staged_c, auto adapt_c) {
+            auto attend = [&](auto staged_c, auto adapt_c, auto bias_c) {
                 constexpr bool S = decltype(staged_c)::value;
                 constexpr bool A = decltype(adapt_c)::value;
-                paged_prefill_int8_kernel<QT, HEAD_DIM, S, A><<<grid, block, 0, stream>>>(
+                constexpr bool B = decltype(bias_c)::value;
+                paged_prefill_int8_kernel<QT, HEAD_DIM, S, A, B><<<grid, block, 0, stream>>>(
                     (const QT*)q_ptr, (const QT*)k_ptr, (const QT*)v_ptr,
                     headers_ptr, cu_seqlens_q, q_lens, kv_lens,
                     (QT*)o_ptr, (int)batch_size, (int)n_head, (int)n_kv_head,
                     softmax_scale, rungs, (int)rope_interleaved,
-                    num_splits, partials, sel, window, cut, ad);
+                    num_splits, partials, sel, window, cut, ad, cbias_rows);
             };
-            // The adapter's instantiation exists for HEAD_DIM 256 alone.
+            // The adapter's and the class bias's instantiations exist for
+            // HEAD_DIM 256 alone.
             auto attend_as = [&](auto staged_c) {
                 if constexpr (HEAD_DIM == 256) {
                     if (adapt) {
-                        attend(staged_c, std::true_type{});
+                        attend(staged_c, std::true_type{}, std::false_type{});
+                        return;
+                    }
+                    if (cbias) {
+                        attend(staged_c, std::false_type{}, std::true_type{});
                         return;
                     }
                 }
-                attend(staged_c, std::false_type{});
+                attend(staged_c, std::false_type{}, std::false_type{});
             };
             if (stage.buf != nullptr) {
                 launch_paged_prefill_kv_prestage<QT, HEAD_DIM>(

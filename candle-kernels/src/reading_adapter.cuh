@@ -74,11 +74,19 @@ struct AdapterSel {
 // The adapter's weights for one KV layer, BF16, per KV head back to back:
 // W_x [HEAD_DIM][HEAD_DIM] (input dim, output dim), A [rank][HEAD_DIM] and the
 // cores W_c [RA_CLASSES][rank][HEAD_DIM]. Null `w_x` is no adapter.
+//
+// `cls_k`: the class K offsets (docs/kv_placed_unmask_theory.md §4, Tier A),
+// BF16 [n_kv_head][RA_CLASSES][HEAD_DIM], each class's mean sealed-less-fresh
+// K displacement in the dims that never rotate (zero in the rotary pairs). A
+// stored key of class c reads as k − c_c; in the position-free dims that is a
+// score bias −q·c_c the same for every key of the class, which the decode
+// kernel adds to the column's score (`CBIAS`). Null is no class bias.
 struct AdapterWeights {
     const void* w_x;
     const void* a;
     const void* w_core;
     int rank;
+    const void* cls_k;
 };
 
 // Read by the launcher (host) and the kernels.

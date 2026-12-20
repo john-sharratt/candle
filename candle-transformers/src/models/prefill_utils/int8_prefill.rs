@@ -152,14 +152,20 @@ impl<'k> PagedPrefillInt8<'k> {
         // walks the chain (`WaveBuffer::ReadingAdapterScratch`): a row per
         // token and query head, its row-splits a split launch's most on this
         // device when that is more. Never zeroed, as `ra_prefill_carve` says.
-        let ra_scratch = match &self.adapter {
-            Some(_) => {
-                let rows = total_q * self.n_head;
+        // A class core keeps class sums; the class bias keeps its rows'
+        // biases, every one written ahead of the attention that reads it.
+        let rows = total_q * self.n_head;
+        let ra_bytes = match &self.adapter {
+            Some(a) if a.w_x != 0 => {
                 let split = prefill_split_rows(self.head_dim, dev.multiprocessor_count()?);
-                let bytes = reading_adapter_scratch_bytes(rows, rows.max(split), self.head_dim);
-                Some((KernelOutput::<u8>::new(dev, bytes, wave)?, bytes))
+                reading_adapter_scratch_bytes(rows, rows.max(split), self.head_dim)
             }
-            None => None,
+            Some(a) if a.cls_k != 0 => reading_adapter_bias_bytes(rows),
+            _ => 0,
+        };
+        let ra_scratch = match ra_bytes {
+            0 => None,
+            bytes => Some((KernelOutput::<u8>::new(dev, bytes, wave)?, bytes)),
         };
 
         // Compute q_dtype code from Q's actual dtype

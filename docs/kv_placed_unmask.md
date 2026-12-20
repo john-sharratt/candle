@@ -4,7 +4,9 @@
 WhiteWorld's RTX 3090 over zend's substrate opened read-only (`motherd/examples/reading_adapter`,
 held-out draws at seed 1). §3 says what they mean. §4 lists what is ruled out and why. §5 is the
 thought experiment, §6 the maths it leads to, §7 the tests that decide it, and §8 where the code
-is. It follows
+is. §9 (2026-12-21) is the class bias: K's class means fitted across draws, applied as a score
+bias inside the decode and prefill attention kernels, with its gates, held-out reads and cost.
+It follows
 `docs/kv_reading_adapter.md`, whose per-row class core this replaces as the direction of the work.
 `docs/kv_placed_unmask_theory.md` is the theory review of §5–§7: theorems with their assumptions,
 the corrected first-order formulas, the recurrent layers' exact cumulative form, error and kernel
@@ -169,8 +171,10 @@ All six draws within two points of these.
 
 ## 4. Ruled out
 
-- **A correction computed from the stored tensor alone** — the class core, any per-row map, a
-  per-section offset, a re-centring: §2.2, §2.4–§2.6.
+- **A per-row correction computed from the stored tensor alone** — the class core, any per-row
+  map, a re-centring: §2.2, §2.4–§2.6. What the stored tensor does support is a correction
+  shared by a class of rows, fitted across draws (§9): it recovers most of the reads that fail,
+  without the per-row part.
 - **Resealing behind another prefix.** The seal prefixes are deliberate: without a prefix in
   front the model read even worse, and today's seals are the most coherent base without
   adjustment. A fix acts at read time on top of them.
@@ -300,8 +304,7 @@ For `λ_j` and `m_j` at each lower layer:
 3. **What a token carries.** Whether a first-head or low-rank query, and a stored LSE, are
    enough: a sweep of (1).
 4. **V on its own.** Fresh K in the flat dims with V sealed: whether V's per-row part breaks the
-   read once K is right (built as `k_flat_fresh_v_sealed`, with the rank arms
-   `k_r{0,4,16}_v_fresh`, not yet run).
+   read once K is right. Run on 2026-12-20 (§9.1): 4 of 5 failing draws read.
 
 ## 8. Where the code is
 
@@ -310,6 +313,151 @@ For `λ_j` and `m_j` at each lower layer:
 | Q read from a capture's R16 chunks | `candle-nn/src/kv_cache/chunked/backing/queries.rs`, `ConversationEngine::read_capture_queries` |
 | the model's rotary pairs and base | `ModelCoreProperties::rope_theta`, `ConversationEngine::rotary` |
 | the attention-space measure | `candle-conversation/src/reading_adapter/attention/` (`query`, `arms`, `geometry`, `rank`) |
-| K/V altered per section and decoded | `candle-conversation/src/reading_adapter/offset.rs` |
-| the runs | `motherd/examples/reading_adapter`: `--attention`, `--offset`, `--offset-draws` |
-| the data | `D:\reading_adapter\attn1`, `attn2`, `offset2`, `offset3`, `rank1` on WhiteWorld |
+| K/V altered per section and decoded | `candle-conversation/src/reading_adapter/offset.rs` (`Fix`, `Layers`) |
+| class offsets fitted and applied on the host | `reading_adapter/attention/class_offset.rs`, `reading_adapter/class_correct.rs` |
+| the class bias in the kernels | `candle-kernels/src/paged-decode/int8_decode_tile_kernel/fused_kernel.cuh`, `paged-prefill/paged_prefill_int8_kernel/prefill_kernel.cuh` (`CBIAS`), `reading_adapter.cuh` (`AdapterWeights::cls_k`) |
+| the class offsets in the model | `candle-transformers/src/models/reading_adapter/{offsets,offsets_host,wave}.rs`, `qwen4exp/wave/reading.rs` |
+| the runs | `motherd/examples/reading_adapter`: `--attention`, `--attention-fit`, `--offset`, `--offset-draws`, `--offset-fit`, `--bias-verify` |
+| the kernels' gates and timing | `candle-examples/examples/decode_ab`: `compare-bias` (with `--prefill-tokens`), `profile --bias` |
+| the data | `D:\reading_adapter\attn1`, `attn2`, `offset2`, `offset3`, `rank1`, `night1`–`night3`, `bench` on WhiteWorld |
+
+## 9. The class bias
+
+### 9.1 What a correction has to reach
+
+The five draws the patching run reads sealed and misses or doubts (§2.5: 2, 4, 6, 9, 10),
+decoded fresh over the sealed K/V with the corrected sections altered on the host:
+
+| Arm | Reads the file |
+|---|---:|
+| fresh K in the flat dims, V **sealed** | 4 / 5 |
+| a section's own rank-32 flat K correction (oracle coefficients), V fresh | 5 / 5 |
+| fresh K and V at KV layer 0 only | 4 / 5 |
+| fresh K and V at KV layers 1 and above | 5 / 5 |
+
+K is the lever: with K right, V's per-row part breaks one read of five. A rank-32 correction is
+enough for every one. And the failing reads are fragile — one layer's repair flips most of them
+— which is what lets a partial correction work.
+
+### 9.2 A class's mean, fitted on other draws
+
+The class core's classes (ordinal band × offset band × member, 30) each take the mean K
+displacement in the flat dims and the mean V displacement over the corrected rows of draws
+apart from the ones read (`attention/class_offset.rs`). Read less their classes' means — no
+fresh row, nothing per section — the five failing draws, against the sealed K/V transplanted
+(the patching run's `sealed_kv`), fitted on 8 other draws:
+
+| Draw | sealed K/V | class means of K and V |
+|---|---|---|
+| 2 `style.css` | "the contents of this file aren't displayed" | misses |
+| 4 `probe.rs` | "this file isn't included in the knowledge base" | "contains a substantial portion of this file" |
+| 6 `ground_lens.rs` | reads it | reads it |
+| 9 `remote_fs_session.rs` | "this file isn't included" | "there's a file called … but the parts shown are small fragments" |
+| 10 `drafts/tests.rs` | lists other files | "contains a file called … split into multiple parts" |
+
+One of five read sealed; four of five find the file with the class means (two read it, two find
+it in parts).
+
+### 9.3 In the kernels
+
+A class's mean K displacement lies in the flat dims, which never rotate: a stored key of class
+`c` read as `k − c_c` scores `q·k − q·c_c`, the same bias for every key of the class. So the
+kernels bias the score, not the key (`CBIAS`, beside the class core's `ADAPT`):
+
+- each launch computes its rows' biases `−(q·c_c)·scale` for every class once, ahead of the
+  attention, from the unrotated query (the offsets are zero in the rotary pairs, so the rotation
+  leaves the dot alone): a warp-reduced dot per row and class (`reading_adapter_cbias.cuh`) —
+  float in log2 units for decode, into a `grow_scratch` pool of 124 B a row as the split-KV
+  partials are; half for prefill, into the carve the plan prices (`reading_adapter_bias_bytes`,
+  62 B a row). A block stages its rows' 31 values into shared memory with its Q (half in the
+  prefill kernel, whose float table would pass the 48 KB of static shared memory). Computed in
+  each block's prologue instead, every KV split and key window reread the head's 30 offsets
+  (15 KB) for the same rows;
+- each column's class is read from the slot's class table where its group is committed, as the
+  class core reads it;
+- at QK, each live column's score takes its row's bias for its class, before the mask and the
+  softmax; nothing else in the loop changes.
+
+It keeps **no class sums and no per-split state**: the class-sum pool that had the class core
+unbound from production (`docs/kv_reading_adapter.md` §8), up to ~3 GB a launch, has no
+counterpart; its scratch is 31 values a row. A launch with no class offsets runs the base
+instantiation, bit for bit. The V means are not applied in the kernels: on held-out draws
+they cost reads (§9.6).
+
+### 9.4 Correctness
+
+`decode_ab compare-bias` against FP32 attention over the stored context with every corrected
+key less its class's offset (seeded offsets in the flat dims), RTX 3090, Qwen4's shape:
+
+| Stage | scenarios × formats | vs FP32 biased (cos) | vs FP32 unbiased (cos) |
+|---|---|---:|---:|
+| decode | 3 × 4 (bf16, q8_0, q4_0, q4_ks), and 3 × 11 at smaller offsets | 0.999986–0.999988 | 0.99478–0.99542 |
+| prefill, 64 tokens | 2 × 3 (bf16, q8_0, q4_0) | 0.999985–0.999987 | 0.99391–0.99522 |
+
+Every cell passes; the kernel follows the biased reference, not the plain one. The base
+kernels and the class core are unchanged: `compare` 242 of 242 and `compare-prefill` 242 of
+242 (the full default sweeps), `compare-adapter` 4 of 4 (correction cosine 0.99996, relative
+error 9e-3, as before).
+
+### 9.5 In the model
+
+The class offsets are a buffer of the load on the held ground, one per engine instance, over
+every KV layer including the draft head's (`OffsetsBuffer`, 337,920 B on Qwen4), zero and bound
+to no launch until fitted offsets are loaded (`install_reading_offsets`, through the model, the
+scheduler and the engine as the class core's install goes). Every wave's decode and prefill
+groups and every draft walk then bind them with their sequences' class tables
+(`WaveAdapter`); the plan prices the class tables and the prefill's row biases
+(`ReadingAdapterWidths::class_sums` false), and the prefill launcher carves a class core's
+class sums or the class bias's row biases.
+
+### 9.6 Held out
+
+Sixteen draws (seed 7), the offsets fitted on twelve others, the first 64 tokens of each read.
+
+**Host-applied, the corrected sections over the trial's sealed K/V** (`--offset-fit 12`, the
+`offset` arms; `D:\reading_adapter\night3`), judged on whether the read finds the file and reads
+it from the knowledge base:
+
+| Arm | Reads |
+|---|---:|
+| sealed | 14 / 16 (2 misses, 14 reaches for `file_read`) |
+| class means of K | **15 / 16** (2 misses) |
+| class means of K and V | 13 / 16 (2 misses; 7 confuses the path; 3 and 14 doubt it) |
+
+K's class means read draw 14 and break none. Adding V's breaks one and doubts two, so the kernels
+take K's alone.
+
+**Through the production kernels**, every placed section of the slot sealed and read through
+the class bias (`--bias-verify 16 --offset-fit 12`; `D:\reading_adapter\night4`). Production's
+sealed read is weaker than the trial's: most draws second-guess the file's path ("But wait — the
+knowledge base shows the file at …? Actually …") before answering. Counting a read that takes
+the file from the knowledge base without doubting its path:
+
+| Arm | Clean reads |
+|---|---:|
+| sealed | 6 / 16 (0, 3, 5, 8, 12, 15) |
+| class bias | 8 / 16 (0, 1, 3, 5, 6, 8, 12, 15) |
+
+The bias reads 1 and 6 cleanly where sealed doubts. It doubts 7 and 13, where sealed doubts and
+then settles. Draw 2 misses on every arm, as it does in the trial. The gain is real but smaller
+than the trial's. The trial corrects the sections it fits on; production classes every placed
+section, including ones whose displacement the trial's fit never saw.
+
+### 9.7 Cost
+
+`decode_ab profile`, RTX 3090, q4_0 arenas, 100 decode and 10 prefill iterations of 64 tokens,
+two interleaved rounds each (`D:\reading_adapter\bench`):
+
+| Scenario | before | after, no offsets | after, class bias |
+|---|---:|---:|---:|
+| q4_b1_kb40 decode | 785.0, 787.8 µs | 783.6, 785.6 µs | 800.0, 812.7 µs |
+| q4_b8_kb40 decode | 5,747, 5,732 µs | 5,734, 5,745 µs | 5,818, 5,818 µs |
+| q4_b8_ctx8k decode | 1,213.6, 1,213.4 µs | 1,212.4, 1,214.9 µs | — |
+| q4_b1_kb40 prefill | 8.10, 8.20 ms | 8.07, 7.97 ms | 8.50, 8.25 ms |
+| q4_b8_kb40 prefill | 70.4, 70.2 ms | 70.2, 71.1 ms | 71.8, 72.4 ms |
+
+With no offsets installed the kernels time as they did. Turned on, the bias costs 2–3.5% of a
+batch-1 decode, 1.3% at batch 8, and 2–3% of a prefill: the per-score add and the column
+classes the inner loop reads. Computing the row biases per block instead of once a launch was
+within a point of this, so the dot products are not where the cost is. (`ctx8k` places no
+sections, so it has no biased arm.)

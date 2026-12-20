@@ -25,7 +25,10 @@ use crate::rope::RopeRungsFfi;
 /// One KV layer's reading-adapter weights as the kernels read them
 /// (`AdapterWeights` in `reading_adapter.cuh`): BF16, per KV head back to
 /// back, `w_x` `[head_dim][head_dim]`, `a` `[rank][head_dim]` and `w_core`
-/// `[classes][rank][head_dim]`. A null `w_x` is no adapter.
+/// `[classes][rank][head_dim]`. A null `w_x` is no adapter. `cls_k`, the
+/// class K offsets `[n_kv_head][classes][head_dim]` the decode kernel biases
+/// a corrected key's score by (`docs/kv_placed_unmask_theory.md` §4); null is
+/// none.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct AdapterWeightsFfi {
@@ -33,6 +36,7 @@ pub struct AdapterWeightsFfi {
     pub a: *const c_void,
     pub w_core: *const c_void,
     pub rank: i32,
+    pub cls_k: *const c_void,
 }
 
 impl AdapterWeightsFfi {
@@ -42,6 +46,7 @@ impl AdapterWeightsFfi {
         a: core::ptr::null(),
         w_core: core::ptr::null(),
         rank: 0,
+        cls_k: core::ptr::null(),
     };
 }
 

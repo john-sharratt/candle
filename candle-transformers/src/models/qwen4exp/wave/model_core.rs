@@ -72,6 +72,9 @@ impl Qwen4ExpBatched {
         // The reading adapter's buffer, a fixed buffer of the load: the identity
         // until a fitted adapter is loaded into it.
         let reading_weights = Self::reading_buffer(&model.cfg, &model.device)?;
+        // The class offsets, a fixed buffer of the load too: zero, and bound to
+        // no launch, until fitted offsets are loaded into it.
+        let reading_offsets = Self::offsets_buffer(&model.cfg, &model.device)?;
         // The card's total VRAM picks its place between the swept cards, read
         // once: a context bind per step would cost the decode loop.
         let (_, total) = model.device.mem_get_info()?;
@@ -104,6 +107,7 @@ impl Qwen4ExpBatched {
             hits: RwLock::new(HashMap::new()),
             hit_table: Mutex::new(None),
             reading_weights,
+            reading_offsets,
             reading_tables: ClassTables::default(),
         };
         built.hit_kv = built.sampled_kv(&HitPercentiles::standard());

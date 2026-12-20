@@ -154,6 +154,7 @@ impl SchedulerRequest {
             | Self::ReadCaptureValues { .. }
             | Self::ReadCaptureQueries { .. }
             | Self::InstallReadingAdapter { .. }
+            | Self::InstallReadingOffsets { .. }
             | Self::Wake
             | Self::Settle { .. }
             | Self::Shutdown => Vec::new(),
@@ -205,6 +206,7 @@ impl SchedulerRequest {
             | Self::ReadCaptureValues { .. }
             | Self::ReadCaptureQueries { .. }
             | Self::InstallReadingAdapter { .. }
+            | Self::InstallReadingOffsets { .. }
             | Self::SealNatively { .. }
             | Self::QuantizeSpans { .. }
             | Self::ProbeWideSigs { .. }

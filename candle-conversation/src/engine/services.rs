@@ -16,7 +16,7 @@ use crate::scheduler::exported_state::SharedState;
 use crate::{
     CaptureQueries, CaptureValues, ChunkWrite, KvSide, SlotLayout, SpanQuant, TransplantFrom,
 };
-use candle_transformers::models::reading_adapter::AdapterHost;
+use candle_transformers::models::reading_adapter::{AdapterHost, OffsetsHost};
 
 /// Live progress of the startup substrate reload (redo-log replay), shared
 /// between the scheduler thread (writer) and the daemon's load-state machine
@@ -513,6 +513,22 @@ impl ConversationEngine {
             .scheduler_tx
             .send(SchedulerRequest::InstallReadingAdapter {
                 adapter: adapter.map(Box::new),
+                response_tx: tx,
+            })
+            .map_err(|_| ConversationError::SchedulerGone)?;
+        rx.recv().map_err(|_| ConversationError::SchedulerGone)?
+    }
+
+    /// Install `offsets` as the model's class offsets, or with `None` remove
+    /// them (`docs/kv_placed_unmask_theory.md` §4). Answered once the
+    /// scheduler has handed them to the model: every wave after it biases the
+    /// placed sections it reads by their classes' offsets.
+    pub fn install_reading_offsets(&self, offsets: Option<OffsetsHost>) -> crate::Result<()> {
+        let (tx, rx) = flume::bounded(1);
+        self.core
+            .scheduler_tx
+            .send(SchedulerRequest::InstallReadingOffsets {
+                offsets: offsets.map(Box::new),
                 response_tx: tx,
             })
             .map_err(|_| ConversationError::SchedulerGone)?;

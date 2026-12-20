@@ -89,6 +89,10 @@ pub struct AdapterLaunch {
     pub a: u64,
     pub w_core: u64,
     pub rank: usize,
+    /// The class K offsets, BF16 `[n_kv_head, CLASSES, d]`, a corrected key's
+    /// score biased by its class's (`docs/kv_placed_unmask_theory.md` §4); 0
+    /// for none.
+    pub cls_k: u64,
 }
 
 /// The kernel arguments of `adapter`: the class tables' array and the
@@ -103,6 +107,7 @@ pub(super) fn adapter_args(adapter: Option<&AdapterLaunch>) -> (*const u64, Adap
                 a: a.a as *const core::ffi::c_void,
                 w_core: a.w_core as *const core::ffi::c_void,
                 rank: a.rank as i32,
+                cls_k: a.cls_k as *const core::ffi::c_void,
             },
         ),
         None => (core::ptr::null(), AdapterWeightsFfi::NONE),

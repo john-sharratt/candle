@@ -66,6 +66,8 @@ pub mod stored;
 
 /// The adapter as a model is handed it ([`StoredAdapter::host`]).
 pub use candle_transformers::models::reading_adapter::AdapterHost;
+/// The class offsets as a model is handed them (`attention::ClassOffsets::host`).
+pub use candle_transformers::models::reading_adapter::OffsetsHost;
 pub use draw::Draw;
 pub use fitting::{Fitting, Report};
 pub use pair::ReadingPair;

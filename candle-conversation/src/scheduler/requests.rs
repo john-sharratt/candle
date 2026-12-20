@@ -12,7 +12,7 @@
 
 use super::*;
 use candle_nn::kv_cache::{ChunkWrite, KvSide};
-use candle_transformers::models::reading_adapter::AdapterHost;
+use candle_transformers::models::reading_adapter::{AdapterHost, OffsetsHost};
 
 // ————————————————————————————————————————————————————————————————————————————
 // Scheduler request types (sent from caller threads)
@@ -501,6 +501,14 @@ pub(crate) enum SchedulerRequest {
         response_tx: Sender<Result<(), ConversationError>>,
     },
 
+    /// Install `offsets` as the model's class offsets, or with `None` remove
+    /// them (`docs/kv_placed_unmask_theory.md` §4): the waves after it bias
+    /// the placed sections they read by their classes' offsets.
+    InstallReadingOffsets {
+        offsets: Option<Box<OffsetsHost>>,
+        response_tx: Sender<Result<(), ConversationError>>,
+    },
+
     /// Leave `sequence_id`'s blocks native in the gap from here on, so the only
     /// quantization its K/V takes is a [`Self::QuantizeSpans`] asked for.
     SealNatively {
@@ -918,6 +926,7 @@ impl SchedulerRequest {
             Self::ReadCaptureValues { .. } => "req:read_capture_values",
             Self::ReadCaptureQueries { .. } => "req:read_capture_queries",
             Self::InstallReadingAdapter { .. } => "req:install_reading_adapter",
+            Self::InstallReadingOffsets { .. } => "req:install_reading_offsets",
             Self::SealNatively { .. } => "req:seal_natively",
             Self::QuantizeSpans { .. } => "req:quantize_spans",
             Self::SeedRecurrentFromLineage { .. } => "req:seed_recurrent_from_lineage",

@@ -72,7 +72,7 @@ pub fn class_writes(
     Ok(writes)
 }
 
-/// A fork of the sealed capture with its corrected sections' K and V read
+/// A fork of the sealed capture with its corrected sections' `sides` read
 /// less their classes' fitted means at every KV layer `matched` spans: the
 /// fork's id and the writes refused.
 pub fn class_capture(
@@ -80,6 +80,7 @@ pub fn class_capture(
     sealed: u64,
     matched: &Matched,
     offsets: &ClassOffsets,
+    sides: &[KvSide],
 ) -> anyhow::Result<(u64, usize)> {
     let (pairs, theta) = engine
         .rotary()
@@ -91,7 +92,7 @@ pub fn class_capture(
     let out = (|| -> anyhow::Result<()> {
         for layer in 0..matched.layers {
             let mut writes = Vec::new();
-            for side in [KvSide::K, KvSide::V] {
+            for &side in sides {
                 let read = engine
                     .read_capture_values(sealed, layer, side)
                     .map_err(|e| anyhow::anyhow!("reading layer {layer}'s {side:?}: {e}"))?;

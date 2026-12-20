@@ -54,6 +54,7 @@
 #include "../reading_adapter.cuh"
 #include "../reading_adapter_correct.cuh"
 #include "../reading_adapter_pool.cuh"
+#include "../reading_adapter_cbias.cuh"
 // Wide-head (HEAD_DIM 256) decode on the INT8 tensor cores: one slice per
 // tile, the group's query heads as the MMA's M rows.
 #include "int8_decode_tile_kernel.cuh"

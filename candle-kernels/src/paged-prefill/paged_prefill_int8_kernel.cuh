@@ -120,6 +120,7 @@
 #include "../reading_adapter.cuh"
 #include "../reading_adapter_correct.cuh"
 #include "../reading_adapter_pool.cuh"
+#include "../reading_adapter_cbias.cuh"
 #include "../reading_adapter_rows.cuh"
 #include <type_traits>
 

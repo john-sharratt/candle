@@ -29,7 +29,7 @@
 // other runs' columns of P masked. The launch's correction pass reads the
 // sums after the attention. A launch without an adapter runs the
 // instantiation without it, whose code is the base kernel's.
-template <typename QT, int HEAD_DIM, bool PRESTAGED, bool ADAPT>
+template <typename QT, int HEAD_DIM, bool PRESTAGED, bool ADAPT, bool CBIAS>
 __global__ void __launch_bounds__(I8_THREADS, i8_min_blocks(HEAD_DIM))
 paged_prefill_int8_kernel(
     const QT* __restrict__ q,          // [total_q, n_head, HD] packed, unrotated
@@ -58,8 +58,12 @@ paged_prefill_int8_kernel(
     QsaSel sel,
     const PrefillKvStage stage,
     const PrefillCut cut,
-    AdapterSel ad                       // ADAPT only: the class tables and the class sums
+    AdapterSel ad,                      // ADAPT, CBIAS: the class tables (and ADAPT's class sums)
+    const __half* __restrict__ cbias_rows   // CBIAS only: [token·n_head + head][RA_CLASSES + 1] score biases
 ) {
+    // The columns' classes are read by the class core (ADAPT) and the class
+    // bias (CBIAS, docs/kv_placed_unmask_theory.md §4) alike.
+    constexpr bool CLS = ADAPT || CBIAS;
     static_assert(HEAD_DIM % 64 == 0 && HEAD_DIM >= 64 && HEAD_DIM <= 256,
                   "int8 prefill: HEAD_DIM must be a multiple of 64 in [64, 256]");
     constexpr int N_WIN = HEAD_DIM / 32;       // QK k-step windows (also dims/lane)
@@ -216,15 +220,21 @@ paged_prefill_int8_kernel(
     // where a class changes.
     // Double-buffered by tile, as the decode tile kernel's: tile n reads
     // buffer n & 1 and writes the other.
-    __shared__ __align__(4) uint8_t s_ccol[ADAPT ? I8_TILE_TOK : 4];
+    __shared__ __align__(4) uint8_t s_ccol[CLS ? I8_TILE_TOK : 4];
     __shared__ const uint8_t* s_ra_tbl;
     __shared__ uint32_t s_ra_len;
     __shared__ int s_ra_run[2];
     __shared__ uint32_t s_ra_present[2];
+    // CBIAS: each block row's score bias per class, natural-log units, class
+    // 0 (not corrected) zero — `−(q·c_class)·scale`, loaded as the row's Q is
+    // staged from the launch's row biases (`reading_adapter_cbias.cuh`). Half
+    // precision: a bias is a few logits, and the float table would put the
+    // block past the 48 KB of static shared memory.
+    __shared__ __half s_cbias[CBIAS ? I8_M_ROWS : 1][CBIAS ? RA_CLASSES + 1 : 1];
     // The sequence's class table and its length (every thread writes the
     // same values before any reads them) and a closed run state; a block
     // resuming a carry reads its own below.
-    if constexpr (ADAPT) {
+    if constexpr (CLS) {
         uint32_t len;
         s_ra_tbl = ra_table(ad, batch_idx, len);
         s_ra_len = len;
@@ -296,6 +306,14 @@ paged_prefill_int8_kernel(
         // At the position its own key is written at — past every hole the
         // slot leaves, as each key it reads is rotated at its own.
         i8_rope_row<N_WIN>(x, fresh_pos + tok, lane, rope_interleaved, rope.for_q());
+        if constexpr (CBIAS) {
+            // The row's bias for every class, computed once a launch
+            // (`ra_cbias_rows_kernel`); a row past the run biases nothing.
+            const __half* br =
+                cbias_rows + (live ? ((int64_t)(q_start + tok) * n_head + head) * RA_CBIAS_STRIDE : 0);
+            for (int c = lane; c < RA_CBIAS_STRIDE; c += 32)
+                s_cbias[r][c] = live ? br[c] : __float2half(0.f);
+        }
         #pragma unroll
         for (int w = 0; w < N_WIN; ++w) {
             float a = fabsf(x[w]);
@@ -672,10 +690,10 @@ paged_prefill_int8_kernel(
                 });
         }
         if (lane == 0) s_qpos[warp] = (my_q == QSA_WALK_END) ? DEAD_QPOS : my_q + my_to;
-        // ADAPT: the class of each of the warp's four columns — the sealed
-        // chunk row the position map resolves it to; a fresh token, a column
-        // past the sequence and a slot with no table are uncorrected.
-        if constexpr (ADAPT) {
+        // ADAPT, CBIAS: the class of each of the warp's four columns — the
+        // sealed chunk row the position map resolves it to; a fresh token, a
+        // column past the sequence and a slot with no table are uncorrected.
+        if constexpr (CLS) {
             if (lane < I8_COLS_PER_WARP) {
                 const int pos = pos0 + lane;
                 const uint8_t* tbl = s_ra_tbl;
@@ -810,7 +828,10 @@ paged_prefill_int8_kernel(
                 int row = i >> 1;
                 const int pos = s_qpos[j / I8_COLS_PER_WARP] + (j % I8_COLS_PER_WARP);
                 const bool ok = (pos < horizon[row]) && ((rmask[row] >> j) & 1u);
-                sc[s][i] = ok ? sc[s][i] * softmax_scale : -INFINITY;
+                float bias = 0.f;
+                if constexpr (CBIAS)
+                    bias = __half2float(s_cbias[row_of(row)][min((int)s_ccol[j], RA_CLASSES)]);
+                sc[s][i] = ok ? sc[s][i] * softmax_scale + bias : -INFINITY;
             }
         }
 

@@ -16,7 +16,7 @@
 // ============================================================================
 // The kernel
 // ============================================================================
-template <typename Q_T, typename T, int HEAD_DIM, bool ROPE_INTERLEAVED, bool ADAPT>
+template <typename Q_T, typename T, int HEAD_DIM, bool ROPE_INTERLEAVED, bool ADAPT, bool CBIAS>
 __global__ void __launch_bounds__(TILE_THREADS, TILE_MIN_BLOCKS)
 int8_decode_tile_kernel(
     const Q_T* __restrict__ q,                 // [slots, n_q_head, HD], unrotated
@@ -31,8 +31,12 @@ int8_decode_tile_kernel(
     float* __restrict__ partial_acc,           // [slot·n_q_head + qh][split][HD]
     float* __restrict__ partial_ml,            // [slot·n_q_head + qh][split][2]
     QsaSel sel,
-    AdapterSel ad                              // ADAPT only: the class tables and the class sums
+    AdapterSel ad,                             // ADAPT, CBIAS: the class tables (and ADAPT's class sums)
+    const float* __restrict__ cbias_rows       // CBIAS only: [slot·n_q_head + qh][RA_CLASSES + 1] score biases, log2 units
 ) {
+    // The columns' classes are read by the class core (ADAPT) and the class
+    // bias (CBIAS) alike; the run sums are the class core's alone.
+    constexpr bool CLS = ADAPT || CBIAS;
     static_assert(HEAD_DIM % 64 == 0 && HEAD_DIM >= 64 && HEAD_DIM <= 256,
                   "int8 tile decode: HEAD_DIM must be a multiple of 64 in [64, 256]");
     constexpr int N_WIN = HEAD_DIM / 32;        // QK k-step windows (also dims/lane)
@@ -143,8 +147,13 @@ int8_decode_tile_kernel(
     // tile in descriptor buffer b, written where a group's descriptor is
     // committed; and each row's running max after the tile's softmax
     // (log2 units), posted by warp 0 beside the rescale factor.
-    __shared__ __align__(4) uint8_t s_ccol[ADAPT ? 2 : 1][ADAPT ? TILE_TOK : 4];
+    __shared__ __align__(4) uint8_t s_ccol[CLS ? 2 : 1][CLS ? TILE_TOK : 4];
     __shared__ float s_mnow[ADAPT ? TILE_M_ROWS : 1];
+    // CBIAS: each row's score bias per class, log2 units, class 0 (not
+    // corrected) zero — `−(q·c_class)·scale·log2e`, computed in the prologue
+    // from the rotated query (the offsets are zero in the rotary pairs, so the
+    // rotation leaves the dot as the unrotated query's).
+    __shared__ float s_cbias[CBIAS ? TILE_M_ROWS : 1][CBIAS ? RA_CLASSES + 1 : 1];
     // ADAPT: the slot's class table (null: nothing corrected), and the run
     // state — the open run's class (0: an uncorrected run) and the classes
     // this split has summed. In shared memory, not registers: the loop carries
@@ -210,7 +219,7 @@ int8_decode_tile_kernel(
     // ADAPT: the slot's class table, a byte per slice, and its length. Every
     // thread writes the same values before any reads them, so no barrier
     // stands before their first reader (warp 7's prologue staging).
-    if constexpr (ADAPT) {
+    if constexpr (CLS) {
         uint32_t len;
         s_ra_tbl = ra_table(ad, slot_idx, len);
         s_ra_len = len;
@@ -533,7 +542,7 @@ int8_decode_tile_kernel(
     auto desc_of = [&](const GroupInfo& g, int side, int p, NextTile& nx) {
         nx.desc = g.desc; nx.rope0 = 0; nx.col0 = 0; nx.ptr = 0; nx.inv = 1.f; nx.fmt = 0;
         nx.cls = 0u;
-        if constexpr (ADAPT) {
+        if constexpr (CLS) {
             // The group's class: the slice's table byte and the quad's row
             // (corrected chunks are sealed from row 0). Only the item that
             // commits the group's descriptor carries it.
@@ -563,7 +572,7 @@ int8_decode_tile_kernel(
             s_tg[buf].rope0[gi] = nx.rope0;
             s_tg[buf].col0[gi] = (int8_t)nx.col0;
             if (gi == 0) s_tg[buf].n_groups = nx.ngroups;
-            if constexpr (ADAPT) {
+            if constexpr (CLS) {
                 // The group's columns take its class.
                 const uint32_t m = grp_mask(nx.desc);
                 #pragma unroll
@@ -806,6 +815,9 @@ int8_decode_tile_kernel(
                 #pragma unroll
                 for (int w = 0; w < N_WIN; ++w) s_q8[sw_off<HEAD_DIM>(r, lane + 32 * w)] = 0;
                 if (lane < N_WIN) s_q_scale[r][lane] = __float2half(0.f);
+                if constexpr (CBIAS) {
+                    for (int c = lane; c <= RA_CLASSES; c += WARP_SIZE) s_cbias[r][c] = 0.f;
+                }
                 continue;
             }
             float x[N_WIN];
@@ -813,6 +825,13 @@ int8_decode_tile_kernel(
             #pragma unroll
             for (int w = 0; w < N_WIN; ++w) x[w] = to_f32<Q_T>(qrow[lane + 32 * w]);
             i8_apply_rope<HEAD_DIM, N_WIN>(x, q_pos, lane, ROPE_INTERLEAVED ? 1 : 0, rope.for_q());
+            if constexpr (CBIAS) {
+                // The row's bias for every class, computed once a step for
+                // every split (`ra_cbias_rows_kernel`), in log2 units.
+                const float* br =
+                    cbias_rows + ((int64_t)slot_idx * n_q_head + first_q_head + r) * RA_CBIAS_STRIDE;
+                for (int c = lane; c < RA_CBIAS_STRIDE; c += WARP_SIZE) s_cbias[r][c] = br[c];
+            }
             #pragma unroll
             for (int w = 0; w < N_WIN; ++w) {
                 float a = fabsf(x[w]);
@@ -1264,9 +1283,22 @@ int8_decode_tile_kernel(
             const int c = ns * 8 + n0;
             const bool live0 = (mask >> c) & 1u;
             const bool live1 = (mask >> (c + 1)) & 1u;
+            // CBIAS: each column's class bias (0 for an uncorrected column).
+            // A column no group of this tile filled holds an earlier tile's
+            // byte, or none yet; it is masked below, and its index is held in
+            // range so the read stays inside the row's table.
+            int cls0 = 0, cls1 = 0;
+            if constexpr (CBIAS) {
+                cls0 = min((int)s_ccol[cur][c], RA_CLASSES);
+                cls1 = min((int)s_ccol[cur][c + 1], RA_CLASSES);
+            }
             #pragma unroll
             for (int row = 0; row < 2; ++row) {
                 const int r = g + row * 8;
+                if constexpr (CBIAS) {
+                    s[row][0] += s_cbias[r][cls0];
+                    s[row][1] += s_cbias[r][cls1];
+                }
                 s[row][0] = live0 ? s[row][0] : -INFINITY;
                 s[row][1] = live1 ? s[row][1] : -INFINITY;
                 float mt = fmaxf(s[row][0], s[row][1]);

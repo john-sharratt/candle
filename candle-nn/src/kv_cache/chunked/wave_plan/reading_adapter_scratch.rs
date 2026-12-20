@@ -45,16 +45,26 @@ pub fn reading_adapter_scratch_bytes(rows: usize, row_splits: usize, head_dim: u
     .sum()
 }
 
+/// The scratch of the class bias's row biases for a launch of `rows` rows
+/// (`candle-kernels/src/reading_adapter_cbias.cuh`): a half per row for the
+/// uncorrected class and each of the 30, one region.
+pub fn reading_adapter_bias_bytes(rows: usize) -> usize {
+    region(rows * (READING_ADAPTER_CLASSES + 1) * 2)
+}
+
 /// The scratch the plan prices for a prefill group of `prefill_rows` tokens
-/// under `geometry`: one row per token and query head, its row-splits the
-/// most a split launch of the device holds when that is more.
+/// under `geometry`: one row per token and query head. A class core's rows
+/// keep class sums, their row-splits the most a split launch of the device
+/// holds when that is more; the class bias's keep their biases alone.
 pub fn reading_adapter_prefill_bytes(geometry: &ModelGeometry, prefill_rows: usize) -> usize {
+    let rows = prefill_rows * geometry.n_head;
     match geometry.reading_adapter {
-        Some(ra) if prefill_rows > 0 => {
-            let rows = prefill_rows * geometry.n_head;
+        Some(_) if prefill_rows == 0 => 0,
+        Some(ra) if ra.class_sums => {
             reading_adapter_scratch_bytes(rows, rows.max(ra.split_rows), geometry.head_dim)
         }
-        _ => 0,
+        Some(_) => reading_adapter_bias_bytes(rows),
+        None => 0,
     }
 }
 
@@ -71,7 +81,10 @@ mod tests {
     fn an_installed_adapter_prices_its_buffers() {
         let plain = gated_partial_rotary();
         let g = ModelGeometry {
-            reading_adapter: Some(ReadingAdapterWidths { split_rows: 5248 }),
+            reading_adapter: Some(ReadingAdapterWidths {
+                split_rows: 5248,
+                class_sums: true,
+            }),
             ..plain
         };
         let w = WaveWidth::prefill(4, 1);
@@ -91,6 +104,20 @@ mod tests {
             WaveBuffer::ReadingAdapterScratch.bytes(&g, wide),
             reading_adapter_scratch_bytes(8192, 8192, 256)
         );
+        // The class bias keeps no class sums: 32 rows of 31 halves (1,984 B,
+        // to 2,048) and its tables.
+        let bias = ModelGeometry {
+            reading_adapter: Some(ReadingAdapterWidths {
+                split_rows: 0,
+                class_sums: false,
+            }),
+            ..plain
+        };
+        assert_eq!(WaveBuffer::ReadingAdapterScratch.bytes(&bias, w), 2048);
+        assert_eq!(
+            WaveBuffer::ReadingClassTables.bytes(&bias, w),
+            4 * 16 + BUMP_ALIGNMENT
+        );
     }
 
     /// **The regions, at their alignment, in the kernel's order**: one row of
@@ -105,6 +132,15 @@ mod tests {
             1024 + 30_720 + 3840 + 256 + 3840 + 256 + 256 + 256 + 256
         );
         assert_eq!(reading_adapter_scratch_bytes(1, 1, 256), 40_704);
+    }
+
+    /// **The class bias's rows are 62 bytes each, one region**: one row is
+    /// 62 B (to 256), 4,096 rows 253,952 B (already a multiple), none zero.
+    #[test]
+    fn the_class_bias_rows_are_a_half_per_class() {
+        assert_eq!(reading_adapter_bias_bytes(1), 256);
+        assert_eq!(reading_adapter_bias_bytes(4096), 253_952);
+        assert_eq!(reading_adapter_bias_bytes(0), 0);
     }
 
     /// **Rows and row-splits scale their own regions**: 4,096 rows over 4,096

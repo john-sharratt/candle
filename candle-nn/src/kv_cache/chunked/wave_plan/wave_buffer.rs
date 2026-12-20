@@ -131,10 +131,11 @@ pub enum WaveBuffer {
     PrefillKvStage,
     /// The prefill launch's reading-adapter scratch, on a stack with an
     /// adapter installed ([`ModelGeometry::reading_adapter`]): per row (a token
-    /// of the prefill group under one query head) a full-width sum per class
-    /// and the merge's projections, at most
+    /// of the prefill group under one query head) a class core's full-width
+    /// sum per class and the merge's projections, at most
     /// [`READING_ADAPTER_SPLIT_ROWS`] row-splits more for a split launch
-    /// ([`reading_adapter_scratch_bytes`]). One per attention layer, beside the
+    /// ([`reading_adapter_scratch_bytes`]), or the class bias's 31 biases
+    /// ([`reading_adapter_bias_bytes`]). One per attention layer, beside the
     /// stage.
     ReadingAdapterScratch,
     /// The attention context in its **packed** form.

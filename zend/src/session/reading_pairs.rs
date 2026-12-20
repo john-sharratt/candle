@@ -15,7 +15,7 @@ use candle_conversation::files::{FileRecord, FileUnit};
 use candle_conversation::members_frame_of;
 use candle_conversation::persistence::content_hash::ContentHash;
 use candle_conversation::reading_adapter::stored::FITTED_COLLECTION;
-use candle_conversation::reading_adapter::{AdapterHost, Draw, ReadingPair};
+use candle_conversation::reading_adapter::{AdapterHost, Draw, OffsetsHost, ReadingPair};
 
 use super::sealed_fresh::{
     seed_paths, Layout, Recurrent, Reseal, SealedFreshReq, SealedHalf, Source,
@@ -152,6 +152,17 @@ impl ZendSession {
             .load_full()
             .context("the model is not loaded")?;
         state.engine.install_reading_adapter(adapter)?;
+        Ok(())
+    }
+
+    /// Load `offsets` into the model's class offsets, or with `None` remove
+    /// them (`docs/kv_placed_unmask_theory.md` §4).
+    pub fn install_reading_offsets(&self, offsets: Option<OffsetsHost>) -> anyhow::Result<()> {
+        let state = self
+            .inference
+            .load_full()
+            .context("the model is not loaded")?;
+        state.engine.install_reading_offsets(offsets)?;
         Ok(())
     }
 

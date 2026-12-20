@@ -746,10 +746,11 @@ is priced for (`kernel_scratch.rs` prices the recent asks), so the ask fell thro
 ground to the driver until decode found no VRAM: draft walks, turns and calibration readings
 failed with "the split-KV partial pool could not be allocated" from 08:26Z on BlackWorld on
 2026-12-20, the adapter's pool failing under the split-KV pool's status. Qwen4's wave and
-draft walk therefore bind none (`qwen4exp/wave/layers.rs`, `qwen4exp/draft.rs`) and its plan
-prices no adapter buffers (`ModelGeometry::reading_adapter` `None`); the buffer, the class
-tables, the fitting and the install stand. A launch binds it again once decode's class sums
-have a bound a span can be priced for.
+draft walk therefore bind no class core; the buffer, the fitting and the install stand. What
+they bind instead, once class offsets are fitted, is the class bias
+(`docs/kv_placed_unmask.md` §9): the same class tables, a score bias per class, no class sums,
+31 values of scratch a row; its plan prices the class tables and the prefill's row biases
+(`ReadingAdapterWidths::class_sums` false).
 
 ## 9. Build order
 

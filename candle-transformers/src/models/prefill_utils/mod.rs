@@ -33,9 +33,9 @@ use {
     candle_kernels::paged_glue::{run_paged_glue_bf16, run_paged_glue_fp16},
     candle_kernels::paged_prefill::*,
     candle_nn::kv_cache::{
-        prefill_kv_stage_bytes, prefill_kv_stage_positions, reading_adapter_scratch_bytes,
-        ArenaFormatTag, ChunkedKvBacking, PrefillKvStageLayout, PrefillLaunchBounds,
-        BUMP_ALIGNMENT, PREFILL_KV_STAGE_MIN_Q_LEN,
+        prefill_kv_stage_bytes, prefill_kv_stage_positions, reading_adapter_bias_bytes,
+        reading_adapter_scratch_bytes, ArenaFormatTag, ChunkedKvBacking, PrefillKvStageLayout,
+        PrefillLaunchBounds, BUMP_ALIGNMENT, PREFILL_KV_STAGE_MIN_Q_LEN,
     },
     core::ffi::c_void,
     half::{bf16, f16},

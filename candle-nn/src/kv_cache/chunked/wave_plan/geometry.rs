@@ -170,10 +170,11 @@ pub struct ModelGeometry {
     /// [`HyperWidths::draft_head`] instead.
     pub mtp_head: bool,
     /// The installed **reading adapter**'s widths (`docs/kv_reading_adapter.md`
-    /// §3.3), `None` with none installed: every prefill launch then carves its
-    /// class sums ([`WaveBuffer::ReadingAdapterScratch`]) and every forward its
-    /// class tables ([`WaveBuffer::ReadingClassTables`]). Installing or removing
-    /// one changes the geometry, so the plan prices the waves after it.
+    /// §3.3), `None` with none installed: every forward then carves its class
+    /// tables ([`WaveBuffer::ReadingClassTables`]) and, where the adapter keeps
+    /// class sums, every prefill launch its scratch
+    /// ([`WaveBuffer::ReadingAdapterScratch`]). Installing or removing one
+    /// changes the geometry, so the plan prices the waves after it.
     pub reading_adapter: Option<ReadingAdapterWidths>,
 }
 

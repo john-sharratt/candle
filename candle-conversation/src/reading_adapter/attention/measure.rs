@@ -248,6 +248,11 @@ pub fn measure_pair(
         }
         out.queries.push(layer_tally);
 
+        // A fitting pair adds its displacements and is not measured.
+        if matches!(offsets, Offsets::Fit(_)) {
+            out.rows.push(Tally::default());
+            continue;
+        }
         let mut rows_tally = row_geometry(&rotary, &kf_u, &ks_u, &vf_u, &vs_u, &sections);
 
         // How many directions each section's displacement spans: K in the

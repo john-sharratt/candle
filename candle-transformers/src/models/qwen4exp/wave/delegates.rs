@@ -77,9 +77,9 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
             }),
             // The multi-stream head is the one `HyperWidths` states.
             mtp_head: false,
-            // No wave binds the reading adapter (`layers.rs`), so none prices
-            // its prefill scratch or class tables.
-            reading_adapter: None,
+            // The class bias's class tables, every forward (`layers.rs`); it
+            // keeps no class sums, so no prefill scratch is priced.
+            reading_adapter: Some(self.reading_widths()),
         }
     }
 
@@ -952,6 +952,10 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
 
     fn install_reading_adapter(&self, adapter: Option<&AdapterHost>) -> Result<()> {
         Qwen4ExpBatched::install_reading_adapter(self, adapter)
+    }
+
+    fn install_reading_offsets(&self, offsets: Option<&OffsetsHost>) -> Result<()> {
+        Qwen4ExpBatched::install_reading_offsets(self, offsets)
     }
 
     fn set_reading_classes(&self, seq: usize, bytes: &[u8]) -> Result<()> {

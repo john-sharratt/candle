@@ -311,6 +311,18 @@ impl Fixture {
         Ok(())
     }
 
+    /// Every decode after this applies the class bias of the scenario's
+    /// sections ([`HarnessAdapter::build_bias`]), its class tables as long as
+    /// the slots' chunks, as [`Fixture::attach_adapter`] lays them.
+    pub fn attach_bias(&mut self, device: &Device) -> Result<()> {
+        let chunks = (0..self.scenario.num_slots)
+            .map(|s| self.backing.sequence_block_count(s).unwrap_or(0))
+            .max()
+            .unwrap_or(0);
+        self.adapter = Some(HarnessAdapter::build_bias(&self.scenario, chunks, device)?);
+        Ok(())
+    }
+
     /// The attached adapter.
     pub fn adapter(&self) -> Option<&HarnessAdapter> {
         self.adapter.as_ref()
