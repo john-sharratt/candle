@@ -24,6 +24,22 @@ pub const MIN_PATHS: usize = 5;
 /// The share of their paths in common that makes two lists one.
 pub const SAME_LIST: f64 = 0.6;
 
+/// Autonomous systems one operator announces its cloud from, each group led by
+/// the number its clients are compared under. Google's: on 2026-12-20 one
+/// sweeper walked from Google Cloud addresses on AS15169, AS19527, AS43515 and
+/// AS396982 within twenty minutes, one request fingerprint and a rotating
+/// agent, and each network opened actors of its own.
+pub const OPERATORS: &[&[u32]] = &[&[15169, 19527, 43515, 396982]];
+
+/// The network a client on autonomous system `asn` is compared on: its
+/// operator's lead number, or `asn` itself; 0 unknown.
+pub fn network(asn: u32) -> u32 {
+    OPERATORS
+        .iter()
+        .find(|group| group.contains(&asn))
+        .map_or(asn, |group| group[0])
+}
+
 /// `ip`'s block: its /24, or for IPv6 its /48.
 pub fn block_of(ip: IpAddr) -> String {
     match ip {
@@ -48,7 +64,7 @@ pub fn shape(ja4h: &str) -> &str {
 
 /// Why two attackers of `a` and `b` are one operator, by what they are.
 pub fn resembles(a: &Signature, b: &Signature) -> Option<&'static str> {
-    if a.asn == 0 || a.asn != b.asn {
+    if a.asn == 0 || network(a.asn) != network(b.asn) {
         return None;
     }
     if !a.block.is_empty() && a.block == b.block {
@@ -79,7 +95,11 @@ pub fn same_list(
     b_paths: &HashSet<String>,
 ) -> Option<f64> {
     // The cheap checks first: the overlap hashes every path of both lists.
-    if a.asn == 0 || a.asn != b.asn || a_paths.len() < MIN_PATHS || b_paths.len() < MIN_PATHS {
+    if a.asn == 0
+        || network(a.asn) != network(b.asn)
+        || a_paths.len() < MIN_PATHS
+        || b_paths.len() < MIN_PATHS
+    {
         return None;
     }
     let share = overlap(a_paths, b_paths);
@@ -177,6 +197,53 @@ mod tests {
             OLD,
         );
         assert_eq!(resembles(&older, &first), None, "another agent");
+    }
+
+    /// **One operator's autonomous systems are one network**: on 2026-12-20 a
+    /// sweeper on Google Cloud opened 34.4.31.135 on AS43515 at 19:43:21Z and
+    /// 35.214.30.83 on AS15169 at 19:44:43Z, one fingerprint and agent, and the
+    /// second became a new actor that took 64 tokens; 35.219.145.197 on AS43515
+    /// carried the print and agent the Kestrel actor's 34.34.247.212 opened
+    /// with on AS396982 that morning. Each is now one network with the others;
+    /// another operator's numbers, and an unknown one, still are not.
+    #[test]
+    fn one_operators_networks_are_one() {
+        const CHROME: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+            (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
+        const FIREFOX: &str =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:148.0) Gecko/20100101 Firefox/148.0";
+        const H18: &str = "ge20nr18enus_f3086f80a700_000000000000_000000000000";
+        const H15: &str = "ge20nr15enus_554abc72d4a6_000000000000_000000000000";
+        assert_eq!(network(15169), 15169);
+        assert_eq!(network(19527), 15169);
+        assert_eq!(network(43515), 15169);
+        assert_eq!(network(396982), 15169);
+        assert_eq!(network(8075), 8075);
+        assert_eq!(network(0), 0);
+        let youtube = sig("34.4.31.0/24", 43515, H18, CHROME);
+        let google = sig("35.214.30.0/24", 15169, H18, CHROME);
+        assert_eq!(
+            resembles(&google, &youtube),
+            Some("same network, request shape and agent")
+        );
+        let kestrel = sig("34.34.247.0/24", 396982, H15, FIREFOX);
+        let later = sig("35.219.145.0/24", 43515, H15, FIREFOX);
+        assert_eq!(
+            resembles(&later, &kestrel),
+            Some("same network, request shape and agent")
+        );
+        let azure = sig("35.214.30.0/24", 8075, H18, CHROME);
+        assert_eq!(resembles(&azure, &google), None, "another operator");
+        let set = |ps: &[&str]| ps.iter().map(|p| p.to_string()).collect::<HashSet<_>>();
+        let list = set(&[
+            "/.env",
+            "/lib/auth.js",
+            "/config.json",
+            "/id_rsa",
+            "/.env.save",
+        ]);
+        assert_eq!(same_list(&google, &list, &youtube, &list), Some(1.0));
+        assert_eq!(same_list(&azure, &list, &google, &list), None);
     }
 
     /// **One list walked from two addresses of one network is one operator**;

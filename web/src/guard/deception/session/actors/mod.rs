@@ -13,7 +13,8 @@
 //! most [`MOST_MEMBERS`] of them, each with at most [`PATHS_KEPT`] paths.
 //!
 //! **Cheap under the visits' lock.** Every comparison is between clients of
-//! one autonomous system ([`rules`]), so clients are indexed by it and a new
+//! one network — an autonomous system, or the several one operator announces
+//! ([`rules::network`]) — so clients are indexed by it and a new
 //! client is compared with its network's alone, not with all of them; the
 //! clients unseen for a day are forgotten by the minute's sweep ([`forget`]),
 //! not on every visit; and at the cap the longest unseen eighth goes at once,
@@ -29,7 +30,7 @@ use std::time::{Duration, Instant};
 use rand::Rng;
 
 use crate::guard::bans::Key;
-use rules::{resembles, same_list, Signature};
+use rules::{network, resembles, same_list, Signature};
 
 /// A client is forgotten this long after it was last seen.
 pub const REMEMBERED: Duration = Duration::from_secs(24 * 3_600);
@@ -59,8 +60,9 @@ pub struct Linked {
 #[derive(Default)]
 pub struct Actors {
     members: HashMap<Key, Member>,
-    /// The clients of each autonomous system: the only ones a client of it is
-    /// compared with. Unknown (0) is never indexed, as it is never compared.
+    /// The clients of each network — an autonomous system, or one operator's
+    /// ([`rules::network`]): the only ones a client of it is compared with.
+    /// Unknown (0) is never indexed, as it is never compared.
     by_asn: HashMap<u32, HashSet<Key>>,
     /// When each actor was first seen: a merge keeps the older.
     first: HashMap<String, Instant>,
@@ -89,11 +91,11 @@ impl Actors {
             .collect()
     }
 
-    /// The clients on autonomous system `asn` but `key`, with what is
-    /// remembered of each.
+    /// The clients on the network of autonomous system `asn` but `key`, with
+    /// what is remembered of each.
     fn neighbours(&self, asn: u32, key: Key) -> impl Iterator<Item = (Key, &Member)> {
         self.by_asn
-            .get(&asn)
+            .get(&network(asn))
             .into_iter()
             .flatten()
             .filter(move |k| **k != key)
@@ -102,15 +104,16 @@ impl Actors {
 
     fn index(&mut self, asn: u32, key: Key) {
         if asn != 0 {
-            self.by_asn.entry(asn).or_default().insert(key);
+            self.by_asn.entry(network(asn)).or_default().insert(key);
         }
     }
 
     fn unindex(&mut self, asn: u32, key: Key) {
-        if let Some(keys) = self.by_asn.get_mut(&asn) {
+        let net = network(asn);
+        if let Some(keys) = self.by_asn.get_mut(&net) {
             keys.remove(&key);
             if keys.is_empty() {
-                self.by_asn.remove(&asn);
+                self.by_asn.remove(&net);
             }
         }
     }
@@ -500,5 +503,41 @@ mod tests {
         assert!(third == one || third == other);
         assert_eq!(a.by_asn[&10].len(), 3);
         assert!(!a.by_asn.contains_key(&11));
+    }
+
+    /// **One operator's autonomous systems are indexed as one network**: on
+    /// 2026-12-20 the Google Cloud sweeper's 35.214.30.83 (AS15169) opened 82 s
+    /// after 34.4.31.135 (AS43515) on one fingerprint and agent, and now joins
+    /// its actor; a client moving between the operator's numbers stays in the
+    /// one index, and leaves it when forgotten.
+    #[test]
+    fn one_operators_networks_share_an_index() {
+        const CHROME: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 \
+            (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36";
+        const H18: &str = "ge20nr18enus_f3086f80a700_000000000000_000000000000";
+        let google = |block: &str, asn: u32| Signature {
+            block: block.into(),
+            asn,
+            ja4h: H18.into(),
+            agent: CHROME.into(),
+        };
+        let mut a = Actors::default();
+        let t = Instant::now();
+        let first = Key::V4(0x2204_1f87);
+        let next = Key::V4(0x23d6_1e53);
+        let (actor, _) = a.join(first, google("34.4.31.0/24", 43515), t);
+        let (joined, linked) = a.join(
+            next,
+            google("35.214.30.0/24", 15169),
+            t + Duration::from_secs(82),
+        );
+        assert_eq!(joined, actor);
+        assert_eq!(linked.unwrap().why, "same network, request shape and agent");
+        assert_eq!(a.by_asn.len(), 1);
+        assert_eq!(a.by_asn[&15169].len(), 2);
+        a.join(next, google("35.213.15.0/24", 19527), t + REMEMBERED);
+        assert_eq!(a.by_asn[&15169].len(), 2, "moved within the operator");
+        a.forget(t + REMEMBERED);
+        assert_eq!(a.by_asn[&15169].len(), 1, "the forgotten one left it");
     }
 }

@@ -433,6 +433,16 @@ A client joins an actor (`session::actors`):
 | it is on the same network with the same request shape (the first part of its `ja4h`) and user agent | — | when its visit opens |
 | it walked the same list as another attacker on its network: five paths or more each, 60 % shared | — | when its visit closes |
 
+A **network** is an autonomous system, or every one of an operator's
+autonomous systems its cloud is announced from (`rules::OPERATORS`): Google's
+AS15169, AS19527, AS43515 and AS396982 are one network. On 2026-12-20 one
+sweeper walked from Google Cloud addresses on all four within twenty minutes,
+on one request fingerprint and a small rotating set of agents; compared per
+autonomous system, fourteen of its addresses opened actors of their own and
+took a budget each (§4), 896 tokens, where one network joins nine of them at
+open — one carrying the print and agent the Kestrel actor had opened with on
+AS396982 that morning. An operator is added on such evidence alone.
+
 Every client compared is already caught attacking, so a block shared by two
 of them within a day is one operator, not two neighbours. The TLS print is not
 used: through Cloudflare it is Cloudflare's. Nor is the `ja4h`'s hash of the
