@@ -8,7 +8,6 @@
 //! of a token already held vote as it does. The turn's pages pack its kept
 //! tokens in order ([`KeepMask::rank`]), and a scan index reads only them.
 
-pub(super) mod admission;
 pub(super) mod card_naming;
 mod codebook;
 mod keep_mask;

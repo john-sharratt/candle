@@ -273,12 +273,10 @@ impl GalleryArena {
         turns: impl IntoIterator<Item = (StreamId, TurnSigs<'a>, u64, GroupSet, Keep)>,
     ) -> Vec<Result<()>> {
         let turns: Vec<(StreamId, TurnSigs<'a>, u64, GroupSet, Keep)> = turns.into_iter().collect();
-        // Each turn is uploaded on its own here, so every mask is prepared.
         if let Err(e) = self.prepare_keeps(
             turns
                 .iter()
                 .map(|&(sid, sigs, fp, _, keep)| (sid, sigs, fp, keep)),
-            false,
         ) {
             let why = e.to_string();
             return turns
@@ -313,15 +311,9 @@ impl GalleryArena {
     /// and the index build after them find theirs computed. A turn resident
     /// under a wider keep still needs its reader's mask: that is which of its
     /// tokens the reader scans.
-    ///
-    /// With `admitted` the reads admit their turns together
-    /// ([`Self::scan_ensure_all`]), which takes an uploaded turn's masks from
-    /// the records its upload reads; only the turns resident now are prepared
-    /// here, so no turn's records are read twice.
     pub(in super::super) fn prepare_keeps<'a>(
         &self,
         turns: impl IntoIterator<Item = (StreamId, TurnSigs<'a>, u64, Keep)>,
-        admitted: bool,
     ) -> Result<()> {
         let mut coded: Vec<(StreamId, TurnSigs<'a>, u64, Keep)> =
             turns.into_iter().filter(|t| t.3 != Keep::All).collect();
@@ -338,10 +330,6 @@ impl GalleryArena {
         let book = self
             .dedup
             .book_from(&corpus.into_iter().map(|t| t.1).collect::<Vec<_>>());
-        if admitted {
-            let res = self.residency.lock().unwrap_or_else(|e| e.into_inner());
-            coded.retain(|t| res.get(&t.0).is_some_and(|rt| rt.fingerprint == t.2));
-        }
         self.dedup.prepare(dev, &coded, &book)
     }
 
