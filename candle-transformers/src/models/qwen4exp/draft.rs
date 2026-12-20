@@ -71,7 +71,6 @@ use crate::models::latent_moe::scatter::{rows_scatter, RowRun};
 use crate::models::lazy_rope::LazyRope;
 use crate::models::prefill_utils::SharedPm;
 use crate::models::profile::gpu_span;
-use crate::models::reading_adapter::WaveAdapter;
 use crate::models::rope_schedule::FactoredRope;
 use crate::models::tensor_cat::TensorCat;
 use crate::models::wave_buffers::wave_empty_ticketed;
@@ -821,16 +820,6 @@ impl Qwen4ExpBatched {
 
         let index_rope = self.index_rope().clone();
 
-        // The head reads the placed sections through the reading adapter as
-        // its wave pass does: the walk's sequences' class tables, read from
-        // the head's layer of the buffer, since a step's launches name its
-        // group-relative layer 0. Built once for the walk, off any forward's
-        // span (the walk opens none), so it is an ordinary upload of 16 bytes
-        // a sequence. Its drafted positions lie past every table and read base.
-        let walk_adapter =
-            WaveAdapter::build(&self.reading_tables, seqs, &self.reading_weights, dev, None)?
-                .map(|a| a.from_layer(kv_layer));
-
         // The seeds, laid into the first carry buffer in one launch. Taken
         // under the index lock, which every walk holds for its whole length,
         // so no other walk can be writing the same pair. The staging
@@ -875,8 +864,7 @@ impl Qwen4ExpBatched {
                 &q_lens,
                 generation,
                 &pm,
-            )
-            .with_adapter(walk_adapter.as_ref());
+            );
             // Whichever carry buffer the previous step did not write.
             let out = if h.same_storage(&carry_a) {
                 &carry_b

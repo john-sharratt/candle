@@ -735,8 +735,21 @@ A prefill launch's class sums are a carve of the wave's span the plan prices
 (`WaveBuffer::ReadingAdapterScratch`, `reading_adapter_scratch_bytes`): a row per token and
 query head, its row-splits a split launch's most on the device
 (`prefill_utils::prefill_split_rows`), ~40 KB a row at head dim 256 — so a wave's width is
-chosen with the adapter's scratch in it. Decode's, bounded by the card's SMs rather than
-the wave, is taken as the split-KV partials are.
+chosen with the adapter's scratch in it. Decode's is taken as the split-KV partials are
+(`grow_scratch`).
+
+**No production launch binds the adapter.** Decode's class sums are not bounded by the
+card: a launch's row-splits are its rows times its splits, and under a QSA selection the
+split count comes from the selection's stride (up to 256), not from the SMs. At 48 slots ×
+32 heads and 64 splits that is ~3 GB of class sums a launch, more than any forward's span
+is priced for (`kernel_scratch.rs` prices the recent asks), so the ask fell through held
+ground to the driver until decode found no VRAM: draft walks, turns and calibration readings
+failed with "the split-KV partial pool could not be allocated" from 08:26Z on BlackWorld on
+2026-12-20, the adapter's pool failing under the split-KV pool's status. Qwen4's wave and
+draft walk therefore bind none (`qwen4exp/wave/layers.rs`, `qwen4exp/draft.rs`) and its plan
+prices no adapter buffers (`ModelGeometry::reading_adapter` `None`); the buffer, the class
+tables, the fitting and the install stand. A launch binds it again once decode's class sums
+have a bound a span can be priced for.
 
 ## 9. Build order
 

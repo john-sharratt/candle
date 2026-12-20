@@ -77,9 +77,9 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
             }),
             // The multi-stream head is the one `HyperWidths` states.
             mtp_head: false,
-            // The reading adapter's prefill scratch and class tables: its buffer
-            // is read by every wave, the identity until one is loaded.
-            reading_adapter: Some(self.reading_widths),
+            // No wave binds the reading adapter (`layers.rs`), so none prices
+            // its prefill scratch or class tables.
+            reading_adapter: None,
         }
     }
 

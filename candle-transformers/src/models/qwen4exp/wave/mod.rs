@@ -30,8 +30,8 @@ use candle_nn::kv_cache::{
     arena_regions, begin_forward, begin_wave, end_wave_transient, ffn_work_dtype,
     launch_scratch_reserve, plan_slot_moves, plan_wave_transient, region_stats, relocate_tensor,
     ArenaSlot, DeltaNetWidths, HyperWidths, KvCache, LayerPhase, ModelGeometry,
-    PrefillKvStageLayout, PrefillLaunchBounds, ReadingAdapterWidths, SharedExpertWidths,
-    SlotTenant, SpanRegion, WavePlan, WaveWidth, REGION_BYTES, WAVE_SPAN_BYTES,
+    PrefillKvStageLayout, PrefillLaunchBounds, SharedExpertWidths, SlotTenant, SpanRegion,
+    WavePlan, WaveWidth, REGION_BYTES, WAVE_SPAN_BYTES,
 };
 
 use super::kv_row::kv_factors_for;
@@ -100,7 +100,7 @@ use crate::models::qsa_selection::QsaSelection;
 use crate::models::quantized_matmul::QMatMul;
 use crate::models::qwen35::quantized_weights::SHARED_GATE_TILE;
 use crate::models::qwen35::spec::split_block_rows;
-use crate::models::reading_adapter::{AdapterBuffer, AdapterHost, ClassTables, WaveAdapter};
+use crate::models::reading_adapter::{AdapterBuffer, AdapterHost, ClassTables};
 use crate::models::residency_rows::residency_decode_rows;
 use crate::models::residual_rows::{CreepResidual, ResidualArena, ResidualIn};
 use crate::models::rope_schedule::{FactoredRope, RopeRungs, RopeSchedule, RungSelect};
@@ -280,10 +280,9 @@ pub struct Qwen4ExpBatched {
     /// layer of a wave ([`HitTable`]).
     hit_table: Mutex<HitTable>,
     /// The reading adapter's buffer (`docs/kv_reading_adapter.md` §3.3): the
-    /// identity until a fitted adapter is loaded into it, read by every wave.
+    /// identity until a fitted adapter is loaded into it. No wave's launch
+    /// binds it while its decode scratch is unbounded under a QSA selection.
     pub(super) reading_weights: Arc<AdapterBuffer>,
-    /// The widths its prefill scratch is priced at.
-    reading_widths: ReadingAdapterWidths,
     /// Each sequence's class table, as its placement declared it — copied to
     /// a view at its carve and dropped with the sequence.
     pub(super) reading_tables: ClassTables,

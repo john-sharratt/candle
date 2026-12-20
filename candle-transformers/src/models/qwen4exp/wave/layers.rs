@@ -302,24 +302,9 @@ impl Qwen4ExpBatched {
         });
         let dec_pm: std::cell::RefCell<Option<SharedPm>> = std::cell::RefCell::new(None);
         let pre_pm: std::cell::RefCell<Option<SharedPm>> = std::cell::RefCell::new(None);
-        // Each group's reading adapter: its sequences' class tables, in the
-        // group's order, under the model's adapter buffer — built once for the
-        // forward on its span (`WaveBuffer::ReadingClassTables`), none for a
-        // group no sequence of which has a table.
-        let dec_adapter = WaveAdapter::build(
-            &self.reading_tables,
-            &seq_ids[..n_decode],
-            &self.reading_weights,
-            dev,
-            fwd_ticket,
-        )?;
-        let pre_adapter = WaveAdapter::build(
-            &self.reading_tables,
-            &seq_ids[n_decode..],
-            &self.reading_weights,
-            dev,
-            fwd_ticket,
-        )?;
+        // No reading adapter is bound to the wave's launches: its decode
+        // scratch is unbounded under a QSA selection (`docs/kv_reading_adapter.md`
+        // §3.3), so the trunk reads base until that is.
         let dec_params = BatchedAttentionParams::new(
             &dec_rope,
             false,
@@ -328,8 +313,7 @@ impl Qwen4ExpBatched {
             dec_q,
             generation,
             &dec_pm,
-        )
-        .with_adapter(dec_adapter.as_ref());
+        );
         // The prefill group's image rows, by their row in the group: image ids
         // arrive in prompts, which are prefill rows, after the decode group.
         let image_rotation = match &images {
@@ -352,8 +336,7 @@ impl Qwen4ExpBatched {
             generation,
             &pre_pm,
         )
-        .with_image_rotation(image_rotation.as_ref())
-        .with_adapter(pre_adapter.as_ref());
+        .with_image_rotation(image_rotation.as_ref());
 
         // QSA: the indexer's rotation table and this wave's index caches.
         // Absolute positions per row, in the wave's packed order — decode
