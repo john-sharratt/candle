@@ -6,9 +6,11 @@
 //! residency lock: 177,647 turns took 4.4 s that way, with nothing resident
 //! after a restart (BlackWorld, 2026-11-19), and a conversation's first
 //! reprojection waited on it. Here the turns already resident are pinned under
-//! one lock; the misses are claimed and transposed off it, in parallel, from
-//! their stored words into one buffer per batch; and each batch is copied in
-//! its slots' contiguous runs and installed under one lock more.
+//! one lock; the misses are read a group at a time, each record once, their
+//! masks taken from what was read (`dedup::admission`), and claimed and
+//! transposed off the lock, in parallel, into one buffer per batch; and each
+//! batch is copied in its slots' contiguous runs and installed under one lock
+//! more.
 //!
 //! What an upload holds is decided exactly as one turn's upload decides it
 //! ([`Held::widened`]). A turn another thread changed between the plan and the
@@ -18,12 +20,14 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 
-use candle::Result;
+use candle::{Device, Result};
 use candle_nn::kv_cache::{claim_arena_slots, slot_stride, ArenaSlot, SlotTenant};
 use rayon::prelude::*;
 
 use crate::persistence::streams::StreamId;
 
+use super::dedup::admission::Admitting;
+use super::dedup::card_naming::BATCH_TOKENS;
 use super::dedup::{Keep, KeepMask};
 use super::groups::GroupSet;
 use super::holder::Holder;
@@ -54,13 +58,19 @@ struct Planned {
     held: Held,
 }
 
-/// A planned miss with its mask and its pages' place in the batch's buffer.
+/// A planned miss with its mask, its records as read, and its pages' place in
+/// the batch's buffer.
 struct Staged {
     at: usize,
     held: Held,
     mask: Arc<KeepMask>,
+    records: Vec<u8>,
     pages: usize,
 }
+
+/// Tokens of misses whose records one admission group reads at once — 64 MiB
+/// of records — before it names, masks and copies them.
+const GROUP_TOKENS: usize = BATCH_TOKENS;
 
 impl GalleryArena {
     /// Make every one of `wanted` resident and **pin** it for the duration of a
@@ -112,7 +122,10 @@ impl GalleryArena {
             .collect())
     }
 
-    /// Upload `misses` batch by batch, filling their places in `out`.
+    /// Upload `misses` group by group, filling their places in `out`. A
+    /// group's records are read once, in parallel, and serve both its masks —
+    /// its codes kept or named from them ([`Dedup::masks_of_records`]) — and
+    /// its pages; the group is then copied in batches of [`BATCH_WORDS`].
     fn admit_misses(
         &self,
         wanted: &[Wanted<'_>],
@@ -120,37 +133,63 @@ impl GalleryArena {
         book_id: Option<u64>,
         out: &mut [Option<Ensured>],
     ) -> Result<()> {
-        let book = self.dedup.book();
-        // Every miss's mask, in parallel: a keep by code reads the turn's
-        // words through the codebook, and most were computed already
-        // (`prepare_keeps`).
-        let masks: Vec<Arc<KeepMask>> = misses
-            .par_iter()
-            .map(|m| {
-                let w = &wanted[m.at];
-                self.dedup
-                    .mask(w.sid, w.fingerprint, w.sigs, m.held.keep, book.as_deref())
-            })
-            .collect();
-        let mut batch: Vec<Staged> = Vec::new();
-        let mut words = 0usize;
-        for (m, mask) in misses.iter().zip(masks) {
-            let pages = pages_for(mask.kept());
-            let turn_words = pages * self.stride_words(m.held.groups);
-            if !batch.is_empty() && words + turn_words > BATCH_WORDS {
-                self.admit_batch(wanted, std::mem::take(&mut batch), book_id, out)?;
-                words = 0;
+        let Device::Cuda(dev) = &self.device else {
+            candle::bail!("the gallery arena requires a CUDA device");
+        };
+        let mut at = 0;
+        while at < misses.len() {
+            let mut end = at;
+            let mut tokens = 0;
+            while end < misses.len()
+                && (end == at || tokens + wanted[misses[end].at].sigs.len() <= GROUP_TOKENS)
+            {
+                tokens += wanted[misses[end].at].sigs.len();
+                end += 1;
             }
-            words += turn_words;
-            batch.push(Staged {
-                at: m.at,
-                held: m.held,
-                mask,
-                pages,
-            });
-        }
-        if !batch.is_empty() {
-            self.admit_batch(wanted, batch, book_id, out)?;
+            let group = &misses[at..end];
+            at = end;
+            let records: Vec<Vec<u8>> = group
+                .par_iter()
+                .map(|m| wanted[m.at].sigs.record_bytes())
+                .collect();
+            let admitting: Vec<Admitting<'_>> = group
+                .iter()
+                .zip(&records)
+                .map(|(m, r)| {
+                    let w = &wanted[m.at];
+                    Admitting {
+                        sid: w.sid,
+                        fingerprint: w.fingerprint,
+                        sigs: w.sigs,
+                        records: r,
+                        held: m.held.keep,
+                        reader: w.keep,
+                    }
+                })
+                .collect();
+            let masks = self.dedup.masks_of_records(dev, &admitting)?;
+            drop(admitting);
+            let mut batch: Vec<Staged> = Vec::new();
+            let mut words = 0usize;
+            for ((m, mask), records) in group.iter().zip(masks).zip(records) {
+                let pages = pages_for(mask.kept());
+                let turn_words = pages * self.stride_words(m.held.groups);
+                if !batch.is_empty() && words + turn_words > BATCH_WORDS {
+                    self.admit_batch(wanted, std::mem::take(&mut batch), book_id, out)?;
+                    words = 0;
+                }
+                words += turn_words;
+                batch.push(Staged {
+                    at: m.at,
+                    held: m.held,
+                    mask,
+                    records,
+                    pages,
+                });
+            }
+            if !batch.is_empty() {
+                self.admit_batch(wanted, batch, book_id, out)?;
+            }
         }
         Ok(())
     }
@@ -219,7 +258,7 @@ impl GalleryArena {
                 rest = tail;
             }
             parts.into_par_iter().for_each(|(t, part)| {
-                transpose_turn(wanted[t.at].sigs, &t.mask, groups, stride_words, part);
+                transpose_into(&t.records, &t.mask, groups, stride_words, part);
             });
         }
         let prepared = t_host.elapsed();
@@ -306,19 +345,6 @@ impl GalleryArena {
         }
         Ok(())
     }
-}
-
-/// One turn's kept tokens into its slice of the batch's buffer, from its
-/// records' bytes — a stored window's read straight from the log, without a
-/// record a token.
-fn transpose_turn(
-    sigs: TurnSigs<'_>,
-    mask: &KeepMask,
-    groups: GroupSet,
-    stride_words: usize,
-    out: &mut [u64],
-) {
-    transpose_into(&sigs.record_bytes(), mask, groups, stride_words, out);
 }
 
 #[cfg(test)]

@@ -8,6 +8,20 @@ use super::super::SigWindow;
 /// Words of a token's signs at every signed layer: 3 layers × 64 bytes.
 pub const SIGN_WORDS_PER_TOKEN: usize = (SIG_BYTES - SIGNS_AT) / 8;
 
+/// The sign words of records already read ([`TurnSigs::record_bytes`]),
+/// token-major, [`SIGN_WORDS_PER_TOKEN`] a token.
+pub fn sign_words_of(records: &[u8]) -> Vec<u64> {
+    let mut out = Vec::with_capacity(records.len() / SIG_BYTES * SIGN_WORDS_PER_TOKEN);
+    for r in records.chunks_exact(SIG_BYTES) {
+        out.extend(
+            r[SIGNS_AT..SIG_BYTES]
+                .chunks_exact(8)
+                .map(|w| u64::from_le_bytes(w.try_into().expect("8 bytes"))),
+        );
+    }
+    out
+}
+
 /// The whole window of one turn, handed to the arena for residency.
 ///
 /// A resident turn whose fingerprint still matches is a hit and reads nothing
@@ -57,16 +71,7 @@ impl TurnSigs<'_> {
     /// token — every head's signs at every signed layer, what the dedup
     /// codebook names a token by.
     pub fn sign_words(&self) -> Vec<u64> {
-        let bytes = self.record_bytes();
-        let mut out = Vec::with_capacity(bytes.len() / SIG_BYTES * SIGN_WORDS_PER_TOKEN);
-        for r in bytes.chunks_exact(SIG_BYTES) {
-            out.extend(
-                r[SIGNS_AT..SIG_BYTES]
-                    .chunks_exact(8)
-                    .map(|w| u64::from_le_bytes(w.try_into().expect("8 bytes"))),
-            );
-        }
-        out
+        sign_words_of(&self.record_bytes())
     }
 
     /// The turn's records as raw bytes, token-major, [`SIG_BYTES`] a token —
