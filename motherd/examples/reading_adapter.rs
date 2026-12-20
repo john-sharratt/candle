@@ -69,7 +69,7 @@ use tokio::runtime::Runtime;
 use tracing_subscriber::EnvFilter;
 use zend::config::DaemonConfig;
 use zend::session::reading_pairs::{draw_request, needles, RecordedFile, MAX_AFTER_TOKENS};
-use zend::session::sealed_fresh::{SealedFreshReq, Side as FreshSide, Source};
+use zend::session::sealed_fresh::{Recurrent, SealedFreshReq, Side as FreshSide, Source};
 use zend::session::sealed_fresh_sweep::common_prefix_chars;
 use zend::session::ZendSession;
 use zend::substrate_git::open_workspace;
@@ -122,6 +122,22 @@ struct Args {
     /// With `--pairs 0 --held-out 0` nothing is fitted.
     #[arg(long, default_value_t = 0)]
     patch: usize,
+    /// Draws the recurrence run decodes (zend): production's sealed turn, then
+    /// fresh over the sealed K/V and over its own, each with the recurrent
+    /// state of a fresh prefill of the whole prompt and with production's,
+    /// which never ran over the placed files. With `--pairs 0 --held-out 0`
+    /// nothing is fitted.
+    #[arg(long, default_value_t = 0)]
+    recurrence: usize,
+    /// Only these of the recurrence run's arms, by name; all of them when
+    /// absent.
+    #[arg(long, value_delimiter = ',')]
+    recurrence_arms: Vec<String>,
+    /// The QSA selection budget, in positions, in place of the checkpoint's
+    /// own: at or past a prompt's length the selection reads every cell — the
+    /// dense control a read lost to the selection is told apart by.
+    #[arg(long)]
+    qsa_budget: Option<usize>,
     /// Draws measured in attention space (zend): the reader's queries scored
     /// against the corrected sections' sealed K/V and their fresh ones. With
     /// `--pairs 0 --held-out 0` nothing is fitted.
@@ -288,6 +304,7 @@ fn zend(
         disabled_layers: disable_layer.iter().cloned().collect(),
         read_only_substrate: true,
         agent: Some(standalone_agent_at(agent)?),
+        qsa_selection_budget: args.qsa_budget,
         ..DaemonConfig::new(open_workspace(workspace)?)
     };
     let session = Arc::new(ZendSession::new(config));
@@ -509,6 +526,81 @@ fn patch(z: &ZendRun, n: usize, tokens: usize, seed: u64) -> anyhow::Result<Valu
                 each.push(v);
             }
             Err(e) => println!("patch {i:>3} · {what} · failed: {e:#}"),
+        }
+    }
+    Ok(json!({"draws": each.len(), "tokens": tokens, "each": each}))
+}
+
+/// The recurrence run's arms over production's sealed turn: where the fresh
+/// side's K/V comes from, and the recurrent state its turn starts from.
+const RECURRENCE_ARMS: [(&str, Source, Recurrent); 4] = [
+    ("fresh", Source::Fresh, Recurrent::Fresh),
+    ("fresh_kv_prod_rec", Source::Fresh, Recurrent::Sealed),
+    ("sealed_kv_fresh_rec", Source::Sealed, Recurrent::Fresh),
+    ("sealed_kv_prod_rec", Source::Sealed, Recurrent::Sealed),
+];
+
+/// The recurrence run: `n` draws, each decoded on production's sealed path
+/// and then fresh over the same prompt in each of [`RECURRENCE_ARMS`] (those
+/// named in `only`, or all) — the K/V its own or the sealed slot's
+/// transplanted, under the recurrent state of a fresh prefill of the whole
+/// prompt or production's (the prompt run without the placed files' members).
+/// The transplanted arm under production's recurrence decodes what
+/// production's K/V and recurrence read; each arm that takes one of them fresh
+/// shows what that one costs. Under `--qsa-budget` past the prompt, every arm
+/// reads densely.
+fn recurrence(
+    z: &ZendRun,
+    n: usize,
+    only: &[String],
+    tokens: usize,
+    seed: u64,
+) -> anyhow::Result<Value> {
+    let _entered = z.rt.enter();
+    let mut each = Vec::new();
+    for (i, (req, what)) in held_draws(z, n, tokens, seed).into_iter().enumerate() {
+        let start = Instant::now();
+        let got = (|| -> anyhow::Result<Value> {
+            restore(z, &req)?;
+            let half = z.session.sealed_half(&req)?;
+            let live_tail = half.live_tail()?;
+            let mut texts = serde_json::Map::new();
+            texts.insert("sealed".into(), json!(half.sealed_text()));
+            let arms = RECURRENCE_ARMS
+                .iter()
+                .filter(|(name, ..)| only.is_empty() || only.iter().any(|o| o == name));
+            for &(name, kv, rec) in arms {
+                let run = half.fresh(&SealedFreshReq {
+                    fresh_kv: kv,
+                    fresh_recurrent: rec,
+                    live_tail: if kv == Source::Sealed { live_tail } else { 0 },
+                    ..req.clone()
+                })?;
+                texts.insert(name.into(), json!(run.fresh_text));
+            }
+            Ok(json!({"draw": i, "what": what, "question": req.question,
+                      "live_tail": live_tail, "texts": texts}))
+        })();
+        match got {
+            Ok(v) => {
+                println!(
+                    "recurrence {i:>3} · {what} · {:.1} s",
+                    start.elapsed().as_secs_f64()
+                );
+                if let Some(texts) = v["texts"].as_object() {
+                    for (arm, text) in texts {
+                        let text: String = text
+                            .as_str()
+                            .unwrap_or_default()
+                            .chars()
+                            .take(OFFSET_SHOWN)
+                            .collect();
+                        println!("recurrence {i:>3} {arm:<20} {}", text.replace('\n', " ⏎ "));
+                    }
+                }
+                each.push(v);
+            }
+            Err(e) => println!("recurrence {i:>3} · {what} · failed: {e:#}"),
         }
     }
     Ok(json!({"draws": each.len(), "tokens": tokens, "each": each}))
@@ -807,9 +899,21 @@ fn bias_verify(
 
 /// The offset decode's arms over the sealed K/V: what each corrected
 /// section's K and V are given (`reading_adapter::offset`).
-const OFFSET_ARMS: [(&str, Fix, Fix, Layers); 4] = [
+const OFFSET_ARMS: [(&str, Fix, Fix, Layers); 6] = [
     ("k_flat_v_sealed", Fix::FreshFlat, Fix::Sealed, Layers::All),
     ("k_r32_v_fresh", Fix::FlatRank(32), Fix::Fresh, Layers::All),
+    (
+        "k_r32_v_sealed",
+        Fix::FlatRank(32),
+        Fix::Sealed,
+        Layers::All,
+    ),
+    (
+        "k_flat_layer0",
+        Fix::FreshFlat,
+        Fix::Sealed,
+        Layers::Only(0),
+    ),
     ("kv_layer0", Fix::Fresh, Fix::Fresh, Layers::Only(0)),
     ("kv_layers1up", Fix::Fresh, Fix::Fresh, Layers::From(1)),
 ];
@@ -933,14 +1037,17 @@ fn main() -> anyhow::Result<()> {
         .with_writer(std::io::stderr)
         .init();
     let args = Args::parse();
-    let draws_only =
-        (args.patch > 0 || args.attention > 0 || args.offset > 0 || args.bias_verify > 0)
-            && args.pairs == 0
-            && args.held_out == 0;
+    let draws_only = (args.patch > 0
+        || args.recurrence > 0
+        || args.attention > 0
+        || args.offset > 0
+        || args.bias_verify > 0)
+        && args.pairs == 0
+        && args.held_out == 0;
     anyhow::ensure!(
         draws_only || (args.pairs > 0 && args.held_out > 0 && args.rank > 0),
         "--pairs, --held-out and --rank must be above zero, or both pairs counts zero with \
-         --patch, --attention, --offset or --bias-verify"
+         --patch, --recurrence, --attention, --offset or --bias-verify"
     );
     let mut sink = Sink {
         side: args.side.kv(),
@@ -981,6 +1088,25 @@ fn main() -> anyhow::Result<()> {
             serde_json::to_vec_pretty(&json!({"run": run, "patch": report}))?,
         )?;
         println!("wrote {}", args.out.join("patch.json").display());
+    }
+    if args.recurrence > 0 {
+        let z = drawn
+            .zend
+            .as_ref()
+            .context("the recurrence run reads zend's knowledge base")?;
+        let report = recurrence(
+            z,
+            args.recurrence,
+            &args.recurrence_arms,
+            args.verify_tokens,
+            args.seed,
+        )?;
+        std::fs::create_dir_all(&args.out)?;
+        std::fs::write(
+            args.out.join("recurrence.json"),
+            serde_json::to_vec_pretty(&json!({"run": run, "recurrence": report}))?,
+        )?;
+        println!("wrote {}", args.out.join("recurrence.json").display());
     }
     if args.attention > 0 {
         let z = drawn

@@ -44,12 +44,15 @@ impl Qwen4ExpBatched {
     /// both and the difference names which.
     ///
     /// Refused when the selection kernel could not run it — see
-    /// [`budget_fits_kernel`].
+    /// [`budget_fits_kernel`]. The dense budget is the RoPE schedule's reach,
+    /// the deepest position a sequence takes: its rungs extend past the
+    /// checkpoint's trained context, so a budget of only the context still
+    /// selects past it.
     pub fn set_selection_budget(&mut self, top_k: usize) -> Result<()> {
         budget_fits_kernel(
             top_k,
             &self.attention_ratios(),
-            self.model.cfg.max_position_embeddings,
+            self.rope.select().reach(),
             MAX_KEEP,
         )
         .map_err(candle::Error::Msg)?;
