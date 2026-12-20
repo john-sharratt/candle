@@ -68,7 +68,7 @@ impl GalleryArena {
             reads
                 .iter()
                 .map(|(&(sid, keep), &(turn, fp))| (sid, turn, fp, keep)),
-        );
+        )?;
         let keeps_time = t_keeps.elapsed();
         // Which of a turn's tokens a segment scans: its own keep's, each kept
         // token at its place among the tokens the turn's pages hold — those of

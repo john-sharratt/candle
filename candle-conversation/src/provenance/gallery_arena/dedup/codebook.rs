@@ -195,6 +195,33 @@ impl Codebook {
         self.id
     }
 
+    /// Fine codes a coarse code's slot spans: a code is `coarse × fanout +
+    /// fine`.
+    #[inline]
+    pub fn fanout(&self) -> usize {
+        self.fanout
+    }
+
+    /// The coarse codes, flat at [`Self::width`] words apiece.
+    pub fn coarse(&self) -> &[u64] {
+        &self.coarse
+    }
+
+    /// Every coarse code's fine codes back to back, flat at [`Self::width`]
+    /// words apiece, and the prefix of where each coarse code's fine codes
+    /// start — the
+    /// tables the card names tokens from (`prov_dedup_codes.cu`).
+    pub fn fine_table(&self) -> (Vec<u64>, Vec<i32>) {
+        let mut start = Vec::with_capacity(self.fine.len() + 1);
+        let mut words = Vec::with_capacity(self.fine.iter().map(Vec::len).sum());
+        start.push(0);
+        for f in &self.fine {
+            words.extend_from_slice(f);
+            start.push((words.len() / self.width) as i32);
+        }
+        (words, start)
+    }
+
     /// `point`'s code: its nearest coarse code's slot, `× fanout`, plus its
     /// nearest fine code within it.
     pub fn code(&self, point: &[u64]) -> u32 {

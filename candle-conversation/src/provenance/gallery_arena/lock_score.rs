@@ -212,7 +212,7 @@ impl GalleryArena {
         let t_ensure = Instant::now();
         // The codebook trained and every turn's mask under `keep` computed, in
         // parallel, before the uploads read them.
-        self.prepare_keeps(pool.iter().map(|t| (t.sid, t.sigs, t.fingerprint, keep)));
+        self.prepare_keeps(pool.iter().map(|t| (t.sid, t.sigs, t.fingerprint, keep)))?;
         let ensured = self.scan_ensure_all(&wanted)?;
         let masks: Vec<Arc<KeepMask>> = pool
             .iter()

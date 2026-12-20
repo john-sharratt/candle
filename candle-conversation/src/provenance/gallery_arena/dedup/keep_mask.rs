@@ -1,7 +1,6 @@
 //! Which of a turn's tokens the gallery holds on the card, and where each kept
 //! one sits among them.
 
-use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// A turn's kept tokens: every one, or a bit per token. A kept token's place
@@ -58,11 +57,12 @@ impl KeepMask {
     /// average members, and kept instead they cost retrieval in every setting
     /// measured (`docs/gallery_dedup.md` §2).
     pub fn first_per_code(codes: &[u32], per_code: usize) -> Self {
-        let mut taken: HashMap<u32, usize> = HashMap::new();
+        let span = codes.iter().max().map_or(0, |&c| c as usize + 1);
+        let mut taken = vec![0usize; span];
         let keep: Vec<bool> = codes
             .iter()
             .map(|&c| {
-                let n = taken.entry(c).or_default();
+                let n = &mut taken[c as usize];
                 *n += 1;
                 *n <= per_code
             })

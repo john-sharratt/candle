@@ -8,6 +8,7 @@
 //! of a token already held vote as it does. The turn's pages pack its kept
 //! tokens in order ([`KeepMask::rank`]), and a scan index reads only them.
 
+mod card_naming;
 mod codebook;
 mod keep_mask;
 
@@ -18,6 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use candle::{CudaDevice, Result};
 use rayon::prelude::*;
 
 use crate::persistence::streams::StreamId;
@@ -187,29 +189,61 @@ impl Dedup {
         self.book.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
-    /// Compute every mask `turns` lack under their keeps, in parallel — so the
-    /// uploads after it, one turn at a time under the residency lock, find
-    /// theirs computed.
-    pub(super) fn prepare(&self, turns: &[(StreamId, TurnSigs<'_>, u64, Keep)], book: &Codebook) {
+    /// Compute every mask `turns` lack under their keeps — so the uploads
+    /// after it, one turn at a time under the residency lock, find theirs
+    /// computed. The turns lacking one are named together on `dev`
+    /// ([`card_naming`]), and their masks taken from the codes in parallel.
+    pub(super) fn prepare(
+        &self,
+        dev: &CudaDevice,
+        turns: &[(StreamId, TurnSigs<'_>, u64, Keep)],
+        book: &Codebook,
+    ) -> Result<()> {
         let missing: Vec<&(StreamId, TurnSigs<'_>, u64, Keep)> = turns
             .iter()
             .filter(|(sid, _, fp, keep)| {
                 *keep != Keep::All && self.cached(*sid, *fp, *keep, book.id()).is_none()
             })
             .collect();
-        let t0 = Instant::now();
-        missing.par_iter().for_each(|(sid, sigs, fp, keep)| {
-            self.mask(*sid, *fp, *sigs, *keep, Some(book));
-        });
-        if !missing.is_empty() {
-            tracing::debug!(
-                target: "candle_conversation::provenance::gallery_arena",
-                turns = missing.len(),
-                tokens = missing.iter().map(|t| t.1.len()).sum::<usize>(),
-                took_ms = t0.elapsed().as_millis() as u64,
-                "computed gallery dedup masks"
-            );
+        if missing.is_empty() {
+            return Ok(());
         }
+        let t0 = Instant::now();
+        let sigs: Vec<TurnSigs<'_>> = missing.iter().map(|t| t.1).collect();
+        let named = card_naming::name_on_card(dev, book, &sigs)?;
+        let t_masks = Instant::now();
+        let masks: Vec<CachedMask> = missing
+            .par_iter()
+            .zip(&named.codes)
+            .map(|((_, _, fp, keep), codes)| {
+                let Keep::FirstPerCode(per_code) = keep else {
+                    unreachable!("a keep of every token needs no mask")
+                };
+                CachedMask {
+                    fingerprint: *fp,
+                    book: book.id(),
+                    mask: Arc::new(KeepMask::first_per_code(codes, *per_code as usize)),
+                }
+            })
+            .collect();
+        let masks_ms = t_masks.elapsed().as_millis() as u64;
+        {
+            let mut held = self.masks.lock().unwrap_or_else(|e| e.into_inner());
+            for ((sid, _, _, keep), mask) in missing.iter().zip(masks) {
+                held.insert((*sid, *keep), mask);
+            }
+        }
+        tracing::debug!(
+            target: "candle_conversation::provenance::gallery_arena",
+            turns = missing.len(),
+            tokens = sigs.iter().map(TurnSigs::len).sum::<usize>(),
+            read_ms = named.read.as_millis() as u64,
+            name_ms = named.name.as_millis() as u64,
+            masks_ms,
+            took_ms = t0.elapsed().as_millis() as u64,
+            "computed gallery dedup masks"
+        );
+        Ok(())
     }
 
     /// Forget the masks of turns no scan can read any more.
@@ -268,8 +302,28 @@ mod tests {
         assert_eq!(unnamed.kept(), 5, "no codebook");
         dedup.forget(&[StreamId(1)]);
         assert!(dedup.cached(StreamId(1), 8, keep, book.id()).is_none());
-        dedup.prepare(&[(StreamId(1), turn, 8, keep)], &book);
+    }
+
+    /// **A prepared mask is the one asked for one turn at a time**: named on
+    /// the card, the turn's mask keeps the same two tokens, and is cached.
+    #[test]
+    fn a_prepared_mask_is_the_one_asked_for_alone() {
+        let Ok(candle::Device::Cuda(dev)) = candle::Device::cuda_if_available(0) else {
+            return;
+        };
+        let dedup = Dedup::new();
+        let sigs = vec![sig(0), sig(0), sig(0xFF), sig(0), sig(0xFF)];
+        let turn = TurnSigs::from(&sigs);
+        let book = dedup.book_from(&[turn]);
+        let keep = Keep::FirstPerCode(1);
+        dedup
+            .prepare(&dev, &[(StreamId(1), turn, 8, keep)], &book)
+            .unwrap();
         let prepared = dedup.cached(StreamId(1), 8, keep, book.id()).unwrap();
         assert_eq!(prepared.kept(), 2);
+        assert_eq!(
+            *prepared,
+            *Dedup::new().mask(StreamId(1), 8, turn, keep, Some(&book))
+        );
     }
 }

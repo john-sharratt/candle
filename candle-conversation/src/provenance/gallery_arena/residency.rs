@@ -273,11 +273,17 @@ impl GalleryArena {
         turns: impl IntoIterator<Item = (StreamId, TurnSigs<'a>, u64, GroupSet, Keep)>,
     ) -> Vec<Result<()>> {
         let turns: Vec<(StreamId, TurnSigs<'a>, u64, GroupSet, Keep)> = turns.into_iter().collect();
-        self.prepare_keeps(
+        if let Err(e) = self.prepare_keeps(
             turns
                 .iter()
                 .map(|&(sid, sigs, fp, _, keep)| (sid, sigs, fp, keep)),
-        );
+        ) {
+            let why = e.to_string();
+            return turns
+                .iter()
+                .map(|_| Err(candle::Error::Msg(why.clone())))
+                .collect();
+        }
         self.evict_past_keep();
         turns
             .into_iter()
@@ -300,20 +306,23 @@ impl GalleryArena {
 
     /// Ready the overlay for `turns` about to be read, each under the keep its
     /// reader asks for: train the codebook from the ones kept by code if none
-    /// is trained, and compute the masks they lack in parallel — so the
-    /// uploads, one turn at a time under the residency lock, and the index
-    /// build after them find theirs computed. A turn resident under a wider
-    /// keep still needs its reader's mask: that is which of its tokens the
-    /// reader scans.
+    /// is trained, and compute the masks they lack, named together on the
+    /// card — so the uploads, one turn at a time under the residency lock,
+    /// and the index build after them find theirs computed. A turn resident
+    /// under a wider keep still needs its reader's mask: that is which of its
+    /// tokens the reader scans.
     pub(in super::super) fn prepare_keeps<'a>(
         &self,
         turns: impl IntoIterator<Item = (StreamId, TurnSigs<'a>, u64, Keep)>,
-    ) {
+    ) -> Result<()> {
         let mut coded: Vec<(StreamId, TurnSigs<'a>, u64, Keep)> =
             turns.into_iter().filter(|t| t.3 != Keep::All).collect();
         if coded.is_empty() {
-            return;
+            return Ok(());
         }
+        let Device::Cuda(dev) = &self.device else {
+            candle::bail!("the gallery arena requires a CUDA device");
+        };
         coded.sort_by_key(|t| (t.0 .0, t.3));
         coded.dedup_by_key(|t| (t.0, t.3));
         let mut corpus: Vec<(StreamId, TurnSigs<'a>)> = coded.iter().map(|t| (t.0, t.1)).collect();
@@ -321,7 +330,7 @@ impl GalleryArena {
         let book = self
             .dedup
             .book_from(&corpus.into_iter().map(|t| t.1).collect::<Vec<_>>());
-        self.dedup.prepare(&coded, &book);
+        self.dedup.prepare(dev, &coded, &book)
     }
 
     /// The mask a reader keeping `keep` scans `sigs` — the turn `sid` under

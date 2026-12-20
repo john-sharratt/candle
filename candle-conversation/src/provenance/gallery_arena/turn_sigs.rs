@@ -47,15 +47,16 @@ impl TurnSigs<'_> {
     /// token — every head's signs at every signed layer, what the dedup
     /// codebook names a token by.
     pub fn sign_words(&self) -> Vec<u64> {
-        self.record_bytes()
-            .chunks_exact(SIG_BYTES)
-            .flat_map(|r| {
+        let bytes = self.record_bytes();
+        let mut out = Vec::with_capacity(bytes.len() / SIG_BYTES * SIGN_WORDS_PER_TOKEN);
+        for r in bytes.chunks_exact(SIG_BYTES) {
+            out.extend(
                 r[SIGNS_AT..SIG_BYTES]
                     .chunks_exact(8)
-                    .map(|w| u64::from_le_bytes(w.try_into().expect("8 bytes")))
-                    .collect::<Vec<_>>()
-            })
-            .collect()
+                    .map(|w| u64::from_le_bytes(w.try_into().expect("8 bytes"))),
+            );
+        }
+        out
     }
 
     /// The turn's records as raw bytes, token-major, [`SIG_BYTES`] a token —

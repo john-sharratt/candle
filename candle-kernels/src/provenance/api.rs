@@ -217,6 +217,46 @@ extern "C" {
         stream: *mut c_void,
     ) -> i32;
 
+    /// Bytes of device scratch [`run_prov_dedup_codes`] needs for
+    /// `n_tokens` tokens.
+    pub fn prov_dedup_codes_scratch(n_tokens: i32) -> usize;
+
+    /// The gallery dedup codebook's naming (`prov_dedup_codes.cu`,
+    /// docs/gallery_dedup.md §1): every token's code, its nearest coarse
+    /// code's slot × `fanout` plus its nearest fine code within it, under
+    /// Hamming distance, the first on a tie. Four launches on `stream`: the
+    /// coarse codes, a plan of each coarse code's tiles, the tokens ordered by
+    /// coarse code, and the fine codes a tile at a time.
+    ///
+    /// - `records`: device, `n_tokens` records of `record_words` words each
+    ///   (even), a token's 24 sign words starting `signs_at` words (even)
+    ///   into its record; 16-byte aligned.
+    /// - `coarse`: device, `n_coarse × 24` words, `1..=64` codes.
+    /// - `fine`: device, every coarse code's fine codes back to back, 24
+    ///   words each, at most 64 a coarse code; `fine_start`: device, the
+    ///   `n_coarse + 1` prefix of where each coarse code's fine codes start. A
+    ///   coarse code with none names fine code 0.
+    /// - `scratch`: device, [`prov_dedup_codes_scratch`] bytes, 256-byte
+    ///   aligned; nothing in it is read before the launches write it.
+    /// - `out`: device, `n_tokens` codes.
+    ///
+    /// Returns 0 on launch, 1 when the shape cannot run, or a negated
+    /// cudaError.
+    pub fn run_prov_dedup_codes(
+        records: *const u64,
+        record_words: i32,
+        signs_at: i32,
+        n_tokens: i32,
+        coarse: *const u64,
+        n_coarse: i32,
+        fine: *const u64,
+        fine_start: *const i32,
+        fanout: i32,
+        scratch: *mut c_void,
+        out: *mut u32,
+        stream: *mut c_void,
+    ) -> i32;
+
     /// Phase 3, forward attention on Q2_K K pages (`prov_forward_q2k.cu`,
     /// docs/provenance_selection_v2.md §9.11): each segment's partial online
     /// softmax, per head and query row.

@@ -43,9 +43,53 @@ index maps each window token it keeps to its rank and skips the rest. A
 deduped scan is therefore exactly the raw scan of its kept tokens
 (`a_deduped_scan_is_the_raw_scan_of_its_kept_tokens`).
 
-Masks are computed in parallel before a scan index's or preload's uploads,
-and cached per turn under (content fingerprint, keep, codebook), so a turn
-evicted and uploaded again is not renamed.
+Masks are computed before a scan index's, a lock score's or a preload's
+uploads, every turn lacking one named together on the card (§2.1), and cached
+per turn under (content fingerprint, keep, codebook), so a turn evicted and
+uploaded again is not renamed.
+
+### 2.1 Naming on the card
+
+Naming a token is 128 comparisons of 24 words — 6,144 32-bit popcounts — and
+sm_120 has no 1-bit tensor-core instruction to take them
+(`provenance_signature_v2.md` §14), so it is the CUDA cores' work. Named on the
+host it was the first reading's largest cost: a conversation's first turn on
+BlackWorld named 12,956 turns, 20.5 M tokens, in 9.1 s of a 25.7 s first token
+(2026-12-20). `prov_dedup_codes.cu` names them in four launches
+(`dedup/card_naming.rs` sends the tokens' sign words alone, 2¹⁸ tokens a
+naming):
+
+1. the coarse codes, from shared memory as broadcasts, each block counting its
+   tokens per coarse code;
+2. a plan: each coarse code's first place in the order, and its tokens cut into
+   tiles of 256 of one coarse code each;
+3. the tokens ordered by coarse code, places reserved a warp and then a block
+   at a time;
+4. the fine codes, a tile a block, its coarse code's fine codes in shared
+   memory.
+
+Two lanes take a token, twelve words each, their partial distances added by
+shuffle; of each lane's two groups of six words, one is folded first by
+carry-save adders to three popcounts (Harley–Seal) on the logic pipe, the other
+takes a popcount a word on the XU pipe, so the two pipes share the work.
+Measured on BlackWorld's RTX PRO 5000 (`candle-kernels/microbench/dedup_codes_bench.cu`,
+2 M tokens, codes identical to the host's in every variant):
+
+| naming | ms | of the 2.94 ms popcount floor |
+|---|---|---|
+| one pass, each lane reading its coarse code's fine codes from global memory | 10.86 | 27% |
+| four passes, 1 lane a token, a popcount a word | 3.12 | 94% |
+| four passes, 4 lanes, a popcount a word | 2.90 | 101% |
+| four passes, 2 lanes, every group folded | 2.73 | 108% |
+| **four passes, 2 lanes, one group of two folded** | **2.37** | **124%** |
+
+At one lane the fine codes read from global memory were 12 KB a token of L2
+traffic; ordering the tokens by coarse code puts a tile's fine codes in shared
+memory once. Unfolded, the coarse and fine passes keep the XU pipe 98% busy;
+folded entirely, the logic pipe saturates instead; half and half leaves both
+below it. One atomic a token on 64 cursors serialised the ordering at 408 µs;
+reserved a warp and then a block at a time it is 43 µs. 20.5 M tokens name in
+about 25 ms.
 
 Measured (`provenance_gates dedup`, 200 calibrated `code_reading` files,
 1.54 M tokens, 600 questions, production rule `[0,1,1] + 0.5 × [0,0,1]`):
