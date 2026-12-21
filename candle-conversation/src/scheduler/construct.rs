@@ -195,6 +195,7 @@ impl Scheduler {
             section_queue: VecDeque::new(),
             active_section_ingests: Vec::new(),
             section_positional: SectionPages::default(),
+            reading_cascade: None,
             sampler,
             delimiters,
             health_config,

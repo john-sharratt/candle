@@ -16,9 +16,9 @@
 //! - `inject`: injects sealed sections and turns with their index pages.
 //! - `kb_sections`, `kb_resident`: the knowledge base's placed and resident
 //!   sections, and how the hit declaration names them.
-//! - `layer_zero`, `layer_zero_rows`, `layer_zero_writes`: a reading slot's
-//!   first KV layer given a fresh prefill's K, the pass's rows kept on the slot
-//!   for the next projection, and the writes that lay them over its chunks.
+//! - `layer_zero`, `layer_zero_writes`: a reading slot's first KV layer
+//!   corrected by the reading cascade, the pass its calibration fits it to,
+//!   and the writes that lay the corrected rows over its chunks.
 //! - `prefill`: prefills a slot's own tokens, and re-injects forwarded spans.
 //! - `slot_state`: the state a slot carries between projections.
 //! - `walk`: walks sealed pieces, and reserves glue islands in place.
@@ -85,7 +85,6 @@ mod inject;
 mod kb_resident;
 mod kb_sections;
 mod layer_zero;
-mod layer_zero_rows;
 mod layer_zero_writes;
 mod prefill;
 mod slot_state;
@@ -111,8 +110,8 @@ use index_drift::IndexDrift;
 use inject::*;
 pub(super) use kb_resident::{kb_pooled_rounds, KbResident};
 pub(super) use kb_sections::{held_sections, kb_sections, HeldSection};
+use layer_zero::correct_layer_zero;
 pub(super) use layer_zero::fresh_layer_zero;
-use layer_zero::unmask_layer_zero;
 pub(super) use prefill::*;
 pub(super) use slot_state::*;
 use walk::*;

@@ -14,6 +14,8 @@ use super::*;
 use candle_nn::kv_cache::{ChunkValues, ChunkWrite, KvSide};
 use candle_transformers::models::reading_adapter::OffsetsHost;
 
+use crate::reading_adapter::runoff::CascadeMap;
+
 // ————————————————————————————————————————————————————————————————————————————
 // Scheduler request types (sent from caller threads)
 // ————————————————————————————————————————————————————————————————————————————
@@ -505,6 +507,15 @@ pub(crate) enum SchedulerRequest {
         response_tx: Sender<Result<CaptureValues, ConversationError>>,
     },
 
+    /// Install `cascade` as the reading cascade every projection corrects a
+    /// reading slot's first KV layer by, or with `None` remove it
+    /// (`docs/kv_placed_unmask.md` §12). Answered once installed: every
+    /// projection after it reads it.
+    InstallReadingCascade {
+        cascade: Option<Arc<CascadeMap>>,
+        response_tx: Sender<()>,
+    },
+
     /// The first KV layer's K of each of `windows`, run from an empty
     /// recurrent state through the layers up to and including the first
     /// attention layer (`scheduler/layer_zero_windows.rs`): per window, each
@@ -941,6 +952,7 @@ impl SchedulerRequest {
             Self::ReadCaptureQueries { .. } => "req:read_capture_queries",
             Self::ReadSectionValues { .. } => "req:read_section_values",
             Self::LayerZeroWindows { .. } => "req:layer_zero_windows",
+            Self::InstallReadingCascade { .. } => "req:install_reading_cascade",
             Self::InstallReadingOffsets { .. } => "req:install_reading_offsets",
             Self::SealNatively { .. } => "req:seal_natively",
             Self::QuantizeSpans { .. } => "req:quantize_spans",

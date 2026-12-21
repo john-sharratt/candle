@@ -12,6 +12,7 @@ use super::*;
 use crate::conversation::run_state;
 use crate::decoded_text::decode_text;
 use crate::projection::{SectionId, TokenRun};
+use crate::reading_adapter::runoff::CascadeMap;
 use crate::scheduler::exported_state::SharedState;
 use crate::{
     CaptureQueries, CaptureValues, ChunkValues, ChunkWrite, KvSide, SlotLayout, SpanQuant,
@@ -491,6 +492,22 @@ impl ConversationEngine {
             })
             .map_err(|_| ConversationError::SchedulerGone)?;
         rx.recv().map_err(|_| ConversationError::SchedulerGone)?
+    }
+
+    /// Install `cascade` as the reading cascade every projection corrects a
+    /// reading slot's first KV layer by, or with `None` remove it — the slot
+    /// then reads its placed sections' first KV layer as stored
+    /// (`docs/kv_placed_unmask.md` §12). Answered once the scheduler holds it.
+    pub fn install_reading_cascade(&self, cascade: Option<Arc<CascadeMap>>) -> crate::Result<()> {
+        let (tx, rx) = flume::bounded(1);
+        self.core
+            .scheduler_tx
+            .send(SchedulerRequest::InstallReadingCascade {
+                cascade,
+                response_tx: tx,
+            })
+            .map_err(|_| ConversationError::SchedulerGone)?;
+        rx.recv().map_err(|_| ConversationError::SchedulerGone)
     }
 
     /// The first KV layer's K of each of `windows`, each run from an empty

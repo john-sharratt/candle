@@ -209,6 +209,9 @@
     // The calibration runs' progress (GET /v1/status `experience`) —
     // `{ done, owed }`, or null while none is owed.
     experience: null,
+    // The reading calibration's pass (GET /v1/status `reading_cascade`) —
+    // `{ done, total }` draws, or null while no pass runs.
+    readingCascade: null,
     // `connecting` until the daemon first answers (a quiet splash); the startup
     // card only when it reports that it is actually loading.
     boot: { state: 'connecting' },

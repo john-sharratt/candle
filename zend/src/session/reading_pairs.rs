@@ -9,9 +9,11 @@
 //! draw restores only the files it places.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use anyhow::Context;
 use candle_conversation::files::{FileRecord, FileUnit};
+use candle_conversation::reading_adapter::runoff::CascadeMap;
 use candle_conversation::reading_adapter::{Draw, OffsetsHost, ReadingPair};
 
 use super::sealed_fresh::{
@@ -141,6 +143,20 @@ pub fn draw_request(
 }
 
 impl ZendSession {
+    /// Install `cascade` as the reading cascade, or with `None` remove it
+    /// (`docs/kv_placed_unmask.md` §12): what the reading calibration installs
+    /// from its record, for a run reading a cascade fitted elsewhere.
+    pub fn install_reading_cascade(&self, cascade: Option<CascadeMap>) -> anyhow::Result<()> {
+        let state = self
+            .inference
+            .load_full()
+            .context("the model is not loaded")?;
+        state
+            .engine
+            .install_reading_cascade(cascade.map(Arc::new))?;
+        Ok(())
+    }
+
     /// Load `offsets` into the model's class offsets, or with `None` remove
     /// them (`docs/kv_placed_unmask_theory.md` §4).
     pub fn install_reading_offsets(&self, offsets: Option<OffsetsHost>) -> anyhow::Result<()> {

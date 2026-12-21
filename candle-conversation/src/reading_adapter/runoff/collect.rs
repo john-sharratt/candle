@@ -1,6 +1,7 @@
 //! A draw's rows read off the engine, and the passes' arms run on it: every
-//! placed section's stored first-KV-layer K from its residence, the pass of
-//! the whole prompt as the reference, and each window's pass.
+//! placed section's stored first-KV-layer K from its residence, with its V
+//! there and its K at the next KV layer, the pass of the whole prompt as the
+//! reference, and each window's pass.
 
 use super::draw_rows::{DrawRows, PlacedRows};
 use super::window::{splice, window_tokens, Window};
@@ -11,17 +12,53 @@ use crate::{
     piece_chunks, ChunkValues, ConversationEngine, KvSide, PieceKind, PromptDump, SlotLayout,
 };
 
+/// What else a slot stores for a corrected section's rows, beside its first
+/// KV layer's K: per head `[row·d]`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SectionAux {
+    /// The first KV layer's V.
+    pub v0: Vec<Vec<f32>>,
+    /// The second KV layer's K.
+    pub k1: Vec<Vec<f32>>,
+}
+
 /// A draw's rows, read off its sealed slot alone.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SealedRows {
     /// The corrected sections' rows, the pass of the whole prompt their
     /// reference.
     pub draw: DrawRows,
+    /// Per corrected section, what else the slot stores for its rows.
+    pub aux: Vec<SectionAux>,
     /// Each corrected section's `(first, end)` chunks on the sealed slot.
     pub ranges: Vec<(usize, usize)>,
     /// The reference pass's tokens and time.
     pub pass_tokens: usize,
     pub pass_ms: u64,
+}
+
+/// Section `id`'s first `rows` rows of `side` at KV layer `layer`, as stored,
+/// per head `[row·d]`.
+fn stored_side(
+    engine: &ConversationEngine,
+    id: u32,
+    layer: usize,
+    side: KvSide,
+    rows: usize,
+) -> anyhow::Result<Vec<Vec<f32>>> {
+    let v = engine
+        .read_section_values(SectionId::new(id), layer, side)
+        .map_err(|e| anyhow::anyhow!("section {id}'s stored {side:?} at KV layer {layer}: {e}"))?;
+    let (h, d) = (v.n_kv_head, v.head_dim);
+    let chunks = v.chunks.len();
+    let all = section_rows(&v.chunks, (0, chunks), h, d)?;
+    all.into_iter()
+        .map(|head| {
+            head.get(..rows * d)
+                .map(<[f32]>::to_vec)
+                .ok_or_else(|| anyhow::anyhow!("section {id} stores fewer than {rows} rows"))
+        })
+        .collect()
 }
 
 /// The run-off's rows of the prompt `dump`, laid out on the sealed slot
@@ -44,6 +81,7 @@ pub fn sealed_rows(
     let mut shape = None;
     let mut prompt = Vec::new();
     let mut placed_rows = Vec::new();
+    let mut aux = Vec::new();
     for p in &pieces {
         if placed(p.kind) {
             let id = p
@@ -54,10 +92,18 @@ pub fn sealed_rows(
                 .map_err(|e| anyhow::anyhow!("section {id}'s stored K: {e}"))?;
             let (h, d) = *shape.get_or_insert((stored.n_kv_head, stored.head_dim));
             let chunks = stored.chunks.len();
+            let rows = p.token_ids.len();
+            let corrected = !placed_rows.is_empty();
+            if corrected {
+                aux.push(SectionAux {
+                    v0: stored_side(engine, id, 0, KvSide::V, rows)?,
+                    k1: stored_side(engine, id, 1, KvSide::K, rows)?,
+                });
+            }
             placed_rows.push(PlacedRows {
                 start: prompt.len(),
-                rows: p.token_ids.len(),
-                corrected: !placed_rows.is_empty(),
+                rows,
+                corrected,
                 stored: section_rows(&stored.chunks, (0, chunks), h, d)?,
             });
         }
@@ -80,6 +126,7 @@ pub fn sealed_rows(
     let kinds: Vec<PieceKind> = pieces.iter().map(|p| p.kind).collect();
     Ok(SealedRows {
         draw,
+        aux,
         ranges: corrected(&kinds).into_iter().map(|i| cuts[i]).collect(),
         pass_tokens: pass.tokens,
         pass_ms: pass.ms,

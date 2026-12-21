@@ -14,7 +14,6 @@ use candle_transformers::models::prefill_utils::slice_byte;
 
 use super::super::experience_pending::PendingExperience;
 use super::super::reasoning_widen::Widening;
-use super::layer_zero_rows::FreshRows;
 use super::*;
 use crate::provenance::three_phase::run::Captured;
 
@@ -127,10 +126,6 @@ pub(in super::super) struct SlotState {
     /// The turn's pending experience records (`experience_pending`), finished
     /// at its seal.
     pub(in super::super) experience: PendingExperience,
-    /// The K the slot's last layer-zero pass computed, and which of its chunks
-    /// hold it (`docs/kv_placed_unmask.md` §10.6): a reprojection over the
-    /// prompt it covers runs no pass.
-    pub(in super::super) layer_zero: Option<FreshRows>,
 }
 
 /// `hits` — one read of a declaration whose rounds are `keys` — folded into
@@ -595,9 +590,6 @@ impl SlotState {
             question: None,
             widening: Widening::default(),
             experience: PendingExperience::default(),
-            // The fork's slot holds the parent's chunks, the copies holding
-            // the kept K among them.
-            layer_zero: self.layer_zero.clone(),
         }
     }
 

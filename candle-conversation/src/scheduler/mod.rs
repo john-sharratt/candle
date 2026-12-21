@@ -233,6 +233,7 @@ use crate::provenance::{
     extract_q_vector_r16, set_active_params, GalleryArena, ProbeBand, ProbeCapture, ProbeRows,
     SigParams, SigRecord, SIG_LAYERS,
 };
+use crate::reading_adapter::runoff::CascadeMap;
 use crate::recorded_reply::{RecordedReply, Replay};
 use crate::recurrent_span::TokenSpan;
 use crate::sequence_handle::{BlockCount, BlockRange, SequenceId};
@@ -495,6 +496,10 @@ pub(crate) struct Scheduler {
     /// Each sealed section's per-position model state, by the section's
     /// content address — see [`section_pages`].
     pub(super) section_positional: SectionPages,
+    /// The reading cascade every projection corrects a reading slot's placed
+    /// sections by (`docs/kv_placed_unmask.md` §12), as the engine installed
+    /// it: none until a calibration has fitted one.
+    pub(super) reading_cascade: Option<Arc<CascadeMap>>,
     /// Batched sampler for token generation.
     sampler: BatchedSampler,
     /// The ids a decoded turn leaves out ([`Delimiters`]): none when the engine

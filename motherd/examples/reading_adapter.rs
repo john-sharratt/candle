@@ -69,10 +69,11 @@ use candle_conversation::reading_adapter::rows::gather_rows;
 use candle_conversation::reading_adapter::runoff::cache::{
     decode as decode_rows, encode as encode_rows,
 };
+use candle_conversation::reading_adapter::runoff::cascade_store::decode_map;
 use candle_conversation::reading_adapter::runoff::{
-    arm_capture, arm_writes, choose_cascade_lambda, choose_lambda, contexts, relative_gap,
-    sealed_rows, splice, window_arm, CascadeBasis, CascadeFit, DrawRows, Fidelity, Form,
-    LearnedFit, SealedRows, Window, CASCADE_RANK,
+    arm_capture, arm_writes, choose_cascade_lambda, choose_lambda, reference_contexts,
+    relative_gap, sealed_rows, splice, window_arm, CascadeBasis, CascadeConfig, CascadeFit,
+    DrawRows, Fidelity, Form, LearnedFit, SealedRows, Window, CASCADE_RANK,
 };
 use candle_conversation::reading_adapter::{Draw, Fitting, ReadingPair, SealedSide};
 use candle_conversation::KvSide;
@@ -139,6 +140,13 @@ struct Args {
     /// With `--pairs 0 --held-out 0` nothing is fitted.
     #[arg(long, default_value_t = 0)]
     patch: usize,
+    /// A reading cascade to install before any draw (zend), as a calibration
+    /// stores it (`runoff::cascade_store`): production's sealed turn then
+    /// corrects every reading slot's placed sections by it
+    /// (`docs/kv_placed_unmask.md` §12). None installed when absent: the
+    /// first KV layer reads as stored.
+    #[arg(long)]
+    reading_cascade: Option<PathBuf>,
     /// Draws the recurrence run decodes (zend): production's sealed turn, then
     /// fresh over the sealed K/V and over its own, each with the recurrent
     /// state of a fresh prefill of the whole prompt and with production's,
@@ -358,6 +366,11 @@ fn zend(
     let session = Arc::new(ZendSession::new(config));
     session.start_loading();
     rt.block_on(session.wait_ready());
+    if let Some(path) = &args.reading_cascade {
+        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        session.install_reading_cascade(Some(decode_map(&bytes)?))?;
+        println!("the reading cascade of {} is installed", path.display());
+    }
 
     // This process runs no ingest pass, so it places only what it restores
     // from the records, as the pass does first: the seed's files once, and
@@ -1145,15 +1158,16 @@ fn cascade_fits(pending: &mut Vec<(bool, DrawRows)>) -> anyhow::Result<(CascadeF
         .context("no fitting draw gave rows for the cascade's basis")?
         .1;
     let (h, d, flat) = (first.n_kv_head, first.head_dim, first.flat.clone());
-    let vectors: Vec<Vec<Vec<f32>>> = pending
-        .iter()
-        .flat_map(|(_, draw)| contexts(draw, |i, k| &draw.sections[i].fresh[k]))
-        .collect();
-    let basis = CascadeBasis::fit(&vectors, h, CASCADE_RANK)?;
-    let mut train = CascadeFit::new(basis.clone(), h, d, &flat);
-    let mut val = CascadeFit::new(basis, h, d, &flat);
+    let cfg = CascadeConfig::v1();
+    let mut vectors: Vec<Vec<Vec<f32>>> = Vec::new();
+    for (_, draw) in pending.iter() {
+        vectors.extend(reference_contexts(&cfg, draw, None)?);
+    }
+    let basis = CascadeBasis::fit(&vectors, h, cfg.rank)?;
+    let mut train = CascadeFit::new(cfg.clone(), basis.clone(), h, d, &flat);
+    let mut val = CascadeFit::new(cfg, basis, h, d, &flat);
     for (fitted_on, draw) in pending.drain(..) {
-        if fitted_on { &mut train } else { &mut val }.add(&draw)?;
+        if fitted_on { &mut train } else { &mut val }.add(&draw, None, None, 1)?;
     }
     Ok((train, val))
 }
@@ -1215,7 +1229,7 @@ fn runoff(z: &ZendRun, plan: &RunoffPlan<'_>) -> anyhow::Result<Value> {
                 .add(&draw)?;
             let counts = (draw.sections.len(), draw.rows());
             match cascade.as_mut() {
-                Some((t, v)) => if fitted_on { t } else { v }.add(&draw)?,
+                Some((t, v)) => if fitted_on { t } else { v }.add(&draw, None, None, 1)?,
                 None => {
                     pending.push((fitted_on, draw));
                     if pending.len() >= CASCADE_BASIS_DRAWS {
@@ -1309,6 +1323,7 @@ fn runoff(z: &ZendRun, plan: &RunoffPlan<'_>) -> anyhow::Result<Value> {
                 ranges,
                 pass_tokens,
                 pass_ms,
+                ..
             } = rows;
             let (h, d) = (draw.n_kv_head, draw.head_dim);
             let mut costs = serde_json::Map::new();
@@ -1422,7 +1437,10 @@ fn runoff(z: &ZendRun, plan: &RunoffPlan<'_>) -> anyhow::Result<Value> {
                 .map(|s| (0..h).map(|k| map.predict(s, k)).collect())
                 .collect();
             arm("learned_self", rows)?;
-            arm("learned_cascade", cascade_map.predict(&draw))?;
+            arm(
+                "learned_cascade",
+                cascade_map.predict(&draw, None, None, &Device::Cpu)?,
+            )?;
             let shares: serde_json::Map<String, Value> = mine
                 .arms()
                 .map(|a| {

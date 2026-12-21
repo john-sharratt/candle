@@ -6,7 +6,7 @@
 //! The layout, little-endian throughout:
 //!
 //! ```text
-//! "RUNOFF1\0"
+//! "RUNOFF2\0"
 //! u32 n_kv_head, u32 head_dim
 //! u8 × head_dim          flat dims, 0 or 1
 //! u64 n, u32 × n         the prompt's tokens
@@ -18,12 +18,15 @@
 //!   f32 × heads·d        own mean
 //! u64 n, (u64, u64) × n  the corrected sections' chunks on the sealed slot
 //! u64 pass tokens, u64 pass ms
+//! per section, in the same order:
+//!   f32 × heads·rows·d   the first KV layer's stored V
+//!   f32 × heads·rows·d   the second KV layer's stored K
 //! ```
 
-use super::collect::SealedRows;
+use super::collect::{SealedRows, SectionAux};
 use super::draw_rows::{DrawRows, SectionRows};
 
-const MAGIC: &[u8; 8] = b"RUNOFF1\0";
+const MAGIC: &[u8; 8] = b"RUNOFF2\0";
 
 fn put_u64(out: &mut Vec<u8>, x: usize) {
     out.extend_from_slice(&(x as u64).to_le_bytes());
@@ -64,6 +67,13 @@ pub fn encode(rows: &SealedRows) -> Vec<u8> {
     }
     put_u64(&mut out, rows.pass_tokens);
     put_u64(&mut out, rows.pass_ms as usize);
+    for a in &rows.aux {
+        for part in [&a.v0, &a.k1] {
+            for head in part {
+                put_f32s(&mut out, head);
+            }
+        }
+    }
     out
 }
 
@@ -140,6 +150,16 @@ pub fn decode(bytes: &[u8]) -> anyhow::Result<SealedRows> {
         .collect::<anyhow::Result<_>>()?;
     let pass_tokens = r.u64()?;
     let pass_ms = r.u64()? as u64;
+    let aux = sections
+        .iter()
+        .map(|s| {
+            let per = s.rows * d;
+            Ok(SectionAux {
+                v0: r.heads(h, per)?,
+                k1: r.heads(h, per)?,
+            })
+        })
+        .collect::<anyhow::Result<_>>()?;
     anyhow::ensure!(
         r.at == bytes.len(),
         "{} bytes past the rows",
@@ -153,6 +173,7 @@ pub fn decode(bytes: &[u8]) -> anyhow::Result<SealedRows> {
             prompt,
             sections,
         },
+        aux,
         ranges,
         pass_tokens,
         pass_ms,
@@ -179,6 +200,10 @@ mod tests {
                     own: vec![vec![1.0, 2.0]],
                 }],
             },
+            aux: vec![SectionAux {
+                v0: vec![vec![3.0, 4.0]],
+                k1: vec![vec![5.0, 6.0]],
+            }],
             ranges: vec![(3, 4)],
             pass_tokens: 2,
             pass_ms: 5,
@@ -189,7 +214,7 @@ mod tests {
     #[test]
     fn the_encoding_is_the_documented_bytes() {
         let bytes = encode(&rows());
-        let mut want: Vec<u8> = b"RUNOFF1\0".to_vec();
+        let mut want: Vec<u8> = b"RUNOFF2\0".to_vec();
         want.extend([1, 0, 0, 0, 2, 0, 0, 0]);
         want.extend([0, 1]);
         want.extend([2, 0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 9, 0, 0, 0]);
@@ -211,6 +236,9 @@ mod tests {
         want.extend([1, 0, 0, 0, 0, 0, 0, 0]);
         want.extend([3, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0]);
         want.extend([2, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0]);
+        // The section's V 3.0, 4.0 and next-layer K 5.0, 6.0.
+        want.extend([0x00, 0x00, 0x40, 0x40, 0x00, 0x00, 0x80, 0x40]);
+        want.extend([0x00, 0x00, 0xa0, 0x40, 0x00, 0x00, 0xc0, 0x40]);
         assert_eq!(bytes, want);
         assert_eq!(decode(&bytes).unwrap(), rows());
     }

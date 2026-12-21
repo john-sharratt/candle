@@ -473,6 +473,10 @@ sections, so it has no biased arm.)
 
 ## 10. The first KV layer, read as a fresh prefill writes it
 
+The pass of this section no longer runs in production: it ran four layers over every prompt at
+every projection, 1–4 s a reprojection, and the reading cascade (§11, §12) takes its place. It
+runs at calibration alone, as the reference the cascade is fitted to.
+
 ### 10.1 Where production's reads are lost
 
 The 16 held-out draws of §9.6 (seed 1), each decoded by production's own sealed turn and by
@@ -617,7 +621,8 @@ attention and FFN for nothing, a quarter of it.
 
 ### 10.6 The pass's rows, kept
 
-The pass's prompt and its K in the flat dims are kept on the slot, as F16 — the copy's band
+*Removed with the pass from production (§12); kept here as the record of what ran.* The pass's
+prompt and its K in the flat dims were kept on the slot, as F16 — the copy's band
 type, so a kept row writes what the pass's would (`projection_assembler::layer_zero_rows`,
 ~770 bytes a row) — with which of the slot's chunks hold them, each known by its K bands. At the
 next projection a chunk is written when it does not hold them — the rebuild put it back from the
@@ -692,13 +697,13 @@ Choosing its ridge on the 6 draws apart (the reference's tails as context): row 
 error removed, row + context 43.1%, **cascade 54.0%** — past the linear form's own-draw ceiling.
 Held out, reading its own corrections in prompt order:
 
-| Draw | Cascade | Row + context | Row + context, own-draw fit |
-|---|---:|---:|---:|
-| 0 (69,102 rows) | **0.427** | 0.540 | 0.495 |
-| 1 (59,580 rows) | **0.407** | 0.526 | 0.493 |
+| Draw | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| cascade | **0.427** | **0.407** | **0.410** | **0.448** | **0.437** | **0.432** | **0.399** | **0.451** | **0.464** |
+| row + context | 0.540 | 0.526 | 0.548 | 0.566 | 0.557 | 0.553 | 0.520 | 0.543 | 0.558 |
 
-Its own corrections fed forward cost it nothing against the reference's tails. The other draws
-are in `runoff6`.
+Its own corrections fed forward cost it nothing against the reference's tails (`runoff6`, stopped
+after these nine for §11.4's form).
 
 ### 11.3 Reads
 
@@ -719,7 +724,43 @@ This decode is gentler than production's turn — the stored rows read 12 here a
 a read or two is inside its noise. The limited prefills miss draws the stored rows read (2, 7,
 15: a doubted path, another file's content), as their error says they should.
 
-### 11.4 Against what came before
+### 11.4 The cascade's second form
+
+Each adjustment of §11.2's cascade added alone, fitted and scored from the kept rows without the
+model (`candle-conversation/examples/runoff_sweep`, `D:\reading_adapter\rows2`, which adds each
+corrected row's stored V at the first KV layer and K at the second): every second row of the 18
+fitting draws summed, the 6 ridge draws whole, the held-out column one draw (the others were still
+being read).
+
+| Adjustment | Removed of the ridge draws' error | Held out, draw 0 |
+|---|---:|---:|
+| the cascade as §11.2 | 45.5% | 0.454 |
+| `decayed`: every earlier section's corrected tail, `0.7ᵏ` the one `k` back | 47.2% | 0.445 |
+| `intra`: the decayed mean (`0.98`) of the stored rows before a row in its section | 47.1% | 0.440 |
+| the same at `0.9` | 47.1% | 0.440 |
+| `aux`: the row's stored V at the first KV layer and K at the second | **48.0%** | **0.428** |
+| `rank12`: twelve context directions | 47.0% | 0.431 |
+| `bands10`: ten depth bands, `[0,4)` … `[1024,2048)`, `2048+` | 45.1% | 0.424 |
+| `gap`: the glue tokens between a section and the one before, `ln(1 + n)` | 45.5% | 0.454 |
+| a second stage, its own corrected start in its context | 46.1% | 0.452 |
+
+The glue gap is one scalar beside a thousand dims of context and is never among the top
+directions, so as built it reaches no map; the second stage costs a first stage's fit and adds
+nothing held out. The four that help each reach a different part of the error — the prefix
+(`decayed`), the section's own tokens the state gap travels through (`intra`), what else the
+slot stores for the row (`aux`) — and stack. Fitted on every row of the 18 draws and scored on
+all 16:
+
+| Form | Removed of the ridge draws' error | Held out, 16 draws | Per draw | Its first row | Rows 16–31 | 128–255 | 1,024–2,047 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `rank12` + `decayed` + `intra` + `aux` | 60.2% | 0.363 | 0.332–0.397 | 0.040 | 0.103 | 0.262 | 0.464 |
+| **the same + `bands10`** | **63.4%** | **0.330** | 0.294–0.373 | 0.034 | 0.089 | 0.232 | 0.429 |
+
+The second form leaves 0.330 against the first's 0.40–0.46 on every one of the draws both were
+scored on, a little over twice the fresh slot's floor of 0.160; what it leaves is mostly deep in
+long sections. It is what the reading calibration fits (§12).
+
+### 11.5 Against what came before
 
 Every correction tried on this problem, each on the measure it was scored on — they were scored
 at different layers and in different spaces, so the columns do not compare across rows; the
@@ -735,5 +776,91 @@ first-KV-layer share of §11.1 is the one measure the run-off puts every newer a
 | a predicted first layer (Theorem 2), not built | §10.3 | block 0 run at read, a stored factor ~30× a token's K/V | — | weighed against the pass, set aside |
 | limited prefill 4096:4096 | §11.1 | the prompt, four layers, 3× the tokens | share of first-layer error left | 0.639 |
 | matmul, row + context | §11.1 | the stored rows | share left | 0.540 |
-| **cascaded matmul** | §11.2 | the stored rows, corrected in order | share left | 0.407–0.427 on draws 0–1; 54% removed on the ridge draws |
+| cascaded matmul | §11.2 | the stored rows, corrected in order | share left | 0.399–0.464 on draws 0–8; 54% removed on the ridge draws |
+| **cascaded matmul, second form** | §11.4 | the stored K, V and next-layer K, corrected in order | share left | **0.330** on all 16; 63.4% removed on the ridge draws |
 | **the pass (§10, fixed)** | §10.3 | the prompt, four layers | share left | 0 |
+
+## 12. The reading cascade in production
+
+§10's pass ran four of the model's layers over every prompt at every projection — 3.5–7 s for a
+layout first placed, 1–4 s for each of the two to six reprojections a turn — which is a prefill
+by another name and takes back what provenance selection saves. It is gone from production. The
+cascade of §11.4 corrects a reading slot's first KV layer in its place, from what the slot holds,
+with no forward; before a calibration has fitted one, the slot reads its placed sections' first
+KV layer as stored.
+
+### 12.1 At projection
+
+Once a projection has assembled a reading slot, and the scheduler holds a cascade
+(`Scheduler::reading_cascade`, installed by `ConversationEngine::install_reading_cascade`), every
+placed section but the first — which was sealed behind what it is read behind — is corrected in
+prompt order (`projection_assembler::layer_zero::correct_layer_zero`):
+
+1. The prompt's rows of the slot's first KV layer's K and V, and of the second KV layer's K, are
+   read off its chunks, those holding the prompt's rows alone.
+2. Each section's context is read on the host off the corrections before it, projected onto the
+   cascade's directions, and its rows' corrections computed on the model's device — per head and
+   depth band, the band's `[row, 1]` times the bilinear weights contracted with the context, and
+   its extras times theirs (`CascadeMap::predict`).
+3. The corrected rows, the stored ones in the rotary pairs, are written into a float copy of the
+   slot's first KV layer over the chunks inside corrected sections
+   (`layer_zero_writes::corrected_writes`, `ChunkedKvBacking::float_copy_with`) and installed with
+   the layer's holes set back, as §10.3's were. The stored chunks are never written.
+
+A slot with a turn ahead of a placed section is left as stored, as it was. A cascade fitted for
+another head shape is not applied, and says so. Nothing is kept between projections: the
+cascade's correction of a section depends on every section before it, and a reprojection
+reorders them.
+
+### 12.2 The reading calibration
+
+`zend/src/session/reading_calibration.rs`, beside the questions' calibration
+(`calibrate::reading`):
+
+- **Every member installs the stored cascade.** A task looks at the record
+  `reading_cascade/<trunk>` at load and every ten minutes: a cascade fitted for the model's trunk
+  behind the frame the knowledge base is addressed behind (`members_frame_of("files")`, which a
+  new system prompt changes) is installed, once a record; none, or one fitted behind another
+  frame, is removed.
+- **One member fits it**, under the lease `reading_cascade/<trunk>`, once the questions'
+  calibration has drained (`calibrate::reading::phase`) and no pass has run behind this frame:
+  48 draws from the knowledge base by the trunk's seed (`session::reading_pairs`), 36 fitted on
+  and 12 choosing the ridge and scoring it. Each is laid out on production's sealed turn and
+  read off its sealed slot (`runoff::sealed_rows`), §10's pass over its prompt the reference,
+  and summed into the cascade one at a time (`runoff::CascadeTrainer`). The map is stored and
+  installed, and the pass recorded with its frame and score
+  (`reading_cascade_fit/<trunk>`), so it is not run again until the frame changes.
+- **The record** is `{"b": base64, "frame", "share", "draws"}`, the bytes the cascade's own
+  (`runoff::cascade_store`): its configuration, its context basis in `f64` and its weights in
+  `f16` — about 32 MB for the second form, against 63 MB in `f32`.
+- **The status** reports the pass's draws made of 48 (`reading_cascade` on `/v1/status`), and
+  the page shows it as the strip after the questions' (`readingCascadeView`).
+
+A pass's draws are sequential: each is a sealed turn and a pass of the model's first layers
+over its prompt, and the sums are added on the host, one product per head and depth band a
+draw.
+
+### 12.3 Measured
+
+The cascade of §11.4, fitted on the 24 kept draws of §11 and stored as the calibration stores it
+(`D:\reading_adapter\v2.casmap`, 31.8 MB), installed in production (`reading_adapter
+--reading-cascade`), the 16 held-out draws of §9.6 through production's own sealed turn, on
+WhiteWorld's RTX 3090:
+
+- **It is applied as fitted.** Production's first KV layer, read back off its sealed slot,
+  stands 0.107–0.123 from §10's pass in the flat dims against the stored rows' 0.198–0.213
+  (draws 0–2, `prod_check`) — the 0.33 share of §11.4 the fit predicts.
+- **Its reads hardly move.** Clean reads of 16 (§10.1's rule): the stored first KV layer 5 —
+  0, 5, 8, 12, 15 (`prod_stored`) — and with the cascade 6, draw 3 added
+  (`prod_v2`). The misses are the doubted path, as they were. §10's pass with its state
+  restarting at every pass (§10.3) read 13, while standing further from the exact pass
+  (0.297) than the stored rows do: nearness to the pass in the flat dims does not predict
+  production's reads, and the cascade, fitted to it, inherits that.
+- **It costs what the pass did.** A projection at 69,105 rows: reading the slot's three
+  layers' rows 1.3–1.7 s, the cascade 1.0–1.2 s, the copy 0.80–0.86 s, 3.3–3.9 s in all —
+  the stored rows are read whole every projection though they are each section's, the same
+  every time, and the products run section by section from the host.
+
+The transplant decodes of §11.3 read the fresh side's QSA index (`fresh_index`'s default),
+which is why the stored rows read 12 there and 5 here: production's reads are measured on its
+own turn alone.

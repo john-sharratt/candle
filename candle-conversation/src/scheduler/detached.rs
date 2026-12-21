@@ -155,6 +155,7 @@ impl SchedulerRequest {
             | Self::ReadCaptureQueries { .. }
             | Self::ReadSectionValues { .. }
             | Self::LayerZeroWindows { .. }
+            | Self::InstallReadingCascade { .. }
             | Self::InstallReadingOffsets { .. }
             | Self::Wake
             | Self::Settle { .. }
@@ -208,6 +209,7 @@ impl SchedulerRequest {
             | Self::ReadCaptureValues { .. }
             | Self::ReadCaptureQueries { .. }
             | Self::LayerZeroWindows { .. }
+            | Self::InstallReadingCascade { .. }
             | Self::InstallReadingOffsets { .. }
             | Self::SealNatively { .. }
             | Self::QuantizeSpans { .. }

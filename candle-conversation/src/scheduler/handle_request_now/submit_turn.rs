@@ -1084,6 +1084,15 @@ impl Scheduler {
                 true
             }
 
+            SchedulerRequest::InstallReadingCascade {
+                cascade,
+                response_tx,
+            } => {
+                self.reading_cascade = cascade;
+                let _ = response_tx.send(());
+                true
+            }
+
             SchedulerRequest::InstallReadingOffsets {
                 offsets,
                 response_tx,
