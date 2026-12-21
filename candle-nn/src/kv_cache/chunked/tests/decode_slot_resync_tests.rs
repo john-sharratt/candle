@@ -1048,6 +1048,143 @@ fn a_cut_and_reinject_reserialises_from_the_cut() {
     assert_eq!(extended, slot_image(&dev, ptr, n, rec));
 }
 
+/// **The writer a relayout pushes after a placed piece keeps the entries before
+/// the cut.** The projection's own sequence: cut back to six chunks, a sealed
+/// piece injected at the tail, and the empty writer pushed after it the way the
+/// next prefill's `push_empty_writer_chunk` pushes one — with no ensure. The
+/// sync re-serialises from chunk 6, where the push used to clear the buffer
+/// and rebuild all nine; the buffer is byte-for-byte a rebuild's.
+#[test]
+fn a_pushed_writer_after_a_reinject_reserialises_from_the_cut() {
+    let _gpu = gpu_serial();
+    let dev = Device::new_cuda(0).unwrap();
+    let (backing, _cache, seq) = eight_placed_chunks(&dev);
+    let piece = sealed_of(&backing, &dev, 64);
+    let (ptr, _, _) = sync_only(&backing, seq, 256);
+
+    assert_eq!(backing.truncate_sequence_to_blocks(seq, 6).unwrap(), 192);
+    assert_eq!(backing.inject_sealed_at_tail(seq, &piece).unwrap(), (6, 8));
+    backing.push_empty_writer_chunk(seq).unwrap();
+    backing.set_len(seq, 256);
+    let (p, n, stats) = sync_only(&backing, seq, 256);
+    assert_eq!(p, ptr, "the buffer left its slot");
+    assert_eq!(n, 9);
+    assert_eq!(
+        (stats.rebuilds, stats.extends, stats.extend_entries),
+        (0, 1, 3),
+        "the sync re-serialised from chunk 6, the cut — the two injected chunks \
+         and the writer pushed after them"
+    );
+
+    let rec = inline_record_bytes(&dev, ptr);
+    let extended = slot_image(&dev, ptr, n, rec);
+    assert_eq!(
+        extended
+            .iter()
+            .map(|e| (e.offset, e.len, e.rope))
+            .collect::<Vec<_>>(),
+        (0..9)
+            .map(|i| (0, if i < 8 { 32 } else { 0 }, 32 * i))
+            .collect::<Vec<_>>()
+    );
+    backing.invalidate_decode_slot(seq);
+    let (ptr, n, stats) = sync_only(&backing, seq, 256);
+    assert_eq!(stats.rebuilds, 1);
+    assert_eq!(extended, slot_image(&dev, ptr, n, rec));
+}
+
+/// **A glue gap keeps the entries before it.** A relayout that leaves a hole
+/// reserves it as a full-by-construction gap chunk and an empty writer after
+/// it: cut back to seven chunks, a five-token gap reserved. The sync
+/// re-serialises from chunk 7 — the gap, at its tail window, and the writer —
+/// where the reservation used to clear the buffer and rebuild all nine; the
+/// buffer is byte-for-byte a rebuild's.
+#[test]
+fn a_glue_gap_reserialises_from_where_it_lands() {
+    let _gpu = gpu_serial();
+    let dev = Device::new_cuda(0).unwrap();
+    let (backing, _cache, seq) = eight_placed_chunks(&dev);
+    let (ptr, _, _) = sync_only(&backing, seq, 256);
+
+    assert_eq!(backing.truncate_sequence_to_blocks(seq, 7).unwrap(), 224);
+    assert_eq!(backing.reserve_glue_gap_chunk(seq, 5).unwrap(), (7, 27));
+    backing.set_len(seq, 229);
+    let (p, n, stats) = sync_only(&backing, seq, 229);
+    assert_eq!(p, ptr, "the buffer left its slot");
+    assert_eq!(n, 9);
+    assert_eq!(
+        (stats.rebuilds, stats.extends, stats.extend_entries),
+        (0, 1, 2),
+        "the sync re-serialised from chunk 7, the gap"
+    );
+
+    let rec = inline_record_bytes(&dev, ptr);
+    let extended = slot_image(&dev, ptr, n, rec);
+    let mut want: Vec<(u16, u16, u32)> = (0..7).map(|i| (0, 32, 32 * i)).collect();
+    want.extend([(27, 5, 224), (0, 0, 229)]);
+    assert_eq!(
+        extended
+            .iter()
+            .map(|e| (e.offset, e.len, e.rope))
+            .collect::<Vec<_>>(),
+        want
+    );
+    backing.invalidate_decode_slot(seq);
+    let (ptr, n, stats) = sync_only(&backing, seq, 229);
+    assert_eq!(stats.rebuilds, 1);
+    assert_eq!(extended, slot_image(&dev, ptr, n, rec));
+}
+
+/// **A rollback that frees a chunk re-serialises from the chunk it lands in.**
+/// Eight full chunks are serialised and a 34-token verify block spills from the
+/// writer at 256 into a ninth; all but two of its tokens are rejected, so the
+/// chunk it spilled into is freed and the writer trimmed. The sync
+/// re-serialises the writer alone, where freeing the chunk used to clear the
+/// buffer and rebuild all nine; the buffer is byte-for-byte a rebuild's.
+#[test]
+fn a_rollback_that_frees_a_chunk_reserialises_from_its_landing() {
+    let _gpu = gpu_serial();
+    let dev = Device::new_cuda(0).unwrap();
+    let backing = ChunkedKvBacking::new(1, N_KV_HEAD, HEAD_DIM, DType::F16, &dev, 1024).unwrap();
+    let seq = backing.alloc_sequence().unwrap();
+    let mut cache = KvCache::new(2, 1024);
+    cache.set_chunked_backing(&backing, seq, None).unwrap();
+
+    for offset in (0..256).step_by(32) {
+        write_outside_decode(&mut cache, &dev, offset, 32);
+        sync_at(&backing, seq, offset + 32);
+    }
+    let (ptr, n, _) = sync_at(&backing, seq, 256);
+    assert_eq!(n, 9, "eight full chunks and the writer pushed at 256");
+
+    write_outside_decode(&mut cache, &dev, 256, 34);
+    backing.truncate_sequence_to_tokens(seq, 258).unwrap();
+    let (p, n, stats) = sync_only(&backing, seq, 258);
+    assert_eq!(p, ptr, "the buffer left its slot");
+    assert_eq!(n, 9);
+    assert_eq!(
+        (stats.rebuilds, stats.extends, stats.extend_entries),
+        (0, 1, 1),
+        "the sync re-serialised more than the writer the rollback landed in"
+    );
+
+    let rec = inline_record_bytes(&dev, ptr);
+    let extended = slot_image(&dev, ptr, n, rec);
+    assert_eq!(
+        extended
+            .iter()
+            .map(|e| (e.offset, e.len, e.rope))
+            .collect::<Vec<_>>(),
+        (0..9)
+            .map(|i| (0, if i < 8 { 32 } else { 2 }, 32 * i))
+            .collect::<Vec<_>>()
+    );
+    backing.invalidate_decode_slot(seq);
+    let (ptr, n, stats) = sync_only(&backing, seq, 258);
+    assert_eq!(stats.rebuilds, 1);
+    assert_eq!(extended, slot_image(&dev, ptr, n, rec));
+}
+
 /// An append past the layout's capacity rebuilds — the records cannot move
 /// under the entries already serialised — and the sync after it extends again
 /// in the wider slot. The capacity is the smallest slot class in entries of

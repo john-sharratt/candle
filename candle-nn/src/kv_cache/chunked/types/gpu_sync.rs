@@ -41,6 +41,14 @@ impl SequenceState {
         self.gpu_chunks.as_mut().clear();
     }
 
+    /// Mark the GPU slot-state buffer stale from chunk `idx`, for an edit that
+    /// changed that chunk in place and left every chunk before it as it stood.
+    /// The next sync re-serialises from there
+    /// ([`Self::extend_decode_gpu_chunks`]) instead of rebuilding the list.
+    pub(crate) fn mark_gpu_chunks_stale_from(&mut self, idx: usize) {
+        self.gpu_chunks.mark_stale_from(idx);
+    }
+
     /// Whether a decode slot buffer is cached for this sequence. A sequence
     /// that has never decoded, or whose buffer a structural mutation cleared,
     /// has none, and rebuilds it in full on its next sync.
