@@ -6,7 +6,9 @@ held-out draws at seed 1). §3 says what they mean. §4 lists what is ruled out 
 thought experiment, §6 the maths it leads to, §7 the tests that decide it, and §8 where the code
 is. §9 (2026-12-21) is the class bias: K's class means fitted across draws, applied as a score
 bias inside the decode and prefill attention kernels, with its gates, held-out reads and cost.
-It follows
+§10 (2026-12-21) is where production's reads are lost — the sealed K/V, not the recurrence or
+the selection — and the first KV layer read as a fresh prefill writes it, which takes
+production's sealed turn from 5–6 clean reads of 16 to 12. It follows
 `docs/kv_reading_adapter.md`, whose per-row class core this replaces as the direction of the work.
 `docs/kv_placed_unmask_theory.md` is the theory review of §5–§7: theorems with their assumptions,
 the corrected first-order formulas, the recurrent layers' exact cumulative form, error and kernel
@@ -179,7 +181,10 @@ All six draws within two points of these.
   front the model read even worse, and today's seals are the most coherent base without
   adjustment. A fix acts at read time on top of them.
 - **Recomputing placed sections at read**, whole or in part (CacheBlend's selective recompute):
-  it is the prefill provenance selection exists to avoid.
+  it is the prefill provenance selection exists to avoid. The one exception is §10's, chosen
+  over a predicted form of it: the first KV layer's K, which the tokens alone determine through
+  the recurrent blocks below the first attention layer — four of forty layers, no attention
+  recomputed, the stored K/V never written.
 
 ## 5. The thought experiment
 
@@ -317,9 +322,10 @@ For `λ_j` and `m_j` at each lower layer:
 | class offsets fitted and applied on the host | `reading_adapter/attention/class_offset.rs`, `reading_adapter/class_correct.rs` |
 | the class bias in the kernels | `candle-kernels/src/paged-decode/int8_decode_tile_kernel/fused_kernel.cuh`, `paged-prefill/paged_prefill_int8_kernel/prefill_kernel.cuh` (`CBIAS`), `reading_adapter.cuh` (`AdapterWeights::cls_k`), `reading_adapter_cbias.cuh` (the row biases) |
 | the class offsets in the model | `candle-transformers/src/models/reading_adapter/{offsets,offsets_host,wave}.rs`, `qwen4exp/wave/reading.rs` |
-| the runs | `motherd/examples/reading_adapter`: `--attention`, `--attention-fit`, `--offset`, `--offset-draws`, `--offset-fit`, `--bias-verify` |
+| the first KV layer read fresh (§10) | `candle-conversation/src/scheduler/projection_assembler/{layer_zero,layer_zero_writes}.rs`, `candle-nn/.../sequence_ops/position_gap.rs` (`position_leads`) |
+| the runs | `motherd/examples/reading_adapter`: `--attention`, `--attention-fit`, `--offset`, `--offset-draws`, `--offset-fit`, `--bias-verify`, `--recurrence` (`--recurrence-arms`, `--qsa-budget`) |
 | the kernels' gates and timing | `candle-examples/examples/decode_ab`: `compare-bias` (with `--prefill-tokens`), `profile --bias` |
-| the data | `D:\reading_adapter\attn1`, `attn2`, `offset2`, `offset3`, `rank1`, `night1`–`night4`, `bench` on WhiteWorld |
+| the data | `D:\reading_adapter\attn1`, `attn2`, `offset2`, `offset3`, `rank1`, `night1`–`night4`, `rec1`, `rec3`, `ceil2`, `lz4`, `bench` on WhiteWorld |
 
 ## 9. The class bias
 
@@ -459,3 +465,104 @@ batch-1 decode, 1.3% at batch 8, and 2–3% of a prefill: the per-score add and 
 classes the inner loop reads. Computing the row biases per block instead of once a launch was
 within a point of this, so the dot products are not where the cost is. (`ctx8k` places no
 sections, so it has no biased arm.)
+
+## 10. The first KV layer, read as a fresh prefill writes it
+
+### 10.1 Where production's reads are lost
+
+The 16 held-out draws of §9.6 (seed 1), each decoded by production's own sealed turn and by
+the fresh side over the same prompt (`motherd/examples/reading_adapter --recurrence`;
+`D:\reading_adapter\rec1`, `rec3`), counted by one rule: a **clean read** takes the file from the
+knowledge base and describes it, without doubting its path or reaching for a tool to read it.
+
+| Arm | K/V | Recurrent state | Clean reads, QSA | Clean reads, dense |
+|---|---|---|---:|---:|
+| fresh | fresh | fresh | 16 | 16 |
+| fresh K/V, production's recurrence | fresh | production's | **16** | — |
+| sealed K/V, fresh recurrence | sealed | fresh | 10 | — |
+| sealed K/V, production's recurrence | sealed | production's | 10 | 9 |
+| production's sealed turn | sealed | production's | 5–6 | 7 |
+
+- **The recurrence costs nothing**: fresh K/V reads every draw under the state production's
+  recurrence leaves, which never ran over the placed files.
+- **The selection costs a read or two**: read densely (a QSA budget past the RoPE reach), the
+  sealed arms move by one or two, draw 2 coming back. The transplant arm reads 10 under QSA
+  because its index is the fresh side's, which steers past the blocks that confuse it; dense, it
+  doubts where production does.
+- **Production's reads are the sealed K/V's.** What fails is mostly the path: "the knowledge
+  base shows the file at `…`? Actually …", and once another file's content read as the asked
+  one's.
+
+§9.6's trial baseline (14 of 16 sealed) was the offset decode's own sealed side, read under a
+looser rule; under this one it reads 10.
+
+### 10.2 What a correction has to reach
+
+The six draws the transplanted sealed K/V fails (2, 4, 9, 10, 14, 15), decoded with the corrected
+sections given each of (`D:\reading_adapter\ceil2`):
+
+| Arm | Clean reads |
+|---|---:|
+| fresh K in the flat dims, V sealed, every KV layer | 6 / 6 |
+| a section's own rank-32 flat K correction, V sealed | 5 / 6 |
+| **fresh K in the flat dims at KV layer 0 alone**, V sealed | **5 / 6** |
+| fresh K and V at KV layer 0 alone | 5 / 6 |
+| fresh K and V at KV layers 1 and above | 6 / 6 |
+
+One layer's K, in the 192 dims that never rotate, carries most of the read. And that layer is
+the one whose K the stored tokens determine: Qwen4's schedule opens with three Gated DeltaNet
+blocks and nothing attends below the first attention layer, so a token's K at KV layer 0 is a
+function of the tokens before it through those blocks' recurrence alone
+(`docs/kv_placed_unmask_theory.md` §1.1, Theorem 2). A placed section's stored K there was
+computed behind the prefix it was sealed behind; a fresh prefill computes it behind what the
+slot places before it.
+
+### 10.3 The pass
+
+Once a projection has assembled a reading slot, the prompt's tokens up to its last placed
+section — glue its ids, a section its stored ids, a hole none — are run on a scratch sequence
+through the model's layers up to and including the first attention layer (four of Qwen4's
+forty), and the slot's KV layer 0 takes that pass's K in the flat dims; its rotary pairs keep the
+stored K and its V the stored V (`projection_assembler::layer_zero`). The rewrite is a float copy
+of the slot's layer ([`ChunkedKvBacking::float_copy_with`]), installed in place of the layer with
+its holes set back (`position_leads`, `set_position_leads`): the stored chunks every other reader
+shares are never written, the seal is untouched, and every other layer is as stored. A slot
+with a turn ahead of a placed section is left as stored, since a turn is placed with its
+reasoning windowed out and its rows are not its ids in order.
+
+The pass is what a fresh prefill computes at those rows — there is no attention below the first
+attention layer to differ — so the correction is exact, not fitted: nothing is calibrated,
+stored or carried between engines. It is a recompute at read of one layer's keys, of what the
+tokens alone determine; the sealed K/V stays the provenance, and the correction is the slot's own.
+Each pass's rows are read off the layer as its forward returns: a sequence that never reaches the
+layers past the window keeps its offset at the K/V every layer holds, which is none, so every
+pass writes from the layer's start.
+
+A predicted form — Theorem 2's first-layer term from the tokens and a fitted transport through
+the two blocks above it — was weighed and not built: it runs the first block over the prompt and
+over each section's seal prefix at read in any case (the per-token factor `ψ` is ~30× a token's
+K/V to store), and can only recover part of what the exact pass does.
+
+### 10.4 Held out, through production's turn
+
+The same 16 draws, production's sealed turn with the pass (`D:\reading_adapter\lz4`):
+
+| | Clean reads |
+|---|---:|
+| sealed, before | 5–6 / 16 |
+| **sealed, KV layer 0 read fresh** | **12 / 16** (0, 1, 2, 3, 4, 5, 6, 8, 10, 11, 13, 15) |
+| fresh | 16 / 16 |
+
+Draws 1, 4, 6, 11 and 13 no longer doubt the path, 2 finds the file it missed, 10 no longer
+reads another file's content as the asked one's. 7, 9 and 14 still doubt the path and 12
+reaches for the tool: fresh K/V at layers 1 and up reads them (§10.2), an error the attention
+carries, which a pass of the layers below the first attention layer cannot reach.
+
+### 10.5 Cost
+
+No kernel changes: decode and prefill run the base kernels. The pass runs at projection, on
+WhiteWorld's RTX 3090: a layout first placed, 3.5–7 s for 35–65K prompt tokens (13.4 s at 85K;
+the run's first, 53 s, filled the expert cache cold), about 7–8K tokens a second through the four
+layers. A reprojection that keeps the prefix writes a few chunks — the kept ones are already the
+pass's float copies — but runs the pass over the whole prompt again, 1–2.5 s, two to six times a
+turn.

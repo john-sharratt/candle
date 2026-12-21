@@ -97,6 +97,13 @@ impl SequenceState {
         self.chunks.iter().map(|c| c.lead as usize).sum::<usize>() + self.pending_lead as usize
     }
 
+    /// The hole left after the last chunk, which the next chunk the tail
+    /// gains takes as its lead.
+    #[inline]
+    pub(in super::super) fn pending_lead(&self) -> u32 {
+        self.pending_lead
+    }
+
     /// The position the next token the tail gains is read at: the evicted
     /// front, every chunk's lead and tokens, and the lead pending at the tail.
     #[inline]

@@ -94,6 +94,36 @@ fn holes_add_up_and_a_truncate_drops_the_pending_one() {
     assert_eq!(b.position_frontier(0).unwrap(), 17);
 }
 
+/// **A slot's holes read back as they are set, and setting them back puts
+/// every position where it was**: holes of 100, 20 and 6 on the empty
+/// writers at blocks 3, 5 and 7 — a hole after tokens opens one — read;
+/// cleared as a rebuilt layer loses them; set back from the read — the same
+/// RoPE bases and frontier.
+#[test]
+fn a_slots_holes_read_back_and_set_back() {
+    let b = backing();
+    b.alloc_sequence().unwrap();
+    b.reserve_glue_gap_chunk(0, 3).unwrap();
+    b.reserve_glue_gap_chunk(0, 4).unwrap(); // [0, 7)
+    b.push_position_gap(0, 100).unwrap();
+    b.reserve_glue_gap_chunk(0, 2).unwrap(); // [107, 109)
+    b.push_position_gap(0, 20).unwrap();
+    b.reserve_glue_gap_chunk(0, 1).unwrap(); // [129, 130)
+    b.trim_empty_tail(0).unwrap();
+    b.push_position_gap(0, 6).unwrap();
+    let bases = rope_bases(&b, 0);
+    let read = b.position_leads(0).unwrap();
+    assert_eq!(read, (8, vec![(3, 100), (5, 20), (7, 6)], 0));
+    let (blocks, leads, pending) = read;
+    let zero: Vec<(usize, u32)> = leads.iter().map(|&(blk, _)| (blk, 0)).collect();
+    b.set_position_leads(0, blocks, &zero, 0).unwrap();
+    assert_eq!(b.position_frontier(0).unwrap(), 10);
+    b.set_position_leads(0, blocks, &leads, pending).unwrap();
+    assert_eq!(rope_bases(&b, 0), bases);
+    assert_eq!(b.position_frontier(0).unwrap(), 136);
+    assert!(b.position_leads(9).is_err());
+}
+
 /// **Trimming an empty tail keeps its holes pending at the new tail.**
 #[test]
 fn trimming_an_empty_tail_keeps_its_holes() {

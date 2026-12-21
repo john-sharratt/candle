@@ -92,6 +92,28 @@ impl ChunkedKvBacking {
             .map_or(0, |s| s.trim_empty_tail()))
     }
 
+    /// `batch_idx`'s holes as [`Self::set_position_leads`] takes them: its
+    /// block count, each `(block, lead)` with a lead, and the lead pending
+    /// after its last block. A layer rebuilt from its chunks — truncated and
+    /// injected again — has none until they are set back.
+    pub fn position_leads(&self, batch_idx: usize) -> Result<(usize, Vec<(usize, u32)>, u32)> {
+        let state = self
+            .state
+            .read()
+            .map_err(|_| candle::Error::Msg("chunked state lock poisoned".into()))?;
+        let Some(slot) = state.sequences.get(batch_idx).and_then(|s| s.as_ref()) else {
+            candle::bail!("position_leads: slot {batch_idx} not allocated");
+        };
+        let chunks = slot.chunks_slice();
+        let leads = chunks
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.lead > 0)
+            .map(|(b, c)| (b, c.lead))
+            .collect();
+        Ok((chunks.len(), leads, slot.pending_lead()))
+    }
+
     /// The positions `batch_idx` leaves empty — every hole before its tail.
     /// `Ok(0)` for an unallocated slot.
     pub fn lead_total(&self, batch_idx: usize) -> Result<usize> {

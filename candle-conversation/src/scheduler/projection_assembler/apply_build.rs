@@ -649,6 +649,24 @@ pub(in super::super) fn apply_segments_build(
     if !complete {
         state.placed_pieces.clear();
     }
+    // The placed sections' first KV layer as a fresh prefill writes it
+    // (`docs/kv_placed_unmask.md` §10) — before the user's message prefills
+    // over it, which the finish does.
+    if complete {
+        let span = profile::span("apply:layer_zero");
+        let began = Instant::now();
+        if let Some(done) = unmask_layer_zero(ctx, &pieces, &state.placed_pieces)? {
+            tracing::info!(
+                slot = parent_id.0,
+                rows = done.rows,
+                written = done.written,
+                refused = done.refused,
+                took_ms = began.elapsed().as_millis() as u64,
+                "layer zero: the placed sections' first KV layer read as a fresh prefill writes it"
+            );
+        }
+        span.end();
+    }
 
     Ok(GapFillPlan {
         parent_id,
