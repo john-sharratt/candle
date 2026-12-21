@@ -879,6 +879,18 @@ The transplant decodes of §11.3 read the fresh side's QSA index (`fresh_index`'
 which is why the stored rows read 12 there and 6 here: production's reads are measured on its
 own turn alone.
 
+**The exact pass, read through production's turn** (§10.3's pass with its state carried,
+built at `5e8533a3d`; the same 16 draws, `D:\reading_adapter\prod_exact`): **9 clean reads of
+16** — 0, 2, 4, 5, 8, 11, 12, 13, 15 — where the cascade reads 6 and the pass restarting its state
+read 13. Two of the misses are borderline: 1 doubts the path and confirms it at once, and 3 means
+to read the file before taking it from the knowledge base. Against the stored rows it gains 4, 11
+and 13 and loses 3; against the restarting pass it misses 1, 3, 6 and 10, which that pass read.
+So both explanations hold in part: the layer as a fresh prefill writes it is worth about three
+reads, and the cascade, two thirds of the way to it in the flat dims, keeps none of them; and the
+restarting pass's further four come from something the exact layer does not have. The pass cost
+1.6–2.7 s a warm reprojection at 62–70K rows and 2.5–14 s a new layout (46 s the first, the
+expert cache cold).
+
 **What this leaves open.** The cascade does what it was fitted to do — two thirds of the flat
 dims' distance to the pass removed, in production, on held-out draws — and production reads no
 better for it, at the pass's cost. Its target is the wrong one: §10's 13 reads were made by a pass
