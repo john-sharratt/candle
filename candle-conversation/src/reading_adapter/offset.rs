@@ -246,6 +246,8 @@ pub enum Layers {
     Only(usize),
     /// This layer and every one above it.
     From(usize),
+    /// The first KV layer and this one.
+    FirstAnd(usize),
 }
 
 impl Layers {
@@ -253,6 +255,7 @@ impl Layers {
         match self {
             Layers::All => true,
             Layers::Only(l) => layer == l,
+            Layers::FirstAnd(l) => layer == 0 || layer == l,
             Layers::From(l) => layer >= l,
         }
     }
@@ -386,6 +389,8 @@ mod tests {
         assert!(Layers::All.holds(7));
         assert!(Layers::Only(0).holds(0) && !Layers::Only(0).holds(1));
         assert!(!Layers::From(1).holds(0) && Layers::From(1).holds(1) && Layers::From(1).holds(9));
+        assert!(Layers::FirstAnd(4).holds(0) && Layers::FirstAnd(4).holds(4));
+        assert!(!Layers::FirstAnd(4).holds(1) && !Layers::FirstAnd(4).holds(5));
     }
 
     /// **The flat dims are those past the rotary pairs in each half**: 2

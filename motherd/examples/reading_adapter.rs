@@ -163,6 +163,12 @@ struct Args {
     /// patching run read sealed and missed.
     #[arg(long, value_delimiter = ',')]
     offset_draws: Vec<usize>,
+    /// The offset decode sweeps the KV layers instead of its arms: each draw
+    /// read over the sealed K/V, then with fresh K and V at the first KV layer,
+    /// at it and each other one in turn, and at every one — under the fresh
+    /// side's index and under the sealed slot's.
+    #[arg(long)]
+    layer_sweep: bool,
     /// Draws past the decoded ones the class offsets are fitted on; with it
     /// the offset decode decodes each draw with its sections read less their
     /// classes' fitted means (`reading_adapter::class_correct`), and no other arm.
@@ -964,6 +970,7 @@ fn offset_decode(
     n: usize,
     only: &[usize],
     fit: usize,
+    layer_sweep: bool,
     tokens: usize,
     seed: u64,
 ) -> anyhow::Result<Value> {
@@ -1018,6 +1025,38 @@ fn offset_decode(
                     let run = half.fresh_from(&transplanted, fork);
                     engine.release_capture(fork);
                     texts.insert(name.into(), json!(run?.fresh_text));
+                }
+            } else if layer_sweep {
+                for (index, tag) in [
+                    (Source::Fresh, "fresh_index"),
+                    (Source::Sealed, "sealed_index"),
+                ] {
+                    let req = SealedFreshReq {
+                        fresh_index: index,
+                        ..transplanted.clone()
+                    };
+                    texts.insert(format!("{tag}.sealed"), json!(half.fresh(&req)?.fresh_text));
+                    let arms = std::iter::once(("kv_layer0".to_string(), Layers::Only(0)))
+                        .chain(
+                            (1..pair.matched.layers)
+                                .map(|l| (format!("kv_layers0_{l}"), Layers::FirstAnd(l))),
+                        )
+                        .chain(std::iter::once(("kv_all".to_string(), Layers::All)));
+                    for (name, layers) in arms {
+                        let (fork, r) = offset_capture(
+                            engine,
+                            sealed_cap,
+                            fresh_cap,
+                            &pair.matched,
+                            Fix::Fresh,
+                            Fix::Fresh,
+                            layers,
+                        )?;
+                        refused += r;
+                        let run = half.fresh_from(&req, fork);
+                        engine.release_capture(fork);
+                        texts.insert(format!("{tag}.{name}"), json!(run?.fresh_text));
+                    }
                 }
             } else {
                 for (name, k, v, layers) in OFFSET_ARMS {
@@ -1440,6 +1479,7 @@ fn main() -> anyhow::Result<()> {
             args.offset,
             &args.offset_draws,
             args.offset_fit,
+            args.layer_sweep,
             args.verify_tokens,
             args.seed,
         )?;
