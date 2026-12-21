@@ -34,6 +34,7 @@ impl Scheduler {
                 &mut self.session,
                 &mut self.model,
                 tokens,
+                &[],
                 first + 1,
                 pass,
             )?);

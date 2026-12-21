@@ -85,6 +85,7 @@ mod inject;
 mod kb_resident;
 mod kb_sections;
 mod layer_zero;
+mod layer_zero_parts;
 mod layer_zero_rows;
 mod layer_zero_writes;
 mod prefill;

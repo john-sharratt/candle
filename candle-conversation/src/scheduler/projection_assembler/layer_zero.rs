@@ -30,6 +30,7 @@ use std::hash::{Hash, Hasher};
 
 use candle_nn::kv_cache::{ChunkValues, KvSide, SealedChunk, N_PALETTE};
 
+use super::layer_zero_parts::pass_parts;
 use super::layer_zero_rows::{chunks_to_write, FreshRows};
 use super::layer_zero_writes::{layer_zero_writes, row_chunks, rows_per_head, SlotChunk};
 use super::*;
@@ -76,17 +77,19 @@ fn prompt_tokens(
     conversation: &Conversation,
     pieces: &[AssembledPiece],
     placed: &[PlacedPiece],
-) -> Option<Vec<u32>> {
+) -> Option<(Vec<u32>, Vec<usize>)> {
     let last = pieces
         .iter()
         .rposition(|p| matches!(p, AssembledPiece::Section(_)))?;
     let read = conversation.read();
     let mut tokens = Vec::new();
+    let mut starts = Vec::new();
     for (piece, at) in pieces[..=last].iter().zip(placed) {
         let n = at.tokens as usize;
         match piece {
             AssembledPiece::Glue(ids) => tokens.extend_from_slice(&ids[..n.min(ids.len())]),
             AssembledPiece::Section(id) => {
+                starts.push(tokens.len());
                 let ids = read.section_tokens_of(*id);
                 tokens.extend_from_slice(&ids[..n.min(ids.len())]);
             }
@@ -94,7 +97,10 @@ fn prompt_tokens(
             AssembledPiece::Turn { .. } | AssembledPiece::DeferredUser(_) => return None,
         }
     }
-    Some(tokens)
+    // The first section reads behind what it was sealed behind; each after it
+    // starts the pass's state over, as if it opened the prompt.
+    starts.remove(0);
+    Some((tokens, starts))
 }
 
 /// The first KV layer's K of `tokens` run fresh on a scratch sequence, from
@@ -115,6 +121,7 @@ pub(in crate::scheduler) fn fresh_layer_zero(
     session: &mut BatchedInferenceSession,
     model: &mut Box<dyn ManagedBatchedModel + Send>,
     tokens: &[u32],
+    restarts: &[usize],
     layer_end: usize,
     pass: usize,
 ) -> Result<Vec<ChunkValues>, ConversationError> {
@@ -126,15 +133,21 @@ pub(in crate::scheduler) fn fresh_layer_zero(
         // is this pass's alone.
         model.claim_carried_state(seq)?;
         let mut chunks = Vec::new();
-        for (i, part) in tokens.chunks(pass.max(1)).enumerate() {
+        for (i, at) in pass_parts(tokens.len(), restarts, pass)
+            .into_iter()
+            .enumerate()
+        {
+            let part = &tokens[at.rows];
             if i > 0 {
                 // Every pass enters at position 0, which a model takes for a
                 // sequence starting over and resets its carried state for: the
-                // recurrent state and the PLE history this pass reads are the
-                // last pass's, so they are kept, and the index — describing
-                // rows this pass writes over — goes.
+                // index — describing rows this pass writes over — goes, and
+                // the recurrent state and the PLE history are the last pass's,
+                // kept unless this pass starts them over.
                 model.reset_positional_state(seq)?;
-                model.keep_carried_state(seq)?;
+                if !at.restart {
+                    model.keep_carried_state(seq)?;
+                }
             }
             let input = Tensor::new(part, &Device::Cpu)?.unsqueeze(0)?;
             let mut residual = model.claim_residual(session, part.len())?;
@@ -185,7 +198,7 @@ pub(super) fn unmask_layer_zero(
     if !ctx.model.carries_recurrent_state() || props.capture_first == 0 {
         return Ok(None);
     }
-    let Some(tokens) = prompt_tokens(ctx.conversation, pieces, placed) else {
+    let Some((tokens, restarts)) = prompt_tokens(ctx.conversation, pieces, placed) else {
         return Ok(None);
     };
     let rows = tokens.len();
@@ -242,6 +255,7 @@ pub(super) fn unmask_layer_zero(
             ctx.session,
             ctx.model,
             &tokens,
+            &restarts,
             props.capture_first + 1,
             ctx.max_prefill_pass_tokens,
         ) {
