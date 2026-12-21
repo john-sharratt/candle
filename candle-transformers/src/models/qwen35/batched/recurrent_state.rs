@@ -95,6 +95,21 @@ impl HybridBatched {
         Ok(())
     }
 
+    /// Keep `seq`'s recurrent state through its next wave, though that wave
+    /// enters at offset 0 (`ManagedBatchedModel::keep_carried_state`): the
+    /// store is marked seeded, which the wave consumes. A sequence holding no
+    /// store has nothing to keep.
+    pub fn keep_recurrent(&self, seq: usize) -> Result<()> {
+        let mut map = self
+            .recurrent
+            .lock()
+            .map_err(|_| candle::Error::Msg("qwen35: recurrent state lock poisoned".into()))?;
+        if let Some(store) = map.get_mut(&seq) {
+            store.mark_seeded();
+        }
+        Ok(())
+    }
+
     /// Drop a sequence's recurrent state.
     ///
     /// The scheduler releases KV slots when a sequence ends; the recurrent

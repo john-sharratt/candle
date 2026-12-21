@@ -33,6 +33,8 @@
 //!   displacement taken out of its sealed K or V, or its fresh rows given.
 //! - `attention`: a pair measured as the reader's queries see it — score
 //!   moves and attention mass, sealed against fresh.
+//! - `runoff`: the first KV layer's K read by a learned matmul or a limited
+//!   prefill, scored against a fresh prefill's and decoded.
 //!
 //! [`Sequence`]: crate::Sequence
 
@@ -49,6 +51,7 @@ pub mod normal_eq;
 pub mod offset;
 pub mod pair;
 pub mod rows;
+pub mod runoff;
 pub mod sealed;
 pub mod stats;
 

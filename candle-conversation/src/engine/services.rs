@@ -11,10 +11,11 @@
 use super::*;
 use crate::conversation::run_state;
 use crate::decoded_text::decode_text;
-use crate::projection::TokenRun;
+use crate::projection::{SectionId, TokenRun};
 use crate::scheduler::exported_state::SharedState;
 use crate::{
-    CaptureQueries, CaptureValues, ChunkWrite, KvSide, SlotLayout, SpanQuant, TransplantFrom,
+    CaptureQueries, CaptureValues, ChunkValues, ChunkWrite, KvSide, SlotLayout, SpanQuant,
+    TransplantFrom,
 };
 use candle_transformers::models::reading_adapter::OffsetsHost;
 
@@ -461,6 +462,50 @@ impl ConversationEngine {
             .send(SchedulerRequest::ReadCaptureQueries {
                 capture,
                 layer,
+                response_tx: tx,
+            })
+            .map_err(|_| ConversationError::SchedulerGone)?;
+        rx.recv().map_err(|_| ConversationError::SchedulerGone)?
+    }
+
+    /// Section `section`'s `side` on KV layer `layer` as its residence stores
+    /// it, lifted into the hot tier first, each chunk `[head][token][dim]` over
+    /// its window ([`CaptureValues`]): what every slot borrowing it is given,
+    /// before any slot's own correction. A section the lift leaves cold is
+    /// refused.
+    pub fn read_section_values(
+        &self,
+        section: SectionId,
+        layer: usize,
+        side: KvSide,
+    ) -> crate::Result<CaptureValues> {
+        let (tx, rx) = flume::bounded(1);
+        self.core
+            .scheduler_tx
+            .send(SchedulerRequest::ReadSectionValues {
+                conversation: self.conversation.clone(),
+                section,
+                layer,
+                side,
+                response_tx: tx,
+            })
+            .map_err(|_| ConversationError::SchedulerGone)?;
+        rx.recv().map_err(|_| ConversationError::SchedulerGone)?
+    }
+
+    /// The first KV layer's K of each of `windows`, each run from an empty
+    /// recurrent state through the layers up to and including the first
+    /// attention layer: per window each chunk `[head][token][dim]` in order,
+    /// and the milliseconds the passes took together.
+    pub fn layer_zero_windows(
+        &self,
+        windows: Vec<Vec<u32>>,
+    ) -> crate::Result<(Vec<Vec<ChunkValues>>, u64)> {
+        let (tx, rx) = flume::bounded(1);
+        self.core
+            .scheduler_tx
+            .send(SchedulerRequest::LayerZeroWindows {
+                windows,
                 response_tx: tx,
             })
             .map_err(|_| ConversationError::SchedulerGone)?;

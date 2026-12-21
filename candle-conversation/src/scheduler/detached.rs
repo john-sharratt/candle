@@ -153,6 +153,8 @@ impl SchedulerRequest {
             | Self::CorrectCaptureLayer { .. }
             | Self::ReadCaptureValues { .. }
             | Self::ReadCaptureQueries { .. }
+            | Self::ReadSectionValues { .. }
+            | Self::LayerZeroWindows { .. }
             | Self::InstallReadingOffsets { .. }
             | Self::Wake
             | Self::Settle { .. }
@@ -178,6 +180,7 @@ impl SchedulerRequest {
             | Self::PreloadGalleries { conversation, .. }
             | Self::ScanGroupVotes { conversation, .. }
             | Self::DemoteTimelinesHot { conversation, .. }
+            | Self::ReadSectionValues { conversation, .. }
             | Self::ElevateTurns { conversation, .. } => Some(conversation),
             Self::ForkEphemeralSequence { .. }
             | Self::ArenaScan { .. }
@@ -204,6 +207,7 @@ impl SchedulerRequest {
             | Self::CorrectCaptureLayer { .. }
             | Self::ReadCaptureValues { .. }
             | Self::ReadCaptureQueries { .. }
+            | Self::LayerZeroWindows { .. }
             | Self::InstallReadingOffsets { .. }
             | Self::SealNatively { .. }
             | Self::QuantizeSpans { .. }

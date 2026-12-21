@@ -380,6 +380,10 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
         Qwen4ExpBatched::claim_carried_state(self, seq)
     }
 
+    fn keep_carried_state(&self, seq: usize) -> Result<()> {
+        Qwen4ExpBatched::mark_seeded(self, seq)
+    }
+
     fn recurrent_memory_count(&self) -> usize {
         Qwen4ExpBatched::recurrent_len(self).unwrap_or(0)
     }

@@ -1185,6 +1185,8 @@ pub use slot_layout::{format_name, piece_chunks, ChunkLayout, IndexPage, SlotLay
 mod capture_correct;
 mod capture_queries;
 mod capture_values;
+mod layer_zero_windows;
+mod section_values;
 pub use capture_queries::CaptureQueries;
 pub use capture_values::CaptureValues;
 mod prefix_run;

@@ -70,7 +70,7 @@ pub fn section_rows(
 /// The writes that give the sealed chunks `sealed_range` the rows `rows`
 /// (`[head][token·d]`, the section's tokens in order), each changed by
 /// `adjust` per head: chunk by chunk, as many tokens as each holds.
-fn lay_rows(
+pub(super) fn lay_rows(
     sealed: &[ChunkValues],
     (first, end): (usize, usize),
     rows: &[Vec<f32>],

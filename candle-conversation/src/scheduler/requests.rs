@@ -11,7 +11,7 @@
 //! have not yet run, and it is read by the large-batch trigger.
 
 use super::*;
-use candle_nn::kv_cache::{ChunkWrite, KvSide};
+use candle_nn::kv_cache::{ChunkValues, ChunkWrite, KvSide};
 use candle_transformers::models::reading_adapter::OffsetsHost;
 
 // ————————————————————————————————————————————————————————————————————————————
@@ -493,6 +493,28 @@ pub(crate) enum SchedulerRequest {
         response_tx: Sender<Result<CaptureQueries, ConversationError>>,
     },
 
+    /// Read section `section`'s `side` on KV layer `layer` back to the host as
+    /// its residence stores it, lifted into the hot tier first
+    /// (`scheduler/section_values.rs`), each chunk in logical
+    /// `[head][token][dim]` order. A section the lift leaves cold is refused.
+    ReadSectionValues {
+        conversation: Conversation,
+        section: SectionId,
+        layer: usize,
+        side: KvSide,
+        response_tx: Sender<Result<CaptureValues, ConversationError>>,
+    },
+
+    /// The first KV layer's K of each of `windows`, run from an empty
+    /// recurrent state through the layers up to and including the first
+    /// attention layer (`scheduler/layer_zero_windows.rs`): per window, each
+    /// chunk `[head][token][dim]` in order, and the milliseconds the passes
+    /// took.
+    LayerZeroWindows {
+        windows: Vec<Vec<u32>>,
+        response_tx: Sender<Result<(Vec<Vec<ChunkValues>>, u64), ConversationError>>,
+    },
+
     /// Install `offsets` as the model's class offsets, or with `None` remove
     /// them (`docs/kv_placed_unmask_theory.md` §4): the waves after it bias
     /// the placed sections they read by their classes' offsets.
@@ -917,6 +939,8 @@ impl SchedulerRequest {
             Self::CorrectCaptureLayer { .. } => "req:correct_capture_layer",
             Self::ReadCaptureValues { .. } => "req:read_capture_values",
             Self::ReadCaptureQueries { .. } => "req:read_capture_queries",
+            Self::ReadSectionValues { .. } => "req:read_section_values",
+            Self::LayerZeroWindows { .. } => "req:layer_zero_windows",
             Self::InstallReadingOffsets { .. } => "req:install_reading_offsets",
             Self::SealNatively { .. } => "req:seal_natively",
             Self::QuantizeSpans { .. } => "req:quantize_spans",

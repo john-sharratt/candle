@@ -111,6 +111,7 @@ use index_drift::IndexDrift;
 use inject::*;
 pub(super) use kb_resident::{kb_pooled_rounds, KbResident};
 pub(super) use kb_sections::{held_sections, kb_sections, HeldSection};
+pub(super) use layer_zero::fresh_layer_zero;
 use layer_zero::unmask_layer_zero;
 pub(super) use prefill::*;
 pub(super) use slot_state::*;

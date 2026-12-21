@@ -512,6 +512,10 @@ impl ManagedBatchedModel for HybridBatched {
         self.release_recurrent(seq)
     }
 
+    fn keep_carried_state(&self, seq: usize) -> Result<()> {
+        self.keep_recurrent(seq)
+    }
+
     fn recurrent_memory_count(&self) -> usize {
         HybridBatched::recurrent_len(self).unwrap_or(0)
     }

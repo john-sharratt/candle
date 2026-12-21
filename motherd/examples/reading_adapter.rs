@@ -23,6 +23,12 @@
 //!   class offsets fitted on M draws, installed in the model, and N other
 //!   draws decoded on production's sealed path without and with them, through
 //!   the attention kernels' class bias, as `bias.json`.
+//! - `--runoff N --runoff-fit M` (zend): the run-off of
+//!   `docs/kv_placed_unmask.md` §11 — the learned matmul fitted on M draws,
+//!   then N others' first-KV-layer K given the stored rows, the full pass's,
+//!   the fresh slot's, each `--runoff-window`'s limited prefill and the
+//!   matmul's, scored against the full pass row by row and decoded, as
+//!   `runoff.json`.
 //! - `--offset N` (zend): N of the patching run's draws decoded fresh over
 //!   the sealed K/V with each corrected section's shared displacement taken
 //!   out of K, V sealed or fresh (`reading_adapter::offset`), as
@@ -57,6 +63,10 @@ use candle_conversation::reading_adapter::attention::rope::Rotary;
 use candle_conversation::reading_adapter::attention::{measure_pair, ClassOffsets, Offsets, Tally};
 use candle_conversation::reading_adapter::class_correct::class_capture;
 use candle_conversation::reading_adapter::offset::{offset_capture, Fix, Layers};
+use candle_conversation::reading_adapter::runoff::{
+    arm_capture, arm_writes, choose_lambda, draw_rows, full_arm, relative_gap, splice, window_arm,
+    Fidelity, Form, LearnedFit, Window,
+};
 use candle_conversation::reading_adapter::{Draw, Fitting, ReadingPair, SealedSide};
 use candle_conversation::KvSide;
 use clap::{Parser, Subcommand, ValueEnum};
@@ -164,6 +174,28 @@ struct Args {
     /// with them, as `bias.json`.
     #[arg(long, default_value_t = 0)]
     bias_verify: usize,
+    /// Draws the run-off decodes (zend): each corrected section's
+    /// first-KV-layer K given its stored rows, the full pass's, the fresh
+    /// slot's, each `--runoff-window`'s limited prefill and the learned
+    /// matmul's, scored against the full pass's rows and decoded over
+    /// production's recurrence, as `runoff.json`.
+    #[arg(long, default_value_t = 0)]
+    runoff: usize,
+    /// Draws past the decoded ones the learned matmul is fitted on, the last
+    /// quarter of them choosing its ridge.
+    #[arg(long, default_value_t = 0)]
+    runoff_fit: usize,
+    /// The limited prefill's windows, each `lookback:rows`.
+    #[arg(
+        long,
+        value_delimiter = ',',
+        default_value = "64:64,256:256,1024:1024,4096:4096"
+    )]
+    runoff_window: Vec<Window>,
+    /// Only these of the run-off's arms decoded, by name; every arm is scored
+    /// row by row either way. All of them when absent.
+    #[arg(long, value_delimiter = ',')]
+    runoff_decode: Vec<String>,
     /// The reader's last tokens whose queries the attention measure scores.
     #[arg(long, default_value_t = 32)]
     attention_queries: usize,
@@ -1029,6 +1061,276 @@ fn offset_decode(
     Ok(json!({"draws": each.len(), "tokens": tokens, "each": each}))
 }
 
+/// The ridges the learned matmul's validation draws choose among.
+const RUNOFF_RIDGES: [f64; 5] = [1e-4, 1e-3, 1e-2, 1e-1, 1.0];
+
+/// One draw's rows per arm: per corrected section, per head `[row·d]`.
+type ArmRows = Vec<Vec<Vec<f32>>>;
+
+/// The run-off (`docs/kv_placed_unmask.md` §11): the learned matmul fitted
+/// on `fit` draws — the first three quarters fitted on, the last choosing
+/// each form's ridge — then `n` other draws, each corrected section's
+/// first-KV-layer K given every arm's rows, scored row by row against the
+/// pass of §10 over the prompt (what production installs; the fresh slot's,
+/// a prefill of every layer, is an arm beside it), and decoded fresh over the
+/// sealed slot with those rows, under production's recurrence. The learned
+/// matmul is fitted to the same pass. The decoded draws are the first `n` of
+/// `seed`'s, the recurrence run's.
+fn runoff(
+    z: &ZendRun,
+    n: usize,
+    fit: usize,
+    windows: &[Window],
+    decode: &[String],
+    tokens: usize,
+    seed: u64,
+) -> anyhow::Result<Value> {
+    let _entered = z.rt.enter();
+    let decoded = |name: &str| decode.is_empty() || decode.iter().any(|d| d == name);
+    anyhow::ensure!(
+        fit >= 2,
+        "the learned matmul needs --runoff-fit of 2 or more"
+    );
+    let draws = held_draws(z, n + fit, tokens, seed);
+    let split = n + (fit * 3).div_ceil(4).min(fit - 1);
+    let mut train: Option<LearnedFit> = None;
+    let mut val: Option<LearnedFit> = None;
+    for (i, (req, what)) in draws.iter().enumerate().skip(n) {
+        let start = Instant::now();
+        let into = if i < split { &mut train } else { &mut val };
+        let got = (|| -> anyhow::Result<(usize, usize)> {
+            restore(z, req)?;
+            let half = z.session.sealed_half(&SealedFreshReq {
+                n: 1,
+                ..req.clone()
+            })?;
+            let pair = half.reading_pair()?;
+            let mut draw = draw_rows(half.engine(), half.dump(), &pair)?;
+            let exact = full_arm(half.engine(), &draw)?;
+            draw.rebase(exact.rows)?;
+            into.get_or_insert_with(|| LearnedFit::new(draw.n_kv_head, draw.head_dim, &draw.flat))
+                .add(&draw)?;
+            Ok((draw.sections.len(), draw.rows()))
+        })();
+        let set = if i < split { "fit" } else { "ridge" };
+        match got {
+            Ok((sections, rows)) => println!(
+                "runoff {set} {i:>3} · {what} · {sections} sections, {rows} rows · {:.1} s",
+                start.elapsed().as_secs_f64()
+            ),
+            Err(e) => println!("runoff {set} {i:>3} · {what} · failed: {e:#}"),
+        }
+    }
+    let train = train.context("no fitting draw gave rows")?;
+    let val = val.context("no ridge-choosing draw gave rows")?;
+    let mut all = train.clone();
+    all.merge(&val)?;
+    let mut maps = Vec::new();
+    let mut fitted = Vec::new();
+    for form in [Form::Row, Form::RowContext] {
+        let (lambda, share) = choose_lambda(&train, &val, form, &RUNOFF_RIDGES)?;
+        println!(
+            "runoff learned {} · ridge {lambda:e} · removes {:.1}% of the ridge draws' error \
+             fitted on {} rows",
+            form.name(),
+            100.0 * share,
+            train.rows()
+        );
+        fitted.push(
+            json!({"form": form.name(), "ridge": lambda, "val_share": share,
+                           "train_rows": train.rows(), "val_rows": val.rows()}),
+        );
+        maps.push(all.solve(form, lambda)?);
+    }
+    let self_ridge = maps.last().map_or(1e-3, |m| m.lambda);
+
+    let mut fidelity = Fidelity::default();
+    let mut each = Vec::new();
+    for (i, (req, what)) in draws.iter().enumerate().take(n) {
+        let start = Instant::now();
+        let got = (|| -> anyhow::Result<Value> {
+            restore(z, req)?;
+            let half = z.session.sealed_half(&SealedFreshReq {
+                n: 1,
+                ..req.clone()
+            })?;
+            let engine = half.engine();
+            let live_tail = half.live_tail()?;
+            let pair = half.reading_pair()?;
+            let mut draw = draw_rows(engine, half.dump(), &pair)?;
+            let (h, d) = (draw.n_kv_head, draw.head_dim);
+            let mut costs = serde_json::Map::new();
+            // The reference every arm is scored against: the pass of §10 over
+            // the prompt, as production installs it. Run twice, and set beside
+            // what the projection installed and what the fresh slot holds:
+            // how far the pass is from itself, from production's and from a
+            // prefill of every layer.
+            let full = full_arm(engine, &draw)?;
+            costs.insert(
+                "full_pass".into(),
+                json!({"tokens": full.tokens, "ms": full.ms}),
+            );
+            let again = full_arm(engine, &draw)?;
+            let production = draw.split(&pair.layer(0, KvSide::K)?.sealed)?;
+            let slot = draw.rebase(full.rows.clone())?;
+            let stored: ArmRows = draw.sections.iter().map(|s| s.stored.clone()).collect();
+            let fresh_slot = draw
+                .sections
+                .iter()
+                .zip(&slot)
+                .map(|(s, f)| {
+                    (0..h)
+                        .map(|k| splice(&s.stored[k], &f[k], 0, &draw.flat, d))
+                        .collect::<anyhow::Result<Vec<_>>>()
+                })
+                .collect::<anyhow::Result<ArmRows>>()?;
+            let gap = |a: &ArmRows, b: &ArmRows| relative_gap(a, b, &draw.flat, d);
+            let gaps = json!({
+                "full_pass_vs_again": gap(&again.rows, &full.rows),
+                "production_vs_full_pass": gap(&production, &full.rows),
+                "fresh_slot_vs_full_pass": gap(&fresh_slot, &full.rows),
+                "stored_vs_full_pass": gap(&stored, &full.rows),
+                "stored_vs_fresh_slot": gap(&stored, &fresh_slot),
+            });
+            let (sealed_cap, _) = pair.captures();
+            let sealed_k = engine
+                .read_capture_values(sealed_cap, 0, KvSide::K)
+                .map_err(|e| anyhow::anyhow!("the sealed slot's first KV layer: {e}"))?
+                .chunks;
+            let transplanted = SealedFreshReq {
+                fresh_kv: Source::Sealed,
+                fresh_recurrent: Recurrent::Sealed,
+                live_tail,
+                ..req.clone()
+            };
+            let mut texts = serde_json::Map::new();
+            let mut mine = Fidelity::default();
+            if decoded("fresh_kv") {
+                texts.insert(
+                    "fresh_kv".into(),
+                    json!(
+                        half.fresh(&SealedFreshReq {
+                            fresh_kv: Source::Fresh,
+                            fresh_recurrent: Recurrent::Sealed,
+                            live_tail: 0,
+                            ..req.clone()
+                        })?
+                        .fresh_text
+                    ),
+                );
+            }
+            let mut arm = |name: &str, rows: ArmRows| -> anyhow::Result<()> {
+                for (s, r) in draw.sections.iter().zip(&rows) {
+                    mine.add(name, s, r, &draw.flat, d);
+                }
+                if decoded(name) {
+                    let writes = arm_writes(&sealed_k, &pair.matched, &rows, d)?;
+                    let fork = arm_capture(engine, sealed_cap, writes)?;
+                    let run = half.fresh_from(&transplanted, fork);
+                    engine.release_capture(fork);
+                    texts.insert(name.into(), json!(run?.fresh_text));
+                }
+                Ok(())
+            };
+            arm("stored", stored)?;
+            arm("full_pass", full.rows)?;
+            arm("fresh_slot", fresh_slot)?;
+            for &w in windows {
+                let a = window_arm(engine, &draw, w)?;
+                let name = format!("window_{w}");
+                costs.insert(name.clone(), json!({"tokens": a.tokens, "ms": a.ms}));
+                arm(&name, a.rows)?;
+            }
+            for map in &maps {
+                let rows = draw
+                    .sections
+                    .iter()
+                    .map(|s| (0..h).map(|k| map.predict(s, k)).collect())
+                    .collect();
+                arm(&format!("learned_{}", map.form.name()), rows)?;
+            }
+            // The most a map of these features could do on this draw: fitted
+            // on the draw itself.
+            let mut own = LearnedFit::new(h, d, &draw.flat);
+            own.add(&draw)?;
+            let map = own.solve(Form::RowContext, self_ridge)?;
+            let rows = draw
+                .sections
+                .iter()
+                .map(|s| (0..h).map(|k| map.predict(s, k)).collect())
+                .collect();
+            arm("learned_self", rows)?;
+            let shares: serde_json::Map<String, Value> = mine
+                .arms()
+                .map(|a| {
+                    (
+                        a.to_string(),
+                        json!(mine.total(a).and_then(|t| t.left_share())),
+                    )
+                })
+                .collect();
+            fidelity.merge(&mine);
+            Ok(json!({"draw": i, "what": what, "question": req.question,
+                      "live_tail": live_tail, "sections": draw.sections.len(),
+                      "rows": draw.rows(), "prompt_tokens": draw.prompt.len(),
+                      "gaps": gaps, "left_share": shares, "costs": costs, "texts": texts}))
+        })();
+        match got {
+            Ok(v) => {
+                println!(
+                    "runoff {i:>3} · {what} · {} sections, {} rows · {:.1} s",
+                    v["sections"],
+                    v["rows"],
+                    start.elapsed().as_secs_f64()
+                );
+                if let Some(shares) = v["left_share"].as_object() {
+                    let line: Vec<String> = shares
+                        .iter()
+                        .map(|(a, s)| {
+                            format!(
+                                "{a} {}",
+                                s.as_f64().map_or("-".into(), |x| format!("{x:.3}"))
+                            )
+                        })
+                        .collect();
+                    println!("runoff {i:>3} error left · {}", line.join(", "));
+                }
+                println!("runoff {i:>3} gaps · {}", v["gaps"]);
+                if let Some(costs) = v["costs"].as_object() {
+                    let line: Vec<String> = costs
+                        .iter()
+                        .map(|(a, c)| format!("{a} {} tokens {} ms", c["tokens"], c["ms"]))
+                        .collect();
+                    println!("runoff {i:>3} passes · {}", line.join(", "));
+                }
+                if let Some(texts) = v["texts"].as_object() {
+                    for (arm, text) in texts {
+                        let text: String = text
+                            .as_str()
+                            .unwrap_or_default()
+                            .chars()
+                            .take(OFFSET_SHOWN)
+                            .collect();
+                        println!("runoff {i:>3} {arm:<24} {}", text.replace('\n', " ⏎ "));
+                    }
+                }
+                each.push(v);
+            }
+            Err(e) => println!("runoff {i:>3} · {what} · failed: {e:#}"),
+        }
+    }
+    println!(
+        "\nrunoff over {} draws, first KV layer, flat dims:\n{}",
+        each.len(),
+        fidelity.table()
+    );
+    let windows: Vec<String> = windows.iter().map(ToString::to_string).collect();
+    Ok(
+        json!({"draws": each.len(), "tokens": tokens, "fit": fit, "learned": fitted,
+              "windows": windows, "fidelity": fidelity.to_json(), "each": each}),
+    )
+}
+
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -1041,13 +1343,14 @@ fn main() -> anyhow::Result<()> {
         || args.recurrence > 0
         || args.attention > 0
         || args.offset > 0
-        || args.bias_verify > 0)
+        || args.bias_verify > 0
+        || args.runoff > 0)
         && args.pairs == 0
         && args.held_out == 0;
     anyhow::ensure!(
         draws_only || (args.pairs > 0 && args.held_out > 0 && args.rank > 0),
         "--pairs, --held-out and --rank must be above zero, or both pairs counts zero with \
-         --patch, --recurrence, --attention, --offset or --bias-verify"
+         --patch, --recurrence, --attention, --offset, --bias-verify or --runoff"
     );
     let mut sink = Sink {
         side: args.side.kv(),
@@ -1165,6 +1468,27 @@ fn main() -> anyhow::Result<()> {
             serde_json::to_vec_pretty(&json!({"run": run, "bias": report}))?,
         )?;
         println!("wrote {}", args.out.join("bias.json").display());
+    }
+    if args.runoff > 0 {
+        let z = drawn
+            .zend
+            .as_ref()
+            .context("the run-off reads zend's knowledge base")?;
+        let report = runoff(
+            z,
+            args.runoff,
+            args.runoff_fit,
+            &args.runoff_window,
+            &args.runoff_decode,
+            args.verify_tokens,
+            args.seed,
+        )?;
+        std::fs::create_dir_all(&args.out)?;
+        std::fs::write(
+            args.out.join("runoff.json"),
+            serde_json::to_vec_pretty(&json!({"run": run, "runoff": report}))?,
+        )?;
+        println!("wrote {}", args.out.join("runoff.json").display());
     }
     if args.pairs == 0 {
         return Ok(());

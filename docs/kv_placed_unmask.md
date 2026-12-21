@@ -8,8 +8,9 @@ is. §9 (2026-12-21) is the class bias: K's class means fitted across draws, app
 bias inside the decode and prefill attention kernels, with its gates, held-out reads and cost.
 §10 (2026-12-21) is where production's reads are lost — the sealed K/V, not the recurrence or
 the selection — and the first KV layer read as a fresh prefill writes it, which takes
-production's sealed turn from 5–6 clean reads of 16 to 13, exact after every reprojection
-(§10.6). It follows
+production's sealed turn from 5–6 clean reads of 16 to 13, rewritten after every reprojection
+(§10.6) — measured with a pass that, until §10.3's fix, restarted its state at every pass
+boundary. It follows
 `docs/kv_reading_adapter.md`, whose per-row class core this replaces as the direction of the work.
 `docs/kv_placed_unmask_theory.md` is the theory review of §5–§7: theorems with their assumptions,
 the corrected first-order formulas, the recurrent layers' exact cumulative form, error and kernel
@@ -323,8 +324,10 @@ For `λ_j` and `m_j` at each lower layer:
 | class offsets fitted and applied on the host | `reading_adapter/attention/class_offset.rs`, `reading_adapter/class_correct.rs` |
 | the class bias in the kernels | `candle-kernels/src/paged-decode/int8_decode_tile_kernel/fused_kernel.cuh`, `paged-prefill/paged_prefill_int8_kernel/prefill_kernel.cuh` (`CBIAS`), `reading_adapter.cuh` (`AdapterWeights::cls_k`), `reading_adapter_cbias.cuh` (the row biases) |
 | the class offsets in the model | `candle-transformers/src/models/reading_adapter/{offsets,offsets_host,wave}.rs`, `qwen4exp/wave/reading.rs` |
-| the first KV layer read fresh (§10) | `candle-conversation/src/scheduler/projection_assembler/{layer_zero,layer_zero_rows,layer_zero_writes}.rs`, `candle-nn/.../sequence_ops/position_gap.rs` (`position_leads`), `candle-nn/.../compress/dequantize.rs` (`dequantize_sealed_copying`) |
-| the runs | `motherd/examples/reading_adapter`: `--attention`, `--attention-fit`, `--offset`, `--offset-draws`, `--offset-fit`, `--bias-verify`, `--recurrence` (`--recurrence-arms`, `--qsa-budget`) |
+| the first KV layer read fresh (§10) | `candle-conversation/src/scheduler/projection_assembler/{layer_zero,layer_zero_rows,layer_zero_writes}.rs`, `candle-nn/.../sequence_ops/position_gap.rs` (`position_leads`), `candle-nn/.../compress/dequantize.rs` (`dequantize_sealed_copying`), `ManagedBatchedModel::keep_carried_state` (the state carried across passes) |
+| a section's stored K, and the pass over token windows | `candle-conversation/src/scheduler/{section_values,layer_zero_windows}.rs`, `ConversationEngine::{read_section_values,layer_zero_windows}` |
+| the run-off of the first KV layer's corrections | `candle-conversation/src/reading_adapter/runoff/` (`draw_rows`, `learned`, `window`, `fidelity`, `collect`, `writes`) |
+| the runs | `motherd/examples/reading_adapter`: `--attention`, `--attention-fit`, `--offset`, `--offset-draws`, `--offset-fit`, `--bias-verify`, `--recurrence` (`--recurrence-arms`, `--qsa-budget`), `--runoff` (`--runoff-fit`, `--runoff-window`, `--runoff-decode`) |
 | the kernels' gates and timing | `candle-examples/examples/decode_ab`: `compare-bias` (with `--prefill-tokens`), `profile --bias` |
 | the data | `D:\reading_adapter\attn1`, `attn2`, `offset2`, `offset3`, `rank1`, `night1`–`night4`, `rec1`, `rec3`, `ceil2`, `lz4`, `lz5`, `lz6`, `bench` on WhiteWorld |
 
@@ -533,12 +536,25 @@ with a turn ahead of a placed section is left as stored, since a turn is placed 
 reasoning windowed out and its rows are not its ids in order.
 
 The pass is what a fresh prefill computes at those rows — there is no attention below the first
-attention layer to differ — so the correction is exact, not fitted: nothing is calibrated,
+attention layer to differ — so the correction is computed, not fitted: nothing is calibrated,
 stored or carried between engines. It is a recompute at read of one layer's keys, of what the
 tokens alone determine; the sealed K/V stays the provenance, and the correction is the slot's own.
 Each pass's rows are read off the layer as its forward returns: a sequence that never reaches the
 layers past the window keeps its offset at the K/V every layer holds, which is none, so every
-pass writes from the layer's start.
+pass writes from the layer's start. A model takes a wave entering at position 0 for a sequence
+starting over and resets its carried state there — the recurrent state and the PLE history — so
+each pass after the first says it carries the last one's
+(`ManagedBatchedModel::keep_carried_state`) and drops the index it would otherwise read past.
+
+Until 2026-12-21 it did not, and every pass after the first ran from an empty state, as if the
+prompt began at its first row: the pass's rows stood 0.297 from the fresh slot's in the flat dims
+(√ of the squared gap over the squared norm, 69K rows of draw 0), further than the stored rows'
+0.221, at every depth into a section. The 12 and 13 of §10.4 were read with that pass. Carried,
+the pass stands 0.084 from the fresh slot, flat across depth (0.082–0.089 from a section's first
+row to its 4,096th) — the floor between two computations of the same K, the fresh slot's a
+prefill of all forty layers piece by piece, the pass four layers in passes of the budget — and
+run twice it gives the same rows to the bit, as production installs them
+(`motherd/examples/reading_adapter --runoff`; `D:\reading_adapter\runoff3`, `runoff4`).
 
 A predicted form — Theorem 2's first-layer term from the tokens and a fitted transport through
 the two blocks above it — was weighed and not built: it runs the first block over the prompt and
@@ -560,7 +576,7 @@ reads another file's content as the asked one's. 7, 9 and 14 still doubt the pat
 reaches for the tool: fresh K/V at layers 1 and up reads them (§10.2), an error the attention
 carries, which a pass of the layers below the first attention layer cannot reach.
 
-That run's reprojections were not exact. A reprojection reorders the knowledge base's sections,
+That run's reprojections were stale. A reprojection reorders the knowledge base's sections,
 so its prompt agrees with the last one's only up to a row — the system prompt's end at 6,816
 rows, often; 25–50K at most — and every row past it has a new fresh K. The copy refused a write
 onto a chunk already float, so the chunks a rebuild kept from the last copy held K computed
@@ -570,7 +586,7 @@ past the first changed row is written again now (§10.6), and the same 16 draws 
 
 | | Clean reads |
 |---|---:|
-| sealed, KV layer 0 read fresh, exact after every reprojection | **13 / 16** (all but 7, 9, 14) |
+| sealed, KV layer 0 read fresh, rewritten after every reprojection | **13 / 16** (all but 7, 9, 14) |
 
 Draw 12 no longer reaches for the tool ("already contains the full file content in parts"); 7,
 9 and 14 still doubt the path.

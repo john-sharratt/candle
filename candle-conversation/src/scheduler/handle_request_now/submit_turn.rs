@@ -1064,6 +1064,26 @@ impl Scheduler {
                 true
             }
 
+            SchedulerRequest::ReadSectionValues {
+                conversation,
+                section,
+                layer,
+                side,
+                response_tx,
+            } => {
+                let _ =
+                    response_tx.send(self.read_section_values(&conversation, section, layer, side));
+                true
+            }
+
+            SchedulerRequest::LayerZeroWindows {
+                windows,
+                response_tx,
+            } => {
+                let _ = response_tx.send(self.layer_zero_windows(&windows));
+                true
+            }
+
             SchedulerRequest::InstallReadingOffsets {
                 offsets,
                 response_tx,

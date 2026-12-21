@@ -97,37 +97,49 @@ fn prompt_tokens(
     Some(tokens)
 }
 
-/// The first KV layer's K of `tokens` run fresh on a scratch sequence
-/// through model layers `[0, layer_end)`, in passes of `pass` tokens: each
-/// chunk `[head][token][dim]`, in order.
+/// The first KV layer's K of `tokens` run fresh on a scratch sequence, from
+/// an empty recurrent state, through model layers `[0, layer_end)`, in passes
+/// of `pass` tokens: each chunk `[head][token][dim]`, in order.
 ///
 /// Each pass's rows are read off the first KV layer as soon as its forward
 /// returns. The scratch sequence never reaches the layers past the window, so
 /// its offset is never advanced — a forward's entry clamps it to the K/V
 /// every layer holds, which is none — and the next pass writes from the
 /// layer's start again. What a row's K is does not depend on where it is
-/// written: the recurrent state the passes carry is the sequence's, and the
-/// stored K is unrotated.
-fn fresh_layer_zero(
-    ctx: &mut ApplyContext<'_>,
+/// written, since the stored K is unrotated, but it does depend on the state
+/// the passes carry: a model resets that at a wave entering at position 0,
+/// so each pass after the first is told to keep it
+/// ([`ManagedBatchedModel::keep_carried_state`]) — without that, every pass
+/// read its tokens from an empty state, as if the prompt began there.
+pub(in crate::scheduler) fn fresh_layer_zero(
+    session: &mut BatchedInferenceSession,
+    model: &mut Box<dyn ManagedBatchedModel + Send>,
     tokens: &[u32],
     layer_end: usize,
     pass: usize,
 ) -> Result<Vec<ChunkValues>, ConversationError> {
-    let seq = ctx
-        .session
+    let seq = session
         .create_sequence()
         .map_err(ConversationError::Model)?;
     let run = (|| -> candle::Result<Vec<ChunkValues>> {
         // Claimed before the forward, as admission claims a turn's: a refusal
         // is this pass's alone.
-        ctx.model.claim_carried_state(seq)?;
+        model.claim_carried_state(seq)?;
         let mut chunks = Vec::new();
-        for part in tokens.chunks(pass.max(1)) {
+        for (i, part) in tokens.chunks(pass.max(1)).enumerate() {
+            if i > 0 {
+                // Every pass enters at position 0, which a model takes for a
+                // sequence starting over and resets its carried state for: the
+                // recurrent state and the PLE history this pass reads are the
+                // last pass's, so they are kept, and the index — describing
+                // rows this pass writes over — goes.
+                model.reset_positional_state(seq)?;
+                model.keep_carried_state(seq)?;
+            }
             let input = Tensor::new(part, &Device::Cpu)?.unsqueeze(0)?;
-            let mut residual = ctx.model.claim_residual(ctx.session, part.len())?;
-            ctx.model.forward_wave(
-                ctx.session,
+            let mut residual = model.claim_residual(session, part.len())?;
+            model.forward_wave(
+                session,
                 &[],
                 &[],
                 &[seq],
@@ -138,7 +150,7 @@ fn fresh_layer_zero(
                 layer_end,
                 Some(&mut residual),
             )?;
-            let backing = &ctx.session.backings()[0];
+            let backing = &session.backings()[0];
             let sealed = backing.record_turn(seq)?;
             let written = backing.read_sealed_values(&sealed, KvSide::K)?;
             let rows: usize = written.iter().map(|c| c.tokens).sum();
@@ -152,8 +164,8 @@ fn fresh_layer_zero(
         }
         Ok(chunks)
     })();
-    let _ = ctx.model.release_sequence(seq);
-    let _ = ctx.session.free_sequence(seq);
+    let _ = model.release_sequence(seq);
+    let _ = session.free_sequence(seq);
     run.map_err(ConversationError::Model)
 }
 
@@ -227,7 +239,8 @@ pub(super) fn unmask_layer_zero(
         // scratch refused the ground for its state — leaves the slot as stored
         // and the turn reads it so.
         let pass = match fresh_layer_zero(
-            ctx,
+            ctx.session,
+            ctx.model,
             &tokens,
             props.capture_first + 1,
             ctx.max_prefill_pass_tokens,
