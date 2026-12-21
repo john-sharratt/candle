@@ -62,3 +62,93 @@ fn pack_read_serial_vs_concurrent() {
         gb / conc.as_secs_f64(),
     );
 }
+
+/// Micro-benchmark: scattered single-sector reads — the PLE table's shape, a
+/// decode step's few dozen rows and a prompt's tens of thousands — through
+/// `read_stripes_concurrent`. The pack is the one named by `PLE_BENCH_PACK`
+/// (a path on this machine); run with
+/// `cargo test --release -p candle-core --test direct_io_bench -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn pack_scattered_sector_reads() {
+    let Some(path) = std::env::var_os("PLE_BENCH_PACK").map(std::path::PathBuf::from) else {
+        eprintln!("[skip] PLE_BENCH_PACK unset");
+        return;
+    };
+    let f = DirectFile::open(&path).expect("open pack");
+    let len = std::fs::metadata(&path).expect("pack metadata").len();
+    let sectors = len / candle_core::direct_io::DIRECT_IO_SECTOR as u64;
+    let sector = candle_core::direct_io::DIRECT_IO_SECTOR;
+    for n in [48usize, 768, 80_000] {
+        // A multiplicative hash spreads the offsets over the whole file, as
+        // the table's hashed rows are.
+        let offsets: Vec<u64> = (0..n as u64)
+            .map(|i| (i.wrapping_mul(0x9E37_79B9_7F4A_7C15) % sectors) * sector as u64)
+            .collect();
+        let mut scratch = AlignedScratch::new();
+        scratch.ensure(n * sector).expect("scratch");
+        for round in 0..3 {
+            let t = Instant::now();
+            {
+                let mut stripes: Vec<StripeRead<'_>> = scratch
+                    .as_mut_slice(n * sector)
+                    .chunks_mut(sector)
+                    .zip(&offsets)
+                    .map(|(dest, &file_offset)| StripeRead { file_offset, dest })
+                    .collect();
+                f.read_stripes_concurrent(&mut stripes).unwrap();
+            }
+            let el = t.elapsed();
+            eprintln!(
+                "[scatter] {n} sectors, round {round}: {:.3} ms ({:.0} k reads/s)",
+                el.as_secs_f64() * 1e3,
+                n as f64 / el.as_secs_f64() / 1e3
+            );
+        }
+        // The same rows read through the page cache, 170 bytes each — what a
+        // buffered handle answers once the rows are resident.
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::FileExt;
+            let file = std::fs::File::open(&path).expect("open buffered");
+            let mut row = [0u8; 170];
+            for round in 0..3 {
+                let t = Instant::now();
+                for &off in &offsets {
+                    file.seek_read(&mut row, off).unwrap();
+                }
+                let el = t.elapsed();
+                eprintln!(
+                    "[buffered] {n} rows, round {round}: {:.3} ms ({:.0} k reads/s)",
+                    el.as_secs_f64() * 1e3,
+                    n as f64 / el.as_secs_f64() / 1e3
+                );
+            }
+            // Cold rows through the page cache from sixteen threads: other
+            // offsets than above, so none is resident yet.
+            let cold: Vec<u64> = offsets
+                .iter()
+                .map(|&o| (o + 37 * 4096) % len.saturating_sub(4096))
+                .collect();
+            let t = Instant::now();
+            let per = cold.len().div_ceil(16);
+            std::thread::scope(|s| {
+                for part in cold.chunks(per) {
+                    let file = &file;
+                    s.spawn(move || {
+                        let mut row = [0u8; 170];
+                        for &off in part {
+                            file.seek_read(&mut row, off).unwrap();
+                        }
+                    });
+                }
+            });
+            let el = t.elapsed();
+            eprintln!(
+                "[buffered-16] {n} cold rows: {:.3} ms ({:.0} k reads/s)",
+                el.as_secs_f64() * 1e3,
+                n as f64 / el.as_secs_f64() / 1e3
+            );
+        }
+    }
+}

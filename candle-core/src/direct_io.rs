@@ -11,8 +11,9 @@
 //! the cache-fill round trip.
 //!
 //! This module is **direct I/O** — the NVMe controller DMAs straight into
-//! the caller's aligned host buffer — plus **per-stripe scoped threads**
-//! to keep multiple NVMe submissions in flight at once. The disk-bound
+//! the caller's aligned host buffer — with multiple NVMe submissions kept in
+//! flight at once: overlapped requests from the calling thread on Windows,
+//! per-stripe scoped threads elsewhere. The disk-bound
 //! step then runs at the device's actual sequential bandwidth (multi-GB/s
 //! on a Gen4/Gen5 SSD).
 //!
@@ -246,18 +247,20 @@ impl DirectFile {
     /// [`MAX_CONCURRENT_READS`] handles, then join. Returns the first
     /// error if any read failed, otherwise `Ok(())`.
     ///
-    /// Concurrency model: bucket the stripes into at most
-    /// [`MAX_CONCURRENT_READS`] contiguous groups and spawn one
-    /// scoped thread per non-empty group, each driving a single
-    /// handle to drain its bucket sequentially. The kernel sees one
-    /// outstanding NVMe submission per handle ⇒ true QD = number of
-    /// non-empty buckets, regardless of platform.
+    /// Concurrency model, on Windows: the calling thread submits every
+    /// stripe as an overlapped request of its own, up to
+    /// [`OVERLAPPED_IN_FLIGHT`] outstanding at once, and waits each in
+    /// submission order — no thread is spawned. Spawned per call, the
+    /// workers' creation is paid on every batch, the small ones the forward's
+    /// own thread waits on included: the PLE table's sixteen rows a token,
+    /// read every decode step, where the gather took 2.3–3.8 ms of a 15 ms
+    /// forward on BlackWorld (2026-12-22).
     ///
-    /// For ≤ [`MAX_CONCURRENT_READS`] stripes that's QD = stripes.len()
-    /// with one stripe per worker. For larger batches each worker
-    /// drains its 2–N stripes serially through its handle, but the
-    /// queue stays full at the device — the next stripe submits as
-    /// soon as the previous one's completion lands.
+    /// Elsewhere: bucket the stripes into at most [`MAX_CONCURRENT_READS`]
+    /// contiguous groups and spawn one scoped thread per non-empty group,
+    /// each driving a single handle to drain its bucket sequentially. The
+    /// kernel sees one outstanding NVMe submission per handle ⇒ true QD =
+    /// number of non-empty buckets.
     pub fn read_stripes_concurrent(&self, stripes: &mut [StripeRead<'_>]) -> io::Result<()> {
         if stripes.is_empty() {
             return Ok(());
@@ -265,7 +268,67 @@ impl DirectFile {
         if stripes.len() == 1 {
             return self.read_at(stripes[0].file_offset, stripes[0].dest);
         }
+        #[cfg(windows)]
+        {
+            self.read_stripes_overlapped_split(stripes)
+        }
+        #[cfg(not(windows))]
+        {
+            self.read_stripes_threaded(stripes)
+        }
+    }
 
+    /// [`Self::read_stripes_concurrent`] on Windows: a batch that fits one
+    /// thread's window of [`OVERLAPPED_IN_FLIGHT`] requests is submitted from
+    /// the calling thread; a larger one is split into contiguous buckets, one
+    /// scoped thread submitting each, so the submissions themselves run side
+    /// by side — a prompt's gather is tens of thousands of single-sector
+    /// reads, and from one thread its `ReadFile` calls alone took over a
+    /// second (BlackWorld, 2026-12-22: 1.2–1.5 s a prefill wave's PLE rows,
+    /// the decode in the same wave waiting on them).
+    #[cfg(windows)]
+    fn read_stripes_overlapped_split(&self, stripes: &mut [StripeRead<'_>]) -> io::Result<()> {
+        if stripes.len() <= OVERLAPPED_IN_FLIGHT {
+            let handles: Vec<&File> = self.handles.iter().collect();
+            return read_stripes_overlapped_on(&handles, stripes);
+        }
+        let n_workers = stripes
+            .len()
+            .div_ceil(OVERLAPPED_IN_FLIGHT)
+            .min(self.handles.len());
+        let per = stripes.len().div_ceil(n_workers);
+        std::thread::scope(|s| {
+            let joins: Vec<_> = stripes
+                .chunks_mut(per)
+                .enumerate()
+                .map(|(w, bucket)| {
+                    // Each worker's requests start on its own handle.
+                    let handles = &self.handles;
+                    s.spawn(move || {
+                        let rotated: Vec<&File> = (0..handles.len())
+                            .map(|k| &handles[(w + k) % handles.len()])
+                            .collect();
+                        read_stripes_overlapped_on(&rotated, bucket)
+                    })
+                })
+                .collect();
+            let mut first_err: Option<io::Error> = None;
+            for j in joins {
+                let r = j
+                    .join()
+                    .unwrap_or_else(|_| Err(io::Error::other("DirectFile worker thread panicked")));
+                if let Err(e) = r {
+                    first_err.get_or_insert(e);
+                }
+            }
+            first_err.map_or(Ok(()), Err)
+        })
+    }
+
+    /// [`Self::read_stripes_concurrent`] off Windows: one scoped thread per
+    /// bucket of stripes, each draining its bucket through its own handle.
+    #[cfg(not(windows))]
+    fn read_stripes_threaded(&self, stripes: &mut [StripeRead<'_>]) -> io::Result<()> {
         let n_workers = stripes.len().min(self.handles.len());
         let chunk_size = stripes.len().div_ceil(n_workers);
 
@@ -403,6 +466,137 @@ impl Drop for ReadEvent {
         // SAFETY: the handle came from CreateEventW and is closed once.
         unsafe { windows_sys::Win32::Foundation::CloseHandle(self.0) };
     }
+}
+
+/// Overlapped requests [`DirectFile::read_stripes_concurrent`] keeps
+/// outstanding at once on Windows — past the drive's saturating depth (QD16 on
+/// the production RAID, `MAX_CONCURRENT_READS`) with room for the queue to stay
+/// full while the oldest completion is collected.
+#[cfg(windows)]
+pub const OVERLAPPED_IN_FLIGHT: usize = 64;
+
+/// One overlapped read in flight: its `OVERLAPPED` boxed so it does not move
+/// while the drive holds it, and the event its completion signals.
+#[cfg(windows)]
+struct InFlight {
+    ov: Box<windows_sys::Win32::System::IO::OVERLAPPED>,
+    _event: ReadEvent,
+    file: usize,
+    offset: u64,
+    dest: *mut u8,
+    len: usize,
+}
+
+/// Every stripe as an overlapped request from this thread, at most
+/// [`OVERLAPPED_IN_FLIGHT`] outstanding, the stripes spread over `handles`.
+/// Every request submitted is waited for before this returns, error or not:
+/// each one writes into a caller's buffer.
+#[cfg(windows)]
+fn read_stripes_overlapped_on(handles: &[&File], stripes: &mut [StripeRead<'_>]) -> io::Result<()> {
+    use std::collections::VecDeque;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_IO_PENDING};
+    use windows_sys::Win32::Storage::FileSystem::ReadFile;
+    use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
+
+    // A short completion is finished synchronously from where it stopped.
+    let collect = |r: InFlight| -> io::Result<()> {
+        let handle = handles[r.file].as_raw_handle();
+        let mut got: u32 = 0;
+        // SAFETY: waits for the request submitted with `r.ov`, which is still
+        // boxed and alive, on its own event.
+        let ok = unsafe { GetOverlappedResult(handle as _, &*r.ov, &mut got, 1) };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let got = got as usize;
+        if got == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                format!("direct ReadFile returned 0 bytes at offset {}", r.offset),
+            ));
+        }
+        if got < r.len {
+            // SAFETY: `dest..dest + len` is the caller's stripe, which outlives
+            // this call; the request that wrote its head has completed.
+            let rest = unsafe { std::slice::from_raw_parts_mut(r.dest.add(got), r.len - got) };
+            pread_exact(handles[r.file], r.offset + got as u64, rest)?;
+        }
+        Ok(())
+    };
+
+    let mut flight: VecDeque<InFlight> = VecDeque::with_capacity(OVERLAPPED_IN_FLIGHT);
+    let mut first_err: Option<io::Error> = None;
+    for (i, s) in stripes.iter_mut().enumerate() {
+        if flight.len() == OVERLAPPED_IN_FLIGHT {
+            if let Some(r) = flight.pop_front() {
+                if let Err(e) = collect(r) {
+                    first_err = Some(e);
+                    break;
+                }
+            }
+        }
+        debug_alignment(s.file_offset, s.dest);
+        let file = i % handles.len();
+        let len = s.dest.len();
+        if len > u32::MAX as usize {
+            if let Err(e) = pread_exact(handles[file], s.file_offset, s.dest) {
+                first_err = Some(e);
+                break;
+            }
+            continue;
+        }
+        let event = match ReadEvent::new() {
+            Ok(e) => e,
+            Err(e) => {
+                first_err = Some(e);
+                break;
+            }
+        };
+        // SAFETY: an all-zero OVERLAPPED is its documented initial state.
+        let mut ov: Box<OVERLAPPED> = Box::new(unsafe { std::mem::zeroed() });
+        // SAFETY: writing the anonymous union's Offset/OffsetHigh is the
+        // documented way to set a request's file offset.
+        unsafe {
+            let at = &mut ov.Anonymous.Anonymous;
+            at.Offset = s.file_offset as u32;
+            at.OffsetHigh = (s.file_offset >> 32) as u32;
+        }
+        ov.hEvent = event.0;
+        let dest = s.dest.as_mut_ptr();
+        // SAFETY: the stripe and the boxed OVERLAPPED outlive the request —
+        // it is collected below before this function returns.
+        let ok = unsafe {
+            ReadFile(
+                handles[file].as_raw_handle() as _,
+                dest,
+                len as u32,
+                std::ptr::null_mut(),
+                &mut *ov,
+            )
+        };
+        if ok == 0 {
+            let e = unsafe { GetLastError() };
+            if e != ERROR_IO_PENDING {
+                first_err = Some(io::Error::from_raw_os_error(e as i32));
+                break;
+            }
+        }
+        flight.push_back(InFlight {
+            ov,
+            _event: event,
+            file,
+            offset: s.file_offset,
+            dest,
+            len,
+        });
+    }
+    for r in flight {
+        if let Err(e) = collect(r) {
+            first_err.get_or_insert(e);
+        }
+    }
+    first_err.map_or(Ok(()), Err)
 }
 
 /// A positioned read on an overlapped handle, waited for: the request goes to
@@ -1069,6 +1263,53 @@ mod tests {
         // Verify the whole buffer round-trips.
         let got = scratch.as_slice(payload.len());
         assert_eq!(got, payload.as_slice());
+        drop(df);
+        std::fs::remove_file(&path).ok();
+    }
+
+    /// **More stripes than are kept in flight, in no order.** 150 one-sector
+    /// stripes, the file's sectors read in a scrambled order (sector `i` into
+    /// destination `(i·7) mod 150`), past the 64 a batch keeps outstanding:
+    /// every destination holds exactly its sector's bytes.
+    #[test]
+    fn many_scrambled_stripes_each_land_their_sector() {
+        let path = tmp_path("scrambled");
+        let n = 150usize;
+        let mut payload = vec![0u8; n * DIRECT_IO_SECTOR];
+        for (i, b) in payload.iter_mut().enumerate() {
+            *b = (i as u32 * 131 + i as u32 / DIRECT_IO_SECTOR as u32) as u8;
+        }
+        {
+            let mut f = std::fs::File::create(&path).unwrap();
+            f.write_all(&payload).unwrap();
+            f.sync_all().unwrap();
+        }
+        let df = DirectFile::open(&path).unwrap();
+        let mut scratch = AlignedScratch::new();
+        scratch.ensure(payload.len()).unwrap();
+        {
+            let mut slots: Vec<Option<&mut [u8]>> = scratch
+                .as_mut_slice(payload.len())
+                .chunks_mut(DIRECT_IO_SECTOR)
+                .map(Some)
+                .collect();
+            let mut stripes: Vec<StripeRead<'_>> = (0..n)
+                .map(|i| StripeRead {
+                    file_offset: (i * DIRECT_IO_SECTOR) as u64,
+                    dest: slots[(i * 7) % n].take().unwrap(),
+                })
+                .collect();
+            df.read_stripes_concurrent(&mut stripes).unwrap();
+        }
+        let got = scratch.as_slice(payload.len());
+        for i in 0..n {
+            let d = (i * 7) % n;
+            assert_eq!(
+                &got[d * DIRECT_IO_SECTOR..(d + 1) * DIRECT_IO_SECTOR],
+                &payload[i * DIRECT_IO_SECTOR..(i + 1) * DIRECT_IO_SECTOR],
+                "sector {i} into destination {d}"
+            );
+        }
         drop(df);
         std::fs::remove_file(&path).ok();
     }
