@@ -850,10 +850,12 @@ WhiteWorld's RTX 3090:
 - **It is applied as fitted.** Production's first KV layer, read back off its sealed slot,
   stands 0.107–0.123 from §10's pass in the flat dims against the stored rows' 0.198–0.213
   (draws 0–2, `prod_check`) — the 0.33 share of §11.4 the fit predicts.
-- **Its reads hardly move.** Clean reads of 16 (§10.1's rule): the stored first KV layer 5 —
-  0, 5, 8, 12, 15 (`prod_stored`) — and with the cascade 6, draw 3 added
-  (`prod_v2`). The misses are the doubted path, as they were. §10's pass with its state
-  restarting at every pass (§10.3) read 13, while standing further from the exact pass
+- **Its reads do not move.** Clean reads of 16 (§10.1's rule): the stored first KV layer 6 —
+  0, 3, 5, 8, 12, 15 (`prod_stored`) — and with the cascade the same 6 (`prod_v2`); draw 7,
+  which the stored rows read with a passing "But looking at…" before settling on the path,
+  doubts it outright under the cascade. The misses are the doubted path, as they were.
+  §10's pass with its state restarting at every pass (§10.3) read 13, while standing
+  further from the exact pass
   (0.297) than the stored rows do: nearness to the pass in the flat dims does not predict
   production's reads, and the cascade, fitted to it, inherits that.
 - **It costs what the pass did.** A projection at 69,105 rows: reading the slot's three
