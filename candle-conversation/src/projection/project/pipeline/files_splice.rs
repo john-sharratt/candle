@@ -19,6 +19,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use super::files_anchor::FILES_COLLECTION;
+use super::held_order::held_order;
 use super::*;
 use crate::files::fill::choose;
 use crate::files::names::chunk_name;
@@ -177,7 +178,11 @@ pub(crate) fn files_splice<R: ContentResolver>(
                 let momentum: HashMap<SectionKey, f32> = ranked.iter().copied().collect();
                 let tokens_of =
                     |k: SectionKey| index(k).map(|(r, i)| r.chunks[i].member.tokens as usize);
-                let chosen = choose(&ranked, tokens_of, kind_cap(share));
+                let chosen = choose(
+                    &held_order(&ranked, |k| set.places(k)),
+                    tokens_of,
+                    kind_cap(share),
+                );
                 // What the kind ranked and what of it was placed: the first
                 // question when a file a question asks about is not placed.
                 tracing::debug!(
@@ -239,8 +244,11 @@ pub(crate) fn files_splice<R: ContentResolver>(
             // index's momentum — the question's first reading's rates, then
             // the decode's — and the scan's for a section the index has not
             // read (`FilesSet::order_score`, `docs/placed_section_layout.md`
-            // §3.2). Every decode step reorders it from there.
-            scope.reorder(|k| set.order_score(k), 0.0);
+            // §3.2), by the step's own rule (`FilesSet::reorder_range`): a
+            // section passes the one above it only past the step's margin, and
+            // a locked one keeps its positions. Every decode step reorders it
+            // from there.
+            set.reorder_range(&mut scope);
             // The range as the first token reads it, top — beside the question —
             // first: which file sits nearest decides a reading between two of
             // the same kind (`docs/placed_section_layout.md` §3.2).

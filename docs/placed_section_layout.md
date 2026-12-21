@@ -228,7 +228,10 @@ every other section, and sink back from the question as they stop being read.
   range's attention — the placed sections' momenta summed — so neighbours a
   hair apart do not trade places step after step: the mildly read sections'
   shares, 3–6% each, swing by two hundredths a step, and at a 2% margin the
-  range was laid out again on nearly every step. Any
+  range was laid out again on nearly every step. A projection lays the range
+  out by the same rule, margin and locks (`FilesSet::reorder_range`): ordered
+  with no margin, two neighbours traded places at nearly every projection of
+  a deep thinking turn, ~420 relayouts a minute (BlackWorld, 2026-12-22). Any
   change is laid onto the slot at the next wave (§4.4); positions are applied
   at read time, so moving a sealed section costs no prefill.
 - **The nucleus of the range's attention is locked to its positions.** The
