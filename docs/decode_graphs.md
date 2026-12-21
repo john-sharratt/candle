@@ -363,8 +363,10 @@ What does **not** end a segment:
   segment's shape and folds in place. A slot-state buffer gaining a chunk uploads only its
   tail: its records sit past room for its slot class's capacity, so an append moves no
   entry already written and the sync serialises from the previous writer — or from the
-  first chunk a pending commit filled — onward (`GpuChunksGuard::extend_decode`); only an
-  append past the class rebuilds. Two rings alternate by wave, each fenced by an event
+  first chunk a pending commit filled — onward (`GpuChunksGuard::extend_decode`). A
+  splice, a truncate or an inject does the same from the first chunk it changed (the
+  buffer's stale mark); only an edit that moves every chunk, or an append past the
+  class, rebuilds. Two rings alternate by wave, each fenced by an event
   recorded when its wave finishes, so staged bytes outlive every replay that reads them. A
   full ring falls back to an eager upload.
 - **cuBLAS.** `CudaDevice::cublas()` rebinds the handle to the device's stream, under a lease, on every call and

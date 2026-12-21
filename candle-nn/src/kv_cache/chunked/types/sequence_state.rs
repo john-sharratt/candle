@@ -366,9 +366,10 @@ impl SequenceState {
 
         let host_n = self.block_count();
         let cached_n = self.gpu_chunks.n_chunks();
-        // A buffer chunks were appended past holds a prefix of the list, which
-        // the sync extends before anything reads it.
-        let extending = self.gpu_chunks.appended() && cached_n < host_n;
+        // A buffer marked stale holds a prefix of the list as it stood — the
+        // list may since have grown or shrunk past it — which the sync brings
+        // up to the list before anything reads it.
+        let extending = self.gpu_chunks.stale_from().is_some();
         if cached_n != 0 && cached_n != host_n && !extending {
             candle::bail!(
                 "chunked decode validation failed for batch_idx {} at offset {}: cached decode slot count {} does not match host chunk count {}",

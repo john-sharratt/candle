@@ -60,11 +60,15 @@ pub(crate) struct GpuChunks {
     /// stored usage, and whose device copy the decode kernel advances in
     /// place. An extend re-serialises from here at the latest.
     pub(super) write_idx: usize,
-    /// Chunks were appended to the host list since the last serialisation, so
-    /// the `n_chunks` entries held are a strict prefix of it and the next sync
-    /// extends rather than rebuilds. Set by [`Self::mark_appended`], cleared by
-    /// any serialisation and by `clear`.
-    pub(super) appended: bool,
+    /// The first entry the host list may no longer agree with, after an edit
+    /// that kept a prefix of it: an append, a splice of sealed chunks, a
+    /// truncate. Every entry below it is still exactly what a serialisation of
+    /// the host list would write — an entry's bytes depend only on its own
+    /// chunk, the positions the chunks before it take, and whether it is the
+    /// writer — so the next sync re-serialises from here
+    /// ([`GpuChunksGuard::extend_decode`]) instead of the whole list. Lowered by
+    /// [`Self::mark_stale_from`], cleared by any serialisation and by `clear`.
+    pub(super) stale_from: Option<usize>,
     /// The chunks this serialisation REFERENCES, held alive by their gids.
     ///
     /// A serialised slot-state is a page table: its records name arena base
@@ -121,7 +125,7 @@ impl GpuChunks {
             n_chunks: 0,
             capacity: 0,
             write_idx: 0,
-            appended: false,
+            stale_from: None,
             pins: Arc::new(Vec::new()),
             staging: [Staging::empty(), Staging::empty()],
             last_upload: None,
@@ -148,19 +152,23 @@ impl GpuChunks {
         moving
     }
 
-    /// Record that chunks were appended to the host list this buffer
-    /// serialises. A buffer holding nothing has nothing to extend — its next
-    /// sync rebuilds it — so it is left as it is.
-    pub(crate) fn mark_appended(&mut self) {
+    /// Record that the host list this buffer serialises changed from chunk
+    /// `idx` on, its first `idx` chunks standing as they were. The mark only
+    /// moves down, so several edits before one sync leave the lowest. A buffer
+    /// holding nothing has no prefix to keep — its next sync rebuilds it — so
+    /// it is left as it is.
+    pub(crate) fn mark_stale_from(&mut self, idx: usize) {
         if self.n_chunks != 0 {
-            self.appended = true;
+            let idx = idx.min(self.n_chunks);
+            self.stale_from = Some(self.stale_from.map_or(idx, |s| s.min(idx)));
         }
     }
 
-    /// Whether chunks were appended since the last serialisation
-    /// ([`Self::mark_appended`]).
-    pub(crate) fn appended(&self) -> bool {
-        self.appended
+    /// The first entry the host list may no longer agree with
+    /// ([`Self::mark_stale_from`]), or `None` when the buffer holds the list
+    /// as it stands.
+    pub(crate) fn stale_from(&self) -> Option<usize> {
+        self.stale_from
     }
 
     /// The writer entry of the most recent serialisation.
@@ -437,7 +445,7 @@ impl Clone for GpuChunks {
             n_chunks: 0,
             capacity: 0,
             write_idx: 0,
-            appended: false,
+            stale_from: None,
             // Nothing is serialised here yet, so nothing is referenced.
             pins: Arc::new(Vec::new()),
             // Nothing was copied out of this one; it owns no slot and no copy.

@@ -3,9 +3,10 @@
 //!
 //! `inject_sealed_at_tail` and `splice_sequence_blocks` are pure metadata
 //! operations that clone the chunk handles, so the injected chunks keep their
-//! records valid. An injection invalidates the cached device slot state
-//! unconditionally, because a same-count replacement would otherwise leave
-//! embedded arena pointers naming chunks that have since been freed or reused.
+//! records valid. Each marks the cached device slot state stale from the first
+//! chunk it changed, so the next sync re-serialises every entry from there —
+//! none is left naming a chunk that has since been freed or reused — and keeps
+//! the entries before it, which name the same chunks at the same positions.
 //! Each sealed chunk has at most one active writer, and every other holder of it
 //! is read-only.
 
@@ -79,18 +80,18 @@ impl ChunkedKvBacking {
         // advance the writer boundary past them so subsequent writes
         // never land in their physical positions.
         slot.set_writer_start_idx(block_start + n);
+        // The extend marks the cached device-side slot-state (GpuChunks) stale
+        // from `block_start`, and every edit before it marked its own first
+        // changed chunk — so a same-count window replacement (steady-state
+        // reprojection: truncate, re-inject an equal number of chunks) is
+        // re-serialised from the truncate's cut, and no entry keeps addressing
+        // the previous windows' chunks, whose gids this injection dropped. Once
+        // those arenas empty, the sweep frees and RECYCLES their indices, so an
+        // entry left naming them would read through freed (or re-tenanted)
+        // memory. Everything below the cut is the same chunk at the same
+        // position, and is left as it is: re-serialising it was the whole
+        // table, on every attention layer, after every relayout.
         slot.extend_chunks(sealed_windows(sealed));
-        // The injection changed the slot's chunk layout out from under the
-        // cached device-side slot-state (GpuChunks). The cache's count-mismatch
-        // detection catches a GROWN table, but a same-count window replacement
-        // (steady-state reprojection: truncate re-inject with an equal number
-        // of chunks) leaves the stale serialization live — its embedded arena
-        // base pointers keep addressing the PREVIOUS windows' chunks, whose
-        // gids this injection just dropped. Once those arenas empty, the sweep
-        // frees and RECYCLES their indices, and the next decode launch reads
-        // through freed (or re-tenanted) memory. Invalidate unconditionally —
-        // O(1); the next decode sync rebuilds from the current table.
-        slot.invalidate_gpu_chunks();
         let block_end = slot.block_count();
 
         Ok((block_start, block_end))

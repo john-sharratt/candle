@@ -24,6 +24,7 @@ use candle::{DType, Device, Tensor};
 use super::stream_gate::StreamGate;
 use crate::kv_cache::arena_table::N_PALETTE;
 use crate::kv_cache::chunked::gpu_test_lock::gpu_serial;
+use crate::kv_cache::chunked::SealedSequence;
 use crate::kv_cache::{ChunkedKvBacking, DecodeGpuChunkSyncStats, KvCache, KvFormat};
 
 const N_KV_HEAD: usize = 2;
@@ -878,6 +879,173 @@ fn a_partial_accept_rollback_resyncs_only_the_landing_chunk() {
     backing.invalidate_decode_slot(seq);
     let (ptr, n, _) = sync_at(&backing, seq, 258);
     assert_eq!(resynced, slot_image(&dev, ptr, n, rec));
+}
+
+/// `tokens` tokens sealed off a sequence of their own in `backing`: the sealed
+/// chunks a projection places, in the same backing's arenas.
+fn sealed_of(backing: &ChunkedKvBacking, dev: &Device, tokens: usize) -> SealedSequence {
+    let seq = backing.alloc_sequence().unwrap();
+    let mut cache = KvCache::new(2, 1024);
+    cache.set_chunked_backing(backing, seq, None).unwrap();
+    write_outside_decode(&mut cache, dev, 0, tokens);
+    backing.record_turn(seq).unwrap()
+}
+
+/// A slot laid out the way a projection lays one out: eight full sealed
+/// chunks injected — sealed history, below the writer boundary — and the
+/// writer the sync pushes at 256, serialised. The depth the relayout tests
+/// below edit.
+fn eight_placed_chunks(dev: &Device) -> (ChunkedKvBacking, KvCache, usize) {
+    let backing = ChunkedKvBacking::new(4, N_KV_HEAD, HEAD_DIM, DType::F16, dev, 1024).unwrap();
+    let placed = sealed_of(&backing, dev, 256);
+    let seq = backing.alloc_sequence().unwrap();
+    let mut cache = KvCache::new(2, 1024);
+    cache.set_chunked_backing(&backing, seq, None).unwrap();
+    assert_eq!(backing.inject_sealed_at_tail(seq, &placed).unwrap(), (0, 8));
+    backing.set_len(seq, 256);
+    let (_, n, _) = sync_at(&backing, seq, 256);
+    assert_eq!(n, 9, "eight sealed chunks and the writer pushed at 256");
+    (backing, cache, seq)
+}
+
+/// Sync `seq` at `offset` with no ensure — the edit under test is the only
+/// change to the table — returning the slot and how it was brought up to date.
+fn sync_only(
+    backing: &ChunkedKvBacking,
+    seq: usize,
+    offset: usize,
+) -> (u64, usize, DecodeGpuChunkSyncStats) {
+    let info = backing.resolve_arena_info().unwrap();
+    let generation = backing.begin_stager_generation_required();
+    let (ptrs, _, stats) = backing
+        .sync_decode_gpu_chunks(&[(seq, offset)], &info, &generation)
+        .unwrap();
+    (ptrs[0].0, ptrs[0].1 as usize, stats)
+}
+
+/// **A truncate keeps the entries before its cut.** Eight serialised chunks are
+/// cut back to four and written on to 192: the sync re-serialises from chunk 4
+/// — the two chunks written and the writer pushed after them — in the same
+/// slot, where the truncate used to clear the buffer and rebuild all seven. The
+/// buffer is byte-for-byte a rebuild's.
+#[test]
+fn a_truncate_reserialises_from_its_cut() {
+    let _gpu = gpu_serial();
+    let dev = Device::new_cuda(0).unwrap();
+    let (backing, mut cache, seq) = eight_placed_chunks(&dev);
+    let (ptr, _, _) = sync_at(&backing, seq, 256);
+
+    assert_eq!(backing.truncate_sequence_to_blocks(seq, 4).unwrap(), 128);
+    backing.set_len(seq, 128);
+    write_outside_decode(&mut cache, &dev, 128, 64);
+    let (p, n, stats) = sync_at(&backing, seq, 192);
+    assert_eq!(p, ptr, "the buffer left its slot");
+    assert_eq!(n, 7);
+    assert_eq!(
+        (stats.rebuilds, stats.extends, stats.extend_entries),
+        (0, 1, 3),
+        "the sync re-serialised from chunk 4, the truncate's cut"
+    );
+
+    let rec = inline_record_bytes(&dev, ptr);
+    let extended = slot_image(&dev, ptr, n, rec);
+    assert_eq!(
+        extended
+            .iter()
+            .map(|e| (e.offset, e.len, e.rope))
+            .collect::<Vec<_>>(),
+        (0..7)
+            .map(|i| (0, if i < 6 { 32 } else { 0 }, 32 * i))
+            .collect::<Vec<_>>()
+    );
+    backing.invalidate_decode_slot(seq);
+    let (ptr, n, stats) = sync_only(&backing, seq, 192);
+    assert_eq!(stats.rebuilds, 1);
+    assert_eq!(extended, slot_image(&dev, ptr, n, rec));
+}
+
+/// **A splice keeps the entries before its start, and moves every one after
+/// it.** Chunks 2..4 (64 tokens) of eight serialised ones are replaced by a
+/// sealed piece of 48 — a full chunk and a 16-token one — so every chunk after
+/// the splice sits 16 positions earlier. The sync re-serialises from chunk 2,
+/// RoPE bases included, where the splice used to clear the buffer and rebuild
+/// all nine; the buffer is byte-for-byte a rebuild's.
+#[test]
+fn a_splice_reserialises_from_its_start() {
+    let _gpu = gpu_serial();
+    let dev = Device::new_cuda(0).unwrap();
+    let (backing, _cache, seq) = eight_placed_chunks(&dev);
+    let piece = sealed_of(&backing, &dev, 48);
+    let (ptr, _, _) = sync_only(&backing, seq, 256);
+
+    assert_eq!(
+        backing.splice_sequence_blocks(seq, 2, 4, &piece).unwrap(),
+        4
+    );
+    backing.set_len(seq, 240);
+    let (p, n, stats) = sync_only(&backing, seq, 240);
+    assert_eq!(p, ptr, "the buffer left its slot");
+    assert_eq!(n, 9);
+    assert_eq!(
+        (stats.rebuilds, stats.extends, stats.extend_entries),
+        (0, 1, 7),
+        "the sync re-serialised from chunk 2, the splice's start"
+    );
+
+    let rec = inline_record_bytes(&dev, ptr);
+    let extended = slot_image(&dev, ptr, n, rec);
+    let lens = [32u16, 32, 32, 16, 32, 32, 32, 32, 0];
+    let ropes = [0u32, 32, 64, 96, 112, 144, 176, 208, 240];
+    assert_eq!(
+        extended
+            .iter()
+            .map(|e| (e.offset, e.len, e.rope))
+            .collect::<Vec<_>>(),
+        lens.iter()
+            .zip(ropes)
+            .map(|(&len, rope)| (0, len, rope))
+            .collect::<Vec<_>>()
+    );
+    backing.invalidate_decode_slot(seq);
+    let (ptr, n, stats) = sync_only(&backing, seq, 240);
+    assert_eq!(stats.rebuilds, 1);
+    assert_eq!(extended, slot_image(&dev, ptr, n, rec));
+}
+
+/// **A reprojection's cut and re-inject keeps the entries before the cut.**
+/// The steady-state relayout: the slot is cut back to six chunks and a sealed
+/// piece of as many tokens as it took is injected at the tail — the same count,
+/// different chunks — and the writer pushed after it. The sync re-serialises
+/// from chunk 6, so no entry keeps naming the chunks the cut dropped, where the
+/// inject used to clear the buffer and rebuild every entry; the buffer is
+/// byte-for-byte a rebuild's.
+#[test]
+fn a_cut_and_reinject_reserialises_from_the_cut() {
+    let _gpu = gpu_serial();
+    let dev = Device::new_cuda(0).unwrap();
+    let (backing, _cache, seq) = eight_placed_chunks(&dev);
+    let piece = sealed_of(&backing, &dev, 64);
+    let (ptr, _, _) = sync_only(&backing, seq, 256);
+
+    assert_eq!(backing.truncate_sequence_to_blocks(seq, 6).unwrap(), 192);
+    assert_eq!(backing.inject_sealed_at_tail(seq, &piece).unwrap(), (6, 8));
+    backing.set_len(seq, 256);
+    let (p, n, stats) = sync_at(&backing, seq, 256);
+    assert_eq!(p, ptr, "the buffer left its slot");
+    assert_eq!(n, 9);
+    assert_eq!(
+        (stats.rebuilds, stats.extends, stats.extend_entries),
+        (0, 1, 3),
+        "the sync re-serialised from chunk 6, the cut — the two injected chunks \
+         and the writer pushed after them"
+    );
+
+    let rec = inline_record_bytes(&dev, ptr);
+    let extended = slot_image(&dev, ptr, n, rec);
+    backing.invalidate_decode_slot(seq);
+    let (ptr, n, stats) = sync_only(&backing, seq, 256);
+    assert_eq!(stats.rebuilds, 1);
+    assert_eq!(extended, slot_image(&dev, ptr, n, rec));
 }
 
 /// An append past the layout's capacity rebuilds — the records cannot move

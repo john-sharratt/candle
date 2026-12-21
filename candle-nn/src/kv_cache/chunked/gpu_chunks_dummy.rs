@@ -64,11 +64,11 @@ impl GpuChunks {
         0
     }
 
-    /// The stub holds no entries, so there is nothing to extend.
-    pub(crate) fn mark_appended(&mut self) {}
+    /// The stub holds no entries, so there is no prefix to keep.
+    pub(crate) fn mark_stale_from(&mut self, _idx: usize) {}
 
-    pub(crate) fn appended(&self) -> bool {
-        false
+    pub(crate) fn stale_from(&self) -> Option<usize> {
+        None
     }
 
     pub(crate) fn write_idx(&self) -> usize {

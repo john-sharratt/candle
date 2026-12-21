@@ -225,70 +225,18 @@ pub(super) fn build_slot_headers(
         sync_stats.extend_time,
         sync_stats.extends,
     );
-    let table_changed = sync_stats.rebuilds > 0;
-
     // The position_map is layer-invariant (see [`SharedPm`]). The first layer of
     // a forward builds and uploads it from the slots' token layouts; every later
     // layer reuses the device buffer and needs no per-chunk work at all — its
     // whole contribution is checking that the layout the map was built over is
     // still the layout the kernel will walk, which the slot-state buffer reports
     // in `(n_slices, write_slice)` and the caller in `offsets + q_lens`.
-    let pm_cached = shared_pm.borrow().is_some();
-
-    // A live gid whose arena has no entry (or a zeroed hole entry) would silently
-    // resolve to `base_ptr 0` in `from_gids` — an in-band value that is legal for
-    // absent-palette sentinels (raw < 0) but, for a real gid, means the slot's
-    // block table outlived its arena: the kernel would deref ~null
-    // (CUDA_ERROR_ILLEGAL_ADDRESS) with zero attribution. Refuse to launch and
-    // name the chunk instead.
     //
-    // Scanned when the table was rebuilt, which is when a stale gid can enter
-    // it: a slot that handed back its live pointer serialised the very same
-    // gids on an earlier pass of this scan, and has held them pinned since; one
-    // that was extended serialised only chunks appended since — allocated
-    // fresh, so live — and the previous writer, which that earlier pass
-    // covered. A whole-table walk per extend would put back, per layer, the
-    // depth-proportional cost the extend exists to remove.
-    if table_changed {
-        let mut dangling: Option<(usize, i64, usize, u16, u16)> = None;
-        for (slot_i, cache) in caches.iter().enumerate() {
-            cache.k_cache().chunked_visit_live_chunks(|it| {
-                for c in it {
-                    if dangling.is_some() {
-                        break;
-                    }
-                    for gid in c.gids.as_slice() {
-                        let raw = gid.raw();
-                        if raw < 0 {
-                            continue;
-                        }
-                        let a = gid.arena_idx();
-                        // Two failure classes, one check: a freed arena (zeroed
-                        // hole entry), and a chunk_idx past the arena's real
-                        // format-specific capacity (the raw-GID namespace is
-                        // sized for the densest format, so an in-namespace idx
-                        // can still address past this arena's end — a stale gid
-                        // recycled across formats).
-                        let live = arena_info.get(a).is_some_and(|ai| {
-                            ai.chunk_byte_stride != 0
-                                && (gid.chunk_idx() as u32) < ai.chunk_capacity
-                        });
-                        if !live {
-                            dangling = Some((slot_i, raw, a, c.offset, c.token_count));
-                            break;
-                        }
-                    }
-                }
-            });
-        }
-        if let Some((slot_i, raw, arena, offset, tokens)) = dangling {
-            candle::bail!(
-                "slot header build: batch slot {slot_i} holds a live chunk (gid {raw}, \
-                 offset {offset}, tokens {tokens}) whose arena {arena} is freed — the \
-                 block table lost its backing (freed with live KV)"
-            );
-        }
-    }
+    // A chunk whose arena is gone is refused by the sync above, as it
+    // serialises the entry (`gpu_chunks::live_check`): every entry the buffer
+    // holds was checked when it was written and has been pinned since, so
+    // nothing here walks the table.
+    let pm_cached = shared_pm.borrow().is_some();
 
     // Per-slot `write_slice` for the headers: read from the token layout on the
     // layer that builds the map, from the cache on every later layer.

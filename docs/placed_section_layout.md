@@ -997,12 +997,24 @@ writes exists:
   to scan; the scan kernel takes a mask of the kept-query slots written since
   the last scan, so asking every step scores the newest queries alone. Its
   rows are the resident set's, declared by `SeqHits::redeclare`.
-- **Changing the layout is host table work.** A chunk's position is written
-  by the host into its descriptor entry (`gpu_chunks/guard.rs`
-  `rebuild_decode` / `extend_decode`); a front insertion re-serialises the
-  layer's table rather than appending to it. A launch still reading the
-  previous table holds its own pinned copy (`ChunkPin`), so a change between
-  waves cannot reach the one in flight. Index pages are placed at their
+- **Changing the layout is host table work, from the first chunk it moved.**
+  A chunk's position is written by the host into its descriptor entry
+  (`gpu_chunks/guard.rs` `rebuild_decode` / `extend_decode`). Each edit of a
+  slot's chunk list — the splice of the range, the cut before a re-walk, the
+  inject that re-walks it, the tail split off and put back — marks the
+  layer's table stale from the first chunk it changed, and the next sync
+  re-serialises from there: every entry before it names the same chunk at the
+  same position. Only an edit that moves every chunk (a prepend, a front
+  drain, a whole replacement) re-serialises the table. Clearing it on every
+  edit made each re-layout cost the slot's depth on every attention layer of
+  the next forward: on BlackWorld (2026-12-21) a 220K-position slot
+  re-serialised about 7,000 entries a layer, 1.3 ms, plus as long again
+  checking each for a freed arena — ~25 ms after each of the ~250 re-layouts a
+  minute a deep thinking turn made, 12 ms of its average 31 ms step against a
+  whole step of 8 ms at 14K. The freed-arena check is the serialiser's, on the entries it writes
+  (`gpu_chunks/live_check.rs`). A launch still reading the previous table
+  holds its own pinned copy (`ChunkPin`), so a change between waves cannot
+  reach the one in flight. Index pages are placed at their
   positions through the index cache, holes and all (`skip_to`). The decode
   path captures no CUDA graph, so nothing is invalidated by a new table.
 - **Placement is in place.** A change is a splice of the slot's tables, not a

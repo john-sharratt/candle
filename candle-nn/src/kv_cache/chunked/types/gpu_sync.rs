@@ -311,18 +311,19 @@ impl SequenceState {
         Ok((ptr, n as u32, wi as u32))
     }
 
-    /// Extend the GPU slot-state buffer over the chunks appended since its last
-    /// serialisation, returning its header triple and the entries serialised.
-    /// `None` — nothing written — when its layout cannot hold them, for the
-    /// caller to rebuild.
+    /// Bring the GPU slot-state buffer up to the chunk list after edits that
+    /// kept a prefix of it (appends, splices, truncates), returning its header
+    /// triple and the entries serialised. `None` — nothing written — when its
+    /// layout cannot hold them, for the caller to rebuild.
     ///
     /// The tail is serialised from the earliest entry that can differ from
-    /// what a rebuild would write: the previous serialisation's writer (its
-    /// length was the offset-derived one, and the kernel has advanced its
-    /// device copy since), or, if a commit marked the writer region stale, the
-    /// start of that region as [`Self::resync_decode_writer_region`] takes it.
-    /// Every entry before it is unchanged, so the buffer comes out as a rebuild
-    /// would leave it.
+    /// what a rebuild would write: the first chunk an edit changed (the
+    /// buffer's stale mark, which the guard holds the start to), the previous
+    /// serialisation's writer (its length was the offset-derived one, and the
+    /// kernel has advanced its device copy since), or, if a commit marked the
+    /// writer region stale, the start of that region as
+    /// [`Self::resync_decode_writer_region`] takes it. Every entry before it is
+    /// unchanged, so the buffer comes out as a rebuild would leave it.
     pub(super) fn extend_decode_gpu_chunks(
         &mut self,
         n_kv_head: usize,
@@ -390,9 +391,10 @@ impl SequenceState {
     /// commit made outside the decode kernel only marks it
     /// ([`Self::mark_decode_writer_stale`]), and its writer region is
     /// re-serialised here, first, so no reader is handed pre-commit lengths.
-    /// An append ([`Self::push_chunk`]) is extended here — the new tail
-    /// serialised, the region a pending commit marked folded into it — or,
-    /// when the layout cannot hold it, rebuilt.
+    /// An edit that kept a prefix ([`Self::push_chunk`], a splice, a truncate)
+    /// is extended here — the entries from its first changed chunk serialised,
+    /// the region a pending commit marked folded into them — or, when the
+    /// layout cannot hold them, rebuilt.
     /// `arena_info` covers every arena the rebuild below may serialise, so it
     /// covers the writer region's.
     pub(crate) fn sync_decode_gpu_chunks(
@@ -413,7 +415,7 @@ impl SequenceState {
                 self.rebuild_decode_gpu_chunks(n_kv_head, head_dim, seq_offset, arena_info)?;
             return Ok((rebuilt, DecodeGpuChunksSyncKind::Rebuild));
         }
-        if self.gpu_chunks.appended() {
+        if self.gpu_chunks.stale_from().is_some() {
             if let Some((extended, entries)) =
                 self.extend_decode_gpu_chunks(n_kv_head, head_dim, seq_offset, arena_info)?
             {

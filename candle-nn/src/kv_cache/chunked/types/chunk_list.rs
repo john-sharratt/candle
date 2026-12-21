@@ -2,13 +2,15 @@
 //! keeping the cached GPU slot-state buffer true to the host chunk list.
 //!
 //! The decode hot path trusts that cached buffer whenever it exists, so every
-//! structural change invalidates it at the mutation site rather than leaving
-//! the decode step to notice a mismatch. An append is the exception: each
-//! serialised entry stays a valid prefix of the list, so the buffer is marked
-//! for the next sync to extend with the new tail. Re-serialising the whole list
-//! at depth on every layer was the dominant host cost of a deep decode step.
-//! A detached block table releases its chunks on whichever thread drops it and
-//! touches no device.
+//! structural change says so at the mutation site rather than leaving the
+//! decode step to notice a mismatch. An edit that keeps the list's first chunks
+//! where they stand — an append, a splice of sealed chunks, a truncate, a
+//! split-off — marks the buffer stale from the first chunk it changed, and the
+//! next sync re-serialises from there; one that moves every chunk (a prepend, a
+//! front drain, a whole replacement) clears it. Re-serialising the whole list
+//! at depth on every layer was the dominant host cost of a deep decode step,
+//! and of every forward after a relayout. A detached block table releases its
+//! chunks on whichever thread drops it and touches no device.
 
 use super::*;
 
@@ -47,15 +49,15 @@ impl DetachedChunks {
 impl SequenceState {
     // Chunk-only mutation primitives (no GPU params required)
     //
-    // Structural operations eagerly reset the GPU backing buffer because the
-    // cached decode slot state is trusted on the hot path. Any change to the
-    // chunk vector shape therefore must invalidate the cache immediately at the
-    // mutation site rather than relying on decode-time mismatch detection —
-    // except an append, which leaves every serialised entry a valid prefix of
-    // the list and is marked for the next sync to extend.
+    // Structural operations update the GPU backing buffer's state eagerly
+    // because the cached decode slot state is trusted on the hot path. Any
+    // change to the chunk vector therefore says so at the mutation site rather
+    // than relying on decode-time mismatch detection: an edit that keeps a
+    // prefix marks the buffer stale from the first chunk it changed, and one
+    // that keeps none clears it.
 
     /// Append one `ChunkWindow` to the tail and mark the cached GPU slot buffer
-    /// appended-to, so the next sync serialises the new tail
+    /// stale from it, so the next sync serialises the new tail
     /// (`GpuChunksGuard::extend_decode`) instead of the whole list. At depth the
     /// whole list is thousands of chunks, re-serialised and re-uploaded per
     /// layer at every 32-token boundary — the dominant host cost of a deep
@@ -65,8 +67,9 @@ impl SequenceState {
     #[inline]
     pub(crate) fn push_chunk(&mut self, mut cw: ChunkWindow) {
         self.take_pending_lead(&mut cw);
+        let at = self.chunks.len();
         self.chunks.push(cw);
-        self.gpu_chunks.mark_appended();
+        self.gpu_chunks.mark_stale_from(at);
     }
 
     /// Clear all chunks and clear the GPU buffer.
@@ -115,7 +118,8 @@ impl SequenceState {
 
     /// Replace the sealed chunks `[start, end)` with `windows`, leaving every
     /// chunk outside the range where it stands, in order; the GPU buffer is
-    /// cleared because the layout changed.
+    /// marked stale from `start`, the first chunk the layout changed — every
+    /// entry before it names the chunk it did, at the position it did.
     ///
     /// **Sealed history only.** The range must lie below the writer boundary:
     /// chunks there are Arc-shared prefix that nothing writes into, so moving
@@ -157,28 +161,29 @@ impl SequenceState {
         }
         self.writer_start_idx = self.writer_start_idx - (end - start) + inserted;
         self.gap_cursor = cursor_after_splice(self.gap_cursor, start, end, inserted);
-        self.gpu_chunks.as_mut().clear();
+        self.gpu_chunks.mark_stale_from(start);
         Ok(())
     }
 
-    /// Drain all chunks from index `at` onward into a `Vec`.  GPU buffer is
-    /// cleared because chunk count changes.
+    /// Drain all chunks from index `at` onward into a `Vec`. The GPU buffer is
+    /// marked stale from `at`: the chunks before it stand where they did.
     pub(crate) fn split_off_chunks(&mut self, at: usize) -> Vec<ChunkWindow> {
         let tail = self.chunks.split_off(at);
         self.gap_cursor = cursor_after_truncate(self.gap_cursor, self.chunks.len());
         self.clear_pending_lead();
-        self.gpu_chunks.as_mut().clear();
+        self.gpu_chunks.mark_stale_from(at);
         tail
     }
 
-    /// Truncate to `n` chunks.  If the length actually decreases the GPU
-    /// buffer is cleared, and the lead pending after the old tail goes with it.
+    /// Truncate to `n` chunks. If the length actually decreases the GPU buffer
+    /// is marked stale from `n` — the chunks kept stand where they did — and
+    /// the lead pending after the old tail goes with it.
     pub(crate) fn truncate_chunks(&mut self, n: usize) {
         if n < self.chunks.len() {
             self.chunks.truncate(n);
             self.gap_cursor = cursor_after_truncate(self.gap_cursor, n);
             self.clear_pending_lead();
-            self.gpu_chunks.as_mut().clear();
+            self.gpu_chunks.mark_stale_from(n);
         }
     }
 
@@ -206,8 +211,10 @@ impl SequenceState {
         dropped
     }
 
-    /// Extend with additional `ChunkWindow`s and invalidate the cached GPU
-    /// slot buffer because the chunk layout has changed.
+    /// Extend with additional `ChunkWindow`s and mark the cached GPU slot
+    /// buffer stale from the first of them: the chunks before it stand where
+    /// they did. A writer boundary the extend moves is the sync's to follow —
+    /// it re-serialises from the previous writer at the latest.
     ///
     /// An appended chunk the paged stores cannot write — a partial a mid-turn
     /// seal quantized, arriving with a restored writer tail or a view folded
@@ -217,13 +224,14 @@ impl SequenceState {
     ///
     /// The first appended chunk takes the lead pending at the tail.
     pub(crate) fn extend_chunks(&mut self, iter: impl IntoIterator<Item = ChunkWindow>) {
+        let at = self.chunks.len();
         let mut iter = iter.into_iter();
         if let Some(mut first) = iter.next() {
             self.take_pending_lead(&mut first);
             self.chunks.push(first);
             self.chunks.extend(iter);
         }
-        self.gpu_chunks.as_mut().clear();
+        self.gpu_chunks.mark_stale_from(at);
         self.seal_unwritable_writer_region();
     }
 }

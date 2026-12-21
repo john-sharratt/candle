@@ -12,6 +12,7 @@
 //! - `chunk_pin`: the handles a header depends on, held for as long as a launch reads them.
 //! - `encoding`: the byte layout of headers, records and the palette map.
 //! - `guard`: mutable access that marks dirty chunks and uploads them when it drops.
+//! - `live_check`: refuses to serialise a chunk whose arena is gone.
 //! - `slot`: the per-sequence host copy and device slot.
 //! - `snapshot`: stable per-generation copies for deferred launches.
 //! - `staging`: the pinned buffers uploads go through and how one is chosen.
@@ -37,6 +38,7 @@ use std::sync::Arc;
 mod chunk_pin;
 mod encoding;
 mod guard;
+mod live_check;
 mod slot;
 mod snapshot;
 mod staging;
@@ -50,6 +52,7 @@ mod tests_upload;
 pub use chunk_pin::*;
 pub(crate) use encoding::*;
 pub(crate) use guard::*;
+use live_check::*;
 pub(crate) use slot::*;
 use snapshot::*;
 use staging::*;
