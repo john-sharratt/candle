@@ -9,6 +9,8 @@
 //! changed. The preload loads what every conversation reads before the first
 //! projection, so that projection uploads nothing.
 
+use rayon::prelude::*;
+
 use super::*;
 
 /// A collection's belief gallery: each member's stored wide-Q window, the slot
@@ -75,18 +77,20 @@ impl Conversation {
                 return held.1.clone();
             }
         }
-        let mut windows: Vec<SigWindow> = Vec::new();
-        let mut slots: Vec<usize> = Vec::new();
-        let mut sids: Vec<StreamId> = Vec::new();
         // A tagged collection admits only turns carrying its tags, and an
         // untagged one only dialogue — the turns carrying none — and the
         // substrate indexes both, so neither walks the turns it would refuse.
-        let streams: Box<dyn Iterator<Item = TurnStream<'_>>> = if tags.is_empty() {
-            Box::new(sub.dialogue_turn_streams())
+        let streams: Vec<TurnStream<'_>> = if tags.is_empty() {
+            sub.dialogue_turn_streams().collect()
         } else {
-            Box::new(sub.tagged_turn_streams(tags))
+            sub.tagged_turn_streams(tags).collect()
         };
-        for turn in streams {
+        // Each turn's place in the gallery is its own, so the turns are read
+        // side by side and kept in their order: an untagged collection reads
+        // every dialogue turn the substrate holds, ~60k on BlackWorld, and
+        // walked on one thread its assembly took 57–79 ms of a reprojection's
+        // scan whenever the gallery epoch had moved (2026-12-22).
+        let member = |turn: &TurnStream<'_>| -> Option<(SigWindow, usize, StreamId)> {
             let (sid, d) = (turn.stream_id, turn.decl);
             // A tombstoned turn (or timeline) must not keep voting in
             // retrieval: its walker-replayed sig blob still exists, but the
@@ -95,7 +99,7 @@ impl Conversation {
             // that cannot be elevated.
             if let Some(tl) = TimelineId::from_raw(d.timeline_id) {
                 if sub.is_tombstoned(tl) || sub.is_turn_tombstoned(tl, turn.index.0) {
-                    continue;
+                    return None;
                 }
             }
             // A working-set mark is not scope: a dialogue turn carrying only
@@ -106,21 +110,24 @@ impl Conversation {
                 d.tags.iter().any(|t| tags.contains(t))
             };
             if !in_scope {
-                continue;
+                return None;
             }
             // The stored window, not decoded: the scan decodes only the turns
             // it has to upload or score on the host. `None` covers absent,
             // empty and unreadable windows.
-            let Some(window) = sub.wide_sig_window(sid) else {
-                continue;
-            };
+            let window = sub.wide_sig_window(sid)?;
             let slot = d.tags.iter().find_map(|t| slot_of(t)).or_else(|| {
                 sub.last_selected_in(sid, collection)
                     .and_then(|name| slot_of(&name))
-            });
-            let Some(slot) = slot else {
-                continue;
-            };
+            })?;
+            Some((window, slot, sid))
+        };
+        let kept: Vec<(SigWindow, usize, StreamId)> =
+            streams.par_iter().filter_map(member).collect();
+        let mut windows: Vec<SigWindow> = Vec::with_capacity(kept.len());
+        let mut slots: Vec<usize> = Vec::with_capacity(kept.len());
+        let mut sids: Vec<StreamId> = Vec::with_capacity(kept.len());
+        for (window, slot, sid) in kept {
             windows.push(window);
             slots.push(slot);
             sids.push(sid);
