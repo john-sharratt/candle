@@ -114,10 +114,10 @@ impl ChunkedKvBacking {
                     // the previous last block; the kernel will fill every remaining
                     // position in that block. The seal must stay immediately before
                     // its push.
-                    if let Some(last) = slot.last_chunk_mut() {
-                        let cur_offset = last.offset;
-                        let capacity = chunk_size - cur_offset as usize;
-                        last.usage = capacity as u32;
+                    if let Some(last) = slot.last_chunk() {
+                        let capacity = chunk_size - last.offset as usize;
+                        let at = slot.block_count() - 1;
+                        slot.set_writer_usage(at, capacity as u32);
                     }
                     slot.push_chunk(cw);
                 }

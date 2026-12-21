@@ -1005,8 +1005,12 @@ writes exists:
   glue gap a hole reserves, the tail split off and put back — marks the
   layer's table stale from the first chunk it changed, and the next sync
   re-serialises from there: every entry before it names the same chunk at the
-  same position. Only an edit that moves every chunk (a prepend, a front
-  drain, a whole replacement) re-serialises the table. Clearing it on every
+  same position. A chunk changed in place with its span unchanged (new bands
+  from a quantize or a compaction, a record attached) marks its own entry
+  alone. The marks are made by the chunk list's own edits
+  (`types/chunk_list.rs`, `types/chunk_edit.rs`), so no caller can change a
+  chunk without saying so. Only an edit that moves every chunk (a prepend, a
+  front drain, a whole replacement) re-serialises the table. Clearing it on every
   edit made each re-layout cost the slot's depth on every attention layer of
   the next forward: on BlackWorld (2026-12-21) a 220K-position slot
   re-serialised about 7,000 entries a layer, 1.3 ms, plus as long again

@@ -202,6 +202,7 @@ impl GpuChunksGuard<'_> {
         let chunk_byte_size = token_slice_serialized_size(n_kv_head, head_dim, n_palette);
         self.resize(n, chunk_byte_size)?;
         self.inner.stale_from = None;
+        self.inner.stale_entries.clear();
         self.inner.write_idx = write_idx;
 
         // Seeded at `base_pos` (tokens evicted off the front by the sliding
@@ -220,25 +221,22 @@ impl GpuChunksGuard<'_> {
         Ok(())
     }
 
-    /// Bring the buffer up to `chunks` after edits that kept a prefix of the
-    /// list — appends, splices of sealed chunks, truncates — serialising only
-    /// the entries from `start` on, and return how many that was; or nothing at
-    /// all, returning `None`, when the current layout cannot hold them, for the
+    /// Bring the buffer up to `chunks` after the edits it was told of —
+    /// entries changed in place ([`GpuChunks::mark_entry_stale`]) and edits
+    /// that kept a prefix of the list ([`GpuChunks::mark_stale_from`]):
+    /// appends, splices, truncates — serialising those entries and every entry
+    /// from `start` on, and return how many that was; or nothing at all,
+    /// returning `None`, when the current layout cannot hold them, for the
     /// caller to [`Self::rebuild_decode`].
     ///
-    /// The entries below the buffer's stale mark ([`GpuChunks::stale_from`])
-    /// still describe the first chunks of `chunks`, and every entry below
-    /// `start` is already what `rebuild_decode` would write now: an entry's
-    /// bytes depend only on its own chunk, the positions the chunks before it
-    /// take and whether it is the writer, so the caller passes a `start` no
-    /// later than the previous writer and the first entry a pending commit
-    /// marked stale, and it is held to the stale mark here. The list may have
-    /// grown or shrunk past it. The entries from `start` are written by the
-    /// same rules as a rebuild, so the result describes the same K/V as the
-    /// rebuild's, entry for entry. It is not always the same bytes: an entry
-    /// below `start` serialised inline keeps its inline record after the chunk
-    /// gains a resident one (a cold load's meta attach), where a rebuild would
-    /// point at the resident record — two copies of one record.
+    /// An entry's bytes depend only on its own chunk, the positions the chunks
+    /// before it take and whether it is the writer. So below the stale mark
+    /// every entry not marked itself still describes its chunk at its
+    /// position; the caller passes a `start` no later than the previous writer
+    /// and the first entry a pending commit marked stale, and it is held to the
+    /// stale mark here. The list may have grown or shrunk past it. Every entry
+    /// written is written by the same rules as a rebuild, so the buffer comes
+    /// out byte for byte as a rebuild would leave it.
     ///
     /// **This is what keeps a relayout off the depth of the sequence.** A
     /// reprojection splices the placed sections it moved and re-injects the
@@ -265,12 +263,16 @@ impl GpuChunksGuard<'_> {
     ) -> candle::Result<Option<usize>> {
         let held = self.inner.n_chunks;
         let n = chunks.len();
-        let Some(stale) = self.inner.stale_from else {
-            return Ok(None);
-        };
         if held == 0 || n == 0 || n > self.inner.capacity {
             return Ok(None);
         }
+        // With no stale mark the list kept its length, and every entry but the
+        // ones changed in place stands.
+        let stale = match self.inner.stale_from {
+            Some(stale) => stale,
+            None if n == held => n,
+            None => return Ok(None),
+        };
         // Never past the stale mark, nor past the list: the entries kept are
         // the ones the edits left standing.
         let start = start.min(stale).min(n);
@@ -279,6 +281,20 @@ impl GpuChunksGuard<'_> {
         {
             return Ok(None);
         }
+        let mut changed: Vec<usize> = self
+            .inner
+            .stale_entries
+            .iter()
+            .copied()
+            .filter(|&i| i < start)
+            .collect();
+        changed.sort_unstable();
+        changed.dedup();
+        // Refused before anything changes, so a refusal leaves the buffer and
+        // its marks as they stood.
+        for &i in &changed {
+            refuse_dangling(i, &chunks[i], arena_info)?;
+        }
         for (i, chunk) in chunks.iter().enumerate().skip(start) {
             refuse_dangling(i, chunk, arena_info)?;
         }
@@ -286,32 +302,39 @@ impl GpuChunksGuard<'_> {
         // (`resize`), so the new entries land inside it.
         self.inner.n_chunks = n;
         self.inner.stale_from = None;
+        self.inner.stale_entries.clear();
         self.inner.write_idx = write_idx;
-        // The cached generation records are keyed by entry count, which a
-        // splice that replaced as many chunks as it took leaves unchanged.
+        // The cached generation records are keyed by entry count, which an
+        // edit in place or a splice that replaced as many chunks as it took
+        // leaves unchanged.
         self.inner.gen_records = None;
-        // The pins follow the entries: unchanged below `start`, re-taken from
-        // it. `make_mut` copies the vector when a launch still holds it, so that
-        // launch keeps the set its headers were serialised against.
+        // The pins follow the entries: unchanged where the entry is, re-taken
+        // for every entry written. `make_mut` copies the vector when a launch
+        // still holds it, so that launch keeps the set its headers were
+        // serialised against.
         {
             let pins = Arc::make_mut(&mut self.inner.pins);
             pins.truncate(start);
             pins.extend(chunks[start..].iter().map(ChunkPin::of));
+            for &i in &changed {
+                pins[i] = ChunkPin::of(&chunks[i]);
+            }
         }
+        let mut next_changed = changed.iter().copied().peekable();
         let mut rope_base = base_pos;
-        for c in &chunks[..start] {
-            rope_base += c.span();
-        }
-        for (i, chunk) in chunks.iter().enumerate().skip(start) {
-            let len = decode_entry_len(chunk, i, write_idx, write_len);
+        for (i, chunk) in chunks.iter().enumerate() {
             rope_base += chunk.lead;
-            self.write_entry(
-                i, chunk, len, rope_base, n_kv_head, head_dim, n_palette, arena_info,
-            );
-            self.dirty_chunks.push(i);
+            let write = i >= start || next_changed.next_if_eq(&i).is_some();
+            if write {
+                let len = decode_entry_len(chunk, i, write_idx, write_len);
+                self.write_entry(
+                    i, chunk, len, rope_base, n_kv_head, head_dim, n_palette, arena_info,
+                );
+                self.dirty_chunks.push(i);
+            }
             rope_base += chunk.usage;
         }
-        Ok(Some(n - start))
+        Ok(Some(changed.len() + n - start))
     }
 
     /// Write entry `i` — its slice header and, for a chunk with no resident
@@ -378,6 +401,7 @@ impl GpuChunksGuard<'_> {
         self.inner.capacity = 0;
         self.inner.write_idx = 0;
         self.inner.stale_from = None;
+        self.inner.stale_entries.clear();
         self.inner.chunk_byte_size = 0;
         // The cached generation records described the old chunk set; drop it so
         // the next snapshot re-copies from the rebuilt buffer.

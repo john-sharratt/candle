@@ -331,13 +331,13 @@ impl ChunkedKvBacking {
         }
 
         // Register per-head GIDs, palette maps, outer scales and the band
-        // format tags on the block table, then refresh the live decode slot.
-        // The tags are the *destination* formats — this window is being
-        // re-pointed at sealed chunks whose layout is whatever was persisted,
-        // not the active R16/F16 a fresh writer window carries.
+        // format tags on the block table, marking the block's entry in the
+        // live decode slot for the next sync. The tags are the *destination*
+        // formats — this window is being re-pointed at sealed chunks whose
+        // layout is whatever was persisted, not the active R16/F16 a fresh
+        // writer window carries.
         let gids = HeadGids::from_vec(gid_vec);
-        let arena_info = self.resolve_arena_info()?;
-        self.set_block_gids_sharded_and_update_gpu(
+        self.set_block_gids_sharded(
             batch_idx,
             block_idx,
             gids.clone(),
@@ -347,7 +347,6 @@ impl ChunkedKvBacking {
             v_scale,
             std::sync::Arc::new(k_formats.iter().map(|f| f.to_tag()).collect()),
             std::sync::Arc::new(v_formats.iter().map(|f| f.to_tag()).collect()),
-            &arena_info,
         )?;
         Ok(gids)
     }
@@ -358,7 +357,7 @@ impl ChunkedKvBacking {
     ///
     /// Per the legacy path, each block paid:
     ///   - 1 `state.write()` for the `alloc_chunk_for_key` loop,
-    ///   - 1 `state.write()` for `set_block_gids_sharded_and_update_gpu`,
+    ///   - 1 `state.write()` for `set_block_gids_sharded`,
     ///   - 1 `state.write()` for `set_block_window`,
     ///   - 1 `resolve_arena_info` call (CPU walk over arenas).
     ///
@@ -412,7 +411,6 @@ impl ChunkedKvBacking {
             return Ok((Vec::new(), Vec::new()));
         }
         let n_kv_head = self.inner.n_kv_head;
-        let head_dim = self.inner.head_dim;
         let want = n_kv_head * N_PALETTE;
         for spec in specs {
             if spec.k_formats.len() != want || spec.v_formats.len() != want {
@@ -548,8 +546,6 @@ impl ChunkedKvBacking {
         // ── Phase 2: register blocks under the state write lock ──────
         let mut hgids_per_block: Vec<HeadGids> = Vec::with_capacity(specs.len());
         let mut updated_blocks: Vec<usize> = Vec::with_capacity(specs.len());
-        // Whether any loaded block's window differs from the one it replaces.
-        let mut layout_changed = false;
         // Declared outside the `state.write()` scope so we can return
         // it to the caller (immediately reused by
         // `resolve_block_ptrs_from_hgids` to skip its own arena walk).
@@ -585,10 +581,10 @@ impl ChunkedKvBacking {
                     .expect("per_spec_gids has one entry per spec");
                 let gids = HeadGids::from_vec(gid_vec);
 
-                // Register on the block table + stamp the window.
-                // GPU chunk-metadata push is deferred until all
-                // blocks have been registered (see batched call
-                // below).
+                // Register on the block table + stamp the window. Each
+                // edit marks the slot buffer — the block alone, or every
+                // block from it when its window's span moved — and the
+                // next sync re-serialises what was marked.
                 if let Some(slot) = state.sequences.get_mut(batch_idx).and_then(|s| s.as_mut()) {
                     slot.set_block_gids(
                         spec.block_idx,
@@ -604,37 +600,24 @@ impl ChunkedKvBacking {
                         std::sync::Arc::new(spec.k_formats.iter().map(|f| f.to_tag()).collect()),
                         std::sync::Arc::new(spec.v_formats.iter().map(|f| f.to_tag()).collect()),
                     );
-                    if let Some(cw) = slot.chunk_at_mut(spec.block_idx) {
-                        layout_changed |= cw.offset != spec.offset || cw.usage != spec.usage;
+                    slot.edit_chunk(spec.block_idx, |cw| {
                         cw.offset = spec.offset;
                         cw.usage = spec.usage;
-                    }
+                    });
                     updated_blocks.push(spec.block_idx);
                 }
                 hgids_per_block.push(gids);
             }
             *register_us_out += t_register.elapsed().as_micros() as u64;
 
-            // ── Phase 3: resolve arena_info + GPU metadata push ─────
+            // ── Phase 3: resolve arena_info ─────────────────────────
             //
-            // Resolve arena_info NOW — after every spec's allocs have
-            // potentially registered new arenas — so the GPU metadata
-            // push reflects every arena the chunks point into. (See
-            // the comment block before the critical section.)
+            // Resolved NOW — after every spec's allocs have potentially
+            // registered new arenas — so the records built below and the
+            // caller's block pointers name every arena the chunks point
+            // into. (See the comment block before the critical section.)
             let t_gpu_push = std::time::Instant::now();
             arena_info = self.resolve_arena_info()?;
-            if let Some(slot) = state.sequences.get_mut(batch_idx).and_then(|s| s.as_mut()) {
-                // A block whose window moved moves the rope of every block
-                // after it, which re-serialising the loaded blocks alone would
-                // leave as it was. Drop the buffer then: the next decode sync
-                // rebuilds every rope from the host. Unchanged windows only
-                // swapped their gids, and the loaded blocks are all that moved.
-                if layout_changed {
-                    slot.invalidate_gpu_chunks();
-                } else {
-                    slot.update_gpu_chunks_bulk(&updated_blocks, n_kv_head, head_dim, &arena_info)?;
-                }
-            }
             *gpu_push_us_out += t_gpu_push.elapsed().as_micros() as u64;
 
             // Snapshot the frozen fields of each loaded chunk while we hold the
@@ -685,8 +668,9 @@ impl ChunkedKvBacking {
             if let Some(slot) = state.sequences.get_mut(batch_idx).and_then(|s| s.as_mut()) {
                 let mut sealed_end = 0;
                 for ((blk, ..), meta) in record_srcs.iter().zip(metas) {
-                    if let Some(cw) = slot.chunk_at_mut(*blk) {
-                        cw.meta = meta;
+                    // The entry is marked, and re-serialised pointing at the
+                    // resident record rather than an inline copy of it.
+                    if slot.edit_chunk(*blk, |cw| cw.meta = meta).is_some() {
                         sealed_end = sealed_end.max(blk + 1);
                     }
                 }

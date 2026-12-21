@@ -340,7 +340,7 @@ impl ChunkedKvBacking {
             return Ok(());
         }
         let mut cum = 0usize;
-        let mut patch_writer = false;
+        let mut landed = false;
         for i in 0..n {
             let usage = slot.chunks_slice()[i].usage as usize;
             // The `i + 1` bound keeps the landing at or past the last sealed
@@ -354,45 +354,35 @@ impl ChunkedKvBacking {
                 // `keep == usage`, which trims nothing from it.
                 // Keep chunks 0..=i (chunk i trimmed to `keep` tokens, possibly 0 →
                 // it becomes the empty writer chunk) and free everything after.
-                slot.chunk_at_mut(i).unwrap().usage = keep as u32;
+                slot.set_writer_usage(i, keep as u32);
+                // A chunk freed past the landing chunk marks the slot buffer
+                // stale from where it stood.
                 slot.truncate_chunks(i + 1);
                 if slot.writer_start_idx() > slot.block_count() {
                     slot.set_writer_start_idx(slot.block_count());
                 }
-                if i + 1 == n {
-                    // The trim stayed INSIDE the landing chunk — no chunk was
-                    // freed, so the cached decode slot buffer differs from
-                    // host state in exactly one field: that chunk's length.
-                    // Mark the writer region (below, after the state lock)
-                    // for the next sync instead of dropping the whole
-                    // serialized buffer. A speculative partial accept trims
-                    // here on nearly every step, and an invalidate would force
-                    // the next verify's full 43-layer re-serialisation — the
-                    // mark is what lets a partial-accept step keep
-                    // plain-wave-cost metadata.
-                    //
-                    // **From the landing chunk, which is the one that changed.**
-                    // Left unnamed, the mark falls back to the writer boundary —
-                    // chunk 0 for a turn written from its first token, so every
-                    // rollback re-serialised the whole sequence on every layer:
-                    // 1.6 ms a layer at 128K, enough to leave the GPU waiting on
-                    // the host for most of each verify step.
-                    slot.note_fill_from(i);
-                    patch_writer = true;
-                } else {
-                    // Chunks were freed: the truncate marked the slot buffer
-                    // stale from the first of them, and the landing chunk's
-                    // length changed with it, so the mark goes down to it.
-                    // The sync re-serialises from there, the chunks before it
-                    // standing as they were.
-                    slot.mark_gpu_chunks_stale_from(i);
-                }
+                // The landing chunk's length is a writer length the device may
+                // hold ahead of the host — a verify block committed past the
+                // tokens kept — so the writer region is marked (below, after
+                // the state lock) for the next sync instead of dropping the
+                // whole serialised buffer. A speculative partial accept trims
+                // here on nearly every step, and an invalidate would force
+                // the next verify's full 43-layer re-serialisation.
+                //
+                // **From the landing chunk, which is the one that changed.**
+                // Left unnamed, the mark falls back to the writer boundary —
+                // chunk 0 for a turn written from its first token, so every
+                // rollback re-serialised the whole sequence on every layer:
+                // 1.6 ms a layer at 128K, enough to leave the GPU waiting on
+                // the host for most of each verify step.
+                slot.note_fill_from(i);
+                landed = true;
                 break;
             }
             cum += usage;
         }
         drop(state);
-        if patch_writer {
+        if landed {
             self.mark_decode_writer_stale(&[(batch_idx, 0)])?;
         }
         Ok(())

@@ -524,7 +524,9 @@ fn a_batch_commit_across_backings_is_refused() {
 /// `seal_writer_boundary`, a truncate's clamp — must not shrink
 /// the region the sync re-serialises: the commit filled chunks from the
 /// boundary as it stood then. Here a spill fills chunk 0 and starts chunk 1,
-/// and the boundary is then sealed past both.
+/// and the boundary is then sealed past both. The moved boundary marks the
+/// buffer itself, so the sync extends — from the first chunk the commit
+/// filled, which it folds in.
 #[test]
 fn a_boundary_moved_after_a_commit_does_not_shrink_the_resync() {
     let _gpu = gpu_serial();
@@ -546,9 +548,9 @@ fn a_boundary_moved_after_a_commit_does_not_shrink_the_resync() {
         .sync_decode_gpu_chunks(&[(seq, 34)], &info, &generation)
         .unwrap();
     assert_eq!(
-        (stats.rebuilds, stats.resyncs),
-        (0, 1),
-        "the sync rebuilt the buffer, so the resync under test never ran"
+        (stats.rebuilds, stats.extends, stats.extend_entries),
+        (0, 1, 2),
+        "the sync rebuilt the buffer, or extended from past the commit's first chunk"
     );
     assert_eq!(
         read_lens(&dev, ptrs[0].0, ptrs[0].1 as usize),
@@ -1181,6 +1183,81 @@ fn a_rollback_that_frees_a_chunk_reserialises_from_its_landing() {
     );
     backing.invalidate_decode_slot(seq);
     let (ptr, n, stats) = sync_only(&backing, seq, 258);
+    assert_eq!(stats.rebuilds, 1);
+    assert_eq!(extended, slot_image(&dev, ptr, n, rec));
+}
+
+/// **A chunk changed in place re-serialises its own entry, not the ones after
+/// it.** Chunk 3 of eight serialised ones takes new palette maps and scales —
+/// its span unchanged, so no other entry's position moves. The sync writes
+/// that entry and the writer, two of nine, where a mark from chunk 3 would
+/// have written six; the buffer is byte-for-byte a rebuild's.
+#[test]
+fn a_chunk_changed_in_place_reserialises_its_entry_alone() {
+    let _gpu = gpu_serial();
+    let dev = Device::new_cuda(0).unwrap();
+    let (backing, _cache, seq) = eight_placed_chunks(&dev);
+    let (ptr, _, _) = sync_only(&backing, seq, 256);
+
+    let pal = vec![0b1110_0100u8; N_KV_HEAD * HEAD_DIM / 4];
+    let scale = vec![0.5f32; N_KV_HEAD * N_PALETTE];
+    backing
+        .test_set_block_palette(seq, 3, pal.clone(), pal, scale.clone(), scale)
+        .unwrap();
+    let (p, n, stats) = sync_only(&backing, seq, 256);
+    assert_eq!(p, ptr, "the buffer left its slot");
+    assert_eq!(n, 9);
+    assert_eq!(
+        (stats.rebuilds, stats.extends, stats.extend_entries),
+        (0, 1, 2),
+        "the sync re-serialised more than chunk 3 and the writer"
+    );
+
+    let rec = inline_record_bytes(&dev, ptr);
+    let extended = slot_image(&dev, ptr, n, rec);
+    backing.invalidate_decode_slot(seq);
+    let (ptr, n, stats) = sync_only(&backing, seq, 256);
+    assert_eq!(stats.rebuilds, 1);
+    assert_eq!(extended, slot_image(&dev, ptr, n, rec));
+}
+
+/// **A chunk whose span changes moves every entry after it.** Chunk 3 of
+/// eight serialised ones is re-cut to its last 16 tokens, so every chunk after
+/// it sits 16 positions earlier: the sync re-serialises from chunk 3, RoPE
+/// bases included — six of nine — and the buffer is byte-for-byte a rebuild's.
+#[test]
+fn a_chunk_whose_span_changes_reserialises_from_it() {
+    let _gpu = gpu_serial();
+    let dev = Device::new_cuda(0).unwrap();
+    let (backing, _cache, seq) = eight_placed_chunks(&dev);
+    let (ptr, _, _) = sync_only(&backing, seq, 256);
+
+    backing.set_block_window(seq, 3, 16, 16).unwrap();
+    backing.set_len(seq, 240);
+    let (p, n, stats) = sync_only(&backing, seq, 240);
+    assert_eq!(p, ptr, "the buffer left its slot");
+    assert_eq!(n, 9);
+    assert_eq!(
+        (stats.rebuilds, stats.extends, stats.extend_entries),
+        (0, 1, 6),
+        "the sync re-serialised from chunk 3, the one whose span changed"
+    );
+
+    let rec = inline_record_bytes(&dev, ptr);
+    let extended = slot_image(&dev, ptr, n, rec);
+    let mut want: Vec<(u16, u16, u32)> = (0..3).map(|i| (0, 32, 32 * i)).collect();
+    want.push((16, 16, 96));
+    want.extend((4..8).map(|i| (0, 32, 32 * i - 16)));
+    want.push((0, 0, 240));
+    assert_eq!(
+        extended
+            .iter()
+            .map(|e| (e.offset, e.len, e.rope))
+            .collect::<Vec<_>>(),
+        want
+    );
+    backing.invalidate_decode_slot(seq);
+    let (ptr, n, stats) = sync_only(&backing, seq, 240);
     assert_eq!(stats.rebuilds, 1);
     assert_eq!(extended, slot_image(&dev, ptr, n, rec));
 }

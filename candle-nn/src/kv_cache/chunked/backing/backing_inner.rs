@@ -251,15 +251,15 @@ impl BackingInner {
 
 impl BackingInner {
     /// Update a single block's per-head GID vector AND its per-block palette
-    /// maps and outer scales, then refresh the GPU slot buffer so the decode
-    /// kernel sees the updated state.
+    /// maps and outer scales. The block's entry in the GPU slot buffer is
+    /// marked, and the next sync re-serialises it.
     ///
     /// `k_pal` / `v_pal` must be `n_kv_head × (head_dim / 4)` bytes each
     /// (or empty for identity routing).
     /// `k_scale` / `v_scale` must each contain `n_kv_head × N_PALETTE` f32
     /// values (or empty for unity = no outer scaling).
     #[allow(clippy::too_many_arguments)]
-    pub(in super::super) fn set_block_gids_sharded_and_update_gpu(
+    pub(in super::super) fn set_block_gids_sharded(
         &self,
         layer_idx: usize,
         batch_idx: usize,
@@ -271,7 +271,6 @@ impl BackingInner {
         v_scale: std::sync::Arc<Vec<f32>>,
         k_fmt: std::sync::Arc<Vec<u8>>,
         v_fmt: std::sync::Arc<Vec<u8>>,
-        arena_info: &[ResolvedArenaInfo],
     ) -> Result<()> {
         let state = self.layer_ref(layer_idx).ok_or_else(|| {
             candle::Error::Msg(format!(
@@ -286,7 +285,6 @@ impl BackingInner {
             slot.set_block_gids(
                 block_idx, gids, k_pal, v_pal, k_scale, v_scale, k_fmt, v_fmt,
             );
-            slot.update_gpu_chunk(block_idx, self.n_kv_head, self.head_dim, arena_info)?;
         }
         Ok(())
     }
