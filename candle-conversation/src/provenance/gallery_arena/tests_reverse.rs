@@ -5,7 +5,7 @@
 #[cfg(test)]
 mod tests {
     use super::super::tests_arena::tests::gallery_pool;
-    use super::super::{GalleryArena, LockTurn, TurnSigs};
+    use super::super::{GalleryArena, LockTurn, ReverseStage, TurnSigs};
     use crate::card_alone::cuda_alone;
     use crate::persistence::content_hash::turn_stream_id;
     use crate::provenance::sig_v2::capture::sign_token;
@@ -72,11 +72,19 @@ mod tests {
             })
             .collect();
         let temps = [1.0f32, 4.0];
-        let first = arena.reverse_scan(&pool, &keys, &temps).unwrap();
+        // Laid once, as a caller on another thread lays them, and read twice.
+        let stage = ReverseStage::lay(&pool);
+        let first = arena.reverse_scan(&pool, &keys, &temps, &stage).unwrap();
         assert_eq!(first.uploaded_turns, 3, "every turn is staged");
         assert_eq!(first.tokens, 115);
         assert_eq!(arena.resident_turns(), 0, "the gallery holds none of them");
-        let again = arena.reverse_scan(&pool, &keys, &temps).unwrap();
+        let again = arena.reverse_scan(&pool, &keys, &temps, &stage).unwrap();
+        assert!(
+            arena
+                .reverse_scan(&pool[..2], &keys, &temps, &stage)
+                .is_err(),
+            "pages laid for three turns are refused for two"
+        );
         assert_eq!(again.uploaded_turns, 3, "staged again, for these passes");
         assert_eq!(again.max, first.max, "the maxima are exact");
         // The exp-sums follow the atomics' order, so agree to rounding.

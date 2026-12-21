@@ -325,12 +325,14 @@ pub(crate) enum SchedulerRequest {
 
     /// Reverse attention ([`GalleryArena::reverse_scan`]): every key of `keys`
     /// against every turn of `pool`, the largest logit and the exp-sum at each
-    /// of `temps`, the pool staged whole for the passes. The error crosses the
-    /// thread as its text.
+    /// of `temps`, the pool staged whole for the passes from the pages the
+    /// asking thread laid of it (`stage`). The error crosses the thread as
+    /// its text.
     ArenaReverse {
         pool: Vec<HeldLockTurn>,
         keys: Vec<ProbeRows>,
         temps: Vec<f32>,
+        stage: ReverseStage,
         response_tx: Sender<Result<ReverseScan, String>>,
     },
 

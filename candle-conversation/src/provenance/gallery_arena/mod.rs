@@ -68,7 +68,7 @@ pub use installed_codebook::NAMING_TOKENS;
 pub use lock_score::{HeldLockTurn, LockScores, LockTurn, LOCK_LAUNCH_ROWS, LOCK_QUESTION_ROWS};
 pub use pages::{page_words, pages_for, transpose_to_pages, GROUP_WORDS, PAGE_TOKENS};
 pub use released::release;
-pub use reverse::{ordered_float, ReverseScan};
+pub use reverse::{ordered_float, ReverseScan, ReverseStage};
 pub use scan::{PagedSegment, PagedWindow};
 pub use scan_plan::ScanPlan;
 pub use token_stats::TokenStats;

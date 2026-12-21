@@ -715,6 +715,7 @@ impl Scheduler {
                 pool,
                 keys,
                 temps,
+                stage,
                 response_tx,
             } => {
                 let reply = match self.gallery_arena.as_deref() {
@@ -722,12 +723,13 @@ impl Scheduler {
                         let turns: Vec<LockTurn<'_>> =
                             pool.iter().map(HeldLockTurn::view).collect();
                         let scanned = arena
-                            .reverse_scan(&turns, &keys, &temps)
+                            .reverse_scan(&turns, &keys, &temps, &stage)
                             .map_err(|e| format!("{e:#}"));
                         if let Ok(s) = &scanned {
                             tracing::debug!(
                                 target: "candle_conversation::scheduler::requests",
                                 turns = turns.len(),
+                                lay_ms = s.lay_ms,
                                 ensure_ms = s.ensure_ms,
                                 kernel_ms = s.kernel_ms,
                                 "reverse scan on the scheduler thread"

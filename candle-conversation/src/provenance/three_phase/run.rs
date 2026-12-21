@@ -47,7 +47,7 @@ use crate::files::member_name;
 use crate::persistence::streams::StreamDecl;
 use crate::projection::Conversation;
 use crate::provenance::gallery_arena::{
-    ForwardScan, GalleryArena, HeldLockTurn, Keep, LockScores, LockTurn, ReverseScan,
+    ForwardScan, GalleryArena, HeldLockTurn, Keep, LockScores, LockTurn, ReverseScan, ReverseStage,
     LOCK_LAUNCH_ROWS, LOCK_QUESTION_ROWS,
 };
 use crate::provenance::probe_q::ProbeBand;
@@ -110,7 +110,8 @@ impl PhaseLaunches for GalleryArena {
         temps: Vec<f32>,
     ) -> Result<ReverseScan, String> {
         let turns: Vec<LockTurn<'_>> = pool.iter().map(HeldLockTurn::view).collect();
-        self.reverse_scan(&turns, &keys, &temps)
+        let stage = ReverseStage::lay(&turns);
+        self.reverse_scan(&turns, &keys, &temps, &stage)
             .map_err(|e| format!("{e:#}"))
     }
 

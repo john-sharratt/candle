@@ -255,12 +255,17 @@ impl GalleryArena {
             .zip(read)
             .map(|(s, &r)| if r { s.len() / page } else { 0 })
             .collect();
-        let host: Vec<u8> = strips
+        // Each strip read is copied to its place in the carve as it stands:
+        // gathered into one host buffer first, byte by byte, the gather and the
+        // copy together took 60–87 ms of a reasoning window's phase 3 on the
+        // wave thread (BlackWorld, 2026-12-22) against a kernel under one.
+        let read_strips: Vec<&[u8]> = strips
             .iter()
             .zip(read)
             .filter(|(_, &r)| r)
-            .flat_map(|(s, _)| s.iter().copied())
+            .map(|(s, _)| *s)
             .collect();
+        let k_bytes: usize = read_strips.iter().map(|s| s.len()).sum();
         let k_written = counts.iter().filter(|&&n| n > 0).count();
         let mut first: Vec<usize> = Vec::with_capacity(counts.len());
         let mut at = 0usize;
@@ -292,13 +297,18 @@ impl GalleryArena {
         // The K pages and the partials stand in the wave thread's transient
         // tier for the launch and go with it; the kernel writes every
         // (segment, head, row) the merge reads.
-        let tier = Transient::open(&stream, &[host.len().max(1), out_bytes])?;
-        let p_k = tier.carve(host.len().max(1))?;
+        let tier = Transient::open(&stream, &[k_bytes.max(1), out_bytes])?;
+        let p_k = tier.carve(k_bytes.max(1))?;
         let p_out = tier.carve(out_bytes)?;
         let _eager = dev.pause_capture()?;
-        // SAFETY: the K pages' range is this launch's, carved above, and the
-        // kernel reads it on the same stream.
-        unsafe { upload(dev, &stream, p_k, &host)? };
+        let mut at_byte = 0u64;
+        for strip in &read_strips {
+            // SAFETY: each strip's range lies in the K pages' carve above, the
+            // strips laid end to end in pool order as the table names them,
+            // and the kernel reads it on the same stream.
+            unsafe { upload(dev, &stream, p_k + at_byte, strip)? };
+            at_byte += strip.len() as u64;
+        }
         let table: Vec<u64> = page_addrs(p_k, &[at], page).concat();
         let ensure_ms = t_stage.elapsed().as_secs_f64() * 1e3;
         let d_table = Held::from_host(dev, &table)?;
