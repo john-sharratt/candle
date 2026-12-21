@@ -333,17 +333,22 @@ impl Scheduler {
             .or_else(|| self.frontier_pass())
     }
 
+    /// The pools' occupancy as a pass is judged against it now, or `None` before
+    /// any KV region exists.
+    pub(super) fn pool_shape(&self) -> Option<PoolShape> {
+        self.session.kv_region_stats().map(|stats| PoolShape {
+            live: stats.live,
+            frontier: stats.live_watermark,
+            sparse: self.session.kv_sparse_arenas(),
+            tenant_sparse: candle_nn::kv_cache::tenant_freeable_arenas(self.session.device()),
+        })
+    }
+
     pub(super) fn pass_by(
         &self,
         choose: impl Fn(&PoolShape, Option<usize>) -> Option<FrontierPass>,
     ) -> Option<(PoolShape, FrontierPass)> {
-        let pass = self.session.kv_region_stats().and_then(|stats| {
-            let shape = PoolShape {
-                live: stats.live,
-                frontier: stats.live_watermark,
-                sparse: self.session.kv_sparse_arenas(),
-                tenant_sparse: candle_nn::kv_cache::tenant_freeable_arenas(self.session.device()),
-            };
+        let pass = self.pool_shape().and_then(|shape| {
             let pass = choose(&shape, self.session.kv_top_rank())?;
             (!self.kv_compaction_stall.holds(pass, shape)).then_some((shape, pass))
         });
@@ -369,9 +374,11 @@ impl Scheduler {
         self.wave_stats
             .compaction_split
             .tenants_lowered(shape.frontier, after);
+        // The ground the pass left, as the KV pass is judged (`pack_kv_pools`).
+        let ended = self.pool_shape().unwrap_or(shape);
         self.kv_compaction_stall.record(
             FrontierPass::SpanTenants,
-            shape,
+            ended,
             PassOutcome {
                 reclaimed_regions: shape.frontier.saturating_sub(after),
                 frontier_before: shape.frontier,
@@ -698,9 +705,14 @@ impl Scheduler {
         // one got far enough to plan, because "the census cost 30 ms and then the claims
         // lost" is a diagnosis and "compaction was refused" is not.
         if let Ok(report) = &outcome {
+            // Judged against the ground the pass left, not the ground it found:
+            // the arenas it emptied below a frontier it could not lower are holes
+            // it opened itself, and against its starting shape they read as new
+            // ground and reopen the gate for the same futile pass.
+            let ended = self.pool_shape().unwrap_or(shape);
             self.kv_compaction_stall.record(
                 FrontierPass::Kv,
-                shape,
+                ended,
                 PassOutcome {
                     reclaimed_regions: report.regions_reclaimed(),
                     frontier_before: report.frontier_before,
