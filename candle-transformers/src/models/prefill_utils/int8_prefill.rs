@@ -42,9 +42,6 @@ pub(super) struct PagedPrefillInt8<'k> {
     /// QSA: the block-sparse selection this layer reads through, one row per
     /// packed query (`cu_seqlens_q[b] + token`). `None` is a full causal read.
     pub(super) qsa: Option<QsaSelection>,
-    /// The class bias this launch applies, one class table per sequence; none
-    /// runs the base kernels.
-    pub(super) adapter: Option<AdapterLaunch>,
 }
 
 #[cfg(feature = "cuda")]
@@ -148,18 +145,6 @@ impl<'k> PagedPrefillInt8<'k> {
         } else {
             None
         };
-        // The class bias's row biases, carved after the stage as the plan
-        // walks the chain (`WaveBuffer::ReadingAdapterScratch`): a row per
-        // token and query head. Never zeroed: every one is written ahead of
-        // the attention that reads it (invariant 6).
-        let ra_bytes = match &self.adapter {
-            Some(a) if a.cls_k != 0 => reading_adapter_bias_bytes(total_q * self.n_head),
-            _ => 0,
-        };
-        let ra_scratch = match ra_bytes {
-            0 => None,
-            bytes => Some((KernelOutput::<u8>::new(dev, bytes, wave)?, bytes)),
-        };
 
         // Compute q_dtype code from Q's actual dtype
         // q_dtype codes: 0=F32, 1=F16, 2=BF16, 3=F8E4M3
@@ -193,11 +178,6 @@ impl<'k> PagedPrefillInt8<'k> {
                 Some(s) => s.device_ptr(&stream),
                 None => (0, None),
             };
-            let (ra_scratch_ptr, _guard) = match &ra_scratch {
-                Some((s, _)) => s.device_ptr(&stream),
-                None => (0, None),
-            };
-            let ra_scratch_bytes = ra_scratch.as_ref().map_or(0, |(_, b)| *b);
             let (carry_ptr, resume_ptr) = if layout.carry_tokens > 0 && stage_ptr != 0 {
                 (
                     stage_ptr + layout.carry_offset() as u64,
@@ -213,7 +193,6 @@ impl<'k> PagedPrefillInt8<'k> {
             let headers_ptr = self.headers_ptr as *const u8;
 
             let raw_stream = stream.cu_stream() as *mut core::ffi::c_void;
-            let (ra_cls, ra_w) = adapter_args(self.adapter.as_ref());
             candle::set_kernel_breadcrumb("run_paged_prefill_int8", file!(), line!());
             QsaSelection::with_kernel_args(
                 self.qsa.as_ref(),
@@ -277,10 +256,6 @@ impl<'k> PagedPrefillInt8<'k> {
                         layout.chunk_positions as i32,
                         carry_ptr as *mut f32,
                         resume_ptr as *mut u32,
-                        ra_cls,
-                        ra_w,
-                        ra_scratch_ptr as *mut u8,
-                        ra_scratch_bytes as i64,
                     )
                 },
             )?;
@@ -376,8 +351,6 @@ pub(crate) fn paged_decode_q8_head_dim(head_dim: usize) -> bool {
 /// same persistent slot-payload representation as decode.
 /// `compute_dtype` is the pre-resolved F16 or BF16 dtype for Q/K/V (derived from arena formats).
 /// `cut` is how the launch is cut and what it carves ([`PrefillLaunchCut`]).
-/// `adapter` is the class bias the launch applies
-/// (`docs/kv_placed_unmask.md` §9); none runs the base kernels.
 pub(super) fn paged_prefill_attn_varlen_chunks<'w>(
     wave: Option<&'w WaveGeneration>,
     q: &LiveTensor<'_>,
@@ -397,7 +370,6 @@ pub(super) fn paged_prefill_attn_varlen_chunks<'w>(
     max_q_len: usize,
     cut: PrefillLaunchCut,
     qsa: Option<&QsaSelection>,
-    adapter: Option<&AdapterLaunch>,
 ) -> Result<LiveTensor<'w>> {
     // The kernel handles both RoPE pairings (half-split in-thread; interleaved
     // via a lane^1 partner shuffle — see `i8_apply_rope`).
@@ -467,7 +439,6 @@ pub(super) fn paged_prefill_attn_varlen_chunks<'w>(
                 s.rows()
             ),
         },
-        adapter: adapter.copied(),
     };
     with_q_storage(&q, |s, l| op.run(s, l, wave))
 }

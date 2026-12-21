@@ -13,27 +13,23 @@
 #include <cstdint>
 
 #include "../rope/rope_table.cuh"   // RopeRungs
-#include "../reading_adapter.cuh"   // AdapterWeights
 
 extern "C" {
 int32_t run_paged_decode_fp16_hd64(const void*, const uint8_t*, void*, int32_t, int32_t,
                                    int32_t, float, const void*, const void*, const RopeRungs,
                                    int32_t, void*, void*, const void*, int64_t,
                                    const uint32_t*, const uint32_t*, const uint2*,
-                                   const uint2*, int32_t, int32_t, const uint64_t*,
-                                   AdapterWeights);
+                                   const uint2*, int32_t, int32_t);
 int32_t run_paged_decode_fp16_hd128(const void*, const uint8_t*, void*, int32_t, int32_t,
                                     int32_t, float, const void*, const void*, const RopeRungs,
                                     int32_t, void*, void*, const void*, int64_t,
                                     const uint32_t*, const uint32_t*, const uint2*,
-                                    const uint2*, int32_t, int32_t, const uint64_t*,
-                                    AdapterWeights);
+                                   const uint2*, int32_t, int32_t);
 int32_t run_paged_decode_fp16_hd256(const void*, const uint8_t*, void*, int32_t, int32_t,
                                     int32_t, float, const void*, const void*, const RopeRungs,
                                     int32_t, void*, void*, const void*, int64_t,
                                     const uint32_t*, const uint32_t*, const uint2*,
-                                    const uint2*, int32_t, int32_t, const uint64_t*,
-                                    AdapterWeights);
+                                   const uint2*, int32_t, int32_t);
 }
 
 // Returns 0 on success, nonzero when the launch needed the split-KV partial
@@ -57,17 +53,14 @@ extern "C" int32_t run_paged_decode_fp16(
     const uint2* sel_pages,
     const uint2* sel_page_win,
     int32_t sel_stride,
-    int32_t sel_ratio,
-    const uint64_t* ra_slot_cls,
-    AdapterWeights ra_w
+    int32_t sel_ratio
 ) {
     // Null q8/gate: the plain path, writing through `o_ptr`.
     #define LAUNCH_INT8(HD) \
         return run_paged_decode_fp16_hd##HD( \
             q_ptr, headers_ptr, o_ptr, num_active_slots, n_q_head, n_kv_head, \
             softmax_scale, k_new, v_new, rungs, rope_interleaved, stream_ptr, \
-            nullptr, nullptr, 0, sel_entries, sel_cnt, sel_pages, sel_page_win, sel_stride, sel_ratio, \
-            ra_slot_cls, ra_w)
+            nullptr, nullptr, 0, sel_entries, sel_cnt, sel_pages, sel_page_win, sel_stride, sel_ratio)
     switch (head_dim) {
         case 64:  LAUNCH_INT8(64);
         case 128: LAUNCH_INT8(128);
@@ -107,17 +100,14 @@ extern "C" int32_t run_paged_decode_fp16_q8(
     const uint2* sel_pages,
     const uint2* sel_page_win,
     int32_t sel_stride,
-    int32_t sel_ratio,
-    const uint64_t* ra_slot_cls,
-    AdapterWeights ra_w
+    int32_t sel_ratio
 ) {
     // Non-null q8_out: the combine kernel is the only emitter, so `out` is null.
     #define LAUNCH_Q8(HD)                                                                  \
         return run_paged_decode_fp16_hd##HD(                                               \
             q_ptr, headers_ptr, nullptr, num_active_slots, n_q_head, n_kv_head,            \
             softmax_scale, k_new, v_new, rungs, rope_interleaved, stream_ptr,            \
-            q8_out, gate, gate_slot_stride, sel_entries, sel_cnt, sel_pages, sel_page_win, sel_stride, sel_ratio, \
-            ra_slot_cls, ra_w)
+            q8_out, gate, gate_slot_stride, sel_entries, sel_cnt, sel_pages, sel_page_win, sel_stride, sel_ratio)
     switch (head_dim) {
         case 128: LAUNCH_Q8(128);
         case 256: LAUNCH_Q8(256);

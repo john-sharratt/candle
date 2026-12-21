@@ -49,10 +49,6 @@
 // attention layers read the whole causal prefix, which is all of them but
 // Qwen3.8-Flash-Next's 12 full-attention layers.
 #include "../qsa_select.cuh"
-// The class bias's launch view (the class tables and the class K offsets)
-// and its row-bias kernel.
-#include "../reading_adapter.cuh"
-#include "../reading_adapter_cbias.cuh"
 // Wide-head (HEAD_DIM 256) decode on the INT8 tensor cores: one slice per
 // tile, the group's query heads as the MMA's M rows.
 #include "int8_decode_tile_kernel.cuh"

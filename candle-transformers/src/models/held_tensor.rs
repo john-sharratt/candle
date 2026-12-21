@@ -15,7 +15,7 @@
 
 use std::sync::Arc;
 
-use candle::cuda_backend::cudarc::driver::result::{memcpy_htod_async, memset_d8_async};
+use candle::cuda_backend::cudarc::driver::result::memset_d8_async;
 use candle::cuda_backend::cudarc::driver::DevicePtr;
 use candle::cuda_backend::{Held, WrapErr};
 use candle::{DType, Device, LeaseAnchor, Result, Shape, Tensor};
@@ -68,49 +68,6 @@ pub fn held_zeros(shape: impl Into<Shape>, dtype: DType, device: &Device) -> Res
         unsafe { memset_d8_async(at, 0, bytes, stream.cu_stream()) }.w()?;
     }
     Ok(t)
-}
-
-/// `bytes` uploaded to held ground, as a `[bytes.len()]` U8 tensor; off CUDA,
-/// `Tensor::from_slice`. For a buffer the host writes once and kernels read for
-/// as long as it lives — an installed adapter's weights, a slot's class table.
-#[track_caller]
-pub fn held_bytes(bytes: &[u8], device: &Device) -> Result<Tensor> {
-    let Device::Cuda(_) = device else {
-        return Tensor::from_slice(bytes, bytes.len(), device);
-    };
-    let t = held_empty(bytes.len(), DType::U8, device)?;
-    write_bytes(&t, bytes)?;
-    Ok(t)
-}
-
-/// Overwrite every byte of the U8 CUDA tensor `t` with `bytes`, on its
-/// device's stream: ordered after every launch already issued, which reads
-/// what was there before, and ahead of every launch after it.
-pub fn write_bytes(t: &Tensor, bytes: &[u8]) -> Result<()> {
-    if t.dtype() != DType::U8 || t.elem_count() != bytes.len() {
-        candle::bail!(
-            "write bytes: {} bytes into a {:?} tensor of {}",
-            bytes.len(),
-            t.dtype(),
-            t.elem_count()
-        );
-    }
-    let Device::Cuda(cuda) = t.device() else {
-        candle::bail!("write bytes: a tensor off CUDA");
-    };
-    if bytes.is_empty() {
-        return Ok(());
-    }
-    let (storage, layout) = t.storage_and_layout();
-    let candle::Storage::Cuda(c) = &*storage else {
-        candle::bail!("write bytes: a CUDA tensor without CUDA storage");
-    };
-    let stream = cuda.cuda_stream();
-    let at = c.slice.device_ptr(&stream) + layout.start_offset() as u64;
-    // SAFETY: `at` names the tensor's own `bytes.len()` bytes. From pageable
-    // memory the copy has taken `bytes` before it returns.
-    unsafe { memcpy_htod_async(at, bytes, stream.cu_stream()) }.w()?;
-    Ok(())
 }
 
 /// `rows` — each a `[1, vocab]` or `[vocab]` logits row — stacked into one
@@ -191,14 +148,6 @@ mod tests {
         drop(buf);
         let zeros = held_zeros((2, 2), DType::F32, &device)?;
         assert_eq!(zeros.to_vec2::<f32>()?, vec![vec![0.; 2]; 2]);
-        // Bytes uploaded read back exactly, and none is an empty tensor.
-        let bytes = held_bytes(&[0x82, 0x02, 0x00, 0xff], &device)?;
-        assert_eq!(bytes.to_vec1::<u8>()?, vec![0x82, 0x02, 0x00, 0xff]);
-        assert_eq!(held_bytes(&[], &device)?.dims(), &[0]);
-        // Written over in place, and a write of another length refused.
-        write_bytes(&bytes, &[1, 2, 3, 4])?;
-        assert_eq!(bytes.to_vec1::<u8>()?, vec![1, 2, 3, 4]);
-        assert!(write_bytes(&bytes, &[1, 2]).is_err());
         Ok(())
     }
 }

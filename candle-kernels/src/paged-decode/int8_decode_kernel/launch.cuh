@@ -28,12 +28,7 @@ int launch_int8_decode_attn(
                                   // (n_q_head·HEAD_DIM when the gate is contiguous;
                                   // the fused [q|gate] projection's row width when
                                   // the gate is a strided view of it)
-    QsaSel sel = {nullptr, nullptr, nullptr, nullptr, 0, 1}, // QSA: one selection row per slot
-    // The class bias (docs/kv_placed_unmask.md §9): the slots' class tables
-    // and this layer's class K offsets. Read by the tile kernel only
-    // (HEAD_DIM 256); none is the base kernels.
-    AdapterSel ad = {},
-    AdapterWeights aw = {nullptr}
+    QsaSel sel = {nullptr, nullptr, nullptr, nullptr, 0, 1} // QSA: one selection row per slot
 ) {
     int heads_per_group = (n_kv_head > 0) ? (n_q_head / n_kv_head) : 1;
     if (heads_per_group < 1) heads_per_group = 1;
@@ -123,34 +118,17 @@ int launch_int8_decode_attn(
             // loads on the critical path — cost a constant 36 µs at every
             // depth, seven times the launch it saved. The combine kernel
             // stays.
-            // The class bias reads the class tables and the rows' biases,
-            // computed once a step from the class K offsets (124 B a row;
-            // nothing per split). It runs only with both bound.
-            const bool cbias = ra_active(ad) && aw.cls_k != nullptr;
-            float* cbias_rows = nullptr;
-            if (cbias) {
-                const int64_t rows = (int64_t)num_active_slots * n_q_head;
-                cbias_rows = int8_decode_cbias_rows_pool(rows);
-                if (cbias_rows == nullptr) return 1;
-                ra_cbias_rows<Q_T, float, HEAD_DIM>(q, (const __nv_bfloat16*)aw.cls_k, cbias_rows,
-                                                    rows, n_q_head, n_kv_head,
-                                                    -softmax_scale * TILE_LOG2E, stream);
-            }
             dim3 grid(num_active_slots, n_kv_head, splits);
             dim3 block(TILE_THREADS);
-            auto tile = [&](auto rope_c, auto bias_c) {
-                constexpr bool R = decltype(rope_c)::value;
-                constexpr bool B = decltype(bias_c)::value;
-                int8_decode_tile_kernel<Q_T, T, HEAD_DIM, R, B><<<grid, block, 0, stream>>>(
+            if (rope_interleaved) {
+                int8_decode_tile_kernel<Q_T, T, HEAD_DIM, true><<<grid, block, 0, stream>>>(
                     q, headers_ptr, num_active_slots, n_q_head, n_kv_head,
-                    softmax_scale, k_new, v_new, rungs, pa, pm, sel, ad, cbias_rows);
-            };
-            auto with_rope = [&](auto rope_c) {
-                if (cbias) tile(rope_c, std::true_type{});
-                else tile(rope_c, std::false_type{});
-            };
-            if (rope_interleaved) with_rope(std::true_type{});
-            else with_rope(std::false_type{});
+                    softmax_scale, k_new, v_new, rungs, pa, pm, sel);
+            } else {
+                int8_decode_tile_kernel<Q_T, T, HEAD_DIM, false><<<grid, block, 0, stream>>>(
+                    q, headers_ptr, num_active_slots, n_q_head, n_kv_head,
+                    softmax_scale, k_new, v_new, rungs, pa, pm, sel);
+            }
             const int num_rows = num_active_slots * n_q_head;
             const int64_t g_stride =
                 (gate_slot_stride != 0) ? gate_slot_stride : (int64_t)n_q_head * HEAD_DIM;

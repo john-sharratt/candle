@@ -306,7 +306,7 @@ fn emit(
                 spans.push((record.key(), record.chunks[i].lines));
                 sections.push(e.key);
                 segments.push(ProjectionSegment::Sealed(SealedKind::Section(
-                    ResolvedSection::member(id),
+                    ResolvedSection::new(id),
                 )));
             }
         }

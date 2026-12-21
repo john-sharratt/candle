@@ -199,7 +199,6 @@ pub trait BatchedModelCore {
             hyper: None,
             // Nor a NextN draft head.
             mtp_head: false,
-            class_bias: false,
         }
     }
 

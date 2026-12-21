@@ -18,7 +18,6 @@
 //! - `model_widths`: the DeltaNet, shared expert and Gated Residual widths.
 //! - `phase`: the generations and how their spans are laid out.
 //! - `plan`: prices a wave against the geometry for admission.
-//! - `reading_adapter_scratch`: a prefill launch's class-bias scratch.
 //! - `shape`: a buffer's byte count from its shape and encoding.
 //! - `bounds`: width searches that stop at an unspendable budget.
 //! - `tests_attention`: attention chain pinned to its census.
@@ -49,7 +48,6 @@ mod geometry;
 mod model_widths;
 mod phase;
 mod plan;
-mod reading_adapter_scratch;
 mod shape;
 #[cfg(test)]
 mod tests_attention;
@@ -86,7 +84,6 @@ pub use geometry::*;
 pub use model_widths::*;
 pub use phase::*;
 pub use plan::*;
-pub use reading_adapter_scratch::*;
 pub use shape::*;
 pub use wave_buffer::*;
 pub use width::*;

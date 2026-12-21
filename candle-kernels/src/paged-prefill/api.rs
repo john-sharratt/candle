@@ -2,7 +2,6 @@
 
 use core::ffi::c_void;
 
-use crate::paged_decode::AdapterWeightsFfi;
 use crate::rope::RopeRungsFfi;
 
 extern "C" {
@@ -62,16 +61,6 @@ extern "C" {
         chunk_positions: i32,
         carry: *mut f32,
         resume: *mut u32,
-        // The class bias (`src/reading_adapter.cuh`): one device pointer per
-        // sequence to its class table (null entries for none) and the layer's
-        // class K offsets; a null `ra_slot_cls` or `ra_w.cls_k` is no class
-        // bias. Its row biases go to `ra_scratch` (`ra_scratch_bytes` long),
-        // carved from the wave's span as `reading_adapter_bias_bytes` prices
-        // it; a launch that does not fit it is refused.
-        ra_slot_cls: *const u64,
-        ra_w: AdapterWeightsFfi,
-        ra_scratch: *mut u8,
-        ra_scratch_bytes: i64,
     );
 
     /// The pre-staging pass of [`run_paged_prefill_int8`] alone, into

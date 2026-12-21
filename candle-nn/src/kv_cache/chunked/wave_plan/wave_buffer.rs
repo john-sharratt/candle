@@ -129,12 +129,6 @@ pub enum WaveBuffer {
     /// [`WaveWidth::kv_stage`]). One per attention layer, so the phase's reset
     /// hands every layer the same ground.
     PrefillKvStage,
-    /// The prefill launch's class-bias scratch, on a stack that can bind the
-    /// class bias ([`ModelGeometry::class_bias`]): per row (a token of the
-    /// prefill group under one query head) its 31 biases
-    /// ([`reading_adapter_bias_bytes`]). One per attention layer, beside the
-    /// stage.
-    ReadingAdapterScratch,
     /// The attention context in its **packed** form.
     ///
     /// The int8 decode kernel emits q8a1024 directly (`PagedDecode::q8_byte_size`)
@@ -492,12 +486,6 @@ pub enum WaveBuffer {
     /// `u32` — two carves, built once per forward and read by every recurrent
     /// layer.
     DeltaNetDecodeTable,
-    /// The reading adapter's class tables a wave's launches read, on a stack
-    /// with an adapter installed: per sequence of each group a table's
-    /// address and length, two `u64` — one carve for the decode group and one
-    /// for the prefill group, built once per forward and read by every
-    /// attention layer.
-    ReadingClassTables,
     /// The wave's token ids, one `u32` per row, laid on the forward span for
     /// the embedding gather to read. On a multi-stream stack it is also the
     /// buffer the readback lays the device inputs into — and, for a wave with

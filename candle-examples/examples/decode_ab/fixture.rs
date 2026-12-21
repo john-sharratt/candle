@@ -27,7 +27,6 @@ use candle_transformers::models::prefill_utils::{
 use candle_transformers::models::rope_schedule::{RopeRungs, RopeSchedule};
 use candle_transformers::models::slot_header::{SlotHeaderHost, SLOT_HEADER_BYTES};
 
-use crate::adapter::HarnessAdapter;
 use crate::formats::ArenaFmt;
 use crate::scenarios::Scenario;
 use crate::timing::gpu_timed;
@@ -82,8 +81,6 @@ pub struct Fixture {
     v_new: Tensor,
     /// The q8 decode's output gate, `[num_slots, n_q_head · head_dim]` BF16.
     gate: Tensor,
-    /// The class bias every decode and prefill applies, once attached.
-    adapter: Option<HarnessAdapter>,
     rope_rungs: RopeRungs,
     /// The Q/K/V and kernel-output dtype.
     qkv_dt: DType,
@@ -283,31 +280,12 @@ impl Fixture {
             k_new,
             v_new,
             gate,
-            adapter: None,
             rope_rungs,
             qkv_dt,
             arena_dtype,
             softmax_scale: 1.0f32 / (sc.head_dim as f32).sqrt(),
             seal,
         })
-    }
-
-    /// Every decode and prefill after this applies the class bias of the
-    /// scenario's sections ([`HarnessAdapter`]), its class tables exactly as
-    /// long as the slots' chunks, as placement declares them: the chunks the
-    /// steps after them write lie past the table and read uncorrected.
-    pub fn attach_bias(&mut self, device: &Device) -> Result<()> {
-        let chunks = (0..self.scenario.num_slots)
-            .map(|s| self.backing.sequence_block_count(s).unwrap_or(0))
-            .max()
-            .unwrap_or(0);
-        self.adapter = Some(HarnessAdapter::build(&self.scenario, chunks, device)?);
-        Ok(())
-    }
-
-    /// The attached class bias.
-    pub fn adapter(&self) -> Option<&HarnessAdapter> {
-        self.adapter.as_ref()
     }
 
     /// Slot `slot`'s stored context — its `ctx_len` prefilled tokens — as the
@@ -387,7 +365,6 @@ impl Fixture {
                 &generation,
                 &std::cell::RefCell::new(None),
                 None,
-                self.adapter.as_ref().map(|a| &a.launch),
             )
         })?;
         for (cache, &off) in caches.iter_mut().zip(&offsets) {
@@ -509,7 +486,6 @@ impl Fixture {
                 &self.rope_rungs,
                 sc.rope_interleaved,
                 None,
-                self.adapter.as_ref().map(|a| &a.launch),
             ),
             DecodePath::Q8Gated => paged_decode_attn_q8(
                 None,
@@ -526,7 +502,6 @@ impl Fixture {
                 sc.rope_interleaved,
                 Some(&self.gate),
                 None,
-                self.adapter.as_ref().map(|a| &a.launch),
             ),
         })?;
         drop(headers_gpu);
@@ -858,7 +833,6 @@ fn run_prefill(
         &generation,
         // No shared position-map cache in this one-shot fixture prefill.
         &std::cell::RefCell::new(None),
-        None,
         None,
     )?;
     caches_arr[0].set_current_seq_len(offset + n_tokens)?;

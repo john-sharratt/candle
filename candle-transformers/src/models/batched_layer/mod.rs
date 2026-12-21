@@ -35,13 +35,12 @@ use crate::models::prefill_utils::paged_decode_attn;
 use crate::models::prefill_utils::paged_decode_attn_q8;
 use crate::models::prefill_utils::{
     int8_prefill_act_dtype, int8_prefill_head_dim, paged_decode_q8_head_dim, paged_glue_attn,
-    paged_prefill_batched, AdapterLaunch, SharedPm,
+    paged_prefill_batched, SharedPm,
 };
 use crate::models::profile::{gpu_span, pipeline_record, profile_now, span};
 use crate::models::qsa_selection::QsaSelection;
 use crate::models::quantized_matmul::QMatMul;
 use crate::models::qwen_vision::ImageRotation;
-use crate::models::reading_adapter::WaveAdapter;
 use crate::models::rope_schedule::RopeRungs;
 use crate::utils::repeat_kv;
 
@@ -123,11 +122,6 @@ pub struct BatchedAttentionParams<'a> {
     /// The group's image rows, turned by their place in their image before
     /// any reader rotates them by their slot. `None` for a group with no image.
     pub image_rotation: Option<&'a ImageRotation>,
-    /// The group's class bias — its sequences' class tables and the installed
-    /// class offsets (`docs/kv_placed_unmask.md` §9) — which every attention
-    /// layer the offsets hold reads its launch from. `None` runs the base
-    /// kernels.
-    pub adapter: Option<&'a WaveAdapter>,
 }
 
 impl<'a> BatchedAttentionParams<'a> {
@@ -151,19 +145,12 @@ impl<'a> BatchedAttentionParams<'a> {
             generation,
             shared_prefill_pm,
             image_rotation: None,
-            adapter: None,
         }
     }
 
     /// These params with the group's image rows to turn.
     pub fn with_image_rotation(mut self, rotation: Option<&'a ImageRotation>) -> Self {
         self.image_rotation = rotation;
-        self
-    }
-
-    /// These params with the group's class bias.
-    pub fn with_adapter(mut self, adapter: Option<&'a WaveAdapter>) -> Self {
-        self.adapter = adapter;
         self
     }
 }
@@ -324,12 +311,6 @@ pub fn forward_attn_batched<'w, L: BatchedAttentionLayer>(
     // ([1,1,h]) or a multi-token decode group ([D,1,h]) must still take the
     // correct path — a shape test (`dim(1)==1`) would misroute both.
     let is_decode = matches!(params.decode_headers, DecodeHeaders::Decode { .. });
-    // The layer's class bias, when the group has one and its offsets hold
-    // this KV layer.
-    let adapter = match params.adapter {
-        Some(a) => a.launch(layer_idx)?,
-        None => None,
-    };
     if is_decode {
         let ret = forward_attn_batched_single(
             layer,
@@ -348,7 +329,6 @@ pub fn forward_attn_batched<'w, L: BatchedAttentionLayer>(
                 _ => 0,
             },
             qsa,
-            adapter.as_ref(),
             wave,
         )?;
         Ok(ret)
@@ -376,7 +356,6 @@ pub fn forward_attn_batched<'w, L: BatchedAttentionLayer>(
             params.shared_prefill_pm,
             params.image_rotation,
             qsa,
-            adapter.as_ref(),
             wave,
         )?;
         Ok(ret)

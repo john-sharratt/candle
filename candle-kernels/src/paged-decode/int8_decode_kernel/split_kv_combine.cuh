@@ -163,20 +163,6 @@ __global__ void int8_decode_combine_kernel(
                                       /*sum_norm=*/0);
 }
 
-// The class bias's row biases (`reading_adapter_cbias.cuh`) for a decode
-// launch: `rows · RA_CBIAS_STRIDE` floats, 124 B a row, taken with
-// `grow_scratch` for one scratch epoch as the partial pool is — a decode's
-// rows are its slots times its query heads, as the pool's are. Null when it
-// cannot be had.
-inline float* int8_decode_cbias_rows_pool(int64_t rows) {
-    static void* g_rows = nullptr;
-    static size_t g_cap = 0;
-    static unsigned long long g_epoch = 0;
-    const size_t need = (size_t)rows * RA_CBIAS_STRIDE * sizeof(float);
-    if (grow_scratch(&g_rows, &g_cap, &g_epoch, need) != cudaSuccess) return nullptr;
-    return (float*)g_rows;
-}
-
 // SM count (cached) — used to size the split-KV factor to fill the device.
 inline int fused_attn_sm_count() {
     static int sm = 0;

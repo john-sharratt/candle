@@ -115,15 +115,7 @@ inline void launch_paged_prefill_int8(
     int32_t group_blocks,
     int32_t chunk_positions,
     float* carry,
-    uint2* resume,
-    // The class bias (docs/kv_placed_unmask.md §9): the sequences' class
-    // tables and this layer's class K offsets, and the scratch carved for its
-    // row biases from the wave's span (`ra_scratch_bytes` long); none runs
-    // the base kernels.
-    AdapterSel ad,
-    AdapterWeights aw,
-    uint8_t* ra_scratch,
-    int64_t ra_scratch_bytes
+    uint2* resume
 ) {
     // The tile packs 32 / ratio selection blocks, so the ratio must divide
     // the tile. A selection built at any other ratio is a host bug, not a
@@ -192,29 +184,6 @@ inline void launch_paged_prefill_int8(
     // combine can merge.
     if (chunked) num_splits = 1;
 
-    // The class bias reads the class tables and its rows' biases, computed
-    // once here from the class K offsets into the carve the plan priced for
-    // them (`reading_adapter_bias_bytes`, a half per row and class). A launch
-    // they do not fit is refused, since its rows would read uncorrected where
-    // the model reads corrected.
-    const bool cbias = HEAD_DIM == 256 && ra_active(ad) && aw.cls_k != nullptr;
-    const int64_t total_rows = (int64_t)total_q * n_head;
-    __half* cbias_rows = nullptr;
-    if (cbias) {
-        const int64_t need = total_rows * RA_CBIAS_STRIDE * (int64_t)sizeof(__half);
-        if (ra_scratch == nullptr || ra_scratch_bytes < need) {
-            fprintf(stderr,
-                    "PAGED PREFILL INT8: the class bias's %lld rows need %lld bytes of "
-                    "scratch, the carve holds %lld\n",
-                    (long long)total_rows, (long long)need, (long long)ra_scratch_bytes);
-            abort();
-        }
-        cbias_rows = (__half*)ra_scratch;
-        ra_cbias_rows<QT, __half, HEAD_DIM>((const QT*)q_ptr, (const __nv_bfloat16*)aw.cls_k,
-                                            cbias_rows, total_rows, (int)n_head, (int)n_kv_head,
-                                            -softmax_scale, stream);
-    }
-
     // The partial pool, held for one scratch epoch (same idiom as the decode
     // split-KV pool: single-stream, taken with `grow_scratch`, which is safe
     // while the thread records a graph). A pool the scratch cannot give runs
@@ -256,40 +225,31 @@ inline void launch_paged_prefill_int8(
             window.chunk_lo = k * chunk_positions;
             window.chunk_hi = (k + 1) * chunk_positions;
             window.tok_lo = blk_lo * block_m_tok;
-            auto attend = [&](auto staged_c, auto bias_c) {
-                constexpr bool S = decltype(staged_c)::value;
-                constexpr bool B = decltype(bias_c)::value;
-                paged_prefill_int8_kernel<QT, HEAD_DIM, S, B><<<grid, block, 0, stream>>>(
-                    (const QT*)q_ptr, (const QT*)k_ptr, (const QT*)v_ptr,
-                    headers_ptr, cu_seqlens_q, q_lens, kv_lens,
-                    (QT*)o_ptr, (int)batch_size, (int)n_head, (int)n_kv_head,
-                    softmax_scale, rungs, (int)rope_interleaved,
-                    num_splits, partials, sel, window, cut, ad, cbias_rows);
-            };
-            // The class bias's instantiation exists for HEAD_DIM 256 alone.
-            auto attend_as = [&](auto staged_c) {
-                if constexpr (HEAD_DIM == 256) {
-                    if (cbias) {
-                        attend(staged_c, std::true_type{});
-                        return;
-                    }
-                }
-                attend(staged_c, std::false_type{});
-            };
             if (stage.buf != nullptr) {
                 launch_paged_prefill_kv_prestage<QT, HEAD_DIM>(
                     k_ptr, v_ptr, headers_ptr, cu_seqlens_q, q_lens, kv_lens,
                     batch_size, n_kv_head, stage_max_kv, rungs, rope_interleaved,
                     window, stage_bytes, stream);
-                attend_as(std::true_type{});
+                paged_prefill_int8_kernel<QT, HEAD_DIM, true><<<grid, block, 0, stream>>>(
+                    (const QT*)q_ptr, (const QT*)k_ptr, (const QT*)v_ptr,
+                    headers_ptr, cu_seqlens_q, q_lens, kv_lens,
+                    (QT*)o_ptr, (int)batch_size, (int)n_head, (int)n_kv_head,
+                    softmax_scale, rungs, (int)rope_interleaved,
+                    num_splits, partials, sel, window, cut);
             } else {
-                attend_as(std::false_type{});
+                paged_prefill_int8_kernel<QT, HEAD_DIM, false><<<grid, block, 0, stream>>>(
+                    (const QT*)q_ptr, (const QT*)k_ptr, (const QT*)v_ptr,
+                    headers_ptr, cu_seqlens_q, q_lens, kv_lens,
+                    (QT*)o_ptr, (int)batch_size, (int)n_head, (int)n_kv_head,
+                    softmax_scale, rungs, (int)rope_interleaved,
+                    num_splits, partials, sel, window, cut);
             }
         }
     }
 
     // One combine over every row: the groups' partial rows are disjoint.
     if (num_splits > 1) {
+        int64_t total_rows = (int64_t)total_q * n_head;
         dim3 cgrid((uint32_t)total_rows);
         dim3 cblock(HEAD_DIM, 1, 1);
         paged_prefill_int8_combine_kernel<QT, HEAD_DIM><<<cgrid, cblock, 0, stream>>>(

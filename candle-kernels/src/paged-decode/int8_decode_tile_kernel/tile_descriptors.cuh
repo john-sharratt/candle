@@ -144,10 +144,6 @@ struct NextTile {
     uint64_t ptr;
     float inv;
     int fmt;
-    /// The class bias's class of the group (`reading_adapter.cuh`), loaded
-    /// beside the descriptor so the commit does not wait on it; 0 for none
-    /// and in every launch without class offsets.
-    uint32_t cls;
 };
 
 /// The window's column mask from a group: its live bits shifted to its

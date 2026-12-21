@@ -273,7 +273,6 @@ pub(super) mod tests {
             ProjectionSegment::Sealed(SealedKind::Section(ResolvedSection {
                 id: SectionId::new(id),
                 pin,
-                member: false,
             }))
         };
         let segments = vec![
@@ -307,44 +306,5 @@ pub(super) mod tests {
         let plain = vec![section_seg(7), section_seg(8)];
         let pieces = assemble_pieces(&plain);
         assert!(pin_ranges_of(&plain, &pieces, &placed(&[(5, 5), (5, 10)])).is_empty());
-    }
-
-    /// **A slot's class table is a byte per chunk of the sections after the
-    /// first**: the first section and the glue read base, each later section
-    /// its ordinal among the corrected and its membership, its first chunk
-    /// marked, and a section that placed nothing takes no ordinal.
-    #[test]
-    fn the_sections_after_the_first_take_their_classes() {
-        let section = |id: u32, member: bool| {
-            ProjectionSegment::Sealed(SealedKind::Section(ResolvedSection {
-                id: SectionId::new(id),
-                pin: Pin::No,
-                member,
-            }))
-        };
-        let segments = vec![
-            section(7, false),
-            generated_seg("glue", 0, &[3, 4, 5]),
-            section(8, true),
-            section(10, true),
-            section(9, false),
-        ];
-        let pieces = assemble_pieces(&segments);
-        assert_eq!(pieces.len(), 5, "{pieces:?}");
-        // (tokens, blocks, blocks after): s7 two chunks, the glue one, s8
-        // three, s10 none, s9 one.
-        let records: Vec<PlacedPiece> = [(40, 2, 2), (3, 1, 3), (70, 3, 6), (0, 0, 6), (10, 1, 7)]
-            .iter()
-            .map(|&(tokens, blocks, blocks_after)| PlacedPiece {
-                tokens,
-                blocks,
-                blocks_after,
-                ..PlacedPiece::ending_at(0)
-            })
-            .collect();
-        assert_eq!(
-            class_bytes_of(&segments, &pieces, &records),
-            vec![0, 0, 0, 0x82, 0x02, 0x02, 0x83]
-        );
     }
 }

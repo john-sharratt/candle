@@ -171,11 +171,6 @@ pub(super) mod tests {
                         // The decode table, on a stack with DeltaNet layers.
                         || (matches!(b, WaveBuffer::DeltaNetDecodeTable)
                             && g.delta_net.is_none())
-                        // The class bias's, on a stack that cannot bind it.
-                        || (matches!(
-                            b,
-                            WaveBuffer::ReadingAdapterScratch | WaveBuffer::ReadingClassTables
-                        ) && !g.class_bias)
                         // The single-stream residual; a multi-stream stack's is
                         // `HyperResidual`.
                         || (matches!(b, WaveBuffer::ForwardResidual) && g.hyper.is_some())

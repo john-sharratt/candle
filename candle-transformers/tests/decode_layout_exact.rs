@@ -574,7 +574,6 @@ fn run_prefill(
         &generation,
         &std::cell::RefCell::new(None),
         None,
-        None,
     )?;
     caches[0].set_current_seq_len(offset + seq_len)?;
     Ok(())
@@ -691,7 +690,6 @@ fn decode_one(
         v_new,
         rope,
         false,
-        None,
         None,
     )?;
     let owned = out.to_owned_tensor()?;
@@ -1015,7 +1013,6 @@ fn decode_live(
         rope,
         false,
         None,
-        None,
     )?;
     let owned = out.to_owned_tensor()?;
     device.synchronize()?;
@@ -1149,7 +1146,6 @@ fn decode_one_production(
         v_new,
         rope,
         false,
-        None,
         None,
     )?;
     let owned = out.to_owned_tensor()?;

@@ -108,7 +108,6 @@ pub(super) mod tests {
                 decode_q8_context: false,
                 hyper: None,
                 mtp_head: false,
-                class_bias: false,
             }
         }
         fn device(&self) -> &candle::Device {

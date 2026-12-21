@@ -116,10 +116,6 @@
 #include "../qsa_select.cuh"
 #include "qsa_walk.cuh"
 #include "rope_hoist.cuh"
-// The class bias: the class tables and class K offsets, and its row biases.
-#include "../reading_adapter.cuh"
-#include "../reading_adapter_cbias.cuh"
-#include <type_traits>
 
 namespace prefill_int8 {
 

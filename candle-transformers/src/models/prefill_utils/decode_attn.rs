@@ -11,63 +11,6 @@
 
 use super::*;
 
-/// A paged decode entry (`run_paged_decode_{fp16,bf16}`): queries, the slot
-/// headers, the output, the launch shape, the step's K/V, RoPE, the stream,
-/// the QSA selection and the class bias. Returns the routing status.
-#[cfg(feature = "cuda")]
-type DecodeEntry = unsafe extern "C" fn(
-    *const c_void,
-    *const u8,
-    *mut c_void,
-    i32,
-    i32,
-    i32,
-    i32,
-    f32,
-    *const c_void,
-    *const c_void,
-    RopeRungsFfi,
-    i32,
-    *mut c_void,
-    *const u32,
-    *const u32,
-    *const u32,
-    *const u32,
-    i32,
-    i32,
-    *const u64,
-    AdapterWeightsFfi,
-) -> i32;
-
-/// The q8a1024-emitting paged decode entry (`run_paged_decode_q8_{fp16,bf16}`):
-/// as [`DecodeEntry`], with the output gate and its stride after the output.
-#[cfg(feature = "cuda")]
-type DecodeQ8Entry = unsafe extern "C" fn(
-    *const c_void,
-    *const u8,
-    *mut c_void,
-    *const c_void,
-    i64,
-    i32,
-    i32,
-    i32,
-    i32,
-    f32,
-    *const c_void,
-    *const c_void,
-    RopeRungsFfi,
-    i32,
-    *mut c_void,
-    *const u32,
-    *const u32,
-    *const u32,
-    *const u32,
-    i32,
-    i32,
-    *const u64,
-    AdapterWeightsFfi,
-) -> i32;
-
 // Decode kernel — persistent slot buffer edition
 
 /// Paged decode attention using persistent slot buffers.
@@ -78,9 +21,7 @@ type DecodeQ8Entry = unsafe extern "C" fn(
 /// The kernel self-increments ws.len after scatter, so no write_offsets needed.
 ///
 /// Runs the production INT8 split-KV / warp-stripe / batched-M decode kernel
-/// (`run_paged_decode_*`) for head_dim 64/128/256. `adapter` is the class
-/// bias the launch applies (`docs/kv_placed_unmask.md` §9); none runs the
-/// base kernels.
+/// (`run_paged_decode_*`) for head_dim 64/128/256.
 #[cfg(feature = "cuda")]
 #[allow(clippy::too_many_arguments)]
 pub fn paged_decode_attn<'w>(
@@ -97,7 +38,6 @@ pub fn paged_decode_attn<'w>(
     rope: &RopeRungs,
     rope_interleaved: bool,
     qsa: Option<&QsaSelection>,
-    adapter: Option<&AdapterLaunch>,
 ) -> Result<LiveTensor<'w>> {
     let num_active_slots = q.dim(0)?;
     let k_new = k_new.contiguous()?;
@@ -119,7 +59,6 @@ pub fn paged_decode_attn<'w>(
         gate: None,
         gate_slot_stride: 0,
         qsa,
-        adapter: adapter.copied(),
     };
     with_q_storage(q, |s, l| op.run(s, l, wave))
 }
@@ -167,7 +106,6 @@ pub fn paged_decode_attn_q8<'w>(
     rope_interleaved: bool,
     gate: Option<&LiveTensor<'_>>,
     qsa: Option<&QsaSelection>,
-    adapter: Option<&AdapterLaunch>,
 ) -> Result<LiveTensor<'w>> {
     let num_active_slots = q.dim(0)?;
     let k_new = k_new.contiguous()?;
@@ -225,7 +163,6 @@ pub fn paged_decode_attn_q8<'w>(
         gate,
         gate_slot_stride,
         qsa: validated_decode_qsa(qsa, num_active_slots)?,
-        adapter: adapter.copied(),
     };
     with_q_storage(q, |s, l| op.run(s, l, wave))
 }
@@ -258,8 +195,6 @@ pub(super) struct PagedDecode<'k> {
     /// slot. `None` is a full causal read — every model but Qwen3.8-Flash-Next's
     /// full-attention layers.
     pub(super) qsa: Option<QsaSelection>,
-    /// The class bias this launch applies; none runs the base kernels.
-    pub(super) adapter: Option<AdapterLaunch>,
 }
 
 #[cfg(feature = "cuda")]
@@ -280,12 +215,31 @@ impl<'k> PagedDecode<'k> {
         &self,
         q: &candle::CudaStorage,
         q_l: &Layout,
-        ffi_fn: DecodeEntry,
+        ffi_fn: unsafe extern "C" fn(
+            *const core::ffi::c_void,
+            *const u8,
+            *mut core::ffi::c_void,
+            i32,
+            i32,
+            i32,
+            i32,
+            f32,
+            *const core::ffi::c_void,
+            *const core::ffi::c_void,
+            RopeRungsFfi,
+            i32,
+            *mut core::ffi::c_void,
+            *const u32,
+            *const u32,
+            *const u32,
+            *const u32,
+            i32,
+            i32,
+        ) -> i32,
         wave: Option<&'w WaveGeneration>,
     ) -> Result<LiveTensor<'w>> {
         let dev = q.device().clone();
         let stream = dev.cuda_stream();
-        let (ra_cls, ra_w) = adapter_args(self.adapter.as_ref());
 
         let out_elem = self.num_active_slots * self.n_q_head * self.head_dim;
         let dst = KernelOutput::<O>::new(&dev, out_elem, wave)?;
@@ -345,8 +299,6 @@ impl<'k> PagedDecode<'k> {
                         sel_win,
                         sel_stride,
                         sel_ratio,
-                        ra_cls,
-                        ra_w,
                     )
                 },
             )?;
@@ -384,12 +336,33 @@ impl<'k> PagedDecode<'k> {
         &self,
         q: &candle::CudaStorage,
         q_l: &Layout,
-        ffi_fn: DecodeQ8Entry,
+        ffi_fn: unsafe extern "C" fn(
+            *const core::ffi::c_void,
+            *const u8,
+            *mut core::ffi::c_void,
+            *const core::ffi::c_void,
+            i64,
+            i32,
+            i32,
+            i32,
+            i32,
+            f32,
+            *const core::ffi::c_void,
+            *const core::ffi::c_void,
+            RopeRungsFfi,
+            i32,
+            *mut core::ffi::c_void,
+            *const u32,
+            *const u32,
+            *const u32,
+            *const u32,
+            i32,
+            i32,
+        ) -> i32,
         wave: Option<&'w WaveGeneration>,
     ) -> Result<LiveTensor<'w>> {
         let dev = q.device().clone();
         let stream = dev.cuda_stream();
-        let (ra_cls, ra_w) = adapter_args(self.adapter.as_ref());
 
         let q8_bytes = self.q8_byte_size();
         let dst = KernelOutput::<u8>::new(&dev, q8_bytes, wave)?;
@@ -467,8 +440,6 @@ impl<'k> PagedDecode<'k> {
                         sel_win,
                         sel_stride,
                         sel_ratio,
-                        ra_cls,
-                        ra_w,
                     )
                 },
             )?;

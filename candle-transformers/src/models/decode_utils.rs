@@ -359,7 +359,6 @@ mod cuda_tests {
             rope,
             false, // rope_interleaved
             None,  // no QSA selection: the full causal read
-            None,  // no reading adapter
         )?;
 
         // `gen` drops here — Generation::drop syncs the stream then frees the
@@ -466,7 +465,6 @@ mod cuda_tests {
             &v_c,
             &rope,
             false,
-            None,
             None,
         )?;
         drop(gen);

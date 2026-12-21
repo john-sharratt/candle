@@ -169,11 +169,6 @@ pub struct ModelGeometry {
     /// buffers. A multi-stream stack states its head in
     /// [`HyperWidths::draft_head`] instead.
     pub mtp_head: bool,
-    /// Whether the stack can bind the **class bias** (`docs/kv_placed_unmask.md`
-    /// §9): every forward then carves its class tables
-    /// ([`WaveBuffer::ReadingClassTables`]) and every prefill launch its rows'
-    /// biases ([`WaveBuffer::ReadingAdapterScratch`]).
-    pub class_bias: bool,
 }
 
 impl ModelGeometry {

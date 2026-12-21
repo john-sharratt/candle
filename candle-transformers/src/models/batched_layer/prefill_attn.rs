@@ -29,7 +29,6 @@ pub(super) fn forward_attn_batched_multi<'w, L: BatchedAttentionLayer>(
     shared_pm: &std::cell::RefCell<Option<SharedPm>>,
     image_rotation: Option<&ImageRotation>,
     qsa: Option<&QsaSelection>,
-    adapter: Option<&AdapterLaunch>,
     wave: WaveRef<'w>,
 ) -> Result<LiveTensor<'w>> {
     // The flat-packed activation has leading dim 1 (x.len() == 1), so validate
@@ -247,7 +246,6 @@ pub(super) fn forward_attn_batched_multi<'w, L: BatchedAttentionLayer>(
             generation,
             shared_pm,
             qsa,
-            adapter,
         )?,
     };
 

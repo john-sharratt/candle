@@ -95,7 +95,6 @@ pub(super) mod tests {
                 gate_cols: 32,
             }),
             mtp_head: true,
-            class_bias: false,
             ..gated_partial_rotary()
         }
     }
@@ -146,7 +145,6 @@ pub(super) mod tests {
             head_qk_norm: true,
             head_norm_reshapes: true,
             mtp_head: false,
-            class_bias: false,
         }
     }
 
@@ -193,7 +191,6 @@ pub(super) mod tests {
             head_norm_reshapes: false,
             // The 0.8B carries no NextN head.
             mtp_head: false,
-            class_bias: false,
         }
     }
 
@@ -230,7 +227,6 @@ pub(super) mod tests {
             head_qk_norm: false,
             head_norm_reshapes: true,
             mtp_head: false,
-            class_bias: false,
         }
     }
 

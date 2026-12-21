@@ -108,7 +108,6 @@ impl WaveBuffer {
             | Self::GlueWriteTables
             | Self::ForwardResidual
             | Self::DeltaNetDecodeTable
-            | Self::ReadingClassTables
             | Self::RowTokenIds
             | Self::ImageRows
             | Self::ImageTurns => Chain::ForwardSetup,
@@ -194,7 +193,6 @@ impl WaveBuffer {
             | Self::PrefillSlotHeaders
             | Self::AttnOutput
             | Self::PrefillKvStage
-            | Self::ReadingAdapterScratch
             | Self::DecodeContext
             | Self::OProjOperand
             | Self::OProjOutput
@@ -260,7 +258,6 @@ impl WaveBuffer {
             | Self::GlueWriteTables
             | Self::ForwardResidual
             | Self::DeltaNetDecodeTable
-            | Self::ReadingClassTables
             | Self::RowTokenIds
             | Self::ImageRows
             | Self::ImageTurns => LayerPhase::Forward,

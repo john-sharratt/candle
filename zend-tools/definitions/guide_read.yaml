@@ -62,6 +62,7 @@ parameters:
       - journal-restructure
       - literature
       - logs
+      - memories
       - memory
       - overnight
       - perf
