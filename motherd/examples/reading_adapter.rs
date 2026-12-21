@@ -50,7 +50,9 @@
 //!   --workspace D:\prog --agent D:\reading_adapter\agent-readonly.yaml
 //! ```
 
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -63,9 +65,14 @@ use candle_conversation::reading_adapter::attention::rope::Rotary;
 use candle_conversation::reading_adapter::attention::{measure_pair, ClassOffsets, Offsets, Tally};
 use candle_conversation::reading_adapter::class_correct::class_capture;
 use candle_conversation::reading_adapter::offset::{offset_capture, Fix, Layers};
+use candle_conversation::reading_adapter::rows::gather_rows;
+use candle_conversation::reading_adapter::runoff::cache::{
+    decode as decode_rows, encode as encode_rows,
+};
 use candle_conversation::reading_adapter::runoff::{
-    arm_capture, arm_writes, choose_lambda, draw_rows, full_arm, relative_gap, splice, window_arm,
-    Fidelity, Form, LearnedFit, Window,
+    arm_capture, arm_writes, choose_cascade_lambda, choose_lambda, contexts, relative_gap,
+    sealed_rows, splice, window_arm, CascadeBasis, CascadeFit, DrawRows, Fidelity, Form,
+    LearnedFit, SealedRows, Window, CASCADE_RANK,
 };
 use candle_conversation::reading_adapter::{Draw, Fitting, ReadingPair, SealedSide};
 use candle_conversation::KvSide;
@@ -196,6 +203,15 @@ struct Args {
     /// row by row either way. All of them when absent.
     #[arg(long, value_delimiter = ',')]
     runoff_decode: Vec<String>,
+    /// Where the run-off keeps each draw's rows: a draw whose rows are there
+    /// is fitted on without the model.
+    #[arg(long)]
+    runoff_rows: Option<PathBuf>,
+    /// Score the run-off's held-out draws without decoding them, each read
+    /// from its kept rows when `--runoff-rows` holds them — no model pass at
+    /// all for a draw read before (the windows, which need one, are left out).
+    #[arg(long)]
+    runoff_fidelity_only: bool,
     /// The reader's last tokens whose queries the attention measure scores.
     #[arg(long, default_value_t = 32)]
     attention_queries: usize,
@@ -1067,6 +1083,81 @@ const RUNOFF_RIDGES: [f64; 5] = [1e-4, 1e-3, 1e-2, 1e-1, 1.0];
 /// One draw's rows per arm: per corrected section, per head `[row·d]`.
 type ArmRows = Vec<Vec<Vec<f32>>>;
 
+/// Where draw `i` of `seed`'s run-off keeps its rows in `dir`: named by the
+/// draw, its file and its question, so another draw never reads them.
+fn rows_path(dir: &Path, seed: u64, i: usize, req: &SealedFreshReq, what: &str) -> PathBuf {
+    let mut h = DefaultHasher::new();
+    what.hash(&mut h);
+    req.question.hash(&mut h);
+    dir.join(format!("{seed}-{i:03}-{:016x}.rows", h.finish()))
+}
+
+/// A draw's kept rows, when `path` names a file that holds them.
+fn load_rows(path: &Option<PathBuf>) -> anyhow::Result<Option<SealedRows>> {
+    match path {
+        Some(p) if p.is_file() => {
+            let bytes = std::fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+            Ok(Some(
+                decode_rows(&bytes).with_context(|| format!("decoding {}", p.display()))?,
+            ))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Keep a draw's rows at `path`, when there is one.
+fn keep_rows(path: &Option<PathBuf>, rows: &SealedRows) -> anyhow::Result<()> {
+    if let Some(p) = path {
+        if let Some(dir) = p.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(p, encode_rows(rows)).with_context(|| format!("writing {}", p.display()))?;
+    }
+    Ok(())
+}
+
+/// What a run-off runs: its draws, its arms and where it keeps its rows.
+struct RunoffPlan<'a> {
+    /// Draws decoded and scored.
+    n: usize,
+    /// Draws past those the learned matmuls are fitted on.
+    fit: usize,
+    windows: &'a [Window],
+    /// The arms decoded; all when empty.
+    decode: &'a [String],
+    rows_dir: Option<&'a Path>,
+    fidelity_only: bool,
+    /// Tokens each decode runs.
+    tokens: usize,
+    seed: u64,
+}
+
+/// Fitting draws the cascaded matmul's context basis is fitted on before any
+/// draw is summed into it.
+const CASCADE_BASIS_DRAWS: usize = 6;
+
+/// The cascaded matmul's sums — fitted on, and choosing its ridge — over a
+/// context basis fitted on `pending`'s sections, with `pending` summed in
+/// and emptied.
+fn cascade_fits(pending: &mut Vec<(bool, DrawRows)>) -> anyhow::Result<(CascadeFit, CascadeFit)> {
+    let first = &pending
+        .first()
+        .context("no fitting draw gave rows for the cascade's basis")?
+        .1;
+    let (h, d, flat) = (first.n_kv_head, first.head_dim, first.flat.clone());
+    let vectors: Vec<Vec<Vec<f32>>> = pending
+        .iter()
+        .flat_map(|(_, draw)| contexts(draw, |i, k| &draw.sections[i].fresh[k]))
+        .collect();
+    let basis = CascadeBasis::fit(&vectors, h, CASCADE_RANK)?;
+    let mut train = CascadeFit::new(basis.clone(), h, d, &flat);
+    let mut val = CascadeFit::new(basis, h, d, &flat);
+    for (fitted_on, draw) in pending.drain(..) {
+        if fitted_on { &mut train } else { &mut val }.add(&draw)?;
+    }
+    Ok((train, val))
+}
+
 /// The run-off (`docs/kv_placed_unmask.md` §11): the learned matmul fitted
 /// on `fit` draws — the first three quarters fitted on, the last choosing
 /// each form's ridge — then `n` other draws, each corrected section's
@@ -1076,15 +1167,17 @@ type ArmRows = Vec<Vec<Vec<f32>>>;
 /// sealed slot with those rows, under production's recurrence. The learned
 /// matmul is fitted to the same pass. The decoded draws are the first `n` of
 /// `seed`'s, the recurrence run's.
-fn runoff(
-    z: &ZendRun,
-    n: usize,
-    fit: usize,
-    windows: &[Window],
-    decode: &[String],
-    tokens: usize,
-    seed: u64,
-) -> anyhow::Result<Value> {
+fn runoff(z: &ZendRun, plan: &RunoffPlan<'_>) -> anyhow::Result<Value> {
+    let &RunoffPlan {
+        n,
+        fit,
+        windows,
+        decode,
+        rows_dir,
+        fidelity_only,
+        tokens,
+        seed,
+    } = plan;
     let _entered = z.rt.enter();
     let decoded = |name: &str| decode.is_empty() || decode.iter().any(|d| d == name);
     anyhow::ensure!(
@@ -1095,22 +1188,42 @@ fn runoff(
     let split = n + (fit * 3).div_ceil(4).min(fit - 1);
     let mut train: Option<LearnedFit> = None;
     let mut val: Option<LearnedFit> = None;
+    // The cascaded matmul's sums, once its context basis is fitted on the
+    // first draws; those draws wait, with whether each is fitted on.
+    let mut cascade: Option<(CascadeFit, CascadeFit)> = None;
+    let mut pending: Vec<(bool, DrawRows)> = Vec::new();
     for (i, (req, what)) in draws.iter().enumerate().skip(n) {
         let start = Instant::now();
-        let into = if i < split { &mut train } else { &mut val };
+        let fitted_on = i < split;
+        let into = if fitted_on { &mut train } else { &mut val };
         let got = (|| -> anyhow::Result<(usize, usize)> {
-            restore(z, req)?;
-            let half = z.session.sealed_half(&SealedFreshReq {
-                n: 1,
-                ..req.clone()
-            })?;
-            let pair = half.reading_pair()?;
-            let mut draw = draw_rows(half.engine(), half.dump(), &pair)?;
-            let exact = full_arm(half.engine(), &draw)?;
-            draw.rebase(exact.rows)?;
+            let path = rows_dir.map(|dir| rows_path(dir, seed, i, req, what));
+            let draw = match load_rows(&path)? {
+                Some(rows) => rows.draw,
+                None => {
+                    restore(z, req)?;
+                    let half = z.session.sealed_half(&SealedFreshReq {
+                        n: 1,
+                        ..req.clone()
+                    })?;
+                    let rows = sealed_rows(half.engine(), half.dump(), half.layout())?;
+                    keep_rows(&path, &rows)?;
+                    rows.draw
+                }
+            };
             into.get_or_insert_with(|| LearnedFit::new(draw.n_kv_head, draw.head_dim, &draw.flat))
                 .add(&draw)?;
-            Ok((draw.sections.len(), draw.rows()))
+            let counts = (draw.sections.len(), draw.rows());
+            match cascade.as_mut() {
+                Some((t, v)) => if fitted_on { t } else { v }.add(&draw)?,
+                None => {
+                    pending.push((fitted_on, draw));
+                    if pending.len() >= CASCADE_BASIS_DRAWS {
+                        cascade = Some(cascade_fits(&mut pending)?);
+                    }
+                }
+            }
+            Ok(counts)
         })();
         let set = if i < split { "fit" } else { "ridge" };
         match got {
@@ -1143,69 +1256,103 @@ fn runoff(
         maps.push(all.solve(form, lambda)?);
     }
     let self_ridge = maps.last().map_or(1e-3, |m| m.lambda);
+    let (cascade_train, cascade_val) = match cascade {
+        Some(fits) => fits,
+        None => cascade_fits(&mut pending)?,
+    };
+    let (lambda, share) = choose_cascade_lambda(&cascade_train, &cascade_val, &RUNOFF_RIDGES)?;
+    println!(
+        "runoff learned cascade · ridge {lambda:e} · removes {:.1}% of the ridge draws' error \
+         fitted on {} rows",
+        100.0 * share,
+        cascade_train.rows()
+    );
+    fitted.push(
+        json!({"form": "cascade", "ridge": lambda, "val_share": share,
+                       "train_rows": cascade_train.rows(), "val_rows": cascade_val.rows(),
+                       "rank": CASCADE_RANK}),
+    );
+    let mut cascade_all = cascade_train;
+    cascade_all.merge(&cascade_val)?;
+    let cascade_map = cascade_all.solve(lambda)?;
 
     let mut fidelity = Fidelity::default();
     let mut each = Vec::new();
     for (i, (req, what)) in draws.iter().enumerate().take(n) {
         let start = Instant::now();
         let got = (|| -> anyhow::Result<Value> {
-            restore(z, req)?;
-            let half = z.session.sealed_half(&SealedFreshReq {
-                n: 1,
-                ..req.clone()
-            })?;
-            let engine = half.engine();
-            let live_tail = half.live_tail()?;
-            let pair = half.reading_pair()?;
-            let mut draw = draw_rows(engine, half.dump(), &pair)?;
+            let path = rows_dir.map(|dir| rows_path(dir, seed, i, req, what));
+            // Scored alone, a draw read before is read from its rows; decoded,
+            // or never read, it is laid out on production's sealed turn.
+            let cached = if fidelity_only {
+                load_rows(&path)?
+            } else {
+                None
+            };
+            // The reference every arm is scored against: the pass of §10 over
+            // the prompt.
+            let (half, rows) = match cached {
+                Some(rows) => (None, rows),
+                None => {
+                    restore(z, req)?;
+                    let half = z.session.sealed_half(&SealedFreshReq {
+                        n: 1,
+                        ..req.clone()
+                    })?;
+                    let rows = sealed_rows(half.engine(), half.dump(), half.layout())?;
+                    keep_rows(&path, &rows)?;
+                    (Some(half), rows)
+                }
+            };
+            let SealedRows {
+                draw,
+                ranges,
+                pass_tokens,
+                pass_ms,
+            } = rows;
             let (h, d) = (draw.n_kv_head, draw.head_dim);
             let mut costs = serde_json::Map::new();
-            // The reference every arm is scored against: the pass of §10 over
-            // the prompt, as production installs it. Run twice, and set beside
-            // what the projection installed and what the fresh slot holds:
-            // how far the pass is from itself, from production's and from a
-            // prefill of every layer.
-            let full = full_arm(engine, &draw)?;
             costs.insert(
                 "full_pass".into(),
-                json!({"tokens": full.tokens, "ms": full.ms}),
+                json!({"tokens": pass_tokens, "ms": pass_ms}),
             );
-            let again = full_arm(engine, &draw)?;
-            let production = draw.split(&pair.layer(0, KvSide::K)?.sealed)?;
-            let slot = draw.rebase(full.rows.clone())?;
             let stored: ArmRows = draw.sections.iter().map(|s| s.stored.clone()).collect();
-            let fresh_slot = draw
+            let full: ArmRows = draw
                 .sections
                 .iter()
-                .zip(&slot)
-                .map(|(s, f)| {
+                .map(|s| {
                     (0..h)
-                        .map(|k| splice(&s.stored[k], &f[k], 0, &draw.flat, d))
+                        .map(|k| splice(&s.stored[k], &s.fresh[k], 0, &draw.flat, d))
                         .collect::<anyhow::Result<Vec<_>>>()
                 })
-                .collect::<anyhow::Result<ArmRows>>()?;
+                .collect::<anyhow::Result<_>>()?;
             let gap = |a: &ArmRows, b: &ArmRows| relative_gap(a, b, &draw.flat, d);
-            let gaps = json!({
-                "full_pass_vs_again": gap(&again.rows, &full.rows),
-                "production_vs_full_pass": gap(&production, &full.rows),
-                "fresh_slot_vs_full_pass": gap(&fresh_slot, &full.rows),
-                "stored_vs_full_pass": gap(&stored, &full.rows),
-                "stored_vs_fresh_slot": gap(&stored, &fresh_slot),
-            });
-            let (sealed_cap, _) = pair.captures();
-            let sealed_k = engine
-                .read_capture_values(sealed_cap, 0, KvSide::K)
-                .map_err(|e| anyhow::anyhow!("the sealed slot's first KV layer: {e}"))?
-                .chunks;
-            let transplanted = SealedFreshReq {
-                fresh_kv: Source::Sealed,
-                fresh_recurrent: Recurrent::Sealed,
-                live_tail,
-                ..req.clone()
+            let mut gaps = serde_json::Map::new();
+            gaps.insert("stored_vs_full_pass".into(), json!(gap(&stored, &full)));
+            // On a sealed half: its slot's first KV layer as the projection
+            // installed it — how far production's is from the reference — and
+            // what a decode transplants.
+            let slot = match &half {
+                Some(half) => {
+                    let sealed_k = half
+                        .engine()
+                        .read_capture_values(half.layout().capture, 0, KvSide::K)
+                        .map_err(|e| anyhow::anyhow!("the sealed slot's first KV layer: {e}"))?
+                        .chunks;
+                    let production = draw.split(&gather_rows(&sealed_k, &ranges, h, d)?)?;
+                    gaps.insert(
+                        "production_vs_full_pass".into(),
+                        json!(gap(&production, &full)),
+                    );
+                    Some((half, sealed_k, half.live_tail()?))
+                }
+                None => None,
             };
+            let decoding = !fidelity_only;
+            let live_tail = slot.as_ref().map(|s| s.2);
             let mut texts = serde_json::Map::new();
             let mut mine = Fidelity::default();
-            if decoded("fresh_kv") {
+            if let Some((half, _, _)) = slot.as_ref().filter(|_| decoding && decoded("fresh_kv")) {
                 texts.insert(
                     "fresh_kv".into(),
                     json!(
@@ -1223,23 +1370,38 @@ fn runoff(
                 for (s, r) in draw.sections.iter().zip(&rows) {
                     mine.add(name, s, r, &draw.flat, d);
                 }
-                if decoded(name) {
-                    let writes = arm_writes(&sealed_k, &pair.matched, &rows, d)?;
-                    let fork = arm_capture(engine, sealed_cap, writes)?;
-                    let run = half.fresh_from(&transplanted, fork);
+                if let Some((half, sealed_k, live_tail)) =
+                    slot.as_ref().filter(|_| decoding && decoded(name))
+                {
+                    let engine = half.engine();
+                    let capture = half.layout().capture;
+                    let writes = arm_writes(sealed_k, &ranges, &rows, d)?;
+                    let fork = arm_capture(engine, capture, writes)?;
+                    let run = half.fresh_from(
+                        &SealedFreshReq {
+                            fresh_kv: Source::Sealed,
+                            fresh_recurrent: Recurrent::Sealed,
+                            live_tail: *live_tail,
+                            ..req.clone()
+                        },
+                        fork,
+                    );
                     engine.release_capture(fork);
                     texts.insert(name.into(), json!(run?.fresh_text));
                 }
                 Ok(())
             };
             arm("stored", stored)?;
-            arm("full_pass", full.rows)?;
-            arm("fresh_slot", fresh_slot)?;
-            for &w in windows {
-                let a = window_arm(engine, &draw, w)?;
-                let name = format!("window_{w}");
-                costs.insert(name.clone(), json!({"tokens": a.tokens, "ms": a.ms}));
-                arm(&name, a.rows)?;
+            arm("full_pass", full)?;
+            // The windows' passes need the model's slot, which a draw read
+            // from its rows does not open.
+            if let Some(half) = &half {
+                for &w in windows {
+                    let a = window_arm(half.engine(), &draw, w)?;
+                    let name = format!("window_{w}");
+                    costs.insert(name.clone(), json!({"tokens": a.tokens, "ms": a.ms}));
+                    arm(&name, a.rows)?;
+                }
             }
             for map in &maps {
                 let rows = draw
@@ -1260,6 +1422,7 @@ fn runoff(
                 .map(|s| (0..h).map(|k| map.predict(s, k)).collect())
                 .collect();
             arm("learned_self", rows)?;
+            arm("learned_cascade", cascade_map.predict(&draw))?;
             let shares: serde_json::Map<String, Value> = mine
                 .arms()
                 .map(|a| {
@@ -1476,12 +1639,16 @@ fn main() -> anyhow::Result<()> {
             .context("the run-off reads zend's knowledge base")?;
         let report = runoff(
             z,
-            args.runoff,
-            args.runoff_fit,
-            &args.runoff_window,
-            &args.runoff_decode,
-            args.verify_tokens,
-            args.seed,
+            &RunoffPlan {
+                n: args.runoff,
+                fit: args.runoff_fit,
+                windows: &args.runoff_window,
+                decode: &args.runoff_decode,
+                rows_dir: args.runoff_rows.as_deref(),
+                fidelity_only: args.runoff_fidelity_only,
+                tokens: args.verify_tokens,
+                seed: args.seed,
+            },
         )?;
         std::fs::create_dir_all(&args.out)?;
         std::fs::write(

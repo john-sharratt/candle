@@ -10,7 +10,8 @@ bias inside the decode and prefill attention kernels, with its gates, held-out r
 the selection — and the first KV layer read as a fresh prefill writes it, which takes
 production's sealed turn from 5–6 clean reads of 16 to 13, rewritten after every reprojection
 (§10.6) — measured with a pass that, until §10.3's fix, restarted its state at every pass
-boundary. It follows
+boundary. §11 (2026-12-22) is the run-off of a learned matmul against a limited prefill, both
+scored against the fixed pass. It follows
 `docs/kv_reading_adapter.md`, whose per-row class core this replaces as the direction of the work.
 `docs/kv_placed_unmask_theory.md` is the theory review of §5–§7: theorems with their assumptions,
 the corrected first-order formulas, the recurrent layers' exact cumulative form, error and kernel
@@ -326,10 +327,10 @@ For `λ_j` and `m_j` at each lower layer:
 | the class offsets in the model | `candle-transformers/src/models/reading_adapter/{offsets,offsets_host,wave}.rs`, `qwen4exp/wave/reading.rs` |
 | the first KV layer read fresh (§10) | `candle-conversation/src/scheduler/projection_assembler/{layer_zero,layer_zero_rows,layer_zero_writes}.rs`, `candle-nn/.../sequence_ops/position_gap.rs` (`position_leads`), `candle-nn/.../compress/dequantize.rs` (`dequantize_sealed_copying`), `ManagedBatchedModel::keep_carried_state` (the state carried across passes) |
 | a section's stored K, and the pass over token windows | `candle-conversation/src/scheduler/{section_values,layer_zero_windows}.rs`, `ConversationEngine::{read_section_values,layer_zero_windows}` |
-| the run-off of the first KV layer's corrections | `candle-conversation/src/reading_adapter/runoff/` (`draw_rows`, `learned`, `window`, `fidelity`, `collect`, `writes`) |
-| the runs | `motherd/examples/reading_adapter`: `--attention`, `--attention-fit`, `--offset`, `--offset-draws`, `--offset-fit`, `--bias-verify`, `--recurrence` (`--recurrence-arms`, `--qsa-budget`), `--runoff` (`--runoff-fit`, `--runoff-window`, `--runoff-decode`) |
+| the run-off of the first KV layer's corrections (§11) | `candle-conversation/src/reading_adapter/runoff/` (`draw_rows`, `learned`, `cascade`, `window`, `fidelity`, `collect`, `cache`, `writes`) |
+| the runs | `motherd/examples/reading_adapter`: `--attention`, `--attention-fit`, `--offset`, `--offset-draws`, `--offset-fit`, `--bias-verify`, `--recurrence` (`--recurrence-arms`, `--qsa-budget`), `--runoff` (`--runoff-fit`, `--runoff-window`, `--runoff-decode`, `--runoff-rows`, `--runoff-fidelity-only`) |
 | the kernels' gates and timing | `candle-examples/examples/decode_ab`: `compare-bias` (with `--prefill-tokens`), `profile --bias` |
-| the data | `D:\reading_adapter\attn1`, `attn2`, `offset2`, `offset3`, `rank1`, `night1`–`night4`, `rec1`, `rec3`, `ceil2`, `lz4`, `lz5`, `lz6`, `bench` on WhiteWorld |
+| the data | `D:\reading_adapter\attn1`, `attn2`, `offset2`, `offset3`, `rank1`, `night1`–`night4`, `rec1`, `rec3`, `ceil2`, `lz4`, `lz5`, `lz6`, `runoff3`–`runoff6`, `rows`, `bench` on WhiteWorld |
 
 ## 9. The class bias
 
@@ -628,3 +629,111 @@ slot holds the parent's chunks.
 
 On these draws the prompt changed at 38 of the 39 reprojections: the kept rows decide what is
 written more than they save a pass. The one they covered took 0.66 s against ~2 s.
+
+## 11. The run-off: a learned matmul against a limited prefill
+
+Two ways to give a slot's first KV layer most of §10's correction for less than §10's pass,
+measured against the pass itself (`reading_adapter::runoff`, `reading_adapter --runoff`):
+
+- **A limited prefill** recomputes each corrected section's first `rows` rows over a window of
+  the prompt — `lookback` tokens before the section, then those rows — from an empty recurrent
+  state, the rest of the section left as stored (`lookback:rows`).
+- **A learned matmul** predicts each row's correction in the flat dims from what the slot holds
+  without a forward, ridge-fitted per KV head and depth band (`[0,16)`, `[16,64)`, `[64,256)`,
+  `[256,1024)`, `1024+`) on draws apart from those it is scored on. Three forms:
+  - *row*: the row's stored K;
+  - *row + context*: with the stored mean of the previous placed section's last 64 rows and
+    the section's own stored mean, all linear;
+  - *cascade*: §6.5's running state — a row's correction is a low-rank bilinear map of the row
+    and its section's context, the context being the previous section's **corrected** tail, how
+    far that tail was corrected, the section's own first rows as stored, and the corrected tail
+    before that, compressed to its top 8 directions over the fitting sections. Sections are
+    corrected in prompt order, each reading the corrections before it
+    (`docs/kv_placed_unmask_theory.md` Theorem 2: at the first KV layer a row's error is the gap
+    between the state its prefix leaves and the one its seal prefix left, carried to it through
+    the section — a section's term times a row's).
+
+Every arm is scored by the share of the stored rows' error it leaves,
+`Σ|arm − pass|² / Σ|stored − pass|²` in the flat dims (0 the pass, 1 the stored rows), and
+decoded over the sealed slot with only the corrected sections' first-layer K replaced. The
+matmul is fitted on 24 draws past §9.6's (18 fitted on, 6 choosing the ridge; 982,513 rows),
+and scored on §9.6's 16 (seed 1), WhiteWorld's RTX 3090 (`D:\reading_adapter\runoff5`,
+`runoff6`; each draw's rows kept in `D:\reading_adapter\rows`, `--runoff-rows`).
+
+### 11.1 How close each comes, held out
+
+| Arm | Error left, 16 draws | Its first row | Rows 64–127 | Rows 1,024–2,047 | Tokens run, draw 0 |
+|---|---:|---:|---:|---:|---:|
+| the pass (§10) | 0 | 0 | 0 | 0 | 69K |
+| the fresh slot, every layer prefilled | 0.160 | 0.012 | 0.079 | 0.202 | — |
+| matmul, row | 0.608 | 0.325 | 0.601 | 0.638 | 0 |
+| matmul, row + context | 0.540 | 0.179 | 0.502 | 0.590 | 0 |
+| matmul, row + context, fitted on the draw itself | 0.487 | 0.126 | 0.450 | 0.542 | 0 |
+| limited prefill 256:256 | 1.075 | 0.478 | 1.329 | 1.000 | 20K |
+| limited prefill 1024:1024 | 0.914 | 0.214 | 0.756 | 1.000 | 69K |
+| limited prefill 1024:65536 (whole sections) | 0.997 | 0.214 | 0.756 | 1.157 | 110K |
+| limited prefill 4096:4096 | 0.639 | 0.109 | 0.401 | 0.813 | 214K |
+
+The fresh slot's 0.160 is the floor between two computations of the same K (§10.3): an arm
+under it is as close to the pass as a prefill of every layer is.
+
+**A limited prefill does not pay.** The recurrent state remembers the prompt far past a
+section's start: a section recomputed whole from 1,024 tokens of the prompt before it is as far
+from the pass as its stored rows (0.997), which its seal prefix wrote. Started from an empty
+state, a window is no closer than the seal prefix's state unless it reads back thousands of
+tokens; at 4,096 it runs three times the pass's tokens and leaves 0.64.
+
+**A linear matmul plateaus near half.** Fitted on the draw it is scored on it still leaves 0.49:
+the rest is not linear in what it reads.
+
+### 11.2 The cascade
+
+Choosing its ridge on the 6 draws apart (the reference's tails as context): row 37.0% of the
+error removed, row + context 43.1%, **cascade 54.0%** — past the linear form's own-draw ceiling.
+Held out, reading its own corrections in prompt order:
+
+| Draw | Cascade | Row + context | Row + context, own-draw fit |
+|---|---:|---:|---:|
+| 0 (69,102 rows) | **0.427** | 0.540 | 0.495 |
+| 1 (59,580 rows) | **0.407** | 0.526 | 0.493 |
+
+Its own corrections fed forward cost it nothing against the reference's tails. The other draws
+are in `runoff6`.
+
+### 11.3 Reads
+
+Decoded over the sealed slot, 64 tokens, clean reads of the 16 (§10.1's rule; "I need to
+investigate this further" followed by a read from the knowledge base counted clean, every arm
+alike; `runoff5`):
+
+| Arm | Clean reads | Missed |
+|---|---:|---|
+| stored | 12 | 4, 6, 9, 14 |
+| the pass | 14 | 9, 14 |
+| matmul, row + context | 14 | 4, 9 |
+| matmul, own-draw fit | 14 | 9, 14 |
+| limited prefill 1024:1024 | 12 | 2, 7, 9, 15 |
+| limited prefill 4096:4096 | 12 | 6, 9, 14, 15 |
+
+This decode is gentler than production's turn — the stored rows read 12 here and 5–6 there — so
+a read or two is inside its noise. The limited prefills miss draws the stored rows read (2, 7,
+15: a doubted path, another file's content), as their error says they should.
+
+### 11.4 Against what came before
+
+Every correction tried on this problem, each on the measure it was scored on — they were scored
+at different layers and in different spaces, so the columns do not compare across rows; the
+first-KV-layer share of §11.1 is the one measure the run-off puts every newer arm on.
+
+| Method | Where | What it reads at run time | Measured | Result |
+|---|---|---|---|---|
+| per-row class core (`docs/kv_reading_adapter.md` §3.4) | §2.2 | the stored row and its class | share of K/V displacement explained held out, every layer | 26.7% K, 27.6% V at rank 32; decoded, V alone took reads 6 → 2 of 16 |
+| a section's shared offset, oracle (fresh rows needed) | §2.4 | — | the needle's lost log mass restored | 84%, no read restored |
+| a section's own rank-32 flat K, oracle | §2.6, §10.2 | — | its displacement energy held; reads of the 6 sealed misses | 67%; 5 of 6 |
+| class bias in the kernels, fitted on other draws | §9 | the row's class | clean reads through production's kernels | 8 of 16 against 6 sealed |
+| the pass with its state restarting every pass (§10.3's bug) | §10.4 | the prompt, four layers | gap to the fresh slot, flat dims, draw 0; production's reads | 0.297 (stored 0.221); 12, then 13 of 16 |
+| a predicted first layer (Theorem 2), not built | §10.3 | block 0 run at read, a stored factor ~30× a token's K/V | — | weighed against the pass, set aside |
+| limited prefill 4096:4096 | §11.1 | the prompt, four layers, 3× the tokens | share of first-layer error left | 0.639 |
+| matmul, row + context | §11.1 | the stored rows | share left | 0.540 |
+| **cascaded matmul** | §11.2 | the stored rows, corrected in order | share left | 0.407–0.427 on draws 0–1; 54% removed on the ridge draws |
+| **the pass (§10, fixed)** | §10.3 | the prompt, four layers | share left | 0 |

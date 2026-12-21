@@ -1,29 +1,50 @@
-//! A draw's rows read off the engine, and the limited prefill's arms run on
-//! it: every placed section's stored first-KV-layer K from its hot residence,
-//! the fresh slot's K for the corrected ones, and each window's pass.
+//! A draw's rows read off the engine, and the passes' arms run on it: every
+//! placed section's stored first-KV-layer K from its residence, the pass of
+//! the whole prompt as the reference, and each window's pass.
 
 use super::draw_rows::{DrawRows, PlacedRows};
 use super::window::{splice, window_tokens, Window};
 use crate::projection::SectionId;
 use crate::reading_adapter::offset::{flat_dims, section_rows};
-use crate::reading_adapter::pair::{placed, ReadingPair};
-use crate::{ChunkValues, ConversationEngine, KvSide, PromptDump};
+use crate::reading_adapter::pair::{corrected, placed};
+use crate::{
+    piece_chunks, ChunkValues, ConversationEngine, KvSide, PieceKind, PromptDump, SlotLayout,
+};
 
-/// The run-off's rows of the prompt `dump` laid out, whose fresh side `pair`
-/// holds: the placed sections' stored K as their residences hold it.
-pub fn draw_rows(
+/// A draw's rows, read off its sealed slot alone.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SealedRows {
+    /// The corrected sections' rows, the pass of the whole prompt their
+    /// reference.
+    pub draw: DrawRows,
+    /// Each corrected section's `(first, end)` chunks on the sealed slot.
+    pub ranges: Vec<(usize, usize)>,
+    /// The reference pass's tokens and time.
+    pub pass_tokens: usize,
+    pub pass_ms: u64,
+}
+
+/// The run-off's rows of the prompt `dump`, laid out on the sealed slot
+/// `layout`: the placed sections' stored K as their residences hold it, and
+/// the pass of the whole prompt (§10) as the reference every arm is scored
+/// against.
+pub fn sealed_rows(
     engine: &ConversationEngine,
     dump: &PromptDump,
-    pair: &ReadingPair<'_>,
-) -> anyhow::Result<DrawRows> {
+    layout: &SlotLayout,
+) -> anyhow::Result<SealedRows> {
     let (pairs, _) = engine
         .rotary()
         .ok_or_else(|| anyhow::anyhow!("this model does not report its rotary pairs"))?;
-    let fresh = pair.layer(0, KvSide::K)?;
-    let (n_kv_head, d) = (fresh.n_kv_head, fresh.head_dim);
+    let pieces: Vec<_> = dump
+        .pieces
+        .iter()
+        .filter(|p| !p.token_ids.is_empty())
+        .collect();
+    let mut shape = None;
     let mut prompt = Vec::new();
     let mut placed_rows = Vec::new();
-    for p in dump.pieces.iter().filter(|p| !p.token_ids.is_empty()) {
+    for p in &pieces {
         if placed(p.kind) {
             let id = p
                 .section_id
@@ -31,24 +52,38 @@ pub fn draw_rows(
             let stored = engine
                 .read_section_values(SectionId::new(id), 0, KvSide::K)
                 .map_err(|e| anyhow::anyhow!("section {id}'s stored K: {e}"))?;
+            let (h, d) = *shape.get_or_insert((stored.n_kv_head, stored.head_dim));
             let chunks = stored.chunks.len();
             placed_rows.push(PlacedRows {
                 start: prompt.len(),
                 rows: p.token_ids.len(),
                 corrected: !placed_rows.is_empty(),
-                stored: section_rows(&stored.chunks, (0, chunks), n_kv_head, d)?,
+                stored: section_rows(&stored.chunks, (0, chunks), h, d)?,
             });
         }
         prompt.extend_from_slice(&p.token_ids);
     }
-    DrawRows::new(
-        n_kv_head,
-        d,
-        flat_dims(pairs, d),
-        prompt,
-        placed_rows,
-        &fresh.fresh,
-    )
+    let (h, d) = shape.ok_or_else(|| anyhow::anyhow!("the prompt places no section"))?;
+    // The stored rows stand in as the reference until the pass replaces them.
+    let mut held: Vec<Vec<f32>> = vec![Vec::new(); h];
+    for p in placed_rows.iter().filter(|p| p.corrected) {
+        for (out, rows) in held.iter_mut().zip(&p.stored) {
+            out.extend_from_slice(&rows[..p.rows * d]);
+        }
+    }
+    let mut draw = DrawRows::new(h, d, flat_dims(pairs, d), prompt, placed_rows, &held)?;
+    let pass = full_arm(engine, &draw)?;
+    draw.rebase(pass.rows)?;
+    let tokens: Vec<usize> = pieces.iter().map(|p| p.token_ids.len()).collect();
+    let cuts = piece_chunks(&layout.chunks, &tokens)
+        .map_err(|e| anyhow::anyhow!("the sealed slot's pieces: {e}"))?;
+    let kinds: Vec<PieceKind> = pieces.iter().map(|p| p.kind).collect();
+    Ok(SealedRows {
+        draw,
+        ranges: corrected(&kinds).into_iter().map(|i| cuts[i]).collect(),
+        pass_tokens: pass.tokens,
+        pass_ms: pass.ms,
+    })
 }
 
 /// A pass's arm: every corrected section's rows (per section, per head

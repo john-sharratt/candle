@@ -4,26 +4,25 @@
 //! capture holds them.
 
 use crate::reading_adapter::offset::lay_rows;
-use crate::reading_adapter::pair::Matched;
 use crate::{ChunkValues, ChunkWrite, ConversationEngine, KvSide};
 
-/// The writes that give the corrected sections of `matched` the rows `rows`
-/// (per section, per head `[row·d]`) on the first KV layer's K, over the
-/// sealed slot's chunks `sealed`.
+/// The writes that give the corrected sections, over the sealed slot's
+/// chunks `ranges`, the rows `rows` (per section, per head `[row·d]`) on the
+/// first KV layer's K, the sealed slot's chunks `sealed`.
 pub fn arm_writes(
     sealed: &[ChunkValues],
-    matched: &Matched,
+    ranges: &[(usize, usize)],
     rows: &[Vec<Vec<f32>>],
     head_dim: usize,
 ) -> anyhow::Result<Vec<ChunkWrite>> {
     anyhow::ensure!(
-        rows.len() == matched.sealed.len(),
+        rows.len() == ranges.len(),
         "{} sections of rows for {} corrected sections",
         rows.len(),
-        matched.sealed.len()
+        ranges.len()
     );
     let mut writes = Vec::new();
-    for (range, section) in matched.sealed.iter().zip(rows) {
+    for (range, section) in ranges.iter().zip(rows) {
         writes.extend(lay_rows(
             sealed,
             *range,
@@ -73,23 +72,15 @@ mod tests {
             values: vec![0.0; tokens],
         };
         let sealed = vec![chunk(3), chunk(2), chunk(1), chunk(5), chunk(1)];
-        let matched = Matched {
-            sealed: vec![(1, 3), (4, 5)],
-            fresh: vec![(1, 3), (4, 5)],
-            layers: 1,
-            rows: 4,
-            places: Vec::new(),
-            heads: Vec::new(),
-            fresh_reader: 5,
-        };
+        let ranges = [(1, 3), (4, 5)];
         let rows = vec![vec![vec![1.0, 2.0, 3.0]], vec![vec![4.0]]];
-        let w = arm_writes(&sealed, &matched, &rows, 1).unwrap();
+        let w = arm_writes(&sealed, &ranges, &rows, 1).unwrap();
         let got: Vec<(usize, Vec<f32>)> = w.iter().map(|w| (w.chunk, w.values.clone())).collect();
         assert_eq!(
             got,
             vec![(1, vec![1.0, 2.0]), (2, vec![3.0]), (4, vec![4.0])]
         );
         assert!(w.iter().all(|w| w.side == KvSide::K));
-        assert!(arm_writes(&sealed, &matched, &rows[..1], 1).is_err());
+        assert!(arm_writes(&sealed, &ranges, &rows[..1], 1).is_err());
     }
 }

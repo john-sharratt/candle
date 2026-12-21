@@ -8,12 +8,18 @@
 //! - `draw_rows`: a draw's corrected sections, stored and fresh, with their
 //!   place in the prompt and their stored context.
 //! - `learned`: the learned matmul, fitted in closed form per head and band.
+//! - `cascade`: the cascaded matmul — a low-rank bilinear map of a row and
+//!   its section's context, the sections before it corrected first.
 //! - `window`: the limited prefill's windows and the rows they give.
 //! - `fidelity`: the share of the stored rows' error an arm leaves, by depth.
 //! - `writes`: an arm's rows given to a fork of the sealed slot's capture.
-//! - `collect`: a draw's rows read off the engine, and the passes' arms —
-//!   each window's and the full pass's — run on it.
+//! - `cache`: a draw's rows kept on disk, so a draw read once is fitted and
+//!   scored again without the model.
+//! - `collect`: a draw's rows read off its sealed slot and the engine, the
+//!   pass of the whole prompt their reference, and each window's pass.
 
+pub mod cache;
+pub mod cascade;
 pub mod collect;
 pub mod depth;
 pub mod draw_rows;
@@ -22,7 +28,10 @@ pub mod learned;
 pub mod window;
 pub mod writes;
 
-pub use collect::{draw_rows, full_arm, window_arm, PassArm};
+pub use cascade::{
+    choose_cascade_lambda, contexts, CascadeBasis, CascadeFit, CascadeMap, CASCADE_RANK,
+};
+pub use collect::{full_arm, sealed_rows, window_arm, PassArm, SealedRows};
 pub use draw_rows::{relative_gap, DrawRows, PlacedRows, SectionRows};
 pub use fidelity::Fidelity;
 pub use learned::{choose_lambda, Form, LearnedFit, LearnedMap};
