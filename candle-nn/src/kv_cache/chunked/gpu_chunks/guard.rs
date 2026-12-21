@@ -22,6 +22,12 @@ pub(crate) struct GpuChunksGuard<'a> {
     /// Maintained in ascending order so the drop coalescer can merge
     /// adjacent entries in a single pass.
     pub(super) dirty_chunks: Vec<usize>,
+    /// The entries of [`Self::dirty_chunks`] that serialised an inline record.
+    /// Only their records travel: an entry naming its chunk's resident record
+    /// leaves its own record slot unread, and a placed history is resident —
+    /// thousands of entries a layer whose record slots an upload would carry
+    /// for nothing.
+    pub(super) dirty_records: Vec<usize>,
 }
 
 impl GpuChunksGuard<'_> {
@@ -192,6 +198,8 @@ impl GpuChunksGuard<'_> {
             refuse_dangling(i, chunk, arena_info)?;
         }
         self.dirty_chunks.clear();
+        self.dirty_records.clear();
+        self.inner.kept.clear();
         let n = chunks.len();
         // Pin what this pass is about to reference. A fresh vector, never a
         // mutation of the old one: a launch reading the previous serialisation
@@ -228,6 +236,13 @@ impl GpuChunksGuard<'_> {
     /// from `start` on, and return how many that was; or nothing at all,
     /// returning `None`, when the current layout cannot hold them, for the
     /// caller to [`Self::rebuild_decode`].
+    ///
+    /// An entry of a run the list holds unchanged at another index
+    /// ([`GpuChunks::kept`]) — a relayout's later pieces after a range of a
+    /// different chunk count — takes the header it had there, when its chunk
+    /// names a resident record: the same chunk at the same position, whose
+    /// header is the bytes a serialisation would write. It is counted with the
+    /// entries written only when it is serialised again.
     ///
     /// An entry's bytes depend only on its own chunk, the positions the chunks
     /// before it take and whether it is the writer. So below the stale mark
@@ -290,14 +305,44 @@ impl GpuChunksGuard<'_> {
             .collect();
         changed.sort_unstable();
         changed.dedup();
+        // The entries a kept run moves: each the old index of the header it
+        // takes, for a chunk naming its resident record — an inline record
+        // sits at its entry's own index, so an entry holding one is serialised
+        // again where it now stands. The writer's length is the offset's, so it
+        // is never moved.
+        let mut moved: Vec<Option<usize>> = vec![None; n.saturating_sub(start)];
+        for run in std::mem::take(&mut self.inner.kept) {
+            for k in 0..run.len {
+                let (i, from) = (run.new + k, run.old + k);
+                if i < start || i >= n || i == write_idx || from >= held {
+                    continue;
+                }
+                if chunks[i]
+                    .meta
+                    .as_ref()
+                    .is_some_and(|m| m.device_addr() != 0)
+                {
+                    moved[i - start] = Some(from);
+                }
+            }
+        }
         // Refused before anything changes, so a refusal leaves the buffer and
-        // its marks as they stood.
+        // its marks as they stood. A moved entry names the chunk its old entry
+        // did, which that entry's pin has held live since.
         for &i in &changed {
             refuse_dangling(i, &chunks[i], arena_info)?;
         }
         for (i, chunk) in chunks.iter().enumerate().skip(start) {
-            refuse_dangling(i, chunk, arena_info)?;
+            if moved[i - start].is_none() {
+                refuse_dangling(i, chunk, arena_info)?;
+            }
         }
+        // The old headers the moves take, read before any entry is rewritten.
+        let old_headers: Vec<u8> = if moved.iter().any(Option::is_some) {
+            self.inner.host[..held * SLICE_HEADER_BYTES].to_vec()
+        } else {
+            Vec::new()
+        };
         // The device slot is a class width at least `capacity` entries wide
         // (`resize`), so the new entries land inside it.
         self.inner.n_chunks = n;
@@ -325,7 +370,12 @@ impl GpuChunksGuard<'_> {
         for (i, chunk) in chunks.iter().enumerate() {
             rope_base += chunk.lead;
             let write = i >= start || next_changed.next_if_eq(&i).is_some();
-            if write {
+            if let Some(from) = (i >= start).then(|| moved[i - start]).flatten() {
+                let (s0, f0) = (i * SLICE_HEADER_BYTES, from * SLICE_HEADER_BYTES);
+                self.inner.host[s0..s0 + SLICE_HEADER_BYTES]
+                    .copy_from_slice(&old_headers[f0..f0 + SLICE_HEADER_BYTES]);
+                self.dirty_chunks.push(i);
+            } else if write {
                 let len = decode_entry_len(chunk, i, write_idx, write_len);
                 self.write_entry(
                     i, chunk, len, rope_base, n_kv_head, head_dim, n_palette, arena_info,
@@ -334,7 +384,8 @@ impl GpuChunksGuard<'_> {
             }
             rope_base += chunk.usage;
         }
-        Ok(Some(changed.len() + n - start))
+        let moved = moved.iter().filter(|m| m.is_some()).count();
+        Ok(Some(changed.len() + n - start - moved))
     }
 
     /// Write entry `i` — its slice header and, for a chunk with no resident
@@ -369,6 +420,7 @@ impl GpuChunksGuard<'_> {
                     n_palette,
                     arena_info,
                 );
+                self.dirty_records.push(i);
                 self.inner.raw_device_ptr() + r0 as u64
             }
         };
@@ -391,6 +443,7 @@ impl GpuChunksGuard<'_> {
         // nothing about one already enqueued, which is still writing this slot.
         // The slot becomes another owner's on the next line, so retire it first.
         self.dirty_chunks.clear();
+        self.dirty_records.clear();
         self.inner.fence_uploads();
         // No free: the device side goes back to its class free list, and the
         // host copy and staging buffers are kept for the next fill. `clear` is
@@ -402,6 +455,7 @@ impl GpuChunksGuard<'_> {
         self.inner.write_idx = 0;
         self.inner.stale_from = None;
         self.inner.stale_entries.clear();
+        self.inner.kept.clear();
         self.inner.chunk_byte_size = 0;
         // The cached generation records described the old chunk set; drop it so
         // the next snapshot re-copies from the rebuilt buffer.
@@ -441,60 +495,77 @@ pub(super) fn decode_entry_len(
     }
 }
 
+/// Runs of adjacent indices in `idx` (ascending, no duplicates), as
+/// `[start, end)` pairs.
+fn index_runs(idx: &[usize]) -> Vec<(usize, usize)> {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for &i in idx {
+        match runs.last_mut() {
+            Some((_, end)) if *end == i => *end = i + 1,
+            _ => runs.push((i, i + 1)),
+        }
+    }
+    runs
+}
+
 /// The byte ranges of the slot buffer an upload must carry, for the dirty chunk
 /// indices `dirty` (ascending, no duplicates) of a slot holding `n_chunks` live
 /// entries in a layout of `capacity`, whose out-of-line records are `rec_bytes`
-/// each.
+/// each, `records` (a subset of `dirty`, ascending) the entries that wrote an
+/// inline record.
 ///
 /// The buffer has two sections — slice headers `[0 .. capacity*16)`, then
 /// records — and a run of adjacent chunk indices is contiguous in *both*, so
-/// each run is two ranges: its 16-byte headers and its records. A run covering
-/// every live entry carries its headers on through the unused header room to
-/// where the records begin, so the whole slot is one copy rather than two —
-/// half a full rebuild's driver submissions, which is what a prefill pays for
-/// every `(layer, slot)` it brings up to date, where each submission is a
-/// separate trip into the driver and a queue already deep with kernels makes
-/// each of them wait. The bytes past the live headers are never read: the
-/// kernel's walk is bounded by the entry count. Ranges that touch are one
-/// range.
+/// each run is its 16-byte headers and the records of its entries that wrote
+/// one. An entry naming its chunk's resident record leaves its record slot
+/// unread, so it carries its header alone. A run covering every live entry
+/// whose records begin at its first carries its headers on through the unused
+/// header room to where the records begin, so the whole slot is one copy
+/// rather than two — half a full rebuild's driver submissions, which is what a
+/// prefill pays for every `(layer, slot)` it brings up to date, where each
+/// submission is a separate trip into the driver and a queue already deep with
+/// kernels makes each of them wait. The bytes past the live headers are never
+/// read: the kernel's walk is bounded by the entry count. Ranges that touch are
+/// one range.
 pub(super) fn upload_ranges(
     dirty: &[usize],
+    records: &[usize],
     n_chunks: usize,
     capacity: usize,
     rec_bytes: usize,
 ) -> Vec<std::ops::Range<usize>> {
-    let Some(&first) = dirty.first() else {
-        return Vec::new();
-    };
     let records_off = capacity * SLICE_HEADER_BYTES;
     let mut ranges: Vec<std::ops::Range<usize>> = Vec::new();
     let mut push = |range: std::ops::Range<usize>| match ranges.last_mut() {
         Some(last) if last.end == range.start => last.end = range.end,
         _ => ranges.push(range),
     };
-    let mut push_run = |start: usize, end: usize| {
-        let headers_end = if start == 0 && end == n_chunks && rec_bytes > 0 {
+    let record_runs = if rec_bytes > 0 {
+        index_runs(records)
+    } else {
+        Vec::new()
+    };
+    let mut next_record = record_runs.iter().copied().peekable();
+    for (start, end) in index_runs(dirty) {
+        let mut inside: Vec<(usize, usize)> = Vec::new();
+        while let Some(&(s, e)) = next_record.peek() {
+            if s >= end {
+                break;
+            }
+            next_record.next();
+            inside.push((s.max(start), e.min(end)));
+        }
+        let whole = start == 0 && end == n_chunks && inside.first().is_some_and(|&(s, _)| s == 0);
+        let headers_end = if whole {
             records_off
         } else {
             end * SLICE_HEADER_BYTES
         };
         push(start * SLICE_HEADER_BYTES..headers_end);
-        if rec_bytes > 0 {
-            push(records_off + start * rec_bytes..records_off + end * rec_bytes);
-        }
-    };
-    let mut start = first;
-    let mut end = start + 1;
-    for &idx in &dirty[1..] {
-        if idx == end {
-            end += 1;
-        } else {
-            push_run(start, end);
-            start = idx;
-            end = idx + 1;
+        for (s, e) in inside {
+            push(records_off + s * rec_bytes..records_off + e * rec_bytes);
         }
     }
-    push_run(start, end);
     ranges
 }
 
@@ -509,6 +580,8 @@ impl Drop for GpuChunksGuard<'_> {
         // called multiple times with out-of-order or overlapping ranges.
         self.dirty_chunks.sort_unstable();
         self.dirty_chunks.dedup();
+        self.dirty_records.sort_unstable();
+        self.dirty_records.dedup();
 
         let chunk_byte_size = self.inner.chunk_byte_size;
         let n_chunks = self.inner.n_chunks;
@@ -523,7 +596,13 @@ impl Drop for GpuChunksGuard<'_> {
         };
 
         let rec_bytes = chunk_byte_size - SLICE_HEADER_BYTES;
-        let all = upload_ranges(&self.dirty_chunks, n_chunks, self.inner.capacity, rec_bytes);
+        let all = upload_ranges(
+            &self.dirty_chunks,
+            &self.dirty_records,
+            n_chunks,
+            self.inner.capacity,
+            rec_bytes,
+        );
 
         // **Deferred into the open batch**, where a decode metadata build has
         // one: every slot the build brings up to date is copied by one launch

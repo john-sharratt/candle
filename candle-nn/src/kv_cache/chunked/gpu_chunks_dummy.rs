@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use super::types::ChunkWindow;
+use super::types::{ChunkWindow, KeptRun};
 use crate::kv_cache::arena_table::ResolvedArenaInfo;
 
 /// Everything one serialised chunk's headers dereference — the stub's form, which
@@ -73,6 +73,14 @@ impl GpuChunks {
 
     /// The stub holds no entries, so none can go stale, and pins nothing.
     pub(crate) fn mark_entry_stale(&mut self, _idx: usize, _chunk: &ChunkWindow) {}
+
+    /// The stub holds no entries, so it keeps no runs of them.
+    pub(crate) fn keep_runs(&mut self, _runs: Vec<KeptRun>) {}
+
+    /// The stub holds no entries, so none is waiting.
+    pub(crate) fn stale_entries_sorted(&self) -> Vec<usize> {
+        Vec::new()
+    }
 
     pub(crate) fn has_pending_edits(&self) -> bool {
         false

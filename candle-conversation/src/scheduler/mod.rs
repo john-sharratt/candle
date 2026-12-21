@@ -261,7 +261,7 @@ use candle_nn::kv_cache::{
 };
 use candle_nn::CHUNK_SIZE;
 use candle_transformers::models::batched_inference::{
-    BatchedInferenceSession, ManagedBatchedModel, ProvSigParts, SequenceStats,
+    BatchedInferenceSession, DecodeTables, ManagedBatchedModel, ProvSigParts, SequenceStats,
     WINDOW_DIVERGENCE_MARKER,
 };
 use candle_transformers::models::decode_diag;

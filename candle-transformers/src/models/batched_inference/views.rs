@@ -9,6 +9,7 @@
 //! no blocks would decode at the parent's position with no K/V behind it.
 
 use super::*;
+use candle_nn::kv_cache::DecodeTable;
 
 impl BatchedInferenceSession {
     /// Create a view sequence that borrows KV blocks from a parent.
@@ -30,6 +31,20 @@ impl BatchedInferenceSession {
         parent_idx: usize,
         visible_block_ranges: &[(usize, usize)],
     ) -> Result<ViewSequence> {
+        self.create_view_replacing(parent_idx, visible_block_ranges, None)
+    }
+
+    /// [`Self::create_view_sequence`] for a view that takes the place of one
+    /// just freed with [`Self::free_sequence_keeping_tables`]: each layer takes
+    /// up the freed view's decode slot buffer, and its windows wherever they
+    /// are still the parent's (`candle_nn::kv_cache::DecodeTable`), as it
+    /// borrows. `None` borrows afresh.
+    pub fn create_view_replacing(
+        &mut self,
+        parent_idx: usize,
+        visible_block_ranges: &[(usize, usize)],
+        replacing: Option<DecodeTables>,
+    ) -> Result<ViewSequence> {
         if visible_block_ranges.is_empty() {
             candle::bail!(
                 "create_view_sequence: no visible block ranges for a view of sequence \
@@ -50,7 +65,11 @@ impl BatchedInferenceSession {
         // after the parent itself lets go of it, and claiming that sealed history
         // as its own writable region (compaction refuses to move it and says so
         // every pass). So a failure frees the slot before it is reported.
-        match self.fill_view(view_idx, parent_idx, visible_block_ranges) {
+        let tables = match replacing {
+            Some(t) => t.into_layers(),
+            None => Vec::new(),
+        };
+        match self.fill_view(view_idx, parent_idx, visible_block_ranges, tables) {
             Ok(view) => Ok(view),
             Err(e) => match self.free_sequence(view_idx) {
                 Ok(()) => Err(e),
@@ -69,12 +88,23 @@ impl BatchedInferenceSession {
         view_idx: usize,
         parent_idx: usize,
         visible_block_ranges: &[(usize, usize)],
+        tables: Vec<Option<DecodeTable>>,
     ) -> Result<ViewSequence> {
         // Every layer borrows its prefix at once — host bookkeeping only — and
         // then each opens its writer chunk here, where the allocation runs.
-        let borrowed = layer_parallel::map(&self.backings, |backing| {
-            backing.borrow_into_view(view_idx, parent_idx, visible_block_ranges)
-        });
+        // A layer with no table to take up (none given, or fewer than the
+        // layers) borrows afresh.
+        let borrowed = {
+            let _borrow = span("view:borrow");
+            let mut tables = tables;
+            tables.resize_with(self.backings.len(), || None);
+            let work: Vec<(&ChunkedKvBacking, Option<DecodeTable>)> =
+                self.backings.iter().zip(tables).collect();
+            layer_parallel::map_owned(work, |(backing, table)| {
+                backing.borrow_into_view(view_idx, parent_idx, visible_block_ranges, table)
+            })
+        };
+        let _open = span("view:open_writers");
         let mut borrowed_block_count = 0;
         let mut borrowed_token_count = 0;
         for (i, (backing, result)) in self.backings.iter().zip(borrowed).enumerate() {

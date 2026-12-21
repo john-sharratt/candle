@@ -47,6 +47,39 @@ pub fn map<B: Sync, T: Send>(items: &[B], f: impl Fn(&B) -> T + Sync) -> Vec<T> 
     })
 }
 
+/// [`map`] over items taken by value — each layer's backing with what it is
+/// handed — results in item order.
+pub fn map_owned<B: Send, T: Send>(items: Vec<B>, f: impl Fn(B) -> T + Sync) -> Vec<T> {
+    let workers = workers_for(items.len());
+    if items.len() < MIN_PARALLEL || workers == 1 {
+        return items.into_iter().map(f).collect();
+    }
+    let per = items.len().div_ceil(workers);
+    let mut groups: Vec<Vec<B>> = Vec::with_capacity(workers);
+    let mut items = items.into_iter();
+    loop {
+        let group: Vec<B> = items.by_ref().take(per).collect();
+        if group.is_empty() {
+            break;
+        }
+        groups.push(group);
+    }
+    let f = &f;
+    thread::scope(|s| {
+        let handles: Vec<_> = groups
+            .into_iter()
+            .map(|group| s.spawn(move || group.into_iter().map(f).collect::<Vec<T>>()))
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| match h.join() {
+                Ok(out) => out,
+                Err(panic) => std::panic::resume_unwind(panic),
+            })
+            .collect()
+    })
+}
+
 /// Drop every item, the drops split across threads.
 pub fn drop_all<T: Send>(items: Vec<T>) {
     let workers = workers_for(items.len());
@@ -75,6 +108,16 @@ mod tests {
         for n in [0usize, 1, 3, 4, 7, 48, 61] {
             let items: Vec<usize> = (0..n).collect();
             let out = map(&items, |&i| i * 10);
+            assert_eq!(out, (0..n).map(|i| i * 10).collect::<Vec<_>>(), "n = {n}");
+        }
+    }
+
+    /// Items taken by value come back in item order too.
+    #[test]
+    fn owned_results_keep_item_order() {
+        for n in [0usize, 1, 3, 4, 7, 48, 61] {
+            let items: Vec<String> = (0..n).map(|i| i.to_string()).collect();
+            let out = map_owned(items, |s| s.parse::<usize>().unwrap() * 10);
             assert_eq!(out, (0..n).map(|i| i * 10).collect::<Vec<_>>(), "n = {n}");
         }
     }

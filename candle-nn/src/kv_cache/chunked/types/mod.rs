@@ -15,6 +15,7 @@
 //! - `chunk_meta`: the per-block record the paged attention kernels read.
 //! - `chunk_edit`: changes to one chunk in place, and the writer lengths the device keeps.
 //! - `chunk_list`: structural edits to the chunk list, each keeping the decode buffer true.
+//! - `decode_table`: a freed sequence's decode buffer, taken up by the sequence replacing it.
 //! - `decode_layout`: the layer summary that decides whether one position map serves all layers.
 //! - `kv_side`: a chunk's two sides, and a chunk mixing one side of each of two.
 //! - `gpu_sync`: keeps the cached GPU slot-state buffer in step with the host list.
@@ -162,6 +163,7 @@ mod writer_tail;
 use sequence_state::*;
 mod chunk_edit;
 mod chunk_list;
+mod decode_table;
 mod gpu_sync;
 #[cfg(test)]
 mod tests_bands;
@@ -178,6 +180,8 @@ mod writer_region;
 pub use chunk_list::*;
 pub use chunk_meta::*;
 pub(super) use decode_layout::*;
+pub use decode_table::DecodeTable;
+pub(crate) use decode_table::KeptRun;
 pub(crate) use gpu_sync::*;
 pub use kv_side::KvSide;
 pub use live_chunk::*;

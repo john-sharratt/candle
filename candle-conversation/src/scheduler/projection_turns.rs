@@ -260,6 +260,18 @@ impl Scheduler {
         parent_id: SequenceId,
         visible_block_ranges: &[BlockRange],
     ) -> Result<(SequenceId, BlockCount), ConversationError> {
+        self.carve_view_replacing(parent_id, visible_block_ranges, None)
+    }
+
+    /// [`Self::carve_view`] for a view that takes the place of one a
+    /// reprojection freed with its decode tables kept
+    /// ([`BatchedInferenceSession::create_view_replacing`]).
+    pub(super) fn carve_view_replacing(
+        &mut self,
+        parent_id: SequenceId,
+        visible_block_ranges: &[BlockRange],
+        replacing: Option<DecodeTables>,
+    ) -> Result<(SequenceId, BlockCount), ConversationError> {
         // Empty range list = sentinel "use all blocks of the parent".
         // Use `sequence_block_count` rather than `offset / CHUNK_SIZE`
         // — chunks with `usage < CHUNK_SIZE` from back-to-back section
@@ -287,15 +299,21 @@ impl Scheduler {
         // the parent keeps the page, so a slot that accumulates across turns
         // (the `skip_projection` ingest path, whose parent is never rebuilt)
         // does not re-close a growing prefix once per turn.
+        let unit_span = profile::span("carve:begin_unit");
         self.begin_unit(parent_id, "turn");
+        unit_span.end();
 
+        let create_span = profile::span("carve:create_view");
         let vs = self
             .session
-            .create_view_sequence(parent_id.0, &raw_ranges)
+            .create_view_replacing(parent_id.0, &raw_ranges, replacing)
             .map_err(ConversationError::Model)?;
+        create_span.end();
         let view_id = SequenceId(vs.view_idx);
         let borrowed = BlockCount(vs.borrowed_block_count);
+        let seal_span = profile::span("carve:seal_under");
         self.seal_under_conversation_of(view_id, parent_id);
+        seal_span.end();
 
         // Seed sampling state for the view (clone parent's state so
         // the DRY window survives the carve).

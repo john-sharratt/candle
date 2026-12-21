@@ -174,6 +174,35 @@ impl ChunkedKvBacking {
         Ok(DetachedChunks { chunks, pins })
     }
 
+    /// [`Self::free_sequence_detached`], keeping the sequence's decode slot
+    /// buffer for the sequence that takes its place
+    /// ([`Self::adopt_decode_table`]): `(table, chunks)`, the table `None` and
+    /// the chunks handed back when the sequence holds no buffer. The table
+    /// holds the freed chunks and the device slot until it is adopted or
+    /// dropped.
+    pub fn free_sequence_keeping_table(
+        &self,
+        batch_idx: usize,
+    ) -> Result<(Option<DecodeTable>, DetachedChunks)> {
+        let batch = self.batch_capacity();
+        if batch_idx >= batch {
+            candle::bail!(
+                "batch_idx {} out of range for chunked backing (capacity {})",
+                batch_idx,
+                batch
+            )
+        }
+        let mut state = self
+            .state
+            .write()
+            .map_err(|_| candle::Error::Msg("chunked state lock poisoned".into()))?;
+        let Some(slot) = state.sequences[batch_idx].take() else {
+            return Ok((None, DetachedChunks::none()));
+        };
+        drop(state);
+        Ok(slot.into_decode_table())
+    }
+
     pub fn set_len(&self, batch_idx: usize, len: usize) {
         if let Ok(mut state) = self.state.write() {
             if let Some(Some(seq)) = state.sequences.get_mut(batch_idx) {

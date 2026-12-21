@@ -24,7 +24,7 @@ use super::head_gids::HeadGids;
 use super::meta_pool::MetaGid;
 use super::slot_state_arena::{self, SlotStateSlot};
 use super::slot_upload_batch;
-use super::types::ChunkWindow;
+use super::types::{ChunkWindow, KeptRun};
 use crate::kv_cache::arena_table::ResolvedArenaInfo;
 #[cfg(test)]
 use crate::kv_cache::arena_table::N_PALETTE;

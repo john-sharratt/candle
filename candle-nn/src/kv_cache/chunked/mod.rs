@@ -222,8 +222,8 @@ pub use size_class::{
 };
 pub use types::{ChunkMeta, CHUNK_SIZE};
 pub use types::{
-    DetachedChunks, KvSide, LiveChunkRef, ProvSource, SealedChunk, SealedSequence, SigParts,
-    WriterTail, SIG_PART_BYTES,
+    DecodeTable, DetachedChunks, KvSide, LiveChunkRef, ProvSource, SealedChunk, SealedSequence,
+    SigParts, WriterTail, SIG_PART_BYTES,
 };
 #[cfg(feature = "cuda")]
 pub use warm_lift::{lift_warm_to_gpu, LiftSplit, WarmLiftRing, WarmLifted};

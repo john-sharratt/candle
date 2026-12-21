@@ -1022,14 +1022,15 @@ impl Scheduler {
         // (`abandon_reprojection`).
         self.turn_views.remove(&view_id);
         let t_free_view = Instant::now();
-        or_abandon!(
+        // Its decode tables go with the turn to the view `complete` carves.
+        let decode_tables = or_abandon!(
             self,
             view_id,
             parent_id,
             turn,
             true,
             self.session
-                .free_sequence(view_id.0)
+                .free_sequence_keeping_tables(view_id.0)
                 .map_err(ConversationError::Model)
         );
         let free_view_us = t_free_view.elapsed().as_micros() as u64;
@@ -1172,6 +1173,7 @@ impl Scheduler {
             composition,
             plan,
             build_ms,
+            decode_tables,
             t_repro,
             swap_ms,
             probe_ms,

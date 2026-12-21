@@ -2061,7 +2061,9 @@ mod tests {
                 .unwrap();
 
             let halves = backing.alloc_sequence().unwrap();
-            let borrowed = backing.borrow_into_view(halves, parent, &[(0, 2)]).unwrap();
+            let borrowed = backing
+                .borrow_into_view(halves, parent, &[(0, 2)], None)
+                .unwrap();
             assert_eq!(borrowed, whole_counts);
             assert_eq!(borrowed, (2, parent_tokens));
             assert_eq!(

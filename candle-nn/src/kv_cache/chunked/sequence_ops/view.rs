@@ -32,7 +32,8 @@ impl ChunkedKvBacking {
         parent_batch: usize,
         visible_block_ranges: &[(usize, usize)],
     ) -> Result<(usize, usize)> {
-        let borrowed = self.borrow_into_view(view_batch, parent_batch, visible_block_ranges)?;
+        let borrowed =
+            self.borrow_into_view(view_batch, parent_batch, visible_block_ranges, None)?;
         if borrowed.0 > 0 {
             self.open_view_writer(view_batch)?;
         }
@@ -46,11 +47,18 @@ impl ChunkedKvBacking {
     /// Host bookkeeping only — Arc clones of the parent's chunk table, no
     /// allocation and no device call — so a session borrows every layer's
     /// prefix at once rather than one layer after another.
+    ///
+    /// `table` is the decode slot buffer of the view this one replaces
+    /// ([`Self::free_sequence_keeping_table`]), taken up as the view's own
+    /// with every window of the freed view that is still the parent's
+    /// ([`SequenceState::borrow_windows`]); what of it the view does not take
+    /// is dropped here, outside the state lock.
     pub fn borrow_into_view(
         &self,
         view_batch: usize,
         parent_batch: usize,
         visible_block_ranges: &[(usize, usize)],
+        table: Option<DecodeTable>,
     ) -> Result<(usize, usize)> {
         let parent_blocks: Vec<usize> = visible_block_ranges
             .iter()
@@ -120,10 +128,17 @@ impl ChunkedKvBacking {
         // usage, read at decode like any slot's. Computing one here per block
         // was a prefix sum per block — O(n²) over the borrow, 75 M additions per
         // layer at a 12K-block prefix, for a value nothing read.
-        let borrowed_meta: Vec<ChunkWindow> = {
+        // The view is taken out of the table for the borrow, so the parent's
+        // windows can be borrowed by reference while it is written; it goes
+        // back whatever the borrow answers.
+        if view_batch == parent_batch {
+            candle::bail!("create_view_sequence: slot {view_batch} cannot be its own parent");
+        }
+        let mut view = state.sequences[view_batch].take().unwrap();
+        let borrowed: Result<(DetachedChunks, usize)> = (|| {
             let ps = state.sequences[parent_batch].as_ref().unwrap();
             let parent_len = ps.seq_len();
-            parent_blocks
+            let windows = parent_blocks
                 .iter()
                 .map(|&parent_blk| {
                     // A missing parent chunk is a HOLE in a live slot's block
@@ -147,37 +162,32 @@ impl ChunkedKvBacking {
                     // resident record (if any) is valid for the view too, and the
                     // reproject glue reads it instead of rebuilding; its formats,
                     // scales and captured `sign(Q)` with them.
-                    Ok(cw.clone())
+                    Ok(cw)
                 })
-                .collect::<candle::Result<Vec<_>>>()?
-        };
-        let borrowed_token_count: usize = borrowed_meta.iter().map(|cw| cw.usage as usize).sum();
-
-        // All projected chunks are read-only. The view borrows EVERY parent
-        // block (including a partial tail) via Arc clone — no COW. New tokens
-        // never extend a borrowed chunk; they always land in a fresh active
-        // chunk pushed at the end of the borrow loop. This collapses two
-        // older concerns at once:
-        //   - no Q→R16 elevation needed for closed-quant partials,
-        //   - the tail-is-shared debug class becomes structurally impossible.
-        let borrowed_count = parent_blocks.len();
-
-        // Clone parent blocks (Arc shared, read-only) into the view in one
-        // replacement — whatever the slot held goes back to the pool via RAII.
-        let chunks = borrowed_meta;
-        let view = state.sequences[view_batch].as_mut().unwrap();
-        view.replace_chunks(chunks);
-        // **The borrow is immutable the moment it lands**, not once a writer
-        // opens behind it. A slot whose write boundary still reads 0 claims
-        // every borrowed block — sealed, record-bearing history it shares with
-        // its parent — as its own writable region, which is exactly what
-        // compaction must refuse to move. Set here, nothing between this borrow
-        // and `open_view_writer` (which keeps the same boundary) can see it as
-        // anything else.
-        view.set_writer_start_idx(borrowed_count);
+                .collect::<candle::Result<Vec<&ChunkWindow>>>()?;
+            let tokens: usize = windows.iter().map(|cw| cw.usage as usize).sum();
+            // All projected chunks are read-only. The view borrows EVERY
+            // parent block (including a partial tail) via Arc clone — no COW.
+            // New tokens never extend a borrowed chunk; they always land in a
+            // fresh active chunk pushed after the borrow. This collapses two
+            // older concerns at once:
+            //   - no Q→R16 elevation needed for closed-quant partials,
+            //   - the tail-is-shared debug class becomes structurally impossible.
+            //
+            // **The borrow is immutable the moment it lands**, not once a
+            // writer opens behind it: its write boundary is set past the last
+            // borrowed block in the same call. A slot whose boundary still read
+            // 0 would claim every borrowed block — sealed, record-bearing
+            // history it shares with its parent — as its own writable region,
+            // which is exactly what compaction must refuse to move.
+            Ok((view.borrow_windows(&windows, table), tokens))
+        })();
+        state.sequences[view_batch] = Some(view);
         drop(state);
+        let (freed, borrowed_token_count) = borrowed?;
+        drop(freed);
 
-        Ok((borrowed_count, borrowed_token_count))
+        Ok((parent_blocks.len(), borrowed_token_count))
     }
 
     /// Push the fresh active chunk a view's writes land in, past the prefix
