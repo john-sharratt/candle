@@ -35,6 +35,7 @@ use super::device_operand::{with_operand, Operand};
 use super::model::PleSource;
 use super::ple::{ple_row_ids, PleSpan, PleWeights};
 use super::sum_scale::ACT_SUM_SCALE;
+use crate::models::profile::span;
 use crate::models::quantized_matmul::QMatMul;
 use crate::models::wave_buffers::{wave_empty_ticketed, wave_from_vec_ticketed};
 
@@ -145,7 +146,10 @@ pub fn ple_apply_spans_fused(
             flat.extend(token_rows);
         }
     }
-    let rows = table.rows(&flat, root)?;
+    let rows = {
+        let _rows = span("ple:rows");
+        table.rows(&flat, root)?
+    };
     let hidden = rows.elem_count() / total.max(1);
     let emb = rows.reshape((total, hidden))?;
     // Key and value together on the int8 path; the operand and the projection

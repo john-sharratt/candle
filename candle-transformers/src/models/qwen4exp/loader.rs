@@ -32,11 +32,13 @@ use super::ple::PleWeights;
 #[cfg(feature = "cuda")]
 use super::ple_cache::dequant_rows_on_device;
 use super::ple_cache::{record_bytes_for, PleCacheStats, PleRowCache, PleRowFetch};
+use super::ple_warm::PleWarmer;
 use super::qsa::IndexerWeights;
 use super::record_windows;
 use crate::models::delta_net::{DeltaNetWeights, LayerKind};
 use crate::models::dense_span::{bands_from_host, peak_load_pool_bytes};
 use crate::models::latent_moe::GgufModel;
+use crate::models::profile::span as profile_span;
 use crate::models::qwen35::attention::{AttentionWeights, RopeTables};
 use crate::models::qwen35::moe::FfnWeights;
 
@@ -205,10 +207,15 @@ impl PleRowFetch for DiskPleFetch {
             }
             offsets.push(self.slab.offset + id as u64 * rec as u64);
         }
+        let plan_span = profile_span("ple:fetch:plan");
         let w = record_windows::plan(&offsets, rec, DIRECT_IO_SECTOR as u64, PLE_READ_WINDOW);
         let total: usize = w.spans.iter().map(|&(_, len)| len).sum();
+        plan_span.end();
+        let alloc_span = profile_span("ple:fetch:alloc");
         let mut scratch = AlignedScratch::new();
         scratch.ensure(total).map_err(candle::Error::wrap)?;
+        alloc_span.end();
+        let _read_span = profile_span("ple:fetch:read");
         {
             let mut rest = scratch.as_mut_slice(total);
             let mut stripes = Vec::with_capacity(w.spans.len());
@@ -247,7 +254,9 @@ const PLE_READ_WINDOW: usize = 64 * 1024;
 /// the gathered records and dequantizes on the card; the oracle widens the
 /// same bytes host-side, so the two consume identical records).
 struct CachedPle {
-    cache: PleRowCache<DiskPleFetch>,
+    cache: Arc<PleRowCache<DiskPleFetch>>,
+    /// Reads a prompt's rows into `cache` ahead of its forward.
+    warmer: PleWarmer<DiskPleFetch>,
     dtype: GgmlDType,
     head_dim: usize,
     device: Device,
@@ -260,9 +269,13 @@ impl PleSource for CachedPle {
     /// oracle widens the same records with the CPU Q8_0 codec.
     fn rows(&self, ids: &[u32], root: Option<WaveTicket>) -> Result<Tensor> {
         let mut buf = Vec::new();
-        self.cache.gather(ids, &mut buf)?;
+        {
+            let _gather = profile_span("ple:gather");
+            self.cache.gather(ids, &mut buf)?;
+        }
         #[cfg(feature = "cuda")]
         if self.device.is_cuda() {
+            let _upload = profile_span("ple:upload");
             return dequant_rows_on_device(
                 &self.device,
                 buf,
@@ -284,6 +297,10 @@ impl PleSource for CachedPle {
 
     fn cache_stats(&self) -> Option<PleCacheStats> {
         Some(self.cache.stats())
+    }
+
+    fn rows_ready(&self, ids: &[u32]) -> bool {
+        self.warmer.ready(ids)
     }
 }
 
@@ -669,18 +686,21 @@ pub(crate) fn open_cached_ple(
     }
     let ple_record_bytes = ple_slab.outer_bytes;
     let file = DirectFile::open(&gguf.paths()[ple_slab.split]).map_err(candle::Error::wrap)?;
+    let dtype = ple_slab.dtype;
+    let cache = Arc::new(PleRowCache::new(
+        DiskPleFetch {
+            file,
+            slab: ple_slab,
+        },
+        ple_record_bytes,
+        PLE_CACHE_BYTES,
+    )?);
     Ok(Box::new(CachedPle {
-        dtype: ple_slab.dtype,
+        dtype,
         head_dim: cfg.ple.head_dim,
         device: device.clone(),
-        cache: PleRowCache::new(
-            DiskPleFetch {
-                file,
-                slab: ple_slab,
-            },
-            ple_record_bytes,
-            PLE_CACHE_BYTES,
-        )?,
+        warmer: PleWarmer::new(Arc::clone(&cache)),
+        cache,
     }))
 }
 

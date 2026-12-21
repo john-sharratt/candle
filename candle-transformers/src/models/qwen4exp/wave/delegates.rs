@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::models::batched_inference::capture_spacing;
+use crate::models::qwen4exp::ple::ple_row_ids;
 use std::ops::Range;
 
 impl ManagedBatchedModel for Qwen4ExpBatched {
@@ -1167,6 +1168,21 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
             .ple_table
             .cache_stats()
             .map(|s| (s.hits, s.misses, s.evictions))
+    }
+
+    /// The PLE rows `tokens` hash to after `seq`'s carried n-gram window, as
+    /// the forward will gather them, asked of the table ahead of it.
+    fn prompt_rows_ready(&self, seq: usize, tokens: &[u32]) -> bool {
+        let Ok(states) = self.ple.read() else {
+            return true;
+        };
+        let mut prev = states.get(&seq).map(|s| s.prev.clone()).unwrap_or_default();
+        drop(states);
+        let ids: Vec<u32> = ple_row_ids(&self.model.cfg.ple, tokens, &mut prev)
+            .into_iter()
+            .flatten()
+            .collect();
+        self.model.ple_table.rows_ready(&ids)
     }
 
     fn reset_expert_stats(&self) {

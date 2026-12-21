@@ -33,8 +33,14 @@ use candle::{DType, Storage, Tensor};
 #[cfg(feature = "cuda")]
 use candle_kernels::simple::ple_gather_dequant::{run_ple_dequant_q5_0, run_ple_dequant_q8};
 
+use crate::models::profile::span as profile_span;
 #[cfg(feature = "cuda")]
 use crate::models::wave_buffers::{wave_empty_ticketed, wave_from_vec_ticketed};
+
+/// The most misses a gather reads that its profile span counts as a decode
+/// step's rather than a prompt's: sixteen rows a token, a verify block's few
+/// tokens a sequence, a wave's few sequences.
+const SMALL_FETCH: usize = 512;
 
 /// Hit/miss/eviction counters — the §8-item-4 instrument.
 #[derive(Debug, Clone, Copy, Default)]
@@ -142,48 +148,73 @@ impl<F: PleRowFetch> PleRowCache<F> {
     /// once and fetched together ([`PleRowFetch::fetch_many`]), and only then
     /// are the misses cached — so an eviction they cause cannot touch a row
     /// this gather has already copied.
+    ///
+    /// **The disk reads run with the cache unlocked.** A prompt's gather of
+    /// tens of thousands of rows reads for seconds, and with the lock held
+    /// across it every other thread's gather — a decode step's sixteen rows a
+    /// token on the forward's own thread — would wait out the whole read. The
+    /// hits are copied out under the lock, the misses read without it, and
+    /// only their insertion takes it again; a row another gather cached
+    /// meanwhile is not cached twice.
     pub fn gather(&self, ids: &[u32], out: &mut Vec<u8>) -> Result<()> {
         let rb = self.record_bytes;
         out.clear();
         out.resize(ids.len() * rb, 0);
-        let mut st = self.state.lock().expect("ple cache poisoned");
-        let st = &mut *st;
         let mut missing: Vec<u32> = Vec::new();
-        let mut listed: ahash::HashMap<u32, usize> = ahash::HashMap::default();
         // (output position, index into `missing`) for every position a miss fills.
         let mut wants: Vec<(usize, usize)> = Vec::new();
-        for (pos, &id) in ids.iter().enumerate() {
-            if let Some(&s) = st.map.get(&id) {
-                st.stats.hits += 1;
-                let s = s as usize;
-                st.referenced[s] = 1;
-                out[pos * rb..(pos + 1) * rb].copy_from_slice(&st.arena[s * rb..(s + 1) * rb]);
-                continue;
-            }
-            let at = match listed.get(&id) {
-                // A repeat of a row this gather already reads: served by that read.
-                Some(&at) => {
+        {
+            let lock_span = profile_span("ple:cache_lock");
+            let mut st = self.state.lock().expect("ple cache poisoned");
+            lock_span.end();
+            let st = &mut *st;
+            let mut listed: ahash::HashMap<u32, usize> = ahash::HashMap::default();
+            for (pos, &id) in ids.iter().enumerate() {
+                if let Some(&s) = st.map.get(&id) {
                     st.stats.hits += 1;
-                    at
+                    let s = s as usize;
+                    st.referenced[s] = 1;
+                    out[pos * rb..(pos + 1) * rb].copy_from_slice(&st.arena[s * rb..(s + 1) * rb]);
+                    continue;
                 }
-                None => {
-                    st.stats.misses += 1;
-                    missing.push(id);
-                    listed.insert(id, missing.len() - 1);
-                    missing.len() - 1
-                }
-            };
-            wants.push((pos, at));
+                let at = match listed.get(&id) {
+                    // A repeat of a row this gather already reads: served by that read.
+                    Some(&at) => {
+                        st.stats.hits += 1;
+                        at
+                    }
+                    None => {
+                        st.stats.misses += 1;
+                        missing.push(id);
+                        listed.insert(id, missing.len() - 1);
+                        missing.len() - 1
+                    }
+                };
+                wants.push((pos, at));
+            }
         }
         if missing.is_empty() {
             return Ok(());
         }
         let mut fetched = vec![0u8; missing.len() * rb];
-        self.fetch.fetch_many(&missing, &mut fetched)?;
+        {
+            // A decode step's few rows apart from a prompt's thousands, so the
+            // one the forward's latency rides on reads as itself.
+            let _fetch = profile_span(match missing.len() {
+                0..=SMALL_FETCH => "ple:fetch:step",
+                _ => "ple:fetch:bulk",
+            });
+            self.fetch.fetch_many(&missing, &mut fetched)?;
+        }
         for &(pos, at) in &wants {
             out[pos * rb..(pos + 1) * rb].copy_from_slice(&fetched[at * rb..(at + 1) * rb]);
         }
+        let mut st = self.state.lock().expect("ple cache poisoned");
+        let st = &mut *st;
         for (at, &id) in missing.iter().enumerate() {
+            if st.map.contains_key(&id) {
+                continue;
+            }
             let slot = if st.frontier < st.owner.len() {
                 let s = st.frontier;
                 st.frontier += 1;
@@ -210,6 +241,12 @@ impl<F: PleRowFetch> PleRowCache<F> {
             st.map.insert(id, slot as u32);
         }
         Ok(())
+    }
+
+    /// Whether every row of `ids` is cached now.
+    pub fn holds_all(&self, ids: &[u32]) -> bool {
+        let st = self.state.lock().expect("ple cache poisoned");
+        ids.iter().all(|id| st.map.contains_key(id))
     }
 
     pub fn stats(&self) -> PleCacheStats {

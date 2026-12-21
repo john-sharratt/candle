@@ -143,6 +143,29 @@ impl Scheduler {
     /// with no cohort the caller uses the faster full-sweep section path instead.
     /// Members are ordered prefills-then-sections and this order is then fixed for
     /// the group's life (the held residual depends on a stable input order).
+    /// Whether a prompt's next `advance` rows from `offset` of `tokens` may
+    /// join a wave now: always with no decode running, since nothing waits
+    /// on the forward but the prompt itself; beside decodes, only once the
+    /// model can forward them without reading its tables off disk
+    /// ([`ManagedBatchedModel::prompt_rows_ready`]), which starts those reads
+    /// in the background. A prompt chunk's PLE rows read in the forward held
+    /// every decode in the wave for the read: on BlackWorld (2026-12-22)
+    /// 0.9–1.5 s a chunk, several times a minute.
+    fn rows_ready_beside_decodes(
+        &self,
+        seq: usize,
+        tokens: &[u32],
+        offset: usize,
+        advance: usize,
+    ) -> bool {
+        if !self.active_decodes.values().any(|s| !s.finished) {
+            return true;
+        }
+        let end = offset.saturating_add(advance).min(tokens.len());
+        let start = offset.min(end);
+        self.model.prompt_rows_ready(seq, &tokens[start..end])
+    }
+
     pub(super) fn form_wave_group(&mut self, include_sections: bool) {
         // ── Dialogue prefills creep in bounded chunks ────────────────────────
         //
@@ -275,9 +298,18 @@ impl Scheduler {
             // behind that one back from a forward it could have shared. An
             // opening on a filled slot offers no further than its next
             // boundary (§7.4); the shares below only cut an advance shorter.
+            let advance = p.advance_cap().min(cap);
+            if !self.rows_ready_beside_decodes(
+                p.work.sequence_id.0,
+                &p.work.tokens,
+                p.offset,
+                advance,
+            ) {
+                continue;
+            }
             members.push(WaveMember::Prefill {
                 seq_id: p.work.sequence_id.0,
-                advance: p.advance_cap().min(cap),
+                advance,
             });
         }
         self.prefill_gang = gang;
@@ -397,6 +429,16 @@ impl Scheduler {
                 if advance == 0 || used + advance > budget {
                     break;
                 }
+                let (seq, offset) = (s.sequence_id.0, s.offset);
+                if !self.rows_ready_beside_decodes(
+                    seq,
+                    &self.active_section_ingests[i].tokens,
+                    offset,
+                    advance,
+                ) {
+                    continue;
+                }
+                let s = &self.active_section_ingests[i];
                 members.push(WaveMember::Section {
                     seq_id: s.sequence_id.0,
                     advance,

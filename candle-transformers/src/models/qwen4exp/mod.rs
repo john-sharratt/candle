@@ -71,6 +71,8 @@ pub mod ple_bench;
 pub mod ple_cache;
 #[cfg(feature = "cuda")]
 pub mod ple_fused;
+/// A prompt's PLE rows read into the row cache before its forward.
+mod ple_warm;
 /// The prepared engine artifact — recipe, sources, requant, build.
 pub mod prepare;
 pub mod qsa;
