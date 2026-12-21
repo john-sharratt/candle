@@ -31,8 +31,9 @@ use super::model::{ExpertSource, LayerMix, PleSource, Qwen4ExpLayer, Qwen4ExpMod
 use super::ple::PleWeights;
 #[cfg(feature = "cuda")]
 use super::ple_cache::dequant_rows_on_device;
-use super::ple_cache::{record_bytes_for, PleCacheStats, PleRowCache, PleRowFetch};
+use super::ple_cache::{record_bytes_for, PleCacheStats, PleRowCache, PleRowFetch, PleRows};
 use super::ple_cache_size::ple_cache_bytes;
+use super::ple_resident::{fill_in_background, ResidentTable};
 use super::ple_warm::PleWarmer;
 use super::qsa::IndexerWeights;
 use super::record_windows;
@@ -191,6 +192,44 @@ impl PleRowFetch for DiskPleFetch {
         Ok(())
     }
 
+    /// Rows `first..first + n` in long reads: the run's sector-aligned span cut
+    /// into stripes of [`PLE_RANGE_STRIPE`], all in flight at once, copied out
+    /// past the alignment.
+    fn fetch_range(&self, first: u32, n: u32, dst: &mut [u8]) -> Result<()> {
+        let rec = self.slab.outer_bytes;
+        let (first, n) = (first as usize, n as usize);
+        if first + n > self.slab.dims[0] || dst.len() != n * rec {
+            candle::bail!(
+                "ple: rows {first}+{n} ({} bytes) of a {}-row table",
+                dst.len(),
+                self.slab.dims[0]
+            );
+        }
+        let sector = DIRECT_IO_SECTOR as u64;
+        let at = self.slab.offset + (first * rec) as u64;
+        let start = at / sector * sector;
+        let span = round_up_sector((at - start) as usize + dst.len());
+        let mut scratch = AlignedScratch::new();
+        scratch.ensure(span).map_err(candle::Error::wrap)?;
+        {
+            let mut stripes: Vec<StripeRead<'_>> = scratch
+                .as_mut_slice(span)
+                .chunks_mut(PLE_RANGE_STRIPE)
+                .enumerate()
+                .map(|(i, dest)| StripeRead {
+                    file_offset: start + (i * PLE_RANGE_STRIPE) as u64,
+                    dest,
+                })
+                .collect();
+            self.file
+                .read_stripes_concurrent(&mut stripes)
+                .map_err(|e| candle::Error::Msg(format!("ple: rows {first}+{n} read: {e}")))?;
+        }
+        let from = (at - start) as usize;
+        dst.copy_from_slice(&scratch.as_slice(span)[from..from + dst.len()]);
+        Ok(())
+    }
+
     /// A gather's misses together: sorted into sector windows, records that
     /// share a sector read through one ([`record_windows`]), every window in
     /// flight at once across the file's handles
@@ -244,6 +283,10 @@ impl PleRowFetch for DiskPleFetch {
     }
 }
 
+/// One stripe of [`DiskPleFetch::fetch_range`]'s sequential reads: 4 MiB, a
+/// multiple of the sector, sixteen to a 64 MiB run.
+const PLE_RANGE_STRIPE: usize = 4 << 20;
+
 /// The longest read [`DiskPleFetch::fetch_many`] merges neighbouring records
 /// into. Records cluster only where hashed rows happen to fall near each other,
 /// so most windows are a sector or two; the cap keeps a dense run from
@@ -255,9 +298,11 @@ const PLE_READ_WINDOW: usize = 64 * 1024;
 /// the gathered records and dequantizes on the card; the oracle widens the
 /// same bytes host-side, so the two consume identical records).
 struct CachedPle {
-    cache: Arc<PleRowCache<DiskPleFetch>>,
+    /// The rows held: the whole table where this machine's share of RAM
+    /// holds it ([`ResidentTable`]), else the bounded row cache.
+    cache: Arc<dyn PleRows>,
     /// Reads a prompt's rows into `cache` ahead of its forward.
-    warmer: PleWarmer<DiskPleFetch>,
+    warmer: PleWarmer,
     dtype: GgmlDType,
     head_dim: usize,
     device: Device,
@@ -692,15 +737,25 @@ pub(crate) fn open_cached_ple(
     let ple_record_bytes = ple_slab.outer_bytes;
     let file = DirectFile::open(&gguf.paths()[ple_slab.split]).map_err(candle::Error::wrap)?;
     let dtype = ple_slab.dtype;
-    let arena = ple_cache_bytes(table_rows * ple_record_bytes as u64) as usize;
-    let cache = Arc::new(PleRowCache::new(
-        DiskPleFetch {
-            file,
-            slab: ple_slab,
-        },
-        ple_record_bytes,
-        arena,
-    )?);
+    let table_bytes = table_rows * ple_record_bytes as u64;
+    let arena = ple_cache_bytes(table_bytes);
+    let fetch = DiskPleFetch {
+        file,
+        slab: ple_slab,
+    };
+    // A share of RAM that holds the whole table holds it by row, read in
+    // whole from the moment it opens; a smaller one caches the rows read.
+    let cache: Arc<dyn PleRows> = if arena >= table_bytes {
+        let table = Arc::new(ResidentTable::new(
+            fetch,
+            ple_record_bytes,
+            table_rows as usize,
+        )?);
+        fill_in_background(Arc::clone(&table));
+        table
+    } else {
+        Arc::new(PleRowCache::new(fetch, ple_record_bytes, arena as usize)?)
+    };
     Ok(Box::new(CachedPle {
         dtype,
         head_dim: cfg.ple.head_dim,

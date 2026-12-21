@@ -45,7 +45,7 @@ use crate::models::wave_buffers::{wave_empty_ticketed, wave_from_vec_ticketed};
 const SMALL_FETCH: usize = 512;
 
 /// Hit/miss/eviction counters — the §8-item-4 instrument.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PleCacheStats {
     pub hits: u64,
     pub misses: u64,
@@ -79,6 +79,43 @@ pub trait PleRowFetch: Send + Sync {
             self.fetch(id, &mut dst[i * rb..(i + 1) * rb])?;
         }
         Ok(())
+    }
+
+    /// Read rows `first..first + n` into `dst`, back to back — a run of the
+    /// table in order. Row by row unless the source can do better; the disk
+    /// source reads the run in long sequential reads.
+    fn fetch_range(&self, first: u32, n: u32, dst: &mut [u8]) -> Result<()> {
+        let ids: Vec<u32> = (first..first + n).collect();
+        self.fetch_many(&ids, dst)
+    }
+}
+
+/// Where the forward's PLE rows are gathered from: the bounded row cache
+/// ([`PleRowCache`]), or the whole table held in RAM
+/// ([`super::ple_resident::ResidentTable`]) on a machine whose share of RAM
+/// holds it.
+pub trait PleRows: Send + Sync {
+    /// Gather `ids`' records into one contiguous buffer (`ids.len() ×
+    /// record_bytes`), reading what is not held off the disk.
+    fn gather(&self, ids: &[u32], out: &mut Vec<u8>) -> Result<()>;
+
+    /// Whether every row of `ids` is held now.
+    fn holds_all(&self, ids: &[u32]) -> bool;
+
+    fn stats(&self) -> PleCacheStats;
+}
+
+impl<F: PleRowFetch> PleRows for PleRowCache<F> {
+    fn gather(&self, ids: &[u32], out: &mut Vec<u8>) -> Result<()> {
+        PleRowCache::gather(self, ids, out)
+    }
+
+    fn holds_all(&self, ids: &[u32]) -> bool {
+        PleRowCache::holds_all(self, ids)
+    }
+
+    fn stats(&self) -> PleCacheStats {
+        PleRowCache::stats(self)
     }
 }
 

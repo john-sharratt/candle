@@ -17,7 +17,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use super::ple_cache::{PleRowCache, PleRowFetch};
+use super::ple_cache::PleRows;
 
 /// Most finished reads remembered before the record is cleared: one per
 /// chunk asked about and never asked again, a few bytes each.
@@ -35,9 +35,9 @@ struct Asked {
 /// One read for the background reader: the batch's key and its rows.
 type Job = (u64, Vec<u32>);
 
-/// The background reader in front of one row cache.
-pub(super) struct PleWarmer<F: PleRowFetch + 'static> {
-    cache: Arc<PleRowCache<F>>,
+/// The background reader in front of one row store.
+pub(super) struct PleWarmer {
+    cache: Arc<dyn PleRows>,
     asked: Arc<Mutex<Asked>>,
     /// The reader thread's queue, made at the first read asked for.
     jobs: Mutex<Option<Sender<Job>>>,
@@ -49,8 +49,8 @@ fn key_of(ids: &[u32]) -> u64 {
     h.finish()
 }
 
-impl<F: PleRowFetch + 'static> PleWarmer<F> {
-    pub(super) fn new(cache: Arc<PleRowCache<F>>) -> Self {
+impl PleWarmer {
+    pub(super) fn new(cache: Arc<dyn PleRows>) -> Self {
         Self {
             cache,
             asked: Arc::new(Mutex::new(Asked::default())),
@@ -144,6 +144,7 @@ impl<F: PleRowFetch + 'static> PleWarmer<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::qwen4exp::ple_cache::{PleRowCache, PleRowFetch};
     use std::time::{Duration, Instant};
 
     /// A table whose row `id` is `id`'s bytes, counting the rows it reads.
@@ -176,7 +177,7 @@ mod tests {
     fn uncached_rows_are_read_once_then_ready() {
         let reads = Arc::new(Mutex::new(0usize));
         let cache = Arc::new(PleRowCache::new(Counting(reads.clone()), 4, 64).unwrap());
-        let warmer = PleWarmer::new(Arc::clone(&cache));
+        let warmer = PleWarmer::new(Arc::clone(&cache) as Arc<dyn PleRows>);
         let ids = [3u32, 9, 3, 12];
         assert!(!warmer.ready(&ids), "nothing cached: read ahead");
         assert!(until(|| warmer.ready(&ids)), "ready once read");
