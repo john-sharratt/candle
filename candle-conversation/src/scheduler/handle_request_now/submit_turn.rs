@@ -684,9 +684,26 @@ impl Scheduler {
                     Some(arena) => {
                         let turns: Vec<LockTurn<'_>> =
                             pool.iter().map(HeldLockTurn::view).collect();
-                        arena
+                        let scored = arena
                             .lock_scores(&turns, &rows, &q_rows, theta, beta, keep)
-                            .map_err(|e| format!("{e:#}"))
+                            .map_err(|e| format!("{e:#}"));
+                        // The scheduler waits out the whole launch: its parts,
+                        // so a slow one names which.
+                        if let Ok(s) = &scored {
+                            tracing::debug!(
+                                target: "candle_conversation::scheduler::requests",
+                                turns = turns.len(),
+                                rows = rows.len(),
+                                tokens = s.tokens,
+                                uploaded_turns = s.uploaded_turns,
+                                uploaded_mib = s.uploaded_bytes >> 20,
+                                ensure_ms = s.ensure_ms,
+                                tables_ms = s.tables_ms,
+                                kernel_ms = s.kernel_ms,
+                                "lock scores on the scheduler thread"
+                            );
+                        }
+                        scored
                     }
                     None => Err("lock scores: this card has no gallery arena".to_string()),
                 };
@@ -704,9 +721,19 @@ impl Scheduler {
                     Some(arena) => {
                         let turns: Vec<LockTurn<'_>> =
                             pool.iter().map(HeldLockTurn::view).collect();
-                        arena
+                        let scanned = arena
                             .reverse_scan(&turns, &keys, &temps)
-                            .map_err(|e| format!("{e:#}"))
+                            .map_err(|e| format!("{e:#}"));
+                        if let Ok(s) = &scanned {
+                            tracing::debug!(
+                                target: "candle_conversation::scheduler::requests",
+                                turns = turns.len(),
+                                ensure_ms = s.ensure_ms,
+                                kernel_ms = s.kernel_ms,
+                                "reverse scan on the scheduler thread"
+                            );
+                        }
+                        scanned
                     }
                     None => Err("reverse attention: this card has no gallery arena".to_string()),
                 };
@@ -727,9 +754,20 @@ impl Scheduler {
                         let turns: Vec<LockTurn<'_>> =
                             pool.iter().map(HeldLockTurn::view).collect();
                         let strips: Vec<&[u8]> = strips.iter().map(|s| s.as_slice()).collect();
-                        arena
+                        let scanned = arena
                             .forward_scan(&turns, &strips, &queries, &q_rows, &pairs)
-                            .map_err(|e| format!("{e:#}"))
+                            .map_err(|e| format!("{e:#}"));
+                        if let Ok(s) = &scanned {
+                            tracing::debug!(
+                                target: "candle_conversation::scheduler::requests",
+                                turns = turns.len(),
+                                pairs = pairs.len(),
+                                ensure_ms = s.ensure_ms,
+                                kernel_ms = s.kernel_ms,
+                                "forward scan on the scheduler thread"
+                            );
+                        }
+                        scanned
                     }
                     None => Err("phase 3: this card has no gallery arena".to_string()),
                 };
