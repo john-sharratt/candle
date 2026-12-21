@@ -34,9 +34,11 @@ pub(crate) enum DecodeGpuChunksSyncKind {
 impl SequenceState {
     /// Clear the GPU slot-state buffer, forcing a full rebuild on the next decode step.
     ///
-    /// Called after prefill to mark the buffer stale — the prefill kernel wrote
-    /// KV data directly and may have changed chunk layout without going through
-    /// the decode self-increment path.
+    /// Not how an edit says what it changed — those mark the buffer
+    /// (`chunk_edit`, `chunk_list`) and the sync re-serialises what they marked.
+    /// This is for a buffer whose agreement with the list cannot be told: a
+    /// resync handed a buffer of another shape, a slot a test drives by hand,
+    /// one naming ground a compaction replaced through no chunk of its own.
     pub(crate) fn invalidate_gpu_chunks(&mut self) {
         self.gpu_chunks.as_mut().clear();
     }
@@ -151,51 +153,12 @@ impl SequenceState {
         Ok(region.len())
     }
 
-    /// Re-serialise the GPU buffer slot at `blk` from the current host state
-    /// (including updated GIDs), scheduling an async H→D copy on the guard drop.
-    ///
-    /// No-op if the GPU buffer has not been initialised yet (avoids errors for
-    /// sequences that haven't gone through their first decode step).
-    pub(in super::super) fn update_gpu_chunk(
-        &mut self,
-        blk: usize,
-        n_kv_head: usize,
-        head_dim: usize,
-        arena_info: &[ResolvedArenaInfo],
-    ) -> candle::Result<()> {
-        if self.gpu_chunks.n_chunks() == 0 {
-            return Ok(());
-        }
-        let rope_base: u32 = self.base_pos
-            + self.chunks[..blk]
-                .iter()
-                .map(ChunkWindow::span)
-                .sum::<u32>()
-            + self.chunks[blk].lead;
-        let SequenceState {
-            ref chunks,
-            ref mut gpu_chunks,
-            ..
-        } = *self;
-        gpu_chunks.as_mut().update_chunk(
-            blk,
-            &chunks[blk],
-            n_kv_head,
-            head_dim,
-            rope_base,
-            arena_info,
-        )
-    }
-
-    /// Bulk variant of [`Self::update_gpu_chunk`] — serialises every
-    /// block in `block_indices` under a **single** `GpuChunksGuard`,
-    /// so the guard drop coalesces adjacent indices into one
-    /// `memcpy_htod` per contiguous run (instead of one per block).
-    ///
-    /// Used by the cold-load `alloc_sealed_blocks_bulk` path and by
-    /// [`Self::resync_decode_writer_region`], so each pushes its chunks as
-    /// one batched upload where the indices allow.
-    pub(in super::super) fn update_gpu_chunks_bulk(
+    /// Re-serialise every block in `block_indices` from the current host
+    /// state under a **single** `GpuChunksGuard`, so the guard drop coalesces
+    /// adjacent indices into one `memcpy_htod` per contiguous run (instead of
+    /// one per block). The writer region's resync
+    /// ([`Self::resync_decode_writer_region`]) is its one caller.
+    fn update_gpu_chunks_bulk(
         &mut self,
         block_indices: &[usize],
         n_kv_head: usize,
@@ -392,9 +355,9 @@ impl SequenceState {
     /// ([`Self::mark_decode_writer_stale`]), and its writer region is
     /// re-serialised here, first, so no reader is handed pre-commit lengths.
     /// An edit that kept a prefix ([`Self::push_chunk`], a splice, a truncate)
-    /// is extended here — the entries from its first changed chunk serialised,
-    /// the region a pending commit marked folded into them — or, when the
-    /// layout cannot hold them, rebuilt.
+    /// or changed chunks in place ([`Self::edit_chunk`]) is extended here — the
+    /// entries it marked serialised, the region a pending commit marked folded
+    /// into them — or, when the layout cannot hold them, rebuilt.
     /// `arena_info` covers every arena the rebuild below may serialise, so it
     /// covers the writer region's.
     pub(crate) fn sync_decode_gpu_chunks(
@@ -415,7 +378,7 @@ impl SequenceState {
                 self.rebuild_decode_gpu_chunks(n_kv_head, head_dim, seq_offset, arena_info)?;
             return Ok((rebuilt, DecodeGpuChunksSyncKind::Rebuild));
         }
-        if self.gpu_chunks.stale_from().is_some() {
+        if self.gpu_chunks.has_pending_edits() {
             if let Some((extended, entries)) =
                 self.extend_decode_gpu_chunks(n_kv_head, head_dim, seq_offset, arena_info)?
             {
@@ -457,14 +420,12 @@ impl SequenceState {
         // at once: it poisons the context and takes the process down, with the
         // error surfacing at whatever unrelated call synchronises next.
         //
-        // The two agree today, and only because all seven mutators of `chunks`
-        // remember to say so: `push_chunk` marks the append, which the extend
-        // above serves, and `clear_chunks`, `drain_front_chunks`,
-        // `prepend_chunks`, `replace_chunks`, `truncate_chunks` and
-        // `extend_chunks` each `gpu_chunks.clear()`, which forces the rebuild
-        // above. That is an invariant held by discipline across seven call
-        // sites; an eighth mutator that forgets would not fail here, it would
-        // fail in a kernel with no way back to the omission. Checking it costs
+        // The two agree because every edit of `chunks` goes through this
+        // type's own methods, and each says what it changed: an edit that
+        // changes the count marks the buffer stale, which the extend above
+        // serves, and one that moves every chunk clears it, which forces the
+        // rebuild. An edit that forgot would not fail here, it would fail in a
+        // kernel with no way back to the omission. Checking it costs
         // an integer compare against two numbers already in hand — no launch,
         // no allocation — so it is
         // checked rather than trusted (AGENTS.md invariant 1b: validate the

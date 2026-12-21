@@ -58,9 +58,13 @@ impl ChunkedKvBacking {
             // writer boundary to it so any partial sealed chunk before it sits
             // below the boundary — its empty tail (gap) is then excluded from
             // the writer region and never written to or attended.
+            // The push marked the slot buffer stale from the new chunk, and the
+            // sync re-serialises from the previous writer at the latest, so the
+            // boundary moving needs nothing more: a relayout ends each placed
+            // piece with this push, and a cleared buffer here re-serialised the
+            // whole sequence on every layer at the next forward.
             let new_idx = slot.block_count().saturating_sub(1);
             slot.set_writer_start_idx(new_idx);
-            slot.invalidate_gpu_chunks();
         } else {
             candle::bail!("push_empty_writer_chunk: slot {} not allocated", batch_idx)
         }
@@ -156,9 +160,10 @@ impl ChunkedKvBacking {
             // writer; the glue forward fills it by explicit target, and the next
             // sealed inject appends after it. The empty writer chunk we push next
             // is exactly at `gap_idx + 1`, so the boundary lands on a real tail.
+            // Both pushes marked the slot buffer stale from the gap, which the
+            // next sync re-serialises from — the gap and the writer after it.
             slot.set_writer_start_idx(gap_idx + 1);
             slot.push_chunk(writer_cw);
-            slot.invalidate_gpu_chunks();
             Ok((gap_idx, offset as u32))
         } else {
             candle::bail!("reserve_glue_gap_chunk: slot {} not allocated", batch_idx)

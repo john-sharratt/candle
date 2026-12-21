@@ -58,9 +58,12 @@ mod tests {
             {
                 let mut state = backing.state.write().expect("lock");
                 let seq = state.sequences[0].as_mut().expect("allocated sequence");
-                let tail = seq.last_chunk_mut().expect("allocated tail chunk");
-                tail.offset = 0;
-                tail.usage = crate::kv_cache::chunked::CHUNK_SIZE as u32;
+                let last = seq.block_count() - 1;
+                seq.edit_chunk(last, |tail| {
+                    tail.offset = 0;
+                    tail.usage = crate::kv_cache::chunked::CHUNK_SIZE as u32;
+                })
+                .expect("allocated tail chunk");
             }
 
             let err = backing
@@ -79,9 +82,12 @@ mod tests {
             {
                 let mut state = backing.state.write().expect("lock");
                 let seq = state.sequences[0].as_mut().expect("allocated sequence");
-                let tail = seq.last_chunk_mut().expect("allocated tail chunk");
-                tail.offset = 27;
-                tail.usage = 5;
+                let last = seq.block_count() - 1;
+                seq.edit_chunk(last, |tail| {
+                    tail.offset = 27;
+                    tail.usage = 5;
+                })
+                .expect("allocated tail chunk");
             }
 
             backing.ensure_for_batch_entries(&[(0, 5)], 1).unwrap();

@@ -197,15 +197,15 @@ impl ChunkedKvBacking {
                 let mut idx = writer_start.min(n.saturating_sub(1));
                 let mut first_filled = None;
                 while remaining > 0 && idx < n {
-                    let cap = {
+                    let (usage, cap) = {
                         let c = &seq.chunks_slice()[idx];
-                        chunk_size - (c.offset as usize + c.usage as usize)
+                        (c.usage, chunk_size - (c.offset as usize + c.usage as usize))
                     };
                     let take = remaining.min(cap);
                     if take > 0 && first_filled.is_none() {
                         first_filled = Some(idx);
                     }
-                    seq.chunk_at_mut(idx).unwrap().usage += take as u32;
+                    seq.set_writer_usage(idx, usage + take as u32);
                     remaining -= take;
                     idx += 1;
                 }

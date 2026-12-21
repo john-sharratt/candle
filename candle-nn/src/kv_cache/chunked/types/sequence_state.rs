@@ -197,9 +197,14 @@ impl SequenceState {
     /// Seed the evicted-front count directly (turn-seal ring restore): the
     /// remaining resident chunks then serialise ABSOLUTE `rope_base` positions
     /// from this base (`rope_pos = base_pos + Σ preceding usage`), so a resumed
-    /// window continues the original absolute frame.
+    /// window continues the original absolute frame. Every entry's position
+    /// moves with it, so a changed base marks the cached decode buffer stale
+    /// from its first entry.
     #[inline]
     pub(in super::super) fn set_base_pos(&mut self, v: u32) {
+        if v != self.base_pos {
+            self.gpu_chunks.mark_stale_from(0);
+        }
         self.base_pos = v;
     }
 
@@ -207,55 +212,6 @@ impl SequenceState {
     #[inline]
     pub(in super::super) fn chunk_at(&self, blk: usize) -> Option<&ChunkWindow> {
         self.chunks.get(blk)
-    }
-
-    /// Replace the full per-head GID vector AND the per-block palette/scale
-    /// metadata at block `blk`.
-    ///
-    /// `gids` must have length `GIDS_PER_HEAD * n_kv_head`.
-    /// `k_pal` / `v_pal` must each be `n_kv_head × (head_dim/4)` bytes (or empty
-    /// for identity routing).
-    /// `k_scale` / `v_scale` must each be `n_kv_head × N_PALETTE` f32 values
-    /// (or empty for unity scale = no outer scaling).
-    ///
-    /// Pal/scale **must** be passed explicitly — they describe how to interpret
-    /// the bytes stored at `gids`, so they have to track every gid mutation.
-    /// Callers that want to preserve existing semantics should read the chunk's
-    /// current values first and pass them through.
-    #[allow(clippy::too_many_arguments)]
-    pub(in super::super) fn set_block_gids(
-        &mut self,
-        blk: usize,
-        gids: HeadGids,
-        k_pal: Arc<Vec<u8>>,
-        v_pal: Arc<Vec<u8>>,
-        k_scale: Arc<Vec<f32>>,
-        v_scale: Arc<Vec<f32>>,
-        k_fmt: Arc<Vec<u8>>,
-        v_fmt: Arc<Vec<u8>>,
-    ) {
-        if blk < self.chunks.len() {
-            let cw = &mut self.chunks[blk];
-            cw.gids = gids;
-            cw.k_pal = k_pal;
-            cw.v_pal = v_pal;
-            cw.k_scale = k_scale;
-            cw.v_scale = v_scale;
-            // The format tags travel with the gids and MUST be replaced with
-            // them. A cold-load or elevate re-points this window at chunks in
-            // whatever formats were persisted; leaving the window's previous
-            // tags in place (the active R16/F16 a freshly-allocated writer
-            // window carries) would make every reader decode those chunks as
-            // raw floats. The pal/scale fields above have the same lifecycle
-            // for the same reason.
-            cw.k_fmt = k_fmt;
-            cw.v_fmt = v_fmt;
-            // Any GID mutation (defrag remap, cold-load reinjection) invalidates
-            // the resident record's per-palette pointers. Drop it so the host
-            // serializer falls back to per-forward scratch heads rather than
-            // emitting a stale `kvheads_ptr`.
-            cw.meta = None;
-        }
     }
 
     /// Compute the ABSOLUTE RoPE base position for block `blk`: the count of
@@ -331,26 +287,15 @@ impl SequenceState {
         self.chunks.last()
     }
 
-    /// Mutably borrow the last `ChunkWindow` (the active tail), if any.
-    #[inline]
-    pub(crate) fn last_chunk_mut(&mut self) -> Option<&mut ChunkWindow> {
-        self.chunks.last_mut()
-    }
-
-    /// Mutably borrow the `ChunkWindow` at block `blk`, if any.
-    #[inline]
-    pub(crate) fn chunk_at_mut(&mut self, blk: usize) -> Option<&mut ChunkWindow> {
-        self.chunks.get_mut(blk)
-    }
-
-    /// Return all chunks as a slice for iteration / indexing.
-    #[inline]
-    /// Mutable view of all chunks (test helper / direct manipulation).
-    #[allow(dead_code)]
+    /// Mutable view of all chunks, for a test that shapes a table by hand. It
+    /// marks nothing, so a test that serialised the table first rebuilds it.
+    #[cfg(test)]
     pub(crate) fn chunks_slice_mut(&mut self) -> &mut [ChunkWindow] {
         &mut self.chunks
     }
 
+    /// Return all chunks as a slice for iteration / indexing.
+    #[inline]
     pub(crate) fn chunks_slice(&self) -> &[ChunkWindow] {
         &self.chunks
     }

@@ -402,8 +402,9 @@ outstanding gap's blocks. For each converted block the host:
 - replaces the block in its owner, in place: the live sequence's chunk at that
   index, or the sealed residence's chunk. No sequence is truncated and
   re-injected;
-- re-serialises that block's header in the owner's slot buffer
-  (`update_chunk`), uploaded with the gap's other slot uploads in one scatter;
+- marks that block's entry in the owner's slot buffer (`SequenceState::edit_chunk`),
+  taking its pin onto the new bands at once; the next sync re-serialises the
+  entry, with every other marked one, before anything reads the buffer;
 - drops the owner's reference to the native bands.
 
 Then the rest of the lease goes back: every slot no installed block took — the
@@ -727,7 +728,7 @@ Unit tests, written with the code, asserting raw expected bytes:
   yet set being left unread;
 - a gap that finds one outstanding quantizes nothing and keeps its blocks;
 - the host catch-up: the block replaced in place at its index, its record equal
-  to `serialize_kv_heads`, its header re-serialised, a rebuild and a generation
+  to `serialize_kv_heads`, its header re-serialised by the next sync, a rebuild and a generation
   snapshot taken afterwards naming the quantized block, and a native band freed
   only when its last reference drops;
 - persistence: a copy issued before its gap's event has completed reads only
@@ -884,8 +885,8 @@ Paths and line numbers are as of the current tree.
   sequences — the summary read only once `GapDevice::finished` hands it out,
   each block found by identity, its slots taken block by block, every record
   built in one batch, each layer's chunks swapped in under one write of its
-  block table with their headers re-serialised in one upload per sequence and
-  the writer boundary moved past them, the rest of the lease returned, and the
+  block table with their entries marked for the next sync and the writer
+  boundary moved past them, the rest of the lease returned, and the
   deferred blocks handed back with their exact demand. `gap/assemble.rs`
   rebuilds a block's slots in grid order and its chunk state from its rows, as
   today's seal lays it out. `gap/install_tests.rs` holds the installed chunks
@@ -894,8 +895,9 @@ Paths and line numbers are as of the current tree.
   next gap. `gap/ownership_tests.rs` is the randomised model test of §7.
 - `candle-nn/src/kv_cache/chunked/backing/record_pool.rs:414`, `fill_records_on_device`,
   and `meta_pool.rs:146`, `serialize_kv_heads`: the record, unchanged.
-- `candle-nn/src/kv_cache/chunked/gpu_chunks/guard.rs:91`, `update_chunk`, and
-  `types/gpu_sync.rs`: the header re-serialisation and its upload.
+- `candle-nn/src/kv_cache/chunked/types/chunk_edit.rs`, `edit_chunk`, the mark;
+  `gpu_chunks/guard.rs`, `extend_decode`, and `types/gpu_sync.rs`: the header
+  re-serialisation and its upload at the next sync.
 
 **6. The gap call (§3, §3.7).**
 - `candle-conversation/src/scheduler/run/scheduler_loop.rs:680`: the gap. Catch-up before
@@ -992,9 +994,9 @@ Paths and line numbers are as of the current tree.
   it does not, the completion word is unset at that gap, the gap quantizes
   nothing, and natives build up across forwards. §7 gates this at 1%; the
   `kv_gap` line counts it.
-- The header upload at the catch-up goes through the slot-buffer staging path,
-  which never reads the live host copy and is aware of recorded waves
-  (`gpu_chunks/mod.rs`). No other path writes a slot buffer.
+- The header upload for a caught-up block goes through the slot-buffer staging
+  path at the next sync, which never reads the live host copy and is aware of
+  recorded waves (`gpu_chunks/mod.rs`). No other path writes a slot buffer.
 - A copy stream's wait on `E_gap` needs an event that carries no timing.
   cudarc's `new_event(None)` already makes one. Events come from a small pool,
   one per outstanding gap and one per copy in flight.
