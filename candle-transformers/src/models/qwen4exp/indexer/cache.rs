@@ -184,6 +184,12 @@ impl IndexCache {
         out
     }
 
+    /// Words [`Self::page_prefixes`] holds, counted rather than built — what a
+    /// wave's pricing asks of every cache on every attention layer.
+    pub fn page_prefix_words(&self) -> usize {
+        (self.pages.len() + 1) * 2
+    }
+
     /// Whether this cache holds any injected prefix at all.
     pub fn has_pages(&self) -> bool {
         !self.pages.is_empty()

@@ -109,7 +109,7 @@ pub fn select_layer_bytes(
         span_cand.push(cand);
         bytes += cache.score_bound(s.len, cand, appended, h, d, CARVE_ALIGN)?;
         needs_pages |= cache.needs_page_table();
-        prefixes += cache.page_prefixes().len();
+        prefixes += cache.page_prefix_words();
     }
     for run in score_runs(spans) {
         let run_rows: usize = spans[run.clone()].iter().map(|s| s.len).sum();
