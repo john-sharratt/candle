@@ -12,7 +12,7 @@ pub mod phase;
 pub mod progress;
 pub mod record;
 
-use candle_conversation::reading_adapter::runoff::{CascadeConfig, Reach};
+use candle_conversation::reading_cascade::CascadeConfig;
 
 /// Draws the pass fits the cascade on.
 pub const FIT_DRAWS: usize = 36;
@@ -21,17 +21,13 @@ pub const FIT_DRAWS: usize = 36;
 pub const HELD_DRAWS: usize = 12;
 
 /// The cascade the pass fits (`docs/kv_placed_unmask.md` §11.4): twelve
-/// context directions, the whole prefix read decayed, each row's section
-/// predecessors and its stored V and next-layer K among its extras, ten depth
-/// bands.
+/// context directions, the whole prefix read at a decay of 0.7 a section,
+/// each row's section predecessors at 0.98 a row, ten depth bands.
 pub fn cascade_config() -> CascadeConfig {
     CascadeConfig {
         rank: 12,
         bounds: vec![4, 16, 32, 64, 128, 256, 512, 1024, 2048],
-        reach: Reach::Decayed(0.7),
-        gap: false,
-        intra: Some(0.98),
-        aux: true,
-        own_corrected: false,
+        decay: 0.7,
+        intra: 0.98,
     }
 }

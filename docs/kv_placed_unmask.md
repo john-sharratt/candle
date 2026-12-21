@@ -1,11 +1,13 @@
 # Placed K/V: where the reading error is, and unmasking it in the attention
 
 **Status:** measured and reasoned 2026-12-20. §2 holds the measurements, every one from
-WhiteWorld's RTX 3090 over zend's substrate opened read-only (`motherd/examples/reading_adapter`,
-held-out draws at seed 1). §3 says what they mean. §4 lists what is ruled out and why. §5 is the
+WhiteWorld's RTX 3090 over zend's substrate opened read-only (`motherd/examples/reading_adapter`
+at `b9c3fa55e`, removed since with the rest of the experiments' code, §8; held-out draws at
+seed 1). §3 says what they mean. §4 lists what is ruled out and why. §5 is the
 thought experiment, §6 the maths it leads to, §7 the tests that decide it, and §8 where the code
 is. §9 (2026-12-21) is the class bias: K's class means fitted across draws, applied as a score
-bias inside the decode and prefill attention kernels, with its gates, held-out reads and cost.
+bias inside the decode and prefill attention kernels, with its gates, held-out reads and cost —
+removed from the kernels since (§8), the kernels as they were before it.
 §10 (2026-12-21) is where production's reads are lost — the sealed K/V, not the recurrence or
 the selection — and the first KV layer read as a fresh prefill writes it, which takes
 production's sealed turn from 5–6 clean reads of 16 to 13, rewritten after every reprojection
@@ -316,21 +318,26 @@ For `λ_j` and `m_j` at each lower layer:
 
 ## 8. Where the code is
 
+What production runs — the reading cascade of §11.4 and its calibration (§12):
+
 | What | Where |
 |---|---|
-| Q read from a capture's R16 chunks | `candle-nn/src/kv_cache/chunked/backing/queries.rs`, `ConversationEngine::read_capture_queries` |
+| the cascade: its features, fit, prediction and stored form | `candle-conversation/src/reading_cascade/` (`cascade`, `train`, `store`, `collect`, `draw_rows`, `placed`, `splice`, `gram`, `linalg`, `draw`) |
+| a slot's first KV layer corrected by it | `candle-conversation/src/scheduler/projection_assembler/{layer_zero,layer_zero_writes}.rs`, `SchedulerRequest::InstallReadingCascade` |
+| a section's stored K, and the pass over token windows (the calibration's reference) | `candle-conversation/src/scheduler/{section_values,layer_zero_windows}.rs`, `ConversationEngine::{read_section_values,layer_zero_windows}`, `ManagedBatchedModel::keep_carried_state` (the state carried across passes) |
+| the calibration | `zend/src/calibrate/reading/` (`cascade_config`, the records, the phase, the progress), `zend/src/session/{reading_calibration,reading_pairs}.rs`, the lease `reading_cascade/<trunk>` |
 | the model's rotary pairs and base | `ModelCoreProperties::rope_theta`, `ConversationEngine::rotary` |
-| the attention-space measure | `candle-conversation/src/reading_adapter/attention/` (`query`, `arms`, `geometry`, `rank`) |
-| K/V altered per section and decoded | `candle-conversation/src/reading_adapter/offset.rs` (`Fix`, `Layers`) |
-| class offsets fitted and applied on the host | `reading_adapter/attention/class_offset.rs`, `reading_adapter/class_correct.rs` |
-| the class bias in the kernels | `candle-kernels/src/paged-decode/int8_decode_tile_kernel/fused_kernel.cuh`, `paged-prefill/paged_prefill_int8_kernel/prefill_kernel.cuh` (`CBIAS`), `reading_adapter.cuh` (`AdapterWeights::cls_k`), `reading_adapter_cbias.cuh` (the row biases) |
-| the class offsets in the model | `candle-transformers/src/models/reading_adapter/{offsets,offsets_host,wave}.rs`, `qwen4exp/wave/reading.rs` |
-| the first KV layer read fresh (§10) | `candle-conversation/src/scheduler/projection_assembler/{layer_zero,layer_zero_rows,layer_zero_writes}.rs`, `candle-nn/.../sequence_ops/position_gap.rs` (`position_leads`), `candle-nn/.../compress/dequantize.rs` (`dequantize_sealed_copying`), `ManagedBatchedModel::keep_carried_state` (the state carried across passes) |
-| a section's stored K, and the pass over token windows | `candle-conversation/src/scheduler/{section_values,layer_zero_windows}.rs`, `ConversationEngine::{read_section_values,layer_zero_windows}` |
-| the run-off of the first KV layer's corrections (§11) | `candle-conversation/src/reading_adapter/runoff/` (`draw_rows`, `learned`, `cascade`, `window`, `fidelity`, `collect`, `cache`, `writes`) |
-| the runs | `motherd/examples/reading_adapter`: `--attention`, `--attention-fit`, `--offset`, `--offset-draws`, `--offset-fit`, `--bias-verify`, `--recurrence` (`--recurrence-arms`, `--qsa-budget`), `--runoff` (`--runoff-fit`, `--runoff-window`, `--runoff-decode`, `--runoff-rows`, `--runoff-fidelity-only`) |
-| the kernels' gates and timing | `candle-examples/examples/decode_ab`: `compare-bias` (with `--prefill-tokens`), `profile --bias` |
-| the data | `D:\reading_adapter\attn1`, `attn2`, `offset2`, `offset3`, `rank1`, `night1`–`night4`, `rec1`, `rec3`, `ceil2`, `lz4`, `lz5`, `lz6`, `runoff3`–`runoff6`, `rows`, `bench` on WhiteWorld |
+
+**The experiments' code is removed** — the attention-space measure, the offset and class-mean
+decodes, the class bias in the kernels and the model, the run-off's learned matmul, windows,
+row cache and scoring, the offline sweep, and the `motherd/examples/reading_adapter` harness
+that ran §2, §9, §10's measures and §11. It stands at commit `b9c3fa55e`, where every number in
+§2–§11 was read: `candle-conversation/src/reading_adapter/`, `candle-kernels/src/reading_adapter*.cuh`
+and the `CBIAS` paths of the int8 decode and prefill kernels, `candle-transformers/src/models/reading_adapter/`,
+`candle-conversation/examples/runoff_sweep.rs`, `decode_ab compare-bias`. Its data is on
+WhiteWorld: `D:\reading_adapter\attn1`, `attn2`, `offset2`, `offset3`, `rank1`,
+`night1`–`night4`, `rec1`, `rec3`, `ceil2`, `lz4`, `lz5`, `lz6`, `runoff3`–`runoff6`, `rows`,
+`rows2`, `prod_stored`, `prod_v2`, `prod_check`, `bench`.
 
 ## 9. The class bias
 
@@ -826,13 +833,17 @@ reorders them.
   calibration has drained (`calibrate::reading::phase`) and no pass has run behind this frame:
   48 draws from the knowledge base by the trunk's seed (`session::reading_pairs`), 36 fitted on
   and 12 choosing the ridge and scoring it. Each is laid out on production's sealed turn and
-  read off its sealed slot (`runoff::sealed_rows`), §10's pass over its prompt the reference,
-  and summed into the cascade one at a time (`runoff::CascadeTrainer`). The map is stored and
+  read off its sealed slot (`reading_cascade::sealed_rows`), §10's pass over its prompt the
+  reference, and summed into the cascade one at a time (`reading_cascade::CascadeTrainer`). The
+  map is stored and
   installed, and the pass recorded with its frame and score
   (`reading_cascade_fit/<trunk>`), so it is not run again until the frame changes.
 - **The record** is `{"b": base64, "frame", "share", "draws"}`, the bytes the cascade's own
-  (`runoff::cascade_store`): its configuration, its context basis in `f64` and its weights in
-  `f16` — about 32 MB for the second form, against 63 MB in `f32`.
+  (`reading_cascade::store`, `CASMAP2`): its rank, depth bands and two decays, its context basis
+  in `f64` and its weights in `f16` — about 32 MB, against 63 MB in `f32`. The cascade has one
+  form, §11.4's second: `CascadeConfig` carries only its resolution (rank 12, ten bands, the
+  prefix's decay 0.7 a section, the running mean's 0.98 a row, `calibrate::reading::cascade_config`),
+  and every row reads its stored V and next-layer K.
 - **The status** reports the pass's draws made of 48 (`reading_cascade` on `/v1/status`), and
   the page shows it as the strip after the questions' (`readingCascadeView`).
 
@@ -843,8 +854,9 @@ draw.
 ### 12.3 Measured
 
 The cascade of §11.4, fitted on the 24 kept draws of §11 and stored as the calibration stores it
-(`D:\reading_adapter\v2.casmap`, 31.8 MB), installed in production (`reading_adapter
---reading-cascade`), the 16 held-out draws of §9.6 through production's own sealed turn, on
+(`D:\reading_adapter\v2.casmap`, 31.8 MB, `CASMAP1`, the stored form before the experiments'
+knobs were removed), installed in production (`reading_adapter --reading-cascade`, at
+`b9c3fa55e`), the 16 held-out draws of §9.6 through production's own sealed turn, on
 WhiteWorld's RTX 3090:
 
 - **It is applied as fitted.** Production's first KV layer, read back off its sealed slot,
@@ -864,5 +876,12 @@ WhiteWorld's RTX 3090:
   every time, and the products run section by section from the host.
 
 The transplant decodes of §11.3 read the fresh side's QSA index (`fresh_index`'s default),
-which is why the stored rows read 12 there and 5 here: production's reads are measured on its
+which is why the stored rows read 12 there and 6 here: production's reads are measured on its
 own turn alone.
+
+**What this leaves open.** The cascade does what it was fitted to do — two thirds of the flat
+dims' distance to the pass removed, in production, on held-out draws — and production reads no
+better for it, at the pass's cost. Its target is the wrong one: §10's 13 reads were made by a pass
+*further* from the exact pass than the stored rows, so what reads is not nearness to the exact
+pass in the first KV layer's flat dims. Until a target is found that predicts production's reads,
+the calibration fits a cascade that costs 3.3–3.9 s a projection and buys no read.

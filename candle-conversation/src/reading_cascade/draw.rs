@@ -1,5 +1,5 @@
-//! The seeded generator the reading adapter's runs draw with: SplitMix64, so a
-//! run is reproduced from its seed alone.
+//! The seeded generator a calibration draws with: SplitMix64, so a pass is
+//! reproduced from its seed alone.
 
 /// SplitMix64 (Steele, Lea and Flood 2014).
 #[derive(Debug, Clone)]

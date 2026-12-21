@@ -559,13 +559,6 @@ pub(in super::super) fn apply_segments_build(
     ctx.model
         .set_selection_pins(parent_id.0, &pins)
         .map_err(ConversationError::Model)?;
-    // Which placed chunks the reading adapter corrects, and in which class
-    // (`docs/kv_reading_adapter.md` §3.3) — declared from the same records, so
-    // the bytes stand on the chunks the slot holds.
-    let classes = class_bytes_of(new_segments, &pieces, &state.placed_pieces);
-    ctx.model
-        .set_reading_classes(parent_id.0, &classes)
-        .map_err(ConversationError::Model)?;
     // The placed turns, declared so the sampled layers count what the model's
     // own selection reads of each until the next reprojection reads them back.
     // The slot is sized to the trained window, but the system prompt is not

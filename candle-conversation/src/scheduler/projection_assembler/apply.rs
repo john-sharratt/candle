@@ -9,7 +9,7 @@
 //! reports that the slot does not yet hold its segments.
 
 use super::*;
-use crate::reading_adapter::runoff::CascadeMap;
+use crate::reading_cascade::CascadeMap;
 
 /// Borrowed scheduler state the assembler needs in order to run.
 ///

@@ -106,7 +106,7 @@ pub mod profile {
 pub mod engine_slot;
 pub mod prompts;
 pub mod provenance;
-pub mod reading_adapter;
+pub mod reading_cascade;
 mod recorded_reply;
 mod recovered;
 mod recovered_message;

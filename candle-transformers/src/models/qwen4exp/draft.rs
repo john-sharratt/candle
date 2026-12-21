@@ -820,15 +820,6 @@ impl Qwen4ExpBatched {
 
         let index_rope = self.index_rope().clone();
 
-        // The head reads the placed sections with the class bias as its wave
-        // pass does (`docs/kv_placed_unmask_theory.md` §4): the walk's
-        // sequences' class tables, read from the head's layer of the offsets,
-        // since a step's launches name its group-relative layer 0. Built once
-        // for the walk, off any forward's span (the walk opens none), so it is
-        // an ordinary upload of 16 bytes a sequence; none while no offsets are
-        // fitted. Its drafted positions lie past every table and read base.
-        let walk_bias = self.class_bias(seqs, None)?.map(|a| a.from_layer(kv_layer));
-
         // The seeds, laid into the first carry buffer in one launch. Taken
         // under the index lock, which every walk holds for its whole length,
         // so no other walk can be writing the same pair. The staging
@@ -873,8 +864,7 @@ impl Qwen4ExpBatched {
                 &q_lens,
                 generation,
                 &pm,
-            )
-            .with_adapter(walk_bias.as_ref());
+            );
             // Whichever carry buffer the previous step did not write.
             let out = if h.same_storage(&carry_a) {
                 &carry_b

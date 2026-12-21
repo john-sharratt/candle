@@ -1,11 +1,9 @@
 //! Ridge regression of a displacement on a feature row, from sufficient
-//! statistics, for any subset of the row's columns
-//! (`docs/kv_reading_adapter.md` §5.3).
+//! statistics, for any subset of the row's columns.
 //!
 //! One pass over the rows sums `G = Σ z·zᵀ` (`p × p`), `C = Σ z·yᵀ`
-//! (`p × d`) and `Σ|y|²` for the full row `z`; a form of the adapter that reads
-//! some of the row's blocks is solved from the sub-blocks of the same sums.
-//! The ridge is relative to each column's own energy, `λ·G_ii`, so columns of
+//! (`p × d`) and `Σ|y|²` for the full row `z`; a subset of the row's columns
+//! is solved from the sub-blocks of the same sums. The ridge is relative to each column's own energy, `λ·G_ii`, so columns of
 //! different scales — a V, a one-hot, a context mean — are penalised alike.
 
 use candle::{Device, Tensor};
@@ -100,37 +98,6 @@ impl Gram {
         Ok(w)
     }
 
-    /// The energy the map `w` on `cols` puts in each pair of output
-    /// directions over these rows: `wᵀ·G·w` (`d × d`, row-major), whose top
-    /// eigenvectors are the directions a reduced output keeps.
-    pub fn output_energy(&self, cols: &[usize], w: &[f64]) -> Vec<f64> {
-        let (g, _) = self.sub(cols);
-        let (q, d) = (cols.len(), self.d);
-        let mut gw = vec![0.0; q * d];
-        for i in 0..q {
-            for j in 0..q {
-                let gij = g[i * q + j];
-                if gij != 0.0 {
-                    for k in 0..d {
-                        gw[i * d + k] += gij * w[j * d + k];
-                    }
-                }
-            }
-        }
-        let mut out = vec![0.0; d * d];
-        for i in 0..q {
-            for a in 0..d {
-                let wia = w[i * d + a];
-                if wia != 0.0 {
-                    for b in 0..d {
-                        out[a * d + b] += wia * gw[i * d + b];
-                    }
-                }
-            }
-        }
-        out
-    }
-
     /// The share of these rows' displacement energy the map `w` on `cols`
     /// removes: `1 − Σ|y − zᵀ·w|² / Σ|y|²`.
     pub fn explained(&self, cols: &[usize], w: &[f64]) -> f64 {
@@ -197,18 +164,6 @@ mod tests {
         gram.add(&[2.0], &[4.0]).unwrap();
         let w = gram.solve(&[0], 1.0).unwrap();
         assert!((w[0] - 1.0).abs() < 1e-12, "{w:?}");
-    }
-
-    /// **A map's output energy is `wᵀ·G·w`**: one column of energy 4 mapped
-    /// to (1, 2).
-    #[test]
-    fn the_output_energy_is_w_g_w() {
-        let mut gram = Gram::new(1, 2);
-        gram.add(&[2.0], &[0.0, 0.0]).unwrap();
-        assert_eq!(
-            gram.output_energy(&[0], &[1.0, 2.0]),
-            vec![4.0, 8.0, 8.0, 16.0]
-        );
     }
 
     /// **Unmatched rows are refused.**

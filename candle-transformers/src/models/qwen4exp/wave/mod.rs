@@ -9,7 +9,6 @@
 //! - `recurrent`: the GDN state's claim, fork, park and snapshot.
 //! - `positional`: the QSA index's cuts, seals and injected pages.
 //! - `qsa_wave`: the selection's budget, strata, pins and hit counters.
-//! - `reading`: the reading adapter's install and each sequence's class table.
 //! - `experts`: the routed experts of each MoE layer.
 //! - `pricing`: the pricing of the buffers a wave carves.
 //! - `session`, `speculative`, `step`: the session, speculative and step-level operations.
@@ -100,7 +99,6 @@ use crate::models::qsa_selection::QsaSelection;
 use crate::models::quantized_matmul::QMatMul;
 use crate::models::qwen35::quantized_weights::SHARED_GATE_TILE;
 use crate::models::qwen35::spec::split_block_rows;
-use crate::models::reading_adapter::{ClassTables, OffsetsBuffer, OffsetsHost, WaveAdapter};
 use crate::models::residency_rows::residency_decode_rows;
 use crate::models::residual_rows::{CreepResidual, ResidualArena, ResidualIn};
 use crate::models::rope_schedule::{FactoredRope, RopeRungs, RopeSchedule, RungSelect};
@@ -279,13 +277,6 @@ pub struct Qwen4ExpBatched {
     /// The hit kernel's span table as last uploaded, reused by every sampled
     /// layer of a wave ([`HitTable`]).
     hit_table: Mutex<HitTable>,
-    /// The class offsets (`docs/kv_placed_unmask_theory.md` §4): zero until
-    /// fitted offsets are loaded, and then the class bias every wave and draft
-    /// walk applies to the placed sections it reads.
-    pub(super) reading_offsets: Arc<OffsetsBuffer>,
-    /// Each sequence's class table, as its placement declared it — copied to
-    /// a view at its carve and dropped with the sequence.
-    pub(super) reading_tables: ClassTables,
 }
 
 /// What a step's sequences carried when it opened: everything outside the K/V
@@ -314,7 +305,6 @@ mod positional;
 #[cfg(test)]
 mod pricing;
 mod qsa_wave;
-mod reading;
 mod recurrent;
 #[cfg(test)]
 mod session;

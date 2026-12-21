@@ -69,9 +69,6 @@ impl Qwen4ExpBatched {
         // The indexer rotates with the attention's own rungs at the same rotary
         // width, as the reference does.
         let index_rope = FactoredRope::over(&rope, &model.device)?;
-        // The class offsets, a fixed buffer of the load: zero, and bound to no
-        // launch, until fitted offsets are loaded into it.
-        let reading_offsets = Self::offsets_buffer(&model.cfg, &model.device)?;
         // The card's total VRAM picks its place between the swept cards, read
         // once: a context bind per step would cost the decode loop.
         let (_, total) = model.device.mem_get_info()?;
@@ -103,8 +100,6 @@ impl Qwen4ExpBatched {
             hit_kv: Vec::new(),
             hits: RwLock::new(HashMap::new()),
             hit_table: Mutex::new(None),
-            reading_offsets,
-            reading_tables: ClassTables::default(),
         };
         built.hit_kv = built.sampled_kv(&HitPercentiles::standard());
         Ok(built)

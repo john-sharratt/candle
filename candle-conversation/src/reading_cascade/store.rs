@@ -7,10 +7,9 @@
 //! The layout, little-endian throughout:
 //!
 //! ```text
-//! "CASMAP1\0"
+//! "CASMAP2\0"
 //! u32 rank, u32 n, u64 × n         depth bounds
-//! u8 reach (0 two, 1 decayed), f32 its decay
-//! u8 gap, u8 intra (0 none, 1 some), f32 its decay, u8 aux, u8 own corrected
+//! f32 decay, f32 intra
 //! f64 ridge, u32 head dim, u32 n, u32 × n   the flat dims
 //! u32 heads, u32 context width, per head:
 //!   f64 × width                    the mean context
@@ -21,9 +20,9 @@
 
 use half::f16;
 
-use super::cascade::{CascadeBasis, CascadeConfig, CascadeMap, Reach};
+use super::cascade::{CascadeBasis, CascadeConfig, CascadeMap};
 
-const MAGIC: &[u8; 8] = b"CASMAP1\0";
+const MAGIC: &[u8; 8] = b"CASMAP2\0";
 
 fn u32_le(out: &mut Vec<u8>, x: usize) {
     out.extend_from_slice(&(x as u32).to_le_bytes());
@@ -39,17 +38,8 @@ pub fn encode_map(map: &CascadeMap) -> Vec<u8> {
     for &b in &cfg.bounds {
         out.extend_from_slice(&(b as u64).to_le_bytes());
     }
-    let (tag, decay) = match cfg.reach {
-        Reach::Two => (0u8, 0.0f32),
-        Reach::Decayed(g) => (1, g),
-    };
-    out.push(tag);
-    out.extend_from_slice(&decay.to_le_bytes());
-    out.push(u8::from(cfg.gap));
-    out.push(u8::from(cfg.intra.is_some()));
-    out.extend_from_slice(&cfg.intra.unwrap_or(0.0).to_le_bytes());
-    out.push(u8::from(cfg.aux));
-    out.push(u8::from(cfg.own_corrected));
+    out.extend_from_slice(&cfg.decay.to_le_bytes());
+    out.extend_from_slice(&cfg.intra.to_le_bytes());
     out.extend_from_slice(&map.lambda.to_le_bytes());
     u32_le(&mut out, map.d);
     u32_le(&mut out, map.flat.len());
@@ -97,10 +87,6 @@ impl Reader<'_> {
         Ok(s)
     }
 
-    fn u8(&mut self) -> anyhow::Result<u8> {
-        Ok(self.take(1)?[0])
-    }
-
     fn u32(&mut self) -> anyhow::Result<usize> {
         Ok(u32::from_le_bytes(self.take(4)?.try_into()?) as usize)
     }
@@ -143,18 +129,8 @@ pub fn decode_map(bytes: &[u8]) -> anyhow::Result<CascadeMap> {
     let rank = r.u32()?;
     let n = r.u32()?;
     let bounds = (0..n).map(|_| r.u64()).collect::<anyhow::Result<_>>()?;
-    let reach = match (r.u8()?, r.f32()?) {
-        (0, _) => Reach::Two,
-        (1, g) => Reach::Decayed(g),
-        (t, _) => anyhow::bail!("a reach of tag {t}"),
-    };
-    let gap = r.u8()? != 0;
-    let intra = match (r.u8()?, r.f32()?) {
-        (0, _) => None,
-        (_, g) => Some(g),
-    };
-    let aux = r.u8()? != 0;
-    let own_corrected = r.u8()? != 0;
+    let decay = r.f32()?;
+    let intra = r.f32()?;
     let lambda = f64::from_le_bytes(r.take(8)?.try_into()?);
     let d = r.u32()?;
     let n = r.u32()?;
@@ -186,11 +162,8 @@ pub fn decode_map(bytes: &[u8]) -> anyhow::Result<CascadeMap> {
         cfg: CascadeConfig {
             rank,
             bounds,
-            reach,
-            gap,
+            decay,
             intra,
-            aux,
-            own_corrected,
         },
         basis: CascadeBasis { rank, mean, dirs },
         d,
@@ -209,11 +182,8 @@ mod tests {
             cfg: CascadeConfig {
                 rank: 1,
                 bounds: vec![2],
-                reach: Reach::Decayed(0.5),
-                gap: false,
-                intra: Some(0.25),
-                aux: true,
-                own_corrected: false,
+                decay: 0.5,
+                intra: 0.25,
             },
             basis: CascadeBasis {
                 rank: 1,
@@ -230,12 +200,11 @@ mod tests {
     #[test]
     fn the_encoding_is_the_documented_bytes() {
         let bytes = encode_map(&map());
-        let mut want: Vec<u8> = b"CASMAP1\0".to_vec();
+        let mut want: Vec<u8> = b"CASMAP2\0".to_vec();
         want.extend([1, 0, 0, 0, 1, 0, 0, 0]);
         want.extend([2, 0, 0, 0, 0, 0, 0, 0]);
-        // Decayed, 0.5; no gap; intra 0.25; aux; not a second stage.
-        want.extend([1, 0x00, 0x00, 0x00, 0x3f]);
-        want.extend([0, 1, 0x00, 0x00, 0x80, 0x3e, 1, 0]);
+        // Decay 0.5, intra 0.25, as f32.
+        want.extend([0x00, 0x00, 0x00, 0x3f, 0x00, 0x00, 0x80, 0x3e]);
         // Ridge 0.5 as f64; head dim 1; one flat dim, 0.
         want.extend([0, 0, 0, 0, 0, 0, 0xe0, 0x3f]);
         want.extend([1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);

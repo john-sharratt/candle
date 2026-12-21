@@ -1,7 +1,7 @@
-//! The two dense solves the reading adapter's fit needs, on matrices of one
-//! head's width (256 for Qwen4-35B): a Cholesky solve of the ridge system and a
-//! symmetric eigendecomposition for the reduced rank. Row-major `f64`, on the
-//! host — at this size neither is worth a device round trip.
+//! The two dense solves the cascade's fit needs: a Cholesky solve of each
+//! ridge system and a symmetric eigendecomposition of the sections' Gram for
+//! the context basis. Row-major `f64`, on the host — at these sizes neither is
+//! worth a device round trip.
 
 /// The lower Cholesky factor `L` of the symmetric positive-definite `a`
 /// (`d × d`), `a = L·Lᵀ`. Refused when `a` is not positive definite.

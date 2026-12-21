@@ -1,7 +1,6 @@
-//! zend's projection for the reading adapter (`docs/kv_reading_adapter.md`
-//! §5.1): the sealed side of a sealed-fresh run is production's knowledge
-//! base placed under a reader text, and its fresh side is the reading
-//! adapter's ([`ReadingPair`]). What a run draws from is every recorded file
+//! The reading calibration's draws (`docs/kv_placed_unmask.md` §12.2): a
+//! sealed turn of production's knowledge base placed under a reader text.
+//! What a calibration draws from is every recorded file
 //! ([`ZendSession::recorded_files`]): a file is recorded once it is read,
 //! whether or not it has been calibrated. A process that runs no ingest pass
 //! places a recorded file once it has restored it
@@ -13,12 +12,9 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use candle_conversation::files::{FileRecord, FileUnit};
-use candle_conversation::reading_adapter::runoff::CascadeMap;
-use candle_conversation::reading_adapter::{Draw, OffsetsHost, ReadingPair};
+use candle_conversation::reading_cascade::{CascadeMap, Draw};
 
-use super::sealed_fresh::{
-    seed_paths, Layout, Recurrent, Reseal, SealedFreshReq, SealedHalf, Source,
-};
+use super::sealed_fresh::{seed_paths, Layout, Recurrent, Reseal, SealedFreshReq, Source};
 use super::ZendSession;
 use crate::code_read::boot_restore::restore_recorded;
 use crate::files::records;
@@ -83,7 +79,7 @@ pub fn needles(files: &[RecordedFile]) -> Vec<usize> {
         .collect()
 }
 
-/// One draw over `files[needle]` (`docs/kv_reading_adapter.md` §5.1): the
+/// One draw over `files[needle]`: the
 /// needle read under a reader text, the seed's files ahead of it, other files
 /// in a drawn order beside it up to a drawn token count of at most
 /// `max_after_tokens`, the needle first or last, under a drawn tools mode;
@@ -156,32 +152,6 @@ impl ZendSession {
             .install_reading_cascade(cascade.map(Arc::new))?;
         Ok(())
     }
-
-    /// Load `offsets` into the model's class offsets, or with `None` remove
-    /// them (`docs/kv_placed_unmask_theory.md` §4).
-    pub fn install_reading_offsets(&self, offsets: Option<OffsetsHost>) -> anyhow::Result<()> {
-        let state = self
-            .inference
-            .load_full()
-            .context("the model is not loaded")?;
-        state.engine.install_reading_offsets(offsets)?;
-        Ok(())
-    }
-
-    /// The reading pair of `req`, its placed files restored first: what one
-    /// draw adds to a fit.
-    pub fn draw_pair<T>(
-        &self,
-        req: &SealedFreshReq,
-        f: impl FnOnce(&ReadingPair<'_>) -> anyhow::Result<T>,
-    ) -> anyhow::Result<T> {
-        let mut placed = req.after.clone();
-        placed.extend(req.file.iter().cloned());
-        self.restore_recorded_files(&placed)?;
-        let half = self.sealed_half(req)?;
-        let pair = half.reading_pair()?;
-        f(&pair)
-    }
 }
 
 impl ZendSession {
@@ -242,19 +212,6 @@ impl ZendSession {
             }
         }
         Some(paths)
-    }
-}
-
-impl SealedHalf {
-    /// The reading adapter's pair over this sealed side: the same prompt
-    /// prefilled fresh, its placed sections matched against this slot.
-    pub fn reading_pair(&self) -> anyhow::Result<ReadingPair<'_>> {
-        ReadingPair::new(
-            &self.state.engine,
-            &self.dump,
-            &self.layout,
-            &self.user_half,
-        )
     }
 }
 

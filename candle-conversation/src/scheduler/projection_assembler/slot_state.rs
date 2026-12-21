@@ -10,8 +10,6 @@
 
 use std::sync::Arc;
 
-use candle_transformers::models::prefill_utils::slice_byte;
-
 use super::super::experience_pending::PendingExperience;
 use super::super::reasoning_widen::Widening;
 use super::*;
@@ -484,66 +482,6 @@ pub(super) fn pin_ranges_of(
         }
     }
     out
-}
-
-/// The class table of a slot `placed` describes, for the reading adapter
-/// (`docs/kv_reading_adapter.md` §3.3, §3.4): a byte per chunk, 0 for a chunk
-/// read base, else its section's `slice_byte`.
-///
-/// The first section placed is read base — it was sealed behind exactly what
-/// it is read behind — and every later one is corrected, its ordinal its place
-/// among the corrected sections, as the fit counts them
-/// (`reading_adapter::pair::corrected`); turns, glue and holes are live. A
-/// section that placed nothing takes no ordinal. Section pieces pair with the
-/// section segments in order, as for [`pin_ranges_of`], and a disagreement
-/// declares nothing corrected.
-pub(super) fn class_bytes_of(
-    segments: &[ProjectionSegment],
-    pieces: &[AssembledPiece],
-    placed: &[PlacedPiece],
-) -> Vec<u8> {
-    let members: Vec<bool> = segments
-        .iter()
-        .filter_map(|s| match s {
-            ProjectionSegment::Sealed(SealedKind::Section(r)) => Some(r.member),
-            _ => None,
-        })
-        .collect();
-    let section_pieces = pieces
-        .iter()
-        .filter(|p| matches!(p, AssembledPiece::Section(_)))
-        .count();
-    if members.len() != section_pieces {
-        tracing::warn!(
-            segments = members.len(),
-            pieces = section_pieces,
-            "section segments and pieces disagree: no section read corrected this projection"
-        );
-        return Vec::new();
-    }
-    let chunks = placed.last().map_or(0, |p| p.blocks_after);
-    let mut bytes = vec![0u8; chunks];
-    let mut members = members.into_iter();
-    let mut placed_sections = 0usize;
-    for (j, piece) in pieces.iter().enumerate() {
-        if !matches!(piece, AssembledPiece::Section(_)) {
-            continue;
-        }
-        let Some(member) = members.next() else { break };
-        let Some(p) = placed.get(j) else { break };
-        if p.tokens == 0 {
-            continue;
-        }
-        placed_sections += 1;
-        let Some(ordinal) = placed_sections.checked_sub(2) else {
-            continue;
-        };
-        let first = p.blocks_after - p.blocks;
-        for (c, byte) in bytes[first..p.blocks_after].iter_mut().enumerate() {
-            *byte = slice_byte(ordinal, member, c == 0);
-        }
-    }
-    bytes
 }
 
 impl SlotState {

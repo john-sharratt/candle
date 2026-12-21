@@ -55,7 +55,6 @@ mod tests {
             v_hi_error_threshold_factor: 1.0,
             v_low_error_threshold_factor: 1.0,
             provenance_capture_layers: capture_layers,
-            reading_adapter_layers: 0,
             capture_first: first,
             capture_step: step,
             rotary_pairs: 32,

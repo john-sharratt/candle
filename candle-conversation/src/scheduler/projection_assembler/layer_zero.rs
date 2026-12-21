@@ -27,8 +27,8 @@ use candle_nn::kv_cache::{ChunkValues, KvSide};
 
 use super::layer_zero_writes::{corrected_writes, row_chunks, rows_per_head, SlotChunk};
 use super::*;
-use crate::reading_adapter::offset::flat_dims;
-use crate::reading_adapter::runoff::{CascadeMap, DrawRows, PlacedRows, SectionAux};
+use crate::reading_cascade::placed::flat_dims;
+use crate::reading_cascade::{CascadeMap, DrawRows, PlacedRows, SectionAux};
 
 /// What the correction did to a slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,14 +242,8 @@ pub(super) fn correct_layer_zero(
     }
     let began = Instant::now();
     let (k0, chunks) = slot_rows(ctx, 0, KvSide::K, rows)?;
-    let aux_rows = if map.config().aux {
-        Some((
-            slot_rows(ctx, 0, KvSide::V, rows)?.0,
-            slot_rows(ctx, 1, KvSide::K, rows)?.0,
-        ))
-    } else {
-        None
-    };
+    let v0 = slot_rows(ctx, 0, KvSide::V, rows)?.0;
+    let k1 = slot_rows(ctx, 1, KvSide::K, rows)?.0;
     let read_ms = began.elapsed().as_millis() as u64;
     let began = Instant::now();
     let section_of = |heads: &[Vec<f32>], (a, b): (usize, usize)| -> Vec<Vec<f32>> {
@@ -275,17 +269,15 @@ pub(super) fn correct_layer_zero(
     let flat = flat_dims(props.rotary_pairs, d);
     let draw = DrawRows::new(n_kv_head, d, flat, tokens, placed_rows, &held)
         .map_err(|e| ConversationError::Channel(format!("layer zero: {e:#}")))?;
-    let aux: Option<Vec<SectionAux>> = aux_rows.map(|(v0, k1)| {
-        spans[1..]
-            .iter()
-            .map(|&span| SectionAux {
-                v0: section_of(&v0, span),
-                k1: section_of(&k1, span),
-            })
-            .collect()
-    });
+    let aux: Vec<SectionAux> = spans[1..]
+        .iter()
+        .map(|&span| SectionAux {
+            v0: section_of(&v0, span),
+            k1: section_of(&k1, span),
+        })
+        .collect();
     let corrected = map
-        .predict(&draw, aux.as_deref(), None, ctx.model.device())
+        .predict(&draw, &aux, ctx.model.device())
         .map_err(|e| ConversationError::Channel(format!("layer zero: the cascade: {e:#}")))?;
     let mut prompt_k = k0;
     for (&(a, b), section) in spans[1..].iter().zip(&corrected) {

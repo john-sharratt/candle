@@ -1,15 +1,14 @@
-//! One draw's first-KV-layer K, as the run-off compares it: each corrected
+//! One draw's first-KV-layer K as the cascade reads it: each corrected
 //! section's stored rows — as its residence holds them, what every slot that
 //! places it is given — beside the reference rows a pass over the whole
-//! prompt writes ([`DrawRows::rebase`]; the fresh slot's until then), with
-//! where the section starts in the prompt's tokens and the stored context a
-//! learned map may read.
+//! prompt writes ([`DrawRows::rebase`]), with where the section starts in the
+//! prompt's tokens and the stored tail of the section placed before it.
 
-/// Rows of a placed section's end whose mean is the context the next
-/// section's learned map reads.
-pub const TAIL_ROWS: usize = 64;
+/// Rows of a placed section's end whose mean the next section's context
+/// opens with.
+const TAIL_ROWS: usize = 64;
 
-/// A placed section of the prompt, as the run-off is handed it.
+/// A placed section of the prompt.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedRows {
     /// Its first token's index in the prompt's tokens.
@@ -30,13 +29,11 @@ pub struct SectionRows {
     /// Per head, `rows × d`: as stored.
     pub stored: Vec<Vec<f32>>,
     /// Per head, `rows × d`: the reference — as the prompt's whole pass writes
-    /// them once rebased, as the fresh slot holds them before.
+    /// them once rebased, the rows a draw was built with before.
     pub fresh: Vec<Vec<f32>>,
     /// Per head: the mean of the last [`TAIL_ROWS`] stored rows of the placed
     /// section before this one.
     pub prev_tail: Vec<Vec<f32>>,
-    /// Per head: the mean of this section's own stored rows.
-    pub own: Vec<Vec<f32>>,
 }
 
 /// A draw's corrected sections, in prompt order.
@@ -67,9 +64,9 @@ pub fn tail_mean(rows: &[f32], d: usize, tail: usize) -> Vec<f32> {
 }
 
 impl DrawRows {
-    /// The run-off's rows of a draw: `placed` every placed section in prompt
-    /// order, `fresh` the corrected ones' fresh rows per head, concatenated
-    /// in the same order.
+    /// A draw's rows: `placed` every placed section in prompt order, `fresh`
+    /// the corrected ones' reference rows per head, concatenated in the same
+    /// order.
     pub fn new(
         n_kv_head: usize,
         head_dim: usize,
@@ -100,8 +97,7 @@ impl DrawRows {
                 .checked_sub(1)
                 .map(|j| &placed[j])
                 .ok_or_else(|| anyhow::anyhow!("a corrected section opens the prompt"))?;
-            let take = |rows: &[f32], from: usize| rows[from * d..(from + p.rows) * d].to_vec();
-            let stored: Vec<Vec<f32>> = p.stored.iter().map(|h| take(h, 0)).collect();
+            let stored: Vec<Vec<f32>> = p.stored.iter().map(|h| h[..p.rows * d].to_vec()).collect();
             let fresh_rows: Vec<Vec<f32>> = fresh
                 .iter()
                 .map(|h| {
@@ -119,7 +115,6 @@ impl DrawRows {
                     .iter()
                     .map(|h| tail_mean(&h[..prev.rows * d], d, TAIL_ROWS))
                     .collect(),
-                own: stored.iter().map(|h| tail_mean(h, d, usize::MAX)).collect(),
                 stored,
                 fresh: fresh_rows,
             });
@@ -138,10 +133,9 @@ impl DrawRows {
         })
     }
 
-    /// Take `reference` (per section, per head `[row·d]`) as the rows every
-    /// arm is scored against and the learned map is fitted to, in place of
-    /// the ones held: those, per section, per head.
-    pub fn rebase(&mut self, reference: Vec<Vec<Vec<f32>>>) -> anyhow::Result<Vec<Vec<Vec<f32>>>> {
+    /// Take `reference` (per section, per head `[row·d]`) as the rows the
+    /// cascade is fitted to, in place of the ones held.
+    pub fn rebase(&mut self, reference: Vec<Vec<Vec<f32>>>) -> anyhow::Result<()> {
         anyhow::ensure!(
             reference.len() == self.sections.len()
                 && reference.iter().zip(&self.sections).all(|(r, s)| {
@@ -149,64 +143,10 @@ impl DrawRows {
                 }),
             "a reference that does not cover the draw's corrected rows"
         );
-        Ok(self
-            .sections
-            .iter_mut()
-            .zip(reference)
-            .map(|(s, r)| std::mem::replace(&mut s.fresh, r))
-            .collect())
-    }
-
-    /// Corrected rows over every section.
-    pub fn rows(&self) -> usize {
-        self.sections.iter().map(|s| s.rows).sum()
-    }
-
-    /// Rows per head over every corrected section, concatenated in order
-    /// (`[row·d]`), cut into the sections: per section, per head.
-    pub fn split(&self, rows: &[Vec<f32>]) -> anyhow::Result<Vec<Vec<Vec<f32>>>> {
-        let d = self.head_dim;
-        anyhow::ensure!(
-            rows.len() == self.n_kv_head && rows.iter().all(|h| h.len() == self.rows() * d),
-            "rows of {} heads do not cover {} corrected rows",
-            rows.len(),
-            self.rows()
-        );
-        let mut at = 0;
-        Ok(self
-            .sections
-            .iter()
-            .map(|s| {
-                let out = rows
-                    .iter()
-                    .map(|h| h[at * d..(at + s.rows) * d].to_vec())
-                    .collect();
-                at += s.rows;
-                out
-            })
-            .collect())
-    }
-}
-
-/// How far `a` is from `b` in the dims `flat` marks, over every section and
-/// head (per section, per head `[row·d]`): `√(Σ|a − b|² / Σ|b|²)`.
-pub fn relative_gap(a: &[Vec<Vec<f32>>], b: &[Vec<Vec<f32>>], flat: &[bool], d: usize) -> f64 {
-    let (mut gap, mut norm) = (0.0f64, 0.0f64);
-    for (sa, sb) in a.iter().zip(b) {
-        for (ha, hb) in sa.iter().zip(sb) {
-            for (i, (x, y)) in ha.iter().zip(hb).enumerate() {
-                if flat[i % d] {
-                    let (x, y) = (f64::from(*x), f64::from(*y));
-                    gap += (x - y) * (x - y);
-                    norm += y * y;
-                }
-            }
+        for (s, r) in self.sections.iter_mut().zip(reference) {
+            s.fresh = r;
         }
-    }
-    if norm > 0.0 {
-        (gap / norm).sqrt()
-    } else {
-        0.0
+        Ok(())
     }
 }
 
@@ -233,69 +173,48 @@ mod tests {
         }
     }
 
+    fn three() -> DrawRows {
+        DrawRows::new(
+            1,
+            1,
+            vec![true],
+            (0..9).collect(),
+            vec![
+                placed(0, 2, false, 10.0),
+                placed(3, 3, true, 20.0),
+                placed(7, 2, true, 30.0),
+            ],
+            &[vec![1.0, 2.0, 3.0, 4.0, 5.0]],
+        )
+        .unwrap()
+    }
+
     /// **Each corrected section takes its rows, its fresh rows in order, and
     /// the stored tail of the placed section before it**; the first section
     /// is context alone, a stored row past the placed ones is dropped.
     #[test]
     fn each_corrected_section_takes_its_rows_and_context() {
-        let draw = DrawRows::new(
-            1,
-            1,
-            vec![true],
-            (0..9).collect(),
-            vec![
-                placed(0, 2, false, 10.0),
-                placed(3, 3, true, 20.0),
-                placed(7, 2, true, 30.0),
-            ],
-            &[vec![1.0, 2.0, 3.0, 4.0, 5.0]],
-        )
-        .unwrap();
-        assert_eq!(draw.rows(), 5);
+        let draw = three();
         let a = &draw.sections[0];
         assert_eq!((a.start, a.rows), (3, 3));
         assert_eq!(a.stored, vec![vec![20.0, 21.0, 22.0]]);
         assert_eq!(a.fresh, vec![vec![1.0, 2.0, 3.0]]);
         assert_eq!(a.prev_tail, vec![vec![10.5]]);
-        assert_eq!(a.own, vec![vec![21.0]]);
         let b = &draw.sections[1];
         assert_eq!(b.fresh, vec![vec![4.0, 5.0]]);
         assert_eq!(b.prev_tail, vec![vec![21.0]]);
     }
 
-    /// **Concatenated rows are cut into the sections**, and a gap is measured
-    /// in the flat dims alone: a is (3, 0) against b's (0, 4) in dims (rotary,
-    /// flat) → √(16 / 16) = 1; the rotary dim is not counted.
+    /// **A reference rebases the fresh rows**, and one that does not cover
+    /// the corrected rows is refused.
     #[test]
-    fn rows_are_cut_into_sections_and_gaps_measured_flat() {
-        let draw = DrawRows::new(
-            1,
-            1,
-            vec![true],
-            (0..9).collect(),
-            vec![
-                placed(0, 2, false, 10.0),
-                placed(3, 3, true, 20.0),
-                placed(7, 2, true, 30.0),
-            ],
-            &[vec![1.0, 2.0, 3.0, 4.0, 5.0]],
-        )
-        .unwrap();
-        let cut = draw.split(&[vec![1.0, 2.0, 3.0, 4.0, 5.0]]).unwrap();
-        assert_eq!(cut, vec![vec![vec![1.0, 2.0, 3.0]], vec![vec![4.0, 5.0]]]);
-        assert!(draw.split(&[vec![1.0; 4]]).is_err());
-        // A reference rebases the fresh rows and hands the old ones back.
-        let mut draw = draw;
-        let old = draw
-            .rebase(vec![vec![vec![7.0, 8.0, 9.0]], vec![vec![6.0, 5.0]]])
+    fn a_reference_rebases_the_fresh_rows() {
+        let mut draw = three();
+        draw.rebase(vec![vec![vec![7.0, 8.0, 9.0]], vec![vec![6.0, 5.0]]])
             .unwrap();
-        assert_eq!(old, cut);
+        assert_eq!(draw.sections[0].fresh, vec![vec![7.0, 8.0, 9.0]]);
         assert_eq!(draw.sections[1].fresh, vec![vec![6.0, 5.0]]);
         assert!(draw.rebase(vec![vec![vec![0.0]]]).is_err());
-        let a = vec![vec![vec![3.0, 0.0]]];
-        let b = vec![vec![vec![0.0, 4.0]]];
-        assert_eq!(relative_gap(&a, &b, &[false, true], 2), 1.0);
-        assert_eq!(relative_gap(&b, &b, &[false, true], 2), 0.0);
     }
 
     /// **Fresh rows that do not match the corrected rows are refused**, as is

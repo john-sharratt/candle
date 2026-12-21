@@ -79,10 +79,9 @@ pub use chunked::slot_share_bytes;
 pub use chunked::slot_state_stats;
 pub use chunked::span_geometry;
 pub use chunked::wave_plan::{
-    ffn_work_dtype, launch_plan, phase_offsets, reading_adapter_bias_bytes,
-    reading_adapter_prefill_bytes, tier_footprint, BufferShape, Chain, DeltaNetWidths, Encoding,
-    HyperWidths, LayerPhase, ModelGeometry, SharedExpertWidths, WaveBuffer, WavePlan, WaveWidth,
-    BUMP_ALIGNMENT, DELTA_NET_SCAN_CHUNK, READING_ADAPTER_CLASSES, SLOT_HEADER_BYTES,
+    ffn_work_dtype, launch_plan, phase_offsets, tier_footprint, BufferShape, Chain, DeltaNetWidths,
+    Encoding, HyperWidths, LayerPhase, ModelGeometry, SharedExpertWidths, WaveBuffer, WavePlan,
+    WaveWidth, BUMP_ALIGNMENT, DELTA_NET_SCAN_CHUNK, SLOT_HEADER_BYTES,
 };
 #[cfg(feature = "cuda")]
 pub use chunked::{

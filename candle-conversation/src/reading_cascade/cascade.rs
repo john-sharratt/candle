@@ -13,53 +13,31 @@
 //!   [`CASCADE_TAIL`] rows' mean),
 //! - how far that tail was corrected (its mean correction),
 //! - its own first rows as stored, which its seal prefix's state wrote,
-//! - the prefix further back: the corrected tail before that one
-//!   ([`Reach::Two`]), or every earlier section's corrected tail, each a
-//!   factor further back weighted less ([`Reach::Decayed`]),
-//! - with [`CascadeConfig::gap`], the glue tokens between it and the section
-//!   before, as `ln(1 + n)`,
-//! - with [`CascadeConfig::own_corrected`], its own first rows as a first
-//!   cascade corrected them — a second stage stacked on the first, fitted on
-//!   the first's corrections of the fitting draws, never on the reference,
-//!   which would hand it the answer —
+//! - the prefix further back: every earlier section's corrected tail, each
+//!   one a section further back weighted by another [`CascadeConfig::decay`],
 //!
 //! compressed to its top [`CascadeConfig::rank`] directions over the fitting
 //! sections ([`CascadeBasis`]). A row's correction in the flat dims is a
 //! ridge-fitted linear map, per head and depth band, of `[row, 1] ⊗ [1,
-//! context directions]` and, beside it, the row's extras: with
-//! [`CascadeConfig::intra`] the decayed mean of the stored rows before it in
-//! its section — the section's own tokens, through which the state gap
-//! travels — and with [`CascadeConfig::aux`] the row's stored V at the first
-//! KV layer and its stored K at the second. Fitted with the reference's rows
-//! in place of the corrected ones; read in prompt order, each section's
-//! context the map's own corrections.
+//! context directions]` and, beside it, the row's extras: the decayed mean
+//! of the stored rows before it in its section ([`CascadeConfig::intra`]) —
+//! the section's own tokens, through which the state gap travels — and the
+//! row's stored V at the first KV layer and its stored K at the second.
+//! Fitted with the reference's rows in place of the corrected ones; read in
+//! prompt order, each section's context the map's own corrections.
 
 use candle::{Device, Tensor};
 use rayon::prelude::*;
 
 use super::collect::SectionAux;
-use super::depth::MAP_BOUNDS;
 use super::draw_rows::{tail_mean, DrawRows};
-use crate::reading_adapter::linalg::symmetric_eigen;
-use crate::reading_adapter::normal_eq::Gram;
+use super::gram::Gram;
+use super::linalg::symmetric_eigen;
 
 /// Rows of a section's end, and of its start, a context vector averages.
-pub const CASCADE_TAIL: usize = 64;
+const CASCADE_TAIL: usize = 64;
 
-/// Context directions the first cascade multiplies a row by.
-pub const CASCADE_RANK: usize = 8;
-
-/// How far back a section's context reads the prefix.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Reach {
-    /// The corrected tail of the section before the previous one.
-    Two,
-    /// Every earlier section's corrected tail, the one `k` sections further
-    /// back weighted by `γᵏ`, normalised.
-    Decayed(f32),
-}
-
-/// Which inputs a cascaded map reads, and at what resolution.
+/// The resolution a cascaded map reads its inputs at.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CascadeConfig {
     /// Context directions.
@@ -67,35 +45,15 @@ pub struct CascadeConfig {
     /// Upper bounds of the depth bands it keeps a map per; the last band is
     /// every row past the last bound.
     pub bounds: Vec<usize>,
-    pub reach: Reach,
-    /// The glue tokens between a section and the one before, in its context.
-    pub gap: bool,
-    /// The decayed mean of the stored rows before a row in its section, at
-    /// this decay, among the row's extras.
-    pub intra: Option<f32>,
-    /// The row's stored V at the first KV layer and K at the second among its
-    /// extras.
-    pub aux: bool,
-    /// Each section's own first rows, as a first stage corrected them, in its
-    /// context: the map is a second stage, handed the first's rows.
-    pub own_corrected: bool,
+    /// The weight of the corrected tail `k` sections further back in a
+    /// section's context, `decayᵏ`, the weights normalised.
+    pub decay: f32,
+    /// The decay of the running mean of the stored rows before a row in its
+    /// section.
+    pub intra: f32,
 }
 
 impl CascadeConfig {
-    /// The first cascade: rank 8, the learned matmul's five bands, the two
-    /// sections before, one stage, no extras.
-    pub fn v1() -> Self {
-        Self {
-            rank: CASCADE_RANK,
-            bounds: MAP_BOUNDS.to_vec(),
-            reach: Reach::Two,
-            gap: false,
-            intra: None,
-            aux: false,
-            own_corrected: false,
-        }
-    }
-
     fn bands(&self) -> usize {
         self.bounds.len() + 1
     }
@@ -107,9 +65,10 @@ impl CascadeConfig {
             .unwrap_or(self.bounds.len())
     }
 
-    /// The row's extras' width, of a head of `d`.
+    /// The row's extras' width, of a head of `d`: its running mean, its V
+    /// and its next layer's K.
     fn extra(&self, d: usize) -> usize {
-        self.intra.map_or(0, |_| d) + if self.aux { 2 * d } else { 0 }
+        3 * d
     }
 
     /// A row's feature width, of a head of `d`.
@@ -124,15 +83,17 @@ fn head_mean(rows: &[f32], d: usize, n: usize) -> Vec<f32> {
     tail_mean(&rows[..take * d], d, usize::MAX)
 }
 
-/// Rows a context reads for a corrected section: per section, per head
-/// `[row·d]`.
+/// Every corrected section's rows of a draw, as a cascade corrected them:
+/// per section, per head `[row·d]`.
+pub type CorrectedRows = Vec<Vec<Vec<f32>>>;
+
+/// The rows a section's context reads as the earlier sections' corrected
+/// ones.
 #[derive(Debug, Clone, Copy)]
-pub enum Source<'a> {
-    /// The draw's reference rows.
+enum Source<'a> {
+    /// The draw's reference rows: what a fit reads.
     Reference(&'a DrawRows),
-    /// The draw's stored rows.
-    Stored(&'a DrawRows),
-    /// Rows given, per section, per head.
+    /// The cascade's own corrections so far: what a prediction reads.
     Rows(&'a [Vec<Vec<f32>>]),
 }
 
@@ -141,41 +102,30 @@ impl<'a> Source<'a> {
     fn get(self, i: usize, h: usize) -> &'a [f32] {
         match self {
             Source::Reference(d) => &d.sections[i].fresh[h],
-            Source::Stored(d) => &d.sections[i].stored[h],
             Source::Rows(r) => &r[i][h],
         }
     }
 }
 
-/// Where a section's context reads corrected rows: `rows` the earlier
-/// sections' rows it takes as corrected, `own` the rows whose first ones are
-/// its own corrected start.
-#[derive(Debug, Clone, Copy)]
-pub struct Corrected<'r, 'o> {
-    pub rows: Source<'r>,
-    pub own: Source<'o>,
-}
-
-/// Section `i`'s context for head `h` under `cfg`. The first corrected
-/// section's predecessor is the prompt's first placed section, read as
-/// stored — it was sealed behind what it is read behind — and corrected by
-/// nothing.
+/// Section `i`'s context for head `h` under `cfg`, the earlier sections'
+/// corrected rows read from `rows`. The first corrected section's
+/// predecessor is the prompt's first placed section, read as stored — it was
+/// sealed behind what it is read behind — and corrected by nothing.
 fn context_of(
     cfg: &CascadeConfig,
     draw: &DrawRows,
     i: usize,
     h: usize,
-    c: Corrected<'_, '_>,
+    rows: Source<'_>,
 ) -> Vec<f32> {
     let d = draw.head_dim;
     let s = &draw.sections[i];
-    let zero = vec![0.0f32; d];
     let own = head_mean(&s.stored[h], d, CASCADE_TAIL);
     let (tail, shift) = if i == 0 {
-        (s.prev_tail[h].clone(), zero.clone())
+        (s.prev_tail[h].clone(), vec![0.0f32; d])
     } else {
         let p = &draw.sections[i - 1];
-        let tail = tail_mean(c.rows.get(i - 1, h), d, CASCADE_TAIL);
+        let tail = tail_mean(rows.get(i - 1, h), d, CASCADE_TAIL);
         let shift = tail
             .iter()
             .zip(tail_mean(&p.stored[h], d, CASCADE_TAIL))
@@ -183,97 +133,41 @@ fn context_of(
             .collect();
         (tail, shift)
     };
-    let back = match cfg.reach {
-        Reach::Two => match i {
-            0 => zero.clone(),
-            1 => draw.sections[0].prev_tail[h].clone(),
-            _ => tail_mean(c.rows.get(i - 2, h), d, CASCADE_TAIL),
-        },
-        Reach::Decayed(g) => {
-            // The first placed section's tail stands `i` sections back.
-            let mut acc = vec![0.0f64; d];
-            let mut weight = 0.0f64;
-            let mut add = |v: &[f32], w: f64| {
-                for (a, x) in acc.iter_mut().zip(v) {
-                    *a += w * f64::from(*x);
-                }
-                weight += w;
-            };
-            add(&draw.sections[0].prev_tail[h], f64::from(g).powi(i as i32));
-            for j in 0..i {
-                let w = f64::from(g).powi((i - 1 - j) as i32);
-                add(&tail_mean(c.rows.get(j, h), d, CASCADE_TAIL), w);
-            }
-            acc.into_iter()
-                .map(|a| (a / weight.max(1e-12)) as f32)
-                .collect()
+    // The first placed section's tail stands `i` sections back.
+    let g = f64::from(cfg.decay);
+    let mut acc = vec![0.0f64; d];
+    let mut weight = 0.0f64;
+    let mut add = |v: &[f32], w: f64| {
+        for (a, x) in acc.iter_mut().zip(v) {
+            *a += w * f64::from(*x);
         }
+        weight += w;
     };
-    let mut v = Vec::with_capacity(5 * d + 1);
+    add(&draw.sections[0].prev_tail[h], g.powi(i as i32));
+    for j in 0..i {
+        add(
+            &tail_mean(rows.get(j, h), d, CASCADE_TAIL),
+            g.powi((i - 1 - j) as i32),
+        );
+    }
+    let mut v = Vec::with_capacity(4 * d);
     v.extend_from_slice(&tail);
     v.extend_from_slice(&shift);
     v.extend_from_slice(&own);
-    v.extend_from_slice(&back);
-    if cfg.gap {
-        let gap = if i == 0 {
-            0
-        } else {
-            let p = &draw.sections[i - 1];
-            s.start.saturating_sub(p.start + p.rows)
-        };
-        v.push((1.0 + gap as f32).ln());
-    }
-    if cfg.own_corrected {
-        v.extend(head_mean(c.own.get(i, h), d, CASCADE_TAIL));
-    }
+    v.extend(acc.into_iter().map(|a| (a / weight.max(1e-12)) as f32));
     v
 }
 
-/// Every corrected section's context vector of a draw under `cfg`, per
-/// section, per head.
-pub fn contexts(cfg: &CascadeConfig, draw: &DrawRows, c: Corrected<'_, '_>) -> Vec<Vec<Vec<f32>>> {
+/// The contexts a fit reads, per section, per head: the reference's rows in
+/// place of the earlier sections' corrected ones.
+pub fn reference_contexts(cfg: &CascadeConfig, draw: &DrawRows) -> Vec<Vec<Vec<f32>>> {
     (0..draw.sections.len())
         .map(|i| {
             (0..draw.n_kv_head)
-                .map(|h| context_of(cfg, draw, i, h, c))
+                .map(|h| context_of(cfg, draw, i, h, Source::Reference(draw)))
                 .collect()
         })
         .collect()
-}
-
-/// A first stage's rows of a draw, per section, per head `[row·d]`: what a
-/// second stage reads as each section's own corrected start.
-pub type StageRows = Vec<Vec<Vec<f32>>>;
-
-/// The first stage's rows a map with [`CascadeConfig::own_corrected`] needs,
-/// or the stored rows, which a map without it never reads.
-fn own_source<'a>(
-    cfg: &CascadeConfig,
-    draw: &'a DrawRows,
-    first: Option<&'a StageRows>,
-) -> anyhow::Result<Source<'a>> {
-    match (cfg.own_corrected, first) {
-        (true, Some(rows)) => Ok(Source::Rows(rows)),
-        (true, None) => anyhow::bail!("a second stage needs its first stage's rows"),
-        (false, _) => Ok(Source::Stored(draw)),
-    }
-}
-
-/// The contexts a fit reads: the reference's rows in place of the earlier
-/// sections' corrected ones, and a second stage's own start from `first`.
-pub fn reference_contexts(
-    cfg: &CascadeConfig,
-    draw: &DrawRows,
-    first: Option<&StageRows>,
-) -> anyhow::Result<Vec<Vec<Vec<f32>>>> {
-    Ok(contexts(
-        cfg,
-        draw,
-        Corrected {
-            rows: Source::Reference(draw),
-            own: own_source(cfg, draw, first)?,
-        },
-    ))
 }
 
 /// Each head's top directions of the context vectors, about their mean.
@@ -385,41 +279,42 @@ fn running_means(rows: &[f32], d: usize, g: f32) -> Vec<f32> {
     out
 }
 
-/// One section's per-row extras for head `h` under `cfg`, per row.
-struct Extras {
-    intra: Option<Vec<f32>>,
-    v0: Option<Vec<f32>>,
-    k1: Option<Vec<f32>>,
+/// One section's per-row extras for head `h`: the running mean of its stored
+/// rows, its V and its next layer's K.
+struct Extras<'a> {
+    intra: Vec<f32>,
+    v0: &'a [f32],
+    k1: &'a [f32],
 }
 
-impl Extras {
+impl<'a> Extras<'a> {
+    /// Section `i`'s extras of `aux`, its stored rows `stored`.
     fn of(
         cfg: &CascadeConfig,
         stored: &[f32],
-        aux: Option<&SectionAux>,
+        aux: &'a [SectionAux],
+        i: usize,
         h: usize,
         d: usize,
     ) -> anyhow::Result<Self> {
-        let pick = |side: fn(&SectionAux) -> &Vec<Vec<f32>>| -> anyhow::Result<Option<Vec<f32>>> {
-            if !cfg.aux {
-                return Ok(None);
-            }
-            let a = aux.ok_or_else(|| anyhow::anyhow!("a map that reads V and K holds none"))?;
-            Ok(Some(side(a)[h].clone()))
-        };
+        let a = aux
+            .get(i)
+            .ok_or_else(|| anyhow::anyhow!("section {i}'s V and next-layer K are not given"))?;
+        let (v0, k1) = (&a.v0[h], &a.k1[h]);
+        anyhow::ensure!(
+            v0.len() == stored.len() && k1.len() == stored.len(),
+            "section {i}'s V and next-layer K do not match its rows"
+        );
         Ok(Self {
-            intra: cfg.intra.map(|g| running_means(stored, d, g)),
-            v0: pick(|a| &a.v0)?,
-            k1: pick(|a| &a.k1)?,
+            intra: running_means(stored, d, cfg.intra),
+            v0,
+            k1,
         })
     }
 
-    fn row(&self, r: usize, d: usize) -> Vec<&[f32]> {
-        [&self.intra, &self.v0, &self.k1]
-            .into_iter()
-            .flatten()
-            .map(|v| &v[r * d..(r + 1) * d])
-            .collect()
+    fn row(&self, r: usize, d: usize) -> [&[f32]; 3] {
+        let at = r * d..(r + 1) * d;
+        [&self.intra[at.clone()], &self.v0[at.clone()], &self.k1[at]]
     }
 }
 
@@ -493,21 +388,18 @@ impl CascadeFit {
 
     /// Sum every `stride`-th row of a draw, each section's context read from
     /// the reference's rows — what the cascade reads once its own corrections
-    /// are right. `aux` is the draw's per-section extras, which a map reading
-    /// them needs; `first` a first stage's rows of the draw, which a second
-    /// stage needs.
+    /// are right. `aux` is the draw's per-section V and next-layer K.
     pub fn add(
         &mut self,
         draw: &DrawRows,
-        aux: Option<&[SectionAux]>,
-        first: Option<&StageRows>,
+        aux: &[SectionAux],
         stride: usize,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(
             draw.n_kv_head == self.n_kv_head && draw.head_dim == self.d,
             "a draw of another shape"
         );
-        let ctx = reference_contexts(&self.cfg, draw, first)?;
+        let ctx = reference_contexts(&self.cfg, draw);
         let (d, bands) = (self.d, self.cfg.bands());
         // A head's rows of every section, per band, summed in one product a
         // band: the sums are the fit's cost, and folding each section's in
@@ -517,7 +409,7 @@ impl CascadeFit {
             let mut y: Vec<Vec<f32>> = vec![Vec::new(); bands];
             for (i, (s, c)) in draw.sections.iter().zip(&ctx).enumerate() {
                 let q = self.basis.project(h, &c[h]);
-                let extras = Extras::of(&self.cfg, &s.stored[h], aux.and_then(|a| a.get(i)), h, d)?;
+                let extras = Extras::of(&self.cfg, &s.stored[h], aux, i, h, d)?;
                 for r in (0..s.rows).step_by(stride.max(1)) {
                     let b = self.cfg.band(r);
                     let stored = &s.stored[h][r * d..(r + 1) * d];
@@ -620,7 +512,7 @@ pub fn choose_cascade_lambda(
 /// `(extra, flat)`.
 struct DeviceWeights {
     bilinear: Tensor,
-    extras: Option<Tensor>,
+    extras: Tensor,
 }
 
 impl CascadeMap {
@@ -633,13 +525,10 @@ impl CascadeMap {
             .iter()
             .map(|w| {
                 let f: Vec<f32> = w.iter().map(|&x| x as f32).collect();
-                let bilinear = Tensor::from_slice(&f[..bil], (d + 1, r1, nf), device)?;
-                let extras = if extra > 0 {
-                    Some(Tensor::from_slice(&f[bil..], (extra, nf), device)?)
-                } else {
-                    None
-                };
-                Ok(DeviceWeights { bilinear, extras })
+                Ok(DeviceWeights {
+                    bilinear: Tensor::from_slice(&f[..bil], (d + 1, r1, nf), device)?,
+                    extras: Tensor::from_slice(&f[bil..], (extra, nf), device)?,
+                })
             })
             .collect()
     }
@@ -653,9 +542,7 @@ impl CascadeMap {
 
     /// Every corrected section of `draw` corrected in prompt order, each read
     /// against the corrections before it: per section, per head `[row·d]`.
-    /// `aux` is the draw's per-section extras, which a map reading them
-    /// needs; `first` a first stage's rows of the draw, which a second stage
-    /// needs.
+    /// `aux` is the draw's per-section V and next-layer K.
     ///
     /// The products run on `device`: per section, head and band, the band's
     /// rows `[row, 1]` times the map's bilinear weights contracted with the
@@ -664,28 +551,17 @@ impl CascadeMap {
     pub fn predict(
         &self,
         draw: &DrawRows,
-        aux: Option<&[SectionAux]>,
-        first: Option<&StageRows>,
+        aux: &[SectionAux],
         device: &Device,
-    ) -> anyhow::Result<StageRows> {
+    ) -> anyhow::Result<CorrectedRows> {
         let (d, r1, bands) = (self.d, self.cfg.rank + 1, self.cfg.bands());
         let extra = self.cfg.extra(d);
         let weights = self.weights_on(device)?;
-        let own = own_source(&self.cfg, draw, first)?;
-        let mut out: StageRows = Vec::with_capacity(draw.sections.len());
+        let mut out: CorrectedRows = Vec::with_capacity(draw.sections.len());
         for (i, s) in draw.sections.iter().enumerate() {
             let mut rows = Vec::with_capacity(draw.n_kv_head);
             for h in 0..draw.n_kv_head {
-                let c = context_of(
-                    &self.cfg,
-                    draw,
-                    i,
-                    h,
-                    Corrected {
-                        rows: Source::Rows(&out),
-                        own,
-                    },
-                );
+                let c = context_of(&self.cfg, draw, i, h, Source::Rows(&out));
                 let q = Tensor::from_vec(self.basis.project(h, &c), (1, r1, 1), device)?;
                 let n = s.rows;
                 let mut x = Vec::with_capacity(n * (d + 1));
@@ -694,19 +570,14 @@ impl CascadeMap {
                     x.push(1.0);
                 }
                 let x = Tensor::from_vec(x, (n, d + 1), device)?;
-                let e = if extra > 0 {
-                    let extras =
-                        Extras::of(&self.cfg, &s.stored[h], aux.and_then(|a| a.get(i)), h, d)?;
-                    let mut e = Vec::with_capacity(n * extra);
-                    for r in 0..n {
-                        for part in extras.row(r, d) {
-                            e.extend_from_slice(part);
-                        }
+                let extras = Extras::of(&self.cfg, &s.stored[h], aux, i, h, d)?;
+                let mut e = Vec::with_capacity(n * extra);
+                for r in 0..n {
+                    for part in extras.row(r, d) {
+                        e.extend_from_slice(part);
                     }
-                    Some(Tensor::from_vec(e, (n, extra), device)?)
-                } else {
-                    None
-                };
+                }
+                let e = Tensor::from_vec(e, (n, extra), device)?;
                 let mut fixed = s.stored[h].clone();
                 for b in 0..bands {
                     let (lo, hi) = self.band_rows(b, n);
@@ -715,10 +586,8 @@ impl CascadeMap {
                     }
                     let w = &weights[h * bands + b];
                     let contracted = w.bilinear.broadcast_mul(&q)?.sum(1)?;
-                    let mut y = x.narrow(0, lo, hi - lo)?.matmul(&contracted)?;
-                    if let (Some(e), Some(we)) = (&e, &w.extras) {
-                        y = (y + e.narrow(0, lo, hi - lo)?.matmul(we)?)?;
-                    }
+                    let y = (x.narrow(0, lo, hi - lo)?.matmul(&contracted)?
+                        + e.narrow(0, lo, hi - lo)?.matmul(&w.extras)?)?;
                     for (t, row) in y.to_vec2::<f32>()?.iter().enumerate() {
                         let at = (lo + t) * d;
                         for (k, &dim) in self.flat.iter().enumerate() {
@@ -737,7 +606,7 @@ impl CascadeMap {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::reading_adapter::runoff::draw_rows::SectionRows;
+    use crate::reading_cascade::draw_rows::SectionRows;
 
     /// **A row's features lay it by the context, then its extras**: (2, 3)
     /// by (1, 5), extra (7) is 2, 10, 3, 15, 1, 5, 7.
@@ -791,7 +660,6 @@ mod tests {
                 stored: vec![stored],
                 fresh: vec![fresh],
                 prev_tail: vec![vec![t0]],
-                own: vec![vec![0.0]],
             });
         }
         DrawRows {
@@ -803,19 +671,37 @@ mod tests {
         }
     }
 
-    /// A cascade of `cfg` fitted over every context direction of `fits`, a
-    /// second stage reading `first`'s rows of each.
-    fn fitted(cfg: CascadeConfig, fits: &[DrawRows], first: Option<&[StageRows]>) -> CascadeMap {
-        let pick = |k: usize| first.map(|f| &f[k]);
+    /// A draw's V and next-layer K: half its stored rows, and one less them.
+    fn aux_of(draw: &DrawRows) -> Vec<SectionAux> {
+        draw.sections
+            .iter()
+            .map(|s| SectionAux {
+                v0: vec![s.stored[0].iter().map(|x| x * 0.5).collect()],
+                k1: vec![s.stored[0].iter().map(|x| 1.0 - x).collect()],
+            })
+            .collect()
+    }
+
+    /// A config of `rank` over three bands.
+    fn config(rank: usize) -> CascadeConfig {
+        CascadeConfig {
+            rank,
+            bounds: vec![3, 9],
+            decay: 0.5,
+            intra: 0.5,
+        }
+    }
+
+    /// A cascade of `cfg` fitted over every context direction of `fits`.
+    fn fitted(cfg: CascadeConfig, fits: &[DrawRows]) -> CascadeMap {
         let vectors: Vec<Vec<Vec<f32>>> = fits
             .iter()
-            .enumerate()
-            .flat_map(|(k, d)| reference_contexts(&cfg, d, pick(k)).unwrap())
+            .flat_map(|d| reference_contexts(&cfg, d))
             .collect();
         let basis = CascadeBasis::fit(&vectors, 1, cfg.rank).unwrap();
         let mut fit = CascadeFit::new(cfg, basis, 1, 1, &[true]);
-        for (k, d) in fits.iter().enumerate() {
-            fit.add(d, None, pick(k), 1).unwrap();
+        for d in fits {
+            fit.add(d, &aux_of(d), 1).unwrap();
         }
         assert_eq!(fit.rows(), 20 * 4 * fits.len() as u64);
         // The synthetic contexts are collinear in places; a ridge above
@@ -826,7 +712,7 @@ mod tests {
     }
 
     /// Every row of `got` within 1e-2 of `draw`'s reference.
-    fn assert_reads(got: &StageRows, draw: &DrawRows) {
+    fn assert_reads(got: &CorrectedRows, draw: &DrawRows) {
         for (g, s) in got.iter().zip(&draw.sections) {
             for (a, b) in g[0].iter().zip(&s.fresh[0]) {
                 assert!((a - b).abs() < 1e-2, "{a} {b}");
@@ -837,9 +723,7 @@ mod tests {
     /// **The cascade reads each section against the corrections before it**:
     /// fitted on reference tails over every context direction, the map
     /// reproduces the reference read in prompt order — each section's context
-    /// the map's own corrections — on a draw it never saw, the prefix read two
-    /// back or decayed; and a second stage stacked on the first, fitted on the
-    /// first's corrections of the fitting draws, reads it as well.
+    /// the map's own corrections — on a draw it never saw.
     #[test]
     fn the_cascade_reads_each_section_against_the_ones_before() {
         // Enough draws that no two context dims move together across them.
@@ -848,70 +732,23 @@ mod tests {
             .map(|&t| draw(t, 4))
             .collect();
         let held = draw(1.3, 3);
-        let two = fitted(
-            CascadeConfig {
-                rank: 4,
-                ..CascadeConfig::v1()
-            },
-            &fits,
-            None,
-        );
-        let cpu = Device::Cpu;
-        assert_reads(&two.predict(&held, None, None, &cpu).unwrap(), &held);
-        let decayed = CascadeConfig {
-            rank: 4,
-            reach: Reach::Decayed(0.5),
-            ..CascadeConfig::v1()
-        };
-        let first = fitted(decayed.clone(), &fits, None);
-        let firsts: Vec<StageRows> = fits
-            .iter()
-            .map(|d| first.predict(d, None, None, &cpu).unwrap())
-            .collect();
-        let second = fitted(
-            CascadeConfig {
-                rank: 5,
-                own_corrected: true,
-                ..decayed
-            },
-            &fits,
-            Some(&firsts),
-        );
-        let held_first = first.predict(&held, None, None, &cpu).unwrap();
-        assert_reads(&held_first, &held);
+        let map = fitted(config(4), &fits);
         assert_reads(
-            &second
-                .predict(&held, None, Some(&held_first), &cpu)
-                .unwrap(),
+            &map.predict(&held, &aux_of(&held), &Device::Cpu).unwrap(),
             &held,
         );
-        // A second stage with no first stage's rows is refused.
-        assert!(second.predict(&held, None, None, &cpu).is_err());
     }
 
     /// **A prediction is the row's features times its band's weights**, the
     /// sections in order, each context read off the predictions before it:
-    /// the device's products against the definition, row by row, for a map
-    /// that reads extras over three bands.
+    /// the device's products against the definition, row by row, over three
+    /// bands.
     #[test]
     fn a_prediction_is_the_features_times_the_weights() {
-        let cfg = CascadeConfig {
-            rank: 2,
-            bounds: vec![3, 9],
-            intra: Some(0.5),
-            aux: true,
-            ..CascadeConfig::v1()
-        };
+        let cfg = config(2);
         let held = draw(0.8, 3);
-        let aux: Vec<SectionAux> = held
-            .sections
-            .iter()
-            .map(|s| SectionAux {
-                v0: vec![s.stored[0].iter().map(|x| x * 0.5).collect()],
-                k1: vec![s.stored[0].iter().map(|x| 1.0 - x).collect()],
-            })
-            .collect();
-        let vectors = reference_contexts(&cfg, &held, None).unwrap();
+        let aux = aux_of(&held);
+        let vectors = reference_contexts(&cfg, &held);
         let basis = CascadeBasis::fit(&vectors, 1, cfg.rank).unwrap();
         let p = cfg.width(1);
         // Weights 0.01·(j + 1) for band 0, then − for band 1, ×2 for band 2.
@@ -930,21 +767,12 @@ mod tests {
             flat: vec![0],
             w: w.clone(),
         };
-        let got = map.predict(&held, Some(&aux), None, &Device::Cpu).unwrap();
-        let mut want: StageRows = Vec::new();
+        let got = map.predict(&held, &aux, &Device::Cpu).unwrap();
+        let mut want: CorrectedRows = Vec::new();
         for (i, s) in held.sections.iter().enumerate() {
-            let c = context_of(
-                &cfg,
-                &held,
-                i,
-                0,
-                Corrected {
-                    rows: Source::Rows(&want),
-                    own: Source::Stored(&held),
-                },
-            );
+            let c = context_of(&cfg, &held, i, 0, Source::Rows(&want));
             let q = basis.project(0, &c);
-            let extras = Extras::of(&cfg, &s.stored[0], Some(&aux[i]), 0, 1).unwrap();
+            let extras = Extras::of(&cfg, &s.stored[0], &aux, i, 0, 1).unwrap();
             let mut fixed = s.stored[0].clone();
             for r in 0..s.rows {
                 let mut z = Vec::new();
@@ -965,29 +793,23 @@ mod tests {
         }
     }
 
-    /// **A map that reads V and K needs them**, and a stride sums every
-    /// `stride`-th row.
+    /// **A map needs every section's V and next-layer K**, and a stride sums
+    /// every `stride`-th row.
     #[test]
-    fn a_map_reading_v_and_k_needs_them_and_a_stride_thins_rows() {
-        let fits = [draw(0.5, 2)];
-        let cfg = CascadeConfig {
-            rank: 1,
-            aux: true,
-            ..CascadeConfig::v1()
-        };
-        let vectors: Vec<Vec<Vec<f32>>> = reference_contexts(&cfg, &fits[0], None).unwrap();
-        let basis = CascadeBasis::fit(&vectors, 1, 1).unwrap();
+    fn a_map_needs_v_and_k_and_a_stride_thins_rows() {
+        let held = draw(0.5, 2);
+        let cfg = config(1);
+        let basis = CascadeBasis::fit(&reference_contexts(&cfg, &held), 1, 1).unwrap();
         let mut fit = CascadeFit::new(cfg, basis, 1, 1, &[true]);
-        assert!(fit.add(&fits[0], None, None, 1).is_err());
-        let aux: Vec<SectionAux> = fits[0]
-            .sections
-            .iter()
-            .map(|s| SectionAux {
-                v0: s.stored.clone(),
-                k1: s.stored.clone(),
-            })
-            .collect();
-        fit.add(&fits[0], Some(&aux), None, 4).unwrap();
+        let aux = aux_of(&held);
+        assert!(fit.add(&held, &aux[..1], 1).is_err());
+        fit.add(&held, &aux, 4).unwrap();
         assert_eq!(fit.rows(), 10);
+        let map = fit.solve(1e-3).unwrap();
+        assert!(map.predict(&held, &aux[..1], &Device::Cpu).is_err());
+        // V shorter than its section's rows is refused.
+        let mut short = aux.clone();
+        short[1].v0[0].pop();
+        assert!(map.predict(&held, &short, &Device::Cpu).is_err());
     }
 }

@@ -233,7 +233,7 @@ use crate::provenance::{
     extract_q_vector_r16, set_active_params, GalleryArena, ProbeBand, ProbeCapture, ProbeRows,
     SigParams, SigRecord, SIG_LAYERS,
 };
-use crate::reading_adapter::runoff::CascadeMap;
+use crate::reading_cascade::CascadeMap;
 use crate::recorded_reply::{RecordedReply, Replay};
 use crate::recurrent_span::TokenSpan;
 use crate::sequence_handle::{BlockCount, BlockRange, SequenceId};

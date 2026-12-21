@@ -1,13 +1,12 @@
-//! A draw's rows read off the engine, and the passes' arms run on it: every
-//! placed section's stored first-KV-layer K from its residence, with its V
-//! there and its K at the next KV layer, the pass of the whole prompt as the
-//! reference, and each window's pass.
+//! A calibration draw's rows read off the engine: every placed section's
+//! stored first-KV-layer K from its residence, with its V there and its K at
+//! the next KV layer, and the pass of the whole prompt's first KV layer as
+//! the reference the cascade is fitted to.
 
 use super::draw_rows::{DrawRows, PlacedRows};
-use super::window::{splice, window_tokens, Window};
+use super::placed::{corrected, flat_dims, placed, section_rows};
+use super::splice::splice;
 use crate::projection::SectionId;
-use crate::reading_adapter::offset::{flat_dims, section_rows};
-use crate::reading_adapter::pair::{corrected, placed};
 use crate::{
     piece_chunks, ChunkValues, ConversationEngine, KvSide, PieceKind, PromptDump, SlotLayout,
 };
@@ -61,10 +60,9 @@ fn stored_side(
         .collect()
 }
 
-/// The run-off's rows of the prompt `dump`, laid out on the sealed slot
-/// `layout`: the placed sections' stored K as their residences hold it, and
-/// the pass of the whole prompt (§10) as the reference every arm is scored
-/// against.
+/// A draw's rows of the prompt `dump`, laid out on the sealed slot `layout`:
+/// the placed sections' stored K as their residences hold it, and the pass of
+/// the whole prompt (`docs/kv_placed_unmask.md` §10) as the reference.
 pub fn sealed_rows(
     engine: &ConversationEngine,
     dump: &PromptDump,
@@ -133,8 +131,8 @@ pub fn sealed_rows(
     })
 }
 
-/// A pass's arm: every corrected section's rows (per section, per head
-/// `[row·d]`), the tokens its passes ran, and the milliseconds they took.
+/// The reference pass: every corrected section's rows (per section, per head
+/// `[row·d]`), the tokens it ran, and the milliseconds it took.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PassArm {
     pub rows: Vec<Vec<Vec<f32>>>,
@@ -147,48 +145,9 @@ fn per_head(chunks: &[ChunkValues], n_kv_head: usize, d: usize) -> anyhow::Resul
     section_rows(chunks, (0, chunks.len()), n_kv_head, d)
 }
 
-/// The limited prefill of window `w`: each corrected section's first rows
-/// recomputed over its window from an empty recurrent state, the rest of it
-/// as stored.
-pub fn window_arm(
-    engine: &ConversationEngine,
-    draw: &DrawRows,
-    w: Window,
-) -> anyhow::Result<PassArm> {
-    let (h, d) = (draw.n_kv_head, draw.head_dim);
-    let spans: Vec<(Vec<u32>, usize)> = draw
-        .sections
-        .iter()
-        .map(|s| window_tokens(&draw.prompt, s.start, s.rows, w))
-        .collect();
-    let tokens = spans.iter().map(|(t, _)| t.len()).sum();
-    let (out, ms) = engine
-        .layer_zero_windows(spans.iter().map(|(t, _)| t.clone()).collect())
-        .map_err(|e| anyhow::anyhow!("window {w}'s passes: {e}"))?;
-    anyhow::ensure!(
-        out.len() == spans.len(),
-        "{} windows ran of {}",
-        out.len(),
-        spans.len()
-    );
-    let rows = draw
-        .sections
-        .iter()
-        .zip(spans.iter().zip(&out))
-        .map(|(s, ((_, lead), chunks))| {
-            let win = per_head(chunks, h, d)?;
-            (0..h)
-                .map(|k| splice(&s.stored[k], &win[k], *lead, &draw.flat, d))
-                .collect::<anyhow::Result<Vec<_>>>()
-        })
-        .collect::<anyhow::Result<_>>()?;
-    Ok(PassArm { rows, tokens, ms })
-}
-
-/// The full pass of §10 run the same way: the prompt up to its last
-/// corrected section's end in one window from its start — the reference the
-/// windows are timed against, and the floor of what a pass's arithmetic
-/// leaves against the fresh slot's.
+/// The pass of `docs/kv_placed_unmask.md` §10: the prompt up to its last
+/// corrected section's end in one window from its start, each section's
+/// flat dims taken from it.
 pub fn full_arm(engine: &ConversationEngine, draw: &DrawRows) -> anyhow::Result<PassArm> {
     let (h, d) = (draw.n_kv_head, draw.head_dim);
     let end = draw.sections.last().map_or(0, |s| s.start + s.rows);

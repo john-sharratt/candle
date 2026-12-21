@@ -1,7 +1,7 @@
 //! The reading cascade's records (`docs/kv_placed_unmask.md` §12): the keyed
 //! object `reading_cascade/<trunk>` the pass writes — `{"b": <base64 of the
 //! cascade's bytes>, "frame", "share", "draws"}`, the bytes
-//! `candle_conversation::reading_adapter::runoff::cascade_store`'s — read by
+//! `candle_conversation::reading_cascade::store`'s — read by
 //! every member, with a digest of its bytes so a member installs a record
 //! once; and `reading_cascade_fit/<trunk>`, the last pass's frame and share,
 //! so a pass is not run again until the frame it was fitted behind changes.
@@ -16,8 +16,8 @@ use base64::Engine;
 use candle_conversation::persistence::content_hash::ContentHash;
 use candle_conversation::persistence::record::CustomObjectPayload;
 use candle_conversation::projection::Conversation;
-use candle_conversation::reading_adapter::runoff::cascade_store::{decode_map, encode_map};
-use candle_conversation::reading_adapter::runoff::CascadeMap;
+use candle_conversation::reading_cascade::store::{decode_map, encode_map};
+use candle_conversation::reading_cascade::CascadeMap;
 use serde_json::{json, Value};
 
 /// Every key the cascade is kept under begins with this.

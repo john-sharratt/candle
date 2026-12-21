@@ -13,9 +13,9 @@
 //! (`ingest_lease::share_reading_cascade`), once the questions' calibration
 //! has drained (`calibrate::reading::phase`) and when no pass has run behind
 //! this frame: [`FIT_DRAWS`] draws and [`HELD_DRAWS`] apart, drawn from the
-//! knowledge base as the run-off draws them (`session::reading_pairs`), each
-//! laid out on production's sealed turn and read off its sealed slot with the
-//! first KV layer's pass as the reference (`runoff::sealed_rows`), summed into
+//! knowledge base (`session::reading_pairs`), each laid out on production's
+//! sealed turn and read off its sealed slot with the first KV layer's pass as
+//! the reference (`reading_cascade::sealed_rows`), summed into
 //! the cascade ([`CascadeTrainer`]) one at a time; its ridge chosen on the
 //! held draws, it is stored and installed. Every pass is recorded with its
 //! frame and share (`calibrate::reading::record`), so it is not run again
@@ -29,9 +29,7 @@ use std::sync::Mutex as HostMutex;
 use anyhow::Context;
 use candle_conversation::members_frame_of;
 use candle_conversation::persistence::content_hash::ContentHash;
-use candle_conversation::reading_adapter::runoff::cascade_train::RIDGES;
-use candle_conversation::reading_adapter::runoff::{sealed_rows, CascadeTrainer, SealedRows};
-use candle_conversation::reading_adapter::Draw;
+use candle_conversation::reading_cascade::{sealed_rows, CascadeTrainer, Draw, SealedRows, RIDGES};
 
 use super::reading_pairs::{draw_request, needles, MAX_AFTER_TOKENS};
 use super::sealed_fresh::SealedFreshReq;
@@ -224,7 +222,7 @@ fn fit(
         "the reading cascade: a pass",
     );
     let _showing = Showing::began(wanted);
-    let mut trainer = CascadeTrainer::new(cascade_config(), 1, None)?;
+    let mut trainer = CascadeTrainer::new(cascade_config(), 1);
     let mut failed = 0usize;
     for (req, what, fitted_on) in &draws {
         if crate::ingest_cancel::cancelled() || state.leaving.is_leaving() {

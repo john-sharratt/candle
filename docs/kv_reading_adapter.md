@@ -9,10 +9,15 @@
 > **The class core is removed from the code (2026-12-21).** Its kernel paths (the run
 > snapshots, the per-class sums and the correction after the attention), its weights
 > buffer, the plan's class-sum scratch, its fit and lab, its substrate object, zend's
-> calibration phase and `decode_ab compare-adapter` are gone. What it shared with the
-> class bias of `docs/kv_placed_unmask.md` §9 stays: the classes (§3.4), each slot's class
-> table and the pairs (§5.1). The sections below record how the adapter was built and what
-> it measured; the files and functions they name for the class core no longer exist.
+> calibration phase and `decode_ab compare-adapter` are gone.
+>
+> **Everything else of it is removed too (2026-12-22)**, with the class bias of
+> `docs/kv_placed_unmask.md` §9: the classes (§3.4), each slot's class table, the pairs
+> (§5.1), the fits, the `motherd/examples/reading_adapter` harness and the kernels' adapter
+> scaffolding. They stand at commit `b9c3fa55e`. The sections below record how the adapter
+> was built and what it measured; the files and functions they name no longer exist. What
+> production reads placed sections through is the reading cascade
+> (`docs/kv_placed_unmask.md` §12).
 
 **Status:** built, revised 2026-12-20 (§9, steps 1–6): the binary
 `motherd/examples/reading_adapter` draws projections from either tenant's substrate,
