@@ -1001,7 +1001,8 @@ writes exists:
   A chunk's position is written by the host into its descriptor entry
   (`gpu_chunks/guard.rs` `rebuild_decode` / `extend_decode`). Each edit of a
   slot's chunk list — the splice of the range, the cut before a re-walk, the
-  inject that re-walks it, the tail split off and put back — marks the
+  inject that re-walks it, the empty writer pushed after a placed piece, the
+  glue gap a hole reserves, the tail split off and put back — marks the
   layer's table stale from the first chunk it changed, and the next sync
   re-serialises from there: every entry before it names the same chunk at the
   same position. Only an edit that moves every chunk (a prepend, a front

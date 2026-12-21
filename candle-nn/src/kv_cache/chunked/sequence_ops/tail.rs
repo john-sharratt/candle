@@ -380,9 +380,12 @@ impl ChunkedKvBacking {
                     slot.note_fill_from(i);
                     patch_writer = true;
                 } else {
-                    // Chunks were freed: the serialized chunk count is wrong
-                    // and only a rebuild can fix it.
-                    slot.invalidate_gpu_chunks();
+                    // Chunks were freed: the truncate marked the slot buffer
+                    // stale from the first of them, and the landing chunk's
+                    // length changed with it, so the mark goes down to it.
+                    // The sync re-serialises from there, the chunks before it
+                    // standing as they were.
+                    slot.mark_gpu_chunks_stale_from(i);
                 }
                 break;
             }
