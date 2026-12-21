@@ -32,6 +32,7 @@ use super::ple::PleWeights;
 #[cfg(feature = "cuda")]
 use super::ple_cache::dequant_rows_on_device;
 use super::ple_cache::{record_bytes_for, PleCacheStats, PleRowCache, PleRowFetch};
+use super::ple_cache_size::ple_cache_bytes;
 use super::ple_warm::PleWarmer;
 use super::qsa::IndexerWeights;
 use super::record_windows;
@@ -304,9 +305,6 @@ impl PleSource for CachedPle {
     }
 }
 
-/// §0.1's figure: the row cache's arena budget.
-const PLE_CACHE_BYTES: usize = 2 << 30;
-
 /// Dequantize one whole tensor to F32.
 fn f32t(gguf: &mut GgufModel, name: &str, device: &Device) -> Result<Tensor> {
     gguf.qtensor(name, device)?.dequantize(device)
@@ -376,6 +374,12 @@ fn tensor_bytes(info: &TensorInfo) -> usize {
 ///   were 5.2 GiB of a 31.5 GiB box held back from the warm tier for weights
 ///   living on the card.
 pub(crate) fn offloaded_bytes(content: &Content) -> Result<u64> {
+    offloaded_bytes_with(content, ple_cache_bytes)
+}
+
+/// [`offloaded_bytes`] with the row cache's arena for a table of a given size
+/// answered by `cache_for`.
+fn offloaded_bytes_with(content: &Content, cache_for: impl Fn(u64) -> u64) -> Result<u64> {
     let table = content
         .tensor_infos
         .get(PLE_TABLE)
@@ -386,7 +390,8 @@ pub(crate) fn offloaded_bytes(content: &Content) -> Result<u64> {
         .filter(|(name, _)| name.as_str() != PLE_TABLE && !name.ends_with("_exps.weight"))
         .map(|(_, info)| tensor_bytes(info) as u64)
         .sum();
-    Ok((tensor_bytes(table) as u64).saturating_sub(PLE_CACHE_BYTES as u64) + device_resident)
+    let table = tensor_bytes(table) as u64;
+    Ok(table.saturating_sub(cache_for(table)) + device_resident)
 }
 
 /// The driver's ground the engine's load needs — [`peak_load_pool_bytes`] over
@@ -687,13 +692,14 @@ pub(crate) fn open_cached_ple(
     let ple_record_bytes = ple_slab.outer_bytes;
     let file = DirectFile::open(&gguf.paths()[ple_slab.split]).map_err(candle::Error::wrap)?;
     let dtype = ple_slab.dtype;
+    let arena = ple_cache_bytes(table_rows * ple_record_bytes as u64) as usize;
     let cache = Arc::new(PleRowCache::new(
         DiskPleFetch {
             file,
             slab: ple_slab,
         },
         ple_record_bytes,
-        PLE_CACHE_BYTES,
+        arena,
     )?);
     Ok(Box::new(CachedPle {
         dtype,
@@ -707,6 +713,9 @@ pub(crate) fn open_cached_ple(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::qwen4exp::ple_cache_size::{
+        ple_cache_bytes_for, PLE_CACHE_MIN, PLE_CACHE_SHARE,
+    };
     use candle::quantized::cuda::REPACK_BAND_BYTES;
     use candle::quantized::gguf_file::VersionedMagic;
     use std::collections::HashMap;
@@ -796,7 +805,8 @@ mod tests {
     #[test]
     fn offloaded_counts_the_device_residents_and_the_table_past_its_cache() {
         // A table bigger than the cache arena: 2 GiB + 68 000 bytes of Q8_0.
-        let table_rows = PLE_CACHE_BYTES / 68 + 1000;
+        let arena = PLE_CACHE_MIN as usize;
+        let table_rows = arena / 68 + 1000;
         let tensor_infos: HashMap<String, TensorInfo> = [
             (TOKEN_EMBD, info(GgmlDType::Q8_0, &[8, 64])),
             ("output.weight", info(GgmlDType::Q8_0, &[16, 64])),
@@ -817,8 +827,14 @@ mod tests {
         };
         let table = (table_rows * 68) as u64;
         assert_eq!(
-            offloaded_bytes(&content).unwrap(),
-            table - PLE_CACHE_BYTES as u64 + (8 + 16) * 68
+            offloaded_bytes_with(&content, |t| ple_cache_bytes_for(16 << 30, t)).unwrap(),
+            table - arena as u64 + (8 + 16) * 68
+        );
+        // A machine whose share is bigger keeps that much more reserved.
+        let share = (186u64 << 30) / PLE_CACHE_SHARE;
+        assert_eq!(
+            offloaded_bytes_with(&content, |t| ple_cache_bytes_for(186 << 30, t)).unwrap(),
+            table.saturating_sub(share) + (8 + 16) * 68
         );
     }
 

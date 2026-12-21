@@ -1162,7 +1162,8 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
 
     /// The PLE row cache's hit/miss/eviction counters (§0.1). The table is
     /// disk-resident and never enters VRAM, so this is the number that says
-    /// whether the 2 GB cache is sized for the traffic in front of it.
+    /// whether the cache (`ple_cache_size`) is sized for the traffic in front
+    /// of it.
     fn row_cache_stats(&self) -> Option<(u64, u64, u64)> {
         self.model
             .ple_table

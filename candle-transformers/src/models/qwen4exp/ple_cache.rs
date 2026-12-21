@@ -8,9 +8,11 @@
 //! an upload whose cheapest form *is* the quantized record — the engine
 //! transfers the gathered records and dequantizes on the card
 //! (`simple/ple_gather_dequant.cu`), so caching wider would be a pessimum on
-//! both axes. Non-pinned deliberately: pinning 2 GB would compete with the
+//! both axes. Non-pinned deliberately: pinning it would compete with the
 //! expert cache's warm tier for the same pool, and the per-token transfer is
-//! ~2.7 KB — pageable is fine (§0.1).
+//! ~2.7 KB — pageable is fine (§0.1). Its size is the machine's
+//! ([`super::ple_cache_size`]): 2 GB at least, a twelfth of host RAM where
+//! that is more.
 //!
 //! Structure: a slot arena of fixed-stride records plus a row-id → slot map,
 //! with CLOCK (second-chance) eviction — an LRU approximation whose metadata

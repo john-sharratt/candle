@@ -69,6 +69,8 @@ pub mod ple;
 #[cfg(feature = "cuda")]
 pub mod ple_bench;
 pub mod ple_cache;
+/// How much host RAM the PLE row cache takes on this machine.
+pub mod ple_cache_size;
 #[cfg(feature = "cuda")]
 pub mod ple_fused;
 /// A prompt's PLE rows read into the row cache before its forward.
