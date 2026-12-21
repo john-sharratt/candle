@@ -891,9 +891,25 @@ restarting pass's further four come from something the exact layer does not have
 1.6–2.7 s a warm reprojection at 62–70K rows and 2.5–14 s a new layout (46 s the first, the
 expert cache cold).
 
+**The pass starting its state over at each section** (built at `5409d56f4`, branch
+`exp-section-reset`: the state restarts at the first row of every placed section after the first
+and is carried within a section across forwards, so each section's K is written as if it opened
+the prompt; the same 16 draws, `D:\reading_adapter\prod_section_reset`): **12 clean reads of 16**
+— 0, 1, 2, 3, 5, 8, 9, 10, 11, 12, 13, 15 — where the exact pass reads 9 and the restarting pass
+13. Draw 1 takes the file and then means to read the journal first, which is borderline. Against
+the exact pass it gains 1, 3, 9 and 10 (10 no longer reads another file's content as the asked
+one's) and loses 4; it misses 4, 6, 7 and 14, all doubting the path, where the restarting pass
+missed 7, 9 and 14. So the restarting pass's further reads are what a section reads when its first
+KV layer's K is its own tokens' alone: the restart at a section's start, not its distance from the
+exact pass, is what reads. The pass costs what the exact pass does (1.0–2.7 s a warm reprojection
+at 30–85K rows, 3–13 s a new layout, 46 s the first).
+
 **What this leaves open.** The cascade does what it was fitted to do — two thirds of the flat
 dims' distance to the pass removed, in production, on held-out draws — and production reads no
 better for it, at the pass's cost. Its target is the wrong one: §10's 13 reads were made by a pass
 *further* from the exact pass than the stored rows, so what reads is not nearness to the exact
-pass in the first KV layer's flat dims. Until a target is found that predicts production's reads,
-the calibration fits a cascade that costs 3.3–3.9 s a projection and buys no read.
+pass in the first KV layer's flat dims. The section restart is a target that reads (12 of 16, the
+restarting pass's 13 within a draw), and one with no prefix in it: a section's first KV layer's K
+from an empty state is a function of the section's own tokens alone, the same wherever it is
+placed. Until the cascade is fitted to a target that predicts production's reads, the calibration
+fits one that costs 3.3–3.9 s a projection and buys no read.
