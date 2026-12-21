@@ -9,6 +9,9 @@
 
 use super::*;
 
+/// A quiesce at least this long logs whose work it waited on.
+const SLOW_QUIESCE_MS: u128 = 50;
+
 /// Pack every GPU KV pool toward the lowest addresses, within `budget`.
 ///
 /// **Takes every backing, because one plan must reach every block table.** Arenas
@@ -234,7 +237,21 @@ impl super::super::backing::ChunkedKvBacking {
         // Refused rather than continued if it fails: nothing has been planned, so
         // this is the cheapest possible place to abandon a pass.
         let quiesce = Instant::now();
-        if let Err(e) = self.device().synchronize() {
+        // The wait split by whose work it was: this thread's stream first, then
+        // everything else the device still had in flight — what a slow quiesce
+        // asks first.
+        let own_stream = cuda.cuda_stream().synchronize().is_ok();
+        let own_ms = quiesce.elapsed().as_secs_f64() * 1e3;
+        let device_sync = self.device().synchronize();
+        if own_stream && quiesce.elapsed().as_millis() >= SLOW_QUIESCE_MS {
+            tracing::info!(
+                target: "candle_nn::kv_cache::compact",
+                own_stream_ms = own_ms,
+                rest_ms = quiesce.elapsed().as_secs_f64() * 1e3 - own_ms,
+                "compaction quiesce split"
+            );
+        }
+        if let Err(e) = device_sync {
             tracing::error!(
                 target: "candle_nn::kv_cache::compact",
                 "compaction could not quiesce the device before planning, \
