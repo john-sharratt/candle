@@ -685,8 +685,9 @@ impl super::super::backing::ChunkedKvBacking {
         // ── Drop every cached decode buffer serialised from replaced ground ──
         // A `kvheads_ptr` is a record's address and the band pointers behind it are the
         // bands', both cached in a slice header and owned by nothing. The live slots are
-        // already covered: `rewrite_for_compaction` clears the buffer of every slot whose
-        // gids moved or whose record was followed to a copy. This catches a buffer that
+        // already covered: `rewrite_for_compaction` marks the entry of every chunk whose
+        // gids moved or whose record was followed to a copy, and takes its pin onto the
+        // new ground, for the next sync to re-serialise. This catches a buffer that
         // names replaced ground through a chunk *not* in its slot's own block table — a
         // holder the sweep does not reach — and names the slot, so the finding points at
         // it. Decided from each buffer's own pins, so a buffer that names nothing replaced

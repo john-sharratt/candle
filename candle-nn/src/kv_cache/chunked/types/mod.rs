@@ -4,12 +4,16 @@
 //!
 //! A sequence's chunks form a list in token order, with shared prefix history
 //! below the writer boundary and writer-owned chunks above it. Every change to
-//! the list invalidates or extends the cached decode buffer, and a count check
-//! refuses any header that promises more entries than the buffer holds. Sliding
-//! window eviction, compaction and the stateless rebuild all work on this list,
-//! and the writer boundary tells each of them what may be moved.
+//! the list marks the cached decode buffer stale from the first entry it can
+//! have changed — or the one entry it changed, for an edit in place — and the
+//! next sync re-serialises those; only an edit that moves every chunk clears
+//! it. A count check refuses any header that promises more entries than the
+//! buffer holds. Sliding window eviction, compaction and the stateless rebuild
+//! all work on this list, and the writer boundary tells each of them what may
+//! be moved.
 //!
 //! - `chunk_meta`: the per-block record the paged attention kernels read.
+//! - `chunk_edit`: changes to one chunk in place, and the writer lengths the device keeps.
 //! - `chunk_list`: structural edits to the chunk list, each keeping the decode buffer true.
 //! - `decode_layout`: the layer summary that decides whether one position map serves all layers.
 //! - `kv_side`: a chunk's two sides, and a chunk mixing one side of each of two.
@@ -156,6 +160,7 @@ mod sequence_state;
 mod writer_tail;
 #[cfg(test)]
 use sequence_state::*;
+mod chunk_edit;
 mod chunk_list;
 mod gpu_sync;
 #[cfg(test)]

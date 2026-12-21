@@ -69,6 +69,12 @@ pub(crate) struct GpuChunks {
     /// ([`GpuChunksGuard::extend_decode`]) instead of the whole list. Lowered by
     /// [`Self::mark_stale_from`], cleared by any serialisation and by `clear`.
     pub(super) stale_from: Option<usize>,
+    /// Entries below [`Self::stale_from`] whose chunk was changed in place —
+    /// new gids, a record, its formats, its offset — with its span, and so
+    /// every other entry's position, unchanged. The next sync re-serialises
+    /// each of them alone. Added by [`Self::mark_entry_stale`], in any order
+    /// and possibly twice; emptied by any serialisation and by `clear`.
+    pub(super) stale_entries: Vec<usize>,
     /// The chunks this serialisation REFERENCES, held alive by their gids.
     ///
     /// A serialised slot-state is a page table: its records name arena base
@@ -126,6 +132,7 @@ impl GpuChunks {
             capacity: 0,
             write_idx: 0,
             stale_from: None,
+            stale_entries: Vec::new(),
             pins: Arc::new(Vec::new()),
             staging: [Staging::empty(), Staging::empty()],
             last_upload: None,
@@ -169,6 +176,41 @@ impl GpuChunks {
     /// as it stands.
     pub(crate) fn stale_from(&self) -> Option<usize> {
         self.stale_from
+    }
+
+    /// Record that entry `idx`'s chunk changed in place — `chunk` as it now
+    /// stands — and nothing else moved: its span is what it was, so every other
+    /// entry still describes its chunk at its position.
+    ///
+    /// The entry's pin is taken onto the chunk as it now stands, at once. The
+    /// entry is re-serialised by the next sync before anything reads the
+    /// buffer, so the ground it named before — native bands a quantize
+    /// replaced, a source a compaction moved off — is held by nothing that
+    /// will read it, and holding it until then would only keep it from going
+    /// back (a compaction reclaims only ground nothing pins). A launch still
+    /// reading the previous serialisation holds its own copy of the pins
+    /// (`make_mut` copies the vector it shares), so it keeps the ground its
+    /// headers name.
+    ///
+    /// An entry at or past the stale mark is re-serialised by the extend
+    /// already, and a buffer holding nothing is rebuilt by its next sync, so
+    /// neither is recorded.
+    pub(crate) fn mark_entry_stale(&mut self, idx: usize, chunk: &ChunkWindow) {
+        if idx >= self.n_chunks {
+            return;
+        }
+        if idx < self.pins.len() && !self.pins[idx].describes(chunk) {
+            Arc::make_mut(&mut self.pins)[idx] = ChunkPin::of(chunk);
+        }
+        if self.stale_from.is_none_or(|s| idx < s) {
+            self.stale_entries.push(idx);
+        }
+    }
+
+    /// Whether an edit since the last serialisation is waiting for the next
+    /// sync: a stale mark or an entry changed in place.
+    pub(crate) fn has_pending_edits(&self) -> bool {
+        self.stale_from.is_some() || !self.stale_entries.is_empty()
     }
 
     /// The writer entry of the most recent serialisation.
@@ -446,6 +488,7 @@ impl Clone for GpuChunks {
             capacity: 0,
             write_idx: 0,
             stale_from: None,
+            stale_entries: Vec::new(),
             // Nothing is serialised here yet, so nothing is referenced.
             pins: Arc::new(Vec::new()),
             // Nothing was copied out of this one; it owns no slot and no copy.

@@ -124,14 +124,15 @@ impl ChunkedKvBacking {
             .ok_or_else(|| {
                 candle::Error::Msg(format!("set_block_window: slot {batch_idx} not allocated"))
             })?;
-        let cw = seq.chunk_at_mut(block_idx).ok_or_else(|| {
+        seq.edit_chunk(block_idx, |cw| {
+            cw.offset = offset;
+            cw.usage = usage;
+        })
+        .ok_or_else(|| {
             candle::Error::Msg(format!(
                 "set_block_window: block {block_idx} not allocated in slot {batch_idx}"
             ))
-        })?;
-        cw.offset = offset;
-        cw.usage = usage;
-        Ok(())
+        })
     }
 
     /// Test-only: set the decode writer-start block index for `batch_idx`.
@@ -140,7 +141,8 @@ impl ChunkedKvBacking {
     /// decode writer). Combined with [`Self::set_block_window`], this builds the
     /// substrate-seal gap — a partial sealed chunk (`usage < CHUNK_SIZE`) followed
     /// by a fresh writer chunk — that the decode-kernel gap-handling tests need.
-    /// Invalidates the cached GPU slot buffer so the next decode rebuilds it.
+    /// The moved boundary marks the cached GPU slot buffer from the writer it
+    /// moves.
     pub fn test_set_writer_start(&self, batch_idx: usize, writer_start: usize) -> Result<()> {
         let mut state = self
             .state
@@ -156,7 +158,6 @@ impl ChunkedKvBacking {
                 ))
             })?;
         seq.set_writer_start_idx(writer_start);
-        seq.invalidate_gpu_chunks();
         Ok(())
     }
 
@@ -165,8 +166,9 @@ impl ChunkedKvBacking {
     /// `k_pal` / `v_pal` are packed 2-bit maps, `n_kv_head × (head_dim/4)` bytes
     /// each (empty ⇒ identity routing); `k_scale` / `v_scale` are
     /// `n_kv_head × N_PALETTE` f32s (empty ⇒ unity). Drops the block's resident
-    /// meta record (the pal/scale it captured are now stale) and invalidates the
-    /// cached GPU slot buffer so the next forward serializes the new routing.
+    /// meta record (the pal/scale it captured are now stale) and marks the
+    /// block's entry in the cached GPU slot buffer, so the next forward
+    /// serializes the new routing.
     /// Combined with [`Self::set_block_window`] + [`Self::test_set_writer_start`],
     /// this builds a prefix whose adjacent chunks carry *different* palette maps —
     /// what the prefill straddle-routing regression test needs.
@@ -192,17 +194,17 @@ impl ChunkedKvBacking {
                     "test_set_block_palette: slot {batch_idx} not allocated"
                 ))
             })?;
-        let cw = seq.chunk_at_mut(block_idx).ok_or_else(|| {
+        seq.edit_chunk(block_idx, |cw| {
+            cw.k_pal = Arc::new(k_pal);
+            cw.v_pal = Arc::new(v_pal);
+            cw.k_scale = Arc::new(k_scale);
+            cw.v_scale = Arc::new(v_scale);
+            cw.meta = None;
+        })
+        .ok_or_else(|| {
             candle::Error::Msg(format!(
                 "test_set_block_palette: block {block_idx} not allocated in slot {batch_idx}"
             ))
-        })?;
-        cw.k_pal = Arc::new(k_pal);
-        cw.v_pal = Arc::new(v_pal);
-        cw.k_scale = Arc::new(k_scale);
-        cw.v_scale = Arc::new(v_scale);
-        cw.meta = None;
-        seq.invalidate_gpu_chunks();
-        Ok(())
+        })
     }
 }

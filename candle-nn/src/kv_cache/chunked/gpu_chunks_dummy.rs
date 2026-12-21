@@ -71,6 +71,13 @@ impl GpuChunks {
         None
     }
 
+    /// The stub holds no entries, so none can go stale, and pins nothing.
+    pub(crate) fn mark_entry_stale(&mut self, _idx: usize, _chunk: &ChunkWindow) {}
+
+    pub(crate) fn has_pending_edits(&self) -> bool {
+        false
+    }
+
     pub(crate) fn write_idx(&self) -> usize {
         0
     }

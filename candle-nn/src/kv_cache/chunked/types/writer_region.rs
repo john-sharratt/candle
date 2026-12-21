@@ -20,6 +20,15 @@ impl SequenceState {
 
     #[inline]
     pub(crate) fn set_writer_start_idx(&mut self, idx: usize) {
+        // Which chunk is the writer — the one entry whose length is the
+        // offset-derived one — follows the boundary, and every chunk between
+        // the old writer and the new is full, its entry what it was. So a
+        // moved boundary marks the cached decode buffer stale from the writer
+        // it was serialised with; the sync re-serialises from the lower of that
+        // and the writer as it then stands, wherever later edits leave it.
+        if idx != self.writer_start_idx {
+            self.gpu_chunks.mark_stale_from(self.gpu_chunks.write_idx());
+        }
         self.writer_start_idx = idx;
     }
 
@@ -56,19 +65,22 @@ impl SequenceState {
         }
     }
 
-    /// Rewrite every block's gids through a compaction sweep, and throw away the
-    /// cached decode buffer if anything moved.
+    /// Rewrite every block's gids through a compaction sweep, marking the entry
+    /// of each block that moved in the cached decode buffer.
     ///
     /// Returns whether this slot held anything the pass relocated.
     ///
-    /// **The invalidation is inside this method on purpose.** The cached buffer is
-    /// reused whenever the chunk COUNT agrees (`sync_decode_gpu_chunks`), and a
-    /// compaction changes gids without ever changing a count — so a caller that
-    /// rewrote the block table and forgot to invalidate would hand the next forward
-    /// pre-compaction band addresses. That does not fault, because every address in
-    /// the reservation is mapped; it reads whatever now occupies the vacated slot.
-    /// Making the rewrite carry its own invalidation is what stops that from being
-    /// a step anyone can omit.
+    /// **The marks are made here, as each block moves, on purpose.** The cached
+    /// buffer is reused whenever the chunk COUNT agrees and nothing is marked
+    /// (`sync_decode_gpu_chunks`), and a compaction changes gids without ever
+    /// changing a count — so a block moved and left unmarked would hand the next
+    /// forward its pre-compaction band addresses. That does not fault, because
+    /// every address in the reservation is mapped; it reads whatever now occupies
+    /// the vacated slot. A move leaves the block's span, and so every other
+    /// entry, as it was: the next sync re-serialises the moved entries alone,
+    /// where clearing the buffer re-serialised the slot's whole depth on every
+    /// layer. The moved entries' pins are taken onto the new ground at once
+    /// (`GpuChunks::mark_entry_stale`), so the pass can reclaim the old.
     ///
     /// **A record is replaced, never rewritten, and a WRITER-owned chunk that has one is
     /// skipped entirely.**
@@ -114,6 +126,7 @@ impl SequenceState {
                 s.count += 1;
                 continue;
             }
+            let mut this_moved = false;
             if let Some(next) = sweep.rewrite_gids(&cw.gids)? {
                 // A fresh record for the new bands, and only for a chunk that had one —
                 // prefix history, by the check above. Installing it retires the old
@@ -134,17 +147,18 @@ impl SequenceState {
                 if movable {
                     sweep.witness(&next);
                     cw.gids = next;
-                    moved = true;
+                    this_moved = true;
                 }
             }
             // A relocated record moves the address this slot's cached decode buffer
-            // holds as `kvheads_ptr`, so it counts as a move for the invalidation below.
+            // holds as `kvheads_ptr`, so it counts as a move.
             if sweep.follow_record(&mut cw.meta) {
+                this_moved = true;
+            }
+            if this_moved {
+                self.gpu_chunks.mark_entry_stale(idx, cw);
                 moved = true;
             }
-        }
-        if moved {
-            self.invalidate_gpu_chunks();
         }
         Ok(CompactionRewrite { moved, stranded })
     }

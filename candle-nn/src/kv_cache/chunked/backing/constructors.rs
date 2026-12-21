@@ -15,7 +15,8 @@ impl ChunkedKvBacking {
         Arc::ptr_eq(&self.state, &other.state)
     }
 
-    pub(in super::super) fn set_block_gids_sharded_and_update_gpu(
+    #[allow(clippy::too_many_arguments)]
+    pub(in super::super) fn set_block_gids_sharded(
         &self,
         batch_idx: usize,
         blk: usize,
@@ -26,9 +27,8 @@ impl ChunkedKvBacking {
         v_scale: std::sync::Arc<Vec<f32>>,
         k_fmt: std::sync::Arc<Vec<u8>>,
         v_fmt: std::sync::Arc<Vec<u8>>,
-        arena_info: &[crate::kv_cache::arena_table::ResolvedArenaInfo],
     ) -> Result<()> {
-        self.inner.set_block_gids_sharded_and_update_gpu(
+        self.inner.set_block_gids_sharded(
             self.layer_idx,
             batch_idx,
             blk,
@@ -39,7 +39,6 @@ impl ChunkedKvBacking {
             v_scale,
             k_fmt,
             v_fmt,
-            arena_info,
         )
     }
 

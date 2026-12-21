@@ -278,11 +278,6 @@ fn catch_up_inner(
             .collect();
         let records = backing.build_meta_records(&srcs, &band_info)?;
         drop(srcs);
-
-        // The headers name the bands' arenas and the records'.
-        let mut header_arenas = needed;
-        header_arenas.extend(records.iter().flatten().map(|r| r.gid().arena_idx()));
-        let header_info = backing.resolve_arena_info_for(&header_arenas)?;
         out.host.records = t_records.elapsed();
         let t_install = Instant::now();
 
@@ -301,7 +296,9 @@ fn catch_up_inner(
                 .state
                 .write()
                 .map_err(|_| candle::Error::Msg("chunked state lock poisoned".into()))?;
-            let mut touched: Vec<(usize, Vec<usize>)> = Vec::new();
+            // Each installed block's entry in its sequence's slot buffer is
+            // marked by the edits below, and re-serialised by the next sync.
+            let mut touched: Vec<usize> = Vec::new();
             for (install, record) in blocks {
                 let job = &jobs[install.job];
                 let Some(seq) = state.sequences.get_mut(job.seq).and_then(Option::as_mut) else {
@@ -331,27 +328,20 @@ fn catch_up_inner(
                     Arc::new(k_fmt),
                     Arc::new(v_fmt),
                 );
-                if let Some(cw) = seq.chunk_at_mut(block) {
+                seq.edit_chunk(block, |cw| {
                     cw.meta = record;
                     // The bands that held its Q are going; their parts stay.
                     cw.sig_parts = install.sig_parts;
-                }
-                match touched.iter_mut().find(|(s, _)| *s == job.seq) {
-                    Some((_, blocks)) => blocks.push(block),
-                    None => touched.push((job.seq, vec![block])),
+                });
+                if !touched.contains(&job.seq) {
+                    touched.push(job.seq);
                 }
                 out.installed += 1;
             }
-            for (s, blocks) in touched {
+            for s in touched {
                 let Some(seq) = state.sequences.get_mut(s).and_then(Option::as_mut) else {
                     continue;
                 };
-                seq.update_gpu_chunks_bulk(
-                    &blocks,
-                    backing.n_kv_head(),
-                    backing.head_dim(),
-                    &header_info,
-                )?;
                 // A quantized chunk takes no writes: below the writer chunk it
                 // is sealed history, and the boundary moves past it.
                 seq.seal_unwritable_writer_region();
