@@ -17,24 +17,55 @@
 //! with its reasoning windowed out, so its rows are not its token ids in
 //! order; a slot with a turn ahead of a placed section is left as stored.
 //!
+//! The pass's rows are kept on the slot ([`FreshRows`]): a reprojection whose
+//! prompt the last pass covers runs none, and writes only the chunks that do
+//! not hold the kept K — those the rebuild put back from the store, and those
+//! at or past the first row whose prompt changed.
+//!
 //! [`ChunkedKvBacking::float_copy_with`]: candle_nn::kv_cache::ChunkedKvBacking::float_copy_with
 
-use candle_nn::kv_cache::{ChunkValues, KvSide};
+use std::collections::hash_map::DefaultHasher;
+use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
 
-use super::layer_zero_writes::{layer_zero_writes, row_chunks, rows_per_head};
+use candle_nn::kv_cache::{ChunkValues, KvSide, SealedChunk, N_PALETTE};
+
+use super::layer_zero_rows::{chunks_to_write, FreshRows};
+use super::layer_zero_writes::{layer_zero_writes, row_chunks, rows_per_head, SlotChunk};
 use super::*;
 use crate::reading_adapter::offset::flat_dims;
 
 /// What the rewrite did to a slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct LayerZero {
-    /// Prompt rows the pass ran.
+    /// Prompt rows the slot's first KV layer was given.
     pub rows: usize,
+    /// Whether the pass ran: `false` when the kept rows covered the prompt.
+    pub ran: bool,
+    /// The leading rows the prompt shares with the last pass's.
+    pub agreed: usize,
     /// The slot's chunks written.
     pub written: usize,
-    /// Writes the copy refused: chunks already float in the slot, which
-    /// hold the pass's K from an earlier projection.
+    /// Writes the copy refused: chunks it could not convert, whose bands are
+    /// another reader's.
     pub refused: usize,
+    /// Where the time went, in milliseconds: the pass, reading the written
+    /// chunks' stored K, the copy with its writes, and installing it.
+    pub pass_ms: u64,
+    pub read_ms: u64,
+    pub copy_ms: u64,
+    pub install_ms: u64,
+}
+
+/// A chunk's identity by its K bands: the same bands, the same key.
+fn k_key(chunk: &SealedChunk, n_kv_head: usize) -> u64 {
+    let mut h = DefaultHasher::new();
+    for head in 0..n_kv_head {
+        for p in 0..N_PALETTE {
+            chunk.gids.k_gid_pal(head, p).raw().hash(&mut h);
+        }
+    }
+    h.finish()
 }
 
 /// The prompt's tokens up to and including its last placed section, from
@@ -88,6 +119,9 @@ fn fresh_layer_zero(
         .create_sequence()
         .map_err(ConversationError::Model)?;
     let run = (|| -> candle::Result<Vec<ChunkValues>> {
+        // Claimed before the forward, as admission claims a turn's: a refusal
+        // is this pass's alone.
+        ctx.model.claim_carried_state(seq)?;
         let mut chunks = Vec::new();
         for part in tokens.chunks(pass.max(1)) {
             let input = Tensor::new(part, &Device::Cpu)?.unsqueeze(0)?;
@@ -125,13 +159,15 @@ fn fresh_layer_zero(
 
 /// Give `ctx`'s slot, just assembled from `pieces` as `placed` records them,
 /// its first KV layer's K as a fresh prefill of its prompt writes it, in the
-/// dims that never rotate; `None` for a model whose first KV layer has no
-/// recurrent block below it, or a slot the rewrite leaves as stored
-/// ([`prompt_tokens`]).
+/// dims that never rotate, from the rows `kept` holds when they cover its
+/// prompt and from a pass that replaces them when they do not; `None` for a
+/// model whose first KV layer has no recurrent block below it, or a slot the
+/// rewrite leaves as stored ([`prompt_tokens`]).
 pub(super) fn unmask_layer_zero(
     ctx: &mut ApplyContext<'_>,
     pieces: &[AssembledPiece],
     placed: &[PlacedPiece],
+    kept: &mut Option<FreshRows>,
 ) -> Result<Option<LayerZero>, ConversationError> {
     let props = ctx.model.model_core_properties();
     if !ctx.model.carries_recurrent_state() || props.capture_first == 0 {
@@ -141,23 +177,14 @@ pub(super) fn unmask_layer_zero(
         return Ok(None);
     };
     let rows = tokens.len();
-    let fresh = fresh_layer_zero(
-        ctx,
-        &tokens,
-        props.capture_first + 1,
-        ctx.max_prefill_pass_tokens,
-    )?;
+    let (n_kv_head, head_dim) = {
+        let backing = &ctx.session.backings()[0];
+        (backing.n_kv_head(), backing.head_dim())
+    };
+    let flat = flat_dims(props.rotary_pairs, head_dim);
+    let agreed = kept.as_ref().map_or(0, |k| k.agreement(&tokens));
     let parent = ctx.parent_id.0;
-    let backing = &ctx.session.backings()[0];
-    let (n_kv_head, head_dim) = (backing.n_kv_head(), backing.head_dim());
-    let fresh_rows = rows_per_head(&fresh, n_kv_head, head_dim);
-    let pass_rows = fresh_rows.first().map_or(0, |h| h.len() / head_dim.max(1));
-    if pass_rows != rows {
-        return Err(ConversationError::Channel(format!(
-            "layer zero: the pass wrote {pass_rows} rows of the prompt's {rows}"
-        )));
-    }
-    let slot = backing
+    let slot = ctx.session.backings()[0]
         .record_turn(parent)
         .map_err(ConversationError::Model)?;
     // Only the chunks holding the prompt's rows are read: one that holds none
@@ -169,22 +196,108 @@ pub(super) fn unmask_layer_zero(
             "layer zero: the slot's chunks do not end at the prompt's {rows} rows"
         )));
     };
-    let prompt = SealedSequence {
-        chunks: at.iter().map(|&i| slot.chunks[i].clone()).collect(),
-        token_count: rows,
+    let mut spans = Vec::with_capacity(at.len());
+    let mut row = 0usize;
+    for &i in &at {
+        let c = &slot.chunks[i];
+        let end = row + usize::from(c.token_count);
+        let holds = kept.as_ref().is_some_and(|k| k.holds(k_key(c, n_kv_head)));
+        spans.push((row, end, holds));
+        row = end;
+    }
+    let pick = chunks_to_write(&spans, agreed);
+    let mut done = LayerZero {
+        rows,
+        ran: false,
+        agreed,
+        written: 0,
+        refused: 0,
+        pass_ms: 0,
+        read_ms: 0,
+        copy_ms: 0,
+        install_ms: 0,
+    };
+    if pick.is_empty() {
+        return Ok(Some(done));
+    }
+    done.ran = !kept.as_ref().is_some_and(|k| k.covers(&tokens));
+    if done.ran {
+        let began = Instant::now();
+        // Nothing of the slot has changed yet, so a pass that cannot run — its
+        // scratch refused the ground for its state — leaves the slot as stored
+        // and the turn reads it so.
+        let pass = match fresh_layer_zero(
+            ctx,
+            &tokens,
+            props.capture_first + 1,
+            ctx.max_prefill_pass_tokens,
+        ) {
+            Ok(pass) => pass,
+            Err(e) => {
+                tracing::warn!(
+                    slot = ctx.parent_id.0,
+                    rows,
+                    error = %e,
+                    "layer zero: the pass did not run, the slot's first KV layer is as stored"
+                );
+                return Ok(None);
+            }
+        };
+        let pass = rows_per_head(&pass, n_kv_head, head_dim);
+        let pass_rows = pass.first().map_or(0, |h| h.len() / head_dim.max(1));
+        if pass_rows != rows {
+            return Err(ConversationError::Channel(format!(
+                "layer zero: the pass wrote {pass_rows} rows of the prompt's {rows}"
+            )));
+        }
+        let next = FreshRows::new(tokens, &pass, &flat, head_dim);
+        *kept = Some(match kept.take() {
+            Some(old) => old.replaced_by(next),
+            None => next,
+        });
+        done.pass_ms = began.elapsed().as_millis() as u64;
+    }
+    let Some(fresh) = kept.as_mut() else {
+        return Ok(None);
+    };
+    let backing = &ctx.session.backings()[0];
+    let began = Instant::now();
+    let picked = SealedSequence {
+        chunks: pick.iter().map(|&p| slot.chunks[at[p]].clone()).collect(),
+        token_count: pick.iter().map(|&p| spans[p].1 - spans[p].0).sum(),
         ..slot.clone()
     };
     let slot_k = backing
-        .read_sealed_values(&prompt, KvSide::K)
+        .read_sealed_values(&picked, KvSide::K)
         .map_err(ConversationError::Model)?;
-    let flat = flat_dims(props.rotary_pairs, head_dim);
-    let mut writes = layer_zero_writes(&slot_k, &fresh_rows, rows, &flat, head_dim);
-    for w in &mut writes {
-        w.chunk = at[w.chunk];
-    }
+    let chunks: Vec<SlotChunk> = pick
+        .iter()
+        .zip(slot_k)
+        .map(|(&p, k)| SlotChunk {
+            index: at[p],
+            first_row: spans[p].0,
+            k,
+        })
+        .collect();
+    let writes = layer_zero_writes(&chunks, fresh, n_kv_head, head_dim);
+    done.read_ms = began.elapsed().as_millis() as u64;
+    let began = Instant::now();
     let (copy, refused) = backing
         .float_copy_with(&slot, &writes)
         .map_err(ConversationError::Model)?;
+    done.copy_ms = began.elapsed().as_millis() as u64;
+    let began = Instant::now();
+    // The chunks holding the kept K from here: every one of the prompt's but a
+    // write the copy refused, which still holds another reader's bands.
+    let written: HashSet<usize> = writes.iter().map(|w| w.chunk).collect();
+    fresh.set_holders(
+        at.iter()
+            .filter(|&&i| {
+                !(written.contains(&i) && copy.chunks[i].gids.is_same_alloc(&slot.chunks[i].gids))
+            })
+            .map(|&i| k_key(&copy.chunks[i], n_kv_head))
+            .collect(),
+    );
     // The layer is rebuilt from the copy, chunk for chunk in the same windows,
     // and given back its holes: a rebuilt layer reads every position at its
     // token count until its leads are set, and every other layer — and the
@@ -201,9 +314,8 @@ pub(super) fn unmask_layer_zero(
     backing
         .set_position_leads(parent, blocks, &leads, pending)
         .map_err(ConversationError::Model)?;
-    Ok(Some(LayerZero {
-        rows,
-        written: writes.len() - refused,
-        refused,
-    }))
+    done.install_ms = began.elapsed().as_millis() as u64;
+    done.written = writes.len() - refused;
+    done.refused = refused;
+    Ok(Some(done))
 }

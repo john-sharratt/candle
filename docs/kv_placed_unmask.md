@@ -8,7 +8,8 @@ is. §9 (2026-12-21) is the class bias: K's class means fitted across draws, app
 bias inside the decode and prefill attention kernels, with its gates, held-out reads and cost.
 §10 (2026-12-21) is where production's reads are lost — the sealed K/V, not the recurrence or
 the selection — and the first KV layer read as a fresh prefill writes it, which takes
-production's sealed turn from 5–6 clean reads of 16 to 12. It follows
+production's sealed turn from 5–6 clean reads of 16 to 13, exact after every reprojection
+(§10.6). It follows
 `docs/kv_reading_adapter.md`, whose per-row class core this replaces as the direction of the work.
 `docs/kv_placed_unmask_theory.md` is the theory review of §5–§7: theorems with their assumptions,
 the corrected first-order formulas, the recurrent layers' exact cumulative form, error and kernel
@@ -322,10 +323,10 @@ For `λ_j` and `m_j` at each lower layer:
 | class offsets fitted and applied on the host | `reading_adapter/attention/class_offset.rs`, `reading_adapter/class_correct.rs` |
 | the class bias in the kernels | `candle-kernels/src/paged-decode/int8_decode_tile_kernel/fused_kernel.cuh`, `paged-prefill/paged_prefill_int8_kernel/prefill_kernel.cuh` (`CBIAS`), `reading_adapter.cuh` (`AdapterWeights::cls_k`), `reading_adapter_cbias.cuh` (the row biases) |
 | the class offsets in the model | `candle-transformers/src/models/reading_adapter/{offsets,offsets_host,wave}.rs`, `qwen4exp/wave/reading.rs` |
-| the first KV layer read fresh (§10) | `candle-conversation/src/scheduler/projection_assembler/{layer_zero,layer_zero_writes}.rs`, `candle-nn/.../sequence_ops/position_gap.rs` (`position_leads`) |
+| the first KV layer read fresh (§10) | `candle-conversation/src/scheduler/projection_assembler/{layer_zero,layer_zero_rows,layer_zero_writes}.rs`, `candle-nn/.../sequence_ops/position_gap.rs` (`position_leads`), `candle-nn/.../compress/dequantize.rs` (`dequantize_sealed_copying`) |
 | the runs | `motherd/examples/reading_adapter`: `--attention`, `--attention-fit`, `--offset`, `--offset-draws`, `--offset-fit`, `--bias-verify`, `--recurrence` (`--recurrence-arms`, `--qsa-budget`) |
 | the kernels' gates and timing | `candle-examples/examples/decode_ab`: `compare-bias` (with `--prefill-tokens`), `profile --bias` |
-| the data | `D:\reading_adapter\attn1`, `attn2`, `offset2`, `offset3`, `rank1`, `night1`–`night4`, `rec1`, `rec3`, `ceil2`, `lz4`, `bench` on WhiteWorld |
+| the data | `D:\reading_adapter\attn1`, `attn2`, `offset2`, `offset3`, `rank1`, `night1`–`night4`, `rec1`, `rec3`, `ceil2`, `lz4`, `lz5`, `lz6`, `bench` on WhiteWorld |
 
 ## 9. The class bias
 
@@ -525,8 +526,9 @@ through the model's layers up to and including the first attention layer (four o
 forty), and the slot's KV layer 0 takes that pass's K in the flat dims; its rotary pairs keep the
 stored K and its V the stored V (`projection_assembler::layer_zero`). The rewrite is a float copy
 of the slot's layer ([`ChunkedKvBacking::float_copy_with`]), installed in place of the layer with
-its holes set back (`position_leads`, `set_position_leads`): the stored chunks every other reader
-shares are never written, the seal is untouched, and every other layer is as stored. A slot
+its holes set back (`position_leads`, `set_position_leads`): every chunk written is converted into
+bands of its own, a float one included (`dequantize_sealed_copying`), so the stored chunks every
+other reader shares are never written, the seal is untouched, and every other layer is as stored. A slot
 with a turn ahead of a placed section is left as stored, since a turn is placed with its
 reasoning windowed out and its rows are not its ids in order.
 
@@ -558,11 +560,55 @@ reads another file's content as the asked one's. 7, 9 and 14 still doubt the pat
 reaches for the tool: fresh K/V at layers 1 and up reads them (§10.2), an error the attention
 carries, which a pass of the layers below the first attention layer cannot reach.
 
+That run's reprojections were not exact. A reprojection reorders the knowledge base's sections,
+so its prompt agrees with the last one's only up to a row — the system prompt's end at 6,816
+rows, often; 25–50K at most — and every row past it has a new fresh K. The copy refused a write
+onto a chunk already float, so the chunks a rebuild kept from the last copy held K computed
+behind the last layout: on draw 0's second projection, 1,700 of 2,181 chunks. Every chunk at or
+past the first changed row is written again now (§10.6), and the same 16 draws read
+(`D:\reading_adapter\lz5`):
+
+| | Clean reads |
+|---|---:|
+| sealed, KV layer 0 read fresh, exact after every reprojection | **13 / 16** (all but 7, 9, 14) |
+
+Draw 12 no longer reaches for the tool ("already contains the full file content in parts"); 7,
+9 and 14 still doubt the path.
+
 ### 10.5 Cost
 
 No kernel changes: decode and prefill run the base kernels. The pass runs at projection, on
 WhiteWorld's RTX 3090: a layout first placed, 3.5–7 s for 35–65K prompt tokens (13.4 s at 85K;
 the run's first, 53 s, filled the expert cache cold), about 7–8K tokens a second through the four
-layers. A reprojection that keeps the prefix writes a few chunks — the kept ones are already the
-pass's float copies — but runs the pass over the whole prompt again, 1–2.5 s, two to six times a
-turn.
+layers. A reprojection runs the pass over the whole prompt again and writes the chunks of §10.6,
+two to six times a turn; split (`D:\reading_adapter\lz6`, the log's `pass_ms`, `read_ms`,
+`copy_ms`, `install_ms`):
+
+| Part | A reprojection at 30–69K rows |
+|---|---:|
+| the pass, ~30K tokens a second | 0.9–3.1 s |
+| reading the written chunks' stored K | 0.04–0.33 s |
+| the copy and its writes | 0.07–0.65 s |
+| installing the layer | under 1 ms |
+
+The pass is the cost, and it is compute: the four layers over every row. Two things would cut
+it, both in the model: resuming at the first changed row, from the scratch's recurrent state
+there — which saves the agreed rows, half the pass on these draws, but a snapshot is every
+recurrent layer's state, ~290 MB, where the pass needs the three below the first attention
+layer; and ending the pass at the first attention layer's K, where it now runs that layer's
+attention and FFN for nothing, a quarter of it.
+
+### 10.6 The pass's rows, kept
+
+The pass's prompt and its K in the flat dims are kept on the slot, as F16 — the copy's band
+type, so a kept row writes what the pass's would (`projection_assembler::layer_zero_rows`,
+~770 bytes a row) — with which of the slot's chunks hold them, each known by its K bands. At the
+next projection a chunk is written when it does not hold them — the rebuild put it back from the
+store — or holds them at or past the first row whose prompt changed. When none is, nothing runs;
+when the kept rows cover the prompt, no pass runs and the chunks take the kept rows. A pass that
+cannot run (its scratch refused the ground for its state) leaves the slot as stored and logs it;
+nothing of the slot has changed by then. A fork starts from its parent's rows, shared, since its
+slot holds the parent's chunks.
+
+On these draws the prompt changed at 38 of the 39 reprojections: the kept rows decide what is
+written more than they save a pass. The one they covered took 0.66 s against ~2 s.

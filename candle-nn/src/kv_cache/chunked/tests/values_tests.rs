@@ -94,8 +94,8 @@ fn float_k_beside_quantized_v_reads_its_v() {
 /// **A float copy reads what was written over it, and its source as it
 /// was**: one chunk's K written over the copy of a quantized sequence reads
 /// back exactly (quarters, exact in F16), its V and the other chunks as the
-/// source's; and a write onto a chunk whose bands are all float — the
-/// corpus's own, passed through — is refused and leaves them as they were.
+/// source's; and a write onto a chunk whose bands are all float lands in a
+/// copy of its own, the source's bands as they were.
 #[test]
 fn a_float_copy_reads_what_was_written_over_it() {
     let Some((device, _gpu)) = cuda_device_or_skip() else {
@@ -145,20 +145,34 @@ fn a_float_copy_reads_what_was_written_over_it() {
     );
 
     let float_k = backing.read_sealed_values(&float, KvSide::K).unwrap();
-    let (_, refused) = backing
+    let float_v = backing.read_sealed_values(&float, KvSide::V).unwrap();
+    let (copy, refused) = backing
         .float_copy_with(
             &float,
             &[ChunkWrite {
                 chunk: 0,
                 side: KvSide::K,
-                values: written,
+                values: written.clone(),
             }],
         )
         .expect("the float copy");
-    assert_eq!(refused, 1);
+    assert_eq!(refused, 0);
+    assert!(
+        !copy.chunks[0].gids.is_same_alloc(&float.chunks[0].gids),
+        "the written chunk has bands of its own"
+    );
+    assert_eq!(
+        backing.read_sealed_values(&copy, KvSide::K).unwrap()[0].values,
+        written
+    );
+    assert_eq!(
+        backing.read_sealed_values(&copy, KvSide::V).unwrap(),
+        float_v
+    );
     assert_eq!(
         backing.read_sealed_values(&float, KvSide::K).unwrap(),
-        float_k
+        float_k,
+        "the source is untouched"
     );
 }
 

@@ -4,11 +4,11 @@
 //! back where the attention reads it.
 //!
 //! The copy is the sequence dequantized into temporary F16 bands
-//! (`dequantize_sealed_in_place`), and the writes go into those. A chunk the
-//! dequantize passes through — every band already float — keeps the bands the
-//! corpus itself holds, and a write there would change the sealed K/V every
-//! other reader shares; so a write lands only where every band it touches is
-//! a new one, and the rest are counted, never written.
+//! (`dequantize_sealed_copying`), and the writes go into those. A chunk the
+//! copy writes is converted into bands of its own even when its bands are float
+//! already — a float chunk passed through would keep the bands every other
+//! reader shares. A chunk the convert cannot read passes through, and a write
+//! there is counted, never written.
 
 #[cfg(feature = "cuda")]
 use super::dump::read_float_band;
@@ -48,15 +48,17 @@ fn band_bytes(values: &[f32], dtype: DType) -> Result<Vec<u8>> {
 
 #[cfg(feature = "cuda")]
 impl ChunkedKvBacking {
-    /// `seq` dequantized into temporary float bands, with `writes` laid over
-    /// them; and how many writes were refused because a band they touch is
-    /// one the corpus holds. The copy's bands free when it is dropped.
+    /// `seq` dequantized into temporary float bands, every chunk `writes`
+    /// names in bands of its own, with `writes` laid over them; and how many
+    /// writes were refused because the convert could not read their chunk, so
+    /// a band they touch is still one another reader holds. The copy's bands
+    /// free when it is dropped.
     pub fn float_copy_with(
         &self,
         seq: &SealedSequence,
         writes: &[ChunkWrite],
     ) -> Result<(SealedSequence, usize)> {
-        use super::super::dequantize_sealed_in_place;
+        use super::super::dequantize_sealed_copying;
 
         let Device::Cuda(cuda_dev) = &self.inner.device else {
             candle::bail!("float_copy_with: requires a CUDA device");
@@ -65,11 +67,14 @@ impl ChunkedKvBacking {
         let head_dim = self.inner.head_dim;
         let elems = self.inner.elems_per_chunk();
         let stream = cuda_dev.cuda_stream();
+        let written: HashSet<usize> = writes.iter().map(|w| w.chunk).collect();
         let copy =
-            dequantize_sealed_in_place(self, &[seq], &self.inner.device, &stream, &mut None)?
-                .into_iter()
-                .next()
-                .ok_or_else(|| candle::Error::Msg("float_copy_with: no sequence back".into()))?;
+            dequantize_sealed_copying(self, &[seq], &self.inner.device, &stream, &|_, c| {
+                written.contains(&c)
+            })?
+            .into_iter()
+            .next()
+            .ok_or_else(|| candle::Error::Msg("float_copy_with: no sequence back".into()))?;
         let mut refused = 0;
         for w in writes {
             let (Some(orig), Some(chunk)) = (seq.chunks.get(w.chunk), copy.chunks.get(w.chunk))

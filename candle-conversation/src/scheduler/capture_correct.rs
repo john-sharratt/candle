@@ -31,8 +31,8 @@ impl Scheduler {
     }
 
     /// Replace KV layer `layer` of `capture` with its float copy, `writes`
-    /// laid over it: how many writes were refused, each onto a chunk whose
-    /// bands are the corpus's own.
+    /// laid over it: how many writes were refused, each onto a chunk the copy
+    /// could not convert, whose bands are still another reader's.
     pub(super) fn correct_capture_layer(
         &mut self,
         capture: u64,

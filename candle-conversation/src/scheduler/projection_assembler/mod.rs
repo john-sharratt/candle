@@ -16,8 +16,9 @@
 //! - `inject`: injects sealed sections and turns with their index pages.
 //! - `kb_sections`, `kb_resident`: the knowledge base's placed and resident
 //!   sections, and how the hit declaration names them.
-//! - `layer_zero`, `layer_zero_writes`: a reading slot's first KV layer given
-//!   a fresh prefill's K, and the writes that lay it over the slot's chunks.
+//! - `layer_zero`, `layer_zero_rows`, `layer_zero_writes`: a reading slot's
+//!   first KV layer given a fresh prefill's K, the pass's rows kept on the slot
+//!   for the next projection, and the writes that lay them over its chunks.
 //! - `prefill`: prefills a slot's own tokens, and re-injects forwarded spans.
 //! - `slot_state`: the state a slot carries between projections.
 //! - `walk`: walks sealed pieces, and reserves glue islands in place.
@@ -84,6 +85,7 @@ mod inject;
 mod kb_resident;
 mod kb_sections;
 mod layer_zero;
+mod layer_zero_rows;
 mod layer_zero_writes;
 mod prefill;
 mod slot_state;

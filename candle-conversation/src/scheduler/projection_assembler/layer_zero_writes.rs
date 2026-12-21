@@ -4,11 +4,12 @@
 //!
 //! The slot's chunk windows hold its prompt's tokens in order, and the fresh
 //! pass prefilled the same tokens in the same order, so row `r` of the slot is
-//! row `r` of the pass whatever either cut its chunks at. Each of the slot's
-//! chunks inside the first `rows` rows keeps its own K in the rotary pairs and
-//! takes the pass's in the flat dims; a chunk past them is not written.
+//! row `r` of the pass whatever either cut its chunks at. Each chunk written
+//! keeps its own K in the rotary pairs and takes the pass's in the flat dims.
 
 use candle_nn::kv_cache::{ChunkValues, ChunkWrite, KvSide};
+
+use super::layer_zero_rows::FreshRows;
 
 /// The indices of the leading chunks, of token counts `counts`, that hold the
 /// first `rows` tokens — those holding none (a hole's carrier, an empty
@@ -46,41 +47,44 @@ pub(super) fn rows_per_head(
     heads
 }
 
-/// The K writes that give `slot`'s chunks inside its first `rows` rows the
-/// flat dims (`flat[d]`) of `fresh` (`[head][row·head_dim]`), each chunk's
-/// rotary pairs its own: one write per chunk, in the slot's chunk order. A
-/// chunk crossing the `rows` boundary, or past it, is not written.
+/// One of the slot's chunks to write: its index in the slot, the prompt row
+/// it starts at, and its K as stored.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct SlotChunk {
+    pub index: usize,
+    pub first_row: usize,
+    pub k: ChunkValues,
+}
+
+/// The K writes that give each of `chunks` the flat dims of `fresh` at its
+/// rows, its rotary pairs its own: one write per chunk, in order. A chunk
+/// reaching past the rows `fresh` keeps is not written.
 pub(super) fn layer_zero_writes(
-    slot: &[ChunkValues],
-    fresh: &[Vec<f32>],
-    rows: usize,
-    flat: &[bool],
+    chunks: &[SlotChunk],
+    fresh: &FreshRows,
+    n_kv_head: usize,
     head_dim: usize,
 ) -> Vec<ChunkWrite> {
-    let mut writes = Vec::new();
-    let mut at = 0usize;
-    for (i, c) in slot.iter().enumerate() {
-        if at + c.tokens > rows {
-            break;
+    let mut writes = Vec::with_capacity(chunks.len());
+    for c in chunks {
+        let tokens = c.k.tokens;
+        if c.first_row + tokens > fresh.rows() {
+            continue;
         }
-        let mut values = c.values.clone();
-        for (h, head) in fresh.iter().enumerate() {
-            for t in 0..c.tokens {
-                let dst = (h * c.tokens + t) * head_dim;
-                let src = (at + t) * head_dim;
-                for (d, &is_flat) in flat.iter().enumerate() {
-                    if is_flat {
-                        values[dst + d] = head[src + d];
-                    }
+        let mut values = c.k.values.clone();
+        for h in 0..n_kv_head {
+            for t in 0..tokens {
+                let dst = (h * tokens + t) * head_dim;
+                for (j, &d) in fresh.dims().iter().enumerate() {
+                    values[dst + d] = fresh.value(h, c.first_row + t, j);
                 }
             }
         }
         writes.push(ChunkWrite {
-            chunk: i,
+            chunk: c.index,
             side: KvSide::K,
             values,
         });
-        at += c.tokens;
     }
     writes
 }
@@ -125,24 +129,35 @@ mod tests {
         );
     }
 
+    fn slot_chunk(index: usize, first_row: usize, tokens: usize, values: Vec<f32>) -> SlotChunk {
+        SlotChunk {
+            index,
+            first_row,
+            k: chunk(tokens, values),
+        }
+    }
+
     /// **A chunk takes the pass's flat dims and keeps its own rotary pairs, by
     /// row, whatever the two cut their chunks at**: one head of 4 dims, dims
-    /// 1 and 3 flat; the slot cut 2 + 1 rows, the pass's rows 0–2 given whole.
+    /// 1 and 3 flat; the slot cut 2 + 1 rows, at slot chunks 0 and 2.
     #[test]
     fn a_chunk_takes_the_flat_dims_by_row() {
-        let slot = [
-            chunk(2, vec![0., 0., 0., 0., 1., 1., 1., 1.]),
-            chunk(1, vec![2., 2., 2., 2.]),
+        let fresh = FreshRows::new(
+            vec![1, 2, 3],
+            &[vec![
+                10., 11., 12., 13., //
+                20., 21., 22., 23., //
+                30., 31., 32., 33.,
+            ]],
+            &[false, true, false, true],
+            4,
+        );
+        let chunks = [
+            slot_chunk(0, 0, 2, vec![0., 0., 0., 0., 1., 1., 1., 1.]),
+            slot_chunk(2, 2, 1, vec![2., 2., 2., 2.]),
         ];
-        let fresh = vec![vec![
-            10., 11., 12., 13., //
-            20., 21., 22., 23., //
-            30., 31., 32., 33.,
-        ]];
-        let flat = [false, true, false, true];
-        let writes = layer_zero_writes(&slot, &fresh, 3, &flat, 4);
         assert_eq!(
-            writes,
+            layer_zero_writes(&chunks, &fresh, 1, 4),
             vec![
                 ChunkWrite {
                     chunk: 0,
@@ -150,7 +165,7 @@ mod tests {
                     values: vec![0., 11., 0., 13., 1., 21., 1., 23.],
                 },
                 ChunkWrite {
-                    chunk: 1,
+                    chunk: 2,
                     side: KvSide::K,
                     values: vec![2., 31., 2., 33.],
                 },
@@ -158,27 +173,34 @@ mod tests {
         );
     }
 
+    /// **A chunk takes the rows it starts at**: only the slot's third row's
+    /// chunk written, from the pass's third row.
+    #[test]
+    fn a_chunk_takes_the_rows_it_starts_at() {
+        let fresh = FreshRows::new(vec![1, 2, 3], &[vec![1., 2., 3.]], &[true], 1);
+        let writes = layer_zero_writes(&[slot_chunk(5, 2, 1, vec![0.])], &fresh, 1, 1);
+        assert_eq!(writes[0].values, vec![3.]);
+        assert_eq!(writes[0].chunk, 5);
+    }
+
     /// **Two heads take their own rows**: head 1's flat dim from head 1's run.
     #[test]
     fn each_head_takes_its_own_rows() {
-        let slot = [chunk(1, vec![0., 0., 5., 5.])];
-        let fresh = vec![vec![1., 2.], vec![3., 4.]];
-        let writes = layer_zero_writes(&slot, &fresh, 1, &[false, true], 2);
+        let fresh = FreshRows::new(vec![1], &[vec![1., 2.], vec![3., 4.]], &[false, true], 2);
+        let writes = layer_zero_writes(&[slot_chunk(0, 0, 1, vec![0., 0., 5., 5.])], &fresh, 2, 2);
         assert_eq!(writes[0].values, vec![0., 2., 5., 4.]);
     }
 
-    /// **A chunk past the pass's rows, or crossing their end, is not
-    /// written**: 3 rows covered, the slot's chunks of 2, 2 and 1 rows — only
-    /// the first is inside.
+    /// **A chunk reaching past the kept rows is not written**: 3 rows kept,
+    /// chunks of rows 0–2 and 2–4 — only the first is inside.
     #[test]
     fn a_chunk_past_the_rows_is_not_written() {
-        let slot = [
-            chunk(2, vec![0.; 4]),
-            chunk(2, vec![0.; 4]),
-            chunk(1, vec![0.; 2]),
+        let fresh = FreshRows::new(vec![1, 2, 3], &[vec![1.; 6]], &[true, true], 2);
+        let chunks = [
+            slot_chunk(0, 0, 2, vec![0.; 4]),
+            slot_chunk(1, 2, 2, vec![0.; 4]),
         ];
-        let fresh = vec![vec![1.; 6]];
-        let writes = layer_zero_writes(&slot, &fresh, 3, &[true, true], 2);
+        let writes = layer_zero_writes(&chunks, &fresh, 1, 2);
         assert_eq!(writes.len(), 1);
         assert_eq!(writes[0].chunk, 0);
     }

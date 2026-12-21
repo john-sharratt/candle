@@ -116,6 +116,21 @@ pub fn dequantize_sealed_in_place(
     pinned_scratch: &mut Option<PinnedBuf>,
 ) -> Result<Vec<SealedSequence>> {
     let _ = pinned_scratch; // kept for signature symmetry with quantize; no DtoH here.
+    dequantize_sealed_copying(backing, sequences, device, copy_stream, &|_, _| false)
+}
+
+/// [`dequantize_sealed_in_place`], with every chunk `copy(seq, chunk)` names
+/// converted into fresh F16 bands even when all its bands are float already:
+/// a copy whose bands no other reader holds, so a caller may write over it.
+/// A chunk the kernel cannot read is passed through whatever `copy` says.
+#[cfg(feature = "cuda")]
+pub fn dequantize_sealed_copying(
+    backing: &ChunkedKvBacking,
+    sequences: &[&SealedSequence],
+    device: &Device,
+    copy_stream: &Arc<CudaStream>,
+    copy: &dyn Fn(usize, usize) -> bool,
+) -> Result<Vec<SealedSequence>> {
     if sequences.is_empty() {
         return Ok(Vec::new());
     }
@@ -174,7 +189,7 @@ pub fn dequantize_sealed_in_place(
                         any_quant |= quant;
                     }
                 }
-                if readable && any_quant {
+                if readable && (any_quant || copy(seq_idx, chunk_idx)) {
                     seq_chunk_map.push((seq_idx, chunk_idx));
                     chunk_jobs.push(chunk);
                 } else {

@@ -655,12 +655,20 @@ pub(in super::super) fn apply_segments_build(
     if complete {
         let span = profile::span("apply:layer_zero");
         let began = Instant::now();
-        if let Some(done) = unmask_layer_zero(ctx, &pieces, &state.placed_pieces)? {
+        if let Some(done) =
+            unmask_layer_zero(ctx, &pieces, &state.placed_pieces, &mut state.layer_zero)?
+        {
             tracing::info!(
                 slot = parent_id.0,
                 rows = done.rows,
+                ran = done.ran,
+                agreed = done.agreed,
                 written = done.written,
                 refused = done.refused,
+                pass_ms = done.pass_ms,
+                read_ms = done.read_ms,
+                copy_ms = done.copy_ms,
+                install_ms = done.install_ms,
                 took_ms = began.elapsed().as_millis() as u64,
                 "layer zero: the placed sections' first KV layer read as a fresh prefill writes it"
             );
