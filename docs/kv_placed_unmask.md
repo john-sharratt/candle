@@ -904,6 +904,25 @@ KV layer's K is its own tokens' alone: the restart at a section's start, not its
 exact pass, is what reads. The pass costs what the exact pass does (1.0–2.7 s a warm reprojection
 at 30–85K rows, 3–13 s a new layout, 46 s the first).
 
+**Where the last four go.** The four draws the section restart misses (4, 6, 7, 14) were decoded
+over the sealed K/V on the transplant path, with fresh K and V at the first KV layer, at it and
+each other KV layer in turn, and at every one, under the fresh side's index and the sealed slot's
+(`reading_adapter --offset 16 --offset-draws 4,6,7,14 --layer-sweep`, built at `ad0a18014`;
+`D:\reading_adapter\layer_sweep`). No layer carries them. The sealed K/V as it is reads 4, 6 and 14
+clean under both indices, and 7 under the fresh side's (under the sealed slot's it reaches for a
+tool). A single layer made fresh flips a draw either way: draw 14 doubts the path under the
+sealed slot's index with layers 2, 3 and 5–10 each made fresh beside the first, and reads with 1
+and 4; draw 7 reads, doubts, answers at once or means to investigate, layer by layer, with no
+order. Every layer fresh reads all four. Read densely through production's turn with the section
+restart (`--qsa-budget 2097152`; `D:\reading_adapter\prod_section_reset_dense`), the 16 draws read
+12 again, 0, 2, 3, 4, 5, 7, 8, 9, 10, 11, 13 and 15, missing 1, 6, 12 and 14: 4 and 7 come back,
+1 doubts the path and 12 means to verify by reading the file. So the selection moves which draws
+fail and not how many, and the last four are draws on the edge of doubting the path, tipped by
+any change to the K/V or the selection — 6 and 14 doubt under every production arm, and 14 reads
+only fresh. What is left between 12 and 16 is not one layer's error to correct at read time; it is
+what production's turn does that the transplant decode over the same K/V does not, under which
+the sealed K/V reads 12 of 16 against production's 6.
+
 **What this leaves open.** The cascade does what it was fitted to do — two thirds of the flat
 dims' distance to the pass removed, in production, on held-out draws — and production reads no
 better for it, at the pass's cost. Its target is the wrong one: §10's 13 reads were made by a pass
