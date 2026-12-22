@@ -40,7 +40,7 @@ use crate::models::claim_split::ClaimPart;
 use super::attn_capture::attention_checkpoint;
 use super::batched_attention::Qwen4ExpAttentionLayer;
 use super::capture_rows::CaptureRows;
-use super::coverage::coverage_disagreements;
+use super::coverage::window_disagreements;
 use super::draft::{HeadWave, SeedStore};
 use super::engine::{GpuLayerMix, Qwen4ExpGpu};
 use super::hits::{

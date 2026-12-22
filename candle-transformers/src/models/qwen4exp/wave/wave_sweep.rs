@@ -257,7 +257,7 @@ impl WaveSweep for Qwen4ExpBatched {
             for (((&seq, &off), &at), &q) in
                 seq_ids.iter().zip(&offsets).zip(&positions).zip(&q_lens)
             {
-                self.ensure_seq_state(seq, off, at, off + q, layer_start)?;
+                self.ensure_seq_state(seq, off, at, off + q, layer_start, kv_start..kv_end)?;
             }
         }
         pipeline_record("q4e:pre:ensure_state", t_pre);

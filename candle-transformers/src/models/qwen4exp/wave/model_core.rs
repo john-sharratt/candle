@@ -2,6 +2,8 @@
 //!
 //! The four carried classes divide on whether storing or rebuilding is cheaper. The GDN recurrence must be stored, the PLE history is kilobytes kept in the snapshot's auxiliary blob, and the QSA index is stored with the live tail because its keys cannot be rebuilt from K/V. Draft seeds are neither stored nor rebuilt, so a resumed sequence drafts nothing until its first wave seeds it. Each sequence's index is checked against its K/V on every wave entry: a short index makes selection refuse at depth, and a long one claims positions the sequence does not hold. The Q/K norm weights are converted once at session creation, never inside a wave.
 
+use std::ops::Range;
+
 use super::*;
 
 /// The carried per-sequence state, and what persisting it costs.
@@ -137,7 +139,8 @@ impl Qwen4ExpBatched {
     ///
     /// `position` is where the sequence's next token is read — `offset` plus
     /// the holes its slot leaves (`docs/placed_section_layout.md` §4.1) — and is
-    /// what the index's coverage is checked against, as its pages are placed.
+    /// what the index's coverage is checked against, as its pages are placed,
+    /// on the KV layers `kv_layers` this window runs.
     pub(super) fn ensure_seq_state(
         &self,
         seq: usize,
@@ -145,6 +148,7 @@ impl Qwen4ExpBatched {
         position: usize,
         tokens: usize,
         layer_start: usize,
+        kv_layers: Range<usize>,
     ) -> Result<()> {
         // A wave run on a sequence whose snapshot is still held — one no claim
         // reached, such as a projection's own prefill on its slot — builds the
@@ -243,32 +247,34 @@ impl Qwen4ExpBatched {
             // errors, and the extra ones claim positions this slot does not
             // hold, which reads as a plausible answer about the wrong context.
             // A tail restored twice lands exactly here.
-            // **Only on the window that enters the wave.** A sweep is split
+            // **Only on the layers of the window entering.** A sweep is split
             // into layer windows and `ensure_seq_state` runs per window, so by
             // the second one the earlier layers have already appended this
             // wave's rows — their coverage legitimately reads `tokens`, not
             // `offset`, and comparing there reports every wide wave as
-            // over-covered. The first window is the only moment at which the
-            // whole stack is still standing at `offset`.
-            let off: Vec<(usize, usize)> = if layer_start != 0 {
-                Vec::new()
-            } else {
-                // **Exact, to the position.** `indexed_tokens` counts the open
-                // block's carried rows as well as the completed blocks and the
-                // injected pages, placed past the slot's holes as its K/V is, so
-                // an index that is where its K/V is agrees with `position`
-                // exactly — and one that is off by less than a block is
-                // misplaced just the same (see `coverage`).
-                coverage_disagreements(
-                    caches
-                        .iter()
-                        .zip(self.attention_ratios())
-                        .enumerate()
-                        .filter(|(_, (_, ratio))| *ratio > 0)
-                        .map(|(layer, (c, ratio))| (layer, c.indexed_tokens(ratio))),
-                    position,
-                )
-            };
+            // over-covered. A window's own layers have appended nothing of it
+            // yet, so each is checked as its window enters, while it still
+            // stands at `offset`. A layer no window of the sequence runs is
+            // never read by it and is not checked: a section's own prefill
+            // borrows the section's rows on every KV layer past its own and
+            // runs only the layers below them (`own_layers`).
+            //
+            // **Exact, to the position.** `indexed_tokens` counts the open
+            // block's carried rows as well as the completed blocks and the
+            // injected pages, placed past the slot's holes as its K/V is, so
+            // an index that is where its K/V is agrees with `position`
+            // exactly — and one that is off by less than a block is misplaced
+            // just the same (see `coverage`).
+            let off: Vec<(usize, usize)> = window_disagreements(
+                caches
+                    .iter()
+                    .zip(self.attention_ratios())
+                    .enumerate()
+                    .filter(|(_, (_, ratio))| *ratio > 0)
+                    .map(|(layer, (c, ratio))| (layer, c.indexed_tokens(ratio))),
+                kv_layers,
+                position,
+            );
             if !off.is_empty() {
                 tracing::warn!(
                     seq,
