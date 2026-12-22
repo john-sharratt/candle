@@ -11,6 +11,7 @@
 //! The index pages must cover the turn exactly, and a set of pages the seal knows
 //! to be wrong is not persisted, since every later projection would refuse it.
 
+use super::own_layers::splice_own_layers;
 use super::*;
 use crate::files::is_member_stream_name;
 
@@ -624,8 +625,17 @@ impl Scheduler {
                 address,
                 debug_name,
                 seal,
+                own,
             } => {
-                let delta_gpu = slice_per_layer_sealed(&sealed_per_layer, block_from, block_to)?;
+                let mut delta_gpu =
+                    slice_per_layer_sealed(&sealed_per_layer, block_from, block_to)?;
+                // The section's first KV layers as its own prefill wrote them
+                // (`own_layers`): what the substrate keeps of them. The slot,
+                // which the signatures above and the index page after read, is
+                // left as its prefixed prefill wrote it.
+                splice_own_layers(&mut delta_gpu, own.clone()).map_err(|e| {
+                    ConversationError::Channel(format!("section {debug_name}: {e}"))
+                })?;
                 let stream_id = section_stream_id(*address);
                 let policy_active = self.session.compression_policy().is_some();
                 // A transient section — a throwaway conversation's frame — is

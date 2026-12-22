@@ -10,6 +10,7 @@
 //! a section whose chunks are all committed is sealed and hands its scratch
 //! slot back.
 
+use super::super::own_layers::OwnSection;
 use super::*;
 
 impl Scheduler {
@@ -158,40 +159,62 @@ impl Scheduler {
     }
 
     /// Drain completed or errored section ingest entries. Errored entries send
-    /// `Err`; finished entries call `finalize_section_ingest` (seal + write)
-    /// and send the `SealResult`.
+    /// `Err`; the finished ones are prefilled alone together for their own
+    /// first KV layers (`own_layers`), then each calls `finalize_section_ingest`
+    /// (seal + write) and sends the `SealResult`. A section whose own prefill
+    /// failed is not sealed: its answer is the failure.
     pub(in super::super) fn finalize_done_section_ingests(&mut self) {
+        let mut done = Vec::new();
         let mut i = 0;
         while i < self.active_section_ingests.len() {
-            let done = {
-                let s = &self.active_section_ingests[i];
-                s.error.is_some() || s.offset >= s.tokens.len()
-            };
-            if !done {
+            let s = &self.active_section_ingests[i];
+            if s.error.is_some() || s.offset >= s.tokens.len() {
+                done.push(self.active_section_ingests.swap_remove(i));
+            } else {
                 i += 1;
-                continue;
             }
-            let s = self.active_section_ingests.swap_remove(i);
-            // A sealed section hands its scratch slot back — a completion like
-            // any other, and an admission opportunity.
-            self.settled_since_admit = true;
+        }
+        if done.is_empty() {
+            return;
+        }
+        // A sealed section hands its scratch slot back — a completion like
+        // any other, and an admission opportunity.
+        self.settled_since_admit = true;
+        let (failed, finished): (Vec<_>, Vec<_>) =
+            done.into_iter().partition(|s| s.error.is_some());
+        for s in failed {
             if let Some(e) = s.error {
                 let _ = s.response_tx.send(Err(e));
-                continue;
             }
-            let sealing = Instant::now();
+        }
+        let sealing = Instant::now();
+        let owns = {
+            let sections: Vec<OwnSection<'_>> = finished
+                .iter()
+                .map(|s| OwnSection {
+                    slot: s.sequence_id,
+                    from_block: s.seal_block_from,
+                    tokens: &s.tokens[..],
+                })
+                .collect();
+            self.prefill_own_layers(&sections)
+        };
+        for (s, own) in finished.into_iter().zip(owns) {
             let tokens = s.tokens.len();
             let name = s.debug_name.clone();
-            let result = self.finalize_section_ingest(
-                s.sequence_id,
-                s.section_id,
-                s.seal_block_from,
-                Arc::new(s.tokens.to_vec()),
-                s.address,
-                s.debug_name,
-                s.seal,
-                s.export_end,
-            );
+            let result = own.and_then(|own| {
+                self.finalize_section_ingest(
+                    s.sequence_id,
+                    s.section_id,
+                    s.seal_block_from,
+                    Arc::new(s.tokens.to_vec()),
+                    s.address,
+                    s.debug_name,
+                    s.seal,
+                    s.export_end,
+                    own,
+                )
+            });
             let split = s.timing.split(sealing, Instant::now());
             tracing::info!(
                 target: "candle_conversation::scheduler::section",
@@ -205,7 +228,6 @@ impl Scheduler {
                 "section ingest split"
             );
             let _ = s.response_tx.send(result);
-            // swap_remove pulled the last element into i; don't increment.
         }
     }
 }

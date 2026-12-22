@@ -218,9 +218,6 @@ impl Reports for ZendReports {
             s.extra.insert("settled".into(), json!(verdict));
             // The calibration runs' own bar, once the ingest's is gone.
             s.extra.insert("experience".into(), json!(snap.experience));
-            // The reading calibration's pass, the strip after the questions'.
-            s.extra
-                .insert("reading_cascade".into(), json!(snap.reading_cascade));
             // What admission and the background phases are doing, and how old
             // the reading is: whether a waiting prompt's prefill period comes
             // and which rule turns it away (`admission_view`).

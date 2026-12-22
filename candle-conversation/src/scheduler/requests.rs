@@ -11,9 +11,7 @@
 //! have not yet run, and it is read by the large-batch trigger.
 
 use super::*;
-use candle_nn::kv_cache::{ChunkValues, ChunkWrite, KvSide};
-
-use crate::reading_cascade::CascadeMap;
+use candle_nn::kv_cache::KvSide;
 
 // ————————————————————————————————————————————————————————————————————————————
 // Scheduler request types (sent from caller threads)
@@ -497,72 +495,6 @@ pub(crate) enum SchedulerRequest {
     /// Drop a capture, once every slot it was to be given to has had it.
     ReleaseCapture { capture: u64 },
 
-    /// A new capture holding what `capture` holds: its id, released as any
-    /// capture is.
-    ForkCapture {
-        capture: u64,
-        response_tx: Sender<Result<u64, ConversationError>>,
-    },
-
-    /// Replace KV layer `layer` of `capture` with a float copy of it,
-    /// `writes` laid over it (`scheduler/capture_correct.rs`): how many were
-    /// refused.
-    CorrectCaptureLayer {
-        capture: u64,
-        layer: usize,
-        writes: Vec<ChunkWrite>,
-        response_tx: Sender<Result<usize, ConversationError>>,
-    },
-
-    /// Read a capture's `side` on KV layer `layer` back to the host, each
-    /// chunk in logical `[head][token][dim]` order over its window. The
-    /// capture stays until it is released.
-    ReadCaptureValues {
-        capture: u64,
-        layer: usize,
-        side: KvSide,
-        response_tx: Sender<Result<CaptureValues, ConversationError>>,
-    },
-
-    /// Read the Q a capture's R16 chunks co-store on KV layer `layer`, each
-    /// chunk that kept it in logical `[head][token][dim]` order over its window.
-    ReadCaptureQueries {
-        capture: u64,
-        layer: usize,
-        response_tx: Sender<Result<CaptureQueries, ConversationError>>,
-    },
-
-    /// Read section `section`'s `side` on KV layer `layer` back to the host as
-    /// its residence stores it, lifted into the hot tier first
-    /// (`scheduler/section_values.rs`), each chunk in logical
-    /// `[head][token][dim]` order. A section the lift leaves cold is refused.
-    ReadSectionValues {
-        conversation: Conversation,
-        section: SectionId,
-        layer: usize,
-        side: KvSide,
-        response_tx: Sender<Result<CaptureValues, ConversationError>>,
-    },
-
-    /// Install `cascade` as the reading cascade every projection corrects a
-    /// reading slot's first KV layer by, or with `None` remove it
-    /// (`docs/kv_placed_unmask.md` §12). Answered once installed: every
-    /// projection after it reads it.
-    InstallReadingCascade {
-        cascade: Option<Arc<CascadeMap>>,
-        response_tx: Sender<()>,
-    },
-
-    /// The first KV layer's K of each of `windows`, run from an empty
-    /// recurrent state through the layers up to and including the first
-    /// attention layer (`scheduler/layer_zero_windows.rs`): per window, each
-    /// chunk `[head][token][dim]` in order, and the milliseconds the passes
-    /// took.
-    LayerZeroWindows {
-        windows: Vec<Vec<u32>>,
-        response_tx: Sender<Result<(Vec<Vec<ChunkValues>>, u64), ConversationError>>,
-    },
-
     /// Leave `sequence_id`'s blocks native in the gap from here on, so the only
     /// quantization its K/V takes is a [`Self::QuantizeSpans`] asked for.
     SealNatively {
@@ -973,13 +905,6 @@ impl SchedulerRequest {
             Self::DescribeAtSeal { .. } => "req:describe_at_seal",
             Self::Transplant { .. } => "req:transplant",
             Self::ReleaseCapture { .. } => "req:release_capture",
-            Self::ForkCapture { .. } => "req:fork_capture",
-            Self::CorrectCaptureLayer { .. } => "req:correct_capture_layer",
-            Self::ReadCaptureValues { .. } => "req:read_capture_values",
-            Self::ReadCaptureQueries { .. } => "req:read_capture_queries",
-            Self::ReadSectionValues { .. } => "req:read_section_values",
-            Self::LayerZeroWindows { .. } => "req:layer_zero_windows",
-            Self::InstallReadingCascade { .. } => "req:install_reading_cascade",
             Self::SealNatively { .. } => "req:seal_natively",
             Self::QuantizeSpans { .. } => "req:quantize_spans",
             Self::SeedRecurrentFromLineage { .. } => "req:seed_recurrent_from_lineage",

@@ -18,7 +18,8 @@ use super::*;
 
 impl Scheduler {
     /// Seal and write a completed section ingest. Called after the batched
-    /// forward pass has consumed all of the section's tokens.
+    /// forward pass has consumed all of the section's tokens, with the
+    /// section's own first KV layers (`own_layers`) to lay over what it seals.
     pub(in super::super) fn finalize_section_ingest(
         &mut self,
         sequence_id: SequenceId,
@@ -29,6 +30,7 @@ impl Scheduler {
         debug_name: String,
         seal: SectionSeal,
         export_end: bool,
+        own: Vec<SealedSequence>,
     ) -> Result<SealResult, ConversationError> {
         #[cfg(feature = "context-dump")]
         if tracing::enabled!(
@@ -63,6 +65,7 @@ impl Scheduler {
                 address,
                 debug_name,
                 seal,
+                own,
             },
             None,
         )?;

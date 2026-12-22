@@ -136,7 +136,6 @@ impl Scheduler {
                 slot_tokens: &mut self.slot_tokens,
                 boundary_markers: &self.boundary_markers,
                 section_positional: &self.section_positional,
-                reading_cascade: self.reading_cascade.as_deref(),
             },
             segments,
             defer,
@@ -183,7 +182,6 @@ impl Scheduler {
             slot_tokens: &mut self.slot_tokens,
             boundary_markers: &self.boundary_markers,
             section_positional: &self.section_positional,
-            reading_cascade: self.reading_cascade.as_deref(),
         };
         projection_assembler::apply_segments_build(state, &mut ctx, segments)
     }
@@ -220,7 +218,6 @@ impl Scheduler {
             slot_tokens: &mut self.slot_tokens,
             boundary_markers: &self.boundary_markers,
             section_positional: &self.section_positional,
-            reading_cascade: self.reading_cascade.as_deref(),
         };
         // The wave path fires the batched gap-fill BEFORE this finish, so the
         // fresh islands' K/V is in the gaps and capturable.

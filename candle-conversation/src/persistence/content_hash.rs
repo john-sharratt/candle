@@ -226,12 +226,27 @@ impl ContentChain {
 /// as one.
 const HOLE_TAG: &[u8] = b"\xffhole";
 
-/// Derive the [`StreamId`] of a content-addressed prompt-section stream.
+/// How a section's K/V is sealed, hashed into every stream that holds what a
+/// seal computes: a section's stream ([`section_stream_id`]) and a prompt
+/// branch's checkpoint ([`branch_checkpoint_stream_id`]). A seal computed
+/// another way is another stream, so a restore never reads K/V or a state of
+/// a recipe the engine no longer seals — it misses, and ingest seals the
+/// section again. What a section is about is not part of it: the content chain
+/// and every calibration keyed by content stay where they are.
+///
+/// The recipe: each section's first two KV layers are its own, prefilled from
+/// the section alone, and every layer above is computed behind the prefix it
+/// is sealed after (`docs/kv_placed_unmask.md` §13).
+pub const SEAL_RECIPE: &[u8] = b"own-kv-layers-2";
+
+/// Derive the [`StreamId`] of a content-addressed prompt-section stream: the
+/// low half of the hash of its address and the [`SEAL_RECIPE`].
 ///
 /// Stream id 0 is reserved (the header's "N/A" value), so a derived zero is
 /// bumped to 1.
 pub fn section_stream_id(addr: ContentAddress) -> StreamId {
     let mut h = ContentHasher::new();
+    h.update(SEAL_RECIPE);
     h.update(&addr.prefix_hash.to_bytes());
     h.update(&addr.section_hash.to_bytes());
     let raw = h.finish().lo;
@@ -276,10 +291,11 @@ pub fn snapshot_stream_id(timeline_id: u64) -> StreamId {
 /// perfectly fluent model that has quietly misremembered its instructions.
 ///
 /// The content prefix is the same chain the sealed K/V is addressed by
-/// ([`ContentChain`]), so a checkpoint and the K/V it accompanies go stale
-/// together, by construction.
+/// ([`ContentChain`]), and the [`SEAL_RECIPE`] the same, so a checkpoint and
+/// the K/V it accompanies go stale together, by construction.
 pub fn branch_checkpoint_stream_id(prefix: ContentHash) -> StreamId {
     let mut h = ContentHasher::new();
+    h.update(SEAL_RECIPE);
     h.update(b"branch-checkpoint");
     h.update(&prefix.to_bytes());
     let raw = h.finish().lo;
@@ -490,6 +506,28 @@ mod tests {
             branch_checkpoint_stream_id(a),
             "the same branch must resolve to the same record every time, or every \
              restart recomputes the whole pass"
+        );
+    }
+
+    /// A section's stream and a branch's checkpoint are the hash of the seal
+    /// recipe ahead of what they hashed before, so a store sealed under another
+    /// recipe restores neither.
+    #[test]
+    fn the_seal_recipe_leads_the_section_and_checkpoint_streams() {
+        assert_eq!(SEAL_RECIPE, b"own-kv-layers-2");
+        let addr = ContentAddress {
+            prefix_hash: ContentHash { lo: 1, hi: 2 },
+            section_hash: ContentHash { lo: 3, hi: 4 },
+        };
+        let mut raw: Vec<u8> = b"own-kv-layers-2".to_vec();
+        raw.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
+        raw.extend_from_slice(&[3, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(section_stream_id(addr), StreamId(hash_bytes(&raw).lo));
+        let mut raw: Vec<u8> = b"own-kv-layers-2branch-checkpoint".to_vec();
+        raw.extend_from_slice(&[1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            branch_checkpoint_stream_id(ContentHash { lo: 1, hi: 2 }),
+            StreamId(hash_bytes(&raw).lo)
         );
     }
 

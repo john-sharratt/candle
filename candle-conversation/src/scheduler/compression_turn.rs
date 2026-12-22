@@ -400,6 +400,9 @@ impl Scheduler {
                 "summary_system_prompt".to_string(),
                 SectionSeal::Boundary,
                 false,
+                // Prefilled with no prefix from an empty state, the section's
+                // first KV layers are its own already.
+                Vec::new(),
             )?;
             Ok(())
         })();

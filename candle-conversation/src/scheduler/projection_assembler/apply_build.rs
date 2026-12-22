@@ -642,30 +642,6 @@ pub(in super::super) fn apply_segments_build(
     if !complete {
         state.placed_pieces.clear();
     }
-    // The placed sections' first KV layer corrected by the reading cascade
-    // (`docs/kv_placed_unmask.md` §12) — before the user's message prefills
-    // over it, which the finish does.
-    if complete {
-        let span = profile::span("apply:layer_zero");
-        let began = Instant::now();
-        let cascade = ctx.reading_cascade;
-        if let Some(done) = correct_layer_zero(ctx, &pieces, &state.placed_pieces, cascade)? {
-            tracing::info!(
-                slot = parent_id.0,
-                rows = done.rows,
-                sections = done.sections,
-                written = done.written,
-                refused = done.refused,
-                read_ms = done.read_ms,
-                correct_ms = done.correct_ms,
-                copy_ms = done.copy_ms,
-                install_ms = done.install_ms,
-                took_ms = began.elapsed().as_millis() as u64,
-                "layer zero: the placed sections' first KV layer corrected by the reading cascade"
-            );
-        }
-        span.end();
-    }
 
     Ok(GapFillPlan {
         parent_id,

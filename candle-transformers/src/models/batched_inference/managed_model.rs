@@ -607,20 +607,6 @@ pub trait ManagedBatchedModel {
         Ok(())
     }
 
-    /// Keep `seq`'s carried per-sequence state through its next wave, though
-    /// that wave enters at position 0.
-    ///
-    /// A wave whose sequence stands at position 0 starts it over: the state is
-    /// the previous occupant's, so it is reset. A pass that runs a window of
-    /// layers again and again over one scratch sequence — whose K/V never
-    /// advances past the window, so every pass enters at 0 — carries the state
-    /// its last pass left instead, and says so here before each pass after
-    /// its first. Consumed by that wave. Nothing to keep on a stack with no
-    /// carried state.
-    fn keep_carried_state(&self, _seq: usize) -> Result<()> {
-        Ok(())
-    }
-
     /// Whether a speculative block's rejected tail can be rolled back on this model.
     ///
     /// **Distinct from [`Self::carries_recurrent_state`], which used to answer both.**

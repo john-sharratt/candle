@@ -173,7 +173,7 @@ pub use backing::{
     is_tier_standing_over_free, tier_refusal_shortfall, KV_DEVICE_OOM_MARKER, SPAN_FULL_MARKER,
     TIER_REFUSED_MARKER, TIER_SHORT_BY, TIER_STANDS_OVER_FREE,
 };
-pub use backing::{ChunkValues, ChunkWrite, ChunkedKvBacking, DecodeGpuChunkSyncStats, DecodeSlot};
+pub use backing::{ChunkedKvBacking, DecodeGpuChunkSyncStats, DecodeSlot};
 pub use chunk_ops::MIGRATION_STAGING_CAP_BYTES;
 pub use chunk_ops::{BlockAllocSpec, ColdChunk};
 pub use cold_keys::decode_cold_keys;
@@ -191,8 +191,8 @@ pub use compact_plan::{
 };
 #[cfg(feature = "cuda")]
 pub use compress::{
-    convert_deferred_descs, dequantize_sealed_copying, dequantize_sealed_in_place,
-    quantize_sealed_in_place, quantize_sealed_in_place_deferred,
+    convert_deferred_descs, dequantize_sealed_in_place, quantize_sealed_in_place,
+    quantize_sealed_in_place_deferred,
 };
 pub use compression_policy::{
     production_adaptive_candidates, CompressionPolicy, KvErrorThresholdFactors, LLAMA2_KV_FACTOR,

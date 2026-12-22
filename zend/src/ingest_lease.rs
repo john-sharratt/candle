@@ -86,8 +86,6 @@ const PREWARM_PREFIX: &[u8] = b"prewarm/";
 
 const RUN_PREFIX: &[u8] = b"experience/";
 
-const READING_PREFIX: &[u8] = b"reading_cascade/";
-
 /// The lease key for a content key.
 pub fn lease_key(content_key: &str) -> Vec<u8> {
     prefixed(PREFIX, content_key)
@@ -125,12 +123,6 @@ pub fn run_key(marker: &str) -> Vec<u8> {
     prefixed(RUN_PREFIX, marker)
 }
 
-/// The lease key for the reading calibration's pass, by the trunk it fits
-/// (`docs/kv_placed_unmask.md` §12).
-pub fn reading_cascade_key(trunk: &str) -> Vec<u8> {
-    prefixed(READING_PREFIX, trunk)
-}
-
 fn prefixed(prefix: &[u8], name: &str) -> Vec<u8> {
     let mut key = Vec::with_capacity(prefix.len() + name.len());
     key.extend_from_slice(prefix);
@@ -139,8 +131,8 @@ fn prefixed(prefix: &[u8], name: &str) -> Vec<u8> {
 }
 
 /// Whether `key` is one of this module's: a reading's, a calibration's, a
-/// worker's, a face's, an exclusion learner's, a warm scope's, a calibration
-/// run's or the reading calibration's pass.
+/// worker's, a face's, an exclusion learner's, a warm scope's or a
+/// calibration run's.
 fn is_unit_lease(key: &[u8]) -> bool {
     [
         PREFIX,
@@ -150,7 +142,6 @@ fn is_unit_lease(key: &[u8]) -> bool {
         EXCLUSION_PREFIX,
         PREWARM_PREFIX,
         RUN_PREFIX,
-        READING_PREFIX,
     ]
     .iter()
     .any(|prefix| key.starts_with(prefix))
@@ -336,26 +327,6 @@ pub fn share_exclusion(group: &str) -> Share {
     let seat = SEAT.lock().unwrap_or_else(|e| e.into_inner()).clone();
     match seat {
         Some(seat) => claim_worker(seat, exclusion_key(group)),
-        None => Share::Mine(Guard::local()),
-    }
-}
-
-/// Lease the reading calibration's pass for the trunk `trunk` (its hex) names
-/// (`docs/kv_placed_unmask.md` §12). [`Share::Mine`] when this member should
-/// fit it — one member in the cluster at a time, every other installing the
-/// cascade its record replicates.
-///
-/// **Left alone when this member cannot propose**, as the exclusion learner
-/// is: two members fitting at once would each write a cascade, and the
-/// greatest stamp would keep one of two fits for the draws both spent. A
-/// member outside any cluster fits it itself; a reserved machine leaves it.
-pub fn share_reading_cascade(trunk: &str) -> Share {
-    if reservation().holds() {
-        return Share::Left(Left::Reserved);
-    }
-    let seat = SEAT.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    match seat {
-        Some(seat) => claim_worker(seat, reading_cascade_key(trunk)),
         None => Share::Mine(Guard::local()),
     }
 }
@@ -757,17 +728,6 @@ mod tests {
         assert!(is_unit_lease(&calibration_key("x@1")));
         assert!(is_unit_lease(&lease_key("x@1")));
         assert!(!is_unit_lease(b"upgrade/zend"));
-    }
-
-    /// **The reading calibration's pass is leased by its trunk**, apart from
-    /// every unit's, and is one of this module's leases.
-    #[test]
-    fn reading_cascade_key_names_the_trunk() {
-        assert_eq!(
-            reading_cascade_key("0fa0"),
-            b"reading_cascade/0fa0".to_vec()
-        );
-        assert!(is_unit_lease(&reading_cascade_key("0fa0")));
     }
 
     /// **A calibration run is leased by its run marker**, apart from the

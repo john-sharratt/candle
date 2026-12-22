@@ -315,6 +315,7 @@ impl Scheduler {
                         address: s.address,
                         debug_name: s.debug_name.clone(),
                         seal: s.seal,
+                        own: Vec::new(),
                     },
                     None,
                 )

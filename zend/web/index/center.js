@@ -659,25 +659,9 @@
       itemTxt: '',
     };
   }
-  // The reading calibration's pass (`reading_cascade`: `{ done, total }`)
-  // goes once the questions' calibration has drained, so its strip comes
-  // after theirs: the draws made of those the pass fits and scores on.
-  function readingCascadeView(r) {
-    const total = r.total || 0;
-    const done = Math.min(r.done || 0, total);
-    return {
-      total, processed: done,
-      pct: total > 0 ? Math.round((done / total) * 100) : 0,
-      label: 'Reading calibration',
-      left: (total - done).toLocaleString() + ' draws left',
-      item: '',
-      itemTxt: '',
-    };
-  }
   // Which strip the bottom of the page shows, if any: `{ kind, v }`.
   function bottomBar() {
     if (S.ingestBacklog) return { kind: 'ingest', v: ingestView(S.ingestBacklog) };
-    if (S.readingCascade) return { kind: 'reading', v: readingCascadeView(S.readingCascade) };
     if (S.experience) return { kind: 'experience', v: experienceView(S.experience) };
     return null;
   }

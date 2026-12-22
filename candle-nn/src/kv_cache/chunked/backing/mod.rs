@@ -13,7 +13,6 @@
 //! - `selection`: the select kernels' table and gid validation.
 //! - `provenance`: sign(Q) sources and the sign-pack launch.
 //! - `dump`: host decoding of stored bands for offline dumps.
-//! - `values`: a sealed sequence's V in logical dim order, for the reading adapter's fit.
 //! - `compression_stats`: occupancy and bits-per-element diagnostics.
 //! - `refusals`: markers for errors that mean no ground right now.
 //! - `registry`: the process-wide list of backings.
@@ -137,19 +136,14 @@ mod compression_stats;
 mod constructors;
 mod decode_slots;
 mod dump;
-mod float_copy;
 mod provenance;
-mod queries;
 mod record_pool;
 mod refusals;
 mod registry;
 mod selection;
-mod values;
 
 #[cfg(feature = "tensor-assert")]
 pub use arena_census::*;
 pub(crate) use backing_inner::*;
-pub use float_copy::ChunkWrite;
 pub use refusals::*;
 pub use registry::*;
-pub use values::ChunkValues;

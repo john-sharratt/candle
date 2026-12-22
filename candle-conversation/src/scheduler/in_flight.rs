@@ -151,6 +151,10 @@ pub(crate) enum SealAction {
         /// collection's level, or a boundary section (role markers,
         /// opening / closing tags) near-lossless — see [`SectionSeal`].
         seal: SectionSeal,
+        /// The section's own first KV layers, prefilled from it alone
+        /// (`own_layers`), laid over the prefixed prefill's in what the seal
+        /// records. Empty on a model that has none.
+        own: Vec<SealedSequence>,
     },
     /// Skip the seal entirely.  Used by raw RULER eval and
     /// summarisation paths that don't write to the substrate.

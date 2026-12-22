@@ -149,13 +149,6 @@ impl SchedulerRequest {
             | Self::DemoteTimelinesHot { .. }
             | Self::ElevateTurns { .. }
             | Self::ReleaseCapture { .. }
-            | Self::ForkCapture { .. }
-            | Self::CorrectCaptureLayer { .. }
-            | Self::ReadCaptureValues { .. }
-            | Self::ReadCaptureQueries { .. }
-            | Self::ReadSectionValues { .. }
-            | Self::LayerZeroWindows { .. }
-            | Self::InstallReadingCascade { .. }
             | Self::Wake
             | Self::Settle { .. }
             | Self::Shutdown => Vec::new(),
@@ -180,7 +173,6 @@ impl SchedulerRequest {
             | Self::PreloadGalleries { conversation, .. }
             | Self::ScanGroupVotes { conversation, .. }
             | Self::DemoteTimelinesHot { conversation, .. }
-            | Self::ReadSectionValues { conversation, .. }
             | Self::ElevateTurns { conversation, .. } => Some(conversation),
             Self::ForkEphemeralSequence { .. }
             | Self::ArenaScan { .. }
@@ -203,12 +195,6 @@ impl SchedulerRequest {
             | Self::DescribeAtSeal { .. }
             | Self::Transplant { .. }
             | Self::ReleaseCapture { .. }
-            | Self::ForkCapture { .. }
-            | Self::CorrectCaptureLayer { .. }
-            | Self::ReadCaptureValues { .. }
-            | Self::ReadCaptureQueries { .. }
-            | Self::LayerZeroWindows { .. }
-            | Self::InstallReadingCascade { .. }
             | Self::SealNatively { .. }
             | Self::QuantizeSpans { .. }
             | Self::ProbeWideSigs { .. }

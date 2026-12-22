@@ -106,7 +106,6 @@ pub mod profile {
 pub mod engine_slot;
 pub mod prompts;
 pub mod provenance;
-pub mod reading_cascade;
 mod recorded_reply;
 mod recovered;
 mod recovered_message;
@@ -144,7 +143,7 @@ pub mod vision;
 pub mod working_set;
 
 pub use cancel::{CancelToken, CancelWait};
-pub use candle_nn::kv_cache::{ChunkValues, ChunkWrite, KvSide};
+pub use candle_nn::kv_cache::KvSide;
 pub use config::{
     pick_max_hot_turns, DecodeHealthConfig, DryConfig, EngineConfig, ModeSampling, SamplingConfig,
     SchedulerConfig, SequenceConfig, REPROJECT_EVERY_N_TOKENS, REPROJECT_MAX_PROBE_TOKENS,
@@ -182,9 +181,7 @@ pub use scheduler::recurrent_state_cost;
 pub use scheduler::relief_trace;
 pub use scheduler::SettleReport;
 pub use scheduler::SpanQuant;
-pub use scheduler::{
-    format_name, piece_chunks, CaptureQueries, CaptureValues, ChunkLayout, IndexPage, SlotLayout,
-};
+pub use scheduler::{format_name, piece_chunks, ChunkLayout, IndexPage, SlotLayout};
 pub use sealed_turn::{SealedPages, SealedTurn};
 pub use sequence_handle::SequenceId;
 pub use stats::{FinishReason, TurnStats};

@@ -9,7 +9,6 @@
 //! reports that the slot does not yet hold its segments.
 
 use super::*;
-use crate::reading_cascade::CascadeMap;
 
 /// Borrowed scheduler state the assembler needs in order to run.
 ///
@@ -40,10 +39,6 @@ pub(in super::super) struct ApplyContext<'a> {
     /// brings its index rows along with its chunks. Empty for a model that
     /// carries none — see `Scheduler::section_positional`.
     pub(in super::super) section_positional: &'a SectionPages,
-    /// The reading cascade installed in the scheduler, which corrects a
-    /// reading slot's placed sections at its first KV layer
-    /// (`docs/kv_placed_unmask.md` §12); none before calibration fits one.
-    pub(in super::super) reading_cascade: Option<&'a CascadeMap>,
 }
 
 /// A built-but-not-yet-fired gap-fill descriptor for one slot. Owned (no

@@ -11,13 +11,9 @@
 use super::*;
 use crate::conversation::run_state;
 use crate::decoded_text::decode_text;
-use crate::projection::{SectionId, TokenRun};
-use crate::reading_cascade::CascadeMap;
+use crate::projection::TokenRun;
 use crate::scheduler::exported_state::SharedState;
-use crate::{
-    CaptureQueries, CaptureValues, ChunkValues, ChunkWrite, KvSide, SlotLayout, SpanQuant,
-    TransplantFrom,
-};
+use crate::{SlotLayout, SpanQuant, TransplantFrom};
 
 /// Live progress of the startup substrate reload (redo-log replay), shared
 /// between the scheduler thread (writer) and the daemon's load-state machine
@@ -424,144 +420,6 @@ impl ConversationEngine {
             .core
             .scheduler_tx
             .send(SchedulerRequest::ReleaseCapture { capture });
-    }
-
-    /// A described slot's `side` on KV layer `layer`, read from its capture:
-    /// each chunk `[head][token][dim]` over its window ([`CaptureValues`]).
-    /// The capture stays until it is released.
-    pub fn read_capture_values(
-        &self,
-        capture: u64,
-        layer: usize,
-        side: KvSide,
-    ) -> crate::Result<CaptureValues> {
-        let (tx, rx) = flume::bounded(1);
-        self.core
-            .scheduler_tx
-            .send(SchedulerRequest::ReadCaptureValues {
-                capture,
-                layer,
-                side,
-                response_tx: tx,
-            })
-            .map_err(|_| ConversationError::SchedulerGone)?;
-        rx.recv().map_err(|_| ConversationError::SchedulerGone)?
-    }
-
-    /// The Q a described slot's R16 chunks co-store on KV layer `layer`
-    /// ([`CaptureQueries`]): the first query head of each KV group, un-rotated.
-    /// The capture stays until it is released.
-    pub fn read_capture_queries(
-        &self,
-        capture: u64,
-        layer: usize,
-    ) -> crate::Result<CaptureQueries> {
-        let (tx, rx) = flume::bounded(1);
-        self.core
-            .scheduler_tx
-            .send(SchedulerRequest::ReadCaptureQueries {
-                capture,
-                layer,
-                response_tx: tx,
-            })
-            .map_err(|_| ConversationError::SchedulerGone)?;
-        rx.recv().map_err(|_| ConversationError::SchedulerGone)?
-    }
-
-    /// Section `section`'s `side` on KV layer `layer` as its residence stores
-    /// it, lifted into the hot tier first, each chunk `[head][token][dim]` over
-    /// its window ([`CaptureValues`]): what every slot borrowing it is given,
-    /// before any slot's own correction. A section the lift leaves cold is
-    /// refused.
-    pub fn read_section_values(
-        &self,
-        section: SectionId,
-        layer: usize,
-        side: KvSide,
-    ) -> crate::Result<CaptureValues> {
-        let (tx, rx) = flume::bounded(1);
-        self.core
-            .scheduler_tx
-            .send(SchedulerRequest::ReadSectionValues {
-                conversation: self.conversation.clone(),
-                section,
-                layer,
-                side,
-                response_tx: tx,
-            })
-            .map_err(|_| ConversationError::SchedulerGone)?;
-        rx.recv().map_err(|_| ConversationError::SchedulerGone)?
-    }
-
-    /// Install `cascade` as the reading cascade every projection corrects a
-    /// reading slot's first KV layer by, or with `None` remove it — the slot
-    /// then reads its placed sections' first KV layer as stored
-    /// (`docs/kv_placed_unmask.md` §12). Answered once the scheduler holds it.
-    pub fn install_reading_cascade(&self, cascade: Option<Arc<CascadeMap>>) -> crate::Result<()> {
-        let (tx, rx) = flume::bounded(1);
-        self.core
-            .scheduler_tx
-            .send(SchedulerRequest::InstallReadingCascade {
-                cascade,
-                response_tx: tx,
-            })
-            .map_err(|_| ConversationError::SchedulerGone)?;
-        rx.recv().map_err(|_| ConversationError::SchedulerGone)
-    }
-
-    /// The first KV layer's K of each of `windows`, each run from an empty
-    /// recurrent state through the layers up to and including the first
-    /// attention layer: per window each chunk `[head][token][dim]` in order,
-    /// and the milliseconds the passes took together.
-    pub fn layer_zero_windows(
-        &self,
-        windows: Vec<Vec<u32>>,
-    ) -> crate::Result<(Vec<Vec<ChunkValues>>, u64)> {
-        let (tx, rx) = flume::bounded(1);
-        self.core
-            .scheduler_tx
-            .send(SchedulerRequest::LayerZeroWindows {
-                windows,
-                response_tx: tx,
-            })
-            .map_err(|_| ConversationError::SchedulerGone)?;
-        rx.recv().map_err(|_| ConversationError::SchedulerGone)?
-    }
-
-    /// A new capture holding what `capture` holds (`scheduler/capture_correct.rs`),
-    /// released as any capture is.
-    pub fn fork_capture(&self, capture: u64) -> crate::Result<u64> {
-        let (tx, rx) = flume::bounded(1);
-        self.core
-            .scheduler_tx
-            .send(SchedulerRequest::ForkCapture {
-                capture,
-                response_tx: tx,
-            })
-            .map_err(|_| ConversationError::SchedulerGone)?;
-        rx.recv().map_err(|_| ConversationError::SchedulerGone)?
-    }
-
-    /// Replace KV layer `layer` of `capture` with a float copy of it, `writes`
-    /// laid over it: how many writes were refused, each onto a chunk whose
-    /// bands the corpus holds.
-    pub fn correct_capture_layer(
-        &self,
-        capture: u64,
-        layer: usize,
-        writes: Vec<ChunkWrite>,
-    ) -> crate::Result<usize> {
-        let (tx, rx) = flume::bounded(1);
-        self.core
-            .scheduler_tx
-            .send(SchedulerRequest::CorrectCaptureLayer {
-                capture,
-                layer,
-                writes,
-                response_tx: tx,
-            })
-            .map_err(|_| ConversationError::SchedulerGone)?;
-        rx.recv().map_err(|_| ConversationError::SchedulerGone)?
     }
 
     /// A fresh slot bound to nothing: no projection, no substrate write.
