@@ -818,16 +818,12 @@ impl Scheduler {
 
             SchedulerRequest::RestoreSection {
                 conversation,
-                section_id,
-                stream_id,
-                tokens,
+                item,
                 response_tx,
             } => {
                 let result = self.restore_section_from_persistence(
                     &conversation,
-                    section_id,
-                    stream_id,
-                    tokens,
+                    item,
                     &mut RestoreSplit::default(),
                 );
                 let _ = response_tx.send(result);
@@ -844,13 +840,7 @@ impl Scheduler {
                 let results = items
                     .into_iter()
                     .map(|item| {
-                        self.restore_section_from_persistence(
-                            &conversation,
-                            item.section_id,
-                            item.stream_id,
-                            item.tokens,
-                            &mut split,
-                        )
+                        self.restore_section_from_persistence(&conversation, item, &mut split)
                     })
                     .collect();
                 tracing::debug!(

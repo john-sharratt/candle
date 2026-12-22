@@ -44,7 +44,7 @@ use crate::projection::{
     prefix_before_collection, PrefixItem, SectionId, SystemPromptItem, MEMBER_KV_LEVEL,
 };
 use crate::scheduler::exported_state::SharedState;
-use crate::scheduler::SchedulerRequest;
+use crate::scheduler::{RestoreItem, SchedulerRequest};
 use crate::token_buffer::TokenBuffer;
 use crate::SectionSeal;
 
@@ -399,9 +399,7 @@ impl Sequence {
             self.scheduler_tx
                 .send(SchedulerRequest::RestoreSection {
                     conversation: self.substrate.clone(),
-                    section_id: section,
-                    stream_id: stream,
-                    tokens: tokens.clone(),
+                    item: RestoreItem::read(&self.substrate, section, stream, tokens.clone()),
                     response_tx: tx,
                 })
                 .map_err(|_| ConversationError::SchedulerGone)?;

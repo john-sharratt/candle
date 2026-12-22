@@ -10,6 +10,7 @@
 
 use super::*;
 use crate::scheduler::exported_state::SharedState;
+use crate::scheduler::RestoreItem;
 use crate::SectionSeal;
 
 /// Allocate a scratch slot on `scheduler_tx` — see
@@ -363,9 +364,12 @@ impl Sequence {
             self.scheduler_tx
                 .send(SchedulerRequest::RestoreSection {
                     conversation: self.substrate.clone(),
-                    section_id: item.section_id,
-                    stream_id: section_stream_id(item.address),
-                    tokens: item.tokens.clone(),
+                    item: RestoreItem::read(
+                        &self.substrate,
+                        item.section_id,
+                        section_stream_id(item.address),
+                        item.tokens.clone(),
+                    ),
                     response_tx: tx,
                 })
                 .map_err(|_| ConversationError::SchedulerGone)?;

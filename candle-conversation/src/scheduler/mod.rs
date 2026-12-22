@@ -132,6 +132,8 @@ mod remote_phases;
 mod reproject_abandon;
 mod reproject_census;
 mod request_laps;
+#[cfg(test)]
+mod restore_item_tests;
 mod restore_split;
 mod run;
 mod sample;

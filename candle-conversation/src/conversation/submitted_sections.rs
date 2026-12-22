@@ -39,7 +39,7 @@ use crate::projection::{
     SectionId, TimelineId,
 };
 use crate::scheduler::exported_state::SharedState;
-use crate::scheduler::SchedulerRequest;
+use crate::scheduler::{RestoreItem, SchedulerRequest};
 use crate::substrate::Substrate;
 use crate::token_buffer::TokenBuffer;
 use crate::SectionSeal;
@@ -486,9 +486,7 @@ impl SealJob {
             self.scheduler_tx
                 .send(SchedulerRequest::RestoreSection {
                     conversation: self.substrate.clone(),
-                    section_id: self.section,
-                    stream_id: stream,
-                    tokens: tokens.clone(),
+                    item: RestoreItem::read(&self.substrate, self.section, stream, tokens.clone()),
                     response_tx: tx,
                 })
                 .map_err(|_| ConversationError::SchedulerGone)?;
