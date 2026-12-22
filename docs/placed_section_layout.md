@@ -759,9 +759,13 @@ described one project made of both.
 **So a section just ahead of `# Knowledge Base` maps the workspace**
 (`workspace_map` in `projection.yaml`, written by
 `zend::files::workspace_map`): how a file tool names a file — the repository
-as `repo`, the path inside it as `path` — then each repository by name, what
-its README's title and opening paragraph say it is, and its main files, the
-seed's anchor documents.
+as `repo`, the path inside it as `path` — and that a file speaks only for its
+own repository, so files that seem to disagree may describe different ones;
+then each repository by name, what its README's title and opening paragraph
+say it is, and its main files, the seed's anchor documents. Naming the
+repositories was not enough on its own: a tour on 2026-12-22, every part
+fenced `file=battle-cities/…`, still read battle-cities' folder map against
+candle's tree and reported it stale.
 
 - **Written by its host.** The schema declares the section empty with a slot
   of its own (`min_tokens`); the daemon writes its text at startup, after the
