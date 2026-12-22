@@ -1064,7 +1064,7 @@ read. `docs/kv_placed_unmask_theory.md` §7 is why.
    per-layer records as before and lays the own layers over its first two
    (`own_layers::splice::splice_own_layers`), refusing them unless they cut the rows into the same
    chunk windows every other layer does. The slot itself is never written.
-4. A section whose own prefill fails is not sealed; its ingest answers with the failure.
+4. A section whose own prefill fails is not sealed; its ingest answers with the failure. A pass the device has no room for is not a failure (`own_layers::refusal`): the frontier is lowered by what the tier was short of, the twins are released, and each section not yet through goes back among the in-flight ingests with its slot held, to be prefilled again on a later pass of the loop. The wait between tries and their bound are the decode-less wave step's (`wave_retry`), so a section fails with the refusal only once nothing has run in 1,024 tries.
 
 A section with no prefix from an empty state — the summary prompt's — is its own already, and a
 model with no recurrent block below its first attention layer has no own layers.
