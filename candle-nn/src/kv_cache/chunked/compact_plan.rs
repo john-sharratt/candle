@@ -1069,8 +1069,14 @@ mod tests {
         assert_eq!(
             whole.moves,
             vec![
-                ChunkMove { from: (15, 3), to: (10, 0) },
-                ChunkMove { from: (15, 1), to: (10, 1) },
+                ChunkMove {
+                    from: (15, 3),
+                    to: (10, 0)
+                },
+                ChunkMove {
+                    from: (15, 1),
+                    to: (10, 1)
+                },
             ]
         );
         assert!(whole.clipped);

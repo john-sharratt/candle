@@ -32,7 +32,6 @@ use candle::{DType, Device, Result};
 #[cfg(feature = "cuda")]
 use super::compact_map::Replaced;
 use super::compact_plan::{ArenaLoad, ArenaSlots};
-use ahash::AHashSet;
 use super::fresh_arenas::FreshArenas;
 use super::gap::LayerShape;
 use super::head_gids::ChunkBands;
@@ -45,6 +44,7 @@ use super::{
     CompressionPolicy, GpuArenaClassStats, LiveChunkRef, PinSet, SealedChunk, StoragePolicy,
 };
 use crate::kv_cache::arena_table::{ArenaFormatTag, ArenaLocation, PerHeadEntry};
+use ahash::AHashSet;
 use std::collections::HashSet;
 use std::time::Duration;
 
