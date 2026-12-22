@@ -294,7 +294,11 @@ fn a_rounds_voters_and_the_ballot_that_beat_it_are_reported() {
     assert_eq!(s.voters, [1], "its own acceptor's promise");
     assert_eq!(s.beaten_by, None);
 
-    let higher = Ballot { round: 9, node: 2 };
+    // Above the round member 1 opened at, the wall clock's `T0`.
+    let higher = Ballot {
+        round: T0 + 9,
+        node: 2,
+    };
     let nack = Frame::Nack(Nack {
         key: b"k".to_vec(),
         promised: higher,
@@ -508,6 +512,36 @@ fn a_released_lease_is_free_at_once() {
     net.act(1, |p, now, wall| p.acquire(b"w", ttl, now, wall));
     net.settle();
     assert!(net.members[1].holds(b"w", net.now));
+}
+
+/// **A restarted member takes a lease again in one round.** Member 1 holds
+/// `ingest/k`, reads its unit and hands it back; both acceptors free the
+/// key's slot once it has stood idle a term past its end. Member 1 restarts
+/// and asks for the key again. Its rounds began at 1 in every process, so
+/// its first ballot was the round it won before, which the other acceptor's
+/// dedup dropped unanswered (BlackWorld, 2026-12-22: ~950 folders a restart
+/// left as "another member holds its ingest lease" in a group of one). They
+/// begin at the wall clock now, above every round an earlier process sent.
+#[test]
+fn a_restarted_member_takes_a_lease_again_in_one_round() {
+    let ttl = Duration::from_secs(120);
+    let key: &[u8] = b"ingest/k";
+    let mut net = Net::new(2, 2);
+    net.act(0, |p, now, wall| p.acquire(key, ttl, now, wall));
+    net.settle();
+    assert!(net.members[0].holds(key, net.now), "first taken");
+    net.act(0, |p, now, _| p.release(key, 7, now));
+    net.settle();
+    net.run_for(2 * ttl + Duration::from_secs(5));
+    net.restart(0);
+    net.take_events();
+    net.act(0, |p, now, wall| p.acquire(key, ttl, now, wall));
+    net.settle();
+    assert!(
+        net.members[0].holds(key, net.now),
+        "taken again without a timeout: {:?}",
+        net.take_events()
+    );
 }
 
 /// A restarted acceptor keeps its votes, and counts an accepted lease for

@@ -164,6 +164,13 @@ pub struct Paxos<S: VoteStore> {
     rounds: Map<Vec<u8>, Round>,
     /// The highest ballot round seen per key, so the next ballot goes above.
     highest: Map<Vec<u8>, u64>,
+    /// The lowest round this process proposes at: the wall clock in
+    /// milliseconds when it opened. An earlier process of this member climbed
+    /// from its own opening by one round a retry, far slower than the clock,
+    /// so no ballot this process sends was ever sent before — an acceptor's
+    /// [`Dedup`] would drop a repeat unanswered, and every key asked for again
+    /// after a restart went unanswered for rounds.
+    round_floor: u64,
     held: Map<Vec<u8>, (Ballot, Millis)>,
     /// The earliest end among held leases: a tick looks for lapsed ones only
     /// once it has come.
@@ -190,6 +197,7 @@ impl<S: VoteStore> Paxos<S> {
             tiebreak: false,
             rounds: Map::default(),
             highest: Map::default(),
+            round_floor: wall.0,
             held: Map::default(),
             next_lapse: None,
             dedup: Dedup::new(DEDUP_CAP),
@@ -304,7 +312,7 @@ impl<S: VoteStore> Paxos<S> {
         wall: WallMillis,
         out: &mut Vec<Out>,
     ) -> io::Result<()> {
-        let round = self.highest.get(key).copied().unwrap_or(0) + 1;
+        let round = (self.highest.get(key).copied().unwrap_or(0) + 1).max(self.round_floor);
         self.highest.insert(key.to_vec(), round);
         let ballot = Ballot {
             round,
