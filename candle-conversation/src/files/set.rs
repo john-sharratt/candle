@@ -446,7 +446,18 @@ impl FilesSet {
     /// more than [`REORDER_SHARE`] of the range's attention, around the
     /// [`Self::locked`] sections, which keep their positions
     /// ([`RangeScope::reorder_locked`]); whether anything moved.
-    pub fn reorder(&mut self) -> bool {
+    ///
+    /// **Only while the range is `engaged`.** Read no more than the rest of
+    /// the slot, the sections' shares are a share of almost nothing, as they
+    /// are for the lock ([`super::scope::relock`]), and they swing past the
+    /// margin from one step to the next: on BlackWorld (2026-12-22) a
+    /// codebase tour's range was laid out again on 315 of the 366 steps of a
+    /// minute that changed it, every one unengaged, each a rebuild of the
+    /// slot. Unengaged, the order the range has stands.
+    pub fn reorder(&mut self, engaged: bool) -> bool {
+        if !engaged {
+            return false;
+        }
         let Some(mut scope) = self.scope.take() else {
             return false;
         };
@@ -832,7 +843,8 @@ mod tests {
     /// to the top, and then — 95% of the range's attention — locks there.
     /// The next reads c at 900 and a at 0: c (59%) climbs to just under b,
     /// which keeps the top, and locks; b, down to 39% — under half the 95% it
-    /// locked at — unlocks. Not engaged, nothing is locked. A new question
+    /// locked at — unlocks. Not engaged, nothing moves, however a is read, and
+    /// nothing is locked. A new question
     /// forgets every rate and every lock.
     #[test]
     fn the_index_orders_the_range_and_the_scan_what_it_has_not_read() {
@@ -859,7 +871,7 @@ mod tests {
         // A step as `files_step` takes it: fold, reorder, then relock.
         let step = |set: &mut FilesSet, rates: &[(SectionKey, f32)], engaged: bool| {
             set.observe_hits(&rates.iter().copied().collect::<HashMap<_, _>>());
-            let moved = set.reorder();
+            let moved = set.reorder(engaged);
             set.relock(engaged);
             moved
         };
@@ -876,7 +888,11 @@ mod tests {
         assert!(step(&mut set, &[(c, 900.0), (a, 0.0)], true));
         assert_eq!(top_first(&set), vec![b, c, a], "b keeps the top");
         assert_eq!(locked(&set), vec![c], "b, faded under half, unlocks");
-        step(&mut set, &[], false);
+        assert!(
+            !step(&mut set, &[(a, 5000.0)], false),
+            "not engaged, nothing moves"
+        );
+        assert_eq!(top_first(&set), vec![b, c, a], "a stays where it stood");
         assert!(set.locked.is_empty(), "not engaged, nothing locks");
         set.clear_withheld();
         assert_eq!(
@@ -961,7 +977,7 @@ mod tests {
 
         let mut step = held.clone();
         step.observe_hits(&HashMap::from([(a, 400.0)]));
-        step.reorder();
+        step.reorder(true);
         step.relock(true);
         assert!(Arc::ptr_eq(&step.members, &held.members));
 
