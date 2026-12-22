@@ -897,7 +897,13 @@ fn bias_verify(
     let (fitted, rotary) = fit_offsets(z, &draws, n)?;
     let (pairs, theta) = rotary.context("no fitting draw read the model's rotary base")?;
     let (layers, heads, d) = fitted.shape().context("no fitting draw added a row")?;
-    let host = fitted.host(&Rotary::new(pairs, theta, d)?, layers, heads);
+    let mut host = fitted.host(&Rotary::new(pairs, theta, d)?, layers, heads);
+    // The first KV layer's K is the pass's, its state started over at each
+    // section (`projection_assembler::layer_zero`), not the stored rows the
+    // offsets were fitted to correct: it takes no bias.
+    if let Some(first) = host.layers.first_mut() {
+        first.fill(0);
+    }
     let mut each = Vec::new();
     for (i, (req, what)) in draws.into_iter().enumerate().take(n) {
         let start = Instant::now();
