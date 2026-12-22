@@ -10,7 +10,8 @@
 //! a section whose chunks are all committed is sealed and hands its scratch
 //! slot back.
 
-use super::super::own_layers::OwnSection;
+use super::super::own_layers::{OwnPrefill, OwnSection};
+use super::super::wave_retry::{Next, WaveRetry};
 use super::*;
 
 impl Scheduler {
@@ -163,6 +164,17 @@ impl Scheduler {
     /// first KV layers (`own_layers`), then each calls `finalize_section_ingest`
     /// (seal + write) and sends the `SealResult`. A section whose own prefill
     /// failed is not sealed: its answer is the failure.
+    ///
+    /// A section whose own prefill found no ground goes back among the
+    /// in-flight ingests, its tokens all taken and its slot held, to be
+    /// prefilled again on a later pass of the loop. The wait between tries and
+    /// their bound are the decode-less wave step's (`wave_retry`): the loop
+    /// waits before the next with no decode running, and once nothing has run
+    /// in [`GIVE_UP_AFTER`] tries the sections are failed with the refusal, so
+    /// their slots are handed back rather than held for ground that never
+    /// comes.
+    ///
+    /// [`GIVE_UP_AFTER`]: super::super::wave_retry::GIVE_UP_AFTER
     pub(in super::super) fn finalize_done_section_ingests(&mut self) {
         let mut done = Vec::new();
         let mut i = 0;
@@ -199,7 +211,21 @@ impl Scheduler {
                 .collect();
             self.prefill_own_layers(&sections)
         };
+        let mut waiting: Option<String> = None;
+        let mut sealing_any = false;
         for (s, own) in finished.into_iter().zip(owns) {
+            let own = match own {
+                OwnPrefill::Waits(why) => {
+                    waiting = Some(why);
+                    self.active_section_ingests.push(s);
+                    continue;
+                }
+                OwnPrefill::Made(records) => {
+                    sealing_any = true;
+                    Ok(records)
+                }
+                OwnPrefill::Failed(e) => Err(e),
+            };
             let tokens = s.tokens.len();
             let name = s.debug_name.clone();
             let result = own.and_then(|own| {
@@ -228,6 +254,49 @@ impl Scheduler {
                 "section ingest split"
             );
             let _ = s.response_tx.send(result);
+        }
+        match waiting {
+            Some(why) => self.own_prefill_refused(&why),
+            None if sealing_any => {
+                self.wave_retry.succeeded();
+            }
+            None => {}
+        }
+    }
+
+    /// The sections' own prefill found no ground: the loop owes a wait before
+    /// the waiting sections try again, and after [`GIVE_UP_AFTER`] tries with
+    /// nothing run between them they are failed with `why`.
+    ///
+    /// [`GIVE_UP_AFTER`]: super::super::wave_retry::GIVE_UP_AFTER
+    fn own_prefill_refused(&mut self, why: &str) {
+        match self.wave_retry.failed() {
+            Next::Retry { attempt, wait } => {
+                if WaveRetry::logs(attempt) {
+                    tracing::warn!(
+                        target: "candle_conversation::scheduler::section",
+                        attempt,
+                        wait_us = wait.as_micros() as u64,
+                        "the sections' own prefill found no ground; its sections wait: {why}"
+                    );
+                }
+            }
+            Next::GiveUp { attempts } => {
+                tracing::error!(
+                    target: "candle_conversation::scheduler::section",
+                    attempts,
+                    "the sections' own prefill found no ground on every attempt; failing its \
+                     sections: {why}"
+                );
+                for s in &mut self.active_section_ingests {
+                    if s.error.is_none() && s.offset >= s.tokens.len() {
+                        s.error = Some(ConversationError::Other(format!(
+                            "the sections' own prefill found no ground in {attempts} attempts: \
+                             {why}"
+                        )));
+                    }
+                }
+            }
         }
     }
 }

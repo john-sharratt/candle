@@ -19,14 +19,16 @@
 //! - `span`: which model layers the section is prefilled through.
 //! - `pass`: how each pass of that prefill is packed.
 //! - `prefill`: the prefill itself, batched over every section sealing.
+//! - `refusal`: which of its failures wait for ground rather than fail.
 //! - `splice`: the records the seal writes, the own layers laid over them.
 
 mod pass;
 mod prefill;
+mod refusal;
 mod span;
 mod splice;
 
-pub(super) use prefill::OwnSection;
+pub(super) use prefill::{OwnPrefill, OwnSection};
 pub(super) use span::own_layer_end;
 pub(crate) use span::OWN_KV_LAYERS;
 pub(super) use splice::splice_own_layers;

@@ -10,15 +10,32 @@
 //! forwards over every twin, packed by [`own_pass`]. Once a twin has taken
 //! every token its own layers' records are read, and the twin and its state
 //! released; the records hold the chunks.
+//!
+//! A pass the device has no room for ([`waits_for_ground`]) ends the prefill:
+//! the frontier is lowered by what the tier was short of, every twin is
+//! released, and each section not yet through waits to be prefilled again
+//! once there is ground.
 
 use std::time::Instant;
 
-use candle_nn::kv_cache::SealedSequence;
+use candle_nn::kv_cache::{tier_refusal_shortfall, SealedSequence};
 
 use super::super::section_pack;
 use super::super::*;
 use super::pass::own_pass;
+use super::refusal::waits_for_ground;
 use super::{own_layer_end, OWN_KV_LAYERS};
+
+/// How one section's own prefill ended.
+pub(in super::super) enum OwnPrefill {
+    /// Its own KV layers' records, layer `i` the record of KV layer `i`; none
+    /// where the model has no own layers or the section is one token.
+    Made(Vec<SealedSequence>),
+    /// A pass found no ground before it was through: the refusal, as text.
+    Waits(String),
+    /// A fault, which fails the section.
+    Failed(ConversationError),
+}
 
 /// One sealing section's rows on its slot: from `from_block` to the end.
 pub(in super::super) struct OwnSection<'a> {
@@ -48,11 +65,11 @@ impl Scheduler {
     /// cuts. An empty list where the model has no own layers
     /// ([`own_layer_end`]), and for a section of one token, whose one row the
     /// prefill would read on the decode path ([`own_pass`]) and whose prefixed
-    /// row stands.
+    /// row stands. A section a refused pass left short [`OwnPrefill::Waits`].
     pub(in super::super) fn prefill_own_layers(
         &mut self,
         sections: &[OwnSection<'_>],
-    ) -> Vec<Result<Vec<SealedSequence>, ConversationError>> {
+    ) -> Vec<OwnPrefill> {
         let props = self.model.model_core_properties();
         let n_layers = self.session.num_layers();
         let Some(layer_end) = own_layer_end(
@@ -61,7 +78,10 @@ impl Scheduler {
             props.capture_step,
             n_layers,
         ) else {
-            return sections.iter().map(|_| Ok(Vec::new())).collect();
+            return sections
+                .iter()
+                .map(|_| OwnPrefill::Made(Vec::new()))
+                .collect();
         };
         let began = Instant::now();
         let mut owns: Vec<Own> = sections
@@ -75,7 +95,8 @@ impl Scheduler {
             })
             .collect();
         let mut passes = 0usize;
-        loop {
+        let mut refused: Option<candle::Error> = None;
+        while refused.is_none() {
             let remaining: Vec<usize> = owns
                 .iter()
                 .zip(sections)
@@ -116,12 +137,18 @@ impl Scheduler {
                 };
                 if !*started {
                     // Claimed before the forward, as admission claims a turn's:
-                    // a refusal is this section's alone.
-                    if let Err(e) = self.model.claim_carried_state(*seq) {
-                        *failed = Some(ConversationError::Model(e));
-                        continue;
+                    // a fault is this section's alone.
+                    match self.model.claim_carried_state(*seq) {
+                        Ok(()) => *started = true,
+                        Err(e) if waits_for_ground(&e) => {
+                            refused = Some(e);
+                            break;
+                        }
+                        Err(e) => {
+                            *failed = Some(ConversationError::Model(e));
+                            continue;
+                        }
                     }
-                    *started = true;
                 }
                 let part = &sections[i].tokens[*done..*done + advance];
                 match Tensor::new(part, &Device::Cpu).and_then(|t| t.unsqueeze(0)) {
@@ -133,7 +160,7 @@ impl Scheduler {
                     Err(e) => *failed = Some(ConversationError::Model(e)),
                 }
             }
-            if riding.is_empty() {
+            if refused.is_some() || riding.is_empty() {
                 continue;
             }
             let rows: usize = riding.iter().map(|&(_, a)| a).sum();
@@ -154,9 +181,18 @@ impl Scheduler {
                         Some(&mut residual),
                     )
                 })
-                .map(|_| ())
-                .map_err(|e| e.to_string());
+                .map(|_| ());
             passes += 1;
+            let ran = match ran {
+                Err(e) if waits_for_ground(&e) => {
+                    if let Some(short) = tier_refusal_shortfall(&e) {
+                        self.lower_frontier_for(short);
+                    }
+                    refused = Some(e);
+                    continue;
+                }
+                other => other.map_err(|e| e.to_string()),
+            };
             for &(i, advance) in &riding {
                 let Own::Twin {
                     seq, done, failed, ..
@@ -176,20 +212,29 @@ impl Scheduler {
                 }
             }
         }
-        let out: Vec<Result<Vec<SealedSequence>, ConversationError>> = owns
+        let refusal = refused.as_ref().map(|e| e.to_string());
+        let out: Vec<OwnPrefill> = owns
             .into_iter()
             .zip(sections)
             .map(|(own, s)| match own {
-                Own::Stands => Ok(Vec::new()),
-                Own::Refused(e) => Err(e),
-                Own::Twin { seq, failed, .. } => {
-                    let records = match failed {
-                        Some(e) => Err(e),
-                        None => self.own_records(seq, s.tokens.len()),
+                Own::Stands => OwnPrefill::Made(Vec::new()),
+                Own::Refused(e) => OwnPrefill::Failed(e),
+                Own::Twin {
+                    seq, done, failed, ..
+                } => {
+                    let outcome = match (failed, &refusal) {
+                        (Some(e), _) => OwnPrefill::Failed(e),
+                        (None, Some(why)) if done < s.tokens.len() => {
+                            OwnPrefill::Waits(why.clone())
+                        }
+                        (None, _) => match self.own_records(seq, s.tokens.len()) {
+                            Ok(records) => OwnPrefill::Made(records),
+                            Err(e) => OwnPrefill::Failed(e),
+                        },
                     };
                     let _ = self.model.release_sequence(seq);
                     let _ = self.session.free_sequence(seq);
-                    records
+                    outcome
                 }
             })
             .collect();
@@ -199,6 +244,7 @@ impl Scheduler {
             tokens = sections.iter().map(|s| s.tokens.len()).sum::<usize>(),
             passes,
             layer_end,
+            refused = refusal.is_some(),
             took_ms = began.elapsed().as_millis() as u64,
             "sections' own KV layers prefilled"
         );
