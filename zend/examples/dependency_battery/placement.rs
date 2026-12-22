@@ -47,6 +47,15 @@ pub struct Placement {
     pub ever: bool,
     /// Each point's position and whether it placed an answer file, in order.
     pub series: Vec<(u32, bool)>,
+    /// Every file the point governing the answer's first token placed — a
+    /// section of it or a reading of it — answer file or not, in the point's
+    /// order; empty on the lines recorded before it was kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files_at_answer: Vec<String>,
+    /// Every file any point of the turn placed, in the order first placed;
+    /// empty on the lines recorded before it was kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files_ever: Vec<String>,
 }
 
 /// Whether a placed piece's `path` — workspace-relative, its repository
@@ -64,6 +73,23 @@ pub fn places(point: &Point, files: &[String]) -> bool {
             .placed
             .iter()
             .any(|p| p.kind == "Reading" && p.path.as_deref().is_some_and(&named))
+}
+
+/// Every file `point` placed, a section of it or a reading of it, in the
+/// point's order and each once: its sections' files, then its readings'.
+pub fn placed_files(point: &Point) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let readings = point
+        .placed
+        .iter()
+        .filter(|p| p.kind == "Reading")
+        .filter_map(|p| p.path.as_ref());
+    for path in point.files.iter().chain(readings) {
+        if !out.contains(path) {
+            out.push(path.clone());
+        }
+    }
+    out
 }
 
 /// Whether the point of `series` governing token `t` placed an answer file.
@@ -90,6 +116,18 @@ pub fn placement(points: &[Point], files: &[String], think: Option<u32>) -> Plac
         .collect();
     let at = |t: u32| placed_at(&series, t);
     let first_answer = answer_token(think);
+    let files_at_answer = points
+        .iter()
+        .take_while(|p| p.start_token <= first_answer)
+        .last()
+        .map(placed_files)
+        .unwrap_or_default();
+    let mut files_ever: Vec<String> = Vec::new();
+    for path in points.iter().flat_map(placed_files) {
+        if !files_ever.contains(&path) {
+            files_ever.push(path);
+        }
+    }
     let think = think.unwrap_or(0);
     Placement {
         points: points.len(),
@@ -99,6 +137,8 @@ pub fn placement(points: &[Point], files: &[String], think: Option<u32>) -> Plac
         first_answer: at(first_answer),
         ever: series.iter().any(|(_, p)| *p),
         series,
+        files_at_answer,
+        files_ever,
     }
 }
 
@@ -170,8 +210,64 @@ mod tests {
                 first_answer: true,
                 ever: true,
                 series: vec![(0, false), (128, false), (256, true), (301, true)],
+                files_at_answer: vec!["candle/zend/src/a.rs".to_string()],
+                files_ever: vec![
+                    "candle/zend/src/other.rs".to_string(),
+                    "candle/zend/src/a.rs".to_string(),
+                ],
             }
         );
+    }
+
+    /// **Every file placed is kept, answer file or not**: the point governing
+    /// the answer's first token (301, past a 300-token think block) gives its
+    /// sections' files then its readings', each once; the turn's whole list
+    /// keeps first-placed order. A folder piece names no placed file.
+    #[test]
+    fn every_placed_file_is_kept() {
+        let files = vec!["zend/src/a.rs".to_string()];
+        let opening: Point = serde_json::from_value(serde_json::json!({
+            "start_token": 0,
+            "placed": [{"kind": "Folder", "path": "candle/docs"}],
+            "files": ["candle/docs/tool-system.md", "candle/AGENTS.md"],
+        }))
+        .unwrap();
+        let answer: Point = serde_json::from_value(serde_json::json!({
+            "start_token": 301,
+            "placed": [
+                {"kind": "Reading", "path": "candle/zend/src/a.rs"},
+                {"kind": "Reading", "path": "candle/AGENTS.md"},
+            ],
+            "files": ["candle/AGENTS.md"],
+        }))
+        .unwrap();
+        let p = placement(&[opening, answer], &files, Some(300));
+        assert_eq!(
+            p.files_at_answer,
+            vec![
+                "candle/AGENTS.md".to_string(),
+                "candle/zend/src/a.rs".to_string()
+            ]
+        );
+        assert_eq!(
+            p.files_ever,
+            vec![
+                "candle/docs/tool-system.md".to_string(),
+                "candle/AGENTS.md".to_string(),
+                "candle/zend/src/a.rs".to_string(),
+            ]
+        );
+    }
+
+    /// A line recorded before the file lists were kept reads them as empty,
+    /// and an empty list is not written.
+    #[test]
+    fn an_older_placement_reads_without_its_files() {
+        let old = r#"{"points":1,"in_thinking":0,"opening":true,"think_end":true,
+            "first_answer":true,"ever":true,"series":[[0,true]]}"#;
+        let p: Placement = serde_json::from_str(old).unwrap();
+        assert!(p.files_at_answer.is_empty() && p.files_ever.is_empty());
+        assert!(!serde_json::to_string(&p).unwrap().contains("files_"));
     }
 
     /// **Held, the opening's working set stands to the end of reasoning**,

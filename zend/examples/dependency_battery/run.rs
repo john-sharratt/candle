@@ -543,7 +543,7 @@ pub async fn run(plan: Plan<'_>) -> anyhow::Result<()> {
             in_flight.fetch_sub(1, Ordering::AcqRel);
             let n = finished.fetch_add(1, Ordering::AcqRel) + 1;
             println!(
-                "[{n}/{total}] {} r{} {:<4} recall {:>5.1}%  opening {} think-end {} answer {}  {} tokens{}",
+                "[{n}/{total}] {} r{} {:<4} recall {:>5.1}%  opening {} think-end {} answer {}  {} tokens{}\n  placed at the answer: {}\n  placed in the turn: {}\n  answer: {}",
                 line.arm,
                 line.run,
                 line.id,
@@ -552,7 +552,10 @@ pub async fn run(plan: Plan<'_>) -> anyhow::Result<()> {
                 line.placement.think_end,
                 line.placement.first_answer,
                 line.completion_tokens,
-                line.error.as_deref().map(|e| format!("  FAILED: {e}")).unwrap_or_default()
+                line.error.as_deref().map(|e| format!("  FAILED: {e}")).unwrap_or_default(),
+                line.placement.files_at_answer.join(", "),
+                line.placement.files_ever.join(", "),
+                line.answer.chars().take(300).collect::<String>().replace('\n', " "),
             );
             let text = serde_json::to_string(&line).expect("a line serializes");
             let mut f = out.lock().expect("the results file");
