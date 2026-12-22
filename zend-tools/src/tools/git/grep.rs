@@ -22,7 +22,8 @@ pub struct GrepRequest {
     pub repo: String,
     /// What to look for: a POSIX extended regular expression, or a literal
     /// string when `fixed` is set. Required.
-    #[validate(length(min = 1))]
+    // At most 2,048 characters, as `file_grep`'s (`tool_constraints.yaml`).
+    #[validate(length(min = 1, max = 2048))]
     pub pattern: String,
     /// The revision to search. Defaults to the checked-out `HEAD` — the last
     /// commit, not the files on disk. Optional, never `null` — see [`RevArg`].

@@ -124,6 +124,37 @@ mod tests {
         }
     }
 
+    /// **Every `maxLength` bounds the grammar and only the grammar**: the
+    /// field's grammar parameter closes at that many tokens, and the tool's own
+    /// schema — what the prompt and calibration read — names no bound for it.
+    /// The executor's refusal past the bound is `zend-tools`'
+    /// `tests/search_bounds.rs` and each tool's own.
+    #[test]
+    fn every_max_length_bounds_the_grammar_alone() {
+        let mut bounded = 0;
+        for (tool, overlay) in overlays() {
+            let def = tool_def::all().iter().find(|d| d.name == *tool).unwrap();
+            let spec = ToolSpec::from_json_schema(tool, &grammar_schema(tool, &def.parameters));
+            for (field, schema) in overlay["properties"].as_object().into_iter().flatten() {
+                let Some(max) = schema.get("maxLength").and_then(Value::as_u64) else {
+                    continue;
+                };
+                bounded += 1;
+                let param = spec.params.iter().find(|p| p.name == *field).unwrap();
+                assert_eq!(param.max_tokens, Some(max as u32), "{tool}.{field}");
+                assert_eq!(
+                    def.parameters["properties"][field].get("maxLength"),
+                    None,
+                    "{tool}.{field}: the prompt would see the bound"
+                );
+            }
+        }
+        assert_eq!(
+            bounded, 8,
+            "dns_lookup, ping_icmp, trace_route and the five searches"
+        );
+    }
+
     /// The patterns at one level of `overlay`, applied to `args`.
     fn check(tool: &str, overlay: &Value, args: &Value, failures: &mut Vec<String>) {
         for (field, schema) in overlay["properties"].as_object().into_iter().flatten() {

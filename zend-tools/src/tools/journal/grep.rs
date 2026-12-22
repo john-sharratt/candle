@@ -18,7 +18,8 @@ pub struct GrepRequest {
     #[validate(length(min = 1))]
     pub journal: String,
     /// Text to find, ignoring case — plain text, not a pattern. Required.
-    #[validate(length(min = 1))]
+    // At most 512 characters (`tool_constraints.yaml`).
+    #[validate(length(min = 1, max = 512))]
     pub pattern: String,
     /// Search only this entry's turns. Default: every entry's.
     pub entry: Option<u64>,
