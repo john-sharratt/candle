@@ -972,6 +972,35 @@ sealed_kv_fresh_rec,sealed_kv_prod_rec`; `D:\reading_adapter\t6_exact`, `t6_rese
 reads 9–10 of 16 against the exact pass's 7–8 of 15 under either recurrent state, so the restart's
 gain is not the reader's state matching keys that never read the files.
 
+**The final arms, a second seed** (built at `13198c414`, branch `exp-section-reset`;
+`reading_adapter --arms 32 --seed 2`, `D:\reading_adapter\final`). Thirty-two new draws, every arm
+taking the standalone rows through the format it names. Draws 0, 22 and 27 read word for word alike
+under every arm through the 64 tokens decoded and stop before they take or doubt anything; the
+other 29 are judged.
+
+| Arm | Clean reads / 29 | Misses |
+|---|---:|---|
+| **alone, K (every dim) and V at KV layers 0–2** | **20** | 1, 6, 7, 8, 12, 23, 25, 26, 28 |
+| **alone, K (every dim) and V at KV layers 0–1** | **19** | 6, 7, 9, 13, 16, 23, 24, 25, 26, 28 |
+| alone, flat K and V at KV layers 0–1 | 17 | 6, 7, 8, 11, 13, 16, 18, 23, 24, 25, 26, 28 |
+| alone, flat K and V at 0–1, Q4_0 | 17 | 6, 7, 8, 11, 12, 13, 16, 21, 24, 25, 26, 28 |
+| alone, flat K and V at 0–1, Q8_0 | 16 | 6, 7, 8, 11, 13, 15, 16, 21, 23, 24, 25, 26, 28 |
+| restart per section | 12 | 3, 6, 7, 8, 9, 13, 16, 19, 21, 23, 24, 25, 26, 28, 29, 30, 31 |
+| carried (the exact pass) | 12 | 3, 6, 7, 8, 9, 10, 11, 13, 14, 18, 19, 23, 24, 25, 26, 29, 30 |
+| alone, flat K and V at KV layer 0 | 12 | 3, 6, 7, 8, 9, 11, 12, 13, 18, 19, 21, 23, 24, 25, 28, 29, 30 |
+| alone, V at KV layers 0–1, the stored K | 12 | 4, 5, 6, 7, 8, 9, 12, 13, 16, 18, 19, 23, 24, 25, 26, 29, 30 |
+| stored | 9 | 3, 4, 6, 7, 8, 9, 11, 12, 13, 14, 16, 18, 19, 23, 24, 25, 26, 28, 29, 30 |
+
+The standalone K and V at the first two KV layers hold on a second seed: 17 of 29 against the
+restart's 12 and the stored rows' 9. Both layers are needed and both sides: the first alone reads
+as the restart does, and so does V alone over the stored K. Taking the rotary dims with the flat
+ones — the whole of each layer — reads 19, losing no draw the flat dims read but 9 and gaining 8,
+11 and 18. A third layer reads 20, gaining 11, 13, 16, 18 and 24 and losing 1 and 12 against the
+flat 0–1. Neither margin is past what a draw's flip makes (two or three draws a run). The
+standalone rows lose nothing through Q8_0 or Q4_0 that the draws can tell. Draws 6, 7 and 25 fail
+under every arm, each reading the asked path against another file's label, and 28 asks to walk
+through a file of 1,272 lines of which only parts are placed.
+
 **What this leaves open.** The cascade does what it was fitted to do — two thirds of the flat
 dims' distance to the pass removed, in production, on held-out draws — and production reads no
 better for it, at the pass's cost. Its target is the wrong one: §10's 13 reads were made by a pass
