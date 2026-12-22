@@ -37,6 +37,7 @@ impl super::super::backing::ChunkedKvBacking {
     pub(super) fn provision_low_arenas(
         &self,
         census_by_pool: &mut [(ArenaKey, Vec<ArenaSlots>)],
+        held: &HashSet<usize>,
         fresh: &mut FreshArenas<'_>,
     ) {
         /// Fresh arenas one pass may claim across every pool.
@@ -47,11 +48,9 @@ impl super::super::backing::ChunkedKvBacking {
         // hole under a frontier that tenant still holds, which the next pass refills from
         // the next arena down — every chunk above any hole moved each pass, and the
         // frontier did not (Qwen3-30B-A3B: 16 million chunk moves in one probe).
-        let held: HashSet<usize> = census_by_pool
-            .iter()
-            .flat_map(|(_, census)| census.iter().map(|a| a.rank))
-            .collect();
-        let relocate = self.regions_to_relocate(&held);
+        // `held` is every KV arena's region — a bounded census reads only both
+        // ends of a pool, and the arenas between still hold their regions.
+        let relocate = self.regions_to_relocate(held);
         let budget = relocate.len().min(MAX_FRESH);
         if budget == 0 {
             return;

@@ -31,7 +31,8 @@ use candle::{DType, Device, Result};
 
 #[cfg(feature = "cuda")]
 use super::compact_map::Replaced;
-use super::compact_plan::ArenaSlots;
+use super::compact_plan::{ArenaLoad, ArenaSlots};
+use ahash::AHashSet;
 use super::fresh_arenas::FreshArenas;
 use super::gap::LayerShape;
 use super::head_gids::ChunkBands;

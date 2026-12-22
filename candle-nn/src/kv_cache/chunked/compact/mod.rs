@@ -27,7 +27,9 @@ use candle::Result;
 use super::arena::{ArenaKey, ArenaKind};
 use super::backing::ChunkedKvBacking;
 use super::compact_map::{CompactionMap, Sweep};
-use super::compact_plan::{by_source_rank, plan_pool, ArenaSlots, ChunkMove, CompactPlan};
+use super::compact_plan::{
+    by_source_rank, census_subset, plan_pool, ArenaSlots, ChunkMove, CompactPlan,
+};
 use super::fresh_arenas::FreshArenas;
 #[cfg(feature = "cuda")]
 use super::gap::GapCycle;

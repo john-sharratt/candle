@@ -61,7 +61,7 @@ impl ChunkedKvBacking {
     /// (arenas pool globally across same-config layers, and sealed sequences hold
     /// slots too), and an incomplete reference set reports faults that are not there.
     pub fn pool_occupancy(&self, key: ArenaKey) -> Vec<(usize, usize, Vec<u32>)> {
-        self.inner.pool.pool_occupancy(key)
+        self.inner.pool.pool_occupancy(key, None)
     }
 
     /// Whether any region below the arena frontier is free — so whether a fresh arena
@@ -302,8 +302,15 @@ impl ChunkedKvBacking {
     /// Taken under one `storage.read`, but the occupancy bitmaps are sampled
     /// word by word — see [`ArenaRefcounts::occupied_slots`] for why a torn read
     /// is tolerable and what finally refuses a slot the census got wrong.
-    pub fn compaction_census(&self, key: ArenaKey) -> Result<Vec<ArenaSlots>> {
-        let occupancy = self.inner.pool.pool_occupancy(key);
+    ///
+    /// `only` names the arenas to read, as `compact_plan::census_subset` chooses them for a
+    /// bounded pass; `None` reads every arena of the pool.
+    pub fn compaction_census(
+        &self,
+        key: ArenaKey,
+        only: Option<&AHashSet<usize>>,
+    ) -> Result<Vec<ArenaSlots>> {
+        let occupancy = self.inner.pool.pool_occupancy(key, only);
         if occupancy.is_empty() {
             return Ok(Vec::new());
         }
@@ -330,6 +337,30 @@ impl ChunkedKvBacking {
                 });
             }
             out
+        })
+    }
+
+    /// Every arena of one pool with a region, by its live count and its place in
+    /// address order — what a pass chooses its census from (`compact_plan::census_subset`),
+    /// read from the refcount tables' counters without a bitmap walked.
+    pub fn compaction_load(&self, key: ArenaKey) -> Result<Vec<ArenaLoad>> {
+        let load = self.inner.pool.pool_arena_load(key);
+        if load.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.inner.storage.read(|s| {
+            let arenas = s.arenas();
+            load.iter()
+                .filter_map(|&(arena_idx, capacity, live)| {
+                    let rank = arenas.get(&arena_idx)?.region_rank()?;
+                    Some(ArenaLoad {
+                        arena_idx,
+                        rank,
+                        capacity,
+                        live,
+                    })
+                })
+                .collect()
         })
     }
 

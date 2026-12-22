@@ -335,12 +335,24 @@ impl super::super::backing::ChunkedKvBacking {
         by_rank.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
         report.pools_ranked = by_rank.len();
         let mut census_by_pool: Vec<(ArenaKey, Vec<ArenaSlots>)> = Vec::new();
+        // Every KV arena's region, censused or not: what the low arenas are
+        // provisioned against (`provision_low_arenas`).
+        let mut held: HashSet<usize> = HashSet::new();
         for (_, key) in by_rank {
             if started.elapsed() >= plan_deadline && !census_by_pool.is_empty() {
                 report.clipped = true;
                 break;
             }
-            let Ok(census) = self.compaction_census(key) else {
+            // A pass bounded per pool reads both ends of it and nothing between
+            // (`census_subset`): the census of a 3,000-arena pool was most of a pass.
+            let Ok(load) = self.compaction_load(key) else {
+                continue;
+            };
+            held.extend(load.iter().map(|a| a.rank));
+            let only: Option<AHashSet<usize>> =
+                census_subset(&load, planned_moves_cap(key, budget))
+                    .map(|arenas| arenas.into_iter().collect());
+            let Ok(census) = self.compaction_census(key, only.as_ref()) else {
                 continue;
             };
             census_by_pool.push((key, census));
@@ -351,7 +363,7 @@ impl super::super::backing::ChunkedKvBacking {
         // landed in itself — see [`FreshArenas`].
         let mut fresh = FreshArenas::new(&*self.inner);
         let provision_started = Instant::now();
-        self.provision_low_arenas(&mut census_by_pool, &mut fresh);
+        self.provision_low_arenas(&mut census_by_pool, &held, &mut fresh);
         report.timings.provision = provision_started.elapsed();
         let walk_started = Instant::now();
         // **One list over every pool, highest source region first** — see
