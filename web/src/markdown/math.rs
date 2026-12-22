@@ -251,13 +251,39 @@ fn expand_bmod(latex: &str) -> String {
     out
 }
 
+/// `\le` — TeX's short name for `\leq` — written as `\leq`, which is the same
+/// symbol: `latex2mathml` knows only the long name, so every expression using
+/// the short one fell back to LaTeX (v3 §11.2's carry-in, `U_{\le t}`). A
+/// trailing letter makes it another command (`\left`, `\leq`, `\lessdot`),
+/// left alone.
+fn expand_le(latex: &str) -> String {
+    const CMD: &str = "\\le";
+    let mut out = String::with_capacity(latex.len());
+    let mut rest = latex;
+    while let Some(at) = rest.find(CMD) {
+        let after = &rest[at + CMD.len()..];
+        out.push_str(&rest[..at]);
+        out.push_str(CMD);
+        if !after
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic())
+        {
+            out.push('q');
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// Rewrites that make a command mean to the converter what it means on the
 /// page. Each one is documented where it is defined; none of them guesses, and
 /// each leaves untouched every expression that already converts.
 fn preprocess(latex: &str) -> String {
-    upright_text(&strip_delimiter_sizing(&expand_script_letters(
+    upright_text(&strip_delimiter_sizing(&expand_script_letters(&expand_le(
         &expand_bmod(latex),
-    )))
+    ))))
 }
 
 fn convert(latex: &str, style: DisplayStyle, class: &str) -> String {
@@ -324,6 +350,37 @@ mod tests {
             html.contains('\u{1D4B2}'),
             "\\mathcal{{W}} did not become script W"
         );
+    }
+
+    /// **The carry-in of v3 §11.2 converts**, verbatim, and so does each
+    /// construct in it on its own: a failure names the construct.
+    #[test]
+    fn the_carry_in_converts() {
+        for src in [
+            r"a \le b",
+            r"k^\top q",
+            r"\hat k",
+            r"\prod_j \alpha_j",
+            r"U_{\le t}\, q_t",
+            r"o_t = U_{\le t}\, q_t + S_{in}\, \Phi_{\le t}\, q_t",
+            r"\Phi_{\le t} = \prod_{j \le t} \alpha_j (I - \beta_j \hat k_j \hat k_j^\top)",
+            r"\Phi_{\le t} u = (\prod_j \alpha_j)\, u",
+            r"\sum_i c_i v_i (\hat k_i^\top \Phi_{\le t} q_t)",
+        ] {
+            let html = inline(src);
+            assert!(!html.contains("math-raw"), "did not convert: {src}");
+        }
+    }
+
+    #[test]
+    fn le_is_written_as_leq_and_longer_commands_are_left_alone() {
+        assert_eq!(expand_le(r"U_{\le t} \le 1"), r"U_{\leq t} \leq 1");
+        assert_eq!(expand_le(r"a\le"), r"a\leq");
+        assert_eq!(
+            expand_le(r"\left( a \leq b \right) \lessdot"),
+            r"\left( a \leq b \right) \lessdot"
+        );
+        assert_eq!(expand_le("no operator"), "no operator");
     }
 
     #[test]
