@@ -13,6 +13,8 @@
 //! - [`member_sweep`] — the member streams no live record names, released
 //!   after a pass;
 //! - [`records`] — the file records in the substrate;
+//! - [`replaced_members`] — the members a file's new seal replaced, released
+//!   once its record is written;
 //! - [`sections`] — a file cut where `file_read` pages it, each section its
 //!   read;
 //! - [`seed`] — the seed every conversation opens on, rendered from the
@@ -30,6 +32,7 @@ pub mod listing;
 pub mod listing_shown;
 pub mod member_sweep;
 pub mod records;
+pub mod replaced_members;
 pub mod sections;
 pub mod seed;
 pub mod tool_free;

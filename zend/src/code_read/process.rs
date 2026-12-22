@@ -4,13 +4,16 @@
 //!
 //! The file's earlier version stays placeable until the new one commits: a
 //! failed, cancelled or interrupted attempt leaves the earlier record in place.
-//! A file the card had no room for goes back through admission whole.
+//! A file the card had no room for goes back through admission whole. The
+//! members the replaced records named and no live record does are released
+//! as the new record commits (`files::replaced_members`).
 
 use super::*;
+use candle_conversation::files::FileRecord;
 use candle_conversation::projection::PrefixItem;
 
 use crate::files::lead::lead_of;
-use crate::files::FILES_COLLECTION;
+use crate::files::{replaced_members, FILES_COLLECTION};
 use crate::ingest_holdoff;
 
 /// Ingest one file: skip it when its key is already recorded with its members
@@ -140,11 +143,12 @@ pub(super) fn process_one_file(
         }
     };
     // The same version sealed again belongs at the addresses its record names,
-    // where a restart restores it: one sealed elsewhere was prefilled afresh.
-    if let Some(prior) = records::of_path(&conversation, &file.path)
+    // where a restart restores it: one sealed elsewhere was prefilled afresh,
+    // and the members of the record it replaces are released below.
+    let prior = records::of_path(&conversation, &file.path)
         .into_iter()
-        .find(|r| r.content_key == job.key)
-    {
+        .find(|r| r.content_key == job.key);
+    if let Some(prior) = &prior {
         let was: Vec<_> = prior.chunks.iter().map(|c| c.member.address).collect();
         let now: Vec<_> = record.chunks.iter().map(|c| c.member.address).collect();
         if was != now {
@@ -212,6 +216,19 @@ pub(super) fn process_one_file(
                 "retiring the superseded record failed: {err:#}",
             );
         }
+    }
+    // And the members the replaced records named that no live record does —
+    // the same version's old seal among them — so segment maintenance can
+    // reclaim their bytes (`replaced_members`).
+    let replaced: Vec<FileRecord> = prior.into_iter().chain(superseded).collect();
+    let released = replaced_members::retire(&conversation, &file.path, &replaced);
+    if released > 0 {
+        tracing::debug!(
+            target: "zend::code_read::ingest",
+            file = %file.path,
+            released,
+            "released the members the file's new seal replaced",
+        );
     }
     Ok(())
 }
