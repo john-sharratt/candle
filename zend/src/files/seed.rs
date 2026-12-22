@@ -9,9 +9,11 @@
 //! competition. The range must hold them with room for the rest; a schema
 //! whose range does not is refused.
 //!
-//! A turn with no tools opens on the seed without the anchor documents that
-//! mention calling a tool (`tool_free`): the listings, and each anchor that
-//! never does.
+//! A turn with no tools opens on the seed without an agent's instruction files
+//! ([`AGENT_FILES`]), whatever they name, and without the anchor documents
+//! that mention calling a tool (`tool_free`): the listings, and each README
+//! or ARCHITECTURE that never does. An instruction file is written to an agent
+//! that has tools, and a turn shown it reads it as its own instructions.
 
 use std::collections::HashSet;
 
@@ -31,11 +33,16 @@ use crate::journal::opening::SeedRead;
 /// never a subfolder's.
 pub const ANCHOR_FILES: [&str; 4] = ["README.md", "ARCHITECTURE.md", "AGENTS.md", "CLAUDE.md"];
 
+/// The anchor documents that are an agent's instructions: placed on a turn
+/// with tools only.
+pub const AGENT_FILES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
+
 /// The workspace paths of one repository's seed: its root listing, then each
 /// anchor document its default branch holds at the root, matched
 /// case-insensitively, in [`ANCHOR_FILES`] order — every one for a turn with
-/// tools, and for a turn without, those that never mention a tool of `tools`
-/// ([`mentions_tools`]). A repository with no branch contributes nothing.
+/// tools, and for a turn without, those that are no agent's instructions
+/// ([`AGENT_FILES`]) and never mention a tool of `tools` ([`mentions_tools`]).
+/// A repository with no branch contributes nothing.
 pub fn repo_seed(repo: &RepoBranches, tools: &HashSet<&str>) -> Result<MandatoryFiles, GitError> {
     let Some(tip) = repo.tips.first() else {
         return Ok(MandatoryFiles::default());
@@ -62,7 +69,7 @@ pub fn repo_seed(repo: &RepoBranches, tools: &HashSet<&str>) -> Result<Mandatory
                 .read_at(&rev, &RepoPath::parse(path)?)?
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
                 .unwrap_or_default();
-            if !mentions_tools(&text, tools) {
+            if !AGENT_FILES.contains(&anchor) && !mentions_tools(&text, tools) {
                 out.without_tools.push(at.clone());
             }
             out.with_tools.push(at);
@@ -145,7 +152,8 @@ pub fn install(
         files = files.with_tools.len(),
         ?left_out,
         "seed installed: the repositories' roots, the knowledge base's mandatory files; \
-         a turn with no tools leaves out the documents that mention calling one",
+         a turn with no tools leaves out the agents' instruction files and the documents \
+         that mention calling a tool",
     );
     Ok(files)
 }
@@ -182,6 +190,7 @@ mod tests {
         git(dir, &["config", "user.name", "t"]);
         write(dir, "README.md", "# R\n");
         write(dir, "agents.md", "read files with `Read` only");
+        write(dir, "CLAUDE.md", "Read the architecture page first.\n");
         write(dir, "src/lib.rs", "fn x() {}\n");
         write(dir, "docs/README.md", "not the root's\n");
         git(dir, &["add", "-A"]);
@@ -192,18 +201,25 @@ mod tests {
 
     /// **The seed names a repository's root listing and its anchor
     /// documents**: the listing first, then README and the lower-case
-    /// `agents.md` matched as AGENTS, a subfolder's README left out. A turn
-    /// with no tools leaves out `agents.md`, which names a tool.
+    /// `agents.md` matched as AGENTS, then CLAUDE, a subfolder's README left
+    /// out. A turn with no tools leaves out both instruction files:
+    /// `agents.md`, which names a tool, and `CLAUDE.md`, which names none.
     #[test]
     fn the_seed_names_the_root_listing_and_its_anchor_documents() {
         let (_tmp, repo) = repo();
         let tools: HashSet<&str> = ["Read"].into_iter().collect();
         let seed = repo_seed(&repo, &tools).unwrap();
-        assert_eq!(seed.with_tools, ["r/", "r/README.md", "r/agents.md"]);
+        assert_eq!(
+            seed.with_tools,
+            ["r/", "r/README.md", "r/agents.md", "r/CLAUDE.md"]
+        );
         assert_eq!(seed.without_tools, ["r/", "r/README.md"]);
         let read = seed_read(&seed.with_tools);
         assert_eq!(read.listings, ["r"]);
-        assert_eq!(read.documents, ["r/README.md", "r/agents.md"]);
+        assert_eq!(
+            read.documents,
+            ["r/README.md", "r/agents.md", "r/CLAUDE.md"]
+        );
     }
 
     /// **The files range is read off the schema** for the engine's context.

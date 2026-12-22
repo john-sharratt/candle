@@ -511,11 +511,14 @@ projection, outside the selection's budget):
   tree and its branch checkpoints go;
 - a turn with no tools (the tool block absent, `SelectionState::tools`)
   places only the mandatory files that never mention calling a tool: the
-  listings, and each anchor document without a tool call's marker or a tool
-  named in backticks (`zend/src/files/tool_free.rs`). A document that names
-  tools — an AGENTS.md naming `Read`, `Grep`, `Glob` — taught a turn with
-  none to write calls in those words that nothing could run. Its journal's
-  opening names the documents it placed;
+  listings, and each README or ARCHITECTURE without a tool call's marker or a
+  tool named in backticks (`zend/src/files/tool_free.rs`). An agent's
+  instruction file — AGENTS, CLAUDE — is never placed on one, whatever it
+  names: it is written to an agent that has tools, and a turn shown it reads
+  it as its own instructions. A document that names tools — an AGENTS.md
+  naming `Read`, `Grep`, `Glob` — taught a turn with none to write calls in
+  those words that nothing could run. Its journal's opening names the
+  documents it placed;
 - the range's budget is checked at load to hold the mandatory files with
   room for the rest — at most half of it — and refuses to start otherwise.
 
