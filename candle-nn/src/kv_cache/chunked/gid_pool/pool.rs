@@ -389,13 +389,21 @@ impl ChunkGidPool {
         (load.len(), live.div_ceil(capacity))
     }
 
-    pub fn pool_occupancy(&self, key: ArenaKey) -> Vec<(usize, usize, Vec<u32>)> {
+    /// [`Self::pool_occupancy`] for the arenas `only` names, or every arena when it
+    /// is `None` — a bounded compaction pass reads both ends of a pool and nothing
+    /// between (`compact_plan::census_subset`).
+    pub fn pool_occupancy(
+        &self,
+        key: ArenaKey,
+        only: Option<&AHashSet<usize>>,
+    ) -> Vec<(usize, usize, Vec<u32>)> {
         let Some(pool) = self.inner.pools.get(&key) else {
             return Vec::new();
         };
         let tables = pool.tables.read().unwrap();
         tables
             .iter()
+            .filter(|(arena_idx, _)| only.is_none_or(|o| o.contains(arena_idx)))
             .map(|(&arena_idx, t)| (arena_idx, pool.arena_chunks, t.occupied_slots()))
             .collect()
     }

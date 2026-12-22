@@ -195,7 +195,7 @@ impl BatchedInferenceSession {
         let mut moves = 0;
         for class in SizeClass::all() {
             let key = ArenaKey::new(class, ArenaLocation::Gpu);
-            let Ok(census) = b.compaction_census(key) else {
+            let Ok(census) = b.compaction_census(key, None) else {
                 continue;
             };
             if let Some(plan) = plan_pool(&census, key, 0) {

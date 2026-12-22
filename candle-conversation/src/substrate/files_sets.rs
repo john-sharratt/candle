@@ -108,9 +108,9 @@ impl Substrate {
     /// hit `rates` fold into the hit momentum. `leaving` leave the range until
     /// the next question ([`FilesSet::evict`]), `candidates` whose rate would
     /// hold the lock's edge enter it at their rank ([`FilesSet::admit`],
-    /// [`FilesSet::step_bars`]), and the range is ordered by the momentum
-    /// around the sections locked so far, strongest beside the question
-    /// ([`FilesSet::reorder`]). Only then are the locks taken again from the
+    /// [`FilesSet::step_bars`]), and, while it is `engaged`, the range is
+    /// ordered by the momentum around the sections locked so far, strongest
+    /// beside the question ([`FilesSet::reorder`]). Only then are the locks taken again from the
     /// range's shares of attention, none while it is not `engaged`
     /// ([`FilesSet::relock`]): a section the decode has just begun to read
     /// hard climbs first and locks where it arrives. Whether its layout
@@ -136,8 +136,9 @@ impl Substrate {
         let rate = |k: SectionKey| rates.get(&k).copied().unwrap_or(0.0);
         let entered = set.admit(rate, candidates, &bars);
         // The range in relevance order by the index's momentum, strongest
-        // beside the question (`docs/placed_section_layout.md` §3.2).
-        let moved = set.reorder();
+        // beside the question, while the range is engaged
+        // (`docs/placed_section_layout.md` §3.2).
+        let moved = set.reorder(engaged);
         if placed_read {
             set.relock(engaged);
         }

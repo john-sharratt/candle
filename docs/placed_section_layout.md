@@ -221,7 +221,13 @@ every other section, and sink back from the question as they stop being read.
   (`MOMENTUM_KEEP` 0.75). A new question starts it afresh
   (`FilesSet::clear_withheld`), so the last question's reading does not hold
   the order for this one. After every step the range is ordered by it
-  (`files_step`), so a section the decode locks onto is drawn to the top
+  (`files_step`) while the range is engaged — read, on the mean, more than
+  the selection reads the whole slot (below). Unengaged, the order stands:
+  the shares are a share of almost nothing, as they are for the lock, and
+  they swing past any margin step to step — on BlackWorld (2026-12-22) a
+  codebase tour's range was laid out again on 315 of a minute's 366 changing
+  steps, every one unengaged, each a rebuild of the slot. Engaged, the order
+  moves, so a section the decode locks onto is drawn to the top
   within a few steps and stays there while it is read, and one it stops
   reading sinks back over several. A section passes the one above it only
   when its momentum beats that one's by more than `REORDER_SHARE` (5%) of the

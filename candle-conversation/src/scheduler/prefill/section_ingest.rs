@@ -213,6 +213,11 @@ impl Scheduler {
         };
         let mut waiting: Option<String> = None;
         let mut sealing_any = false;
+        // The shared sections this pass seals, quantized together once it has
+        // sealed them all (`Scheduler::quantize_shared_at_seal`), and the replies,
+        // sent after that, so nothing told of a seal reads it before it settles.
+        let mut shared: Vec<(Conversation, SectionId)> = Vec::new();
+        let mut replies = Vec::new();
         for (s, own) in finished.into_iter().zip(owns) {
             let own = match own {
                 OwnPrefill::Waits(why) => {
@@ -228,6 +233,11 @@ impl Scheduler {
             };
             let tokens = s.tokens.len();
             let name = s.debug_name.clone();
+            let conversation = self
+                .slot_conversations
+                .get(&s.sequence_id)
+                .filter(|_| is_shared_stream_name(&name))
+                .cloned();
             let result = own.and_then(|own| {
                 self.finalize_section_ingest(
                     s.sequence_id,
@@ -253,7 +263,14 @@ impl Scheduler {
                 seal_us = split.seal_us,
                 "section ingest split"
             );
-            let _ = s.response_tx.send(result);
+            if let (Some(conversation), true) = (conversation, result.is_ok()) {
+                shared.push((conversation, s.section_id));
+            }
+            replies.push((s.response_tx, result));
+        }
+        self.quantize_shared_at_seal(&shared);
+        for (tx, result) in replies {
+            let _ = tx.send(result);
         }
         match waiting {
             Some(why) => self.own_prefill_refused(&why),

@@ -91,6 +91,78 @@ pub struct ArenaSlots {
     pub occupied: Vec<u32>,
 }
 
+/// One arena as its live count gives it, before any census: what a pass reads to
+/// choose which arenas it must census ([`census_subset`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArenaLoad {
+    pub arena_idx: usize,
+    /// Position in physical address order, as [`ArenaSlots::rank`].
+    pub rank: usize,
+    pub capacity: usize,
+    pub live: usize,
+}
+
+/// The arenas a pass whose walk stops at `max_moves` reads, or `None` when it must
+/// census every arena of the pool.
+///
+/// **The walk's first `max_moves` moves touch only both ends of the pool.** Its right
+/// cursor takes the highest live slots and its left cursor the lowest free ones, so
+/// those moves come out of the highest arenas holding `max_moves` live chunks and land
+/// in the lowest arenas holding `max_moves` free slots. When the two sets do not meet,
+/// the walk over them alone stops at `max_moves` exactly where the walk over the whole
+/// pool does, and a full arena among the low ones offers no free slot and is left out.
+/// Censused whole, a pool of 3,000 arenas cost 270-330 ms a pass on BlackWorld
+/// (2026-12-22) for 512 moves. When the ends meet, or the walk is unbounded, the pool
+/// is censused whole.
+pub fn census_subset(load: &[ArenaLoad], max_moves: usize) -> Option<Vec<usize>> {
+    if max_moves == 0 {
+        return None;
+    }
+    let mut order: Vec<&ArenaLoad> = load.iter().collect();
+    order.sort_unstable_by_key(|a| a.rank);
+    // From the top down, the arenas whose live chunks the walk takes.
+    let mut sources = Vec::new();
+    let mut taken = 0usize;
+    let mut lowest_source = None;
+    // Past `max_moves` on both sides, so the walk over them stops at `max_moves`
+    // rather than running out — a walk that ran out would read as finished and drop
+    // the moves out of the arena it ended in, as the whole pool's walk would not.
+    for (i, a) in order.iter().enumerate().rev() {
+        if taken > max_moves {
+            break;
+        }
+        if a.live == 0 {
+            continue;
+        }
+        taken += a.live;
+        sources.push(a.arena_idx);
+        lowest_source = Some(i);
+    }
+    // From the bottom up, the arenas whose free slots it fills.
+    let mut dests = Vec::new();
+    let mut room = 0usize;
+    let mut highest_dest = None;
+    for (i, a) in order.iter().enumerate() {
+        if room > max_moves {
+            break;
+        }
+        let free = a.capacity.saturating_sub(a.live);
+        if free == 0 {
+            continue;
+        }
+        room += free;
+        dests.push(a.arena_idx);
+        highest_dest = Some(i);
+    }
+    match (lowest_source, highest_dest) {
+        (Some(s), Some(d)) if taken > max_moves && room > max_moves && d < s => {
+            dests.extend(sources);
+            Some(dests)
+        }
+        _ => None,
+    }
+}
+
 /// One chunk relocation: copy the slot at `from` to the slot at `to`.
 ///
 /// Both are `(arena_idx, chunk_idx)` in the gid namespace, so a caller turns
@@ -949,6 +1021,67 @@ mod tests {
         assert_eq!(f.packed_arenas, 2, "6 chunks need 2 arenas of 4");
         assert_eq!(f.freeable_arenas(), 0);
         assert_eq!(f.occupancy_pct(), 100);
+    }
+
+    fn load_of(arenas: &[ArenaSlots]) -> Vec<ArenaLoad> {
+        arenas
+            .iter()
+            .map(|a| ArenaLoad {
+                arena_idx: a.arena_idx,
+                rank: a.rank,
+                capacity: a.capacity,
+                live: a.occupied.len(),
+            })
+            .collect()
+    }
+
+    /// **A bounded walk over both ends plans what the walk over the whole pool
+    /// does.** Six 4-slot arenas, ranks 0-5 (indices 10-15): rank 0 holds one, rank 1
+    /// is full, ranks 2-3 are full, rank 4 holds two and rank 5 holds three. Two
+    /// moves take two of rank 5's chunks into two of rank 0's three free slots; the
+    /// subset is rank 0 and rank 5 alone, each with more than two to give, and the
+    /// plan over it is the whole pool's, move for move, clipped as it is. Three moves
+    /// leave rank 5 with nothing past them, so rank 4 joins as a source — and, for
+    /// its two free slots, as a destination: the ends meet and the pool is censused
+    /// whole. Unbounded, it is always whole.
+    #[test]
+    fn a_bounded_walk_censuses_both_ends_and_plans_as_the_whole_pool() {
+        let pool = vec![
+            arena(10, 0, 4, &[2]),
+            arena(11, 1, 4, &[0, 1, 2, 3]),
+            arena(12, 2, 4, &[0, 1, 2, 3]),
+            arena(13, 3, 4, &[0, 1, 2, 3]),
+            arena(14, 4, 4, &[0, 3]),
+            arena(15, 5, 4, &[0, 1, 3]),
+        ];
+        let subset = census_subset(&load_of(&pool), 2).expect("the ends do not meet");
+        let mut sorted = subset.clone();
+        sorted.sort_unstable();
+        assert_eq!(sorted, vec![10, 15]);
+        let picked: Vec<ArenaSlots> = pool
+            .iter()
+            .filter(|a| subset.contains(&a.arena_idx))
+            .cloned()
+            .collect();
+        let whole = plan_pool(&pool, gpu(), 2).unwrap();
+        let part = plan_pool(&picked, gpu(), 2).unwrap();
+        assert_eq!(part, whole);
+        assert_eq!(
+            whole.moves,
+            vec![
+                ChunkMove {
+                    from: (15, 3),
+                    to: (10, 0)
+                },
+                ChunkMove {
+                    from: (15, 1),
+                    to: (10, 1)
+                },
+            ]
+        );
+        assert!(whole.clipped);
+        assert_eq!(census_subset(&load_of(&pool), 3), None, "the ends meet");
+        assert_eq!(census_subset(&load_of(&pool), 0), None, "unbounded");
     }
 
     /// An empty pool is not fragmented and does not divide by zero.
