@@ -3,9 +3,9 @@
 //! Provides the same public surface as `gpu_chunks.rs` but all operations
 //! are no-ops.  Selected at compile time when the `cuda` feature is absent.
 
-use std::sync::Arc;
-
-use super::types::ChunkWindow;
+use super::head_gids::HeadGids;
+use super::types::{ChunkWindow, KeptRun};
+use super::PinSet;
 use crate::kv_cache::arena_table::ResolvedArenaInfo;
 
 /// Everything one serialised chunk's headers dereference — the stub's form, which
@@ -74,8 +74,26 @@ impl GpuChunks {
     /// The stub holds no entries, so none can go stale, and pins nothing.
     pub(crate) fn mark_entry_stale(&mut self, _idx: usize, _chunk: &ChunkWindow) {}
 
+    /// The stub holds no entries, so it keeps no runs of them.
+    pub(crate) fn keep_runs(&mut self, _runs: Vec<KeptRun>) {}
+
+    /// The stub holds no entries, so none is waiting.
+    pub(crate) fn stale_entries_sorted(&self) -> Vec<usize> {
+        Vec::new()
+    }
+
     pub(crate) fn has_pending_edits(&self) -> bool {
         false
+    }
+
+    /// The stub holds no pins.
+    pub(crate) fn pins_alloc(&self, _idx: usize, _gids: &HeadGids) -> bool {
+        false
+    }
+
+    /// The stub holds no pins, so there is none to take.
+    pub(crate) fn repin(&mut self, _idx: usize, _chunk: &ChunkWindow) -> Option<ChunkPin> {
+        None
     }
 
     pub(crate) fn write_idx(&self) -> usize {
@@ -90,8 +108,8 @@ impl GpuChunks {
     /// Empty, because the stub serialises nothing and so references no chunks.
     /// A consumer holding this across a launch is holding nothing, which is
     /// correct: without the feature there is no launch to outlive.
-    pub(crate) fn pins(&self) -> Arc<Vec<ChunkPin>> {
-        Arc::new(Vec::new())
+    pub(crate) fn pins(&self) -> PinSet<ChunkPin> {
+        PinSet::new()
     }
 
     /// No-op stand-in for the CUDA snapshot copy (the pinned stager itself is
@@ -126,8 +144,8 @@ impl GpuChunksGuard<'_> {
     pub(crate) fn clear(&mut self) {}
 
     /// The stub holds no pins, so it hands back none.
-    pub(crate) fn clear_detached(&mut self) -> Arc<Vec<ChunkPin>> {
-        Arc::new(Vec::new())
+    pub(crate) fn clear_detached(&mut self) -> PinSet<ChunkPin> {
+        PinSet::new()
     }
 
     pub(crate) fn rebuild_decode(

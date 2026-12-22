@@ -29,9 +29,7 @@ impl super::super::backing::ChunkedKvBacking {
         map: &mut CompactionMap,
         records: &mut CopyRecords,
     ) -> Result<()> {
-        // Resolve only the arenas this batch touches, both ends.
-        let needed: HashSet<usize> = moves.iter().flat_map(|m| [m.from.0, m.to.0]).collect();
-        let info = self.resolve_arena_info_for(&needed)?;
+        let info = self.resolve_arena_info()?;
 
         for (m, key) in moves.iter().zip(keys) {
             let Some(new_gid) = self.inner.pool.allocate_from_arena(*key, m.to.0) else {

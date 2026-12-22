@@ -32,6 +32,7 @@
 //! - `snapshot`: sealed per-layer snapshots.
 //! - `stats`: token, block and compression figures.
 //! - `views`: zero-copy view sequences.
+//! - `view_tables`: a replaced view's decode slot buffers, carried to its replacement.
 //! - `wave_result`: forward outputs held with their span.
 //! - `tests_seal`: seal guard tests.
 //! - `tests_slab`: prefill slab packer tests.
@@ -188,6 +189,7 @@ mod stats;
 mod tests_seal;
 #[cfg(test)]
 mod tests_slab;
+mod view_tables;
 mod views;
 mod wave_result;
 
@@ -203,5 +205,6 @@ pub use provenance::*;
 pub use seal_guard::*;
 use sequences::*;
 pub use stats::*;
+pub use view_tables::DecodeTables;
 pub use views::*;
 pub use wave_result::*;

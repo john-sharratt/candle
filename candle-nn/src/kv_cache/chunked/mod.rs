@@ -30,6 +30,7 @@
 mod alloc;
 mod arena;
 mod arena_set;
+mod arena_slots;
 /// Device work between forwards, on a bump of held ground.
 #[cfg(feature = "cuda")]
 mod aside;
@@ -70,6 +71,8 @@ mod gpu_chunks;
 #[cfg(not(feature = "cuda"))]
 #[path = "gpu_chunks_dummy.rs"]
 mod gpu_chunks;
+mod pin_set;
+pub use pin_set::PinSet;
 #[cfg(all(test, feature = "cuda"))]
 mod gpu_test_lock;
 /// The growth direction's decision, split out so a trajectory can be run without
@@ -222,8 +225,8 @@ pub use size_class::{
 };
 pub use types::{ChunkMeta, CHUNK_SIZE};
 pub use types::{
-    DetachedChunks, KvSide, LiveChunkRef, ProvSource, SealedChunk, SealedSequence, SigParts,
-    WriterTail, SIG_PART_BYTES,
+    DecodeTable, DetachedChunks, KvSide, LiveChunkRef, ProvSource, SealedChunk, SealedSequence,
+    SigParts, WriterTail, SIG_PART_BYTES,
 };
 #[cfg(feature = "cuda")]
 pub use warm_lift::{lift_warm_to_gpu, LiftSplit, WarmLiftRing, WarmLifted};

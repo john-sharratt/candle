@@ -274,7 +274,12 @@ prompt, `/start/motherd`. Nothing replicates. Diff the oracle against llama.cpp
 on the same prompt before trusting decode.
 
 Footprint: Q4_K_M is 36 GB on disk, but ~14 GB of that is the Q5_0 PLE table
-(160 M rows × 88 bytes), read only through the row cache (not resident). Resident
+(160 M rows × 88 bytes), never on the card. It is read through the row cache,
+a twelfth of host RAM (`qwen4exp::ple_cache_size`); on a machine whose twelfth
+holds the whole table — BlackWorld's 186 GiB — the table is held in RAM by row
+instead (`qwen4exp::ple_resident`), read in one sequential pass from the moment
+it opens, so after a restart no step waits on a row for longer than that pass
+takes rather than until the traffic has warmed a cache. Resident
 is the dense block plus the streaming expert working set — the same shape that
 fits a 35B-A3B on the 16 GB card. Greedy continuation of "The capital of France
 is" on WW's 24 GB (RTX 3090) → " Paris. The capital of Germany is Berlin. The
@@ -287,7 +292,10 @@ never had. On WW's HDD (`E:\cold`) those reads were random seeks inside the
 step — a cold StoryRewrite at draft budget 2 ran 62.7 t/s against 180.6 t/s for
 the same run warm (`qwen4exp::tests_profile`, 2026-12-12), the difference all in
 the layer-2 DeltaNet span the PLE injects at. The pack cache's per-repo folder for
-this model therefore points at the NVMe volume (`D:\cold\zend\models` on WW).
+this model therefore points at the NVMe volume (`D:\cold\zend\models` on WW, and
+on BlackWorld `D:\zend-models`, its striped pair, by a junction: the system
+drive answered scattered reads at ~6k a second against the pair's ~25k,
+`direct_io_bench::pack_scattered_sector_reads`, 2026-12-22).
 
 ## Order of work
 

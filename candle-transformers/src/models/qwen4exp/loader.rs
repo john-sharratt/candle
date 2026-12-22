@@ -13,7 +13,7 @@
 //!   (170 bytes at Q8_0), gathered per token.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use candle::direct_io::{
     round_up_sector, AlignedScratch, DirectFile, StripeRead, DIRECT_IO_SECTOR,
@@ -31,12 +31,16 @@ use super::model::{ExpertSource, LayerMix, PleSource, Qwen4ExpLayer, Qwen4ExpMod
 use super::ple::PleWeights;
 #[cfg(feature = "cuda")]
 use super::ple_cache::dequant_rows_on_device;
-use super::ple_cache::{record_bytes_for, PleCacheStats, PleRowCache, PleRowFetch};
+use super::ple_cache::{record_bytes_for, PleCacheStats, PleRowCache, PleRowFetch, PleRows};
+use super::ple_cache_size::ple_cache_bytes;
+use super::ple_resident::{fill_in_background, ResidentTable};
+use super::ple_warm::PleWarmer;
 use super::qsa::IndexerWeights;
 use super::record_windows;
 use crate::models::delta_net::{DeltaNetWeights, LayerKind};
 use crate::models::dense_span::{bands_from_host, peak_load_pool_bytes};
 use crate::models::latent_moe::GgufModel;
+use crate::models::profile::span as profile_span;
 use crate::models::qwen35::attention::{AttentionWeights, RopeTables};
 use crate::models::qwen35::moe::FfnWeights;
 
@@ -165,6 +169,9 @@ impl ExpertSource for DiskExperts {
 struct DiskPleFetch {
     file: DirectFile,
     slab: DiskSlab,
+    /// [`Self::fetch_range`]'s aligned buffer, kept across the background
+    /// fill's runs rather than allocated for each.
+    range_scratch: Mutex<AlignedScratch>,
 }
 
 impl PleRowFetch for DiskPleFetch {
@@ -185,6 +192,47 @@ impl PleRowFetch for DiskPleFetch {
             .map_err(|e| candle::Error::Msg(format!("ple: row {id} read: {e}")))?;
         let from = (at - start) as usize;
         dst.copy_from_slice(&window.as_slice(span)[from..from + dst.len()]);
+        Ok(())
+    }
+
+    /// Rows `first..first + n` in long reads: the run's sector-aligned span cut
+    /// into stripes of [`PLE_RANGE_STRIPE`], all in flight at once, copied out
+    /// past the alignment.
+    fn fetch_range(&self, first: u32, n: u32, dst: &mut [u8]) -> Result<()> {
+        let rec = self.slab.outer_bytes;
+        let (first, n) = (first as usize, n as usize);
+        if first + n > self.slab.dims[0] || dst.len() != n * rec {
+            candle::bail!(
+                "ple: rows {first}+{n} ({} bytes) of a {}-row table",
+                dst.len(),
+                self.slab.dims[0]
+            );
+        }
+        let sector = DIRECT_IO_SECTOR as u64;
+        let at = self.slab.offset + (first * rec) as u64;
+        let start = at / sector * sector;
+        let span = round_up_sector((at - start) as usize + dst.len());
+        let mut scratch = self
+            .range_scratch
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        scratch.ensure(span).map_err(candle::Error::wrap)?;
+        {
+            let mut stripes: Vec<StripeRead<'_>> = scratch
+                .as_mut_slice(span)
+                .chunks_mut(PLE_RANGE_STRIPE)
+                .enumerate()
+                .map(|(i, dest)| StripeRead {
+                    file_offset: start + (i * PLE_RANGE_STRIPE) as u64,
+                    dest,
+                })
+                .collect();
+            self.file
+                .read_stripes_concurrent(&mut stripes)
+                .map_err(|e| candle::Error::Msg(format!("ple: rows {first}+{n} read: {e}")))?;
+        }
+        let from = (at - start) as usize;
+        dst.copy_from_slice(&scratch.as_slice(span)[from..from + dst.len()]);
         Ok(())
     }
 
@@ -236,6 +284,10 @@ impl PleRowFetch for DiskPleFetch {
     }
 }
 
+/// One stripe of [`DiskPleFetch::fetch_range`]'s sequential reads: 4 MiB, a
+/// multiple of the sector, sixteen to a 64 MiB run.
+const PLE_RANGE_STRIPE: usize = 4 << 20;
+
 /// The longest read [`DiskPleFetch::fetch_many`] merges neighbouring records
 /// into. Records cluster only where hashed rows happen to fall near each other,
 /// so most windows are a sector or two; the cap keeps a dense run from
@@ -247,7 +299,11 @@ const PLE_READ_WINDOW: usize = 64 * 1024;
 /// the gathered records and dequantizes on the card; the oracle widens the
 /// same bytes host-side, so the two consume identical records).
 struct CachedPle {
-    cache: PleRowCache<DiskPleFetch>,
+    /// The rows held: the whole table where this machine's share of RAM
+    /// holds it ([`ResidentTable`]), else the bounded row cache.
+    cache: Arc<dyn PleRows>,
+    /// Reads a prompt's rows into `cache` ahead of its forward.
+    warmer: PleWarmer,
     dtype: GgmlDType,
     head_dim: usize,
     device: Device,
@@ -260,9 +316,13 @@ impl PleSource for CachedPle {
     /// oracle widens the same records with the CPU Q8_0 codec.
     fn rows(&self, ids: &[u32], root: Option<WaveTicket>) -> Result<Tensor> {
         let mut buf = Vec::new();
-        self.cache.gather(ids, &mut buf)?;
+        {
+            let _gather = profile_span("ple:gather");
+            self.cache.gather(ids, &mut buf)?;
+        }
         #[cfg(feature = "cuda")]
         if self.device.is_cuda() {
+            let _upload = profile_span("ple:upload");
             return dequant_rows_on_device(
                 &self.device,
                 buf,
@@ -285,10 +345,11 @@ impl PleSource for CachedPle {
     fn cache_stats(&self) -> Option<PleCacheStats> {
         Some(self.cache.stats())
     }
-}
 
-/// §0.1's figure: the row cache's arena budget.
-const PLE_CACHE_BYTES: usize = 2 << 30;
+    fn rows_ready(&self, prev: &[u32], tokens: &[u32], ids: &dyn Fn() -> Vec<u32>) -> bool {
+        self.warmer.ready(prev, tokens, ids)
+    }
+}
 
 /// Dequantize one whole tensor to F32.
 fn f32t(gguf: &mut GgufModel, name: &str, device: &Device) -> Result<Tensor> {
@@ -359,6 +420,12 @@ fn tensor_bytes(info: &TensorInfo) -> usize {
 ///   were 5.2 GiB of a 31.5 GiB box held back from the warm tier for weights
 ///   living on the card.
 pub(crate) fn offloaded_bytes(content: &Content) -> Result<u64> {
+    offloaded_bytes_with(content, ple_cache_bytes)
+}
+
+/// [`offloaded_bytes`] with the row cache's arena for a table of a given size
+/// answered by `cache_for`.
+fn offloaded_bytes_with(content: &Content, cache_for: impl Fn(u64) -> u64) -> Result<u64> {
     let table = content
         .tensor_infos
         .get(PLE_TABLE)
@@ -369,7 +436,8 @@ pub(crate) fn offloaded_bytes(content: &Content) -> Result<u64> {
         .filter(|(name, _)| name.as_str() != PLE_TABLE && !name.ends_with("_exps.weight"))
         .map(|(_, info)| tensor_bytes(info) as u64)
         .sum();
-    Ok((tensor_bytes(table) as u64).saturating_sub(PLE_CACHE_BYTES as u64) + device_resident)
+    let table = tensor_bytes(table) as u64;
+    Ok(table.saturating_sub(cache_for(table)) + device_resident)
 }
 
 /// The driver's ground the engine's load needs — [`peak_load_pool_bytes`] over
@@ -669,24 +737,42 @@ pub(crate) fn open_cached_ple(
     }
     let ple_record_bytes = ple_slab.outer_bytes;
     let file = DirectFile::open(&gguf.paths()[ple_slab.split]).map_err(candle::Error::wrap)?;
+    let dtype = ple_slab.dtype;
+    let table_bytes = table_rows * ple_record_bytes as u64;
+    let arena = ple_cache_bytes(table_bytes);
+    let fetch = DiskPleFetch {
+        file,
+        slab: ple_slab,
+        range_scratch: Mutex::new(AlignedScratch::new()),
+    };
+    // A share of RAM that holds the whole table holds it by row, read in
+    // whole from the moment it opens; a smaller one caches the rows read.
+    let cache: Arc<dyn PleRows> = if arena >= table_bytes {
+        let table = Arc::new(ResidentTable::new(
+            fetch,
+            ple_record_bytes,
+            table_rows as usize,
+        )?);
+        fill_in_background(Arc::clone(&table));
+        table
+    } else {
+        Arc::new(PleRowCache::new(fetch, ple_record_bytes, arena as usize)?)
+    };
     Ok(Box::new(CachedPle {
-        dtype: ple_slab.dtype,
+        dtype,
         head_dim: cfg.ple.head_dim,
         device: device.clone(),
-        cache: PleRowCache::new(
-            DiskPleFetch {
-                file,
-                slab: ple_slab,
-            },
-            ple_record_bytes,
-            PLE_CACHE_BYTES,
-        )?,
+        warmer: PleWarmer::new(Arc::clone(&cache)),
+        cache,
     }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::qwen4exp::ple_cache_size::{
+        ple_cache_bytes_for, PLE_CACHE_MIN, PLE_CACHE_SHARE,
+    };
     use candle::quantized::cuda::REPACK_BAND_BYTES;
     use candle::quantized::gguf_file::VersionedMagic;
     use std::collections::HashMap;
@@ -776,7 +862,8 @@ mod tests {
     #[test]
     fn offloaded_counts_the_device_residents_and_the_table_past_its_cache() {
         // A table bigger than the cache arena: 2 GiB + 68 000 bytes of Q8_0.
-        let table_rows = PLE_CACHE_BYTES / 68 + 1000;
+        let arena = PLE_CACHE_MIN as usize;
+        let table_rows = arena / 68 + 1000;
         let tensor_infos: HashMap<String, TensorInfo> = [
             (TOKEN_EMBD, info(GgmlDType::Q8_0, &[8, 64])),
             ("output.weight", info(GgmlDType::Q8_0, &[16, 64])),
@@ -797,8 +884,14 @@ mod tests {
         };
         let table = (table_rows * 68) as u64;
         assert_eq!(
-            offloaded_bytes(&content).unwrap(),
-            table - PLE_CACHE_BYTES as u64 + (8 + 16) * 68
+            offloaded_bytes_with(&content, |t| ple_cache_bytes_for(16 << 30, t)).unwrap(),
+            table - arena as u64 + (8 + 16) * 68
+        );
+        // A machine whose share is bigger keeps that much more reserved.
+        let share = (186u64 << 30) / PLE_CACHE_SHARE;
+        assert_eq!(
+            offloaded_bytes_with(&content, |t| ple_cache_bytes_for(186 << 30, t)).unwrap(),
+            table.saturating_sub(share) + (8 + 16) * 68
         );
     }
 

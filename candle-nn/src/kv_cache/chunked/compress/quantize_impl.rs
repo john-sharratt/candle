@@ -421,15 +421,7 @@ pub(super) fn quantize_sealed_in_place_impl(
     // and `None` lets selection's full K state propagate to storage directly.
 
     // ── Reassemble per-sequence GPU-quant SealedSequences ────────────
-    // Only the dst quant arenas we just allocated are read below (via
-    // `arena_byte_size` + `build_meta_records`), so resolve just those instead
-    // of every arena — the O(num_arenas) `to_arena_entry` walk is the dominant
-    // `other` term at pressure.
-    let needed_arenas: std::collections::HashSet<usize> = new_gids_per_chunk
-        .iter()
-        .flat_map(|gids| gids.iter().map(|g| g.arena_idx()))
-        .collect();
-    let arena_infos = backing.resolve_arena_info_for(&needed_arenas)?;
+    let arena_infos = backing.resolve_arena_info()?;
     // For each (seq_idx, chunk_idx_within_seq), build the new GPU
     // Q-format SealedChunk. The kernel just wrote the per-(h, p)
     // palette4 bytes into the GIDs in `new_gids_per_chunk`; we wrap

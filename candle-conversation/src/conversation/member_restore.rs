@@ -7,7 +7,9 @@
 //! members before it in its file — so the address each member has is worked
 //! out from the record without the file's text: the record is restored only
 //! when it matches, member by member. Each member's tokens are read from its
-//! own stream and checked against the address before the member is installed.
+//! own stream and checked against the address before the member is installed,
+//! and its index page is read with it, here: the scheduler only installs what
+//! it is handed, so a rank's log reads never hold the wave thread.
 //!
 //! Members are restored rank by rank across every file: every file's first
 //! member, then every second, because a member's address names the members
@@ -105,11 +107,7 @@ impl Sequence {
                 })?;
                 wanted.push((
                     i,
-                    RestoreItem {
-                        section_id,
-                        stream_id,
-                        tokens,
-                    },
+                    RestoreItem::read(&self.substrate, section_id, stream_id, tokens),
                 ));
             }
             while !wanted.is_empty() {

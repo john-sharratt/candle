@@ -24,7 +24,7 @@ use super::head_gids::HeadGids;
 use super::meta_pool::MetaGid;
 use super::slot_state_arena::{self, SlotStateSlot};
 use super::slot_upload_batch;
-use super::types::ChunkWindow;
+use super::types::{ChunkWindow, KeptRun};
 use crate::kv_cache::arena_table::ResolvedArenaInfo;
 #[cfg(test)]
 use crate::kv_cache::arena_table::N_PALETTE;
@@ -33,7 +33,6 @@ use candle::cuda_backend::cudarc::driver::CudaEvent;
 use candle::cuda_backend::{vacate_epoch, WrapErr};
 use candle::quantized::pinned_staging::{give_recycled_wc, take_recycled_wc, PinnedBuf};
 use candle::CudaDevice;
-use std::sync::Arc;
 
 mod chunk_pin;
 mod encoding;
@@ -49,6 +48,7 @@ mod tests_snapshot;
 #[cfg(test)]
 mod tests_upload;
 
+use super::PinSet;
 pub use chunk_pin::*;
 pub(crate) use encoding::*;
 pub(crate) use guard::*;

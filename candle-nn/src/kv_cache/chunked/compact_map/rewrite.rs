@@ -31,7 +31,7 @@ impl Replaced {
     ///
     /// Sound only while `self`'s sweep is alive, and while the buffer's pins are held —
     /// which they are, since they are read from the buffer that holds them.
-    pub(in super::super) fn names_any(&self, pins: &[ChunkPin]) -> bool {
+    pub(in super::super) fn names_any(&self, pins: &PinSet<ChunkPin>) -> bool {
         pins.iter().any(|p| {
             self.allocs.contains(&p.bands_alloc_id())
                 || p.record_raw().is_some_and(|r| self.records.contains(&r))

@@ -83,6 +83,7 @@ pub use chunked::wave_plan::{
     Encoding, HyperWidths, LayerPhase, ModelGeometry, SharedExpertWidths, WaveBuffer, WavePlan,
     WaveWidth, BUMP_ALIGNMENT, DELTA_NET_SCAN_CHUNK, SLOT_HEADER_BYTES,
 };
+pub use chunked::PinSet;
 #[cfg(feature = "cuda")]
 pub use chunked::{
     arena_census, arena_held_bytes, arena_regions, arena_top_rank, claim_arena_slots,
@@ -202,8 +203,8 @@ pub use chunked::{
 pub use chunked::{rewrite_sealed, ArenaSet, CompactionMap, Sweep};
 pub use chunked::{ChunkValues, ChunkWrite, DecodeGpuChunkSyncStats, DecodeSlot, KvSide};
 pub use chunked::{
-    DetachedChunks, LiveChunkRef, MetaGid, ProvSource, SealedChunk, SealedSequence, SigCapture,
-    SigParts, WriterTail, CHUNK_SIZE, SIG_PART_BYTES,
+    DecodeTable, DetachedChunks, LiveChunkRef, MetaGid, ProvSource, SealedChunk, SealedSequence,
+    SigCapture, SigParts, WriterTail, CHUNK_SIZE, SIG_PART_BYTES,
 };
 pub use rotating::{
     IndicesAndMask, RotatingCache, RotatingKvCache, ScatteredCacheBuilder, ScatteredKvCache,

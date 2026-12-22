@@ -305,6 +305,12 @@ pub(super) mod tests {
         // Inside page 1, which starts at token 5.
         assert_eq!(c.candidates_at(8, ratio), 3);
         assert_eq!(c.candidates_at(10, ratio), 4, "page 1 complete at token 11");
+        assert_eq!(c.page_prefixes(), vec![0, 0, 5, 2, 11, 4]);
+        assert_eq!(
+            c.page_prefix_words(),
+            6,
+            "counted as the prefixes are built"
+        );
     }
 
     /// A cut leaves a SHORT page, and the pages either side of it must still

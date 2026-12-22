@@ -160,6 +160,10 @@ pub(super) struct ReprojectInFlight {
     /// selection the identity names, and claiming it would keep the next
     /// reprojection of the same selection from ever bringing that conversation.
     pub(super) identity: Option<u64>,
+    /// The freed view's decode slot buffers, every layer's, for the re-carved
+    /// view to take up (`DecodeTables`): it then extends each from the first
+    /// chunk the rebuild changed instead of serialising the whole table.
+    pub(super) decode_tables: DecodeTables,
 }
 
 impl Scheduler {
@@ -220,6 +224,7 @@ impl Scheduler {
             elevate_ms,
             question_tokens,
             identity,
+            decode_tables,
         } = inflight;
 
         // Carry the belief forward: the next reprojection seeds from what this one
@@ -456,9 +461,12 @@ impl Scheduler {
             parent_id,
             turn,
             false,
-            self.carve_view(parent_id, &effective_ranges)
+            self.carve_view_replacing(parent_id, &effective_ranges, Some(decode_tables))
         );
-        if let Err(e) = self.model.move_recurrent(parent_id.0, new_view_id.0) {
+        let move_span = profile::span("carve:move_recurrent");
+        let moved = self.model.move_recurrent(parent_id.0, new_view_id.0);
+        move_span.end();
+        if let Err(e) = moved {
             if let Err(free) = self.session.free_sequence(new_view_id.0) {
                 tracing::warn!("failed to free view {new_view_id} after a failed move: {free}");
             }

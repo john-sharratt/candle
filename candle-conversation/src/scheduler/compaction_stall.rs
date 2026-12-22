@@ -144,15 +144,22 @@ impl CompactionStall {
         })
     }
 
-    /// Record how `pass`, started from `before`, ended. A pass that reclaimed no
-    /// region and left its frontier where it found it stalls the gate on `before`;
-    /// any progress clears it. A pass its time budget clipped is progress whatever
-    /// its frontier: it packed a prefix, and the next resumes from there.
-    pub fn record(&mut self, pass: FrontierPass, before: PoolShape, outcome: PassOutcome) {
+    /// Record how `pass` ended, `ended` being the pools' shape it left. A pass that
+    /// reclaimed no region and left its frontier where it found it stalls the gate
+    /// on `ended`; any progress clears it. A pass its time budget clipped is
+    /// progress whatever its frontier: it packed a prefix, and the next resumes
+    /// from there.
+    ///
+    /// **The shape it left, not the one it found.** A KV pass that cannot move the
+    /// full arena at the top still empties sparse arenas beneath it, and every one
+    /// it empties is a hole below the frontier. Stalled on the shape it started
+    /// from, those holes read as freed ground at the next wave and reopen the
+    /// gate for the same pass.
+    pub fn record(&mut self, pass: FrontierPass, ended: PoolShape, outcome: PassOutcome) {
         let progressed = outcome.clipped
             || outcome.reclaimed_regions > 0
             || outcome.frontier_after < outcome.frontier_before;
-        self.stalled_at = (!progressed).then_some((pass, before));
+        self.stalled_at = (!progressed).then_some((pass, ended));
     }
 }
 
@@ -480,6 +487,28 @@ mod tests {
                 }
             ),
             "the same frontier with less air is still held"
+        );
+    }
+
+    /// **The holes a stalled pass opened itself do not reopen the gate.** The pass
+    /// started over 13 holes and 9 sparse arenas, emptied 5 of those arenas below a
+    /// full top arena it could not move, and left the frontier at 703: 18 holes,
+    /// 4 sparse. That is the shape it is held on; only a hole past it reopens.
+    #[test]
+    fn holes_a_stalled_pass_opened_do_not_reopen_the_gate() {
+        let ended = PoolShape {
+            live: 685,
+            frontier: 703,
+            sparse: 4,
+            tenant_sparse: 0,
+        };
+        let mut stall = CompactionStall::default();
+        stall.record(KV, ended, outcome(0, 703));
+        assert_eq!((SHAPE.holes(), ended.holes()), (13, 18));
+        assert!(stall.holds(KV, ended), "its own holes: held");
+        assert!(
+            !stall.holds(KV, PoolShape { live: 684, ..ended }),
+            "a hole past them: reopened"
         );
     }
 

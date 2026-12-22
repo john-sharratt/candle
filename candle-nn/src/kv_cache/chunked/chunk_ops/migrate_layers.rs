@@ -107,7 +107,7 @@ impl ChunkedKvBacking {
             for ((chunk, bands), chunk_gids) in chunks.iter().zip(&plans).zip(&gids) {
                 for ((_, range), gid) in bands.iter().zip(chunk_gids) {
                     Self::write_chunk_from_pinned_bytes(
-                        s.arenas_mut(),
+                        &mut s.slots_mut(),
                         gid.arena_idx(),
                         gid.chunk_idx(),
                         &chunk.kv_bytes[range.clone()],
@@ -401,7 +401,7 @@ impl ChunkedKvBacking {
                         at += len;
                         let new_gid = &gids[&raw];
                         Self::write_chunk_from_pinned_bytes(
-                            s.arenas_mut(),
+                            &mut s.slots_mut(),
                             new_gid.arena_idx(),
                             new_gid.chunk_idx(),
                             bytes,

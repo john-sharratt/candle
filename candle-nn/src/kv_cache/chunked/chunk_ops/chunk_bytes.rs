@@ -9,6 +9,7 @@
 //! untracked alias of a freed chunk.
 
 use super::*;
+use crate::kv_cache::chunked::arena_slots::ArenaSlots;
 
 /// Read one chunk-slot's payload bytes from a CPU arena into `dst`. The
 /// reverse of [`ChunkedKvBacking::write_chunk_from_pinned_bytes`].
@@ -111,7 +112,7 @@ impl ChunkedKvBacking {
                 );
             }
             Self::copy_slot_bytes(
-                s.arenas_mut(),
+                &mut s.slots_mut(),
                 source_arena_idx,
                 source_chunk_idx,
                 arena_idx,
@@ -153,7 +154,7 @@ impl ChunkedKvBacking {
     /// slot's zeroed pad (invariant 4). Copying the whole slot also keeps the
     /// destination's pad clean without a second write.
     pub(in super::super) fn copy_slot_bytes(
-        arenas: &mut ahash::AHashMap<usize, Arena>,
+        arenas: &mut ArenaSlots<'_>,
         src_arena: usize,
         src_chunk: usize,
         dst_arena: usize,
@@ -201,7 +202,7 @@ impl ChunkedKvBacking {
     /// (`migrate_sealed_to_cpu_batch_async`).
     #[cfg(feature = "cuda")]
     pub(super) fn write_chunk_from_pinned_bytes(
-        arenas: &mut ahash::AHashMap<usize, Arena>,
+        arenas: &mut ArenaSlots<'_>,
         arena_idx: usize,
         chunk_idx: usize,
         bytes: &[u8],

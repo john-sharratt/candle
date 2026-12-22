@@ -3,12 +3,10 @@
 //! pins dropping one layer at a time under the layer's state lock.
 #![cfg(feature = "cuda")]
 
-use std::sync::Arc;
-
 use candle::{DType, Device, Tensor};
 
 use crate::kv_cache::chunked::gpu_test_lock::gpu_serial;
-use crate::kv_cache::{ChunkedKvBacking, KvCache};
+use crate::kv_cache::{ChunkedKvBacking, KvCache, PinSet};
 
 const N_KV_HEAD: usize = 2;
 const HEAD_DIM: usize = 32;
@@ -47,18 +45,14 @@ fn a_detached_free_hands_back_the_pins_with_the_chunks() {
     let table = backing.free_sequence_detached(seq).unwrap();
     assert_eq!(table.len(), 2);
     assert!(
-        Arc::ptr_eq(&table.pins, &held),
-        "the table holds the slot's own pins, not a fresh vector"
+        PinSet::ptr_eq(&table.pins, &held),
+        "the table holds the slot's own pins, not a fresh set"
     );
     assert_eq!(
-        Arc::strong_count(&held),
+        held.holders(),
         2,
-        "the slot let go of them: only the table and this test hold the vector"
+        "the slot let go of them: only the table and this test hold the set"
     );
     drop(table);
-    assert_eq!(
-        Arc::strong_count(&held),
-        1,
-        "and the table's drop releases them"
-    );
+    assert_eq!(held.holders(), 1, "and the table's drop releases them");
 }

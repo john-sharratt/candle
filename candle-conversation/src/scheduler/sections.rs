@@ -28,11 +28,15 @@ impl Scheduler {
     pub(super) fn restore_section_from_persistence(
         &mut self,
         conversation: &Conversation,
-        section_id: SectionId,
-        stream_id: StreamId,
-        tokens: TokenBuffer,
+        item: RestoreItem,
         split: &mut RestoreSplit,
     ) -> Result<usize, ConversationError> {
+        let RestoreItem {
+            section_id,
+            stream_id,
+            tokens,
+            page,
+        } = item;
         // The cold→hot section install goes through the adaptive-format
         // restore machinery (`alloc_sealed_block` + per-band arena writes),
         // which does not alias K≡V. A single-latent backing (DeepSeek's
@@ -85,12 +89,12 @@ impl Scheduler {
         let t_page = Instant::now();
 
         // 2. The section's index page, for a model that keeps per-position
-        //    state. It is computed from hidden states, so borrowing the K/V
-        //    does not bring it along; a section restored without it would
-        //    reach every projection unindexed, and a prefill is the only way
-        //    to rebuild it.
+        //    state, as the sender read it. It is computed from hidden states,
+        //    so borrowing the K/V does not bring it along; a section restored
+        //    without it would reach every projection unindexed, and a prefill
+        //    is the only way to rebuild it.
         let page = if self.model.carries_positional_state() {
-            let page = conversation.read_index_page(stream_id)?.ok_or_else(|| {
+            let page = page.ok_or_else(|| {
                 ConversationError::Channel(format!(
                     "section {section_id:?}: persisted without its index page — re-ingest"
                 ))

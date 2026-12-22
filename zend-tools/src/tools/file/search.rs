@@ -18,7 +18,8 @@ pub struct SearchRequest {
     /// (`compress`), an extension (`.toml`), or a fragment of a directory
     /// (`kv_cache/chunked`). Matched case-insensitively against the whole
     /// path. Supports `*` as a wildcard (`*.rs`, `src/*/mod.rs`). Required.
-    #[validate(length(min = 1))]
+    // At most 512 characters, past any path (`tool_constraints.yaml`).
+    #[validate(length(min = 1, max = 512))]
     pub query: String,
     /// The repository to search, or `*` to search every repository in the
     /// workspace. Required.

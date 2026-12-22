@@ -40,7 +40,7 @@ pub(super) struct SlotHeaderUpload {
     /// headers address with one refcount bump per slot rather than a clone per
     /// chunk — the difference between O(1) and O(depth) on every layer of every
     /// step.
-    pub(super) _pinned_gids: Vec<Arc<Vec<ChunkPin>>>,
+    pub(super) _pinned_gids: Vec<PinSet<ChunkPin>>,
 }
 
 /// Per-forward cache of the layer-invariant uploaded `position_map`.

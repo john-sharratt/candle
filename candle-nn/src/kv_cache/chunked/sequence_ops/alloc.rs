@@ -118,6 +118,14 @@ impl ChunkedKvBacking {
     /// This frees the underlying KV cache blocks (respecting COW sharing)
     /// and marks the slot as available for reuse.
     pub fn free_sequence(&self, batch_idx: usize) -> Result<()> {
+        // The slot's gids drop here via RAII, returning to the pool.
+        drop(self.take_sequence(batch_idx)?);
+        Ok(())
+    }
+
+    /// Take slot `batch_idx`'s sequence, marking the slot free; `None` when
+    /// it is free already.
+    fn take_sequence(&self, batch_idx: usize) -> Result<Option<SequenceState>> {
         let batch = self.batch_capacity();
         if batch_idx >= batch {
             candle::bail!(
@@ -130,17 +138,7 @@ impl ChunkedKvBacking {
             .state
             .write()
             .map_err(|_| candle::Error::Msg("chunked state lock poisoned".into()))?;
-
-        // Take the slot (marks it as free)
-        let slot = match state.sequences[batch_idx].take() {
-            Some(s) => s,
-            None => return Ok(()), // Already free
-        };
-
-        // GIDs in the slot are dropped here via RAII, returning to pool
-        drop(slot);
-        drop(state);
-        Ok(())
+        Ok(state.sequences[batch_idx].take())
     }
 
     /// [`Self::free_sequence`], with the block table handed back instead of
@@ -153,25 +151,27 @@ impl ChunkedKvBacking {
     /// parent's whole prefix, borrowed: thousands of refcount decrements per
     /// layer that release nothing.
     pub fn free_sequence_detached(&self, batch_idx: usize) -> Result<DetachedChunks> {
-        let batch = self.batch_capacity();
-        if batch_idx >= batch {
-            candle::bail!(
-                "batch_idx {} out of range for chunked backing (capacity {})",
-                batch_idx,
-                batch
-            )
-        }
-        let mut state = self
-            .state
-            .write()
-            .map_err(|_| candle::Error::Msg("chunked state lock poisoned".into()))?;
-        let Some(mut slot) = state.sequences[batch_idx].take() else {
+        let Some(mut slot) = self.take_sequence(batch_idx)? else {
             return Ok(DetachedChunks::none());
         };
         let (chunks, pins) = slot.take_chunks();
-        drop(slot);
-        drop(state);
         Ok(DetachedChunks { chunks, pins })
+    }
+
+    /// [`Self::free_sequence_detached`], keeping the sequence's decode slot
+    /// buffer for the sequence that takes its place
+    /// ([`Self::borrow_into_view`]): `(table, chunks)`, the table `None` and
+    /// the chunks handed back when the sequence holds no buffer. The table
+    /// holds the freed chunks and the device slot until it is adopted or
+    /// dropped.
+    pub fn free_sequence_keeping_table(
+        &self,
+        batch_idx: usize,
+    ) -> Result<(Option<DecodeTable>, DetachedChunks)> {
+        Ok(match self.take_sequence(batch_idx)? {
+            Some(slot) => slot.into_decode_table(),
+            None => (None, DetachedChunks::none()),
+        })
     }
 
     pub fn set_len(&self, batch_idx: usize, len: usize) {

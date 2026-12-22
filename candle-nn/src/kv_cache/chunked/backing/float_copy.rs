@@ -149,7 +149,7 @@ impl ChunkedKvBacking {
                 })?;
                 let bytes = band_bytes(&bands[b], dtype)?;
                 self.inner.storage.try_write(|s| {
-                    let arena = s.arenas_mut().get_mut(&g.arena_idx()).ok_or_else(|| {
+                    let arena = s.arena_mut(g.arena_idx()).ok_or_else(|| {
                         candle::Error::Msg(format!("float_copy_with: arena {} gone", g.arena_idx()))
                     })?;
                     arena.write_slot_from_bytes(g.chunk_idx(), &bytes)

@@ -447,16 +447,37 @@ impl FilesSet {
     /// [`Self::locked`] sections, which keep their positions
     /// ([`RangeScope::reorder_locked`]); whether anything moved.
     pub fn reorder(&mut self) -> bool {
-        let total: f32 = self.placed_momenta().iter().map(|&(_, m)| m).sum();
+        let Some(mut scope) = self.scope.take() else {
+            return false;
+        };
+        let moved = self.reorder_range(&mut scope);
+        self.scope = Some(scope);
+        moved
+    }
+
+    /// [`Self::reorder`]'s rule over `scope`, a range a projection lays out
+    /// from this set's: the margin is [`REORDER_SHARE`] of `scope`'s own
+    /// placed sections' hit momentum, and the [`Self::locked`] sections keep
+    /// their positions; whether anything moved.
+    ///
+    /// **A projection orders by the step's rule, not afresh.** Laid out with
+    /// no margin, a range whose sections sit a hair apart came out in a new
+    /// order at nearly every projection, two neighbours trading places, and
+    /// each order is a relayout of everything past the first that moved — on
+    /// BlackWorld (2026-12-22) ~420 a minute in a deep thinking turn, the same
+    /// sections each time.
+    pub fn reorder_range(&self, scope: &mut RangeScope) -> bool {
+        let total: f32 = scope
+            .sections()
+            .filter_map(|e| self.hits.score(e.key))
+            .sum();
         let margin = REORDER_SHARE * total;
         let (hits, members, locked) = (&self.hits, &self.members, &self.locked);
-        self.scope.as_mut().is_some_and(|scope| {
-            scope.reorder_locked(
-                |k| order_score(hits, members, k),
-                margin,
-                |k| locked.contains_key(&k),
-            )
-        })
+        scope.reorder_locked(
+            |k| order_score(hits, members, k),
+            margin,
+            |k| locked.contains_key(&k),
+        )
     }
 
     /// `section`'s scan momentum in the set — what the fill chooses by — or
@@ -865,6 +886,42 @@ mod tests {
         );
         assert_eq!(set.hits, Momentum::default());
         assert!(set.locked.is_empty());
+    }
+
+    /// **A projection's range is ordered by the step's margin.** a, b, c top
+    /// first, read at 500, 510 and 0: b beats a by 10, under the margin of
+    /// 5% of the range's 1010 (50.5), so the range a projection lays out
+    /// keeps a above b — where a margin of nothing swapped them. Read at 1000,
+    /// b's momentum is 632.5, past a by 132.5 against a margin of 56.6, and
+    /// b passes; the set's own range is untouched.
+    #[test]
+    fn a_projections_range_is_ordered_by_the_steps_margin() {
+        let (a, b, c) = (SectionKey(1), SectionKey(2), SectionKey(3));
+        let mut set = FilesSet::default();
+        set.choose(&[
+            (a, FileKey(7), kind(1)),
+            (b, FileKey(8), kind(1)),
+            (c, FileKey(9), kind(1)),
+        ]);
+        let mut scope = RangeScope::new(1_000);
+        for k in [a, b, c] {
+            scope.enter(k, 10, false);
+        }
+        let top_first = |s: &RangeScope| s.sections().map(|e| e.key).collect::<Vec<_>>();
+        assert_eq!(top_first(&scope), vec![a, b, c]);
+        set.observe_hits(&HashMap::from([(a, 500.0), (b, 510.0), (c, 0.0)]));
+        let mut laid = scope.clone();
+        assert!(!set.reorder_range(&mut laid), "inside the margin");
+        assert_eq!(top_first(&laid), vec![a, b, c]);
+        let mut unmargined = scope.clone();
+        assert!(unmargined.reorder(|k| set.order_score(k), 0.0));
+        assert_eq!(top_first(&unmargined), vec![b, a, c]);
+        set.observe_hits(&HashMap::from([(b, 1000.0)]));
+        assert_eq!(set.order_score(b), Some(632.5));
+        let mut laid = scope.clone();
+        assert!(set.reorder_range(&mut laid));
+        assert_eq!(top_first(&laid), vec![b, a, c], "past it");
+        assert!(set.scope.is_none());
     }
 
     /// **A file the turn read waits until the next question — every section

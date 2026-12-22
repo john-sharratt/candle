@@ -490,6 +490,7 @@ mod tests {
 
     mod arena_storage_tests {
         use super::*;
+        use std::sync::Arc;
 
         #[test]
         fn test_arena_storage_new_float() {
@@ -544,9 +545,9 @@ mod tests {
                 .write(|s| {
                     for idx in 0..2 {
                         let data = Tensor::zeros(bytes, DType::U8, &Device::Cpu).unwrap();
-                        s.arenas_mut().insert(
-                            idx,
+                        s.push_arena(
                             Arena::new(data, ArenaKey::new(class, ArenaLocation::Cpu), idx),
+                            idx,
                         );
                     }
                 })
@@ -559,6 +560,83 @@ mod tests {
 
             storage.truncate_arenas(0).unwrap();
             assert_eq!(storage.arena_count().unwrap(), 0);
+        }
+
+        /// **The resolved arena table is shared until the arena set changes,
+        /// and follows every change.** Two reads with nothing between hand back
+        /// the same table; an arena pushed at index 2 appears there with its
+        /// stride and capacity and zeroes at the vacant 0 and 1; released, its
+        /// entry goes, and the table is the empty one.
+        #[test]
+        fn the_resolved_arena_table_follows_the_arena_set() {
+            let storage = ArenaStorage::new(
+                KvFormat::Float(DType::BF16),
+                KvFormat::Float(DType::BF16),
+                ArenaLocation::Cpu,
+            );
+            let class = SizeClass::at(0);
+            let bytes = class.chunks_per_region() * class.bytes();
+
+            let empty = storage.read(|s| s.resolved_arena_info()).unwrap();
+            assert!(empty.is_empty());
+            let again = storage.read(|s| s.resolved_arena_info()).unwrap();
+            assert!(Arc::ptr_eq(&empty, &again), "nothing changed: one table");
+
+            storage
+                .write(|s| {
+                    let data = Tensor::zeros(bytes, DType::U8, &Device::Cpu).unwrap();
+                    s.push_arena(
+                        Arena::new(data, ArenaKey::new(class, ArenaLocation::Cpu), 2),
+                        2,
+                    );
+                })
+                .unwrap();
+            let pushed = storage.read(|s| s.resolved_arena_info()).unwrap();
+            assert_eq!(pushed.len(), 3);
+            for vacant in &pushed[..2] {
+                assert_eq!(
+                    (
+                        vacant.base_ptr,
+                        vacant.chunk_byte_stride,
+                        vacant.chunk_capacity
+                    ),
+                    (0, 0, 0)
+                );
+            }
+            assert_eq!(
+                (
+                    pushed[2].base_ptr,
+                    pushed[2].chunk_byte_stride,
+                    pushed[2].chunk_capacity
+                ),
+                (0, class.bytes() as i64, class.chunks_per_region() as u32),
+                "a CPU arena has no device base"
+            );
+            let held = storage.read(|s| s.resolved_arena_info()).unwrap();
+            assert!(Arc::ptr_eq(&pushed, &held));
+
+            // Slot writes change no arena's geometry: the table stands.
+            storage
+                .write(|s| {
+                    s.arena_mut(2).unwrap().zero_chunk_at(0).unwrap();
+                    s.slots_mut()
+                        .get_mut(&2)
+                        .unwrap()
+                        .write_slot_from_bytes(1, &[7u8; 16])
+                        .unwrap();
+                })
+                .unwrap();
+            let written = storage.read(|s| s.resolved_arena_info()).unwrap();
+            assert!(
+                Arc::ptr_eq(&pushed, &written),
+                "a slot write keeps the table"
+            );
+
+            storage.write(|s| s.release_arena(2)).unwrap();
+            assert!(storage
+                .read(|s| s.resolved_arena_info())
+                .unwrap()
+                .is_empty());
         }
     }
 

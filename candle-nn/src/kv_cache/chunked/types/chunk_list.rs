@@ -23,7 +23,7 @@ pub struct DetachedChunks {
     pub(crate) chunks: Vec<ChunkWindow>,
     /// Held only to be dropped with the chunks, on the dropping thread.
     #[allow(dead_code)]
-    pub(crate) pins: Arc<Vec<ChunkPin>>,
+    pub(crate) pins: PinSet<ChunkPin>,
 }
 
 impl DetachedChunks {
@@ -31,7 +31,7 @@ impl DetachedChunks {
     pub(crate) fn none() -> Self {
         Self {
             chunks: Vec::new(),
-            pins: Arc::new(Vec::new()),
+            pins: PinSet::new(),
         }
     }
 
@@ -82,7 +82,7 @@ impl SequenceState {
 
     /// Move every chunk out and clear the GPU buffer, handing the chunks and
     /// the serialisation's pins on them to the caller to drop.
-    pub(crate) fn take_chunks(&mut self) -> (Vec<ChunkWindow>, Arc<Vec<ChunkPin>>) {
+    pub(crate) fn take_chunks(&mut self) -> (Vec<ChunkWindow>, PinSet<ChunkPin>) {
         let chunks = std::mem::take(&mut self.chunks);
         self.gap_cursor = 0;
         self.clear_pending_lead();

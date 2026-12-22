@@ -19,12 +19,48 @@ use crate::reading_cascade::CascadeMap;
 // Scheduler request types (sent from caller threads)
 // ————————————————————————————————————————————————————————————————————————————
 
-/// One section of a [`SchedulerRequest::RestoreSections`]: what a
-/// [`SchedulerRequest::RestoreSection`] carries for it.
+/// A section to restore from the log: what a
+/// [`SchedulerRequest::RestoreSection`] carries, and each of a
+/// [`SchedulerRequest::RestoreSections`].
 pub(crate) struct RestoreItem {
     pub section_id: SectionId,
     pub stream_id: StreamId,
     pub tokens: TokenBuffer,
+    /// The stream's index page, read by the sender: a page not in the index
+    /// page cache is a log read, a millisecond and a half a section, and a
+    /// boot's restore of the knowledge base reads ten thousand — on the wave
+    /// thread that was every decode held for 0.4 s a batch of 256. `None`
+    /// when the stream has none.
+    pub page: Option<Arc<StoredPages>>,
+}
+
+impl RestoreItem {
+    /// The item for `stream_id`, its index page read here, on the caller's
+    /// thread. A page that does not read is logged and left `None`, which
+    /// the restore refuses as a section persisted without one: the caller
+    /// ingests it instead.
+    pub fn read(
+        conversation: &Conversation,
+        section_id: SectionId,
+        stream_id: StreamId,
+        tokens: TokenBuffer,
+    ) -> Self {
+        let page = conversation.read_index_page(stream_id).unwrap_or_else(|e| {
+            tracing::warn!(
+                target: "candle_conversation::member_restore",
+                ?section_id,
+                ?stream_id,
+                "a restore's index page did not read ({e})"
+            );
+            None
+        });
+        Self {
+            section_id,
+            stream_id,
+            tokens,
+            page,
+        }
+    }
 }
 
 /// Requests sent from caller threads to the scheduler.
@@ -326,12 +362,14 @@ pub(crate) enum SchedulerRequest {
 
     /// Reverse attention ([`GalleryArena::reverse_scan`]): every key of `keys`
     /// against every turn of `pool`, the largest logit and the exp-sum at each
-    /// of `temps`, the pool staged whole for the passes. The error crosses the
-    /// thread as its text.
+    /// of `temps`, the pool staged whole for the passes from the pages the
+    /// asking thread laid of it (`stage`). The error crosses the thread as
+    /// its text.
     ArenaReverse {
         pool: Vec<HeldLockTurn>,
         keys: Vec<ProbeRows>,
         temps: Vec<f32>,
+        stage: ReverseStage,
         response_tx: Sender<Result<ReverseScan, String>>,
     },
 
@@ -633,13 +671,11 @@ pub(crate) enum SchedulerRequest {
         /// the scheduler can call `restore_section` + `recover_*` on
         /// the right `Arc<SubstrateLock>`.
         conversation: Conversation,
-        section_id: SectionId,
-        stream_id: StreamId,
-        /// Pre-tokenised section content — the same byte sequence
-        /// the original prefill used.  Reused verbatim so we don't
-        /// need to read the `Tokens` record back from disk just to
-        /// repopulate `SectionEntryData::tokens`.
-        tokens: TokenBuffer,
+        /// The section, its stream, and its pre-tokenised content — the
+        /// same byte sequence the original prefill used, reused verbatim
+        /// so the `Tokens` record is not read back from disk just to
+        /// repopulate `SectionEntryData::tokens` — with its index page.
+        item: RestoreItem,
         /// The section's chunks per layer once restored.
         response_tx: Sender<Result<usize, ConversationError>>,
     },

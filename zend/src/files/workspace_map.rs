@@ -7,7 +7,10 @@
 //! side by side, each fenced by its path, and nothing said which repository
 //! was which: a tour of `candle` (2026-12-18) took battle-cities' documents
 //! for candle's, asked candle for `docs/architecture.md` and `crates/sim/`, and
-//! described one project made of both. The map says it once, before any file.
+//! described one project made of both. The map says it once, before any file,
+//! and says that a file speaks for its own repository alone: with the map but
+//! not that, a tour (2026-12-22) still read battle-cities' folder map against
+//! candle's tree and called it stale.
 //!
 //! Written at startup from the repositories and the seed, so it changes only
 //! when they do; the section is sealed by its content, prefilled again only
@@ -79,7 +82,9 @@ pub fn render(entries: &[MapEntry]) -> String {
     let mut out = format!(
         "# Workspace\n\nThe workspace holds {holds}, each with files of its own: a path is \
          relative to its repository, and a file tool names the repository as `repo` and the \
-         path inside it as `path`.\n\n"
+         path inside it as `path`. A file speaks only for its own repository: what it says a \
+         project is, holds or runs is true there and nowhere else, so files that seem to \
+         disagree may simply describe different repositories.\n\n"
     );
     for entry in entries {
         out.push_str(&format!("- `{}`", entry.name));
@@ -272,7 +277,9 @@ mod tests {
             render(&entries),
             "# Workspace\n\nThe workspace holds 2 repositories, each with files of its own: a \
              path is relative to its repository, and a file tool names the repository as `repo` \
-             and the path inside it as `path`.\n\n- `candle`: One Card, One Stack\n  Main files: \
+             and the path inside it as `path`. A file speaks only for its own repository: what \
+             it says a project is, holds or runs is true there and nowhere else, so files that \
+             seem to disagree may simply describe different repositories.\n\n- `candle`: One Card, One Stack\n  Main files: \
              `README.md`, `AGENTS.md`.\n- `journals`\n"
         );
         assert!(render(&entries[..1]).contains("holds one repository,"));

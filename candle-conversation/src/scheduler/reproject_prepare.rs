@@ -1022,14 +1022,15 @@ impl Scheduler {
         // (`abandon_reprojection`).
         self.turn_views.remove(&view_id);
         let t_free_view = Instant::now();
-        or_abandon!(
+        // Its decode tables go with the turn to the view `complete` carves.
+        let decode_tables = or_abandon!(
             self,
             view_id,
             parent_id,
             turn,
             true,
             self.session
-                .free_sequence(view_id.0)
+                .free_sequence_keeping_tables(view_id.0)
                 .map_err(ConversationError::Model)
         );
         let free_view_us = t_free_view.elapsed().as_micros() as u64;
@@ -1140,6 +1141,14 @@ impl Scheduler {
         let build_ms = t_build.elapsed().as_millis() as u64;
         self.reproject_census
             .add_since(ReprojectPart::Build, t_build);
+        // The rebuild stands: the old view's tables, parked until `complete`
+        // carves the new view, let go of every window nothing else holds, so
+        // the ground the rebuild let go of is free through the glue wave
+        // rather than held where no compaction reaches it.
+        let mut decode_tables = decode_tables;
+        let release_span = profile::span("reproject:release_tables");
+        decode_tables.release_unheld();
+        release_span.end();
         // The prepare half step by step, where the reproject line has one field
         // per phase: which part of `scan_ms` / `swap_ms` / `apply_ms` the time is.
         note("reproject prepare split", || {
@@ -1172,6 +1181,7 @@ impl Scheduler {
             composition,
             plan,
             build_ms,
+            decode_tables,
             t_repro,
             swap_ms,
             probe_ms,

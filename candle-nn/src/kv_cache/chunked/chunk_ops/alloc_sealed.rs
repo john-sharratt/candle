@@ -10,6 +10,8 @@
 //! be stale.
 
 use super::*;
+use crate::kv_cache::ResolvedArenaInfo;
+use std::sync::Arc;
 
 /// The arena keys a run of per-band formats allocates from.
 ///
@@ -221,8 +223,7 @@ impl ChunkedKvBacking {
             |s: &mut ArenaStorageState, gid: &ChunkGid, slice: &[u8], side: &str| -> Result<()> {
                 let ai = gid.arena_idx();
                 let arena = s
-                    .arenas_mut()
-                    .get_mut(&ai)
+                    .arena_mut(ai)
                     .ok_or_else(|| candle::Error::Msg(format!("{side} arena {ai} not found")))?;
                 arena.write_slot_from_bytes(gid.chunk_idx(), slice)
             };
@@ -403,12 +404,9 @@ impl ChunkedKvBacking {
         pool_us_out: &mut u64,
         register_us_out: &mut u64,
         gpu_push_us_out: &mut u64,
-    ) -> Result<(
-        Vec<HeadGids>,
-        Vec<crate::kv_cache::arena_table::ResolvedArenaInfo>,
-    )> {
+    ) -> Result<(Vec<HeadGids>, Arc<Vec<ResolvedArenaInfo>>)> {
         if specs.is_empty() {
-            return Ok((Vec::new(), Vec::new()));
+            return Ok((Vec::new(), Arc::new(Vec::new())));
         }
         let n_kv_head = self.inner.n_kv_head;
         let want = n_kv_head * N_PALETTE;
@@ -549,7 +547,7 @@ impl ChunkedKvBacking {
         // Declared outside the `state.write()` scope so we can return
         // it to the caller (immediately reused by
         // `resolve_block_ptrs_from_hgids` to skip its own arena walk).
-        let arena_info: Vec<crate::kv_cache::arena_table::ResolvedArenaInfo>;
+        let arena_info: Arc<Vec<ResolvedArenaInfo>>;
         // Per-block snapshots (blk + frozen fields) for the resident-record build,
         // captured under the state lock but built/uploaded AFTER it is released so
         // the device upload never serializes the per-forward readers.

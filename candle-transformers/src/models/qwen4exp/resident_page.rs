@@ -258,6 +258,14 @@ impl ResidentPage {
         self.rows
     }
 
+    /// Key pages this page holds — one per [`PAGE_BLOCKS`] rows, as both
+    /// constructors require and a compaction's move keeps — counted without
+    /// the lock or the descriptors [`Self::descriptors`] builds. What a wave's
+    /// pricing asks of every page on every attention layer.
+    pub fn chunk_count(&self) -> usize {
+        self.rows.div_ceil(PAGE_BLOCKS)
+    }
+
     pub fn last_cells(&self) -> usize {
         self.last_cells
     }
@@ -562,6 +570,11 @@ mod tests {
             .map(|c| (c.rows, c.group_stride, c.row_stride))
             .collect();
         assert_eq!(shape, vec![(PAGE_BLOCKS, 16, 16), (1, 16, 16)]);
+        assert_eq!(
+            page.chunk_count(),
+            2,
+            "counted as the descriptors are built"
+        );
         Ok(())
     }
 

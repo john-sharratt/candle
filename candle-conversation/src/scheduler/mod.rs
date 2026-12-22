@@ -132,6 +132,8 @@ mod remote_phases;
 mod reproject_abandon;
 mod reproject_census;
 mod request_laps;
+#[cfg(test)]
+mod restore_item_tests;
 mod restore_split;
 mod run;
 mod sample;
@@ -223,7 +225,7 @@ use crate::projection::{
 use crate::provenance::gallery_arena::keep_price::KeepPrice;
 use crate::provenance::gallery_arena::{
     BeliefArena, ForwardScan, GroupSet, HeldLockTurn, HeldScan, Keep, LockScores, LockTurn,
-    ReverseScan, ScanReply,
+    ReverseScan, ReverseStage, ScanReply,
 };
 use crate::provenance::sig_v2::capture::{assemble, LayerPart};
 use crate::provenance::sig_v2::gpu_capture::{place_tables, CaptureJob};
@@ -262,7 +264,7 @@ use candle_nn::kv_cache::{
 };
 use candle_nn::CHUNK_SIZE;
 use candle_transformers::models::batched_inference::{
-    BatchedInferenceSession, ManagedBatchedModel, ProvSigParts, SequenceStats,
+    BatchedInferenceSession, DecodeTables, ManagedBatchedModel, ProvSigParts, SequenceStats,
     WINDOW_DIVERGENCE_MARKER,
 };
 use candle_transformers::models::decode_diag;

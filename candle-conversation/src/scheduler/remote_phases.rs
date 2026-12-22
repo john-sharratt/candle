@@ -13,7 +13,9 @@ use std::sync::Arc;
 use flume::Sender;
 
 use super::SchedulerRequest;
-use crate::provenance::gallery_arena::{ForwardScan, HeldLockTurn, Keep, LockScores, ReverseScan};
+use crate::provenance::gallery_arena::{
+    ForwardScan, HeldLockTurn, Keep, LockScores, LockTurn, ReverseScan, ReverseStage,
+};
 use crate::provenance::three_phase::run::PhaseLaunches;
 use crate::provenance::ProbeRows;
 use crate::reply_wait::replied;
@@ -61,10 +63,16 @@ impl PhaseLaunches for RemotePhases<'_> {
         keys: Vec<ProbeRows>,
         temps: Vec<f32>,
     ) -> Result<ReverseScan, String> {
+        // The pages are laid here, off the wave thread: it uploads them.
+        let stage = {
+            let turns: Vec<LockTurn<'_>> = pool.iter().map(HeldLockTurn::view).collect();
+            ReverseStage::lay(&turns)
+        };
         self.ask(|response_tx| SchedulerRequest::ArenaReverse {
             pool,
             keys,
             temps,
+            stage,
             response_tx,
         })
     }

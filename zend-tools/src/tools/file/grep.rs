@@ -37,6 +37,11 @@ pub struct GrepRequest {
     /// `foo|bar`, `^fn `). A plain string works as itself. Required. An empty
     /// one is refused by [`FileGrep::run`] with the tools that do what it was
     /// reaching for, not by a length rule whose refusal names only the rule.
+    // At most 2,048 characters, the bound `tool_constraints.yaml` gives the
+    // grammar: a pattern that runs on past it has gone round in circles (one
+    // went 107,862 characters, `host.*timer\|…\|host.*hurricane`), and the
+    // prompt never sees the bound, so calibration does not move.
+    #[validate(length(max = 2048))]
     pub pattern: String,
     /// The repository to search, or `*` to search every repository in the
     /// workspace. Required.

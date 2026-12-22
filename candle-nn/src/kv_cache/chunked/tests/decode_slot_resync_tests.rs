@@ -23,9 +23,11 @@ use candle::{DType, Device, Tensor};
 
 use super::stream_gate::StreamGate;
 use crate::kv_cache::arena_table::N_PALETTE;
+use crate::kv_cache::chunked::gid_pool::ChunkGid;
 use crate::kv_cache::chunked::gpu_test_lock::gpu_serial;
+use crate::kv_cache::chunked::meta_pool::MetaGid;
 use crate::kv_cache::chunked::SealedSequence;
-use crate::kv_cache::{ChunkedKvBacking, DecodeGpuChunkSyncStats, KvCache, KvFormat};
+use crate::kv_cache::{ChunkedKvBacking, DecodeGpuChunkSyncStats, DecodeTable, KvCache, KvFormat};
 
 const N_KV_HEAD: usize = 2;
 const HEAD_DIM: usize = 32;
@@ -1303,5 +1305,323 @@ fn an_append_past_the_layout_rebuilds_into_a_wider_slot() {
     let extended = slot_image(&dev, ptr, n, rec);
     backing.invalidate_decode_slot(seq);
     let (ptr, n, _) = sync_at(&backing, seq, offset);
+    assert_eq!(extended, slot_image(&dev, ptr, n, rec));
+}
+
+/// A view over `parent`'s first eight chunks with its writer opened — a turn
+/// about to decode over a projection — and a `KvCache` over it; with `table`,
+/// the freed view's it replaces, taken up as it borrows.
+fn view_with_tail(
+    backing: &ChunkedKvBacking,
+    parent: usize,
+    table: Option<DecodeTable>,
+) -> (KvCache, usize) {
+    let view = backing.alloc_sequence().unwrap();
+    assert_eq!(
+        backing
+            .borrow_into_view(view, parent, &[(0, 8)], table)
+            .unwrap(),
+        (8, 256)
+    );
+    backing.open_view_writer(view).unwrap();
+    let mut cache = KvCache::new(2, 1024);
+    cache.set_chunked_backing(backing, view, None).unwrap();
+    (cache, view)
+}
+
+/// A reprojection's view swap, with the freed view's decode table taken up by
+/// the new one: a view decoding over eight placed chunks is synced, freed
+/// keeping its table, its parent cut back to `cut` chunks and a sealed piece
+/// of the tokens it took injected at the tail, and a new view carved over the
+/// parent, given the table and written to the same depth. Returns the old
+/// view's slot, and the new view's slot, count and sync.
+fn swap_views_at(
+    cut: usize,
+) -> (
+    Device,
+    ChunkedKvBacking,
+    usize,
+    u64,
+    (u64, usize, DecodeGpuChunkSyncStats),
+) {
+    let dev = Device::new_cuda(0).unwrap();
+    let (backing, _cache, parent) = eight_placed_chunks(&dev);
+    let piece = sealed_of(&backing, &dev, 32 * (8 - cut));
+    let (mut cache, view) = view_with_tail(&backing, parent, None);
+    write_outside_decode(&mut cache, &dev, 256, 40);
+    let (old_ptr, n, _) = sync_at(&backing, view, 296);
+    assert_eq!(n, 10, "eight borrowed chunks, one full and the writer");
+    drop(cache);
+
+    let (table, _) = backing.free_sequence_keeping_table(view).unwrap();
+    let table = table.expect("the view had a decode table");
+    assert_eq!(
+        backing.truncate_sequence_to_blocks(parent, cut).unwrap(),
+        32 * cut
+    );
+    assert_eq!(
+        backing.inject_sealed_at_tail(parent, &piece).unwrap(),
+        (cut, 8)
+    );
+    let (mut cache, view) = view_with_tail(&backing, parent, Some(table));
+    write_outside_decode(&mut cache, &dev, 256, 40);
+    let synced = sync_at(&backing, view, 296);
+    (dev, backing, view, old_ptr, synced)
+}
+
+/// **A view carved by a reprojection takes up the freed view's table and
+/// keeps every entry before the first chunk the rebuild changed.** The
+/// parent keeps six of its eight placed chunks and takes two new ones; the
+/// new view's first sync extends from chunk 6 — the two injected chunks, the
+/// full tail chunk and the writer — in the freed view's slot, where a fresh
+/// view used to serialise all ten. The buffer is byte-for-byte a rebuild's.
+#[test]
+fn a_reprojected_view_extends_the_freed_views_table_from_the_first_change() {
+    let _gpu = gpu_serial();
+    let (dev, backing, view, old_ptr, (ptr, n, stats)) = swap_views_at(6);
+    assert_eq!(ptr, old_ptr, "the table left the freed view's slot");
+    assert_eq!(n, 10);
+    assert_eq!(
+        (stats.rebuilds, stats.extends, stats.extend_entries),
+        (0, 1, 4),
+        "the sync re-serialised from chunk 6, the first the rebuild changed"
+    );
+
+    let rec = inline_record_bytes(&dev, ptr);
+    let extended = slot_image(&dev, ptr, n, rec);
+    assert_eq!(
+        extended
+            .iter()
+            .map(|e| (e.offset, e.len, e.rope))
+            .collect::<Vec<_>>(),
+        (0..10)
+            .map(|i| (0, if i < 9 { 32 } else { 8 }, 32 * i))
+            .collect::<Vec<_>>()
+    );
+    backing.invalidate_decode_slot(view);
+    let (ptr, n, stats) = sync_only(&backing, view, 296);
+    assert_eq!(stats.rebuilds, 1);
+    assert_eq!(extended, slot_image(&dev, ptr, n, rec));
+}
+
+/// **A parked table lets go of what only it holds, and is taken up as
+/// before.** The swap of
+/// [`a_reprojected_view_extends_the_freed_views_table_from_the_first_change`],
+/// with the table released between the rebuild and the carve: of its ten
+/// entries the parent holds the first six and the sequence they were sealed
+/// from the parent's old chunks 6 and 7, so the view's own full chunk and
+/// writer are the two let go, and their ground goes as they drop. A second
+/// release finds nothing. The new view's sync still extends from chunk 6,
+/// four entries, in the freed view's slot, and the buffer is a rebuild's.
+#[test]
+fn a_parked_table_lets_go_of_what_the_rebuild_dropped() {
+    let _gpu = gpu_serial();
+    let dev = Device::new_cuda(0).unwrap();
+    let (backing, _cache, parent) = eight_placed_chunks(&dev);
+    let piece = sealed_of(&backing, &dev, 64);
+    let (mut cache, view) = view_with_tail(&backing, parent, None);
+    write_outside_decode(&mut cache, &dev, 256, 40);
+    let (old_ptr, n, _) = sync_at(&backing, view, 296);
+    assert_eq!(n, 10);
+    drop(cache);
+
+    let (table, _) = backing.free_sequence_keeping_table(view).unwrap();
+    let mut table = table.expect("the view had a decode table");
+    assert_eq!(backing.truncate_sequence_to_blocks(parent, 6).unwrap(), 192);
+    assert_eq!(
+        backing.inject_sealed_at_tail(parent, &piece).unwrap(),
+        (6, 8)
+    );
+    let released = table.release_unheld();
+    assert_eq!(released.len(), 2);
+    let watched: Vec<_> = released
+        .chunks
+        .iter()
+        .map(|c| Arc::downgrade(&c.gids.0))
+        .collect();
+    drop(released);
+    assert!(
+        watched.iter().all(|w| w.upgrade().is_none()),
+        "the view's own two are gone with the release"
+    );
+    assert!(table.release_unheld().is_empty());
+
+    let (mut cache, view) = view_with_tail(&backing, parent, Some(table));
+    write_outside_decode(&mut cache, &dev, 256, 40);
+    let (ptr, n, stats) = sync_at(&backing, view, 296);
+    assert_eq!(ptr, old_ptr, "the table left the freed view's slot");
+    assert_eq!(n, 10);
+    assert_eq!(
+        (stats.rebuilds, stats.extends, stats.extend_entries),
+        (0, 1, 4),
+        "the sync re-serialised from chunk 6, the first the rebuild changed"
+    );
+    let rec = inline_record_bytes(&dev, ptr);
+    let extended = slot_image(&dev, ptr, n, rec);
+    backing.invalidate_decode_slot(view);
+    let (ptr, n, stats) = sync_only(&backing, view, 296);
+    assert_eq!(stats.rebuilds, 1);
+    assert_eq!(extended, slot_image(&dev, ptr, n, rec));
+}
+
+/// `sealed` with every chunk naming a resident record, as a placed piece in
+/// production does — at a made-up device address, `tag` apart per piece, so
+/// only the headers of a slot holding it may be read.
+fn resident(mut sealed: SealedSequence, tag: u64) -> SealedSequence {
+    for (k, c) in sealed.chunks.iter_mut().enumerate() {
+        let id = (tag * 1_000 + k as u64) as i64;
+        let addr = 0x10_0000 * tag + 0x100 * k as u64;
+        c.meta = Some(MetaGid::from_slot(
+            ChunkGid::detached(id),
+            c.gids.clone(),
+            addr,
+        ));
+    }
+    sealed
+}
+
+/// Every slice header of the slot at `ptr` as the device holds it,
+/// `(offset, len, rope, kvheads_ptr)`, the pointer not followed.
+fn header_image(dev: &Device, ptr: u64, n_slices: usize) -> Vec<(u16, u16, u32, u64)> {
+    let Device::Cuda(cuda) = dev else {
+        unreachable!("a CUDA test");
+    };
+    let stream = cuda.cuda_stream();
+    // SAFETY: the slot holds `n_slices` live 16-byte headers from `ptr`.
+    let view: CudaSlice<u8> =
+        unsafe { stream.upgrade_device_ptr::<u8>(ptr, n_slices * SLICE_BYTES) };
+    let host = cuda.memcpy_dtov(&view).unwrap();
+    // A borrow of the buffer, not an owner: dropping it would free the slot.
+    std::mem::forget(view);
+    host.chunks_exact(SLICE_BYTES)
+        .map(|h| {
+            (
+                u16::from_le_bytes([h[0], h[1]]),
+                u16::from_le_bytes([h[2], h[3]]),
+                u32::from_le_bytes(h[4..8].try_into().unwrap()),
+                u64::from_le_bytes(h[8..16].try_into().unwrap()),
+            )
+        })
+        .collect()
+}
+
+/// **A relayout's later pieces keep their entries when a range before them
+/// changes its chunk count.** Three resident pieces — 64, 96 and 96 tokens,
+/// chunks 0..2, 2..5 and 5..8 — under a view decoding 40 tokens; the
+/// reprojection replaces the middle piece with one of 64 tokens and a hole
+/// of 32 before the last, which keeps it at its positions one index down. The
+/// new view's sync re-serialises the replaced piece, the hole's first chunk
+/// and the writer — four entries — and moves the last piece's other two
+/// chunks' headers from where they stood: the buffer is a rebuild's, header
+/// for header.
+#[test]
+fn a_reprojected_views_later_pieces_keep_their_entries_one_index_down() {
+    let _gpu = gpu_serial();
+    let dev = Device::new_cuda(0).unwrap();
+    let backing = ChunkedKvBacking::new(4, N_KV_HEAD, HEAD_DIM, DType::F16, &dev, 1024).unwrap();
+    let a = resident(sealed_of(&backing, &dev, 64), 1);
+    let b = resident(sealed_of(&backing, &dev, 96), 2);
+    let narrower = resident(sealed_of(&backing, &dev, 64), 3);
+    let c = resident(sealed_of(&backing, &dev, 96), 4);
+    let parent = backing.alloc_sequence().unwrap();
+    assert_eq!(backing.inject_sealed_at_tail(parent, &a).unwrap(), (0, 2));
+    assert_eq!(backing.inject_sealed_at_tail(parent, &b).unwrap(), (2, 5));
+    assert_eq!(backing.inject_sealed_at_tail(parent, &c).unwrap(), (5, 8));
+    backing.set_len(parent, 256);
+
+    let (mut cache, view) = view_with_tail(&backing, parent, None);
+    write_outside_decode(&mut cache, &dev, 256, 40);
+    let (old_ptr, n, _) = sync_at(&backing, view, 296);
+    assert_eq!(n, 10);
+    drop(cache);
+    let (table, _) = backing.free_sequence_keeping_table(view).unwrap();
+    let table = table.expect("the view had a decode table");
+
+    assert_eq!(
+        backing
+            .splice_sequence_blocks(parent, 2, 5, &narrower)
+            .unwrap(),
+        4
+    );
+    backing
+        .set_position_leads(parent, 7, &[(4, 32)], 0)
+        .unwrap();
+    // Released as a reprojection releases it once its rebuild stands: the
+    // view's own two go; the replaced piece, which the sequence it was sealed
+    // from holds, and the last piece, which the parent holds, stay — the last
+    // to be moved.
+    let mut table = table;
+    assert_eq!(table.release_unheld().len(), 2);
+    let view = backing.alloc_sequence().unwrap();
+    assert_eq!(
+        backing
+            .borrow_into_view(view, parent, &[(0, 7)], Some(table))
+            .unwrap(),
+        (7, 224)
+    );
+    backing.open_view_writer(view).unwrap();
+    let (ptr, n, stats) = sync_only(&backing, view, 224);
+    assert_eq!(ptr, old_ptr, "the table left the freed view's slot");
+    assert_eq!(n, 8, "seven borrowed chunks and the writer");
+    assert_eq!(
+        (stats.rebuilds, stats.extends, stats.extend_entries),
+        (0, 1, 4),
+        "the replaced piece, the chunk the hole leads and the writer serialised; \
+         the last piece's two other chunks moved"
+    );
+
+    let moved = header_image(&dev, ptr, n);
+    assert_eq!(
+        moved
+            .iter()
+            .map(|&(offset, len, rope, _)| (offset, len, rope))
+            .collect::<Vec<_>>(),
+        vec![
+            (0, 32, 0),
+            (0, 32, 32),
+            (0, 32, 64),
+            (0, 32, 96),
+            (0, 32, 160),
+            (0, 32, 192),
+            (0, 32, 224),
+            (0, 0, 256),
+        ]
+    );
+    assert_eq!(
+        moved[5].3,
+        0x10_0000 * 4 + 0x100,
+        "the last piece's second record"
+    );
+    backing.invalidate_decode_slot(view);
+    let (ptr, n, stats) = sync_only(&backing, view, 224);
+    assert_eq!(stats.rebuilds, 1);
+    // The writer's inline record sits in whichever slot the rebuild claimed,
+    // so its pointer is the one field a rebuild may write differently.
+    let rebuilt = header_image(&dev, ptr, n);
+    assert_eq!(moved[..7], rebuilt[..7]);
+    assert_eq!(
+        (moved[7].0, moved[7].1, moved[7].2),
+        (rebuilt[7].0, rebuilt[7].1, rebuilt[7].2)
+    );
+}
+
+/// **A table whose every chunk the rebuild changed is re-serialised whole,
+/// in the slot it already holds.** The parent is cut to nothing and all
+/// eight placed chunks replaced: the new view's sync extends from entry 0,
+/// all ten entries, and the buffer is a rebuild's.
+#[test]
+fn a_reprojected_view_with_nothing_kept_reserialises_every_entry() {
+    let _gpu = gpu_serial();
+    let (dev, backing, view, old_ptr, (ptr, n, stats)) = swap_views_at(0);
+    assert_eq!(ptr, old_ptr, "the table left the freed view's slot");
+    assert_eq!(
+        (stats.rebuilds, stats.extends, stats.extend_entries),
+        (0, 1, 10)
+    );
+
+    let rec = inline_record_bytes(&dev, ptr);
+    let extended = slot_image(&dev, ptr, n, rec);
+    backing.invalidate_decode_slot(view);
+    let (ptr, n, _) = sync_only(&backing, view, 296);
     assert_eq!(extended, slot_image(&dev, ptr, n, rec));
 }

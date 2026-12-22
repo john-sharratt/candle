@@ -195,62 +195,9 @@ impl BackingInner {
     /// Build a lightweight per-arena info snapshot for constructing persistent
     /// GPU slot buffers without building a full GPU tensor.
     ///
-    /// Returns one [`ResolvedArenaInfo`] per arena index (dense, 0..num_arenas).
-    /// The `num_arenas` count is determined by scanning all active GIDs.
-    pub fn resolve_arena_info(&self) -> Result<Vec<ResolvedArenaInfo>> {
-        self.resolve_arena_info_filtered(None)
-    }
-
-    /// Like [`Self::resolve_arena_info`] but only builds entries for the arena
-    /// indices in `needed` (others stay at the zero default). The provenance
-    /// pointer-resolve touches only a couple of arenas per scope, so skipping
-    /// `to_arena_entry` for every other arena is the bulk of that path's cost.
-    /// `None` resolves all arenas (the original behaviour).
-    pub fn resolve_arena_info_for(
-        &self,
-        needed: &std::collections::HashSet<usize>,
-    ) -> Result<Vec<ResolvedArenaInfo>> {
-        self.resolve_arena_info_filtered(Some(needed))
-    }
-
-    pub(super) fn resolve_arena_info_filtered(
-        &self,
-        needed: Option<&std::collections::HashSet<usize>>,
-    ) -> Result<Vec<ResolvedArenaInfo>> {
-        use crate::kv_cache::arena_table::ResolvedArenaInfo;
-
-        self.storage.read(|s| {
-            let arenas = s.arenas();
-            if arenas.is_empty() {
-                return Ok(Vec::new());
-            }
-            let num_arenas = arenas.keys().max().copied().unwrap_or(0) + 1;
-            let mut info = vec![
-                ResolvedArenaInfo {
-                    base_ptr: 0,
-                    chunk_byte_stride: 0,
-                    chunk_capacity: 0,
-                };
-                num_arenas
-            ];
-
-            for (&arena_idx, arena) in arenas.iter() {
-                if let Some(needed) = needed {
-                    if !needed.contains(&arena_idx) {
-                        continue;
-                    }
-                }
-                // Address stride and capacity only. A band's payload length is
-                // the chunk's business, not the arena's — see
-                // `ResolvedArenaInfo`'s "what is deliberately absent".
-                info[arena_idx] = ResolvedArenaInfo {
-                    base_ptr: arena.base_ptr().unwrap_or(0),
-                    chunk_byte_stride: arena.slot_stride() as i64,
-                    chunk_capacity: arena.chunks() as u32,
-                };
-            }
-
-            Ok(info)
-        })?
+    /// Returns one [`ResolvedArenaInfo`] per arena index (dense, 0..num_arenas),
+    /// shared: the storage builds it once per change of its arena set.
+    pub fn resolve_arena_info(&self) -> Result<Arc<Vec<ResolvedArenaInfo>>> {
+        self.storage.read(|s| s.resolved_arena_info())
     }
 }

@@ -1962,6 +1962,15 @@ pub trait ManagedBatchedModel {
         None
     }
 
+    /// Whether `seq`'s next prompt rows, `tokens` — contiguous from where its
+    /// prefill stands — can be forwarded without the forward waiting on a
+    /// table read from disk. When not, the reads are started in the
+    /// background, and a later ask answers yes once they are done. True for
+    /// a model with no such table.
+    fn prompt_rows_ready(&self, _seq: usize, _tokens: &[u32]) -> bool {
+        true
+    }
+
     /// Snapshot the layer-streaming counters, if this model's weights are slot
     /// tenants. See `BatchedModelCore::layer_stream_stats`.
     fn layer_stream_stats(&self) -> Option<[usize; 7]> {

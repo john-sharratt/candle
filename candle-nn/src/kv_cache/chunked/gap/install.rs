@@ -16,7 +16,6 @@
 //! a deferred block, or named by a stale row — goes back to its pool, and the
 //! native bands go with the jobs that held them.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -259,11 +258,7 @@ fn catch_up_inner(
     if let Some(first) = installs.first() {
         let t_records = Instant::now();
         let backing = backings[jobs[first.job].layer];
-        let needed: HashSet<usize> = installs
-            .iter()
-            .flat_map(|i| i.gids.as_slice().iter().map(ChunkGid::arena_idx))
-            .collect();
-        let band_info = backing.resolve_arena_info_for(&needed)?;
+        let band_info = backing.resolve_arena_info()?;
         let srcs: Vec<ChunkRecordSrc<'_>> = installs
             .iter()
             .map(|i| ChunkRecordSrc {

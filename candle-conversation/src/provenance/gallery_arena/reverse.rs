@@ -12,6 +12,7 @@
 //! turn's log-sum-exp at `T` is `T · m + ln Σ`.
 
 use std::ffi::c_void;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -47,9 +48,68 @@ pub struct ReverseScan {
     pub pages: usize,
     /// Turns staged for the passes: every one of the pool's.
     pub uploaded_turns: usize,
-    /// Laying and copying the staged pages.
+    /// Laying the staged pages on the host ([`ReverseStage::lay`]), wherever
+    /// that ran.
+    pub lay_ms: f64,
+    /// Copying the laid pages to the card and building the launch's tables.
     pub ensure_ms: f64,
     pub kernel_ms: f64,
+}
+
+/// A pool's pages laid on the host for the reverse passes, a chunk of whole
+/// turns of at most [`STAGE_BYTES`] at a time — host work with no part of the
+/// arena in it, so a caller on another thread lays them before it asks the
+/// arena's thread for the launch (`scheduler::remote_phases`). Laid on the
+/// arena's thread, the pages of a reasoning window's 200–265 turns held the
+/// wave loop 75–100 ms of the scan's ~90 (BlackWorld, 2026-12-22).
+pub struct ReverseStage {
+    turns: usize,
+    chunks: Vec<StagedChunk>,
+    lay_ms: f64,
+}
+
+/// One chunk of a [`ReverseStage`]: its turns' range in the pool, their
+/// tokens and pages, and the pages laid end to end.
+struct StagedChunk {
+    turns: Range<usize>,
+    lens: Vec<usize>,
+    counts: Vec<usize>,
+    host: Vec<u64>,
+}
+
+impl ReverseStage {
+    /// `pool`'s pages, every token and every signed layer of each turn.
+    pub fn lay(pool: &[LockTurn<'_>]) -> Self {
+        let t = Instant::now();
+        let page = page_bytes(SIG_LAYERS);
+        let sizes: Vec<usize> = pool
+            .iter()
+            .map(|t| pages_for(t.sigs.len()) * page)
+            .collect();
+        let chunks = chunks(&sizes, STAGE_BYTES)
+            .into_iter()
+            .map(|turns| {
+                let part = &pool[turns.clone()];
+                let lens: Vec<usize> = part.iter().map(|t| t.sigs.len()).collect();
+                let counts: Vec<usize> = lens.iter().map(|&l| pages_for(l)).collect();
+                let whole: Vec<_> = part
+                    .iter()
+                    .map(|t| (t.sigs, Arc::new(KeepMask::all(t.sigs.len()))))
+                    .collect();
+                StagedChunk {
+                    turns,
+                    lens,
+                    counts,
+                    host: lay_pages(&whole, SIG_LAYERS),
+                }
+            })
+            .collect();
+        Self {
+            turns: pool.len(),
+            chunks,
+            lay_ms: t.elapsed().as_secs_f64() * 1e3,
+        }
+    }
 }
 
 /// A float from the kernel's order-preserving word; the word 0, which no
@@ -86,12 +146,13 @@ fn scatter(full: &mut [f32], part: &[f32], outer: usize, n: usize, start: usize,
 impl GalleryArena {
     /// Every key of `keys` against every turn of `pool` at every layer and
     /// head: the largest logit, and the exp-sum at each of `temps`, over every
-    /// token of each turn, staged for the passes.
+    /// token of each turn, from the pages `stage` laid of that same pool.
     pub fn reverse_scan(
         &self,
         pool: &[LockTurn<'_>],
         keys: &[ProbeRows],
         temps: &[f32],
+        stage: &ReverseStage,
     ) -> Result<ReverseScan> {
         let Device::Cuda(dev) = &self.device else {
             candle::bail!("reverse attention requires CUDA");
@@ -104,22 +165,25 @@ impl GalleryArena {
             );
         }
         let n = pool.len();
+        if stage.turns != n {
+            candle::bail!(
+                "reverse attention: pages laid for {} turns, a pool of {n}",
+                stage.turns
+            );
+        }
         let outer = keys.len() * SIG_LAYERS;
         let width = outer * n * HEADS;
-        let page = page_bytes(SIG_LAYERS);
-        let sizes: Vec<usize> = pool
-            .iter()
-            .map(|t| pages_for(t.sigs.len()) * page)
-            .collect();
         let mut scan = ReverseScan {
             max: vec![f32::NEG_INFINITY; width],
             sums: vec![0.0; temps.len() * width],
             uploaded_turns: n,
+            lay_ms: stage.lay_ms,
             ..ReverseScan::default()
         };
-        for chunk in chunks(&sizes, STAGE_BYTES) {
+        for staged in &stage.chunks {
+            let chunk = staged.turns.clone();
             let nt = chunk.len();
-            let part = self.reverse_chunk(dev, &pool[chunk.clone()], keys, temps)?;
+            let part = self.reverse_chunk(dev, &pool[chunk.clone()], keys, temps, staged)?;
             scatter(&mut scan.max, &part.max, outer, n, chunk.start, nt);
             let part_width = outer * nt * HEADS;
             for k in 0..temps.len() {
@@ -140,24 +204,23 @@ impl GalleryArena {
         Ok(scan)
     }
 
-    /// The passes over one chunk of turns, staged whole for them.
+    /// The passes over one chunk of turns, from its pages `staged` laid.
     fn reverse_chunk(
         &self,
         dev: &CudaDevice,
         pool: &[LockTurn<'_>],
         keys: &[ProbeRows],
         temps: &[f32],
+        staged: &StagedChunk,
     ) -> Result<ReverseScan> {
         let t_stage = Instant::now();
-        let lens: Vec<usize> = pool.iter().map(|t| t.sigs.len()).collect();
-        let counts: Vec<usize> = lens.iter().map(|&l| pages_for(l)).collect();
+        let (lens, counts, host) = (
+            staged.lens.as_slice(),
+            staged.counts.as_slice(),
+            staged.host.as_slice(),
+        );
         let page = page_bytes(SIG_LAYERS);
         let pages_bytes = counts.iter().sum::<usize>() * page;
-        let whole: Vec<_> = pool
-            .iter()
-            .map(|t| (t.sigs, Arc::new(KeepMask::all(t.sigs.len()))))
-            .collect();
-        let host = lay_pages(&whole, SIG_LAYERS);
         let width = keys.len() * SIG_LAYERS * pool.len() * HEADS;
         let stream = dev.cuda_stream();
         let max_bytes = width * std::mem::size_of::<u32>();
@@ -171,14 +234,14 @@ impl GalleryArena {
         let _eager = dev.pause_capture()?;
         // SAFETY: the pages' range is this launch's, carved above, and the
         // passes read it on the same stream.
-        unsafe { upload(dev, &stream, p_pages, &host)? };
-        let staged = page_addrs(p_pages, &counts, page);
-        let addrs: Vec<&[u64]> = staged.iter().map(Vec::as_slice).collect();
-        let t = lock_tables(&addrs, &lens);
+        unsafe { upload(dev, &stream, p_pages, host)? };
+        let placed = page_addrs(p_pages, counts, page);
+        let addrs: Vec<&[u64]> = placed.iter().map(Vec::as_slice).collect();
+        let t = lock_tables(&addrs, lens);
         let ensure_ms = t_stage.elapsed().as_secs_f64() * 1e3;
         let n_pages = t.page_head.len();
         let entry_page: Vec<u32> = (0..n_pages as u32).collect();
-        let cases = entry_cases(&lens);
+        let cases = entry_cases(lens);
         let values: Vec<i8> = keys
             .iter()
             .flat_map(|r| r.values.iter().flat_map(|v| v.iter().copied()))
@@ -280,6 +343,7 @@ impl GalleryArena {
             tokens: lens.iter().sum(),
             pages: n_pages,
             uploaded_turns: pool.len(),
+            lay_ms: 0.0,
             ensure_ms,
             kernel_ms: t_kernel.elapsed().as_secs_f64() * 1e3,
         })

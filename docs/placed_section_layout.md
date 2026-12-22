@@ -228,7 +228,10 @@ every other section, and sink back from the question as they stop being read.
   range's attention — the placed sections' momenta summed — so neighbours a
   hair apart do not trade places step after step: the mildly read sections'
   shares, 3–6% each, swing by two hundredths a step, and at a 2% margin the
-  range was laid out again on nearly every step. Any
+  range was laid out again on nearly every step. A projection lays the range
+  out by the same rule, margin and locks (`FilesSet::reorder_range`): ordered
+  with no margin, two neighbours traded places at nearly every projection of
+  a deep thinking turn, ~420 relayouts a minute (BlackWorld, 2026-12-22). Any
   change is laid onto the slot at the next wave (§4.4); positions are applied
   at read time, so moving a sealed section costs no prefill.
 - **The nucleus of the range's attention is locked to its positions.** The
@@ -756,9 +759,13 @@ described one project made of both.
 **So a section just ahead of `# Knowledge Base` maps the workspace**
 (`workspace_map` in `projection.yaml`, written by
 `zend::files::workspace_map`): how a file tool names a file — the repository
-as `repo`, the path inside it as `path` — then each repository by name, what
-its README's title and opening paragraph say it is, and its main files, the
-seed's anchor documents.
+as `repo`, the path inside it as `path` — and that a file speaks only for its
+own repository, so files that seem to disagree may describe different ones;
+then each repository by name, what its README's title and opening paragraph
+say it is, and its main files, the seed's anchor documents. Naming the
+repositories was not enough on its own: a tour on 2026-12-22, every part
+fenced `file=battle-cities/…`, still read battle-cities' folder map against
+candle's tree and reported it stale.
 
 - **Written by its host.** The schema declares the section empty with a slot
   of its own (`min_tokens`); the daemon writes its text at startup, after the
@@ -1019,7 +1026,13 @@ writes exists:
   whole step of 8 ms at 14K. The freed-arena check is the serialiser's, on the entries it writes
   (`gpu_chunks/live_check.rs`). A launch still reading the previous table
   holds its own pinned copy (`ChunkPin`), so a change between waves cannot
-  reach the one in flight. Index pages are placed at their
+  reach the one in flight. A reprojection's new view takes up the freed
+  view's tables (`types/decode_table.rs`), parked from the free to the carve;
+  once the rebuild stands they let go of every window whose allocation only
+  the table holds (`DecodeTable::release_unheld`) — the only windows that can
+  never serialise like the new view's — so the ground the rebuild released,
+  the view's writer and the glue gaps it replaced, is not held through the
+  glue wave where no compaction reaches it. Index pages are placed at their
   positions through the index cache, holes and all (`skip_to`). The decode
   path captures no CUDA graph, so nothing is invalidated by a new table.
 - **Placement is in place.** A change is a splice of the slot's tables, not a

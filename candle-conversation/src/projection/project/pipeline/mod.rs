@@ -40,6 +40,7 @@ pub fn run<R: ContentResolver>(
 
 mod files_anchor;
 mod files_splice;
+mod held_order;
 mod sink;
 mod step_split;
 

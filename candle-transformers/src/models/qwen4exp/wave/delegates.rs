@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::models::batched_inference::capture_spacing;
+use crate::models::qwen4exp::ple::ple_row_ids;
 use std::ops::Range;
 
 impl ManagedBatchedModel for Qwen4ExpBatched {
@@ -1148,12 +1149,31 @@ impl ManagedBatchedModel for Qwen4ExpBatched {
 
     /// The PLE row cache's hit/miss/eviction counters (§0.1). The table is
     /// disk-resident and never enters VRAM, so this is the number that says
-    /// whether the 2 GB cache is sized for the traffic in front of it.
+    /// whether the cache (`ple_cache_size`) is sized for the traffic in front
+    /// of it.
     fn row_cache_stats(&self) -> Option<(u64, u64, u64)> {
         self.model
             .ple_table
             .cache_stats()
             .map(|s| (s.hits, s.misses, s.evictions))
+    }
+
+    /// The PLE rows `tokens` hash to after `seq`'s carried n-gram window, as
+    /// the forward will gather them, asked of the table ahead of it.
+    fn prompt_rows_ready(&self, seq: usize, tokens: &[u32]) -> bool {
+        let Ok(states) = self.ple.read() else {
+            return true;
+        };
+        let prev = states.get(&seq).map(|s| s.prev.clone()).unwrap_or_default();
+        drop(states);
+        let ids = || {
+            let mut window = prev.clone();
+            ple_row_ids(&self.model.cfg.ple, tokens, &mut window)
+                .into_iter()
+                .flatten()
+                .collect()
+        };
+        self.model.ple_table.rows_ready(&prev, tokens, &ids)
     }
 
     fn reset_expert_stats(&self) {

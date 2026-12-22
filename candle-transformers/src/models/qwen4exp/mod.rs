@@ -69,8 +69,16 @@ pub mod ple;
 #[cfg(feature = "cuda")]
 pub mod ple_bench;
 pub mod ple_cache;
+/// How much host RAM the PLE row cache takes on this machine.
+pub mod ple_cache_size;
 #[cfg(feature = "cuda")]
 pub mod ple_fused;
+/// A gather's missing PLE rows, read in one batch.
+mod ple_misses;
+/// The whole PLE table held in RAM, where the machine's share holds it.
+pub mod ple_resident;
+/// A prompt's PLE rows read into the row cache before its forward.
+mod ple_warm;
 /// The prepared engine artifact — recipe, sources, requant, build.
 pub mod prepare;
 pub mod qsa;

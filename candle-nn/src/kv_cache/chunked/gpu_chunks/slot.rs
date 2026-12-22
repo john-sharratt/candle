@@ -75,6 +75,13 @@ pub(crate) struct GpuChunks {
     /// each of them alone. Added by [`Self::mark_entry_stale`], in any order
     /// and possibly twice; emptied by any serialisation and by `clear`.
     pub(super) stale_entries: Vec<usize>,
+    /// Runs of entries at or past [`Self::stale_from`] that the host list holds
+    /// unchanged at other indices — set when a freed sequence's buffer is taken
+    /// up by the one replacing it (`types::decode_table`). The next extend
+    /// moves such an entry's header from where it stands instead of
+    /// serialising it again. A later edit that reaches into a run cuts it
+    /// back; any serialisation and `clear` empty it.
+    pub(super) kept: Vec<KeptRun>,
     /// The chunks this serialisation REFERENCES, held alive by their gids.
     ///
     /// A serialised slot-state is a page table: its records name arena base
@@ -93,10 +100,12 @@ pub(crate) struct GpuChunks {
     /// while the record its headers point at was handed to another chunk.
     ///
     /// Shared, so a launch holds the set it actually read with ONE refcount
-    /// bump rather than a clone per chunk: `clear` installs a fresh vector and
+    /// bump rather than a clone per chunk: `clear` installs a fresh set and
     /// a launch still holding the old one keeps exactly the arenas its headers
-    /// point at, for as long as it needs them.
-    pub(super) pins: Arc<Vec<ChunkPin>>,
+    /// point at, for as long as it needs them. Segmented ([`PinSet`]), so a
+    /// change while a launch holds it copies the segments it touches, not
+    /// every pin.
+    pub(super) pins: PinSet<ChunkPin>,
     /// The pinned buffers an upload is copied through — two, so one can carry
     /// a copy still waiting in the stream while the next upload fills the
     /// other. See [`choose_staging`] for which one an upload takes.
@@ -133,7 +142,8 @@ impl GpuChunks {
             write_idx: 0,
             stale_from: None,
             stale_entries: Vec::new(),
-            pins: Arc::new(Vec::new()),
+            kept: Vec::new(),
+            pins: PinSet::new(),
             staging: [Staging::empty(), Staging::empty()],
             last_upload: None,
             stays_at: vacate_epoch(),
@@ -168,7 +178,34 @@ impl GpuChunks {
         if self.n_chunks != 0 {
             let idx = idx.min(self.n_chunks);
             self.stale_from = Some(self.stale_from.map_or(idx, |s| s.min(idx)));
+            self.cut_kept_from(idx);
         }
+    }
+
+    /// Hold `runs` of the list unchanged from the buffer's entries at other
+    /// indices, for the next extend to move rather than serialise
+    /// ([`Self::kept`]). Only entries at or past the stale mark are moved.
+    pub(crate) fn keep_runs(&mut self, runs: Vec<KeptRun>) {
+        self.kept = runs;
+    }
+
+    /// The entries changed in place and not yet re-serialised, ascending.
+    pub(crate) fn stale_entries_sorted(&self) -> Vec<usize> {
+        let mut out = self.stale_entries.clone();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// Cut every kept run back to the entries of the list before `idx`: an
+    /// edit from there on may have changed them.
+    fn cut_kept_from(&mut self, idx: usize) {
+        for run in &mut self.kept {
+            if run.new + run.len > idx {
+                run.len = idx.saturating_sub(run.new);
+            }
+        }
+        self.kept.retain(|run| run.len > 0);
     }
 
     /// The first entry the host list may no longer agree with
@@ -199,12 +236,37 @@ impl GpuChunks {
         if idx >= self.n_chunks {
             return;
         }
-        if idx < self.pins.len() && !self.pins[idx].describes(chunk) {
-            Arc::make_mut(&mut self.pins)[idx] = ChunkPin::of(chunk);
+        if self.pins.get(idx).is_some_and(|pin| !pin.describes(chunk)) {
+            self.pins.set(idx, ChunkPin::of(chunk));
         }
         if self.stale_from.is_none_or(|s| idx < s) {
             self.stale_entries.push(idx);
         }
+        // A kept run holds the entry's old bytes, which no longer describe it.
+        if self
+            .kept
+            .iter()
+            .any(|run| (run.new..run.new + run.len).contains(&idx))
+        {
+            self.cut_kept_from(idx);
+        }
+    }
+
+    /// Whether entry `idx`'s pin holds `gids`' allocation.
+    pub(crate) fn pins_alloc(&self, idx: usize, gids: &HeadGids) -> bool {
+        self.pins
+            .get(idx)
+            .is_some_and(|pin| pin.gids.is_same_alloc(gids))
+    }
+
+    /// Take entry `idx`'s pin onto `chunk` without marking the entry, handing
+    /// back the pin it held: for a buffer no sequence reads, whose next owner
+    /// re-serialises every entry whose chunk is not its own
+    /// ([`DecodeTable::release_unheld`]).
+    pub(crate) fn repin(&mut self, idx: usize, chunk: &ChunkWindow) -> Option<ChunkPin> {
+        let old = self.pins.get(idx)?.clone();
+        self.pins.set(idx, ChunkPin::of(chunk));
+        Some(old)
     }
 
     /// Whether an edit since the last serialisation is waiting for the next
@@ -220,8 +282,8 @@ impl GpuChunks {
 
     /// The chunks this serialisation references, for a consumer to hold across
     /// its launch. One refcount bump — see [`Self::pins`].
-    pub(crate) fn pins(&self) -> Arc<Vec<ChunkPin>> {
-        Arc::clone(&self.pins)
+    pub(crate) fn pins(&self) -> PinSet<ChunkPin> {
+        self.pins.clone()
     }
 
     /// Retire every copy this object has issued — call before the device slot
@@ -275,6 +337,7 @@ impl GpuChunks {
         GpuChunksGuard {
             inner: self,
             dirty_chunks: Vec::new(),
+            dirty_records: Vec::new(),
         }
     }
 
@@ -489,8 +552,9 @@ impl Clone for GpuChunks {
             write_idx: 0,
             stale_from: None,
             stale_entries: Vec::new(),
+            kept: Vec::new(),
             // Nothing is serialised here yet, so nothing is referenced.
-            pins: Arc::new(Vec::new()),
+            pins: PinSet::new(),
             // Nothing was copied out of this one; it owns no slot and no copy.
             staging: [Staging::empty(), Staging::empty()],
             last_upload: None,

@@ -680,17 +680,47 @@ impl Scheduler {
                 keep,
                 response_tx,
             } => {
+                let t_handler = Instant::now();
                 let reply = match self.gallery_arena.as_deref() {
                     Some(arena) => {
                         let turns: Vec<LockTurn<'_>> =
                             pool.iter().map(HeldLockTurn::view).collect();
-                        arena
+                        let view_ms = t_handler.elapsed().as_secs_f64() * 1e3;
+                        let scored = arena
                             .lock_scores(&turns, &rows, &q_rows, theta, beta, keep)
-                            .map_err(|e| format!("{e:#}"))
+                            .map_err(|e| format!("{e:#}"));
+                        // The scheduler waits out the whole launch: its parts,
+                        // so a slow one names which.
+                        if let Ok(s) = &scored {
+                            tracing::debug!(
+                                target: "candle_conversation::scheduler::requests",
+                                turns = turns.len(),
+                                rows = rows.len(),
+                                tokens = s.tokens,
+                                uploaded_turns = s.uploaded_turns,
+                                uploaded_mib = s.uploaded_bytes >> 20,
+                                view_ms,
+                                ensure_ms = s.ensure_ms,
+                                tables_ms = s.tables_ms,
+                                kernel_ms = s.kernel_ms,
+                                unpin_ms = s.unpin_ms,
+                                scored_ms = t_handler.elapsed().as_secs_f64() * 1e3,
+                                "lock scores on the scheduler thread"
+                            );
+                        }
+                        scored
                     }
                     None => Err("lock scores: this card has no gallery arena".to_string()),
                 };
                 let _ = response_tx.send(reply);
+                let t_drop = Instant::now();
+                drop(pool);
+                tracing::debug!(
+                    target: "candle_conversation::scheduler::requests",
+                    drop_ms = t_drop.elapsed().as_secs_f64() * 1e3,
+                    handler_ms = t_handler.elapsed().as_secs_f64() * 1e3,
+                    "lock scores answered"
+                );
                 true
             }
 
@@ -698,15 +728,27 @@ impl Scheduler {
                 pool,
                 keys,
                 temps,
+                stage,
                 response_tx,
             } => {
                 let reply = match self.gallery_arena.as_deref() {
                     Some(arena) => {
                         let turns: Vec<LockTurn<'_>> =
                             pool.iter().map(HeldLockTurn::view).collect();
-                        arena
-                            .reverse_scan(&turns, &keys, &temps)
-                            .map_err(|e| format!("{e:#}"))
+                        let scanned = arena
+                            .reverse_scan(&turns, &keys, &temps, &stage)
+                            .map_err(|e| format!("{e:#}"));
+                        if let Ok(s) = &scanned {
+                            tracing::debug!(
+                                target: "candle_conversation::scheduler::requests",
+                                turns = turns.len(),
+                                lay_ms = s.lay_ms,
+                                ensure_ms = s.ensure_ms,
+                                kernel_ms = s.kernel_ms,
+                                "reverse scan on the scheduler thread"
+                            );
+                        }
+                        scanned
                     }
                     None => Err("reverse attention: this card has no gallery arena".to_string()),
                 };
@@ -727,9 +769,20 @@ impl Scheduler {
                         let turns: Vec<LockTurn<'_>> =
                             pool.iter().map(HeldLockTurn::view).collect();
                         let strips: Vec<&[u8]> = strips.iter().map(|s| s.as_slice()).collect();
-                        arena
+                        let scanned = arena
                             .forward_scan(&turns, &strips, &queries, &q_rows, &pairs)
-                            .map_err(|e| format!("{e:#}"))
+                            .map_err(|e| format!("{e:#}"));
+                        if let Ok(s) = &scanned {
+                            tracing::debug!(
+                                target: "candle_conversation::scheduler::requests",
+                                turns = turns.len(),
+                                pairs = pairs.len(),
+                                ensure_ms = s.ensure_ms,
+                                kernel_ms = s.kernel_ms,
+                                "forward scan on the scheduler thread"
+                            );
+                        }
+                        scanned
                     }
                     None => Err("phase 3: this card has no gallery arena".to_string()),
                 };
@@ -778,16 +831,12 @@ impl Scheduler {
 
             SchedulerRequest::RestoreSection {
                 conversation,
-                section_id,
-                stream_id,
-                tokens,
+                item,
                 response_tx,
             } => {
                 let result = self.restore_section_from_persistence(
                     &conversation,
-                    section_id,
-                    stream_id,
-                    tokens,
+                    item,
                     &mut RestoreSplit::default(),
                 );
                 let _ = response_tx.send(result);
@@ -804,13 +853,7 @@ impl Scheduler {
                 let results = items
                     .into_iter()
                     .map(|item| {
-                        self.restore_section_from_persistence(
-                            &conversation,
-                            item.section_id,
-                            item.stream_id,
-                            item.tokens,
-                            &mut split,
-                        )
+                        self.restore_section_from_persistence(&conversation, item, &mut split)
                     })
                     .collect();
                 tracing::debug!(

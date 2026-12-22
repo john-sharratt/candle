@@ -31,11 +31,11 @@ impl IndexCache {
         score_bound_for(
             self.page_row_span(),
             || {
-                let mut chunks = 0usize;
-                for placed in &self.pages {
-                    chunks += placed.page.descriptors()?.len();
-                }
-                Ok(chunks)
+                Ok(self
+                    .pages
+                    .iter()
+                    .map(|placed| placed.page.chunk_count())
+                    .sum())
             },
             self.n_blocks + appended,
             ScoreRows {

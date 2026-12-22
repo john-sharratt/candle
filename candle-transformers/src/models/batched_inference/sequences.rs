@@ -283,25 +283,33 @@ impl BatchedInferenceSession {
     ///
     /// The sequence index should not be used after this call.
     pub fn free_sequence(&mut self, idx: usize) -> Result<()> {
+        // Each slot and its device buffer go here; the block tables come back
+        // detached and drop across threads — a view's is its parent's whole
+        // prefix in every layer.
+        let tables = self.free_in_every_backing(idx, ChunkedKvBacking::free_sequence_detached)?;
+        layer_parallel::drop_all(tables);
+        Ok(())
+    }
+
+    /// Free sequence `idx` in every layer's backing with `free`, releasing a
+    /// [`Self::reserve_sequence`] hold on it and marking it inactive; what
+    /// each layer hands back, in layer order.
+    pub(super) fn free_in_every_backing<T>(
+        &mut self,
+        idx: usize,
+        free: impl Fn(&ChunkedKvBacking, usize) -> Result<T>,
+    ) -> Result<Vec<T>> {
         self.reserved.remove(&idx);
         if idx >= self.sequences.len() {
             candle::bail!("invalid sequence index {}", idx);
         }
-
-        // Free in all backings. Each slot and its device buffer go here; the
-        // block tables come back detached and drop across threads — a view's
-        // is its parent's whole prefix in every layer.
-        let tables = self
+        let freed = self
             .backings
             .iter()
-            .map(|backing| backing.free_sequence_detached(idx))
+            .map(|backing| free(backing, idx))
             .collect::<Result<Vec<_>>>()?;
-        layer_parallel::drop_all(tables);
-
-        // Mark as inactive
         self.sequences[idx] = None;
-
-        Ok(())
+        Ok(freed)
     }
 
     /// Fork a sequence, creating a new sequence that shares the KV cache prefix.

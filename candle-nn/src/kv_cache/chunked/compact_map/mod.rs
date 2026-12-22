@@ -31,6 +31,8 @@ use super::head_gids::HeadGids;
 #[cfg(feature = "cuda")]
 use super::meta_pool::MetaGid;
 use super::types::{SealedChunk, SealedSequence};
+#[cfg(feature = "cuda")]
+use super::PinSet;
 use crate::kv_cache::ArenaLocation;
 
 mod compaction_map;
