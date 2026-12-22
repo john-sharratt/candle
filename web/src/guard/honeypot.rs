@@ -126,6 +126,9 @@ const PREFIXES: &[&str] = &[
     "/internal/abuse-report",
     // The fake MCP server (`deception::mcp`), named only in fake configs.
     "/internal/mcp",
+    // The remote of the fake `.git/config` (`deception::fakes::secrets`), named
+    // only there: a clone of it is a harvest being used.
+    "/git/orchard/",
 ];
 
 /// Whole paths only a scanner asks for.
@@ -196,6 +199,8 @@ pub fn is_honeypot(path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::super::deception::fakes::secrets;
+    use super::super::deception::mint::Counting;
     use super::*;
 
     #[test]
@@ -304,6 +309,30 @@ mod tests {
         for p in ["/@", "/@vitest", "/a/@vite/client"] {
             assert!(!is_honeypot(p), "{p}");
         }
+    }
+
+    /// **A clone of the fake `.git/config`'s remote, 2026-12-22**: `git/2.47.3`
+    /// on ten Google Cloud addresses asked for the decoy's own repository on
+    /// tokera.com and battlecities.net, 28 times over eight hours, and was
+    /// answered as a visitor. The remote is named in that fake and nowhere else.
+    #[test]
+    fn the_fake_repositorys_remote_is_a_honeypot() {
+        for p in [
+            "/git/orchard/platform.git/info/refs",
+            "/git/orchard/platform.git/info/refs?service=git-upload-pack",
+            "/git/orchard/platform.git/git-upload-pack",
+            "/Git/Orchard/platform.git",
+        ] {
+            assert!(is_honeypot(p), "{p}");
+        }
+        for p in ["/git", "/git/", "/git/orchard", "/github/orchard/"] {
+            assert!(!is_honeypot(p), "{p}");
+        }
+        let remote = secrets::git_config("h.test", &mut Counting(0)).body;
+        assert!(
+            remote.contains("@h.test/git/orchard/platform.git\n"),
+            "{remote}"
+        );
     }
 
     /// **An encoded path is read as a router reads it**: `/%2eenv` is `/.env`,

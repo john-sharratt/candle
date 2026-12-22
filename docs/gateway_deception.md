@@ -161,7 +161,7 @@ by its path (decoded and lowercased as the honeypot reads it):
 | Asked for | Answered with |
 |---|---|
 | `.env`, `*.env`, `sendgrid.env` | a `.env` of database, mail, cloud and payment settings |
-| `.git/config`, `.git/HEAD`, `.git-credentials` | a repository config with a remote carrying a token; `ref: refs/heads/main` |
+| `.git/config`, `.git/HEAD`, `.git-credentials` | a repository config with a remote carrying a token; `ref: refs/heads/main`. The remote, `/git/orchard/platform.git`, is named nowhere else, so a clone of it is a honeypot (`guard::honeypot`): it bans and is answered as anything else below |
 | `.aws/credentials`, `.aws/config` | an AWS credentials file |
 | `wp-login.php` and the rest of WordPress, `xmlrpc.php` | a WordPress login that **almost works** (below) |
 | an admin login (`admin`, `login`, `signin`, `panel`, `dashboard`, `cpanel` in the path) | an admin portal's login that **almost works** |
