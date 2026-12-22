@@ -935,6 +935,43 @@ doubt the path and 7 reads another file's path as the asked one's. The bias was 
 stored rows behind the stored first layer; over the restarted layer it breaks what the restart
 reads, and is not stacked with it.
 
+**The arms, chosen at run time** (`reading_adapter::arm`, `SchedulerRequest::SetReadingArm`; built
+at `11b94d95e`, branch `exp-section-reset`; `reading_adapter --arms 16`,
+`D:\reading_adapter\arms1`). Each draw is read through production's turn under every arm. The
+first KV layer's pass is restarted per section (the control), not at all, per file (a run of one
+file's sections carries its state), or per section from the state the prompt ahead of the first
+section leaves; a section's first 64 rows take the restart and the rest the carried pass, and the
+inverse; the restart's flat dims go through Q4_0. Then each placed section is prefilled alone,
+from an empty state through every layer, kept by section, and its rows laid over the slot's: the
+flat K at KV layers 0–1, 0–2 and every one, and the flat K and V at 0–1.
+
+| Arm | Clean reads / 16 | Misses |
+|---|---:|---|
+| **alone, flat K and V at KV layers 0–1** | **14** | 9, 13 |
+| restart per section (the control) | 12 | 4, 6, 7, 14 |
+| restart per section from the prompt's state | 12 | 4, 6, 7, 14 |
+| alone, flat K at KV layers 0–1 | 12 | 4, 6, 7, 9 |
+| restart, Q4_0 | 11 | 1, 4, 6, 7, 14 |
+| first 64 rows carried, the rest restarted | 10–11 | 4, 6, 7, 9, 14 |
+| first 64 rows restarted, the rest carried | 10 | 1, 4, 6, 7, 9, 14 |
+| restart per file | 9–10 | 0, 1, 4, 6, 9, 14 |
+| carried (the exact pass) | 9 | 0, 3, 6, 7, 9, 10, 14 |
+| alone, flat K at KV layers 0–2 | 9 | 2, 4, 6, 7, 9, 10, 14 |
+| alone, flat K at every KV layer | ~2 | nearly all |
+
+Counting a read that takes the file and then means to read the journal first as clean, as §12.3
+counts draw 1. The standalone K and V at the first two KV layers read the four draws every other
+arm misses (4, 6, 7, 14) and miss 9 and 13 — four gained, two lost, on draws that flip on any
+change. Taking only K there reads as the restart does; taking it a layer higher, or everywhere,
+reads worse, and at every layer worst — a section prefilled with no prefix at all reads badly, as
+the seals' design found, while the bottom two layers read best with none. No prefix in the state
+beats any: the prompt's state reads as an empty one, and a file's own earlier sections carried in
+read worse. The row's depth into its section does not decide it: neither 64-row stitch keeps the
+restart's reads. Q4_0 costs a read. On the transplant decode (`--recurrence-arms
+sealed_kv_fresh_rec,sealed_kv_prod_rec`; `D:\reading_adapter\t6_exact`, `t6_reset`) the restart
+reads 9–10 of 16 against the exact pass's 7–8 of 15 under either recurrent state, so the restart's
+gain is not the reader's state matching keys that never read the files.
+
 **What this leaves open.** The cascade does what it was fitted to do — two thirds of the flat
 dims' distance to the pass removed, in production, on held-out draws — and production reads no
 better for it, at the pass's cost. Its target is the wrong one: §10's 13 reads were made by a pass
