@@ -722,37 +722,8 @@ impl Scheduler {
                         seal: *seal,
                     });
                 }
-                // **A shared section is quantized at its own seal**
-                // (`docs/shared_journal_sections.md` §4.2). Nothing reads it
-                // yet — the section continuing it waits for this seal to settle
-                // — and every later reader, in this conversation or one that
-                // restores it, then attends over the one form the substrate
-                // keeps: a hit and a miss read the same bytes. It is persisted
-                // at once, too, rather than at a turn's seal that a run sealed
-                // ahead of any conversation never has.
-                if policy_active && is_shared_stream_name(debug_name) {
-                    let (now, keep): (Vec<_>, Vec<_>) = take(&mut self.pending_section_quantize)
-                        .into_iter()
-                        .partition(|p| {
-                            p.section_id == *section_id && p.substrate.is(&conversation)
-                        });
-                    self.pending_section_quantize = keep;
-                    let t_quantize = Instant::now();
-                    if let Err(e) = self.quantize_section_batch(&conversation, now, false) {
-                        tracing::warn!(
-                            section = %debug_name,
-                            "a shared section's quantize at its seal failed: {e}"
-                        );
-                    }
-                    tracing::debug!(
-                        target: "candle_conversation::scheduler::section",
-                        section = %debug_name,
-                        snapshot_us,
-                        sig_us,
-                        quantize_us = t_quantize.elapsed().as_micros() as u64,
-                        "a shared section quantized at its seal"
-                    );
-                }
+                // A shared section is quantized as its seal settles, with the
+                // others its pass sealed (`Self::quantize_shared_at_seal`).
                 // The chunks land on disk in the next persistence pass.
                 if durable {
                     self.persist_triggers.fire();

@@ -110,11 +110,15 @@ one in a conversation that restored the run attends over the quantized K/V the
 substrate keeps — a hit and a miss reading different bytes. And a run sealed
 ahead of any conversation would never reach disk, having no turn of its own.
 
-So **a shared section is quantized at its own seal** (the `SealAction::Section`
-arm). Nothing reads it yet — the section continuing it waits for this seal to
-settle — so every reader after it, shared or owned, here or in a conversation
-that restores it, attends over the one form the substrate keeps, and the
-section is persisted at once.
+So **a shared section is quantized at its own seal**. Nothing reads it yet — the
+section continuing it waits for this seal to settle — so every reader after it,
+shared or owned, here or in a conversation that restores it, attends over the
+one form the substrate keeps, and the section is persisted at once. The shared
+sections one ingest pass seals are quantized together as the pass ends, one
+batch per conversation, before any of their seals is answered
+(`Scheduler::quantize_shared_at_seal`): quantized one seal at a time, each paid
+every layer's launches and a stream sync of its own, 15–35 ms a section on the
+wave thread through a knowledge-base reingest (BlackWorld, 2026-12-22).
 
 ## 5. Storage
 

@@ -192,6 +192,57 @@ impl Scheduler {
         self.quantize_section_batch(conversation, drained, false)
     }
 
+    /// Quantize the shared sections `sealed` names as their seals settle
+    /// (`docs/shared_journal_sections.md` §4.2), one batch per conversation.
+    ///
+    /// **A shared section is quantized at its own seal.** Nothing reads it
+    /// yet — the section continuing it waits for this seal to settle — and
+    /// every later reader, in this conversation or one that restores it, then
+    /// attends over the one form the substrate keeps: a hit and a miss read the
+    /// same bytes. It is persisted at once, too, rather than at a turn's seal
+    /// that a run sealed ahead of any conversation never has.
+    ///
+    /// **Together, after the pass that sealed them.** Quantized one seal at a
+    /// time, each section paid every layer's launches and a stream sync of its
+    /// own: 15-35 ms a section on the wave thread through BlackWorld's
+    /// knowledge-base reingest (2026-12-22), where a pass seals up to ten. One
+    /// batch per conversation launches each layer once for all of them.
+    pub(super) fn quantize_shared_at_seal(&mut self, sealed: &[(Conversation, SectionId)]) {
+        for (i, (conversation, _)) in sealed.iter().enumerate() {
+            let substrate = conversation.substrate_ref();
+            // Each conversation's sections in one batch, at its first.
+            if sealed[..i].iter().any(|(c, _)| substrate.is(c)) {
+                continue;
+            }
+            let ids: HashSet<SectionId> = sealed
+                .iter()
+                .filter(|(c, _)| substrate.is(c))
+                .map(|(_, id)| *id)
+                .collect();
+            let (now, keep): (Vec<_>, Vec<_>) = take(&mut self.pending_section_quantize)
+                .into_iter()
+                .partition(|p| ids.contains(&p.section_id) && p.substrate.is(conversation));
+            self.pending_section_quantize = keep;
+            let sections = now.len();
+            let t_quantize = Instant::now();
+            if let Err(e) = self.quantize_section_batch(conversation, now, false) {
+                tracing::warn!(
+                    sections,
+                    "shared sections' quantize at their seal failed: {e}"
+                );
+            }
+            tracing::debug!(
+                target: "candle_conversation::scheduler::section",
+                sections,
+                quantize_us = t_quantize.elapsed().as_micros() as u64,
+                "shared sections quantized at their seal"
+            );
+        }
+        if !sealed.is_empty() {
+            self.persist_triggers.fire();
+        }
+    }
+
     /// Quantize + offload ONLY the collection-member sections currently
     /// pending, leaving boundary sections pending for the turn-seal boundary.
     ///
