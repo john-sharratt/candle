@@ -260,7 +260,56 @@ fix).
 
 **Revises:** v2 §7 (the slot as a layout of pieces, holes included).
 
-### 2.8 Smaller changes
+### 2.9 A section's first two KV layers are its own
+
+**The failure.** Even with its answer file placed and its bearings sealed in (§2.6), the model
+second-guesses the file it holds. A question about `ground_lens.rs` opens "the knowledge base shows
+the file at …? Actually …". Once it took another file's content for the asked one's. Through
+production's sealed turn on 16 held-out questions, 6 read their file cleanly; a fresh prefill of
+the same prompt reads all 16. A transplant (`kv_placed_unmask.md` §10.1–§10.2) puts the loss in
+the K/V, and most of it in one layer's keys: KV layer 0, below which Qwen4 has only three Gated
+DeltaNet blocks and no attention.
+
+**Why.** At the first DeltaNet layer a row's output is its section's own term plus a retrieval
+from the incoming state (`kv_placed_unmask_theory.md` §7.2). Keys are l2-normed, so the state is
+overwritten only along the keys the section writes. Rare tokens, such as paths and identifiers,
+carry the prefix's associations for thousands of rows. A stored row carries its seal prefix, which
+includes the listings that name the file and its siblings. A row recomputed in place carries the
+files placed before it. Either way the reader's query for a path finds rows of other files that
+answer to it.
+
+**What.**
+- At seal, each section's first two KV layers are computed from the section alone: model layers
+  0–7, from an empty state, with attention over the section's own rows only. They replace the
+  stored layers 0–1, K in the dims that never rotate and V whole.
+- Every layer above keeps the seal context of §2.6.
+- The layers are a function of the section's tokens alone, so they are the same wherever the
+  section is placed. The fix costs nothing at read and about a fifth of a seal's prefill once.
+
+**Evidence** (`kv_placed_unmask.md` §12.3, Qwen4 on WhiteWorld's RTX 3090, clean reads of 16
+through production's turn):
+
+| First KV layers | Clean reads |
+|---|---:|
+| as stored | 6 |
+| recomputed in place (a fresh prefill's own) | 9 |
+| layer 0 recomputed with each section's state started empty | 12 (three runs) |
+| **layers 0–1 of each section prefilled alone, K and V** | **14** |
+| layers 0–2 alone / every layer alone | 9 / ~2 |
+| a fresh prefill of every layer | 16 |
+
+A section prefilled alone at every layer reads worst, which is why §2.6 seals behind bearings.
+The prefix is needed from KV layer 2 up and harmful below it (theory §7.5). The final arms, on 32
+fresh questions with the stored layers' block formats, are **[pending §12.3]**.
+
+Design: `docs/kv_placed_unmask.md` §10–§12, `docs/kv_placed_unmask_theory.md` §7. Experiments at
+branch `exp-section-reset`. Production build: **[pending]**.
+
+**Revises:** v2 §5 (what a sealed section's K/V is), §9.12 (a new failure analysis: reading
+placed K/V as reliably as text), §11.2 (the recurrent layers' carry-in), §11.4 (what a retrieved
+section needs: bearings above, nothing below).
+
+### 2.10 Smaller changes
 
 - **Compaction and the gap quantize.** A compaction pass catches up an
   outstanding gap quantize before it relocates anything. It refuses while
@@ -382,6 +431,9 @@ in flight.
      `zend.ignore`.
 4. **One build, recorded.** As in v2 §9.12, the build every answer ran at,
    and confirmation that no retrieval code changed during the run.
+5. **Every section's first two KV layers its own (§2.9).** Built into the seal, every existing
+   section backfilled before the run, and the read-time pass and reading cascade removed. The
+   battery's substrate is settled only once the backfill has finished.
 
 ## 6. The v2 sections v3 revises
 
@@ -393,7 +445,9 @@ in flight.
 | §6.2–§6.6 Provenance | The section as the unit; per-step re-layout; nucleus lock; `kind_z` pooling |
 | §7 Three-tier context | Holes in position space; a hole as a piece; leads laid from the layout |
 | §9.12 Dependency analysis | New results; the failure analysis of reading placed turns (§2.1) and of look-alike sections (§2.6); P1 redefined |
-| §11.4 Attention was always retrieval | What a retrieved section needs to be read as retrieved: its bearings |
+| §11.4 Attention was always retrieval | What a retrieved section needs to be read as retrieved: its bearings in the upper layers, nothing in the first two (§2.9) |
+| §11.2 Theorem, recurrent layers | The carry-in as a retrieval from foreign content; the section's own first layers placement-invariant (§2.9) |
+| §1.2, abstract, §12 | Reading placed K/V: the first two KV layers each section's own (§2.9) |
 
 ## 7. Commits
 
