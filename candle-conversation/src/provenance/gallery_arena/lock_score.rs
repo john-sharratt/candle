@@ -96,6 +96,7 @@ pub struct LockScores {
     pub ensure_ms: f64,
     pub tables_ms: f64,
     pub kernel_ms: f64,
+    pub unpin_ms: f64,
 }
 
 /// Whether two masks of one turn keep the same tokens.
@@ -220,10 +221,13 @@ impl GalleryArena {
             .collect();
         let ensure_ms = t_ensure.elapsed().as_secs_f64() * 1e3;
         let scored = self.launch_lock_score(dev, pool, &ensured, &masks, rows, q_rows, theta, beta);
+        let t_unpin = Instant::now();
         self.unpin_all(&sids);
+        let unpin_ms = t_unpin.elapsed().as_secs_f64() * 1e3;
         let mut scores = scored?;
         scores.kept = masks;
         scores.ensure_ms = ensure_ms;
+        scores.unpin_ms = unpin_ms;
         scores.uploaded_turns = ensured.iter().filter(|e| e.uploaded).count();
         scores.uploaded_bytes = ensured
             .iter()

@@ -680,10 +680,12 @@ impl Scheduler {
                 keep,
                 response_tx,
             } => {
+                let t_handler = Instant::now();
                 let reply = match self.gallery_arena.as_deref() {
                     Some(arena) => {
                         let turns: Vec<LockTurn<'_>> =
                             pool.iter().map(HeldLockTurn::view).collect();
+                        let view_ms = t_handler.elapsed().as_secs_f64() * 1e3;
                         let scored = arena
                             .lock_scores(&turns, &rows, &q_rows, theta, beta, keep)
                             .map_err(|e| format!("{e:#}"));
@@ -697,9 +699,12 @@ impl Scheduler {
                                 tokens = s.tokens,
                                 uploaded_turns = s.uploaded_turns,
                                 uploaded_mib = s.uploaded_bytes >> 20,
+                                view_ms,
                                 ensure_ms = s.ensure_ms,
                                 tables_ms = s.tables_ms,
                                 kernel_ms = s.kernel_ms,
+                                unpin_ms = s.unpin_ms,
+                                scored_ms = t_handler.elapsed().as_secs_f64() * 1e3,
                                 "lock scores on the scheduler thread"
                             );
                         }
@@ -708,6 +713,14 @@ impl Scheduler {
                     None => Err("lock scores: this card has no gallery arena".to_string()),
                 };
                 let _ = response_tx.send(reply);
+                let t_drop = Instant::now();
+                drop(pool);
+                tracing::debug!(
+                    target: "candle_conversation::scheduler::requests",
+                    drop_ms = t_drop.elapsed().as_secs_f64() * 1e3,
+                    handler_ms = t_handler.elapsed().as_secs_f64() * 1e3,
+                    "lock scores answered"
+                );
                 true
             }
 
