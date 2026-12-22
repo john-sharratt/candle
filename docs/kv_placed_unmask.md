@@ -923,6 +923,18 @@ only fresh. What is left between 12 and 16 is not one layer's error to correct a
 what production's turn does that the transplant decode over the same K/V does not, under which
 the sealed K/V reads 12 of 16 against production's 6.
 
+**Every section restarted, and the class bias over it.** With the state started over at every
+placed section, the first included (built at `2139bb6c4`; `D:\reading_adapter\prod_reset_all`),
+the 16 draws read **12** again, missing the same 4, 6, 7 and 14; draw 1 reads clean outright, and
+2–15 read nearly word for word as before. So no section needs the K it was sealed behind: every
+section's first KV layer can be its own tokens' alone. With §9's class bias over it — the offsets
+fitted on 12 other draws, the first KV layer's zeroed since its K is the pass's (built at
+`9c2a2d175`; `--bias-verify 16 --offset-fit 12`, `D:\reading_adapter\prod_reset_bias`) — the same
+run reads 12 without the bias and **10** with it: 0, 2, 3, 5, 8, 10, 11, 12, 13, 15, where 1 and 9
+doubt the path and 7 reads another file's path as the asked one's. The bias was fitted to correct
+stored rows behind the stored first layer; over the restarted layer it breaks what the restart
+reads, and is not stacked with it.
+
 **What this leaves open.** The cascade does what it was fitted to do — two thirds of the flat
 dims' distance to the pass removed, in production, on held-out draws — and production reads no
 better for it, at the pass's cost. Its target is the wrong one: §10's 13 reads were made by a pass
