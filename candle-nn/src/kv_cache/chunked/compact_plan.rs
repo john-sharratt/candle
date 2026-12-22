@@ -518,21 +518,29 @@ impl Fragmentation {
     }
 }
 
-/// Measure one pool's fragmentation from a census.
-pub fn fragmentation(arenas: &[ArenaSlots], key: ArenaKey) -> Fragmentation {
-    let mine: Vec<&ArenaSlots> = arenas.iter().filter(|a| a.key == key).collect();
-    let live_chunks: usize = mine.iter().map(|a| a.occupied.len()).sum();
+/// Measure one pool's fragmentation from its arenas' live counts:
+/// `(arena_idx, capacity, live)` per arena, as the gid pool's `pool_arena_load`
+/// gives them.
+///
+/// **Counts, never the census.** The figure needs how many chunks are live, not
+/// which slots hold them, and each arena's live count is an atomic its refcount
+/// table keeps. The occupancy census walks every arena's bitmap and builds a list
+/// of its live slots; read for telemetry four times a window, under load it cost
+/// 90-220 ms a read on the wave thread (BlackWorld, 2026-12-22), most of a
+/// window's decode.
+pub fn fragmentation(load: &[(usize, usize, usize)]) -> Fragmentation {
+    let live_chunks: usize = load.iter().map(|(_, _, live)| *live).sum();
     // Capacity is uniform within a pool, but take the max rather than assuming:
     // an arena registered under a different geometry would otherwise divide by a
     // capacity no arena has.
-    let capacity = mine.iter().map(|a| a.capacity).max().unwrap_or(0);
+    let capacity = load.iter().map(|(_, cap, _)| *cap).max().unwrap_or(0);
     let packed_arenas = if capacity == 0 {
         0
     } else {
         live_chunks.div_ceil(capacity)
     };
     Fragmentation {
-        arenas: mine.len(),
+        arenas: load.len(),
         live_chunks,
         packed_arenas,
     }
@@ -923,13 +931,8 @@ mod tests {
     /// keeps its region until its last chunk goes.
     #[test]
     fn fragmentation_counts_the_arenas_a_pack_would_empty() {
-        let arenas = vec![
-            arena(0, 0, 4, &[0]),
-            arena(1, 1, 4, &[2]),
-            arena(2, 2, 4, &[1]),
-            arena(3, 3, 4, &[3]),
-        ];
-        let f = fragmentation(&arenas, gpu());
+        let load = [(0, 4, 1), (1, 4, 1), (2, 4, 1), (3, 4, 1)];
+        let f = fragmentation(&load);
         assert_eq!(f.arenas, 4);
         assert_eq!(f.live_chunks, 4);
         assert_eq!(f.packed_arenas, 1, "four chunks fit one 4-slot arena");
@@ -941,8 +944,7 @@ mod tests {
     /// on a healthy pool, or the telemetry it feeds is noise.
     #[test]
     fn a_packed_pool_is_not_fragmented() {
-        let arenas = vec![arena(0, 0, 4, &[0, 1, 2, 3]), arena(1, 1, 4, &[0, 1])];
-        let f = fragmentation(&arenas, gpu());
+        let f = fragmentation(&[(0, 4, 4), (1, 4, 2)]);
         assert_eq!(f.live_chunks, 6);
         assert_eq!(f.packed_arenas, 2, "6 chunks need 2 arenas of 4");
         assert_eq!(f.freeable_arenas(), 0);
@@ -952,28 +954,12 @@ mod tests {
     /// An empty pool is not fragmented and does not divide by zero.
     #[test]
     fn an_empty_pool_reports_nothing() {
-        let f = fragmentation(&[], gpu());
+        let f = fragmentation(&[]);
         assert_eq!(f.freeable_arenas(), 0);
         assert_eq!(f.occupancy_pct(), 100);
-        let empties = vec![arena(0, 0, 4, &[]), arena(1, 1, 4, &[])];
-        let f = fragmentation(&empties, gpu());
+        let f = fragmentation(&[(0, 4, 0), (1, 4, 0)]);
         assert_eq!(f.live_chunks, 0);
         assert_eq!(f.freeable_arenas(), 2, "both are reclaimable as they stand");
-    }
-
-    /// Measured per pool, so a host pool's sparsity is never reported as a
-    /// device pool's.
-    #[test]
-    fn fragmentation_is_measured_per_pool() {
-        let arenas = vec![
-            arena(0, 0, 4, &[0]),
-            arena(1, 1, 4, &[1]),
-            keyed(cpu(), 50, 0, 4, &[0]),
-            keyed(cpu(), 51, 1, 4, &[1]),
-            keyed(cpu(), 52, 2, 4, &[2]),
-        ];
-        assert_eq!(fragmentation(&arenas, gpu()).arenas, 2);
-        assert_eq!(fragmentation(&arenas, cpu()).arenas, 3);
     }
 
     /// **The highest live arena is the marker, and it is what kills weights.**
