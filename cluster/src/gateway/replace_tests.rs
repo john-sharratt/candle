@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::time::timeout;
 
+use super::apply_lag::RelayMarks;
 use super::hub::{take_pending, undo_pending, Hub, Socket, Taken, PENDING_CAP};
 use super::member_fixture::member;
 use crate::close::{AfterClose, CloseCode};
@@ -83,6 +84,7 @@ fn admitted_once(hub: &Hub) -> (u64, Arc<AtomicBool>) {
             skipped: 0,
             dropped: 0,
             pulses_dropped: 0,
+            relay_marks: RelayMarks::default(),
         },
     );
     s.registry.join(member(1, first.session));

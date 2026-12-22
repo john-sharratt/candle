@@ -192,6 +192,14 @@ gateway* routes to another member afterwards lands behind those events on that m
 ordered lane, and that member serves a stream a gateway opens only once every record that
 arrived before it is applied (`AppMember::run`). The request sees what they wrote.
 
+**A member's own status reads no record, and waits for none.** The gateway opens a
+`GET /v1/status` stream towards the target `unordered` (`cluster::member::unordered`), and
+the member serves it at once. Held behind a member applying a backlog, it missed the
+aggregate's 3 s deadline, and the member read as not answering while it served
+(WhiteWorld, 2026-12-23: `records ahead of a request are not applied after 10s`). A
+member behind on what it applies is taken off the routing by the gateway (§6.4a), so
+what it serves late is only what it holds itself.
+
 Events no request takes wait 100 ms (`GRACE`) before the round robin sends them, so a
 short request's own events leave on its socket rather than on whichever socket the round
 robin would have picked.
@@ -215,6 +223,26 @@ follow (`zend::api::chat::collect_completion`). The sealed turn's records are th
 written after the response ends, outside its write ticket. They are covered as a sticky
 key's are: the conversation's claim stays with this member until the turn's last record
 is written (`turn_claims::hold`), so the next request on it is served here.
+
+### 6.4a A member behind on what it applies
+
+A stream waits for the records ahead of it for at most `APPLY_WAIT` (10 s), and is then
+served anyway. A member applying a backlog therefore answers every request routed to it
+late, and past the wait from what it holds without what it was sent. WhiteWorld's zend,
+applying BlackWorld's re-ingest behind its own seals, did both (2026-12-23).
+
+So the gateway judges it (`cluster::gateway::apply_lag`). Every 250 ms it marks the highest
+`oseq` of each origin it has relayed live to each member, and it reads the member's
+`ACK`s against those marks — and its `COORD`, which says what it holds past a hole an `ACK`
+cannot pass. The oldest mark not covered is how far behind the member is. Past **5 s** it
+is *behind*: routed no new request, though still asked for its status and still serving
+the conversations it holds, until it is back within **1 s**. The placement log names it
+`passed over (behind)`, and the member's row on the status page says `behind`.
+
+It is a measure of time, not of count: a member a few hundred records behind a busy writer
+applies them in milliseconds, and a count (`SYNC_SLACK`) would take it off the routing for
+as long as the other member writes. And it holds only while another member serves: the
+last one serving is routed what it can answer, late, rather than nothing.
 
 ### 6.5 Applying a remote record
 

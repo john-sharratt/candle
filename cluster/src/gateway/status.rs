@@ -186,6 +186,9 @@ pub struct MemberRow {
     /// Admitted beside a serving member and not yet in sync with it: routed
     /// no request.
     pub syncing: bool,
+    /// What it was relayed seconds ago is not yet applied: routed no request
+    /// until it is back within a second (§6.4a).
+    pub behind: bool,
     /// It has sent no `CAPACITY` for a while though its socket is open: its
     /// process is not answering, and it is routed nothing another member can
     /// take.
@@ -250,6 +253,7 @@ impl MemberRow {
             high_water: m.high_water,
             lagging: m.lagging,
             syncing: m.syncing,
+            behind: m.behind,
             silent: m.silent,
             queues: socket.queues,
         }
@@ -371,6 +375,7 @@ mod tests {
             high_water: 0,
             lagging: false,
             syncing: false,
+            behind: false,
             silent: false,
             queues: Queues::default(),
         }

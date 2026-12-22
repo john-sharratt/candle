@@ -40,6 +40,7 @@ fn member(node: u64, session: u64) -> MemberView {
         applied: Vec::new(),
         lagging: false,
         syncing: false,
+        behind: false,
         silent: false,
         in_flight: 0,
         drawing: 0,

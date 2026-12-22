@@ -38,6 +38,11 @@ pub struct MemberView {
     /// — the gateway's judgement, not the member's. Unlike lagging, it is sent
     /// live events throughout, so it catches up rather than chasing them.
     pub syncing: bool,
+    /// What this gateway relayed it more than `apply_lag::BEHIND_AFTER` ago is
+    /// not yet applied, by its `ACK`s (§6.4a): routed no request until it is
+    /// back within `CAUGHT_UP_WITHIN`. Like syncing, it is still asked for its
+    /// status and still serves the conversations it holds.
+    pub behind: bool,
     /// It has sent no `CAPACITY` for [`crate::gateway::CAPACITY_SILENCE`]
     /// while its socket stays open: a member sends one every second, so its
     /// process is not answering. It is routed nothing while another member
@@ -105,10 +110,10 @@ impl MemberView {
                 .any(|(o, t)| *o == origin && *t >= through)
     }
 
-    /// Ready, not lagging, not still syncing and not closing: a request may be
-    /// routed to it.
+    /// Ready, not lagging, not still syncing, not behind on what it applies
+    /// and not closing: a request may be routed to it.
     pub fn routable(&self) -> bool {
-        self.ready() && !self.lagging && !self.syncing && !self.closing
+        self.ready() && !self.lagging && !self.syncing && !self.behind && !self.closing
     }
 
     /// Routable, and nothing else in its process still loading: it may be lent

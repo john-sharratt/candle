@@ -1,7 +1,7 @@
 //! Which of an app's members a request may be routed to, and why each other
 //! one is passed over (§4.4), as one line for the placement log. The hub logs
 //! it when it changes, so a member that drops out of the routing — lagging,
-//! syncing, silent, closing, not ready — is named with its reasons at the
+//! syncing, behind, silent, closing, not ready — is named with its reasons at the
 //! moment it does, not inferred later from where the requests went.
 
 use super::{MemberView, Registry};
@@ -23,6 +23,9 @@ pub fn passed_over(m: &MemberView) -> Vec<&'static str> {
     }
     if m.syncing {
         why.push("syncing");
+    }
+    if m.behind {
+        why.push("behind");
     }
     if m.closing {
         why.push("closing");
@@ -95,10 +98,11 @@ mod tests {
         assert_eq!(passed_over(&m), vec!["syncing", "silent"]);
         m.capacity = None;
         m.lagging = true;
+        m.behind = true;
         m.closing = true;
         assert_eq!(
             passed_over(&m),
-            vec!["loading", "lagging", "syncing", "closing", "silent"]
+            vec!["loading", "lagging", "syncing", "behind", "closing", "silent"]
         );
     }
 

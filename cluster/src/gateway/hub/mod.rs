@@ -40,6 +40,7 @@ use tokio::time::{interval, timeout, MissedTickBehavior};
 use super::admission::{Admission, Admitted};
 use super::agent_row::AgentRow;
 use super::agents::{Choice, Need};
+use super::apply_lag::RelayMarks;
 use super::load::{Load, Picked};
 use super::log::{CoordLog, Entry};
 use super::open_answers::OpenAnswers;
@@ -114,6 +115,9 @@ pub(super) struct Socket {
     pub dropped: u64,
     /// `PULSE`s not queued for it under pressure (§9.1).
     pub pulses_dropped: u64,
+    /// What it has been relayed live, and when: how far behind it applies
+    /// (`apply_lag`, §6.4a).
+    pub relay_marks: RelayMarks,
 }
 
 /// A session admitted whose socket is not yet in place: its `ADMIT` was

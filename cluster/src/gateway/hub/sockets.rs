@@ -352,6 +352,7 @@ impl Hub {
                     skipped: 0,
                     dropped: 0,
                     pulses_dropped: 0,
+                    relay_marks: RelayMarks::default(),
                 },
             );
             if let Some(old) = replaced {
@@ -382,6 +383,7 @@ impl Hub {
                 applied: Vec::new(),
                 lagging: false,
                 syncing,
+                behind: false,
                 silent: false,
                 in_flight: 0,
                 drawing: 0,

@@ -344,6 +344,21 @@ impl Registry {
             .any(|(origin, top)| *origin != requester && since.through(*origin) < *top)
     }
 
+    /// Mark `node` behind on what it applies or not (§6.4a); whether that
+    /// changed.
+    pub fn set_behind(&mut self, app: &str, node: u64, behind: bool) -> bool {
+        let a = self.app(app);
+        let Some(m) = a.members.get_mut(&node) else {
+            return false;
+        };
+        let changed = m.behind != behind;
+        m.behind = behind;
+        if changed {
+            a.epoch += 1;
+        }
+        changed
+    }
+
     /// Mark `node` lagging or not; whether that changed.
     pub fn set_lagging(&mut self, app: &str, node: u64, lagging: bool) -> bool {
         let a = self.app(app);

@@ -6,6 +6,9 @@
 mod admission;
 mod agent_row;
 mod agents;
+mod apply_lag;
+#[cfg(test)]
+mod behind_tests;
 mod claims;
 mod coord_log;
 mod drain;

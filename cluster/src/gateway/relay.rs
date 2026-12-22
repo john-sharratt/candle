@@ -1,13 +1,15 @@
 //! What a gateway relays of the substrate (§4.3, §4.4, §7.2, §7.5, §9.1): live
 //! events to the app's other members, catch-up traffic to the one member it
 //! answers, the `RECEIPT`s that tell a sender what has been relayed, the
-//! lagging state of a member that cannot keep up, and world pulses. The
+//! lagging state of a member that cannot keep up, whether a member applies
+//! what it is relayed in time (`apply_lag`), and world pulses. The
 //! gateway never decodes a record; it moves bytes between sockets.
 
 use std::collections::BTreeMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use super::hub::{hex, Hub, CATCHUP_CAP, LAG_CAP};
+use super::apply_lag::{is_behind, CAUGHT_UP_WITHIN};
+use super::hub::{hex, Hub, State, CATCHUP_CAP, LAG_CAP};
 use super::registry::{Held, Registry};
 use crate::coord::CoordState;
 use crate::fragment::Whole;
@@ -83,6 +85,7 @@ impl Hub {
                             lagged.push(*n);
                             continue;
                         }
+                        x.relay_marks.relayed(whole.origin, whole.oseq);
                         targets.push(x.handle.clone());
                     }
                     for n in &lagged {
@@ -161,7 +164,7 @@ impl Hub {
     /// `ACK`s are in sync with the members serving, judged with
     /// [`super::registry::SYNC_SLACK`] like any member joining beside them.
     pub(super) fn receipt_tick(&self, app: &str, node: u64) {
-        let (receipt, recovered, synced) = {
+        let (receipt, recovered, synced, behind) = {
             let mut guard = self.state();
             let s = &mut *guard;
             let Some(x) = s.sockets.get_mut(&(app.to_string(), node)) else {
@@ -224,8 +227,24 @@ impl Hub {
             if synced {
                 s.registry.set_syncing(app, node, false);
             }
-            (receipt, recovered, synced)
+            let behind = behind_tick(s, app, node, Instant::now());
+            (receipt, recovered, synced, behind)
         };
+        if let Some((now_behind, lag)) = behind {
+            self.note(
+                app,
+                hex(node),
+                match now_behind {
+                    true => format!(
+                        "behind: what it was relayed {:.1} s ago is not applied; routed nothing \
+                         new until it is within {} s",
+                        lag.as_secs_f64(),
+                        CAUGHT_UP_WITHIN.as_secs()
+                    ),
+                    false => "applying what it is relayed in time again: serving requests".into(),
+                },
+            );
+        }
         if let Some((handle, through)) = receipt {
             let _ = handle.control(Frame::Receipt(Receipt { through }));
         }
@@ -374,6 +393,38 @@ impl Hub {
         }
         let _ = x.handle.catchup(frame);
     }
+}
+
+/// `node`'s standing on what it applies (§6.4a), judged at `now`: what it has
+/// been relayed is marked, its `ACK`s — and its `COORD`, which says what it
+/// holds past a hole an `ACK` cannot pass — are read against the marks, and it
+/// is behind past [`super::apply_lag::BEHIND_AFTER`] and back within
+/// [`CAUGHT_UP_WITHIN`]. Only
+/// while another member serves: the last one serving is routed what it can
+/// answer, late, rather than nothing. When that changed, whether it is behind
+/// now and how far.
+pub(super) fn behind_tick(
+    s: &mut State,
+    app: &str,
+    node: u64,
+    now: Instant,
+) -> Option<(bool, Duration)> {
+    let key = (app.to_string(), node);
+    let was = s.registry.member(app, node)?.behind;
+    let acks = s.registry.member(app, node)?.applied.clone();
+    let held = held_of(s.sockets.get(&key).and_then(|x| x.coord.as_ref()));
+    let covered = |origin: u64, oseq: u64| {
+        acks.iter()
+            .any(|(o, through)| *o == origin && *through >= oseq)
+            || held.get(&origin).is_some_and(|h| h.top >= oseq)
+    };
+    let marks = &mut s.sockets.get_mut(&key)?.relay_marks;
+    marks.mark(now);
+    let lag = marks.behind(now, covered);
+    let behind = is_behind(was, lag) && s.registry.has_routable(app, node);
+    s.registry
+        .set_behind(app, node, behind)
+        .then_some((behind, lag))
 }
 
 /// Whether the `dropped`th catch-up frame dropped for one socket is logged:

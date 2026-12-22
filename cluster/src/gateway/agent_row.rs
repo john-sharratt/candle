@@ -131,6 +131,7 @@ mod tests {
             applied: Vec::new(),
             lagging: false,
             syncing: false,
+            behind: false,
             silent: false,
             in_flight: 0,
             drawing: 0,

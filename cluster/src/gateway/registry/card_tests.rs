@@ -36,6 +36,7 @@ fn on_card(app: &str, node: u64, host: &str, card: u64) -> MemberView {
         applied: Vec::new(),
         lagging: false,
         syncing: false,
+        behind: false,
         silent: false,
         in_flight: 0,
         drawing: 0,
