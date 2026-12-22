@@ -13,7 +13,9 @@ the selection — and the first KV layer read as a fresh prefill writes it, whic
 production's sealed turn from 5–6 clean reads of 16 to 13, rewritten after every reprojection
 (§10.6) — measured with a pass that, until §10.3's fix, restarted its state at every pass
 boundary. §11 (2026-12-22) is the run-off of a learned matmul against a limited prefill, both
-scored against the fixed pass. It follows
+scored against the fixed pass. §12 is the cascade production ran for a day and the arms that
+replaced it; §13 is what production runs: each section's first two KV layers made from it alone
+at its seal. It follows
 `docs/kv_reading_adapter.md`, whose per-row class core this replaces as the direction of the work.
 `docs/kv_placed_unmask_theory.md` is the theory review of §5–§7: theorems with their assumptions,
 the corrected first-order formulas, the recurrent layers' exact cumulative form, error and kernel
@@ -318,15 +320,21 @@ For `λ_j` and `m_j` at each lower layer:
 
 ## 8. Where the code is
 
-What production runs — the reading cascade of §11.4 and its calibration (§12):
+What production runs — each section's own first two KV layers, made at its seal (§13):
 
 | What | Where |
 |---|---|
-| the cascade: its features, fit, prediction and stored form | `candle-conversation/src/reading_cascade/` (`cascade`, `train`, `store`, `collect`, `draw_rows`, `placed`, `splice`, `gram`, `linalg`, `draw`) |
-| a slot's first KV layer corrected by it | `candle-conversation/src/scheduler/projection_assembler/{layer_zero,layer_zero_writes}.rs`, `SchedulerRequest::InstallReadingCascade` |
-| a section's stored K, and the pass over token windows (the calibration's reference) | `candle-conversation/src/scheduler/{section_values,layer_zero_windows}.rs`, `ConversationEngine::{read_section_values,layer_zero_windows}`, `ManagedBatchedModel::keep_carried_state` (the state carried across passes) |
-| the calibration | `zend/src/calibrate/reading/` (`cascade_config`, the records, the phase, the progress), `zend/src/session/{reading_calibration,reading_pairs}.rs`, the lease `reading_cascade/<trunk>` |
+| the model layers they are prefilled through, how the passes are packed, the prefill, and the splice into the seal's records | `candle-conversation/src/scheduler/own_layers/` (`span`, `pass`, `prefill`, `splice`) |
+| where a seal takes them | `Scheduler::finalize_done_section_ingests` (`scheduler/prefill/section_ingest.rs`), `SealAction::Section::own`, `perform_seal_and_write` |
+| the recipe every section stream and branch checkpoint is keyed by | `persistence::content_hash::SEAL_RECIPE` |
 | the model's rotary pairs and base | `ModelCoreProperties::rope_theta`, `ConversationEngine::rotary` |
+
+Nothing runs at read: the slot reads every placed section as its seal recorded it. The reading
+cascade of §12, its calibration, and §10's pass are removed — the `reading_cascade` module, the
+first KV layer's correction and the pass over token windows in the scheduler, the capture and
+section value reads, `ManagedBatchedModel::keep_carried_state`, `zend`'s `calibrate::reading`
+and its lease and status line. They stand at commit `3b350873f`, as do the arms of §12.3 on
+branch `exp-section-reset`.
 
 **The experiments' code is removed** — the attention-space measure, the offset and class-mean
 decodes, the class bias in the kernels and the model, the run-off's learned matmul, windows,
@@ -789,6 +797,9 @@ first-KV-layer share of §11.1 is the one measure the run-off puts every newer a
 
 ## 12. The reading cascade in production
 
+This section records the cascade as production ran it from 2026-12-22 until §13 replaced it;
+none of it runs now (§8). §12.3's measurements are what chose §13.
+
 §10's pass ran four of the model's layers over every prompt at every projection — 3.5–7 s for a
 layout first placed, 1–4 s for each of the two to six reprojections a turn — which is a prefill
 by another name and takes back what provenance selection saves. It is gone from production. The
@@ -1010,3 +1021,66 @@ restarting pass's 13 within a draw), and one with no prefix in it: a section's f
 from an empty state is a function of the section's own tokens alone, the same wherever it is
 placed. Until the cascade is fitted to a target that predicts production's reads, the calibration
 fits one that costs 3.3–3.9 s a projection and buys no read.
+
+## 13. A section's own first KV layers
+
+Chosen 2026-12-22 from §12.3's final arms, and production's from then: each section's first two
+KV layers are its own, prefilled from the section alone at its seal, and replace the ones its
+prefixed prefill wrote. Every layer above keeps the prefix it is sealed behind. Nothing is done at
+read. `docs/kv_placed_unmask_theory.md` §7 is why.
+
+**The recipe.**
+
+- **Which layers.** KV layers 0 and 1 (model layers 3 and 7 on Qwen4), K in every dim — the
+  rotary pairs with the flat ones — and V. The whole layer read 19 of 29 against the flat dims'
+  17, losing one draw and gaining three. A third layer read 20, one draw more, inside a draw's
+  flip, at half again the extra prefill. That run also moved theory §7.5's crossover: with V
+  taken too it lies at KV layer 2 or above, not between 1 and 2 as the flat-K arms put it, so a
+  third layer is a candidate the battery can test, not one theory rules out.
+- **How they are made.** The section's tokens, from an empty recurrent state and an empty PLE
+  history, through model layers `[0, 8)`, attention reading the section's own rows and no others
+  (`own_layers::span::own_layer_end`: KV layer `i` is model layer `capture_first + i·capture_step`).
+- **In what format.** The seal's, like every other layer: a member's at its collection's level, a
+  boundary section at Q8_0. §12.3's Q8_0 and Q4_0 arms lost nothing the draws could tell.
+- **What stays the prefixed prefill's.** KV layers 2 and up, the member's signatures, the index
+  page and the end state a continuing section starts from. §12.3's arms read with all four as
+  production sealed them.
+
+**At the seal** (`scheduler/own_layers/`):
+
+1. When a quantum's section ingests finish, every one of them is prefilled alone together
+   (`Scheduler::prefill_own_layers`). Each is given a twin: a fresh sequence holding the
+   section's rows on KV layers 2 and up as its slot's prefill wrote them — borrowed chunks, no
+   copy — and nothing on layers 0–1. A sequence's token prefix is the least of its layers', so the
+   twin's is what its own layers hold, and each pass of the twins' forward through model layers
+   `[0, 8)` writes where the last ended, no change to the wave's offset reconciliation needed.
+2. The passes are ragged forwards over every twin, packed as a section ingest's chunks are: each
+   advances by the smaller of what it has left and the pass budget, and a twin not yet started
+   claims its recurrent store only as the ground pays for it (`own_layers::pass::own_pass`). No
+   pass leaves a section one token: a one-token prefill row goes down the decode path, which
+   makes room on every layer the stream steps, and a twin borrows all but its first two. A
+   section of one token keeps its prefixed row.
+3. Each twin's two own layers are recorded and the twin released. The seal takes the slot's
+   per-layer records as before and lays the own layers over its first two
+   (`own_layers::splice::splice_own_layers`), refusing them unless they cut the rows into the same
+   chunk windows every other layer does. The slot itself is never written.
+4. A section whose own prefill fails is not sealed; its ingest answers with the failure.
+
+A section with no prefix from an empty state — the summary prompt's — is its own already, and a
+model with no recurrent block below its first attention layer has no own layers.
+
+**The cost.** Eight of Qwen4's 40 layers over each section's tokens, once, at its seal: about a
+fifth of its prefill, batched across the sections that seal together. Nothing at read, where §10's
+pass took 1–7 s a projection and §12's cascade 3.3–3.9 s.
+
+**Stores sealed before it.** Every section stream and prompt branch checkpoint is keyed by the
+seal recipe as well as its content (`persistence::content_hash::SEAL_RECIPE`), so a store sealed
+the old way restores none of them: each section misses and ingest seals it again, and the old
+streams are left for maintenance. The knowledge base's calibration is keyed by content and
+marker, not by stream, and stands.
+
+**What is measured and what is not.** §12.3 measured own layers 0–1 laid over sections whose
+layers 2 and up were sealed behind prefixes holding the old layers 0–1. A section sealed from now
+on is sealed behind prefixes whose layers 0–1 are their own, so its layers 2 and up are computed
+differently from what §12.3 read. The battery's next run (`docs/unbounded_agents_v3_changes.md`
+§5) measures that combination.

@@ -317,22 +317,25 @@ Written 2026-12-22 against `kv_placed_unmask.md` §12.3, with the tags of §1.
 
 ### 7.1 What is to be explained
 
-Clean reads of 16 through production's turn, Qwen4 on the RTX 3090 (§12.3; the final 32-draw run
-on a fresh seed is recorded there):
+Clean reads through production's turn, Qwen4 on the RTX 3090 (§12.3): 16 draws at seed 1, and
+29 judged of 32 fresh draws at seed 2:
 
-| First KV layers given | Clean reads |
-|---|---:|
-| as stored (sealed behind each section's seal prefix) | 6 |
-| a fitted map to the exact pass (rank 12) | 6 |
-| the exact pass: the state carried across the slot, as a fresh prefill computes it | 9 |
-| the state restarted at each section, flat K at KV layer 0 (three runs) | 12, 12, 12 |
-| the state restarted every forward window, ignoring sections | 13 |
-| each section prefilled alone, flat K at KV layers 0–1 | 12 |
-| each section prefilled alone, flat K and V at KV layers 0–1 | **14** |
-| each section prefilled alone, flat K at 0–2 / at every layer | 9 / ~2 |
-| restart from the prompt's state rather than an empty one | 12, word for word the restart |
-| restart per file, a file's earlier sections carried in | 9–10 |
-| a fresh prefill of every layer | 16 |
+| First KV layers given | Seed 1 / 16 | Seed 2 / 29 |
+|---|---:|---:|
+| as stored (sealed behind each section's seal prefix) | 6 | 9 |
+| a fitted map to the exact pass (rank 12) | 6 | — |
+| the exact pass: the state carried across the slot, as a fresh prefill computes it | 9 | 12 |
+| the state restarted at each section, flat K at KV layer 0 | 12, 12, 12 | 12 |
+| the state restarted every forward window, ignoring sections | 13 | — |
+| each section prefilled alone, flat K at KV layers 0–1 | 12 | — |
+| each section prefilled alone, flat K and V at KV layers 0–1 | **14** | 17 |
+| each section prefilled alone, K (every dim) and V at KV layers 0–1 | — | **19** |
+| each section prefilled alone, K (every dim) and V at KV layers 0–2 | — | 20 |
+| alone at KV layer 0 only, K and V / V alone at 0–1 | — | 12 / 12 |
+| each section prefilled alone, flat K at 0–2 / at every layer | 9 / ~2 | — |
+| restart from the prompt's state rather than an empty one | 12, word for word the restart | — |
+| restart per file, a file's earlier sections carried in | 9–10 | — |
+| a fresh prefill of every layer | 16 | — |
 
 Two of these contradict §3's objective. The layer nearest a fresh prefill (exact, 0.084 from it
 in the flat dims) reads worse than one further away (the window restart, 0.297, reads 13). And a
@@ -414,10 +417,17 @@ layers**.
 - **`m_ℓ`, the missing frame:** what a row needs from the prompt, namely that it lies inside a
   knowledge base, after a system prompt, in a conversation.
 
-A standalone prefill at `ℓ` removes `f_ℓ` and costs `m_ℓ`. The measurements put the crossover
-between KV layers 1 and 2. Standalone flat K reads 12 at 0–1 and 9 at 0–2, and every layer
-standalone reads about 2, which matches the earlier finding that sections sealed behind no prefix
-read worse than today's seals (`kv_placed_unmask.md` §4).
+A standalone prefill at `ℓ` removes `f_ℓ` and costs `m_ℓ`. Every layer standalone reads about 2,
+which matches the earlier finding that sections sealed behind no prefix read worse than today's
+seals (`kv_placed_unmask.md` §4), so the crossover exists. Where it is depends on what is taken:
+- **Flat K alone** puts it between KV layers 1 and 2: 12 at 0–1, 9 at 0–2.
+- **K and V** do not. The whole of KV layers 0–2 reads 20 against 0–1's 19, a draw inside a
+  draw's flip, so with V taken too the crossover lies at KV layer 2 or above, and the runs do not
+  say where. One reading consistent with §7.6: V at layer 2 carries enough foreign content that
+  replacing K alone there trades `f_2` for `m_2` at a loss, and replacing both does not.
+
+Production takes KV layers 0–1 (`kv_placed_unmask.md` §13): the third layer bought one draw, at
+half again the seal's extra prefill.
 
 **`f_ℓ` is largest at the bottom [inference]:** the recurrence carries rare-key content forward
 almost unattenuated (§7.2), and one layer's K carries most of the read (`kv_placed_unmask.md`
@@ -432,7 +442,8 @@ almost unattenuated (§7.2), and one layer's K carries most of the read (`kv_pla
   elsewhere. Below the sink's formation there is no such mismatch.
 
 **Prediction, testable without a decode:** in a standalone prefill the first row's hidden-state
-norm rises sharply between model layers 7 and 11, which is between KV layers 1 and 2.
+norm rises sharply somewhere above model layer 7. The flat-K arms put it between model layers 7
+and 11, KV layers 1 and 2; the K-and-V arms put it at model layer 11 or above.
 
 ### 7.6 Why V matters at the bottom
 
@@ -467,10 +478,12 @@ term.
 
 ### 7.8 What would falsify it
 
-1. **The crossover.** Standalone K and V at KV layers 0–2 reading at or above 0–1 (the final run's
-   `alone_kv012`) would put the crossover higher than §7.5 does.
-2. **The sink.** No rise in the first row's norm between model layers 7 and 11 of a standalone
-   prefill would leave `m_ℓ` without its mechanism.
+1. **The crossover.** Standalone K and V at KV layers 0–2 reading at or above 0–1 would put the
+   crossover higher than the flat-K arms did. **Met:** the final run's whole 0–2 read 20 against
+   0–1's 19 (`kv_placed_unmask.md` §12.3), and §7.5 is revised to match. The crossover for K and V
+   is at KV layer 2 or above. A run of K and V alone at 0–3 and 0–4 would place it.
+2. **The sink.** No rise in the first row's norm above model layer 7 of a standalone prefill, and
+   below the crossover, would leave `m_ℓ` without its mechanism.
 3. **Placement against misses.** Two predictions, free to tabulate from the draws' layouts:
    - stored misses rise with the asked file's siblings named in its folder listing;
    - exact misses rise with the sections placed before the asked one.

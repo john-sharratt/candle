@@ -16,8 +16,8 @@
 > (§5.1), the fits, the `motherd/examples/reading_adapter` harness and the kernels' adapter
 > scaffolding. They stand at commit `b9c3fa55e`. The sections below record how the adapter
 > was built and what it measured; the files and functions they name no longer exist. What
-> production reads placed sections through is the reading cascade
-> (`docs/kv_placed_unmask.md` §12).
+> production reads placed sections with is each section's own first two KV layers, made at its
+> seal (`docs/kv_placed_unmask.md` §13).
 
 **Status:** built, revised 2026-12-20 (§9, steps 1–6): the binary
 `motherd/examples/reading_adapter` draws projections from either tenant's substrate,
