@@ -1,8 +1,9 @@
 # Unmasking placed K/V: theory, error bounds and kernel cost
 
 **Status:** theory review of `docs/kv_placed_unmask.md`, 2026-12-20, from reading the design
-documents and the code; nothing in it is measured yet. Each claim is tagged **[P]** proven,
-**[A]** an approximation with a bound, or **[C]** a conjecture to test. §6 lists the experiments
+documents and the code; §1–§6 were written before the measurements, §7 (2026-12-22) after them,
+and it explains why the bottom KV layers read best computed from each section alone. Each claim
+is tagged **[P]** proven, **[A]** an approximation with a bound, or **[C]** a conjecture to test. §6 lists the experiments
 that decide them, cheapest first. The DeltaNet recurrence it assumes was checked against
 `candle-kernels/src/delta-net/delta_net_decode_kernel.cuh`: `S ← e^g·S`,
 `S ← S + β·(v − S·k)⊗k`, `o = S·q`.
@@ -86,8 +87,10 @@ section `B`:
   the short-convolution boundary rows); first order at deeper layers. **[A]**
 - Sections compose `(Φ_1, U_1) ∘ (Φ_2, U_2) = (Φ_1Φ_2, U_1Φ_2 + U_2)`: a prefix product in
   placement order.
-- `‖ψ_t‖ ≤ (Π_{j≤t} ‖A_j‖)·‖q_t‖` decays into the section. **[C]** This is the origin of the
-  first-rows excess; the decay length is measurable (E1).
+- `‖ψ_t‖ ≤ (Π_{j≤t} ‖A_j‖)·‖q_t‖` decays into the section only along the key directions the
+  section writes; along every other direction `Φ` is the scalar gate product (§7.2). The
+  first-rows excess is the frequent-key part. The rest persists for thousands of rows, which
+  refutes the conjecture as first stated (`kv_placed_unmask.md` §11.1).
 - `Δy_t` is bilinear in a per-turn context state and a per-token stored vector — the shape the
   feature-map state wants, but exact.
 
@@ -192,6 +195,10 @@ measured mass-weighted `δs` of −0.94 and slope −0.10 to −0.14 fit
 statistical recalibration recovers which rows were attended.
 
 ## 3. Lowest error against a fresh prefill, in expected order
+
+Error against a fresh prefill is the right objective only when every layer is corrected
+together. In a slot whose upper layers stay sealed, the lowest-error first layer does not read
+best, and §7 gives the objective that does.
 
 1. **Split the displacement by origin first (E1, E3, E15).** If KV layer 0 carries a large part of
    the read failure, the recurrent algebra of §2.3 comes before any attention feature map. Kamera
@@ -303,3 +310,170 @@ layout; every figure in §4.
 - **E13.** The two-stage query map, scored by the needle's log mass held out.
 - **E14.** MomentKV's emitter against the exact `Z_j(Π)`, `o_j(Π)`, with `s.fresh.sd` (in E5).
 - **E15.** The relative deficit norm by KV layer (in E1).
+
+## 7. Why the bottom layers read best with nothing before them
+
+Written 2026-12-22 against `kv_placed_unmask.md` §12.3, with the tags of §1.
+
+### 7.1 What is to be explained
+
+Clean reads of 16 through production's turn, Qwen4 on the RTX 3090 (§12.3; the final 32-draw run
+on a fresh seed is recorded there):
+
+| First KV layers given | Clean reads |
+|---|---:|
+| as stored (sealed behind each section's seal prefix) | 6 |
+| a fitted map to the exact pass (rank 12) | 6 |
+| the exact pass: the state carried across the slot, as a fresh prefill computes it | 9 |
+| the state restarted at each section, flat K at KV layer 0 (three runs) | 12, 12, 12 |
+| the state restarted every forward window, ignoring sections | 13 |
+| each section prefilled alone, flat K at KV layers 0–1 | 12 |
+| each section prefilled alone, flat K and V at KV layers 0–1 | **14** |
+| each section prefilled alone, flat K at 0–2 / at every layer | 9 / ~2 |
+| restart from the prompt's state rather than an empty one | 12, word for word the restart |
+| restart per file, a file's earlier sections carried in | 9–10 |
+| a fresh prefill of every layer | 16 |
+
+Two of these contradict §3's objective. The layer nearest a fresh prefill (exact, 0.084 from it
+in the flat dims) reads worse than one further away (the window restart, 0.297, reads 13). And a
+section with no prefix at all reads best at the bottom two KV layers and worst at every layer.
+
+### 7.2 The carry-in is a retrieval from foreign content
+
+**[P, structure.]** At the first DeltaNet layer, Theorem 2 splits row `t`'s output exactly:
+`o_t = U_{B,≤t}·q_t + S_in·Φ_{B,≤t}·q_t`, the section's own term and the carry-in. The kernel
+l2-normalises Q and K per head (`delta_net_common.cuh`, `dn_l2_scale`), so
+`A_j = α_j(I − β_j k̂_j k̂_jᵀ)` contracts only along the key `k̂_j` the token writes. For a unit
+direction `u` orthogonal to every key the section has written up to `t`,
+`Φ_{B,≤t}·u = (Π_{j≤t} α_j)·u`. Write the incoming state as the prefix's associations,
+`S_in = Σ_{i∈C} c_i·v_i·k̂_iᵀ`, with `c_i` their decayed weights. Then the carry-in term is
+`Σ_i c_i·v_i·(k̂_iᵀ·Φ_{B,≤t}·q_t)`: the prefix's values, retrieved by the row's own query in the
+directions the section never overwrites.
+
+**[Measured.]** The persistence is long. Frequent key directions (the fence template,
+punctuation) are rewritten within a few rows. Rare ones, such as identifiers and path components,
+fade only at the gate product. Recomputed from 1,024 rows of lookback, a section stands as far
+from the pass as the stored rows; at 4,096 it is still 0.64–0.81 (§11.1). The far component is
+flat with depth.
+
+**[P.]** A second, short channel: the PLE n-gram history injected at the second layer crosses the
+section's boundary for its first `n` rows only. It cannot account for a flat-with-depth effect.
+
+**[Inference.]** So a row's first-layer K and V carry, beside its own tokens, what its context
+associates with its rare tokens, and for a knowledge base that context is other files:
+- **A stored row** carries its seal prefix: the repository's root listing and the file's folder
+  listing, which name the file itself and its siblings, then the file's earlier sections
+  (`placed_section_layout.md` §3.5b, §3.5e).
+- **An exact row** carries every section placed before it.
+- **A restarted or standalone row** carries neither.
+
+A reader's query for path `X` then meets rows that answer for `X` in sections that are not `X`'s:
+the neighbours' share of the needle's attention (`kv_placed_unmask.md` §2.3), and the failures read,
+"the knowledge base shows the file at …? Actually …", and once another file's content taken as
+`X`'s.
+
+### 7.3 A carry every section shares is harmless
+
+**[P.]** If every placed section receives the same `S_in`, here the state the prompt ahead of the
+first section leaves, the carry-in differs between sections only through their own `ψ_t`. It holds
+no other file's content, so it cannot make one file's rows answer for another's.
+
+**[Measured.]** Restarting each section from the prompt's state reads, on all 16 draws, word for
+word as restarting from an empty one. What harms is not having a state; it is having another file
+in it. The stored rows' damage is their listings' and their earlier sections', not the prompt's.
+
+**[Inference.]** Carrying a file's own earlier sections into each later one reads worse (9–10). A
+later part's rows then answer for the earlier parts' content too, so a query for the file finds
+it smeared across its parts, and a part read on its own looks incomplete. Two of those misses say
+as much: "I should read the file to be accurate". The grouping by file is read from each section's
+`file=` header, so a grouping error could also lower that arm.
+
+### 7.4 Why the exact first layer is not optimal in a sealed slot
+
+**[P, by counterexample; measured.]** Lowest error against the fresh prefill does not order reads.
+In flat-dim distance from the fresh slot, stored is 0.221, window-restart 0.297 and exact 0.084;
+they read 6, 13 and 9.
+
+**[Inference.]** A fresh prefill is optimal jointly. Every layer saw the same context, so the upper
+layers' attention can resolve what the bottom layer's carry-in associates, because they see the
+associated files in place. In a sealed slot the KV layers above the corrected ones were each
+computed in their own section's seal context:
+- **Stored:** the bottom carries the seal context's files, consistent with the top but foreign to
+  the slot (6).
+- **Exact:** the bottom carries the placed context, the top the seal context. Two foreign contexts,
+  neither resolving the other (9).
+- **Restarted:** the bottom carries none (12).
+
+The objective for a mixed slot is not nearness to fresh but **no foreign content in the corrected
+layers**.
+
+### 7.5 Where the prefix becomes necessary
+
+**[C.]** Split the read error a KV layer `ℓ` contributes into two terms:
+- **`f_ℓ`, foreign content:** other files' content in the rows.
+- **`m_ℓ`, the missing frame:** what a row needs from the prompt, namely that it lies inside a
+  knowledge base, after a system prompt, in a conversation.
+
+A standalone prefill at `ℓ` removes `f_ℓ` and costs `m_ℓ`. The measurements put the crossover
+between KV layers 1 and 2. Standalone flat K reads 12 at 0–1 and 9 at 0–2, and every layer
+standalone reads about 2, which matches the earlier finding that sections sealed behind no prefix
+read worse than today's seals (`kv_placed_unmask.md` §4).
+
+**`f_ℓ` is largest at the bottom [inference]:** the recurrence carries rare-key content forward
+almost unattenuated (§7.2), and one layer's K carries most of the read (`kv_placed_unmask.md`
+§10.2).
+
+**For `m_ℓ`, the leading candidate is the attention sink [C].**
+- A sequence's first token becomes the sink for most heads from the early-middle layers on, and
+  carries massive activations there.
+- A section prefilled alone has its own first row at position 0. Above the layer where the sink
+  forms, its rows' K and V are computed with attention parked on that row.
+- In the slot that row is an ordinary row in the middle of the prompt, and the reader's sink is
+  elsewhere. Below the sink's formation there is no such mismatch.
+
+**Prediction, testable without a decode:** in a standalone prefill the first row's hidden-state
+norm rises sharply between model layers 7 and 11, which is between KV layers 1 and 2.
+
+### 7.6 Why V matters at the bottom
+
+**[Inference.]** The reader's output at a layer is `Σ p_j·v_j`. A corrected K fixes the weights
+`p`; the values still carry the foreign content, and V is displaced 51% by the seal context
+(`kv_placed_unmask.md` §2.3). The read at KV layers 0–1 enters the reader's residual stream and
+forms its queries at every higher layer, so foreign values at the bottom mis-aim all later
+attention.
+
+**[Measured.]** Flat K alone at 0–1 reads as the restart does (12). K and V together at 0–1 read
+the four draws every K-only arm misses (14).
+
+**The class bias fails for the same reason [inference]:** it was fitted to reader queries formed
+over the stored bottom layers, and over the restarted layer it double-corrects (12 → 10). A fit
+must be made under the bottom layers it will run over.
+
+### 7.7 A property of the section alone
+
+**[P.]** A section's standalone KV layers 0–1 are a function of its tokens alone, for two reasons:
+- **Layer 0** is Theorem 2 with `S_in = 0` and the PLE history empty.
+- **Layer 1:** its attention ranges over the section's own rows only, and the DeltaNet layers below
+  start empty.
+
+Stored K is unrotated and the rotary pairs score relative position, so the rows are the same
+wherever the section is placed.
+
+**Consequence.** They are computed once per section, through model layers 0–7 of 40 with attention
+over the section alone, about a fifth of the seal's prefill. They are then identical beside
+whatever else is placed. The correction costs nothing at read and is O(1) in the number and size
+of the sections placed, which is the per-token, context-free property Theorem 4 asks of an error
+term.
+
+### 7.8 What would falsify it
+
+1. **The crossover.** Standalone K and V at KV layers 0–2 reading at or above 0–1 (the final run's
+   `alone_kv012`) would put the crossover higher than §7.5 does.
+2. **The sink.** No rise in the first row's norm between model layers 7 and 11 of a standalone
+   prefill would leave `m_ℓ` without its mechanism.
+3. **Placement against misses.** Two predictions, free to tabulate from the draws' layouts:
+   - stored misses rise with the asked file's siblings named in its folder listing;
+   - exact misses rise with the sections placed before the asked one.
+   No correlation in either would leave §7.2's account of the failures without its evidence.
+4. **Common mode.** A restart from a state that holds another file, as opposed to the prompt's,
+   reading as well as an empty one would refute §7.3.
