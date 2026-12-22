@@ -676,7 +676,9 @@ round.
 **One round**, for one key, by a proposer:
 
 1. **Prepare.** It sends `PREPARE { key, ballot }` to every member, through every cluster
-   it has joined. A ballot is `(counter, node)`.
+   it has joined. A ballot is `(counter, node)`. A process's counter starts at the
+   wall clock in milliseconds when it opened, and climbs one a retry from there, so
+   no ballot a restarted member sends was sent by an earlier process of it.
    - An acceptor promises if the ballot is above every ballot it has promised for that
      key, and replies `PROMISE { key, ballot, accepted }`.
    - Otherwise it replies `NACK { key, promised }`.
@@ -786,7 +788,11 @@ round.
 cluster the proposer has joined. Replies carry `reply_to`, and the gateway delivers them
 to the proposer alone (§4.3). Each member drops a frame it has already handled, keyed
 `(kind, key, ballot, from)`, so a frame that reaches it through two clusters is handled
-once.
+once. The memory has no time bound, which is why a ballot is never reused across a
+restart: a member whose counter began at 1 in every process sent the same first ballot
+for a key every time it asked for it again, and an acceptor that had seen it dropped it
+unanswered. On BlackWorld (2026-12-22), alone with its gateway, ~950 folders a restart
+went unleased and were left as another member's.
 
 **Who proposes.** For a lease, the member that weighted rendezvous names (§9.5).
 Rendezvous only keeps members from duelling over ballots; Paxos decides. For a decision,
