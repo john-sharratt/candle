@@ -11,6 +11,7 @@
 
 use super::*;
 use crate::files::member_sweep;
+use crate::{code_read, ingest_backlog, ingest_report};
 
 /// How often a pass is asked for while a layer changes with time rather than
 /// with its branches: a day layer reads a day that closed
@@ -380,10 +381,17 @@ impl ZendSession {
                                 // write is folded now rather than then.
                                 pass_state.fold_chunk_exclusions_behind();
                                 // The member streams no live record names are
-                                // released while this member seals nothing.
+                                // released while this member seals nothing —
+                                // a majority of them only once the reading pass
+                                // left a record for every file it walked.
+                                let whole = member_sweep::records_whole(
+                                    ingest_report::latest().get(code_read::PASS_NAME),
+                                    ingest_backlog::snapshot().is_none(),
+                                );
                                 if let Err(refused) = member_sweep::sweep(
                                     &pass_state.engine.conversation(),
                                     member_sweep::now_ms(),
+                                    whole,
                                 ) {
                                     tracing::warn!(
                                         ?refused,

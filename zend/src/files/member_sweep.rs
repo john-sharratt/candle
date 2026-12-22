@@ -22,12 +22,23 @@
 //! way if the records are missing — not yet replicated, or not decoded — so it
 //! refuses to run when no record names a member, or when what it would retire
 //! is not a minority of the members ([`sweepable`]).
+//!
+//! **Unless the records are whole.** A pass that read the whole workspace,
+//! failed and abandoned nothing, and left no backlog has a record for every
+//! file it walked: a member none of them names is stale, however many there
+//! are. After a full re-seal the replaced members are the majority, and the
+//! minority rule alone kept every one of them live — BlackWorld counted 968
+//! GB of its 977 GB live on 2026-12-23 ([`super::replaced_members`] releases
+//! them as each file is sealed from then on; this reclaims what was left
+//! before).
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use candle_conversation::persistence::streams::StreamId;
 use candle_conversation::projection::Conversation;
 use candle_conversation::substrate::UnrecordedMembers;
+
+use crate::ingest_report::IngestReport;
 
 /// How long a member stream is left unrecorded before the sweep takes it: a
 /// file's seal and its record's replication finish well inside it.
@@ -44,8 +55,13 @@ pub enum Refusal {
 }
 
 /// The streams of `found` the sweep may retire, `recorded` being how many
-/// member streams the live records name.
-pub fn sweepable(found: &UnrecordedMembers, recorded: usize) -> Result<&[StreamId], Refusal> {
+/// member streams the live records name, and `whole` whether the last pass
+/// left a record for every file it walked ([`records_whole`]).
+pub fn sweepable(
+    found: &UnrecordedMembers,
+    recorded: usize,
+    whole: bool,
+) -> Result<&[StreamId], Refusal> {
     let unrecorded = found.streams.len();
     if unrecorded == 0 {
         return Ok(&[]);
@@ -53,7 +69,7 @@ pub fn sweepable(found: &UnrecordedMembers, recorded: usize) -> Result<&[StreamI
     if recorded == 0 {
         return Err(Refusal::NoRecords { unrecorded });
     }
-    if unrecorded * 2 >= found.members {
+    if !whole && unrecorded * 2 >= found.members {
         return Err(Refusal::NotAMinority {
             unrecorded,
             members: found.members,
@@ -62,10 +78,18 @@ pub fn sweepable(found: &UnrecordedMembers, recorded: usize) -> Result<&[StreamI
     Ok(&found.streams)
 }
 
+/// Whether the last reading pass left a record for every file it walked: it
+/// ran (`report`), failed and abandoned no file, and nothing of it is still
+/// waiting to run (`backlog_empty`).
+pub fn records_whole(report: Option<&IngestReport>, backlog_empty: bool) -> bool {
+    backlog_empty && report.is_some_and(|r| !r.is_incomplete())
+}
+
 /// Release every member stream of `conversation` that no live record names
-/// and that was declared before `now_ms` less [`DECLARED_GRACE`]. The
-/// streams retired.
-pub fn sweep(conversation: &Conversation, now_ms: u64) -> Result<usize, Refusal> {
+/// and that was declared before `now_ms` less [`DECLARED_GRACE`], `whole`
+/// saying whether the records are whole ([`records_whole`]). The streams
+/// retired.
+pub fn sweep(conversation: &Conversation, now_ms: u64, whole: bool) -> Result<usize, Refusal> {
     let cutoff = now_ms.saturating_sub(DECLARED_GRACE.as_millis() as u64);
     let (found, recorded) = {
         let view = conversation.read();
@@ -74,7 +98,7 @@ pub fn sweep(conversation: &Conversation, now_ms: u64) -> Result<usize, Refusal>
             view.recorded_section_streams().len(),
         )
     };
-    let streams = sweepable(&found, recorded)?;
+    let streams = sweepable(&found, recorded, whole)?;
     let mut retired = 0;
     for &stream in streams {
         match conversation.retire_section_generation(stream, "no live file record names it") {
@@ -125,26 +149,57 @@ mod tests {
     /// records missing; half the members or more is too many to be stale.
     #[test]
     fn the_sweep_takes_a_minority_and_only_with_records() {
-        assert_eq!(sweepable(&found(&[], 10), 0), Ok(&[][..]));
+        assert_eq!(sweepable(&found(&[], 10), 0, false), Ok(&[][..]));
         assert_eq!(
-            sweepable(&found(&[1, 2], 10), 8),
+            sweepable(&found(&[1, 2], 10), 8, false),
             Ok(&[StreamId(1), StreamId(2)][..])
         );
         assert_eq!(
-            sweepable(&found(&[1], 10), 0),
+            sweepable(&found(&[1], 10), 0, false),
             Err(Refusal::NoRecords { unrecorded: 1 })
         );
         assert_eq!(
-            sweepable(&found(&[1, 2, 3, 4, 5], 10), 5),
+            sweepable(&found(&[1, 2, 3, 4, 5], 10), 5, false),
             Err(Refusal::NotAMinority {
                 unrecorded: 5,
                 members: 10
             })
         );
         assert_eq!(
-            sweepable(&found(&[1, 2, 3, 4], 10), 6).map(<[_]>::len),
+            sweepable(&found(&[1, 2, 3, 4], 10), 6, false).map(<[_]>::len),
             Ok(4)
         );
+    }
+
+    /// **Whole records take a majority, and still nothing without records**:
+    /// eight of ten members unrecorded go once the pass left a record for
+    /// every file it walked; with no record at all they stay.
+    #[test]
+    fn whole_records_take_a_majority() {
+        let majority = found(&[1, 2, 3, 4, 5, 6, 7, 8], 10);
+        assert_eq!(sweepable(&majority, 2, true).map(<[_]>::len), Ok(8));
+        assert_eq!(
+            sweepable(&majority, 0, true),
+            Err(Refusal::NoRecords { unrecorded: 8 })
+        );
+    }
+
+    /// **The records are whole only after a complete pass with no backlog**:
+    /// no pass yet, a failed file, an abandoned pass, or work still waiting
+    /// each says no.
+    #[test]
+    fn records_are_whole_only_after_a_complete_pass() {
+        let report = |n_failed, aborted| IngestReport {
+            n_units: 10,
+            n_failed,
+            aborted,
+            failures: Vec::new(),
+        };
+        assert!(records_whole(Some(&report(0, false)), true));
+        assert!(!records_whole(None, true));
+        assert!(!records_whole(Some(&report(1, false)), true));
+        assert!(!records_whole(Some(&report(0, true)), true));
+        assert!(!records_whole(Some(&report(0, false)), false));
     }
 
     fn record(path: &str, blob: &str, section: u64) -> FileRecord {
@@ -174,10 +229,10 @@ mod tests {
     #[test]
     fn a_knowledge_base_with_no_member_streams_releases_nothing() {
         let conversation = Conversation::new();
-        assert_eq!(sweep(&conversation, now_ms()), Ok(0));
+        assert_eq!(sweep(&conversation, now_ms(), false), Ok(0));
         let r = record("candle/a.rs", "aa", 2);
         records::put(&conversation, &r).unwrap();
-        assert_eq!(sweep(&conversation, now_ms()), Ok(0));
+        assert_eq!(sweep(&conversation, now_ms(), true), Ok(0));
         assert!(conversation
             .read()
             .recorded_section_streams()
