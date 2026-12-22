@@ -304,7 +304,11 @@ pub(super) fn unmask_layer_zero(
         (backing.n_kv_head(), backing.head_dim())
     };
     let flat = flat_dims(props.rotary_pairs, head_dim);
-    let first = first_layer(ctx, &prompt, &arm, kept, &flat, n_kv_head, head_dim)?;
+    let first = if arm.restart == Restart::Stored {
+        None
+    } else {
+        first_layer(ctx, &prompt, &arm, kept, &flat, n_kv_head, head_dim)?
+    };
     if !arm.needs_standalone() {
         return Ok(first);
     }
@@ -417,6 +421,7 @@ fn standalone_layers(
             &sections,
             layer,
             take,
+            arm.quant,
             flat,
             n_kv_head,
             head_dim,
@@ -516,7 +521,7 @@ fn first_layer(
         let began = Instant::now();
         let restarts_of = |r: Restart| -> Vec<usize> {
             match r {
-                Restart::Never => Vec::new(),
+                Restart::Stored | Restart::Never => Vec::new(),
                 Restart::Section => starts.clone(),
                 Restart::File => {
                     let read = ctx.conversation.read();

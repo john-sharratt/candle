@@ -58,7 +58,7 @@ use std::time::Instant;
 use anyhow::{bail, Context};
 use candle::Device;
 use candle_conversation::persistence::SUBSTRATE_DIR;
-use candle_conversation::reading_adapter::arm::{LayerTake, Quant, ReadingArm, Restart, Stitch};
+use candle_conversation::reading_adapter::arm::{LayerTake, Quant, ReadingArm, Restart};
 use candle_conversation::reading_adapter::attention::rank::{FIT_ROWS, RANKS};
 use candle_conversation::reading_adapter::attention::rope::Rotary;
 use candle_conversation::reading_adapter::attention::{measure_pair, ClassOffsets, Offsets, Tally};
@@ -889,64 +889,54 @@ fn fit_offsets(
 }
 
 /// The arm run's arms (`docs/kv_placed_unmask.md` §12.3): the first KV layer
-/// reset at every section as the control; the exact pass; the reset per file;
-/// each restart from the prompt's state; the reset's first 64 rows of a
-/// section stitched over the exact pass and the inverse; the reset through
-/// Q4_0; and each section prefilled alone, its flat K at KV layers 0–1, 0–2
-/// and every one, and its flat K and V at 0–1. Those reading the standalone
-/// prefill last, so a draw's sections are prefilled once.
-fn reading_arms(n_kv_layers: usize) -> Vec<ReadingArm> {
+/// as stored, by the exact pass, and reset at every section; then each
+/// section prefilled alone, laid over the slot as its flat K and V at KV
+/// layers 0–1, at 0 alone, at 0–2, with the rotary K too at 0–1, its V alone
+/// at 0–1 over the stored K, and its flat K and V at 0–1 through Q8_0 and
+/// Q4_0. Those reading the standalone prefill last, so a draw's sections are
+/// prefilled once.
+fn reading_arms() -> Vec<ReadingArm> {
     let arm = |name: &str| ReadingArm {
         name: name.to_string(),
         ..ReadingArm::default()
     };
-    let alone = |name: &str, layers: usize, v: bool| ReadingArm {
+    let alone = |name: &str, layers: usize, k_flat: bool, k_rotary: bool| ReadingArm {
         standalone: (0..layers)
             .map(|layer| LayerTake {
                 layer,
-                k_flat: true,
-                k_rotary: false,
-                v,
+                k_flat,
+                k_rotary,
+                v: true,
             })
             .collect(),
         ..arm(name)
     };
     vec![
-        arm("reset"),
+        ReadingArm {
+            restart: Restart::Stored,
+            ..arm("stored")
+        },
         ReadingArm {
             restart: Restart::Never,
             ..arm("exact")
         },
+        arm("reset"),
+        alone("alone_kv01", 2, true, false),
+        alone("alone_kv0", 1, true, false),
+        alone("alone_kv012", 3, true, false),
+        alone("alone_kv01_rot", 2, true, true),
         ReadingArm {
-            restart: Restart::File,
-            ..arm("file_reset")
+            restart: Restart::Stored,
+            ..alone("alone_v01", 2, false, false)
         },
         ReadingArm {
-            from_prompt: true,
-            ..arm("prompt_reset")
-        },
-        ReadingArm {
-            stitch: Some(Stitch {
-                rows: 64,
-                restarted_head: true,
-            }),
-            ..arm("head64_reset")
-        },
-        ReadingArm {
-            stitch: Some(Stitch {
-                rows: 64,
-                restarted_head: false,
-            }),
-            ..arm("head64_exact")
+            quant: Some(Quant::Q8_0),
+            ..alone("alone_kv01_q8", 2, true, false)
         },
         ReadingArm {
             quant: Some(Quant::Q4_0),
-            ..arm("reset_q4")
+            ..alone("alone_kv01_q4", 2, true, false)
         },
-        alone("alone_k01", 2, false),
-        alone("alone_k012", 3, false),
-        alone("alone_kall", n_kv_layers, false),
-        alone("alone_kv01", 2, true),
     ]
 }
 
@@ -962,7 +952,7 @@ fn arm_run(
     seed: u64,
 ) -> anyhow::Result<Value> {
     let _entered = z.rt.enter();
-    let arms: Vec<ReadingArm> = reading_arms(10)
+    let arms: Vec<ReadingArm> = reading_arms()
         .into_iter()
         .filter(|a| only.is_empty() || only.iter().any(|o| *o == a.name))
         .collect();

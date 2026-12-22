@@ -14,7 +14,7 @@ use half::f16;
 
 use super::layer_zero_writes::rows_per_head;
 use super::*;
-use crate::reading_adapter::arm::LayerTake;
+use crate::reading_adapter::arm::{quantize_roundtrip, LayerTake, Quant};
 
 /// The most rows the cache keeps before it starts over.
 const CACHE_ROWS: usize = 120_000;
@@ -125,7 +125,8 @@ pub(super) struct LayerChunk {
 /// The writes that give `chunks` the standalone rows `take` names at
 /// `layer`: each prompt row a placed section holds (`rows[r]` its section's
 /// index in `sections` and its row in it) takes the section's K in the flat
-/// dims, the rotary pairs or both, and its V; every other row keeps its own.
+/// dims, the rotary pairs or both, and its V, each row's taken values through
+/// `quant` in runs of 32 when it names one; every other row keeps its own.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn standalone_writes(
     chunks: &[LayerChunk],
@@ -133,6 +134,7 @@ pub(super) fn standalone_writes(
     sections: &[Arc<Standalone>],
     layer: usize,
     take: LayerTake,
+    quant: Option<Quant>,
     flat: &[bool],
     n_kv_head: usize,
     head_dim: usize,
@@ -152,6 +154,7 @@ pub(super) fn standalone_writes(
                     layer,
                     k: true,
                     dims: &dims,
+                    quant,
                     n_kv_head,
                     head_dim,
                 };
@@ -170,6 +173,7 @@ pub(super) fn standalone_writes(
                 layer,
                 k: false,
                 dims: &all,
+                quant,
                 n_kv_head,
                 head_dim,
             };
@@ -192,6 +196,7 @@ struct Lay<'a> {
     layer: usize,
     k: bool,
     dims: &'a [usize],
+    quant: Option<Quant>,
     n_kv_head: usize,
     head_dim: usize,
 }
@@ -209,8 +214,13 @@ impl Lay<'_> {
                 let side = if self.k { &section.k } else { &section.v };
                 let src = &side[self.layer][h];
                 let dst = (h * c.tokens + t) * d;
-                for &j in self.dims {
-                    values[dst + j] = src[o * d + j].to_f32();
+                let mut run: Vec<f32> =
+                    self.dims.iter().map(|&j| src[o * d + j].to_f32()).collect();
+                if let Some(q) = self.quant {
+                    quantize_roundtrip(&mut run, q);
+                }
+                for (&j, &x) in self.dims.iter().zip(&run) {
+                    values[dst + j] = x;
                 }
             }
         }
@@ -262,7 +272,7 @@ mod tests {
         };
         let rows = [None, Some((0, 0)), Some((0, 1))];
         let c = chunk(3, 0, 3, vec![0., 1., 2., 3., 4., 5.], vec![9.; 6]);
-        let writes = standalone_writes(&[c], &rows, &[s], 0, take, &[false, true], 1, 2);
+        let writes = standalone_writes(&[c], &rows, &[s], 0, take, None, &[false, true], 1, 2);
         assert_eq!(
             writes,
             vec![
@@ -294,16 +304,50 @@ mod tests {
         };
         let rows = [Some((0, 1))];
         let c = || chunk(0, 0, 1, vec![1., 2.], vec![3., 4.]);
-        assert!(
-            standalone_writes(&[c()], &rows, &[s.clone()], 0, none, &[false, true], 1, 2)
-                .is_empty()
-        );
+        assert!(standalone_writes(
+            &[c()],
+            &rows,
+            &[s.clone()],
+            0,
+            none,
+            None,
+            &[false, true],
+            1,
+            2
+        )
+        .is_empty());
         let rotary = LayerTake {
             k_rotary: true,
             ..none
         };
-        let w = standalone_writes(&[c()], &rows, &[s], 0, rotary, &[false, true], 1, 2);
+        let w = standalone_writes(&[c()], &rows, &[s], 0, rotary, None, &[false, true], 1, 2);
         assert_eq!(w.len(), 1);
         assert_eq!(w[0].values, vec![7., 2.]);
+    }
+
+    /// **The taken values go through the format before they are laid**: a V
+    /// row of [−16, 3] taken whole through Q4_0 (scale 2) is laid as [−16, 4].
+    #[test]
+    fn the_taken_values_go_through_the_format() {
+        let s = section(vec![0.; 4], vec![0., 0., -16., 3.]);
+        let take = LayerTake {
+            layer: 0,
+            k_flat: false,
+            k_rotary: false,
+            v: true,
+        };
+        let c = chunk(0, 0, 1, vec![1., 2.], vec![5., 6.]);
+        let w = standalone_writes(
+            &[c],
+            &[Some((0, 1))],
+            &[s],
+            0,
+            take,
+            Some(Quant::Q4_0),
+            &[false, true],
+            1,
+            2,
+        );
+        assert_eq!(w[0].values, vec![-16., 4.]);
     }
 }

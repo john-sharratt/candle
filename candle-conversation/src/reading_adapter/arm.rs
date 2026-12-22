@@ -6,6 +6,8 @@
 /// Where the first KV layer's pass starts its recurrent state over.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Restart {
+    /// No pass: the first KV layer as stored.
+    Stored,
     /// Nowhere: the state carried across the whole prompt, as a fresh
     /// prefill carries it.
     Never,
@@ -52,6 +54,8 @@ pub struct ReadingArm {
     /// first section leaves, not from an empty one.
     pub from_prompt: bool,
     pub stitch: Option<Stitch>,
+    /// The block format the pass's rows, and the standalone rows laid over
+    /// the slot, go through before they are written.
     pub quant: Option<Quant>,
     /// Layers whose parts take a prefill of each section alone, over what
     /// the pass gave the first.
