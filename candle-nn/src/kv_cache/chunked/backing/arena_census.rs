@@ -310,8 +310,10 @@ impl ChunkedKvBacking {
         self.inner.storage.read(|s| {
             let arenas = s.arenas();
             let mut out = Vec::with_capacity(occupancy.len());
-            for (arena_idx, capacity, occupied) in &occupancy {
-                let Some(arena) = arenas.get(arena_idx) else {
+            // The occupancy lists move into the census: each is an arena's
+            // whole live slot list, so a copy doubled the census's cost.
+            for (arena_idx, capacity, occupied) in occupancy {
+                let Some(arena) = arenas.get(&arena_idx) else {
                     // Registered in the pool but gone from storage: a release
                     // that has not finished propagating. Nothing to move.
                     continue;
@@ -320,11 +322,11 @@ impl ChunkedKvBacking {
                     continue;
                 };
                 out.push(ArenaSlots {
-                    arena_idx: *arena_idx,
+                    arena_idx,
                     key,
                     rank,
-                    capacity: *capacity,
-                    occupied: occupied.clone(),
+                    capacity,
+                    occupied,
                 });
             }
             out
