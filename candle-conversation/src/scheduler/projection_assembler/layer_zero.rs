@@ -97,9 +97,8 @@ fn prompt_tokens(
             AssembledPiece::Turn { .. } | AssembledPiece::DeferredUser(_) => return None,
         }
     }
-    // The first section reads behind what it was sealed behind; each after it
-    // starts the pass's state over, as if it opened the prompt.
-    starts.remove(0);
+    // Every section starts the pass's state over, as if it opened the prompt:
+    // its first KV layer's K is its own tokens' alone, wherever it is placed.
     Some((tokens, starts))
 }
 
