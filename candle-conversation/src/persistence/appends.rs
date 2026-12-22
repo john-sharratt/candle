@@ -1,6 +1,6 @@
 //! Appends a record to the active redo-log segment and keeps the in-RAM manifest, header index and accounting in step with it.
 //!
-//! A record written by this substrate is stamped with its identity: this node as origin, the next origin sequence number, the generation and a clock reading. A copy of an existing record keeps the identity it has, so it is recognised as the record it copies. A chunk's golden is checked against the bytes about to be written, and a mismatch is logged while the bytes are still written, since a rebuild regenerates the store. A read-only handle refuses appends and stages nothing. Data records are digested into the header-index chain, and index records are not, because their `prev` links describe them.
+//! A record written by this substrate is stamped with its identity: this node as origin, the next origin sequence number, the generation and a clock reading. A copy of an existing record keeps the identity it has, so it is recognised as the record it copies. A chunk's golden is checked against the bytes about to be written, and a mismatch is logged while the bytes are still written, since a rebuild regenerates the store; a caller that checks it off the log's owner appends with `append_checked`, which does not check it again. A read-only handle refuses appends and stages nothing. Data records are digested into the header-index chain, and index records are not, because their `prev` links describe them.
 
 use super::*;
 
@@ -33,40 +33,41 @@ impl SubstratePersistence {
         if self.is_read_only() {
             return Err(PersistenceError::ReadOnly);
         }
+        if record_type == RecordType::Chunk {
+            check_chunk_golden(stream_id, chunk_index, golden, payload);
+        }
+        self.append_checked(
+            record_type,
+            format,
+            stream_id,
+            chunk_index,
+            token_count,
+            golden,
+            payload,
+        )
+    }
+
+    /// [`Self::append_record`] for a chunk whose golden the caller has checked
+    /// already ([`check_chunk_golden`]), off the log's owner: the owner stamps
+    /// and appends it, and reads none of its bytes to check them again.
+    pub fn append_checked(
+        &mut self,
+        record_type: RecordType,
+        format: u8,
+        stream_id: u64,
+        chunk_index: u64,
+        token_count: u64,
+        golden: u32,
+        payload: &[u8],
+    ) -> Result<Appended> {
+        if self.is_read_only() {
+            return Err(PersistenceError::ReadOnly);
+        }
         let identity = if record_type == RecordType::HeaderIndex {
             RecordIdentity::NONE
         } else {
             self.minter.mint_for(record_type, stream_id)
         };
-        // Write-boundary validation of this member's own seal: recompute the
-        // chunk's golden over the host bytes about to be written and compare
-        // it with the golden the seal computed on the GPU, before the DtoH
-        // copy. A mismatch means the copy or host handling corrupted the KV
-        // bytes — a real byte-movement fault. Log it (a rebuild regenerates
-        // the substrate; this proves the pipeline) and still write what we
-        // have. A record carried with its identity already decided — another
-        // member's, checked by its digest on arrival, or a rewrite of bytes
-        // this store already holds — has no copy of its own to prove, and the
-        // golden is checked again on the device when the chunk is loaded.
-        if record_type == RecordType::Chunk && golden != 0 {
-            match crate::persistence::record::recompute_chunk_golden(payload) {
-                Ok(recomputed) if recomputed != golden => tracing::error!(
-                    target: "candle_conversation::persistence::golden",
-                    stream_id,
-                    chunk_index,
-                    golden,
-                    recomputed,
-                    "chunk golden mismatch before write — KV bytes changed between GPU seal and disk (DtoH/host corruption)"
-                ),
-                Ok(_) => {}
-                Err(e) => tracing::error!(
-                    target: "candle_conversation::persistence::golden",
-                    stream_id,
-                    chunk_index,
-                    "chunk payload undecodable before write: {e}"
-                ),
-            }
-        }
         self.append_carried(
             record_type,
             format,
@@ -351,5 +352,41 @@ impl SubstratePersistence {
             value: stream,
             id: at.identity,
         })
+    }
+}
+
+/// Write-boundary validation of this member's own seal: the chunk's golden
+/// recomputed over the host bytes about to be written, against the golden the
+/// seal computed on the GPU before the DtoH copy. A mismatch means the copy or
+/// host handling corrupted the KV bytes — a real byte-movement fault. It is
+/// logged and the bytes are still written: a rebuild regenerates the
+/// substrate, and this proves the pipeline. A golden of zero names none. A
+/// record carried with its identity already decided — another member's,
+/// checked by its digest on arrival, or a rewrite of bytes this store already
+/// holds — has no copy of its own to prove, and the golden is checked again
+/// on the device when the chunk is loaded.
+///
+/// It reads every byte of the chunk and touches no state, so a caller that
+/// can runs it off the log's owner ([`resume::EncodedTurnChunks`]).
+pub fn check_chunk_golden(stream_id: u64, chunk_index: u64, golden: u32, payload: &[u8]) {
+    if golden == 0 {
+        return;
+    }
+    match record::recompute_chunk_golden(payload) {
+        Ok(recomputed) if recomputed != golden => tracing::error!(
+            target: "candle_conversation::persistence::golden",
+            stream_id,
+            chunk_index,
+            golden,
+            recomputed,
+            "chunk golden mismatch before write — KV bytes changed between GPU seal and disk (DtoH/host corruption)"
+        ),
+        Ok(_) => {}
+        Err(e) => tracing::error!(
+            target: "candle_conversation::persistence::golden",
+            stream_id,
+            chunk_index,
+            "chunk payload undecodable before write: {e}"
+        ),
     }
 }

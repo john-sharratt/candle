@@ -3,11 +3,18 @@
 
 use super::super::appended::Appended;
 use super::super::record::RecordType;
+use super::incoming::Incoming;
 use crate::projection::{TimelineId, TurnIndex};
 
 /// A remote record's check before it is applied
 /// (`SubstratePersistence::check_remote`): passed, or why it is refused.
 pub type Checked = Result<(), Refusal>;
+
+/// One remote record as `SubstratePersistence::check_remote` leaves it, off
+/// the log's owner: parsed, with its payload's check, or why it does not
+/// parse. The owner decides from it and moves its payload into the substrate;
+/// it parses nothing again and copies no payload.
+pub type Prepared = Result<(Incoming, Checked), Refusal>;
 
 /// Why a remote record was refused. A refused record is neither written nor
 /// marked applied, so a catch-up fetches it again.

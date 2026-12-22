@@ -9,6 +9,7 @@
 //! wrote.
 
 use super::*;
+use crate::persistence::resume::{persist_encoded_chunks, EncodedTurnChunks};
 use crate::provenance::dedup_codes::SealedCodes;
 
 impl Conversation {
@@ -121,9 +122,13 @@ impl Conversation {
         if self.read_only {
             return Ok(Vec::new());
         }
+        // Encoded and checked here, so the owner holds the substrate for the
+        // appends alone (`EncodedTurnChunks`).
+        let chunks = EncodedTurnChunks::encode(stream_id, layers)
+            .map_err(|e| candle::Error::Msg(format!("encode turn chunks: {e}")))?;
         let (stored, locs) = self
             .persistence
-            .call(|p| crate::persistence::resume::persist_turn_chunks_capture(p, stream_id, layers))
+            .call(|p| persist_encoded_chunks(p, stream_id, &chunks))
             .map_err(|e| candle::Error::Msg(format!("persist turn chunks capture: {e}")))?;
         // Fold the freshly-written chunk locations into the substrate's
         // authoritative chunk index so an in-process cold→hot elevation
@@ -211,6 +216,21 @@ impl Conversation {
         if self.read_only {
             return;
         }
+        // Encoded and checked on this thread, so the owner only appends. A grid
+        // that does not encode is no write coming: the residence stays warm,
+        // not flagged.
+        let chunks = match EncodedTurnChunks::encode(stream_id, &grid) {
+            Ok(chunks) => chunks,
+            Err(e) => {
+                tracing::warn!(
+                    target: "candle_conversation::persistence::writer",
+                    residence = residence.0,
+                    "warm→cold write not queued: {e}"
+                );
+                return;
+            }
+        };
+        drop(grid);
         // Flag the write in flight BEFORE enqueuing so the next persistence pass's
         // `snapshot_pending_cold` skips this residence until `install_cold` (on the
         // owner) clears it — no double gather/write.
@@ -218,7 +238,7 @@ impl Conversation {
         self.persistence.enqueue(WriteJob::KvCold {
             residence,
             stream_id,
-            grid,
+            chunks,
         });
     }
 

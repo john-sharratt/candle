@@ -186,17 +186,17 @@ impl Conversation {
     /// owner, then published in one edit, so a projection sees the batch whole
     /// or not at all.
     ///
-    /// **Every record is checked on this thread first.** The check reads every
-    /// payload byte and touches no state; on the owner it would hold every
-    /// write behind a full pass over the batch.
+    /// **Every record is parsed and checked on this thread first.** That reads
+    /// every payload byte and touches no state; on the owner it would hold
+    /// every write behind a full pass over the batch.
     pub fn apply_remote(
         &self,
         records: &[&[u8]],
         n_layers: usize,
     ) -> PersistenceResult<RemoteBatch> {
-        let checks = SubstratePersistence::check_remote(records);
+        let prepared = SubstratePersistence::check_remote(records);
         self.persistence
-            .call(|p| p.apply_remote_shared(&self.inner, records, &checks, n_layers))
+            .call(move |p| p.apply_remote_shared(&self.inner, prepared, n_layers))
     }
 
     /// Allocate a fresh [`TimelineId`] and register it against

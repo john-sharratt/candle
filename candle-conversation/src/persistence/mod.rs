@@ -26,13 +26,14 @@
 //! - `replication`: which origin records this member holds.
 //! - `compacting`: reclaiming dead weight by rewriting live records.
 //! - `shared`: one writable handle shared between a host and its engine.
-//! - `adoption`, `appended`, `applied_mix`, `chunk_plan`, `cold_load`, `cold_source`, `dead_ratio`, `deleted`, `elevate`, `flush`, `gauge`, `held_groups`, `held_types`, `index_q8_migration`, `integrity`, `joined`, `le_reader`, `listing`, `live_indexes`, `liveness_audit`, `log_facts`, `model_binding`, `open_progress`, `own_hold`, `owner`, `payload_parts`, `pipeline`, `rebase`, `relocation_watch`, `replication_load`, `resume`, `retired`, `rewritten`, `sealed_reader`, `segment`, `segmented_log`, `space`, `stamped_locs`, `stranded`, `stripes`, `thread`, `tombstone_expiry`, `transfer`, `triggers`, `vanished_segment`, `warm_asks`, `warm_ledger`, `writer`, `writer_lock`, `written_snapshots`: the remaining modules of the layer, each named for its own concern.
+//! - `adoption`, `aligned_stage`, `appended`, `applied_mix`, `chunk_plan`, `cold_load`, `cold_source`, `dead_ratio`, `deleted`, `elevate`, `flush`, `gauge`, `held_groups`, `held_types`, `index_q8_migration`, `integrity`, `joined`, `le_reader`, `listing`, `live_indexes`, `liveness_audit`, `log_facts`, `model_binding`, `open_progress`, `own_hold`, `owner`, `payload_parts`, `pipeline`, `rebase`, `relocation_watch`, `replication_load`, `resume`, `retired`, `rewritten`, `sealed_reader`, `segment`, `segmented_log`, `space`, `stamped_locs`, `stranded`, `stripes`, `thread`, `tombstone_expiry`, `transfer`, `triggers`, `vanished_segment`, `warm_asks`, `warm_ledger`, `writer`, `writer_lock`, `written_snapshots`: the remaining modules of the layer, each named for its own concern.
 //! - Tests: `adoption_tests`, `convergence_tests`, `expiry_tests`, `joined_tests`, `rebase_tests`, `replica_tests`, `tests_chunks`, `tests_compaction`, `tests_durability`, `tests_identity`, `tests_records`, `tests_sharing`, `tests_support`.
 
 pub mod accounting;
 pub mod adoption;
 #[cfg(test)]
 mod adoption_tests;
+mod aligned_stage;
 pub mod appended;
 pub mod applied_mix;
 pub mod blob;

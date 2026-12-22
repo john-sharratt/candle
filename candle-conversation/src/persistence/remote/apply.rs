@@ -18,7 +18,7 @@ use super::super::walker::WalkEntry;
 use super::super::{blob, record_snapshot_loc, vfs, Result, SubstratePersistence};
 use super::adopt::plan_adoptions;
 use super::incoming::Incoming;
-use super::outcome::{Checked, Refusal, RemoteBatch, RemoteOutcome};
+use super::outcome::{Prepared, Refusal, RemoteBatch, RemoteOutcome};
 use crate::substrate::{StreamKey, Substrate, SubstrateLock};
 
 /// A remote batch that held the log's owner this long names its phases.
@@ -82,8 +82,8 @@ impl SubstratePersistence {
     /// A refused record leaves the batch going; an error writing one stops
     /// it.
     ///
-    /// The checks of [`Self::check_remote`] run first; a caller that wants
-    /// them off the log's owner runs them itself and hands them to
+    /// [`Self::check_remote`] runs first; a caller that wants it off the
+    /// log's owner runs it itself and hands what it prepared to
     /// [`Self::apply_remote_checked`] or [`Self::apply_remote_shared`].
     pub fn apply_remote(
         &mut self,
@@ -91,43 +91,48 @@ impl SubstratePersistence {
         records: &[&[u8]],
         n_layers: usize,
     ) -> Result<RemoteBatch> {
-        let checks = Self::check_remote(records);
-        self.apply_remote_checked(substrate, records, &checks, n_layers)
+        let prepared = Self::check_remote(records);
+        self.apply_remote_checked(substrate, prepared, n_layers)
     }
 
-    /// Whether each of `records` is what its writer wrote — its digest, and
-    /// its CRC for any type but a chunk ([`Incoming::verify`]). Reads every
-    /// payload byte and touches no state, so it runs on the caller's thread:
-    /// on the log's owner it would hold every write behind a full pass over
-    /// every byte the batch carried.
-    pub fn check_remote(records: &[&[u8]]) -> Vec<Checked> {
+    /// Each of `records` parsed, and whether it is what its writer wrote — its
+    /// digest, and its CRC for any type but a chunk ([`Incoming::verify`]).
+    /// Reads every payload byte and touches no state, so it runs on the
+    /// caller's thread: on the log's owner it would hold every write behind a
+    /// full pass over every byte the batch carried, and a second parse of each
+    /// record, with a copy of its payload, behind that.
+    pub fn check_remote(records: &[&[u8]]) -> Vec<Prepared> {
         records
             .iter()
             .map(|bytes| match Incoming::parse(bytes) {
-                Ok(incoming) => incoming.verify(),
+                Ok(incoming) => {
+                    let checked = incoming.verify();
+                    Ok((incoming, checked))
+                }
                 Err(e) => Err(Refusal::Malformed(e.to_string())),
             })
             .collect()
     }
 
-    /// [`Self::apply_remote`] with each record's [`Self::check_remote`]
-    /// result already in hand, one per record and in order. A record that
+    /// [`Self::apply_remote`] with each record already [prepared]
+    /// ([`Self::check_remote`]), one per record and in order. A record that
     /// failed its check is refused where the check stands in the decision —
     /// after the duplicate, dominated and superseded cases, which hold
     /// whatever its bytes — so the outcomes are what checking in place gave.
     ///
     /// For a substrate no other thread edits; [`Self::apply_remote_shared`]
     /// is the same batch against a shared root.
+    ///
+    /// [prepared]: Prepared
     pub fn apply_remote_checked(
         &mut self,
         substrate: &mut Substrate,
-        records: &[&[u8]],
-        checks: &[Checked],
+        prepared: Vec<Prepared>,
         n_layers: usize,
     ) -> Result<RemoteBatch> {
         #[cfg(feature = "memory-census")]
         let _scope = enter(Scope::RemoteApply);
-        let decided = self.decide_remote(substrate, records, checks)?;
+        let decided = self.decide_remote(substrate, prepared)?;
         let reload = substrate.take_reload_due();
         let adopted = if reload {
             Vec::new()
@@ -156,16 +161,16 @@ impl SubstratePersistence {
     pub fn apply_remote_shared(
         &mut self,
         lock: &SubstrateLock,
-        records: &[&[u8]],
-        checks: &[Checked],
+        prepared: Vec<Prepared>,
         n_layers: usize,
     ) -> Result<RemoteBatch> {
         #[cfg(feature = "memory-census")]
         let _scope = enter(Scope::RemoteApply);
         let t0 = Instant::now();
+        let n_records = prepared.len();
         let mut work = Substrate::clone(&lock.read());
         let t_clone = t0.elapsed();
-        let decided = self.decide_remote(&mut work, records, checks)?;
+        let decided = self.decide_remote(&mut work, prepared)?;
         let t_decide = t0.elapsed() - t_clone;
         let planned_reload = work.take_reload_due();
         let plans = if planned_reload {
@@ -198,7 +203,7 @@ impl SubstratePersistence {
         if total >= SLOW_BATCH {
             tracing::warn!(
                 target: "candle_conversation::persistence::remote",
-                records = records.len(),
+                records = n_records,
                 written = decided.applied.len(),
                 total_ms = total.as_millis() as u64,
                 clone_ms = t_clone.as_millis() as u64,
@@ -221,17 +226,15 @@ impl SubstratePersistence {
     fn decide_remote(
         &mut self,
         substrate: &mut Substrate,
-        records: &[&[u8]],
-        checks: &[Checked],
+        prepared: Vec<Prepared>,
     ) -> Result<Decided> {
-        debug_assert_eq!(records.len(), checks.len());
         let mut decided = Decided {
-            outcomes: Vec::with_capacity(records.len()),
+            outcomes: Vec::with_capacity(prepared.len()),
             turns: BTreeSet::new(),
             applied: Vec::new(),
         };
-        for (bytes, checked) in records.iter().zip(checks) {
-            let outcome = self.apply_one(substrate, bytes, checked, &mut decided)?;
+        for record in prepared {
+            let outcome = self.apply_one(substrate, record, &mut decided)?;
             decided.outcomes.push(outcome);
         }
         Ok(decided)
@@ -240,13 +243,12 @@ impl SubstratePersistence {
     fn apply_one(
         &mut self,
         substrate: &mut Substrate,
-        bytes: &[u8],
-        checked: &Checked,
+        prepared: Prepared,
         decided: &mut Decided,
     ) -> Result<RemoteOutcome> {
-        let incoming = match Incoming::parse(bytes) {
-            Ok(incoming) => incoming,
-            Err(e) => return Ok(RemoteOutcome::Refused(Refusal::Malformed(e.to_string()))),
+        let (incoming, checked) = match prepared {
+            Ok(parsed) => parsed,
+            Err(refusal) => return Ok(RemoteOutcome::Refused(refusal)),
         };
         let h = incoming.header;
         let id = h.identity();
@@ -285,7 +287,7 @@ impl SubstratePersistence {
             return Ok(RemoteOutcome::Superseded);
         }
         if let Err(refusal) = checked {
-            return Ok(RemoteOutcome::Refused(refusal.clone()));
+            return Ok(RemoteOutcome::Refused(refusal));
         }
         // One of this node's own is taken into its written set before the
         // append, so the append's tap does not send it out again: the member

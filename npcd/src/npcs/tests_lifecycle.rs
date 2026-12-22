@@ -219,10 +219,10 @@ pub(super) mod tests {
                     .collect()
             });
             let refs: Vec<&[u8]> = bytes.iter().map(Vec::as_slice).collect();
-            let checks = SubstratePersistence::check_remote(&refs);
+            let prepared = SubstratePersistence::check_remote(&refs);
             let lock = Arc::clone(&b.shared.substrate);
-            b.shared.persistence.call(|p| {
-                p.apply_remote_shared(&lock, &refs, &checks, 0).unwrap();
+            b.shared.persistence.call(move |p| {
+                p.apply_remote_shared(&lock, prepared, 0).unwrap();
                 p.commit().unwrap();
             });
             id

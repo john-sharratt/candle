@@ -5,7 +5,8 @@
 //! count. The tokens are written on the hot path whatever the compression, because the turn cannot be
 //! rebuilt without them. The chunk records are written after quantization, so their bytes carry the
 //! selected formats. The location of each write is folded into the substrate's index, since a record
-//! that is not registered there is skipped by compaction and reclaimed when its segment drops.
+//! that is not registered there is skipped by compaction and reclaimed when its segment drops. A
+//! caller that can encodes the chunks off the log's owner first (`encoded`), and the owner only appends.
 
 use super::*;
 
@@ -81,36 +82,40 @@ pub fn persist_turn_chunks_capture(
     stream_id: StreamId,
     layers: &TurnChunkGrid,
 ) -> Result<(Vec<StoredSequence>, Vec<(u64, Stamped<ChunkLoc>)>)> {
-    let chunks_per_layer = layers.chunks_per_layer();
-    let mut out = Vec::with_capacity(layers.n_layers());
+    let encoded = EncodedTurnChunks::encode(stream_id, layers)?;
+    persist_encoded_chunks(p, stream_id, &encoded)
+}
+
+/// [`persist_turn_chunks_capture`] for chunks already made ready for the log
+/// off its owner ([`EncodedTurnChunks::encode`]): each is stamped and
+/// appended, and nothing is encoded or checked here, so the owner holds the
+/// substrate for the appends alone.
+pub fn persist_encoded_chunks(
+    p: &mut SubstratePersistence,
+    stream_id: StreamId,
+    chunks: &EncodedTurnChunks,
+) -> Result<(Vec<StoredSequence>, Vec<(u64, Stamped<ChunkLoc>)>)> {
+    let mut out = Vec::with_capacity(chunks.layers().len());
     let mut locs: Vec<(u64, Stamped<ChunkLoc>)> = Vec::new();
-    for (layer_idx, layer) in layers.iter_layers().enumerate() {
-        if layer.len() != chunks_per_layer {
-            return Err(PersistenceError::Corrupt(format!(
-                "layer {layer_idx} has {} chunks, expected {chunks_per_layer}",
-                layer.len()
-            )));
-        }
+    for layer in chunks.layers() {
         let mut stored = Vec::with_capacity(layer.len());
         let mut layer_token_count = 0usize;
-        for (chunk_idx, image) in layer.iter().enumerate() {
-            let flat = flat_chunk_index(layer_idx, chunk_idx, chunks_per_layer);
-            let header_fmt = image.payload.k_formats.first().copied().unwrap_or(0);
-            let encoded = image.payload.encode();
-            let payload_len = encoded.len() as u64;
-            let at = p.append_record(
+        for chunk in layer {
+            let (flat, header_fmt) = (chunk.flat, chunk.header_fmt);
+            let payload_len = chunk.payload.len() as u64;
+            let at = p.append_checked(
                 RecordType::Chunk,
                 header_fmt,
                 stream_id.0,
                 flat,
-                image.token_count as u64,
-                image.golden,
-                &encoded,
+                chunk.token_count as u64,
+                chunk.golden,
+                &chunk.payload,
             )?;
             stored.push(StoredChunk {
                 log_offset: at.offset,
                 record_len: at.size,
-                token_count: image.token_count,
+                token_count: chunk.token_count,
             });
             locs.push((
                 flat,
@@ -123,13 +128,13 @@ pub fn persist_turn_chunks_capture(
                         offset: at.offset,
                         payload_len,
                         record_size: at.size,
-                        token_count: image.token_count as u64,
+                        token_count: chunk.token_count as u64,
                         format: header_fmt,
                     },
                     id: at.identity,
                 },
             ));
-            layer_token_count += image.token_count as usize;
+            layer_token_count += chunk.token_count as usize;
         }
         out.push(StoredSequence {
             chunks: stored,

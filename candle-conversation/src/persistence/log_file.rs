@@ -19,6 +19,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::Arc;
 
+use super::aligned_stage::AlignedStage;
 use super::record::{crc32, decode_record, verify_record_crc, Record, ALIGN};
 use super::{PersistenceError, Result};
 use candle::direct_io::{AlignedScratch, DirectFile};
@@ -177,8 +178,9 @@ pub struct LogFile {
     write_offset: u64,
     /// Physical file length (pre-grown; always `>= write_offset`).
     allocated: u64,
-    /// Group-commit staging buffer — appended records not yet flushed.
-    pending: Vec<u8>,
+    /// Group-commit staging buffer — appended records not yet flushed —
+    /// sector-aligned, so a flush writes it to `file` as it stands.
+    pending: AlignedStage,
     /// Bytes flushed to the file since the last `fsync`: a flush bounds the
     /// staging buffer without being a commit, and the next commit must still
     /// sync them even though nothing is staged.
@@ -208,7 +210,7 @@ impl LogFile {
             superblock,
             write_offset: SUPERBLOCK_SIZE,
             allocated: 0,
-            pending: Vec::new(),
+            pending: AlignedStage::new(),
             unsynced: false,
             read_only: false,
         };
@@ -243,7 +245,7 @@ impl LogFile {
             },
             write_offset: SUPERBLOCK_SIZE,
             allocated,
-            pending: Vec::new(),
+            pending: AlignedStage::new(),
             unsynced: false,
             read_only: false,
         };
@@ -288,7 +290,7 @@ impl LogFile {
             },
             write_offset: SUPERBLOCK_SIZE,
             allocated,
-            pending: Vec::new(),
+            pending: AlignedStage::new(),
             unsynced: false,
             read_only: true,
         };
@@ -485,9 +487,13 @@ impl LogFile {
         assert!(!self.read_only, "flush on a read-only LogFile");
         let end = self.write_offset + self.pending.len() as u64;
         self.grow_to(end)?;
-        let pending = std::mem::take(&mut self.pending);
-        self.write_aligned(self.write_offset, &pending)?;
-        self.pending = pending;
+        // Straight from the staging buffer, which is sector-aligned, in
+        // windows of `PARTS_WINDOW`: each starts a whole number of windows past
+        // the aligned base, so it is aligned too.
+        for (i, piece) in self.pending.as_slice().chunks(PARTS_WINDOW).enumerate() {
+            self.file
+                .write_at(self.write_offset + (i * PARTS_WINDOW) as u64, piece)?;
+        }
         self.write_offset = end;
         self.pending.clear();
         self.unsynced = true;

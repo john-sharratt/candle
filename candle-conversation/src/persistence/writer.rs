@@ -26,7 +26,7 @@ use std::sync::Arc;
 use super::identity::{RecordIdentity, Stamped};
 use super::manifest::RecordLoc;
 use super::record::{BranchCheckpointPayload, RecordType, SectionGeneration, SnapshotPayload};
-use super::resume::{self, TurnChunkGrid};
+use super::resume::{self, EncodedTurnChunks};
 use super::written_snapshots::{WrittenSnapshot, WrittenSnapshots};
 use super::{PersistenceError, Result, SubstratePersistence};
 use crate::persistence::streams::StreamId;
@@ -72,14 +72,16 @@ pub(crate) enum WriteJob {
         payload: Vec<u8>,
         identity: RecordIdentity,
     },
-    /// A warm→cold KV migration. The GPU gather already produced `grid`; the
-    /// owner appends its chunks, folds their locations into the substrate
-    /// index, marks the stream durable-through, then `install_cold`s — all
-    /// AFTER the append, so a cold copy is only ever installed on durable data.
+    /// A warm→cold KV migration. The GPU gather produced the turn's grid and
+    /// the enqueuer encoded it and checked each chunk's golden
+    /// (`EncodedTurnChunks`), off the owner; the owner appends the chunks,
+    /// folds their locations into the substrate index, marks the stream
+    /// durable-through, then `install_cold`s — all AFTER the append, so a cold
+    /// copy is only ever installed on durable data.
     KvCold {
         residence: ResidenceIndex,
         stream_id: StreamId,
-        grid: TurnChunkGrid,
+        chunks: EncodedTurnChunks,
     },
     /// A conversation's recurrent-state snapshot at a turn seal (`Snapshot`
     /// record — the Gated DeltaNet matrices + conv tails). The newest
@@ -195,7 +197,7 @@ impl WriteJob {
                 payload.encoded_len() as u64
             }
             WriteJob::BranchCheckpoint { payload, .. } => payload.parts().byte_len() as u64,
-            WriteJob::KvCold { grid, .. } => grid.bytes() as u64,
+            WriteJob::KvCold { chunks, .. } => chunks.bytes() as u64,
             WriteJob::Abandoned { .. } => 0,
         }
     }
@@ -475,9 +477,9 @@ pub(super) fn process(
         WriteJob::KvCold {
             residence,
             stream_id,
-            grid,
+            chunks,
         } => {
-            if let Err(e) = write_kv_cold(substrate, p, residence, stream_id, &grid) {
+            if let Err(e) = write_kv_cold(substrate, p, residence, stream_id, &chunks) {
                 tracing::warn!(
                     target: "candle_conversation::persistence::writer",
                     residence = residence.0,
@@ -497,9 +499,9 @@ fn write_kv_cold(
     p: &mut SubstratePersistence,
     residence: ResidenceIndex,
     stream_id: StreamId,
-    grid: &TurnChunkGrid,
+    chunks: &EncodedTurnChunks,
 ) -> Result<()> {
-    let (stored, locs) = resume::persist_turn_chunks_capture(p, stream_id, grid)?;
+    let (stored, locs) = resume::persist_encoded_chunks(p, stream_id, chunks)?;
     if stored.is_empty() {
         return Ok(());
     }
