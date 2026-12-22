@@ -1026,7 +1026,13 @@ writes exists:
   whole step of 8 ms at 14K. The freed-arena check is the serialiser's, on the entries it writes
   (`gpu_chunks/live_check.rs`). A launch still reading the previous table
   holds its own pinned copy (`ChunkPin`), so a change between waves cannot
-  reach the one in flight. Index pages are placed at their
+  reach the one in flight. A reprojection's new view takes up the freed
+  view's tables (`types/decode_table.rs`), parked from the free to the carve;
+  once the rebuild stands they let go of every window whose allocation only
+  the table holds (`DecodeTable::release_unheld`) — the only windows that can
+  never serialise like the new view's — so the ground the rebuild released,
+  the view's writer and the glue gaps it replaced, is not held through the
+  glue wave where no compaction reaches it. Index pages are placed at their
   positions through the index cache, holes and all (`skip_to`). The decode
   path captures no CUDA graph, so nothing is invalidated by a new table.
 - **Placement is in place.** A change is a splice of the slot's tables, not a

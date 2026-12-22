@@ -1141,6 +1141,14 @@ impl Scheduler {
         let build_ms = t_build.elapsed().as_millis() as u64;
         self.reproject_census
             .add_since(ReprojectPart::Build, t_build);
+        // The rebuild stands: the old view's tables, parked until `complete`
+        // carves the new view, let go of every window nothing else holds, so
+        // the ground the rebuild let go of is free through the glue wave
+        // rather than held where no compaction reaches it.
+        let mut decode_tables = decode_tables;
+        let release_span = profile::span("reproject:release_tables");
+        decode_tables.release_unheld();
+        release_span.end();
         // The prepare half step by step, where the reproject line has one field
         // per phase: which part of `scan_ms` / `swap_ms` / `apply_ms` the time is.
         note("reproject prepare split", || {

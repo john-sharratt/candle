@@ -252,6 +252,23 @@ impl GpuChunks {
         }
     }
 
+    /// Whether entry `idx`'s pin holds `gids`' allocation.
+    pub(crate) fn pins_alloc(&self, idx: usize, gids: &HeadGids) -> bool {
+        self.pins
+            .get(idx)
+            .is_some_and(|pin| pin.gids.is_same_alloc(gids))
+    }
+
+    /// Take entry `idx`'s pin onto `chunk` without marking the entry, handing
+    /// back the pin it held: for a buffer no sequence reads, whose next owner
+    /// re-serialises every entry whose chunk is not its own
+    /// ([`DecodeTable::release_unheld`]).
+    pub(crate) fn repin(&mut self, idx: usize, chunk: &ChunkWindow) -> Option<ChunkPin> {
+        let old = self.pins.get(idx)?.clone();
+        self.pins.set(idx, ChunkPin::of(chunk));
+        Some(old)
+    }
+
     /// Whether an edit since the last serialisation is waiting for the next
     /// sync: a stale mark or an entry changed in place.
     pub(crate) fn has_pending_edits(&self) -> bool {

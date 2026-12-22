@@ -35,7 +35,8 @@ use super::*;
 /// serialised from, for another sequence of the same layer to take up.
 ///
 /// Holds the freed sequence's chunks, so their bands and records stay alive
-/// until it is adopted or dropped — what the buffer's own pins hold already.
+/// until it is adopted or dropped — what the buffer's own pins hold already —
+/// save those [`Self::release_unheld`] let go of while it waits.
 pub struct DecodeTable {
     gpu_chunks: GpuChunks,
     chunks: Vec<ChunkWindow>,
@@ -45,6 +46,57 @@ pub struct DecodeTable {
     /// writer mark ([`SequenceState::mark_decode_writer_stale`]) or the fill
     /// a commit noted before marking it.
     pending_from: Option<usize>,
+}
+
+impl DecodeTable {
+    /// Let go of every window only this table holds, and the pin on it,
+    /// handing them back to drop: each entry keeps its span, so the list
+    /// still walks by position, but names nothing, so it never serialises
+    /// like any chunk of the sequence that takes the table up and is
+    /// re-serialised by its first sync.
+    ///
+    /// **A reprojection parks the freed view's tables across its rebuild and
+    /// the glue wave after it.** Holding the view's whole list held the
+    /// ground of every chunk the rebuild let go of — the view's writer, the
+    /// glue gaps the rebuild replaced — where no compaction could reach it.
+    ///
+    /// **Held only here is decided by the window's own allocation.** A
+    /// window can serialise like a window of the adopting list only if that
+    /// list holds the same allocation ([`serialise_alike`] compares by
+    /// pointer), so one whose allocation nothing but this table holds — the
+    /// window and, at its index, its pin — can never be taken up and goes.
+    /// The count errs only one way: a holder anywhere else, a moment's clone
+    /// included, keeps the window. Called once the rebuild stands, so what
+    /// the rebuild let go of is held by nothing else.
+    ///
+    /// **Only a window with no resident record is counted.** One with a
+    /// record is sealed history — a placed piece, a turn — which the
+    /// substrate holds while it stands; reading its count would follow a
+    /// pointer to its allocation, a cache miss for each of a deep slot's
+    /// thousands of placed chunks, to keep it all the same. Passing it over
+    /// keeps a window, which is the side the rule may err on. What is
+    /// counted — the writers, the glue gaps, the turn's own chunks — is a
+    /// handful a layer.
+    pub fn release_unheld(&mut self) -> DetachedChunks {
+        let mut released = Vec::new();
+        let mut pins = Vec::new();
+        for (i, window) in self.chunks.iter_mut().enumerate() {
+            if window.is_released() || window.meta.is_some() {
+                continue;
+            }
+            let ours = 1 + usize::from(self.gpu_chunks.pins_alloc(i, &window.gids));
+            if Arc::strong_count(&window.gids.0) > ours {
+                continue;
+            }
+            let span_only = window.released();
+            released.push(std::mem::replace(window, span_only));
+            pins.extend(self.gpu_chunks.repin(i, window));
+        }
+        DetachedChunks {
+            chunks: released,
+            pins: pins.into_iter().collect(),
+        }
+    }
 }
 
 /// Whether `a` and `b` serialise to the same entry at the same index, given

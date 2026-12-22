@@ -1404,6 +1404,66 @@ fn a_reprojected_view_extends_the_freed_views_table_from_the_first_change() {
     assert_eq!(extended, slot_image(&dev, ptr, n, rec));
 }
 
+/// **A parked table lets go of what only it holds, and is taken up as
+/// before.** The swap of
+/// [`a_reprojected_view_extends_the_freed_views_table_from_the_first_change`],
+/// with the table released between the rebuild and the carve: of its ten
+/// entries the parent holds the first six and the sequence they were sealed
+/// from the parent's old chunks 6 and 7, so the view's own full chunk and
+/// writer are the two let go, and their ground goes as they drop. A second
+/// release finds nothing. The new view's sync still extends from chunk 6,
+/// four entries, in the freed view's slot, and the buffer is a rebuild's.
+#[test]
+fn a_parked_table_lets_go_of_what_the_rebuild_dropped() {
+    let _gpu = gpu_serial();
+    let dev = Device::new_cuda(0).unwrap();
+    let (backing, _cache, parent) = eight_placed_chunks(&dev);
+    let piece = sealed_of(&backing, &dev, 64);
+    let (mut cache, view) = view_with_tail(&backing, parent, None);
+    write_outside_decode(&mut cache, &dev, 256, 40);
+    let (old_ptr, n, _) = sync_at(&backing, view, 296);
+    assert_eq!(n, 10);
+    drop(cache);
+
+    let (table, _) = backing.free_sequence_keeping_table(view).unwrap();
+    let mut table = table.expect("the view had a decode table");
+    assert_eq!(backing.truncate_sequence_to_blocks(parent, 6).unwrap(), 192);
+    assert_eq!(
+        backing.inject_sealed_at_tail(parent, &piece).unwrap(),
+        (6, 8)
+    );
+    let released = table.release_unheld();
+    assert_eq!(released.len(), 2);
+    let watched: Vec<_> = released
+        .chunks
+        .iter()
+        .map(|c| Arc::downgrade(&c.gids.0))
+        .collect();
+    drop(released);
+    assert!(
+        watched.iter().all(|w| w.upgrade().is_none()),
+        "the view's own two are gone with the release"
+    );
+    assert!(table.release_unheld().is_empty());
+
+    let (mut cache, view) = view_with_tail(&backing, parent, Some(table));
+    write_outside_decode(&mut cache, &dev, 256, 40);
+    let (ptr, n, stats) = sync_at(&backing, view, 296);
+    assert_eq!(ptr, old_ptr, "the table left the freed view's slot");
+    assert_eq!(n, 10);
+    assert_eq!(
+        (stats.rebuilds, stats.extends, stats.extend_entries),
+        (0, 1, 4),
+        "the sync re-serialised from chunk 6, the first the rebuild changed"
+    );
+    let rec = inline_record_bytes(&dev, ptr);
+    let extended = slot_image(&dev, ptr, n, rec);
+    backing.invalidate_decode_slot(view);
+    let (ptr, n, stats) = sync_only(&backing, view, 296);
+    assert_eq!(stats.rebuilds, 1);
+    assert_eq!(extended, slot_image(&dev, ptr, n, rec));
+}
+
 /// `sealed` with every chunk naming a resident record, as a placed piece in
 /// production does — at a made-up device address, `tag` apart per piece, so
 /// only the headers of a slot holding it may be read.
@@ -1486,6 +1546,12 @@ fn a_reprojected_views_later_pieces_keep_their_entries_one_index_down() {
     backing
         .set_position_leads(parent, 7, &[(4, 32)], 0)
         .unwrap();
+    // Released as a reprojection releases it once its rebuild stands: the
+    // view's own two go; the replaced piece, which the sequence it was sealed
+    // from holds, and the last piece, which the parent holds, stay — the last
+    // to be moved.
+    let mut table = table;
+    assert_eq!(table.release_unheld().len(), 2);
     let view = backing.alloc_sequence().unwrap();
     assert_eq!(
         backing

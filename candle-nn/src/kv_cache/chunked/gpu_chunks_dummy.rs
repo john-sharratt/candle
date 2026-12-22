@@ -3,6 +3,7 @@
 //! Provides the same public surface as `gpu_chunks.rs` but all operations
 //! are no-ops.  Selected at compile time when the `cuda` feature is absent.
 
+use super::head_gids::HeadGids;
 use super::types::{ChunkWindow, KeptRun};
 use super::PinSet;
 use crate::kv_cache::arena_table::ResolvedArenaInfo;
@@ -83,6 +84,16 @@ impl GpuChunks {
 
     pub(crate) fn has_pending_edits(&self) -> bool {
         false
+    }
+
+    /// The stub holds no pins.
+    pub(crate) fn pins_alloc(&self, _idx: usize, _gids: &HeadGids) -> bool {
+        false
+    }
+
+    /// The stub holds no pins, so there is none to take.
+    pub(crate) fn repin(&mut self, _idx: usize, _chunk: &ChunkWindow) -> Option<ChunkPin> {
+        None
     }
 
     pub(crate) fn write_idx(&self) -> usize {

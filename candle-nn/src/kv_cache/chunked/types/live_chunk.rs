@@ -135,6 +135,24 @@ impl ChunkWindow {
         self.lead + self.usage
     }
 
+    /// This window with its span and nothing else: no bands, no record, no
+    /// signature parts. It holds no ground, and as it names an allocation
+    /// of its own that nothing else can hold, no other window serialises
+    /// like it.
+    pub(crate) fn released(&self) -> ChunkWindow {
+        ChunkWindow {
+            gids: HeadGids(Arc::new(Vec::new())),
+            meta: None,
+            sig_parts: None,
+            ..self.clone()
+        }
+    }
+
+    /// Whether this window was [`Self::released`].
+    pub(crate) fn is_released(&self) -> bool {
+        self.gids.as_slice().is_empty()
+    }
+
     /// Whether every band is still native — in a format the paged stores
     /// write. A chunk sealed into a quantized format is read-only whatever room
     /// it has left.
