@@ -159,6 +159,10 @@ impl BatchedInferenceSession {
     ///
     /// Returns `(key, fragmentation)` for every pool holding at least one arena,
     /// so a caller can report the ladder without a row per empty rung.
+    ///
+    /// Read from each arena's live count, never the occupancy census: the
+    /// telemetry window reads this on the wave thread, and the census there cost
+    /// 90-220 ms a read under load.
     pub fn kv_fragmentation(&self) -> Vec<(ArenaKey, Fragmentation)> {
         let Some(b) = self.backings.first() else {
             return Vec::new();
@@ -166,13 +170,7 @@ impl BatchedInferenceSession {
         let mut out = Vec::new();
         for class in SizeClass::all() {
             let key = ArenaKey::new(class, ArenaLocation::Gpu);
-            let Ok(census) = b.compaction_census(key) else {
-                continue;
-            };
-            if census.is_empty() {
-                continue;
-            }
-            let f = fragmentation(&census, key);
+            let f = fragmentation(&b.pool_arena_load(key));
             if f.arenas > 0 {
                 out.push((key, f));
             }
@@ -223,11 +221,9 @@ impl BatchedInferenceSession {
     /// whether a compaction pass is worth its census.
     ///
     /// Sums `(arenas_held - arenas_if_packed)` over the GPU pools from the refcount
-    /// tables' live counters, with no occupancy bitmap walked. That distinction is
-    /// the whole point: the exact figure is [`Self::kv_ground_lost`], which *is* the
-    /// census, so it cannot be what decides whether to pay for one. The cheap
-    /// counterpart to the region pool's hole count, which
-    /// [`Self::kv_region_stats`] already gives for free.
+    /// tables' live counters, with no occupancy bitmap walked, so it can decide
+    /// whether a census is worth paying for. The cheap counterpart to the region
+    /// pool's hole count, which [`Self::kv_region_stats`] already gives for free.
     ///
     /// Holes alone are not a usable gate. They are self-correcting — the region free
     /// list is lowest-index-first, so the next claim takes the lowest hole — and a
@@ -256,11 +252,8 @@ impl BatchedInferenceSession {
 
     /// The region pool's own counters for this session's device.
     ///
-    /// The **cheap** half of the fragmentation picture, and the reason it is exposed
-    /// separately from [`Self::kv_ground_lost`]: this is a handful of field reads
-    /// behind one lock, whereas `kv_ground_lost` sums `packed_arenas` across the
-    /// ladder, which means walking every arena's occupancy bitmap. A caller deciding
-    /// *whether* to pay for that walk cannot use the walk to decide.
+    /// A handful of field reads behind one lock. [`Self::kv_ground_lost`] adds the
+    /// packed floor across the ladder, read from each arena's live count.
     pub fn kv_region_stats(&self) -> Option<candle_nn::kv_cache::RegionStats> {
         let candle::DeviceLocation::Cuda { gpu_id } = self.device.location() else {
             return None;
